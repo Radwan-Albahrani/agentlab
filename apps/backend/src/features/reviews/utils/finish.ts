@@ -25,7 +25,7 @@ import {
 } from './batch.ts';
 import { doneMd, finished, NO_COUNTS, resetOf, show, statusLine } from './card.ts';
 import { config, COMP, jobs, keyOf, log, machine, prompts, reviewOf, save, state } from './host.ts';
-import { now } from './lookup.ts';
+import { now, OFF } from './lookup.ts';
 import { publishing, tellAuthor, verdictFrom } from './posted.ts';
 import { batchIdOf } from './queue.ts';
 import { NUDGE } from './prompts.ts';
@@ -91,6 +91,9 @@ async function tellAsker(e: ReviewEntry, asker: Asker): Promise<void> {
   if (verdict === 'approved' || verdict === 'changes') {
     md = doneMd(e);
     plain = `${VERDICTS[verdict][1]} · ${e.detail ?? ''}`.replace(/[ ·]+$/, '');
+  } else if (e.detail === OFF) {
+    md = OFF;
+    plain = OFF;
   } else {
     md = `${VERDICTS[verdict][0]} The review of [${name}](${e.url}) ${verdict}; ${chat.name(config.owner())} has the details.`;
     plain = VERDICTS[verdict][1];

@@ -9,15 +9,16 @@ import type { Origin, ReviewStack, Task } from '../../../companion/shapes.ts';
 import { STACK } from '../review.machine.ts';
 import { going, queuedEntry, run, stackLabel, stacksNow, verdictOf } from './batch.ts';
 import { show } from './card.ts';
-import { keyOf, log, machine, save, state } from './host.ts';
+import { config, keyOf, log, machine, save, state } from './host.ts';
 import { follow, joinBatch } from './join.ts';
-import { app, latest, noApp } from './lookup.ts';
+import { app, latest, noApp, OFF } from './lookup.ts';
 import { enqueue } from './queue.ts';
 import * as pulls from './pulls.ts';
 import { links, read, rest, short, stackLinks, type Pr } from './read.ts';
 
 // Queue a review of repo#number (origin: the chat message that asked); returns a problem or ''.
 export async function request(repo: string, number: number, origin: Origin | null = null): Promise<string> {
+  if (!config.reviewsOn()) return OFF;
   const a = app();
   if (!a) return noApp();
   try {
@@ -71,6 +72,10 @@ export async function fromSlack(
   const wanted = r.kind === 'review' && Boolean(prs.length || stacks.length);
   log.info(`${channel} ${triggerTs}:`, wanted ? 'review' : 'task', '-', r.why);
   if (!wanted) return false;
+  if (!config.reviewsOn()) {
+    await chat.post(channel, threadTs, OFF);
+    return true;
+  }
   const via = opts.via || chat.via(channel);
   let thread = threadTs;
   if (threadTs === triggerTs) {
@@ -130,6 +135,11 @@ export async function fromTask(task: Task, given: unknown): Promise<[string[], s
 // the stack's turn. Returns [label, problem or ''] per stack and PR asked for.
 async function askAll(prs: Pr[], stacks: Pr[], origin: Origin, by: string | null): Promise<[string, string][]> {
   const out: [string, string][] = [];
+  if (!config.reviewsOn()) {
+    for (const [repo, n] of stacks) out.push([stackLabel(repo, n), OFF]);
+    for (const [repo, n] of prs) out.push([short(`${repo}#${n}`), OFF]);
+    return out;
+  }
   const held = new Set<string>();
   for (const [repo, n] of stacks) {
     const [problem, members] = await askStack(repo, n, origin);
@@ -202,6 +212,10 @@ export async function askStack(repo: string, number: number, origin: Origin): Pr
 // Take the stack's next PR: the lowest open one not taken yet. One under review already (asked for on its own) is
 // waited for, not run again; one reviewed since the stack started is skipped. None left: done.
 async function advance(s: ReviewStack, given: pulls.StackPull[] | null = null): Promise<void> {
+  if (!config.reviewsOn()) {
+    s.state = STACK.to(s.state, 'stopped'); // the review running now finishes; no next one starts
+    return;
+  }
   let members = given;
   if (!members) {
     const a = app();
@@ -267,8 +281,11 @@ export async function stacksTick(): Promise<void> {
 async function endStack(s: ReviewStack): Promise<void> {
   state.review_stacks = stacksNow().filter((x) => x.id !== s.id);
   const label = stackLabel(s.repo, s.number);
+  const stopped = config.reviewsOn()
+    ? `stopped at ${short(s.current ?? '')}; the PRs above it were left.`
+    : `${OFF} The pull requests not reviewed yet were left.`;
   const md = STACK.is(s.state, 'stopped')
-    ? `:black_square_for_stop: ${label}: stopped at ${short(s.current ?? '')}; the PRs above it were left.`
+    ? `:black_square_for_stop: ${label}: ${stopped}`
     : `:checkered_flag: ${label}: every open pull request reviewed.`;
   if (s.origin) await chat.noteOnly(s.origin.channel, s.origin.thread_ts, md);
   log.info(`${s.id}: ${s.state}`);

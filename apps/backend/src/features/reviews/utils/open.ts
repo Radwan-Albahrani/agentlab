@@ -13,7 +13,7 @@ import { REVIEW } from '../review.machine.ts';
 import { askers, batch, threadOf } from './batch.ts';
 import { show } from './card.ts';
 import { config, key, log, machine, newTask, prompts, reviewOf, save, state, tasks, COMP } from './host.ts';
-import { app, latest, now } from './lookup.ts';
+import { app, latest, now, OFF } from './lookup.ts';
 import * as brief from './prompts.ts';
 import * as pulls from './pulls.ts';
 import { short, type Queued } from './read.ts';
@@ -23,6 +23,14 @@ export class StartFailedError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'StartFailedError';
+  }
+}
+
+// The Reviews switch went off while the review was being sized: its chat is not started.
+export class ReviewsOffError extends Error {
+  constructor() {
+    super(OFF);
+    this.name = 'ReviewsOffError';
   }
 }
 
@@ -87,6 +95,7 @@ export async function openChat(item: Queued, e: ReviewEntry, requestId: string):
   const inProject = whereTo.by === 'repo';
   const agentBox = prompts.outbox(folder);
   const plan = await size(f);
+  if (!config.reviewsOn()) throw new ReviewsOffError();
   const message = brief.lead(f, {
     owner: chat.name(config.owner()),
     box: agentBox,

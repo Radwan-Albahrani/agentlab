@@ -10,9 +10,12 @@ export const savedValues = (d: Companion) => Object.fromEntries((d.settings ?? [
 export const asText = (v: unknown) =>
   typeof v === 'string' ? v : typeof v === 'boolean' || typeof v === 'number' ? String(v) : '';
 
-/** The fields shown for these values: a field's `when` names the values other settings must have. */
+/** The fields shown for these values: a field's `when` names the values other settings must have. The Reviews switch
+ * has its own place on the companion's page, saved at once. */
 export const visible = (d: Companion, values: Record<string, unknown>) =>
-  (d.settings ?? []).filter((f) => Object.entries(f.when ?? {}).every(([k, ok]) => ok.includes(asText(values[k]))));
+  (d.settings ?? []).filter(
+    (f) => f.key !== 'reviews' && Object.entries(f.when ?? {}).every(([k, ok]) => ok.includes(asText(values[k]))),
+  );
 
 export const inGroup = (fields: SettingField[], group: SettingGroup) =>
   fields.filter((f) => (f.group ?? 'advanced') === group);
@@ -23,6 +26,11 @@ export const whoGroups = (d: Companion, values: Record<string, unknown>) =>
     inGroup(visible(d, values), 'who'),
     d.apps.map((a) => a.id),
   );
+
+/** The Reviews switch, which a companion older than it doesn't publish. */
+export const reviewsField = (d: Companion) => d.settings?.find((f) => f.key === 'reviews');
+
+export const reviewsOff = (d: Companion) => reviewsField(d)?.value === false;
 
 export const list = (v: unknown) => (Array.isArray(v) ? (v as string[]) : []);
 

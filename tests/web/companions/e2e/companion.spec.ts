@@ -458,6 +458,24 @@ test('settings: each row says its values in one line and opens its page; nothing
     .toEqual([expect.objectContaining({ key: 'qa_evidence_repo', value: 'example/qa-evidence' })]);
 });
 
+test('the Reviews switch on the companion page saves at once and is not a settings field (intercepted) @one-theme', async ({
+  page,
+}) => {
+  await guard(page);
+  const saved = await capture(page, 'scout', 'settings');
+  await page.goto('/companions/scout');
+  await settled(page);
+  const reviews = group(page, 'Reviews').getByRole('switch', { name: 'Reviews' });
+  await expect(reviews).toBeChecked();
+  await reviews.click();
+  await expect.poll(() => saved).toEqual([{ key: 'reviews', value: false }]);
+  await expect(reviews).not.toBeChecked();
+  await expect(page.getByRole('main')).toContainText('reviews are turned off right now');
+  await page.goto('/companions/scout/settings/reviews');
+  await settled(page);
+  await expect(page.getByRole('main').getByRole('switch', { name: 'Reviews' })).toHaveCount(0);
+});
+
 test('connection: a secret can be set, never read back (intercepted) @one-theme', async ({ page }) => {
   await guard(page);
   const sent = await capture(page, 'scout', 'secret');
