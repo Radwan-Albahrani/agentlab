@@ -9,12 +9,10 @@ import { HALT_CHECK_MS, STALL_S } from '@agentlab/core/docket-model';
 import { add, delayUntil, handle, type JobDef, queueOf, workerOf } from '@agentlab/platform/queue';
 import type { z } from 'zod';
 import { askRung } from '@agentlab/platform/review/triage';
-import { releaseWorktrees, triage } from './bridge.ts';
-import { modelSettingsOf, t3Of } from './t3.ts';
+import { realChats, releaseWorktrees, triage, type Chats } from '../features/chats/index.ts';
 import { records as companions } from '../features/companions/index.ts';
 import type { Ctx } from '../entry/accounts/ctx.ts';
 import type { Db } from '../utils/database.ts';
-import { realChats, type Chats } from './utils/chats.ts';
 import { DocketLink, type SERVED, type ToDocket } from '../features/agent-link/index.ts';
 import { HALT_RETRY_S, NotWaiting, PICKUP_S, type PipelineDeps } from '../features/runs/accounts/index.ts';
 import type { Mention, MentionDeps } from '../features/mentions/accounts/index.ts';
@@ -95,7 +93,7 @@ export function agentOf(ctx: Ctx, db: Db, connection: ConnectionOptions, chats: 
   const watchQueue = queueOf(WATCH, connection);
   const lookQueue = queueOf(LOOK, connection);
   const app = appFeaturesOf(ctx, indexQueue);
-  const features = featuresOf(db, agentQueue, t3Of(ctx), {
+  const features = featuresOf(db, agentQueue, ctx.t3.client(), {
     models: ctx.paths.modelSettings,
     agent: ctx.paths.settings,
     notes: ctx.paths.modelTiers,
@@ -157,7 +155,7 @@ export function agentOf(ctx: Ctx, db: Db, connection: ConnectionOptions, chats: 
       return r.ok ? r.text : '';
     },
     rung: (prompt, rung) => askRung((p, tier, effort) => triage(ctx, p, tier, effort), prompt, rung),
-    modelSettings: () => modelSettingsOf(ctx),
+    modelSettings: () => ctx.t3.modelSettings(),
     pollMs: 5000,
     pickupS: PICKUP_S,
     companionWaitS: 3 * 3600,

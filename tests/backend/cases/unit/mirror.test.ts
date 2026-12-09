@@ -28,7 +28,7 @@ import * as publish from '#backend/src/entry/companion/publish.ts';
 import * as routing from '#backend/src/companion/routing.ts';
 import type { Json, Task } from '#backend/src/companion/shapes.ts';
 import { keyOf } from '#backend/src/companion/state.ts';
-import * as t3 from '#backend/src/companion/t3.ts';
+import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import * as tasks from '#backend/src/companion/tasks.ts';
 import { agentSends } from '../../support/companion/helpers-decisions.ts';
 import { knowPeople } from '../../support/companion/helpers-routing.ts';

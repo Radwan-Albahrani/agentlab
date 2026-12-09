@@ -13,7 +13,7 @@ import * as outbox from '#backend/src/companion/outbox.ts';
 import * as prompts from '#backend/src/companion/prompts.ts';
 import type { Json, Task } from '#backend/src/companion/shapes.ts';
 import { key, state, taskIn } from '#backend/src/companion/state.ts';
-import * as t3 from '#backend/src/companion/t3.ts';
+import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import * as tasks from '#backend/src/companion/tasks.ts';
 import { agentSends, aTask, snapshot } from '../../support/companion/helpers-tasks.ts';
 

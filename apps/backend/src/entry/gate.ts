@@ -2,7 +2,7 @@
 import { initWideEvents, logger, type Logger } from '@agentlab/platform/log';
 import { Effect, Layer } from 'effect';
 import type { FastifyInstance } from 'fastify';
-import { askBrowserSession, PairingClient, type BrowserSession } from '../features/pairing/gate/index.ts';
+import { askBrowserSession, PairingClient, type BrowserSession } from '../features/pairing/index.ts';
 import {
   AccessKeys,
   askDone,

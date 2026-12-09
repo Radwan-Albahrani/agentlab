@@ -38,7 +38,7 @@ import type { Db } from '../../../../utils/database.ts';
 import type { Services } from '../layer.ts';
 import type { ToDocket } from '../../../agent-link/index.ts';
 import type { Lane } from './owed.ts';
-import type { Chats } from '../../../../accounts/utils/chats.ts';
+import type { Chats } from '../../../chats/index.ts';
 import type { Workspace } from '../../../workspace/index.ts';
 import { reviewBrief } from '../../../reviews/index.ts';
 

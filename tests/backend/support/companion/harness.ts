@@ -14,7 +14,7 @@ import * as jobs from '#backend/src/companion/jobs.ts';
 import * as machine from '#backend/src/companion/machine.ts';
 import { settled } from '#backend/src/companion/later.ts';
 import { key, reload, save, state } from '#backend/src/companion/state.ts';
-import * as t3 from '#backend/src/companion/t3.ts';
+import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import type { Action, Json, Message, Outcome, Task } from '#backend/src/companion/shapes.ts';
 import { FakeSlack, FakeUserClient } from '@agentlab/platform/chat/slack/fake';
 import { channelContext } from '#backend/src/features/channels/utils/companion-context.ts';

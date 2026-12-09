@@ -1,6 +1,6 @@
 // runs.db's tables, each from the feature that owns it (src/db/schema.ts holds those of features still to move).
 export * from './schema.ts';
-export { CHAT_PURPOSES, chats, type Chat } from '../../features/chats/accounts/index.ts';
+export { CHAT_PURPOSES, chats, type Chat } from '../../features/chats/index.ts';
 export { effects, runs } from '../../features/runs/accounts/index.ts';
 export { mentions } from '../../features/mentions/accounts/index.ts';
 export { handovers } from '../../features/reviews/index.ts';

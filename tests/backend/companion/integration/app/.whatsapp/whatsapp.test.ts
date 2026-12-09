@@ -38,7 +38,7 @@ import * as machine from '#backend/src/companion/machine.ts';
 import * as notices from '#backend/src/companion/notices.ts';
 import * as publish from '#backend/src/entry/companion/publish.ts';
 import { state } from '#backend/src/companion/state.ts';
-import * as t3 from '#backend/src/companion/t3.ts';
+import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import * as tasks from '#backend/src/companion/tasks.ts';
 import { say as when } from '@agentlab/platform/chat/when';
 import { FRIEND, GROUP, OWNER, OWNER_LID, event, payload, signature } from '@agentlab/platform/chat/whatsapp/fake';

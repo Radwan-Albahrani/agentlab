@@ -29,7 +29,7 @@ import * as routing from '#backend/src/companion/routing.ts';
 import type { DecisionRow } from '@agentlab/platform/companion';
 import type { Json, Task } from '#backend/src/companion/shapes.ts';
 import { key, keyOf, newTask, state } from '#backend/src/companion/state.ts';
-import * as t3 from '#backend/src/companion/t3.ts';
+import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import * as tasks from '#backend/src/companion/tasks.ts';
 import { agentSends, errand, toAlex, type Errand } from '../../support/companion/helpers-decisions.ts';
 

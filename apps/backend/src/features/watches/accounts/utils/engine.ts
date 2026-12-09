@@ -22,7 +22,7 @@ import { prRef, prUrl as prLink } from '@agentlab/core/pull-rules';
 import { connectors } from '../../../connectors/index.ts';
 import type { Ctx } from '../../../../entry/accounts/ctx.ts';
 import { handovers, watchChecks, watchClaims, watches, watchHits } from '../../../../accounts/db/index.ts';
-import type { Chats } from '../../../../accounts/utils/chats.ts';
+import type { Chats } from '../../../chats/index.ts';
 import { pulls, records, viewed } from '../../../../accounts/utils/github.ts';
 import { handoverOver, moveHandover } from '../../../reviews/index.ts';
 import type { Workspace } from '../../../workspace/index.ts';

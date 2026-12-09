@@ -8,7 +8,7 @@ import * as main from '#backend/src/entry/companion.ts';
 import * as reviews from '#backend/src/companion/reviews.ts';
 import type { Task } from '#backend/src/companion/shapes.ts';
 import { newTask, state } from '#backend/src/companion/state.ts';
-import * as t3 from '#backend/src/companion/t3.ts';
+import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import * as tasks from '#backend/src/companion/tasks.ts';
 import { aSnapshot } from '../../support/companion/helpers-tasks.ts';
 

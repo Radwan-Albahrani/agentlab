@@ -16,7 +16,7 @@ import * as outbox from '#backend/src/companion/outbox.ts';
 import * as requests from '#backend/src/companion/requests.ts';
 import type { Json, Outcome, Task } from '#backend/src/companion/shapes.ts';
 import { state } from '#backend/src/companion/state.ts';
-import * as t3 from '#backend/src/companion/t3.ts';
+import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { FakeStore, FakeTelegram, group, message } from '@agentlab/platform/chat/telegram/fake';
 import { ROOT } from '../../../../support/companion/env.ts';
 import { claudeView } from '../../../../../support/t3-models.ts';

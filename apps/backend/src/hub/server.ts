@@ -15,7 +15,7 @@ import { requestHost, type View } from '../features/agents/index.ts';
 import { resolveRoute, type Ctx } from '../features/display/index.ts';
 import { notifyDocket } from '../features/inbox/index.ts';
 import { changes } from '../features/overview/index.ts';
-import { OPEN_T3, openT3, type Opened } from '../features/pairing/hub/index.ts';
+import { OPEN_T3, openT3, type Opened } from '../features/pairing/index.ts';
 import type { Hub } from '../entry/hub/hub.ts';
 import { relayRoutes } from './relay.ts';
 import { Forbidden, NotFound, type Json } from './routes.ts';

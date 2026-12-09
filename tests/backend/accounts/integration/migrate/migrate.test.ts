@@ -5,11 +5,10 @@ import { dirname, join } from 'node:path';
 import type { Queue } from 'bullmq';
 import { connection, obliterateAll, queueOf } from '@agentlab/platform/queue';
 import * as companions from '#backend/src/features/companions/utils/records.ts';
-import { owns } from '#backend/src/accounts/bridge.ts';
+import { owns } from '#backend/src/features/chats/index.ts';
 import { chats, waits } from '#backend/src/accounts/db/index.ts';
 import { featuresOf } from '#backend/src/accounts/layers.ts';
 import * as migrate from '#backend/src/accounts/migrate.ts';
-import { t3Of } from '#backend/src/accounts/t3.ts';
 import { MIGRATIONS, openDatabase, type Db } from '#backend/src/utils/database.ts';
 import { AGENT } from '#backend/src/utils/queue.ts';
 import { dig, testCtx, type TestCtx } from '../../../../support/accounts/agent.ts';
@@ -61,7 +60,7 @@ function runsDb(ctx: TestCtx): Db {
   return db;
 }
 
-const waitsOf = (ctx: TestCtx, db: Db, queue: Queue) => featuresOf(db, queue, t3Of(ctx)).waits;
+const waitsOf = (ctx: TestCtx, db: Db, queue: Queue) => featuresOf(db, queue, ctx.t3.client()).waits;
 
 describe('the resumer', () => {
   let queue: Queue;
@@ -247,7 +246,7 @@ describe('the chats companion bots started before the bridge kept them', () => {
       ['mcp:old', 'leafy', null, NOW * 1000],
       ['mcp:sages', null, sage.id, 1],
     ]);
-    const b = { ctx, features: featuresOf(db, {} as Queue, t3Of(ctx)) };
+    const b = { ctx, features: featuresOf(db, {} as Queue, ctx.t3.client()) };
     expect([owns(b, 'leafy', 'mcp:old'), owns(b, 'sage', 'mcp:old'), owns(b, 'leafy', 'mcp:x')]).toEqual([
       true,
       false,

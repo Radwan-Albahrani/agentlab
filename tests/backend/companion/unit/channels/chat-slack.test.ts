@@ -32,7 +32,7 @@ import * as publish from '#backend/src/entry/companion/publish.ts';
 import * as requests from '#backend/src/companion/requests.ts';
 import * as routing from '#backend/src/companion/routing.ts';
 import type { Json, Message, Task } from '#backend/src/companion/shapes.ts';
-import * as t3 from '#backend/src/companion/t3.ts';
+import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import * as tasks from '#backend/src/companion/tasks.ts';
 import { knowPeople } from '../../../support/companion/helpers-routing.ts';
 

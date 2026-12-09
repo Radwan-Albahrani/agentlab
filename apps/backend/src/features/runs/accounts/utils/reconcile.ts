@@ -16,7 +16,7 @@ import { endedBy } from '@agentlab/t3';
 import { RunsRepository } from '../repository.ts';
 import { readJsonLoose } from '@agentlab/platform/files';
 import { isRecord } from '@agentlab/platform/utils/json';
-import { seen } from '../../../../accounts/utils/chats.ts';
+import { seen } from '../../../../utils/chat-runs.ts';
 import { handoverOver, ReviewsService } from '../../../reviews/index.ts';
 import {
   chatOf,

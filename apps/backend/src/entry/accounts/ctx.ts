@@ -1,10 +1,26 @@
 // What every part of the Accounts app works with: the agent's identity and files, the commands it runs and the
 // sign-in sessions. The accounts entry builds the real one; tests build theirs with fakes.
+import type { Cli, T3Client } from '@agentlab/t3';
+import type * as auth from '@agentlab/t3/auth';
+import type { parse as limitOf } from '@agentlab/t3/db/limits';
+import type { ModelSettings } from '@agentlab/core/models';
 import { Context } from 'effect';
 import type { Logger } from '@agentlab/platform/log';
 import type { Logins } from '../../features/sign-ins/index.ts';
 import type { AgentEnv, Paths } from './env.ts';
 import type { Shell } from '../../utils/shell.ts';
+
+// This agent's T3 as the Accounts app reaches it. The accounts entry makes it (entry/accounts/t3.ts) and is the one
+// place @agentlab/t3 is imported, so a feature the hub, the gate or the companion also loads never imports it. Each
+// call looks at the app's paths and shell as they are now, so a test that moves T3 is followed.
+export interface T3Access {
+  client: () => T3Client;
+  cli: () => Cli; // T3's CLI in the agent, for the pairing in `auth`
+  userdata: () => string;
+  auth: typeof auth;
+  limit: typeof limitOf; // a usage limit in T3's words: whether it is one, and when it resets
+  modelSettings: () => ModelSettings; // the owner's model settings for this agent
+}
 
 export interface Ctx {
   env: AgentEnv;
@@ -12,6 +28,7 @@ export interface Ctx {
   sh: Shell;
   logins: Logins;
   log: Logger;
+  t3: T3Access;
   now(): number; // epoch seconds
   fetch: (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 }

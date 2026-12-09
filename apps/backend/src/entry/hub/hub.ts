@@ -20,7 +20,7 @@ import {
 } from '../../features/routing-rules/index.ts';
 import type { Env } from './env.ts';
 import type { DisplayApi } from '../../features/display/index.ts';
-import { cancelledRuns, T3Activity } from '../../features/chats/hub/index.ts';
+import { cancelledRuns, T3Activity, type T3ActivityApi } from '../../features/chats/index.ts';
 import type { InboxApi } from '../../features/inbox/index.ts';
 import type { Background } from '../../features/jobs/hub/index.ts';
 import { Bark, WebPush, type PushApi, type SentApi, type Watcher } from '../../features/push/index.ts';
@@ -57,7 +57,7 @@ export interface Hub {
   readonly sent: SentApi; // what was already sent, so a restart sends nothing twice: hub.db
   readonly bark: Bark;
   readonly webpush: WebPush;
-  readonly t3: T3Activity;
+  readonly t3: T3ActivityApi;
   readonly background: Background;
   readonly companionApi: CompanionApi;
   readonly channels: ChannelsApi;
@@ -147,10 +147,16 @@ export function makeHub(env: Env, parts: Parts): Hub {
     ...features,
     bark: new Bark(env.barkUrl, parts.fetch),
     webpush: new WebPush(env.data),
-    t3: new T3Activity(
-      (id) => agents.t3Activity(id),
-      async (id) => cancelledRuns((await agents.get(id, 'nudges', {})).nudges),
-      (id, ask) => agents.t3Watch(id, ask),
+    t3: Effect.runSync(
+      Effect.service(T3Activity).pipe(
+        Effect.provide(
+          T3Activity.layer(
+            (id) => agents.t3Activity(id),
+            async (id) => cancelledRuns((await agents.get(id, 'nudges', {})).nudges),
+            (id, ask) => agents.t3Watch(id, ask),
+          ),
+        ),
+      ),
     ),
     background: parts.background,
     companionApi: new CompanionApi(

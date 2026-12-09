@@ -9,7 +9,6 @@ import { T3, type T3Client } from '@agentlab/t3';
 import type { PipelineDeps } from './utils/pipeline.ts';
 import type { ToDocket } from '../../agent-link/index.ts';
 import type { Lane } from './utils/owed.ts';
-import { t3Of } from '../../../accounts/t3.ts';
 import { Database, type Db } from '../../../utils/database.ts';
 import { ReviewsService } from '../../reviews/index.ts';
 import { RunsRepository } from './repository.ts';
@@ -103,7 +102,7 @@ export function liveT3(c: T3Client): T3Client {
 export function liveLayer(d: PipelineDeps): Layer.Layer<Services> {
   return Layer.mergeAll(
     Layer.succeed(Deps, d),
-    Layer.succeed(T3, liveT3(t3Of(d.ctx))),
+    Layer.succeed(T3, liveT3(d.ctx.t3.client())),
     Layer.succeed(Link, {
       report: (input) => linkCall(d, 'report', (client) => client.report(input)).pipe(Effect.asVoid),
       split: (input) => linkCall(d, 'split', (client) => client.split(input)),

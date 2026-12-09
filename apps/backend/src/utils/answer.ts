@@ -1,6 +1,5 @@
-// How a route answers: a feature's operation as one wide event with its refusals told to the person, a refusal's own
-// class, and a T3 failure as its caller hears it.
-import type { CallError } from '@agentlab/core';
+// How a route answers: a feature's operation as one wide event with its refusals told to the person, and a refusal's
+// own class.
 import { refuse } from '@agentlab/platform/rpc/fastify';
 import { Effect } from 'effect';
 import { withLogger, type EvlogLogger } from 'evlog/effect';
@@ -16,12 +15,6 @@ interface Refused {
 
 interface Tagged extends Refused {
   readonly _tag: string;
-}
-
-// A T3 failure by what a caller tells apart: @agentlab/t3's T3Unreachable and T3Refused (only accounts reaches T3).
-interface T3Failure {
-  readonly _tag: string;
-  readonly why: string;
 }
 
 // Runs `work` as the wide event `action`: its value, or the failure it ended with.
@@ -59,10 +52,4 @@ export async function answeredWith<A, E extends Tagged>(
   const out = await ran(action, work);
   if (out.ok) return out.value;
   throw refuse(statuses[out.e._tag as E['_tag']], out.e.message);
-}
-
-// T3 refused (409), timed out (504) or could not be reached (502), in T3's words.
-export function answerOf(error: T3Failure): CallError {
-  if (error.why.endsWith('t3 timed out')) return refuse(504, 't3 timed out');
-  return refuse(error._tag === 'T3Refused' ? 409 : 502, error.why.slice(0, 400));
 }

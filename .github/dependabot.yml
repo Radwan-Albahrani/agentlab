@@ -7,31 +7,31 @@ updates:
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
     commit-message: { prefix: ci }
-    groups: { actions: { patterns: ["*"] } }
+    groups: { actions: { patterns: ['*'] } }
 
   # the web app's pins (a member of the one workspace and its bun.lock); the host's deps-upgrade job moves the rest
   - package-ecosystem: bun
     directory: /apps/web
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
-    commit-message: { prefix: "chore(deps)" }
+    commit-message: { prefix: 'chore(deps)' }
     # ui-sdk moves with liquid-glass-ui, which pins it: a kit release brings it, never the hub alone
-    ignore: [{ dependency-name: "@ui-sdk/*" }]
+    ignore: [{ dependency-name: '@ui-sdk/*' }]
     # majors (React, the router, TypeScript, Vite…) change code, so each comes as its own pull request instead of
     # failing the whole weekly group
-    groups: { web: { patterns: ["*"], update-types: [minor, patch] } }
+    groups: { web: { patterns: ['*'], update-types: [minor, patch] } }
 
   - package-ecosystem: docker
     directories: [/image, /apps/backend/docker]
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
-    commit-message: { prefix: "chore(deps)" }
-    groups: { images: { patterns: ["*"] } }
+    commit-message: { prefix: 'chore(deps)' }
+    groups: { images: { patterns: ['*'] } }
 
   # Valkey is built on the oldest glibc agentlab supports, so one binary runs on every host: ubuntu stays 22.04
   - package-ecosystem: docker
     directory: /host/valkey
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
-    commit-message: { prefix: "chore(deps)" }
+    commit-message: { prefix: 'chore(deps)' }
     ignore: [{ dependency-name: ubuntu }]

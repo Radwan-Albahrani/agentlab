@@ -19,7 +19,7 @@ import * as reviews from '#backend/src/companion/reviews.ts';
 import * as routing from '#backend/src/companion/routing.ts';
 import type { Json, Task } from '#backend/src/companion/shapes.ts';
 import { key, state } from '#backend/src/companion/state.ts';
-import * as t3 from '#backend/src/companion/t3.ts';
+import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import * as tasks from '#backend/src/companion/tasks.ts';
 import { agentSends, knowName } from '../../support/companion/helpers-decisions.ts';
 

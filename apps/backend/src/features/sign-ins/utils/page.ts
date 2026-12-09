@@ -5,7 +5,7 @@ import type { Ctx } from '../../../entry/accounts/ctx.ts';
 import { envfile } from '../../agent-settings/index.ts';
 import { status as codeIndexStatus } from '../../code-index/index.ts';
 import { codemode, connectors } from '../../connectors/index.ts';
-import { pairing } from '../../pairing/accounts/index.ts';
+import { pairing } from '../../pairing/index.ts';
 import { browserUp } from '../../../utils/browser.ts';
 import { takeFlash } from './flash.ts';
 import * as onboarding from './onboarding.ts';

@@ -33,7 +33,7 @@ import * as jobs from './jobs.ts';
 import { later } from './later.ts';
 import * as machine from './machine.ts';
 import * as notices from './notices.ts';
-import * as projects from './projects.ts';
+import { bridgeClient as t3, projects } from '../features/chats/index.ts';
 import * as prompts from './prompts.ts';
 import { App, GitHubError, type GitHub } from './reviewer/github.ts';
 import * as brief from './reviewer/prompt.ts';
@@ -55,7 +55,6 @@ import {
   type Task,
 } from './shapes.ts';
 import { key, keyOf, newTask, reviewOf, save, state, taskChat } from './state.ts';
-import * as t3 from './t3.ts';
 import * as tasks from './tasks.ts';
 import { firstSentence, noEmoji } from '@agentlab/platform/chat/text';
 import { isRecord, pyStr as str } from '@agentlab/platform/utils/json';

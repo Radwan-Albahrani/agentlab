@@ -3,7 +3,7 @@
 import { Context, Effect, Layer } from 'effect';
 import { set } from 'evlog/effect';
 import { wide } from '@agentlab/platform/log/wide';
-import { PairingClient } from '../pairing/gate/index.ts';
+import { PairingClient } from '../pairing/index.ts';
 import { ConfigService } from './config.service.ts';
 import { step, type FlowState } from './machine.ts';
 import { OidcService, CALLBACK, cleared, LOGOUT, PENDING, SESSION } from './oidc.service.ts';

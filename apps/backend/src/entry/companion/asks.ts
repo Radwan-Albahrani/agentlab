@@ -15,12 +15,11 @@ import * as jobs from '../../companion/jobs.ts';
 import * as machine from '../../companion/machine.ts';
 import * as notices from '../../companion/notices.ts';
 import { polls } from '../../features/posts/index.ts';
-import * as projects from '../../companion/projects.ts';
+import { bridgeClient as t3, projects } from '../../features/chats/index.ts';
 import * as prompts from '../../companion/prompts.ts';
 import * as publish from './publish.ts';
 import * as reviews from '../../companion/reviews.ts';
 import { key, newTask, state, taskChat, taskName } from '../../companion/state.ts';
-import * as t3 from '../../companion/t3.ts';
 import * as tasks from '../../companion/tasks.ts';
 import { firstSentence, quote } from '@agentlab/platform/chat/text';
 

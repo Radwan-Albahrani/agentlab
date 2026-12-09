@@ -10,7 +10,7 @@ import { eq } from 'drizzle-orm';
 import { buttonOf, signApproval } from '@agentlab/platform/auth/approval';
 import { ReleasedError } from '@agentlab/platform/queue';
 import { handovers, watchHits, watchReads, watchRepos, watchTools } from '#backend/src/accounts/db/index.ts';
-import type { Chats } from '#backend/src/accounts/utils/chats.ts';
+import type { Chats } from '#backend/src/features/chats/index.ts';
 import { MIGRATIONS, openDatabase } from '#backend/src/utils/database.ts';
 import { testCtx, within, type TestCtx } from '../../../../support/accounts/agent.ts';
 import {

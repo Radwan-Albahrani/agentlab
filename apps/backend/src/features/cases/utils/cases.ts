@@ -26,7 +26,7 @@ import type {
   ThreadMessage,
 } from '../../../companion/shapes.ts';
 import { keyOf, save, state } from '../../../companion/state.ts';
-import * as t3 from '../../../companion/t3.ts';
+import { bridgeClient as t3 } from '../../chats/index.ts';
 import { firstSentence, noEmoji, quote } from '@agentlab/platform/chat/text';
 import { pyStr as str } from '@agentlab/platform/utils/json';
 import { say } from '@agentlab/platform/chat/when';

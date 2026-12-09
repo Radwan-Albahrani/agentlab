@@ -21,7 +21,7 @@ import * as outbox from '#backend/src/companion/outbox.ts';
 import * as reviews from '#backend/src/companion/reviews.ts';
 import type { Json, Task } from '#backend/src/companion/shapes.ts';
 import { state } from '#backend/src/companion/state.ts';
-import * as t3 from '#backend/src/companion/t3.ts';
+import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { FakeGitHub, REPO } from '../../../../support/companion/fakes/github.ts';
 import { BOT_ID, FRIEND, STRANGER, apiError, user } from '@agentlab/platform/chat/discord/fake';
 import { holdReviews, type ReviewQueue } from '../../../../support/companion/helpers-reviews.ts';

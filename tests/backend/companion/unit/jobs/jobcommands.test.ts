@@ -7,7 +7,7 @@ import { useSlack } from '#backend/src/features/channels/index.ts';
 import * as jobCommands from '#backend/src/companion/jobcommands.ts';
 import * as routing from '#backend/src/companion/routing.ts';
 import type { Json } from '#backend/src/companion/shapes.ts';
-import * as t3 from '#backend/src/companion/t3.ts';
+import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import * as tasks from '#backend/src/companion/tasks.ts';
 import { knowPeople } from '../../../support/companion/helpers-routing.ts';
 

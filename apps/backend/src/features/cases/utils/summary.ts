@@ -9,7 +9,7 @@ import * as machine from '../../../companion/machine.ts';
 import * as prompts from '../../../companion/prompts.ts';
 import type { Task } from '../../../companion/shapes.ts';
 import { keyOf, save } from '../../../companion/state.ts';
-import * as t3 from '../../../companion/t3.ts';
+import { bridgeClient as t3 } from '../../chats/index.ts';
 import { say } from '@agentlab/platform/chat/when';
 
 export const SUMMARY_AT = 25;

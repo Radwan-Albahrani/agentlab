@@ -9,7 +9,7 @@ import type { Action as ChatAction, Button } from '@agentlab/platform/chat';
 import * as buttons from './buttons.ts';
 import { chat } from '../features/channels/index.ts';
 import { ID, log } from '../entry/companion/config.ts';
-import * as t3 from './t3.ts';
+import { bridgeClient as t3 } from '../features/chats/index.ts';
 import { errorText } from '@agentlab/platform/utils/text';
 
 export const NOTICES_EVERY = 20; // seconds between looks for the agent's watch notices

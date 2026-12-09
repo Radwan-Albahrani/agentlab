@@ -24,7 +24,7 @@ import * as ledger from '#backend/src/companion/ledger.ts';
 import * as polls from '#backend/src/features/posts/utils/polls.ts';
 import type { Item, Json, Poll, Task } from '#backend/src/companion/shapes.ts';
 import { keyOf, state } from '#backend/src/companion/state.ts';
-import * as t3 from '#backend/src/companion/t3.ts';
+import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { apiError, callback, group, message, priv, user } from '@agentlab/platform/chat/telegram/fake';
 
 beforeEach(fresh);

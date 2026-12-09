@@ -4,7 +4,7 @@ import { stamp } from '@agentlab/t3/db';
 import * as machine from '#backend/src/companion/machine.ts';
 import type { Outcome, Task } from '#backend/src/companion/shapes.ts';
 import { key, state } from '#backend/src/companion/state.ts';
-import type * as t3 from '#backend/src/companion/t3.ts';
+import type { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { OWNER, ROUTE } from './harness.ts';
 
 export { agentSends, errand, receipts, toAlex } from './helpers-decisions.ts';

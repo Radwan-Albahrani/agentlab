@@ -38,7 +38,7 @@ import * as publish from './companion/publish.ts';
 import * as requests from '../companion/requests.ts';
 import * as reviews from '../companion/reviews.ts';
 import { save, state } from '../companion/state.ts';
-import * as t3 from '../companion/t3.ts';
+import { bridgeClient as t3 } from '../features/chats/index.ts';
 import * as tasks from '../companion/tasks.ts';
 import * as watches from '../companion/watches.ts';
 import { wire } from '../companion/wiring.ts';

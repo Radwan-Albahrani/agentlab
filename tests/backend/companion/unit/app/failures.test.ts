@@ -15,7 +15,7 @@ import { away, guarded, later, settled, whenReachable } from '#backend/src/compa
 import { Pass } from '#backend/src/entry/companion.ts';
 import * as requests from '#backend/src/companion/requests.ts';
 import type { Json } from '#backend/src/companion/shapes.ts';
-import * as t3 from '#backend/src/companion/t3.ts';
+import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 
 beforeEach(async () => {
   await fresh();

@@ -31,7 +31,7 @@ import * as publish from '#backend/src/entry/companion/publish.ts';
 import * as requests from '#backend/src/companion/requests.ts';
 import type { Task } from '#backend/src/companion/shapes.ts';
 import { state } from '#backend/src/companion/state.ts';
-import * as t3 from '#backend/src/companion/t3.ts';
+import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import * as tasks from '#backend/src/companion/tasks.ts';
 import { BOT_ID, FRIEND, GENERAL, OWNER_ID, STRANGER, apiError } from '@agentlab/platform/chat/discord/fake';
 

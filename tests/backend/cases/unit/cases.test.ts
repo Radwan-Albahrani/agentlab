@@ -25,7 +25,7 @@ import * as routing from '#backend/src/companion/routing.ts';
 import type { ItemKind, ItemState } from '@agentlab/core/companion-model';
 import type { Json, Message, Place, Task, TurnBy } from '#backend/src/companion/shapes.ts';
 import { newTask } from '#backend/src/companion/state.ts';
-import * as t3 from '#backend/src/companion/t3.ts';
+import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import * as tasks from '#backend/src/companion/tasks.ts';
 import { agentSends, receipts } from '../../support/companion/helpers-decisions.ts';
 import { knowPeople } from '../../support/companion/helpers-routing.ts';

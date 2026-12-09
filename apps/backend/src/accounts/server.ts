@@ -11,15 +11,16 @@ import { refuse, serve, useContracts } from '@agentlab/platform/rpc/fastify';
 import { serveJobs } from '@agentlab/platform/queue/fastify';
 import type { Agent } from './agent.ts';
 import { tellCompanions } from './agent.ts';
-import { companionOf, serveBridge } from './bridge.ts';
+import { BridgeController, companionOf, Runtime, RuntimeController, type Run } from '../features/chats/index.ts';
 import { keyMatches } from '../features/agent-link/index.ts';
 import { CompanionInvalid, records as companions } from '../features/companions/index.ts';
 import { publicUrl } from '../features/agent-settings/index.ts';
 import { browserUp } from '../utils/browser.ts';
-import { DEFS } from '../entry/accounts/queue.ts';
+import { DEFS, release } from '../entry/accounts/queue.ts';
+import { add } from '@agentlab/platform/queue';
 import { toMs } from '@agentlab/platform/utils/time';
-import { Runtime, RuntimeController, type Run } from '../features/runtime/index.ts';
-import { WATCH_DEFS, serveWatchOwner } from '../features/watches/accounts/index.ts';
+import { loginChangedAt } from '../features/sign-ins/index.ts';
+import { WATCH_DEFS, serveWatchBridge, serveWatchOwner } from '../features/watches/accounts/index.ts';
 
 const NO_BROWSER =
   '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
@@ -87,7 +88,18 @@ export async function server(a: Agent): Promise<FastifyInstance> {
     serveJobs(jobs, [a.agentQueue, a.docketQueue, a.indexQueue, a.watchQueue, a.lookQueue], [...DEFS, ...WATCH_DEFS]);
     done();
   });
-  serveBridge(app, { ctx, features: a.features, agentQueue: a.agentQueue, watch: a.watch, run });
+  BridgeController.serve(app, {
+    ctx,
+    features: a.features,
+    releasing: async (thread) => {
+      await add(a.agentQueue, release, { thread }, { jobId: `release-${thread.replaceAll(':', '_')}` });
+    },
+    changedAt: () => loginChangedAt(ctx),
+    also: (scope, caller) => {
+      serveWatchBridge(scope, a.watch, caller);
+    },
+    run,
+  });
   await a.app.linkEndpoint.routes(app, a.link);
   return app;
 }
