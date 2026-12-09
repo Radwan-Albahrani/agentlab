@@ -77,7 +77,9 @@ export function move(s: Store, id: string, event: WatchEvent): WatchState {
   if (!row) throw new Error(`no watch ${id}`);
   const next = moveWatch(snapshotOf(row), event);
   const state = watchState(next);
-  s.db.update(watches).set({ state, context: next.context, updated: s.ctx.now() }).where(eq(watches.id, id)).run();
+  const left = row.state === 'needs_you' && state !== 'needs_you';
+  const context = left ? { ...next.context, resumedAt: s.ctx.now() } : next.context;
+  s.db.update(watches).set({ state, context, updated: s.ctx.now() }).where(eq(watches.id, id)).run();
   return state;
 }
 

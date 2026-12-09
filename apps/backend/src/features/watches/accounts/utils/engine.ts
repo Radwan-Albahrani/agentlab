@@ -898,9 +898,13 @@ async function askAgain(d: WatchDeps, w: store.WatchRow): Promise<boolean> {
   return true;
 }
 
-// A check that didn't come back: MISSED_MAX in a row hold the watch on the owner.
+// A check that didn't come back: MISSED_MAX in a row, started since the watch last left needs_you, hold it on the owner.
 async function missed(d: WatchDeps, id: string, detail: string): Promise<void> {
-  const last = store.checksOf(d, id).slice(-MISSED_MAX);
+  const since = must(d, id).context.resumedAt;
+  const last = store
+    .checksOf(d, id)
+    .filter((r) => r.at > since)
+    .slice(-MISSED_MAX);
   if (last.length === MISSED_MAX && last.every((r) => r.state === 'missed')) {
     const why = `the last ${MISSED_MAX} checks didn’t come back: ${detail}`;
     if (store.moveIf(d, id, { type: 'failed', detail: why }))

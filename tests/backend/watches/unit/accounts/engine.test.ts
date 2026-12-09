@@ -1152,6 +1152,45 @@ describe('the checks', () => {
     );
   });
 
+  describe('the missed streak starts over when the owner takes the watch off hold', () => {
+    let seen = 0;
+    const miss = async (id: string) => {
+      rig.t3.requests = [{ requestId: `miss-${++seen}`, kind: 'command', tool: 'Bash' }];
+      await checked(id);
+    };
+    const held = (id: string) => [state(id), row(id).context.need?.kind];
+
+    test('after a Retry one miss does not hold it again, and three new ones do', async () => {
+      const id = await released();
+      await miss(id);
+      await miss(id);
+      await miss(id);
+      expect(held(id)).toEqual(['needs_you', 'error']);
+      await engine.act(rig.d, { id, action: 'retry', by: 'the owner' });
+      await miss(id);
+      expect(held(id)).toEqual(['watching', undefined]);
+      await miss(id);
+      expect(state(id)).toBe('watching');
+      await miss(id);
+      expect(held(id)).toEqual(['needs_you', 'error']);
+    });
+
+    test('after an Allow one miss does not hold it, and three new ones do', async () => {
+      const id = await released();
+      await miss(id);
+      await miss(id);
+      store.move(rig.d, id, { type: 'reconfirm' });
+      await engine.act(rig.d, { id, action: 'confirm', by: 'the owner', approval: signed(id, 'confirm') });
+      expect(state(id)).toBe('watching');
+      await miss(id);
+      expect(state(id)).toBe('watching');
+      await miss(id);
+      expect(state(id)).toBe('watching');
+      await miss(id);
+      expect(held(id)).toEqual(['needs_you', 'error']);
+    });
+  });
+
   test('a check out of tries is missed; one still running when its job dies never blocks the next', async () => {
     const id = await released();
     rig.t3.requests = [{ requestId: 'a', kind: 'command', tool: 'mcp__logs__query_logs' }];

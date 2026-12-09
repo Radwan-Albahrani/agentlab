@@ -41,6 +41,7 @@ export interface WatchContext {
   reported: number; // hits past the wake cap: reported with no model
   windowOver: boolean; // the window ended while a wake or fix ran
   rollbackAt: number; // production runs a deploy without the PR since then; 0 when it runs the PR
+  resumedAt: number; // epoch s the watch last left needs_you, 0 if never; missed checks before it are not counted
   why: string; // why it stopped, expired or is done
 }
 
@@ -176,6 +177,7 @@ export const watchMachine = setup({
     reported: 0,
     windowOver: false,
     rollbackAt: 0,
+    resumedAt: 0,
     why: '',
   }),
   states: {
@@ -358,7 +360,8 @@ export function freshWatch(hours: number): WatchSnapshot {
 }
 
 export function restoreWatch(state: WatchState, context: WatchContext): WatchSnapshot {
-  return watchMachine.resolveState({ value: state, context });
+  // rows saved before resumedAt existed lack it
+  return watchMachine.resolveState({ value: state, context: { ...context, resumedAt: context.resumedAt || 0 } });
 }
 
 export function watchState(snapshot: WatchSnapshot): WatchState {
