@@ -877,6 +877,28 @@ describe('the checks', () => {
     expect([rig.t3.responded.at(-1)?.decision, store.checksOf(rig.d, id).at(-1)?.state]).toEqual(['accept', 'done']);
   });
 
+  test('a request T3 still lists after taking it is answered once, and the check comes back', async () => {
+    const id = await released();
+    const ask = { requestId: 'r1', kind: 'command', tool: 'mcp__logs__query_logs' };
+    rig.t3.requests = [ask, { requestId: 'r2', kind: 'command', tool: 'mcp__logs__query_logs' }];
+    const pending = rig.d.t3.pending.bind(rig.d.t3);
+    const respond = rig.d.t3.respond.bind(rig.d.t3);
+    let lag = 2; // T3's read lists the taken r1 for two more passes, and refuses a second answer
+    rig.d.t3.pending = async (thread) => {
+      const now = await pending(thread);
+      return now[0]?.requestId === 'r2' && lag-- > 0 ? [ask, ...now] : now;
+    };
+    rig.d.t3.respond = (thread, requestId, decision) =>
+      rig.t3.responded.some((r) => r.requestId === requestId)
+        ? Promise.reject(new Error(`Runtime request ${requestId} is not pending`))
+        : respond(thread, requestId, decision);
+    await checked(id, verdict('working'));
+    expect([rig.t3.responded.map((r) => r.requestId), store.checksOf(rig.d, id).at(-1)?.state]).toEqual([
+      ['r1', 'r2'],
+      'done',
+    ]);
+  });
+
   test('the gate reads the owner’s Allow again: a read row written into runs.db allows nothing', async () => {
     const id = await released();
     const ask = { requestId: 'r', kind: 'command', tool: 'mcp__logs__query_logs' };
