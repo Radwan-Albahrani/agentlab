@@ -28,7 +28,7 @@ import {
   companionSecrets,
   companionTask,
   companionTasks,
-} from './screens/companion.ts';
+} from '../features/companions/index.ts';
 import { cleanup, config, configs, manage, services, storage } from './screens/system.ts';
 import { asString as str } from '@agentlab/platform/utils/json';
 import { channelAct, channelAdd, channelsPage } from '../features/channels/index.ts';

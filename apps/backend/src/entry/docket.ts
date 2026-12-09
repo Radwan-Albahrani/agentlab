@@ -13,7 +13,7 @@ import { orphans } from '../utils/database.ts';
 import { readEnv, trustOf } from './docket/env.ts';
 import { FileStore } from '../docket/files.ts';
 import { bullJobs, docketQueue, promoteFor, startWorker } from './docket/queue.ts';
-import { Links } from '../features/agent-link/index.ts';
+import { AgentLinks } from '../features/agent-link/index.ts';
 import { LinearSyncService, sdkLinear } from '../features/linear-sync/index.ts';
 import { Mcp } from '../docket/mcp/server.ts';
 import { contextOf, featuresOf } from '../docket/services.ts';
@@ -47,7 +47,7 @@ async function main(): Promise<void> {
   const feed = await runtime.runPromise(Effect.service(ChangesFeed));
   const ctx = await runtime.runPromise(contextOf);
   const mcp = new Mcp(ctx);
-  const links = new Links(ctx, mcp, {
+  const linkLayer = AgentLinks.layer(ctx, mcp, {
     secrets: env.secrets,
     onLive: (agent) => {
       void promoteFor(queue, agent).catch((error: unknown) => {
@@ -55,6 +55,7 @@ async function main(): Promise<void> {
       });
     },
   });
+  const links = Effect.runSync(Effect.service(AgentLinks).pipe(Effect.provide(linkLayer)));
   const linear = { secrets: env.secrets, api: sdkLinear };
   const sync = new LinearSyncService(ctx, linear);
   const worker = startWorker(conn, ctx, workers(ctx, links, sync, env.hub));

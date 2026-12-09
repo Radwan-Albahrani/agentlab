@@ -2,7 +2,7 @@
 // owner and people they gave access give work, anyone else gets one refusal.
 import { cases } from '../features/cases/index.ts';
 import { chat } from '../features/channels/index.ts';
-import { dryRun, feature, isOwner, requestsChannel, setting } from './config.ts';
+import { dryRun, feature, isOwner, requestsChannel, setting } from '../entry/companion/config.ts';
 import * as drafts from './drafts.ts';
 import * as inbox from './inbox.ts';
 import * as jobCommands from './jobcommands.ts';

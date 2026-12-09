@@ -4,9 +4,9 @@ import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { HUB_KEY_FILE } from '@agentlab/core/hub-companion';
-import { build, fromHub } from '#backend/src/companion/api.ts';
-import * as asks from '#backend/src/companion/asks.ts';
-import { SECRETS } from '#backend/src/companion/config.ts';
+import { build, fromHub } from '#backend/src/entry/companion/api.ts';
+import * as asks from '#backend/src/entry/companion/asks.ts';
+import { SECRETS } from '#backend/src/entry/companion/config.ts';
 
 const KEY = join(SECRETS, HUB_KEY_FILE);
 

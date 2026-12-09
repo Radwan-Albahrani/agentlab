@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import type { PollRow } from '@agentlab/platform/companion';
 import * as buttons from '../../../companion/buttons.ts';
 import { chat } from '../../channels/index.ts';
-import { COMP, log } from '../../../companion/config.ts';
+import { COMP, log } from '../../../entry/companion/config.ts';
 import { POLL } from '../../../companion/fsm.ts';
 import type { Action, Button, Json, Poll, PollSpec, Post, Task } from '../../../companion/shapes.ts';
 import { save, state } from '../../../companion/state.ts';

@@ -8,7 +8,7 @@ import { defineJob, handle } from '@agentlab/platform/queue';
 import { stamp } from '@agentlab/platform/utils/time';
 import { DelayedError, type Job } from 'bullmq';
 import { z } from 'zod';
-import { log } from './config.ts';
+import { log } from '../entry/companion/config.ts';
 import * as jobs from './jobs.ts';
 import * as machine from './machine.ts';
 import * as reviews from './reviews.ts';

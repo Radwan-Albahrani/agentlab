@@ -25,7 +25,7 @@ import {
   scheduleStuck,
   stuckRan,
 } from '#backend/src/features/runs/docket/index.ts';
-import { retrying, unreached } from '#backend/src/docket/jobs/calls.ts';
+import { retrying, unreached } from '#backend/src/features/agent-link/utils/calls.ts';
 import { AgentLinkController } from '#backend/src/features/agent-link/index.ts';
 import { Mcp } from '#backend/src/docket/mcp/server.ts';
 import { card } from '#backend/src/docket/shown.ts';

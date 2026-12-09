@@ -10,7 +10,7 @@ import { call, CallError } from '@agentlab/core';
 import { z } from 'zod';
 import { chat, ChannelAway, CHANNEL_CONNECT_S, Connecting, useSlack } from '#backend/src/features/channels/index.ts';
 import { Service, ServiceLink } from '#backend/src/features/channels/utils/link.ts';
-import { AGENT_RESTART_S, log } from '#backend/src/companion/config.ts';
+import { AGENT_RESTART_S, log } from '#backend/src/entry/companion/config.ts';
 import { away, guarded, later, settled, whenReachable } from '#backend/src/companion/later.ts';
 import { Pass } from '#backend/src/entry/companion.ts';
 import * as requests from '#backend/src/companion/requests.ts';
@@ -230,7 +230,7 @@ describe('an agent that restarts', () => {
 test('every call the companion makes to the agent goes through t3.agentClient, the one agent-up state', () => {
   const bypasses: string[] = [];
   for (const file of companionFiles()) {
-    if (['t3.ts', 'config.ts', 'main.ts'].includes(file)) continue; // the state itself, the address, the start-up line
+    if (['t3.ts', 'entry/companion/config.ts', 'main.ts'].includes(file)) continue; // the state itself, the address, the start-up line
     const text = companionSource(file);
     if (/\bBRIDGE\b/.test(text)) bypasses.push(`${file} reads the agent's address`);
     if (/\bclient\(/.test(text)) bypasses.push(`${file} builds a client of its own`);

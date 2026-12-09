@@ -152,16 +152,6 @@ export const reviews = sqliteTable('reviews', {
   detail: text('detail', { mode: 'json' }).$type<Json>(),
 });
 
-// The companion's settings, one row per setting: the one place they are kept (settings.json is a copy of them).
-// version: the change that last wrote it; the newest is the settings' version.
-export const settings = sqliteTable('settings', {
-  key: text('key').primaryKey(),
-  value: text('value', { mode: 'json' }).$type<unknown>().notNull(),
-  version: integer('version').notNull(),
-  updatedMs: integer('updated_ms').notNull(),
-  by: text('by').notNull().default(''),
-});
-
 // One chat app of the companion and its connection: replaced when changed.
 export const channels = sqliteTable('channels', {
   app: text('app').primaryKey(),

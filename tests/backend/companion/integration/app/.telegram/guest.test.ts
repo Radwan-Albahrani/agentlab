@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { connection } from '@agentlab/platform/queue';
 import type { Worker } from 'bullmq';
-import * as config from '#backend/src/companion/config.ts';
+import * as config from '#backend/src/entry/companion/config.ts';
 import { GUEST } from '@agentlab/platform/chat/telegram/machines';
 import * as jobs from '#backend/src/companion/jobs.ts';
 import * as ledger from '#backend/src/companion/ledger.ts';

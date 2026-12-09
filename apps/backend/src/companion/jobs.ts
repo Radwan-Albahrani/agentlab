@@ -4,7 +4,7 @@
 import { add, queueOf, workerOf, type Handler, type JobDef } from '@agentlab/platform/queue';
 import type { ConnectionOptions, Job, JobsOptions, Queue, Worker, WorkerOptions } from 'bullmq';
 import type { z } from 'zod';
-import { log } from './config.ts';
+import { log } from '../entry/companion/config.ts';
 import { touched } from './flush.ts';
 import { away } from './later.ts';
 import { errorText } from '@agentlab/platform/utils/text';

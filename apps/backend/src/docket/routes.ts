@@ -26,7 +26,7 @@ import { moveIssues } from './move.ts';
 import { PeopleController } from '../features/people/index.ts';
 import { pickUp, resumesOf, RunsController } from '../features/runs/docket/index.ts';
 import { boardsView, boardView, closedPage, issueView, toolsView } from './shown.ts';
-import { retrying } from './jobs/calls.ts';
+import { retrying } from '../features/agent-link/index.ts';
 
 export interface RouteDeps {
   trust: () => Trust;

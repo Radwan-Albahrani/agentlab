@@ -12,7 +12,7 @@ import { spyOn } from 'bun:test';
 import { chat } from '#backend/src/features/channels/index.ts';
 import { TelegramTransport } from '@agentlab/platform/chat/telegram/transport';
 import { WhatsappTransport } from '@agentlab/platform/chat/whatsapp/transport';
-import * as config from '#backend/src/companion/config.ts';
+import * as config from '#backend/src/entry/companion/config.ts';
 import { settled } from '#backend/src/companion/later.ts';
 import * as routing from '#backend/src/companion/routing.ts';
 import type { Json } from '#backend/src/companion/shapes.ts';

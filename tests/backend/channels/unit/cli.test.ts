@@ -17,7 +17,7 @@ import { SECRETS } from '@agentlab/platform/cluster';
 import { REQUESTS_DIR, RESULTS_DIR } from '@agentlab/platform/requests';
 import { ChannelCommand } from '#backend/src/features/channels/cli.ts';
 import { run, USAGE } from '#backend/src/features/channels/utils/command.ts';
-import type { Deps } from '#backend/src/agent-tools/companion/command.ts';
+import { Command, type Deps } from '#backend/src/features/companions/index.ts';
 import type { Apis } from '#backend/src/features/channels/utils/tokens.ts';
 
 let home = '';
@@ -69,8 +69,10 @@ afterAll(async () => {
   await slack.stop(true);
 });
 
-const channel = (argv: string[]): Promise<number> =>
-  run(new ChannelCommand({ ...deps(), out: (t) => out.push(t) }, apis), argv, (t) => err.push(t));
+const channel = (argv: string[]): Promise<number> => {
+  const d = { ...deps(), out: (t: string) => out.push(t) };
+  return run(new ChannelCommand(d, new Command(d), apis), argv, (t) => err.push(t));
+};
 
 // What each request asked, without its id and time.
 const asked = (): Record<string, unknown>[] =>

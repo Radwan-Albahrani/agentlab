@@ -5,7 +5,7 @@ import { useSlack } from '#backend/src/features/channels/index.ts';
 import * as errands from '#backend/src/companion/errands.ts';
 import * as inbox from '#backend/src/companion/inbox.ts';
 import * as projects from '#backend/src/companion/projects.ts';
-import * as publish from '#backend/src/companion/publish.ts';
+import * as publish from '#backend/src/entry/companion/publish.ts';
 import * as routing from '#backend/src/companion/routing.ts';
 import { key, state } from '#backend/src/companion/state.ts';
 import * as t3 from '#backend/src/companion/t3.ts';

@@ -8,18 +8,17 @@ import type { Ctx } from '../entry/docket/ctx.ts';
 import { unreadOf } from './inbox.ts';
 import type { DispatchData } from './jobs/defs.ts';
 import type { Workers } from '../entry/docket/queue.ts';
-import type { Links } from '../features/agent-link/index.ts';
+import { unreached, type LinksApi } from '../features/agent-link/index.ts';
 import type { LinearSyncService } from '../features/linear-sync/index.ts';
 import { registerRoutes, type RouteDeps } from './routes.ts';
 import { log } from './history.ts';
 import { callMissed, callSent, mergeOkRan, stuckRan } from '../features/runs/docket/index.ts';
-import { unreached } from './jobs/calls.ts';
 
 // `feed`: what changed, for the hub alone (the listener the hub reaches; never the published port's).
 export function buildApp(
   ctx: Ctx,
   deps: RouteDeps,
-  links?: Links,
+  links?: LinksApi,
   feed?: { api: FeedApi; allowed: Allowed },
 ): FastifyInstance {
   const app = Fastify({ logger: false, bodyLimit: 1 << 20 });
@@ -31,7 +30,7 @@ export function buildApp(
 }
 
 // One call to an agent over its live link (none: unreachable, and the job tries again).
-export async function callAgent(ctx: Ctx, links: Links, d: DispatchData): Promise<void> {
+export async function callAgent(ctx: Ctx, links: LinksApi, d: DispatchData): Promise<void> {
   const agent = links.clientOf(d.agent);
   switch (d.call) {
     case 'steer': {
@@ -54,7 +53,7 @@ export async function callAgent(ctx: Ctx, links: Links, d: DispatchData): Promis
   }
 }
 
-export function workers(ctx: Ctx, links: Links, sync: LinearSyncService, hub: string): Workers {
+export function workers(ctx: Ctx, links: LinksApi, sync: LinearSyncService, hub: string): Workers {
   return {
     call: async (d) => {
       await callAgent(ctx, links, d);

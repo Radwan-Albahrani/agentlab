@@ -2,19 +2,25 @@
 // agent's companions listen on each. Like `companion`, every change is a request file the host's watcher acts on.
 import { adapter, CHAT_APPS, isChatApp } from '@agentlab/core/chat-apps';
 import { newRequestId, type ChannelRequest } from '@agentlab/platform/requests';
-import { Command, type Deps } from '../../agent-tools/companion/command.ts';
+import type { Deps } from '../companions/index.ts';
 import { attachFlags, channelId, companionName, fail, USAGE } from './utils/command.ts';
 import { APIS, check, type Apis } from './utils/tokens.ts';
 
+// How a change reaches the host: the `companion` command's request file and its answer, and naming a new bot.
+export interface HostAsker {
+  request(request: ChannelRequest, waitS: number): Promise<unknown>;
+  botMade(name: string): Promise<void>;
+}
+
 export class ChannelCommand {
   private readonly d: Deps;
-  private readonly asker: Command;
+  private readonly asker: HostAsker;
   private readonly apis: Apis;
   private readonly fetcher: typeof fetch;
 
-  constructor(deps: Deps, apis = APIS, fetcher: typeof fetch = fetch) {
+  constructor(deps: Deps, asker: HostAsker, apis = APIS, fetcher: typeof fetch = fetch) {
     this.d = deps;
-    this.asker = new Command(deps);
+    this.asker = asker;
     this.apis = apis;
     this.fetcher = fetcher;
   }

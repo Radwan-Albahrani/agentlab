@@ -9,7 +9,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { chat } from '#backend/src/features/channels/index.ts';
 import { DiscordTransport } from '@agentlab/platform/chat/discord/transport';
-import * as config from '#backend/src/companion/config.ts';
+import * as config from '#backend/src/entry/companion/config.ts';
 import { settled } from '#backend/src/companion/later.ts';
 import * as machine from '#backend/src/companion/machine.ts';
 import * as outbox from '#backend/src/companion/outbox.ts';

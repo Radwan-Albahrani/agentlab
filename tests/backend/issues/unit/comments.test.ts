@@ -8,7 +8,7 @@ import { DocketError } from '#backend/src/entry/docket/ctx.ts';
 import { dismissNotice, excerptOf, inbox, markNotice, needs, readInbox } from '#backend/src/docket/inbox.ts';
 import { createIssue, moveIssue } from '#backend/src/features/issues/index.ts';
 import { mentionReport, mentionsOf } from '#backend/src/features/mentions/docket/index.ts';
-import { retrying, unreached } from '#backend/src/docket/jobs/calls.ts';
+import { retrying, unreached } from '#backend/src/features/agent-link/utils/calls.ts';
 import { ADA, OMAR, SARA, agentWho, person, refused, teamBoard, world } from '../../support/docket/helpers.ts';
 
 async function setup() {

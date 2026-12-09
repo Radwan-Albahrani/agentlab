@@ -5,7 +5,7 @@ import { basename, join } from 'node:path';
 import { errorText } from '@agentlab/platform/utils/text';
 import * as buttons from './buttons.ts';
 import { chat } from '../features/channels/index.ts';
-import { AGENT_FILES, COMP, FILES, NAME, log, owner, publishChannel } from './config.ts';
+import { AGENT_FILES, COMP, FILES, NAME, log, owner, publishChannel } from '../entry/companion/config.ts';
 import { DRAFT } from './fsm.ts';
 import * as notices from './notices.ts';
 import * as projects from './projects.ts';

@@ -5,7 +5,7 @@
 // give them; the case's copy of the message then carries them to the owner: sent or failed.
 import { basename } from 'node:path';
 import { chat } from '../features/channels/index.ts';
-import { log } from './config.ts';
+import { log } from '../entry/companion/config.ts';
 import { ATTACHMENT } from './fsm.ts';
 import * as gate from './gate.ts';
 import type { Attachment, Item, Json } from './shapes.ts';

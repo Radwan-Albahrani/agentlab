@@ -29,7 +29,7 @@ import { z } from 'zod';
 import * as attachments from './attachments.ts';
 import { cases } from '../features/cases/index.ts';
 import { chat } from '../features/channels/index.ts';
-import { FILES, log, owner } from './config.ts';
+import { FILES, log, owner } from '../entry/companion/config.ts';
 import * as errands from './errands.ts';
 import * as tasks from './tasks.ts';
 import * as gate from './gate.ts';

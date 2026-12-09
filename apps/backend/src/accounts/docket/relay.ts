@@ -11,13 +11,12 @@ import { readText, writeSecret } from '@agentlab/platform/files';
 import { isRecord } from '@agentlab/platform/utils/json';
 import type { ChannelsMcp } from '../../features/channels/index.ts';
 import type { Ctx } from '../../entry/accounts/ctx.ts';
-import * as companions from '../companions.ts';
+import { records as companions } from '../../features/companions/index.ts';
 import { writeText } from '../../utils/files.ts';
 import { shQuote } from '../../utils/shell.ts';
 import { Effect } from 'effect';
 import type { ChatsShape } from '../layers.ts';
-import { keyMatches } from './link.ts';
-import type { DocketLink } from './link.ts';
+import { keyMatches, type DocketLink } from '../../features/agent-link/index.ts';
 import { errorText } from '@agentlab/platform/utils/text';
 
 const NAME = 'docket'; // one of connectors.RESERVED

@@ -7,7 +7,7 @@ import { Clock, Context, Duration, Effect, Layer, Schedule, Semaphore } from 'ef
 import { withLogger } from 'evlog/effect';
 import { T3, type T3Client } from '@agentlab/t3';
 import type { PipelineDeps } from './utils/pipeline.ts';
-import type { ToDocket } from '../../../accounts/docket/link.ts';
+import type { ToDocket } from '../../agent-link/index.ts';
 import type { Lane } from './utils/owed.ts';
 import { t3Of } from '../../../accounts/t3.ts';
 import { Database, type Db } from '../../../utils/database.ts';

@@ -2,7 +2,7 @@
 // functions) runs their effects through. config.ts hands it the database at import; it is made on first use.
 import type { Field } from '@agentlab/platform/companion';
 import { Effect, Layer, ManagedRuntime, type Context } from 'effect';
-import { SettingsRepository, SettingsService } from '../features/companions/companion/index.ts';
+import { SettingsRepository, SettingsService } from '../features/companions/index.ts';
 import { TasksRepository } from '../features/tasks/index.ts';
 import { Database, type Db } from '../utils/database.ts';
 

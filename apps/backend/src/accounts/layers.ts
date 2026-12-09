@@ -4,6 +4,7 @@
 import type { Queue } from 'bullmq';
 import { Effect, Layer, type Context } from 'effect';
 import { T3, type T3Client } from '@agentlab/t3';
+import { LinkEndpoint } from '../features/agent-link/index.ts';
 import { AgentsController } from '../features/agents/index.ts';
 import { SettingsController } from '../features/agent-settings/index.ts';
 import { ChatsService } from '../features/chats/accounts/index.ts';
@@ -101,6 +102,7 @@ export interface AppFeatures {
   connectors: Context.Service.Shape<typeof ConnectorsService>;
   codeIndex: Context.Service.Shape<typeof CodeIndexService>;
   agentsController: Context.Service.Shape<typeof AgentsController>;
+  linkEndpoint: Context.Service.Shape<typeof LinkEndpoint>;
 }
 
 export function appFeaturesOf(ctx: Ctx, indexQueue?: Queue): AppFeatures {
@@ -110,6 +112,7 @@ export function appFeaturesOf(ctx: Ctx, indexQueue?: Queue): AppFeatures {
     PairingController.layer,
     SignInsController.layer,
     AgentsController.layer,
+    LinkEndpoint.layer,
   ).pipe(
     Layer.provide(AgentCardLive),
     Layer.provideMerge(services),
@@ -124,6 +127,7 @@ export function appFeaturesOf(ctx: Ctx, indexQueue?: Queue): AppFeatures {
       connectors: yield* ConnectorsService,
       codeIndex: yield* CodeIndexService,
       agentsController: yield* AgentsController,
+      linkEndpoint: yield* LinkEndpoint,
     };
   });
   return Effect.runSync(built.pipe(Effect.provide(layer)));

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { mock, spyOn } from 'bun:test';
 import type { ChatRecord } from '@agentlab/core/bridge';
 import { App } from '@slack/bolt';
-import * as config from '#backend/src/companion/config.ts';
+import * as config from '#backend/src/entry/companion/config.ts';
 import { chat, useSlack } from '#backend/src/features/channels/index.ts';
 import { SlackTransport } from '@agentlab/platform/chat/slack/transport';
 import * as jobs from '#backend/src/companion/jobs.ts';

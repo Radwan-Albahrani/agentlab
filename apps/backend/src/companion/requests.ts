@@ -3,7 +3,7 @@
 // Slack-only (chat.actsAsOwner): its callers in shared code reach it only on Slack; it reads the Slack transport
 // through slack-ref.ts, so it imports, unused, on other apps.
 import { chat, slack } from '../features/channels/index.ts';
-import { COMP, REQ_SETTLE, dryRun, log, mode, ownerIn } from './config.ts';
+import { COMP, REQ_SETTLE, dryRun, log, mode, ownerIn } from '../entry/companion/config.ts';
 import * as errands from './errands.ts';
 import * as tasks from './tasks.ts';
 import { later } from './later.ts';

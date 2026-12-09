@@ -28,13 +28,13 @@ export { backoffMs, channelMachine, Lifecycle, MAX_BACKOFF_MS, RETRY_CAP, type C
 export { ChannelsApi, NO_SERVICE } from './client.ts';
 export { ChannelSettings, type Settings } from './settings.client.ts';
 export { ChannelsMcp, ChannelTools, fileAsk } from './mcp.ts';
-export { botMade } from './utils/setup.ts';
 export { ChannelCommand } from './cli.ts';
 export { run as runChannelCommand } from './utils/command.ts';
 export { keyApprover, NO_APPROVAL_KEY, fatalReason } from './utils/actor.ts';
 export { clearStaging, STAGING_KEPT_MS } from './utils/spool.ts';
 export { HttpHooks, type Hooks } from './utils/hooks.ts';
 export { orphansOf } from './utils/orphans.ts';
+export { linkPhone, whatsappPerson } from './utils/phone.ts';
 export { channelAct, channelAdd, channelsPage, listensOn } from './utils/screens.ts';
 export { dockerReach, type Reach } from './utils/reads.ts';
 export * as reads from './utils/reads.ts';

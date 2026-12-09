@@ -7,7 +7,7 @@ import { Effect } from 'effect';
 import { createECDH } from 'node:crypto';
 import { HOLD_MS, Queues, askJob, holdId, type Senders, workers } from '#backend/src/features/jobs/hub/index.ts';
 import { b64, webPushJob, type Subscription } from '#backend/src/features/push/index.ts';
-import type { HubAsk } from '#backend/src/hub/upstream/asks.ts';
+import type { HubAsk } from '#backend/src/features/companions/asks.client.ts';
 import { testHub, type TestHub } from '../../../support/hub/harness.ts';
 
 const socket = process.env['AGENTLAB_TEST_QUEUE'];

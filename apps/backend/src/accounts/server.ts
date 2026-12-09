@@ -12,8 +12,8 @@ import { serveJobs } from '@agentlab/platform/queue/fastify';
 import type { Agent } from './agent.ts';
 import { tellCompanions } from './agent.ts';
 import { companionOf, serveBridge } from './bridge.ts';
-import * as companions from './companions.ts';
-import { keyMatches, serveLink } from './docket/link.ts';
+import { keyMatches } from '../features/agent-link/index.ts';
+import { CompanionInvalid, records as companions } from '../features/companions/index.ts';
 import { publicUrl } from '../features/agent-settings/index.ts';
 import { browserUp } from '../utils/browser.ts';
 import { DEFS } from '../entry/accounts/queue.ts';
@@ -31,7 +31,7 @@ const NO_BROWSER =
   ' when it tests a page). This page checks again every few seconds.</p></main>';
 
 function bad(error: unknown): never {
-  if (error instanceof companions.CompanionError) throw refuse(400, error.message);
+  if (error instanceof CompanionInvalid) throw refuse(400, error.message);
   throw error;
 }
 
@@ -88,7 +88,7 @@ export async function server(a: Agent): Promise<FastifyInstance> {
     done();
   });
   serveBridge(app, { ctx, features: a.features, agentQueue: a.agentQueue, watch: a.watch, run });
-  await serveLink(app, ctx, a.link);
+  await a.app.linkEndpoint.routes(app, a.link);
   return app;
 }
 
@@ -139,11 +139,11 @@ function ownerRoutes(app: FastifyInstance, a: Agent, run: Run): void {
   serve(app, accounts.setTools, (input) => {
     try {
       if (input.companion === 'agent') {
-        if (input.connectors) throw new companions.CompanionError("The agent's own chats have all its connectors.");
+        if (input.connectors) throw new CompanionInvalid({ reason: "The agent's own chats have all its connectors." });
         companions.setOwnTools(ctx, input.tools ?? []);
       } else {
         const c = companions.find(ctx, input.companion);
-        if (!c) throw new companions.CompanionError('No such companion.');
+        if (!c) throw new CompanionInvalid({ reason: 'No such companion.' });
         companions.save(ctx, {
           id: c.id,
           ...(input.tools ? { tools: input.tools } : {}),

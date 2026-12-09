@@ -36,7 +36,7 @@ import type { Plan, Ask as Rung } from '@agentlab/platform/review/triage';
 import type { Ctx } from '../../../../entry/accounts/ctx.ts';
 import type { Db } from '../../../../utils/database.ts';
 import type { Services } from '../layer.ts';
-import type { ToDocket } from '../../../../accounts/docket/link.ts';
+import type { ToDocket } from '../../../agent-link/index.ts';
 import type { Lane } from './owed.ts';
 import type { Chats } from '../../../../accounts/utils/chats.ts';
 import type { Workspace } from '../../../workspace/index.ts';

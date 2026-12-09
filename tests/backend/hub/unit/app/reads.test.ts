@@ -1,7 +1,7 @@
 // What the hub derives and how it reads companions (hub/tests/test_hub.py HubReads, but the golden screens, which are
 // golden.test.ts): pulls' outcomes, the case filters, long threads, one read per companion, and the routes' display keys.
 import { ledgerItems, tasks, thread } from '@agentlab/platform/companion';
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { importGraph } from '../../../../../packages/platform/src/imports.ts';
@@ -9,11 +9,11 @@ import { REPO } from '../../../../support/repo.ts';
 import * as actions from '#backend/src/hub/actions.ts';
 import { GET, POST } from '#backend/src/hub/api.ts';
 import { emptyCompanionDb } from '../../../support/hub/companion-db.ts';
-import { LINES_SHOWN, TASKS_SHOWN } from '#backend/src/hub/db/companion.ts';
-import { companionCases, outcome, type Outcome } from '#backend/src/hub/screens/companion.ts';
+import { LINES_SHOWN, TASKS_SHOWN } from '#backend/src/features/companions/utils/companion-db.ts';
+import { companionCases, outcome, type Outcome } from '#backend/src/features/companions/utils/screens.ts';
 import { agent, agents } from '#backend/src/features/agents/index.ts';
 import { nav, overview } from '#backend/src/features/overview/index.ts';
-import type { Companion } from '#backend/src/hub/store/companions.ts';
+import type { Companion } from '#backend/src/features/companions/utils/view.ts';
 import { COMPANION, iso, NOW, OTHER } from '../../../support/hub/fixtures.ts';
 import {
   editCluster,
@@ -200,10 +200,10 @@ describe('how screens read', () => {
   test('list screens read each companion once', async () => {
     const read: string[] = [];
     const real = t.hub.companions.companion.bind(t.hub.companions);
-    t.hub.companions.companion = (name: string, detail?: boolean): Companion => {
+    spyOn(t.hub.companions, 'companion').mockImplementation((name: string, detail?: boolean): Companion => {
       read.push(name);
       return real(name, detail);
-    };
+    });
     const renders: Record<string, () => Promise<unknown>> = {
       nav: () => nav(local()),
       overview: () => overview(local()),

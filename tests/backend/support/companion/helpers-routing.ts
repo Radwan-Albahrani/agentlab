@@ -1,7 +1,7 @@
 // Helpers from conftest.py the routing/asks/mirror suites use.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { COMP } from '#backend/src/companion/config.ts';
+import { COMP } from '#backend/src/entry/companion/config.ts';
 
 // A Python companion's asks/<name>.json, as the hub wrote it (migration fixtures).
 export function pythonAsk(name: string, ask: unknown, dir = join(COMP.dir, 'asks')): void {

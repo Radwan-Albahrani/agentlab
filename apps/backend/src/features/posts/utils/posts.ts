@@ -5,7 +5,7 @@ import * as attachments from '../../../companion/attachments.ts';
 import * as buttons from '../../../companion/buttons.ts';
 import { cases } from '../../cases/index.ts';
 import { chat } from '../../channels/index.ts';
-import { COMP, NAME, log } from '../../../companion/config.ts';
+import { COMP, NAME, log } from '../../../entry/companion/config.ts';
 import * as gate from '../../../companion/gate.ts';
 import * as ledger from '../../../companion/ledger.ts';
 import * as machine from '../../../companion/machine.ts';

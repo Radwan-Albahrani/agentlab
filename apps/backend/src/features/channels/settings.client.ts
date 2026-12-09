@@ -5,7 +5,7 @@ import type { ChannelSetting } from '@agentlab/core/channels';
 import type { ChatApp } from '@agentlab/core/chat-apps';
 import { companions, type ClusterJson } from '@agentlab/platform/cluster';
 import type { Logger } from '@agentlab/platform/log';
-import type { CompanionConfig, LegacySetting } from '../routing-rules/index.ts';
+import type { LegacySetting, RoutingRulesApi } from '../routing-rules/index.ts';
 import { NO_SERVICE, type ChannelsApi } from './client.ts';
 import { chosenIn, ownerOfChannels } from './utils/settings.ts';
 
@@ -18,18 +18,21 @@ export class ChannelSettings {
   private readonly known = new Map<string, readonly ChannelSetting[]>(); // person -> their service's last answer
   private readonly api: ChannelsApi;
   private readonly cluster: () => ClusterJson;
-  private readonly config: (companion: string) => CompanionConfig;
+  private readonly rules: RoutingRulesApi;
+  private readonly folder: (companion: string) => string; // a companion's data folder, where its config.db is
   private readonly log: Logger;
 
   constructor(
     api: ChannelsApi,
     cluster: () => ClusterJson,
-    config: (companion: string) => CompanionConfig,
+    rules: RoutingRulesApi,
+    folder: (companion: string) => string,
     log: Logger,
   ) {
     this.api = api;
     this.cluster = cluster;
-    this.config = config;
+    this.rules = rules;
+    this.folder = folder;
     this.log = log;
   }
 
@@ -72,10 +75,10 @@ export class ChannelSettings {
     let any = false;
     for (const name of companions(c).keys()) {
       if (ownerOfChannels(c, name) !== person) continue;
-      const config = this.config(name);
-      const rows = config.legacySettings();
+      const dir = this.folder(name);
+      const rows = this.rules.legacySettings(dir);
       if (!rows) continue;
-      if (await this.give(person, name, rows)) config.dropLegacySettings();
+      if (await this.give(person, name, rows)) this.rules.dropLegacySettings(dir);
       any = true;
     }
     return any;

@@ -3,7 +3,8 @@
 import { initWideEvents, logger } from '@agentlab/platform/log';
 import { connection, recoverStalled, stopWorkers } from '@agentlab/platform/queue';
 import { agentOf, docketSweep, modelsLoop, reposLoop, scanLoop, workers } from '../accounts/agent.ts';
-import { botMade, ChannelsMcp, ChannelTools, fileAsk } from '../features/channels/index.ts';
+import { ChannelsMcp, ChannelTools, fileAsk } from '../features/channels/index.ts';
+import { records } from '../features/companions/index.ts';
 import { clearIndexQueue, indexLoop, scheduleNightly } from '../features/code-index/index.ts';
 import { codemode } from '../features/connectors/index.ts';
 import type { Ctx } from './accounts/ctx.ts';
@@ -81,7 +82,7 @@ async function accounts(ctx: Ctx): Promise<void> {
   background('code mode', Effect.runPromise(agent.app.connectors.codeMode.follow));
   for (const flow of Object.keys(FLOWS)) void agent.signIns.refresh(flow);
   const tools = new ChannelTools(fileAsk(ctx.env.home), undefined, undefined, (name) => {
-    botMade(ctx, name);
+    records.botMade(ctx, name);
   });
   const channels = new ChannelsMcp(tools);
   await listenRelay(relayServer(ctx, agent.features.chats, agent.link, channels));

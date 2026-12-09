@@ -8,8 +8,8 @@ import { containerNames } from './domains.ts';
 import { HOLD_MS } from '../features/jobs/hub/index.ts';
 import type { Hub } from '../entry/hub/hub.ts';
 import { Refusal } from '../utils/answer.ts';
-import { checked, DMS, whatsappPerson } from './store/companions.ts';
-import type { HubAsk } from './upstream/asks.ts';
+import { whatsappPerson } from '../features/channels/index.ts';
+import { checked, DMS, type HubAsk } from '../features/companions/index.ts';
 import { NO_WATCHER } from '../utils/host-client.ts';
 import { text } from '../utils/shapes.ts';
 
@@ -33,7 +33,6 @@ export async function companion(h: Hub, ctx: Ctx, name: string, what: string, b:
   if (!companions(c).has(name)) throw new Refusal('Unknown companion.');
   const nice = displayName(c, name);
   const list = apps(c, name);
-  const config = h.companions.config(name);
   const ask = (a: HubAsk): Promise<void> => h.background.ask(name, a);
   const db = h.companions.db(name);
   switch (what) {
@@ -91,7 +90,7 @@ export async function companion(h: Hub, ctx: Ctx, name: string, what: string, b:
       if (!list.includes(app as never)) throw new Refusal(`${nice} is not on that app.`);
       if (field.type === 'bool' && typeof b['value'] !== 'boolean') throw new Refusal('Say on or off.');
       const value = checked(field, b['value']);
-      config.setFeature(app, key, value, ctx.viewer.email);
+      h.rules.setFeature(h.companions.folder(name), app, key, value, ctx.viewer.email);
       return `${field.label}: ${value === true ? 'on' : value === false ? 'off' : str(value)}.`;
     }
     case 'test': {

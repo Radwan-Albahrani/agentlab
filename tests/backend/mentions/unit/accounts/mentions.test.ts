@@ -3,7 +3,7 @@ import type { Tier } from '@agentlab/core/models';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import * as companions from '#backend/src/accounts/companions.ts';
+import * as companions from '#backend/src/features/companions/utils/records.ts';
 import { eq } from 'drizzle-orm';
 import { mentions as rows } from '#backend/src/accounts/db/index.ts';
 import { HALT_TRIES } from '@agentlab/core/docket-model';

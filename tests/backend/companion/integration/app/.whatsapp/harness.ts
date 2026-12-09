@@ -11,7 +11,7 @@ import { spyOn } from 'bun:test';
 import type { WhatsappLink } from '@agentlab/platform/companion';
 import { chat } from '#backend/src/features/channels/index.ts';
 import { WhatsappTransport } from '@agentlab/platform/chat/whatsapp/transport';
-import * as config from '#backend/src/companion/config.ts';
+import * as config from '#backend/src/entry/companion/config.ts';
 import { settled } from '#backend/src/companion/later.ts';
 import * as machine from '#backend/src/companion/machine.ts';
 import type { Json, Outcome, Task } from '#backend/src/companion/shapes.ts';

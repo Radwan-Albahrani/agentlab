@@ -16,7 +16,7 @@ import {
 } from './harness.ts';
 import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
 import { chat } from '#backend/src/features/channels/index.ts';
-import * as config from '#backend/src/companion/config.ts';
+import * as config from '#backend/src/entry/companion/config.ts';
 import type { Task } from '#backend/src/companion/shapes.ts';
 import { state } from '#backend/src/companion/state.ts';
 import * as tasks from '#backend/src/companion/tasks.ts';

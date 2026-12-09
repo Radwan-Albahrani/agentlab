@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import { dirname, join } from 'node:path';
 import type { Queue } from 'bullmq';
 import { connection, obliterateAll, queueOf } from '@agentlab/platform/queue';
-import * as companions from '#backend/src/accounts/companions.ts';
+import * as companions from '#backend/src/features/companions/utils/records.ts';
 import { owns } from '#backend/src/accounts/bridge.ts';
 import { chats, waits } from '#backend/src/accounts/db/index.ts';
 import { featuresOf } from '#backend/src/accounts/layers.ts';

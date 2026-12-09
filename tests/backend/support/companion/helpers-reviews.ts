@@ -4,7 +4,7 @@
 import { spyOn } from 'bun:test';
 import type { JobDef } from '@agentlab/platform/queue';
 import type { JobsOptions } from 'bullmq';
-import * as config from '#backend/src/companion/config.ts';
+import * as config from '#backend/src/entry/companion/config.ts';
 import * as jobs from '#backend/src/companion/jobs.ts';
 import { settled } from '#backend/src/companion/later.ts';
 import * as machine from '#backend/src/companion/machine.ts';

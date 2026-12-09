@@ -9,7 +9,8 @@
 import { writeFileAtomic } from '@agentlab/platform/files';
 import { mkdirSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { CompanionConfig } from '../features/routing-rules/index.ts';
+import { Effect, Layer } from 'effect';
+import { RoutingRulesRepository, RoutingRulesService } from '../features/routing-rules/index.ts';
 import { readObject } from '../utils/files.ts';
 
 export const CONFIG_STEP = 'config-db-drizzle';
@@ -57,7 +58,12 @@ function configFolders(companions: string): string[] {
 export function migrate(env: MigrateEnv): string[] {
   const ran: string[] = [];
   if (!(CONFIG_STEP in done(env))) {
-    for (const folder of configFolders(env.companions)) new CompanionConfig(folder).upgrade();
+    const rules = Effect.runSync(
+      Effect.service(RoutingRulesService).pipe(
+        Effect.provide(RoutingRulesService.layer.pipe(Layer.provide(RoutingRulesRepository.layer))),
+      ),
+    );
+    for (const folder of configFolders(env.companions)) rules.upgrade(folder);
     record(env, CONFIG_STEP);
     ran.push(CONFIG_STEP);
   }

@@ -4,8 +4,8 @@
 import * as policy from '@agentlab/core/policy';
 import { cases } from '../features/cases/index.ts';
 import { chat } from '../features/channels/index.ts';
-import * as config from './config.ts';
-import { COMP, NAME, hasAccess, isOwner, log } from './config.ts';
+import * as config from '../entry/companion/config.ts';
+import { COMP, NAME, hasAccess, isOwner, log } from '../entry/companion/config.ts';
 import * as machine from './machine.ts';
 import type { Task } from './shapes.ts';
 import { reviewOf } from './state.ts';

@@ -14,7 +14,7 @@ import { secretNeeds } from '#backend/src/features/inbox/index.ts';
 import { notifications } from '#backend/src/features/push/index.ts';
 import { secrets } from '#backend/src/features/secrets/index.ts';
 import { activity, changes, nav, now, overview, search } from '#backend/src/features/overview/index.ts';
-import { askedIn, companionPage, health, outcome } from '#backend/src/hub/screens/companion.ts';
+import { askedIn, companionPage, health, outcome } from '#backend/src/features/companions/utils/screens.ts';
 import {
   biggest,
   cleanup,
@@ -26,7 +26,7 @@ import {
   storage,
 } from '#backend/src/hub/screens/system.ts';
 import { buildServer } from '#backend/src/hub/server.ts';
-import type { AppLink } from '#backend/src/hub/store/companions.ts';
+import type { AppLink } from '#backend/src/features/companions/utils/view.ts';
 import { buildId } from '#backend/src/entry/hub/hub.ts';
 import { screensOf } from '#backend/src/hub/upstream/changes.ts';
 import { GB, OMAR } from '../../../support/hub/fixtures.ts';

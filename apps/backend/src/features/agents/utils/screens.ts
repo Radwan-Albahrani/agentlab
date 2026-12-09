@@ -3,7 +3,7 @@
 import { agents as agentsOf, isHostAgent, ownerOf } from '@agentlab/platform/cluster';
 import { mine, shown, shownProfiles, type Ctx } from '../../display/index.ts';
 import { byStack, domainOf, healthy, stackRow, type AgentState, type StackRow } from '../../../hub/domains.ts';
-import type { Companion } from '../../../hub/store/companions.ts';
+import type { Companion } from '../../companions/index.ts';
 import { waiting } from '../../inbox/index.ts';
 import type { Summary } from '../client.ts';
 import { ACCOUNTS, links, poolMb } from './cluster.ts';

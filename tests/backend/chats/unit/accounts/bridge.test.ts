@@ -5,7 +5,7 @@ import type { Queue } from 'bullmq';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { useContracts } from '@agentlab/platform/rpc/fastify';
 import { companionOf, releaseWorktrees, serveBridge } from '#backend/src/accounts/bridge.ts';
-import * as companions from '#backend/src/accounts/companions.ts';
+import * as companions from '#backend/src/features/companions/utils/records.ts';
 import { eq } from 'drizzle-orm';
 import { Effect } from 'effect';
 import { chats, handovers, runs } from '#backend/src/accounts/db/index.ts';

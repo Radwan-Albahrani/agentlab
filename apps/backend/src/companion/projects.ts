@@ -8,7 +8,7 @@ import type { RouteBy } from '@agentlab/core/companion-model';
 import { ROUTE_BY } from '@agentlab/core/companion-model';
 import { namesWord } from '@agentlab/platform/utils/text';
 import { basename, relative } from 'node:path';
-import { NAME, defaultProject } from './config.ts';
+import { NAME, defaultProject } from '../entry/companion/config.ts';
 import type { Route } from './shapes.ts';
 import * as t3 from './t3.ts';
 

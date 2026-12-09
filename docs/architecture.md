@@ -376,7 +376,7 @@ Nobody orchestrates the cluster from outside, so each person's own agent (Claude
 customize its companions: add a feature, change the persona, remove a behaviour.
 
 - **One record per companion, on its agent.** `~/.config/agent/companions.json`, written only by the Accounts app
-  (`apps/backend/src/accounts/companions.ts`): name, @handle, role and prompt, model (default or fast), its Docket tools, the agent's
+  (`apps/backend/src/features/companions/utils/records.ts`): name, @handle, role and prompt, model (default or fast), its Docket tools, the agent's
   connectors it may use, and `container` (its bot's name on the cluster, or empty). The hub (the owner's Docket
   routes), the image's `companion` command (through the Accounts app on `127.0.0.1:8790`, with the agent's Accounts key) and the `/companion` skill
   all edit this one record. A companion's chat apps are never stored there or anywhere of the companion's: they are
