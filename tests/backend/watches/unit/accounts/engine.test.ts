@@ -28,7 +28,7 @@ import {
 import * as engine from '#backend/src/features/watches/accounts/utils/engine.ts';
 import * as jobs from '#backend/src/features/watches/accounts/utils/watch-jobs.ts';
 import type { FixContext } from '#backend/src/features/watches/accounts/fix.machine.ts';
-import { McpPool, TIMES } from '#backend/src/features/watches/accounts/utils/mcp-pool.ts';
+import { isReadTool, McpPool, readTools, TIMES } from '#backend/src/features/watches/accounts/utils/mcp-pool.ts';
 import * as prompts from '#backend/src/features/watches/accounts/utils/prompts.ts';
 import { askKey, planSeen } from '#backend/src/features/watches/accounts/utils/spec.ts';
 import * as store from '#backend/src/features/watches/accounts/utils/store.ts';
@@ -87,6 +87,7 @@ const GITHUB = { kind: 'github-deployment' };
 const PLAN = { claims: [CLAIM], watch_for: [WATCH_FOR], release: GITHUB };
 const FROM_SLACK = { companion: 'sprout', app: 'slack', channel: 'C1', thread: null };
 const LOGS_LINK = 'https://logs.example.com/q/1';
+const LOG_TOOLS = { logs: ['query_logs'] }; // the fake connector's read tools: one marked read-only, the others not reads
 
 // the hub's approval key: each rig puts its public half where Accounts reads approvers' keys
 const pem = (k: KeyObject, type: 'pkcs8' | 'spki') => k.export({ type, format: 'pem' }).toString();
@@ -397,7 +398,9 @@ const HUB_LINK = 'https://hub.example.com/agents/sara#watches';
 function signed(id: string, action: 'confirm' | 'merge' | 'undo', hit = '', key = HUB_KEY): string {
   const w = row(id);
   const seen =
-    action === 'confirm' ? planSeen(w.repo, w.plan.reads, w.asks) : (store.hitRow(rig.d, hit)?.fixContext?.sha ?? '');
+    action === 'confirm'
+      ? planSeen(w.repo, w.plan.reads, w.asks, w.plan.tools)
+      : (store.hitRow(rig.d, hit)?.fixContext?.sha ?? '');
   return sign(key, { id, action, hit, seen });
 }
 const sign = (key: string, act: { id: string; action: string; hit?: string; seen: string }) =>
@@ -556,19 +559,23 @@ describe('a PR watch', () => {
     expect([state(id), row(id).context.need?.kind, row(id).plan.reads]).toEqual(['needs_you', 'confirm', ['logs']]);
     expect(notices().at(-1)).toEqual([
       'needs',
-      `#123's watch asks first. Its checks will read logs with read-only tools, on a quick model, every 15 minutes at first. Allow? Details on the hub: ${HUB_LINK}`,
+      `#123's watch asks first. Its checks may call only these read tools, on a quick model, every 15 minutes at first: logs: query_logs. Allow? Details on the hub: ${HUB_LINK}`,
       ['confirm', 'stop'],
     ]);
     const view = await viewOf(rig.d, row(id));
     expect([view.plan, view.seen, view.asks, view.noSignal, view.app]).toEqual([
-      { reads: ['logs'], watchFor: [{ title: WATCH_FOR.title, how: WATCH_FOR.how }] },
-      planSeen('acme/api', ['logs'], []),
+      { reads: ['logs'], tools: LOG_TOOLS, watchFor: [{ title: WATCH_FOR.title, how: WATCH_FOR.how }] },
+      planSeen('acme/api', ['logs'], [], LOG_TOOLS),
       [],
       ['the admin page'],
       'slack',
     ]);
     await allow(id);
-    expect([state(id), store.approvedRead(rig.d, 'acme/api', 'logs'), rig.calls()]).toEqual(['armed', true, []]);
+    expect([state(id), store.approvedRead(rig.d, 'acme/api', 'logs')?.tools, rig.calls()]).toEqual([
+      'armed',
+      ['query_logs'],
+      [],
+    ]);
     expect(await refused(engine.act(rig.d, { id, action: 'confirm', by: 'the owner', approval: '' }))).toBe(
       'Nothing to approve.',
     );
@@ -595,7 +602,7 @@ describe('a PR watch', () => {
       [{ server: 'logs', tool: 'run_query', args: { q: 'deploys' } }],
     ]);
     expect(notices().at(-1)?.[1]).toBe(
-      `#123's watch asks first. Its checks will read logs with read-only tools, on a quick model, every 15 minutes at first. To see the release it calls logs/run_query with \`{"q":"deploys"}\`, which isn’t marked read-only, so it could change data. Allow? Details on the hub: ${HUB_LINK}`,
+      `#123's watch asks first. Its checks may call only these read tools, on a quick model, every 15 minutes at first: logs: query_logs. To see the release it calls logs/run_query with \`{"q":"deploys"}\`, which isn’t marked read-only, so it could change data. Allow? Details on the hub: ${HUB_LINK}`,
     );
     const call = { server: 'logs', tool: 'run_query', args: { q: 'deploys' } };
     expect(store.approvedTool(rig.d, 'acme/api', { ...call, args: { q: 'deploys | take 100000' } })).toBe(false);
@@ -844,26 +851,11 @@ describe('the checks', () => {
     expect((await viewOf(rig.d, row(id))).checks.note).toBe('its check chat isn’t in approval-required mode');
   });
 
-  test('a check turn that asks to change anything, as a log line told it to ("resolve this issue", "delete"), is refused and stopped', async () => {
+  test('a check turn that asks for a shell, a file change or an elicitation, as a log line told it to, is refused and stopped', async () => {
     const id = await released();
     const asks: [Pending, string][] = [
-      // the connector's own tool that changes data
-      [
-        { requestId: 'r1', kind: 'command', tool: 'mcp__logs__resolve_issue' },
-        'it asked for logs resolve_issue (not marked read-only), and checks only read',
-      ],
-      // one its server doesn't mark read-only
-      [
-        { requestId: 'r2', kind: 'command', tool: 'mcp__logs__run_query' },
-        'it asked for logs run_query (not marked read-only), and checks only read',
-      ],
-      // a shell command, a file change, a connector this watch doesn't read, a Codex elicitation
       [{ requestId: 'r3', kind: 'command', tool: 'Bash' }, 'it asked for Bash, and checks only read'],
       [{ requestId: 'r4', kind: 'file-change', tool: 'Write' }, 'it asked for Write, and checks only read'],
-      [
-        { requestId: 'r5', kind: 'command', tool: 'mcp__github__delete_issue' },
-        'it asked for github delete_issue (a connector this watch doesn’t read), and checks only read',
-      ],
       [
         { requestId: 'r6', kind: 'mcp-elicitation', tool: '' },
         'it asked for a mcp-elicitation request, and checks only read',
@@ -889,9 +881,171 @@ describe('the checks', () => {
     const id = await released();
     const ask = { requestId: 'r', kind: 'command', tool: 'mcp__logs__query_logs' };
     expect(await engine.gate(rig.d, row(id), ask)).toBe('');
-    const forged = sign(CHATS_KEY, { id, action: 'confirm', seen: planSeen('acme/api', ['logs'], []) });
+    const closed = 'logs query_logs (its read isn’t allowed yet)';
+    // signed by a key the agent's chats made themselves
+    const forged = sign(CHATS_KEY, { id, action: 'confirm', seen: planSeen('acme/api', ['logs'], [], LOG_TOOLS) });
     rig.d.db.update(watchReads).set({ approval: forged }).run();
-    expect(await engine.gate(rig.d, row(id), ask)).toBe('logs query_logs (a connector this watch doesn’t read)');
+    expect(await engine.gate(rig.d, row(id), ask)).toBe(closed);
+    // the owner's real Allow, with a tool added to the list it showed
+    const kept = rig.d.db.select().from(watchReads).get() as typeof watchReads.$inferSelect;
+    const real = signed(id, 'confirm');
+    rig.d.db
+      .update(watchReads)
+      .set({ approval: real, plan: { ...kept.plan, tools: { logs: ['query_logs', 'run_query'] } } })
+      .run();
+    expect(await engine.gate(rig.d, row(id), ask)).toBe(closed);
+    expect(await engine.gate(rig.d, row(id), { ...ask, tool: 'mcp__logs__run_query' })).toBe(
+      'logs run_query (its read isn’t allowed yet)',
+    );
+  });
+
+  describe('the read tools an Allow covers', () => {
+    const tool = (name: string, annotations?: Record<string, boolean>) => ({
+      name,
+      inputSchema: ARGS,
+      ...(annotations && { annotations }),
+    });
+    // as Axiom lists them: its query tool is marked neither read-only nor destructive
+    const QUERY = tool('queryDataset', { readOnlyHint: false, destructiveHint: false });
+    const SCHEMA = tool('getDatasetSchema'); // not marked, a read by its name
+    const TOOLS = [
+      LOG_TOOL,
+      QUERY,
+      SCHEMA,
+      PLAIN_TOOL,
+      WRITE_TOOL,
+      tool('deleteDataset'), // not marked, named for a write
+      tool('getAndPurge', { destructiveHint: true }), // a read name, marked destructive
+      tool('createDataset', { readOnlyHint: false, destructiveHint: false }),
+    ];
+    const asks = (id: string) => (name: string) =>
+      engine.gate(rig.d, row(id), { requestId: 'r', kind: 'command', tool: `mcp__logs__${name}` });
+
+    test('a read tool its server marks read-only, or an unmarked one named for a read, is named on the confirm', () => {
+      expect(readTools(TOOLS)).toEqual(['getDatasetSchema', 'queryDataset', 'query_logs']);
+      const names = ['get', 'list', 'query', 'search', 'read', 'find', 'describe', 'fetch', 'count', 'view', 'show'];
+      const unmarked = [...names.map((n) => `${n}Things`), ...names.map((n) => `${n}_things`), 'list-things'];
+      expect(unmarked.filter((n) => !isReadTool(tool(n)))).toEqual([]);
+      // a write or a run, however it is spelled, and a read name only as a later word
+      const writes = ['run_query', 'deleteDataset', 'createMonitor', 'updateAlert', 'sendFeedback', 'resolve_issue'];
+      expect([...writes, 'forget', 'getter', 'doGet'].filter((n) => isReadTool(tool(n)))).toEqual([]);
+      expect(isReadTool(tool('getAndPurge', { destructiveHint: true }))).toBe(false);
+      expect(isReadTool(tool('get_all', { readOnlyHint: true, destructiveHint: true }))).toBe(false);
+      expect(isReadTool(tool('services-getMap', { readOnlyHint: true }))).toBe(true);
+    });
+
+    test('the confirm names them, and an Allow that listed one lets the gate pass it; one not listed, a write and a destructive one never pass', async () => {
+      rig.tools({ tools: TOOLS });
+      const id = await mapped(PLAN);
+      expect(row(id).plan.tools).toEqual({ logs: ['getDatasetSchema', 'queryDataset', 'query_logs'] });
+      expect(notices().at(-1)?.[1]).toContain('logs: getDatasetSchema, queryDataset, query_logs. Allow?');
+      await allow(id);
+      deployed();
+      await engine.release(rig.d, { watchId: id });
+      const ask = asks(id);
+      expect(await Promise.all(['queryDataset', 'getDatasetSchema', 'query_logs'].map(ask))).toEqual(['', '', '']);
+      const unlisted = '(not in the tools you allowed)';
+      expect(
+        await Promise.all(['run_query', 'resolve_issue', 'deleteDataset', 'getAndPurge', 'createDataset'].map(ask)),
+      ).toEqual(
+        ['run_query', 'resolve_issue', 'deleteDataset', 'getAndPurge', 'createDataset'].map(
+          (n) => `logs ${n} ${unlisted}`,
+        ),
+      );
+      // listed when the owner allowed it, but its server marks it destructive now
+      rig.tools({
+        tools: [...TOOLS.filter((t) => t.name !== 'queryDataset'), tool('queryDataset', { destructiveHint: true })],
+      });
+      expect(await ask('queryDataset')).toBe('logs queryDataset (not a read tool)');
+    });
+
+    test('a tool that appears later is not allowed until the owner confirms again: no check is missed meanwhile, and the new chat names it', async () => {
+      rig.tools({ tools: TOOLS });
+      const id = await released();
+      await checked(id, verdict('working'));
+      rig.tools({ tools: [...TOOLS, tool('listWidgets')] });
+      const ask = asks(id);
+      expect(await ask('listWidgets')).toBe('logs listWidgets (not in the tools you allowed)');
+      const asked = rig.t3.asked.length;
+      await checked(id, verdict('working'));
+      await checked(id, verdict('working')); // the next job while it waits for the owner: nothing runs
+      await checked(id, verdict('working'));
+      expect([state(id), row(id).context.need?.kind, rig.t3.asked.length]).toEqual(['needs_you', 'confirm', asked]);
+      expect(store.checksOf(rig.d, id).map((r) => r.state)).toEqual(['done']);
+      expect(rig.jobs.every.has(`check-${id}`)).toBe(false);
+      expect(notices().at(-1)).toEqual([
+        'needs',
+        expect.stringContaining('logs: getDatasetSchema, listWidgets, queryDataset, query_logs.'),
+        ['confirm', 'stop'],
+      ]);
+      expect((await viewOf(rig.d, row(id))).plan.tools).toEqual({
+        logs: ['getDatasetSchema', 'listWidgets', 'queryDataset', 'query_logs'],
+      });
+      await engine.act(rig.d, { id, action: 'confirm', by: 'the owner', approval: signed(id, 'confirm') });
+      expect([state(id), await ask('listWidgets'), rig.jobs.every.has(`check-${id}`)]).toEqual(['watching', '', true]);
+      await checked(id, verdict('working'));
+      expect(store.checksOf(rig.d, id).map((r) => r.state)).toEqual(['done', 'done']);
+      expect(rig.t3.opened.map((o) => o.thread)).toEqual(['check-1', 'check-2']); // the chat from before its primer named it
+      expect(rig.t3.opened[1]?.primer).toContain('logs: getDatasetSchema, listWidgets, queryDataset, query_logs.');
+    });
+
+    test('an Allow signed before the tools were named asks once more, and checks never silently keep missing', async () => {
+      const id = await released();
+      await checked(id, verdict('working'));
+      // a running watch from before: its Allow signed over the connectors only, its plan with no tools
+      const old = sign(HUB_KEY, { id, action: 'confirm', seen: planSeen('acme/api', ['logs'], []) });
+      rig.d.db
+        .update(watchReads)
+        .set({ approval: old, plan: { reads: ['logs'], asks: [] } })
+        .run();
+      store.patchWatch(rig.d, id, { plan: { reads: ['logs'], watchFor: [WATCH_FOR] } });
+      expect(store.approvedRead(rig.d, 'acme/api', 'logs')).toBeUndefined();
+      expect(await asks(id)('query_logs')).toBe('logs query_logs (its read isn’t allowed yet)');
+      const asked = rig.t3.asked.length;
+      await checked(id, verdict('working'));
+      expect([state(id), row(id).context.need?.kind, rig.t3.asked.length]).toEqual(['needs_you', 'confirm', asked]);
+      expect(store.checksOf(rig.d, id).map((r) => r.state)).toEqual(['done']); // nothing started, so nothing missed
+      expect(notices().at(-1)?.[1]).toContain('logs: query_logs. Allow?');
+      await engine.act(rig.d, { id, action: 'confirm', by: 'the owner', approval: signed(id, 'confirm') });
+      expect([state(id), store.approvedRead(rig.d, 'acme/api', 'logs')?.tools, await asks(id)('query_logs')]).toEqual([
+        'watching',
+        ['query_logs'],
+        '',
+      ]);
+      await checked(id, verdict('working'));
+      expect(store.checksOf(rig.d, id).map((r) => r.state)).toEqual(['done', 'done']);
+    });
+
+    test('a connector tool the gate refuses is declined and the turn goes on, and the check says what it couldn’t read; a shell request stops it', async () => {
+      const id = await released();
+      const call = (requestId: string, tool: string): Pending => ({ requestId, kind: 'command', tool });
+      rig.t3.requests = [
+        call('r1', 'mcp__logs__resolve_issue'), // changes data
+        call('r2', 'mcp__logs__run_query'), // not a read
+        call('r3', 'mcp__github__delete_issue'), // a connector this watch doesn't read
+        call('r4', 'mcp__logs__query_logs'), // a read of the connector the owner allowed
+      ];
+      await checked(id, verdict('unclear', 'it could not read the run_query result'));
+      expect(rig.t3.responded.map((r) => r.decision)).toEqual(['decline', 'decline', 'decline', 'accept']);
+      expect(rig.t3.stopped).toEqual([]);
+      const last = store.checksOf(rig.d, id).at(-1);
+      expect([last?.state, last?.why]).toEqual([
+        'done',
+        'it couldn’t read: logs resolve_issue (not in the tools you allowed); logs run_query (not in the tools you allowed); github delete_issue (a connector this watch doesn’t read)',
+      ]);
+      expect((await viewOf(rig.d, row(id))).checks.note).toBe(last?.why ?? '');
+      expect(row(id).log.map((l) => l.what)).toContain(
+        'a check asked for logs run_query (not in the tools you allowed): refused',
+      );
+      // a shell request after a refused connector tool still stops the turn
+      rig.t3.responded.length = 0;
+      rig.t3.requests = [call('r5', 'mcp__logs__run_query'), call('r6', 'Bash'), call('r7', 'mcp__logs__query_logs')];
+      await checked(id, verdict('working'));
+      expect(rig.t3.responded.map((r) => r.decision)).toEqual(['decline', 'decline']);
+      expect(rig.t3.stopped).toEqual(['check-1']);
+      const missed = store.checksOf(rig.d, id).at(-1);
+      expect([missed?.state, missed?.why]).toEqual(['missed', 'it asked for Bash, and checks only read']);
+    });
   });
 
   test('working twice confirms a claim; not working fails it, which wakes triage once', async () => {
@@ -1674,7 +1828,7 @@ describe('the owner’s approval is of what they saw, and read again where it is
       action: 'confirm',
       label: 'Allow',
       hit: '',
-      seen: planSeen('acme/api', ['logs'], asks),
+      seen: planSeen('acme/api', ['logs'], asks, LOG_TOOLS),
     });
     // an answer (not gated) maps it again, and its checks now read another connector too
     rig.handOver((file) => [file, { ...PLAN, watch_for: [{ ...WATCH_FOR, reads: ['errors'] }] }]);
@@ -1683,15 +1837,22 @@ describe('the owner’s approval is of what they saw, and read again where it is
     await engine.validate(rig.d, { watchId: id });
     expect([state(id), row(id).plan.reads, row(id).asks]).toEqual(['needs_you', ['errors', 'logs'], asks]);
     expect(await refused(engine.act(rig.d, { id, action: 'confirm', by: 'the owner', approval: old }))).toBe(CHANGED);
-    expect([state(id), store.approvedRead(rig.d, 'acme/api', 'logs'), rig.calls()]).toEqual(['needs_you', false, []]);
+    expect([state(id), store.approvedRead(rig.d, 'acme/api', 'logs'), rig.calls()]).toEqual([
+      'needs_you',
+      undefined,
+      [],
+    ]);
     // shown again: its Allow carries the new plan's hash, and only that one approves it
-    expect(store.waitingNotices(rig.d).at(-1)?.buttons[0]?.seen).toBe(planSeen('acme/api', ['errors', 'logs'], asks));
+    const both = { errors: ['query_logs'], logs: ['query_logs'] };
+    expect(store.waitingNotices(rig.d).at(-1)?.buttons[0]?.seen).toBe(
+      planSeen('acme/api', ['errors', 'logs'], asks, both),
+    );
     await engine.act(rig.d, { id, action: 'confirm', by: 'the owner', approval: signed(id, 'confirm') });
     expect([
-      store.approvedRead(rig.d, 'acme/api', 'logs'),
-      store.approvedRead(rig.d, 'acme/api', 'errors'),
+      store.approvedRead(rig.d, 'acme/api', 'logs')?.tools,
+      store.approvedRead(rig.d, 'acme/api', 'errors')?.tools,
       store.approvedTool(rig.d, 'acme/api', asks[0] ?? SIGNAL),
-    ]).toEqual([true, true, true]);
+    ]).toEqual([['query_logs'], ['query_logs'], true]);
   });
 
   test('an approved call is read again each time: a row written into runs.db approves nothing', async () => {
@@ -1718,7 +1879,7 @@ describe('the owner’s approval is of what they saw, and read again where it is
     });
     expect(got).toEqual([false, false, false, false]);
     expect(store.approvedTool(rig.d, 'acme/shop', call)).toBe(false); // the same Allow in another repository
-    expect(store.approvedRead(rig.d, 'acme/shop', 'logs')).toBe(false);
+    expect(store.approvedRead(rig.d, 'acme/shop', 'logs')).toBeUndefined();
   });
 
   test('a Merge of another commit is refused and the card shown again; a Merge written into runs.db merges nothing', async () => {

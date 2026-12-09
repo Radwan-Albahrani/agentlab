@@ -577,17 +577,22 @@ test('PR watches: a card per PR on its way to production, its claims, what broke
   await expect(card(page, 412)).toContainText('looked into on Opus 4.5');
   await expect(card(page, 409)).toContainText('on Opus 4.5');
   await expect(card(page, 400)).toContainText(/5 checks · last \d+ min ago · next/);
-  await expect(card(page, 400)).toContainText('Reads errors, logs, read-only · on Haiku 4.5');
+  await expect(card(page, 400)).toContainText('Reads errors, logs, read tools only · on Haiku 4.5');
   await expect(card(page, 400)).toContainText('Also watching for New checkout errors');
-  await expect(card(page, 401)).toContainText('3 missed · it asked for a tool it may not use: Bash');
+  await expect(card(page, 401)).toContainText('3 missed');
+  await expect(card(page, 401)).toContainText('it asked for a tool it may not use: Bash');
   await expect(card(page, 405).getByRole('link', { name: /^Sign in…/ })).toHaveAttribute(
     'href',
     '/agents/admin/accounts',
   );
   // a confirm shows the plan: what its checks read and a release call that isn't marked read-only, with its arguments
   await expect(card(page, 403)).toContainText(
-    '#403’s watch asks first. Its checks will read logs with read-only tools, on a quick model, every 15 minutes at first. To see the release it calls deploys/run_query, which isn’t marked read-only, so it could change data. Allow?',
+    '#403’s watch asks first. Its checks will read errors, logs, metrics with only the read tools named below, on a quick model, every 15 minutes at first. To see the release it calls deploys/run_query, which isn’t marked read-only, so it could change data. Allow?',
   );
+  // and each connector's read tools by name, which the Allow covers
+  await expect(card(page, 403)).toContainText('Reads logs');
+  await expect(card(page, 403)).toContainText('count_events, describe_dataset, get_dataset_fields');
+  await expect(card(page, 403)).toContainText('No read tools');
   await expect(card(page, 403).locator('code')).toContainText("deploys | where env == 'production' | top 5");
   await expect(card(page, 403).getByRole('button', { name: /^Allow/ })).toBeVisible();
   await expect(card(page, 403)).toContainText('An email’s words can’t be checked from production logs');

@@ -40,7 +40,7 @@ function watch(state: WatchState, extra: Partial<Watch> = {}): Watch {
     link: '',
     models: { explore: '', look: '' },
     release: '',
-    plan: { reads: [], watchFor: [] },
+    plan: { reads: [], tools: {}, watchFor: [] },
     asks: [],
     seen: '',
     claims: [],
@@ -106,17 +106,20 @@ describe('a watch in words', () => {
     expect(watchLine(need('no_signal'), NOW)).toBe(
       'I can’t see production for acme/shop. Connect a log or error tool, or tell me how you check it.',
     );
-    const reads = { ...need('confirm'), plan: { reads: ['errors', 'logs'], watchFor: [] } };
+    const reads = {
+      ...need('confirm'),
+      plan: { reads: ['errors', 'logs'], tools: { errors: ['get_issue', 'search_issues'], logs: [] }, watchFor: [] },
+    };
     expect(askLine(reads)).toBe(
-      '#7’s watch asks first. Its checks will read errors, logs with read-only tools, on a quick model, every 15 minutes at first. Allow?',
+      '#7’s watch asks first. Its checks will read errors, logs with only the read tools named below, on a quick model, every 15 minutes at first. Allow?',
     );
     const confirm = { ...reads, asks: [{ server: 'deploys', tool: 'run_query', args: '{"q": "x"}' }] };
     expect(askLine(confirm)).toBe(
-      '#7’s watch asks first. Its checks will read errors, logs with read-only tools, on a quick model, every 15 minutes at first. To see the release it calls deploys/run_query, which isn’t marked read-only, so it could change data. Allow?',
+      '#7’s watch asks first. Its checks will read errors, logs with only the read tools named below, on a quick model, every 15 minutes at first. To see the release it calls deploys/run_query, which isn’t marked read-only, so it could change data. Allow?',
     );
     const two = {
       ...confirm,
-      plan: { reads: [], watchFor: [] },
+      plan: { reads: [], tools: {}, watchFor: [] },
       asks: [...confirm.asks, { server: 'ci', tool: 'runs', args: '{}' }],
     };
     expect(askLine(two)).toBe(

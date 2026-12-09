@@ -37,9 +37,13 @@ export async function viewOf(d: store.Store & { jobs: WatchJobs }, w: store.Watc
     thread: w.thread,
     models: w.models,
     release: config ? signalWords(config.release) : '',
-    plan: { reads: w.plan.reads, watchFor: w.plan.watchFor.map((f) => ({ title: f.title, how: f.how })) },
+    plan: {
+      reads: w.plan.reads,
+      tools: w.plan.tools ?? {},
+      watchFor: w.plan.watchFor.map((f) => ({ title: f.title, how: f.how })),
+    },
     asks: w.asks.map((a) => ({ server: a.server, tool: a.tool, args: JSON.stringify(a.args, null, 1) })),
-    seen: w.context.need?.kind === 'confirm' ? planSeen(w.repo, w.plan.reads, w.asks) : '',
+    seen: w.context.need?.kind === 'confirm' ? planSeen(w.repo, w.plan.reads, w.asks, w.plan.tools) : '',
     claims: store.claimsOf(d, w.id).map((c) => ({
       id: c.spec.id,
       kind: c.spec.kind,
@@ -86,7 +90,7 @@ export async function viewOf(d: store.Store & { jobs: WatchJobs }, w: store.Watc
       last: done.at(-1)?.at ?? 0,
       count: done.length,
       missed: checks.filter((c) => c.state === 'missed').length,
-      note: last?.state === 'missed' ? last.why : '',
+      note: last?.why ?? '',
     },
     signins: signins.map((s) => ({ server: s.server, state: s.state, why: s.context.why })),
     next: {

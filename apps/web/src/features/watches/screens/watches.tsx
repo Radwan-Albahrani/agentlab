@@ -252,14 +252,15 @@ function NeedRows({
   if (need.kind === 'confirm')
     return (
       <>
-        {w.plan.reads.length > 0 && (
+        {w.plan.reads.map((server) => (
           <Row
+            key={server}
             icon={<GlyphTile icon="eye" tone="info" />}
-            title={`Reads ${w.plan.reads.join(', ')}`}
-            detail={<Wraps>Read-only tools only, on a quick model; any other tool is refused</Wraps>}
+            title={`Reads ${server}`}
+            detail={<Wraps>{w.plan.tools[server]?.join(', ') || 'No read tools'}</Wraps>}
             wrap
           />
-        )}
+        ))}
         {w.asks.map((a) => (
           <Row
             key={`${a.server}/${a.tool}/${a.args}`}
@@ -272,7 +273,7 @@ function NeedRows({
         <Row
           icon={<GlyphTile icon="check" tone="accent" />}
           title="Allow"
-          detail="Only as shown above"
+          detail="Only the tools shown above"
           variant="action"
           render={press(() => void run({ action: 'confirm', seen: w.seen }))}
         />
@@ -399,11 +400,11 @@ function ChecksRow({ w }: { w: Watch }) {
               <>
                 {' · '}
                 <Status tone="warn">{`${c.missed} missed`}</Status>
-                {c.note && ` · ${c.note}`}
               </>
             )}
           </Wraps>
-          <Wraps>{`Reads ${w.plan.reads.join(', ')}, read-only${on(c.model)}`}</Wraps>
+          {c.note && <Wraps>{c.note}</Wraps>}
+          <Wraps>{`Reads ${w.plan.reads.join(', ')}, read tools only${on(c.model)}`}</Wraps>
           {watchFor.length > 0 && <Wraps>{`Also watching for ${watchFor.join(', ')}`}</Wraps>}
         </Stack>
       }

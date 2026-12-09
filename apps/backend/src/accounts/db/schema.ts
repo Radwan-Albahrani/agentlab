@@ -22,6 +22,7 @@ import type {
   Claim,
   Plan,
   RepoConfig,
+  Shown,
   WatchContext,
 } from '../../features/watches/accounts/index.ts';
 
@@ -150,17 +151,18 @@ export const watchTools = sqliteTable('watch_tools', {
   tool: text('tool').notNull(),
   args: text('args', { mode: 'json' }).$type<Record<string, unknown>>().notNull(),
   approval: text('approval').notNull(),
-  plan: text('plan', { mode: 'json' }).$type<{ reads: string[]; asks: Ask[] }>().notNull(), // what the Allow showed
+  plan: text('plan', { mode: 'json' }).$type<Shown>().notNull(), // what the Allow showed
   by: text('by').notNull(),
   at: real('at').notNull(),
 });
-// A connector the owner allowed a repository's checks to read (read-only), with the signed Allow that showed it.
+// A connector the owner allowed a repository's checks to read (its read tools, named in the plan), with the signed
+// Allow that showed it.
 export const watchReads = sqliteTable('watch_reads', {
   key: text('key').primaryKey(), // <repo> <server>
   repo: text('repo').notNull(),
   server: text('server').notNull(),
   approval: text('approval').notNull(),
-  plan: text('plan', { mode: 'json' }).$type<{ reads: string[]; asks: Ask[] }>().notNull(),
+  plan: text('plan', { mode: 'json' }).$type<Shown>().notNull(),
   by: text('by').notNull(),
   at: real('at').notNull(),
 });

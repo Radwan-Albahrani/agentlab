@@ -225,9 +225,11 @@ export const WatchView = z.object({
   thread: z.string(), // its T3 chat: the exploration, triage and the fix
   models: z.object({ explore: z.string(), look: z.string() }), // the model its exploration and its looks ran on
   release: z.string(), // how it knows the PR is live, in words: "a GitHub deployment to production succeeds"
-  // what its checks read (each connector read-only) and what else they watch for that could break
+  // what its checks read (each connector with its read tools by name, the ones an Allow covers) and what else they
+  // watch for that could break
   plan: z.object({
     reads: z.array(z.string()),
+    tools: z.record(z.string(), z.array(z.string())),
     watchFor: z.array(z.object({ title: z.string(), how: z.string() })),
   }),
   // the release tool its confirm asks for when it isn't marked read-only, with the exact arguments code would send it
@@ -242,8 +244,8 @@ export const WatchView = z.object({
     model: z.string(),
     last: z.number(), // epoch s of the last check that came back, 0 before the first
     count: z.number(), // checks that came back
-    missed: z.number(), // checks that didn't (no answer in time, or it asked for a tool it may not use)
-    note: z.string(), // why the last one didn't come back
+    missed: z.number(), // checks that didn't (no answer in time, or it asked for a shell or file tool)
+    note: z.string(), // why the last one didn't come back, or what it couldn't read
   }),
   signins: z.array(z.object({ server: z.string(), state: z.enum(SIGNIN_STATES), why: z.string() })),
   next: z.object({ check: z.number().nullable(), release: z.number().nullable() }), // its jobs' next runs, epoch s

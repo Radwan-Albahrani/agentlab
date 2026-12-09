@@ -32,6 +32,41 @@ export function trustOf(tool: Tool, approved: boolean): Trust {
   return approved ? 'approved' : 'asks';
 }
 
+const READ_WORDS = new Set([
+  'get',
+  'list',
+  'query',
+  'search',
+  'read',
+  'find',
+  'describe',
+  'fetch',
+  'count',
+  'view',
+  'show',
+]);
+
+// A tool name's first word, split on camelCase, snake_case and kebab-case: "queryDataset" is "query".
+const firstWord = (name: string) =>
+  name
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .split(/[^A-Za-z0-9]+/)[0]
+    ?.toLowerCase() ?? '';
+
+// Whether a check may call a tool: one its server marks read-only, or one not marked destructive whose name reads
+// (get, list, query...), since some servers leave their query tools unmarked. Never one marked destructive.
+export function isReadTool(tool: Tool): boolean {
+  if (tool.annotations?.destructiveHint === true) return false;
+  return tool.annotations?.readOnlyHint === true || READ_WORDS.has(firstWord(tool.name));
+}
+
+// The names of the tools a check may call, sorted.
+export const readTools = (tools: Tool[]): string[] =>
+  tools
+    .filter(isReadTool)
+    .map((t) => t.name)
+    .sort();
+
 export class McpError extends Error {
   readonly kind: 'auth' | 'not_connected' | 'down';
   constructor(kind: McpError['kind'], message: string) {

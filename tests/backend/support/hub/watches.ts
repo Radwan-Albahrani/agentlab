@@ -76,6 +76,7 @@ function watch(id: string, number: number, title: string, state: WatchView['stat
     release: 'a “deploy.yml” run on main succeeds',
     plan: {
       reads: ['errors', 'logs'],
+      tools: { errors: ['get_issue_details', 'search_issues'], logs: ['query_logs'] },
       watchFor: [{ title: 'New checkout errors', how: 'errors: new issues tagged checkout since release' }],
     },
     asks: [],
@@ -182,7 +183,20 @@ export function fakeWatches(now: number): WatchView[] {
       pr: { openedAt: now - 5 * H, mergedAt: 0, review: 'approved', checks: 'passing' },
       release: 'a GitHub deployment to production succeeds',
       plan: {
-        reads: ['logs'],
+        reads: ['errors', 'logs', 'metrics'],
+        tools: {
+          metrics: [], // a connector with no read tool at all
+          errors: ['find_releases', 'get_issue_details', 'get_trace_details', 'search_errors', 'search_issues'],
+          logs: [
+            'count_events',
+            'describe_dataset',
+            'get_dataset_fields',
+            'get_saved_queries',
+            'list_datasets',
+            'queryDataset',
+            'search_logs',
+          ],
+        },
         watchFor: [{ title: 'Coupon errors at checkout', how: 'logs: errors mentioning coupon_code since release' }],
       },
       // the release call of its plan not marked read-only, with its arguments: the confirm shows exactly this
@@ -210,7 +224,7 @@ export function fakeWatches(now: number): WatchView[] {
     {
       ...watch('w-nosignal', 402, 'Faster search suggestions', 'needs_you', now),
       need: { kind: 'no_signal', server: '', detail: 'no connected tool lists this service' },
-      plan: { reads: [], watchFor: [] },
+      plan: { reads: [], tools: {}, watchFor: [] },
     },
     {
       ...watch('w-error', 401, 'Split the orders worker', 'needs_you', now),
@@ -276,7 +290,7 @@ export function fakeWatches(now: number): WatchView[] {
       ...watch('w-mapping', 396, 'Address autocomplete', 'mapping', now),
       pr: { openedAt: now - 3 * H, mergedAt: 0, review: 'changes', checks: 'failing' },
       models: { explore: '', look: '' },
-      plan: { reads: [], watchFor: [] },
+      plan: { reads: [], tools: {}, watchFor: [] },
       next: { check: null, release: null },
     },
     {
