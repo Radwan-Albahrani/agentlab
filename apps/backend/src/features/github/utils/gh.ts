@@ -2,6 +2,7 @@
 // the watches alike. A merge always pins the reviewed head, so a push that lands after the review is never merged.
 import type { PrRef } from '@agentlab/core/pull-rules';
 import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
+import { Effect } from 'effect';
 
 export type Checks = '' | 'running' | 'passing' | 'failing';
 
@@ -27,6 +28,36 @@ export function viewed(out: string): Record<string, unknown> | undefined {
     return undefined;
   }
   return isRecord(data) ? data : undefined;
+}
+
+export interface PullState {
+  state: string; // OPEN | MERGED | CLOSED
+  ci: Checks;
+  files: string[];
+  draft: boolean;
+  head: string; // its head commit
+}
+
+const PULL_FIELDS = ['state', 'statusCheckRollup', 'files', 'isDraft', 'headRefOid'];
+
+// A pull request's state through `gh pr view`; undefined: gh refused it, or its answer is not one.
+export function pullState<E>(
+  gh: (argv: string[]) => Effect.Effect<{ code: number; out: string }, E>,
+  pr: PrRef,
+): Effect.Effect<PullState | undefined, E> {
+  return gh(pulls.view(pr, PULL_FIELDS)).pipe(
+    Effect.map((r) => {
+      const data = r.code ? undefined : viewed(r.out);
+      if (!data) return undefined;
+      return {
+        state: str(data['state']),
+        ci: checksOf(data['statusCheckRollup']),
+        files: records(data['files']).map((f) => str(f['path'])),
+        draft: data['isDraft'] === true,
+        head: str(data['headRefOid']),
+      };
+    }),
+  );
 }
 
 const FAILED = new Set(['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE']);

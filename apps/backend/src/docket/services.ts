@@ -9,10 +9,10 @@ import { DocketMcpService, type DocketMcpApi } from '../features/docket-mcp/inde
 import { FilesRepository, FilesService, type FileStore } from '../features/files/index.ts';
 import { BoardReadService, IssueReadService, IssuesService, keepKeys, moveOrphaned } from '../features/issues/index.ts';
 import { LinearAccess, LinearService, type LinearDeps } from '../features/linear/index.ts';
-import { MentionsRepository, askCompanion, mentionsOf } from '../features/mentions/docket/index.ts';
+import { MentionViewRepository, askCompanion, mentionsOf } from '../features/mentions/index.ts';
 import { People } from '../features/people/index.ts';
 import {
-  Runs,
+  RunViews,
   archived,
   assigned,
   closed,
@@ -30,7 +30,7 @@ import {
   unblocked,
   waitingOnAll,
   waitsOn,
-} from '../features/runs/docket/index.ts';
+} from '../features/runs/index.ts';
 import { addNotice, followers, tellClosed } from './inbox.ts';
 
 const above: Above = {
@@ -68,14 +68,21 @@ export const featuresOf = (base: DocketBase) =>
   Layer.mergeAll(
     People.layer,
     CompanionViewService.layer,
-    Runs.layer,
-    MentionsRepository.layer,
+    RunViews.layer,
+    MentionViewRepository.layer,
     CommentsService.layer,
     boardsAndIssues,
   ).pipe(Layer.provideMerge(Layer.succeed(Docket, base)));
 
 type Services =
-  Docket | People | CompanionViewService | Runs | MentionsRepository | BoardsService | IssuesService | CommentsService;
+  | Docket
+  | People
+  | CompanionViewService
+  | RunViews
+  | MentionViewRepository
+  | BoardsService
+  | IssuesService
+  | CommentsService;
 
 export const contextOf: Effect.Effect<Ctx, never, Services> = Effect.gen(function* context() {
   const base = yield* Docket;
@@ -87,8 +94,8 @@ export const contextOf: Effect.Effect<Ctx, never, Services> = Effect.gen(functio
     boards: yield* BoardsService,
     issues: yield* IssuesService,
     comments: yield* CommentsService,
-    runs: yield* Runs,
-    mentions: yield* MentionsRepository,
+    runs: yield* RunViews,
+    mentions: yield* MentionViewRepository,
   };
 });
 

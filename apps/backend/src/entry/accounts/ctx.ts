@@ -1,6 +1,6 @@
 // What every part of the Accounts app works with: the agent's identity and files, the commands it runs and the
 // sign-in sessions. The accounts entry builds the real one; tests build theirs with fakes.
-import type { Cli, T3Client } from '@agentlab/t3';
+import type { Cli, endedBy, T3Client, T3Unreachable } from '@agentlab/t3';
 import type * as auth from '@agentlab/t3/auth';
 import type { parse as limitOf } from '@agentlab/t3/db/limits';
 import type { ModelSettings } from '@agentlab/core/models';
@@ -19,6 +19,8 @@ export interface T3Access {
   userdata: () => string;
   auth: typeof auth;
   limit: typeof limitOf; // a usage limit in T3's words: whether it is one, and when it resets
+  endedBy: typeof endedBy; // who ended a settled turn: T3's restart, the owner or the turn itself
+  unreachable: (why: string) => T3Unreachable; // T3's own failure for a call that got no answer
   modelSettings: () => ModelSettings; // the owner's model settings for this agent
 }
 

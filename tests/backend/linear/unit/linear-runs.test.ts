@@ -7,7 +7,7 @@ import { setPipeline } from '#backend/src/features/boards/index.ts';
 import { createIssue, history, historyOf, moveIssue } from '#backend/src/features/issues/index.ts';
 import { pull, repair } from '#backend/src/features/linear/utils/pull.ts';
 import { push } from '#backend/src/features/linear/utils/push.ts';
-import { decide, report, runOf } from '#backend/src/features/runs/docket/index.ts';
+import { decide, report, runOf } from '#backend/src/features/runs/index.ts';
 import { OMAR, SARA, person } from '../../support/docket/helpers.ts';
 import { OMAR_L, boardOf, changeInLinear, connected } from '../../support/docket/linear-fake.ts';
 

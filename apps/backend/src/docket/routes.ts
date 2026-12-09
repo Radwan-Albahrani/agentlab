@@ -17,7 +17,7 @@ import { FilesController, type FileStore } from '../features/files/index.ts';
 import { acted, dropAgentsOf, IssuesController, issueFor } from '../features/issues/index.ts';
 import { LinearController, dropKey, type LinearDeps } from '../features/linear/index.ts';
 import { PeopleController } from '../features/people/index.ts';
-import { pickUp, resumesOf, RunsController } from '../features/runs/docket/index.ts';
+import { pickUp, resumesOf, RunsController } from '../features/runs/index.ts';
 import { dismissNotice, inbox, markNotice, needs, readInbox } from './inbox.ts';
 import { DispatchData } from './jobs/defs.ts';
 import { viewsOf } from './services.ts';

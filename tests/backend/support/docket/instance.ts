@@ -18,7 +18,7 @@ import { FileStore } from '#backend/src/features/files/index.ts';
 import { issues } from '#backend/src/features/issues/index.ts';
 import type { LinearApi, LinearTeam } from '#backend/src/features/linear/linear.client.ts';
 import { runImport } from '#backend/src/features/linear/utils/settings.ts';
-import { report, runView } from '#backend/src/features/runs/docket/index.ts';
+import { report, runView } from '#backend/src/features/runs/index.ts';
 import { storeOf } from './linear-fake.ts';
 import { clusterOf, contextFor, RecordedJobs } from './memory.ts';
 

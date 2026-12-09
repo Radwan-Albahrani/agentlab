@@ -29,7 +29,7 @@ import {
   subscribe,
   type IssueRow,
 } from '../../issues/index.ts';
-import { archived, assigned, isRunning, pushLinear, runOf, unblocked } from '../../runs/docket/index.ts';
+import { archived, assigned, isRunning, pushLinear, runOf, unblocked } from '../../runs/index.ts';
 import type { LinearCommentRow, LinearIssue } from '../linear.client.ts';
 import { REPAIR_VERSION } from '../repository.ts';
 import { apiFor, fresh, type LinearEnv } from './deps.ts';

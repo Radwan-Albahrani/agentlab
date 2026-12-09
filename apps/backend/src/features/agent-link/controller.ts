@@ -7,8 +7,8 @@ import { DocketError, type Ctx } from '../../entry/docket/ctx.ts';
 import { ownerOf } from '../boards/index.ts';
 import type { DocketMcpApi } from '../docket-mcp/index.ts';
 import { split } from '../issues/index.ts';
-import { mentionReport } from '../mentions/docket/index.ts';
-import { report } from '../runs/docket/index.ts';
+import { mentionReport } from '../mentions/index.ts';
+import { report } from '../runs/index.ts';
 
 export class AgentLinkController {
   private readonly ctx: Ctx;

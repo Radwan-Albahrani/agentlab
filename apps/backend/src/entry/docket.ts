@@ -16,7 +16,7 @@ import { bullJobs, docketQueue, promoteFor, startWorker } from './docket/queue.t
 import { AgentLinks } from '../features/agent-link/index.ts';
 import { sdkLinear } from '../features/linear/index.ts';
 import { contextOf, featuresOf, mcpOf, viewsOf } from '../docket/services.ts';
-import { followRuns, scheduleQueued } from '../features/runs/docket/index.ts';
+import { followRuns, scheduleQueued } from '../features/runs/index.ts';
 
 const CLUSTER_CHECK_MS = 5000; // a new or removed agent is dialled or dropped this soon
 

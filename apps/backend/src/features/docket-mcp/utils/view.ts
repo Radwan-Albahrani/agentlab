@@ -14,7 +14,7 @@ import {
   relationsOf,
   type IssueRow,
 } from '../../issues/index.ts';
-import { closed, runOf, startWhy, waitingOn } from '../../runs/docket/index.ts';
+import { closed, runOf, startWhy, waitingOn } from '../../runs/index.ts';
 
 export const PRIORITY_NAMES = ['none', 'urgent', 'high', 'medium', 'low'] as const;
 

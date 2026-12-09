@@ -19,7 +19,7 @@ import {
   linearPushes,
   milestones,
 } from '#backend/src/features/issues/index.ts';
-import { runView } from '#backend/src/features/runs/docket/index.ts';
+import { runView } from '#backend/src/features/runs/index.ts';
 import { MIGRATIONS, orphans, type Db } from '#backend/src/utils/database.ts';
 import { oldBoard } from '../../../support/docket/helpers.ts';
 

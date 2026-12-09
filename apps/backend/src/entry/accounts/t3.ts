@@ -1,7 +1,7 @@
 // The agent's T3 as the Accounts app reaches it: @agentlab/t3's client, CLI and auth on the app's paths and shell,
 // made per call so a test that moves T3 (its endpoint, its shell) is followed.
 import { join } from 'node:path';
-import { client, inAgent } from '@agentlab/t3';
+import { client, endedBy, inAgent, T3Unreachable } from '@agentlab/t3';
 import * as auth from '@agentlab/t3/auth';
 import { parse } from '@agentlab/t3/db/limits';
 import { readSettings } from '../../features/models/index.ts';
@@ -38,6 +38,8 @@ export function t3Access(of: () => Pick<Ctx, 'env' | 'paths' | 'sh'>): T3Access 
     userdata,
     auth,
     limit: parse,
+    endedBy,
+    unreachable: (why) => T3Unreachable.of(why),
     modelSettings,
   };
 }

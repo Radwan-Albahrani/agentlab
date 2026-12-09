@@ -14,7 +14,7 @@ import {
   resolveThread,
 } from '#backend/src/features/comments/index.ts';
 import { createIssue, moveIssue } from '#backend/src/features/issues/index.ts';
-import { mentionReport, mentionsOf } from '#backend/src/features/mentions/docket/index.ts';
+import { mentionReport, mentionsOf } from '#backend/src/features/mentions/index.ts';
 import { retrying, unreached } from '#backend/src/features/agent-link/utils/calls.ts';
 import { ADA, OMAR, SARA, agentWho, person, refused, teamBoard, world } from '../../support/docket/helpers.ts';
 

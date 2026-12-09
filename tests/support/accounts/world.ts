@@ -10,24 +10,28 @@ import { initLogger } from 'evlog';
 import { createMemoryDrain, readMemoryLogs } from 'evlog/memory';
 import { STALL_S, type Stage } from '@agentlab/core/docket-model';
 import { DEFAULT_SETTINGS, type Resolved } from '@agentlab/core/models';
-import { stageOf } from '#backend/src/features/runs/accounts/machine.ts';
+import { stageOf } from '#backend/src/features/runs/machine.ts';
 import type { WorkspaceRepo } from '@agentlab/core/docket-repo';
-import { endedHow, type ChatRuns, type Start, type T3Client, type Tree, type Turn } from '@agentlab/t3';
+import {
+  endedHow,
+  T3Refused,
+  T3Unreachable,
+  type ChatRuns,
+  type Start,
+  type T3Client,
+  type Tree,
+  type Turn,
+} from '@agentlab/t3';
 import { stubClient } from '@agentlab/t3/testing';
 import { effects, runs } from '#backend/src/accounts/db/index.ts';
 import { MIGRATIONS, openDatabase } from '#backend/src/utils/database.ts';
 import { testCtx, type TestCtx } from './agent.ts';
 import type { Chats } from '#backend/src/features/chats/index.ts';
-import type { Lane, ReportInput } from '#backend/src/features/runs/accounts/utils/owed.ts';
-import {
-  folder,
-  type Dispatch,
-  type Facts,
-  type PipelineDeps,
-} from '#backend/src/features/runs/accounts/utils/pipeline.ts';
-import { drain } from '#backend/src/features/runs/accounts/utils/effects.ts';
-import { DocketRefused, LinkDown, T3Refused, T3Unreachable } from '#backend/src/features/runs/accounts/errors.ts';
-import { tick } from '#backend/src/features/runs/accounts/utils/reconcile.ts';
+import type { Lane, ReportInput } from '#backend/src/features/runs/utils/owed.ts';
+import { folder, type Dispatch, type Facts, type PipelineDeps } from '#backend/src/features/runs/utils/pipeline.ts';
+import { drain } from '#backend/src/features/runs/utils/effects.ts';
+import { DocketRefused, LinkDown } from '#backend/src/features/runs/errors.ts';
+import { tick } from '#backend/src/features/runs/utils/reconcile.ts';
 import {
   Deps,
   GitHub,
@@ -38,8 +42,8 @@ import {
   T3,
   type DocketLink,
   type Services,
-} from '#backend/src/features/runs/accounts/layer.ts';
-import { loadedOf } from '#backend/src/features/runs/accounts/utils/moves.ts';
+} from '#backend/src/features/runs/layer.ts';
+import { loadedOf } from '#backend/src/features/runs/utils/moves.ts';
 
 export const START_MS = Date.UTC(2026, 11, 7, 9); // the TestClock's start: a real date, so every epoch is past 0
 

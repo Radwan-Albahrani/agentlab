@@ -15,7 +15,7 @@ import { readEnv, trustOf } from '#backend/src/entry/docket/env.ts';
 import { createBoard, setGrant, setPipeline } from '#backend/src/features/boards/index.ts';
 import { FileStore } from '#backend/src/features/files/index.ts';
 import { createIssue, issues, moveIssue, saveLink } from '#backend/src/features/issues/index.ts';
-import { report, runOf } from '#backend/src/features/runs/docket/index.ts';
+import { report, runOf } from '#backend/src/features/runs/index.ts';
 import { ADA, OMAR, SARA, person, teamBoard, world, type World } from '../../../support/docket/helpers.ts';
 
 const KEY = new Uint8Array(32).fill(7);

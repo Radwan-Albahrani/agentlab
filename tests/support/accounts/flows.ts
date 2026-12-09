@@ -2,7 +2,7 @@
 import { eq } from 'drizzle-orm';
 import { handovers } from '#backend/src/accounts/db/index.ts';
 import { moveHandover, type HandoverEvent } from '#backend/src/features/reviews/handover.machine.ts';
-import { decide, startRun } from '#backend/src/features/runs/accounts/utils/owner.ts';
+import { decide, startRun } from '#backend/src/features/runs/utils/owner-events.ts';
 import { dispatch, PLAN, PR, type World } from './world.ts';
 
 // From a fresh start to its review: the review chat running, or the PR handed to the companion.
