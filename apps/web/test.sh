@@ -31,6 +31,7 @@ BUN=oven/bun:$(cat "${REPO}/.bun-version")   # the Bun every target runs (glibc,
 PLAYWRIGHT=mcr.microsoft.com/playwright:v1.64.1-noble
 DOCKET_TAG=agentlab/docket
 DOCKET_OFFSET=50   # hub i's own Docket answers on TEST_PORT+DOCKET_OFFSET+i
+# an array that may be empty expands as ${a[@]+"${a[@]}"}: under `set -u`, bash 3.2 (macOS) calls an empty one unbound
 POOL=()  # on an agentlab host the containers share the agents' memory pool (builds run in BuildKit, outside it),
 # each capped with no swap (scripts/check.sh sets CHECK_MEMORY outside CI): a check never takes the serving host
 [ -d /sys/fs/cgroup/agentlab.slice ] &&
@@ -58,7 +59,7 @@ cmd_check() {
   # Bun installs the web app and the root's tools from the one bun.lock (frozen: FIX fixes code, never moves
   # dependencies) into a volume of their own, and runs every tool.
   cache_volume agentlab-web-check-modules
-  docker run "${POOL[@]}" --label agentlab.check=1 --rm -e FIX="${FIX:-}" -v "${REPO}:/repo" \
+  docker run ${POOL[@]+"${POOL[@]}"} --label agentlab.check=1 --rm -e FIX="${FIX:-}" -v "${REPO}:/repo" \
     -v agentlab-web-check-modules:/repo/node_modules -w /repo "${BUN}" sh -c '
     set -eo pipefail
     bun install --frozen-lockfile --silent --filter agentlab --filter @agentlab/web
@@ -121,7 +122,7 @@ reap_dead() {
     docker ps -a --filter "label=${OWNER_KEY}" --format "{{.Label \"${OWNER_KEY}\"}}"
     docker images --filter "label=${OWNER_KEY}" --format "{{.Label \"${OWNER_KEY}\"}}"
   } 2>/dev/null | sort -u)
-  for own in "${dead[@]}"; do
+  for own in ${dead[@]+"${dead[@]}"}; do
     docker ps -aq --filter "label=${OWNER_KEY}=${own}" | xargs -r docker rm -f >/dev/null 2>&1
     docker images --filter "label=${OWNER_KEY}=${own}" --format '{{.Repository}}:{{.Tag}}' | xargs -r docker rmi >/dev/null 2>&1
     echo "reaped the leftovers of a dead run (${own})" >&2
@@ -158,9 +159,9 @@ cmd_instance() {
       # on their own ports (wait_up checks them)
       for i in $(seq 0 $((${HUBS:-1} - 1))); do
         local docket_port=$((TEST_PORT + DOCKET_OFFSET + i))
-        docker run "${POOL[@]}" --label agentlab.check=1 "${OWNER_LABEL[@]}" --no-healthcheck -d --name "${NAME}-docket-${i}" --network host -e DOCKET_PORT="${docket_port}" \
+        docker run ${POOL[@]+"${POOL[@]}"} --label agentlab.check=1 ${OWNER_LABEL[@]+"${OWNER_LABEL[@]}"} --no-healthcheck -d --name "${NAME}-docket-${i}" --network host -e DOCKET_PORT="${docket_port}" \
           -v "${release}:/app:ro" -w /app "${docket_image}" bun tests/backend/support/docket/instance.ts >/dev/null &
-        docker run "${POOL[@]}" --label agentlab.check=1 "${OWNER_LABEL[@]}" --no-healthcheck -d --name "${NAME}-${i}" --network host -e HUB_PORT=$((TEST_PORT + i)) \
+        docker run ${POOL[@]+"${POOL[@]}"} --label agentlab.check=1 ${OWNER_LABEL[@]+"${OWNER_LABEL[@]}"} --no-healthcheck -d --name "${NAME}-${i}" --network host -e HUB_PORT=$((TEST_PORT + i)) \
           -e HUB_DOCKET_URL="http://127.0.0.1:${docket_port}" \
           -v "${release}:/app:ro" -w /app "${image}" bun tests/backend/support/hub/instance.ts /tmp/hub >/dev/null &
       done
@@ -188,7 +189,7 @@ cmd_e2e() {
   # once per Bun version, and never over a copy another run is executing
   local bin=agentlab-hub-bun-${BUN##*:}
   cache_volume "${bin}"
-  docker run "${POOL[@]}" --label agentlab.check=1 --rm -v "${bin}:/out" "${BUN}" \
+  docker run ${POOL[@]+"${POOL[@]}"} --label agentlab.check=1 --rm -v "${bin}:/out" "${BUN}" \
     sh -c '[ -x /out/bun ] || { cp /usr/local/bin/bun /out/bun.$$ && mv /out/bun.$$ /out/bun; }'
   # E2E_MODULES=host: the root's node_modules are installed already (CI restores them), else the root's tools (Playwright
   # among them) go into a volume of their own
@@ -199,10 +200,10 @@ cmd_e2e() {
   # SHARD=i/n: Playwright's own shard; TEST_LIST=<file in tests/web/>: only the tests it lists (CI deals them by time);
   # REPORT=<file in tests/web/>: also a JSON report there (CI keeps main's times from it)
   local only="${SHARD:+--shard=${SHARD}} ${TEST_LIST:+--test-list=/repo/tests/web/${TEST_LIST}} ${REPORT:+--reporter=list,json}"
-  docker run "${POOL[@]}" --label agentlab.check=1 --rm --network host --ipc host -e BASE_URL="${base}" -e SHOTS="${SHOTS:+/shots}" \
-    -e PLAYWRIGHT_JSON_OUTPUT_NAME="${REPORT:+/repo/tests/web/${REPORT}}" -v "${bin}:/opt/bun:ro" -v "${REPO}:/repo" "${modules[@]}" \
+  docker run ${POOL[@]+"${POOL[@]}"} --label agentlab.check=1 --rm --network host --ipc host -e BASE_URL="${base}" -e SHOTS="${SHOTS:+/shots}" \
+    -e PLAYWRIGHT_JSON_OUTPUT_NAME="${REPORT:+/repo/tests/web/${REPORT}}" -v "${bin}:/opt/bun:ro" -v "${REPO}:/repo" ${modules[@]+"${modules[@]}"} \
     ${SHOTS:+-v "${SHOTS}:/shots"} ${RESULTS:+-v "${RESULTS}:/tmp/test-results"} -w /repo "${PLAYWRIGHT}" \
-    sh -c "${install} cd tests/web && /repo/node_modules/.bin/playwright test ${only} \"\$@\"" _ "${specs[@]}"
+    sh -c "${install} cd tests/web && /repo/node_modules/.bin/playwright test ${only} \"\$@\"" _ ${specs[@]+"${specs[@]}"}
   rc=$?
   [ "${#modules[@]}" -eq 0 ] || rmdir "${REPO}/node_modules" 2>/dev/null || true
   return "${rc}"
@@ -222,11 +223,11 @@ cmd_browser() {
   local run_tag=run-$$-${RANDOM}
   if [ -z "${IMAGE:-}" ]; then
     IMAGE=${TAG}:${run_tag} OWN+=("${IMAGE}")
-    docker build -q --label agentlab.check=1 "${OWNER_LABEL[@]}" -f "${REPO}/apps/backend/docker/hub.Dockerfile" -t "${IMAGE}" "${REPO}" >/dev/null || die "build failed"
+    docker build -q --label agentlab.check=1 ${OWNER_LABEL[@]+"${OWNER_LABEL[@]}"} -f "${REPO}/apps/backend/docker/hub.Dockerfile" -t "${IMAGE}" "${REPO}" >/dev/null || die "build failed"
   fi
   if [ -z "${DOCKET_IMAGE:-}" ]; then
     DOCKET_IMAGE=${DOCKET_TAG}:${run_tag} OWN+=("${DOCKET_IMAGE}")
-    docker build -q --label agentlab.check=1 "${OWNER_LABEL[@]}" -f "${REPO}/apps/backend/docker/docket.Dockerfile" -t "${DOCKET_IMAGE}" "${REPO}" >/dev/null || die "Docket's build failed"
+    docker build -q --label agentlab.check=1 ${OWNER_LABEL[@]+"${OWNER_LABEL[@]}"} -f "${REPO}/apps/backend/docker/docket.Dockerfile" -t "${DOCKET_IMAGE}" "${REPO}" >/dev/null || die "Docket's build failed"
   fi
   # RELEASE given: the release folder is built already (CI builds it beside the images), left as it is
   if [ -z "${RELEASE:-}" ]; then
@@ -239,7 +240,7 @@ cmd_browser() {
   for SLOT in $(seq 1 30); do
     # a slot whose ports something else listens on is skipped
     grep -qxF "${listening}" < <(seq $((7189 + 100 * SLOT)) $((7189 + 100 * SLOT + HUBS - 1))) && continue
-    docker create "${POOL[@]}" --label agentlab.check=1 "${OWNER_LABEL[@]}" --name "agentlab-hub-test-${SLOT}" "${IMAGE}" true >/dev/null 2>&1 && { claimed=1; break; }
+    docker create ${POOL[@]+"${POOL[@]}"} --label agentlab.check=1 ${OWNER_LABEL[@]+"${OWNER_LABEL[@]}"} --name "agentlab-hub-test-${SLOT}" "${IMAGE}" true >/dev/null 2>&1 && { claimed=1; break; }
   done
   [ -n "${claimed}" ] || die "no free slot: docker ps -a --filter label=agentlab.check=1"
   TEST_PORT=$((7189 + 100 * SLOT)) NAME=agentlab-hub-test-${SLOT} CLAIMED=1

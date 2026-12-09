@@ -195,10 +195,12 @@ export function select(
 // - a new Bun, a lock moved with no manifest, or anything but a version moved in them: everything;
 // - an image pin in versions.json: the stacks' render tests (tests/agentctl, they read every pin); Valkey's also the
 //   agent image and the tests that run on a real Valkey; a build pin: the render tests and the agent image;
+// - lefthook, which only a person's push hook runs: nothing;
 // - a root tool only the linter runs: the workspace's and the web app's lint; the browser suite's own (Playwright):
 //   that suite and the web app's checks (they type its tests); any other root package: every test and the lints.
 // The rest of the change (members' manifests, the web app's among them) goes through select().
 
+const PUSH_ONLY = new Set(['lefthook']);
 const LINT_ONLY = new Set(['oxlint', 'oxlint-tsgolint']);
 const BROWSER_ONLY = new Set(['@playwright/test', '@axe-core/playwright']);
 const RENDERS = 'tests/agentctl';
@@ -268,7 +270,7 @@ function keyed(files: string[], read: Reader, valkey: string[]): Selection {
     const versions = (m: Record<string, unknown>) => ({ ...table(m['dependencies']), ...table(m['devDependencies']) });
     const tools = moved(versions(was), versions(now));
     if (tools.some((t) => BROWSER_ONLY.has(t))) add({ web: true, e2e: true });
-    const rest = tools.filter((t) => !BROWSER_ONLY.has(t));
+    const rest = tools.filter((t) => !BROWSER_ONLY.has(t) && !PUSH_ONLY.has(t));
     if (rest.length) add({ lint: 'all', web: true });
     if (rest.some((t) => !LINT_ONLY.has(t))) add({ tests: 'all' });
   }

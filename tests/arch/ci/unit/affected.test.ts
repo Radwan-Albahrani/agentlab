@@ -241,6 +241,18 @@ test('a root tool only the linter runs runs the lints alone; the browser suiteâ€
   expect(commit(tools(playwright))).toEqual({ ...none, web: true, e2e: true });
 });
 
+test('lefthook, which only a personâ€™s push hook runs, reaches no check', () => {
+  const before = { ...ROOT_MANIFEST.devDependencies, lefthook: '2.2.4' };
+  const read: Reader = (at, path) =>
+    path === 'package.json'
+      ? JSON.stringify({
+          ...ROOT_MANIFEST,
+          devDependencies: { ...before, lefthook: at === 'after' ? '2.2.5' : '2.2.4' },
+        })
+      : BEFORE[path];
+  expect(upgrade(['package.json'], read, ws, VALKEY, TESTS, reach)).toEqual(none);
+});
+
 test('a new Bun, a lock moved with no manifest, or more than versions moved in a keyed file runs everything', () => {
   const everything = pick(['bun.lock'], ws, TESTS);
   expect(commit({ '.bun-version': '1.4.6' })).toEqual(everything);
