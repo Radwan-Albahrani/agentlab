@@ -52,7 +52,7 @@ export const DocketErrors = defineErrorCatalog('docket', {
   },
 });
 
-type Entry = Exclude<keyof typeof DocketErrors, '_prefix' | '_codes'>;
+type Entry = Exclude<keyof typeof DocketErrors, '_prefix' | '_codes' | 'is'>;
 
 function explained(entry: Entry, why: string): EvlogError {
   return DocketErrors[entry]({ why: `${DocketErrors[entry].why}: ${why}` });
