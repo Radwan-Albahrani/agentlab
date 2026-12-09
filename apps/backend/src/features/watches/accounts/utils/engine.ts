@@ -771,6 +771,7 @@ type Came = { out: CheckOut; unread: string[] } | { missed: string } | typeof ST
 // it completes; a turn past CAPS.checkS is stopped.
 async function awaitCheck(d: WatchDeps, watchId: string, row: store.CheckRow): Promise<Came> {
   const unread: string[] = [];
+  const answered = new Set<string>(); // T3's read can still list a request it took: it is answered once
   for (;;) {
     going(d.stopped);
     const w = store.watchRow(d, watchId);
@@ -779,11 +780,17 @@ async function awaitCheck(d: WatchDeps, watchId: string, row: store.CheckRow): P
       return STOPPED;
     }
     for (const p of await d.t3.pending(row.thread)) {
+      if (answered.has(p.requestId)) continue;
       const refused = await gate(d, w, p);
       if (!refused) {
-        await d.t3.respond(row.thread, p.requestId, 'accept');
+        // one T3 didn't take is answered again on the next pass; past CAPS.checkS the turn is stopped
+        await d.t3
+          .respond(row.thread, p.requestId, 'accept')
+          .then(() => answered.add(p.requestId))
+          .catch(() => undefined);
         continue;
       }
+      answered.add(p.requestId);
       await d.t3.respond(row.thread, p.requestId, 'decline').catch(() => undefined);
       if (mcpCall(p)) {
         store.log(d, watchId, 'agentlab', `a check asked for ${refused}: refused`);
