@@ -1,7 +1,12 @@
 // Serving a contract's call with Fastify: the input is validated before the handler runs (400 otherwise) and the
 // output after (a handler that breaks the contract is a 500, never a wrong answer).
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { serializerCompiler, validatorCompiler, type ZodTypeProvider } from 'fastify-type-provider-zod';
+import {
+  isResponseSerializationError,
+  serializerCompiler,
+  validatorCompiler,
+  type ZodTypeProvider,
+} from 'fastify-type-provider-zod';
 import type { z } from 'zod';
 import { CallError, Failure, type Call, type Output } from '@agentlab/core/rpc';
 
@@ -9,6 +14,17 @@ import { CallError, Failure, type Call, type Output } from '@agentlab/core/rpc';
 export function logUnexpected(where: string, error: unknown): void {
   const text = error instanceof Error ? (error.stack ?? `${error.name}: ${error.message}`) : String(error);
   process.stderr.write(`${new Date().toISOString()} contracts error ${where} ${text}\n`);
+}
+
+// What a zod error found, one `path: message` per issue.
+export function issuesText(error: { issues: readonly { path: readonly PropertyKey[]; message: string }[] }): string {
+  return error.issues.map((i) => `${i.path.map(String).join('.') || '(root)'}: ${i.message}`).join('; ');
+}
+
+// A response that broke its contract is logged with what was wrong in it, not only where it was thrown.
+function withIssues(error: unknown): unknown {
+  if (!(error instanceof Error) || !isResponseSerializationError(error)) return error;
+  return new Error(`${error.method} ${error.url} broke its contract: ${issuesText(error.cause)}`, { cause: error });
 }
 
 // `onError` gets the route and the error of every unexpected failure (the one answered as a 500) before it is answered.
@@ -26,7 +42,7 @@ export function useContracts(
     const fastifyError = error as { statusCode?: number; validation?: unknown; message?: string };
     if (fastifyError.validation) return reply.code(400).send({ error: fastifyError.message ?? 'bad request' });
     const status = fastifyError.statusCode ?? 500;
-    if (status >= 500) onError(`${req.method} ${req.routeOptions.url ?? req.url}`, error);
+    if (status >= 500) onError(`${req.method} ${req.routeOptions.url ?? req.url}`, withIssues(error));
     return reply.code(status).send({ error: status < 500 ? (fastifyError.message ?? 'refused') : 'internal error' });
   });
 }

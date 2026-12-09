@@ -18,7 +18,7 @@ import {
 } from '../../../../accounts/db/index.ts';
 import { signedApproval } from './approval.ts';
 import { moveClaim, restoreClaim, type ClaimEvent, type ClaimState } from '../claim.machine.ts';
-import { freshFix, moveFix, restoreFix, type FixEvent, type FixState } from '../fix.machine.ts';
+import { completeFix, freshFix, moveFix, restoreFix, type FixEvent, type FixState } from '../fix.machine.ts';
 import { freshSignin, moveSignin, restoreSignin, type SigninEvent, type SigninState } from '../signin.machine.ts';
 import { askKey, planSeen, type Ask, type RepoConfig, type Shown } from './spec.ts';
 import {
@@ -55,9 +55,14 @@ export function watchesIn(s: Store, state: WatchState): WatchRow[] {
   return s.db.select().from(watches).where(eq(watches.state, state)).all();
 }
 
+// A hit as read from its row: its fix context complete, whatever shape it was saved in (every read of a hit goes here).
+function completeHit(row: HitRow): HitRow {
+  return row.fixContext ? { ...row, fixContext: completeFix(row.fixContext) } : row;
+}
+
 // Every hit whose fix is in that state, of any watch.
 export function hitsWithFix(s: Store, state: FixState): HitRow[] {
-  return s.db.select().from(watchHits).where(eq(watchHits.fixState, state)).all();
+  return s.db.select().from(watchHits).where(eq(watchHits.fixState, state)).all().map(completeHit);
 }
 
 export function snapshotOf(row: WatchRow): WatchSnapshot {
@@ -119,11 +124,12 @@ export function moveClaimRow(s: Store, row: ClaimRow, event: ClaimEvent): ClaimS
 }
 
 export function hitsOf(s: Store, watchId: string): HitRow[] {
-  return s.db.select().from(watchHits).where(eq(watchHits.watchId, watchId)).all();
+  return s.db.select().from(watchHits).where(eq(watchHits.watchId, watchId)).all().map(completeHit);
 }
 
 export function hitRow(s: Store, id: string): HitRow | undefined {
-  return s.db.select().from(watchHits).where(eq(watchHits.id, id)).get();
+  const row = s.db.select().from(watchHits).where(eq(watchHits.id, id)).get();
+  return row && completeHit(row);
 }
 
 // Whether the hit's fix takes that event now.

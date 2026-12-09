@@ -213,18 +213,19 @@ export function freshFix(): FixSnapshot {
   return initialTransition(fixMachine)[0];
 }
 
+// A saved context with the fields that rows saved before they existed lack put back to their defaults.
+export function completeFix(context: FixContext): FixContext {
+  return {
+    ...context,
+    coveredBy: context.coveredBy || '',
+    adopted: context.adopted ?? null,
+    findings: context.findings || '',
+    releasedAt: context.releasedAt || 0,
+  };
+}
+
 export function restoreFix(state: FixState, context: FixContext): FixSnapshot {
-  // rows saved before coveredBy, adopted, findings and releasedAt existed lack them
-  return fixMachine.resolveState({
-    value: state,
-    context: {
-      ...context,
-      coveredBy: context.coveredBy || '',
-      adopted: context.adopted ?? null,
-      findings: context.findings || '',
-      releasedAt: context.releasedAt || 0,
-    },
-  });
+  return fixMachine.resolveState({ value: state, context: completeFix(context) });
 }
 
 export function fixState(snapshot: FixSnapshot): FixState {

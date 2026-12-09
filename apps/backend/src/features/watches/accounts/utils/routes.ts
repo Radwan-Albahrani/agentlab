@@ -4,20 +4,30 @@
 // owner's signed approval (approval.ts, checked in engine.act) on either route: the agent's own chats share its key,
 // so a key proves nothing.
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { BUTTON_ACTIONS, watchBridge, watchOwner } from '@agentlab/core/watch';
-import { refuse, serve } from '@agentlab/platform/rpc/fastify';
+import { BUTTON_ACTIONS, WatchView, watchBridge, watchOwner } from '@agentlab/core/watch';
+import { issuesText, refuse, serve } from '@agentlab/platform/rpc/fastify';
 import * as engine from './engine.ts';
 import * as store from './store.ts';
 import { viewOf } from './view.ts';
 import { watchOver } from '../watch.machine.ts';
 
+// One watch's view, or null (logged) when it can't be built or breaks the contract: the others still answer.
+async function shownView(d: engine.WatchDeps, w: store.WatchRow): Promise<WatchView | null> {
+  try {
+    const shown = WatchView.safeParse(await viewOf(d, w));
+    if (shown.success) return shown.data;
+    d.ctx.log.error(`watch ${w.id} left out of the list, its view breaks the contract: ${issuesText(shown.error)}`);
+  } catch (error) {
+    d.ctx.log.error(`watch ${w.id} left out of the list, its view failed:`, error);
+  }
+  return null;
+}
+
 export function serveWatchOwner(app: FastifyInstance, d: engine.WatchDeps): void {
   serve(app, watchOwner.list, async () => {
     const rows = store.allWatches(d);
-    return {
-      watches: await Promise.all(rows.map((w) => viewOf(d, w))),
-      connectors: engine.connectorList(d.ctx).map((c) => c.name),
-    };
+    const views = await Promise.all(rows.map((w) => shownView(d, w)));
+    return { watches: views.filter((v) => v !== null), connectors: engine.connectorList(d.ctx).map((c) => c.name) };
   });
   serve(app, watchOwner.needs, () => Promise.resolve({ asks: engine.asksOf(d) }));
   serve(app, watchOwner.start, (input) => engine.start(d, { ...input, by: input.by || 'the owner on the hub' }));

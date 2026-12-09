@@ -58,3 +58,17 @@ describe('a contract served and called', () => {
     expect(err).toMatchObject({ status: 0 });
   });
 });
+
+describe('a response that breaks its contract', () => {
+  test('is logged with the issues found in it', async () => {
+    const own = Fastify();
+    const logged: unknown[] = [];
+    useContracts(own, (_where, error) => logged.push(error));
+    serve(own, bridge.triage, () => Promise.resolve({ text: 42 } as unknown as { text: string }));
+    await own.ready();
+    const r = await own.inject({ method: 'POST', url: '/api/t3/triage', payload: { message: 'x' } });
+    await own.close();
+    expect(r.statusCode).toBe(500);
+    expect(String((logged[0] as Error).message)).toMatch(/POST \/api\/t3\/triage broke its contract: text: /);
+  });
+});
