@@ -46,11 +46,12 @@ export const release = defineJob({
   title: (d) => `See whether ${short(d.watchId)} is in production`,
   options: { ...opts, removeOnComplete: true, removeOnFail: { age: 86400 } },
 });
-// one turn of the watch's read-only check chat; checkId: the check it sent, followed again after a crash
+// one turn of the watch's read-only check chat; checkId: the check it sent, followed again after a crash; t3Down: the
+// times it waited for T3's server to run again
 export const check = defineJob({
   queue: WATCH,
   name: 'watch-check',
-  schema: Id.extend({ checkId: z.string().optional() }),
+  schema: Id.extend({ checkId: z.string().optional(), t3Down: z.number().optional() }),
   title: (d) => `Check ${short(d.watchId)} in production`,
   options: { ...opts, attempts: 2, removeOnComplete: { count: 200 } },
 });

@@ -6,6 +6,8 @@
 import { withTimeout } from '@agentlab/platform/utils/timeout';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
+import type { Stream } from 'node:stream';
 import { connectors } from '../../../connectors/index.ts';
 import type { Ctx } from '../../../../entry/accounts/ctx.ts';
 import type { Answer } from './read.ts';
@@ -110,23 +112,33 @@ interface Open {
   tools?: Tool[];
 }
 
+// How a connector's transport is opened: its process over stdio, or (in tests) any transport; `stderr` is what the
+// pool reads a sign-in prompt from.
+export type Opener = (spec: Spec) => Transport & { stderr?: Stream | null };
+
+const stdio: Opener = (spec) => {
+  const [command = '', ...args] = spec.command;
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries({ ...process.env, ...spec.env })) if (v !== undefined) env[k] = v;
+  return new StdioClientTransport({ command, args, env, stderr: 'pipe' });
+};
+
 export class McpPool implements Mcp {
   private readonly open = new Map<string, Promise<Open>>();
   private timer: ReturnType<typeof setInterval> | undefined;
   private readonly specFor: (server: string) => Spec | 'not_signed_in' | undefined;
+  private readonly opener: Opener;
 
-  constructor(specFor: (server: string) => Spec | 'not_signed_in' | undefined) {
+  constructor(specFor: (server: string) => Spec | 'not_signed_in' | undefined, opener: Opener = stdio) {
     this.specFor = specFor;
+    this.opener = opener;
   }
 
   private async connect(server: string): Promise<Open> {
     const spec = this.specFor(server);
     if (spec === undefined) throw new McpError('not_connected', `${server} is not a connector of this agent`);
     if (spec === 'not_signed_in') throw new McpError('auth', `${server} is not signed in`);
-    const [command = '', ...args] = spec.command;
-    const env: Record<string, string> = {};
-    for (const [k, v] of Object.entries({ ...process.env, ...spec.env })) if (v !== undefined) env[k] = v;
-    const transport = new StdioClientTransport({ command, args, env, stderr: 'pipe' });
+    const transport = this.opener(spec);
     const stderr: string[] = [];
     transport.stderr?.on('data', (chunk: Buffer) => {
       stderr.push(chunk.toString());
