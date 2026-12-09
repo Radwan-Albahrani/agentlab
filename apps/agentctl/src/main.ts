@@ -32,6 +32,7 @@ import {
   Failed,
   LOCK,
   lockHolder,
+  LOCK_HOLDER_ENV,
   lockPid,
   NEEDS,
   OK,
@@ -414,7 +415,8 @@ export async function oneAtATime(
   const deadline = clock.monotonic() + waitS;
   let said = false;
   while (!lock.tryExclusive(fd)) {
-    if (lockPid(path) === process.ppid) {
+    const holderPid = lockPid(path);
+    if (holderPid === process.ppid || String(holderPid) === process.env[LOCK_HOLDER_ENV]) {
       // the change that started this run holds the lock, waiting for it (a re-run on pulled code, a rollback's apply)
       lock.close(fd);
       return undefined;

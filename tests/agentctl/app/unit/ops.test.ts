@@ -223,6 +223,36 @@ describe('Migration (operations)', () => {
     }
   }, 20_000);
 
+  test("a command further down than the holder's direct child takes the lock as it is, told by the holder's pid", async () => {
+    const [d, done] = tempDir();
+    try {
+      const path = `${d}/lock`;
+      const fd = await oneAtATime(parseArgs(['apply']), ['apply'], 5, (s) => Bun.sleep(s * 1000), path);
+      expect(fd).toBeNumber();
+      const main = join(REPO, 'apps', 'agentctl', 'src', 'main.ts');
+      // a grandchild (a rollback's reload under the pulled re-run): its parent is a shell, not the holder
+      const script = `
+        import { oneAtATime, parseArgs } from ${JSON.stringify(main)};
+        try {
+          const got = await oneAtATime(parseArgs(['reload']), ['reload'], 0, () => Promise.resolve(), ${JSON.stringify(path)});
+          console.log('took ' + String(got));
+        } catch (e) { console.log('failed ' + (e as Error).message.slice(0, 20)); }
+      `;
+      const grandchild = (holder: string): string =>
+        Bun.spawnSync(['sh', '-c', `${JSON.stringify(process.execPath)} -e "$SCRIPT"; true`], {
+          stdout: 'pipe',
+          env: { ...process.env, SCRIPT: script, [util.LOCK_HOLDER_ENV]: holder },
+        })
+          .stdout.toString()
+          .trim();
+      expect(grandchild(String(process.pid))).toBe('took undefined');
+      expect(grandchild('4242')).toStartWith('failed gave up after 0 h'); // another pid's name for the lock is no pass
+      lock.letGo();
+    } finally {
+      done();
+    }
+  }, 20_000);
+
   test('reads and dry runs never wait for the lock', async () => {
     for (const argv of [['status'], ['agent', 'list'], ['apply', '--dry-run'], ['storage', 'convert', 'pool']]) {
       expect(await oneAtATime(parseArgs(argv), argv, 0, () => Promise.resolve(), '/nonexistent/lock')).toBeUndefined();

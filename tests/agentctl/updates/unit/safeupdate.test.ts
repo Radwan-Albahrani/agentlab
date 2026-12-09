@@ -249,6 +249,19 @@ describe('Releases', () => {
     expect(ran).toEqual(['reload good-none', 'apply good-none']);
   });
 
+  test("a rollback's commands run under the lock this update holds, whichever process of it they start from", () => {
+    release('good-none');
+    const seen: (string | undefined)[] = [];
+    spyOn(util, 'run').mockImplementation((_cmd, opts) => {
+      seen.push(opts?.env?.[util.LOCK_HOLDER_ENV]);
+      return [0, ''];
+    });
+    safe.rollbackRun.command('good-none', 'reload', '/c.toml');
+    safe.rollbackRun.apply('good-none', '/c.toml');
+    const holder = String(util.lockPid() || process.pid);
+    expect(seen).toEqual([holder, holder]);
+  });
+
   test('a failed apply of the good release is reported', () => {
     release('good-none');
     release('bad-none');
