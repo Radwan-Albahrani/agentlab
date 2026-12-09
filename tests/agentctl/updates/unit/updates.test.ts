@@ -1,11 +1,17 @@
 // Ported from cli/tests/test_updates.py: [updates], image redeploys, asking T3, the pull, waiting for busy agents, the
 // state machines, settling a deploy, Coolify's deployments and the update record.
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import * as apply from '#agentctl/src/commands/apply.ts';
 import * as config from '#agentctl/src/utils/config.ts';
 import * as coolify from '#agentctl/src/features/stacks/utils/coolify.ts';
 import type { StackKind } from '#agentctl/src/features/stacks/utils/coolify.ts';
 import * as deploy from '#agentctl/src/features/stacks/utils/deploy.ts';
+import * as images from '#agentctl/src/features/stacks/utils/images.ts';
+import * as install from '#agentctl/src/features/setup/utils/install.ts';
+import * as reload from '#agentctl/src/features/updates/utils/reload.ts';
+import * as safe from '#agentctl/src/features/updates/utils/safeupdate.ts';
+import * as storagegc from '#agentctl/src/features/safeguards/utils/storagegc.ts';
 import * as machine from '#agentctl/src/utils/machine.ts';
 import { IllegalStateError } from '#agentctl/src/utils/machine.ts';
 import * as render from '#agentctl/src/features/stacks/utils/render.ts';
@@ -923,5 +929,140 @@ describe('Record', () => {
     } finally {
       done();
     }
+  });
+});
+
+describe('HostServices', () => {
+  async function restarts(changed: number): Promise<string[]> {
+    const started: Record<string, string> = { 'agentlab-watch.service': '@1000', 'agentlab-throttle.service': '@3000' };
+    const calls: string[][] = [];
+    const run = spyOn(util, 'run').mockImplementation((cmd) => {
+      calls.push(cmd);
+      return [0, cmd[1] === 'show' ? (started[cmd.at(-1) ?? ''] ?? '') : ''];
+    });
+    try {
+      await apply.hostServices(new Plan(false), changed);
+    } finally {
+      run.mockRestore();
+    }
+    return calls.filter((c) => c[1] === 'restart').map((c) => c.at(-1) ?? '');
+  }
+
+  test('only services older than their code restart', async () => {
+    expect(await restarts(2000)).toEqual(['agentlab-watch.service']);
+    expect(await restarts(500)).toEqual([]);
+  });
+
+  test('the code time is the newest source file, tests and dependencies left out', () => {
+    const [d, done] = tempDir();
+    try {
+      mkdirSync(`${d}/watch/node_modules`, { recursive: true });
+      mkdirSync(`${d}/watch/test`, { recursive: true });
+      const files: [string, number][] = [
+        ['cluster.ts', 100],
+        ['watch/store.ts', 200],
+        ['watch/store.test.ts', 700],
+        ['watch/test/fake.ts', 800],
+        ['watch/node_modules/x.ts', 900],
+      ];
+      for (const [name, t] of files) {
+        writeFileSync(`${d}/${name}`, '');
+        utimesSync(`${d}/${name}`, t, t);
+      }
+      expect(apply.codeChangedAt([d])).toBe(200);
+    } finally {
+      done();
+    }
+  });
+
+  test('in a release, the switch to it is the code change: git archive gives every file the commit time', () => {
+    const [d, done] = tempDir();
+    try {
+      mkdirSync(`${d}/rel/abc-none`, { recursive: true });
+      symlinkSync('abc-none', `${d}/rel/current`);
+      const switched = lstatSync(`${d}/rel/current`).mtimeMs / 1000;
+      expect(apply.releaseSwitchedAt(`${d}/rel/current`, `${d}/rel/abc-none`)).toBe(switched);
+      expect(apply.releaseSwitchedAt(`${d}/rel/current`, d)).toBeNull(); // a development checkout
+      expect(apply.releaseSwitchedAt(`${d}/nowhere`, d)).toBeNull();
+    } finally {
+      done();
+    }
+  });
+
+  // A dry apply with the host units running since long before the code: what the file times would restart.
+  async function dryApply(inPlace: boolean, only: string[] | null, released: boolean): Promise<string[]> {
+    const [d, done] = tempDir();
+    try {
+      quiet();
+      const path = `${d}/cluster.toml`;
+      writeFileSync(path, BASE.replace('{data}', d));
+      spyOn(reload, 'currentRelease').mockReturnValue(released ? { dir: d, name: 'abc-none' } : null);
+      spyOn(reload, 'reload').mockResolvedValue({ host: [], restarted: [], recorded: [], containers: [] });
+      const run = spyOn(util, 'run').mockImplementation((cmd) => {
+        if (cmd[0] !== 'systemctl') return [1, ''];
+        return [0, cmd[1] === 'show' ? '@1' : ''];
+      });
+      spyOn(images, 'present').mockReturnValue(true);
+      spyOn(storagegc.host, 'df').mockReturnValue(null);
+      try {
+        await apply.apply(config.load(path), path, true, null, false, only && new Set(only), false, inPlace);
+      } finally {
+        run.mockRestore();
+      }
+      return OUT.changes.map((c) => c.change).filter((c) => c.startsWith('restart agentlab-'));
+    } finally {
+      done();
+    }
+  }
+
+  const BOTH = [
+    'restart agentlab-watch.service onto its new code',
+    'restart agentlab-throttle.service onto its new code',
+  ];
+
+  test('a standalone apply with `only` restarts the host units by file times: it has no reload', async () => {
+    expect(await dryApply(true, ['sara'], true)).toEqual(BOTH);
+  });
+
+  test('a standalone apply with no release restarts the host units by file times: it has no reload', async () => {
+    expect(await dryApply(true, null, false)).toEqual(BOTH);
+  });
+
+  test('a full standalone apply leaves the host units to its own reload, which restarts them by their code key', async () => {
+    expect(await dryApply(true, null, true)).toEqual([]);
+  });
+
+  test("an update's apply leaves the host units to the reload the update runs, whatever it has", async () => {
+    expect(await dryApply(false, null, false)).toEqual([]);
+  });
+
+  test('an update runs its apply without the in-place reload, then reloads itself', async () => {
+    const applies: boolean[] = [];
+    let reloads = 0;
+    spyOn(apply, 'apply').mockImplementation((_cfg, _path, _dry, _stack, _build, _only, _force, inPlace) => {
+      applies.push(inPlace ?? true);
+      return Promise.resolve({ changed_files: [], companion_templates: {}, conversions: [] });
+    });
+    spyOn(reload, 'reload').mockImplementation(() => {
+      reloads += 1;
+      throw new Failed('stop after reload'); // it restarts the host units by their code key, once
+    });
+    spyOn(util, 'needRoot').mockImplementation(() => undefined);
+    spyOn(update, 'applyKey').mockReturnValue('k');
+    spyOn(update, 'unchanged').mockResolvedValue(false);
+    spyOn(images, 'local').mockReturnValue(false);
+    spyOn(images, 'needed').mockReturnValue([]);
+    spyOn(images, 'pull').mockResolvedValue(undefined);
+    spyOn(install, 'basePackages').mockResolvedValue(undefined);
+    spyOn(storagegc, 'guard').mockResolvedValue(undefined);
+    spyOn(safe, 'rollbackTarget').mockReturnValue(null);
+    const [d, done] = tempDir();
+    try {
+      await update.runUpdate(resolve(d), '/dev/null', { pulled: true }).catch(() => undefined);
+    } finally {
+      done();
+    }
+    expect(applies).toEqual([false]);
+    expect(reloads).toBe(1);
   });
 });
