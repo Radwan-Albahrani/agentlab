@@ -32,6 +32,7 @@ export const EXPECTED: [RegExp, string][] = [
   [/^\.sara@example\.com\.nav\.system: /, "everyone's Jobs page, which the Python hub didn't have"],
   [/\.companion\.[a-z]+\.listensOn: .* != "<missing>"/, "a companion's channels, which the Python hub didn't have"],
   [/\.review\.plan: .* != "<missing>"/, "a review's sized plan (models and lanes), which the Python hub didn't have"],
+  [/\.companion\.[a-z]+\.settings: /, "a companion's Reviews switch, which the Python hub didn't have"],
   [/\.nav\.channels: true != "<missing>"/, "the Channels page, which the Python hub didn't have"],
   [
     /\.overview\.needs\[\d+\]\.(key|badge|actor|ref|dismiss|notice): .* != "<missing>"/,
