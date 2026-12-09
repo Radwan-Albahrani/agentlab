@@ -143,11 +143,25 @@ if [ "$dry" = yes ] && [ -f "$RELEASES/current/.built" ] && [ -x "$BUN_ROOT/curr
 fi
 
 # A release an update rolled back (it came up unhealthy) is never built and switched to again: current (the last good
-# one) runs until HEAD or the overlay moves on. `agentctl update` sees AGENTLAB_HELD and records the hold.
-if [ "$(cat "$RELEASES/held" 2>/dev/null || true)" = "$name" ] && [ -f "$RELEASES/current/.built" ] &&
-  [ -x "$BUN_ROOT/current/bun" ]; then
-  export AGENTLAB_HELD="$name"
-  exec "$BUN_ROOT/current/bun" "$RELEASES/current/apps/agentctl/src/main.ts" "$@"
+# one) runs until HEAD or the overlay moves on. `agentctl update` sees AGENTLAB_HELD and records the hold. `update
+# --force` lifts the hold and goes on to build and switch to HEAD's release in this run.
+if [ "$(cat "$RELEASES/held" 2>/dev/null || true)" = "$name" ]; then
+  command=
+  force=no
+  prev=
+  for arg in "$@"; do
+    [ -z "$command" ] && [ "$prev" != --config ] && [ "${arg#-}" = "$arg" ] && command=$arg
+    [ "$arg" = --force ] && force=yes
+    prev=$arg
+  done
+  if [ "$command" = update ] && [ "$force" = yes ]; then
+    need_root "lifting the hold on agentctl's release for ${commit%"${commit#????????????}"}" "$@"
+    rm -f "$RELEASES/held"
+    say "release ${commit%"${commit#????????}"} was rolled back: deploying it anyway (--force)"
+  elif [ -f "$RELEASES/current/.built" ] && [ -x "$BUN_ROOT/current/bun" ]; then
+    export AGENTLAB_HELD="$name"
+    exec "$BUN_ROOT/current/bun" "$RELEASES/current/apps/agentctl/src/main.ts" "$@"
+  fi
 fi
 
 # Build the release for HEAD (and the overlay) when current is another one: someone pulled, or upgrades were accepted.
