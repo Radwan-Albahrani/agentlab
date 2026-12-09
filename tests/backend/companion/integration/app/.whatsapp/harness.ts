@@ -12,12 +12,16 @@ import type { WhatsappLink } from '@agentlab/platform/companion';
 import { chat } from '#backend/src/features/channels/index.ts';
 import { WhatsappTransport } from '@agentlab/platform/chat/whatsapp/transport';
 import * as config from '#backend/src/entry/companion/config.ts';
-import { settled } from '#backend/src/companion/later.ts';
-import * as machine from '#backend/src/companion/machine.ts';
-import type { Json, Outcome, Task } from '#backend/src/companion/shapes.ts';
-import { state } from '#backend/src/companion/state.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
-import * as tasks from '#backend/src/companion/tasks.ts';
+import {
+  machine,
+  settled,
+  state,
+  tasking as tasks,
+  type Json,
+  type Outcome,
+  type Task,
+} from '#backend/src/features/tasks/index.ts';
 import { FakeGOWA, SECRET, event, payload } from '@agentlab/platform/chat/whatsapp/fake';
 import { signature } from '@agentlab/platform/chat/whatsapp/format';
 import { snapshot } from '../../../../support/companion/helpers-tasks.ts';

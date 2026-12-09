@@ -1,0 +1,31 @@
+// A task's thinking line in its chat thread, and the tasks whose thread stays quiet.
+import { chat } from '../../channels/index.ts';
+import { now } from './clock.ts';
+import * as machine from './lifecycle.ts';
+import type { Line, Task } from './shapes.ts';
+import { reviewOf } from './state.ts';
+
+export const THINKING = ':seedling: thinking…';
+
+// A new thinking line: {ch, ts, since}, or null when the app refused it. It is always edited where it was posted,
+// whoever's turn it is now.
+export async function postLine(ch: string, tts: string, note: string): Promise<Line | null> {
+  const ts = await chat.noteOnly(ch, tts, note);
+  return ts ? { ch, ts, since: now() } : null;
+}
+
+export async function setLine(task: Task, text: string, note: string): Promise<void> {
+  const line = task.line;
+  if (!line) throw new Error('setLine needs a thinking line');
+  await chat.update(line.ch, line.ts, text, { note });
+}
+
+export function isReview(task: Task): boolean {
+  return Object.keys(reviewOf(task)).length > 0;
+}
+
+// No progress or final message in the chat app: a PR review (its progress shows on the batch card, features/reviews, so its
+// thread gets only questions), or a turn the owner started in T3 (machine.inT3: not even questions).
+export function quiet(task: Task): boolean {
+  return isReview(task) || machine.inT3(task);
+}

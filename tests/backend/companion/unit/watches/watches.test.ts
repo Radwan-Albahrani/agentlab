@@ -5,8 +5,8 @@ import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
 import type { Client } from '@agentlab/core';
 import type { Notice, watchBridge } from '@agentlab/core/watch';
 import { ID } from '#backend/src/entry/companion/config.ts';
-import * as routing from '#backend/src/companion/routing.ts';
-import type { Json } from '#backend/src/companion/shapes.ts';
+import * as routing from '#backend/src/entry/companion/routing.ts';
+import type { Json } from '#backend/src/features/tasks/index.ts';
 import * as watches from '#backend/src/companion/watches.ts';
 
 type Calls = Client<typeof watchBridge>;

@@ -1,0 +1,249 @@
+// The JSON the companion kept in companion.db (a task's record, a ledger item's data, a thread line's data) as columns of
+// their own, and the one-time step that moves the rows over (recorded in meta as COLUMNS_STEP). A field the row has no value
+// for is NULL; a nested value is JSON text in its column.
+import type { Database } from 'bun:sqlite';
+import { isRecord } from '../utils/json.ts';
+
+export const COLUMNS_STEP = 'v3-columns';
+
+export type ColumnKind = 'text' | 'real' | 'int' | 'bool' | 'json';
+export interface ColumnField {
+  key: string; // the field's name in the record
+  col: string; // its column
+  kind: ColumnKind;
+}
+export type Cell = string | number | null;
+type Row = Record<string, unknown>;
+
+const f = (key: string, kind: ColumnKind, col = key): ColumnField => ({ key, col, kind });
+
+// A task's record but its ledger (ledger_items) and review (reviews). Names the card columns use too get an own_ prefix.
+export const TASK_FIELDS: ColumnField[] = [
+  f('thread', 'text', 'own_thread'),
+  f('title', 'text', 'own_title'),
+  f('route', 'json'),
+  f('channel', 'text'),
+  f('thread_ts', 'text'),
+  f('outbox', 'text'),
+  f('trigger_ts', 'text'),
+  f('line', 'json'),
+  f('start', 'text'),
+  f('burst_start', 'text'),
+  f('seen', 'text'),
+  f('step_from', 'text'),
+  f('asked', 'json'),
+  f('prs', 'json'),
+  f('workers_said', 'int'),
+  f('last_status', 'text'),
+  f('last_status_at', 'real'),
+  f('quiet_since', 'real'),
+  f('options', 'json'),
+  f('key', 'text', 'own_key'),
+  f('moved', 'bool'),
+  f('audit', 'json'),
+  f('party', 'json', 'own_party'),
+  f('case', 'json'),
+  f('turn', 'json'),
+  f('phase', 'text', 'own_phase'),
+  f('phases', 'json'),
+  f('items_rev', 'int'),
+  f('question', 'bool'),
+  f('paused', 'json'),
+  f('retry', 'json'),
+  f('preview', 'bool'),
+  f('seen_ts', 'text'),
+  f('latest', 'text'),
+  f('ended', 'text'),
+  f('closed', 'text'),
+  f('poll', 'text'),
+  f('queue', 'json'),
+  f('down_since', 'real'),
+  f('source', 'text', 'own_source'),
+  f('source_ch', 'text'),
+  f('source_im', 'bool'),
+  f('source_thread', 'json'),
+  f('mirror', 'json'),
+  f('owner_dm', 'text'),
+  f('summary', 'json', 'own_summary'),
+  f('headline', 'text'),
+  f('model', 'text'),
+  f('escalated', 'text'),
+  f('stop_cause', 'text'),
+  f('pause_closed', 'text'),
+];
+
+// The record's fields a newer companion no longer keeps: left behind by the move, as the loader drops them.
+// owner_stop (a time) is stop_cause 'agentlab' now.
+export const RETIRED_TASK_FIELDS = ['nudged', 'told_t3', 'owner_stop'];
+
+// A ledger item's fields but its id, kind, state and times (the row's other columns).
+export const ITEM_FIELDS: ColumnField[] = [
+  f('by', 'text'),
+  f('to', 'text'),
+  f('label', 'text'),
+  f('text', 'text'),
+  f('files', 'json'),
+  f('private', 'bool'),
+  f('first', 'bool'),
+  f('ts', 'text'),
+  f('card', 'json'),
+  f('ref', 'text'),
+  f('side', 'bool'),
+  f('attachments', 'json'),
+  f('after', 'text'),
+  f('action', 'text'),
+  f('md', 'text'),
+  f('post', 'json'),
+  f('where', 'text'),
+  f('msgs', 'json'),
+  f('reply', 'text'),
+  f('details', 'text'),
+  f('question', 'bool'),
+  f('poll', 'json'),
+  f('raw_to', 'json'),
+  f('change', 'json'),
+  f('note', 'text'),
+  f('history', 'json'),
+];
+
+// A message of a case's thread as the chat app has it, but its id, task and time.
+export const LINE_FIELDS: ColumnField[] = [
+  f('ts', 'text'),
+  f('who', 'text'),
+  f('kind', 'text'),
+  f('avatar', 'text'),
+  f('app', 'text'),
+  f('where', 'text'),
+  f('text', 'text'),
+  f('files', 'json'),
+  f('state', 'text'),
+  f('link', 'text'),
+  f('side', 'text'),
+  f('markup', 'text'),
+];
+
+export const SQL_TYPE: Record<ColumnKind, string> = {
+  text: 'TEXT',
+  real: 'REAL',
+  int: 'INTEGER',
+  bool: 'INTEGER',
+  json: 'TEXT',
+};
+
+function encode(field: ColumnField, value: unknown): Cell {
+  const bad = (): never => {
+    throw new Error(`companion.db: "${field.key}" is ${JSON.stringify(value)}, not a ${field.kind}`);
+  };
+  switch (field.kind) {
+    case 'text':
+      return typeof value === 'string' ? value : bad();
+    case 'real':
+    case 'int':
+      return typeof value === 'number' && Number.isFinite(value) ? value : bad();
+    case 'bool':
+      return typeof value === 'boolean' ? Number(value) : bad();
+    case 'json':
+      return JSON.stringify(value);
+  }
+}
+
+function decode(field: ColumnField, cell: unknown): unknown {
+  if (field.kind === 'bool') return Boolean(cell);
+  if (field.kind === 'json') return JSON.parse(String(cell)) as unknown;
+  return cell;
+}
+
+// The record's values by column; NULL for a field it lacks.
+export function toColumns(fields: readonly ColumnField[], record: object): Record<string, Cell> {
+  const values = record as Row;
+  return Object.fromEntries(fields.map((x) => [x.col, values[x.key] === undefined ? null : encode(x, values[x.key])]));
+}
+
+// The record a row's columns hold: the fields it has a value for.
+export function fromColumns(fields: readonly ColumnField[], row: Row): Row {
+  const out: Row = {};
+  for (const x of fields) {
+    const cell = row[x.col];
+    if (cell !== null && cell !== undefined) out[x.key] = decode(x, cell);
+  }
+  return out;
+}
+
+function canon(value: unknown): string {
+  return JSON.stringify(value, (_k, v: unknown) =>
+    isRecord(v)
+      ? Object.fromEntries(
+          Object.keys(v)
+            .sort()
+            .map((k) => [k, v[k]]),
+        )
+      : v,
+  );
+}
+
+function columnsOf(client: Database, table: string): Set<string> {
+  return new Set((client.query(`pragma table_info("${table}")`).all() as { name: string }[]).map((c) => c.name));
+}
+
+interface Move {
+  table: string;
+  old: string; // the JSON column
+  fields: readonly ColumnField[];
+  where: string; // the rows that hold some
+  fixed?: Record<string, Cell>; // columns every moved row also gets
+  retired?: readonly string[]; // JSON keys no column holds on purpose
+}
+
+// Moves a table's JSON column into the columns of its fields, reading each row back and comparing it before the column is
+// dropped; returns how many rows moved. A key no field names stops it: nothing is left out silently.
+function move(client: Database, { table, old, fields, where, fixed = {}, retired = [] }: Move): number {
+  if (!columnsOf(client, table).has(old)) return 0;
+  const known = new Set(fields.map((x) => x.key));
+  const sets = [...fields.map((x) => x.col), ...Object.keys(fixed)].map((c) => `"${c}" = ?`).join(', ');
+  const rows = client.query(`select id, "${old}" as old from ${table} where ${where}`).all() as Row[];
+  for (const r of rows) {
+    const id = String(r['id']);
+    const record = JSON.parse(String(r['old'])) as Row;
+    const stray = Object.keys(record).filter((k) => !known.has(k) && !retired.includes(k));
+    if (stray.length) throw new Error(`companion.db: ${table} ${id} has fields no column holds: ${stray.join(', ')}`);
+    const cols = toColumns(fields, record);
+    const values = [...fields.map((x) => cols[x.col]), ...Object.values(fixed), id];
+    client.query(`update ${table} set ${sets} where id = ?`).run(...(values as never[]));
+    const back = client.query(`select * from ${table} where id = ?`).get(id) as Row;
+    const want = Object.fromEntries(Object.entries(record).filter(([k]) => known.has(k)));
+    if (canon(fromColumns(fields, back)) !== canon(want))
+      throw new Error(`companion.db: ${table} ${id} does not read back as it was`);
+  }
+  client.run(`alter table ${table} drop column "${old}"`);
+  return rows.length;
+}
+
+export interface Moved {
+  tasks: number;
+  items: number;
+  lines: number;
+}
+
+// Moves the tasks' records, the ledger items' data and the thread lines' data into their columns, once; null when it was
+// done before. One transaction: a row that does not read back as it was stops it, and nothing is changed.
+export function moveToColumns(client: Database, now = Date.now()): Moved | null {
+  if (client.query('select 1 from meta where key = ?').get(COLUMNS_STEP)) return null;
+  const run = client.transaction((): Moved => {
+    const tasks = move(client, {
+      table: 'tasks',
+      old: 'record',
+      fields: TASK_FIELDS,
+      where: 'record is not null',
+      fixed: { followed: 1 },
+      retired: RETIRED_TASK_FIELDS,
+    });
+    const items = move(client, { table: 'ledger_items', old: 'data', fields: ITEM_FIELDS, where: '1' });
+    const lines = move(client, { table: 'thread', old: 'data', fields: LINE_FIELDS, where: '1' });
+    const moved = { tasks, items, lines };
+    client
+      .query('insert into meta (key, value, at) values (?, ?, ?)')
+      .run(COLUMNS_STEP, JSON.stringify(moved), now / 1000);
+    return moved;
+  });
+  return run();
+}

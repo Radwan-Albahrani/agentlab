@@ -3,7 +3,7 @@ import { bot, fresh, IDLE_RECORD, setFeatures, setSettings, slack, t3Quiet } fro
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { useSlack } from '#backend/src/features/channels/index.ts';
 import { bridgeClient as t3, projects } from '#backend/src/features/chats/index.ts';
-import * as tasks from '#backend/src/companion/tasks.ts';
+import { tasking as tasks } from '#backend/src/features/tasks/index.ts';
 import { aTask } from '../../support/companion/helpers-tasks.ts';
 
 beforeEach(async () => {

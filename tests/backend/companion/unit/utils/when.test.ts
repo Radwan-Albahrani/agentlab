@@ -2,7 +2,7 @@
 import { fresh } from '../../../support/companion/harness.ts';
 import { companionFiles, companionSource } from '../../../support/companion/source.ts';
 import { beforeEach, expect, test } from 'bun:test';
-import * as prompts from '#backend/src/companion/prompts.ts';
+import { prompts } from '#backend/src/features/tasks/index.ts';
 import * as when from '@agentlab/platform/chat/when';
 
 beforeEach(fresh);

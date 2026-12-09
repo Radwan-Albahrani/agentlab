@@ -5,22 +5,24 @@
 import { isChatApp } from '@agentlab/core/chat-apps';
 import { person, type ClusterJson } from '@agentlab/platform/cluster';
 import {
+  ITEM_FIELDS,
+  LINE_FIELDS,
   channels,
-  decisions as decisionsTable,
   events,
-  ledgerItems as ledgerItemsTable,
   polls,
   pulls,
-  tasks,
-  thread,
+  toColumns,
   type LineData,
   type LineKind,
   type LineState,
 } from '@agentlab/platform/companion';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { schema } from '#backend/src/features/tasks/index.ts';
 import { emptyCompanionDb } from './companion-db.ts';
 import { writeChats, type Chat as T3Chat } from './t3db.ts';
+
+const { decisions: decisionsTable, ledgerItems: ledgerItemsTable, tasks, thread } = schema;
 
 export const PYTHON = join(import.meta.dir, 'fixtures', 'python');
 export const AGENTS = ['admin', 'sara', 'lab'] as const;
@@ -218,7 +220,7 @@ export function ledgerItems(): Item[] {
         kind,
         state,
         atMs: at * 1000,
-        data: { ...data, history },
+        ...toColumns(ITEM_FIELDS, { ...data, history }),
         updatedMs: NOW * 1000,
       });
     });
@@ -242,19 +244,22 @@ export function threadLines(): (typeof thread.$inferInsert)[] {
     id: `t1|${ts}`,
     task: 't1',
     at: NOW - ago,
-    data: python({
-      ts,
-      who,
-      kind,
-      avatar: '',
-      app: 'slack',
-      where: '#incidents',
-      text,
-      files,
-      state,
-      link: `https://example.slack.com/archives/C0INC/p${ts.replace('.', '')}`,
-      side: ts.startsWith('2.') ? 'private' : 'thread',
-    }),
+    ...toColumns(
+      LINE_FIELDS,
+      python({
+        ts,
+        who,
+        kind,
+        avatar: '',
+        app: 'slack',
+        where: '#incidents',
+        text,
+        files,
+        state,
+        link: `https://example.slack.com/archives/C0INC/p${ts.replace('.', '')}`,
+        side: ts.startsWith('2.') ? 'private' : 'thread',
+      }),
+    ),
     updated: NOW,
   }));
 }

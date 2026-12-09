@@ -1,3 +1,4 @@
+export * from './columns.ts';
 export * from './tables.ts';
 export * from './settings-rule.ts';
 export * from './store.ts';

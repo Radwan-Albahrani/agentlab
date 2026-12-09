@@ -4,14 +4,16 @@
 // module when it is used, so a module's spy or reload is seen at once.
 import type { GithubStatus } from '@agentlab/platform/companion';
 import type * as Config from '../../../entry/companion/config.ts';
-import type * as Jobs from '../../../companion/jobs.ts';
-import type * as Later from '../../../companion/later.ts';
-import type * as Machine from '../../../companion/machine.ts';
-import type * as Notices from '../../../companion/notices.ts';
-import type * as Prompts from '../../../companion/prompts.ts';
-import type * as Store from '../../../companion/state.ts';
-import type * as Tasks from '../../../companion/tasks.ts';
 import type { GitHub } from '../../github/index.ts';
+import type { notices as Notices } from '../../outbox/index.ts';
+import type {
+  jobs as Jobs,
+  laters as Later,
+  machine as Machine,
+  prompts as Prompts,
+  store as Store,
+  tasking as Tasks,
+} from '../../tasks/index.ts';
 
 export interface Companion {
   readonly config: typeof Config;

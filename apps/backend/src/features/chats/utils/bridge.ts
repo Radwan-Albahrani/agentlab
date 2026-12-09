@@ -13,7 +13,7 @@ import type { Model } from '@agentlab/t3';
 import type { Features } from '../../../accounts/layers.ts';
 import type { Ctx } from '../../../entry/accounts/ctx.ts';
 import { keyMatches } from '../../../utils/key.ts';
-import { records as companions } from '../../companions/index.ts';
+import { companions } from './companions.ts';
 import type { Run } from '../runtime.controller.ts';
 import { bridgeFailure } from './answer.ts';
 

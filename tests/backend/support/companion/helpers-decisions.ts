@@ -4,12 +4,15 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path';
 import { spyOn } from 'bun:test';
 import { chat, useSlack } from '#backend/src/features/channels/index.ts';
-import { settled } from '#backend/src/companion/later.ts';
-import * as machine from '#backend/src/companion/machine.ts';
-import * as outbox from '#backend/src/companion/outbox.ts';
-import type { Json, Task } from '#backend/src/companion/shapes.ts';
-import { newTask } from '#backend/src/companion/state.ts';
-import * as tasks from '#backend/src/companion/tasks.ts';
+import { outbox } from '#backend/src/features/outbox/index.ts';
+import {
+  machine,
+  newTask,
+  settled,
+  tasking as tasks,
+  type Json,
+  type Task,
+} from '#backend/src/features/tasks/index.ts';
 import { ROUTE } from './env.ts';
 import { slack } from './harness.ts';
 
@@ -18,7 +21,7 @@ useSlack(slack);
 
 // The agent writes send.json (these items, or `raw` as the whole file) and the outbox takes it; -> the box.
 export async function agentSends(task: Task, items: unknown[], raw?: unknown): Promise<string> {
-  const box = join(outbox.OUTBOX, task.outbox);
+  const box = join(outbox.outboxFolder(), task.outbox);
   mkdirSync(box, { recursive: true });
   writeFileSync(join(box, 'send.json'), JSON.stringify(raw !== undefined ? raw : items));
   await outbox.tick(task);
@@ -46,7 +49,7 @@ export async function knowName(uid: string): Promise<string> {
 // An errand for Alex waiting on the agent's turn.
 export async function errand(): Promise<Errand> {
   await knowName('U_ALEX');
-  const box = join(outbox.OUTBOX, 'req-1');
+  const box = join(outbox.outboxFolder(), 'req-1');
   mkdirSync(box, { recursive: true });
   for (const name of readdirSync(box)) rmSync(join(box, name), { recursive: true, force: true });
   writeFileSync(join(box, 'inv.pdf'), '%PDF-1.4');

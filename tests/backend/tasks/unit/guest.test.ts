@@ -8,13 +8,18 @@ import { join } from 'node:path';
 import { chat, useSlack } from '#backend/src/features/channels/index.ts';
 import type { Transport } from '@agentlab/platform/chat';
 import { COMP } from '#backend/src/entry/companion/config.ts';
-import * as ledger from '#backend/src/companion/ledger.ts';
-import * as outbox from '#backend/src/companion/outbox.ts';
-import * as prompts from '#backend/src/companion/prompts.ts';
-import type { Json, Task } from '#backend/src/companion/shapes.ts';
-import { key, state, taskIn } from '#backend/src/companion/state.ts';
+import { outbox } from '#backend/src/features/outbox/index.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
-import * as tasks from '#backend/src/companion/tasks.ts';
+import {
+  key,
+  ledger,
+  prompts,
+  state,
+  taskIn,
+  tasking as tasks,
+  type Json,
+  type Task,
+} from '#backend/src/features/tasks/index.ts';
 import { agentSends, aTask, snapshot } from '../../support/companion/helpers-tasks.ts';
 
 const GUEST = 'guest_-100777_m5'; // a guest chat in a group
@@ -191,7 +196,7 @@ test('"private" in a guest chat moves the conversation to a new thread in the as
 
 test('the files of the message go to the new thread, not to the guest chat', async () => {
   const task = guestTask();
-  const box = join(outbox.OUTBOX, task.outbox);
+  const box = join(outbox.outboxFolder(), task.outbox);
   mkdirSync(box, { recursive: true });
   writeFileSync(join(box, 'report.pdf'), 'x');
   await agentSends(task, [{ type: 'message', to: 'private', text: 'The report.', files: ['report.pdf'] }]);

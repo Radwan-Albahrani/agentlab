@@ -2,18 +2,16 @@ import { COMPANION_DIR, ROUTE, fresh, setSettings } from '../../../support/compa
 import { readFileSync, statSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
-import { decisions as decisionsTable, ledgerItems, store, tasks as taskTable } from '@agentlab/platform/companion';
+import { ITEM_FIELDS, TASK_FIELDS, fromColumns, store } from '@agentlab/platform/companion';
 import { eq, gt, like } from 'drizzle-orm';
 import { chat } from '#backend/src/features/channels/index.ts';
 import * as config from '#backend/src/entry/companion/config.ts';
 import { COMP, FILES } from '#backend/src/entry/companion/config.ts';
-import * as ledger from '#backend/src/companion/ledger.ts';
-import * as machine from '#backend/src/companion/machine.ts';
 import { projects } from '#backend/src/features/chats/index.ts';
-import * as prompts from '#backend/src/companion/prompts.ts';
 import * as publish from '#backend/src/entry/companion/publish.ts';
-import type { Task } from '#backend/src/companion/shapes.ts';
-import * as state from '#backend/src/companion/state.ts';
+import { ledger, machine, prompts, schema, store as state, type Task } from '#backend/src/features/tasks/index.ts';
+
+const { decisions: decisionsTable, ledgerItems, tasks: taskTable } = schema;
 
 beforeEach(async () => {
   await fresh();
@@ -27,6 +25,12 @@ afterEach(() => {
 // A task's row in companion.db.
 function row(id: string) {
   return COMP.db.select().from(taskTable).where(eq(taskTable.id, id)).get();
+}
+
+// The record a task's columns hold.
+function record(id: string): Record<string, unknown> {
+  const r = row(id);
+  return r ? fromColumns(TASK_FIELDS, r) : {};
 }
 
 test('save writes only the task that changed', async () => {
@@ -115,9 +119,9 @@ test('the ledger is kept in its own table, which the hub reads', () => {
   ledger.move(t, it, 'sent');
   const rows = COMP.db.select().from(ledgerItems).where(eq(ledgerItems.taskId, 'C1:5.1')).all();
   expect(rows.map((r) => [r.kind, r.state, r.seq])).toEqual([['message', 'sent', 1]]);
-  expect('items' in (row('C1:5.1')?.record ?? {})).toBe(false);
-  const data = rows[0]?.data as { label: string; history: [string][] };
-  expect(data.label).toBe('Alex');
+  expect('items' in record('C1:5.1')).toBe(false);
+  const data = fromColumns(ITEM_FIELDS, rows[0] ?? {}) as { label: string; history: [string][] };
+  expect(rows[0]?.label).toBe('Alex');
   expect(data.history.map((h) => h[0])).toEqual(['received', 'sent']);
 });
 
@@ -138,22 +142,15 @@ test('where the owner works and the default project are live settings', async ()
   expect(keys).toContain('default_project');
 });
 
-test('a retired task field is dropped on load and on the next save', () => {
+test('a chat started on the retired fast model hands on alike', () => {
   state.newTask('C1', '7.1', 'T7', 'Old', 'f7', '7.1', null, ROUTE);
   state.save();
-  const record = row('C1:7.1')?.record ?? {};
-  COMP.db
-    .update(taskTable)
-    .set({ record: { ...record, nudged: 2, told_t3: true, model: 'fast' } })
-    .where(eq(taskTable.id, 'C1:7.1'))
-    .run();
+  COMP.db.update(taskTable).set({ model: 'fast' }).where(eq(taskTable.id, 'C1:7.1')).run();
   const restarted = state.reload();
-  expect('nudged' in (restarted.tasks['C1:7.1'] ?? {})).toBe(false);
-  expect('told_t3' in (restarted.tasks['C1:7.1'] ?? {})).toBe(false);
-  expect(restarted.tasks['C1:7.1']?.model).toBe('standard'); // a chat on the retired fast model hands on alike
+  expect(restarted.tasks['C1:7.1']?.model).toBe('standard');
   expect(restarted.tasks['C1:7.1']?.title).toBe('Old');
   state.save();
-  expect('nudged' in (row('C1:7.1')?.record ?? {})).toBe(false);
+  expect(record('C1:7.1')['model']).toBe('standard');
 });
 
 test("transport rows survive a restart: Telegram's tg:* and WhatsApp's wa:*", () => {
@@ -176,7 +173,7 @@ test("transport rows survive a restart: Telegram's tg:* and WhatsApp's wa:*", ()
     expect(rows['tg:meta']).toEqual({ offset: 7 });
     expect(rows['tg:log:1:']).toEqual([{ text: 'hi' }]);
     for (const [k, v] of Object.entries(wa)) expect(rows[k]).toEqual(v);
-    expect(row('C1:6.1')?.record?.['title']).toBe('Kept, renamed');
+    expect(record('C1:6.1')['title']).toBe('Kept, renamed');
   } finally {
     COMP.storeDelete(['tg:meta', 'tg:log:1:', ...Object.keys(wa)]);
   }
@@ -211,7 +208,7 @@ test('state.save writes changed tasks and deletes gone ones with their ledger', 
   a.title = 'Stays, renamed';
   delete state.state.tasks['C1:7.2'];
   state.save();
-  expect(row('C1:7.1')?.record?.['title']).toBe('Stays, renamed');
+  expect(record('C1:7.1')['title']).toBe('Stays, renamed');
   expect(row('C1:7.2')).toBeUndefined();
   expect(COMP.db.select().from(ledgerItems).where(eq(ledgerItems.taskId, 'C1:7.2')).all()).toEqual([]);
 });
@@ -224,8 +221,8 @@ test('a task is one row (its record, ledger and review apart), every other state
   state.state.inbox = {};
   try {
     state.save();
-    const { items, review, ...record } = JSON.parse(JSON.stringify(t)) as Task;
-    expect(row('C1:8.1')?.record).toEqual(record);
+    const { items, review, ...rest } = JSON.parse(JSON.stringify(t)) as Task;
+    expect(record('C1:8.1')).toEqual(rest);
     expect(state.reload().tasks['C1:8.1']).toEqual({ ...t, items, review } as Task);
     const rows = COMP.storeAll();
     expect(rows['drafts']).toEqual({ d1: { status: 'pending' } });
@@ -281,7 +278,7 @@ test('the rows a publish writes', async () => {
   ]);
   expect(c).toMatchObject(publish.card('C1:10.1', t));
   const items = COMP.db.select().from(ledgerItems).where(eq(ledgerItems.taskId, 'C1:10.1')).all();
-  expect(items.map((r) => [r.id, r.kind, r.state, r.data['action']])).toEqual([
+  expect(items.map((r) => [r.id, r.kind, r.state, r.action])).toEqual([
     ['C1:10.1#1', 'approval', 'awaiting_owner', 'Merge'],
   ]);
   const polls = got['polls'] as { id: string; open: boolean; options: { label: string }[] }[];

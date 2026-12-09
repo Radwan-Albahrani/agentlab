@@ -10,12 +10,9 @@ import { join } from 'node:path';
 import { chat } from '#backend/src/features/channels/index.ts';
 import { DiscordTransport } from '@agentlab/platform/chat/discord/transport';
 import * as config from '#backend/src/entry/companion/config.ts';
-import { settled } from '#backend/src/companion/later.ts';
-import * as machine from '#backend/src/companion/machine.ts';
-import * as outbox from '#backend/src/companion/outbox.ts';
+import { outbox } from '#backend/src/features/outbox/index.ts';
 import * as requests from '#backend/src/companion/requests.ts';
-import type { Json, Outcome, Task } from '#backend/src/companion/shapes.ts';
-import { state } from '#backend/src/companion/state.ts';
+import { machine, settled, state, type Json, type Outcome, type Task } from '#backend/src/features/tasks/index.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import {
   FakeDiscord,
@@ -116,7 +113,7 @@ export function receive(): never {
 
 // The agent writes send.json (these items, or `raw` as the whole file) and the outbox takes it.
 export async function agentSends(task: Task, items: unknown[], raw?: unknown): Promise<string> {
-  const box = join(outbox.OUTBOX, String(task.outbox));
+  const box = join(outbox.outboxFolder(), String(task.outbox));
   mkdirSync(box, { recursive: true });
   writeFileSync(join(box, 'send.json'), JSON.stringify(raw !== undefined ? raw : items));
   await outbox.tick(task);

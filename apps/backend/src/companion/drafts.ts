@@ -3,15 +3,11 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { errorText } from '@agentlab/platform/utils/text';
-import * as buttons from './buttons.ts';
 import { chat } from '../features/channels/index.ts';
 import { AGENT_FILES, COMP, FILES, NAME, log, owner, publishChannel } from '../entry/companion/config.ts';
-import { DRAFT } from './fsm.ts';
-import * as notices from './notices.ts';
+import { notices } from '../features/outbox/index.ts';
 import { bridgeClient as t3, projects } from '../features/chats/index.ts';
-import * as prompts from './prompts.ts';
-import type { Button, Draft, Json } from './shapes.ts';
-import { save, state } from './state.ts';
+import { DRAFT, buttons, prompts, save, state, type Button, type Draft, type Json } from '../features/tasks/index.ts';
 import { firstSentence, quote } from '@agentlab/platform/chat/text';
 import { pyStr as str } from '@agentlab/platform/utils/json';
 

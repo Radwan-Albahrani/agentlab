@@ -2,9 +2,8 @@ import { OWNER, bot, fresh, receive, setSettings } from '../../support/companion
 import { beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import * as errands from '#backend/src/companion/errands.ts';
 import * as requests from '#backend/src/companion/requests.ts';
-import { settled } from '#backend/src/companion/later.ts';
-import * as routing from '#backend/src/companion/routing.ts';
-import { state } from '#backend/src/companion/state.ts';
+import * as routing from '#backend/src/entry/companion/routing.ts';
+import { settled, state } from '#backend/src/features/tasks/index.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import '../../support/companion/helpers-decisions.ts';
 

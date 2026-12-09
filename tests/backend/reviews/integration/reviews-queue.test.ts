@@ -5,13 +5,10 @@ import { bot, ended, fresh, got, setSettings, slack, t3Quiet } from '../../suppo
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { connection, stopWorkers } from '@agentlab/platform/queue';
 import { Job, type Worker } from 'bullmq';
-import * as jobs from '#backend/src/companion/jobs.ts';
-import * as machine from '#backend/src/companion/machine.ts';
 import { bridgeClient as t3, projects } from '#backend/src/features/chats/index.ts';
-import { reviewJob, reviewing as reviews } from '#backend/src/features/reviews/index.ts';
+import { reviewJob, reviewing as reviews, type ReviewEntry } from '#backend/src/features/reviews/index.ts';
 import { SLOT_NUDGE } from '#backend/src/features/reviews/utils/prompts.ts';
-import type { ReviewEntry, Task } from '#backend/src/companion/shapes.ts';
-import { reviewOf, state } from '#backend/src/companion/state.ts';
+import { jobs, machine, reviewOf, state, type Task } from '#backend/src/features/tasks/index.ts';
 import { FakeGitHub, REPO } from '../../support/companion/fakes/github.ts';
 
 const SOCKET = process.env['AGENTLAB_TEST_QUEUE'];

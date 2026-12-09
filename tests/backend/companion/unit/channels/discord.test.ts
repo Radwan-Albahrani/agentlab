@@ -7,7 +7,7 @@ import * as config from '#backend/src/entry/companion/config.ts';
 import { AGENT_FILES } from '#backend/src/entry/companion/config.ts';
 import * as fmt from '@agentlab/platform/chat/discord/format';
 import { DiscordTransport, MAX_UPLOAD, cmp, seconds, snowflake } from '@agentlab/platform/chat/discord/transport';
-import type { Action, Button, Message } from '#backend/src/companion/shapes.ts';
+import type { Action, Button, Message } from '#backend/src/features/tasks/index.ts';
 import {
   BOT_ID,
   FRIEND,

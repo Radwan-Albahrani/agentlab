@@ -166,6 +166,7 @@ export function agentOf(ctx: Ctx, db: Db, connection: ConnectionOptions, chats: 
     ctx,
     chats,
     owners: features.chats,
+    companions,
     pausedUntil,
     report: async (mentionId, state, extra) => {
       reports += 1;

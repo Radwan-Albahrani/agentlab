@@ -5,11 +5,8 @@ import { Handover } from '@agentlab/core/bridge';
 import { titleOf } from '@agentlab/platform/queue';
 import { stamp } from '@agentlab/t3/db';
 import { handing as handovers, handoverJob, reviewing as reviews } from '#backend/src/features/reviews/index.ts';
-import * as jobs from '#backend/src/companion/jobs.ts';
-import * as machine from '#backend/src/companion/machine.ts';
-import type { Task } from '#backend/src/companion/shapes.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
-import * as tasks from '#backend/src/companion/tasks.ts';
+import { jobs, machine, tasking as tasks, type Task } from '#backend/src/features/tasks/index.ts';
 
 type Item = Awaited<ReturnType<typeof t3.handovers>>[number];
 type Back = Parameters<typeof t3.handBack>[0];

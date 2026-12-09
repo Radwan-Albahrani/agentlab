@@ -4,7 +4,7 @@
 import { prUrl } from '@agentlab/core/pull-rules';
 import { defineJob } from '@agentlab/platform/queue';
 import { z } from 'zod';
-import { Origin } from '../../companion/shapes.ts';
+import { Origin } from './utils/shapes.ts';
 import { taskChat } from './utils/host.ts';
 
 export const REVIEWS_QUEUE = 'reviews'; // PR reviews and review batches; its global concurrency is "Reviews at a time"

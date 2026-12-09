@@ -7,25 +7,27 @@
 // colleague's thread is public and answered there. An errand has no copy: its thread is the owner's.
 import { basename } from 'node:path';
 import { stamp } from '@agentlab/platform/utils/time';
-import * as attachments from '../../../companion/attachments.ts';
 import { chat } from '../../channels/index.ts';
 import { COMP, NAME, log } from '../../../entry/companion/config.ts';
-import { ATTACHMENT } from '../../../companion/fsm.ts';
-import * as ledger from '../../../companion/ledger.ts';
-import * as machine from '../../../companion/machine.ts';
 import * as mirror from './mirror.ts';
-import * as prompts from '../../../companion/prompts.ts';
-import type {
-  DmThread,
-  Item,
-  ItemData,
-  Json,
-  Message,
-  Queued,
-  Task,
-  ThreadMessage,
-} from '../../../companion/shapes.ts';
-import { keyOf, save, state } from '../../../companion/state.ts';
+import {
+  ATTACHMENT,
+  attachments,
+  keyOf,
+  ledger,
+  machine,
+  prompts,
+  save,
+  state,
+  type DmThread,
+  type Item,
+  type ItemData,
+  type Json,
+  type Message,
+  type Queued,
+  type Task,
+  type ThreadMessage,
+} from '../../tasks/index.ts';
 import { bridgeClient as t3 } from '../../chats/index.ts';
 import { firstSentence, noEmoji, quote } from '@agentlab/platform/chat/text';
 import { pyStr as str } from '@agentlab/platform/utils/json';

@@ -25,14 +25,11 @@ import { join } from 'node:path';
 import { stamp } from '@agentlab/t3/db';
 import { chat } from '#backend/src/features/channels/index.ts';
 import * as config from '#backend/src/entry/companion/config.ts';
-import * as machine from '#backend/src/companion/machine.ts';
-import * as outbox from '#backend/src/companion/outbox.ts';
+import { outbox } from '#backend/src/features/outbox/index.ts';
 import * as publish from '#backend/src/entry/companion/publish.ts';
 import * as requests from '#backend/src/companion/requests.ts';
-import type { Task } from '#backend/src/companion/shapes.ts';
-import { state } from '#backend/src/companion/state.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
-import * as tasks from '#backend/src/companion/tasks.ts';
+import { machine, state, tasking as tasks, type Task } from '#backend/src/features/tasks/index.ts';
 import { BOT_ID, FRIEND, GENERAL, OWNER_ID, STRANGER, apiError } from '@agentlab/platform/chat/discord/fake';
 
 beforeEach(fresh);
@@ -288,7 +285,7 @@ test("the agent's outbox files are uploaded into the thread", async () => {
   agent();
   const mid = await say(`${BOT} make me a chart`, { channel: SERVER });
   const [, task] = onlyTask();
-  const box = join(outbox.OUTBOX, task.outbox);
+  const box = join(outbox.outboxFolder(), task.outbox);
   mkdirSync(box, { recursive: true });
   writeFileSync(join(box, 'chart.png'), 'png-bytes');
   writeFileSync(join(box, 'report.csv'), 'a,b\n1,2\n');

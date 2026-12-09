@@ -22,13 +22,9 @@ import { stamp } from '@agentlab/t3/db';
 import * as fmt from '@agentlab/platform/chat/whatsapp/format';
 import { CALL_WINDOW, COMMAND_REPLY } from '@agentlab/platform/chat/whatsapp/transport';
 import * as config from '#backend/src/entry/companion/config.ts';
-import { settled } from '#backend/src/companion/later.ts';
-import * as machine from '#backend/src/companion/machine.ts';
 import * as mirror from '#backend/src/features/cases/utils/mirror.ts';
-import type { Json } from '#backend/src/companion/shapes.ts';
-import { state } from '#backend/src/companion/state.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
-import * as tasks from '#backend/src/companion/tasks.ts';
+import { machine, settled, state, tasking as tasks, type Json } from '#backend/src/features/tasks/index.ts';
 import { FRIEND, GROUP, OWNER, payload } from '@agentlab/platform/chat/whatsapp/fake';
 
 const STRANGER = '491700000003@s.whatsapp.net';

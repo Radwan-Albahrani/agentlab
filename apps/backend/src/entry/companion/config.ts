@@ -12,11 +12,13 @@ import {
 import type { ChannelSetting } from '@agentlab/core/channels';
 import { adapter, isChatApp } from '@agentlab/core/chat-apps';
 import { logger } from '@agentlab/platform/log';
+import { Layer } from 'effect';
 import { z } from 'zod';
 import { chat } from '../../features/channels/index.ts';
 import { bridgeClient, projects } from '../../features/chats/index.ts';
-import { SettingsService } from '../../features/companions/index.ts';
-import { provide, useService } from '../../companion/runtime.ts';
+import { SettingsRepository, SettingsService } from '../../features/companions/index.ts';
+import { GithubSecrets, GithubService } from '../../features/github/index.ts';
+import { provide, serve, useService } from '../../companion/runtime.ts';
 
 const env = process.env;
 
@@ -243,12 +245,12 @@ export const SCHEMA: Field[] = [
 ];
 
 export const COMP = new CompanionStore({ name: ID, agent: AGENT, dir: DATA, schema: SCHEMA });
-provide({
-  db: COMP.db,
-  dir: DATA,
-  schema: SCHEMA,
-  github: { appId: () => optionalSecret('github-app-id.txt'), appKey: () => optionalSecret('github-app-key.pem') },
-});
+const github = { appId: () => optionalSecret('github-app-id.txt'), appKey: () => optionalSecret('github-app-key.pem') };
+provide({ db: COMP.db, dir: DATA, files: FILES, schema: SCHEMA, github });
+serve((opts) =>
+  SettingsService.layer({ dir: opts.dir, schema: opts.schema }).pipe(Layer.provide(SettingsRepository.layer)),
+);
+serve((opts) => GithubService.layer.pipe(Layer.provide(Layer.succeed(GithubSecrets, opts.github))));
 export const log = logger(`companion-${ID}`);
 bridgeClient.configure({ base: BRIDGE, id: ID, key: () => secret('agent-key.txt'), log, restartS: AGENT_RESTART_S });
 projects.configure({ name: NAME, defaultProject: () => defaultProject() });

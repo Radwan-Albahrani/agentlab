@@ -7,7 +7,7 @@ import { DelayedError, UnrecoverableError, type Job } from 'bullmq';
 import type { z } from 'zod';
 import { GitHubError } from '../../github/index.ts';
 import { bridgeClient as t3 } from '../../chats/index.ts';
-import type { ReviewEntry } from '../../../companion/shapes.ts';
+import type { ReviewEntry } from './shapes.ts';
 import { batchJob, reviewJob, ReviewData, type BatchData } from '../jobs.ts';
 import { REVIEW } from '../review.machine.ts';
 import { batch, keepEnded, run, verdictOf } from './batch.ts';

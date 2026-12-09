@@ -1,11 +1,21 @@
-// A task's ledger items as rows of companion.db v2, and back: the one mapping the companion's saves and the v2 fold both
-// use. Times are epoch seconds in the companion's records and ms in the rows.
+// A task's ledger items as rows of companion.db and back: the one mapping the companion's saves and the v2 fold both use.
+// Times are epoch seconds in the companion's records and ms in the rows.
 import { ITEM_KINDS, ITEM_STATES } from '@agentlab/core/companion-model';
 import type { ItemKind, ItemState } from '@agentlab/core/companion-model';
-import type { Json, ledgerItems } from './tables.ts';
+import { ITEM_FIELDS, fromColumns } from './columns.ts';
+import type { Json } from './tables.ts';
 
-export type LedgerInsert = typeof ledgerItems.$inferInsert;
-export type LedgerRow = typeof ledgerItems.$inferSelect;
+// A ledger item as a row: its columns, and the item's other fields as `data`.
+export interface LedgerRow {
+  id: string;
+  taskId: string;
+  seq: number;
+  kind: ItemKind;
+  state: ItemState;
+  atMs: number;
+  updatedMs: number;
+  data: Json;
+}
 
 // An item's fields that are columns of its row; the rest is its data.
 const ITEM_COLUMNS = new Set(['id', 'kind', 'state', 'at', 'updated']);
@@ -16,7 +26,7 @@ const toMs = (v: unknown): number | null => (typeof v === 'number' && Number.isF
 
 // A ledger item of task `taskId` as its row; undefined for one with no whole-number id or a kind or state no ledger
 // names.
-export function ledgerRow(taskId: string, item: Json, nowMs = Date.now()): LedgerInsert | undefined {
+export function ledgerRow(taskId: string, item: Json, nowMs = Date.now()): LedgerRow | undefined {
   const seq = Number(item['id']);
   const { kind, state } = item;
   if (!Number.isInteger(seq) || !isKind(kind) || !isState(state)) return undefined;
@@ -33,13 +43,15 @@ export function ledgerRow(taskId: string, item: Json, nowMs = Date.now()): Ledge
   };
 }
 
-export function itemFromRow(row: LedgerRow): Json {
+// The item a ledger_items row holds: `row` has the table's columns by their properties (seq, kind, state, atMs, updatedMs
+// and the item's own fields by their column names).
+export function itemFromRow(row: Json): Json {
   return {
-    ...row.data,
-    id: String(row.seq),
-    kind: row.kind,
-    state: row.state,
-    at: row.atMs / 1000,
-    updated: row.updatedMs / 1000,
+    ...fromColumns(ITEM_FIELDS, row),
+    id: String(row['seq']),
+    kind: row['kind'],
+    state: row['state'],
+    at: Number(row['atMs']) / 1000,
+    updated: Number(row['updatedMs']) / 1000,
   };
 }

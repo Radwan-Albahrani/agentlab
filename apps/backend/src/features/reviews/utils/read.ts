@@ -4,7 +4,7 @@ import { prLinks } from '@agentlab/core/pull-rules';
 import { firstSentence } from '@agentlab/platform/chat/text';
 import { plural } from '@agentlab/platform/utils/text';
 import { chat } from '../../channels/index.ts';
-import type { Origin } from '../../../companion/shapes.ts';
+import type { Origin } from './shapes.ts';
 
 const STACK_LINK = /github\.com\/([\w.-]+\/[\w.-]+)\/stacks?\/(\d+)/g;
 const ASKED = /^\W*(review|qa|test|check)\b/i;

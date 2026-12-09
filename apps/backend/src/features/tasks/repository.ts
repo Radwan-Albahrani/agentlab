@@ -1,13 +1,13 @@
-// companion.db's tasks, their ledger items, reviews and decisions: reads and writes, no rules.
-import { decisions, ledgerItems, tasks, type CardRow, type DecisionRow } from '@agentlab/platform/companion';
-import { asc, eq, inArray, isNotNull, ne, notInArray, sql } from 'drizzle-orm';
+// companion.db's tasks, their ledger items, the lines of a case's thread, reviews and decisions: reads and writes, no
+// rules. (The hub reads the same tables through hub/index.ts, on its own read-only connection.)
+import type { DecisionRow, LineRow } from '@agentlab/platform/companion';
+import { asc, eq, inArray, ne, notInArray, sql } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
 import { Database } from '../../utils/database.ts';
 import { reviews } from '../reviews/index.ts';
-import { cardColumns } from './utils/columns.ts';
+import { decisions, ledgerItems, tasks, thread, type CardRow } from './schema.ts';
+import { cardColumns, lineInsert, recordColumns, recordOf, type ItemInsert } from './utils/columns.ts';
 
-export type TaskRow = typeof tasks.$inferSelect;
-export type ItemRowV2 = typeof ledgerItems.$inferInsert;
 export type ReviewRowV2 = typeof reviews.$inferInsert;
 
 // A task the companion follows, as stored: its record, ledger and review.
@@ -30,10 +30,16 @@ export interface TaskWrite {
 export interface TasksBatch {
   tasks: TaskWrite[];
   gone: string[]; // task ids: their rows go, with their items, review and decisions
-  items: ItemRowV2[];
+  items: ItemInsert[];
   goneItems: string[]; // ledger item ids
   reviews: ReviewRowV2[];
   goneReviews: string[]; // task ids
+}
+
+// The thread lines of a task's case that are all of its conversation: the ids of the rows to keep.
+export interface LinesWhole {
+  task: string;
+  keep: string[];
 }
 
 export class TasksRepository extends Context.Service<
@@ -44,6 +50,7 @@ export class TasksRepository extends Context.Service<
     readonly cards: (rows: readonly CardRow[]) => Effect.Effect<void>;
     readonly decisions: (rows: readonly DecisionRow[]) => Effect.Effect<void>;
     readonly answered: Effect.Effect<DecisionRow[]>;
+    readonly lines: (rows: readonly LineRow[], whole?: LinesWhole) => Effect.Effect<string[]>;
   }
 >()('agentlab/companion/tasks/TasksRepository') {
   static readonly layer = Layer.effect(
@@ -53,7 +60,7 @@ export class TasksRepository extends Context.Service<
       const now = () => Date.now();
 
       const followed = Effect.sync((): StoredTask[] => {
-        const rows = db.select({ id: tasks.id, record: tasks.record }).from(tasks).where(isNotNull(tasks.record)).all();
+        const rows = db.select().from(tasks).where(eq(tasks.followed, true)).all();
         const items = Map.groupBy(
           db.select().from(ledgerItems).orderBy(asc(ledgerItems.taskId), asc(ledgerItems.seq)).all(),
           (i) => i.taskId,
@@ -67,7 +74,7 @@ export class TasksRepository extends Context.Service<
         );
         return rows.map((r) => ({
           id: r.id,
-          record: r.record ?? {},
+          record: recordOf(r),
           items: items.get(r.id) ?? [],
           review: shown.get(r.id) ?? null,
         }));
@@ -79,9 +86,10 @@ export class TasksRepository extends Context.Service<
           db.transaction((tx) => {
             for (const t of batch.tasks) {
               const card = t.card ? cardColumns(t.card) : {};
+              const record = recordColumns(t.record);
               tx.insert(tasks)
-                .values({ createdMs: t.createdMs, ...card, id: t.id, record: t.record, updatedMs: at })
-                .onConflictDoUpdate({ target: tasks.id, set: { ...card, record: t.record, updatedMs: at } })
+                .values({ createdMs: t.createdMs, ...card, ...record, id: t.id, followed: true, updatedMs: at })
+                .onConflictDoUpdate({ target: tasks.id, set: { ...card, ...record, followed: true, updatedMs: at } })
                 .run();
             }
             if (batch.gone.length) tx.delete(tasks).where(inArray(tasks.id, batch.gone)).run();
@@ -162,7 +170,31 @@ export class TasksRepository extends Context.Service<
           })),
       );
 
-      return TasksRepository.of({ followed, save, cards, decisions: writeDecisions, answered });
+      // Upsert thread messages of the cases; with `whole`, the rows of that task but those in `whole.keep` are removed
+      // (the ids removed come back).
+      const lines = (rows: readonly LineRow[], whole?: LinesWhole) =>
+        Effect.sync((): string[] => {
+          const at = now() / 1000;
+          return db.transaction((tx) => {
+            for (const r of rows) {
+              const { id: _id, ...rest } = lineInsert(r, at);
+              tx.insert(thread).values(lineInsert(r, at)).onConflictDoUpdate({ target: thread.id, set: rest }).run();
+            }
+            if (!whole) return [];
+            const keep = new Set(whole.keep);
+            const stale = tx
+              .select({ id: thread.id })
+              .from(thread)
+              .where(eq(thread.task, whole.task))
+              .all()
+              .map((r) => r.id)
+              .filter((id) => !keep.has(id));
+            if (stale.length) tx.delete(thread).where(inArray(thread.id, stale)).run();
+            return stale;
+          });
+        });
+
+      return TasksRepository.of({ followed, save, cards, decisions: writeDecisions, answered, lines });
     }),
   );
 }

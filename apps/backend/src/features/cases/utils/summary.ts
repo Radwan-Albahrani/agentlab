@@ -4,11 +4,7 @@
 import type { LineRow } from '@agentlab/platform/companion';
 import { chat } from '../../channels/index.ts';
 import { NAME, log } from '../../../entry/companion/config.ts';
-import { later } from '../../../companion/later.ts';
-import * as machine from '../../../companion/machine.ts';
-import * as prompts from '../../../companion/prompts.ts';
-import type { Task } from '../../../companion/shapes.ts';
-import { keyOf, save } from '../../../companion/state.ts';
+import { keyOf, later, machine, prompts, save, type Task } from '../../tasks/index.ts';
 import { bridgeClient as t3 } from '../../chats/index.ts';
 import { say } from '@agentlab/platform/chat/when';
 

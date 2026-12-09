@@ -13,7 +13,7 @@ import { serveJobs } from '@agentlab/platform/queue/fastify';
 import * as asks from './asks.ts';
 import { channelHooks } from '../../features/companions/index.ts';
 import { CHANNELS_KEY, log, optionalSecret } from './config.ts';
-import * as jobs from '../../companion/jobs.ts';
+import { jobs } from '../../features/tasks/index.ts';
 
 // Whether `authorization` carries the hub's key; never without a key to compare with.
 export function fromHub(authorization: string, key = optionalSecret(HUB_KEY_FILE)): boolean {

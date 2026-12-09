@@ -6,10 +6,10 @@ import { CallError, type Client } from '@agentlab/core';
 import { buttonOf, partsOf } from '@agentlab/platform/auth/approval';
 import { watchBridge, type Notice, type NoticeButton } from '@agentlab/core/watch';
 import type { Action as ChatAction, Button } from '@agentlab/platform/chat';
-import * as buttons from './buttons.ts';
 import { chat } from '../features/channels/index.ts';
 import { ID, log } from '../entry/companion/config.ts';
 import { bridgeClient as t3 } from '../features/chats/index.ts';
+import { buttons } from '../features/tasks/index.ts';
 import { errorText } from '@agentlab/platform/utils/text';
 
 export const NOTICES_EVERY = 20; // seconds between looks for the agent's watch notices

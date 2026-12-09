@@ -1,19 +1,9 @@
 // The companion <-> hub contract: every table of companion.db (the companion writes, the hub reads) and config.db (the
 // hub writes, the companion reads), with the shapes of their JSON columns. Folder <data>/companions/<name>/.
 import { index, integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
-import type {
-  ChannelState,
-  DecisionKind,
-  DecisionState,
-  ItemKind,
-  ItemState,
-  Phase,
-  RouteBy,
-} from '@agentlab/core/companion-model';
+import type { ChannelState, DecisionKind, DecisionState } from '@agentlab/core/companion-model';
 
 export type TaskStatus = 'working' | 'waiting' | 'paused' | 'done' | 'failed' | 'stopped';
-export type TaskKind = 'task' | 'errand' | 'review';
-export type PartyKind = 'owner' | 'colleague' | 'errand';
 
 export type Json = Record<string, unknown>;
 
@@ -33,101 +23,6 @@ export const events = sqliteTable(
     ok: integer('ok', { mode: 'boolean' }).notNull().default(true),
   },
   (t) => [index('events_at').on(t.at), index('events_kind').on(t.kind, t.at)],
-);
-
-// A task: what the hub shows of it as columns, and the companion's own working record of it (null for a task only
-// kept as history). Its ledger, review and decisions are rows of their own tables.
-export const tasks = sqliteTable(
-  'tasks',
-  {
-    id: text('id').primaryKey(),
-    kind: text('kind').$type<TaskKind>().notNull().default('task'),
-    title: text('title').notNull().default(''),
-    requester: text('requester').notNull().default(''),
-    status: text('status').$type<TaskStatus>().notNull().default('working'),
-    waiting: text('waiting').notNull().default(''),
-    outcome: text('outcome').notNull().default(''),
-    party: text('party').$type<PartyKind>().notNull().default('owner'),
-    phase: text('phase').$type<Phase | ''>().notNull().default(''),
-    threadId: text('thread_id').notNull().default(''),
-    chatLink: text('chat_link').notNull().default(''),
-    source: text('source').notNull().default(''),
-    caseLink: text('case_link').notNull().default(''),
-    project: text('project').notNull().default(''),
-    routeBy: text('route_by').$type<RouteBy | ''>().notNull().default(''),
-    routeWhy: text('route_why').notNull().default(''),
-    startedBy: text('started_by').notNull().default(''),
-    via: text('via').notNull().default(''),
-    approvedBy: text('approved_by').notNull().default(''),
-    summary: text('summary').notNull().default(''),
-    copiedN: integer('copied_n'),
-    copiedTotal: integer('copied_total'),
-    clearingN: integer('clearing_n'),
-    clearingTotal: integer('clearing_total'),
-    resumesAtMs: integer('resumes_at_ms'),
-    createdMs: integer('created_ms').notNull(),
-    updatedMs: integer('updated_ms').notNull(),
-    endedMs: integer('ended_ms'),
-    record: text('record', { mode: 'json' }).$type<Json>(),
-  },
-  (t) => [
-    index('tasks_created').on(t.createdMs, t.id),
-    index('tasks_party_phase').on(t.party, t.phase, t.createdMs),
-    index('tasks_kind_status').on(t.kind, t.status),
-    index('tasks_thread').on(t.threadId),
-  ],
-);
-
-// One message of a case's thread as it stands in the chat app; id '<task key>|<message ts>'.
-export const thread = sqliteTable(
-  'thread',
-  {
-    id: text('id').primaryKey(),
-    task: text('task').notNull(),
-    at: real('at').notNull(),
-    data: text('data', { mode: 'json' }).$type<LineData>().notNull(),
-    updated: real('updated'),
-  },
-  (t) => [index('thread_task').on(t.task, t.at)],
-);
-
-// A ledger item: every message in and out of a task and what waits on the owner; id '<task id>#<seq>', data the
-// item's other fields (its history among them).
-export const ledgerItems = sqliteTable(
-  'ledger_items',
-  {
-    id: text('id').primaryKey(),
-    taskId: text('task_id')
-      .notNull()
-      .references(() => tasks.id, { onDelete: 'cascade' }),
-    seq: integer('seq').notNull(),
-    kind: text('kind').$type<ItemKind>().notNull(),
-    state: text('state').$type<ItemState>().notNull(),
-    atMs: integer('at_ms').notNull(),
-    updatedMs: integer('updated_ms').notNull(),
-    data: text('data', { mode: 'json' }).$type<Json>().notNull(),
-  },
-  (t) => [index('ledger_items_task').on(t.taskId, t.seq), index('ledger_items_state').on(t.state, t.taskId)],
-);
-
-// Something waiting for the owner's yes or no, or how an answer from the hub turned out (kept a day).
-export const decisions = sqliteTable(
-  'decisions',
-  {
-    id: text('id').primaryKey(),
-    taskId: text('task_id').references(() => tasks.id, { onDelete: 'cascade' }),
-    kind: text('kind').$type<DecisionKind>().notNull(),
-    state: text('state').$type<DecisionState>().notNull(),
-    atMs: integer('at_ms').notNull(),
-    title: text('title').notNull().default(''),
-    body: text('body').notNull().default(''),
-    who: text('who').notNull().default(''),
-    yes: text('yes').notNull().default(''),
-    no: text('no').notNull().default(''),
-    result: text('result').notNull().default(''),
-    change: integer('change', { mode: 'boolean' }).notNull().default(false),
-  },
-  (t) => [index('decisions_state').on(t.state, t.atMs)],
 );
 
 // One chat app of the companion and its connection: replaced when changed.
@@ -218,12 +113,6 @@ export const channelFeatures = sqliteTable(
 );
 
 // --- the rows' shapes ------------------------------------------------------------------------------------------
-
-// What the hub shows of a task: its row's columns but the record and when it was written. waiting: the owner's
-// decision or answer it waits on, or 'signin' while paused for sign-in; startedBy: a name, '' for the owner; copied:
-// messages copied into a case's copy thread of those in the colleague's (null outside cases); clearing: an old copy
-// thread being deleted (null when none).
-export type CardRow = Omit<typeof tasks.$inferSelect, 'record' | 'updatedMs'>;
 
 // What the hub gets of a ledger item's data: these fields, and its attachments without their paths; never cards,
 // drafts' markup or file paths.

@@ -19,8 +19,7 @@ import {
 } from './harness.ts';
 import { beforeEach, expect, test } from 'bun:test';
 import * as inbox from '#backend/src/companion/inbox.ts';
-import type { Ask, Json, Message } from '#backend/src/companion/shapes.ts';
-import { state } from '#backend/src/companion/state.ts';
+import { state, type Ask, type Json, type Message } from '#backend/src/features/tasks/index.ts';
 import { callback, priv, user } from '@agentlab/platform/chat/telegram/fake';
 
 const ALEX = user(3003, 'Alex');

@@ -7,14 +7,27 @@
 import { createHash } from 'node:crypto';
 import { pyDumps } from '@agentlab/platform/utils/json';
 import type { LineData, LineKind, LineRow, LineSide, LineState } from '@agentlab/platform/companion';
-import * as attachments from '../../../companion/attachments.ts';
 import { chat } from '../../channels/index.ts';
-import { COMP, NAME, isOwner, log } from '../../../entry/companion/config.ts';
-import { ATTACHMENT, COPY, type CopyState } from '../../../companion/fsm.ts';
-import { later, whenReachable } from '../../../companion/later.ts';
-import * as machine from '../../../companion/machine.ts';
-import type { Attachment, CopyRecord, Json, Mirror, Task, ThreadMessage } from '../../../companion/shapes.ts';
-import { keyOf, save, state } from '../../../companion/state.ts';
+import { NAME, isOwner, log } from '../../../entry/companion/config.ts';
+import {
+  ATTACHMENT,
+  COPY,
+  attachments,
+  keyOf,
+  later,
+  machine,
+  save,
+  state,
+  whenReachable,
+  writeLines,
+  type Attachment,
+  type CopyRecord,
+  type CopyState,
+  type Json,
+  type Mirror,
+  type Task,
+  type ThreadMessage,
+} from '../../tasks/index.ts';
 import * as summary from './summary.ts';
 import { firstSentence, quote } from '@agentlab/platform/chat/text';
 import { say } from '@agentlab/platform/chat/when';
@@ -243,7 +256,7 @@ async function publish(task: Task, msgs: readonly ThreadMessage[], there: string
     : [];
   // an app that gives a thread's whole history makes these the case's whole conversation, so rows that no longer
   // belong go; Telegram's log is capped, so its older rows stay
-  COMP.lines([...lines, ...ownLines], chat.knowsDeletions(task.channel) ? keyOf(task) : undefined);
+  writeLines([...lines, ...ownLines], chat.knowsDeletions(task.channel) ? keyOf(task) : undefined);
   return lines;
 }
 

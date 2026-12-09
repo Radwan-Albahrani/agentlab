@@ -14,26 +14,34 @@ import {
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { CardRow } from '@agentlab/platform/companion';
 import { chat } from '#backend/src/features/channels/index.ts';
 import * as config from '#backend/src/entry/companion/config.ts';
 import { FILES } from '#backend/src/entry/companion/config.ts';
-import { settled } from '#backend/src/companion/later.ts';
-import * as machine from '#backend/src/companion/machine.ts';
 import { bridgeClient as t3, projects } from '#backend/src/features/chats/index.ts';
-import * as prompts from '#backend/src/companion/prompts.ts';
 import * as publish from '#backend/src/entry/companion/publish.ts';
 import * as requests from '#backend/src/companion/requests.ts';
-import { reviewing as reviews } from '#backend/src/features/reviews/index.ts';
+import { reviewing as reviews, type ReviewEntry } from '#backend/src/features/reviews/index.ts';
 import { NUDGE } from '#backend/src/features/reviews/utils/prompts.ts';
 import * as github from '#backend/src/features/github/index.ts';
 import { GitHubError } from '#backend/src/features/github/index.ts';
 import * as pulls from '#backend/src/features/reviews/utils/pulls.ts';
 import * as report from '#backend/src/features/reviews/utils/report.ts';
-import * as routing from '#backend/src/companion/routing.ts';
-import type { Json, ReviewEntry, Task } from '#backend/src/companion/shapes.ts';
-import { keyOf, newTask, reload, reviewOf, save, state } from '#backend/src/companion/state.ts';
-import * as tasks from '#backend/src/companion/tasks.ts';
+import * as routing from '#backend/src/entry/companion/routing.ts';
+import {
+  keyOf,
+  machine,
+  newTask,
+  prompts,
+  reload,
+  reviewOf,
+  save,
+  settled,
+  state,
+  tasking as tasks,
+  type CardRow,
+  type Json,
+  type Task,
+} from '#backend/src/features/tasks/index.ts';
 import { say } from '@agentlab/platform/chat/when';
 import { FakeGitHub, PATCH, REPO } from '../../support/companion/fakes/github.ts';
 import { claudeView } from '../../../support/t3-models.ts';
@@ -370,7 +378,9 @@ describe('starting a review', () => {
 
   test('a review job run again continues its chat instead of starting another', async () => {
     const task = await started();
-    const ran = (await import('#backend/src/companion/jobs.ts')).inlineRuns().find((r) => r.name === 'review');
+    const ran = (await import('#backend/src/features/tasks/index.ts')).jobs
+      .inlineRuns()
+      .find((r) => r.name === 'review');
     expect(ran?.error).toBe('');
     expect(Object.values(state.tasks).filter((t) => t.thread === task.thread)).toHaveLength(1);
   });

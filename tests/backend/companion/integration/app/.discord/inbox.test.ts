@@ -18,8 +18,7 @@ import {
 } from './harness.ts';
 import { beforeEach, expect, test } from 'bun:test';
 import * as inbox from '#backend/src/companion/inbox.ts';
-import type { Ask, Message } from '#backend/src/companion/shapes.ts';
-import { state } from '#backend/src/companion/state.ts';
+import { state, type Ask, type Message } from '#backend/src/features/tasks/index.ts';
 import { BOT_ID, FRIEND, GENERAL, STRANGER } from '@agentlab/platform/chat/discord/fake';
 
 const BOT = `<@${BOT_ID}>`;

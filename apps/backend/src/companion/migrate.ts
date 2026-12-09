@@ -5,9 +5,9 @@
 import { join } from 'node:path';
 import { COMP, DATA, log } from '../entry/companion/config.ts';
 import * as asks from '../entry/companion/asks.ts';
-import * as outbox from './outbox.ts';
+import { outbox } from '../features/outbox/index.ts';
 import { reviewing as reviews } from '../features/reviews/index.ts';
-import * as tasks from './tasks.ts';
+import { tasking as tasks } from '../features/tasks/index.ts';
 
 export interface Step {
   name: string;

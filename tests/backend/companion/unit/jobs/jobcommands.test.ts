@@ -5,10 +5,9 @@ import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import type { JobView } from '@agentlab/core/jobs';
 import { useSlack } from '#backend/src/features/channels/index.ts';
 import * as jobCommands from '#backend/src/companion/jobcommands.ts';
-import * as routing from '#backend/src/companion/routing.ts';
-import type { Json } from '#backend/src/companion/shapes.ts';
+import * as routing from '#backend/src/entry/companion/routing.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
-import * as tasks from '#backend/src/companion/tasks.ts';
+import { tasking as tasks, type Json } from '#backend/src/features/tasks/index.ts';
 import { knowPeople } from '../../../support/companion/helpers-routing.ts';
 
 interface Act {

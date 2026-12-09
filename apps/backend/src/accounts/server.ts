@@ -11,7 +11,14 @@ import { refuse, serve, useContracts } from '@agentlab/platform/rpc/fastify';
 import { serveJobs } from '@agentlab/platform/queue/fastify';
 import type { Agent } from './agent.ts';
 import { tellCompanions } from './agent.ts';
-import { BridgeController, companionOf, Runtime, RuntimeController, type Run } from '../features/chats/index.ts';
+import {
+  BridgeController,
+  companionOf,
+  Runtime,
+  RuntimeController,
+  useCompanions,
+  type Run,
+} from '../features/chats/index.ts';
 import { CompanionInvalid, records as companions } from '../features/companions/index.ts';
 import { publicUrl } from '../features/agent-settings/index.ts';
 import { browserUp } from '../utils/browser.ts';
@@ -38,6 +45,7 @@ function bad(error: unknown): never {
 
 export async function server(a: Agent): Promise<FastifyInstance> {
   const { ctx } = a;
+  useCompanions(companions);
   const runtime = ManagedRuntime.make(
     Runtime.layer(ctx, (thread) => Effect.runPromise(a.features.waits.cancelledIn(thread, toMs(ctx.now())))),
   );

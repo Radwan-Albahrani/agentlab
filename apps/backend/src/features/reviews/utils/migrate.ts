@@ -1,6 +1,6 @@
 // The first start after the Python companion: its queued reviews become review jobs, once.
 import { z } from 'zod';
-import { Origin } from '../../../companion/shapes.ts';
+import { Origin } from './shapes.ts';
 import { REVIEW } from '../review.machine.ts';
 import { batch, queuedEntry, run } from './batch.ts';
 import { COMP, save } from './host.ts';

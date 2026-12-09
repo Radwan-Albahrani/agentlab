@@ -3,18 +3,25 @@
 // An approved ask runs as the colleague's task in its thread (a pull request link: a review they follow); a declined
 // one is told so. The card is the ask's case (see cases.ts): while it is pending the owner's replies under it go to the
 // colleague; once taken on they are the owner talking to the companion, privately.
-import * as buttons from './buttons.ts';
 import { chat } from '../features/channels/index.ts';
 import { COMP, dryRun, isOwner, log } from '../entry/companion/config.ts';
-import { ASK } from './fsm.ts';
-import { later } from './later.ts';
-import * as machine from './machine.ts';
-import * as notices from './notices.ts';
+import { notices } from '../features/outbox/index.ts';
 import * as requests from './requests.ts';
 import { reviewing as reviews } from '../features/reviews/index.ts';
-import type { Ask, Button, Message } from './shapes.ts';
-import { key, save, state, taskIn } from './state.ts';
-import * as tasks from './tasks.ts';
+import {
+  ASK,
+  buttons,
+  key,
+  later,
+  machine,
+  save,
+  state,
+  taskIn,
+  tasking as tasks,
+  type Ask,
+  type Button,
+  type Message,
+} from '../features/tasks/index.ts';
 import { firstSentence, quote } from '@agentlab/platform/chat/text';
 
 export function asks(): Record<string, Ask> {

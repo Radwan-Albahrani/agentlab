@@ -14,7 +14,7 @@ import type { z } from 'zod';
 import type { Companion } from '@agentlab/core/accounts';
 import { waitOutUsageLimit } from '@agentlab/platform/queue';
 import type { Ctx } from '../../../entry/accounts/ctx.ts';
-import { records as companions } from '../../companions/index.ts';
+import type { records } from '../../companions/index.ts';
 import { readJsonLoose } from '@agentlab/platform/files';
 import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
 import { toMs } from '@agentlab/platform/utils/time';
@@ -57,6 +57,7 @@ export interface MentionDeps {
   repo: Repo; // the mentions' rows
   chats: Chats;
   owners: Context.Service.Shape<typeof ChatsService>; // whose each chat is (src/features/chats)
+  companions: Pick<typeof records, 'find' | 'ownerHandle' | 'ownTools'>; // the owner's companions (src/features/companions)
   pausedUntil(): Promise<number | undefined>;
   report(
     mentionId: string,
@@ -104,7 +105,13 @@ export function toolsLine(who: Companion | undefined, own: readonly string[]): s
   return line;
 }
 
-export function prompt(ctx: Ctx, m: Mention, who: Companion | undefined, own: readonly string[]): string {
+export function prompt(
+  ctx: Ctx,
+  m: Mention,
+  who: Companion | undefined,
+  own: readonly string[],
+  ownerHandle: string,
+): string {
   const issue = m.issue;
   const role = who
     ? `You are ${who.name}, ${who.role || 'a companion'}, one of the owner's companions on Docket, working on agent ` +
@@ -128,7 +135,7 @@ export function prompt(ctx: Ctx, m: Mention, who: Companion | undefined, own: re
     `When you are done, write ONLY this JSON to ${handoff(ctx, m.mentionId)} (create the folder) and end your turn:\n` +
     '{"reply": "your answer, in Markdown"}\n' +
     'Docket posts it as your reply in this thread; do not also post it with the comment tool.\n' +
-    `To ask the owner something, write @${companions.ownerHandle(ctx.env.owner)} and your question in the reply.`
+    `To ask the owner something, write @${ownerHandle} and your question in the reply.`
   );
 }
 
@@ -244,7 +251,7 @@ export async function runMention(
 
 // Its chat: the thread's earlier one for this companion, else a new one in its role, once a usage limit lifts.
 async function startChat(d: MentionDeps, m: Mention, checkpoint: Checkpoint): Promise<MentionSnapshot> {
-  const who = m.companion ? companions.find(d.ctx, m.companion) : undefined;
+  const who = m.companion ? d.companions.find(d.ctx, m.companion) : undefined;
   if (m.companion && !who)
     return advance(d, m, { type: 'fail', why: `@${m.companion} is no companion of this agent any more` });
   for (let until = await d.pausedUntil(); until !== undefined; until = await d.pausedUntil()) {
@@ -269,7 +276,7 @@ async function openChat(
   if (!thread) {
     mkdirSync(join(d.ctx.paths.handoff, 'mentions'), { recursive: true });
     const title = `@${who?.handle ?? d.ctx.env.agentId} on ${m.issue.identifier} ${m.issue.title}`;
-    const text = prompt(d.ctx, m, who, companions.ownTools(d.ctx));
+    const text = prompt(d.ctx, m, who, d.companions.ownTools(d.ctx), d.companions.ownerHandle(d.ctx.env.owner));
     const atMs = toMs(d.ctx.now());
     const open = Effect.promise(() =>
       d.chats.start(d.ctx.env.workspace, title, text, who?.model === 'fast' ? 'quick' : undefined),

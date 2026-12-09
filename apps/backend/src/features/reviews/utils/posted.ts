@@ -4,7 +4,7 @@ import type { Counts } from '@agentlab/platform/companion';
 import { errorText } from '@agentlab/platform/utils/text';
 import { prUrl } from '@agentlab/core/pull-rules';
 import { chat } from '../../channels/index.ts';
-import type { Review } from '../../../companion/shapes.ts';
+import type { Review } from './shapes.ts';
 import type { ReviewState } from '../review.machine.ts';
 import { VERDICTS, type Verdict } from './batch.ts';
 import { config, COMP, log, save, state } from './host.ts';

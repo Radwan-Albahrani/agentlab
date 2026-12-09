@@ -76,34 +76,6 @@ describe('companion.db', () => {
     comp.close();
   });
 
-  test("a case's whole conversation removes its rows that are gone", () => {
-    const dir = folder();
-    const comp = open(dir);
-    const line = (ts: string) => ({
-      id: `k|${ts}`,
-      task: 'k',
-      at: Number(ts),
-      data: {
-        ts,
-        who: 'Alex',
-        kind: 'person' as const,
-        avatar: '',
-        app: 'slack',
-        where: '#x',
-        text: 'hi',
-        files: [],
-        state: 'said' as const,
-        link: '',
-        side: 'thread' as const,
-        markup: 'markdown' as const,
-      },
-    });
-    comp.lines([line('1'), line('2')]);
-    comp.lines([line('1')], 'k');
-    expect(one(dir, 'select count(*) n from thread').n).toBe(1);
-    comp.close();
-  });
-
   test('the store keeps any JSON per key and deletes keys', () => {
     const comp = open();
     comp.storePut({ 'task:C1:1.1': { title: 'x', items: [] }, 'tg:meta': { offset: 7 } });

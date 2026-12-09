@@ -10,17 +10,23 @@ import { z } from 'zod';
 import { cases } from '../../features/cases/index.ts';
 import { chat } from '../../features/channels/index.ts';
 import { COMP, log } from './config.ts';
-import * as decisions from '../../companion/decisions.ts';
-import * as jobs from '../../companion/jobs.ts';
-import * as machine from '../../companion/machine.ts';
-import * as notices from '../../companion/notices.ts';
+import { notices } from '../../features/outbox/index.ts';
 import { polls } from '../../features/posts/index.ts';
 import { bridgeClient as t3, projects } from '../../features/chats/index.ts';
-import * as prompts from '../../companion/prompts.ts';
 import * as publish from './publish.ts';
 import { reviewing as reviews } from '../../features/reviews/index.ts';
-import { key, newTask, state, taskChat, taskName } from '../../companion/state.ts';
-import * as tasks from '../../companion/tasks.ts';
+import {
+  decisions,
+  jobs,
+  key,
+  machine,
+  newTask,
+  prompts,
+  state,
+  taskChat,
+  taskName,
+  tasking as tasks,
+} from '../../features/tasks/index.ts';
 import { firstSentence, quote } from '@agentlab/platform/chat/text';
 
 type TaskAsk = Extract<HubAsk, { type: 'task' }>;
@@ -32,8 +38,10 @@ const AskData = z.object({
 });
 type AskData = z.infer<typeof AskData>;
 
+const ASKS_QUEUE = 'asks'; // what the hub asks (contracts' hubCompanion.ask)
+
 export const askJob = defineJob({
-  queue: jobs.QUEUES.asks,
+  queue: ASKS_QUEUE,
   name: 'ask',
   schema: AskData,
   title: (d) => askTitle(d.ask),

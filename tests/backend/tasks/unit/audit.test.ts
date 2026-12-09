@@ -6,9 +6,8 @@ import * as errands from '#backend/src/companion/errands.ts';
 import * as inbox from '#backend/src/companion/inbox.ts';
 import { bridgeClient as t3, projects } from '#backend/src/features/chats/index.ts';
 import * as publish from '#backend/src/entry/companion/publish.ts';
-import * as routing from '#backend/src/companion/routing.ts';
-import { key, state } from '#backend/src/companion/state.ts';
-import * as tasks from '#backend/src/companion/tasks.ts';
+import * as routing from '#backend/src/entry/companion/routing.ts';
+import { key, state, tasking as tasks } from '#backend/src/features/tasks/index.ts';
 
 beforeEach(async () => {
   await fresh();
