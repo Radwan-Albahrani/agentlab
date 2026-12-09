@@ -506,8 +506,8 @@ scheduled checks then judge them, each a turn of the watch's read-only check cha
   rollback, needs you, done, stopped, expired), each claim (proposed, watching, confirmed, failing, not confirmed, can't
   be checked), each connector's sign-in (not connected, ok, refreshing, expired, needs sign-in) and each fix (triage,
   drafting, PR open, reviewed, waiting for the owner, merging, merged, dismissed, declined, failed). Only events move
-  them, with guards for the budget (3 wakes, 1 fix, 1 repair round), the window (1 to 24 h after release, 4 by default)
-  and rollbacks. Their state and context are columns of the agent's runs database (`watches`, `watch_claims`,
+  them, with guards for the budget (3 wakes, 1 fix, 1 repair round), the window (1 to 24 h after release, 4 by default;
+  a window that ends with a claim still unsure grows by 2 h, up to the 24 h) and rollbacks. Their state and context are columns of the agent's runs database (`watches`, `watch_claims`,
   `watch_checks`, `watch_hits`, `watch_signins`), restored on start. The hub and the notices read them; nothing derives
   a state.
 - **Its jobs are the agent's queue `watch`**, run by Accounts: explore, validate, release (a scheduler: every 10 min
