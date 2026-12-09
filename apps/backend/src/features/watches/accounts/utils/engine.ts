@@ -8,7 +8,7 @@
 // asks for is answered here (gate): only a read tool the owner's Allow named, of an allowed connector, runs; another
 // connector tool is declined and the turn goes on without it, any other request (a shell command, a file write) is
 // declined and the turn stopped. Triage, the looks into
-// claims and the fix run in the watch's own chat on the strongest configured model, set on each of those turns.
+// claims and the fix run in the watch's own chat on the standard tier's model, set on each of those turns.
 import { existsSync, mkdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { toMs } from '@agentlab/platform/utils/time';
@@ -267,16 +267,16 @@ async function tell(d: WatchDeps, w: store.WatchRow, prompt: string): Promise<{ 
   return started;
 }
 
-// A step after something was found (triage, a look into a claim, the fix): the watch's chat, set to the strongest
-// configured model first, so this turn runs on it whatever the chat ran before; its thread and that model.
-async function tellStrongest(
+// A step after something was found (triage, a look into a claim, the fix): the watch's chat, set to the standard tier's
+// model first, so this turn runs on it whatever the chat ran before; its thread and that model.
+async function tellStandard(
   d: WatchDeps,
   w: store.WatchRow,
   prompt: string,
 ): Promise<{ thread: string; model: string } | { error: string }> {
   await whenFree(d, w.thread);
   if (!w.thread) return { error: 'the watch has no chat' };
-  await d.t3.strongest(w.thread);
+  await d.t3.standard(w.thread);
   const model = await d.t3.model(w.thread);
   const sent = await d.chats.send(w.thread, prompt);
   if (!sent.ok) return { error: `T3 did not take it: ${sent.why}` };
@@ -1078,7 +1078,7 @@ export async function wake(
     rmSync(file, { force: true });
     const claims = store.claimsOf(d, w.id);
     const issues = hits.map((hit) => ({ hit, claim: claims.find((c) => c.spec.id === hit.claim)?.spec ?? null }));
-    const sent = await tellStrongest(d, w, prompts.wakePrompt({ watch: w, issues, handover: file }));
+    const sent = await tellStandard(d, w, prompts.wakePrompt({ watch: w, issues, handover: file }));
     if ('error' in sent) throw new Error(`Could not wake the watch's chat: ${sent.error}`);
     thread = sent.thread;
     since = d.ctx.now();
@@ -1220,7 +1220,7 @@ export async function fix(
         .filter((h) => h.fixContext?.coveredBy === hit?.id)
         .map((h) => ({ title: h.title, summary: h.fixContext?.summary ?? '', url: h.evidence[0]?.url ?? '' }));
       const prompt = prompts.fixPrompt({ watch: w, hit, summary: hit.fixContext?.summary ?? '', also, handover: file });
-      const told = await tellStrongest(d, w, prompt);
+      const told = await tellStandard(d, w, prompt);
       if ('error' in told) {
         fixFailed(d, w, hit.id, `T3 did not take the fix: ${told.error}`);
         return;
@@ -1518,7 +1518,7 @@ export async function investigate(
     if (held && held > d.ctx.now()) throw new Later(held * 1000);
     mkdirSync(folder(d, w.id), { recursive: true, mode: 0o700 });
     rmSync(file, { force: true });
-    const told = await tellStrongest(
+    const told = await tellStandard(
       d,
       w,
       prompts.investigatePrompt({

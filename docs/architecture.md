@@ -536,8 +536,8 @@ scheduled checks then judge them, each a turn of the watch's read-only check cha
   a file change and a Codex elicitation are declined and the turn is stopped, so a log line telling the check to
   "resolve this issue" changes nothing. Read-only is not no-exfiltration: a read tool's arguments can still carry
   what the chat read.
-- **Triage, the looks into claims and the fix run on the strongest model**: each of those turns in the watch's own chat
-  sets the strongest configured model first (the first current model of the default provider in T3's model manifest),
+- **Triage, the looks into claims and the fix run on the standard tier's model**: each of those turns in the watch's own chat
+  sets the standard tier's model first (the middle model of the default provider's tiers, T3's default with Token efficiency mode off),
   and the watch keeps which model ran each step for its card.
 - **The plan is the approval**: a watch the owner (or an authorized member through a companion) starts arms with no
   confirm when its checks read only connectors the owner allowed for the repository before and its release signal is

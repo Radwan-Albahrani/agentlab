@@ -69,7 +69,7 @@ const WRITE_TOOL = { name: 'resolve_issue', inputSchema: ARGS, annotations: { de
 
 const HAIKU = 'claude-haiku-4-5'; // T3's quick model: the check chats
 const SONNET = 'claude-sonnet-4-5'; // the agent's default: what a chat runs on unless set
-const OPUS = 'claude-opus-4-5'; // the strongest configured model: triage, the looks and the fix
+const STANDARD = 'claude-sonnet-4-5'; // the standard tier's model: triage, the looks and the fix
 
 const CLAIM = {
   id: 'retry',
@@ -112,11 +112,11 @@ interface FakeT3 {
   compacted: Set<string>;
   responded: { thread: string; requestId: string; decision: string }[];
   stopped: string[];
-  order: string[]; // what the watch's own chat was told, in order: "strongest" (its model set), "send"
+  order: string[]; // what the watch's own chat was told, in order: "standard" (its model set), "send"
   answer: unknown;
   requests: Pending[];
   holds: boolean; // T3 takes the runtime mode back to approval-required when asked
-  noDefault: boolean; // T3 shows no default model to take the strongest from
+  noDefault: boolean; // T3 shows no default model to take the standard model from
   onAsk: () => void;
 }
 
@@ -207,10 +207,10 @@ function fakeT3(): { t3: FakeT3; chats: WatchChats; stop: (thread: string) => vo
       t3.live.delete(thread);
       return Promise.resolve();
     },
-    strongest: (thread) => {
+    standard: (thread) => {
       if (t3.noDefault) return Promise.reject(new Error('T3 has no default model'));
-      t3.order.push('strongest');
-      t3.models.set(thread, OPUS);
+      t3.order.push('standard');
+      t3.models.set(thread, STANDARD);
       return Promise.resolve();
     },
     model: (thread) => Promise.resolve(t3.models.get(thread) ?? SONNET),
@@ -1296,17 +1296,17 @@ describe('the checks', () => {
   });
 });
 
-describe('triage, the looks and the fix run on the strongest model', () => {
-  test('each turn after a check found something sets the strongest model first, and says which ran it', async () => {
+describe('triage, the looks and the fix run on the standard tier', () => {
+  test('each turn after a check found something sets the standard model first, and says which ran it', async () => {
     const { id, hit } = await triagedOurs();
-    expect(rig.t3.order.slice(-2)).toEqual(['strongest', 'send']);
-    expect(store.hitRow(rig.d, hit)?.models).toEqual({ triage: OPUS, fix: '' });
+    expect(rig.t3.order.slice(-2)).toEqual(['standard', 'send']);
+    expect(store.hitRow(rig.d, hit)?.models).toEqual({ triage: STANDARD, fix: '' });
     rig.t3.models.set('thread-1', SONNET); // the owner went back to the default in T3 meanwhile
     await fixOpened(id, hit);
-    expect(rig.t3.order.slice(-2)).toEqual(['strongest', 'send']);
+    expect(rig.t3.order.slice(-2)).toEqual(['standard', 'send']);
     const view = await viewOf(rig.d, row(id));
     expect([view.hits[0]?.models, view.checks.model, view.models.explore]).toEqual([
-      { triage: OPUS, fix: OPUS },
+      { triage: STANDARD, fix: STANDARD },
       HAIKU,
       SONNET,
     ]);
@@ -1321,7 +1321,7 @@ describe('triage, the looks and the fix run on the strongest model', () => {
     expect(rig.sent.length).toBe(sent);
   });
 
-  test('a claim not confirmed by the end is looked into on the strongest model; the verdict is partly', async () => {
+  test('a claim not confirmed by the end is looked into on the standard tier; the verdict is partly', async () => {
     const id = await released();
     await checked(id, verdict('unclear', 'p95 hardly moved: 420 ms → 415 ms'));
     atTheCap(id);
@@ -1345,7 +1345,7 @@ describe('triage, the looks and the fix run on the strongest model', () => {
     ]);
     await engine.investigate(rig.d, { watchId: id, claimId: `${id}/retry` }, noop);
     expect(rig.sent.at(-1)).toContain(`The checks looked at it this way: ${CLAIM.how}`);
-    expect([rig.t3.order.slice(-2), row(id).models.look]).toEqual([['strongest', 'send'], OPUS]);
+    expect([rig.t3.order.slice(-2), row(id).models.look]).toEqual([['standard', 'send'], STANDARD]);
     expect(claim(id)?.context.report).toBe('The retry never runs: the flag is off.\nFollow-up: Turn the flag on.');
     expect(notices().at(-1)?.[1]).toBe(
       `#123 "stops the payment timeouts": looked into it. Details on the hub: ${HUB_LINK}`,
