@@ -88,6 +88,8 @@ export async function viewOf(d: store.Store & { jobs: WatchJobs }, w: store.Watc
                   reviewUrl: fix.fixContext.reviewUrl,
                   why: fix.fixContext.why,
                   sha: fix.fixContext.sha,
+                  adopted: fix.fixContext.adopted,
+                  findings: fix.fixContext.findings,
                 }
               : null,
         };

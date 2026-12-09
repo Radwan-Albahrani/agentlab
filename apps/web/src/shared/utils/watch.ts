@@ -166,9 +166,12 @@ export const FIX_STATE: Record<FixState, Pill> = {
   pr_open: { label: 'Fix opened', tone: 'info', icon: 'branch' },
   reviewed: { label: 'Fix reviewed', tone: 'info', icon: 'branch' },
   waiting_owner: { label: 'Fix ready', tone: 'warn', icon: 'branch' },
+  changes_asked: { label: 'Changes asked', tone: 'warn', icon: 'branch' },
   merging: { label: 'Merging', tone: 'info', live: true, icon: 'branch' },
   merge_running: { label: 'Merging', tone: 'info', live: true, icon: 'branch' },
   merged: { label: 'Fix merged', tone: 'ok', icon: 'check' },
+  released: { label: 'Fix in production', tone: 'info', icon: 'check' },
+  confirmed: { label: 'Fix confirmed', tone: 'ok', icon: 'check' },
   dismissed: { label: 'Not this PR', tone: 'idle', icon: 'info' },
   declined: { label: 'Left unmerged', tone: 'idle', icon: 'close' },
   failed: { label: 'Fix failed', tone: 'bad', icon: 'alert' },
@@ -181,9 +184,12 @@ const ISSUE_CHIP: Record<FixState, Pill> = {
   pr_open: { label: 'Ours: fixing', tone: 'info', icon: 'branch' },
   reviewed: { label: 'Ours: fixing', tone: 'info', icon: 'branch' },
   waiting_owner: { label: 'Fix ready to approve', tone: 'warn', icon: 'branch' },
+  changes_asked: { label: 'Fix needs changes', tone: 'warn', icon: 'branch' },
   merging: { label: 'Merging the fix', tone: 'info', live: true, icon: 'branch' },
   merge_running: { label: 'Merging the fix', tone: 'info', live: true, icon: 'branch' },
   merged: { label: 'Fixed', tone: 'ok', icon: 'check' },
+  released: { label: 'Fix in production', tone: 'info', icon: 'check' },
+  confirmed: { label: 'Fix confirmed', tone: 'ok', icon: 'check' },
   dismissed: { label: 'Stopped', tone: 'idle', icon: 'close' },
   declined: { label: 'Left unmerged', tone: 'idle', icon: 'close' },
   failed: { label: 'Fix failed', tone: 'bad', icon: 'alert' },
@@ -201,8 +207,8 @@ export function issueChip(h: WatchHit): Pill {
   return ISSUE_CHIP[h.fix.state];
 }
 
-/** Something new that broke and isn't written off (noise or not ours) or stopped. */
-export const isOpenIssue = (h: WatchHit) => !h.claim && h.fix?.state !== 'dismissed';
+/** Something new that broke and isn't written off (noise or not ours), nor confirmed stopped by its fix in production. */
+export const isOpenIssue = (h: WatchHit) => !h.claim && h.fix?.state !== 'dismissed' && h.fix?.state !== 'confirmed';
 
 export const SIGNIN_STATE: Record<SigninState, Pill> = {
   not_connected: { label: 'Not connected', tone: 'warn', icon: 'link' },
@@ -214,7 +220,7 @@ export const SIGNIN_STATE: Record<SigninState, Pill> = {
 
 /** What broke since the release ("2 new issues since release"), or that nothing did. */
 export function issuesLine(w: Watch): string {
-  const broke = w.hits.filter((h) => !h.claim);
+  const broke = w.hits.filter((h) => !h.claim && h.fix?.state !== 'confirmed'); // a confirmed fix stopped it
   if (!broke.length) return w.state === 'done' ? `No new issues in ${w.hours} h after release` : 'No new issues so far';
   return `${plural(broke.length, 'new issue')} since release`;
 }

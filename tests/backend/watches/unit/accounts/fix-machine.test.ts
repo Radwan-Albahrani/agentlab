@@ -17,6 +17,8 @@ const EVENTS: FixEvent[] = [
   { type: 'verdict', verdict: 'ours', summary: 'the retry loop drops the idempotency key' },
   { type: 'covered', by: 'w1/broke/a', summary: 'the same retry bug' },
   { type: 'pr_opened', pr: PR, sha: 'f00d' },
+  { type: 'adopted', pr: PR, sha: 'c0de', by: 'yosef-gh', title: 'fix: guard the retry' },
+  { type: 'moved', sha: 'feed' },
   { type: 'reviewed', verdict: 'approve', url: 'https://github.com/acme/api/pull/131#review', sha: 'beef' },
   { type: 'review_skipped', why: 'no companion with a GitHub App' },
   { type: 'offered' },
@@ -24,6 +26,8 @@ const EVENTS: FixEvent[] = [
   { type: 'undo' },
   { type: 'run' },
   { type: 'merged' },
+  { type: 'released', at: 1_800_000_000 },
+  { type: 'confirmed' },
   { type: 'merge_failed', why: 'CI is failing' },
   { type: 'decline', by: 'the owner' },
   { type: 'failed', why: 'the chat ended without a PR' },
@@ -33,21 +37,37 @@ const EVENTS: FixEvent[] = [
 // a stopped watch dismisses every fix GitHub isn't merging yet
 const STOP = { stopped: 'dismissed' } as const;
 
+// the watch's own fix: what a colleague's adopted PR may also take (moved, merged or closed while it is reviewed,
+// released, confirmed) is refused here
 const MATRIX: [FixState, Partial<Record<FixEvent['type'], FixState>>][] = [
   ['triage', { verdict: 'drafting', covered: 'dismissed', failed: 'failed', ...STOP }],
-  ['drafting', { pr_opened: 'pr_open', failed: 'failed', ...STOP }],
+  ['drafting', { pr_opened: 'pr_open', adopted: 'pr_open', failed: 'failed', ...STOP }],
   ['pr_open', { reviewed: 'reviewed', review_skipped: 'reviewed', failed: 'failed', ...STOP }],
   ['reviewed', { offered: 'waiting_owner', ...STOP }],
   ['waiting_owner', { merge: 'merging', decline: 'declined', merged: 'merged', ...STOP }],
+  ['changes_asked', { decline: 'declined', merged: 'merged', moved: 'pr_open', ...STOP }],
   ['merging', { run: 'merge_running', merge_failed: 'waiting_owner', undo: 'waiting_owner', ...STOP }],
   ['merge_running', { merged: 'merged', merge_failed: 'waiting_owner' }], // no undo, no stop: GitHub is merging it
   ['merged', {}],
+  ['released', { confirmed: 'confirmed' }],
+  ['confirmed', {}],
   ['dismissed', {}],
   ['declined', {}],
   ['failed', {}],
 ];
 
-const at = (state: FixState) => restoreFix(state, freshFix().context);
+// a colleague's adopted PR differs from the own fix's matrix only where it says so
+const ADOPTED: [FixState, Partial<Record<FixEvent['type'], FixState>>][] = [
+  [
+    'pr_open',
+    { reviewed: 'reviewed', review_skipped: 'reviewed', moved: 'pr_open', merged: 'merged', decline: 'declined' },
+  ],
+  ['waiting_owner', { merge: 'merging', decline: 'declined', merged: 'merged', moved: 'pr_open' }],
+  ['merged', { released: 'released' }],
+];
+
+const at = (state: FixState, adopted = false) =>
+  restoreFix(state, { ...freshFix().context, adopted: adopted ? { by: 'yosef-gh', title: 'fix: guard' } : null });
 
 describe('the fix machine', () => {
   test('it knows every state it keeps, and the matrix tries each', () => {
@@ -64,6 +84,49 @@ describe('the fix machine', () => {
       }
     });
   }
+
+  for (const [state, allowed] of ADOPTED) {
+    test(`${state}, a colleague’s PR adopted: also takes ${Object.keys(allowed).join(', ')}`, () => {
+      for (const event of EVENTS) {
+        const target = allowed[event.type] ?? MATRIX.find(([s]) => s === state)?.[1][event.type];
+        if (target) expect([event.type, fixState(moveFix(at(state, true), event))]).toEqual([event.type, target]);
+        else expect(() => moveFix(at(state, true), event)).toThrow(`a fix ${state} cannot take ${event.type}`);
+      }
+    });
+  }
+
+  test('a colleague’s PR: adopted, reviewed, merged on GitHub, in production, then confirmed', () => {
+    const adopted = EVENTS.filter((e) =>
+      ['verdict', 'adopted', 'reviewed', 'offered', 'merged', 'released'].includes(e.type),
+    )
+      .filter((e) => e.type !== 'verdict' || e.verdict === 'ours')
+      .reduce(moveFix, freshFix());
+    expect([fixState(adopted), adopted.context.adopted, adopted.context.sha, adopted.context.releasedAt]).toEqual([
+      'released',
+      { by: 'yosef-gh', title: 'fix: guard the retry' },
+      'beef',
+      1_800_000_000,
+    ]);
+    expect(fixState(moveFix(adopted, { type: 'confirmed' }))).toBe('confirmed');
+  });
+
+  test('a changes verdict on an adopted PR is not offered for Merge; a moved head clears the review', () => {
+    const reviewed = [
+      { type: 'verdict', verdict: 'ours', summary: 'x' },
+      EVENTS.find((e) => e.type === 'adopted'),
+      { type: 'reviewed', verdict: 'changes', url: '', sha: 'beef', findings: 'the null case is still thrown' },
+      { type: 'offered' },
+    ] as FixEvent[];
+    const asked = reviewed.reduce(moveFix, freshFix());
+    expect([fixState(asked), asked.context.findings]).toEqual(['changes_asked', 'the null case is still thrown']);
+    const moved = moveFix(asked, { type: 'moved', sha: 'feed' });
+    expect([fixState(moved), moved.context.sha, moved.context.review, moved.context.findings]).toEqual([
+      'pr_open',
+      'feed',
+      '',
+      '',
+    ]);
+  });
 
   test('ours: drafted, opened, reviewed, offered, merged by the owner', () => {
     const merged = EVENTS.filter((e) =>

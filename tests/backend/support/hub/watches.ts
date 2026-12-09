@@ -54,6 +54,8 @@ const fixOf = (state: Fix['state'], extra: Partial<Fix> = {}): Fix => ({
   reviewUrl: '',
   why: '',
   sha: '',
+  adopted: null,
+  findings: '',
   ...extra,
 });
 

@@ -88,6 +88,8 @@ const fixOf = (state: FixState, verdict: Verdict = ''): NonNullable<WatchHit['fi
   reviewUrl: '',
   why: '',
   sha: '',
+  adopted: null,
+  findings: '',
 });
 
 const hit = (extra: Partial<WatchHit>): WatchHit => ({
@@ -169,6 +171,11 @@ describe('a watch in words', () => {
     expect(issuesLine(watch('watching', { hits: [hit({}), hit({ id: 'h2' })] }))).toBe('2 new issues since release');
     expect(issuesLine(watch('done'))).toBe('No new issues in 4 h after release');
     expect(issuesLine(watch('done', { hits: [hit({ claim: 'c' })] }))).toBe('No new issues in 4 h after release');
+    // an issue a colleague's fix was confirmed to stop no longer counts
+    const fixed = hit({ fix: fixOf('confirmed') });
+    expect(issuesLine(watch('watching', { hits: [fixed, hit({ id: 'h2' })] }))).toBe('1 new issue since release');
+    expect(issuesLine(watch('watching', { hits: [fixed] }))).toBe('No new issues so far');
+    expect(isOpenIssue(fixed)).toBe(false);
     const partly = watch('done', { verdict: 'partly', claims: [claim({ state: 'not_confirmed' })] });
     expect(watchLine(partly, NOW)).toBe(
       'Speeds up the board query: not confirmed · No new issues in 4 h after release',

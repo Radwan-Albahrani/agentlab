@@ -141,9 +141,23 @@ export const Triage = z.object({
 });
 export type Triage = z.output<typeof Triage>;
 
-// fix.json, the fix's hand-over: the draft PR it opened.
-export const FixHandover = z.object({
-  pr: z.object({ repo: z.string().regex(/^[\w.-]+\/[\w.-]+$/), number: z.number().int().positive(), url: z.string() }),
+// fix.json, the fix's hand-over: the draft PR it opened, or the number of an open PR in the watched repository that
+// already fixes the issue (`adopt`).
+export const FixHandover = z.union([
+  z.object({
+    pr: z.object({
+      repo: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
+      number: z.number().int().positive(),
+      url: z.string(),
+    }),
+  }),
+  z.object({ adopt: z.number().int().positive() }),
+]);
+
+// adopt-review.json: the chat's read-only review of a colleague's PR it adopted, with nothing posted on the PR.
+export const AdoptReview = z.object({
+  verdict: z.enum(['approve', 'changes']),
+  findings: z.string().min(1).max(4000), // what it checked, and for `changes` what must change
 });
 
 // A call the release signal makes that the owner approves: a tool not marked read-only, with its exact arguments.

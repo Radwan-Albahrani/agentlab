@@ -36,8 +36,10 @@ import { brokeBy, verdictOf } from './claims.ts';
 import { isReadTool, McpError, readTools, specOf, trustOf, type Mcp, type Tool } from './mcp-pool.ts';
 import * as prompts from './prompts.ts';
 import { prDiff, prInfo, releaseSeen, SignalRefused, type Gh, type PrInfo } from './release.ts';
+import type { Adopted } from '../fix.machine.ts';
 import { signinUsable, type SigninState } from '../signin.machine.ts';
 import {
+  AdoptReview,
   checkSchema,
   CheckOut,
   FixHandover,
@@ -58,7 +60,7 @@ export const WATCH = 'watch';
 export const MAX_ACTIVE = 5;
 export const AGE_S = 7 * 86400; // never released in a week: expired
 // a chat past its cap is stopped
-export const CAPS = { exploreS: 15 * 60, checkS: 5 * 60, wakeS: 10 * 60, fixS: 45 * 60 };
+export const CAPS = { exploreS: 15 * 60, checkS: 5 * 60, wakeS: 10 * 60, fixS: 45 * 60, reviewS: 20 * 60 };
 export const REFRESH_AHEAD_S = 600; // a sign-in this close to expiry is renewed
 export const REFRESH_STUCK_S = 600; // a renewal not back after this long lapsed (a crash mid-way)
 export const UNDO_MS = 6000; // the owner's Merge waits this long for an Undo
@@ -570,11 +572,8 @@ export async function release(d: WatchDeps, data: { watchId: string }): Promise<
     return;
   }
   if (pr.state === 'MERGED' && !w.context.merged) store.moveIf(d, w.id, { type: 'merged', sha: pr.mergeSha });
-  await followFixes(d, w.id);
   const now = must(d, w.id);
-  // the release signal is polled once validation passed and nothing waits for the owner's approval
-  const settled =
-    now.state !== 'mapping' && now.state !== 'validating' && now.context.need?.kind !== 'confirm' ? now.config : null;
+  const settled = settledConfig(now);
   if (now.context.merged && settled) {
     const released = now.context.releasedAt > 0;
     const seen = await releaseSeen(
@@ -584,8 +583,7 @@ export async function release(d: WatchDeps, data: { watchId: string }): Promise<
       settled.release,
       now.context.mergeSha || pr.mergeSha,
       released,
-      (server, tool) =>
-        settled.release.kind === 'mcp' && store.approvedTool(d, w.repo, { server, tool, args: settled.release.args }),
+      approvedFor(d, w.repo, settled.release),
     ).catch((error: unknown) => {
       if (!(error instanceof SignalRefused)) throw error;
       // a tool code may no longer call: this watch and the repository's next ones follow GitHub deployments
@@ -603,6 +601,7 @@ export async function release(d: WatchDeps, data: { watchId: string }): Promise<
       store.notify(d, w.id, 'severe', prompts.say.rolledBack(must(d, w.id), seen.label));
     } else if (seen.kind === 'redeployed') store.moveIf(d, w.id, { type: 'redeployed' });
   }
+  await followFixes(d, w.id);
   const after = must(d, w.id);
   if (!after.context.releasedAt && d.ctx.now() - after.created > AGE_S && store.moveIf(d, w.id, { type: 'aged' })) {
     store.notify(d, w.id, 'summary', prompts.say.expired(must(d, w.id), 'it was not released within 7 days'));
@@ -610,21 +609,71 @@ export async function release(d: WatchDeps, data: { watchId: string }): Promise<
   await afterMove(d, w.id);
 }
 
-// A fix the owner merged on GitHub ends its wait; one closed there unmerged is declined.
+// The release signal once validation passed and nothing waits for the owner's approval; null before.
+const settledConfig = (w: store.WatchRow) =>
+  w.state !== 'mapping' && w.state !== 'validating' && w.context.need?.kind !== 'confirm' ? w.config : null;
+
+// Whether the owner approved a release tool of the signal for code to call.
+const approvedFor = (d: store.Store, repo: string, signal: RepoConfig['release']) => (server: string, tool: string) =>
+  signal.kind === 'mcp' && store.approvedTool(d, repo, { server, tool, args: signal.args });
+
+// The fixes followed on GitHub: one waiting for the owner that they merged there ends its wait, one closed there
+// unmerged is declined, and a colleague's PR the watch adopted is also followed while it is reviewed, for its head
+// moving (reviewed again) and, once merged, to production.
 async function followFixes(d: WatchDeps, id: string): Promise<void> {
+  const config = settledConfig(must(d, id));
   for (const hit of store.hitsOf(d, id)) {
-    if (hit.fixState !== 'waiting_owner' || !hit.fixContext?.pr) continue;
-    const pr = await prInfo(d.gh, hit.fixContext.pr.repo, hit.fixContext.pr.number).catch(() => undefined);
-    if (pr?.state === 'MERGED') {
-      store.moveFixRow(d, hit.id, { type: 'merged' });
-      store.moveIf(d, id, { type: 'fix_over' });
-      store.log(d, id, 'the owner', `merged the fix ${pr.url} on GitHub`);
-    } else if (pr?.state === 'CLOSED') {
-      store.moveFixRow(d, hit.id, { type: 'decline', by: 'the owner on GitHub' });
-      store.moveIf(d, id, { type: 'fix_over' });
-      store.log(d, id, 'the owner', `closed the fix ${pr.url} on GitHub without merging`);
-    }
+    if (hit.fixContext?.adopted && hit.fixState === 'merged' && config) await followRelease(d, id, hit, config);
+    else await followFix(d, id, hit);
   }
+}
+
+// One fix's PR as GitHub shows it now; true when the fix moved on because of it.
+async function followFix(d: WatchDeps, id: string, hit: store.HitRow): Promise<boolean> {
+  const c = hit.fixContext;
+  const adopted = Boolean(c?.adopted);
+  const watched =
+    hit.fixState === 'waiting_owner' || (adopted && (hit.fixState === 'pr_open' || hit.fixState === 'changes_asked'));
+  if (!c?.pr || !watched) return false;
+  const pr = await prInfo(d.gh, c.pr.repo, c.pr.number).catch(() => undefined);
+  const by = adopted ? 'someone' : 'the owner'; // a colleague's PR may be merged or closed by anyone
+  if (pr?.state === 'MERGED') {
+    store.moveFixRow(d, hit.id, { type: 'merged' });
+    store.moveIf(d, id, { type: 'fix_over' });
+    store.log(d, id, by, `merged the fix ${pr.url} on GitHub`);
+  } else if (pr?.state === 'CLOSED') {
+    store.moveFixRow(d, hit.id, { type: 'decline', by: `${by} on GitHub` });
+    store.moveIf(d, id, { type: 'fix_over' });
+    store.log(d, id, by, `closed the fix ${pr.url} on GitHub without merging`);
+  } else if (adopted && pr?.head && pr.head !== c.sha) {
+    store.moveFixRow(d, hit.id, { type: 'moved', sha: pr.head });
+    store.log(d, id, 'agentlab', `the fix ${pr.url} has a new commit: reviewing it again`);
+    await d.jobs.add('watch-fix', { watchId: id, hitId: hit.id }, adoptJob(hit.id, pr.head));
+  } else return false;
+  return true;
+}
+
+// A colleague's merged PR followed to production like the watched PR: once the release signal shows a deploy with its
+// merge commit, the issue is checked for stopping.
+async function followRelease(d: WatchDeps, id: string, hit: store.HitRow, config: RepoConfig): Promise<void> {
+  const w = must(d, id);
+  const pr = hit.fixContext?.pr;
+  if (!pr) return;
+  const merged = await prInfo(d.gh, pr.repo, pr.number).catch(() => undefined);
+  if (!merged?.mergeSha) return;
+  const seen = await releaseSeen(
+    d.gh,
+    d.mcp,
+    w.repo,
+    config.release,
+    merged.mergeSha,
+    false,
+    approvedFor(d, w.repo, config.release),
+  ).catch(() => undefined);
+  if (seen?.kind !== 'released') return;
+  store.moveFixRow(d, hit.id, { type: 'released', at: seen.at });
+  store.log(d, id, 'agentlab', `the fix ${pr.url} is in production: ${seen.label}`);
+  store.notify(d, id, 'fix', prompts.say.adoptedLive(w, pr.url));
 }
 
 // After a move: a release just seen starts its claims' checks, and the window's end is set (or reached).
@@ -853,7 +902,11 @@ export async function check(
       return;
     }
     store.patchCheck(d, id, { thread: chat.thread, model: chat.model });
-    const prompt = prompts.checkPrompt({ watch: w, claims: store.claimsOf(d, w.id), from, to: now });
+    const known = store
+      .hitsOf(d, w.id)
+      .filter((h) => !h.claim && store.adoptedOpen(h))
+      .map((h) => h.title);
+    const prompt = prompts.checkPrompt({ watch: w, claims: store.claimsOf(d, w.id), from, to: now, known });
     const sent = await d.t3.ask(chat.thread, prompt, checkSchema());
     if ('error' in sent) {
       await d.t3.settle(chat.thread).catch(() => undefined);
@@ -883,7 +936,7 @@ export async function check(
     output: came.out,
     why: unread.length ? `it couldn’t read: ${unread.join('; ')}`.slice(0, 500) : '',
   });
-  await judged(d, w.id, came.out);
+  await judged(d, w.id, came.out, { at: row.at, whole: unread.length === 0 });
 }
 
 // A running watch whose connector lists a read tool the owner's Allow didn't name (an Allow from before the tools were
@@ -922,8 +975,9 @@ function links(d: store.Store, w: store.WatchRow, evidence: Evidence[]): Evidenc
 }
 
 // A check's answer applied: each claim it judged moves (a claim just confirmed is told, one just failing is a hit),
-// what broke is a hit (or updates the one it already is), and a connector it couldn't reach holds the watch.
-async function judged(d: WatchDeps, id: string, out: CheckOut): Promise<void> {
+// what broke is a hit (or updates the one it already is), and a connector it couldn't reach holds the watch. `check`:
+// when the check began and whether it read everything it was to.
+async function judged(d: WatchDeps, id: string, out: CheckOut, check: { at: number; whole: boolean }): Promise<void> {
   const now = d.ctx.now();
   const w = must(d, id);
   const fresh: string[] = [];
@@ -954,7 +1008,7 @@ async function judged(d: WatchDeps, id: string, out: CheckOut): Promise<void> {
     if (added.changes) fresh.push(hit);
   }
   for (const b of out.broke) {
-    const hit = `${id}/broke/${Bun.hash(b.title.trim().toLowerCase()).toString(36)}`;
+    const hit = brokeId(id, b.title);
     const evidence = links(d, w, b.evidence);
     const known = store.hitRow(d, hit);
     if (known) {
@@ -994,7 +1048,32 @@ async function judged(d: WatchDeps, id: string, out: CheckOut): Promise<void> {
     }
   }
   for (const hit of fresh) told(d, id, hit);
+  confirmAdopted(d, id, out, check);
   await schedule(d, id);
+}
+
+// A check names what broke by its title: the same title is the same issue.
+const brokeId = (watchId: string, title: string) =>
+  `${watchId}/broke/${Bun.hash(title.trim().toLowerCase()).toString(36)}`;
+
+// A colleague's fix in production is confirmed once a check that began after its release no longer sees the issue (a
+// claim's verdict working, an issue it no longer reports), and every issue the fix PR covers with it; a check that
+// couldn't read everything confirms nothing.
+function confirmAdopted(d: store.Store, id: string, out: CheckOut, check: { at: number; whole: boolean }): void {
+  if (!check.whole || out.blocked.length) return;
+  const hits = store.hitsOf(d, id);
+  const gone = (h: store.HitRow) =>
+    h.claim
+      ? out.claims.find((v) => v.id === h.claim)?.verdict === 'working'
+      : !out.broke.some((b) => brokeId(id, b.title) === h.id);
+  for (const hit of hits) {
+    const c = hit.fixContext;
+    if (hit.fixState !== 'released' || !c?.pr || check.at <= c.releasedAt) continue;
+    if (!hits.filter((h) => h.id === hit.id || h.fixContext?.coveredBy === hit.id).every(gone)) continue;
+    store.moveFixRow(d, hit.id, { type: 'confirmed' });
+    store.log(d, id, 'agentlab', `the issue stopped after ${c.pr.url} reached production`);
+    store.notify(d, id, 'fix', prompts.say.adoptedConfirmed(must(d, id), c.pr.url));
+  }
 }
 
 // What a chat app may show of a hit: the claim's words (the exploration's, from the PR), never a check's title for
@@ -1164,7 +1243,7 @@ function triageFailed(d: store.Store, watchId: string, detail: string): void {
 
 function fixFailed(d: store.Store, w: store.WatchRow, hitId: string, detail: string): void {
   const hit = store.hitRow(d, hitId);
-  if (hit?.fixState && !['merged', 'dismissed', 'declined', 'failed'].includes(hit.fixState))
+  if (hit && store.fixCan(hit, { type: 'failed', why: detail }))
     store.moveFixRow(d, hitId, { type: 'failed', why: detail });
   store.moveIf(d, w.id, { type: 'fix_over' });
   store.notify(d, w.id, 'fix', prompts.say.fixFailed(w, hubOf(d.ctx)));
@@ -1181,23 +1260,33 @@ async function ownerLogin(gh: Gh): Promise<string> {
   return login;
 }
 
-// The fix PR the chat handed over is the one it was asked for: in the watched repository, the owner's, opened since the
-// fix started, still a draft; '' when it is, else why not (a hand-over can name any PR).
+// The fix PR the chat handed over is the one it was asked for: in the watched repository, and either the owner's own
+// draft opened since the fix started (decision 8), or, when it was handed over as `adopt` or is someone else's, a PR
+// that is open and ready to merge, which the watch adopts (decision 18: `adopted` says by whom); else why not (a
+// hand-over can name any PR).
 export async function fixRefused(
   d: WatchDeps,
   w: store.WatchRow,
   pr: { repo: string; number: number },
   since: number,
-): Promise<{ why: string } | { head: string }> {
+  adopt = false,
+): Promise<{ why: string } | { head: string; adopted: Adopted | null }> {
   if (pr.repo !== w.repo) return { why: `the fix is in ${pr.repo}, not ${w.repo}` };
   const info = await prInfo(d.gh, pr.repo, pr.number).catch(() => undefined);
   if (!info) return { why: `GitHub did not show ${pr.repo}#${pr.number}` };
   const login = await ownerLogin(d.gh);
-  if (!login || info.author !== login) return { why: `#${pr.number} is not the owner’s PR` };
+  if (!login) return { why: `#${pr.number} is not the owner’s PR` };
+  if (!info.head) return { why: `GitHub showed no head commit for #${pr.number}` }; // a merge is always pinned to one
+  if (adopt || info.author !== login) {
+    if (pr.number === w.number) return { why: `#${pr.number} is the PR being watched` };
+    if (info.state === 'MERGED') return { why: `#${pr.number} is already merged` };
+    if (info.state === 'CLOSED') return { why: `#${pr.number} was closed without merging` };
+    if (info.draft) return { why: `#${pr.number} is still a draft, so it can’t be merged yet` };
+    return { head: info.head, adopted: { by: info.author, title: info.title } };
+  }
   if (info.openedAt < since - 60) return { why: `#${pr.number} was opened before the fix started` };
   if (!info.draft) return { why: `#${pr.number} is not a draft` };
-  if (!info.head) return { why: `GitHub showed no head commit for #${pr.number}` }; // a merge is always pinned to one
-  return { head: info.head };
+  return { head: info.head, adopted: null };
 }
 
 export async function fix(
@@ -1247,15 +1336,27 @@ export async function fix(
       fixFailed(d, w, hit.id, got === 'late' ? 'the fix ran past 45 minutes' : 'no fix PR handed over');
       return;
     }
-    const checked = await fixRefused(d, w, parsed.data.pr, since);
+    const named = 'adopt' in parsed.data ? { repo: w.repo, number: parsed.data.adopt } : parsed.data.pr;
+    const checked = await fixRefused(d, w, named, since, 'adopt' in parsed.data);
     if ('why' in checked) {
       fixFailed(d, w, hit.id, `the hand-over named a PR it may not use: ${checked.why}`);
       return;
     }
-    const pr = { repo: parsed.data.pr.repo, number: parsed.data.pr.number, url: prLink(parsed.data.pr) };
+    const pr = { repo: named.repo, number: named.number, url: prLink(named) };
+    if (checked.adopted) {
+      store.moveFixRow(d, hit.id, { type: 'adopted', pr, sha: checked.head, ...checked.adopted });
+      store.log(d, w.id, 'the agent', `adopted ${checked.adopted.by}'s fix ${pr.url}`);
+      store.notify(d, w.id, 'fix', prompts.say.adopting(w, checked.adopted.by, pr.url));
+      await d.jobs.add('watch-fix', { watchId: w.id, hitId: hit.id }, adoptJob(hit.id, checked.head)); // its review
+      return;
+    }
     store.moveFixRow(d, hit.id, { type: 'pr_opened', pr, sha: checked.head });
     store.log(d, w.id, 'the agent', `opened the fix ${pr.url}`);
     hit = store.hitRow(d, hit.id);
+  }
+  if (hit?.fixState === 'pr_open' && hit.fixContext?.adopted) {
+    await reviewAdopted(d, w, hit, data, checkpoint);
+    return;
   }
   if (hit?.fixState === 'pr_open' && hit.fixContext?.pr) {
     const pr = hit.fixContext.pr;
@@ -1283,6 +1384,78 @@ export async function fix(
   }
 }
 
+// The job that reviews an adopted PR at one commit: a new commit is a new job.
+const adoptJob = (hitId: string, head: string) => ({ id: `adopt-${safeId(hitId)}-${head.slice(0, 12)}`, fresh: true });
+
+// The watch's chat reviews the adopted PR at its adopted commit, read-only: the companion's review posts on the PR as
+// its GitHub App, and nothing may be posted on a colleague's PR. Its verdict and findings stay on the hub; the owner is
+// offered the same signed Merge as for the watch's own fix, unless the review asks for changes.
+async function reviewAdopted(
+  d: WatchDeps,
+  w: store.WatchRow,
+  hit: store.HitRow,
+  data: { sent?: boolean; reminded?: boolean; since?: number },
+  checkpoint: Checkpoint,
+): Promise<void> {
+  const c = hit.fixContext;
+  if (!c?.pr || !c.adopted) return;
+  const file = join(folder(d, w.id), `adopt-${Bun.hash(`${hit.id}/${c.sha}`).toString(36)}.json`);
+  let since = data.since ?? d.ctx.now();
+  if (!data.sent) {
+    const held = await d.pausedUntil();
+    if (held && held > d.ctx.now()) throw new Later(held * 1000);
+    mkdirSync(folder(d, w.id), { recursive: true, mode: 0o700 });
+    rmSync(file, { force: true });
+    const told = await tellStandard(
+      d,
+      w,
+      prompts.adoptReviewPrompt({
+        watch: w,
+        hit,
+        summary: c.summary,
+        pr: c.pr,
+        by: c.adopted.by,
+        title: c.adopted.title,
+        head: c.sha,
+        handover: file,
+      }),
+    );
+    if ('error' in told) {
+      fixFailed(d, w, hit.id, `T3 did not take the review: ${told.error}`);
+      return;
+    }
+    since = d.ctx.now();
+    await checkpoint({ sent: true, since });
+  }
+  const got = await awaitFile(d, w.thread, file, {
+    watchId: w.id,
+    since,
+    capS: CAPS.reviewS,
+    reminded: Boolean(data.reminded),
+    checkpoint,
+    what: 'your review of the colleague’s PR',
+  });
+  if (got === STOPPED) return;
+  const now = store.hitRow(d, hit.id);
+  // a new commit since sent its own review; the PR merged or closed meanwhile is followed, not offered
+  if (now?.fixState !== 'pr_open' || now.fixContext?.sha !== c.sha || (await followFix(d, w.id, now))) return;
+  const parsed = AdoptReview.safeParse(got);
+  if (parsed.success)
+    store.moveFixRow(d, hit.id, {
+      type: 'reviewed',
+      verdict: parsed.data.verdict,
+      url: '',
+      sha: c.sha,
+      findings: parsed.data.findings,
+    });
+  else
+    store.moveFixRow(d, hit.id, {
+      type: 'review_skipped',
+      why: got === 'late' ? 'its review ran past 20 minutes' : 'its review did not come back',
+    });
+  offer(d, w.id, hit.id);
+}
+
 const reviewId = (hitId: string) => `watch-${safeId(hitId)}-review`;
 // each look at the review is its own delayed job, its id from the minute it runs in
 const reviewJob = (d: store.Store, hitId: string) => ({
@@ -1290,12 +1463,20 @@ const reviewJob = (d: store.Store, hitId: string) => ({
   delayMs: REVIEW_POLL_MS,
 });
 
-// The fix offered to the owner: one card with Merge and Not now.
+// The fix offered to the owner: one card with Merge and Not now. A colleague's PR the review asks changes of is not
+// offered: they are told it needs changes (the findings are on the hub) and may merge it on GitHub.
 function offer(d: store.Store, watchId: string, hitId: string): void {
   const hit = store.hitRow(d, hitId);
-  if (hit?.fixState !== 'reviewed' || !hit.fixContext?.pr) return;
-  store.moveFixRow(d, hit.id, { type: 'offered' });
-  fixCard(d, must(d, watchId), hit.id);
+  const c = hit?.fixContext;
+  if (hit?.fixState !== 'reviewed' || !c?.pr) return;
+  if (store.moveFixRow(d, hit.id, { type: 'offered' }) === 'changes_asked')
+    store.notify(
+      d,
+      watchId,
+      'fix',
+      prompts.say.adoptedChanges(must(d, watchId), c.adopted?.by ?? '', c.pr.url, hubOf(d.ctx)),
+    );
+  else fixCard(d, must(d, watchId), hit.id);
 }
 
 // A fix's card: Merge (its value carries the reviewed commit, the only one it merges) and Not now.
@@ -1309,7 +1490,7 @@ function fixCard(d: store.Store, w: store.WatchRow, hitId: string): void {
     { action: 'merge', label: 'Merge', hit: hit.id, seen: c.sha },
     { action: 'decline', label: 'Not now', hit: hit.id, seen: '' },
   ];
-  store.notify(d, w.id, 'fix', prompts.say.fixReady(w, chatHit(d, hit), prLink(c.pr), words), buttons);
+  store.notify(d, w.id, 'fix', prompts.say.fixReady(w, chatHit(d, hit), prLink(c.pr), words, c.adopted?.by), buttons);
 }
 
 // The commit a GitHub review saw (its `commit_id`), from the review's link ("…/pull/131#pullrequestreview-77"); ''
@@ -1383,7 +1564,11 @@ export async function merge(d: WatchDeps, data: { watchId: string; hitId: string
   store.moveFixRow(d, hit.id, { type: 'run' }); // from here an Undo is refused
   const r = await d.gh(pulls.merge(pr, sha)).catch((error: unknown) => ({ code: 1, out: why(error) }));
   if (r.code) {
-    mergeFailed(d, w, hit.id, r.out || 'GitHub refused it', /head|match/i.test(r.out));
+    const changed = /head|match/i.test(r.out);
+    mergeFailed(d, w, hit.id, r.out || 'GitHub refused it', changed);
+    // a colleague's PR that moved is reviewed again rather than left for the owner to merge on GitHub
+    const now = store.hitRow(d, hit.id);
+    if (changed && now?.fixContext?.adopted) await followFix(d, w.id, now);
     return;
   }
   store.moveFixRow(d, hit.id, { type: 'merged' });
@@ -1399,14 +1584,16 @@ function mergeFailed(d: store.Store, w: store.WatchRow, hitId: string, said: str
   if (now !== 'merging' && now !== 'merge_running') return;
   const detail = changed ? `it changed since it was reviewed (${said})` : said;
   store.moveFixRow(d, hitId, { type: 'merge_failed', why: detail.slice(0, 300) });
-  const sha = store.hitRow(d, hitId)?.fixContext?.sha ?? '';
+  const hit = store.hitRow(d, hitId);
+  const sha = hit?.fixContext?.sha ?? '';
   const buttons: NoticeButton[] = changed
     ? [{ action: 'decline', label: 'Not now', hit: hitId, seen: '' }]
     : [
         { action: 'merge', label: 'Try again', hit: hitId, seen: sha },
         { action: 'decline', label: 'Not now', hit: hitId, seen: '' },
       ];
-  store.notify(d, w.id, 'fix', prompts.say.mergeFailed(w, changed, hubOf(d.ctx)), buttons);
+  const adopted = Boolean(hit?.fixContext?.adopted);
+  store.notify(d, w.id, 'fix', prompts.say.mergeFailed(w, changed, hubOf(d.ctx), adopted), buttons);
 }
 
 // --- the end ---------------------------------------------------------------------------------------------------------
@@ -1419,17 +1606,22 @@ export async function end(d: WatchDeps, data: { watchId: string }): Promise<void
   await schedule(d, w.id);
 }
 
-// A window that ends while a claim is still unsure (watching) is extended by 2 h, up to 24 h after release; a failing or
+// A window that ends while a claim is still unsure (watching), or an issue still waits on a colleague's PR the watch
+// adopted (not shipped, or shipped and not yet seen stopped), is extended by 2 h, up to 24 h after release; a failing or
 // not observable claim never extends it.
 async function extendUnsure(d: WatchDeps, w: store.WatchRow): Promise<boolean> {
   const { endsAt, releasedAt } = w.context;
   if (!endsAt || d.ctx.now() < endsAt || !releasedAt) return false;
+  const adopted = store.hitsOf(d, w.id).filter(store.adoptedOpen);
   const unsure = store.claimsOf(d, w.id).filter((c) => c.state === 'watching');
-  if (!unsure.length) return false;
+  if (!unsure.length && !adopted.length) return false;
   const to = Math.min(Math.max(endsAt, d.ctx.now()) + UNSURE_EXTEND_S, releasedAt + MAX_HOURS * 3600);
   if (to <= d.ctx.now()) return false;
   const hours = Math.round(((to - endsAt) / 3600) * 10) / 10;
-  const names = unsure.map((c) => c.spec.text);
+  const names = [
+    ...unsure.map((c) => c.spec.text),
+    ...adopted.flatMap((h) => (h.fixContext?.pr ? [`the fix in #${h.fixContext.pr.number}`] : [])),
+  ];
   const what = `extended it by ${hours} h: still unsure about ${prompts.claimNames(names)}`;
   if (!(await extendTo(d, w, to, 'agentlab', what))) return false;
   store.notify(d, w.id, 'released', prompts.say.stillUnsure(w, names, hours, to));
@@ -1469,9 +1661,10 @@ async function finish(d: WatchDeps, id: string): Promise<void> {
 }
 
 export function verdictFor(d: store.Store, w: store.WatchRow) {
+  const hits = store.hitsOf(d, w.id);
   return verdictOf(
     store.claimsOf(d, w.id).map((c) => c.state),
-    brokeBy(store.hitsOf(d, w.id)),
+    brokeBy(hits.map((h) => ({ ...h, fixed: store.fixHolder(hits, h).fixState === 'confirmed' }))),
   );
 }
 
@@ -1485,16 +1678,25 @@ export function summaryFacts(d: store.Store, w: store.WatchRow): prompts.Summary
     .map((h) => {
       const holder = store.fixHolder(hits, h); // a hit covered by another's fix PR tells that PR's outcome
       const c = holder.fixContext;
+      const link = c?.pr ? prLink(c.pr) : 'its PR';
       const outcome =
-        holder.fixState === 'merged'
-          ? `fixed by ${c?.pr ? prLink(c.pr) : 'its PR'}`
-          : holder.fixState === 'waiting_owner'
-            ? `fix waiting for you${c?.pr ? `: ${prLink(c.pr)}` : ''}`
-            : c?.verdict === 'not_ours'
-              ? 'not this PR'
-              : c?.verdict === 'noise'
-                ? 'noise'
-                : 'reported';
+        holder.fixState === 'confirmed'
+          ? `fixed by ${link}, and it stopped in production`
+          : holder.fixState === 'released'
+            ? `${link} is in production, not yet seen to fix it`
+            : holder.fixState === 'merged'
+              ? c?.adopted
+                ? `${link} is merged, not in production yet`
+                : `fixed by ${link}`
+              : holder.fixState === 'waiting_owner'
+                ? `fix waiting for you${c?.pr ? `: ${prLink(c.pr)}` : ''}`
+                : holder.fixState === 'changes_asked'
+                  ? `${link} needs changes`
+                  : c?.verdict === 'not_ours'
+                    ? 'not this PR'
+                    : c?.verdict === 'noise'
+                      ? 'noise'
+                      : 'reported';
       return { title: h.title, outcome, isNew: h.isNew };
     });
   return { number: w.number, hours, verdict: verdictFor(d, w), claims, broke };

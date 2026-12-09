@@ -52,9 +52,12 @@ export const FIX_STATES = [
   'pr_open',
   'reviewed',
   'waiting_owner',
+  'changes_asked', // a colleague's PR the review wants changed: no Merge is offered, the owner reads the findings
   'merging', // the owner's Merge, held 6 s for an Undo
   'merge_running', // GitHub is merging it: too late for an Undo
   'merged',
+  'released', // a colleague's merged PR is in production: the checks look for the issue to stop
+  'confirmed', // a check after its release no longer saw the issue
   'dismissed',
   'declined',
   'failed',
@@ -195,6 +198,8 @@ export const HitView = z.object({
       reviewUrl: z.string(),
       why: z.string(),
       sha: z.string(), // the reviewed commit: the only one a Merge merges, and what its approval is signed with
+      adopted: z.object({ by: z.string(), title: z.string() }).nullable(), // a colleague's PR the watch took as the fix
+      findings: z.string(), // what the review of an adopted PR found ('' for the watch's own fix)
     })
     .nullable(),
 });
