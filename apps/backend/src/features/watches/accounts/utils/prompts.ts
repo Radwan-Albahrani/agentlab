@@ -250,6 +250,7 @@ function clock(at: number): string {
 }
 
 const pr = (w: WatchRow) => `#${w.number}`;
+export const claimNames = (claims: string[]) => claims.map((c) => `"${chatText(c, 60)}"`).join(', ');
 
 // The notices, each short, with links where there are some.
 export const say = {
@@ -263,6 +264,8 @@ export const say = {
   confirm: (w: WatchRow, hub: string) => `${confirmWords(w, w.plan.reads, w.asks)}${onHub(hub)}`,
   released: (w: WatchRow) =>
     `${pr(w)} is in production. Checking it does what it said, and that nothing new breaks, until ${clock(w.context.endsAt)}.`,
+  stillUnsure: (w: WatchRow, claims: string[], hours: number, until: number) =>
+    `${pr(w)}: still unsure about ${claimNames(claims)}, watching ${hours} h longer (until ${clock(until)}).`,
   noSignal: (w: WatchRow) =>
     `I can't see production for ${w.repo}. Connect a log or error tool, or tell me how you check it (the hub's watch card takes your answer).`,
   signin: (w: WatchRow, server: string) => `${pr(w)} is paused: sign in to ${server} again on the hub's Accounts page.`,
