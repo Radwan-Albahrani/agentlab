@@ -159,7 +159,8 @@ alone and read back as a result, and keep your own context for the thinking that
   (`git worktree add /workspace/worktrees/<repo>/<name> <branch>`) and remove it when you are done (`git worktree remove`).
 - Run `git worktree prune` only from inside this container, never with the repository opened from another path.
 - This machine has no GPU: install PyTorch's CPU build (the default here; never `--index-url` a CUDA wheel index).
-- Delete what you no longer need from scratch folders in your home (renders, downloads, clones) when a task ends.
+- Put a task's scratch files (renders, downloads, clones, QA runs) in `~/work/<task>`, never in a new folder directly in
+  your home, which your owner browses. Delete what you no longer need from it when the task ends.
 
 ### Worktrees
 
