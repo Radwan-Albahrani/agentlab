@@ -191,6 +191,7 @@ export const HitView = z.object({
   fix: z
     .object({
       state: z.enum(FIX_STATES),
+      verdict: z.enum(['', 'ours', 'not_ours', 'noise']), // triage's call, '' before it (or when the watch stopped first)
       summary: z.string(),
       pr: FixPr.nullable(),
       review: z.enum(['', 'approve', 'changes', 'none']),
@@ -251,6 +252,19 @@ export const WatchView = z.object({
     count: z.number(), // checks that came back
     missed: z.number(), // checks that didn't (no answer in time, or it asked for a shell or file tool)
     note: z.string(), // why the last one didn't come back, or what it couldn't read
+    every: z.number(), // seconds between its checks now, 0 before the release
+    // the latest checks, oldest first: what each said (claims by verdict, new problems) or why it didn't come back
+    runs: z.array(
+      z.object({
+        at: z.number(),
+        state: z.enum(['running', 'done', 'missed']),
+        why: z.string(),
+        working: z.number(),
+        notWorking: z.number(),
+        unclear: z.number(),
+        broke: z.number(),
+      }),
+    ),
   }),
   signins: z.array(z.object({ server: z.string(), state: z.enum(SIGNIN_STATES), why: z.string() })),
   next: z.object({ check: z.number().nullable(), release: z.number().nullable() }), // its jobs' next runs, epoch s
