@@ -355,6 +355,16 @@ describe('chores', () => {
     expect((await rejection(deps?.run({}, fakeJob('d-2'), live))).message).toBe('no result line');
   });
 
+  test('a chore whose process was lost mid-step says it ended there, never the step as if it were the reason', async () => {
+    const fake = fakeHost();
+    fake.answer = () => ({ code: 1, out: 'step: Running tests/backend/deps (3 of 40)' });
+    const deps = handlers(fake.host, { main: 'main.ts' }).find((h) => h.def.name === 'deps-upgrade');
+    expect((await rejection(deps?.run({}, fakeJob('d-1'), live))).message).toBe(
+      'deps-upgrade ended with code 1 and no result while: Running tests/backend/deps (3 of 40)',
+    );
+    expect(failure(['step: Copying the release'])).toBeUndefined();
+  });
+
   test('heavy jobs never start while the disk budget is at its block level: they fail at once with why', async () => {
     const fake = fakeHost();
     const at = Date.now() / 1000;

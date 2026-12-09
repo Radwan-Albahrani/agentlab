@@ -28,6 +28,7 @@ export const RESULT = 'result: '; // the line a chore's process ends with: its r
 export const STEP = 'step: '; // a line a chore's process prints as it moves on: what it is doing, for the job's progress
 export const FAILED = 'failed: '; // the line a chore's process ends with when its work threw: why, in one line
 const JANITOR_MS = 3 * 3600_000;
+const RESTART_SETTLE_MS = 250; // how long a process lost without a word is given for its watcher's stop to be seen
 const CONVERT_START_MS = 60_000; // agentctl itself waits 10 s for its unit to come up
 // a whole run: capped installs, typechecks and test runs, bounded by its deadline (deps/machine.ts RUN_MAX_MS, 8 h)
 const DEPS_MS = 9 * 3600_000;
@@ -84,20 +85,32 @@ export async function inChild(
   const lines = out.split('\n').filter((l) => l.trim());
   const result = lines.findLast((l) => l.startsWith(RESULT));
   if (code !== 0 || result === undefined) {
-    throw new Error(failure(lines)?.slice(-300) || `${argv.join(' ')} exited ${code}`);
+    // a restart signals the process and its watcher together: when the watcher is stopping, the job goes back in line
+    // to run again (a try is not used) instead of failing with whatever the dying process last printed
+    if (!lines.some((l) => l.startsWith(FAILED))) await idle(RESTART_SETTLE_MS);
+    throw new Error(failure(lines)?.slice(-300) || lost(argv, code, lines));
   }
   return JSON.parse(result.slice(RESULT.length)) as unknown;
+}
+
+// A process that ended with no result and nothing to say why (killed, or stopped with its watcher): what it was doing.
+function lost(argv: readonly string[], code: number, lines: readonly string[]): string {
+  const step = lines
+    .findLast((l) => l.startsWith(STEP))
+    ?.slice(STEP.length)
+    .trim();
+  return `${argv.join(' ')} ended with code ${code} and no result${step ? ` while: ${step}` : ''}`;
 }
 
 // Bun's report of a crash around its error line: the source excerpt, the caret, the stack and its own version banner
 const CRASH_NOISE = [/^\s*at /, /^\s*\d+ \| /, /^\s*\^\s*$/, /^Bun v\d/];
 
 // Why a chore's process failed: its own `failed:` line, else the error line of a crash, else its last line that says
-// something (never Bun's banner or a stack frame).
+// something (never Bun's banner, a stack frame or a step: a step is where it was, not why it ended).
 export function failure(lines: readonly string[]): string | undefined {
   const own = lines.findLast((l) => l.startsWith(FAILED));
   if (own) return own.slice(FAILED.length).trim();
-  const said = lines.filter((l) => !CRASH_NOISE.some((noise) => noise.test(l)));
+  const said = lines.filter((l) => !l.startsWith(STEP) && !CRASH_NOISE.some((noise) => noise.test(l)));
   return (said.findLast((l) => /^(\w*Error|error)\b.*:/.test(l)) ?? said.at(-1))?.trim();
 }
 
