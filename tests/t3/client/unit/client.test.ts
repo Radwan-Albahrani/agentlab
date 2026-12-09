@@ -322,6 +322,26 @@ describe('release', () => {
     expect(ran.at(-1)?.input).toBe(`${tree}\n`);
   });
 
+  test('a failed removal fails the try as WorktreeNotRemoved, naming the worktree and the command error', async () => {
+    const tree = join(dir, 'tree');
+    mkdirSync(tree);
+    db.startThread('t1', 'p', 'Lead', stamp(now() - 600));
+    db.patchThread('t1', { worktreePath: tree });
+    answer = () => ({ code: 1, stdout: '', stderr: 'fatal: cannot lock\n' });
+    const e = await fails(t3.release('t1'));
+    expect(e._tag).toBe('WorktreeNotRemoved');
+    expect(e.why).toContain(tree);
+    expect(e.why).toContain('fatal: cannot lock');
+  });
+
+  test('a worktree that is already gone is a success, not a removal to fail', async () => {
+    db.startThread('t1', 'p', 'Lead', stamp(now() - 600));
+    db.patchThread('t1', { worktreePath: join(dir, 'gone') });
+    answer = () => ({ code: 1, stdout: '', stderr: 'would fail' });
+    expect(await run(t3.release('t1'))).toBe('no worktrees left');
+    expect(ran).toEqual([]);
+  });
+
   test('a chat with no worktree left on disk has nothing to drop', async () => {
     db.startThread('t1', 'p', 'Lead', stamp(now() - 600));
     expect(await run(t3.release('t1'))).toBe('no worktrees left');
