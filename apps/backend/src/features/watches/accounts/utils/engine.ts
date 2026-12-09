@@ -705,9 +705,21 @@ async function checkChat(
   const title = `Checks #${w.number}${n > 1 ? ` (${n})` : ''}: ${w.title}`;
   const opened = await d.t3.open(checkFolder(d, w.id), title, prompts.checkPrimer(w));
   if ('error' in opened) return opened;
-  if ((await d.t3.mode(opened.thread)) !== APPROVAL_REQUIRED)
+  if ((await d.t3.mode(opened.thread)) !== APPROVAL_REQUIRED) {
+    await d.t3.settle(opened.thread).catch(() => undefined);
     return { error: 'T3 didn’t hold its new check chat to approval-required mode' };
+  }
   return opened;
+}
+
+const swept = new WeakSet<object>();
+
+// Once per process: the check chats still open from before each check settled its own.
+async function settleOpenChecks(d: WatchDeps): Promise<void> {
+  if (swept.has(d.db)) return;
+  swept.add(d.db);
+  const threads = store.allWatches(d, 200).flatMap((w) => store.checksOf(d, w.id).map((r) => r.thread));
+  for (const thread of new Set(threads)) if (thread) await d.t3.settle(thread).catch(() => undefined);
 }
 
 // A tool a check chat asks to run: '' when it may (a tool of a connector the owner allowed for this repository, which
@@ -779,6 +791,7 @@ export async function check(
     for (const r of store.checksOf(d, w.id))
       if (r.state === 'running' && now - r.at > 2 * CAPS.checkS)
         store.patchCheck(d, r.id, { state: 'missed', why: 'it never came back' });
+    await settleOpenChecks(d);
     const checks = store.checksOf(d, w.id);
     if (checks.some((r) => r.state === 'running')) return; // one check of a watch at a time
     const from = checks.findLast((r) => r.state === 'done')?.at ?? w.context.releasedAt;
@@ -795,6 +808,7 @@ export async function check(
     const prompt = prompts.checkPrompt({ watch: w, claims: store.claimsOf(d, w.id), from, to: now });
     const sent = await d.t3.ask(chat.thread, prompt, checkSchema());
     if ('error' in sent) {
+      await d.t3.settle(chat.thread).catch(() => undefined);
       store.patchCheck(d, id, { state: 'missed', why: sent.error });
       await missed(d, w.id, sent.error);
       return;
@@ -805,6 +819,7 @@ export async function check(
     if (!row) return;
   }
   const came = await awaitCheck(d, w.id, row);
+  await d.t3.settle(row.thread).catch(() => undefined); // T3 unsettles it for the next turn on its own
   if (came === STOPPED) {
     store.patchCheck(d, row.id, { state: 'missed', why: 'the watch was stopped' });
     return;

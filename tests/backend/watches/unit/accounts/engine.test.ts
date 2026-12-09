@@ -9,7 +9,14 @@ import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
 import { buttonOf, signApproval } from '@agentlab/platform/auth/approval';
 import { ReleasedError } from '@agentlab/platform/queue';
-import { handovers, watchHits, watchReads, watchRepos, watchTools } from '#backend/src/accounts/db/index.ts';
+import {
+  handovers,
+  watchChecks,
+  watchHits,
+  watchReads,
+  watchRepos,
+  watchTools,
+} from '#backend/src/accounts/db/index.ts';
 import type { Chats } from '#backend/src/features/chats/index.ts';
 import { MIGRATIONS, openDatabase } from '#backend/src/utils/database.ts';
 import { testCtx, within, type TestCtx } from '../../../../support/accounts/agent.ts';
@@ -100,6 +107,7 @@ interface FakeT3 {
   modes: Map<string, string>;
   models: Map<string, string>;
   settled: string[];
+  live: Set<string>; // the chats not settled: a new one, or one a turn was asked in (T3 unsettles it for the message)
   compacted: Set<string>;
   responded: { thread: string; requestId: string; decision: string }[];
   stopped: string[];
@@ -139,6 +147,7 @@ function fakeT3(): { t3: FakeT3; chats: WatchChats; stop: (thread: string) => vo
     modes: new Map(),
     models: new Map(),
     settled: [],
+    live: new Set(),
     compacted: new Set(),
     responded: [],
     stopped: [],
@@ -155,6 +164,7 @@ function fakeT3(): { t3: FakeT3; chats: WatchChats; stop: (thread: string) => vo
       const thread = `check-${t3.opened.length + 1}`;
       t3.opened.push({ thread, title, primer, project });
       t3.modes.set(thread, APPROVAL_REQUIRED);
+      t3.live.add(thread);
       t3.models.set(thread, HAIKU);
       return Promise.resolve({ thread, model: HAIKU });
     },
@@ -166,6 +176,7 @@ function fakeT3(): { t3: FakeT3; chats: WatchChats; stop: (thread: string) => vo
     ask: (thread, message) => {
       const runId = `run-${t3.asked.length + 1}`;
       t3.asked.push({ thread, message, runId });
+      t3.live.add(thread);
       const waiting = t3.requests;
       t3.requests = [];
       runs.set(runId, { thread, status: waiting.length ? 'running' : 'completed', output: t3.answer, waiting });
@@ -192,6 +203,7 @@ function fakeT3(): { t3: FakeT3; chats: WatchChats; stop: (thread: string) => vo
     compacted: (thread) => Promise.resolve(t3.compacted.has(thread)),
     settle: (thread) => {
       t3.settled.push(thread);
+      t3.live.delete(thread);
       return Promise.resolve();
     },
     strongest: (thread) => {
@@ -749,22 +761,68 @@ describe('the checks', () => {
   test('a check chat is settled for a fresh one after 12 checks, once compacted, or a day old: one at a time', async () => {
     const id = await released();
     for (let i = 0; i < engine.CHECKS_PER_CHAT; i++) await checked(id, {}, 1);
-    expect([rig.t3.opened.length, rig.t3.settled]).toEqual([1, []]);
+    expect(rig.t3.opened.length).toBe(1);
     await checked(id, {}, 1);
-    expect([rig.t3.opened.map((o) => o.title).at(-1), rig.t3.settled]).toEqual([
-      'Checks #123 (2): Retry payments',
-      ['check-1'],
-    ]);
+    expect(rig.t3.opened.map((o) => o.title).at(-1)).toBe('Checks #123 (2): Retry payments');
     rig.t3.compacted.add('check-2');
     await checked(id, {}, 1);
-    expect([rig.t3.opened.length, rig.t3.settled]).toEqual([3, ['check-1', 'check-2']]);
+    expect(rig.t3.opened.length).toBe(3);
     await checked(id, {}, 1);
     rig.ctx.clock += engine.CHECK_CHAT_S;
     await checked(id, {}, 1);
-    expect([rig.t3.opened.length, rig.t3.settled]).toEqual([4, ['check-1', 'check-2', 'check-3']]);
+    expect(rig.t3.opened.length).toBe(4);
     // the watch over: its last check chat is settled too
     await engine.act(rig.d, { id, action: 'stop', by: 'the owner' });
     expect(rig.t3.settled.at(-1)).toBe('check-4');
+    expect(rig.t3.live.size).toBe(0);
+  });
+
+  test('a check chat is settled after an answered check, and a reused one gets its turn and is settled again', async () => {
+    const id = await released();
+    await checked(id);
+    expect([rig.t3.asked.length, [...rig.t3.live]]).toEqual([1, []]);
+    await checked(id);
+    expect([rig.t3.opened.length, rig.t3.asked.map((a) => a.thread), [...rig.t3.live]]).toEqual([
+      1,
+      ['check-1', 'check-1'],
+      [],
+    ]);
+    expect(rig.t3.settled).toEqual(['check-1', 'check-1']);
+  });
+
+  test('a check chat is settled after a missed check: a refused request, a turn T3 never took, a chat that can’t be held', async () => {
+    const id = await released();
+    rig.t3.requests = [{ requestId: 'r1', kind: 'command', tool: 'Bash' }];
+    await checked(id);
+    expect([store.checksOf(rig.d, id).at(-1)?.state, [...rig.t3.live]]).toEqual(['missed', []]);
+    rig.d.t3.ask = () => Promise.resolve({ error: 'T3 did not take it' });
+    await checked(id);
+    expect([store.checksOf(rig.d, id).at(-1)?.why, [...rig.t3.live]]).toEqual(['T3 did not take it', []]);
+    expect(rig.t3.settled).toEqual(['check-1', 'check-1']);
+    // a new chat T3 won't hold to approval-required mode is settled before the check is given up
+    rig.t3.holds = false;
+    rig.t3.compacted.add('check-1');
+    rig.d.t3.mode = (thread) => Promise.resolve(thread === 'check-2' ? 'full-access' : APPROVAL_REQUIRED);
+    await checked(id);
+    expect([rig.t3.opened.length, [...rig.t3.live]]).toEqual([2, []]);
+  });
+
+  test('the check chats still open from before are settled once, at the next check', async () => {
+    const id = await released();
+    const old = (n: number, thread: string) =>
+      rig.d.db
+        .insert(watchChecks)
+        .values({ id: `${id}/${n}`, watchId: id, thread, from: 1, at: n, state: 'done' })
+        .run();
+    old(1, 'old-1');
+    old(2, 'old-2');
+    rig.t3.live.add('old-1').add('old-2');
+    await checked(id);
+    expect([...rig.t3.live]).toEqual([]);
+    // once: a chat open again later is left to its own check
+    rig.t3.live.add('old-1');
+    await checked(id);
+    expect([...rig.t3.live]).toEqual(['old-1']);
   });
 
   test('a check chat out of approval-required mode is set back before its turn; one T3 won’t set back gets no turn', async () => {
@@ -925,6 +983,7 @@ describe('the checks', () => {
       'it ran past 5 minutes and was stopped',
       'check-1',
     ]);
+    expect([...rig.t3.live]).toEqual([]);
     // a row left running by a crash: missed at the next check, which runs
     store.patchCheck(rig.d, store.checksOf(rig.d, id).at(-1)?.id ?? '', { state: 'running' });
     rig.ctx.clock += 2 * engine.CAPS.checkS + 1;
