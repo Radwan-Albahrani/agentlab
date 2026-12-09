@@ -3,7 +3,7 @@
 import { isRecord } from '@agentlab/core/json';
 import { cases } from '@/features/cases/index.ts';
 import { chat } from '@/features/channels/index.ts';
-import { COMP, NAME, log } from '@/entry/companion/config.ts';
+import { COMP, config, log } from '@/utils/companion-config.ts';
 import { gate, notices } from '@/features/outbox/index.ts';
 import * as polls from './polls.ts';
 import {
@@ -80,7 +80,7 @@ function toChannel(
   ch = names.get(ch) ?? ch;
   if (!ch) return [null, 'it names no channel'];
   if (!known.some((c) => c.member && c.id === ch)) {
-    const how = chat.slackTransport(ch) ? `Invite me there with \`/invite @${NAME}\`` : 'Add me to that group';
+    const how = chat.slackTransport(ch) ? `Invite me there with \`/invite @${config.NAME}\`` : 'Add me to that group';
     return [null, `I am not in ${chat.channelRef(ch)}. ${how}, then reply here to try again`];
   }
   const post: Post = { channel: ch, text: text.trim().slice(0, 3000) };

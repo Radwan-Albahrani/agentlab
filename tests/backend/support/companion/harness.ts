@@ -28,6 +28,9 @@ import {
 import { FakeSlack, FakeUserClient } from '@agentlab/platform/chat/slack/fake';
 import { channelContext } from '#backend/src/features/channels/utils/companion-context.ts';
 import { claudeView } from '#tests/support/t3-models.ts';
+import { useCompanionConfig } from '#backend/src/utils/companion-config.ts';
+
+useCompanionConfig(config); // as the companion's start does: the features reach its config through this
 
 export { COMPANION_DIR, ROOT, ROUTE, OWNERS } from './env.ts';
 export const OWNER = OWNERS.slack;

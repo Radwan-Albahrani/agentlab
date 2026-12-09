@@ -127,7 +127,7 @@ function itemRow(k: string, task: Task, it: Item): DecisionRow | null {
 }
 
 function draftRow(key: string, st: Draft): DecisionRow {
-  const d = join(drafts.DRAFTS, key);
+  const d = join(drafts.draftsFolder(), key);
   let meta: Json;
   let text: string;
   try {

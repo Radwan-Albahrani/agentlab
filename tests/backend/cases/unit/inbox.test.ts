@@ -11,7 +11,7 @@ import {
 } from '#tests/backend/support/companion/harness.ts';
 import { beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { NAME } from '#backend/src/entry/companion/config.ts';
-import * as inbox from '#backend/src/companion/inbox.ts';
+import * as inbox from '#backend/src/features/cases/utils/inbox.ts';
 import * as mirror from '#backend/src/features/cases/utils/mirror.ts';
 import { reviewing as reviews } from '#backend/src/features/reviews/index.ts';
 import * as routing from '#backend/src/entry/companion/routing.ts';

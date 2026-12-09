@@ -54,10 +54,39 @@ const CHATS_OTHER = [
   'utils/triage.ts',
 ].map((f) => `${SRC}/features/chats/${f}`);
 
+// The watches feature's files for the agent's Accounts and its `watch` command: the companion only has the `watch <PR>`
+// chat command (utils/chat-command.ts).
+const WATCHES_OTHER = [
+  'cli.ts',
+  'controller.ts',
+  'service.ts',
+  'repository.ts',
+  'schema.ts',
+  'claim.machine.ts',
+  'fix.machine.ts',
+  'signin.machine.ts',
+  'watch.machine.ts',
+  'utils/approval.ts',
+  'utils/cadence.ts',
+  'utils/chats.ts',
+  'utils/claims.ts',
+  'utils/command.ts',
+  'utils/engine.ts',
+  'utils/host.ts',
+  'utils/mcp-pool.ts',
+  'utils/prompts.ts',
+  'utils/read.ts',
+  'utils/release.ts',
+  'utils/spec.ts',
+  'utils/store.ts',
+  'utils/view.ts',
+  'utils/watch-jobs.ts',
+].map((f) => `${SRC}/features/watches/${f}`);
+
 // The names of the companion's source files, sorted.
 export function companionFiles(): string[] {
   return importGraph(REPO)
-    .reach([`${SRC}/entry/companion.ts`], [...OTHER_TARGETS, ...COMPANIONS_OTHER, ...CHATS_OTHER])
+    .reach([`${SRC}/entry/companion.ts`], [...OTHER_TARGETS, ...COMPANIONS_OTHER, ...CHATS_OTHER, ...WATCHES_OTHER])
     .filter((f) => f.startsWith(`${SRC}/`) && f.endsWith('.ts'))
     .map((f) => f.slice(SRC.length + 1))
     .map((n) => (n === 'entry/companion.ts' ? 'main.ts' : n.startsWith(OWN) ? n.slice(OWN.length) : n))

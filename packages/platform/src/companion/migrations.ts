@@ -349,10 +349,51 @@ ALTER TABLE thread ADD COLUMN "markup" TEXT;
 
 `;
 
+// v4: the data of polls and pulls as columns of their own; columns.ts moves the rows over and drops `data` once it read
+// them back (POLLS_PULLS_STEP).
+const V4 = `
+ALTER TABLE polls ADD COLUMN "closed" REAL;
+--> statement-breakpoint
+ALTER TABLE polls ADD COLUMN "question" TEXT;
+--> statement-breakpoint
+ALTER TABLE polls ADD COLUMN "channel" TEXT;
+--> statement-breakpoint
+ALTER TABLE polls ADD COLUMN "link" TEXT;
+--> statement-breakpoint
+ALTER TABLE polls ADD COLUMN "multiple" INTEGER;
+--> statement-breakpoint
+ALTER TABLE polls ADD COLUMN "options" TEXT;
+--> statement-breakpoint
+ALTER TABLE pulls ADD COLUMN "title" TEXT;
+--> statement-breakpoint
+ALTER TABLE pulls ADD COLUMN "url" TEXT;
+--> statement-breakpoint
+ALTER TABLE pulls ADD COLUMN "draft" INTEGER;
+--> statement-breakpoint
+ALTER TABLE pulls ADD COLUMN "author" TEXT;
+--> statement-breakpoint
+ALTER TABLE pulls ADD COLUMN "avatar" TEXT;
+--> statement-breakpoint
+ALTER TABLE pulls ADD COLUMN "labels" TEXT;
+--> statement-breakpoint
+ALTER TABLE pulls ADD COLUMN "additions" INTEGER;
+--> statement-breakpoint
+ALTER TABLE pulls ADD COLUMN "deletions" INTEGER;
+--> statement-breakpoint
+ALTER TABLE pulls ADD COLUMN "created" TEXT;
+--> statement-breakpoint
+ALTER TABLE pulls ADD COLUMN "head" TEXT;
+--> statement-breakpoint
+ALTER TABLE pulls ADD COLUMN "ci" TEXT;
+--> statement-breakpoint
+ALTER TABLE pulls ADD COLUMN "review" TEXT;
+`;
+
 export const COMPANION_MIGRATIONS: MigrationsJournal = [
   { name: '0000_baseline', timestamp: Date.UTC(2026, 11, 3), sql: BASELINE },
   { name: '0001_v2', timestamp: Date.UTC(2026, 11, 8), sql: V2 },
   { name: '0002_columns', timestamp: Date.UTC(2026, 11, 9), sql: V3 },
+  { name: '0003_polls_pulls', timestamp: Date.UTC(2026, 11, 10), sql: V4 },
 ];
 
 // config.db as the hub makes it (the hub runs these; the companion only reads). Home and paused are the channels

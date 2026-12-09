@@ -12,10 +12,10 @@ import {
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import * as drafts from '#backend/src/companion/drafts.ts';
-import * as errands from '#backend/src/companion/errands.ts';
+import * as drafts from '#backend/src/features/posts/utils/drafts.ts';
+import * as errands from '#backend/src/features/cases/utils/errands.ts';
 import { useService } from '#backend/src/companion/runtime.ts';
-import * as inbox from '#backend/src/companion/inbox.ts';
+import * as inbox from '#backend/src/features/cases/utils/inbox.ts';
 import { outbox } from '#backend/src/features/outbox/index.ts';
 import * as publish from '#backend/src/entry/companion/publish.ts';
 import { reviewing as reviews } from '#backend/src/features/reviews/index.ts';
@@ -48,7 +48,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
-  rmSync(join(drafts.DRAFTS, 'weekly'), { recursive: true, force: true });
+  rmSync(join(drafts.draftsFolder(), 'weekly'), { recursive: true, force: true });
   decisions.reset();
   errands.creds.clear();
 });
@@ -307,7 +307,7 @@ async function waiting(kind: Kind, given?: Errand): Promise<[string, string, Tas
     const k = key('C_REQ', '90.1');
     return [`ask|${k}`, inbox.asks()[k]?.card ?? '', null];
   }
-  const d = join(drafts.DRAFTS, 'weekly');
+  const d = join(drafts.draftsFolder(), 'weekly');
   mkdirSync(d, { recursive: true });
   writeFileSync(join(d, 'update.md'), '**News**');
   writeFileSync(join(d, 'ready.json'), JSON.stringify({ title: 'Weekly', revision: 1 }));
@@ -370,7 +370,7 @@ test('a change to a draft revises it and its next revision waits again', async (
   expect(started[0]).toContain('Make it shorter'); // the revision's chat got the owner's line
   expect(cardButtons(card)).toEqual([]);
   expect([rowOf(id).state, rowOf(id).result]).toEqual(['declined', 'Changed: Make it shorter']);
-  const ready = join(drafts.DRAFTS, 'weekly', 'ready.json');
+  const ready = join(drafts.draftsFolder(), 'weekly', 'ready.json');
   writeFileSync(ready, JSON.stringify({ title: 'Weekly', revision: 2 }));
   const later = statSync(ready).mtimeMs / 1000 + 10;
   utimesSync(ready, later, later);

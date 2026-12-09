@@ -1,15 +1,13 @@
 // Routes each chat message (chat.onMessage: new words, deduplicated, edits and bots dropped by the transport); the
 // owner and people they gave access give work, anyone else gets one refusal.
-import { cases } from '@/features/cases/index.ts';
+import { cases, inbox, requests } from '@/features/cases/index.ts';
 import { chat } from '@/features/channels/index.ts';
 import { dryRun, feature, isOwner, requestsChannel, setting } from './config.ts';
-import * as drafts from '@/companion/drafts.ts';
-import * as inbox from '@/companion/inbox.ts';
+import { drafts } from '@/features/posts/index.ts';
 import * as jobCommands from '@/companion/jobcommands.ts';
-import * as requests from '@/companion/requests.ts';
 import { reviewing as reviews } from '@/features/reviews/index.ts';
 import { key, later, machine, save, state, taskIn, tasking as tasks, type Message } from '@/features/tasks/index.ts';
-import * as watches from '@/companion/watches.ts';
+import { watchChat as watches } from '@/features/watches/index.ts';
 
 async function refuse(channel: string, threadTs: string, user: string | null): Promise<void> {
   // A public bot (Telegram): once per person, wherever they write, and no name of the owner (anyone can find it and

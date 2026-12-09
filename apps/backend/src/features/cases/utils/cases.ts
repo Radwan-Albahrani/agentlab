@@ -8,7 +8,7 @@
 import { basename } from 'node:path';
 import { stamp } from '@agentlab/platform/utils/time';
 import { chat } from '@/features/channels/index.ts';
-import { COMP, NAME, log } from '@/entry/companion/config.ts';
+import { COMP, config, log } from '@/utils/companion-config.ts';
 import * as mirror from './mirror.ts';
 import {
   ATTACHMENT,
@@ -79,7 +79,7 @@ export function who(task: Task): string {
 function copyMd(task: Task, ask: string, where: string): string {
   const link = chat.permalink(task.channel, task.thread_ts);
   return (
-    `:clipboard: **${who(task)} ↔ ${NAME}** ${where} · live copy below` +
+    `:clipboard: **${who(task)} ↔ ${config.NAME}** ${where} · live copy below` +
     (link ? ` · [open the original](${link})` : '') +
     `\n${quote(firstSentence(ask, 600))}`
   );
@@ -88,7 +88,7 @@ function copyMd(task: Task, ask: string, where: string): string {
 function privateMd(task: Task, ask: string, copy: readonly [string, string]): string {
   const link = chat.permalink(copy[0], copy[1]);
   const about = `${who(task)}'s request: "${firstSentence(ask, 140)}"`;
-  return `:lock: **You ↔ ${NAME}** · about ${about}${link ? ` · [the copy](${link})` : ''}`;
+  return `:lock: **You ↔ ${config.NAME}** · about ${about}${link ? ` · [the copy](${link})` : ''}`;
 }
 
 // [copy, private] heads in the owner's DM; null when the app refused either head (the case does not open).
@@ -107,7 +107,7 @@ async function openThreads(
     const [ts] = await chat.startThread(
       dm,
       `📋 ${who(task)}`,
-      `${who(task)} messaged ${NAME}: ${firstSentence(ask, 120)}`,
+      `${who(task)} messaged ${config.NAME}: ${firstSentence(ask, 120)}`,
       { md },
     );
     if (!ts) {
@@ -117,8 +117,8 @@ async function openThreads(
     copy = { ch: dm, ts, md };
   }
   const md = privateMd(task, ask, [copy.ch, copy.ts]);
-  const note = `${chat.replyHere(dm, 'Reply here')} to steer ${NAME}; ${who(task)} sees nothing of it`;
-  const [ts] = await chat.startThread(dm, `🔒 ${who(task)}`, `You and ${NAME} about ${who(task)}'s request`, {
+  const note = `${chat.replyHere(dm, 'Reply here')} to steer ${config.NAME}; ${who(task)} sees nothing of it`;
+  const [ts] = await chat.startThread(dm, `🔒 ${who(task)}`, `You and ${config.NAME} about ${who(task)}'s request`, {
     md,
     note,
   });
@@ -140,7 +140,7 @@ export async function rebuildCopy(task: Task): Promise<boolean> {
   const [ts] = await chat.startThread(
     c.copy.ch,
     `📋 ${who(task)}`,
-    `${who(task)} messaged ${NAME}: ${firstSentence(task.title, 120)}`,
+    `${who(task)} messaged ${config.NAME}: ${firstSentence(task.title, 120)}`,
     {
       md,
     },
@@ -224,14 +224,14 @@ export async function status(task: Task): Promise<void> {
   const phase = task.phase ?? 'working';
   const n = ledger.pending(task).length;
   const link = machine.split(task) ? chat.permalink(c.private.ch, c.private.ts) : '';
-  const talk = link ? `[🔒 You ↔ ${NAME}](${link})` : 'the thread';
+  const talk = link ? `[🔒 You ↔ ${config.NAME}](${link})` : 'the thread';
   const template = NOTES[phase] ?? NOTES['working'] ?? '';
   let line = template
-    .replace('{me}', NAME)
+    .replace('{me}', config.NAME)
     .replace('{t}', say())
     .replace('{n}', `${n} item${n !== 1 ? 's' : ''}`)
     .replace('{talk}', talk);
-  if (link && !template.includes('{talk}')) line += ` · talk to ${NAME} in ${talk}`;
+  if (link && !template.includes('{talk}')) line += ` · talk to ${config.NAME} in ${talk}`;
   let md = c.copy.md;
   const s = task.summary;
   if (md && s) md += `\n\n**So far** _(summarized at ${s.count} messages)_\n${s.text}`;
@@ -284,7 +284,7 @@ export async function moved(task: Task, text: string, ts: string): Promise<void>
   await chat.noteOnly(
     copy.ch,
     copy.ts,
-    link ? `↪ moved to [🔒 You ↔ ${NAME}](${link})` : `↪ moved to 🔒 You ↔ ${NAME}`,
+    link ? `↪ moved to [🔒 You ↔ ${config.NAME}](${link})` : `↪ moved to 🔒 You ↔ ${config.NAME}`,
   );
   await chat.react(copy.ch, ts, 'leftwards_arrow_with_hook');
 }
@@ -324,12 +324,12 @@ ledger.listen(async (task, it) => {
     const before = ledger
       .items(task)
       .some((i) => i !== it && i.state === 'refused' && i.kind !== 'in' && i.kind !== 'final');
-    if (!before) await tellOwner(task, `${NAME} wrote an item it can fix and resend (it was told how): ${why}`);
+    if (!before) await tellOwner(task, `${config.NAME} wrote an item it can fix and resend (it was told how): ${why}`);
     return;
   }
   if (st === 'refused' || st === 'failed' || st === 'lost') {
     const what =
-      kind === 'in' ? 'A message' : kind === 'final' ? 'The reply' : `${NAME}'s ${kind.replaceAll('_', ' ')}`;
+      kind === 'in' ? 'A message' : kind === 'final' ? 'The reply' : `${config.NAME}'s ${kind.replaceAll('_', ' ')}`;
     const to = it.label ? ` to ${it.label}` : '';
     await tellOwner(task, `:warning: ${what}${to} was ${ledger.LABELS[st]}: ${why}`);
     return;
@@ -337,7 +337,7 @@ ledger.listen(async (task, it) => {
   const behind = (it.attachments ?? []).filter((a) => !ATTACHMENT.is(a.state, 'sent'));
   if (kind === 'message' && st === 'sent' && behind.length && task.case) {
     const said = behind.map((a) => (a.note ? `${a.name} (${a.state}: ${a.note})` : a.name)).join(', ');
-    await note(task, `:warning: ${NAME}'s message to ${it.label || who(task)} went without ${said}`);
+    await note(task, `:warning: ${config.NAME}'s message to ${it.label || who(task)} went without ${said}`);
   }
 });
 
@@ -348,7 +348,7 @@ export async function ask(task: Task, text: string, files: Json[] | null, ts: st
   if (machine.running(task)) {
     queue(task, { by: chat.owner(task.channel), text, files, ts });
     await chat.post(c[0], c[1], 'Queued', {
-      md: `:hourglass_flowing_sand: ${NAME} is still answering ${who(task)}; it reads this next.`,
+      md: `:hourglass_flowing_sand: ${config.NAME} is still answering ${who(task)}; it reads this next.`,
     });
     return;
   }
@@ -369,7 +369,7 @@ export async function ask(task: Task, text: string, files: Json[] | null, ts: st
   }
   await chat.react(c[0], ts, 'eyes');
   heard(task, chat.owner(task.channel), text, files, { private: true });
-  COMP.event('private', `You asked ${NAME}`, { task: keyOf(task), detail: chat.ask(text).trim() });
+  COMP.event('private', `You asked ${config.NAME}`, { task: keyOf(task), detail: chat.ask(text).trim() });
   const now = stamp();
   machine.setAsking(task, false);
   machine.beginTurn(task, 'owner', 'case');

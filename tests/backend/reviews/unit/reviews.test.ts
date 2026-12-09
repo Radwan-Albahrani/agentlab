@@ -19,7 +19,7 @@ import * as config from '#backend/src/entry/companion/config.ts';
 import { FILES } from '#backend/src/entry/companion/config.ts';
 import { bridgeClient as t3, projects } from '#backend/src/features/chats/index.ts';
 import * as publish from '#backend/src/entry/companion/publish.ts';
-import * as requests from '#backend/src/companion/requests.ts';
+import * as requests from '#backend/src/features/cases/utils/requests.ts';
 import { reviewing as reviews, type ReviewEntry } from '#backend/src/features/reviews/index.ts';
 import { NUDGE } from '#backend/src/features/reviews/utils/prompts.ts';
 import * as github from '#backend/src/features/github/index.ts';

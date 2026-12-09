@@ -24,10 +24,10 @@ import { SlackTransport } from '@agentlab/platform/chat/slack/transport';
 import { TelegramTransport } from '@agentlab/platform/chat/telegram/transport';
 import type { Transport } from '@agentlab/platform/chat';
 import { WhatsappTransport } from '@agentlab/platform/chat/whatsapp/transport';
-import * as drafts from '#backend/src/companion/drafts.ts';
+import * as drafts from '#backend/src/features/posts/utils/drafts.ts';
 import * as posts from '#backend/src/features/posts/utils/posts.ts';
 import * as publish from '#backend/src/entry/companion/publish.ts';
-import * as requests from '#backend/src/companion/requests.ts';
+import * as requests from '#backend/src/features/cases/utils/requests.ts';
 import * as routing from '#backend/src/entry/companion/routing.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import {
@@ -43,11 +43,11 @@ import { knowPeople } from '#tests/backend/support/companion/helpers-routing.ts'
 // main.ts, chat/adapters.ts: the start, where each app's transport is made
 const SLACK_ONLY = new Set([
   'chat/slack.ts',
-  'chat/slack-mirror.ts',
+  'features/cases/utils/slack-mirror.ts',
   'features/channels/utils/slack-ref.ts',
   'features/channels/utils/remote-slack.ts',
-  'requests.ts',
-  'errands.ts',
+  'features/cases/utils/requests.ts',
+  'features/cases/utils/errands.ts',
   'chat/adapters.ts',
   'features/channels/utils/chat.ts',
   'main.ts',

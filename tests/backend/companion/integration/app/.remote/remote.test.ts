@@ -8,7 +8,7 @@ import '#tests/backend/support/companion/env.ts';
 import { afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import type { Message } from '@agentlab/platform/chat';
 import type { ChannelLink, RemoteTransport } from '@agentlab/platform/chat/remote';
-import * as requests from '#backend/src/companion/requests.ts';
+import * as requests from '#backend/src/features/cases/utils/requests.ts';
 import { useHosts } from '#backend/src/companion/wiring.ts';
 import * as routing from '#backend/src/entry/companion/routing.ts';
 import { settled, tasking as tasks } from '#backend/src/features/tasks/index.ts';

@@ -1,6 +1,7 @@
-// The reviews feature's two tables, each in the database of the process that keeps it: runs.db's handovers (a pull request
+// The reviews feature's tables, each in the database of the process that keeps it: runs.db's handovers (a pull request
 // handed to the owner's companion to review, kept by the agent's Accounts) and companion.db's reviews (the pull request
-// a review task reviews and what it published, kept by the companion). Both are made by their database's migrations.
+// a review task reviews and what it published) and pulls (the open ones), kept by the companion. All are made by their
+// database's migrations.
 import type { Json } from '@agentlab/platform/companion/tables';
 import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { HANDOVER_STATES } from './handover.machine.ts';
@@ -24,6 +25,27 @@ export const reviews = sqliteTable('reviews', {
   plan: text('plan', { mode: 'json' }).$type<Json>(),
   counts: text('counts', { mode: 'json' }).$type<Json>(),
   detail: text('detail', { mode: 'json' }).$type<Json>(),
+});
+
+// An open pull request the companion can review: the list is replaced on each re-read. A column of the PULL_FIELDS list of
+// @agentlab/platform/companion holds a field of it (a nested value as JSON text).
+export const pulls = sqliteTable('pulls', {
+  id: text('id').primaryKey(),
+  repo: text('repo').notNull(),
+  number: integer('number').notNull(),
+  updated: text('updated').notNull(),
+  title: text('title'),
+  url: text('url'),
+  draft: integer('draft'),
+  author: text('author'),
+  avatar: text('avatar'),
+  labels: text('labels'),
+  additions: integer('additions'),
+  deletions: integer('deletions'),
+  created: text('created'),
+  head: text('head'),
+  ci: text('ci'),
+  review: text('review'),
 });
 
 // A pull request handed to the owner's companion to review as its GitHub App (bridge handovers/handBack).
@@ -51,3 +73,4 @@ export const handovers = sqliteTable(
 
 export type Handover = typeof handovers.$inferSelect;
 export type NewHandover = typeof handovers.$inferInsert;
+export type PullInsert = typeof pulls.$inferInsert;

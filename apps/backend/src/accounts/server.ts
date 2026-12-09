@@ -27,7 +27,7 @@ import { DEFS, release } from '@/entry/accounts/queue.ts';
 import { add } from '@agentlab/platform/queue';
 import { toMs } from '@agentlab/platform/utils/time';
 import { loginChangedAt } from '@/features/sign-ins/index.ts';
-import { WATCH_DEFS, serveWatchBridge, serveWatchOwner } from '@/features/watches/accounts/index.ts';
+import { WATCH_DEFS } from '@/features/watches/index.ts';
 
 const NO_BROWSER =
   '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
@@ -104,7 +104,7 @@ export async function server(a: Agent): Promise<FastifyInstance> {
     },
     changedAt: () => loginChangedAt(ctx),
     also: (scope, caller) => {
-      serveWatchBridge(scope, a.watch, caller);
+      a.watches.controller.bridge(scope, caller);
     },
     run,
   });
@@ -116,7 +116,7 @@ export async function server(a: Agent): Promise<FastifyInstance> {
 // records. A companion never has their key.
 function ownerRoutes(app: FastifyInstance, a: Agent, run: Run): void {
   const { ctx } = a;
-  serveWatchOwner(app, a.watch);
+  a.watches.controller.owner(app);
   a.app.signInsController.routes(app);
   a.app.agentsController.routes(app);
   RuntimeController.owner(app, run);

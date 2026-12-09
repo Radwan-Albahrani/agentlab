@@ -17,7 +17,7 @@ import {
   type AgentLog,
 } from './harness.ts';
 import { beforeEach, expect, test } from 'bun:test';
-import * as inbox from '#backend/src/companion/inbox.ts';
+import * as inbox from '#backend/src/features/cases/utils/inbox.ts';
 import { state, type Ask, type Message } from '#backend/src/features/tasks/index.ts';
 import { BOT_ID, FRIEND, GENERAL, STRANGER } from '@agentlab/platform/chat/discord/fake';
 

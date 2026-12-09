@@ -23,17 +23,15 @@ import {
   mode,
   owner,
 } from './companion/config.ts';
-import * as drafts from '@/companion/drafts.ts';
 import { migrate } from '@/companion/migrate.ts';
-import { mirror } from '@/features/cases/index.ts';
+import { mirror, requests } from '@/features/cases/index.ts';
 import { outbox } from '@/features/outbox/index.ts';
-import { polls } from '@/features/posts/index.ts';
+import { drafts, polls } from '@/features/posts/index.ts';
 import * as publish from './companion/publish.ts';
-import * as requests from '@/companion/requests.ts';
 import { handing as handovers, reviewing as reviews } from '@/features/reviews/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { decisions, guarded, jobs, machine, save, state, tasking as tasks, writeWith } from '@/features/tasks/index.ts';
-import * as watches from '@/companion/watches.ts';
+import { watchChat as watches } from '@/features/watches/index.ts';
 import { useHosts, useReviews, wire } from '@/companion/wiring.ts';
 
 // One pass's clock: seconds per step (the tasks' steps summed) and the slowest task, so a slow pass says where its
@@ -174,7 +172,7 @@ async function checkSetup(): Promise<void> {
 
 export async function run(): Promise<void> {
   useHosts(); // before the folders and the migration: both reach for the tasks and the outbox
-  for (const d of [DATA, FILES, drafts.DRAFTS, outbox.outboxFolder()]) mkdirSync(d, { recursive: true });
+  for (const d of [DATA, FILES, drafts.draftsFolder(), outbox.outboxFolder()]) mkdirSync(d, { recursive: true });
   jobs.useQueues(connection());
   await channels.learnSettings(); // which channel is home and which are off, before they plug in
   channels.plug(); // before the migration: what it carries over speaks through them

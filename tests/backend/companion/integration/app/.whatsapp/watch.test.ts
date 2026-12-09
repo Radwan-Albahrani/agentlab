@@ -5,7 +5,7 @@ import type { Client } from '@agentlab/core';
 import type { watchBridge } from '@agentlab/core/watch';
 import { FRIEND, GROUP, payload } from '@agentlab/platform/chat/whatsapp/fake';
 import { ID } from '#backend/src/entry/companion/config.ts';
-import * as watches from '#backend/src/companion/watches.ts';
+import * as watches from '#backend/src/features/watches/utils/chat-command.ts';
 
 type Calls = Client<typeof watchBridge>;
 let started: Parameters<Calls['start']>[0][];

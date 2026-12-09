@@ -2,7 +2,7 @@ import { OWNER, bot, fresh, press as tap, receive } from '#tests/backend/support
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import * as drafts from '#backend/src/companion/drafts.ts';
+import * as drafts from '#backend/src/features/posts/utils/drafts.ts';
 import * as routing from '#backend/src/entry/companion/routing.ts';
 import { prompts, state, type Draft, type Json } from '#backend/src/features/tasks/index.ts';
 import { pyStr as str } from '@agentlab/platform/utils/json';
@@ -12,7 +12,7 @@ import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 const KEY = '2026-11-01';
 const POSTED_TS = (Date.now() / 1000 + 50).toFixed(6); // after the uploads below, before any ready.json is stamped
 const SHARE_TRIES = 30; // the Slack transport's files.info tries before the history scan
-const d = join(drafts.DRAFTS, KEY);
+const d = join(drafts.draftsFolder(), KEY);
 const originals = { conversations: bot.conversations, files: bot.files, upload: bot.filesUploadV2 };
 
 beforeEach(async () => {

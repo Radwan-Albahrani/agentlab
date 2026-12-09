@@ -27,7 +27,7 @@ import { chat } from '#backend/src/features/channels/index.ts';
 import * as config from '#backend/src/entry/companion/config.ts';
 import { outbox } from '#backend/src/features/outbox/index.ts';
 import * as publish from '#backend/src/entry/companion/publish.ts';
-import * as requests from '#backend/src/companion/requests.ts';
+import * as requests from '#backend/src/features/cases/utils/requests.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { machine, state, tasking as tasks, type Task } from '#backend/src/features/tasks/index.ts';
 import { BOT_ID, FRIEND, GENERAL, OWNER_ID, STRANGER, apiError } from '@agentlab/platform/chat/discord/fake';

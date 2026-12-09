@@ -17,6 +17,7 @@ import { ModelsController, ModelsFiles, ModelsNotes, ModelsService } from '@/fea
 import { ReviewsService, RunReviews } from '@/features/reviews/index.ts';
 import { liveLayer, runStagesLayer, RunsService, type PipelineDeps } from '@/features/runs/index.ts';
 import { WaitsController, WaitsService } from '@/features/waits/index.ts';
+import { WatchesController, WatchesService, WatchHost, type WatchDeps } from '@/features/watches/index.ts';
 import { WorkspaceHost, WorkspaceService } from '@/features/workspace/index.ts';
 import type { Shell } from '@/utils/shell.ts';
 import { AgentCardLive } from '@/entry/accounts/card.ts';
@@ -151,6 +152,20 @@ export function runsOf(d: PipelineDeps): RunsShape {
     return yield* RunsService;
   });
   return Effect.runSync(runs.pipe(Effect.provide(RunsService.layer.pipe(Layer.provide(d.layer ?? liveLayer(d))))));
+}
+
+// The watches' service and routes, on what the agent runs them with (its context, runs.db, chats, T3, queue).
+export function watchesOf(d: WatchDeps): {
+  service: Context.Service.Shape<typeof WatchesService>;
+  controller: Context.Service.Shape<typeof WatchesController>;
+} {
+  const watches = Effect.gen(function* watches() {
+    return { service: yield* WatchesService, controller: yield* WatchesController };
+  });
+  const layer = Layer.mergeAll(WatchesService.layer, WatchesController.layer).pipe(
+    Layer.provide(Layer.succeed(WatchHost, d)),
+  );
+  return Effect.runSync(watches.pipe(Effect.provide(layer)));
 }
 
 // A companion's @mention runs, on runs.db and the agent's wiring.

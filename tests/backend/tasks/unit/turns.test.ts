@@ -5,7 +5,7 @@ import { RESTART_CUT_S } from '@agentlab/t3/ended';
 import { useSlack } from '#backend/src/features/channels/index.ts';
 import * as asks from '#backend/src/entry/companion/asks.ts';
 import { AGENT_DOWN_LIMIT, COMP, RESUME_GRACE } from '#backend/src/entry/companion/config.ts';
-import * as errands from '#backend/src/companion/errands.ts';
+import * as errands from '#backend/src/features/cases/utils/errands.ts';
 import * as mirror from '#backend/src/features/cases/utils/mirror.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import {
