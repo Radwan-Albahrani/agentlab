@@ -10,7 +10,7 @@ import type {
   Verdict,
 } from '@agentlab/core/watch';
 import { watchOver as stateOver, type WatchState } from '@agentlab/core/watch-rules';
-import { ago, capitalize, clock, named, plural, timeOfDay, upcoming } from './format';
+import { ago, agoShort, capitalize, named, plural, timeOfDay, upcoming } from './format';
 
 // A PR watch's words: every card state, need, stage, claim, check verdict, fix and sign-in state has its copy here,
 // keyed by the machines' own states (the card reads them as they are and never works a state out of other fields). A
@@ -319,18 +319,13 @@ export function watchLine(w: Watch, now = Date.now() / 1000): string {
   }
 }
 
-const FIXING = new Set<FixState>(['drafting', 'pr_open', 'reviewed', 'merging', 'merge_running']);
-
-/** A released watch in one line, and how it is going: "3 of 3 claims working · 4 new issues · looking into 1". */
+/** A released watch in one line, and how it is going: "3 of 3 claims working · 4 new issues · 1 fix to approve". */
 export function summaryOf(w: Watch): { line: string; tone: 'ok' | 'info' | 'warn' | 'bad' } {
   const words = w.claims.map(claimWord);
   const count = (...of: ClaimWord[]) => words.filter((x) => of.includes(x)).length;
   const checked = words.some((x) => x !== 'to_check');
   const broke = w.hits.filter(isOpenIssue).length;
-  const fixes = (...of: FixState[]) => w.hits.filter((h) => h.fix && of.includes(h.fix.state)).length;
-  const looking = fixes('triage');
-  const fixing = fixes(...FIXING);
-  const approve = fixes('waiting_owner');
+  const approve = w.hits.filter((h) => h.fix?.state === 'waiting_owner').length;
   const line = [
     w.claims.length &&
       (checked
@@ -343,8 +338,6 @@ export function summaryOf(w: Watch): { line: string; tone: 'ok' | 'info' | 'warn
             .join(' · ')
         : 'Waiting for the first check'),
     broke ? plural(broke, 'new issue') : 'no new issues',
-    looking && `looking into ${looking}`,
-    fixing && `fixing ${fixing}`,
     approve && `${plural(approve, 'fix', 'fixes')} to approve`,
     w.state === 'needs_you' && 'on hold',
   ]
@@ -354,61 +347,175 @@ export function summaryOf(w: Watch): { line: string; tone: 'ok' | 'info' | 'warn
   return { line: capitalize(line), tone };
 }
 
-/** What the header says after the state when the summary row below it says the rest. */
+/** What is happening now and what comes next, said after the state in the header: "Looking into NODE-API-208 · next
+ * check 3:53 PM". */
 export function headLine(w: Watch, now = Date.now() / 1000): string {
-  if (w.state === 'watching') return `until ${upcoming(w.endsAt, now)}`;
-  if (w.state === 'hit' || w.state === 'fixing') return '';
-  return watchLine(w, now);
+  const next = w.next.check ? `next check ${upcoming(w.next.check, now)}` : '';
+  const looking = w.hits.filter((h) => h.fix?.state === 'triage');
+  const first = looking[0];
+  const more = looking.length > 1 ? ` and ${looking.length - 1} more` : '';
+  const doing =
+    w.state === 'watching'
+      ? ''
+      : w.state === 'hit' && first
+        ? `Looking into ${first.title.length > 40 ? `${first.title.slice(0, 39)}…` : first.title}${more}`
+        : watchLine(w, now);
+  const live = w.state === 'watching' || w.state === 'hit' || w.state === 'fixing';
+  const until = w.state === 'watching' && w.endsAt ? `until ${upcoming(w.endsAt, now)}` : '';
+  return [doing, live && next, until].filter(Boolean).join(' · ');
 }
 
+type Run = Watch['checks']['runs'][number];
+
+/** One line of the activity: a milestone (a tile with its colour) or a routine check (quiet), newest first. */
 export interface Entry {
   key: string;
   at: number;
-  time: string;
+  /** "4m", "2 h": how long ago, from its latest event. */
+  ago: string;
   text: string;
-  /** What opens: an issue's detail, a check's, or the line's own words. */
-  kind: 'issue' | 'check' | 'log';
-  hit?: string;
-  run?: Watch['checks']['runs'][number];
+  /** Under the text: the time span a fold covers. */
+  detail?: string;
+  icon: string;
+  tone: Pill['tone'];
+  quiet: boolean;
+  /** What a tap opens: an issue or claim's detail (by `id`), the words of a line, or the checks a fold stands for. */
+  kind: 'issue' | 'claim' | 'line' | 'fold';
+  id?: string;
+  run?: Run;
+  parts?: Entry[];
 }
 
-/** "Check: 3 working, 4 new issues", or why it didn't come back. */
-function runLine(r: Watch['checks']['runs'][number]): string {
-  if (r.state === 'running') return 'Check running';
-  if (r.state === 'missed') return `Check missed${r.why ? `: ${r.why}` : ''}`;
+/** What a check said: "3 working, 4 new issues". */
+function runWords(r: Run): string {
   const said = [
     r.working && `${r.working} working`,
     r.notWorking && `${r.notWorking} not working`,
     r.unclear && `${r.unclear} unclear`,
     r.broke && plural(r.broke, 'new issue'),
   ].filter(Boolean);
-  return `Check: ${said.length ? said.join(', ') : 'nothing new'}`;
+  return said.length ? said.join(', ') : 'nothing new';
 }
 
-/** What someone did, as the log has it ("approved reading errors"), said of them: "You approved reading errors". */
-const logLine = (by: string, what: string) => (by.startsWith('the owner') ? `You ${what}` : capitalize(what));
+const sameRun = (a: Run, b: Run) =>
+  a.state === b.state &&
+  a.why === b.why &&
+  a.working === b.working &&
+  a.notWorking === b.notWorking &&
+  a.unclear === b.unclear &&
+  a.broke === b.broke;
 
-/** The watch's story, newest first: its checks, what happened (the log) and what broke, one line each. */
+/** What happened, as the log has it ("approved reading errors"), said of them: "You approved reading errors"; a link
+ * to a pull request is its number. */
+function logLine(by: string, what: string): string {
+  const plain = what.replace(/https?:\/\/\S+\/pull\/(\d+)/g, 'PR #$1');
+  return by.startsWith('the owner') ? `You ${plain}` : capitalize(plain);
+}
+
+// The icon of a log line, by how its words begin (the engine's own, apps/backend/.../engine.ts).
+const LOG_ICON: [RegExp, string, Pill['tone']][] = [
+  [/^in production/, 'globe', 'ok'],
+  [/^extended/, 'clock', 'info'],
+  [/^(approved|started|said)/, 'check', 'info'],
+  [/^(stopped|declined|closed|took back)/, 'close', 'idle'],
+  [/^(opened|merged)/, 'branch', 'ok'],
+  [/^(retried|asked for a check)/, 'restart', 'idle'],
+  [/refused|didn’t answer|couldn’t reach/, 'alert', 'warn'],
+];
+
+function logLook(what: string): { icon: string; tone: Pill['tone'] } {
+  const [, icon = 'info', tone = 'idle'] = LOG_ICON.find(([words]) => words.test(what)) ?? [];
+  return { icon, tone };
+}
+
+/** The watch's story, newest first, a line an event: what the log says, each claim decided, each issue and where it
+ * is, and the checks, the routine ones folded ("12 checks · all working · 3:00 PM–5:45 PM") so what matters stands. */
 export function activityOf(w: Watch, now = Date.now() / 1000): Entry[] {
-  const stamp = (t: number) => (now - t < 86_400 ? timeOfDay(t) : clock(t));
-  const entries: Omit<Entry, 'time'>[] = [
-    ...w.checks.runs.map((run) => ({
-      key: `check-${run.at}`,
-      at: run.at,
-      text: runLine(run),
-      kind: 'check' as const,
-      run,
-    })),
-    ...w.log.map((l, i) => ({ key: `log-${i}-${l.at}`, at: l.at, text: logLine(l.by, l.what), kind: 'log' as const })),
-    ...w.hits.map((h) => ({
-      key: `hit-${h.id}`,
-      at: h.first,
-      text: h.fix?.state === 'triage' ? `Looking into ${h.title}` : h.claim ? h.title : `New issue: ${h.title}`,
-      kind: 'issue' as const,
-      hit: h.id,
-    })),
+  const line = (e: Omit<Entry, 'ago'>): Entry => ({ ...e, ago: agoShort(e.at, now) });
+  const checks = w.checks.runs.map((r) =>
+    line({
+      key: `check-${r.at}`,
+      at: r.at,
+      text:
+        r.state === 'running'
+          ? 'Check running'
+          : r.state === 'missed'
+            ? `Check missed${r.why ? `: ${r.why}` : ''}`
+            : `Check: ${runWords(r)}`,
+      icon: r.state === 'missed' ? 'alert' : 'eye',
+      tone: r.state === 'missed' ? 'warn' : 'idle',
+      quiet: true,
+      kind: 'line',
+      run: r,
+    }),
+  );
+  const milestones = [
+    ...w.log.map((l, i) =>
+      line({
+        key: `log-${i}-${l.at}`,
+        at: l.at,
+        text: logLine(l.by, l.what),
+        ...logLook(l.what),
+        quiet: false,
+        kind: 'line',
+      }),
+    ),
+    ...w.claims
+      .filter((c) => (c.state === 'confirmed' || c.state === 'not_confirmed') && c.checkedAt)
+      .map((c) =>
+        line({
+          key: `claim-${c.id}`,
+          at: c.checkedAt,
+          text: `${claimChip(c).label}: ${capitalize(c.text)}`,
+          icon: claimChip(c).icon,
+          tone: claimChip(c).tone,
+          quiet: false,
+          kind: 'claim',
+          id: c.id,
+        }),
+      ),
+    ...w.hits.map((h) => {
+      const chip = issueChip(h);
+      return line({
+        key: `hit-${h.id}`,
+        at: h.first,
+        text: h.fix?.state === 'triage' ? `Looking into ${h.title}` : `${h.title}${h.fix ? ` · ${chip.label}` : ''}`,
+        icon: h.fix?.state === 'triage' ? 'search' : 'alert',
+        tone: isOpenIssue(h) ? (h.severe ? 'bad' : 'warn') : 'idle',
+        quiet: false,
+        kind: 'issue',
+        id: h.id,
+      });
+    }),
   ];
-  return entries.toSorted((a, b) => b.at - a.at).map((e) => ({ ...e, time: stamp(e.at) }));
+  // at the same moment a milestone (a claim a check just confirmed) comes before its check
+  const sorted = [...milestones, ...checks].toSorted((a, b) => b.at - a.at);
+  // checks that came out the same, one after another, are one line
+  const folded: Entry[] = [];
+  for (const e of sorted) {
+    const before = folded.at(-1);
+    // the checks of the line before it, newest first
+    const parts = before?.kind === 'fold' ? before.parts : before?.run ? [before] : undefined;
+    const newest = parts?.[0];
+    if (before && parts && newest?.run && e.run && e.run.state !== 'running' && sameRun(e.run, newest.run)) {
+      const all = [...parts, e];
+      const missed = e.run.state === 'missed';
+      const range = `${timeOfDay(e.at)}–${timeOfDay(newest.at)}`;
+      const allWorking = e.run.working > 0 && !e.run.notWorking && !e.run.unclear && !e.run.broke;
+      const said = missed ? e.run.why || 'no answer' : allWorking ? 'all working' : runWords(e.run);
+      folded[folded.length - 1] = line({
+        ...before,
+        key: `fold-${e.at}`,
+        at: newest.at,
+        text: `${all.length} checks${missed ? ' missed' : ''} · ${said}`,
+        detail: range,
+        kind: 'fold',
+        parts: all,
+        run: undefined,
+      });
+    } else folded.push(e);
+  }
+  return folded;
 }
 
 /** Over: done, stopped or ended (the list's second group). */

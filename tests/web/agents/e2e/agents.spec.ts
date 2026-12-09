@@ -597,10 +597,12 @@ test('PR watches: a card per PR on its way to production: a summary, claims and 
   // the checks' settings in one line
   await expect(card(page, 400)).toContainText(/Checks every 15 min · next .+ · reads errors, logs/);
   await expect(card(page, 400)).not.toContainText('Also watching for');
-  // the activity: its checks newest first, one line each; a missed one says why, no separate counter
-  await expect(card(page, 400).getByRole('button', { name: /^Check: 1 working/ })).toHaveCount(5);
-  await expect(card(page, 401)).toContainText('Check missed: it asked for a tool it may not use: Bash');
+  // the activity: checks that came out the same are one line; missed ones say why, with no separate counter
+  await expect(card(page, 400).getByRole('button', { name: /^5 checks · all working\s*.+–.+/ })).toHaveCount(1);
+  await expect(card(page, 401)).toContainText('3 checks missed · it asked for a tool it may not use: Bash');
   await expect(card(page, 401)).not.toContainText('3 missed');
+  // what is next, said once in the header
+  await expect(card(page, 400)).toContainText(/Checking.*next check .+ · until /);
   await expect(card(page, 401)).toContainText('on hold');
   await expect(card(page, 405).getByRole('link', { name: /^Sign in…/ })).toHaveAttribute(
     'href',
@@ -670,7 +672,8 @@ test('PR watches: a tap opens the full words behind a claim, an issue, a line of
   await page.goto('/agents/admin#watches');
   await settled(page);
   const busy = card(page, 6941);
-  await expect(busy).toContainText('3 of 3 claims working · 3 new issues · looking into 1 · fixing 1');
+  await expect(busy).toContainText('3 of 3 claims working · 3 new issues');
+  await expect(busy).toContainText(/New issue.*Looking into NODE-API-208.* · next check /);
   // an issue's chip says where it is; a triage is that issue's chip, never a row of its own
   await expect(busy.getByRole('button', { name: /^NODE-API-208.*Looking into it$/ })).toBeVisible();
   await expect(busy.getByRole('button', { name: /^RangeError.*Ours: fixing$/ })).toBeVisible();
@@ -678,19 +681,33 @@ test('PR watches: a tap opens the full words behind a claim, an issue, a line of
   await expect(busy.getByRole('button', { name: /^ECONNRESET.*Not ours$/ })).toBeVisible();
   await expect(busy.getByRole('button', { name: /^Slow query.*New$/ })).toBeVisible();
   await expect(busy.getByText('Looking into it')).toHaveCount(1);
-  // the latest few of the activity, the rest behind Show all
+  // the latest few of the activity, one line an event, the time ago at its end; the rest behind Show all
   const lines = busy.getByRole('list').last().getByRole('button');
   const few = await lines.count();
+  await expect(busy.getByRole('button', { name: /^Looking into NODE-API-208.*\s\d+m$/ })).toBeVisible();
+  await expect(busy.getByRole('button', { name: /^Opened the fix PR #6950\s*\d+m$/ })).toBeVisible();
+  await expect(busy).not.toContainText('https://');
   await busy.getByRole('button', { name: /^Show all \d+$/ }).click();
   expect(await lines.count()).toBeGreaterThan(few);
-  await expect(busy.getByRole('button', { name: /^Check missed: the check chat did not answer in time/ })).toHaveCount(
-    2,
-  );
+  // checks that came out the same are one line, which opens to them
+  await expect(
+    busy.getByRole('button', { name: /^2 checks missed · the check chat did not answer in time/ }),
+  ).toBeVisible();
+  await expect(busy.getByRole('button', { name: /^3 checks · 2 working, 1 unclear\s*.+–.+/ })).toBeVisible();
+  const quiet = busy.getByRole('button', { name: /^Check: 3 working\s/ });
+  await expect(quiet).toHaveCount(0);
+  await busy.getByRole('button', { name: /^4 checks · all working/ }).click();
+  await expect(quiet).toHaveCount(4);
+  await busy.getByRole('button', { name: /^4 checks · all working/ }).click();
+  await expect(quiet).toHaveCount(0);
   await expect(
     busy.getByRole('button', { name: /^You approved reading Axiom, Sentry, treemap for #6941/ }),
   ).toBeVisible();
   await expect(busy.getByRole('button', { name: /^In production: v3\.183\.5/ })).toBeVisible();
   await expect(busy.getByRole('button', { name: /^Extended it by 2 h: still unsure about/ })).toBeVisible();
+  await expect(
+    busy.getByRole('button', { name: /^Confirmed: Serves cached treemaps without stale data/ }),
+  ).toBeVisible();
   // a claim: the check's why, its method and its evidence links
   await busy.getByRole('button', { name: /^Speeds up the treemap query/ }).click();
   const claim = await opened(detail(page));
@@ -712,7 +729,8 @@ test('PR watches: a tap opens the full words behind a claim, an issue, a line of
   const issue = await opened(detail(page));
   await expect(issue).toContainText('raised 6 times since the cache warmed up');
   await expect(issue).toContainText('Opus 4.5');
-  await expect(issue).toContainText('Drafting a fix');
+  await expect(issue).toContainText('Fix opened');
+  await expect(issue.getByRole('link', { name: /#6950/ })).toHaveAttribute('href', /pull\/6950$/);
   await issue
     .getByRole('button', { name: 'Close' })
     .or(issue.getByRole('button', { name: 'Done' }))

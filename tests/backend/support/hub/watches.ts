@@ -71,7 +71,7 @@ const runsOf = (now: number, count: number, missed: number, note: string): Watch
     broke: 0,
   })),
   ...Array.from({ length: missed }, (_, i) => ({
-    at: now - 100 - (missed - 1 - i) * 60,
+    at: now - 30 - (missed - 1 - i) * 30,
     state: 'missed' as const,
     why: note,
     working: 0,
@@ -80,6 +80,23 @@ const runsOf = (now: number, count: number, missed: number, note: string): Watch
     broke: 0,
   })),
 ];
+
+// A check `minutes` ago that came back with these counts, or (with a reason) did not.
+const checkRun = (
+  now: number,
+  minutes: number,
+  said: Partial<Pick<WatchView['checks']['runs'][number], 'working' | 'notWorking' | 'unclear' | 'broke'>>,
+  missed = '',
+): WatchView['checks']['runs'][number] => ({
+  at: now - minutes * 60,
+  state: missed ? 'missed' : 'done',
+  why: missed,
+  working: 0,
+  notWorking: 0,
+  unclear: 0,
+  broke: 0,
+  ...said,
+});
 
 const checks = (now: number, count: number, extra: Partial<WatchView['checks']> = {}): WatchView['checks'] => ({
   thread: count ? 'check-thread-1' : '',
@@ -186,7 +203,17 @@ export function fakeWatches(now: number): WatchView[] {
       ...released,
       releasedAt: now - 3 * H,
       endsAt: now - 3 * H + 4 * H,
-      checks: checks(now, 11, { missed: 2, note: 'the check chat did not answer in time' }),
+      checks: checks(now, 12, {
+        missed: 2,
+        note: 'the check chat did not answer in time',
+        runs: [
+          ...[170, 155, 140].map((m) => checkRun(now, m, { working: 2, unclear: 1 })),
+          ...[125, 110, 95, 80].map((m) => checkRun(now, m, { working: 3 })),
+          ...[65, 50, 35].map((m) => checkRun(now, m, { working: 3, broke: 1 })),
+          ...[21, 19].map((m) => checkRun(now, m, {}, 'the check chat did not answer in time')),
+          ...[5, 2].map((m) => checkRun(now, m, { working: 3, broke: 3 })),
+        ],
+      }),
       claims: [
         claim('tree-fast', 'performance', 'speeds up the treemap query for large repositories', {
           how: 'Axiom: p95 of treemap_query_ms where path == "/api/treemap" per hour, against the day before',
@@ -197,8 +224,9 @@ export function fakeWatches(now: number): WatchView[] {
         }),
         claim('tree-ok', 'feature', 'serves cached treemaps without stale data', {
           how: 'Sentry: new issues on /api/treemap since release',
+          state: 'confirmed',
           verdict: 'working',
-          checkedAt: now - 140,
+          checkedAt: now - 175 * 60,
           detail: 'served 1,820 treemaps from cache, none stale and no errors on its path',
           evidence: [errors(4400)],
         }),
@@ -223,7 +251,7 @@ export function fakeWatches(now: number): WatchView[] {
           title: 'TimeoutError: billing sync took over 30 s',
           why: 'the nightly billing sync timed out twice; it ran before the release too',
           severe: false,
-          first: now - 5400,
+          first: now - 4500,
           last: now - 3000,
           models: { triage: STRONG, fix: '' },
           fix: fixOf('dismissed', {
@@ -235,17 +263,21 @@ export function fakeWatches(now: number): WatchView[] {
           title: 'RangeError: invalid array length in the tile packer',
           why: 'raised 6 times since the cache warmed up, only on repositories over 40,000 files',
           severe: false,
-          first: now - 4200,
+          first: now - 4320,
           last: now - 1200,
           isNew: true,
           models: { triage: STRONG, fix: STRONG },
-          fix: fixOf('drafting', { verdict: 'ours', summary: 'The packer sizes its array from the cached count.' }),
+          fix: fixOf('pr_open', {
+            verdict: 'ours',
+            summary: 'The packer sizes its array from the cached count.',
+            pr: { repo: 'acme/shop', number: 6950, url: 'https://github.com/acme/shop/pull/6950' },
+          }),
         }),
         hit('t4', {
           title: 'ECONNRESET calling the thumbnail service',
           why: 'a handful of resets an hour, all from the thumbnail service’s own restarts',
           severe: false,
-          first: now - 6000,
+          first: now - 7920,
           last: now - 2000,
           models: { triage: STRONG, fix: '' },
           fix: fixOf('dismissed', {
@@ -267,11 +299,12 @@ export function fakeWatches(now: number): WatchView[] {
         { at: now - 3 * H - 60, by: 'the owner on the hub', what: 'approved reading Axiom, Sentry, treemap for #6941' },
         { at: now - 3 * H, by: 'agentlab', what: 'in production: v3.183.5' },
         {
-          at: now - 2 * H,
+          at: now - 7800,
           by: 'agentlab',
           what: 'extended it by 2 h: still unsure about speeds up the treemap query for large repositories',
         },
-        { at: now - 1100, by: 'triage', what: 'TimeoutError: billing sync took over 30 s: noise. A batch job.' },
+        { at: now - 1680, by: 'the agent', what: 'opened the fix https://github.com/acme/shop/pull/6950' },
+        { at: now - 1100, by: 'triage', what: 'TimeoutError: billing sync took over 30 s: dismissed noise' },
       ],
     },
     {

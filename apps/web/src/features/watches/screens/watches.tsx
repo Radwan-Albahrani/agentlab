@@ -43,6 +43,7 @@ import {
   RowMenu,
   sayError,
   Stack,
+  Text,
   TextField,
   Wraps,
 } from '@agentlab/ui';
@@ -173,6 +174,7 @@ function WatchCard({ agent, w, onAnswer }: { agent: string; w: Watch; onAnswer: 
   const [detail, setDetail] = useState<Detail>({ kind: 'checks' });
   const [shown, setShown] = useState(false);
   const [all, setAll] = useState(false);
+  const [unfolded, setUnfolded] = useState<string[]>([]);
   const open = (d: Detail) => () => {
     setDetail(d);
     setShown(true);
@@ -262,16 +264,22 @@ function WatchCard({ agent, w, onAnswer }: { agent: string; w: Watch; onAnswer: 
       )}
       {activity.length > 0 && (
         <Group header="Activity">
-          {(all ? activity : activity.slice(0, ACTIVITY_SHOWN)).map((e) => (
-            <Row
+          {(all ? activity : activity.slice(0, ACTIVITY_SHOWN)).flatMap((e) => [
+            <ActivityRow
               key={e.key}
-              title={e.text}
-              value={e.time}
-              render={press(
-                open(e.kind === 'issue' ? { kind: 'issue', id: e.hit ?? '' } : { kind: 'entry', id: e.key }),
-              )}
-            />
-          ))}
+              e={e}
+              onPress={
+                e.kind === 'fold'
+                  ? () => {
+                      setUnfolded((was) => (was.includes(e.key) ? was.filter((k) => k !== e.key) : [...was, e.key]));
+                    }
+                  : open(e.kind === 'line' ? { kind: 'entry', id: e.key } : { kind: e.kind, id: e.id ?? '' })
+              }
+            />,
+            ...(unfolded.includes(e.key) ? (e.parts ?? []) : []).map((p) => (
+              <ActivityRow key={p.key} e={p} onPress={open({ kind: 'entry', id: p.key })} />
+            )),
+          ])}
           {activity.length > ACTIVITY_SHOWN && (
             <Row
               title={all ? 'Show fewer' : `Show all ${activity.length}`}
@@ -285,6 +293,37 @@ function WatchCard({ agent, w, onAnswer }: { agent: string; w: Watch; onAnswer: 
       )}
       <DetailSheet w={w} detail={detail} activity={activity} open={shown} onOpenChange={setShown} />
     </Stack>
+  );
+}
+
+// A milestone has a tile in its colour; a routine check is quiet, a plain icon and muted words. A fold of checks opens
+// the ones it stands for.
+function ActivityRow({ e, onPress }: { e: Entry; onPress: () => void }) {
+  return (
+    <Row
+      icon={
+        e.quiet ? (
+          <Text as="span" tone="muted">
+            <Icon name={e.icon} />
+          </Text>
+        ) : (
+          <GlyphTile icon={e.icon} tone={e.tone === 'idle' ? undefined : e.tone} />
+        )
+      }
+      title={
+        e.quiet ? (
+          <Text as="span" tone="muted" clamp>
+            {e.text}
+          </Text>
+        ) : (
+          e.text
+        )
+      }
+      detail={e.detail}
+      value={e.ago}
+      chevron={e.kind === 'fold'}
+      render={press(onPress)}
+    />
   );
 }
 
@@ -478,7 +517,10 @@ function DetailSheet({
 }) {
   const claim = detail.kind === 'claim' ? w.claims.find((c) => c.id === detail.id) : undefined;
   const hit = detail.kind === 'issue' ? w.hits.find((h) => h.id === detail.id) : undefined;
-  const entry = detail.kind === 'entry' ? activity.find((e) => e.key === detail.id) : undefined;
+  const entry =
+    detail.kind === 'entry'
+      ? activity.flatMap((e) => [e, ...(e.parts ?? [])]).find((e) => e.key === detail.id)
+      : undefined;
   const title = claim
     ? capitalize(claim.text)
     : hit
@@ -586,11 +628,11 @@ function EntryDetail({ w, e }: { w: Watch; e: Entry }) {
   return (
     <Group>
       <Row title="When" detail={exact(e.at)} />
-      <Row title={e.kind === 'check' ? 'What it said' : 'What happened'} detail={<Wraps>{e.text}</Wraps>} wrap />
+      <Row title={run ? 'What it said' : 'What happened'} detail={<Wraps>{e.text}</Wraps>} wrap />
       {run?.state === 'missed' && run.why && (
         <Row title="Why it didn’t come back" detail={<Wraps>{run.why}</Wraps>} wrap />
       )}
-      {e.kind === 'check' && w.checks.link && (
+      {run && w.checks.link && (
         <Row
           icon={<GlyphTile icon="eye" />}
           title="Open the check chat"
