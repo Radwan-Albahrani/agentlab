@@ -417,6 +417,23 @@ test('an upload into a thread is sent though Slack names no message for it', asy
   rmSync(w.dir, { recursive: true, force: true });
 });
 
+test('a raw Slack call Slack refuses answers with Slack\'s own reason, not "not sent"', async () => {
+  const [scriptedOpen] = scripted();
+  const refusal = { ok: false, error: 'channel_not_found' };
+  const w = world(async (ctx) => ({ ...(await scriptedOpen(ctx)), api: () => Promise.resolve(refusal) }));
+  secrets(w, 'home-slack', SLACK_SECRETS);
+  const actor = run(SLACK, w);
+  await actor.start();
+  const sent = await actor.send('leafy', {
+    op: 'slackApi',
+    conversation: 'D_COLLEAGUE',
+    method: 'chat.postMessage',
+    args: { text: 'hi' },
+  });
+  expect(sent).toMatchObject({ ts: null, refused: null, answer: refusal });
+  rmSync(w.dir, { recursive: true, force: true });
+});
+
 test("an upload's file swapped for a link while the transport sends it still sends what was checked", async () => {
   const [scriptedOpen, s] = scripted();
   const w = world(async (ctx) => {

@@ -559,8 +559,9 @@ export class ChannelActor {
     if (why) return refused(why);
     const t = this.transport;
     const sent = await writingAs(a.name, () => this.deliver(t, a, send));
-    // an upload that failed throws; one Slack took into a thread says no ts
-    const unsaid = QUIET.has(send.op) || send.op === 'upload';
+    // an upload that failed throws; one Slack took into a thread says no ts; a raw Slack call answers with Slack's own
+    // result, a refusal (channel_not_found) included, never "not sent"
+    const unsaid = QUIET.has(send.op) || send.op === 'upload' || send.op === 'slackApi';
     if (!sent.ts && !sent.refused && !unsaid) return refused(t.lastError() || 'not sent');
     if (sent.ts && WRITES_THREAD.has(send.op)) {
       const thread = sent.thread ?? threadOf(send) ?? sent.ts;

@@ -59,6 +59,11 @@ export interface RemoteSlackOptions {
   spool: string; // the companion's spool folder, as mounted here
 }
 
+export interface RemoteSlackIds {
+  botUser: () => string; // the bot's Slack user id, as Slack has it
+  dmOwner: () => string; // the owner's DM with the bot, as the companion holds ids
+}
+
 // One call through the channel: a read as a query, a write as a send; a refusal reads as Slack's own `ok: false`.
 async function call(o: RemoteSlackOptions, method: string, raw: Json, owner: boolean): Promise<Json> {
   const args = o.prefix ? (bare(raw, o.prefix) as Json) : raw;
@@ -121,8 +126,31 @@ const NO_RECEIVER: Receiver = {
   stop: () => Promise.resolve(),
 };
 
-export function remoteSlack(ctx: ChannelContext, o: RemoteSlackOptions, actsAsOwner: boolean): SlackTransport {
+// This transport never connects, so who the bot is and the owner's DM with it come from the channel's directory.
+class RemoteSlackTransport extends SlackTransport {
+  private readonly ids: RemoteSlackIds;
+
+  constructor(ctx: ChannelContext, opts: ConstructorParameters<typeof SlackTransport>[1], ids: RemoteSlackIds) {
+    super(ctx, opts);
+    this.ids = ids;
+  }
+
+  override botUser(): string {
+    return this.ids.botUser();
+  }
+
+  override dmOwner(): string {
+    return this.ids.dmOwner();
+  }
+}
+
+export function remoteSlack(
+  ctx: ChannelContext,
+  o: RemoteSlackOptions,
+  ids: RemoteSlackIds,
+  actsAsOwner: boolean,
+): SlackTransport {
   const client = new RemoteWebClient(o, false);
   const app = new App({ token: 'remote-bot', receiver: NO_RECEIVER, tokenVerificationEnabled: false });
-  return new SlackTransport(ctx, { client, user: actsAsOwner ? new RemoteWebClient(o, true) : null, app });
+  return new RemoteSlackTransport(ctx, { client, user: actsAsOwner ? new RemoteWebClient(o, true) : null, app }, ids);
 }
