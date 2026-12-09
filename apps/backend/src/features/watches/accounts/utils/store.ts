@@ -152,6 +152,34 @@ export function startFix(s: Store, id: string): void {
     .run();
 }
 
+// The most severe first, then the oldest.
+const bySeverity = (a: HitRow, b: HitRow) => Number(b.severe) - Number(a.severe) || a.first - b.first;
+
+// The hits no wake has taken and no report has counted yet, waiting for the next wake.
+export function queuedHits(s: Store, watchId: string): HitRow[] {
+  return hitsOf(s, watchId)
+    .filter((h) => !h.woken)
+    .sort(bySeverity);
+}
+
+// The hits a wake took and has not triaged yet.
+export function triageHits(s: Store, watchId: string): HitRow[] {
+  return hitsOf(s, watchId)
+    .filter((h) => h.fixState === 'triage')
+    .sort(bySeverity);
+}
+
+// A hit counted as reported because no wake was left: it waits for none.
+export function markReported(s: Store, id: string): void {
+  s.db.update(watchHits).set({ woken: true }).where(eq(watchHits.id, id)).run();
+}
+
+// The hit whose fix a hit shows: its own, or the fix PR that covers it with others.
+export function fixHolder(hits: HitRow[], hit: HitRow): HitRow {
+  const by = hit.fixContext?.coveredBy;
+  return (by && hits.find((h) => h.id === by)) || hit;
+}
+
 export function signinOf(s: Store, server: string) {
   const row = s.db.select().from(watchSignins).where(eq(watchSignins.server, server)).get();
   return row ? restoreSignin(row.state, row.context) : freshSignin();

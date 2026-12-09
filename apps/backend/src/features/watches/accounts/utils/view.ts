@@ -17,6 +17,7 @@ export async function viewOf(d: store.Store & { jobs: WatchJobs }, w: store.Watc
   const last = checks.at(-1);
   const seconds = (ms: number | null) => (ms === null ? null : ms / 1000);
   const config = w.config;
+  const hits = store.hitsOf(d, w.id);
   return {
     id: w.id,
     repo: w.repo,
@@ -57,33 +58,36 @@ export async function viewOf(d: store.Store & { jobs: WatchJobs }, w: store.Watc
       report: c.context.report,
     })),
     verdict: w.state === 'done' ? verdictFor(d, w) : '',
-    hits: store
-      .hitsOf(d, w.id)
-      .sort((a, b) => b.first - a.first)
-      .map((h) => ({
-        id: h.id,
-        claim: h.claim,
-        isNew: h.isNew,
-        title: h.title,
-        why: h.why,
-        severe: h.severe,
-        evidence: h.evidence,
-        models: h.models,
-        first: h.first,
-        last: h.last,
-        fix:
-          h.fixState && h.fixContext
-            ? {
-                state: h.fixState,
-                summary: h.fixContext.summary,
-                pr: h.fixContext.pr,
-                review: h.fixContext.review,
-                reviewUrl: h.fixContext.reviewUrl,
-                why: h.fixContext.why,
-                sha: h.fixContext.sha,
-              }
-            : null,
-      })),
+    hits: hits
+      .toSorted((a, b) => b.first - a.first)
+      .map((h) => {
+        // an issue covered by another's fix PR shows that fix (its state, PR and review) with its own summary
+        const fix = store.fixHolder(hits, h);
+        return {
+          id: h.id,
+          claim: h.claim,
+          isNew: h.isNew,
+          title: h.title,
+          why: h.why,
+          severe: h.severe,
+          evidence: h.evidence,
+          models: h.models,
+          first: h.first,
+          last: h.last,
+          fix:
+            fix.fixState && fix.fixContext && h.fixContext
+              ? {
+                  state: fix.fixState,
+                  summary: h.fixContext.summary,
+                  pr: fix.fixContext.pr,
+                  review: fix.fixContext.review,
+                  reviewUrl: fix.fixContext.reviewUrl,
+                  why: fix.fixContext.why,
+                  sha: fix.fixContext.sha,
+                }
+              : null,
+        };
+      }),
     checks: {
       thread: chat?.thread ?? '',
       model: chat?.model ?? '',

@@ -8,6 +8,7 @@ import { z } from 'zod';
 export const MAX_CLAIMS = 6;
 export const MAX_WATCH_FOR = 6;
 export const MAX_READS = 4; // connectors one claim's check reads
+export const MAX_ISSUES = 20; // issues one triage looks at; the rest wait for the next wake
 
 // Where a value is in a parsed answer: keys and list indexes, e.g. ["deployments", 0, "sha"].
 export const Path = z
@@ -90,6 +91,7 @@ export interface Plan {
 // One check's answer (T3 hands it back as the turn's output, validated against this schema): each claim judged, what
 // new broke, and a connector it couldn't reach.
 export const CheckOut = z.object({
+  filter: z.string().max(300).default(''), // how it kept to production: the environments and releases it counted
   claims: z
     .array(
       z.object({
@@ -124,10 +126,18 @@ export const Investigation = z.object({
   follow_up: z.string().max(500).default(''),
 });
 
-// triage.json, a wake's hand-over.
+// triage.json, a wake's hand-over: one verdict for each issue it was given, by the ref the prompt names it with.
 export const Triage = z.object({
-  verdict: z.enum(['ours', 'not_ours', 'noise']),
-  summary: z.string().min(1).max(2000), // what broke and why, in two or three sentences
+  issues: z
+    .array(
+      z.object({
+        ref: z.string().min(1).max(200),
+        verdict: z.enum(['ours', 'not_ours', 'noise']),
+        summary: z.string().min(1).max(2000), // what broke and why, in two or three sentences
+      }),
+    )
+    .min(1)
+    .max(MAX_ISSUES),
 });
 export type Triage = z.output<typeof Triage>;
 

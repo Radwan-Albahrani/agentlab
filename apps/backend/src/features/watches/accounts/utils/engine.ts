@@ -43,6 +43,7 @@ import {
   FixHandover,
   Handover,
   Investigation,
+  MAX_ISSUES,
   planSeen,
   Triage,
   type Ask,
@@ -660,6 +661,7 @@ export async function schedule(d: WatchDeps, id: string): Promise<void> {
     if (w.state === 'done' && !w.summary) await finish(d, id);
     return;
   }
+  await wakeForQueued(d, id);
   const late = w.context.windowOver; // a fix waits on the owner after the window: only GitHub is followed
   const releaseEvery = late ? 10 : w.context.merged ? (w.context.releasedAt ? 5 : 2) : 10;
   await d.jobs.every(releaseKey, releaseEvery * 60_000, 'watch-release', { watchId: id });
@@ -991,7 +993,7 @@ async function judged(d: WatchDeps, id: string, out: CheckOut): Promise<void> {
       else store.log(d, id, 'agentlab', `${x.server} didn’t answer: ${why(error)}`);
     }
   }
-  for (const hit of fresh) await fired(d, id, hit);
+  for (const hit of fresh) told(d, id, hit);
   await schedule(d, id);
 }
 
@@ -1026,33 +1028,47 @@ export function safeLink(ctx: Ctx, server: string, link: string): string {
   return own !== '' && domainOf(url.hostname) === own ? url.toString() : '';
 }
 
-// A new signature, or a claim that failed: a severe one is told at once; the first wakes the model while wakes are left,
-// the others are reported with no model (and so is one that fired while the watch was held on the owner).
-async function fired(d: WatchDeps, watchId: string, id: string): Promise<void> {
+// A new signature, or a claim that failed: a severe one is told at once, a claim failing always. It then waits for a
+// wake (wakeForQueued), whatever the watch is doing.
+function told(d: WatchDeps, watchId: string, id: string): void {
   const hit = store.hitRow(d, id);
   if (!hit) return;
   const w = must(d, watchId);
-  const said = chatHit(d, hit);
-  if (hit.severe) store.notify(d, watchId, 'severe', prompts.say.severe(w, said));
-  else if (hit.claim) store.notify(d, watchId, 'claim', prompts.say.reported(w, said)); // a claim failing is always said
-  const state = store.moveIf(d, watchId, { type: 'hit' });
-  if (state === 'hit' && w.state === 'watching') {
-    store.startFix(d, id);
-    await d.jobs.add('watch-wake', { watchId, hitId: id }, { id: `wake-${safeId(id)}` });
-  } else if (!hit.severe && !hit.claim) store.notify(d, watchId, 'hit', prompts.say.reported(w, said));
+  if (hit.severe) store.notify(d, watchId, 'severe', prompts.say.severe(w, chatHit(d, hit)));
+  else if (hit.claim) store.notify(d, watchId, 'claim', prompts.say.reported(w, chatHit(d, hit)));
 }
+
+// The issues that came while the watch could not look (a triage or fix ran, it was held or rolled back): once it is
+// watching, one wake takes up to MAX_ISSUES of them together; with no wake left they are reported with no model.
+async function wakeForQueued(d: WatchDeps, id: string): Promise<void> {
+  if (must(d, id).state !== 'watching') return;
+  const queued = store.queuedHits(d, id);
+  for (const hit of queued) {
+    if (store.moveIf(d, id, { type: 'hit' }) === 'hit') {
+      for (const taken of queued.slice(0, MAX_ISSUES)) store.startFix(d, taken.id);
+      await d.jobs.add('watch-wake', { watchId: id }, wakeJob(must(d, id)));
+      return;
+    }
+    store.markReported(d, hit.id);
+    if (!hit.severe && !hit.claim) store.notify(d, id, 'hit', prompts.say.reported(must(d, id), chatHit(d, hit)));
+  }
+}
+
+// One wake job per wake the watch has used.
+const wakeJob = (w: store.WatchRow) => ({ id: `wake-${w.id}-${w.context.wakes}` });
 
 // --- a wake: triage, then the fix ------------------------------------------------------------------------------------
 
+// A wake looks at every issue the watch took for it at once: one turn in the watch's chat, one verdict for each.
 export async function wake(
   d: WatchDeps,
-  data: { watchId: string; hitId: string; sent?: boolean; reminded?: boolean; since?: number },
+  data: { watchId: string; sent?: boolean; reminded?: boolean; since?: number },
   checkpoint: Checkpoint,
 ): Promise<void> {
   const w = must(d, data.watchId);
-  const hit = store.hitRow(d, data.hitId);
-  if (w.state !== 'hit' || hit?.fixState !== 'triage') return;
-  const file = join(folder(d, w.id), `triage-${Bun.hash(hit.id).toString(36)}.json`);
+  const hits = store.triageHits(d, w.id);
+  if (w.state !== 'hit' || !hits.length) return;
+  const file = join(folder(d, w.id), `triage-${w.context.wakes}.json`);
   let thread = w.thread;
   let since = data.since ?? d.ctx.now();
   if (!data.sent) {
@@ -1060,17 +1076,18 @@ export async function wake(
     if (held && held > d.ctx.now()) throw new Later(held * 1000);
     mkdirSync(folder(d, w.id), { recursive: true, mode: 0o700 });
     rmSync(file, { force: true });
-    const claim = hit.claim ? store.claimsOf(d, w.id).find((c) => c.spec.id === hit.claim)?.spec : undefined;
-    const prompt = prompts.wakePrompt({ watch: w, hit, claim: claim ?? null, handover: file });
-    const told = await tellStrongest(d, w, prompt);
-    if ('error' in told) throw new Error(`Could not wake the watch's chat: ${told.error}`);
-    thread = told.thread;
+    const claims = store.claimsOf(d, w.id);
+    const issues = hits.map((hit) => ({ hit, claim: claims.find((c) => c.spec.id === hit.claim)?.spec ?? null }));
+    const sent = await tellStrongest(d, w, prompts.wakePrompt({ watch: w, issues, handover: file }));
+    if ('error' in sent) throw new Error(`Could not wake the watch's chat: ${sent.error}`);
+    thread = sent.thread;
     since = d.ctx.now();
-    d.db
-      .update(watchHits)
-      .set({ models: { ...hit.models, triage: told.model } })
-      .where(eq(watchHits.id, hit.id))
-      .run();
+    for (const hit of hits)
+      d.db
+        .update(watchHits)
+        .set({ models: { ...hit.models, triage: sent.model } })
+        .where(eq(watchHits.id, hit.id))
+        .run();
     await checkpoint({ sent: true, since });
   }
   const got = await awaitFile(d, thread, file, {
@@ -1083,38 +1100,66 @@ export async function wake(
   });
   if (got === STOPPED) return;
   const parsed = Triage.safeParse(got);
-  if (!parsed.success) {
-    triageFailed(d, w.id, hit.id, got === 'late' ? 'triage ran past 10 minutes' : 'no triage handed over');
+  const said = new Map<string, Triage['issues'][number]>();
+  for (const issue of parsed.success ? parsed.data.issues : []) said.set(issue.ref, issue);
+  const refs = new Set(hits.map(prompts.issueRef));
+  // each ref once, and only the ones it was given
+  const valid = parsed.success && said.size === parsed.data.issues.length && [...said.keys()].every((r) => refs.has(r));
+  if (!valid) {
+    triageFailed(
+      d,
+      w.id,
+      got === 'late'
+        ? 'triage ran past 10 minutes'
+        : got
+          ? 'the triage did not match the issues'
+          : 'no triage handed over',
+    );
     await schedule(d, w.id);
     return;
   }
-  const t = parsed.data;
-  store.moveFixRow(d, hit.id, { type: 'verdict', verdict: t.verdict, summary: t.summary });
-  const state = store.move(d, w.id, { type: 'triaged', verdict: t.verdict });
+  const verdicts = hits.flatMap((hit) => {
+    const t = said.get(prompts.issueRef(hit));
+    return t ? [{ hit, t }] : [];
+  });
+  for (const hit of hits.filter((h) => !verdicts.some((v) => v.hit.id === h.id))) {
+    store.moveFixRow(d, hit.id, { type: 'failed', why: 'the triage gave no verdict for it' });
+    store.notify(d, w.id, 'hit', prompts.say.reported(w, chatHit(d, hit)));
+  }
+  const lead = verdicts.find((v) => v.t.verdict === 'ours')?.hit; // the most severe: its fix PR covers the other ours
+  const state = store.move(d, w.id, { type: 'triaged', verdict: lead ? 'ours' : 'not_ours' });
   // held on the owner meanwhile: where it goes on once they answer (its fix job is added then)
-  const next = state === 'needs_you' ? must(d, w.id).context.resumeTo : state;
-  const said = chatHit(d, hit);
-  if (t.verdict === 'noise') {
-    store.log(d, w.id, 'triage', `${hit.title}: noise. ${t.summary}`.slice(0, 300));
-  } else if (t.verdict === 'not_ours') {
-    store.notify(d, w.id, 'hit', prompts.say.notOurs(w, said, hubOf(d.ctx)));
-  } else if (next === 'fixing') {
-    store.notify(d, w.id, 'hit', prompts.say.ours(w, said));
-    if (state === 'fixing')
-      await d.jobs.add('watch-fix', { watchId: w.id, hitId: hit.id }, { id: `fix-${safeId(hit.id)}` });
-  } else {
-    store.moveFixRow(d, hit.id, { type: 'failed', why: `one fix per watch (${LIMITS.fixes}): reported only` });
-    store.notify(d, w.id, 'hit', prompts.say.reported(w, said));
+  const fixing = (state === 'needs_you' ? must(d, w.id).context.resumeTo : state) === 'fixing';
+  for (const { hit, t } of verdicts) {
+    const words = chatHit(d, hit);
+    if (t.verdict === 'ours' && fixing && lead && hit.id !== lead.id) {
+      store.moveFixRow(d, hit.id, { type: 'covered', by: lead.id, summary: t.summary });
+      store.notify(d, w.id, 'hit', prompts.say.ours(w, words));
+      continue;
+    }
+    store.moveFixRow(d, hit.id, { type: 'verdict', verdict: t.verdict, summary: t.summary });
+    if (t.verdict === 'noise') {
+      store.log(d, w.id, 'triage', `${hit.title}: noise. ${t.summary}`.slice(0, 300));
+    } else if (t.verdict === 'not_ours') {
+      store.notify(d, w.id, 'hit', prompts.say.notOurs(w, words, hubOf(d.ctx)));
+    } else if (fixing) {
+      store.notify(d, w.id, 'hit', prompts.say.ours(w, words));
+      if (state === 'fixing')
+        await d.jobs.add('watch-fix', { watchId: w.id, hitId: hit.id }, { id: `fix-${safeId(hit.id)}` });
+    } else {
+      store.moveFixRow(d, hit.id, { type: 'failed', why: `one fix per watch (${LIMITS.fixes}): reported only` });
+      store.notify(d, w.id, 'hit', prompts.say.reported(w, words));
+    }
   }
   await schedule(d, w.id);
 }
 
-// A triage that did not come back: reported with no model, and the watch goes on.
-function triageFailed(d: store.Store, watchId: string, hitId: string, detail: string): void {
-  const hit = store.hitRow(d, hitId);
-  if (hit?.fixState === 'triage') store.moveFixRow(d, hitId, { type: 'failed', why: detail });
+// A triage that did not come back: its issues are reported with no model, and the watch goes on.
+function triageFailed(d: store.Store, watchId: string, detail: string): void {
+  const hits = store.triageHits(d, watchId);
+  for (const hit of hits) store.moveFixRow(d, hit.id, { type: 'failed', why: detail });
   store.moveIf(d, watchId, { type: 'triaged', verdict: 'noise' });
-  if (hit) store.notify(d, watchId, 'hit', prompts.say.reported(must(d, watchId), chatHit(d, hit)));
+  for (const hit of hits) store.notify(d, watchId, 'hit', prompts.say.reported(must(d, watchId), chatHit(d, hit)));
 }
 
 function fixFailed(d: store.Store, w: store.WatchRow, hitId: string, detail: string): void {
@@ -1170,7 +1215,11 @@ export async function fix(
       const held = await d.pausedUntil();
       if (held && held > d.ctx.now()) throw new Later(held * 1000);
       rmSync(file, { force: true });
-      const prompt = prompts.fixPrompt({ watch: w, hit, summary: hit.fixContext?.summary ?? '', handover: file });
+      const also = store
+        .hitsOf(d, w.id)
+        .filter((h) => h.fixContext?.coveredBy === hit?.id)
+        .map((h) => ({ title: h.title, summary: h.fixContext?.summary ?? '', url: h.evidence[0]?.url ?? '' }));
+      const prompt = prompts.fixPrompt({ watch: w, hit, summary: hit.fixContext?.summary ?? '', also, handover: file });
       const told = await tellStrongest(d, w, prompt);
       if ('error' in told) {
         fixFailed(d, w, hit.id, `T3 did not take the fix: ${told.error}`);
@@ -1430,15 +1479,16 @@ export function verdictFor(d: store.Store, w: store.WatchRow) {
 export function summaryFacts(d: store.Store, w: store.WatchRow): prompts.Summary {
   const hours = w.context.releasedAt ? Math.round(((w.context.endsAt - w.context.releasedAt) / 3600) * 10) / 10 : 0;
   const claims = store.claimsOf(d, w.id).map((c) => ({ text: c.spec.text, state: c.state, detail: c.context.detail }));
-  const broke = store
-    .hitsOf(d, w.id)
+  const hits = store.hitsOf(d, w.id);
+  const broke = hits
     .filter((h) => !h.claim)
     .map((h) => {
-      const c = h.fixContext;
+      const holder = store.fixHolder(hits, h); // a hit covered by another's fix PR tells that PR's outcome
+      const c = holder.fixContext;
       const outcome =
-        h.fixState === 'merged'
+        holder.fixState === 'merged'
           ? `fixed by ${c?.pr ? prLink(c.pr) : 'its PR'}`
-          : h.fixState === 'waiting_owner'
+          : holder.fixState === 'waiting_owner'
             ? `fix waiting for you${c?.pr ? `: ${prLink(c.pr)}` : ''}`
             : c?.verdict === 'not_ours'
               ? 'not this PR'
@@ -1519,7 +1569,7 @@ export async function jobFailed(
   const detail = error.slice(0, 300);
   switch (name) {
     case 'watch-wake':
-      triageFailed(d, w.id, hitId, `triage failed: ${detail}`);
+      triageFailed(d, w.id, `triage failed: ${detail}`);
       break;
     case 'watch-fix':
       fixFailed(d, w, hitId, detail);
@@ -1661,9 +1711,9 @@ async function retryStep(d: WatchDeps, id: string): Promise<void> {
   else if (w.state === 'validating')
     await d.jobs.add('watch-validate', { watchId: id }, { id: `validate-${id}-${Date.now()}` });
   // a triage or fix the hold cut short (its job ended, or failed out of tries) runs again where it was
+  if (w.state === 'hit' && store.triageHits(d, id).length)
+    await d.jobs.add('watch-wake', { watchId: id }, { ...wakeJob(w), fresh: true });
   for (const hit of store.hitsOf(d, id)) {
-    if (w.state === 'hit' && hit.fixState === 'triage')
-      await d.jobs.add('watch-wake', { watchId: id, hitId: hit.id }, { id: `wake-${safeId(hit.id)}`, fresh: true });
     if (w.state === 'fixing' && (hit.fixState === 'drafting' || hit.fixState === 'pr_open'))
       await d.jobs.add('watch-fix', { watchId: id, hitId: hit.id }, { id: `fix-${safeId(hit.id)}`, fresh: true });
   }

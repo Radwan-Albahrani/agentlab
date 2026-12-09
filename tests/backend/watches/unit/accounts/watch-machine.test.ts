@@ -88,7 +88,6 @@ const MATRIX: [WatchState, Partial<WatchContext>, Partial<Record<WatchEvent['typ
     RELEASED,
     {
       triaged: 'watching',
-      hit: 'hit',
       window_over: 'hit',
       extend: 'hit',
       rolled_back: 'hit',
@@ -101,7 +100,6 @@ const MATRIX: [WatchState, Partial<WatchContext>, Partial<Record<WatchEvent['typ
     RELEASED,
     {
       fix_over: 'watching',
-      hit: 'fixing',
       window_over: 'fixing',
       extend: 'fixing',
       rolled_back: 'fixing',

@@ -15,6 +15,7 @@ const PR = { repo: 'acme/api', number: 131, url: 'https://github.com/acme/api/pu
 
 const EVENTS: FixEvent[] = [
   { type: 'verdict', verdict: 'ours', summary: 'the retry loop drops the idempotency key' },
+  { type: 'covered', by: 'w1/broke/a', summary: 'the same retry bug' },
   { type: 'pr_opened', pr: PR, sha: 'f00d' },
   { type: 'reviewed', verdict: 'approve', url: 'https://github.com/acme/api/pull/131#review', sha: 'beef' },
   { type: 'review_skipped', why: 'no companion with a GitHub App' },
@@ -33,7 +34,7 @@ const EVENTS: FixEvent[] = [
 const STOP = { stopped: 'dismissed' } as const;
 
 const MATRIX: [FixState, Partial<Record<FixEvent['type'], FixState>>][] = [
-  ['triage', { verdict: 'drafting', failed: 'failed', ...STOP }],
+  ['triage', { verdict: 'drafting', covered: 'dismissed', failed: 'failed', ...STOP }],
   ['drafting', { pr_opened: 'pr_open', failed: 'failed', ...STOP }],
   ['pr_open', { reviewed: 'reviewed', review_skipped: 'reviewed', failed: 'failed', ...STOP }],
   ['reviewed', { offered: 'waiting_owner', ...STOP }],
@@ -82,6 +83,12 @@ describe('the fix machine', () => {
     const noise = moveFix(freshFix(), { type: 'verdict', verdict: 'noise', summary: 'deploy chatter' });
     expect([fixState(noise), noise.context.verdict]).toEqual(['dismissed', 'noise']);
     expect(fixState(moveFix(freshFix(), { type: 'verdict', verdict: 'not_ours', summary: '' }))).toBe('dismissed');
+    const covered = moveFix(freshFix(), { type: 'covered', by: 'w1/broke/a', summary: 'the same retry bug' });
+    expect([fixState(covered), covered.context.verdict, covered.context.coveredBy]).toEqual([
+      'dismissed',
+      'ours',
+      'w1/broke/a',
+    ]);
     const back = moveFix(at('merge_running'), { type: 'merge_failed', why: 'CI is failing' });
     expect([fixState(back), back.context.why]).toEqual(['waiting_owner', 'CI is failing']);
   });

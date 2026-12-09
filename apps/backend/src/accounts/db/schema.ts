@@ -99,8 +99,8 @@ export const watchChecks = sqliteTable(
   (t) => [index('watch_checks_watch').on(t.watchId)],
 );
 
-// A claim a check saw not working, or something new it saw break: it wakes the model once, later checks update it;
-// its fix machine (watch/fix-machine.ts) once a wake took it.
+// A claim a check saw not working, or something new it saw break: a wake triages it with the others waiting, later
+// checks update it; its fix machine (watch/fix-machine.ts) once a wake took it.
 export const watchHits = sqliteTable(
   'watch_hits',
   {
@@ -116,7 +116,7 @@ export const watchHits = sqliteTable(
     evidence: text('evidence', { mode: 'json' }).$type<Evidence[]>().notNull().default([]),
     first: real('first').notNull(),
     last: real('last').notNull(),
-    woken: integer('woken', { mode: 'boolean' }).notNull().default(false),
+    woken: integer('woken', { mode: 'boolean' }).notNull().default(false), // a wake took it, or it was reported with none left
     models: text('models', { mode: 'json' })
       .$type<{ triage: string; fix: string }>()
       .notNull()
