@@ -33,7 +33,7 @@ import type { Pick } from '@agentlab/platform/review/triage';
 import { Context, Duration, Effect, Layer } from 'effect';
 import * as cli from './cli.ts';
 import { turnOf, type Turn } from './ended.ts';
-import { failure, NotSettled, T3Refused, T3Unreachable } from './errors.ts';
+import { failure, NotSettled, T3Refused, T3Unreachable, WorktreeNotRemoved } from './errors.ts';
 import { addProject, notice, startInProject, type ProjectChat } from './host.ts';
 import { defaultSelection, modelArgs, modelId, type Model } from './models.ts';
 import { op } from './op.ts';
@@ -130,7 +130,7 @@ export interface T3Client extends T3Reads {
     primer: string,
   ): Effect.Effect<{ thread: string; model: string }, T3Unreachable | T3Refused>;
   // drops the worktrees of the chat and the chats it started, keeping nothing: what it did
-  release(thread: string): Effect.Effect<string, T3Unreachable | T3Refused>;
+  release(thread: string): Effect.Effect<string, T3Unreachable | T3Refused | WorktreeNotRemoved>;
   limited: Effect.Effect<Limited[], T3Unreachable>; // the chats a usage limit stopped
   // why each stopped run needs no nudge
   settledRuns(runs: readonly string[]): Effect.Effect<Record<string, string>, T3Unreachable>;
@@ -360,6 +360,10 @@ export function client(c: Config): T3Client {
           timeoutMs: 1_800_000,
         }),
       );
+      if (done.code !== 0) {
+        const error = done.stderr.trim().slice(-300) || done.stdout.trim().slice(-300) || `exit ${done.code}`;
+        return yield* Effect.fail(WorktreeNotRemoved.of(`${there.join(', ')}: ${error}`));
+      }
       return done.stdout.trim().split('\n').at(-1) || done.stderr.trim().slice(-300);
     });
 

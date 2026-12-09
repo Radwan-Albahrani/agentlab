@@ -28,6 +28,12 @@ export const T3Errors = defineErrorCatalog('t3', {
     why: 'T3 took the stop, but its database still shows the chat or a chat it started running',
     fix: 'Stop it again, or stop it in T3 itself.',
   },
+  WORKTREE_NOT_REMOVED: {
+    message: 'A worktree was not removed',
+    status: 500,
+    why: 'agent-worktree-remove failed, so the worktree is still on disk',
+    fix: 'Nothing to do: the job tries again. If it lasts, remove the worktree by hand in the agent.',
+  },
   NO_DEVICE: {
     message: 'No such device',
     status: 404,
@@ -74,13 +80,20 @@ export class NotSettled extends Data.TaggedError('NotSettled')<Said> {
   }
 }
 
+// agent-worktree-remove failed: `why` names the worktrees and the command's own error.
+export class WorktreeNotRemoved extends Data.TaggedError('WorktreeNotRemoved')<Said> {
+  static of(why: string) {
+    return new WorktreeNotRemoved({ why, message: why, cause: explained('WORKTREE_NOT_REMOVED', why) });
+  }
+}
+
 export class NoDevice extends Data.TaggedError('NoDevice')<Said> {
   static of(why: string) {
     return new NoDevice({ why, message: why, cause: explained('NO_DEVICE', why) });
   }
 }
 
-export type T3Error = T3Unreachable | T3Refused | ChatGone | NotSettled | NoDevice;
+export type T3Error = T3Unreachable | T3Refused | ChatGone | NotSettled | WorktreeNotRemoved | NoDevice;
 
 // A failed call's words: a socket that dropped, a server that is down or a timeout is T3 unreachable; anything else
 // is T3's refusal.
