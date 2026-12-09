@@ -1,5 +1,11 @@
-import type { SettingField } from '@agentlab/core/hub-companions';
-import { guessSlack, summaryOf } from '../../../../apps/web/src/features/companions/utils/settings';
+import type { Companion, SettingField } from '@agentlab/core/hub-companions';
+import {
+  guessSlack,
+  reviewsField,
+  reviewsOff,
+  summaryOf,
+  visible,
+} from '../../../../apps/web/src/features/companions/utils/settings';
 import { whoByChannel } from '../../../../apps/web/src/features/companions/utils/who';
 
 const people = [
@@ -51,6 +57,22 @@ const requests: SettingField = {
   source: 'channels',
   value: 'C1',
 };
+
+describe('the Reviews switch', () => {
+  const field: SettingField = { key: 'reviews', label: 'Reviews', type: 'bool', value: false };
+  const of = (...settings: SettingField[]) => ({ settings }) as Companion;
+
+  it('is off only when the companion says so; one without the switch has reviews on', () => {
+    expect(reviewsOff(of(field))).toBe(true);
+    expect(reviewsOff(of({ ...field, value: true }))).toBe(false);
+    expect(reviewsOff(of(mode))).toBe(false);
+    expect(reviewsField(of(mode))).toBeUndefined();
+  });
+
+  it('is not one of the settings pages fields: the companion page has it', () => {
+    expect(visible(of(mode, field), {}).map((f) => f.key)).toEqual(['mode']);
+  });
+});
 
 describe('who can use it, by chat app', () => {
   it("tells apps apart by the hub's app_of, not by their ids", () => {

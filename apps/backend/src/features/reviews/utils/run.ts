@@ -15,9 +15,10 @@ import { finished } from './card.ts';
 import { finish, wrapUp } from './finish.ts';
 import { config, COMP, log, save, state } from './host.ts';
 import { joinBatch } from './join.ts';
-import { openChat, StartFailedError } from './open.ts';
+import { OFF } from './lookup.ts';
+import { openChat, ReviewsOffError, StartFailedError } from './open.ts';
 import { publishing } from './posted.ts';
-import { batchIdOf, dataOf, enqueue, jobIdFor, jobState, onQueue } from './queue.ts';
+import { batchIdOf, dataOf, enqueue, jobIdFor, jobState, onQueue, reviewsQueue } from './queue.ts';
 import type { Queued } from './read.ts';
 import { held, working } from './slots.ts';
 
@@ -47,6 +48,27 @@ async function later_(job: Job, seconds: number, why: string): Promise<never> {
   throw new Error(why);
 }
 
+// The Reviews switch is off: a review not started ends stopped, and whoever asked for it hears so (finish).
+async function declined(e: ReviewEntry): Promise<string> {
+  await finish(e, 'stopped', OFF);
+  return 'stopped';
+}
+
+// The Reviews switch went off with reviews still queued: each one not started ends at once, its job gone, rather than
+// when its turn in the queue comes. One whose job is starting now ends itself in `runReview`.
+export async function declineQueued(): Promise<void> {
+  if (config.reviewsOn()) return;
+  for (const e of run()) {
+    if (!REVIEW.is(e.state, 'queued') || e.task) continue;
+    if (onQueue() && e.job) {
+      const job = await reviewsQueue().getJob(e.job);
+      if (job && (await job.isActive())) continue;
+      await job?.remove();
+    }
+    await declined(e);
+  }
+}
+
 // The review job: open the chat (or follow the one a run before this opened), then hold the slot until the review
 // ended. Inline (tests) it returns once the chat is open: the pass follows it either way.
 export async function runReview(data: z.output<typeof ReviewData>, job: Job, cancelled: AbortSignal): Promise<string> {
@@ -56,6 +78,7 @@ export async function runReview(data: z.output<typeof ReviewData>, job: Job, can
   if (!data.task) {
     let e = entryOf(id);
     if (!e || verdictOf(e)) e = await joinBatch(item, id); // retried after it failed, or its batch ended
+    if (!config.reviewsOn()) return declined(e);
     if (!(await t3.agentUp())) await later_(job, AGENT_WAIT, 'the agent is restarting');
     // a slot of the queue is not enough: reviews working (or held, and first in line) fill "Reviews at a time" too
     if (onQueue() && working().length + held().length >= config.reviewSlots())
@@ -64,6 +87,7 @@ export async function runReview(data: z.output<typeof ReviewData>, job: Job, can
       const k = await openChat(item, e, id);
       await job.updateData({ ...data, task: k });
     } catch (error) {
+      if (error instanceof ReviewsOffError) return declined(e);
       const why = errorText(error);
       const last = !passing(error) || job.attemptsMade + 1 >= (job.opts.attempts ?? 1);
       if (!last) {

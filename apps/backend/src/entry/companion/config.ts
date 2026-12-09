@@ -155,6 +155,14 @@ export const SCHEMA: Field[] = [
     group: 'who',
   },
   {
+    key: 'reviews',
+    label: 'Reviews',
+    type: 'bool',
+    default: true,
+    help: `Off: ${NAME} starts no review for anyone and answers that reviews are turned off. Reviews already running finish.`,
+    group: 'reviews',
+  },
+  {
     key: 'review_requests',
     label: 'Who can ask for reviews',
     type: 'choice',
@@ -457,6 +465,11 @@ export function publishChannel(): string {
 
 export function evidenceRepo(): string {
   return text('qa_evidence_repo');
+}
+
+// The Reviews switch (hub setting, applies live): off, no review is started.
+export function reviewsOn(): boolean {
+  return setting('reviews') !== false;
 }
 
 // How many reviews run at once (hub setting, applies live: the reviews queue's global concurrency).

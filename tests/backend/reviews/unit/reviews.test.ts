@@ -1897,6 +1897,92 @@ function said(text: string): boolean {
   return bot.messages.some((m) => JSON.stringify(m).includes(text));
 }
 
+describe('the Reviews switch', () => {
+  const OFF = 'Reviews are turned off right now.';
+
+  test('off: a link gets the reply in its thread and no review starts', async () => {
+    setSettings({ reviews: false });
+    await receive(
+      route,
+      { channel: 'C1', ts: '80.1', user: OWNER, text: `<@BCOMPANION> review https://github.com/${REPO}/pull/5922` },
+      true,
+    );
+    await poll();
+    expect([messages().at(-1)?.['text'], threadOf(messages().at(-1))]).toEqual([OFF, '80.1']);
+    expect(messages()).toHaveLength(1);
+    expect(batchPrs()).toEqual([]);
+    expect(Object.values(state.tasks)).toEqual([]);
+    expect(await reviews.request(REPO, 5922)).toBe(OFF); // the hub and a hand-over hear it too
+    expect(held()).toEqual([]);
+  });
+
+  test('off: a colleague queued but not started is stopped and told once; the running one finishes', async () => {
+    setSettings({ review_slots: '1' });
+    const running = await started(5922);
+    const first = batchPrs().find((e) => e.id === `${REPO}#5922`);
+    await receive(route, colleagueDm('81.1', `https://github.com/${REPO}/pull/5923`), false);
+    expect(held()).toEqual([5923]);
+    setSettings({ reviews: false });
+    await poll();
+    q.held.length = 0; // the queue's job is removed with the entry
+    await poll();
+    const waiting = batchPrs().find((e) => e.id === `${REPO}#5923`);
+    expect([waiting?.state, waiting?.detail]).toEqual(['stopped', OFF]);
+    const theirs = messages().filter((m) => m['channel'] === 'D_ALEXBOT');
+    expect(theirs).toHaveLength(2);
+    expect(blockText(theirs[0])).toContain('On it');
+    expect(blockText(theirs[1])).toBe(OFF);
+    expect(machine.running(running)).toBe(true);
+    await finish(running, CLEAN);
+    expect(first?.state).toBe('approved');
+    expect(messages().filter((m) => m['channel'] === 'D_ALEXBOT')).toHaveLength(2);
+  });
+
+  test('off: a review being sized when it goes off does not start its chat', async () => {
+    spyOn(t3, 'models').mockResolvedValue(claudeView());
+    spyOn(t3, 'triage').mockImplementation(() => {
+      setSettings({ reviews: false });
+      return Promise.resolve({ ok: true, text: 'standard', error: '' });
+    });
+    expect(await reviews.request(REPO, 5922)).toBe('');
+    const e = batchPrs().at(0); // the batch ends with it
+    await poll();
+    expect(told).toEqual([]);
+    expect([e?.state, e?.detail]).toEqual(['stopped', OFF]);
+  });
+
+  test('a stack whose review ends while off starts no next one', async () => {
+    setSettings({ review_slots: '3' });
+    const a = await started(5922);
+    state.review_stacks = [
+      {
+        id: `${REPO}/stack/5923`,
+        repo: REPO,
+        number: 5923,
+        state: 'reviewing',
+        origin: { channel: 'C1', thread_ts: '82.1', trigger_ts: '82.1', via: 'chat' },
+        current: `${REPO}#5922`,
+        seen: [5922],
+        size: 2,
+        started: '2026-01-01T00:00:00Z',
+      },
+    ];
+    setSettings({ reviews: false });
+    await finish(a, CLEAN);
+    expect(state.review_stacks).toEqual([]);
+    expect(held()).toEqual([]);
+    expect(said('The pull requests not reviewed yet were left.')).toBe(true);
+  });
+
+  test('on again: a review is asked for and starts, with no restart', async () => {
+    setSettings({ reviews: false });
+    expect(await reviews.request(REPO, 5922)).toBe(OFF);
+    setSettings({ reviews: true });
+    const t = await started(5922);
+    expect(machine.running(t)).toBe(true);
+  });
+});
+
 describe('stacks', () => {
   test('a stack link reviews its open prs one at a time from the bottom', async () => {
     setSettings({ review_slots: '3' });

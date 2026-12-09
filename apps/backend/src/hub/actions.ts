@@ -124,6 +124,8 @@ export async function companion(h: Hub, ctx: Ctx, name: string, what: string, b:
     case 'review': {
       const pr = db.pull(str(b['pr']));
       if (!pr) throw new Refusal('That pull request is not in the list any more; refresh it.');
+      if (h.companions.settings(name).some(([f, value]) => f.key === 'reviews' && value === false))
+        throw new Refusal('Reviews are turned off right now.');
       await ask({ type: 'review', repo: str(pr['repo']), number: Number(pr['number']) });
       return `Reviewing #${str(pr['number'])}. ${nice} posts the result on the pull request.`;
     }

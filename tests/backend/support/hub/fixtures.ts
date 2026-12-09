@@ -635,6 +635,14 @@ function companion(root: string): void {
     },
     { key: 'access', label: 'People', type: 'people', when: { mode: ['review'] }, default: [], group: 'who' },
     {
+      key: 'reviews',
+      label: 'Reviews',
+      type: 'bool',
+      default: true,
+      help: 'Off: Scout starts no review for anyone and answers that reviews are turned off. Reviews already running finish.',
+      group: 'reviews',
+    },
+    {
       key: 'review_slots',
       label: 'Reviews at a time',
       type: 'choice',

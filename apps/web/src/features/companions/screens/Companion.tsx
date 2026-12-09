@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Navigate, useLocation, useNavigate, useParams } from 'react-router';
 import { useCompanion } from '../../../shared/api/queries';
 import type { Companion as Data } from '@agentlab/core/hub-companions';
@@ -14,6 +14,7 @@ import {
   QuickActions,
   Screen,
   StatusPart,
+  SwitchRow,
   Count,
   EmptyState,
   Group,
@@ -35,6 +36,7 @@ import {
   SettingsList,
   settingsTitle,
 } from './companionSettings';
+import { reviewsField, reviewsOff } from '../utils/settings';
 import { historyKinds, Polls, Sent, TaskHistory, Work, WorkingRows } from '../../tasks';
 import { PullRequests } from '../../reviews';
 import { RoutingPage } from '../../routing-rules';
@@ -128,7 +130,7 @@ function StateLine({ d, restarting }: { d: Data; restarting: 'restarting' | 'dow
       ? d.seen
         ? `last seen ${ago(d.seen, now)}`
         : ''
-      : `${working} working${d.needsYou ? ` · ${d.needsYou} ${d.needsYou === 1 ? 'needs' : 'need'} you` : ''}`;
+      : `${working} working${d.needsYou ? ` · ${d.needsYou} ${d.needsYou === 1 ? 'needs' : 'need'} you` : ''}${d.mine && reviewsOff(d) ? ' · Reviews off' : ''}`;
   return (
     <>
       <Status tone={tone} live={d.state === 'live'}>
@@ -136,6 +138,31 @@ function StateLine({ d, restarting }: { d: Data; restarting: 'restarting' | 'dow
       </Status>
       {rest && <StatusPart>{rest}</StatusPart>}
     </>
+  );
+}
+
+/** The Reviews switch, saved at once: off, it starts no review for anyone and says reviews are turned off. */
+function ReviewsSwitch({ d }: { d: Data }) {
+  const act = useAct();
+  const field = reviewsField(d);
+  const [asked, setAsked] = useState<{ was: boolean; on: boolean } | null>(null);
+  if (!field) return null;
+  const saved = field.value !== false;
+  const on = asked?.was === saved ? asked.on : saved;
+  return (
+    <Group header="Reviews" footer={field.help}>
+      <SwitchRow
+        title="Reviews"
+        detail={on ? 'Taking review requests' : 'Off: reviews are turned off right now'}
+        checked={on}
+        onCheckedChange={(next) => {
+          setAsked({ was: saved, on: next });
+          void act(`/api/companions/${d.name}/settings`, { key: field.key, value: next }).then((ok) => {
+            if (!ok) setAsked(null);
+          });
+        }}
+      />
+    </Group>
   );
 }
 
@@ -235,6 +262,7 @@ function Overview({ d }: { d: Data }) {
       {d.mine ? (
         <>
           <Work d={d} />
+          <ReviewsSwitch d={d} />
           <Group header="History">
             {historyKinds(d).map((k) => (
               <Row
