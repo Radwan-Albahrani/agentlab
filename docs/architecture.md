@@ -1023,7 +1023,13 @@ Windows has to start WSL and notice when it freezes, so with `[cluster] wsl_auto
 `host/wsl/*.ps1` with the `[wsl]` settings on top into `C:\ProgramData\agentlab` (the system drive: there the moment
 Windows boots); `--dry-run` prints each script's diff. Registering them to run at boot whether anyone signs in (S4U,
 highest) needs Windows admin, so the first apply runs from a WSL terminal opened as administrator; without it they
-fall back to starting at sign-in, and doctor says so.
+fall back to starting at sign-in, and doctor says so. The folder takes writes from Administrators and SYSTEM only, and
+WSL has admin rights only when the elevated boot task started it. An apply from a WSL without them keeps going: it
+cannot write the scripts, so the tasks keep running the ones they have, and apply and doctor (`wsl-scripts`) say the
+scripts are out of date and how to fix it: restart WSL through the boot task (`wsl --shutdown`, the elevated task starts
+it again) and apply once more, or apply from a WSL terminal opened as administrator. The folder is never opened to the
+Windows user (Modify for non-admin writes): the boot task runs these scripts elevated, so whoever can edit them could
+take admin rights.
 
 | Task                | What                                                                                                                                                                                                                                                                                                                                            |
 | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
