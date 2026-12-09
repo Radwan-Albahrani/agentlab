@@ -11,7 +11,7 @@ import type { Workers } from '../entry/docket/queue.ts';
 import { unreached, type LinksApi } from '../features/agent-link/index.ts';
 import type { LinearSyncService } from '../features/linear-sync/index.ts';
 import { registerRoutes, type RouteDeps } from './routes.ts';
-import { log } from './history.ts';
+import { log } from '../features/issues/index.ts';
 import { callMissed, callSent, mergeOkRan, stuckRan } from '../features/runs/docket/index.ts';
 
 // `feed`: what changed, for the hub alone (the listener the hub reaches; never the published port's).

@@ -3,14 +3,20 @@ import { writeSecret } from '@agentlab/platform/files';
 import { ROLE_TYPE, STATUS_ROLES, type BoardKind, type StatusRole } from '@agentlab/core/docket-model';
 import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { boardFor, findBoard, type BoardRow, type PersonWho } from '../../../docket/access.ts';
 import { DocketError, type Ctx } from '../../../entry/docket/ctx.ts';
-import type { LinearPerson } from '../../../docket/db/schema.ts';
-import { createBoard, setStatuses, statusesOf } from '../../boards/index.ts';
+import {
+  LINEAR_OFF,
+  boardFor,
+  createBoard,
+  saveSettings,
+  setStatuses,
+  type BoardRow,
+  type LinearPerson,
+  type PersonWho,
+} from '../../boards/index.ts';
 import type { LinearTeam } from '../linear.client.ts';
 import { linearTrouble } from './linear-parse.ts';
 import { pull } from './pull.ts';
-import { LINEAR_OFF, saveSettings } from '../../../docket/db/linear.ts';
 import { REPAIR_VERSION } from './store.ts';
 import { apiFor, fresh, keyOf, keyPath, type LinearDeps } from './deps.ts';
 import { typeOf } from './states.ts';
@@ -97,7 +103,7 @@ function freeKey(ctx: Ctx, team: string): string {
   const base = /^[A-Z][A-Z0-9]{0,7}$/.test(team) ? team : 'LIN';
   for (let n = 1; ; n++) {
     const key = n === 1 ? base : `${base}${n}`;
-    if (!findBoard(ctx, key)) return key;
+    if (!ctx.boards.find(key)) return key;
   }
 }
 
@@ -178,7 +184,7 @@ export async function importStates(ctx: Ctx, deps: LinearDeps, who: PersonWho, r
       taken.add(rows.length - 1);
     }
   }
-  const current = statusesOf(ctx, board.id);
+  const current = ctx.boards.statuses(board.id);
   setStatuses(
     ctx,
     who,

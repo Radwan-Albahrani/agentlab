@@ -2,7 +2,7 @@
 import { and, asc, count, desc, eq, inArray, sql } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
 import { Docket } from '../../../entry/docket/base.ts';
-import { runRequests, runView } from '../../../docket/db/schema.ts';
+import { runRequests, runView } from './schema.ts';
 import { toColumns, toRun, type RunRow } from './utils/rows.ts';
 
 export type RequestRow = typeof runRequests.$inferSelect;

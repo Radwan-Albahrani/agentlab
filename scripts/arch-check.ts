@@ -34,7 +34,7 @@ export const ENTRIES: Record<string, string[]> = {
   hub: words(
     'people display secrets agents companions channels chats pairing routing-rules inbox push alerts overview jobs stacks storage cleanup deploys computers',
   ),
-  docket: words('people boards issues comments files linear agent-link runs mentions companions inbox docket-mcp'),
+  docket: words('people boards issues comments files linear-sync agent-link runs mentions companions inbox docket-mcp'),
   accounts: words(
     'agent-settings agents sign-ins models connectors code-index workspace pairing chats waits runs mentions reviews watches agent-link docket-mcp companions channels github',
   ),

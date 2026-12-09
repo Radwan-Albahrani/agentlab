@@ -1,11 +1,9 @@
 // Whether an issue is closed, and which open issues block it.
 import { isClosedType } from '@agentlab/core/docket-model';
 import { and, eq, inArray } from 'drizzle-orm';
-import type { IssueRow } from '../../../../docket/access.ts';
 import type { Ctx } from '../../../../entry/docket/ctx.ts';
-import { boards, issueLinear, issues, relations } from '../../../../docket/db/schema.ts';
-import { identifier } from '../../../../docket/inbox.ts';
-import { statusById, statusLookup, type StatusOf } from '../../../boards/index.ts';
+import { boards, type StatusOf } from '../../../boards/index.ts';
+import { identifier, issueLinear, issues, relations, type IssueRow } from '../../../issues/index.ts';
 
 const LINEAR_CLOSED = new Set(['completed', 'canceled', 'duplicate']);
 
@@ -13,7 +11,7 @@ const LINEAR_CLOSED = new Set(['completed', 'canceled', 'duplicate']);
 export function closed(
   ctx: Ctx,
   issue: Pick<IssueRow, 'board' | 'status'>,
-  statusOf: StatusOf = (board, id) => statusById(ctx, board, id),
+  statusOf: StatusOf = (board, id) => ctx.boards.status(board, id),
 ): boolean {
   return isClosedType(statusOf(issue.board, issue.status)?.type);
 }
@@ -57,7 +55,7 @@ export function waitingOnAll(ctx: Ctx, issueIds: string[]): Map<string, string[]
       .all()
       .map((b) => [b.id, b]),
   );
-  const statusOf = statusLookup(ctx, boardIds);
+  const statusOf = ctx.boards.statusLookup(boardIds);
   for (const r of rows) {
     const list = out.get(r.to) ?? [];
     out.set(r.to, list);

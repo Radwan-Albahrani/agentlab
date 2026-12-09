@@ -3,30 +3,18 @@
 // agent's scope, get_issue gives the whole issue in one call, and merging, archiving and stopping are never tools.
 import { describe, expect, test } from 'bun:test';
 import { TOOLS, type Tool } from '@agentlab/core/docket-model';
-import type { BoardRow } from '#backend/src/docket/access.ts';
+import { INSTRUCTIONS, Mcp } from '#backend/src/docket/mcp/server.ts';
+import { DEFS, catalogue } from '#backend/src/docket/mcp/tools.ts';
 import {
-  projectsOf,
   setGrant,
   setLabels,
   setMember,
   setPipeline,
   setProjects,
-  statusesOf,
+  type BoardRow,
 } from '#backend/src/features/boards/index.ts';
-import { comment, react } from '#backend/src/docket/comments.ts';
-import { saveIssue } from '#backend/src/docket/db/rows.ts';
-import { historyOf } from '#backend/src/docket/history.ts';
-import {
-  addLink,
-  createIssue,
-  editIssue,
-  findIssue,
-  get,
-  moveIssue,
-  relate,
-} from '#backend/src/features/issues/index.ts';
-import { INSTRUCTIONS, Mcp } from '#backend/src/docket/mcp/server.ts';
-import { DEFS, catalogue } from '#backend/src/docket/mcp/tools.ts';
+import { comment, react } from '#backend/src/features/comments/index.ts';
+import { addLink, createIssue, editIssue, historyOf, moveIssue, relate } from '#backend/src/features/issues/index.ts';
 import { runOf } from '#backend/src/features/runs/docket/index.ts';
 import { connected, boardOf } from '../../support/docket/linear-fake.ts';
 import { OMAR, SARA, agentWho, person, teamBoard, world, type World } from '../../support/docket/helpers.ts';
@@ -126,11 +114,11 @@ function removeGrant(w: World): void {
 }
 
 function statusId(w: World, board: string, name: string): string {
-  return statusesOf(w.ctx, board).find((s) => s.name === name)?.id ?? '';
+  return w.ctx.boards.statuses(board).find((s) => s.name === name)?.id ?? '';
 }
 
 function idOf(w: World, ref: string): string {
-  return findIssue(w.ctx, ref)?.id ?? '';
+  return w.ctx.issues.find(ref)?.id ?? '';
 }
 
 function keys(list: unknown): string[] {
@@ -147,7 +135,7 @@ async function picture(w: World, row: BoardRow) {
   ]);
   const sara = person(SARA);
   const board = row;
-  const app = projectsOf(w.ctx, row.id)[0]?.id ?? '';
+  const app = w.ctx.boards.projects(row.id)[0]?.id ?? '';
   const main = await createIssue(w.ctx, sara, row, {
     title: 'Ship the login page',
     body: 'Email and password, then the *magic link*.',
@@ -180,7 +168,7 @@ async function picture(w: World, row: BoardRow) {
   w.tick();
   await comment(w.ctx, agentWho('omar', OMAR), main.id, 'Postmark, as the signup mail does.', first.id);
   react(w.ctx, sara, first.id, '👍');
-  saveIssue(w.ctx.db, main.id, {
+  w.ctx.issues.save(main.id, {
     cycle: { id: 'c12', number: 12, name: '', starts: '2026-05-25', ends: '2026-06-07' },
     milestone: { id: 'm1', name: 'Beta' },
   });
@@ -218,7 +206,7 @@ describe('which tools a chat gets', () => {
         text: `MCP error -32602: Tool ${name} disabled`,
       });
     }
-    expect(get(w.ctx, issue.id).title).toBe('Review me');
+    expect(w.ctx.issues.get(issue.id).title).toBe('Review me');
   });
 
   test('the agent’s own chats get the owner’s set, and a change shows on the next message', async () => {
@@ -291,7 +279,7 @@ describe('which tools a chat gets', () => {
     const blocked = await chat.call('update_issue', { issue: 'ENG-1', status: 'Backlog', title: 'Both' });
     expect(blocked.error).toBe(true);
     expect(blocked.text).toContain('(move_issue)');
-    expect(get(w.ctx, idOf(w, 'ENG-1')).title).toBe('Move me'); // nothing changed when part was refused
+    expect(w.ctx.issues.get(idOf(w, 'ENG-1')).title).toBe('Move me'); // nothing changed when part was refused
   });
 
   test('the instructions say how issues read and what never starts', async () => {
@@ -423,7 +411,7 @@ describe('get_issue: the whole issue in one call', () => {
   test('a Linear assignee shows, read-only', async () => {
     const { w, board, chat } = await setup();
     const made = await createIssue(w.ctx, person(SARA), board, { title: 'From Linear' });
-    saveIssue(w.ctx.db, made.id, {
+    w.ctx.issues.save(made.id, {
       assignee: null,
       linearAssignee: { id: 'lin-jordan', name: 'Jordan', email: 'jordan@elsewhere.com', avatar: '' },
     });
@@ -622,7 +610,7 @@ describe('writes', () => {
       project: 'App',
       parent: 'ENG-1',
     });
-    expect(get(w.ctx, idOf(w, 'ENG-4')).body).toBe('Both flows.');
+    expect(w.ctx.issues.get(idOf(w, 'ENG-4')).body).toBe('Both flows.');
     const said = (await chat.ok('get_issue_history', { issue: 'ENG-4' }))['history'] as { by: string; what: string }[];
     expect(said.filter((h) => h.by === 'omar').map((h) => h.what)).toEqual([
       'moved it from Backlog to Ready',
@@ -741,7 +729,7 @@ describe('writes', () => {
     await createIssue(w.ctx, person(SARA), board, { title: 'Wrong board' });
     const ops = await teamBoard(w, 'OPS');
     expect(await chat.call('move_to_board', { issues: ['ENG-1'], board: 'OPS' })).toMatchObject({ error: true });
-    expect(findIssue(w.ctx, 'ENG-1')?.board).toBe(board.id);
+    expect(w.ctx.issues.find('ENG-1')?.board).toBe(board.id);
     setGrant(w.ctx, person(OMAR), ops.id, 'omar', 'read');
     expect(await chat.call('move_to_board', { issues: ['ENG-1'], board: 'OPS' })).toMatchObject({ error: true });
     setGrant(w.ctx, person(OMAR), ops.id, 'omar', 'work');
@@ -769,23 +757,23 @@ describe('writes', () => {
     const { w, chat } = await setup();
     const mine = await chat.ok('create_issue', { title: 'Follow up' });
     expect(mine['assignee']).toMatchObject({ kind: 'person' });
-    expect(get(w.ctx, idOf(w, 'ENG-1')).assignee).toEqual({ kind: 'person', email: OMAR });
+    expect(w.ctx.issues.get(idOf(w, 'ENG-1')).assignee).toEqual({ kind: 'person', email: OMAR });
     const kid = await chat.ok('create_sub_issue', { parent: 'ENG-1', title: 'Part' });
     expect(kid['identifier']).toBe('ENG-2');
-    expect(get(w.ctx, idOf(w, 'ENG-2')).assignee).toEqual({ kind: 'person', email: OMAR });
+    expect(w.ctx.issues.get(idOf(w, 'ENG-2')).assignee).toEqual({ kind: 'person', email: OMAR });
     await chat.ok('create_issue', { title: 'For Sara', assignee: SARA.split('@')[0] });
-    expect(get(w.ctx, idOf(w, 'ENG-3')).assignee).toEqual({ kind: 'person', email: SARA });
+    expect(w.ctx.issues.get(idOf(w, 'ENG-3')).assignee).toEqual({ kind: 'person', email: SARA });
     await chat.ok('create_issue', { title: 'For me', assignee: 'me' });
-    expect(get(w.ctx, idOf(w, 'ENG-4')).assignee).toEqual({ kind: 'agent', agent: 'omar' });
+    expect(w.ctx.issues.get(idOf(w, 'ENG-4')).assignee).toEqual({ kind: 'agent', agent: 'omar' });
     await chat.ok('create_issue', { title: 'For no one', assignee: 'none' });
-    expect(get(w.ctx, idOf(w, 'ENG-5')).assignee).toBeNull();
+    expect(w.ctx.issues.get(idOf(w, 'ENG-5')).assignee).toBeNull();
   });
 
   test('on a Linear board it is made in Linear, as a person’s is, and not on one without', async () => {
     const plain = await setup();
     const docketOnly = await plain.chat.ok('create_issue', { title: 'Docket only' });
     expect(docketOnly['in_linear']).toMatch(/not synced/);
-    expect(get(plain.w.ctx, idOf(plain.w, 'ENG-1')).linearSync.state).toBe('');
+    expect(plain.w.ctx.issues.get(idOf(plain.w, 'ENG-1')).linearSync.state).toBe('');
     expect(plain.w.jobs.pushed).toEqual([]);
 
     const { w, board } = await connected();
@@ -800,7 +788,7 @@ describe('writes', () => {
     const theirs = await createIssue(w.ctx, person(SARA), boardOf(w, board), { title: 'Sara’s' });
     for (const ref of ['ENG-1', 'ENG-2', 'ENG-3']) {
       const id = idOf(w, ref);
-      expect(get(w.ctx, id).linearSync.state).toBe('pending');
+      expect(w.ctx.issues.get(id).linearSync.state).toBe('pending');
       expect(w.jobs.pushed).toContainEqual({ board, issue: id });
     }
     expect(theirs.linearSync.state).toBe('pending');
@@ -868,7 +856,7 @@ describe('writes', () => {
     });
     expect(await chat.call('update_issue', { issue: 'OPS-1', title: 'Mine now' })).toMatchObject({ error: true });
     expect(keys((await chat.ok('list_issues', { query: 'secret' }))['issues'])).toEqual([]);
-    const issue = get(w.ctx, idOf(w, 'ENG-1'));
+    const issue = w.ctx.issues.get(idOf(w, 'ENG-1'));
     expect(historyOf(w.ctx, issue.id).some((h) => h.by === 'omar' && h.kind === 'edited')).toBe(true);
   });
 });
@@ -880,10 +868,10 @@ describe('start_work', () => {
     await createIssue(w.ctx, person(OMAR), board, { title: 'Pick me' });
     const out = await chat.ok('start_work', { issue: 'ENG-1' });
     expect(out).toMatchObject({ mine: true, pipeline: 'auto' });
-    const working = statusesOf(w.ctx, board.id).find((s) => s.role === 'working');
-    const issue = findIssue(w.ctx, 'ENG-1');
+    const working = w.ctx.boards.statuses(board.id).find((s) => s.role === 'working');
+    const issue = w.ctx.issues.find('ENG-1');
     expect(issue?.status).toBe(working?.id ?? '');
-    expect(runOf(w.ctx, get(w.ctx, issue?.id ?? ''))?.stage).toBe('queued');
+    expect(runOf(w.ctx, w.ctx.issues.get(issue?.id ?? ''))?.stage).toBe('queued');
     const again = await chat.call('start_work', { issue: 'ENG-1' });
     expect(again).toMatchObject({ error: true, text: 'An agent is already working on it.' });
     const moving = await chat.call('update_issue', { issue: 'ENG-1', status: 'Backlog' });
@@ -895,14 +883,14 @@ describe('start_work', () => {
     setPipeline(w.ctx, person(SARA), board.id, { repo: 'acme/app' });
     await createIssue(w.ctx, person(SARA), board, { title: 'Sara’s words' });
     await chat.call('start_work', { issue: 'ENG-1' });
-    const ready = statusesOf(w.ctx, board.id).find((s) => s.role === 'ready');
-    const sarasIssue = get(w.ctx, idOf(w, 'ENG-1'));
+    const ready = w.ctx.boards.statuses(board.id).find((s) => s.role === 'ready');
+    const sarasIssue = w.ctx.issues.get(idOf(w, 'ENG-1'));
     expect(sarasIssue.status).toBe(ready?.id ?? '');
     expect(sarasIssue.start).toMatchObject({ state: 'ask', why: 'Sara wrote it: it runs on this text, as it is now.' });
     expect(w.jobs.calls('startRun')).toHaveLength(0);
     await chat.call('create_issue', { title: 'My own idea' });
     await chat.call('start_work', { issue: 'ENG-2' });
-    expect(get(w.ctx, idOf(w, 'ENG-2')).start).toMatchObject({
+    expect(w.ctx.issues.get(idOf(w, 'ENG-2')).start).toMatchObject({
       state: 'ask',
       why: 'omar wrote it: it runs on this text, as it is now.',
     });
@@ -921,7 +909,7 @@ describe('start_work', () => {
       error: true,
       text: 'It is closed (done or canceled): a person reopens it.',
     });
-    expect(get(w.ctx, p.form.id).assignee).toEqual({ kind: 'person', email: SARA });
+    expect(w.ctx.issues.get(p.form.id).assignee).toEqual({ kind: 'person', email: SARA });
     await moveIssue(w.ctx, person(SARA), p.api.id, statusId(w, board.id, 'Done'));
     expect((await chat.call('start_work', { issue: 'ENG-1' })).error).toBe(false);
   });

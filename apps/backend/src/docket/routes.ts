@@ -1,32 +1,26 @@
 // People's routes (contracts' `docket`), reached only through the hub: each request's viewer comes from the gate's
 // proof, checked here, never from a parameter; every call is scoped to the boards they are on.
 import { record } from '@agentlab/platform/changes';
-import { docket, docketFiles, UPLOAD_MAX } from '@agentlab/core/docket';
+import { docket } from '@agentlab/core/docket';
 import { jobs } from '@agentlab/core/jobs';
-import { refuse, serve } from '@agentlab/platform/rpc/fastify';
+import { serve } from '@agentlab/platform/rpc/fastify';
 import type { Trust } from '@agentlab/platform/auth';
-import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { z } from 'zod';
-import { agentsOf, canRead, need, type PersonWho } from './access.ts';
-import { comment, deleteComment, editComment, react, resolveThread, shareComment } from './comments.ts';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { DocketError, guarded, type Ctx } from '../entry/docket/ctx.ts';
-import { deleteBoard } from './delete.ts';
 import type { JobInfo } from '../entry/docket/base.ts';
-import { BoardsController } from '../features/boards/index.ts';
-import { attachment, fileHeaders, linearFile, upload, type FileStore, type Served } from './files.ts';
-import { dismissNotice, inbox, markNotice, needs, readInbox } from './inbox.ts';
-import { DispatchData } from './jobs/defs.ts';
-import { acted } from './acted.ts';
-import { unchanged } from '../utils/http.ts';
 import { viewerOf } from '../entry/docket/viewer.ts';
-import { dropAgentsOf, findIssue, get, IssuesController, issueFor } from '../features/issues/index.ts';
-import { LinearSyncController, LinearSyncService, type LinearDeps } from '../features/linear-sync/index.ts';
-import { catalogue } from './mcp/tools.ts';
-import { moveIssues } from './move.ts';
+import { retrying } from '../features/agent-link/index.ts';
+import { agentsOf, BoardsController, canRead, deleteBoard, need, type PersonWho } from '../features/boards/index.ts';
+import { CommentsController } from '../features/comments/index.ts';
+import { FilesController, type FileStore } from '../features/files/index.ts';
+import { acted, dropAgentsOf, IssuesController, issueFor } from '../features/issues/index.ts';
+import { LinearSyncController, LinearSyncService, dropKey, type LinearDeps } from '../features/linear-sync/index.ts';
 import { PeopleController } from '../features/people/index.ts';
 import { pickUp, resumesOf, RunsController } from '../features/runs/docket/index.ts';
-import { boardsView, boardView, closedPage, issueView, toolsView } from './shown.ts';
-import { retrying } from '../features/agent-link/index.ts';
+import { dismissNotice, inbox, markNotice, needs, readInbox } from './inbox.ts';
+import { DispatchData } from './jobs/defs.ts';
+import { catalogue } from './mcp/tools.ts';
+import { viewsOf } from './services.ts';
 
 export interface RouteDeps {
   trust: () => Trust;
@@ -35,20 +29,8 @@ export interface RouteDeps {
 }
 
 export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps): void {
+  const views = viewsOf(ctx, deps.files, deps.linear);
   // reads
-  serve(app, docket.boards, async (_i, req) => guarded(() => boardsView(ctx, viewerOf(ctx, deps, req))));
-  serve(app, docket.board, async (i, req, reply) =>
-    guarded(async () => {
-      const view = await boardView(ctx, viewerOf(ctx, deps, req), i.board);
-      void reply.header('etag', `W/"${view.version}"`);
-      if (unchanged(req.headers['if-none-match'], view.version)) return reply.code(304).send() as never;
-      return view;
-    }),
-  );
-  serve(app, docket.closed, async (i, req) =>
-    guarded(() => closedPage(ctx, viewerOf(ctx, deps, req), i.board, i.before)),
-  );
-  serve(app, docket.issue, async (i, req) => guarded(() => issueView(ctx, viewerOf(ctx, deps, req), i.ref)));
   serve(app, docket.inbox, async (_i, req) => guarded(() => inbox(ctx, viewerOf(ctx, deps, req).email)));
   serve(app, docket.needs, async (_i, req) =>
     guarded(async () => {
@@ -56,109 +38,31 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
       return { ...(await needs(ctx, email)), resumes: resumesOf(ctx, agentsOf(ctx, email)) };
     }),
   );
-  serve(app, docket.tools, async (_i, req) => guarded(() => toolsView(ctx, viewerOf(ctx, deps, req), catalogue())));
+  serve(app, docket.tools, async (_i, req) => guarded(() => views.boards.tools(viewerOf(ctx, deps, req), catalogue())));
 
   // boards
   const viewer = (req: FastifyRequest) => viewerOf(ctx, deps, req);
-  new BoardsController(ctx, viewer, {
-    remove: (who, ref, confirm) => deleteBoard(ctx, deps, who, ref, confirm),
+  new BoardsController(ctx, views.boards, viewer, {
+    remove: (who, ref, confirm) =>
+      deleteBoard(
+        ctx,
+        (id) => {
+          views.files.forgetBoard(id);
+          dropKey(deps.linear, id);
+        },
+        who,
+        ref,
+        confirm,
+      ),
     pickUp: (board) => pickUp(ctx, board),
     dropAgents: (who, board, email) => dropAgentsOf(ctx, who, board, email),
   }).register(app);
   new PeopleController(ctx.people, (req) => viewerOf(ctx, deps, req)).register(app);
   new LinearSyncController(new LinearSyncService(ctx, deps.linear), viewer).register(app);
 
-  // files: raw routes, bytes in and out (contracts' `docketFiles`)
-  const queryOf = <S extends z.ZodType>(schema: S, req: FastifyRequest): z.output<S> => {
-    const parsed = schema.safeParse(req.query);
-    if (!parsed.success) throw refuse(400, z.prettifyError(parsed.error));
-    return parsed.data;
-  };
-  const sendFile = (reply: FastifyReply, f: Served) =>
-    reply.code(200).headers(fileHeaders(f)).send(Buffer.from(f.bytes));
-  app.addContentTypeParser('*', { parseAs: 'buffer' }, (_req, body, done) => {
-    done(null, body);
-  });
-  app.get(docketFiles.linear.path, async (req, reply) => {
-    const who = viewerOf(ctx, deps, req);
-    const i = queryOf(docketFiles.linear.input, req);
-    return sendFile(reply, await guarded(() => linearFile(ctx, deps.files, deps.linear, who, i.board, i.url)));
-  });
-  app.get(docketFiles.attachment.path, async (req, reply) => {
-    const who = viewerOf(ctx, deps, req);
-    const i = queryOf(docketFiles.attachment.input, req);
-    return sendFile(reply, await guarded(() => attachment(ctx, deps.files, who, i.id)));
-  });
-  app.post(docketFiles.upload.path, { bodyLimit: UPLOAD_MAX }, async (req) => {
-    const who = viewerOf(ctx, deps, req);
-    const i = queryOf(docketFiles.upload.input, req);
-    if (!Buffer.isBuffer(req.body)) throw refuse(415, 'Send the file’s bytes as the body.');
-    const body = req.body;
-    return docketFiles.upload.output.parse(
-      await guarded(() => upload(ctx, deps.files, deps.linear, who, i, new Uint8Array(body))),
-    );
-  });
-
-  // issues
-  new IssuesController(ctx, viewer, (who, message, issue) => acted(ctx, who, message, issue)).register(app);
-  serve(app, docket.moveIssues, async (i, req) =>
-    guarded(async () => {
-      const results = await moveIssues(ctx, viewerOf(ctx, deps, req), i.issues, i.board);
-      const n = results.filter((r) => r.moved).length;
-      const left = results.length - n;
-      return {
-        message: `Moved ${n} issue${n === 1 ? '' : 's'}${left ? `; ${left} stayed` : ''}.`,
-        results,
-      };
-    }),
-  );
-
-  // comments
-  serve(app, docket.comment, async (i, req) =>
-    guarded(async () => {
-      const who = viewerOf(ctx, deps, req);
-      const out = await comment(ctx, who, i.issue, i.body, i.parent ?? '', i.id);
-      return acted(
-        ctx,
-        who,
-        out.asked.length ? `Asked ${out.asked.join(', ')}.` : 'Commented.',
-        get(ctx, out.comment.issue),
-      );
-    }),
-  );
-  serve(app, docket.editComment, async (i, req) =>
-    guarded(async () => {
-      const who = viewerOf(ctx, deps, req);
-      return acted(ctx, who, 'Saved.', await editComment(ctx, who, i.comment, i.body));
-    }),
-  );
-  serve(app, docket.deleteComment, async (i, req) =>
-    guarded(async () => {
-      const who = viewerOf(ctx, deps, req);
-      return acted(ctx, who, 'Comment deleted.', await deleteComment(ctx, who, i.comment));
-    }),
-  );
-  serve(app, docket.react, async (i, req) =>
-    guarded(() => {
-      const who = viewerOf(ctx, deps, req);
-      const row = react(ctx, who, i.comment, i.emoji);
-      return acted(ctx, who, '', get(ctx, row.issue));
-    }),
-  );
-  serve(app, docket.resolveThread, async (i, req) =>
-    guarded(async () => {
-      const who = viewerOf(ctx, deps, req);
-      const { issue } = await resolveThread(ctx, who, i.comment, i.resolved);
-      return acted(ctx, who, i.resolved ? 'Resolved.' : 'Opened again.', issue);
-    }),
-  );
-  serve(app, docket.shareComment, async (i, req) =>
-    guarded(async () => {
-      const who = viewerOf(ctx, deps, req);
-      const issue = await shareComment(ctx, who, i.comment);
-      return acted(ctx, who, 'It goes to Linear, naming who wrote it.', issue);
-    }),
-  );
+  new FilesController(views.files, viewer).register(app);
+  new IssuesController(ctx, views.issues, viewer).register(app);
+  new CommentsController(ctx, viewer).register(app);
 
   // the run
   new RunsController(ctx, viewer, (who, message, issue) => acted(ctx, who, message, issue), issueFor).register(app);
@@ -166,7 +70,7 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
   serve(app, docket.readInbox, async (i, req) =>
     guarded(() => {
       const who = viewerOf(ctx, deps, req);
-      const issue = i.issue ? findIssue(ctx, i.issue) : undefined;
+      const issue = i.issue ? ctx.issues.find(i.issue) : undefined;
       // an issue named but gone (deleted, or a page open from before) reads nothing, never the whole inbox
       if (!i.issue || issue) readInbox(ctx, who.email, issue?.id);
       return { message: '', issue: null };
@@ -197,7 +101,7 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
         throw new DocketError('No failed job by that id on this issue.', 404);
       }
       await retryFor(who, job);
-      return acted(ctx, who, 'Trying it again.', get(ctx, issue.id));
+      return acted(ctx, who, 'Trying it again.', ctx.issues.get(issue.id));
     }),
   );
 
@@ -205,7 +109,7 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
   // agents and notices to them; they dismiss calls to their agents and notices to them.
   const sees = (who: PersonWho, job: JobInfo): boolean => {
     if (job.person === who.email || agentsOf(ctx, who.email).includes(job.agent)) return true;
-    const issue = job.issue ? findIssue(ctx, job.issue) : undefined;
+    const issue = job.issue ? ctx.issues.find(job.issue) : undefined;
     return issue !== undefined && canRead(ctx, who, issue);
   };
   // A failed job is on its issue and counted for its agent's owner, and no row says it went: the feed is told.
@@ -223,7 +127,7 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
     } else if (job.person) {
       if (job.person !== who.email) throw new DocketError('Only whom it is for sends it again.', 403);
     } else {
-      const issue = job.issue ? findIssue(ctx, job.issue) : undefined;
+      const issue = job.issue ? ctx.issues.find(job.issue) : undefined;
       if (!issue) throw new DocketError(`No job ${job.view.id}.`, 404);
       need(ctx, who, issue, 'work');
     }

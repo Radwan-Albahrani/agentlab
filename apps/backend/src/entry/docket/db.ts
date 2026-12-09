@@ -1,7 +1,7 @@
 // Opening docket.db: the database the targets share, with its changes feed's triggers and its search index made after
 // the migrations.
 import { unwatch, watch } from '@agentlab/platform/changes';
-import { indexSearch, unindexSearch } from '../../docket/db/search.ts';
+import { indexSearch, unindexSearch } from '../../features/issues/index.ts';
 import { MIGRATIONS, openDatabase, type Db } from '../../utils/database.ts';
 import { WATCHES } from '../../utils/feed.ts';
 

@@ -3,18 +3,16 @@
 import { describe, expect, test } from 'bun:test';
 import { actorKey } from '@agentlab/core/docket-model';
 import { eq } from 'drizzle-orm';
-import { history } from '#backend/src/docket/db/schema.ts';
-import { agentLevel, boardFor, issueLevel } from '#backend/src/docket/access.ts';
 import {
   answerInvite,
   archiveBoard,
+  boardFor,
   checkStatuses,
   createBoard,
   deleteView,
   editBoard,
   invite,
-  labelsOf,
-  projectsOf,
+  issueLevel,
   removeMember,
   saveView,
   setGrant,
@@ -23,11 +21,8 @@ import {
   setPipeline,
   setProjects,
   setStatuses,
-  statusesOf,
-  viewsFor,
 } from '#backend/src/features/boards/index.ts';
-import { createIssue, dropAgentsOf, findIssue, get } from '#backend/src/features/issues/index.ts';
-import { boardView } from '#backend/src/docket/shown.ts';
+import { boardView, createIssue, dropAgentsOf, history } from '#backend/src/features/issues/index.ts';
 import { ADA, OMAR, SARA, agentWho, person, refused, teamBoard, world } from '../../support/docket/helpers.ts';
 import { clusterOf } from '../../support/docket/memory.ts';
 
@@ -86,8 +81,8 @@ describe('team boards and their members', () => {
       estimates: 'linear',
     });
     expect([edited.key, edited.name, edited.estimates]).toEqual(['CORE', 'Core team', 'linear']);
-    expect(findIssue(w.ctx, 'ENG-1')?.id).toBe(issue.id); // the old identifier still leads to it
-    expect(findIssue(w.ctx, 'CORE-1')?.id).toBe(issue.id);
+    expect(w.ctx.issues.find('ENG-1')?.id).toBe(issue.id); // the old identifier still leads to it
+    expect(w.ctx.issues.find('CORE-1')?.id).toBe(issue.id);
     archiveBoard(w.ctx, person(SARA), 'CORE');
     expect(() => boardFor(w.ctx, person(SARA), 'CORE', 'viewer')).toThrow('No such board.');
   });
@@ -113,15 +108,15 @@ describe('private boards', () => {
       ]),
     );
     const mine = createBoard(w.ctx, person(SARA), 'private', 'ME', 'Mine');
-    expect(agentLevel(w.ctx, mine, 'sara')).toBe('work');
-    expect(agentLevel(w.ctx, mine, 'sara-2')).toBe('work');
-    expect(agentLevel(w.ctx, mine, 'omar')).toBeUndefined();
+    expect(w.ctx.boards.agentLevel(mine, 'sara')).toBe('work');
+    expect(w.ctx.boards.agentLevel(mine, 'sara-2')).toBe('work');
+    expect(w.ctx.boards.agentLevel(mine, 'omar')).toBeUndefined();
     expect((await boardView(w.ctx, person(SARA), mine.id)).grants).toEqual([
       { agent: 'sara', owner: SARA, level: 'work' },
       { agent: 'sara-2', owner: SARA, level: 'work' },
     ]);
     const team = createBoard(w.ctx, person(SARA), 'team', 'TEAM', 'Team');
-    expect(agentLevel(w.ctx, team, 'sara')).toBeUndefined(); // a team board's grants stay each person’s choice
+    expect(w.ctx.boards.agentLevel(team, 'sara')).toBeUndefined(); // a team board's grants stay each person’s choice
   });
 });
 
@@ -156,12 +151,12 @@ describe('agent grants', () => {
     const board = await teamBoard(w);
     expect(() => setGrant(w.ctx, person(SARA), board.id, 'omar', 'read')).toThrow('only to your own agents');
     expect(setGrant(w.ctx, person(OMAR), board.id, 'omar', 'work')).toBe('omar works on ENG.');
-    expect(agentLevel(w.ctx, board, 'omar')).toBe('work');
+    expect(w.ctx.boards.agentLevel(board, 'omar')).toBe('work');
     await setMember(w.ctx, person(SARA), board.id, OMAR, 'viewer');
-    expect(agentLevel(w.ctx, board, 'omar')).toBe('read'); // capped by the owner's role now
+    expect(w.ctx.boards.agentLevel(board, 'omar')).toBe('read'); // capped by the owner's role now
     expect(() => setGrant(w.ctx, person(OMAR), board.id, 'omar', 'work')).toThrow('at most read it');
     expect(setGrant(w.ctx, person(OMAR), board.id, 'omar', 'none')).toBe('omar no longer sees ENG.');
-    expect(agentLevel(w.ctx, board, 'omar')).toBeUndefined();
+    expect(w.ctx.boards.agentLevel(board, 'omar')).toBeUndefined();
   });
 
   test('a member who leaves takes their agents’ grants with them', async () => {
@@ -169,7 +164,7 @@ describe('agent grants', () => {
     const board = await teamBoard(w);
     setGrant(w.ctx, person(OMAR), board.id, 'omar', 'work');
     removeMember(w.ctx, person(OMAR), board.id, OMAR);
-    expect(agentLevel(w.ctx, board, 'omar')).toBeUndefined();
+    expect(w.ctx.boards.agentLevel(board, 'omar')).toBeUndefined();
   });
 
   test('an agent sees an issue assigned to it on a board it was not given, as far as its owner’s role goes', async () => {
@@ -196,8 +191,8 @@ describe('agent grants', () => {
       assignee: { kind: 'agent', agent: 'omar' },
     });
     await dropAgentsOf(w.ctx, person(OMAR), removeMember(w.ctx, person(OMAR), board.id, OMAR), OMAR);
-    expect(get(w.ctx, issue.id).assignee).toBeNull();
-    expect(issueLevel(w.ctx, agentWho('omar', OMAR), get(w.ctx, issue.id), board)).toBeUndefined();
+    expect(w.ctx.issues.get(issue.id).assignee).toBeNull();
+    expect(issueLevel(w.ctx, agentWho('omar', OMAR), w.ctx.issues.get(issue.id), board)).toBeUndefined();
   });
 });
 
@@ -228,7 +223,7 @@ describe('statuses', () => {
   test('a removed status moves its issues to the status with its role (else its type), in the history', async () => {
     const w = world();
     const board = await teamBoard(w);
-    const before = statusesOf(w.ctx, board.id);
+    const before = w.ctx.boards.statuses(board.id);
     const working = before.find((s) => s.role === 'working');
     const issue = await createIssue(w.ctx, person(SARA), board, { title: 'Moving', status: working?.id });
     const kept = before.filter((s) => s.role !== 'working').map((s) => ({ ...s }));
@@ -236,9 +231,9 @@ describe('statuses', () => {
       ...kept,
       { name: 'In progress', type: 'started', color: '#f2c94c', role: 'working' },
     ]);
-    const now = statusesOf(w.ctx, board.id);
+    const now = w.ctx.boards.statuses(board.id);
     expect(now.map((s) => s.name)).toEqual(['Backlog', 'Ready', 'Review', 'In progress', 'Done', 'Canceled']);
-    expect(get(w.ctx, issue.id).status).toBe(now.find((s) => s.role === 'working')?.id ?? '');
+    expect(w.ctx.issues.get(issue.id).status).toBe(now.find((s) => s.role === 'working')?.id ?? '');
     const moves = w.ctx.db.select().from(history).where(eq(history.issue, issue.id)).all();
     expect(moves.filter((h) => h.kind === 'moved').map((h) => h.cause)).toEqual(['board']);
     expect(() => {
@@ -256,7 +251,7 @@ describe('labels, projects, views and settings', () => {
       { name: ' Bug ', color: '#00ff00' },
       { name: 'ux', color: '#0000ff' },
     ]);
-    expect(labelsOf(w.ctx, board.id)).toEqual([
+    expect(w.ctx.boards.labels(board.id)).toEqual([
       { name: 'bug', color: '#ff0000' },
       { name: 'ux', color: '#0000ff' },
     ]);
@@ -268,11 +263,11 @@ describe('labels, projects, views and settings', () => {
       setProjects(w.ctx, person(OMAR), board.id, twice);
     }).toThrow('Two projects share a name.');
     setProjects(w.ctx, person(OMAR), board.id, [{ name: 'App', repo: 'acme/app' }]);
-    const app = projectsOf(w.ctx, board.id)[0];
+    const app = w.ctx.boards.projects(board.id)[0];
     const issue = await createIssue(w.ctx, person(SARA), board, { title: 'In app', project: 'app' });
     expect(issue.project).toBe(app?.id ?? '');
     setProjects(w.ctx, person(OMAR), board.id, []);
-    expect(get(w.ctx, issue.id).project).toBe('');
+    expect(w.ctx.issues.get(issue.id).project).toBe('');
   });
 
   test('a view is its maker’s unless shared; viewers keep theirs to themselves', async () => {
@@ -289,13 +284,13 @@ describe('labels, projects, views and settings', () => {
     saveView(w.ctx, person(OMAR), board.id, view);
     saveView(w.ctx, person(OMAR), board.id, { ...view, name: 'Team', shared: true });
     expect(() => saveView(w.ctx, person(ADA), board.id, { ...view, shared: true })).toThrow('Viewers keep');
-    expect(viewsFor(w.ctx, board.id, SARA).map((v) => v.name)).toEqual(['Team']);
-    expect(viewsFor(w.ctx, board.id, OMAR).map((v) => v.name)).toEqual(['Mine', 'Team']);
-    const mine = viewsFor(w.ctx, board.id, OMAR).find((v) => v.name === 'Mine');
+    expect(w.ctx.boards.views(board.id, SARA).map((v) => v.name)).toEqual(['Team']);
+    expect(w.ctx.boards.views(board.id, OMAR).map((v) => v.name)).toEqual(['Mine', 'Team']);
+    const mine = w.ctx.boards.views(board.id, OMAR).find((v) => v.name === 'Mine');
     expect(() => {
       deleteView(w.ctx, person(SARA), board.id, mine?.id ?? '');
     }).toThrow('No such view.');
-    const team = viewsFor(w.ctx, board.id, OMAR).find((v) => v.name === 'Team');
+    const team = w.ctx.boards.views(board.id, OMAR).find((v) => v.name === 'Team');
     // a viewer changes no shared view; a member changes it but only its maker or an owner stops sharing it
     expect(() => saveView(w.ctx, person(ADA), board.id, { ...view, id: team?.id, name: 'Hidden' })).toThrow(
       'not change its shared views',
@@ -305,9 +300,9 @@ describe('labels, projects, views and settings', () => {
       'Only its maker or a board owner',
     );
     saveView(w.ctx, person(ADA), board.id, { ...view, id: team?.id, name: 'Team', shared: true, sort: 'updated' });
-    expect(viewsFor(w.ctx, board.id, SARA).map((v) => [v.name, v.sort])).toEqual([['Team', 'updated']]);
+    expect(w.ctx.boards.views(board.id, SARA).map((v) => [v.name, v.sort])).toEqual([['Team', 'updated']]);
     deleteView(w.ctx, person(SARA), board.id, team?.id ?? ''); // a board owner removes a shared one
-    expect(viewsFor(w.ctx, board.id, OMAR).map((v) => v.name)).toEqual(['Mine']);
+    expect(w.ctx.boards.views(board.id, OMAR).map((v) => v.name)).toEqual(['Mine']);
   });
 
   test('a new board runs three issues at once per agent', async () => {

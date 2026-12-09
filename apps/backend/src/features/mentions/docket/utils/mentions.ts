@@ -4,13 +4,12 @@
 // hears of the answer in their inbox, never in a chat app.
 import type { toDocket } from '@agentlab/core/docket-link';
 import type { z } from 'zod';
-import type { BoardRow, IssueRow } from '../../../../docket/access.ts';
-import { DocketError, type Ctx } from '../../../../entry/docket/ctx.ts';
-import { boardById, issueById, newId } from '../../../../docket/db/rows.ts';
-import { actorName, log } from '../../../../docket/history.ts';
-import { addNotice } from '../../../../docket/inbox.ts';
 import type { DispatchData } from '../../../../docket/jobs/defs.ts';
-import { insertComment, type CommentRow } from '../../../../docket/thread.ts';
+import { DocketError, type Ctx } from '../../../../entry/docket/ctx.ts';
+import { newId } from '../../../../utils/ids.ts';
+import type { BoardRow } from '../../../boards/index.ts';
+import { insertComment, type CommentRow } from '../../../comments/index.ts';
+import { actorName, log, type IssueRow } from '../../../issues/index.ts';
 import { brief } from '../../../runs/docket/index.ts';
 import type { MentionRow } from '../repository.ts';
 
@@ -70,8 +69,8 @@ export async function mentionReport(ctx: Ctx, agent: string, input: MentionRepor
   const run = ctx.mentions.get(input.mentionId);
   if (!run || run.agent !== agent) throw new DocketError(`No mention run ${input.mentionId} of ${agent}.`, 404);
   if (run.state === 'answered' || run.state === 'failed') return; // a report sent again
-  const issue = issueById(ctx.db, run.issue);
-  const board = issue ? boardById(ctx.db, issue.board) : undefined;
+  const issue = ctx.issues.byId(run.issue);
+  const board = issue ? ctx.boards.byId(issue.board) : undefined;
   const actor = run.companion
     ? { kind: 'agent' as const, agent, companion: run.companion }
     : { kind: 'agent' as const, agent };
@@ -89,14 +88,14 @@ export async function mentionReport(ctx: Ctx, agent: string, input: MentionRepor
       ...(input.thread ? { thread: input.thread } : {}),
     });
     if (issue && board)
-      await addNotice(ctx, { person: run.by, board, issue, kind: 'reply', by: actor, comment: reply ?? '' });
+      await ctx.above.addNotice(ctx, { person: run.by, board, issue, kind: 'reply', by: actor, comment: reply ?? '' });
     return;
   }
   const why = (input.reason ?? 'the chat ended without an answer').slice(0, 300);
   ctx.mentions.save(run.id, { state: 'failed', ended: now, reason: why });
   if (issue && board && !issue.archived) {
     const said = insertComment(ctx, issue, actor, `_I could not answer: ${why}._`, run.root);
-    await addNotice(ctx, { person: run.by, board, issue, kind: 'reply', by: actor, comment: said.id });
+    await ctx.above.addNotice(ctx, { person: run.by, board, issue, kind: 'reply', by: actor, comment: said.id });
   }
 }
 

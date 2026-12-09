@@ -5,25 +5,28 @@ import { describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { inbox } from '#backend/src/docket/inbox.ts';
 import {
   createBoard,
-  labelsOf,
+  deleteBoard,
+  saveSettings,
   setLabels,
   setPipeline,
   setProjects,
-  statusById,
-  statusesOf,
 } from '#backend/src/features/boards/index.ts';
-import { comment } from '#backend/src/docket/comments.ts';
-import { deleteBoard } from '#backend/src/docket/delete.ts';
-import { FileStore } from '#backend/src/docket/files.ts';
-import { historyOf } from '#backend/src/docket/history.ts';
-import { inbox } from '#backend/src/docket/inbox.ts';
-import { createIssue, findIssue, get, linksOf, moveIssue } from '#backend/src/features/issues/index.ts';
+import { comment } from '#backend/src/features/comments/index.ts';
+import { FileStore } from '#backend/src/features/files/index.ts';
+import {
+  createIssue,
+  historyOf,
+  linksOf,
+  moveIssue,
+  moveIssues,
+  saveLink,
+} from '#backend/src/features/issues/index.ts';
+import { dropKey } from '#backend/src/features/linear-sync/index.ts';
 import { push } from '#backend/src/features/linear-sync/utils/push.ts';
 import { setKey } from '#backend/src/features/linear-sync/utils/settings.ts';
-import { saveLink, saveSettings } from '#backend/src/docket/db/linear.ts';
-import { moveIssues } from '#backend/src/docket/move.ts';
 import { OMAR, SARA, person, refused, teamBoard } from '../../support/docket/helpers.ts';
 import { boardOf, setup } from '../../support/docket/linear-fake.ts';
 
@@ -48,7 +51,7 @@ describe('moving issues to another board', () => {
     const s = await boards();
     setLabels(s.w.ctx, person(SARA), s.mine.id, [{ name: 'ui', color: '#f2994a' }]);
     setProjects(s.w.ctx, person(SARA), s.mine.id, [{ name: 'Side', repo: '' }]);
-    const ready = statusesOf(s.w.ctx, s.mine.id).find((x) => x.role === 'ready')?.id ?? '';
+    const ready = s.w.ctx.boards.statuses(s.mine.id).find((x) => x.role === 'ready')?.id ?? '';
     const issue = await createIssue(s.w.ctx, person(SARA), s.mine, {
       title: 'Passkeys',
       labels: ['ui'],
@@ -57,17 +60,17 @@ describe('moving issues to another board', () => {
     });
     const [result] = await moveIssues(s.w.ctx, person(SARA), ['SARA-1'], 'ENG');
     expect(result).toMatchObject({ issue: 'SARA-1', moved: true, to: 'ENG-1', why: 'ENG has no project Side' });
-    const now = get(s.w.ctx, issue.id);
-    expect(statusById(s.w.ctx, s.team.id, now.status)?.role).toBe('ready');
+    const now = s.w.ctx.issues.get(issue.id);
+    expect(s.w.ctx.boards.status(s.team.id, now.status)?.role).toBe('ready');
     expect(now).toMatchObject({
       board: s.team.id,
       labels: ['ui'],
       project: '',
       assignee: { kind: 'person', email: SARA },
     });
-    expect(labelsOf(s.w.ctx, s.team.id)).toEqual([{ name: 'ui', color: '#f2994a' }]);
-    expect(findIssue(s.w.ctx, 'SARA-1')?.id).toBe(issue.id);
-    expect(findIssue(s.w.ctx, 'ENG-1')?.id).toBe(issue.id);
+    expect(s.w.ctx.boards.labels(s.team.id)).toEqual([{ name: 'ui', color: '#f2994a' }]);
+    expect(s.w.ctx.issues.find('SARA-1')?.id).toBe(issue.id);
+    expect(s.w.ctx.issues.find('ENG-1')?.id).toBe(issue.id);
     expect(historyOf(s.w.ctx, issue.id)[0]).toMatchObject({ kind: 'moved_board', from: 'SARA-1', to: 'ENG-1' });
   });
 
@@ -82,7 +85,17 @@ describe('moving issues to another board', () => {
     expect(mention()).toMatchObject([{ issue: 'ENG-1', board: 'ENG', title: 'Passkeys' }]);
     const files = mkdtempSync(join(tmpdir(), 'docket-files-'));
     try {
-      await deleteBoard(s.w.ctx, { files: new FileStore(files), linear: s.deps }, person(SARA), ops.id, 'OPS');
+      const store = new FileStore(files);
+      await deleteBoard(
+        s.w.ctx,
+        (id) => {
+          store.forgetBoard(id);
+          dropKey(s.deps, id);
+        },
+        person(SARA),
+        ops.id,
+        'OPS',
+      );
     } finally {
       rmSync(files, { recursive: true, force: true });
     }
@@ -98,7 +111,7 @@ describe('moving issues to another board', () => {
       assignee: { kind: 'agent', agent: 'sara' },
     });
     await refused(moveIssues(s.w.ctx, person(SARA), [issue.id], omarsOwn.key), 'No such board');
-    const ready = statusesOf(s.w.ctx, s.team.id).find((x) => x.role === 'ready')?.id ?? '';
+    const ready = s.w.ctx.boards.statuses(s.team.id).find((x) => x.role === 'ready')?.id ?? '';
     await moveIssue(s.w.ctx, person(SARA), issue.id, ready);
     const still = await createIssue(s.w.ctx, person(SARA), s.team, { title: 'Idle' });
     const results = await moveIssues(s.w.ctx, person(SARA), [issue.id, still.id], 'SARA');
@@ -106,7 +119,7 @@ describe('moving issues to another board', () => {
       [false, 'Its agent is working on it: stop the run first.'],
       [true, ''],
     ]);
-    expect(get(s.w.ctx, issue.id).board).toBe(s.team.id);
+    expect(s.w.ctx.issues.get(issue.id).board).toBe(s.team.id);
   });
 
   test('an agent assignee goes along only when its owner is on the target board', async () => {
@@ -124,8 +137,8 @@ describe('moving issues to another board', () => {
       [true, 'its assignee is not on the board'],
       [true, ''],
     ]);
-    expect(get(s.w.ctx, omars.id).assignee).toBeNull();
-    expect(get(s.w.ctx, saras.id).assignee).toEqual({ kind: 'agent', agent: 'sara' });
+    expect(s.w.ctx.issues.get(omars.id).assignee).toBeNull();
+    expect(s.w.ctx.issues.get(saras.id).assignee).toEqual({ kind: 'agent', agent: 'sara' });
   });
 
   test('Linear: the same team keeps the link; another synced team moves it there; an unsynced board keeps it as a link', async () => {
@@ -136,7 +149,7 @@ describe('moving issues to another board', () => {
     linked(s, a.id, other.id, 'team-1');
     const [same] = await moveIssues(s.w.ctx, person(SARA), [a.id], 'OPS');
     expect(same).toMatchObject({ moved: true, to: 'LIN-1' });
-    expect(get(s.w.ctx, a.id)).toMatchObject({ linearId: 'lin-1', linearSync: { state: 'ok' } });
+    expect(s.w.ctx.issues.get(a.id)).toMatchObject({ linearId: 'lin-1', linearSync: { state: 'ok' } });
 
     // another team: Linear moves it on the next push
     await setKey(s.w.ctx, s.deps, person(SARA), s.board, 'lin_api_good');
@@ -149,7 +162,7 @@ describe('moving issues to another board', () => {
     });
     const [moved] = await moveIssues(s.w.ctx, person(SARA), [a.id], 'ENG');
     expect(moved?.moved).toBe(true);
-    expect(get(s.w.ctx, a.id).linearSync.state).toBe('pending');
+    expect(s.w.ctx.issues.get(a.id).linearSync.state).toBe('pending');
     expect(s.w.jobs.pushed.at(-1)).toEqual({ board: s.board, issue: a.id });
     await push(s.w.ctx, s.deps, s.board, a.id);
     expect(s.linear.calls).toContain('updateIssue lin-1 team team-2');
@@ -161,10 +174,10 @@ describe('moving issues to another board', () => {
       to: 'SARA-1',
       why: 'its Linear issue stays a link; the sync of it stopped',
     });
-    expect(get(s.w.ctx, a.id)).toMatchObject({ linearId: '', linearKey: '' });
+    expect(s.w.ctx.issues.get(a.id)).toMatchObject({ linearId: '', linearKey: '' });
     expect(linksOf(s.w.ctx, a.id).map((l) => [l.title, l.url])).toEqual([
       ['LIN-1 in Linear', 'https://linear.app/x/issue/LIN-1'],
     ]);
-    expect(findIssue(s.w.ctx, 'LIN-1')?.id).toBe(a.id);
+    expect(s.w.ctx.issues.find('LIN-1')?.id).toBe(a.id);
   });
 });

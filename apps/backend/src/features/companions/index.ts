@@ -106,3 +106,4 @@ export {
   type State,
   type TemplateUpdate,
 } from './utils/view.ts';
+export { agents as docketAgents, companions as docketCompanions } from './view.schema.ts';

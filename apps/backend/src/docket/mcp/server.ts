@@ -5,8 +5,8 @@ import type { Tool } from '@agentlab/core/docket-model';
 import { McpServer, type RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
-import type { AgentWho } from '../access.ts';
 import { DocketError, type Ctx } from '../../entry/docket/ctx.ts';
+import type { AgentWho } from '../../features/boards/index.ts';
 import { DEFS, granted, writes } from './tools.ts';
 
 export const INSTRUCTIONS = [

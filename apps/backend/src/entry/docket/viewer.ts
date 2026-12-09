@@ -2,7 +2,7 @@
 import { headerOf, identify, type Trust } from '@agentlab/platform/auth';
 import { refuse } from '@agentlab/platform/rpc/fastify';
 import type { FastifyRequest } from 'fastify';
-import type { PersonWho } from '../../docket/access.ts';
+import type { PersonWho } from '../../features/boards/index.ts';
 import type { Ctx } from './ctx.ts';
 
 export function viewerOf(ctx: Ctx, deps: { trust: () => Trust }, req: FastifyRequest): PersonWho {

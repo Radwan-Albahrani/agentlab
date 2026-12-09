@@ -1,9 +1,9 @@
 // An issue as the agent is told it (the link's IssueBrief), for a run or an @mention.
 import type { toAgent } from '@agentlab/core/docket-link';
 import type { z } from 'zod';
-import type { BoardRow, IssueRow } from '../../../../docket/access.ts';
 import { hubLink, type Ctx } from '../../../../entry/docket/ctx.ts';
-import { identifier } from '../../../../docket/inbox.ts';
+import type { BoardRow } from '../../../boards/index.ts';
+import { identifier, type IssueRow } from '../../../issues/index.ts';
 
 type Brief = z.input<(typeof toAgent)['startRun']['input']>['issue'];
 

@@ -1,11 +1,9 @@
 // The agent's owner OKs an issue's text before a run when someone else wrote it or changed it since they did.
 import { actorKey } from '@agentlab/core/docket-model';
 import { eq } from 'drizzle-orm';
-import type { BoardRow, IssueRow } from '../../../../docket/access.ts';
 import type { Ctx } from '../../../../entry/docket/ctx.ts';
-import { issues, type PendingStart } from '../../../../docket/db/schema.ts';
-import { log, nameOf } from '../../../../docket/history.ts';
-import { addNotice } from '../../../../docket/inbox.ts';
+import type { BoardRow } from '../../../boards/index.ts';
+import { issues, log, nameOf, type IssueRow, type PendingStart } from '../../../issues/index.ts';
 import { setStart } from './follow.ts';
 
 export function textOf(issue: Pick<IssueRow, 'title' | 'body'>): string {
@@ -59,5 +57,5 @@ export async function askStart(
   const why = startWhy(ctx, about);
   setStart(ctx, issue, { state: 'ask', by, at: ctx.now(), why, about });
   log(ctx, issue.id, 'asked', 'pipeline', '', '', `start: ${why}`);
-  await addNotice(ctx, { person: owner, board, issue, kind: 'ask', by: 'pipeline' });
+  await ctx.above.addNotice(ctx, { person: owner, board, issue, kind: 'ask', by: 'pipeline' });
 }

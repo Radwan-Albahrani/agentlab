@@ -5,8 +5,8 @@ import { eq } from 'drizzle-orm';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { findBoard } from '#backend/src/docket/access.ts';
-import { issueLinear, type LinearPerson, type LinearRef } from '#backend/src/docket/db/schema.ts';
+import type { LinearPerson } from '#backend/src/features/boards/index.ts';
+import { issueLinear, type LinearRef } from '#backend/src/features/issues/index.ts';
 import type {
   IssueInput,
   LinearApi,
@@ -282,7 +282,7 @@ export async function connected(label = 'agent') {
 }
 
 export function boardOf(w: World, id: string) {
-  const board = findBoard(w.ctx, id);
+  const board = w.ctx.boards.find(id);
   if (!board) throw new Error('no board');
   return board;
 }

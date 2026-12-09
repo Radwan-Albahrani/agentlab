@@ -1,9 +1,8 @@
 // Where a board's Linear key is kept and how a call to Linear is made with it.
 import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import type { BoardRow } from '../../../docket/access.ts';
 import { DocketError, type Ctx } from '../../../entry/docket/ctx.ts';
-import { boardById } from '../../../docket/db/rows.ts';
+import type { BoardRow } from '../../boards/index.ts';
 import type { LinearApi } from '../linear.client.ts';
 
 export interface LinearDeps {
@@ -36,7 +35,7 @@ export function apiFor(deps: LinearDeps, board: BoardRow): LinearApi {
 }
 
 export function fresh(ctx: Ctx, id: string): BoardRow {
-  const b = boardById(ctx.db, id);
+  const b = ctx.boards.byId(id);
   if (!b) throw new DocketError('No such board.', 404);
   return b;
 }

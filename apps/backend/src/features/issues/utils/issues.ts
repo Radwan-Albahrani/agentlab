@@ -11,60 +11,30 @@ import {
   type Priority,
 } from '@agentlab/core/docket-model';
 import { and, desc, eq, inArray, or } from 'drizzle-orm';
+import { DocketError, type Ctx } from '../../../entry/docket/ctx.ts';
+import type { Jobs } from '../../../entry/docket/base.ts';
+import { newId } from '../../../utils/ids.ts';
 import {
   actorOf,
   agentsOf,
-  agentWorkLevel,
   canRead,
+  cap,
   need,
   ownerOf,
-  roleOn,
   whoKey,
   type BoardRow,
-  type IssueRow,
+  type Level,
   type PersonWho,
   type Who,
-} from '../../../docket/access.ts';
-import { DocketError, type Ctx } from '../../../entry/docket/ctx.ts';
-import type { Jobs } from '../../../entry/docket/base.ts';
-import {
-  boardById,
-  insertIssue,
-  issueById,
-  issuesWhere,
-  newId,
-  saveIssue,
-  type IssueValues,
-} from '../../../docket/db/rows.ts';
-import {
-  companions,
-  history,
-  issueLinear,
-  issues,
-  links,
-  relations,
-  subscribers,
-  type LinearRef,
-} from '../../../docket/db/schema.ts';
-import { log, nameOf } from '../../../docket/history.ts';
-import { identifier, tellClosed } from '../../../docket/inbox.ts';
-import { NO_LINK } from '../../../docket/db/linear.ts';
-import { prOf } from '../../../docket/utils/pr.ts';
-import { positionBefore } from '../../../docket/positions.ts';
-import {
-  archived,
-  assigned,
-  closed,
-  isRunning,
-  moved,
-  pushLinear,
-  runOf,
-  stopRun,
-  textOf,
-  unblocked,
-} from '../../runs/docket/index.ts';
-import { projectsOf, roleStatus, statusById, takeNumber } from '../../boards/index.ts';
-import { findIssue, get, linkRows } from './reads.ts';
+} from '../../boards/index.ts';
+import { history, issueLinear, issues, links, relations, subscribers, type LinearRef } from '../schema.ts';
+import type { IssueRow, IssueValues } from '../types.ts';
+import { NO_LINK } from './linear.ts';
+import { log, nameOf } from './history.ts';
+import { identifier } from './identifier.ts';
+import { takeNumber } from './number.ts';
+import { positionBefore } from './positions.ts';
+import { prOf } from './pr.ts';
 
 // An issue `who` may see (read) or change (work); one they may not know of is "No such issue." either way.
 export function issueFor(
@@ -73,7 +43,7 @@ export function issueFor(
   ref: string,
   needed: 'read' | 'work',
 ): { issue: IssueRow; board: BoardRow } {
-  const issue = findIssue(ctx, ref);
+  const issue = ctx.issues.find(ref);
   if (!issue || issue.archived) throw new DocketError('No such issue.', 404);
   return { issue, board: need(ctx, who, issue, needed) };
 }
@@ -97,18 +67,14 @@ const FIELDS: Field[] = ['title', 'body', 'priority', 'labels', 'assignee', 'est
 export function checkAssignee(ctx: Ctx, board: BoardRow, value: Assignee | null): Assignee | null {
   if (value === null) return null;
   if (value.kind === 'person') {
-    if (!roleOn(ctx, board, value.email)) throw new DocketError(`${value.email} is not on this board.`);
+    if (!ctx.boards.roleOn(board, value.email)) throw new DocketError(`${value.email} is not on this board.`);
     return value;
   }
   const owner = ownerOf(ctx, value.agent);
   if (!owner) throw new DocketError(`No agent ${value.agent}.`);
-  if (!roleOn(ctx, board, owner)) throw new DocketError(`${value.agent}’s owner is not on this board.`);
+  if (!ctx.boards.roleOn(board, owner)) throw new DocketError(`${value.agent}’s owner is not on this board.`);
   if (value.companion) {
-    const known = ctx.db
-      .select()
-      .from(companions)
-      .where(and(eq(companions.agent, value.agent), eq(companions.handle, value.companion)))
-      .get();
+    const known = ctx.companions.companionsOf([value.agent]).some((c) => c.handle === value.companion);
     if (!known) throw new DocketError(`${value.agent} has no companion @${value.companion}.`);
   }
   return value;
@@ -116,7 +82,7 @@ export function checkAssignee(ctx: Ctx, board: BoardRow, value: Assignee | null)
 
 function parentOk(ctx: Ctx, board: BoardRow, issue: IssueRow | null, ref: string): string {
   if (!ref) return '';
-  const parent = findIssue(ctx, ref);
+  const parent = ctx.issues.find(ref);
   if (!parent || parent.board !== board.id || parent.id === issue?.id) {
     throw new DocketError('Not an issue it can be under.');
   }
@@ -171,7 +137,9 @@ function checked(ctx: Ctx, board: BoardRow, issue: IssueRow | null, field: Field
     case 'parent':
       return parentOk(ctx, board, issue, text);
     case 'project': {
-      const found = projectsOf(ctx, board.id).find((p) => p.id === text || p.name.toLowerCase() === text.toLowerCase());
+      const found = ctx.boards
+        .projects(board.id)
+        .find((p) => p.id === text || p.name.toLowerCase() === text.toLowerCase());
       if (text && !found) throw new DocketError('Not one of the board’s projects.');
       return found?.id ?? '';
     }
@@ -187,7 +155,7 @@ function said(ctx: Ctx, value: unknown): string {
     return a.kind === 'person' ? a.email : a.companion ? `${a.agent}/${a.companion}` : a.agent;
   }
   if (typeof value === 'string' && /^[a-f0-9]{16}$/.test(value)) {
-    return findIssue(ctx, value)?.title ?? value;
+    return ctx.issues.find(value)?.title ?? value;
   }
   return typeof value === 'string' || typeof value === 'number' ? String(value).slice(0, 200) : '';
 }
@@ -211,13 +179,22 @@ function follower(ctx: Ctx, assignee: Assignee | null): string | undefined {
   return assignee.kind === 'person' ? assignee.email : ownerOf(ctx, assignee.agent);
 }
 
+// What an agent may do on a board when it makes issues there: its grant, but an agent with open issues on the board
+// keeps what its owner's role allows when that is more.
+function agentWorkLevel(ctx: Ctx, board: BoardRow, agent: string): Level | undefined {
+  const granted = ctx.boards.agentLevel(board, agent);
+  if (granted === 'work' || board.archived || !ctx.issues.hasOpenFor(board.id, agent)) return granted;
+  // an owner who left, or only reads, gives it nothing more
+  return cap(ctx.boards.roleOn(board, ownerOf(ctx, agent) ?? '')) ?? granted;
+}
+
 function canCreate(ctx: Ctx, who: Who, board: BoardRow): void {
   const ok =
     who.kind === 'person'
-      ? ['owner', 'member'].includes(roleOn(ctx, board, who.email) ?? '')
+      ? ['owner', 'member'].includes(ctx.boards.roleOn(board, who.email) ?? '')
       : agentWorkLevel(ctx, board, who.agent) === 'work';
   if (!ok) {
-    if (who.kind === 'person' && !roleOn(ctx, board, who.email)) throw new DocketError('No such board.', 404);
+    if (who.kind === 'person' && !ctx.boards.roleOn(board, who.email)) throw new DocketError('No such board.', 404);
     throw new DocketError('You can’t add issues to this board.', 403);
   }
 }
@@ -235,7 +212,7 @@ export async function createIssue(
   opts: { creator?: Actor; linearId?: string } = {},
 ): Promise<IssueRow> {
   if (!opts.creator) canCreate(ctx, who, board);
-  const status = input.status ? statusById(ctx, board.id, input.status) : roleStatus(ctx, board.id, 'backlog');
+  const status = input.status ? ctx.boards.status(board.id, input.status) : ctx.boards.roleStatus(board.id, 'backlog');
   if (!status) throw new DocketError('Not a status of this board.');
   if (!opts.linearId && isClosedType(status.type)) {
     throw new DocketError('New issues go in a status that is not done.');
@@ -276,8 +253,8 @@ export async function createIssue(
     milestone: null,
   };
   // a person's own words; Linear's may be anyone's
-  if (creator.kind === 'person' && !opts.linearId) row.approved = { by: creator.email, text: textOf(row) };
-  insertIssue(ctx.db, row);
+  if (creator.kind === 'person' && !opts.linearId) row.approved = { by: creator.email, text: ctx.above.textOf(row) };
+  ctx.issues.insert(row);
   log(ctx, row.id, 'created', actorKey(creator), '', status.name, row.title);
   if (creator.kind === 'person') subscribe(ctx, row.id, creator.email);
   const follows = follower(ctx, row.assignee);
@@ -286,12 +263,12 @@ export async function createIssue(
     row.assignee &&
     !(row.assignee.kind === 'person' && creator.kind === 'person' && row.assignee.email === creator.email)
   ) {
-    await assigned(ctx, { ...row, assignee: null }, row, board, who);
+    await ctx.above.assigned(ctx, { ...row, assignee: null }, row, board, who);
   } else if (status.role === 'ready') {
-    await moved(ctx, row, board, 'ready', who);
+    await ctx.above.moved(ctx, row, board, 'ready', who);
   }
-  if (!opts.linearId) await pushLinear(ctx, board, row);
-  return get(ctx, row.id);
+  if (!opts.linearId) await ctx.above.pushLinear(ctx, board, row);
+  return ctx.issues.get(row.id);
 }
 
 export async function editIssue(ctx: Ctx, who: Who, ref: string, values: Fields, by?: string): Promise<IssueRow> {
@@ -319,22 +296,22 @@ export async function applyEdit(
   }
   if (!Object.keys(set).length) return issue;
   if (('title' in set || 'body' in set) && who.kind === 'person' && !fromLinear) {
-    set.approved = { by: who.email, text: textOf({ ...issue, ...set }) };
+    set.approved = { by: who.email, text: ctx.above.textOf({ ...issue, ...set }) };
   }
-  saveIssue(ctx.db, issue.id, { ...set, updated: ctx.now() });
-  const after = get(ctx, issue.id);
+  ctx.issues.save(issue.id, { ...set, updated: ctx.now() });
+  const after = ctx.issues.get(issue.id);
   if ('assignee' in set) {
     const follows = follower(ctx, after.assignee);
     if (follows) subscribe(ctx, issue.id, follows);
-    await assigned(ctx, issue, after, board, who);
+    await ctx.above.assigned(ctx, issue, after, board, who);
   }
-  if (!fromLinear) await pushLinear(ctx, board, after);
-  return get(ctx, issue.id);
+  if (!fromLinear) await ctx.above.pushLinear(ctx, board, after);
+  return ctx.issues.get(issue.id);
 }
 
 export async function moveIssue(ctx: Ctx, who: Who, ref: string, statusId: string, before?: string): Promise<IssueRow> {
   const { issue, board } = issueFor(ctx, who, ref, 'work');
-  if (who.kind === 'agent' && isRunning(runOf(ctx, issue))) {
+  if (who.kind === 'agent' && ctx.above.isRunning(ctx.above.runOf(ctx, issue))) {
     throw new DocketError('The agent is working on it: only its owner moves it now.');
   }
   return applyMove(ctx, who, issue, board, statusId, before, whoKey(who));
@@ -352,36 +329,36 @@ export async function applyMove(
   cause: MoveCause = who.kind,
 ): Promise<IssueRow> {
   const fromLinear = cause === 'linear';
-  const to = statusById(ctx, board.id, statusId);
+  const to = ctx.boards.status(board.id, statusId);
   if (!to) throw new DocketError('Not a status of this board.');
-  const beforeId = before ? findIssue(ctx, before)?.id : undefined;
+  const beforeId = before ? ctx.issues.find(before)?.id : undefined;
   const now = ctx.now();
   const position = positionBefore(ctx, board.id, to.id, beforeId, issue.id);
   if (to.id === issue.status) {
     ctx.db.update(issues).set({ position }).where(eq(issues.id, issue.id)).run();
     log(ctx, issue.id, 'reordered', by, '', '', to.name);
-    return get(ctx, issue.id);
+    return ctx.issues.get(issue.id);
   }
-  const from = statusById(ctx, board.id, issue.status);
+  const from = ctx.boards.status(board.id, issue.status);
   ctx.db
     .update(issues)
     .set({ status: to.id, position, entered: now, updated: now })
     .where(eq(issues.id, issue.id))
     .run();
   log(ctx, issue.id, 'moved', by, from?.name ?? '', to.name, '', { cause });
-  const after = get(ctx, issue.id);
-  await tellClosed(ctx, after, board, from, to, by);
-  await moved(ctx, after, board, to.role, who, cause);
-  if (!fromLinear) await pushLinear(ctx, board, after);
-  return get(ctx, issue.id);
+  const after = ctx.issues.get(issue.id);
+  await ctx.above.tellClosed(ctx, after, board, from, to, by);
+  await ctx.above.moved(ctx, after, board, to.role, who, cause);
+  if (!fromLinear) await ctx.above.pushLinear(ctx, board, after);
+  return ctx.issues.get(issue.id);
 }
 
 export async function archiveIssue(ctx: Ctx, who: Who, ref: string): Promise<IssueRow> {
   const { issue } = issueFor(ctx, who, ref, 'work');
   ctx.db.update(issues).set({ archived: true, updated: ctx.now() }).where(eq(issues.id, issue.id)).run();
   log(ctx, issue.id, 'archived', whoKey(who));
-  await archived(ctx, issue, who);
-  return get(ctx, issue.id);
+  await ctx.above.archived(ctx, issue, who);
+  return ctx.issues.get(issue.id);
 }
 
 // Who archived it last and when ('linear': it was archived in Linear).
@@ -426,7 +403,7 @@ export function archivedOf(ctx: Ctx, board: BoardRow) {
 // An archived issue back on its board, as it was; one Linear archived is unarchived there (its sync would archive it
 // again here).
 export async function unarchiveIssue(ctx: Ctx, who: Who, ref: string): Promise<IssueRow> {
-  const issue = findIssue(ctx, ref);
+  const issue = ctx.issues.find(ref);
   if (!issue) throw new DocketError('No such issue.', 404);
   const board = need(ctx, who, issue, 'work');
   if (!issue.archived) return issue;
@@ -435,10 +412,10 @@ export async function unarchiveIssue(ctx: Ctx, who: Who, ref: string): Promise<I
   }
   ctx.db.update(issues).set({ archived: false, updated: ctx.now() }).where(eq(issues.id, issue.id)).run();
   log(ctx, issue.id, 'unarchived', whoKey(who));
-  const after = get(ctx, issue.id);
-  const role = statusById(ctx, board.id, after.status)?.role ?? null;
-  if (role === 'ready') await moved(ctx, after, board, role, who);
-  return get(ctx, issue.id);
+  const after = ctx.issues.get(issue.id);
+  const role = ctx.boards.status(board.id, after.status)?.role ?? null;
+  if (role === 'ready') await ctx.above.moved(ctx, after, board, role, who);
+  return ctx.issues.get(issue.id);
 }
 
 // Someone left a team board: their agents may no longer work its issues, so those runs stop and the issues go back to
@@ -447,9 +424,9 @@ export async function dropAgentsOf(ctx: Ctx, who: PersonWho, board: BoardRow, em
   const theirs = agentsOf(ctx, email);
   if (!theirs.length) return;
   const by = whoKey(who);
-  for (const issue of issuesWhere(ctx.db, and(eq(issues.board, board.id), inArray(issues.assigneeAgent, theirs)))) {
-    await stopRun(ctx, issue, by, `its owner left ${board.name}`);
-    await applyEdit(ctx, who, get(ctx, issue.id), board, { assignee: null }, by);
+  for (const issue of ctx.issues.where(and(eq(issues.board, board.id), inArray(issues.assigneeAgent, theirs)))) {
+    await ctx.above.stopRun(ctx, issue, by, `its owner left ${board.name}`);
+    await applyEdit(ctx, who, ctx.issues.get(issue.id), board, { assignee: null }, by);
   }
 }
 
@@ -465,7 +442,7 @@ export async function relate(
   otherRef: string,
 ): Promise<IssueRow> {
   const { issue, board } = issueFor(ctx, who, ref, 'work');
-  const other = findIssue(ctx, otherRef);
+  const other = ctx.issues.find(otherRef);
   if (!other || other.archived || other.id === issue.id || !canRead(ctx, who, other)) {
     throw new DocketError('Pick another issue.');
   }
@@ -489,11 +466,11 @@ export async function relate(
     .get();
   if (!known) {
     ctx.db.insert(relations).values({ id: newId(), issue: src, type, to }).run();
-    log(ctx, src, 'related', whoKey(who), type, identifier(board, get(ctx, to)));
-    log(ctx, to, 'related', whoKey(who), INVERSE[type], identifier(board, get(ctx, src)));
-    await pushLinear(ctx, board, get(ctx, src));
+    log(ctx, src, 'related', whoKey(who), type, identifier(board, ctx.issues.get(to)));
+    log(ctx, to, 'related', whoKey(who), INVERSE[type], identifier(board, ctx.issues.get(src)));
+    await ctx.above.pushLinear(ctx, board, ctx.issues.get(src));
   }
-  return get(ctx, issue.id);
+  return ctx.issues.get(issue.id);
 }
 
 const INVERSE = { blocks: 'blocked_by', duplicate: 'duplicated_by', related: 'related' } as const;
@@ -507,24 +484,24 @@ export async function unrelate(ctx: Ctx, who: Who, ref: string, relationId: stri
   if (!gone.issue || !gone.to) throw new DocketError('Linear keeps that one: change it there.');
   if (gone.linearId) ctx.db.update(relations).set({ gone: true }).where(eq(relations.id, gone.id)).run();
   else ctx.db.delete(relations).where(eq(relations.id, relationId)).run();
-  log(ctx, gone.issue, 'unrelated', whoKey(who), gone.type, identifier(board, get(ctx, gone.to)));
-  log(ctx, gone.to, 'unrelated', whoKey(who), INVERSE[gone.type], identifier(board, get(ctx, gone.issue)));
-  if (gone.linearId) await pushLinear(ctx, board, get(ctx, gone.issue));
-  if (gone.type === 'blocks') await unblocked(ctx, gone.to);
-  return get(ctx, issue.id);
+  log(ctx, gone.issue, 'unrelated', whoKey(who), gone.type, identifier(board, ctx.issues.get(gone.to)));
+  log(ctx, gone.to, 'unrelated', whoKey(who), INVERSE[gone.type], identifier(board, ctx.issues.get(gone.issue)));
+  if (gone.linearId) await ctx.above.pushLinear(ctx, board, ctx.issues.get(gone.issue));
+  if (gone.type === 'blocks') await ctx.above.unblocked(ctx, gone.to);
+  return ctx.issues.get(issue.id);
 }
 
 // The other end of a relation, or a parent, as people see it: an issue on the board, or one only Linear has.
 export function refView(ctx: Ctx, id: string, ref: LinearRef | null) {
-  const other = id ? issueById(ctx.db, id) : undefined;
+  const other = id ? ctx.issues.byId(id) : undefined;
   if (other) {
-    const board = boardById(ctx.db, other.board);
+    const board = ctx.boards.byId(other.board);
     return {
       issue: other.id,
       identifier: board ? identifier(board, other) : other.id,
       title: other.title,
-      state: statusById(ctx, other.board, other.status)?.name ?? '',
-      closed: closed(ctx, other),
+      state: ctx.boards.status(other.board, other.status)?.name ?? '',
+      closed: ctx.above.closed(ctx, other),
       url: other.linearUrl,
     };
   }
@@ -581,7 +558,8 @@ export function duplicatesOf(ctx: Ctx, issueIds: string[]): Map<string, string> 
 export async function addLink(ctx: Ctx, who: Who, ref: string, url: string, title: string): Promise<IssueRow> {
   const { issue, board } = issueFor(ctx, who, ref, 'work');
   if (!/^https?:\/\//.test(url)) throw new DocketError('A link is an http(s) URL.');
-  if (linkRows(ctx, issue.id).some((l) => l.url === url)) throw new DocketError('It has that link.');
+  if ((ctx.issues.linksOf([issue.id]).get(issue.id) ?? []).some((l) => l.url === url))
+    throw new DocketError('It has that link.');
   const pr = prOf(url);
   const name = title.trim() || (pr ? `${pr.repo}#${pr.number}` : url);
   ctx.db
@@ -589,8 +567,8 @@ export async function addLink(ctx: Ctx, who: Who, ref: string, url: string, titl
     .values({ id: newId(), issue: issue.id, url, title: name, pr, by: whoKey(who), at: ctx.now() })
     .run();
   log(ctx, issue.id, 'linked', whoKey(who), '', name, url);
-  await pushLinear(ctx, board, issue);
-  return get(ctx, issue.id);
+  await ctx.above.pushLinear(ctx, board, issue);
+  return ctx.issues.get(issue.id);
 }
 
 export async function removeLink(ctx: Ctx, who: Who, ref: string, linkId: string): Promise<IssueRow> {
@@ -600,12 +578,12 @@ export async function removeLink(ctx: Ctx, who: Who, ref: string, linkId: string
   if (link.linearId) ctx.db.update(links).set({ gone: true }).where(eq(links.id, link.id)).run();
   else ctx.db.delete(links).where(eq(links.id, link.id)).run();
   log(ctx, issue.id, 'unlinked', whoKey(who), link.title, '', link.url);
-  if (link.linearId) await pushLinear(ctx, board, issue);
-  return get(ctx, issue.id);
+  if (link.linearId) await ctx.above.pushLinear(ctx, board, issue);
+  return ctx.issues.get(issue.id);
 }
 
 export function linksOf(ctx: Ctx, issue: string) {
-  return linkRows(ctx, issue).map((l) => ({
+  return (ctx.issues.linksOf([issue]).get(issue) ?? []).map((l) => ({
     id: l.id,
     url: l.url,
     title: l.title,
@@ -669,7 +647,7 @@ function heldJobs(jobs: Jobs): { jobs: Jobs; send: () => Promise<void> } {
 export async function bulk(ctx: Ctx, who: Who, refs: string[], values: BulkValues): Promise<IssueRow[]> {
   const picked = refs.map((r) => issueFor(ctx, who, r, 'work'));
   for (const { issue, board } of picked) {
-    if (values.status !== undefined && !statusById(ctx, board.id, values.status)) {
+    if (values.status !== undefined && !ctx.boards.status(board.id, values.status)) {
       throw new DocketError('Not a status of this board.');
     }
     for (const f of ['priority', 'assignee', 'estimate', 'due', 'project'] as const) {

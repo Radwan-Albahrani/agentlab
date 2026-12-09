@@ -8,3 +8,4 @@ export {
   mentionUnreached,
   type MentionCall,
 } from './utils/mentions.ts';
+export { mentionRuns } from './schema.ts';

@@ -2,18 +2,79 @@
 import { hubUrls } from '@agentlab/platform/cluster';
 import { refuse } from '@agentlab/platform/rpc/fastify';
 import type { GrantOffer } from '@agentlab/core/docket';
+import { Context } from 'effect';
+import type { BoardsApi } from '../../features/boards/index.ts';
+import type { CommentsApi, commentsOf } from '../../features/comments/index.ts';
 import type { CompanionViewApi } from '../../features/companions/index.ts';
-import type { MentionsStore } from '../../features/mentions/docket/index.ts';
+import type { IssuesApi, keepKeys, moveOrphaned } from '../../features/issues/index.ts';
+import type { askCompanion, MentionsStore, mentionsOf } from '../../features/mentions/docket/index.ts';
 import type { PeopleApi } from '../../features/people/index.ts';
-import type { RunsApi } from '../../features/runs/docket/index.ts';
+import type {
+  archived,
+  assigned,
+  closed,
+  isRunning,
+  moved,
+  pickUp,
+  pushLinear,
+  resumeOf,
+  runOf,
+  runsOf,
+  RunsApi,
+  slotsAhead,
+  startWhy,
+  stopRun,
+  textOf,
+  unblocked,
+  waitingOnAll,
+  waitsOn,
+} from '../../features/runs/docket/index.ts';
+import type { addNotice, followers, tellClosed } from '../../docket/inbox.ts';
 import type { DocketBase } from './base.ts';
 
+// What a feature calls in one above it (a run's rules, a notice, a thread): handed over here so that no feature imports
+// one above it. Each is the function it stands for.
+export interface Above {
+  addNotice: typeof addNotice;
+  askCompanion: typeof askCompanion;
+  archived: typeof archived;
+  assigned: typeof assigned;
+  closed: typeof closed;
+  commentsOf: typeof commentsOf;
+  followers: typeof followers;
+  isRunning: typeof isRunning;
+  keepKeys: typeof keepKeys;
+  mentionsOf: typeof mentionsOf;
+  moved: typeof moved;
+  moveOrphaned: typeof moveOrphaned;
+  pickUp: typeof pickUp;
+  pushLinear: typeof pushLinear;
+  resumeOf: typeof resumeOf;
+  runOf: typeof runOf;
+  runsOf: typeof runsOf;
+  slotsAhead: typeof slotsAhead;
+  startWhy: typeof startWhy;
+  stopRun: typeof stopRun;
+  tellClosed: typeof tellClosed;
+  textOf: typeof textOf;
+  unblocked: typeof unblocked;
+  waitingOnAll: typeof waitingOnAll;
+  waitsOn: typeof waitsOn;
+}
+
 export interface Ctx extends DocketBase {
+  above: Above;
   people: PeopleApi;
   companions: CompanionViewApi;
+  boards: BoardsApi;
+  issues: IssuesApi;
+  comments: CommentsApi;
   runs: RunsApi;
   mentions: MentionsStore;
 }
+
+// The Ctx as a service, for the features that work with every part of the service (files, the board and issue reads).
+export class DocketCtx extends Context.Service<DocketCtx, Ctx>()('docket/Ctx') {}
 
 // A change Docket refuses, with what to tell the person and, when one tap clears it, what to offer them; status 404
 // also hides whether the thing exists.

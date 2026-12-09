@@ -11,15 +11,14 @@ import { logger } from '@agentlab/platform/log';
 import { AuthenticationLinearError, NetworkLinearError } from '@linear/sdk';
 import { eq } from 'drizzle-orm';
 import { buildApp } from '#backend/src/docket/app.ts';
-import { issues, runView } from '#backend/src/docket/db/schema.ts';
 import type { Ctx } from '#backend/src/entry/docket/ctx.ts';
 import type { JobInfo } from '#backend/src/entry/docket/base.ts';
 import { openDb } from '#backend/src/entry/docket/db.ts';
-import { FileStore } from '#backend/src/docket/files.ts';
-import { findIssue } from '#backend/src/features/issues/index.ts';
+import { FileStore } from '#backend/src/features/files/index.ts';
+import { issues } from '#backend/src/features/issues/index.ts';
 import type { LinearApi, LinearTeam } from '#backend/src/features/linear-sync/linear.client.ts';
 import { runImport } from '#backend/src/features/linear-sync/utils/settings.ts';
-import { report } from '#backend/src/features/runs/docket/index.ts';
+import { report, runView } from '#backend/src/features/runs/docket/index.ts';
 import { clusterOf, contextFor, RecordedJobs } from './memory.ts';
 
 const ADMIN = 'admin@example.com';
@@ -466,7 +465,7 @@ app.post('/test/old-closed', async (req) => {
 // What agent admin reports of an issue's run, as its pipeline would: { issue (its key), stage, halt, detail }.
 app.post('/test/report', async (req) => {
   const b = req.body as Step & { issue: string };
-  const runId = ctx.runs.idsOf(findIssue(ctx, b.issue)?.id ?? '', 1)[0] ?? '';
+  const runId = ctx.runs.idsOf(ctx.issues.find(b.issue)?.id ?? '', 1)[0] ?? '';
   await report(ctx, 'admin', { ...b, runId, atMs: Date.now() });
   return { ok: true };
 });
@@ -476,11 +475,11 @@ app.post('/test/report', async (req) => {
 // first when it has none.
 app.post('/test/queue', async (req) => {
   const b = req.body as { issue: string; wait?: RunWait; ago?: number };
-  let found = findIssue(ctx, b.issue);
+  let found = ctx.issues.find(b.issue);
   if (!found) return { ok: false };
   if (found.assignee?.kind !== 'agent') await act(ADMIN, 'edit-issue', { issue: found.id, assignee: agentAdmin });
   if (!ctx.runs.idsOf(found.id, 1)[0]) await act(ADMIN, 'start', { issue: found.id });
-  found = findIssue(ctx, b.issue);
+  found = ctx.issues.find(b.issue);
   const runId = ctx.runs.idsOf(found?.id ?? '', 1)[0] ?? '';
   await report(ctx, 'admin', {
     runId,

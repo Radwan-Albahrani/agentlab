@@ -10,38 +10,25 @@ import {
   type StatusRole,
   type StatusType,
 } from '@agentlab/core/docket-model';
-import { and, count, eq, notInArray } from 'drizzle-orm';
-import {
-  agentsOf,
-  boardFor,
-  findBoard,
-  ownedBoard,
-  ownerOf,
-  roleOn,
-  type BoardRow,
-  type PersonWho,
-} from '../../../docket/access.ts';
+import { and, eq, notInArray } from 'drizzle-orm';
 import { DocketError, type Ctx } from '../../../entry/docket/ctx.ts';
-import { boardsWhere, DEFAULT_PIPELINE, insertBoard, labelIds, newId, savePipeline } from '../../../docket/db/rows.ts';
 import type { Writer } from '../../../utils/database.ts';
+import { newId } from '../../../utils/ids.ts';
+import { LINEAR_OFF } from './linear.ts';
 import {
   boards,
   grants,
   invites,
-  issueLinear,
-  issues,
   labels,
   members,
   projects,
-  redirects,
   statuses,
   views,
   type PipelineSettings,
-} from '../../../docket/db/schema.ts';
-import { LINEAR_OFF } from '../../../docket/db/linear.ts';
-import { log } from '../../../docket/history.ts';
-import { addNotice } from '../../../docket/inbox.ts';
-import { projectsOf, statusesOf, viewsFor } from './reads.ts';
+} from '../schema.ts';
+import type { BoardRow, PersonWho } from '../types.ts';
+import { agentsOf, boardFor, ownedBoard, ownerOf } from './access.ts';
+import { DEFAULT_PIPELINE, insertBoard, labelIds, savePipeline } from './rows.ts';
 
 // Linear's default workflow colours.
 const DEFAULT_STATUSES: { name: string; type: StatusType; color: string; role: StatusRole }[] = [
@@ -66,7 +53,7 @@ const ROLE_WORD: Record<StatusRole, string> = {
 
 export function createBoard(ctx: Ctx, who: PersonWho, kind: BoardKind, key: string, name: string): BoardRow {
   if (!ctx.people.inCluster(who.email)) throw new DocketError('You are not one of this cluster’s people.', 403);
-  if (findBoard(ctx, key)) throw new DocketError(`${key} is taken: pick another key.`);
+  if (ctx.boards.find(key)) throw new DocketError(`${key} is taken: pick another key.`);
   const id = newId();
   const now = ctx.now();
   const row: BoardRow = {
@@ -109,7 +96,7 @@ export function editBoard(
 ): BoardRow {
   const board = boardFor(ctx, who, ref, 'owner');
   if (values.key && values.key !== board.key) {
-    const other = findBoard(ctx, values.key);
+    const other = ctx.boards.find(values.key);
     if (other && other.id !== board.id) throw new DocketError(`${values.key} is taken: pick another key.`);
   }
   const set = {
@@ -120,19 +107,7 @@ export function editBoard(
   };
   ctx.db.transaction((tx) => {
     if (Object.keys(set).length) tx.update(boards).set(set).where(eq(boards.id, board.id)).run();
-    if (!set.key || set.key === board.key) return;
-    // the old identifiers (ENG-12) keep leading to their issues
-    for (const issue of tx
-      .select({ id: issues.id, number: issues.number })
-      .from(issues)
-      .where(eq(issues.board, board.id))
-      .all()) {
-      const key = `${board.key}-${issue.number}`;
-      tx.insert(redirects)
-        .values({ key, issue: issue.id })
-        .onConflictDoUpdate({ target: redirects.key, set: { issue: issue.id } })
-        .run();
-    }
+    if (set.key && set.key !== board.key) ctx.above.keepKeys(ctx, board.id, board.key);
   });
   return { ...board, ...set };
 }
@@ -152,8 +127,9 @@ export function restoreBoard(ctx: Ctx, who: PersonWho, ref: string): BoardRow {
 
 // The archived boards a person owns, newest first, with how many issues each holds.
 export function archivedBoards(ctx: Ctx, email: string) {
-  return boardsWhere(ctx.db, eq(boards.archived, true))
-    .filter((b) => roleOn(ctx, b, email) === 'owner')
+  return ctx.boards
+    .all(true)
+    .filter((b) => ctx.boards.roleOn(b, email) === 'owner')
     .sort((a, b) => b.created - a.created)
     .map((b) => ({
       id: b.id,
@@ -161,24 +137,11 @@ export function archivedBoards(ctx: Ctx, email: string) {
       name: b.name,
       kind: b.kind,
       linear: b.linear.on,
-      issues: ctx.db.select({ n: count() }).from(issues).where(eq(issues.board, b.id)).get()?.n ?? 0,
+      issues: ctx.issues.count(b.id),
     }));
 }
 
 // --- members, invitations, grants --------------------------------------------------------------------------------
-
-function owners(ctx: Ctx, board: BoardRow): string[] {
-  return ctx.db
-    .select({ email: members.email })
-    .from(members)
-    .where(and(eq(members.board, board.id), eq(members.role, 'owner')))
-    .all()
-    .map((r) => r.email);
-}
-
-export function boardOwners(ctx: Ctx, board: BoardRow): string[] {
-  return board.kind === 'private' ? [board.owner] : owners(ctx, board);
-}
 
 function teamBoard(board: BoardRow): void {
   if (board.kind === 'private') {
@@ -191,8 +154,8 @@ export async function setMember(ctx: Ctx, who: PersonWho, ref: string, email: st
   teamBoard(board);
   const them = email.trim().toLowerCase();
   if (!ctx.people.inCluster(them)) throw new DocketError(`${them} is not one of this cluster’s people.`);
-  const was = roleOn(ctx, board, them);
-  if (was === 'owner' && role !== 'owner' && owners(ctx, board).length === 1) {
+  const was = ctx.boards.roleOn(board, them);
+  if (was === 'owner' && role !== 'owner' && ctx.boards.owners(board).length === 1) {
     throw new DocketError('A board keeps at least one owner: make someone else an owner first.');
   }
   ctx.db
@@ -204,7 +167,8 @@ export async function setMember(ctx: Ctx, who: PersonWho, ref: string, email: st
     .delete(invites)
     .where(and(eq(invites.board, board.id), eq(invites.email, them)))
     .run();
-  if (!was) await addNotice(ctx, { person: them, board, issue: null, kind: 'invite', by: `person:${who.email}` });
+  if (!was)
+    await ctx.above.addNotice(ctx, { person: them, board, issue: null, kind: 'invite', by: `person:${who.email}` });
   if (!roleAtLeast(role, 'member')) capGrants(ctx, board, them);
 }
 
@@ -224,9 +188,9 @@ export function removeMember(ctx: Ctx, who: PersonWho, ref: string, email: strin
   const them = email.trim().toLowerCase();
   const board = boardFor(ctx, who, ref, them === who.email ? 'viewer' : 'owner');
   teamBoard(board);
-  const role = roleOn(ctx, board, them);
+  const role = ctx.boards.roleOn(board, them);
   if (!role) throw new DocketError(`${them} is not on this board.`);
-  if (role === 'owner' && owners(ctx, board).length === 1) {
+  if (role === 'owner' && ctx.boards.owners(board).length === 1) {
     throw new DocketError('The last owner can’t leave: make someone else an owner first.');
   }
   ctx.db.transaction((tx) => {
@@ -244,16 +208,12 @@ export function removeMember(ctx: Ctx, who: PersonWho, ref: string, email: strin
 
 // Someone @mentioned a person not on a team board: its owners decide whether they come in.
 export async function invite(ctx: Ctx, board: BoardRow, email: string, by: string): Promise<boolean> {
-  if (board.kind !== 'team' || roleOn(ctx, board, email)) return false;
-  const known = ctx.db
-    .select()
-    .from(invites)
-    .where(and(eq(invites.board, board.id), eq(invites.email, email)))
-    .get();
+  if (board.kind !== 'team' || ctx.boards.roleOn(board, email)) return false;
+  const known = ctx.boards.invites(board.id).some((i) => i.email === email);
   if (known) return false;
   ctx.db.insert(invites).values({ board: board.id, email, by, at: ctx.now() }).run();
-  for (const owner of owners(ctx, board)) {
-    await addNotice(ctx, { person: owner, board, issue: null, kind: 'invite', by: `person:${by}` });
+  for (const owner of ctx.boards.owners(board)) {
+    await ctx.above.addNotice(ctx, { person: owner, board, issue: null, kind: 'invite', by: `person:${by}` });
   }
   return true;
 }
@@ -268,11 +228,7 @@ export async function answerInvite(
 ): Promise<string> {
   const board = boardFor(ctx, who, ref, 'owner');
   const them = email.trim().toLowerCase();
-  const asked = ctx.db
-    .select()
-    .from(invites)
-    .where(and(eq(invites.board, board.id), eq(invites.email, them)))
-    .get();
+  const asked = ctx.boards.invites(board.id).some((i) => i.email === them);
   if (!asked) throw new DocketError('Nobody asked for that.');
   if (!accept) {
     ctx.db
@@ -294,7 +250,7 @@ export function setGrant(
 ): string {
   const board = boardFor(ctx, who, ref, 'viewer');
   if (ownerOf(ctx, agent) !== who.email) throw new DocketError('You can give a board only to your own agents.', 403);
-  const role = roleOn(ctx, board, who.email);
+  const role = ctx.boards.roleOn(board, who.email);
   if (level === 'work' && !roleAtLeast(role, 'member')) {
     throw new DocketError('You can read this board, so your agent can at most read it.');
   }
@@ -361,7 +317,7 @@ export function checkStatuses(rows: StatusInput[]): StatusInput[] {
 export function setStatuses(ctx: Ctx, who: PersonWho, ref: string, rows: StatusInput[]): void {
   const board = boardFor(ctx, who, ref, 'owner');
   const checked = checkStatuses(rows);
-  const old = new Map(statusesOf(ctx, board.id).map((s) => [s.id, s]));
+  const old = new Map(ctx.boards.statuses(board.id).map((s) => [s.id, s]));
   const kept = checked.map((s, n) => ({
     id: s.id && old.has(s.id) ? s.id : newId(),
     board: board.id,
@@ -373,36 +329,9 @@ export function setStatuses(ctx: Ctx, who: PersonWho, ref: string, rows: StatusI
     linear: s.linear ?? old.get(s.id ?? '')?.linear ?? '',
   }));
   const ids = kept.map((s) => s.id);
-  const now = ctx.now();
   ctx.db.transaction((tx) => {
     for (const s of kept) tx.insert(statuses).values(s).onConflictDoUpdate({ target: statuses.id, set: s }).run();
-    const orphaned = tx
-      .select({ id: issues.id, status: issues.status })
-      .from(issues)
-      .where(and(eq(issues.board, board.id), notInArray(issues.status, ids)))
-      .all();
-    for (const issue of orphaned) {
-      const gone = old.get(issue.status);
-      const to =
-        kept.find((s) => gone?.role && s.role === gone.role) ??
-        kept.find((s) => s.type === gone?.type) ??
-        kept.find((s) => s.role === 'backlog');
-      if (!to) continue;
-      tx.update(issues).set({ status: to.id, entered: now }).where(eq(issues.id, issue.id)).run();
-      log(
-        ctx,
-        issue.id,
-        'moved',
-        `person:${who.email}`,
-        gone?.name ?? issue.status,
-        to.name,
-        'its status was removed',
-        {
-          db: tx,
-          cause: 'board',
-        },
-      );
-    }
+    ctx.above.moveOrphaned(ctx, board.id, kept, old, `person:${who.email}`);
     tx.delete(statuses)
       .where(and(eq(statuses.board, board.id), notInArray(statuses.id, ids)))
       .run();
@@ -444,7 +373,7 @@ export function setProjects(
   rows: { id?: string | undefined; name: string; repo: string }[],
 ): void {
   const board = boardFor(ctx, who, ref, 'member');
-  const before = new Map(projectsOf(ctx, board.id).map((p) => [p.id, p]));
+  const before = new Map(ctx.boards.projects(board.id).map((p) => [p.id, p]));
   const old = new Set(before.keys());
   if (new Set(rows.map((r) => r.name.trim().toLowerCase())).size !== rows.length) {
     throw new DocketError('Two projects share a name.');
@@ -486,7 +415,7 @@ export interface ViewInput {
 export function saveView(ctx: Ctx, who: PersonWho, ref: string, view: ViewInput): string {
   const board = boardFor(ctx, who, ref, 'viewer');
   const shared = view.shared === true;
-  const role = roleOn(ctx, board, who.email);
+  const role = ctx.boards.roleOn(board, who.email);
   if (shared && !roleAtLeast(role, 'member')) {
     throw new DocketError('Viewers keep their views to themselves.');
   }
@@ -511,7 +440,7 @@ export function saveView(ctx: Ctx, who: PersonWho, ref: string, view: ViewInput)
     sort: view.sort,
     layout: view.layout,
   };
-  const mine = viewsFor(ctx, board.id, who.email).filter((v) => v.id !== row.id);
+  const mine = ctx.boards.views(board.id, who.email).filter((v) => v.id !== row.id);
   if (mine.length >= 50) throw new DocketError('A board keeps 50 views at most.');
   ctx.db.insert(views).values(row).onConflictDoUpdate({ target: views.id, set: row }).run();
   return row.name;
@@ -525,7 +454,7 @@ export function deleteView(ctx: Ctx, who: PersonWho, ref: string, id: string): v
     .where(and(eq(views.id, id), eq(views.board, board.id)))
     .get();
   if (!view || (view.person !== who.email && !view.shared)) throw new DocketError('No such view.', 404);
-  if (view.person !== who.email && roleOn(ctx, board, who.email) !== 'owner') {
+  if (view.person !== who.email && ctx.boards.roleOn(board, who.email) !== 'owner') {
     throw new DocketError('Only its maker or a board owner removes a shared view.', 403);
   }
   ctx.db.delete(views).where(eq(views.id, id)).run();
@@ -547,27 +476,7 @@ export function setPipeline(
   return pipeline;
 }
 
-// The next number of a board's issues (ENG-12), taken; one a synced issue already shows as its Linear key is skipped.
-export function takeNumber(ctx: Ctx, board: string): number {
-  const row = ctx.db.select({ n: boards.nextNumber, key: boards.key }).from(boards).where(eq(boards.id, board)).get();
-  let n = row?.n ?? 1;
-  const shown = (k: number) =>
-    ctx.db
-      .select({ id: issues.id })
-      .from(issues)
-      .innerJoin(issueLinear, eq(issueLinear.issue, issues.id))
-      .where(and(eq(issues.board, board), eq(issueLinear.linearKey, `${row?.key ?? ''}-${k}`)))
-      .get() !== undefined;
-  while (shown(n)) n++;
-  ctx.db
-    .update(boards)
-    .set({ nextNumber: n + 1 })
-    .where(eq(boards.id, board))
-    .run();
-  return n;
-}
-
 // The boards a person is not on (what an admin sees counts of).
 export function otherBoards(ctx: Ctx, email: string): BoardRow[] {
-  return boardsWhere(ctx.db, eq(boards.archived, false)).filter((b) => !roleOn(ctx, b, email));
+  return ctx.boards.all(false).filter((b) => !ctx.boards.roleOn(b, email));
 }

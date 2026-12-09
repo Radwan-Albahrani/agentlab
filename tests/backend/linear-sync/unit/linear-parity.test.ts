@@ -4,17 +4,25 @@
 // history; Linear's identifier as the key; and the re-sync of every linked issue, which changes nothing twice.
 import { describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
-import { statusById, statusesOf } from '#backend/src/features/boards/index.ts';
-import { commentsOf, reactionsOf } from '#backend/src/docket/comments.ts';
-import { history, issueLinear, issues, relations } from '#backend/src/docket/db/schema.ts';
-import { historyOf } from '#backend/src/docket/history.ts';
-import { addLink, editIssue, findIssue, get, relate, unrelate } from '#backend/src/features/issues/index.ts';
+import { commentsOf, reactionsOf } from '#backend/src/features/comments/index.ts';
+import {
+  addLink,
+  editIssue,
+  history,
+  historyOf,
+  issueLinear,
+  issueView,
+  issues,
+  relate,
+  relations,
+  saveLink,
+  unrelate,
+} from '#backend/src/features/issues/index.ts';
+import { saveSettings } from '#backend/src/features/boards/index.ts';
 import { pull, repair } from '#backend/src/features/linear-sync/utils/pull.ts';
 import { push } from '#backend/src/features/linear-sync/utils/push.ts';
 import { setKey, setSettings } from '#backend/src/features/linear-sync/utils/settings.ts';
 import { REPAIR_VERSION } from '#backend/src/features/linear-sync/utils/store.ts';
-import { saveLink, saveSettings } from '#backend/src/docket/db/linear.ts';
-import { issueView } from '#backend/src/docket/shown.ts';
 import { OMAR, SARA, person } from '../../support/docket/helpers.ts';
 import {
   JORDAN,
@@ -36,8 +44,8 @@ async function plain() {
 }
 
 function statusOf(s: Awaited<ReturnType<typeof setup>>, linearId: string) {
-  const issue = get(s.w.ctx, findLinear(s.w, linearId));
-  return statusById(s.w.ctx, s.board, issue.status);
+  const issue = s.w.ctx.issues.get(findLinear(s.w, linearId));
+  return s.w.ctx.boards.status(s.board, issue.status);
 }
 
 describe('states by their type', () => {
@@ -117,7 +125,7 @@ describe('assignees', () => {
     expect(s.linear.issues.get(remote.id)?.assignee).toEqual(ME);
     changeInLinear(s.linear, remote.id, { title: 'Renamed' });
     await pull(s.w.ctx, s.deps, s.board);
-    expect(get(s.w.ctx, id).assignee).toEqual({ kind: 'agent', agent: 'sara' });
+    expect(s.w.ctx.issues.get(id).assignee).toEqual({ kind: 'agent', agent: 'sara' });
   });
 });
 
@@ -207,7 +215,7 @@ describe('relations', () => {
       },
     });
     await pull(s.w.ctx, s.deps, s.board);
-    expect(get(s.w.ctx, findLinear(s.w, kid.id)).parent).toBe(findLinear(s.w, top.id));
+    expect(s.w.ctx.issues.get(findLinear(s.w, kid.id)).parent).toBe(findLinear(s.w, top.id));
     const view = await issueView(s.w.ctx, person(SARA), findLinear(s.w, orphan.id));
     expect(view.parentRef).toMatchObject({ issue: '', identifier: 'LIN-900', title: 'Far away' });
   });
@@ -287,10 +295,10 @@ describe('keys', () => {
     const s = await plain();
     const remote = s.linear.add();
     await pull(s.w.ctx, s.deps, s.board);
-    const issue = get(s.w.ctx, findLinear(s.w, remote.id));
+    const issue = s.w.ctx.issues.get(findLinear(s.w, remote.id));
     expect((await issueView(s.w.ctx, person(SARA), issue.id)).issue.identifier).toBe(remote.identifier);
-    expect(findIssue(s.w.ctx, remote.identifier)?.id).toBe(issue.id);
-    expect(findIssue(s.w.ctx, `ENG-${issue.number}`)?.id).toBe(issue.id);
+    expect(s.w.ctx.issues.find(remote.identifier)?.id).toBe(issue.id);
+    expect(s.w.ctx.issues.find(`ENG-${issue.number}`)?.id).toBe(issue.id);
   });
 });
 
@@ -322,7 +330,7 @@ describe('the re-sync of every linked issue', () => {
     await pull(s.w.ctx, s.deps, s.board);
     // as the old sync left it: in Backlog, nobody on it, no relation, no links
     const id = findLinear(s.w, dup.id);
-    const backlog = statusesOf(s.w.ctx, s.board).find((x) => x.role === 'backlog')?.id ?? '';
+    const backlog = s.w.ctx.boards.statuses(s.board).find((x) => x.role === 'backlog')?.id ?? '';
     s.w.ctx.db.update(issues).set({ status: backlog }).where(eq(issues.id, id)).run();
     saveLink(s.w.ctx.db, id, { linearAssignee: null });
     s.w.ctx.db.delete(relations).run();

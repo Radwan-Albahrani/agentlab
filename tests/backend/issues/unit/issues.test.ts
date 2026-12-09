@@ -2,35 +2,34 @@
 // bulk edits that change every picked issue or none, archiving, and who follows them.
 import { describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
-import { setMember, statusesOf } from '#backend/src/features/boards/index.ts';
-import { issues } from '#backend/src/docket/db/schema.ts';
-import { historyOf, log } from '#backend/src/docket/history.ts';
 import { followers } from '#backend/src/docket/inbox.ts';
+import { setMember } from '#backend/src/features/boards/index.ts';
+import { comment, deleteComment } from '#backend/src/features/comments/index.ts';
 import {
   archivedOf,
   archiveIssue,
+  boardView,
   bulk,
+  card,
   createIssue,
   editIssue,
-  findIssue,
-  get,
+  historyOf,
+  issues,
+  log,
   moveIssue,
+  positionBefore,
   relate,
   relationsOf,
-  searchText,
   setSubscribed,
   unarchiveIssue,
   unrelate,
 } from '#backend/src/features/issues/index.ts';
-import { comment, deleteComment } from '#backend/src/docket/comments.ts';
-import { positionBefore } from '#backend/src/docket/positions.ts';
-import { boardView, card } from '#backend/src/docket/shown.ts';
 import { ADA, OMAR, SARA, agentWho, person, refused, teamBoard, world } from '../../support/docket/helpers.ts';
 
 async function setup() {
   const w = world();
   const board = await teamBoard(w);
-  const statuses = statusesOf(w.ctx, board.id);
+  const statuses = w.ctx.boards.statuses(board.id);
   const role = (r: string) => statuses.find((s) => s.role === r)?.id ?? '';
   return { w, board, role };
 }
@@ -46,7 +45,7 @@ describe('positions', () => {
     const order = (await boardView(w.ctx, person(SARA), board.id)).issues.map((i) => i.title);
     expect(order).toEqual(['C', 'A', 'B']);
     await moveIssue(w.ctx, person(SARA), 'ENG-1', role('working'));
-    expect(get(w.ctx, a.id).status).toBe(role('working'));
+    expect(w.ctx.issues.get(a.id).status).toBe(role('working'));
     expect(historyOf(w.ctx, a.id)[0]).toMatchObject({ kind: 'moved', from: 'Backlog', to: 'Working', by: 'Sara' });
   });
 
@@ -58,7 +57,7 @@ describe('positions', () => {
       const pos = positionBefore(w.ctx, board.id, role('backlog'), b.id, a.id);
       w.ctx.db.update(issues).set({ position: pos }).where(eq(issues.id, a.id)).run();
     }
-    const positions = [get(w.ctx, a.id).position, get(w.ctx, b.id).position];
+    const positions = [w.ctx.issues.get(a.id).position, w.ctx.issues.get(b.id).position];
     expect(positions[0]).toBeLessThan(positions[1] ?? 0);
     expect((positions[1] ?? 0) - (positions[0] ?? 0)).toBeGreaterThan(1e-6);
   });
@@ -107,9 +106,9 @@ describe('fields', () => {
     const { w, board, role } = await setup();
     await refused(createIssue(w.ctx, person(SARA), board, { title: 'X', status: role('done') }), 'not done');
     const made = await createIssue(w.ctx, person(SARA), board, { title: 'X' });
-    expect(findIssue(w.ctx, 'eng-1')?.id).toBe(made.id);
-    expect(findIssue(w.ctx, made.id)?.id).toBe(made.id);
-    expect(findIssue(w.ctx, 'ENG-9')).toBeUndefined();
+    expect(w.ctx.issues.find('eng-1')?.id).toBe(made.id);
+    expect(w.ctx.issues.find(made.id)?.id).toBe(made.id);
+    expect(w.ctx.issues.find('ENG-9')).toBeUndefined();
   });
 });
 
@@ -126,7 +125,7 @@ describe('sub-issues', () => {
     await refused(editIssue(w.ctx, person(SARA), parent.id, { parent: parent.id }), 'can be under');
     await createIssue(w.ctx, person(SARA), board, { title: 'Second child', parent: parent.id });
     await moveIssue(w.ctx, person(SARA), child.id, role('done'));
-    expect(card(w.ctx, get(w.ctx, parent.id), board, SARA).children).toEqual([1, 2]);
+    expect(card(w.ctx, w.ctx.issues.get(parent.id), board, SARA).children).toEqual([1, 2]);
   });
 });
 
@@ -141,9 +140,9 @@ describe('relations', () => {
     await relate(w.ctx, person(SARA), b.id, 'related', a.id);
     expect(relationsOf(w.ctx, a.id).map((r) => r.type)).toEqual(['blocks', 'related']);
     expect(relationsOf(w.ctx, b.id).map((r) => r.type)).toEqual(['blocked_by', 'related']);
-    expect(card(w.ctx, get(w.ctx, b.id), board, SARA).blocked).toBe(true);
+    expect(card(w.ctx, w.ctx.issues.get(b.id), board, SARA).blocked).toBe(true);
     await moveIssue(w.ctx, person(SARA), a.id, role('done'));
-    expect(card(w.ctx, get(w.ctx, b.id), board, SARA).blocked).toBe(false);
+    expect(card(w.ctx, w.ctx.issues.get(b.id), board, SARA).blocked).toBe(false);
     await refused(relate(w.ctx, person(SARA), a.id, 'blocks', a.id), 'Pick another issue.');
     const other = await teamBoard(w, 'OPS');
     const elsewhere = await createIssue(w.ctx, person(SARA), other, { title: 'Elsewhere' });
@@ -161,9 +160,9 @@ describe('bulk edits', () => {
     const a = await createIssue(w.ctx, person(SARA), board, { title: 'A', labels: ['bug'] });
     const b = await createIssue(w.ctx, person(SARA), board, { title: 'B' });
     await refused(bulk(w.ctx, person(SARA), [a.id, b.id], { priority: 9 }), 'Priority');
-    expect(get(w.ctx, a.id).priority).toBe(0);
+    expect(w.ctx.issues.get(a.id).priority).toBe(0);
     await refused(bulk(w.ctx, person(SARA), [a.id, 'ENG-99'], { priority: 1 }), 'No such issue.');
-    expect(get(w.ctx, a.id).priority).toBe(0);
+    expect(w.ctx.issues.get(a.id).priority).toBe(0);
     const out = await bulk(w.ctx, person(SARA), [a.id, b.id], {
       priority: 2,
       status: role('ready'),
@@ -175,7 +174,7 @@ describe('bulk edits', () => {
       [2, role('ready'), ['ux']],
     ]);
     await bulk(w.ctx, person(SARA), [a.id], { archive: true });
-    expect(get(w.ctx, a.id).archived).toBe(true);
+    expect(w.ctx.issues.get(a.id).archived).toBe(true);
   });
 
   test('one transaction: a change that fails on a later issue leaves the earlier ones, their history and jobs as they were', async () => {
@@ -190,12 +189,12 @@ describe('bulk edits', () => {
     );
     const values = { priority: 1, status: role('ready'), assignee: { kind: 'person' as const, email: OMAR } };
     await refused(bulk(w.ctx, person(SARA), [a.id, b.id], values), 'Failed query: update "issues"');
-    expect(get(w.ctx, a.id)).toEqual(a);
+    expect(w.ctx.issues.get(a.id)).toEqual(a);
     expect(historyOf(w.ctx, a.id)).toHaveLength(entries);
     expect(w.jobs.notified).toHaveLength(notices); // OMAR is never told of an assignment that did not happen
     w.ctx.db.$client.run('drop trigger refuse_b');
     await bulk(w.ctx, person(SARA), [a.id, b.id], values);
-    expect([get(w.ctx, a.id).priority, get(w.ctx, b.id).priority]).toEqual([1, 1]);
+    expect([w.ctx.issues.get(a.id).priority, w.ctx.issues.get(b.id).priority]).toEqual([1, 1]);
     expect(w.jobs.notified.slice(notices).map((n) => n.person)).toEqual([OMAR, OMAR]);
   });
 });
@@ -239,11 +238,11 @@ describe('archive and followers', () => {
     await comment(w.ctx, person(OMAR), inComment.id, 'Saw an oauth error too');
     const deleted = await comment(w.ctx, person(SARA), gone.id, 'oauth again');
     await deleteComment(w.ctx, person(SARA), deleted.comment.id);
-    expect(searchText(w.ctx, board, 'OAUTH').sort()).toEqual([inBody.id, inComment.id].sort());
+    expect(w.ctx.issues.search(board.id, 'OAUTH').sort()).toEqual([inBody.id, inComment.id].sort());
     // shorter than the index's three letters: a scan
-    expect(searchText(w.ctx, board, 'Au').sort()).toEqual([inBody.id, inComment.id].sort());
+    expect(w.ctx.issues.search(board.id, 'Au').sort()).toEqual([inBody.id, inComment.id].sort());
     const other = await teamBoard(w, 'OPS');
-    expect(searchText(w.ctx, other, 'oauth')).toEqual([]);
+    expect(w.ctx.issues.search(other.id, 'oauth')).toEqual([]);
   });
 
   test('its maker and assignee follow it; someone who stopped following stays so', async () => {

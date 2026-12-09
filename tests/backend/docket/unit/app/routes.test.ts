@@ -11,12 +11,10 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildApp } from '#backend/src/docket/app.ts';
-import { createBoard, setGrant, setPipeline, statusesOf } from '#backend/src/features/boards/index.ts';
 import { readEnv, trustOf } from '#backend/src/entry/docket/env.ts';
-import { issues } from '#backend/src/docket/db/schema.ts';
-import { FileStore } from '#backend/src/docket/files.ts';
-import { saveLink } from '#backend/src/docket/db/linear.ts';
-import { createIssue, moveIssue } from '#backend/src/features/issues/index.ts';
+import { createBoard, setGrant, setPipeline } from '#backend/src/features/boards/index.ts';
+import { FileStore } from '#backend/src/features/files/index.ts';
+import { createIssue, issues, moveIssue, saveLink } from '#backend/src/features/issues/index.ts';
 import { report, runOf } from '#backend/src/features/runs/docket/index.ts';
 import { ADA, OMAR, SARA, person, teamBoard, world, type World } from '../../../support/docket/helpers.ts';
 
@@ -118,7 +116,7 @@ describe('scope', () => {
     const w = world();
     const made = await teamBoard(w);
     const board = { ...made, pipeline: setPipeline(w.ctx, person(SARA), made.id, { repo: 'acme/app' }) };
-    const ready = statusesOf(w.ctx, board.id).find((s) => s.role === 'ready')?.id ?? '';
+    const ready = w.ctx.boards.statuses(board.id).find((s) => s.role === 'ready')?.id ?? '';
     await createIssue(w.ctx, person(OMAR), board, {
       title: 'R',
       assignee: { kind: 'agent', agent: 'omar' },
@@ -199,7 +197,7 @@ describe('scope', () => {
     const w = world();
     const made = await teamBoard(w);
     const board = { ...made, pipeline: setPipeline(w.ctx, person(SARA), made.id, { repo: 'acme/app' }) };
-    const ready = statusesOf(w.ctx, board.id).find((s) => s.role === 'ready')?.id ?? '';
+    const ready = w.ctx.boards.statuses(board.id).find((s) => s.role === 'ready')?.id ?? '';
     const issue = await createIssue(w.ctx, person(OMAR), board, {
       title: 'R',
       assignee: { kind: 'agent', agent: 'omar' },
@@ -290,7 +288,7 @@ describe('jobs', () => {
 
 describe('a board’s closed issues', () => {
   const DAY = 86_400_000;
-  const done = (w: World, board: string) => statusesOf(w.ctx, board).find((s) => s.type === 'completed')?.id ?? '';
+  const done = (w: World, board: string) => w.ctx.boards.statuses(board).find((s) => s.type === 'completed')?.id ?? '';
   const ids = (body: Record<string, unknown>) => (body['issues'] as { identifier: string }[]).map((i) => i.identifier);
 
   test('the board holds the open ones and those closed in the last 14 days; older ones page in, newest first', async () => {

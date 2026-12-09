@@ -6,8 +6,7 @@ import { NetworkLinearError } from '@linear/sdk';
 import { eq } from 'drizzle-orm';
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
-import { agentLevel, findBoard } from '#backend/src/docket/access.ts';
-import { setGrant, statusesOf, type StatusRow } from '#backend/src/features/boards/index.ts';
+import { setGrant, type StatusRow } from '#backend/src/features/boards/index.ts';
 import {
   comment,
   commentsOf,
@@ -15,10 +14,8 @@ import {
   editComment,
   resolveThread,
   shareComment,
-} from '#backend/src/docket/comments.ts';
-import { issues } from '#backend/src/docket/db/schema.ts';
-import { historyOf } from '#backend/src/docket/history.ts';
-import { createIssue, editIssue, get } from '#backend/src/features/issues/index.ts';
+} from '#backend/src/features/comments/index.ts';
+import { createIssue, editIssue, historyOf, issues, saveLink } from '#backend/src/features/issues/index.ts';
 import type { LinearCommentRow } from '#backend/src/features/linear-sync/linear.client.ts';
 import { pull, repair } from '#backend/src/features/linear-sync/utils/pull.ts';
 import { push } from '#backend/src/features/linear-sync/utils/push.ts';
@@ -30,7 +27,6 @@ import {
   teamsFor,
 } from '#backend/src/features/linear-sync/utils/settings.ts';
 import { linearStateOf } from '#backend/src/features/linear-sync/utils/states.ts';
-import { saveLink } from '#backend/src/docket/db/linear.ts';
 import { linearBoards } from '#backend/src/features/linear-sync/utils/store.ts';
 import { OMAR, SARA, agentWho, person, refused } from '../../support/docket/helpers.ts';
 import {
@@ -68,7 +64,7 @@ describe('connecting', () => {
 
   test('the statuses follow the team’s workflow, each role on the first state of its type, Duplicate a canceled one', async () => {
     const { w, board } = await connected();
-    const statuses = statusesOf(w.ctx, board);
+    const statuses = w.ctx.boards.statuses(board);
     expect(statuses.map((s) => [s.name, s.type, s.role, s.linear])).toEqual([
       ['Backlog', 'backlog', 'backlog', 's-backlog'],
       ['Todo', 'unstarted', 'ready', 's-todo'],
@@ -99,7 +95,7 @@ describe('importing a board from Linear', () => {
     expect(board).toMatchObject({ key: 'LIN', name: 'Linear team', kind: 'team', owner: SARA });
     expect(board.linear).toMatchObject({ on: true, team: 'team-1', label: '', comments: true, state: 'ok' });
     expect(statSync(join(deps.secrets, 'linear', `${board.id}.key`)).mode & 0o777).toBe(0o600);
-    expect(statusesOf(w.ctx, board.id).map((s) => s.linear)).toEqual(STATES.map((s) => s.id));
+    expect(w.ctx.boards.statuses(board.id).map((s) => s.linear)).toEqual(STATES.map((s) => s.id));
     // no schedule until the import's own pull is done; the job knows only the board and whom it is for
     expect(w.jobs.scheduled.get(board.id)).toBe(false);
     expect(job).toBe(`import-${board.id}`);
@@ -108,12 +104,12 @@ describe('importing a board from Linear', () => {
 
     const mine = await importBoard(w.ctx, deps, person(SARA), { ...IMPORT, kind: 'private', name: 'Mine' });
     expect(mine.board).toMatchObject({ key: 'LIN2', kind: 'private' }); // LIN is taken
-    expect(agentLevel(w.ctx, mine.board, 'sara')).toBe('work'); // a private import is hers: her agent works on it
-    expect(agentLevel(w.ctx, mine.board, 'omar')).toBeUndefined();
-    expect(agentLevel(w.ctx, board, 'sara')).toBeUndefined(); // a team import's grants stay her choice
+    expect(w.ctx.boards.agentLevel(mine.board, 'sara')).toBe('work'); // a private import is hers: her agent works on it
+    expect(w.ctx.boards.agentLevel(mine.board, 'omar')).toBeUndefined();
+    expect(w.ctx.boards.agentLevel(board, 'sara')).toBeUndefined(); // a team import's grants stay her choice
     await refused(importBoard(w.ctx, deps, person(SARA), { ...IMPORT, team: 'nope' }), 'does not see this team');
     await refused(importBoard(w.ctx, deps, person(SARA), { ...IMPORT, key: 'lin_api_bad' }), 'did not accept');
-    expect(findBoard(w.ctx, 'LIN3')).toBeUndefined(); // a refused import makes no board
+    expect(w.ctx.boards.find('LIN3')).toBeUndefined(); // a refused import makes no board
   });
 
   test('the import pulls the whole team, not the last 90 days, saying how far it got, then starts the sync', async () => {
@@ -185,8 +181,8 @@ describe('pulling', () => {
     });
     linear.add({ labels: ['other'] }); // not the board's label
     expect(await pull(w.ctx, deps, board)).toBe(1);
-    const statuses = statusesOf(w.ctx, board);
-    const issue = get(w.ctx, findLinear(w, 'lin-1'));
+    const statuses = w.ctx.boards.statuses(board);
+    const issue = w.ctx.issues.get(findLinear(w, 'lin-1'));
     expect(issue).toMatchObject({
       title: 'From Linear',
       body: 'Body',
@@ -202,7 +198,7 @@ describe('pulling', () => {
     ]);
     changeInLinear(linear, 'lin-1', { title: 'Renamed in Linear' });
     expect(await pull(w.ctx, deps, board)).toBe(1);
-    expect(get(w.ctx, issue.id).title).toBe('Renamed in Linear');
+    expect(w.ctx.issues.get(issue.id).title).toBe('Renamed in Linear');
     expect(historyOf(w.ctx, issue.id)[0]).toMatchObject({ by: 'Linear', kind: 'edited', detail: 'title' });
     expect(await pull(w.ctx, deps, board)).toBe(0); // nothing new since
     expect(boardOf(w, board).linear.state).toBe('ok');
@@ -224,11 +220,11 @@ describe('pushing', () => {
       labels: ['bug'],
     });
     expect(w.jobs.pushed).toEqual([{ board, issue: made.id }]);
-    expect(get(w.ctx, made.id).linearSync.state).toBe('pending');
+    expect(w.ctx.issues.get(made.id).linearSync.state).toBe('pending');
     await push(w.ctx, deps, board, made.id);
     const remote = [...linear.issues.values()].at(-1);
     expect(remote).toMatchObject({ title: 'Ours', labels: ['bug', 'agent'], stateId: 's-backlog' });
-    expect(get(w.ctx, made.id)).toMatchObject({ linearKey: remote?.identifier, linearSync: { state: 'ok' } });
+    expect(w.ctx.issues.get(made.id)).toMatchObject({ linearKey: remote?.identifier, linearSync: { state: 'ok' } });
     await editIssue(w.ctx, person(SARA), made.id, { title: 'Ours, renamed' });
     await comment(w.ctx, person(OMAR), made.id, 'A person’s note');
     await push(w.ctx, deps, board, made.id);
@@ -251,11 +247,11 @@ describe('pushing', () => {
     };
     await editIssue(w.ctx, person(SARA), made.id, { title: 'Older' });
     await push(w.ctx, deps, board, made.id);
-    expect(get(w.ctx, made.id)).toMatchObject({ title: 'Newer', linearSync: { state: 'pending' } });
+    expect(w.ctx.issues.get(made.id)).toMatchObject({ title: 'Newer', linearSync: { state: 'pending' } });
     linear.updateIssue = update;
     await push(w.ctx, deps, board, made.id);
-    expect(linear.issues.get(get(w.ctx, made.id).linearId)).toMatchObject({ title: 'Newer' });
-    expect(get(w.ctx, made.id).linearSync).toEqual({ state: 'ok', note: '' });
+    expect(linear.issues.get(w.ctx.issues.get(made.id).linearId)).toMatchObject({ title: 'Newer' });
+    expect(w.ctx.issues.get(made.id).linearSync).toEqual({ state: 'ok', note: '' });
   });
 
   test('the re-sync makes in Linear the issues of a synced board that it lacks, and not an archived one', async () => {
@@ -267,7 +263,7 @@ describe('pushing', () => {
     w.jobs.pushed.length = 0;
     await repair(w.ctx, deps, board);
     expect(w.jobs.pushed).toEqual([{ board, issue: left.id }]);
-    expect(get(w.ctx, left.id).linearSync.state).toBe('pending');
+    expect(w.ctx.issues.get(left.id).linearSync.state).toBe('pending');
   });
 
   test('an edited or deleted comment follows to Linear; an agent’s goes only when its owner shares it', async () => {
@@ -386,7 +382,7 @@ describe('pushing', () => {
     await editIssue(w.ctx, person(SARA), id, { title: 'Docket’s title' });
     changeInLinear(linear, 'lin-1', { title: 'Linear’s title' });
     await pull(w.ctx, deps, board);
-    expect(get(w.ctx, id).title).toBe('Docket’s title');
+    expect(w.ctx.issues.get(id).title).toBe('Docket’s title');
     expect(historyOf(w.ctx, id)[0]?.detail).toContain('Docket’s change is newer');
     await push(w.ctx, deps, board, id);
     expect(linear.issues.get('lin-1')?.title).toBe('Docket’s title');
@@ -396,7 +392,7 @@ describe('pushing', () => {
     linear.clock = w.clock.now + 60_000; // now Linear's edit is the newer
     changeInLinear(linear, 'lin-1', { title: 'Linear wins' });
     await pull(w.ctx, deps, board);
-    expect(get(w.ctx, id).title).toBe('Linear wins');
+    expect(w.ctx.issues.get(id).title).toBe('Linear wins');
     expect(historyOf(w.ctx, id).some((h) => h.detail.includes('Linear’s change is newer and was kept'))).toBe(true);
 
     // archived in Linear while Docket's newer edit waits for its push: the edit wins, the archive still holds
@@ -405,7 +401,7 @@ describe('pushing', () => {
     linear.clock = w.clock.now - 30_000; // after what Docket last saw, before its edit
     changeInLinear(linear, 'lin-1', { archived: true });
     await pull(w.ctx, deps, board);
-    expect(get(w.ctx, id)).toMatchObject({ title: 'Docket last', archived: true });
+    expect(w.ctx.issues.get(id)).toMatchObject({ title: 'Docket last', archived: true });
   });
 
   test('a failed push marks the issue, and the job fails with Linear’s reason', async () => {
@@ -413,7 +409,7 @@ describe('pushing', () => {
     const made = await createIssue(w.ctx, person(SARA), boardOf(w, board), { title: 'Ours' });
     linear.createIssue = () => Promise.reject(new Error('Team archived'));
     await refused(push(w.ctx, deps, board, made.id), 'Team archived');
-    expect(get(w.ctx, made.id).linearSync).toEqual({ state: 'error', note: 'Error: Team archived' });
+    expect(w.ctx.issues.get(made.id).linearSync).toEqual({ state: 'error', note: 'Error: Team archived' });
   });
 });
 

@@ -1,26 +1,29 @@
 // docket.db: created 0600 with its folder 0700, migrated at start, opened again without change, and copied aside before
 // a migration runs on a database that already exists.
 import { describe, expect, test } from 'bun:test';
+import { eq } from 'drizzle-orm';
 import { cpSync, existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { boardsWhere, DEFAULT_PIPELINE, issueById } from '#backend/src/docket/db/rows.ts';
 import { openDb } from '#backend/src/entry/docket/db.ts';
-import { MIGRATIONS, orphans } from '#backend/src/utils/database.ts';
+import { DEFAULT_PIPELINE, boards, boardsWhere, labels } from '#backend/src/features/boards/index.ts';
+import { comments } from '#backend/src/features/comments/index.ts';
+import { notices } from '#backend/src/features/inbox/index.ts';
 import {
-  boards,
-  comments,
   cycles,
   history,
   issueLabels,
   issueLinear,
-  labels,
+  issues,
+  issuesWhere,
   linearPushes,
   milestones,
-  notices,
-  runView,
-} from '#backend/src/docket/db/schema.ts';
+} from '#backend/src/features/issues/index.ts';
+import { runView } from '#backend/src/features/runs/docket/index.ts';
+import { MIGRATIONS, orphans, type Db } from '#backend/src/utils/database.ts';
 import { oldBoard } from '../../../support/docket/helpers.ts';
+
+const issueById = (db: Db, id: string) => issuesWhere(db, eq(issues.id, id))[0];
 
 describe('the database', () => {
   test('a new one is made private and migrated; opening it again changes nothing and copies nothing', () => {
