@@ -23,6 +23,7 @@ export interface PrInfo {
   author: string; // its author's login
   draft: boolean;
   head: string; // its head commit
+  mergedBy: string; // the login that merged it, '' when unmerged or unknown
 }
 
 export interface Deploy {
@@ -69,6 +70,7 @@ const FIELDS = [
   'author',
   'isDraft',
   'headRefOid',
+  'mergedBy',
 ];
 
 export async function prInfo(gh: Gh, repo: string, number: number): Promise<PrInfo> {
@@ -100,6 +102,7 @@ export async function prInfo(gh: Gh, repo: string, number: number): Promise<PrIn
     author: s((got['author'] as { login?: unknown } | null)?.login),
     draft: got['isDraft'] === true,
     head: s(got['headRefOid']),
+    mergedBy: s((got['mergedBy'] as { login?: unknown } | null)?.login),
   };
 }
 

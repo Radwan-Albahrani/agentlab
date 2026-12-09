@@ -1906,14 +1906,14 @@ const onColleague = () => rig.asked.filter((a) => a.includes(String(COLLEAGUE)) 
 
 // An issue that broke, triaged as this PR's; its fix chat then hands over `{ adopt: 144 }`: the watch has adopted it.
 const ADOPT = { adopt: COLLEAGUE };
-async function adopted(handover: unknown = ADOPT): Promise<{ id: string; hit: string }> {
+async function adopted(handover: unknown = ADOPT, viewed = colleaguePr()): Promise<{ id: string; hit: string }> {
   const id = await released();
   await checked(id, { ...verdict('working'), broke: [BROKE] });
   const hit = (store.hitsOf(rig.d, id).find((h) => !h.claim) as store.HitRow).id;
   triage(id, [hit, 'ours', 'The retry drops the idempotency key.']);
   await engine.wake(rig.d, { watchId: id }, noop);
   rig.gh['api user'] = 'sara-gh';
-  rig.gh[`pr view ${COLLEAGUE}`] = colleaguePr();
+  rig.gh[`pr view ${COLLEAGUE}`] = viewed;
   rig.handOver((file) => [file, handover]);
   await engine.fix(rig.d, { watchId: id, hitId: hit }, noop);
   return { id, hit };
@@ -1929,7 +1929,9 @@ describe('a colleague’s fix the watch adopts', () => {
   test('the fix prompt asks to look for an open PR first and to hand over { adopt } instead of a duplicate', async () => {
     const { id, hit } = await triagedOurs();
     await fixOpened(id, hit);
-    expect(rig.sent.at(-1)).toContain('First look for an open pull request in acme/api that already fixes it');
+    expect(rig.sent.at(-1)).toContain('First look for a pull request in acme/api that already fixes it');
+    expect(rig.sent.at(-1)).toContain('the recent merges on the default branch');
+    expect(rig.sent.at(-1)).toContain('An already merged PR counts');
     expect(rig.sent.at(-1)).toContain('{"adopt": <that PR\'s number>}');
     expect(rig.sent.at(-1)).toContain('post nothing on it');
   });
@@ -2162,7 +2164,76 @@ describe('a colleague’s fix the watch adopts', () => {
     expect(row(id).summary).toContain(`https://github.com/acme/api/pull/${COLLEAGUE} is merged, not in production yet`);
   });
 
-  test('a PR that is closed, merged, a draft, missing or the watched one fails the fix in plain words', async () => {
+  // production deploys the merge commit m144: the release poll sees it, the checks confirm the issue stopped
+  async function toProductionAndConfirmed(id: string, hit: string): Promise<void> {
+    rig.gh['compare/m144...d1'] = 'behind';
+    await engine.release(rig.d, { watchId: id });
+    expect(store.hitRow(rig.d, hit)?.fixState).toBe('merged');
+    rig.ctx.clock += 600;
+    rig.gh['deployments?environment=production'] = JSON.stringify([
+      { id: 10, sha: 'd2' },
+      { id: 9, sha: 'd1' },
+    ]);
+    rig.gh['deployments/10/statuses'] = JSON.stringify([{ state: 'success', created_at: iso(rig.ctx.clock) }]);
+    rig.gh['compare/m144...d2'] = 'ahead';
+    rig.gh['compare/m1...d2'] = 'ahead';
+    await engine.release(rig.d, { watchId: id });
+    expect(store.hitRow(rig.d, hit)?.fixState).toBe('released');
+    await checked(id, { ...verdict('working'), broke: [BROKE] });
+    expect(store.hitRow(rig.d, hit)?.fixState).toBe('released');
+    await checked(id, { ...verdict('working') });
+    expect(store.hitRow(rig.d, hit)?.fixState).toBe('confirmed');
+  }
+
+  test('a colleague’s fix already merged is adopted as merged with no review or offer, then followed to production', async () => {
+    const { id, hit } = await adopted(
+      ADOPT,
+      colleaguePr({ state: 'MERGED', mergeCommit: { oid: 'm144' }, mergedBy: { login: 'sara-gh' } }),
+    );
+    const live = store.hitRow(rig.d, hit);
+    expect([state(id), live?.fixState, live?.fixContext?.adopted, live?.fixContext?.sha, live?.fixContext?.by]).toEqual(
+      ['watching', 'merged', { by: 'yosef-gh', title: 'fix: guard the retry key' }, 'h144', 'sara-gh'],
+    );
+    expect(row(id).log.at(-1)?.what).toBe(
+      `adopted yosef-gh's fix #${COLLEAGUE}, already merged: following it to production`,
+    );
+    expect(notices().at(-1)?.[1]).toContain('is already merged');
+    expect([rig.jobs.added.some((j) => j.id.startsWith('adopt-')), engine.asksOf(rig.d), onColleague()]).toEqual([
+      false,
+      0,
+      [],
+    ]);
+    await toProductionAndConfirmed(id, hit);
+  });
+
+  test('the owner’s own fix already merged is adopted the same way, handed over as a PR or as adopt', async () => {
+    const own = colleaguePr({
+      author: { login: 'sara-gh' },
+      state: 'MERGED',
+      mergeCommit: { oid: 'm144' },
+      mergedBy: { login: 'sara-gh' },
+    });
+    const url = `https://github.com/acme/api/pull/${COLLEAGUE}`;
+    const { id, hit } = await adopted({ pr: { repo: 'acme/api', number: COLLEAGUE, url } }, own);
+    const live = store.hitRow(rig.d, hit);
+    expect([live?.fixState, live?.fixContext?.adopted?.by, live?.fixContext?.by]).toEqual([
+      'merged',
+      'sara-gh',
+      'sara-gh',
+    ]);
+    await toProductionAndConfirmed(id, hit);
+  });
+
+  test('the watched PR itself, even merged, still fails the fix', async () => {
+    const { id } = await triagedOurs();
+    rig.gh['api user'] = 'sara-gh';
+    rig.gh['pr view 123'] = PR_MERGED();
+    expect(await engine.fixRefused(rig.d, row(id), { repo: 'acme/api', number: 123 }, rig.ctx.clock)).toEqual({
+      why: '#123 is the PR being watched',
+    });
+  });
+
+  test('a PR that is closed, a draft, missing or the watched one fails the fix in plain words', async () => {
     const { id } = await triagedOurs();
     const refusedFor = (number = COLLEAGUE) =>
       engine.fixRefused(rig.d, row(id), { repo: 'acme/api', number }, rig.ctx.clock, true);
@@ -2170,8 +2241,8 @@ describe('a colleague’s fix the watch adopts', () => {
     expect(await refusedFor()).toEqual({ why: `GitHub did not show acme/api#${COLLEAGUE}` });
     rig.gh[`pr view ${COLLEAGUE}`] = colleaguePr({ state: 'CLOSED' });
     expect(await refusedFor()).toEqual({ why: `#${COLLEAGUE} was closed without merging` });
-    rig.gh[`pr view ${COLLEAGUE}`] = colleaguePr({ state: 'MERGED' });
-    expect(await refusedFor()).toEqual({ why: `#${COLLEAGUE} is already merged` });
+    rig.gh[`pr view ${COLLEAGUE}`] = colleaguePr({ state: 'MERGED', mergedBy: { login: 'sara-gh' } });
+    expect(await refusedFor(123)).toEqual({ why: '#123 is the PR being watched' });
     rig.gh[`pr view ${COLLEAGUE}`] = colleaguePr({ isDraft: true });
     expect(await refusedFor()).toEqual({ why: `#${COLLEAGUE} is still a draft, so it can’t be merged yet` });
     expect(await refusedFor(123)).toEqual({ why: '#123 is the PR being watched' });
