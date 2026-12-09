@@ -3,9 +3,8 @@
 // The channel_settings an older hub kept in each companion's config.db are handed to the service first, then dropped.
 import type { ChannelSetting } from '@agentlab/core/channels';
 import type { ChatApp } from '@agentlab/core/chat-apps';
-import type { ClusterJson } from '@agentlab/platform/cluster';
+import { companions, type ClusterJson } from '@agentlab/platform/cluster';
 import type { Logger } from '@agentlab/platform/log';
-import { companions } from '../../hub/cluster.ts';
 import type { CompanionConfig, LegacySetting } from '../routing-rules/index.ts';
 import { NO_SERVICE, type ChannelsApi } from './client.ts';
 import { chosenIn, ownerOfChannels } from './utils/settings.ts';

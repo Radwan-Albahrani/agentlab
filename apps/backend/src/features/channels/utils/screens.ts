@@ -3,7 +3,7 @@
 // admin sees everyone else's app and state only. Adding, removing, attaching and detaching are host jobs (agentctl
 // changes the cluster's channels and applies them); pausing, resuming, restarting and linking WhatsApp ask the service.
 import { adapter, ADAPTERS, isChatApp, sharable } from '@agentlab/core/chat-apps';
-import { person as personOf, type ClusterChannel } from '@agentlab/platform/cluster';
+import { companions, displayName, person as personOf, type ClusterChannel } from '@agentlab/platform/cluster';
 import {
   ChannelId,
   collision,
@@ -14,13 +14,12 @@ import {
 } from '@agentlab/core/channels';
 import { COMPANION_PORT } from '@agentlab/core/hub-companion';
 import { ChannelLabel, PERSON_ID, Words, type Manage } from '@agentlab/core/host';
-import { companions, displayName } from '../../../hub/cluster.ts';
+import type { View } from '../../agents/index.ts';
 import { mineChannel, mineCompanion, person } from '../../display/index.ts';
 import type { Json } from '../../../hub/routes.ts';
 import { linkPhone } from '../../../hub/store/companions.ts';
 import { Refusal } from '../../../utils/answer.ts';
 import { isFile } from '../../../utils/files.ts';
-import type { View } from '../../../hub/screens/common.ts';
 import { asString as str } from '@agentlab/platform/utils/json';
 
 const named = (text: string): boolean => Words.safeParse(text).success;

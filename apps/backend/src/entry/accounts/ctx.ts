@@ -1,10 +1,10 @@
 // What every part of the Accounts app works with: the agent's identity and files, the commands it runs and the
-// sign-in sessions. main.ts builds the real one; tests build theirs with fakes.
+// sign-in sessions. The accounts entry builds the real one; tests build theirs with fakes.
 import { Context } from 'effect';
-import { logger, type Logger } from '@agentlab/platform/log';
-import { agentEnv, pathsOf, type AgentEnv, type Paths } from './env.ts';
-import { Logins, tmuxSessions } from '../../accounts/utils/logins.ts';
-import { realShell, type Shell } from '../../utils/shell.ts';
+import type { Logger } from '@agentlab/platform/log';
+import type { Logins } from '../../features/sign-ins/index.ts';
+import type { AgentEnv, Paths } from './env.ts';
+import type { Shell } from '../../utils/shell.ts';
 
 export interface Ctx {
   env: AgentEnv;
@@ -18,16 +18,3 @@ export interface Ctx {
 
 // The Ctx as the features' Effect services ask for it.
 export class AgentCtx extends Context.Service<AgentCtx, Ctx>()('agentlab/accounts/AgentCtx') {}
-
-export function realCtx(): Ctx {
-  const env = agentEnv();
-  return {
-    env,
-    paths: pathsOf(env.home, env.codexHome),
-    sh: realShell,
-    logins: new Logins(tmuxSessions(realShell)),
-    log: logger('accounts'),
-    now: () => Date.now() / 1000,
-    fetch,
-  };
-}

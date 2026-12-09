@@ -4,8 +4,8 @@
 import type { Queue } from 'bullmq';
 import { Effect, Layer, type Context } from 'effect';
 import { T3, type T3Client } from '@agentlab/t3';
-import { AgentsController } from '../features/agents/accounts/index.ts';
-import { SettingsController } from '../features/agent-settings/accounts/index.ts';
+import { AgentsController } from '../features/agents/index.ts';
+import { SettingsController } from '../features/agent-settings/index.ts';
 import { ChatsService } from '../features/chats/accounts/index.ts';
 import { CodeIndexService } from '../features/code-index/index.ts';
 import { ConnectorsService } from '../features/connectors/index.ts';
@@ -18,6 +18,7 @@ import { liveLayer, RunReviews, RunsService, type PipelineDeps } from '../featur
 import { WaitsController, WaitsService } from '../features/waits/index.ts';
 import { WorkspaceHost, WorkspaceService } from '../features/workspace/index.ts';
 import type { Shell } from '../utils/shell.ts';
+import { AgentCardLive } from '../entry/accounts/card.ts';
 import { AgentCtx, type Ctx } from '../entry/accounts/ctx.ts';
 import { Database, type Db } from '../utils/database.ts';
 import { AgentQueue, IndexQueue } from '../utils/queue.ts';
@@ -110,6 +111,7 @@ export function appFeaturesOf(ctx: Ctx, indexQueue?: Queue): AppFeatures {
     SignInsController.layer,
     AgentsController.layer,
   ).pipe(
+    Layer.provide(AgentCardLive),
     Layer.provideMerge(services),
     Layer.provide(Layer.mergeAll(Layer.succeed(AgentCtx, ctx), Layer.succeed(IndexQueue, indexQueue))),
   );

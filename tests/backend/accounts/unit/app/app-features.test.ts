@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { existsSync, rmSync } from 'node:fs';
 import { Effect, Layer } from 'effect';
-import { SettingsService } from '#backend/src/features/agent-settings/accounts/index.ts';
+import { SettingsService } from '#backend/src/features/agent-settings/index.ts';
 import { appFeaturesOf } from '#backend/src/accounts/layers.ts';
 import { AgentCtx } from '#backend/src/entry/accounts/ctx.ts';
 import { testCtx, type TestCtx } from '../../../../support/accounts/agent.ts';

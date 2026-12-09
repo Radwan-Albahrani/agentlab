@@ -4,9 +4,12 @@ import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'n
 import { dirname, join } from 'node:path';
 import * as codeservice from '#backend/src/features/connectors/utils/codeservice.ts';
 import * as connectors from '#backend/src/features/connectors/utils/connectors.ts';
-import * as page from '#backend/src/accounts/page.ts';
+import { act } from '#backend/src/features/sign-ins/utils/actions.ts';
+import { cardOf } from '#backend/src/features/sign-ins/utils/card.ts';
+import { page } from '#backend/src/features/sign-ins/utils/page.ts';
 import { SignIns } from '#backend/src/features/sign-ins/utils/signin.ts';
-import { summary as summaryOf } from '#backend/src/features/agents/accounts/utils/summary.ts';
+import { health } from '#backend/src/features/code-index/utils/job.ts';
+import { summary as summaryOf } from '#backend/src/features/agents/utils/summary.ts';
 import { testCtx, type TestCtx } from '../../../support/accounts/agent.ts';
 
 function home(): TestCtx {
@@ -255,7 +258,7 @@ describe('connectors', () => {
     const ctx = withServer(home(), () => status);
     await connectors.addCustom(ctx, 'laptop', 'https://laptop.example.com/mcp', 's3cret-token');
     const shown = async () => {
-      const p = await page.page(ctx, new SignIns(ctx));
+      const p = await page(ctx, new SignIns(ctx));
       expect(JSON.stringify(p)).not.toContain('s3cret-token');
       return p.connectors.find((c) => c.key === 'laptop');
     };
@@ -273,7 +276,8 @@ describe('connectors', () => {
     expect(await shown()).toMatchObject({ ready: false, offline: true });
     status = 401;
     expect(await shown()).toMatchObject({ ready: false, offline: false });
-    const summary = await summaryOf(ctx, new SignIns(ctx));
+    const card = await cardOf(ctx, new SignIns(ctx));
+    const summary = await summaryOf(ctx, { ...card, codeIndex: await health(ctx, undefined) });
     expect(summary.connectors['laptop']).toEqual({ name: 'laptop', added: true, signedIn: true });
     expect(JSON.stringify(summary)).not.toContain('s3cret-token');
     expect(ctx.logged.join('\n')).not.toContain('s3cret-token');
@@ -282,7 +286,7 @@ describe('connectors', () => {
   test('Disconnect drops the connector and its token everywhere', async () => {
     const ctx = withServer(home(), () => 200);
     await connectors.addCustom(ctx, 'laptop', 'https://laptop.example.com/mcp', 's3cret-token');
-    expect(await page.act(ctx, new SignIns(ctx), { action: 'mcp-remove', p: 'laptop' })).toBe('');
+    expect(await act(ctx, new SignIns(ctx), { action: 'mcp-remove', p: 'laptop' })).toBe('');
     expect(connectors.load(ctx)).toEqual({});
     expect(readFileSync(ctx.paths.mcpStore, 'utf8')).not.toContain('s3cret-token');
     expect(readFileSync(ctx.paths.codexConfig, 'utf8')).not.toContain('s3cret-token');

@@ -1,13 +1,12 @@
 // The cluster's screens: Services, Configs, Storage, Manage agents and Cleanup.
-import { agentKey, shown, type Ctx } from '../../features/display/index.ts';
-import { hubUrls, type ClusterJson } from '@agentlab/platform/cluster';
+import { agentKey, shown, shownProfiles, type Ctx } from '../../features/display/index.ts';
+import { companions, hubUrls, isHostAgent, owners, type ClusterJson } from '@agentlab/platform/cluster';
 import type { CleanupItem, CleanupRun, Usage } from '@agentlab/core/host';
 import type { JobView } from '@agentlab/core/jobs';
-import { anyPublished, companions, fixedOwner, isHostAgent, owners } from '../cluster.ts';
+import { anyPublished, converts, fixedOwner, type View } from '../../features/agents/index.ts';
 import { byDomain, byStack, domainOf, healthy, stackLabel, stackRow, AGENT_STACK, type StackRow } from '../domains.ts';
 import { peopleDisks } from '../utils/disks.ts';
 import { watcherAlive } from '../../utils/host-client.ts';
-import { converts, shownProfiles, type View } from './common.ts';
 
 type Json = Record<string, unknown>;
 
@@ -63,7 +62,7 @@ export async function config(v: View, sid: string): Promise<Json | undefined> {
 // [{email, agents, size?, ...}]: each person in scope with their disk and the agents on it.
 function peopleRows(v: View, usage: Usage | null): Json[] {
   const disks = peopleDisks(usage);
-  const visible = new Set(shownProfiles(v));
+  const visible = new Set(shownProfiles(v.ctx));
   const out: Json[] = [];
   for (const [email, ids] of owners(v.ctx.cluster)) {
     if (!shown(v.ctx, `person.${email}`) || !ids.some((a) => visible.has(a))) continue;
@@ -111,7 +110,7 @@ export async function storage(v: View): Promise<Json> {
   if (scan?.stored) {
     // an older scan measured file sizes, not what they take on disk
     const profs: Json[] = [];
-    for (const prof of shownProfiles(v)) {
+    for (const prof of shownProfiles(v.ctx)) {
       const mine = scan.items.filter((i) => i.agent === prof);
       const total = mine.find((i) => i.path === '')?.bytes ?? 0;
       if (!total) continue;

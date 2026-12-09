@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import * as page from '#backend/src/accounts/page.ts';
+import { act } from '#backend/src/features/sign-ins/utils/actions.ts';
 import * as pool from '#backend/src/features/sign-ins/utils/pool.ts';
 import { SignIns } from '#backend/src/features/sign-ins/utils/signin.ts';
 import { dig, testCtx } from '../../../support/accounts/agent.ts';
@@ -180,9 +180,9 @@ describe('the account pool', () => {
   test("the hub's shared sign-in steps reach the pool's sign-in", async () => {
     const ctx = testCtx();
     const signIns = new SignIns(ctx);
-    expect(await page.act(ctx, signIns, { action: 'send', p: 'pool-claude', text: 'abc#xyz' })).toBe('');
-    expect(await page.act(ctx, signIns, { action: 'key', p: 'pool-codex', key: 'Enter' })).toBe('');
-    expect(await page.act(ctx, signIns, { action: 'stop', p: 'pool-claude' })).toBe('');
+    expect(await act(ctx, signIns, { action: 'send', p: 'pool-claude', text: 'abc#xyz' })).toBe('');
+    expect(await act(ctx, signIns, { action: 'key', p: 'pool-codex', key: 'Enter' })).toBe('');
+    expect(await act(ctx, signIns, { action: 'stop', p: 'pool-claude' })).toBe('');
     expect(ctx.sessions.calls).toEqual([
       ['type', 'pool-claude', 'abc#xyz'],
       ['stop', 'pool-claude'],
@@ -195,8 +195,8 @@ describe('the account pool', () => {
     mkdirSync(dirname(ctx.paths.teamclaude), { recursive: true });
     writeFileSync(ctx.paths.teamclaude, JSON.stringify({ accounts: [{ name: 'me@x', type: 'oauth' }] }));
     const signIns = new SignIns(ctx);
-    expect(page.act(ctx, signIns, { action: 'pool-remove', p: 'nobody' })).rejects.toThrow('Unknown account.');
-    expect(await page.act(ctx, signIns, { action: 'pool-first', p: 'me@x' })).toBe('');
+    expect(act(ctx, signIns, { action: 'pool-remove', p: 'nobody' })).rejects.toThrow('Unknown account.');
+    expect(await act(ctx, signIns, { action: 'pool-first', p: 'me@x' })).toBe('');
     expect(ctx.sh.ran).toEqual(["agent-teamclaude priority 'me@x' --first"]);
   });
 });

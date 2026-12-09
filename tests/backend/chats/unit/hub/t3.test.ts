@@ -6,7 +6,7 @@ import { requestItems, runningChats, watch, workerRuns } from '@agentlab/t3/db/w
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ids, owner } from '#backend/src/hub/cluster.ts';
+import { agentIds, ownerOf } from '@agentlab/platform/cluster';
 import { addT3, type T3Rows } from '../../../support/hub/t3db.ts';
 import { T3Activity, requestItem, type Live } from '#backend/src/features/chats/hub/index.ts';
 import { Watcher, type Ping } from '#backend/src/features/push/index.ts';
@@ -451,15 +451,15 @@ describe("an agent's T3 through its Accounts app", () => {
       t.hub.t3,
       t.hub.push,
       t.hub.sent,
-      (id) => owner(t.hub.cluster(), id),
+      (id) => ownerOf(t.hub.cluster(), id),
       (p) => {
         sent.push(p);
         return Promise.resolve();
       },
     );
     addT3(host, {});
-    expect(ids(t.hub.cluster())).toContain('host');
-    await watcher.round(ids(t.hub.cluster()));
+    expect(agentIds(t.hub.cluster())).toContain('host');
+    await watcher.round(agentIds(t.hub.cluster()));
     expect(watcher.status.get('host')).toBe('watching'); // started from now
     for (let i = 0; i < 100 && !t.hub.t3.environment('host'); i++) await Bun.sleep(5); // its ids, asked behind it
     addT3(host, {
@@ -473,7 +473,7 @@ describe("an agent's T3 through its Accounts app", () => {
         { runId: 'r2', threadId: 'check', status: 'failed', requestedAt: ago(30), completedAt: ago(10) },
       ],
     });
-    await watcher.round(ids(t.hub.cluster()));
+    await watcher.round(agentIds(t.hub.cluster()));
     expect(watcher.status.get('host')).toBe('watching');
     // the owner's chat alone: its worker chat (a check) is filtered as an agent's are
     expect(sent.map((p) => [p.person, p.title, p.url])).toEqual([

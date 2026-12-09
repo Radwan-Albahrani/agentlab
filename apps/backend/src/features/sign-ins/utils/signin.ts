@@ -5,9 +5,9 @@ import { existsSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import type { Flow } from '@agentlab/core/accounts';
 import { connectors } from '../../connectors/index.ts';
 import type { Ctx } from '../../../entry/accounts/ctx.ts';
-import { flash } from '../../../accounts/utils/flash.ts';
 import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
-import { openCallback } from '../../../accounts/utils/callback.ts';
+import { openCallback } from './callback.ts';
+import { flash } from './flash.ts';
 
 interface FlowSpec {
   name: string;

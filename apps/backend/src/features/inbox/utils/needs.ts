@@ -4,7 +4,7 @@ import { budgetDisk, peopleDisks, type Disk } from '../../../hub/utils/disks.ts'
 import { gigabytes } from '@agentlab/core/size-rules';
 import { DAY } from '@agentlab/platform/utils/time';
 import { adapter } from '@agentlab/core/chat-apps';
-import type { ClusterJson } from '@agentlab/platform/cluster';
+import { isHostAgent, owners, type ClusterJson } from '@agentlab/platform/cluster';
 import { RESUME_WORDS, type NoticeActor } from '@agentlab/core/docket';
 import type { Usage } from '@agentlab/core/host';
 import { gb } from '@agentlab/core/storage';
@@ -12,7 +12,6 @@ import type { JobView } from '@agentlab/core/jobs';
 import type { NeedActor, NeedBadge } from '@agentlab/core/inbox';
 import type { NeedKind, WatchView } from '@agentlab/core/watch';
 import type { DecisionRow } from '@agentlab/platform/companion';
-import { isHostAgent, owners } from '../../../hub/cluster.ts';
 import { healthy, stackLabel, uptime } from '../../../hub/domains.ts';
 import { epoch, link, now, post, type Button, type PostButton } from '../../../utils/shapes.ts';
 import type { Reregister } from '../../push/index.ts';
@@ -20,7 +19,7 @@ import type { Companion } from '../../../hub/store/companions.ts';
 import type { DocketNeeds } from '../../../hub/upstream/docket.ts';
 import type { Snapshot } from '../../../utils/host-client.ts';
 import { watcherAlive } from '../../../utils/host-client.ts';
-import type { Summary } from '../../../hub/upstream/agents.ts';
+import type { Summary } from '../../agents/index.ts';
 
 export const T3_WAIT_WARN_H = 6; // past the updater's own wait, after which it restarts T3 anyway
 export type Tone = 'bad' | 'warn' | 'info';

@@ -2,10 +2,10 @@
 // routing rules in order, and the instructions for its conversations. The companion reads them from its config.db and
 // decides with the same policy (@agentlab/core/policy); what is written here only says what the owner chose.
 import * as policy from '@agentlab/core/policy';
-import { APPS, apps, displayName } from '../../../hub/cluster.ts';
+import { displayName } from '@agentlab/platform/cluster';
+import { APPS, apps, type View } from '../../agents/index.ts';
 import type { Ctx } from '../../display/index.ts';
 import type { Hub } from '../../../entry/hub/hub.ts';
-import type { View } from '../../../hub/screens/common.ts';
 import { Refusal } from '../../../utils/answer.ts';
 import { text as str } from '../../../utils/shapes.ts';
 import type { Json } from '../../../hub/routes.ts';

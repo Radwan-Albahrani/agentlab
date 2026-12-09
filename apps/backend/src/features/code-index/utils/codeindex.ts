@@ -4,7 +4,7 @@
 // module owns the switch: the setting, the `codebase-memory` server in Claude Code and Codex, and the notes that tell
 // the model to use it. Indexing is codeindex-job.ts.
 import { existsSync, statSync } from 'node:fs';
-import { settings } from '../../connectors/index.ts';
+import { readSettings, writeSetting } from '../../agent-settings/index.ts';
 import type { Ctx } from '../../../entry/accounts/ctx.ts';
 import { readText } from '@agentlab/platform/files';
 import { writeText } from '../../../utils/files.ts';
@@ -53,7 +53,7 @@ export function projectName(repo: string): string {
 
 // On unless the owner turned it off.
 export function on(ctx: Ctx): boolean {
-  return settings(ctx)['code_index'] !== false;
+  return readSettings(ctx.paths.settings)['code_index'] !== false;
 }
 
 // Whether it is there to run (the host agent's comes with agentctl's setup, and may not have installed yet).
@@ -123,7 +123,7 @@ export async function register(ctx: Ctx, want: boolean): Promise<string> {
 // Saves the setting, registers or removes the server, and rewrites the agent's notes; '' or what went wrong. The index
 // job looks at the setting itself, so turning it off also stops the indexing (the indexes stay on disk).
 export async function turn(ctx: Ctx, want: boolean): Promise<string> {
-  writeText(ctx.paths.settings, JSON.stringify({ ...settings(ctx), code_index: want }, null, 1));
+  writeSetting(ctx.paths.settings, 'code_index', want);
   const why = await register(ctx, want);
   if (why) return why;
   const notes = await ctx.sh.run(`agent-config notes ${shQuote(ctx.env.agentId)}`);

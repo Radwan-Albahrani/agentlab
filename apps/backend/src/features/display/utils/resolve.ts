@@ -1,12 +1,12 @@
 // Which route a request may use: its display keys must be on the page and in the viewer's scope.
-import { companions, ids } from '../../../hub/cluster.ts';
+import { agentIds, companions } from '@agentlab/platform/cluster';
 import { Forbidden, NotFound, type Handler, type Method, type Route } from '../../../hub/routes.ts';
 import { visible } from './items.ts';
 import { inScope, type Ctx } from './scope.ts';
 
 function known(ctx: Ctx, key: string, groups: string[]): boolean {
   const first = groups[0] ?? '';
-  if (key === 'agent:{0}' || key === 'own.{0}') return ids(ctx.cluster).includes(first);
+  if (key === 'agent:{0}' || key === 'own.{0}') return agentIds(ctx.cluster).includes(first);
   if (key === 'companion:{0}' || key === 'owncompanion.{0}') return companions(ctx.cluster).has(first);
   return true;
 }

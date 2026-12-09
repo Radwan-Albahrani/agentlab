@@ -6,8 +6,8 @@
 import { existsSync } from 'node:fs';
 import * as codeservice from './codeservice.ts';
 import type { Ctx } from '../../../entry/accounts/ctx.ts';
-import { readJsonLoose, readText } from '@agentlab/platform/files';
-import { isRecord } from '@agentlab/platform/utils/json';
+import { readText } from '@agentlab/platform/files';
+import { readSettings, writeSetting } from '../../agent-settings/index.ts';
 import { writeText } from '../../../utils/files.ts';
 import { shQuote } from '../../../utils/shell.ts';
 import { supervise } from '../../../utils/supervisor.ts';
@@ -21,20 +21,15 @@ const CODEX_OURS = [
   new RegExp(String.raw`^\[mcp_servers\.${NAME}(\.[^\]]+)?\]\n(?:(?![\[#])[^\n]*\n?)*`, 'gm'),
 ];
 
-// settings.json holds the owner's agent settings (agent-config reads code_mode there for the notes).
-export function settings(ctx: Ctx): Record<string, unknown> {
-  const got = readJsonLoose(ctx.paths.settings);
-  return isRecord(got) ? got : {};
-}
-
+// The agent's settings.json holds the switch (agent-config reads code_mode there for the notes).
 export function on(ctx: Ctx): boolean {
-  return settings(ctx)['code_mode'] === true;
+  return readSettings(ctx.paths.settings)['code_mode'] === true;
 }
 
 // Saves the setting, starts or stops the service, adds or removes the `code` server in Claude Code and Codex, and
 // rewrites the agent's notes (they say when to use it); '' or what went wrong.
 export async function turn(ctx: Ctx, want: boolean): Promise<string> {
-  writeText(ctx.paths.settings, JSON.stringify({ ...settings(ctx), code_mode: want }, null, 1));
+  writeSetting(ctx.paths.settings, 'code_mode', want);
   await supervise(ctx, SERVICE, want);
   writeCodex(ctx, want);
   await ctx.sh.run(`claude mcp remove ${NAME} -s user`);

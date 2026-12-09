@@ -1,10 +1,10 @@
 // The Notifications page: the person's own phone, their agents being watched and their recent pushes.
 import { AlertKind } from '@agentlab/core/host';
 import { asString as str } from '@agentlab/platform/utils/json';
-import { owner } from '../../../hub/cluster.ts';
-import { person, type Ctx } from '../../display/index.ts';
+import { ownerOf } from '@agentlab/platform/cluster';
+import type { View } from '../../agents/index.ts';
+import { person, shownProfiles, type Ctx } from '../../display/index.ts';
 import type { Json } from '../../../hub/routes.ts';
-import { shownProfiles, type View } from '../../../hub/screens/common.ts';
 import { Refusal } from '../../../utils/answer.ts';
 import { ping, type Result } from './bark.ts';
 import type { Hub } from '../../../entry/hub/hub.ts';
@@ -17,7 +17,7 @@ const ACTS = new Set(['test', 'mute', 'encrypt', 'minutes', 'enckey', 'key', 'un
 export async function notifications(v: View): Promise<Json> {
   const who = person(v.ctx);
   const s = who ? v.hub.push.settings(who) : { ...DEFAULTS };
-  const mine = shownProfiles(v).filter((p) => owner(v.ctx.cluster, p) === who); // pings go to an agent's owner only
+  const mine = shownProfiles(v.ctx).filter((p) => ownerOf(v.ctx.cluster, p) === who); // pings go to an agent's owner only
   const watching = v.hub.watcher?.status ?? new Map<string, string>();
   const recent = (who ? v.hub.push.history(who) : []).slice(0, 15).map((r) => ({
     at: r.at,

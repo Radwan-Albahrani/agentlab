@@ -1,7 +1,7 @@
 // What a companion publishes (its folder in <data>/companions: heartbeat, companion.db, settings) and what the hub
 // writes for it (settings.json, config.db), as one view per companion.
 import { ADAPTERS, adapter } from '@agentlab/core/chat-apps';
-import type { ClusterJson } from '@agentlab/platform/cluster';
+import { companions, displayName, type ClusterJson } from '@agentlab/platform/cluster';
 import {
   dumps,
   normalise,
@@ -15,7 +15,7 @@ import type { ChannelState } from '@agentlab/core/companion-model';
 import { writeFileAtomic } from '@agentlab/platform/files';
 import { statSync, openSync, readSync, closeSync, fstatSync } from 'node:fs';
 import { join } from 'node:path';
-import { agentDir, APPS, app, apps, companions, displayName } from '../cluster.ts';
+import { agentDir, APPS, app, apps } from '../../features/agents/index.ts';
 import { CompanionConfig } from '../../features/routing-rules/index.ts';
 import type { ChannelSettings, Settings } from '../../features/channels/index.ts';
 import { CompanionDb, type Board, type EventRow, type Json, type Task } from '../db/companion.ts';

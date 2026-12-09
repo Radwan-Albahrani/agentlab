@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { Logger } from '@agentlab/platform/log';
 import type { Ctx } from '#backend/src/entry/accounts/ctx.ts';
 import { agentEnv, pathsOf, type AgentEnv } from '#backend/src/entry/accounts/env.ts';
-import { Logins, type Sessions } from '#backend/src/accounts/utils/logins.ts';
+import { Logins, type Sessions } from '#backend/src/features/sign-ins/utils/logins.ts';
 import type { Exec, ExecOptions, Ran, Shell } from '#backend/src/utils/shell.ts';
 
 export class FakeShell implements Shell {
