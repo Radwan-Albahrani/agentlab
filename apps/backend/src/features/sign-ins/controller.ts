@@ -1,4 +1,5 @@
-// The hub's sign-in states and onboarding (the owner's routes: the app checks who calls before these).
+// The hub's Accounts page, its buttons, the sign-in states and onboarding (the owner's routes: the app checks who calls
+// before these).
 import type { FastifyInstance } from 'fastify';
 import { Context, Effect, Layer } from 'effect';
 import { accounts } from '@agentlab/core/accounts';
@@ -13,6 +14,14 @@ export class SignInsController extends Context.Service<
     const signIns = yield* SignInsService;
     return {
       routes: (app) => {
+        serve(app, accounts.page, () => Effect.runPromise(signIns.page));
+        serve(app, accounts.act, async (input) => {
+          const done = await Effect.runPromise(
+            signIns.act(input).pipe(Effect.catchTag('UnknownAction', (refused) => Effect.succeed(refused))),
+          );
+          if (typeof done !== 'string') throw refuse(400, done.message);
+          return { message: done };
+        });
         serve(app, accounts.state, async (input) => {
           const state = await Effect.runPromise(
             signIns.stateOf(input.p).pipe(Effect.catchTag('NoSuchSignIn', () => Effect.succeed(undefined))),

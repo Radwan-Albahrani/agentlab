@@ -5,7 +5,7 @@ import { Failing, initWideEvents, logger } from '@agentlab/platform/log';
 import { connection, recoverStalled, stopWorkers } from '@agentlab/platform/queue';
 import { LOCAL } from '@agentlab/platform/auth';
 import { Effect, PubSub } from 'effect';
-import { ids, owner } from '../hub/cluster.ts';
+import { agentIds, ownerOf } from '@agentlab/platform/cluster';
 import { as } from '../features/display/index.ts';
 import { readEnv } from './hub/env.ts';
 import { makeHub } from './hub/hub.ts';
@@ -63,11 +63,11 @@ if (env.barkUrl) {
     hub.t3,
     hub.push,
     hub.sent,
-    (p) => owner(hub.cluster(), p),
+    (p) => ownerOf(hub.cluster(), p),
     (p) => queues.bark(p),
   );
   hub.watcher = watcher;
-  void loop('phone pings', PING_POLL * 1000, () => watcher.round(ids(hub.cluster())));
+  void loop('phone pings', PING_POLL * 1000, () => watcher.round(agentIds(hub.cluster())));
   const alerts = new Alerts({
     settings: hub.push,
     sent: hub.sent,
@@ -119,7 +119,7 @@ Effect.runFork(
 void loop('channel settings', 30_000, () => hub.settings.refresh());
 
 // the agents' cards are slow to make (the hub keeps them): asked once now, the first page is quick
-void hub.agents.summaries(ids(hub.cluster()));
+void hub.agents.summaries(agentIds(hub.cluster()));
 
 // Docket's changes, followed once for every tab; both of its listeners answer from the same database
 const dockets = hub.publishedDocket ? [hub.docket, hub.publishedDocket] : [hub.docket];

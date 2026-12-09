@@ -8,10 +8,10 @@ import type { HubJob, JobSourceKind, JobsPage } from '@agentlab/core/hub-system'
 import type { JobAction, JobLink, JobRef, jobs, JobView } from '@agentlab/core/jobs';
 import { JOB_ACTIONS } from '@agentlab/core/jobs';
 import { kindLabel } from '@agentlab/core/jobs-rules';
-import { companions, displayName, ids, isHostAgent } from '../../../../hub/cluster.ts';
+import { agentIds, companions, displayName, isHostAgent } from '@agentlab/platform/cluster';
 import type { Whose } from './queues.ts';
 import { Refusal } from '../../../../utils/answer.ts';
-import { ownT3Ready, type View } from '../../../../hub/screens/common.ts';
+import { ownT3Ready, type View } from '../../../agents/index.ts';
 
 type JobsApi = Client<typeof jobs>;
 
@@ -33,7 +33,7 @@ function sources(v: View): Source[] {
   if (viewer.admin) {
     out.push({ key: 'host', kind: 'host', label: HOST_LABEL, agent: '', owned: true, api: () => v.hub.host.api });
   }
-  for (const id of ids(cluster)) {
+  for (const id of agentIds(cluster)) {
     if (!shown(v.ctx, agentKey(id))) continue;
     out.push({
       key: `agent:${id}`,

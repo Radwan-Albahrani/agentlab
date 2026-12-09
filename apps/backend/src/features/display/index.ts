@@ -29,5 +29,6 @@ export {
   seesTheAgent,
   shown,
   shownCompanion,
+  shownProfiles,
   type Ctx,
 } from './utils/scope.ts';

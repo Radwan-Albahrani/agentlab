@@ -18,10 +18,9 @@ import { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as actions from '#backend/src/hub/actions.ts';
-import { apps } from '#backend/src/hub/cluster.ts';
 import { addBusyTasks, olderCompanionDb, rowsOf } from '../../../support/hub/companion-db.ts';
 import { TASK_KINDS, TASK_OUTCOMES, TASKS_SHOWN } from '#backend/src/hub/db/companion.ts';
-import { agent, agents } from '#backend/src/features/agents/hub/index.ts';
+import { agent, agents, apps } from '#backend/src/features/agents/index.ts';
 import {
   companionRouting,
   companionRoutingTry,

@@ -1,7 +1,14 @@
 // Stacks grouped by agent: its own stack (agentlab-agent-<id>) plus its companions' (agentlab-companion-<name>).
 import { agentKey, shown, type Ctx } from '../features/display/index.ts';
-import { AGENT_STACK, COMPANION_STACK, type ClusterJson } from '@agentlab/platform/cluster';
-import { agents, companions, displayName, ids } from './cluster.ts';
+import {
+  AGENT_STACK,
+  agentIds,
+  agents,
+  COMPANION_STACK,
+  companions,
+  displayName,
+  type ClusterJson,
+} from '@agentlab/platform/cluster';
 import type { Container } from '@agentlab/core/host';
 
 export { AGENT_STACK, COMPANION_STACK };
@@ -74,7 +81,7 @@ function restOrder(c: ClusterJson, sid: string): [number, number, string] {
 export function byDomain(ctx: Ctx, stackIds: string[]): [string | null, string[]][] {
   const c = ctx.cluster;
   const out: [string | null, string[]][] = [];
-  for (const a of ids(c)) {
+  for (const a of agentIds(c)) {
     const mine = stackIds.filter((s) => domainOf(c, s)[0] === a);
     // stable: the agent's own stack first, the rest as given
     mine.sort((x, y) => Number(domainOf(c, x)[1] !== 'agent') - Number(domainOf(c, y)[1] !== 'agent'));

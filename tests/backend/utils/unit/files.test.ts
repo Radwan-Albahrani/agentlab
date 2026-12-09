@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import * as connectors from '#backend/src/features/connectors/utils/connectors.ts';
-import * as envfile from '#backend/src/features/agent-settings/accounts/utils/envfile.ts';
+import * as envfile from '#backend/src/features/agent-settings/utils/envfile.ts';
 import { writeText } from '#backend/src/utils/files.ts';
 import * as pool from '#backend/src/features/sign-ins/utils/pool.ts';
 import { testCtx } from '../../../support/accounts/agent.ts';

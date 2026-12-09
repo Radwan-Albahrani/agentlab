@@ -1,13 +1,17 @@
 // The agent's sign-ins (Claude, Codex, GitHub, Expo): whether each is signed in (cached, checked again in the
-// background), each flow's state as the hub shows it, onboarding, and the account pool Claude and Codex share.
+// background), each flow's state as the hub shows it, onboarding, the account pool Claude and Codex share, and the
+// Accounts page with its buttons.
 import { set, withLogger } from 'evlog/effect';
 import { Context, Effect, Layer } from 'effect';
-import type { Flow, LoginState, Onboarding, Pool } from '@agentlab/core/accounts';
+import type { Flow, LoginState, Onboarding, Page, Pool } from '@agentlab/core/accounts';
 import type { z } from 'zod';
 import { connectors } from '../connectors/index.ts';
 import { AgentCtx } from '../../entry/accounts/ctx.ts';
-import { NoSuchSignIn } from './errors.ts';
+import { IndexQueue } from '../../utils/queue.ts';
+import { NoSuchSignIn, UnknownAction } from './errors.ts';
+import { act } from './utils/actions.ts';
 import * as onboarding from './utils/onboarding.ts';
+import { page } from './utils/page.ts';
 import * as pool from './utils/pool.ts';
 import { flowOf, FLOWS, SignIns } from './utils/signin.ts';
 
@@ -28,15 +32,21 @@ export class SignInsService extends Context.Service<
       readonly freeAt: Effect.Effect<number | undefined>;
       readonly sync: Effect.Effect<void>;
     };
+    // everything the Accounts page shows
+    readonly page: Effect.Effect<Page>;
+    // a button of the page -> '' when done, or a message to show
+    readonly act: (body: Record<string, unknown>) => Effect.Effect<string, UnknownAction>;
   }
 >()('agentlab/sign-ins/SignInsService', {
   make: Effect.gen(function* make() {
     const ctx = yield* AgentCtx;
+    const queue = yield* IndexQueue;
     const signIns = new SignIns(ctx);
+    const named = (value: unknown) => (typeof value === 'string' ? value : '');
     const flow = (name: string) =>
       Object.hasOwn(FLOWS, name)
         ? Effect.promise(() => flowOf(ctx, signIns, name))
-        : Effect.fail(new NoSuchSignIn({ name }));
+        : Effect.fail(new NoSuchSignIn({ message: `no sign-in ${name}` }));
     return {
       signIns,
       flow,
@@ -57,6 +67,15 @@ export class SignInsService extends Context.Service<
         freeAt: Effect.promise(() => pool.freeAt(ctx)),
         sync: Effect.promise(() => pool.sync(ctx)),
       },
+      page: Effect.promise(() => page(ctx, signIns, queue)),
+      act: (body) =>
+        Effect.gen(function* press() {
+          yield* set({ signIns: { action: named(body['action']), target: named(body['p']) } });
+          return yield* Effect.tryPromise({ try: () => act(ctx, signIns, body), catch: (error) => error });
+        }).pipe(
+          Effect.catch((error) => (error instanceof UnknownAction ? Effect.fail(error) : Effect.die(error))),
+          withLogger('sign_ins.act'),
+        ),
     };
   }),
 }) {

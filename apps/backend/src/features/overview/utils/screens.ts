@@ -1,22 +1,7 @@
 // The shell's screens: the menu, Home, the live board, the activity feed and search. Hidden or out-of-scope things are
 // left out here, never sent to the browser.
 import { createHash } from 'node:crypto';
-import { agents as agentsOf, companions, displayName, isHostAgent, poolMb } from '../../../hub/cluster.ts';
-import { as, mine, mineCompanion, person, shown, shownCompanion } from '../../display/index.ts';
-import {
-  AGENT_STACK,
-  byDomain,
-  byStack,
-  healthy,
-  stackRow,
-  type AgentState,
-  type StackRow,
-} from '../../../hub/domains.ts';
-import { count, needs, snoozedSeconds, waiting } from '../../inbox/index.ts';
-import { now as nowSeconds, text as asText } from '../../../utils/shapes.ts';
-import type { Companion } from '../../../hub/store/companions.ts';
-import type { Summary } from '../../../hub/upstream/agents.ts';
-import type { Snapshot } from '../../../utils/host-client.ts';
+import { agents as agentsOf, companions, displayName, isHostAgent } from '@agentlab/platform/cluster';
 import {
   agentStates,
   askingChats,
@@ -28,10 +13,17 @@ import {
   ownT3Ready,
   ownWatchAsks,
   ownWatches,
+  poolMemory,
   shownCompanions,
-  shownProfiles,
+  withState,
   type View,
-} from '../../../hub/screens/common.ts';
+} from '../../agents/index.ts';
+import { as, mine, mineCompanion, person, shown, shownCompanion, shownProfiles } from '../../display/index.ts';
+import { AGENT_STACK, byDomain, byStack, healthy, stackRow } from '../../../hub/domains.ts';
+import { count, needs, snoozedSeconds, waiting } from '../../inbox/index.ts';
+import { now as nowSeconds, text as asText } from '../../../utils/shapes.ts';
+import type { Companion } from '../../../hub/store/companions.ts';
+import type { Snapshot } from '../../../utils/host-client.ts';
 import { reviewSummary } from '../../../hub/screens/companion.ts';
 
 type Json = Record<string, unknown>;
@@ -50,7 +42,7 @@ const SYSTEM: [string, string, string][] = [
 export async function nav(v: View): Promise<Json> {
   const [snapshot] = await Promise.all([v.hub.host.snapshot(), ownT3Ready(v)]);
   const items = snapshot.containers.items;
-  const profiles = shownProfiles(v);
+  const profiles = shownProfiles(v.ctx);
   const comps = shownCompanions(v);
   const [sums, docket, watchAsks] = await Promise.all([
     v.hub.agents.summaries(profiles),
@@ -104,22 +96,9 @@ export async function nav(v: View): Promise<Json> {
   };
 }
 
-// The agents' shared memory in use: the host agent's memory is the machine's, not the pool's.
-export function memory(sums: Map<string, Summary | null>, v: View): Json {
-  let used = 0;
-  for (const [n, s] of sums) if (!isHostAgent(v.ctx.cluster, n)) used += s?.resources.usedMB ?? 0;
-  return { usedMB: used, poolMB: poolMb(v.ctx.cluster) };
-}
-
-// An agent's own stack carries the agent's state: its containers up is not yet "fine".
-export function withState(stack: StackRow, states: Map<string, AgentState>): StackRow {
-  const state = stack.profile ? states.get(stack.profile) : undefined;
-  return stack.role === 'agent' && state !== undefined ? { ...stack, state } : stack;
-}
-
 export async function overview(v: View): Promise<Json> {
   const [snapshot] = await Promise.all([v.hub.host.snapshot(), ownT3Ready(v)]);
-  const profiles = shownProfiles(v);
+  const profiles = shownProfiles(v.ctx);
   const sums = await v.hub.agents.summaries(profiles);
   const states = agentStates(snapshot, sums);
   const comps = shownCompanions(v);
@@ -155,7 +134,7 @@ export async function overview(v: View): Promise<Json> {
       tiles['disk'] = disk;
       tiles['diskLabel'] = label;
     }
-    if (shown(v.ctx, 'agent.resources')) tiles['memory'] = memory(sums, v);
+    if (shown(v.ctx, 'agent.resources')) tiles['memory'] = poolMemory(sums, v);
     out['tiles'] = tiles;
     out['converts'] = converts(v, snapshot.usage);
   }
@@ -280,7 +259,7 @@ export function search(v: View, q: string): Json {
 export async function now(v: View): Promise<Json> {
   if (!shown(v.ctx, 'overview.now')) return { agents: [] };
   await ownT3Ready(v);
-  const own = shownProfiles(v).filter((p) => mine(v.ctx, p));
+  const own = shownProfiles(v.ctx).filter((p) => mine(v.ctx, p));
   const agents = own.map((p) => {
     const live = v.hub.t3.live(p);
     const chat = chatLink(v, p);

@@ -4,7 +4,8 @@ import { dirname, join } from 'node:path';
 import * as codeindex from '#backend/src/features/code-index/utils/codeindex.ts';
 import * as codemode from '#backend/src/features/connectors/utils/codemode.ts';
 import { agentEnv } from '#backend/src/entry/accounts/env.ts';
-import * as page from '#backend/src/accounts/page.ts';
+import { act } from '#backend/src/features/sign-ins/utils/actions.ts';
+import { page } from '#backend/src/features/sign-ins/utils/page.ts';
 import { SignIns } from '#backend/src/features/sign-ins/utils/signin.ts';
 import { dig, testCtx, type TestCtx } from '../../../support/accounts/agent.ts';
 
@@ -91,7 +92,7 @@ describe('the code index switch', () => {
     await codemode.turn(ctx, true);
     await codeindex.follow(ctx);
     ctx.sh.ran = [];
-    expect(await page.act(ctx, new SignIns(ctx), { action: 'code-index', on: false })).toBe('');
+    expect(await act(ctx, new SignIns(ctx), { action: 'code-index', on: false })).toBe('');
     expect(codeindex.on(ctx)).toBe(false);
     expect(codemode.on(ctx)).toBe(true);
     expect(dig(codex(ctx), 'mcp_servers', 'codebase-memory')).toBeUndefined();
@@ -147,13 +148,13 @@ describe('the code index switch', () => {
 
   test('the page shows the switch with its line', async () => {
     const ctx = home();
-    expect((await page.page(ctx, new SignIns(ctx))).codeIndex).toEqual({
+    expect((await page(ctx, new SignIns(ctx))).codeIndex).toEqual({
       on: true,
       detail: 'Your T3 projects’ repositories get indexed in the background.',
       notIndexed: [],
     });
     await codeindex.turn(ctx, false);
-    expect((await page.page(ctx, new SignIns(ctx))).codeIndex.on).toBe(false);
+    expect((await page(ctx, new SignIns(ctx))).codeIndex.on).toBe(false);
   });
 
   test('a missing program is never registered, and one left from before is removed', async () => {
@@ -165,7 +166,7 @@ describe('the code index switch', () => {
     expect(await codeindex.register(ctx, true)).toContain('is not installed');
     expect(dig(codex(ctx), 'mcp_servers', 'codebase-memory')).toBeUndefined();
     expect(ctx.sh.ran).toEqual(REMOVED);
-    const shown = (await page.page(ctx, new SignIns(ctx))).codeIndex;
+    const shown = (await page(ctx, new SignIns(ctx))).codeIndex;
     expect(shown.detail).toBe('Indexing is paused');
     expect(shown.paused).toStartWith('The code index (codebase-memory-mcp) is not installed at ');
   });

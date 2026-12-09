@@ -1,11 +1,11 @@
 // Everything a request of the hub reads and writes, made once at start (tests make their own over example data).
-import { ClusterFile, SECRETS, type ClusterJson } from '@agentlab/platform/cluster';
+import { ClusterFile, SECRETS, withHostAgent, type ClusterJson } from '@agentlab/platform/cluster';
 import { HUB_KEY_FILE } from '@agentlab/core/hub-companion';
 import { logger, type Logger } from '@agentlab/platform/log';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { accountsKey, accountsUrl, withHostAgent } from '../../hub/cluster.ts';
+import { accountsKey, accountsUrl, Agents } from '../../features/agents/index.ts';
 import { ChannelsApi, ChannelSettings } from '../../features/channels/index.ts';
 import { CompanionConfig } from '../../features/routing-rules/index.ts';
 import type { Env } from './env.ts';
@@ -21,7 +21,6 @@ import { featuresOf } from '../../hub/layers.ts';
 import { Companions } from '../../hub/store/companions.ts';
 import { Computers } from '../../hub/store/computers.ts';
 import { Stacks } from '../../hub/store/stacks.ts';
-import { Agents } from '../../hub/upstream/agents.ts';
 import { CompanionApi } from '../../hub/upstream/asks.ts';
 import { Changes } from '../../hub/upstream/changes.ts';
 import { Docket } from '../../hub/upstream/docket.ts';

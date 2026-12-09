@@ -1,6 +1,6 @@
 // Who a request is for and what it may be shown: the viewer's scope (@agentlab/platform/auth) and the display settings.
 // Screens ask `shown`; only this feature decides what is shown.
-import { person as personOf, type ClusterJson } from '@agentlab/platform/cluster';
+import { agentIds, owners, person as personOf, type ClusterJson } from '@agentlab/platform/cluster';
 import {
   LOCAL,
   owns,
@@ -11,8 +11,7 @@ import {
   viewerOf,
   type Viewer,
 } from '@agentlab/platform/auth';
-import { owners } from '../../../hub/cluster.ts';
-import { companionKey, visible, type Display } from './items.ts';
+import { agentKey, companionKey, visible, type Display } from './items.ts';
 
 export interface Ctx {
   readonly cluster: ClusterJson;
@@ -29,6 +28,11 @@ export function inScope(ctx: Ctx, key: string): boolean {
 // On the page (display settings) and in the viewer's scope: what a screen sends.
 export function shown(ctx: Ctx, key: string): boolean {
   return visible(ctx.cluster, key, ctx.display) && inScope(ctx, key);
+}
+
+// The agents on the page and in the viewer's scope.
+export function shownProfiles(ctx: Ctx): string[] {
+  return agentIds(ctx.cluster).filter((p) => shown(ctx, agentKey(p)));
 }
 
 // A companion on the page and in the viewer's scope, by its name.

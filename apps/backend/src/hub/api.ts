@@ -8,8 +8,8 @@ import { ModelSettings } from '@agentlab/core/models';
 import * as actions from './actions.ts';
 import type { AgentCompanions } from '@agentlab/core/accounts';
 import type { ComputerPage } from '@agentlab/core/hub-computer';
-import { apps, chatApps, companions, displayName } from './cluster.ts';
-import { AGENTS_ROUTES, accountsPage } from '../features/agents/hub/index.ts';
+import { companions, displayName } from '@agentlab/platform/cluster';
+import { accountsPage, AGENTS_ROUTES, apps, chatApps, type View } from '../features/agents/index.ts';
 import { cancelledRuns } from '../features/chats/hub/index.ts';
 import { DISPLAY_ROUTES } from '../features/display/index.ts';
 import { INBOX_ROUTES, watchAsks } from '../features/inbox/index.ts';
@@ -32,7 +32,6 @@ import {
 import { cleanup, config, configs, manage, services, storage } from './screens/system.ts';
 import { asString as str } from '@agentlab/platform/utils/json';
 import { channelAct, channelAdd, channelsPage } from '../features/channels/index.ts';
-import type { View } from './screens/common.ts';
 import { int } from '../utils/query.ts';
 
 const AGENT = '([\\w-]+)';

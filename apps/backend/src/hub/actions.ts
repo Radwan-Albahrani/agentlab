@@ -1,7 +1,8 @@
 // The page's button actions: each answers the toast text; a Refusal carries a message for the person.
 import { EMAIL, ID, LABEL, RESERVED } from '@agentlab/core/names';
 import type { ChatApp } from '@agentlab/core/chat-apps';
-import { agents, APPS, apps, companions, displayName, fixedOwner } from './cluster.ts';
+import { agents, companions, displayName } from '@agentlab/platform/cluster';
+import { APPS, apps, fixedOwner } from '../features/agents/index.ts';
 import { mineCompanion, type Ctx } from '../features/display/index.ts';
 import { containerNames } from './domains.ts';
 import { HOLD_MS } from '../features/jobs/hub/index.ts';

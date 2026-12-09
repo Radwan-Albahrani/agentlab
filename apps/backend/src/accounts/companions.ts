@@ -8,7 +8,8 @@ import { z } from 'zod';
 import { HANDLE, TOOLS, Tool } from '@agentlab/core/docket-model';
 import { MODELS, type Companion, type CompanionInput } from '@agentlab/core/accounts';
 import type { Ctx } from '../entry/accounts/ctx.ts';
-import { settings, NAME as CONNECTOR } from '../features/connectors/index.ts';
+import { readSettings, writeSetting } from '../features/agent-settings/index.ts';
+import { NAME as CONNECTOR } from '../features/connectors/index.ts';
 import { readJsonLoose } from '@agentlab/platform/files';
 import { isRecord } from '@agentlab/platform/utils/json';
 import { writeText } from '../utils/files.ts';
@@ -128,7 +129,7 @@ export function remove(ctx: Ctx, id: string): void {
 
 // The Docket tools of the agent's own chats (every tool until the owner narrows them).
 export function ownTools(ctx: Ctx): Tool[] {
-  const got = settings(ctx)['docket_tools'];
+  const got = readSettings(ctx.paths.settings)['docket_tools'];
   if (!Array.isArray(got)) return [...TOOLS];
   return TOOLS.filter((t) => got.includes(t));
 }
@@ -136,7 +137,7 @@ export function ownTools(ctx: Ctx): Tool[] {
 export function setOwnTools(ctx: Ctx, tools: string[]): void {
   if (tools.some((t) => !Tool.safeParse(t).success)) throw new CompanionError('Unknown tool.');
   const kept = TOOLS.filter((t) => tools.includes(t));
-  writeText(ctx.paths.settings, JSON.stringify({ ...settings(ctx), docket_tools: kept }, null, 1));
+  writeSetting(ctx.paths.settings, 'docket_tools', kept);
 }
 
 // The containers of this agent's companion bots, from the host's list of them (~/.agentlab/companions.json).

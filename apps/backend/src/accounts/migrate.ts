@@ -14,7 +14,7 @@ import { eq } from 'drizzle-orm';
 import { Effect } from 'effect';
 import { z } from 'zod';
 import { READ_TOOLS, TOOLS } from '@agentlab/core/docket-model';
-import { settings } from '../features/connectors/index.ts';
+import { readSettings, writeSetting } from '../features/agent-settings/index.ts';
 import * as companions from './companions.ts';
 import type { Ctx } from '../entry/accounts/ctx.ts';
 import { chats } from './db/index.ts';
@@ -118,10 +118,11 @@ export function ownTools(ctx: Ctx): boolean {
   const old = readJsonLoose(ctx.paths.oldDocketSettings);
   const chosen = isRecord(old) ? old['mcp_tools'] : undefined;
   const known = (t: unknown) => TOOLS.some((k) => k === t);
-  if (!Array.isArray(chosen) || !chosen.every(known) || 'docket_tools' in settings(ctx)) return false;
+  if (!Array.isArray(chosen) || !chosen.every(known) || 'docket_tools' in readSettings(ctx.paths.settings))
+    return false;
   if (existsSync(ctx.paths.settings)) backup(ctx, 'own-docket-tools', ctx.paths.settings);
   const kept = TOOLS.filter((t) => chosen.includes(t));
-  writeText(ctx.paths.settings, JSON.stringify({ ...settings(ctx), docket_tools: kept }, null, 1));
+  writeSetting(ctx.paths.settings, 'docket_tools', kept);
   return true;
 }
 

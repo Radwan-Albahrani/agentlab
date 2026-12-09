@@ -4,7 +4,8 @@
 import { ModelsView, type ModelSettings } from '@agentlab/core/models';
 import { readJson, writeJsonAtomic } from '@agentlab/platform/files';
 import { Context, Effect, Layer } from 'effect';
-import { agentSettings, readSettings, type SettingsFiles } from './utils/settings.ts';
+import { writeSetting } from '../agent-settings/index.ts';
+import { readSettings, type SettingsFiles } from './utils/settings.ts';
 
 // The settings files (models: the feature's own; agent: the agent's settings.json) and ~/.config/agent/model-tiers.json
 // (the view agent-config renders into the instructions); '' for no file: nothing is read or written there.
@@ -29,9 +30,7 @@ export class ModelsRepository extends Context.Service<
       save: (settings) =>
         Effect.sync(() => {
           if (files.models) writeJsonAtomic(files.models, settings);
-          if (files.agent) {
-            writeJsonAtomic(files.agent, { ...agentSettings(files.agent), token_efficiency: settings.enabled });
-          }
+          if (files.agent) writeSetting(files.agent, 'token_efficiency', settings.enabled);
         }),
       written: Effect.sync(() => (files.notes ? (readJson(files.notes, ModelsView) ?? null) : undefined)),
       write: (view) =>

@@ -4,7 +4,7 @@ import { Effect } from 'effect';
 import type { z } from 'zod';
 import type { Device, accounts } from '@agentlab/core/accounts';
 import type { Ctx } from '../../../../entry/accounts/ctx.ts';
-import { published } from '../../../agent-settings/accounts/index.ts';
+import { published } from '../../../agent-settings/index.ts';
 import { t3, t3Cli } from '../../../../accounts/t3.ts';
 
 const TTL = { browser: '5m', app: '10m' } as const;

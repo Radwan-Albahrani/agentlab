@@ -3,7 +3,8 @@ import { appOfId } from '@agentlab/core/chat-apps';
 import { PullOutcome } from '@agentlab/core/hub-companions';
 import type { Heartbeat } from '@agentlab/platform/companion';
 import { DAY } from '@agentlab/platform/utils/time';
-import { companions } from '../cluster.ts';
+import { companions } from '@agentlab/platform/cluster';
+import type { View } from '../../features/agents/index.ts';
 import { mineCompanion, shown, type Ctx } from '../../features/display/index.ts';
 import {
   TASK_KINDS,
@@ -18,7 +19,6 @@ import { waiting } from '../../features/inbox/index.ts';
 import { epoch, now, text } from '../../utils/shapes.ts';
 import type { AppLink, Companion } from '../store/companions.ts';
 import { listensOn } from '../../features/channels/index.ts';
-import type { View } from './common.ts';
 
 type Json = Record<string, unknown>;
 

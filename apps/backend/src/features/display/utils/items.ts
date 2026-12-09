@@ -1,7 +1,6 @@
 // What can be hidden on the page, and whether an item is shown. A key is the id of what it is about ('agent:<id>',
 // 'companion:<id>') or the name of a part of the page ('overview.needs', 'companion.ask'), never a name that can change.
-import type { ClusterJson } from '@agentlab/platform/cluster';
-import { companions, displayName, ids } from '../../../hub/cluster.ts';
+import { agentIds, companions, displayName, type ClusterJson } from '@agentlab/platform/cluster';
 
 export const MODES = ['show', 'present', 'hide'] as const;
 export type Mode = (typeof MODES)[number];
@@ -47,7 +46,7 @@ export function items(c: ClusterJson): Item[] {
     item('Overview', 'overview.activity', 'Recent activity', 'show'),
     item('Overview', 'overview.stacks', 'Stacks', INFRA),
     item('Agents', 'page.agents', 'All agents page', 'show'),
-    ...ids(c).map((p) => item('Agents', agentKey(p), `${p} agent`, 'show')),
+    ...agentIds(c).map((p) => item('Agents', agentKey(p), `${p} agent`, 'show')),
     item('Agents', 'agent.resources', 'Memory and heavy jobs', INFRA),
     item('Agents', 'agent.containers', 'Containers on agent pages', INFRA),
     item('Agents', 'agent.pairing', 'Pair a device', INFRA),

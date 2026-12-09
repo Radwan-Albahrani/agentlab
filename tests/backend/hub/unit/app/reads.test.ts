@@ -11,7 +11,7 @@ import { GET, POST } from '#backend/src/hub/api.ts';
 import { emptyCompanionDb } from '../../../support/hub/companion-db.ts';
 import { LINES_SHOWN, TASKS_SHOWN } from '#backend/src/hub/db/companion.ts';
 import { companionCases, outcome, type Outcome } from '#backend/src/hub/screens/companion.ts';
-import { agent, agents } from '#backend/src/features/agents/hub/index.ts';
+import { agent, agents } from '#backend/src/features/agents/index.ts';
 import { nav, overview } from '#backend/src/features/overview/index.ts';
 import type { Companion } from '#backend/src/hub/store/companions.ts';
 import { COMPANION, iso, NOW, OTHER } from '../../../support/hub/fixtures.ts';

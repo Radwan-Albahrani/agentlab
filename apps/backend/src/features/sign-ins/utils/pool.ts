@@ -10,9 +10,9 @@ import type { Ctx } from '../../../entry/accounts/ctx.ts';
 import { readJsonLoose, readText } from '@agentlab/platform/files';
 import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
 import { writeText } from '../../../utils/files.ts';
-import { sessionName } from '../../../accounts/utils/logins.ts';
 import { shQuote } from '../../../utils/shell.ts';
 import { supervise } from '../../../utils/supervisor.ts';
+import { sessionName } from './logins.ts';
 
 export const PORT = 3456;
 export const URL = `http://127.0.0.1:${PORT}`;

@@ -1,7 +1,7 @@
 // The Secrets page and the changes to a secret.
 import { asString as str } from '@agentlab/platform/utils/json';
 import { Forbidden, type Json } from '../../../hub/routes.ts';
-import type { View } from '../../../hub/screens/common.ts';
+import type { View } from '../../agents/index.ts';
 import { Refusal } from '../../../utils/answer.ts';
 import type { Hub } from '../../../entry/hub/hub.ts';
 import { mineSecret } from '../../display/index.ts';

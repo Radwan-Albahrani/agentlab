@@ -12,11 +12,10 @@ import { serveJobs } from '@agentlab/platform/queue/fastify';
 import type { Agent } from './agent.ts';
 import { tellCompanions } from './agent.ts';
 import { companionOf, serveBridge } from './bridge.ts';
-import { browserUp } from './utils/callback.ts';
 import * as companions from './companions.ts';
 import { keyMatches, serveLink } from './docket/link.ts';
-import { publicUrl } from '../features/agent-settings/accounts/index.ts';
-import * as page from './page.ts';
+import { publicUrl } from '../features/agent-settings/index.ts';
+import { browserUp } from '../utils/browser.ts';
 import { DEFS } from '../entry/accounts/queue.ts';
 import { toMs } from '@agentlab/platform/utils/time';
 import { Runtime, RuntimeController, type Run } from '../features/runtime/index.ts';
@@ -32,7 +31,7 @@ const NO_BROWSER =
   ' when it tests a page). This page checks again every few seconds.</p></main>';
 
 function bad(error: unknown): never {
-  if (error instanceof page.Unknown || error instanceof companions.CompanionError) throw refuse(400, error.message);
+  if (error instanceof companions.CompanionError) throw refuse(400, error.message);
   throw error;
 }
 
@@ -96,10 +95,8 @@ export async function server(a: Agent): Promise<FastifyInstance> {
 // What the hub (for the agent's owner) and the gate ask: sign-ins, pairing and devices, env vars, nudges and companion
 // records. A companion never has their key.
 function ownerRoutes(app: FastifyInstance, a: Agent, run: Run): void {
-  const { ctx, signIns } = a;
+  const { ctx } = a;
   serveWatchOwner(app, a.watch);
-  serve(app, accounts.page, () => page.page(ctx, signIns, a.indexQueue));
-  serve(app, accounts.act, async (input) => ({ message: await page.act(ctx, signIns, input).catch(bad) }));
   a.app.signInsController.routes(app);
   a.app.agentsController.routes(app);
   RuntimeController.owner(app, run);
