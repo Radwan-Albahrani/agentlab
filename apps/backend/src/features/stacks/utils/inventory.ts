@@ -126,12 +126,18 @@ export async function networkFixes(host: Host, rows: readonly Container[]): Prom
   return fixes;
 }
 
-// The fix itself, each change an event on the hub's feed; throws when any failed, so its job tries again.
+// What Docker says when the network is already as asked: a deploy or another round got there first.
+const ALREADY_JOINED = 'already exists in network';
+const ALREADY_LEFT = 'is not connected to network';
+
+// The fix itself, each change an event on the hub's feed; a network already as the fix wants it is done, anything else
+// that failed throws, so its job tries again.
 export async function applyFix(host: Host, fix: NetworkFix): Promise<void> {
   const failed: string[] = [];
   for (const net of fix.connect) {
     const alias = fix.service !== 'edge' ? ['--alias', fix.service] : [];
     const { code, out } = await host.run(['docker', 'network', 'connect', ...alias, net, fix.container]);
+    if (code !== 0 && out.includes(ALREADY_JOINED)) continue;
     const agent = net.slice('agentlab-'.length);
     const service = fix.service.charAt(0).toUpperCase() + fix.service.slice(1);
     host.events.record(
@@ -146,6 +152,7 @@ export async function applyFix(host: Host, fix: NetworkFix): Promise<void> {
   }
   for (const net of fix.disconnect) {
     const { code, out } = await host.run(['docker', 'network', 'disconnect', net, fix.container]);
+    if (code !== 0 && out.includes(ALREADY_LEFT)) continue;
     host.events.record(
       'network',
       `${fix.agent} agent isolated again after a deploy`,
