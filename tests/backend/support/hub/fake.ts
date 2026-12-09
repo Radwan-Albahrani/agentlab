@@ -39,6 +39,7 @@ import { activity, NO_CHATS } from '@agentlab/t3/db/activity';
 import { watch } from '@agentlab/t3/db/watch';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { AGENTS, COMPANION, GB, NOW, OTHER } from './fixtures.ts';
+import { CHECKS } from './t3db.ts';
 import { fakeWatches } from './watches.ts';
 
 // a code index paused by a missing program, in the Accounts app's words
@@ -505,13 +506,13 @@ export class Upstream {
     serve(app, accounts.nudges, () => Promise.resolve({ nudges: Object.values(this.nudges[agent] ?? {}) }));
     serve(app, runtime.activity, () => {
       const t3 = this.t3Of(agent);
-      const chats = existsSync(t3.db) ? readT3(t3.db, (db) => activity(db)) : NO_CHATS;
+      const chats = existsSync(t3.db) ? readT3(t3.db, (db) => activity(db, CHECKS)) : NO_CHATS;
       return Promise.resolve({ environment: t3.environment, ...chats });
     });
     serve(app, runtime.watch, (input) => {
       const t3 = this.t3Of(agent);
       if (!existsSync(t3.db)) throw refuse(502, 'no T3 here');
-      return Promise.resolve(readT3(t3.db, (db) => watch(db, input)));
+      return Promise.resolve(readT3(t3.db, (db) => watch(db, input, CHECKS)));
     });
     // T3's browser sign-in as the agent's Accounts app makes it: none for a browser signed in already
     serve(app, accounts.browserSession, (input) => {

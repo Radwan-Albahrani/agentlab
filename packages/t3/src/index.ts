@@ -5,6 +5,7 @@ export { inAgent, type Cli } from './cli.ts';
 export * from './client.ts';
 export * from './ended.ts';
 export * from './errors.ts';
+export { checksRoot } from './db/index.ts';
 export { type Model } from './models.ts';
 export { chooseTiers, resetTiers } from './tiers.ts';
 export { serverStarted } from './runtime.ts';

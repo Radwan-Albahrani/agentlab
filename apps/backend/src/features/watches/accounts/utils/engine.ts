@@ -29,7 +29,7 @@ import type { Workspace } from '../../../workspace/index.ts';
 import { going, pause } from '../../../../utils/stopping.ts';
 import { approvalRefused, CHANGED, signedApproval } from './approval.ts';
 import { checkEveryMs } from './cadence.ts';
-import { APPROVAL_REQUIRED, type Pending, type WatchChats } from './chats.ts';
+import { APPROVAL_REQUIRED, checksRoot, type Pending, type WatchChats } from './chats.ts';
 import { claimChecked, freshClaim } from '../claim.machine.ts';
 import { brokeBy, verdictOf } from './claims.ts';
 import { McpError, specOf, trustOf, type Mcp, type Tool } from './mcp-pool.ts';
@@ -674,7 +674,7 @@ async function scheduleSignins(d: WatchDeps): Promise<void> {
 // The folder a watch's check chats run in: empty and made again for each new chat, never the repository's checkout, so
 // a watched PR's `.claude` settings, hooks or allow rules (T3 starts Claude with its project settings) can't reach it.
 export function checkFolder(d: WatchDeps, watchId: string): string {
-  const folder = join(d.ctx.paths.state, 'checks', watchId);
+  const folder = join(checksRoot(d.ctx.paths.state), watchId);
   rmSync(folder, { recursive: true, force: true });
   mkdirSync(folder, { recursive: true });
   return folder;

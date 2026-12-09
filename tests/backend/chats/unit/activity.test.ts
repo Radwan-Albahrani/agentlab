@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect } from 'effect';
 import { agentIds, ownerOf } from '@agentlab/platform/cluster';
-import { addT3, type T3Rows } from '../../support/hub/t3db.ts';
+import { addT3, CHECKS, type T3Rows } from '../../support/hub/t3db.ts';
 import { T3Activity, requestItem, type Live } from '#backend/src/features/chats/index.ts';
 import { Watcher, type Ping } from '#backend/src/features/push/index.ts';
 import { editCluster, t3Db, testHub, type TestHub } from '../../support/hub/harness.ts';
@@ -146,6 +146,38 @@ describe('pings', () => {
       ['reply', 'Ship it?'],
       ['done', 'Done.'],
       ['question', 'Which region?\n1️⃣ eu'],
+    ]);
+  });
+
+  test("the check chats agentlab answers itself never ping, while the owner's own approvals still do", async () => {
+    const ask = (id: string, thread: string) => ({
+      runtimeRequestId: id,
+      threadId: thread,
+      kind: 'command',
+      status: 'pending',
+      createdAt: ago(1),
+      payload: {},
+    });
+    await watcher.check('lab'); // starts from now: no backlog
+    add({
+      projects: [
+        { projectId: 'checks', title: 'My renamed checks', workspaceRoot: CHECKS },
+        { projectId: 'p', title: 'Watch checks', workspaceRoot: '/work/web' }, // the title alone proves nothing
+      ],
+      threads: [
+        { threadId: 'check', projectId: 'checks', title: 'Checks #1', payload: PAYLOADS.mcp },
+        { threadId: 'mine', projectId: 'p', title: 'mine', payload: PAYLOADS.user },
+      ],
+      runs: [
+        { runId: 'r1', threadId: 'check', status: 'failed', requestedAt: ago(30), completedAt: ago(10) },
+        { runId: 'r2', threadId: 'mine', status: 'failed', requestedAt: ago(30), completedAt: ago(10) },
+      ],
+      requests: [ask('q1', 'check'), ask('q2', 'mine')],
+    });
+    await watcher.check('lab');
+    expect(sent.map((p) => [p.kind, p.subtitle])).toEqual([
+      ['failed', 'mine'],
+      ['approval', 'mine'],
     ]);
   });
 
@@ -313,6 +345,27 @@ describe('T3 reads', () => {
     const mine = (await live()).chats.find((c) => c.thread === 'asks');
     expect(mine).toMatchObject({ title: 'Needs a decision', waiting: true });
     expect(Date.now() / 1000 - (mine?.since ?? 0)).toBeLessThan(60);
+  });
+
+  test("a check chat's request waits on agentlab, not on the owner", async () => {
+    add({
+      projects: [{ projectId: 'checks', title: 'Watch checks', workspaceRoot: CHECKS }],
+      threads: [{ threadId: 'check', projectId: 'checks', title: 'Checks #1', payload: PAYLOADS.mcp }],
+      runs: [{ runId: 'r-check', threadId: 'check', status: 'completed', requestedAt: ago(60), completedAt: ago(30) }],
+      requests: [
+        {
+          runtimeRequestId: 'q-check',
+          threadId: 'check',
+          kind: 'command',
+          status: 'pending',
+          payload: {},
+          createdAt: ago(45),
+        },
+      ],
+    });
+    const now = await live();
+    expect(now.waiting).toBe(2); // the same two as without it
+    expect(now.chats.some((c) => c.thread === 'check')).toBe(false);
   });
 
   test('live counts', async () => {
@@ -494,7 +547,7 @@ describe("an agent's T3 through its Accounts app", () => {
       () => Promise.resolve([]),
       (_id, ask) => {
         if (!up) return Promise.reject(new Error('host is not reachable right now'));
-        return Promise.resolve(runtime.watch.output.parse(readT3(host, (db) => watch(db, ask))));
+        return Promise.resolve(runtime.watch.output.parse(readT3(host, (db) => watch(db, ask, CHECKS))));
       },
     );
     addT3(host, {});
