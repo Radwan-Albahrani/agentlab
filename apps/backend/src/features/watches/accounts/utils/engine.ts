@@ -29,7 +29,7 @@ import type { Workspace } from '../../../workspace/index.ts';
 import { going, pause } from '../../../../utils/stopping.ts';
 import { approvalRefused, CHANGED, signedApproval } from './approval.ts';
 import { checkEveryMs } from './cadence.ts';
-import { APPROVAL_REQUIRED, type Pending, type WatchChats } from './chats.ts';
+import { APPROVAL_REQUIRED, checksRoot, type Pending, type WatchChats } from './chats.ts';
 import { claimChecked, freshClaim } from '../claim.machine.ts';
 import { brokeBy, verdictOf } from './claims.ts';
 import { McpError, specOf, trustOf, type Mcp, type Tool } from './mcp-pool.ts';
@@ -48,7 +48,7 @@ import {
   type RepoConfig,
 } from './spec.ts';
 import * as store from './store.ts';
-import { freshWatch, LIMITS, MAX_HOURS, watchOver, type WatchState } from '../watch.machine.ts';
+import { freshWatch, LIMITS, watchOver, type WatchState } from '../watch.machine.ts';
 import { errorText } from '@agentlab/platform/utils/text';
 
 export const WATCH = 'watch';
@@ -61,7 +61,6 @@ export const REFRESH_STUCK_S = 600; // a renewal not back after this long lapsed
 export const UNDO_MS = 6000; // the owner's Merge waits this long for an Undo
 export const CHECKS_PER_CHAT = 12; // a check chat this full (or a day old, or compacted) is settled for a fresh one
 export const CHECK_CHAT_S = 86400;
-const UNSURE_EXTEND_S = 2 * 3600; // a window that ends with a claim still unsure grows by this
 export const MISSED_MAX = 3; // checks in a row that didn't come back hold the watch on the owner
 const PICKUP_S = 300; // the companion looks for hand-overs every minute
 const REVIEW_WAIT_S = 3 * 3600;
@@ -674,7 +673,7 @@ async function scheduleSignins(d: WatchDeps): Promise<void> {
 // The folder a watch's check chats run in: empty and made again for each new chat, never the repository's checkout, so
 // a watched PR's `.claude` settings, hooks or allow rules (T3 starts Claude with its project settings) can't reach it.
 export function checkFolder(d: WatchDeps, watchId: string): string {
-  const folder = join(d.ctx.paths.state, 'checks', watchId);
+  const folder = join(checksRoot(d.ctx.paths.state), watchId);
   rmSync(folder, { recursive: true, force: true });
   mkdirSync(folder, { recursive: true });
   return folder;
@@ -1282,34 +1281,8 @@ function mergeFailed(d: store.Store, w: store.WatchRow, hitId: string, said: str
 export async function end(d: WatchDeps, data: { watchId: string }): Promise<void> {
   const w = store.watchRow(d, data.watchId);
   if (!w) return;
-  if (await extendUnsure(d, w)) return;
   store.moveIf(d, w.id, { type: 'window_over', at: d.ctx.now() });
   await schedule(d, w.id);
-}
-
-// A window that ends while a claim is still unsure (watching) is extended by 2 h, up to 24 h after release; a failing or
-// not observable claim never extends it.
-async function extendUnsure(d: WatchDeps, w: store.WatchRow): Promise<boolean> {
-  const { endsAt, releasedAt } = w.context;
-  if (!endsAt || d.ctx.now() < endsAt || !releasedAt) return false;
-  const unsure = store.claimsOf(d, w.id).filter((c) => c.state === 'watching');
-  if (!unsure.length) return false;
-  const to = Math.min(Math.max(endsAt, d.ctx.now()) + UNSURE_EXTEND_S, releasedAt + MAX_HOURS * 3600);
-  if (to <= d.ctx.now()) return false;
-  const hours = Math.round(((to - endsAt) / 3600) * 10) / 10;
-  const names = unsure.map((c) => c.spec.text);
-  const what = `extended it by ${hours} h: still unsure about ${prompts.claimNames(names)}`;
-  if (!(await extendTo(d, w, to, 'agentlab', what))) return false;
-  store.notify(d, w.id, 'released', prompts.say.stillUnsure(w, names, hours, to));
-  return true;
-}
-
-// The window's end moved, logged, and its end job set; false when the watch refuses it (past 24 h after release).
-async function extendTo(d: WatchDeps, w: store.WatchRow, endsAt: number, by: string, what: string): Promise<boolean> {
-  if (!store.moveIf(d, w.id, { type: 'extend', endsAt })) return false;
-  store.log(d, w.id, by, what);
-  await afterMove(d, w.id);
-  return true;
 }
 
 // The verdict of a watch just done: each claim decided, the summary told, and a look into each claim that failed or
@@ -1623,10 +1596,12 @@ export async function act(d: WatchDeps, input: ActInput): Promise<string> {
     }
     case 'extend': {
       const base = w.context.endsAt || d.ctx.now();
-      if (!(await extendTo(d, w, base + input.hours * 3600, by, `extended it by ${input.hours} h`)))
+      if (!store.moveIf(d, w.id, { type: 'extend', endsAt: base + input.hours * 3600 }))
         refused(
           w.context.releasedAt ? 'A watch runs 24 h after release at most.' : 'It extends once it is in production.',
         );
+      store.log(d, w.id, by, `extended it by ${input.hours} h`);
+      await afterMove(d, w.id);
       return `Watching #${w.number} ${input.hours} h longer.`;
     }
     case 'check': {

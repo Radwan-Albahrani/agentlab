@@ -1,18 +1,17 @@
 // What a watch asks of T3 beyond Docket's chats (utils/chats.ts): its read-only check chats (each turn's answer held
 // to a schema, the approvals it waits on, its runtime mode), and the models its own chat's turns run on. Tests replace
 // it.
-import { APPROVAL_REQUIRED, type Pending } from '@agentlab/t3';
+import { APPROVAL_REQUIRED, checksRoot, type Pending } from '@agentlab/t3';
 import { Effect } from 'effect';
-import { dirname } from 'node:path';
 import type { Ctx } from '../../../../entry/accounts/ctx.ts';
 
 const t3 = <A, E>(work: Effect.Effect<A, E>): Promise<A> => Effect.runPromise(work);
 
 export type { Pending };
-export { APPROVAL_REQUIRED };
+export { APPROVAL_REQUIRED, checksRoot };
 
 export interface WatchChats {
-  // a new check chat in `project`, a folder inside the "Watch checks" T3 project (its parent), on the quick model,
+  // a new check chat in `project`, a folder inside the "Watch checks" T3 project (rooted at `checksRoot`), on the quick model,
   // primed and held to approval-required mode; its model
   open(project: string, title: string, primer: string): Promise<{ thread: string; model: string } | { error: string }>;
   mode(thread: string): Promise<string>; // its runtime mode now
@@ -34,7 +33,7 @@ export function realWatchChats(ctx: Ctx): WatchChats {
     open: (project, title, primer) =>
       t3(
         client()
-          .startCheck(dirname(project), project, title, primer)
+          .startCheck(checksRoot(ctx.paths.state), project, title, primer)
           .pipe(Effect.catch((e) => Effect.succeed({ error: e.why }))),
       ),
     mode: (thread) => t3(client().mode(thread)),

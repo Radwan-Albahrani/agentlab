@@ -4,7 +4,8 @@ import { Database } from 'bun:sqlite';
 import { and, desc, eq, inArray, isNull, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import { drizzle, type SQLiteBunDatabase } from 'drizzle-orm/bun-sqlite';
 import type { AnySQLiteColumn } from 'drizzle-orm/sqlite-core';
-import { Message, Request, Run, Thread } from './schema.ts';
+import { join } from 'node:path';
+import { Message, Project, Request, Run, Thread } from './schema.ts';
 
 export * from './schema.ts';
 
@@ -57,6 +58,17 @@ export function isWorker(): SQL {
 // A subagent's chat: part of its lead's, never a chat of its own.
 export function isSubagent(): SQL {
   return sql`coalesce(${field(Thread.payload, 'lineage.relationshipToParent')}, '') = 'subagent'`;
+}
+
+// The root of T3's "Watch checks" project: every watch's check chat runs in a folder under it.
+export function checksRoot(state: string): string {
+  return join(state, 'checks');
+}
+
+// A chat outside the "Watch checks" project, found by its root and not its title: agentlab runs and answers the
+// check chats itself, so the owner is never pinged or asked about them.
+export function outsideChecks(checks: string): SQL {
+  return sql`(${Thread.projectId} is null or ${Thread.projectId} not in (select ${Project.projectId} from ${Project} where ${Project.workspaceRoot} = ${checks}))`;
 }
 
 // A message the owner typed in T3 itself (its app or web page).
