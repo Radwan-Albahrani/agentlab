@@ -325,14 +325,33 @@ export function why(ran: Ran): string {
   return tail(ran.out) || `exited with code ${ran.code} and printed nothing`;
 }
 
-const hasTests = (root: string, dir: string): boolean =>
-  existsSync(join(root, dir)) &&
-  readdirSync(join(root, dir), { recursive: true, encoding: 'utf8' }).some(
-    (f) => f.endsWith('.test.ts') && !f.split('/').includes('node_modules'),
-  );
+// The bun tests under a folder: bunfig.toml leaves out the e2e folders (they run against built images)
+const testFiles = (root: string, dir: string): string[] =>
+  existsSync(join(root, dir))
+    ? readdirSync(join(root, dir), { recursive: true, encoding: 'utf8' }).filter(
+        (f) => f.endsWith('.test.ts') && !f.split('/').some((part) => part === 'node_modules' || part === 'e2e'),
+      )
+    : [];
 
-// Every folder under tests/ with bun tests (the web app's are Vitest's, tests/support the harness): each one test run,
-// as scripts/check.sh runs them.
+const hasTests = (root: string, dir: string): boolean => testFiles(root, dir).length > 0;
+
+// A folder with more test files than this runs as one test run per feature folder in it (tests/backend holds a feature
+// folder each), never all in one process: a whole app's suite in one run outgrows its time and memory cap.
+const SPLIT_OVER_FILES = 12;
+
+// The test runs of the folders: each as it is, or, for a big one, its feature folders (and any test file beside them).
+export function testUnits(root: string, folders: readonly string[]): string[] {
+  return folders.flatMap((folder) => {
+    if (testFiles(root, folder).length <= SPLIT_OVER_FILES) return [folder];
+    return readdirSync(join(root, folder), { withFileTypes: true })
+      .filter((e) => (e.isDirectory() ? !['support', 'node_modules'].includes(e.name) : e.name.endsWith('.test.ts')))
+      .map((e) => `${folder}/${e.name}`)
+      .filter((unit) => unit.endsWith('.test.ts') || hasTests(root, unit))
+      .sort();
+  });
+}
+
+// Every folder under tests/ with bun tests (the web app's are Vitest's, tests/support the harness).
 export function testFolders(root: string): string[] {
   const top = join(root, 'tests');
   if (!existsSync(top)) return [];
@@ -343,18 +362,21 @@ export function testFolders(root: string): string[] {
     .sort();
 }
 
-// The folders whose tests the set can affect: the copy's own scripts/ci/affected.ts, reading its dependency files
-// against the base's; every folder with tests when it can't say.
+// The test runs for what the set can affect: the folders the copy's own scripts/ci/affected.ts picks, reading its
+// dependency files against the base's (every folder with tests when it can't say), each cut into its features.
 export async function affectedTests(host: Host, env: DepsEnv, scratch: string): Promise<string[]> {
   const script = join(scratch, 'scripts', 'ci', 'affected.ts');
   const ran = await host.run([env.bun, script, '--deps-dirs', baseTree(env), scratch], { cwd: scratch });
   const picked = /^\s*tests=(.*)$/m.exec(ran.out)?.[1]?.trim();
   if (ran.code !== 0 || picked === undefined) {
     host.log.warn(`deps: the tests the change affects could not be read, so all run: ${why(ran)}`);
-    return testFolders(scratch);
+    return testUnits(scratch, testFolders(scratch));
   }
-  if (picked === 'all') return testFolders(scratch);
-  return picked.split(' ').filter((d) => d && hasTests(scratch, d));
+  if (picked === 'all') return testUnits(scratch, testFolders(scratch));
+  return testUnits(
+    scratch,
+    picked.split(' ').filter((d) => d && hasTests(scratch, d)),
+  );
 }
 
 const testName = (folder: string): string => `tests (${folder})`;
@@ -366,11 +388,13 @@ async function runTests(
   tree: string,
   bun: string,
   folders: readonly string[],
+  doing = 'Running',
 ): Promise<Failure> {
   const valkey = env.valkey && existsSync(env.valkey) ? env.valkey : '';
   const jobs: Failure['jobs'] = [];
   const logs: string[] = [];
-  for (const folder of folders) {
+  for (const [i, folder] of folders.entries()) {
+    env.step?.(`${doing} ${folder} (${i + 1} of ${folders.length})`);
     // `./`: Bun reads a bare name as a filter, so `scripts` would also run another app's tests
     const ran = await host.run(sandboxed(tree, bun, '.', ['test', '--timeout', '30000', `./${folder}`], valkey), {
       cwd: tree,
@@ -409,18 +433,17 @@ async function testSet(
   baseRed: readonly string[],
 ): Promise<Verdict> {
   const step = env.step ?? ((): void => undefined);
-  if (folders.length) step(`Running the tests it can affect, one at a time: ${folders.join(', ')}`);
   const first = await runTests(host, env, scratch, bun, folders);
   const red = redJobs(first.jobs);
   const known: Flake[] = red.filter((j) => baseRed.includes(j)).map((job) => ({ job, kind: 'base', log: '' }));
   const again = folders.filter((f) => red.includes(testName(f)) && !baseRed.includes(testName(f)));
   if (!again.length) return { upgrade: [], log: '', flakes: known, baseRed: [] };
   step(`${again.map(testName).join(', ')} failed: running again with and without the upgrade`);
-  const rerun = await runTests(host, env, scratch, bun, again);
+  const rerun = await runTests(host, env, scratch, bun, again, 'Running again with the upgrade:');
   const notInstalled = await installBase(host, env);
   const control: Failure = notInstalled
     ? { log: `the base could not be installed: ${notInstalled}`, jobs: [] }
-    : await runTests(host, env, baseTree(env), env.bun, again);
+    : await runTests(host, env, baseTree(env), env.bun, again, 'Running again without the upgrade:');
   const verdict = attribute(
     { ...first, jobs: first.jobs.filter((j) => again.map(testName).includes(j.name)) },
     rerun,
