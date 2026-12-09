@@ -1,6 +1,8 @@
 // The launcher (cli/agentctl): valid sh, handed over to by Python, and a release built for HEAD.
 import { describe, expect, test } from 'bun:test';
 import {
+  chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -134,9 +136,20 @@ describe('Launcher', () => {
         'process.stdout.write(process.env["AGENTLAB_LAUNCHED"] ?? "none");\n',
       );
       writeFileSync(`${d}/cluster.toml`, `[cluster]\nname = "t"\ndata = "${d}/data"\n`);
+      // a checkout of its own: the launcher asks git for HEAD, and a release it runs from has no .git
+      mkdirSync(`${d}/checkout/cli`, { recursive: true });
+      copyFileSync(LAUNCHER, `${d}/checkout/cli/agentctl`);
+      chmodSync(`${d}/checkout/cli/agentctl`, 0o755);
+      writeFileSync(`${d}/checkout/.bun-version`, '1.4.5\n');
+      for (const git of [
+        ['init', '-q'],
+        ['add', '-A'],
+        ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'one'],
+      ])
+        expect(run(['git', '-C', `${d}/checkout`, ...git]).code).toBe(0);
       const before = Date.now() / 1000;
       // a dry run takes the built release as it is; the stamp is the launcher's, whatever the caller had set
-      const out = run([LAUNCHER, 'update', '--dry-run'], {
+      const out = run([`${d}/checkout/cli/agentctl`, 'update', '--dry-run'], {
         AGENTLAB_RELEASES: `${d}/rel`,
         AGENTLAB_BUN_ROOT: `${d}/bun`,
         AGENTLAB_CONFIG: `${d}/cluster.toml`,

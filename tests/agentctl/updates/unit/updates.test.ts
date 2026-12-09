@@ -1048,6 +1048,7 @@ describe('HostServices', () => {
       throw new Failed('stop after reload'); // it restarts the host units by their code key, once
     });
     spyOn(util, 'needRoot').mockImplementation(() => undefined);
+    spyOn(update, 'head').mockReturnValue('abc'); // a release has no git checkout to ask
     spyOn(update, 'applyKey').mockReturnValue('k');
     spyOn(update, 'unchanged').mockResolvedValue(false);
     spyOn(images, 'local').mockReturnValue(false);

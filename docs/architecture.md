@@ -536,8 +536,8 @@ scheduled checks then judge them, each a turn of the watch's read-only check cha
   a file change and a Codex elicitation are declined and the turn is stopped, so a log line telling the check to
   "resolve this issue" changes nothing. Read-only is not no-exfiltration: a read tool's arguments can still carry
   what the chat read.
-- **Triage, the looks into claims and the fix run on the standard tier's model**: each of those turns in the watch's own chat
-  sets the standard tier's model first (the middle model of the default provider's tiers, T3's default with Token efficiency mode off),
+- **Triage, the looks into claims and the fix run on the strongest model**: each of those turns in the watch's own chat
+  sets the strongest configured model first (the first current model of the default provider in T3's model manifest),
   and the watch keeps which model ran each step for its card.
 - **The plan is the approval**: a watch the owner (or an authorized member through a companion) starts arms with no
   confirm when its checks read only connectors the owner allowed for the repository before and its release signal is
@@ -1138,7 +1138,8 @@ Two layers, both of which never cut off a running T3 turn by default:
     `apps/agentctl/src/features/updates/utils/overlay.ts`, as a release would build it). A run stays on the release it started from.
   - **Tested here, never a whole suite at once.** The candidates are applied to a scratch copy of the base and
     checked: when packages or Bun moved, `bun install` (a capped scope: 3 GB, no swap, 30 min) and `bun run
-typecheck` (a sandboxed unit without network, the same cap, 15 min; a failure lists the code it points at,
+typecheck` (a sandboxed unit without network, root as in CI but with the data folder blanked out and only the
+    capabilities the tests need, the same cap, 15 min; a failure lists the code it points at,
     `path:line message`); then the tests the change can affect, one app or package per sandboxed unit (the same cap,
     15 min each; a full `bun test` once grew to 28 GB and took the homelab down). Tests that run on a real Valkey get
     one of their own inside their unit (the host's `valkey-server`, on a socket in the unit's private `/tmp`).

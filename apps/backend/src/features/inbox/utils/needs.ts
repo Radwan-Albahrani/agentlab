@@ -6,7 +6,7 @@ import { DAY } from '@agentlab/platform/utils/time';
 import { adapter } from '@agentlab/core/chat-apps';
 import { isHostAgent, owners, type ClusterJson } from '@agentlab/platform/cluster';
 import { RESUME_WORDS, type NoticeActor } from '@agentlab/core/docket';
-import type { Usage } from '@agentlab/core/host';
+import { flakeWords, type Usage } from '@agentlab/core/host';
 import { gb } from '@agentlab/core/storage';
 import type { JobView } from '@agentlab/core/jobs';
 import type { NeedActor, NeedBadge } from '@agentlab/core/inbox';
@@ -458,10 +458,7 @@ function* heldUpdates(snapshot: Snapshot): Generator<Need> {
     flakes.length && `${flakes.length} flaky check${flakes.length === 1 ? '' : 's'} to fix`,
   ].filter(Boolean);
   const holds = held.map((h) => `${label(h.name, h.version)}:${sentence(h.error) || ' not taken.'}`);
-  const bugs = flakes.map(
-    (f) =>
-      `${f.job} ${f.kind === 'base' ? 'fails on this machine without the upgrade too' : 'failed once and passed when run again'}`,
-  );
+  const bugs = flakeWords(flakes);
   const why = [
     ...holds,
     held.length ? retry : '',
