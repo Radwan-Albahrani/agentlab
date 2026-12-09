@@ -1,7 +1,7 @@
 // The T3 client against a fake T3: its database (db/fake.ts), its CLI through a fake exec, its RPC through a
 // fake server. Each operation does what T3's own app does, and says why when T3 can't or won't.
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stamp } from '../../../../packages/t3/src/db/index.ts';
@@ -173,6 +173,35 @@ describe('start', () => {
       await run(t3.start({ project: 'p', title: 'Keyed', prompt: 'Do it', key: { key: 'k2', since: now() - 60 } })),
     ).toBe('t10');
     expect(ran.at(-1)?.input).toBe('Do it\n\n(docket:k2)');
+  });
+
+  test('a check chat starts in its folder only after the shared "Watch checks" project, made from the parent folder, is added', async () => {
+    writeFileSync(
+      join(dir, 'userdata', 'settings.json'),
+      JSON.stringify({
+        defaultModelSelection: { instanceId: 'claude', model: 'claude-opus-5-5' },
+        providerInstances: { claude: { driver: 'claudeAgent' } },
+      }),
+    );
+    writeFileSync(
+      join(dir, 'userdata', 'model-manifest.json'),
+      JSON.stringify(manifestFile({ ...CLAUDE, instance: 'claude' })),
+    );
+    answer = () => ok({ threadId: 't1' });
+    const checks = join(dir, 'state', 'checks');
+    const folder = join(checks, 'w1');
+    await run(t3.startCheck(checks, folder, 'Checks #1', 'primer'));
+    await run(t3.startCheck(checks, join(checks, 'w2'), 'Checks #2', 'primer'));
+    const verbs = ran.filter((r) => r.argv[1] === 'project' || r.argv[1] === 'thread');
+    expect(verbs.map((r) => r.argv.slice(1, 3).join(' '))).toEqual([
+      'project add',
+      'thread start',
+      'project add',
+      'thread start',
+    ]);
+    expect(verbs[0]?.argv.slice(1)).toEqual(['project', 'add', '--title', 'Watch checks', checks]);
+    expect(verbs[1]?.argv.at(-2)).toBe(folder);
+    expect(existsSync(checks)).toBe(true);
   });
 
   test("T3's refusal is T3Refused with its reason; a T3 that is down or times out is T3Unreachable", async () => {

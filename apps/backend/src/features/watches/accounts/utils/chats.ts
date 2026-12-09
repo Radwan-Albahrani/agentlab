@@ -3,6 +3,7 @@
 // it.
 import { APPROVAL_REQUIRED, type Pending } from '@agentlab/t3';
 import { Effect } from 'effect';
+import { dirname } from 'node:path';
 import type { Ctx } from '../../../../entry/accounts/ctx.ts';
 
 const t3 = <A, E>(work: Effect.Effect<A, E>): Promise<A> => Effect.runPromise(work);
@@ -11,7 +12,8 @@ export type { Pending };
 export { APPROVAL_REQUIRED };
 
 export interface WatchChats {
-  // a new check chat on the quick model, primed and held to approval-required mode; its model
+  // a new check chat in `project`, a folder inside the "Watch checks" T3 project (its parent), on the quick model,
+  // primed and held to approval-required mode; its model
   open(project: string, title: string, primer: string): Promise<{ thread: string; model: string } | { error: string }>;
   mode(thread: string): Promise<string>; // its runtime mode now
   hold(thread: string): Promise<void>; // back to approval-required mode
@@ -32,7 +34,7 @@ export function realWatchChats(ctx: Ctx): WatchChats {
     open: (project, title, primer) =>
       t3(
         client()
-          .startCheck(project, title, primer)
+          .startCheck(dirname(project), project, title, primer)
           .pipe(Effect.catch((e) => Effect.succeed({ error: e.why }))),
       ),
     mode: (thread) => t3(client().mode(thread)),

@@ -122,10 +122,12 @@ export interface T3Client extends T3Reads {
   ): Effect.Effect<void, T3Unreachable | T3Refused>;
   // a check turn whose answer T3 holds to `schema`: the run it started
   ask(thread: string, text: string, schema: Json): Effect.Effect<string, T3Unreachable | T3Refused>;
-  // a watch's check chat on T3's quick model: its first turn `primer` (waited for), then it is held to
-  // approval-required mode; its thread and the model it runs
+  // a watch's check chat in `folder`, a path inside `root`, the one T3 project ("Watch checks") all check chats share,
+  // made first; on T3's quick model: its first turn `primer` (waited for), then it is held to approval-required mode;
+  // its thread and the model it runs
   startCheck(
-    project: string,
+    root: string,
+    folder: string,
     title: string,
     primer: string,
   ): Effect.Effect<{ thread: string; model: string }, T3Unreachable | T3Refused>;
@@ -446,13 +448,15 @@ export function client(c: Config): T3Client {
         ),
       ),
     ask: (thread, text, schema) => op('ask', { chat: thread }, ask(thread, text, schema)),
-    startCheck: (project, title, primer) =>
+    startCheck: (root, folder, title, primer) =>
       op(
         'start-check',
-        { project },
+        { project: folder },
         Effect.gen(function* startCheck() {
+          mkdirSync(root, { recursive: true });
+          yield* Effect.ignore(addProject(cli.inAgent(c), 'Watch checks', root));
           const quick: Model = { kind: 'tier', tier: 'quick', effort: 'lowest' };
-          const thread = yield* start({ project, title, prompt: primer, model: quick, wait: true });
+          const thread = yield* start({ project: folder, title, prompt: primer, model: quick, wait: true });
           yield* command('watch check mode', {
             type: 'thread.runtime-mode.set',
             threadId: thread,
