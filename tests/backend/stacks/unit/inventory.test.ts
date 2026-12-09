@@ -197,3 +197,30 @@ test('stacks are the rendered compose folders, with their Coolify uuid', () => {
     ['agentlab-core', ''],
   ]);
 });
+
+test('a network already as the fix wants it is done, so a retry after a deploy got there first succeeds', async () => {
+  const fake = fakeHost();
+  fake.answer = (cmd) =>
+    cmd[2] === 'disconnect'
+      ? { code: 1, out: 'Error response from daemon: container d4a7 is not connected to network u1' }
+      : {
+          code: 1,
+          out: 'Error response from daemon: endpoint with name gate-1 already exists in network agentlab-omar',
+        };
+  await applyFix(fake.host, {
+    container: 'agent-u1',
+    service: 'agent',
+    connect: [],
+    disconnect: ['u1'],
+    agent: 'sara',
+  });
+  await applyFix(fake.host, {
+    container: 'gate-1',
+    service: 'gate',
+    connect: ['agentlab-omar'],
+    disconnect: [],
+    agent: '',
+  });
+  expect(fake.calls.filter((c) => c.cmd[1] === 'network')).toHaveLength(2);
+  expect(fake.host.events.list(['network'])).toEqual([]); // nothing was changed, so nothing is announced
+});
