@@ -9,7 +9,7 @@ import { setup, transition } from 'xstate';
 import type { Cluster } from '../../../utils/config.ts';
 import { deploy, health, mounted, render } from '../../stacks/index.ts';
 import { install } from '../../setup/index.ts';
-import { clock, exists, Failed, run, say, type Sleep } from '../../../utils/util.ts';
+import { clock, exists, Failed, LOCK_HOLDER_ENV, lockPid, run, say, type Sleep } from '../../../utils/util.ts';
 
 export type UpdateState =
   | 'checking'
@@ -250,13 +250,14 @@ export function rollbackTarget(from: string | undefined = process.env['AGENTLAB_
 }
 
 export const rollbackRun = {
-  // agentctl <command> as the release `name` runs it, its own code on the host's Bun
+  // agentctl <command> as the release `name` runs it, its own code on the host's Bun, under the lock this update holds
   command: (name: string, command: string, configPath: string): [number, string] =>
     run(
       [install.BUN, join(releases.dir, name, 'apps', 'agentctl', 'src', 'main.ts'), command, '--config', configPath],
       {
         check: false,
         capture: false,
+        env: { ...process.env, [LOCK_HOLDER_ENV]: String(lockPid() || process.pid) },
       },
     ),
   apply: (name: string, configPath: string): [number, string] => rollbackRun.command(name, 'apply', configPath),

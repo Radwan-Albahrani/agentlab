@@ -306,6 +306,9 @@ export function fixed(n: number, digits: number): string {
 }
 
 export const LOCK = '/run/agentlab-agentctl.lock'; // held by the agentctl change running now
+// The env var a holder hands its child commands (a rollback's reload and apply): the pid that holds the lock, so a
+// child further down than its direct child still runs under it.
+export const LOCK_HOLDER_ENV = 'AGENTLAB_LOCK_HOLDER';
 
 // The pid the holder wrote into the lock file; 0 when there is none.
 export function lockPid(path: string = LOCK): number {
