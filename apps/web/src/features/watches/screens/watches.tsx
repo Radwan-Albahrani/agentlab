@@ -5,18 +5,24 @@ import { useOpenT3 } from '../../../shared/api/t3';
 import type { AgentWatch as Watch } from '@agentlab/core/hub-agents';
 import type { ClaimView as WatchClaim, HitView as WatchHit } from '@agentlab/core/watch';
 import { useFeedback } from '../../../shared/hooks/feedback';
-import { capitalize } from '../../../shared/utils/format';
+import { capitalize, exact, ago, timeOfDay } from '../../../shared/utils/format';
 import {
+  activityOf,
   checksLine,
-  CLAIM_STATE,
+  claimChip,
   claimLine,
   FIX_STATE,
+  headLine,
+  isOpenIssue,
+  issueChip,
   modelName,
   NEED,
   stagesOf,
+  summaryOf,
   watchLine,
   watchOver,
   watchPill,
+  type Entry,
 } from '../../../shared/utils/watch';
 import {
   EmptyState,
@@ -32,10 +38,12 @@ import {
   GlyphTile,
   link,
   page,
+  PageSheet,
   press,
   RowMenu,
   sayError,
   Stack,
+  Text,
   TextField,
   Wraps,
 } from '@agentlab/ui';
@@ -43,9 +51,9 @@ import { StageTrack } from '../components/StageTrack';
 import { useAct } from '../../../shared/hooks/act';
 
 // The agent's PR watches, its owner's: a card per running watch, titled by its PR (its way to production as a track,
-// what it needs, each claim with its last check's verdict, what broke and its fix, its checks and the model each step
-// ran on), then the finished ones with their verdict. Everything shown is the watch's machines and jobs as the agent
-// serves them.
+// one line on how it is going and what needs the owner, each claim and each new issue as a row with its status, then
+// the watch's activity, newest first). The full text of any row (a check's reasoning and method, evidence, the fix)
+// is behind a tap. Everything shown is the watch's machines and jobs as the agent serves them.
 
 const HOURS = [
   { value: '2', label: '2 hours' },
@@ -54,6 +62,8 @@ const HOURS = [
 ];
 
 const undoBy = () => Date.now() + 6000; // the agent holds a merge this long
+
+const ACTIVITY_SHOWN = 6;
 
 type Answering = { watch: Watch; why: 'how' | 'change' } | null;
 
@@ -153,45 +163,175 @@ type Run = (
   how?: { confirm?: { title: string; text?: string; confirm: string; danger?: boolean } },
 ) => Promise<boolean>;
 
+// What a tap opened: a claim, an issue, one line of the activity (by its key), or the checks' settings.
+type Detail = { kind: 'claim' | 'issue' | 'entry'; id: string } | { kind: 'checks' };
+
 function WatchCard({ agent, w, onAnswer }: { agent: string; w: Watch; onAnswer: (why: 'how' | 'change') => void }) {
   const act = useAct();
   const pill = watchPill(w);
   const run: Run = (body, how = {}) => act(`/api/agents/${agent}/watches/act`, { id: w.id, ...body }, how);
-  const broke = w.hits.filter((h) => !h.claim);
-  const footer = [
-    w.by && capitalize(w.by.replace(/^the owner/, 'started by you')),
-    w.models.explore ? `PR read by ${modelName(w.models.explore)}` : '',
-    w.budget.wakes ? `${w.budget.wakes} of ${w.budget.maxWakes} looks` : '',
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  // what a tap opened stays set while its sheet closes, so the sheet keeps its words as it leaves
+  const [detail, setDetail] = useState<Detail>({ kind: 'checks' });
+  const [shown, setShown] = useState(false);
+  const [all, setAll] = useState(false);
+  const [unfolded, setUnfolded] = useState<string[]>([]);
+  const open = (d: Detail) => () => {
+    setDetail(d);
+    setShown(true);
+  };
+  const issues = w.hits.filter((h) => !h.claim);
+  const activity = activityOf(w);
+  const summary = summaryOf(w);
+  const head = headLine(w);
+  const fixes = w.hits.filter((h) => h.fix?.state === 'waiting_owner');
   return (
-    <Group header={w.repo} footer={footer || undefined}>
-      <Row
-        icon={<GlyphTile icon={pill.icon} tone={pill.tone === 'idle' ? undefined : pill.tone} />}
-        title={`#${w.number} ${w.title}`}
-        wrap
-        detail={
-          <Wraps>
-            <Status tone={pill.tone} live={pill.live} toned={w.state === 'needs_you'}>
-              {pill.label}
-            </Status>
-            {/* what broke has rows of its own below: the line would only repeat them */}
-            {!(w.state === 'hit' && broke.length) && ` · ${watchLine(w)}`}
-          </Wraps>
-        }
-        accessory={<CardMenu w={w} run={run} />}
-      />
-      <StageTrack stages={stagesOf(w)} label={`#${w.number} on its way to production`} />
-      {w.need && <NeedRows agent={agent} w={w} onAnswer={onAnswer} run={run} />}
-      {w.claims.map((c) => (
-        <ClaimRows key={c.id} agent={agent} w={w} c={c} run={run} />
-      ))}
-      {broke.map((h) => (
-        <HitRows key={h.id} agent={agent} w={w} hit={h} run={run} />
-      ))}
-      {w.plan.reads.length > 0 && <ChecksRow w={w} />}
-    </Group>
+    <Stack label={`#${w.number} ${w.title}`}>
+      <Group header={w.repo} footer={w.by ? capitalize(w.by.replace(/^the owner/, 'started by you')) : undefined}>
+        <Row
+          icon={<GlyphTile icon={pill.icon} tone={pill.tone === 'idle' ? undefined : pill.tone} />}
+          title={`#${w.number} ${w.title}`}
+          wrap
+          detail={
+            <Wraps>
+              <Status tone={pill.tone} live={pill.live} toned={w.state === 'needs_you'}>
+                {pill.label}
+              </Status>
+              {head && ` · ${head}`}
+            </Wraps>
+          }
+          accessory={<CardMenu w={w} run={run} />}
+        />
+        <StageTrack stages={stagesOf(w)} label={`#${w.number} on its way to production`} />
+        {w.releasedAt > 0 && (
+          <Row
+            icon={
+              <GlyphTile
+                icon={summary.tone === 'ok' ? 'check' : summary.tone === 'info' ? 'eye' : 'alert'}
+                tone={summary.tone}
+              />
+            }
+            title={summary.line}
+            wrap
+          />
+        )}
+        {w.need && <NeedRows agent={agent} w={w} onAnswer={onAnswer} run={run} />}
+        {fixes.map((h) => (
+          <FixApprove key={h.id} agent={agent} w={w} hit={h} run={run} />
+        ))}
+        {w.plan.reads.length > 0 && w.need?.kind !== 'confirm' && (
+          <Row
+            icon={<GlyphTile icon="eye" />}
+            title={checksLine(w)}
+            wrap
+            chevron
+            render={press(open({ kind: 'checks' }))}
+          />
+        )}
+      </Group>
+      {w.claims.length > 0 && (
+        <Group header="Claims">
+          {w.claims.map((c) => {
+            const chip = claimChip(c);
+            return (
+              <Row
+                key={c.id}
+                icon={<GlyphTile icon={chip.icon} tone={chip.tone === 'idle' ? undefined : chip.tone} />}
+                title={capitalize(c.text)}
+                detail={<Chip chip={chip} />}
+                chevron
+                render={press(open({ kind: 'claim', id: c.id }))}
+              />
+            );
+          })}
+        </Group>
+      )}
+      {issues.length > 0 && (
+        <Group header="New issues">
+          {issues.map((h) => {
+            const chip = issueChip(h);
+            return (
+              <Row
+                key={h.id}
+                icon={<GlyphTile icon="alert" tone={!isOpenIssue(h) ? undefined : h.severe ? 'bad' : 'warn'} />}
+                title={h.title}
+                detail={<Chip chip={chip} />}
+                chevron
+                render={press(open({ kind: 'issue', id: h.id }))}
+              />
+            );
+          })}
+        </Group>
+      )}
+      {activity.length > 0 && (
+        <Group header="Activity">
+          {(all ? activity : activity.slice(0, ACTIVITY_SHOWN)).flatMap((e) => [
+            <ActivityRow
+              key={e.key}
+              e={e}
+              onPress={
+                e.kind === 'fold'
+                  ? () => {
+                      setUnfolded((was) => (was.includes(e.key) ? was.filter((k) => k !== e.key) : [...was, e.key]));
+                    }
+                  : open(e.kind === 'line' ? { kind: 'entry', id: e.key } : { kind: e.kind, id: e.id ?? '' })
+              }
+            />,
+            ...(unfolded.includes(e.key) ? (e.parts ?? []) : []).map((p) => (
+              <ActivityRow key={p.key} e={p} onPress={open({ kind: 'entry', id: p.key })} />
+            )),
+          ])}
+          {activity.length > ACTIVITY_SHOWN && (
+            <Row
+              title={all ? 'Show fewer' : `Show all ${activity.length}`}
+              variant="action"
+              render={press(() => {
+                setAll(!all);
+              })}
+            />
+          )}
+        </Group>
+      )}
+      <DetailSheet w={w} detail={detail} activity={activity} open={shown} onOpenChange={setShown} />
+    </Stack>
+  );
+}
+
+// A milestone has a tile in its colour; a routine check is quiet, a plain icon and muted words. A fold of checks opens
+// the ones it stands for.
+function ActivityRow({ e, onPress }: { e: Entry; onPress: () => void }) {
+  return (
+    <Row
+      icon={
+        e.quiet ? (
+          <Text as="span" tone="muted">
+            <Icon name={e.icon} />
+          </Text>
+        ) : (
+          <GlyphTile icon={e.icon} tone={e.tone === 'idle' ? undefined : e.tone} />
+        )
+      }
+      title={
+        e.quiet ? (
+          <Text as="span" tone="muted" clamp>
+            {e.text}
+          </Text>
+        ) : (
+          e.text
+        )
+      }
+      detail={e.detail}
+      value={e.ago}
+      chevron={e.kind === 'fold'}
+      render={press(onPress)}
+    />
+  );
+}
+
+function Chip({ chip }: { chip: { label: string; tone: 'idle' | 'info' | 'ok' | 'warn' | 'bad'; live?: boolean } }) {
+  return (
+    <Status tone={chip.tone} live={chip.live}>
+      {chip.label}
+    </Status>
   );
 }
 
@@ -321,109 +461,15 @@ function NeedRows({
 // The model a step ran on, said after it: " · on Opus 4.5".
 const on = (model: string) => (model ? ` · on ${modelName(model)}` : '');
 
-// A claim: what the PR says it does, its state and the last check's verdict with why, how a check sees it, then what
-// the model found and the fix when it failed. The row opens the check's first evidence.
-function ClaimRows({ agent, w, c, run }: { agent: string; w: Watch; c: WatchClaim; run: Run }) {
-  const pill = CLAIM_STATE[c.state];
-  const hit = w.hits.find((h) => h.claim === c.id);
-  const proof = c.evidence[0];
-  return (
-    <>
-      <Row
-        icon={<GlyphTile icon={pill.icon} tone={pill.tone === 'idle' ? undefined : pill.tone} />}
-        title={capitalize(c.text)}
-        wrap
-        detail={
-          <Stack gap="none">
-            <Wraps>
-              <Status tone={pill.tone} live={pill.live}>
-                {pill.label}
-              </Status>
-              {` · ${claimLine(c)}`}
-            </Wraps>
-            {c.how && <Wraps>{`Checked in ${c.how}`}</Wraps>}
-          </Stack>
-        }
-        chevron={!!proof}
-        render={proof ? link(proof.url) : undefined}
-      />
-      {c.report && (
-        <Row
-          icon={<GlyphTile icon="sparkle" />}
-          title="What I found"
-          wrap
-          detail={<Wraps>{`${c.report}${on(w.models.look)}`}</Wraps>}
-        />
-      )}
-      {hit?.fix && <FixRows agent={agent} w={w} hit={hit} run={run} />}
-    </>
-  );
-}
-
-// Something new that broke since the release: what a check saw, the model that looked into it, and its fix.
-function HitRows({ agent, w, hit, run }: { agent: string; w: Watch; hit: WatchHit; run: Run }) {
-  const proof = hit.evidence[0];
-  const triage = hit.models.triage ? ` · looked into on ${modelName(hit.models.triage)}` : '';
-  return (
-    <>
-      <Row
-        icon={<GlyphTile icon="alert" tone={hit.severe ? 'bad' : 'warn'} />}
-        title={hit.title}
-        wrap
-        detail={
-          <Wraps>{`${hit.isNew ? 'New since release' : 'Worse since release'}${hit.why ? ` · ${hit.why}` : ''}${triage}`}</Wraps>
-        }
-        chevron={!!proof}
-        render={proof ? link(proof.url) : undefined}
-      />
-      {hit.fix && <FixRows agent={agent} w={w} hit={hit} run={run} />}
-    </>
-  );
-}
-
-// Its scheduled checks: how many, the last and the next, any missed and why, the quick model they run on and what they
-// read; it opens the check chat.
-function ChecksRow({ w }: { w: Watch }) {
-  const openT3 = useOpenT3();
-  const c = w.checks;
-  const watchFor = w.plan.watchFor.map((f) => f.title);
-  return (
-    <Row
-      icon={<GlyphTile icon="eye" tone={c.missed ? 'warn' : undefined} />}
-      title="Checks"
-      wrap
-      detail={
-        <Stack gap="none">
-          <Wraps>
-            {checksLine(w)}
-            {c.missed > 0 && (
-              <>
-                {' · '}
-                <Status tone="warn">{`${c.missed} missed`}</Status>
-              </>
-            )}
-          </Wraps>
-          {c.note && <Wraps>{c.note}</Wraps>}
-          <Wraps>{`Reads ${w.plan.reads.join(', ')}, read tools only${on(c.model)}`}</Wraps>
-          {watchFor.length > 0 && <Wraps>{`Also watching for ${watchFor.join(', ')}`}</Wraps>}
-        </Stack>
-      }
-      chevron={!!c.link}
-      render={c.link ? press(openT3(c.link)) : undefined}
-    />
-  );
-}
-
 const REVIEW = { approve: 'approved', changes: 'changes asked', none: 'not reviewed', '': '' } as const;
 
-function FixRows({ agent, w, hit, run }: { agent: string; w: Watch; hit: WatchHit; run: Run }) {
+// A fix waiting on the owner: merged after 6 s unless taken back, as Docket's merge is; or left unmerged.
+function FixApprove({ agent, w, hit, run }: { agent: string; w: Watch; hit: WatchHit; run: Run }) {
   const post = usePost();
   const { undoable } = useFeedback();
   const fix = hit.fix;
   if (!fix) return null;
-  const pill = FIX_STATE[fix.state];
   const url = `/api/agents/${agent}/watches/act`;
-  // merged after 6 s unless taken back, as Docket's merge is
   const merge = async () => {
     try {
       await post(url, { id: w.id, action: 'merge', hit: hit.id, seen: fix.sha });
@@ -439,8 +485,82 @@ function FixRows({ agent, w, hit, run }: { agent: string; w: Watch; hit: WatchHi
   return (
     <>
       <Row
+        icon={<GlyphTile icon="check" tone="accent" />}
+        title="Merge the fix"
+        detail="Squash-merged as you, the commit that was reviewed"
+        variant="action"
+        render={press(() => void merge())}
+      />
+      <Row
+        icon={<GlyphTile icon="close" />}
+        title="Leave it unmerged"
+        variant="action"
+        render={press(() => void run({ action: 'decline', hit: hit.id }))}
+      />
+    </>
+  );
+}
+
+// What a tap opens, in a sheet on a phone and a dialog on a desktop: the full words behind one row.
+function DetailSheet({
+  w,
+  detail,
+  activity,
+  open,
+  onOpenChange,
+}: {
+  w: Watch;
+  detail: Detail;
+  activity: Entry[];
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const claim = detail.kind === 'claim' ? w.claims.find((c) => c.id === detail.id) : undefined;
+  const hit = detail.kind === 'issue' ? w.hits.find((h) => h.id === detail.id) : undefined;
+  const entry =
+    detail.kind === 'entry'
+      ? activity.flatMap((e) => [e, ...(e.parts ?? [])]).find((e) => e.key === detail.id)
+      : undefined;
+  const title = claim
+    ? capitalize(claim.text)
+    : hit
+      ? hit.title
+      : entry
+        ? entry.text
+        : detail.kind === 'checks'
+          ? 'Checks'
+          : '';
+  return (
+    <PageSheet open={open} onOpenChange={onOpenChange} title={title}>
+      {claim && <ClaimDetail w={w} c={claim} />}
+      {hit && <IssueDetail hit={hit} />}
+      {entry && <EntryDetail w={w} e={entry} />}
+      {detail.kind === 'checks' && <ChecksDetail w={w} />}
+    </PageSheet>
+  );
+}
+
+function Evidence({ items }: { items: WatchClaim['evidence'] }) {
+  if (!items.length) return null;
+  return (
+    <Group header="Evidence">
+      {items.map((e) => (
+        <Row key={e.url} icon={<GlyphTile icon="link" />} title={e.label} wrap chevron render={link(e.url)} />
+      ))}
+    </Group>
+  );
+}
+
+// The fix of an issue or a failed claim: its state, its PR (opened from here), who reviewed it.
+function FixDetail({ hit }: { hit: WatchHit }) {
+  const fix = hit.fix;
+  if (!fix) return null;
+  const pill = FIX_STATE[fix.state];
+  return (
+    <Group header="Fix">
+      <Row
         icon={<GlyphTile icon={pill.icon} tone={pill.tone === 'idle' ? undefined : pill.tone} />}
-        title={fix.pr ? `Fix: #${fix.pr.number}` : pill.label}
+        title={fix.pr ? `#${fix.pr.number}` : pill.label}
         wrap
         detail={
           <Wraps>
@@ -454,22 +574,116 @@ function FixRows({ agent, w, hit, run }: { agent: string; w: Watch; hit: WatchHi
         chevron={!!fix.pr}
         render={fix.pr ? link(fix.pr.url) : undefined}
       />
-      {fix.state === 'waiting_owner' && (
-        <>
+    </Group>
+  );
+}
+
+// A claim: its status, what the last check said and why, how a check sees it, then what the model found.
+function ClaimDetail({ w, c }: { w: Watch; c: WatchClaim }) {
+  const chip = claimChip(c);
+  const hit = w.hits.find((h) => h.claim === c.id);
+  return (
+    <>
+      <Group>
+        <Row title="Status" trailing={<Chip chip={chip} />} />
+        <Row title="Last check" detail={<Wraps>{claimLine(c)}</Wraps>} wrap />
+        {c.how && <Row title="Checked in" detail={<Wraps>{c.how}</Wraps>} wrap />}
+        {c.report && <Row title="What I found" detail={<Wraps>{`${c.report}${on(w.models.look)}`}</Wraps>} wrap />}
+      </Group>
+      <Evidence items={c.evidence} />
+      {hit && <FixDetail hit={hit} />}
+    </>
+  );
+}
+
+// Something new that broke since the release: what a check saw, when, the model that looked into it, and its fix.
+function IssueDetail({ hit }: { hit: WatchHit }) {
+  const chip = issueChip(hit);
+  const seen = [
+    hit.isNew ? 'New since release' : 'Worse since release',
+    `first seen ${timeOfDay(hit.first)}`,
+    `last ${ago(hit.last)}`,
+  ].join(' · ');
+  return (
+    <>
+      <Group>
+        <Row title="Status" trailing={<Chip chip={chip} />} />
+        {hit.why && <Row title="What the check saw" detail={<Wraps>{hit.why}</Wraps>} wrap />}
+        <Row title="Seen" detail={<Wraps>{seen}</Wraps>} wrap />
+        {hit.fix?.verdict && hit.fix.summary && (
+          <Row title="What it is" detail={<Wraps>{hit.fix.summary}</Wraps>} wrap />
+        )}
+        {hit.models.triage && <Row title="Looked into by" detail={modelName(hit.models.triage)} />}
+      </Group>
+      <Evidence items={hit.evidence} />
+      <FixDetail hit={hit} />
+    </>
+  );
+}
+
+// One line of the activity: when, what it said, and for a check its chat.
+function EntryDetail({ w, e }: { w: Watch; e: Entry }) {
+  const openT3 = useOpenT3();
+  const run = e.run;
+  return (
+    <Group>
+      <Row title="When" detail={exact(e.at)} />
+      <Row title={run ? 'What it said' : 'What happened'} detail={<Wraps>{e.text}</Wraps>} wrap />
+      {run?.state === 'missed' && run.why && (
+        <Row title="Why it didn’t come back" detail={<Wraps>{run.why}</Wraps>} wrap />
+      )}
+      {run && w.checks.link && (
+        <Row
+          icon={<GlyphTile icon="eye" />}
+          title="Open the check chat"
+          variant="action"
+          render={press(openT3(w.checks.link))}
+        />
+      )}
+    </Group>
+  );
+}
+
+// The checks' settings: when they run, what they read and the model, what else they watch for, the check chat.
+function ChecksDetail({ w }: { w: Watch }) {
+  const openT3 = useOpenT3();
+  const c = w.checks;
+  return (
+    <>
+      <Group>
+        <Row title="Schedule" detail={<Wraps>{checksLine(w)}</Wraps>} wrap />
+        {c.model && <Row title="Runs on" detail={modelName(c.model)} />}
+        {c.note && <Row title="Last check" detail={<Wraps>{c.note}</Wraps>} wrap />}
+        {w.models.explore && <Row title="PR read by" detail={modelName(w.models.explore)} />}
+        {w.budget.wakes > 0 && <Row title="Looks" detail={`${w.budget.wakes} of ${w.budget.maxWakes}`} />}
+      </Group>
+      <Group header="Reads">
+        {w.plan.reads.map((server) => (
           <Row
-            icon={<GlyphTile icon="check" tone="accent" />}
-            title="Merge the fix"
-            detail="Squash-merged as you, the commit that was reviewed"
-            variant="action"
-            render={press(() => void merge())}
+            key={server}
+            icon={<GlyphTile icon="eye" tone="info" />}
+            title={server}
+            detail={<Wraps>{w.plan.tools[server]?.join(', ') || 'No read tools'}</Wraps>}
+            wrap
           />
+        ))}
+      </Group>
+      {w.plan.watchFor.length > 0 && (
+        <Group header="Also watching for">
+          {w.plan.watchFor.map((f) => (
+            <Row key={f.title} title={f.title} detail={<Wraps>{f.how}</Wraps>} wrap />
+          ))}
+        </Group>
+      )}
+      {c.link && (
+        <Group>
           <Row
-            icon={<GlyphTile icon="close" />}
-            title="Leave it unmerged"
+            icon={<GlyphTile icon="eye" />}
+            title="Open the check chat"
             variant="action"
-            render={press(() => void run({ action: 'decline', hit: hit.id }))}
+            render={press(openT3(c.link))}
           />
-        </>
+        </Group>
       )}
     </>
   );

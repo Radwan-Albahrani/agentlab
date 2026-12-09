@@ -758,11 +758,37 @@ describe('the checks', () => {
       count: 2,
       missed: 0,
       note: '',
+      every: 900,
+      runs: [900, 1800].map((after) => ({
+        at: releasedAt + after,
+        state: 'done',
+        why: '',
+        working: 1,
+        notWorking: 0,
+        unclear: 0,
+        broke: 0,
+      })),
     });
     expect(view.next.check).toBe(1_800_000_300);
     // past two hours after release, hourly
     await checked(id, {}, 120);
     expect(rig.jobs.every.get(`check-${id}`)).toBe(60 * 60_000);
+  });
+
+  test('the view tells each check, what it said of the claims and what broke or why it came back with nothing, and triage’s call on a hit', async () => {
+    const id = await released();
+    await checked(id, { ...verdict('unclear'), broke: [BROKE] });
+    rig.t3.requests = [{ requestId: 'r1', kind: 'command', tool: 'Bash' }];
+    await checked(id);
+    triage(id, [(store.hitsOf(rig.d, id)[0] as store.HitRow).id, 'noise', 'A batch job.']);
+    await engine.wake(rig.d, { watchId: id }, noop);
+    const view = await viewOf(rig.d, row(id));
+    expect(view.checks.runs.map((r) => [r.state, r.why, r.working, r.notWorking, r.unclear, r.broke])).toEqual([
+      ['done', '', 0, 0, 1, 1],
+      ['missed', 'it asked for Bash, and checks only read', 0, 0, 0, 0],
+    ]);
+    expect(view.hits.map((h) => [h.fix?.state, h.fix?.verdict])).toEqual([['dismissed', 'noise']]);
+    expect(view.log.at(-1)).toMatchObject({ by: 'triage' });
   });
 
   test('a check chat runs in an empty folder of its watch, never the repository’s checkout and its .claude', async () => {

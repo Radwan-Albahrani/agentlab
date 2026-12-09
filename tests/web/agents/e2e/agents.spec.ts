@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 import {
   fakeKeyboard,
   group,
@@ -529,22 +529,37 @@ test('an admin sees how someone else’s agent and companion are, never their in
 
 // PR watches: an agent's owner sees each watch as a card read from its machines, acts on it, and starts one.
 
-// A watch's card, found by its PR's number and title (every card's caption is its repository).
-const card = (page: Page, n: number) =>
-  page
-    .getByRole('main')
-    .getByRole('list')
-    .filter({ has: page.getByText(new RegExp(`^#${n} `)) })
-    .first();
+// A watch's card, found by its PR's number and title: its groups (the PR, its claims, its issues, its activity).
+const card = (page: Page, n: number) => page.getByRole('main').getByRole('group', { name: new RegExp(`^#${n} `) });
 
-test('PR watches: a card per PR on its way to production, its claims, what broke and its fix', async ({
+// A screenshot of the cards the redesign most changed: a watch mid-check (#6941), one held on its owner (#401 with Retry,
+// #403 with its Allow), one with a fix to approve (#409), a fresh one (#395), and the finished ones.
+async function cardShots(page: Page, info: TestInfo, tag: string) {
+  const shot = (name: string, locator: Locator) =>
+    locator.screenshot({ path: shotName(info, `/agents/admin#watch-${name}-${tag}`) });
+  for (const [name, n] of [
+    ['midcheck', 6941],
+    ['held', 401],
+    ['allow', 403],
+    ['fix', 409],
+    ['issue', 412],
+    ['fresh', 395],
+  ] as const)
+    await shot(name, card(page, n));
+  await shot('finished', group(page, 'Finished'));
+}
+
+// What a tap on a row opens: the dialog on a desktop, the sheet on a phone.
+const detail = (page: Page) => page.getByRole('dialog');
+
+test('PR watches: a card per PR on its way to production: a summary, claims and issues with a chip each, the activity', async ({
   page,
 }, info) => {
   const errors = await guard(page);
   await page.goto('/agents/admin');
   await settled(page);
   const row = page.getByRole('main').getByRole('link', { name: /^PR watches/ });
-  await expect(row).toContainText(/13 running: #412 .+ \+12 · 6 need you/);
+  await expect(row).toContainText(/14 running: #412 .+ \+13 · 6 need you/);
   await row.click();
   await expect(page).toHaveURL(/\/agents\/admin#watches$/);
   await settled(page);
@@ -558,29 +573,37 @@ test('PR watches: a card per PR on its way to production, its claims, what broke
     /^Verdict, not yet/,
   ]);
   await expect(card(page, 396)).toContainText('changes asked · checks failing');
-  // each claim with its last check's verdict and why, and how it's checked; something new since the release
-  await expect(card(page, 400)).toContainText('Speeds up the board query');
-  await expect(card(page, 400)).toContainText('Working · p95 is 315 ms since release, against 420 ms the day before');
-  await expect(card(page, 400)).toContainText('Checked in logs: p95 of board_query_ms per hour');
-  await expect(card(page, 400)).toContainText('Couldn’t tell · the logs don’t say whether a load was cached');
-  await expect(card(page, 400)).toContainText('No new issues so far · until');
-  await expect(card(page, 409)).toContainText('Failing · Every balance check fails with DrizzleQueryError');
-  await expect(card(page, 412)).toContainText('New since release · PaymentDeclined rose from about 2 an hour');
-  await expect(card(page, 412).getByRole('list', { name: /on its way/ })).toContainText('New issues');
-  // the model each step ran on: the PR's reading, triage and the fix, and the quick model the checks run on
+  // one summary line, then each claim and each new issue as one row with a chip: no paragraphs on the card
+  await expect(card(page, 400)).toContainText('2 of 3 claims working · 1 unclear · no new issues');
+  await expect(card(page, 400).getByRole('button', { name: /^Speeds up the board query\s*Working$/ })).toBeVisible();
   await expect(
-    page
-      .getByRole('main')
-      .getByText(/PR read by Sonnet\s4\.5/)
-      .first(),
-  ).toBeVisible(); // a card's footer
-  await expect(card(page, 412)).toContainText('looked into on Opus 4.5');
-  await expect(card(page, 409)).toContainText('on Opus 4.5');
-  await expect(card(page, 400)).toContainText(/5 checks · last \d+ min ago · next/);
-  await expect(card(page, 400)).toContainText('Reads errors, logs, read tools only · on Haiku 4.5');
-  await expect(card(page, 400)).toContainText('Also watching for New checkout errors');
-  await expect(card(page, 401)).toContainText('3 missed');
-  await expect(card(page, 401)).toContainText('it asked for a tool it may not use: Bash');
+    card(page, 400).getByRole('button', { name: /^Keeps the board loading for everyone\s*Confirmed$/ }),
+  ).toBeVisible();
+  await expect(
+    card(page, 400).getByRole('button', { name: /^Serves repeat board loads from cache\s*Unclear$/ }),
+  ).toBeVisible();
+  await expect(card(page, 400)).not.toContainText('p95 is 315 ms');
+  await expect(card(page, 400)).not.toContainText('Checked in');
+  await expect(card(page, 409)).toContainText(
+    '0 of 1 claim working · 1 not working · no new issues · 1 fix to approve',
+  );
+  await expect(
+    card(page, 409).getByRole('button', { name: /^Adds the gift card balance check\s*Not working$/ }),
+  ).toBeVisible();
+  await expect(
+    card(page, 412).getByRole('button', { name: /^PaymentDeclined: card_token missing\s*Looking into it$/ }),
+  ).toBeVisible();
+  await expect(card(page, 412).getByRole('list', { name: /on its way/ })).toContainText('New issues');
+  // the checks' settings in one line
+  await expect(card(page, 400)).toContainText(/Checks every 15 min · next .+ · reads errors, logs/);
+  await expect(card(page, 400)).not.toContainText('Also watching for');
+  // the activity: checks that came out the same are one line; missed ones say why, with no separate counter
+  await expect(card(page, 400).getByRole('button', { name: /^5 checks · all working\s*.+–.+/ })).toHaveCount(1);
+  await expect(card(page, 401)).toContainText('3 checks missed · it asked for a tool it may not use: Bash');
+  await expect(card(page, 401)).not.toContainText('3 missed');
+  // what is next, said once in the header
+  await expect(card(page, 400)).toContainText(/Checking.*next check .+ · until /);
+  await expect(card(page, 401)).toContainText('on hold');
   await expect(card(page, 405).getByRole('link', { name: /^Sign in…/ })).toHaveAttribute(
     'href',
     '/agents/admin/accounts',
@@ -595,13 +618,19 @@ test('PR watches: a card per PR on its way to production, its claims, what broke
   await expect(card(page, 403)).toContainText('No read tools');
   await expect(card(page, 403).locator('code')).toContainText("deploys | where env == 'production' | top 5");
   await expect(card(page, 403).getByRole('button', { name: /^Allow/ })).toBeVisible();
-  await expect(card(page, 403)).toContainText('An email’s words can’t be checked from production logs');
+  await expect(
+    card(page, 403).getByRole('button', { name: /^Rewords the coupon email\s*Not observable$/ }),
+  ).toBeVisible();
+  await expect(card(page, 403)).not.toContainText('An email’s words');
   await expect(card(page, 402)).toContainText('I can’t see production for acme/shop');
   const finished = group(page, 'Finished');
   await expect(finished).toContainText('Verified · acme/shop · No new issues in 4 h after release');
   await expect(finished).toContainText('Partly verified');
   await expect(finished).toContainText('Didn’t work · acme/shop · 1 new issue since release');
-  if (shots) await page.screenshot({ path: shotName(info, '/agents/admin#watches'), fullPage: true });
+  if (shots) {
+    await page.screenshot({ path: shotName(info, '/agents/admin#watches'), fullPage: true });
+    await cardShots(page, info, 'desktop');
+  }
   // what each press sends names what the page showed (the reviewed commit, the calls' hash), which the hub signs
   const acted: unknown[] = [];
   await page.route(/\/api\/agents\/admin\/watches\/act$/, async (route) => {
@@ -628,6 +657,96 @@ test('PR watches: a card per PR on its way to production, its claims, what broke
   expect(errors).toEqual([]);
 });
 
+test('PR watches: a tap opens the full words behind a claim, an issue, a line of the activity and the checks', async ({
+  page,
+}, info) => {
+  const errors = await guard(page);
+  // the fixture hub has no T3 to link: give each watch's chats a link
+  await page.route(/\/api\/agents\/admin\/watches$/, async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { watches: { link: string; checks: { link: string } }[] };
+    for (const w of body.watches)
+      [w.link, w.checks.link] = ['https://t3.example.com/watch', 'https://t3.example.com/check'];
+    await route.fulfill({ response, json: body });
+  });
+  await page.goto('/agents/admin#watches');
+  await settled(page);
+  const busy = card(page, 6941);
+  await expect(busy).toContainText('3 of 3 claims working · 3 new issues');
+  await expect(busy).toContainText(/New issue.*Looking into NODE-API-208.* · next check /);
+  // an issue's chip says where it is; a triage is that issue's chip, never a row of its own
+  await expect(busy.getByRole('button', { name: /^NODE-API-208.*Looking into it$/ })).toBeVisible();
+  await expect(busy.getByRole('button', { name: /^RangeError.*Ours: fixing$/ })).toBeVisible();
+  await expect(busy.getByRole('button', { name: /^TimeoutError.*Noise$/ })).toBeVisible();
+  await expect(busy.getByRole('button', { name: /^ECONNRESET.*Not ours$/ })).toBeVisible();
+  await expect(busy.getByRole('button', { name: /^Slow query.*New$/ })).toBeVisible();
+  await expect(busy.getByText('Looking into it')).toHaveCount(1);
+  // the latest few of the activity, one line an event, the time ago at its end; the rest behind Show all
+  const lines = busy.getByRole('list').last().getByRole('button');
+  const few = await lines.count();
+  await expect(busy.getByRole('button', { name: /^Looking into NODE-API-208.*\s\d+m$/ })).toBeVisible();
+  await expect(busy.getByRole('button', { name: /^Opened the fix PR #6950\s*\d+m$/ })).toBeVisible();
+  await expect(busy).not.toContainText('https://');
+  await busy.getByRole('button', { name: /^Show all \d+$/ }).click();
+  expect(await lines.count()).toBeGreaterThan(few);
+  // checks that came out the same are one line, which opens to them
+  await expect(
+    busy.getByRole('button', { name: /^2 checks missed · the check chat did not answer in time/ }),
+  ).toBeVisible();
+  await expect(busy.getByRole('button', { name: /^3 checks · 2 working, 1 unclear\s*.+–.+/ })).toBeVisible();
+  const quiet = busy.getByRole('button', { name: /^Check: 3 working\s/ });
+  await expect(quiet).toHaveCount(0);
+  await busy.getByRole('button', { name: /^4 checks · all working/ }).click();
+  await expect(quiet).toHaveCount(4);
+  await busy.getByRole('button', { name: /^4 checks · all working/ }).click();
+  await expect(quiet).toHaveCount(0);
+  await expect(
+    busy.getByRole('button', { name: /^You approved reading Axiom, Sentry, treemap for #6941/ }),
+  ).toBeVisible();
+  await expect(busy.getByRole('button', { name: /^In production: v3\.183\.5/ })).toBeVisible();
+  await expect(busy.getByRole('button', { name: /^Extended it by 2 h: still unsure about/ })).toBeVisible();
+  await expect(
+    busy.getByRole('button', { name: /^Confirmed: Serves cached treemaps without stale data/ }),
+  ).toBeVisible();
+  // a claim: the check's why, its method and its evidence links
+  await busy.getByRole('button', { name: /^Speeds up the treemap query/ }).click();
+  const claim = await opened(detail(page));
+  await expect(claim).toContainText('p95 is 210 ms since release, against 640 ms the day before');
+  await expect(claim).toContainText('Axiom: p95 of treemap_query_ms where path == "/api/treemap" per hour');
+  await expect(claim.getByRole('link', { name: 'treemap_query_ms | p95 by hour' })).toHaveAttribute(
+    'href',
+    /logs\.example\.com/,
+  );
+  if (shots) await page.screenshot({ path: shotName(info, '/agents/admin#watches-detail') });
+  await claim
+    .getByRole('button', { name: 'Close' })
+    .or(claim.getByRole('button', { name: 'Done' }))
+    .first()
+    .click();
+  await expect(detail(page)).toBeHidden();
+  // an issue: what the check saw, the model that looked into it, its fix and evidence
+  await busy.getByRole('button', { name: /^RangeError.*Ours: fixing$/ }).click();
+  const issue = await opened(detail(page));
+  await expect(issue).toContainText('raised 6 times since the cache warmed up');
+  await expect(issue).toContainText('Opus 4.5');
+  await expect(issue).toContainText('Fix opened');
+  await expect(issue.getByRole('link', { name: /#6950/ })).toHaveAttribute('href', /pull\/6950$/);
+  await issue
+    .getByRole('button', { name: 'Close' })
+    .or(issue.getByRole('button', { name: 'Done' }))
+    .first()
+    .click();
+  await expect(detail(page)).toBeHidden();
+  // the checks' settings: the schedule, the model, what is read by tool and what else is watched for
+  await busy.getByRole('button', { name: /^Checks every 15 min/ }).click();
+  const checks = await opened(detail(page));
+  await expect(checks).toContainText('Haiku 4.5');
+  await expect(checks).toContainText('Also watching for');
+  await expect(checks).toContainText('New checkout errors');
+  await expect(checks.getByRole('button', { name: 'Open the check chat' })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test('PR watches: none yet says what a watch is and how to start one @one-theme', async ({ page }, info) => {
   const errors = await guard(page);
   await page.route(/\/api\/agents\/admin\/watches$/, (route) =>
@@ -651,7 +770,19 @@ for (const width of [390, 320])
     await page.goto('/agents/admin#watches');
     await settled(page);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-    if (shots) await page.screenshot({ path: shotName(info, `/agents/admin#watches-${width}`), fullPage: true });
+    if (shots) {
+      await page.screenshot({ path: shotName(info, `/agents/admin#watches-${width}`), fullPage: true });
+      await cardShots(page, info, String(width));
+    }
+    // a tap on a claim opens the sheet with its full words
+    await card(page, 6941)
+      .getByRole('button', { name: /^Speeds up the treemap query/ })
+      .tap();
+    const claim = await opened(detail(page));
+    await expect(claim).toContainText('p95 is 210 ms since release');
+    if (shots) await page.screenshot({ path: shotName(info, `/agents/admin#watches-detail-${width}`) });
+    await claim.getByRole('button', { name: 'Done' }).tap();
+    await expect(claim).toBeHidden();
     await page.getByRole('main').getByRole('button', { name: 'Watch a PR…' }).tap();
     const start = await opened(page.getByRole('dialog', { name: 'Watch a PR' }));
     await start.getByRole('textbox', { name: 'Pull request' }).fill('https://github.com/acme/shop/pull/420');

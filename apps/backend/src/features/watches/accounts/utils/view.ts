@@ -2,11 +2,14 @@
 // the PR's way to production, its checks and the model each step ran on, and its jobs' next runs, read as they are,
 // never inferred from other fields.
 import type { WatchView } from '@agentlab/core/watch';
+import { checkEveryMs } from './cadence.ts';
 import { verdictFor, type WatchJobs } from './engine.ts';
 import { signalWords } from './release.ts';
 import { planSeen } from './spec.ts';
 import * as store from './store.ts';
 import { LIMITS } from '../watch.machine.ts';
+
+const RUNS_SHOWN = 30; // the checks of a day at 15 minutes then hourly
 
 export async function viewOf(d: store.Store & { jobs: WatchJobs }, w: store.WatchRow): Promise<WatchView> {
   const reads = new Set(w.plan.reads);
@@ -80,6 +83,7 @@ export async function viewOf(d: store.Store & { jobs: WatchJobs }, w: store.Watc
                   state: fix.fixState,
                   summary: h.fixContext.summary,
                   pr: fix.fixContext.pr,
+                  verdict: h.fixContext.verdict,
                   review: fix.fixContext.review,
                   reviewUrl: fix.fixContext.reviewUrl,
                   why: fix.fixContext.why,
@@ -95,6 +99,20 @@ export async function viewOf(d: store.Store & { jobs: WatchJobs }, w: store.Watc
       count: done.length,
       missed: checks.filter((c) => c.state === 'missed').length,
       note: last?.why ?? '',
+      every: w.context.releasedAt ? checkEveryMs(w.context.releasedAt, d.ctx.now()) / 1000 : 0,
+      runs: checks.slice(-RUNS_SHOWN).map((c) => {
+        const said = c.output?.claims ?? [];
+        const count = (verdict: string) => said.filter((x) => x.verdict === verdict).length;
+        return {
+          at: c.at,
+          state: c.state,
+          why: c.why,
+          working: count('working'),
+          notWorking: count('not_working'),
+          unclear: count('unclear'),
+          broke: c.output?.broke.length ?? 0,
+        };
+      }),
     },
     signins: signins.map((s) => ({ server: s.server, state: s.state, why: s.context.why })),
     next: {
@@ -110,6 +128,6 @@ export async function viewOf(d: store.Store & { jobs: WatchJobs }, w: store.Watc
     },
     noSignal: w.noSignal,
     summary: w.summary,
-    log: w.log.slice(-20),
+    log: w.log,
   };
 }

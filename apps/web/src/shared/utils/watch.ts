@@ -2,15 +2,15 @@ import type { AgentWatch as Watch } from '@agentlab/core/hub-agents';
 import type { Tone } from '@agentlab/core/hub-parts';
 import type {
   CheckVerdict,
-  ClaimState,
   ClaimView as WatchClaim,
   FixState,
+  HitView as WatchHit,
   NeedKind as WatchNeed,
   SigninState,
   Verdict,
 } from '@agentlab/core/watch';
 import { watchOver as stateOver, type WatchState } from '@agentlab/core/watch-rules';
-import { ago, capitalize, named, plural, timeOfDay, upcoming } from './format';
+import { ago, agoShort, capitalize, named, plural, timeOfDay, upcoming } from './format';
 
 // A PR watch's words: every card state, need, stage, claim, check verdict, fix and sign-in state has its copy here,
 // keyed by the machines' own states (the card reads them as they are and never works a state out of other fields). A
@@ -49,17 +49,38 @@ export const VERDICT: Record<Verdict, Pill> = {
 export const watchPill = (w: Pick<Watch, 'state' | 'verdict'>): Pill =>
   w.state === 'done' && w.verdict ? VERDICT[w.verdict] : WATCH_STATE[w.state];
 
-export const CLAIM_STATE: Record<ClaimState, Pill> = {
-  proposed: { label: 'To check', tone: 'idle', icon: 'list' },
-  watching: { label: 'Checking', tone: 'info', live: true, icon: 'eye' },
+/** Where a claim stands, in one word: the last check's verdict while it watches, else where it ended. */
+type ClaimWord = CheckVerdict | 'confirmed' | 'not_confirmed' | 'not_observable' | 'to_check';
+
+export const CLAIM_CHIP: Record<ClaimWord, Pill> = {
+  to_check: { label: 'To check', tone: 'idle', icon: 'list' },
+  working: { label: 'Working', tone: 'ok', icon: 'check' },
+  not_working: { label: 'Not working', tone: 'bad', icon: 'alert' },
+  unclear: { label: 'Unclear', tone: 'warn', icon: 'info' },
   confirmed: { label: 'Confirmed', tone: 'ok', icon: 'check' },
   not_confirmed: { label: 'Not confirmed', tone: 'warn', icon: 'info' },
-  failing: { label: 'Failing', tone: 'bad', icon: 'alert' },
-  not_observable: { label: 'Can’t check', tone: 'idle', icon: 'close' },
+  not_observable: { label: 'Not observable', tone: 'idle', icon: 'close' },
 };
 
+export function claimWord(c: WatchClaim): ClaimWord {
+  switch (c.state) {
+    case 'confirmed':
+    case 'not_confirmed':
+    case 'not_observable':
+      return c.state;
+    case 'failing':
+      return 'not_working';
+    case 'proposed':
+      return 'to_check';
+    case 'watching':
+      return c.verdict || 'to_check';
+  }
+}
+
+export const claimChip = (c: WatchClaim): Pill => CLAIM_CHIP[claimWord(c)];
+
 /** What a check said of a claim the last time it looked. */
-export const CHECK_VERDICT: Record<CheckVerdict, string> = {
+const CHECK_VERDICT: Record<CheckVerdict, string> = {
   working: 'Working',
   not_working: 'Not working',
   unclear: 'Couldn’t tell',
@@ -106,15 +127,19 @@ export function askLine(w: Watch): string {
   return `#${w.number}’s watch asks first. ${parts.join(' ')} Allow?`;
 }
 
-/** How its scheduled checks went: "5 checks · last 2 min ago · next 14:30", or when they start. */
+/** How often its checks run: "hourly", "every 15 min"; before the release, when they will. */
+function cadenceWords(everySeconds: number): string {
+  if (!everySeconds) return 'start once it’s in production';
+  if (everySeconds === 3600) return 'hourly';
+  return everySeconds < 3600 ? `every ${everySeconds / 60} min` : `every ${everySeconds / 3600} h`;
+}
+
+/** The checks' settings in one line: "Checks hourly · next 16:17 · reads Axiom, Sentry, treemap". */
 export function checksLine(w: Watch, now = Date.now() / 1000): string {
-  const c = w.checks;
-  if (!c.count && !c.missed)
-    return w.releasedAt ? 'The first check runs shortly' : 'Every 15 minutes once it’s in production, then hourly';
   return [
-    plural(c.count, 'check'),
-    c.last ? `last ${ago(c.last, now)}` : '',
+    `Checks ${cadenceWords(w.checks.every)}`,
     w.next.check ? `next ${upcoming(w.next.check, now)}` : '',
+    w.plan.reads.length ? `reads ${w.plan.reads.join(', ')}` : '',
   ]
     .filter(Boolean)
     .join(' · ');
@@ -148,6 +173,36 @@ export const FIX_STATE: Record<FixState, Pill> = {
   declined: { label: 'Left unmerged', tone: 'idle', icon: 'close' },
   failed: { label: 'Fix failed', tone: 'bad', icon: 'alert' },
 };
+
+// Where an issue is, in the chip of its row: new, being looked into, ours and being fixed, ready to approve, or closed.
+const ISSUE_CHIP: Record<FixState, Pill> = {
+  triage: { label: 'Looking into it', tone: 'info', live: true, icon: 'search' },
+  drafting: { label: 'Ours: fixing', tone: 'info', live: true, icon: 'edit' },
+  pr_open: { label: 'Ours: fixing', tone: 'info', icon: 'branch' },
+  reviewed: { label: 'Ours: fixing', tone: 'info', icon: 'branch' },
+  waiting_owner: { label: 'Fix ready to approve', tone: 'warn', icon: 'branch' },
+  merging: { label: 'Merging the fix', tone: 'info', live: true, icon: 'branch' },
+  merge_running: { label: 'Merging the fix', tone: 'info', live: true, icon: 'branch' },
+  merged: { label: 'Fixed', tone: 'ok', icon: 'check' },
+  dismissed: { label: 'Stopped', tone: 'idle', icon: 'close' },
+  declined: { label: 'Left unmerged', tone: 'idle', icon: 'close' },
+  failed: { label: 'Fix failed', tone: 'bad', icon: 'alert' },
+};
+
+const DISMISSED: Record<'not_ours' | 'noise', Pill> = {
+  not_ours: { label: 'Not ours', tone: 'idle', icon: 'info' },
+  noise: { label: 'Noise', tone: 'idle', icon: 'info' },
+};
+
+export function issueChip(h: WatchHit): Pill {
+  if (!h.fix) return { label: 'New', tone: h.severe ? 'bad' : 'warn', icon: 'alert' };
+  if (h.fix.state === 'dismissed' && (h.fix.verdict === 'not_ours' || h.fix.verdict === 'noise'))
+    return DISMISSED[h.fix.verdict];
+  return ISSUE_CHIP[h.fix.state];
+}
+
+/** Something new that broke and isn't written off (noise or not ours) or stopped. */
+export const isOpenIssue = (h: WatchHit) => !h.claim && h.fix?.state !== 'dismissed';
 
 export const SIGNIN_STATE: Record<SigninState, Pill> = {
   not_connected: { label: 'Not connected', tone: 'warn', icon: 'link' },
@@ -197,7 +252,7 @@ export function stagesOf(w: Watch, now = Date.now() / 1000): Stage[] {
   const merged = mergedAt > 0;
   const live = w.releasedAt > 0;
   const over = stateOver(w.state) || (live && w.endsAt > 0 && now >= w.endsAt);
-  const broke = w.hits.some((h) => !h.claim && h.fix?.state !== 'dismissed');
+  const broke = w.hits.some(isOpenIssue);
   const ending = w.state === 'done' && w.verdict ? VERDICT[w.verdict] : null;
   return [
     {
@@ -230,8 +285,8 @@ export function stagesOf(w: Watch, now = Date.now() / 1000): Stage[] {
 }
 
 // The claims a finished watch names, as the verdict didn't come out clean: "Speeds up the board query: not confirmed".
-const OPEN_CLAIM = new Set<ClaimState>(['not_confirmed', 'failing', 'not_observable']);
-const claimShort = (c: WatchClaim) => `${capitalize(c.text)}: ${CLAIM_STATE[c.state].label.toLowerCase()}`;
+const OPEN_CLAIM = new Set<ClaimWord>(['not_confirmed', 'not_working', 'not_observable']);
+const claimShort = (c: WatchClaim) => `${capitalize(c.text)}: ${claimChip(c).label.toLowerCase()}`;
 
 /** The card's one line under its state: what is happening now and what comes next. */
 export function watchLine(w: Watch, now = Date.now() / 1000): string {
@@ -257,11 +312,210 @@ export function watchLine(w: Watch, now = Date.now() / 1000): string {
     case 'needs_you':
       return w.need ? NEED[w.need.kind].line(w) : 'Needs you';
     case 'done':
-      return [...w.claims.filter((c) => OPEN_CLAIM.has(c.state)).map(claimShort), issuesLine(w)].join(' · ');
+      return [...w.claims.filter((c) => OPEN_CLAIM.has(claimWord(c))).map(claimShort), issuesLine(w)].join(' · ');
     case 'stopped':
     case 'expired':
       return w.why ? capitalize(w.why) : WATCH_STATE[w.state].label;
   }
+}
+
+/** A released watch in one line, and how it is going: "3 of 3 claims working · 4 new issues · 1 fix to approve". */
+export function summaryOf(w: Watch): { line: string; tone: 'ok' | 'info' | 'warn' | 'bad' } {
+  const words = w.claims.map(claimWord);
+  const count = (...of: ClaimWord[]) => words.filter((x) => of.includes(x)).length;
+  const checked = words.some((x) => x !== 'to_check');
+  const broke = w.hits.filter(isOpenIssue).length;
+  const approve = w.hits.filter((h) => h.fix?.state === 'waiting_owner').length;
+  const line = [
+    w.claims.length &&
+      (checked
+        ? [
+            `${count('working', 'confirmed')} of ${plural(w.claims.length, 'claim')} working`,
+            count('not_working') && `${count('not_working')} not working`,
+            count('unclear') && `${count('unclear')} unclear`,
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        : 'Waiting for the first check'),
+    broke ? plural(broke, 'new issue') : 'no new issues',
+    approve && `${plural(approve, 'fix', 'fixes')} to approve`,
+    w.state === 'needs_you' && 'on hold',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const tone = count('not_working') ? 'bad' : broke || count('unclear') || approve ? 'warn' : checked ? 'ok' : 'info';
+  return { line: capitalize(line), tone };
+}
+
+/** What is happening now and what comes next, said after the state in the header: "Looking into NODE-API-208 · next
+ * check 3:53 PM". */
+export function headLine(w: Watch, now = Date.now() / 1000): string {
+  const next = w.next.check ? `next check ${upcoming(w.next.check, now)}` : '';
+  const looking = w.hits.filter((h) => h.fix?.state === 'triage');
+  const first = looking[0];
+  const more = looking.length > 1 ? ` and ${looking.length - 1} more` : '';
+  const doing =
+    w.state === 'watching'
+      ? ''
+      : w.state === 'hit' && first
+        ? `Looking into ${first.title.length > 40 ? `${first.title.slice(0, 39)}…` : first.title}${more}`
+        : watchLine(w, now);
+  const live = w.state === 'watching' || w.state === 'hit' || w.state === 'fixing';
+  const until = w.state === 'watching' && w.endsAt ? `until ${upcoming(w.endsAt, now)}` : '';
+  return [doing, live && next, until].filter(Boolean).join(' · ');
+}
+
+type Run = Watch['checks']['runs'][number];
+
+/** One line of the activity: a milestone (a tile with its colour) or a routine check (quiet), newest first. */
+export interface Entry {
+  key: string;
+  at: number;
+  /** "4m", "2 h": how long ago, from its latest event. */
+  ago: string;
+  text: string;
+  /** Under the text: the time span a fold covers. */
+  detail?: string;
+  icon: string;
+  tone: Pill['tone'];
+  quiet: boolean;
+  /** What a tap opens: an issue or claim's detail (by `id`), the words of a line, or the checks a fold stands for. */
+  kind: 'issue' | 'claim' | 'line' | 'fold';
+  id?: string;
+  run?: Run;
+  parts?: Entry[];
+}
+
+/** What a check said: "3 working, 4 new issues". */
+function runWords(r: Run): string {
+  const said = [
+    r.working && `${r.working} working`,
+    r.notWorking && `${r.notWorking} not working`,
+    r.unclear && `${r.unclear} unclear`,
+    r.broke && plural(r.broke, 'new issue'),
+  ].filter(Boolean);
+  return said.length ? said.join(', ') : 'nothing new';
+}
+
+const sameRun = (a: Run, b: Run) =>
+  a.state === b.state &&
+  a.why === b.why &&
+  a.working === b.working &&
+  a.notWorking === b.notWorking &&
+  a.unclear === b.unclear &&
+  a.broke === b.broke;
+
+/** What happened, as the log has it ("approved reading errors"), said of them: "You approved reading errors"; a link
+ * to a pull request is its number. */
+function logLine(by: string, what: string): string {
+  const plain = what.replace(/https?:\/\/\S+\/pull\/(\d+)/g, 'PR #$1');
+  return by.startsWith('the owner') ? `You ${plain}` : capitalize(plain);
+}
+
+// The icon of a log line, by how its words begin (the engine's own, apps/backend/.../engine.ts).
+const LOG_ICON: [RegExp, string, Pill['tone']][] = [
+  [/^in production/, 'globe', 'ok'],
+  [/^extended/, 'clock', 'info'],
+  [/^(approved|started|said)/, 'check', 'info'],
+  [/^(stopped|declined|closed|took back)/, 'close', 'idle'],
+  [/^(opened|merged)/, 'branch', 'ok'],
+  [/^(retried|asked for a check)/, 'restart', 'idle'],
+  [/refused|didn’t answer|couldn’t reach/, 'alert', 'warn'],
+];
+
+function logLook(what: string): { icon: string; tone: Pill['tone'] } {
+  const [, icon = 'info', tone = 'idle'] = LOG_ICON.find(([words]) => words.test(what)) ?? [];
+  return { icon, tone };
+}
+
+/** The watch's story, newest first, a line an event: what the log says, each claim decided, each issue and where it
+ * is, and the checks, the routine ones folded ("12 checks · all working · 3:00 PM–5:45 PM") so what matters stands. */
+export function activityOf(w: Watch, now = Date.now() / 1000): Entry[] {
+  const line = (e: Omit<Entry, 'ago'>): Entry => ({ ...e, ago: agoShort(e.at, now) });
+  const checks = w.checks.runs.map((r) =>
+    line({
+      key: `check-${r.at}`,
+      at: r.at,
+      text:
+        r.state === 'running'
+          ? 'Check running'
+          : r.state === 'missed'
+            ? `Check missed${r.why ? `: ${r.why}` : ''}`
+            : `Check: ${runWords(r)}`,
+      icon: r.state === 'missed' ? 'alert' : 'eye',
+      tone: r.state === 'missed' ? 'warn' : 'idle',
+      quiet: true,
+      kind: 'line',
+      run: r,
+    }),
+  );
+  const milestones = [
+    ...w.log.map((l, i) =>
+      line({
+        key: `log-${i}-${l.at}`,
+        at: l.at,
+        text: logLine(l.by, l.what),
+        ...logLook(l.what),
+        quiet: false,
+        kind: 'line',
+      }),
+    ),
+    ...w.claims
+      .filter((c) => (c.state === 'confirmed' || c.state === 'not_confirmed') && c.checkedAt)
+      .map((c) =>
+        line({
+          key: `claim-${c.id}`,
+          at: c.checkedAt,
+          text: `${claimChip(c).label}: ${capitalize(c.text)}`,
+          icon: claimChip(c).icon,
+          tone: claimChip(c).tone,
+          quiet: false,
+          kind: 'claim',
+          id: c.id,
+        }),
+      ),
+    ...w.hits.map((h) => {
+      const chip = issueChip(h);
+      return line({
+        key: `hit-${h.id}`,
+        at: h.first,
+        text: h.fix?.state === 'triage' ? `Looking into ${h.title}` : `${h.title}${h.fix ? ` · ${chip.label}` : ''}`,
+        icon: h.fix?.state === 'triage' ? 'search' : 'alert',
+        tone: isOpenIssue(h) ? (h.severe ? 'bad' : 'warn') : 'idle',
+        quiet: false,
+        kind: 'issue',
+        id: h.id,
+      });
+    }),
+  ];
+  // at the same moment a milestone (a claim a check just confirmed) comes before its check
+  const sorted = [...milestones, ...checks].toSorted((a, b) => b.at - a.at);
+  // checks that came out the same, one after another, are one line
+  const folded: Entry[] = [];
+  for (const e of sorted) {
+    const before = folded.at(-1);
+    // the checks of the line before it, newest first
+    const parts = before?.kind === 'fold' ? before.parts : before?.run ? [before] : undefined;
+    const newest = parts?.[0];
+    if (before && parts && newest?.run && e.run && e.run.state !== 'running' && sameRun(e.run, newest.run)) {
+      const all = [...parts, e];
+      const missed = e.run.state === 'missed';
+      const range = `${timeOfDay(e.at)}–${timeOfDay(newest.at)}`;
+      const allWorking = e.run.working > 0 && !e.run.notWorking && !e.run.unclear && !e.run.broke;
+      const said = missed ? e.run.why || 'no answer' : allWorking ? 'all working' : runWords(e.run);
+      folded[folded.length - 1] = line({
+        ...before,
+        key: `fold-${e.at}`,
+        at: newest.at,
+        text: `${all.length} checks${missed ? ' missed' : ''} · ${said}`,
+        detail: range,
+        kind: 'fold',
+        parts: all,
+        run: undefined,
+      });
+    } else folded.push(e);
+  }
+  return folded;
 }
 
 /** Over: done, stopped or ended (the list's second group). */
