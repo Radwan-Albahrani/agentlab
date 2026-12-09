@@ -113,6 +113,10 @@ export const host = {
     }
   },
   mnt: '/mnt', // where WSL mounts the Windows drives
+  write: (s: Script): void => {
+    mkdirSync(dirname(s.path), { recursive: true });
+    writeFileSync(s.path, s.text); // a Windows drive: no modes or owners to keep
+  },
   // the distro name WSL gave its /init (beside systemd), which services started by systemd don't inherit
   initDistro: (): string => {
     for (const pid of readdirSync('/proc').filter((x) => /^\d+$/.test(x) && Number(x) < 100)) {
@@ -307,14 +311,26 @@ function removeCommand(full: string, stop: boolean): string {
   );
 }
 
-function writeScript(s: Script): void {
-  mkdirSync(dirname(s.path), { recursive: true });
-  writeFileSync(s.path, s.text); // a Windows drive: no modes or owners to keep
+// Write a script; false when Windows refuses it: C:\ProgramData\agentlab takes writes from Administrators and SYSTEM
+// only, and WSL has admin rights only when the elevated boot task started it.
+function writeScript(s: Script): boolean {
+  try {
+    host.write(s);
+    return true;
+  } catch (error) {
+    if (['EACCES', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) return false;
+    throw error;
+  }
 }
 
 function differs(s: Script): boolean {
   return readText(s.path) !== s.text;
 }
+
+// How to bring out-of-date scripts up to date without admin rights now.
+export const STALE_FIX =
+  'restart WSL so the elevated agentlab-boot task starts it (wsl --shutdown from Windows), then run agentctl apply ' +
+  'again; or run `sudo agentctl apply` from a WSL terminal opened as administrator';
 
 function showDiff(plan: Plan, s: Script): void {
   if (plan.dry) for (const line of diff(s.path, s.text).split('\n')) say(`      ${line}`);
@@ -364,12 +380,24 @@ export async function ensure(cfg: Cluster, plan: Plan): Promise<void> {
   const now = tasks([...ours, ...old]);
   const find = (n: string): Task | undefined => now.tasks.find((t) => `${t.path}${t.name}` === n);
 
+  const stale: Script[] = [];
   for (const s of want) {
     if (!differs(s)) continue;
     await plan.do(`write ${s.windows}`, null, () => {
-      writeScript(s);
+      if (!writeScript(s)) stale.push(s);
     });
     showDiff(plan, s);
+  }
+  if (stale.length) {
+    warn(
+      `the WSL task scripts are out of date (${stale.map((s) => s.windows).join(', ')}): ${WINDOWS_DATA} takes writes ` +
+        `only with Windows admin rights, and this session has none. The tasks keep their current scripts. To update ` +
+        `them: ${STALE_FIX}`,
+    );
+    if (stale.some((s) => !existsSync(s.path))) {
+      warn('a script that is not there yet is needed before its task can be registered: nothing was registered');
+      return;
+    }
   }
   const register: string[] = [];
   if (!same(find(full(BOOT_TASK)), boot, 'boot')) {
@@ -414,7 +442,7 @@ export async function ensure(cfg: Cluster, plan: Plan): Promise<void> {
   }
   if (!register.length && !start && !retiring.length) {
     for (const f of cfg.wsl.retire_files) await retireFile(f, plan);
-    verified.record(cfg, WSL_VERIFIED, inOrder);
+    if (!stale.length) verified.record(cfg, WSL_VERIFIED, inOrder);
     return;
   }
   if (retiring.length && !now.admin) {

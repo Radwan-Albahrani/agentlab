@@ -203,7 +203,7 @@ export function hostChecks(cfg: Cluster, c: Checks): void {
 
 // agentlab's Windows tasks: present, enabled, at boot, their last results, their scripts current, the watchdog's state.
 export function wslTasks(cfg: Cluster, c: Checks): void {
-  if (!can(wslhost.POWERSHELL, constants.X_OK)) return;
+  if (!wslhost.host.canRun(wslhost.POWERSHELL)) return;
   const boot = `${wslhost.TASK_PATH}${wslhost.BOOT_TASK}`;
   const watchdog = `${wslhost.TASK_PATH}${wslhost.WATCHDOG_TASK}`;
   const found = wslhost.tasks([boot, watchdog, ...cfg.wsl.retire_tasks]).tasks;
@@ -270,9 +270,9 @@ export function wslTasks(cfg: Cluster, c: Checks): void {
     'wsl-scripts',
     !stale.length,
     stale.length
-      ? `WSL task scripts out of date: ${stale.map((s) => s.windows).join(', ')}`
+      ? `WSL task scripts out of date: ${stale.map((s) => s.windows).join(', ')} (the tasks run what is there)`
       : 'WSL task scripts current',
-    'sudo agentctl apply',
+    wslhost.STALE_FIX,
     'warning',
   );
   const left = cfg.wsl.retire_tasks.filter((n) => find(n));

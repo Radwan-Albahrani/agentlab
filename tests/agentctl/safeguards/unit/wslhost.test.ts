@@ -226,6 +226,83 @@ describe('ensure', () => {
     expect(OUT.warnings.join(' ')).toContain('opened as administrator');
   });
 
+  describe('without the right to write C:\\ProgramData\\agentlab', () => {
+    const denied = (): void => {
+      spyOn(wslhost.host, 'write').mockImplementation((s) => {
+        throw Object.assign(new Error(`EACCES: permission denied, open '${s.path}'`), { code: 'EACCES' });
+      });
+    };
+    const inOrder = (): void => {
+      listed.tasks = [
+        ours(wslhost.BOOT_TASK, 'boot.ps1', 'MSFT_TaskBootTrigger'),
+        ours(wslhost.WATCHDOG_TASK, 'watchdog.ps1', 'MSFT_TaskTimeTrigger', 'Ready'),
+      ];
+    };
+    const doctorScripts = (): Check | undefined => {
+      const c = new Checks();
+      doctor.wslTasks(cfg, c);
+      return c.items.find((i) => i.id === 'wsl-scripts');
+    };
+
+    test('apply goes on: the old scripts stay, it warns they are stale and how to fix it, and it is not recorded as in order', async () => {
+      await wslhost.ensure(cfg, new Plan(false)); // written while it could
+      const old = readFileSync(data('boot.ps1'), 'utf8');
+      cfg.wsl = { ...cfg.wsl, mounts: ['/srv/media', '/srv/more'] };
+      denied();
+      inOrder();
+      calls = [];
+      await wslhost.ensure(cfg, new Plan(false));
+      expect(readFileSync(data('boot.ps1'), 'utf8')).toBe(old);
+      expect(OUT.warnings).toHaveLength(1);
+      expect(OUT.warnings[0]).toContain('out of date (C:\\ProgramData\\agentlab\\boot.ps1');
+      expect(OUT.warnings[0]).toContain('wsl --shutdown');
+      expect(OUT.warnings[0]).toContain('opened as administrator');
+      expect(registers()).toEqual([]);
+      // the next apply looks again instead of trusting an earlier run
+      calls = [];
+      await wslhost.ensure(cfg, new Plan(false));
+      expect(calls.length).toBeGreaterThan(0);
+    });
+
+    test('a task that needs registering still is, with the script it has', async () => {
+      await wslhost.ensure(cfg, new Plan(false));
+      cfg.wsl = { ...cfg.wsl, mounts: ['/srv/media', '/srv/more'] };
+      denied();
+      listed.tasks = [];
+      calls = [];
+      await wslhost.ensure(cfg, new Plan(false));
+      expect(registers().length).toBe(1);
+      expect(OUT.warnings.join(' ')).toContain('out of date');
+    });
+
+    test('a script that is not there yet means no task is registered', async () => {
+      denied();
+      await wslhost.ensure(cfg, new Plan(false));
+      expect(registers()).toEqual([]);
+      expect(OUT.warnings.join(' ')).toContain('nothing was registered');
+    });
+
+    test('any other write error is still an error', async () => {
+      spyOn(wslhost.host, 'write').mockImplementation(() => {
+        throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
+      });
+      const err = await wslhost.ensure(cfg, new Plan(false)).catch((e: unknown) => e);
+      expect((err as Error).message).toContain('ENOSPC');
+    });
+
+    test('doctor reports the stale script with the same fix', async () => {
+      await wslhost.ensure(cfg, new Plan(false));
+      expect(doctorScripts()?.ok).toBe(true);
+      cfg.wsl = { ...cfg.wsl, mounts: ['/srv/media', '/srv/more'] };
+      const got = doctorScripts();
+      expect([got?.ok, got?.message]).toEqual([
+        false,
+        'WSL task scripts out of date: C:\\ProgramData\\agentlab\\boot.ps1 (the tasks run what is there)',
+      ]);
+      expect(got?.fix).toBe(wslhost.STALE_FIX);
+    });
+  });
+
   test('falling back to sign-in says how to start at boot', async () => {
     reply = 'registered agentlab-boot sign-in\nstarted\n';
     await wslhost.ensure(cfg, new Plan(false));
