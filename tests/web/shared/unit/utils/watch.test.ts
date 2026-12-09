@@ -1,11 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentWatch as Watch } from '@agentlab/core/hub-agents';
-import type { ClaimView as WatchClaim, HitView as WatchHit, WatchState } from '@agentlab/core/watch';
+import type { ClaimView as WatchClaim, FixState, HitView as WatchHit, WatchState } from '@agentlab/core/watch';
 import {
+  activityOf,
   checksLine,
+  claimChip,
   claimLine,
+  headLine,
+  isOpenIssue,
+  issueChip,
   issuesLine,
   modelName,
+  summaryOf,
   NBSP,
   NEED,
   askLine,
@@ -46,7 +52,7 @@ function watch(state: WatchState, extra: Partial<Watch> = {}): Watch {
     claims: [],
     verdict: '',
     hits: [],
-    checks: { thread: '', link: '', model: '', last: 0, count: 0, missed: 0, note: '' },
+    checks: { thread: '', link: '', model: '', last: 0, count: 0, missed: 0, note: '', every: 0, runs: [] },
     signins: [],
     next: { check: null, release: null },
     budget: { wakes: 0, maxWakes: 3, fixes: 0, maxFixes: 1, reported: 0 },
@@ -69,6 +75,19 @@ const claim = (extra: Partial<WatchClaim>): WatchClaim => ({
   evidence: [],
   report: '',
   ...extra,
+});
+
+type Verdict = NonNullable<WatchHit['fix']>['verdict'];
+
+const fixOf = (state: FixState, verdict: Verdict = ''): NonNullable<WatchHit['fix']> => ({
+  state,
+  verdict,
+  summary: '',
+  pr: null,
+  review: '',
+  reviewUrl: '',
+  why: '',
+  sha: '',
 });
 
 const hit = (extra: Partial<WatchHit>): WatchHit => ({
@@ -190,13 +209,151 @@ describe('a watch in words', () => {
     ]);
   });
 
-  it('says how its checks went, and when they start', () => {
-    expect(checksLine(watch('armed'), NOW)).toBe('Every 15 minutes once it’s in production, then hourly');
-    expect(checksLine(watch('watching', { releasedAt: NOW - 60 }), NOW)).toBe('The first check runs shortly');
-    const checks = { thread: 't', link: '', model: 'claude-haiku-4-5', last: NOW - 120, count: 5, missed: 1, note: '' };
+  it('says its checks’ settings in one line: how often, the next one and what they read', () => {
+    expect(checksLine(watch('armed'), NOW)).toBe('Checks start once it’s in production');
+    const plan = { reads: ['Axiom', 'Sentry'], tools: {}, watchFor: [] };
+    const checks = (every: number) => ({ ...watch('watching').checks, every });
+    const next = { check: NOW + 600, release: null };
+    expect(checksLine(watch('watching', { plan, next, checks: checks(3600) }), NOW)).toMatch(
+      /^Checks hourly · next .+ · reads Axiom, Sentry$/,
+    );
+    expect(checksLine(watch('watching', { plan, checks: checks(900) }), NOW)).toBe(
+      'Checks every 15 min · reads Axiom, Sentry',
+    );
+    expect(checksLine(watch('watching', { checks: checks(21_600) }), NOW)).toBe('Checks every 6 h');
+  });
+
+  it('puts a claim’s standing in one chip: the last verdict while it watches, where it ended after', () => {
+    const word = (extra: Partial<WatchClaim>) => claimChip(claim(extra)).label;
+    expect([
+      word({ state: 'proposed' }),
+      word({}),
+      word({ verdict: 'working' }),
+      word({ verdict: 'not_working' }),
+      word({ verdict: 'unclear' }),
+      word({ state: 'confirmed', verdict: 'working' }),
+      word({ state: 'not_confirmed' }),
+      word({ state: 'failing', verdict: 'not_working' }),
+      word({ state: 'not_observable' }),
+    ]).toEqual([
+      'To check',
+      'To check',
+      'Working',
+      'Not working',
+      'Unclear',
+      'Confirmed',
+      'Not confirmed',
+      'Not working',
+      'Not observable',
+    ]);
+  });
+
+  it('puts an issue’s place in one chip: new, looked into, ours and fixed, ready to approve, or closed', () => {
+    const chip = (state: FixState | null, verdict: Verdict = '') =>
+      issueChip(hit({ fix: state && fixOf(state, verdict) })).label;
+    expect([
+      chip(null),
+      chip('triage'),
+      chip('drafting', 'ours'),
+      chip('reviewed', 'ours'),
+      chip('waiting_owner', 'ours'),
+      chip('dismissed', 'not_ours'),
+      chip('dismissed', 'noise'),
+      chip('dismissed'),
+      chip('merged', 'ours'),
+      chip('failed', 'ours'),
+    ]).toEqual([
+      'New',
+      'Looking into it',
+      'Ours: fixing',
+      'Ours: fixing',
+      'Fix ready to approve',
+      'Not ours',
+      'Noise',
+      'Stopped',
+      'Fixed',
+      'Fix failed',
+    ]);
+    expect(isOpenIssue(hit({ fix: fixOf('dismissed', 'noise') }))).toBe(false);
+    expect(isOpenIssue(hit({ claim: 'c' }))).toBe(false);
+    expect(isOpenIssue(hit({}))).toBe(true);
+  });
+
+  it('sums a released watch up in one line, with how it is going', () => {
+    const working = claim({ verdict: 'working' });
+    const looking = hit({ id: 'a', fix: fixOf('triage') });
+    const noise = hit({ id: 'b', fix: fixOf('dismissed', 'noise') });
+    const claims = [working, { ...working, id: 'c2' }, { ...working, id: 'c3' }];
     expect(
-      checksLine(watch('watching', { releasedAt: NOW - 3600, checks, next: { check: null, release: null } }), NOW),
-    ).toBe('5 checks · last 2 min ago');
+      summaryOf(watch('hit', { claims, hits: [looking, noise, hit({ id: 'c' }), hit({ id: 'd' }), hit({ id: 'e' })] })),
+    ).toEqual({ line: '3 of 3 claims working · 4 new issues · looking into 1', tone: 'warn' });
+    expect(summaryOf(watch('watching', { claims }))).toEqual({
+      line: '3 of 3 claims working · no new issues',
+      tone: 'ok',
+    });
+    expect(summaryOf(watch('watching', { claims: [claim({})] }))).toEqual({
+      line: 'Waiting for the first check · no new issues',
+      tone: 'info',
+    });
+    const failing = [working, claim({ id: 'f', verdict: 'not_working' }), claim({ id: 'u', verdict: 'unclear' })];
+    expect(
+      summaryOf(watch('fixing', { claims: failing, hits: [hit({ claim: 'f', fix: fixOf('waiting_owner') })] })),
+    ).toEqual({
+      line: '1 of 3 claims working · 1 not working · 1 unclear · no new issues · 1 fix to approve',
+      tone: 'bad',
+    });
+    expect(summaryOf(watch('needs_you', { claims })).line).toBe('3 of 3 claims working · no new issues · on hold');
+    expect(summaryOf(watch('watching')).line).toBe('No new issues');
+  });
+
+  it('keeps the header to the state when the summary row says the rest', () => {
+    expect(headLine(watch('watching', { endsAt: NOW + 3600 }), NOW)).toMatch(/^until /);
+    expect([headLine(watch('hit'), NOW), headLine(watch('fixing'), NOW)]).toEqual(['', '']);
+    expect(headLine(watch('armed'), NOW)).toBe(watchLine(watch('armed'), NOW));
+  });
+
+  it('tells the watch’s story newest first: checks, what people and the agent did, and what broke', () => {
+    const runs = [
+      { at: NOW - 3600, state: 'done' as const, why: '', working: 3, notWorking: 0, unclear: 0, broke: 0 },
+      {
+        at: NOW - 1800,
+        state: 'missed' as const,
+        why: 'the chat did not answer in time',
+        working: 0,
+        notWorking: 0,
+        unclear: 0,
+        broke: 0,
+      },
+      { at: NOW - 900, state: 'done' as const, why: '', working: 2, notWorking: 1, unclear: 0, broke: 4 },
+      { at: NOW - 60, state: 'running' as const, why: '', working: 0, notWorking: 0, unclear: 0, broke: 0 },
+    ];
+    const log = [
+      { at: NOW - 7200, by: 'the owner on the hub', what: 'approved reading Axiom for #7' },
+      { at: NOW - 7100, by: 'agentlab', what: 'in production: v3.183.5' },
+    ];
+    const hits = [
+      hit({ id: 'looking', title: 'NODE-API-208', first: NOW - 800, fix: fixOf('triage') }),
+      hit({ id: 'claim', claim: 'c', title: 'the cache isn’t working', first: NOW - 2000 }),
+      hit({ id: 'new', title: 'RangeError', first: NOW - 5000 }),
+    ];
+    const story = activityOf(watch('hit', { checks: { ...watch('hit').checks, runs }, log, hits }), NOW);
+    expect(story.map((e) => [e.kind, e.text])).toEqual([
+      ['check', 'Check running'],
+      ['issue', 'Looking into NODE-API-208'],
+      ['check', 'Check: 2 working, 1 not working, 4 new issues'],
+      ['check', 'Check missed: the chat did not answer in time'],
+      ['issue', 'the cache isn’t working'],
+      ['check', 'Check: 3 working'],
+      ['issue', 'New issue: RangeError'],
+      ['log', 'In production: v3.183.5'],
+      ['log', 'You approved reading Axiom for #7'],
+    ]);
+    expect(story.every((e) => e.time)).toBe(true);
+    expect(story.find((e) => e.hit === 'looking')?.kind).toBe('issue');
+    const quiet = { at: NOW - 60, state: 'done' as const, why: '', working: 0, notWorking: 0, unclear: 0, broke: 0 };
+    expect(activityOf(watch('hit', { checks: { ...watch('hit').checks, runs: [quiet] } }), NOW)[0]?.text).toBe(
+      'Check: nothing new',
+    );
   });
 
   it('names each model as people say it, on one line', () => {

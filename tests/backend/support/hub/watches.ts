@@ -43,6 +43,44 @@ function hit(id: string, extra: Partial<HitView> = {}): HitView {
   };
 }
 
+type Fix = NonNullable<HitView['fix']>;
+
+const fixOf = (state: Fix['state'], extra: Partial<Fix> = {}): Fix => ({
+  state,
+  verdict: '',
+  summary: '',
+  pr: null,
+  review: '',
+  reviewUrl: '',
+  why: '',
+  sha: '',
+  ...extra,
+});
+
+const QUARTER = 900;
+
+// the checks that came back (every quarter hour, the latest 140 s ago), then each one missed, newest last
+const runsOf = (now: number, count: number, missed: number, note: string): WatchView['checks']['runs'] => [
+  ...Array.from({ length: count }, (_, i) => ({
+    at: now - 140 - (count - 1 - i) * QUARTER,
+    state: 'done' as const,
+    why: '',
+    working: 1,
+    notWorking: 0,
+    unclear: 0,
+    broke: 0,
+  })),
+  ...Array.from({ length: missed }, (_, i) => ({
+    at: now - 100 - (missed - 1 - i) * 60,
+    state: 'missed' as const,
+    why: note,
+    working: 0,
+    notWorking: 0,
+    unclear: 0,
+    broke: 0,
+  })),
+];
+
 const checks = (now: number, count: number, extra: Partial<WatchView['checks']> = {}): WatchView['checks'] => ({
   thread: count ? 'check-thread-1' : '',
   model: count ? QUICK : '',
@@ -50,6 +88,8 @@ const checks = (now: number, count: number, extra: Partial<WatchView['checks']> 
   count,
   missed: 0,
   note: '',
+  every: count ? QUARTER : 0,
+  runs: runsOf(now, count, extra.missed ?? 0, extra.note ?? ''),
   ...extra,
 });
 
@@ -129,8 +169,110 @@ export function fakeWatches(now: number): WatchView[] {
           evidence: [logs('card token timeout | count by hour')],
         }),
       ],
-      hits: [hit('h1', { first: now - 600, last: now - 140, isNew: true, models: { triage: STRONG, fix: '' } })],
+      hits: [
+        hit('h1', {
+          first: now - 600,
+          last: now - 140,
+          isNew: true,
+          models: { triage: STRONG, fix: '' },
+          fix: fixOf('triage'),
+        }),
+      ],
       budget: { wakes: 1, maxWakes: 3, fixes: 0, maxFixes: 1, reported: 0 },
+    },
+    {
+      // a watch mid-check with many claims and issues, one being looked into
+      ...watch('w-busy', 6941, 'Cache the treemap queries', 'hit', now),
+      ...released,
+      releasedAt: now - 3 * H,
+      endsAt: now - 3 * H + 4 * H,
+      checks: checks(now, 11, { missed: 2, note: 'the check chat did not answer in time' }),
+      claims: [
+        claim('tree-fast', 'performance', 'speeds up the treemap query for large repositories', {
+          how: 'Axiom: p95 of treemap_query_ms where path == "/api/treemap" per hour, against the day before',
+          verdict: 'working',
+          checkedAt: now - 140,
+          detail: 'p95 is 210 ms since release, against 640 ms the day before',
+          evidence: [logs('treemap_query_ms | p95 by hour')],
+        }),
+        claim('tree-ok', 'feature', 'serves cached treemaps without stale data', {
+          how: 'Sentry: new issues on /api/treemap since release',
+          verdict: 'working',
+          checkedAt: now - 140,
+          detail: 'served 1,820 treemaps from cache, none stale and no errors on its path',
+          evidence: [errors(4400)],
+        }),
+        claim('tree-evict', 'fix', 'stops the out-of-memory restarts of the treemap worker', {
+          how: 'Axiom: worker restarts with reason OOMKilled per hour',
+          verdict: 'working',
+          checkedAt: now - 140,
+          detail: 'no restarts since release, against 3 an hour before',
+        }),
+      ],
+      hits: [
+        hit('t1', {
+          title: 'NODE-API-208: Cannot read properties of undefined (reading ‘path’)',
+          why: 'raised 38 times in the last 15 minutes from the treemap cache loader, never seen before the release',
+          first: now - 700,
+          last: now - 140,
+          isNew: true,
+          models: { triage: STRONG, fix: '' },
+          fix: fixOf('triage'),
+        }),
+        hit('t2', {
+          title: 'TimeoutError: billing sync took over 30 s',
+          why: 'the nightly billing sync timed out twice; it ran before the release too',
+          severe: false,
+          first: now - 5400,
+          last: now - 3000,
+          models: { triage: STRONG, fix: '' },
+          fix: fixOf('dismissed', {
+            verdict: 'noise',
+            summary: 'A batch job that times out nightly, unrelated to the PR.',
+          }),
+        }),
+        hit('t3', {
+          title: 'RangeError: invalid array length in the tile packer',
+          why: 'raised 6 times since the cache warmed up, only on repositories over 40,000 files',
+          severe: false,
+          first: now - 4200,
+          last: now - 1200,
+          isNew: true,
+          models: { triage: STRONG, fix: STRONG },
+          fix: fixOf('drafting', { verdict: 'ours', summary: 'The packer sizes its array from the cached count.' }),
+        }),
+        hit('t4', {
+          title: 'ECONNRESET calling the thumbnail service',
+          why: 'a handful of resets an hour, all from the thumbnail service’s own restarts',
+          severe: false,
+          first: now - 6000,
+          last: now - 2000,
+          models: { triage: STRONG, fix: '' },
+          fix: fixOf('dismissed', {
+            verdict: 'not_ours',
+            summary: 'The thumbnail service restarts on its own deploys.',
+          }),
+        }),
+        hit('t5', {
+          title: 'Slow query: treemap_snapshots without an index',
+          why: 'one 4 s query an hour on the new snapshots table',
+          severe: false,
+          first: now - 900,
+          last: now - 300,
+          isNew: true,
+        }),
+      ],
+      budget: { wakes: 3, maxWakes: 3, fixes: 1, maxFixes: 1, reported: 0 },
+      log: [
+        { at: now - 3 * H - 60, by: 'the owner on the hub', what: 'approved reading Axiom, Sentry, treemap for #6941' },
+        { at: now - 3 * H, by: 'agentlab', what: 'in production: v3.183.5' },
+        {
+          at: now - 2 * H,
+          by: 'agentlab',
+          what: 'extended it by 2 h: still unsure about speeds up the treemap query for large repositories',
+        },
+        { at: now - 1100, by: 'triage', what: 'TimeoutError: billing sync took over 30 s: noise. A batch job.' },
+      ],
     },
     {
       ...watch('w-fix', 409, 'Gift card balance check at checkout', 'fixing', now),
@@ -154,15 +296,14 @@ export function fakeWatches(now: number): WatchView[] {
           models: { triage: STRONG, fix: STRONG },
           first: now - 1800,
           last: now - 400,
-          fix: {
-            state: 'waiting_owner',
+          fix: fixOf('waiting_owner', {
+            verdict: 'ours',
             summary: 'The migration adding gift_cards.balance never ran in production.',
             pr: { repo: 'acme/shop', number: 415, url: 'https://github.com/acme/shop/pull/415' },
             review: 'approve',
             reviewUrl: 'https://github.com/acme/shop/pull/415#pullrequestreview-1',
-            why: '',
             sha: 'c415',
-          },
+          }),
         }),
       ],
       budget: { wakes: 1, maxWakes: 3, fixes: 1, maxFixes: 1, reported: 0 },
@@ -341,15 +482,10 @@ export function fakeWatches(now: number): WatchView[] {
           isNew: true,
           evidence: [errors(4302)],
           models: { triage: STRONG, fix: '' },
-          fix: {
-            state: 'dismissed',
-            summary: '',
-            pr: null,
-            review: '',
-            reviewUrl: '',
+          fix: fixOf('dismissed', {
+            verdict: 'not_ours',
             why: 'the report is retired next week; the owner chose to leave it',
-            sha: '',
-          },
+          }),
         }),
       ],
     },
