@@ -23,7 +23,7 @@ export interface WatchChats {
   output(runId: string): Promise<unknown>; // the answer the run handed back, undefined when none
   compacted(thread: string): Promise<boolean>;
   settle(thread: string): Promise<void>;
-  strongest(thread: string): Promise<void>; // the chat's next turns on the deep tier's model
+  standard(thread: string): Promise<void>; // the chat's next turns on the standard tier's model
   model(thread: string): Promise<string>; // the model its turns run on now
 }
 
@@ -53,11 +53,11 @@ export function realWatchChats(ctx: Ctx): WatchChats {
     output: (runId) => t3(client().submitted(runId)),
     compacted: (thread) => t3(client().compacted(thread)),
     settle: (thread) => t3(client().settle(thread)),
-    strongest: async (thread) => {
+    standard: async (thread) => {
       const t3Client = client();
       const resolved = await t3(t3Client.tiers);
       if (!resolved) throw new Error('T3 reports no model');
-      await t3(t3Client.configure(thread, { instanceId: resolved.instance, model: resolved.tiers.deep.model }));
+      await t3(t3Client.configure(thread, { instanceId: resolved.instance, model: resolved.tiers.standard.model }));
     },
     model: (thread) => t3(client().model(thread)),
   };

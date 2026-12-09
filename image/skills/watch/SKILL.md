@@ -1,6 +1,6 @@
 ---
 name: watch
-description: Run with /watch <PR> [hours] to watch a pull request all the way to production and then check, there, that it does what it says and breaks nothing new. You read the PR's claims and say how each shows in production once; scheduled read-only checks on a quick model then follow it and wake you, on the strongest model, only when a claim fails or something new breaks. Use whenever the person asks to watch, monitor or keep an eye on a PR, a deploy or a release, asks how a watch is going, or wants to stop or extend one.
+description: Run with /watch <PR> [hours] to watch a pull request all the way to production and then check, there, that it does what it says and breaks nothing new. You read the PR's claims and say how each shows in production once; scheduled read-only checks on a quick model then follow it and wake you, on the standard tier's model, only when a claim fails or something new breaks. Use whenever the person asks to watch, monitor or keep an eye on a PR, a deploy or a release, asks how a watch is going, or wants to stop or extend one.
 ---
 
 # Watching a PR to production
@@ -47,7 +47,7 @@ companion's message.
 - **Checks**: once it's in production, a check chat in T3 on the quick model reads the claims' signals every 15 minutes
   for 2 hours, then hourly to 24 hours, then every 6 hours, and says per claim working, not working or unclear, with
   evidence. It may only read: any other tool is declined and its turn stopped.
-- **A failing claim or something new broken**: the watch's chat is told, on the agent's strongest model, triages it
+- **A failing claim or something new broken**: the watch's chat is told, on the standard tier's model, triages it
   and, if this PR caused it, opens a draft fix PR. A claim not confirmed is looked into and reported. Nothing is
   merged, deployed or rolled back without the person.
 
