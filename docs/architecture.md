@@ -1039,7 +1039,11 @@ distro. **Compaction** (`wsl --manage <distro> --compact`) runs from the boot ta
 compact_time` (`"auto"`: an hour before the first of the backups and updates times) when agentctl asked for one, or
 weekly: a cleanup that freed 10 GiB or more (the janitor, `agentctl storage clean`, the clean after a build or deploy)
 trims and writes `C:\ProgramData\agentlab\compact.request`; the boot task trims, shuts WSL down, compacts, writes the
-result to `compact.last` and resizes and starts the distro again; the watchdog leaves a stopped distro alone. `doctor`
+result to `compact.last` and resizes and starts the distro again; the watchdog leaves a stopped distro alone. **A
+fixed-size disk** (`[wsl] disk_type = "fixed"`, a VHDX built at the cap with every block allocated, like a media
+`.vhd`) is never resized or compacted: a resize would turn it dynamic again or fail and a compaction frees nothing, so
+the boot task leaves it alone and drops compaction requests (it also treats any VHDX whose header says fixed that way),
+and no cleanup asks for one; it changes size only by rebuilding it. `doctor`
 checks the cap and the last compaction, and on every host that the filesystems holding Docker, containerd and the data
 folder have room (warns at 80% used, fails at 95%).
 

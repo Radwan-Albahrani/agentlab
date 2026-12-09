@@ -47,6 +47,7 @@ export function clusterOf(
     deploy: 'compose',
     isolation: 'sysbox',
     wsl_autostart: false,
+    wsl_disk_type: 'dynamic',
     auth: {
       mode,
       ingress: 'public',

@@ -90,7 +90,7 @@ describe('scripts', () => {
     expect(boot?.text).toContain("$Distro = 'Ubuntu-24.04'\n");
     expect(boot?.text).toContain("$Vhds = @('E:\\WSL\\it''s.vhd')\n$Mounts = @('/srv/media')\n");
     expect(boot?.text).toEndWith(readFileSync(join(REPO, 'host', 'wsl', 'boot.ps1'), 'utf8'));
-    expect(boot?.text).toContain(`$DiskSize = ${String(120 * GIB)}\n$CompactAt = '02:30'\n`);
+    expect(boot?.text).toContain(`$DiskSize = ${String(120 * GIB)}\n$DiskFixed = $false\n$CompactAt = '02:30'\n`);
     expect(boot?.windows).toBe('C:\\ProgramData\\agentlab\\boot.ps1');
     expect(watchdog?.text).toContain("$BootTask = 'agentlab-boot'\n$Limit = 3\n");
   });
@@ -359,6 +359,36 @@ describe("the distro's disk: capped at the budget, compacted by the boot task", 
     expect(wslhost.requestCompaction(cfg, 12 * GIB, 'storage clean')).toBe(false);
   });
 
+  test('a fixed disk: [wsl] disk_type writes $DiskFixed, and no cleanup asks to compact it', () => {
+    expect(resolve().wsl.disk_type).toBe('dynamic');
+    expect(problems(undefined, { wsl__disk_type: 'sparse' })).toContain(
+      '[wsl] disk_type must be one of dynamic, fixed',
+    );
+    const fixed = resolve(undefined, { wsl__disk_type: 'fixed' });
+    fixed.wsl_autostart = true;
+    expect(wslhost.scripts(fixed, 'Ubuntu')[0]?.text).toContain('$DiskFixed = $true\n');
+    const trim = spyOn(wslhost.host, 'trim');
+    expect(wslhost.requestCompaction(fixed, 50 * GIB, 'storage clean')).toBe(false);
+    expect(trim).not.toHaveBeenCalled();
+    expect(existsSync(data('compact.request'))).toBe(false);
+  });
+
+  test('the boot task never resizes or compacts a fixed disk, from the config or the VHDX header', () => {
+    const text = boot();
+    const loop = text.slice(text.indexOf('while ($true)'));
+    expect(loop).toContain('$fixed = Test-FixedDisk\n    Set-DiskSize $fixed');
+    expect(loop).toContain('$why = Get-CompactDue $fixed');
+    // the fixed check comes before any resize, and a compaction request for a fixed disk is dropped
+    const size = text.slice(text.indexOf('function Set-DiskSize'));
+    expect(size.indexOf('if ($fixed) {')).toBeLessThan(size.indexOf('--resize'));
+    const due = text.slice(text.indexOf('function Get-CompactDue'));
+    expect(due.indexOf('if ($fixed) {')).toBeLessThan(due.indexOf("return 'weekly'"));
+    expect(due).toContain('Remove-Item $compactAsked');
+    // File Parameters' LeaveBlockAllocated bit marks a fixed VHDX
+    expect(text).toContain("$items['caa16737-fa36-4d43-b3b6-33f0aa44e76b']");
+    expect(text).toContain('$info.Fixed = ($r.ReadUInt32() -band 1) -eq 1');
+  });
+
   test('the last compaction as the boot task wrote it', () => {
     const line = { at: '2026-12-08T02:31:00Z', ok: true, why: 'weekly', before: 170, after: 100, detail: '158 -> 93' };
     expect(wslhost.lastCompaction(`${JSON.stringify(line)}\n`)).toEqual(line);
@@ -406,5 +436,26 @@ describe('doctor on the WSL disk', () => {
     ]);
     compacted({ at: '2026-11-20T02:31:00Z', ok: true });
     expect(check()['wsl-compact']?.ok).toBe(false);
+  });
+
+  test('a fixed disk: passes at the cap, says to match the config otherwise, and is never due a compaction', () => {
+    cfg.wsl = { ...cfg.wsl, disk_type: 'fixed' };
+    spyOn(wslhost.host, 'rootDisk').mockReturnValue({ size: 120 * GIB, used: 83 * GIB });
+    expect([check()['wsl-disk']?.ok, check()['wsl-disk']?.message]).toEqual([
+      true,
+      'WSL disk: a fixed 120.0 GiB, 83.0 GiB used',
+    ]);
+    compacted({ at: '2026-11-01T02:31:00Z', ok: false, detail: 'code 1' });
+    expect([check()['wsl-compact']?.ok, check()['wsl-compact']?.message]).toEqual([
+      true,
+      'WSL disk is fixed-size, so it is never compacted',
+    ]);
+    spyOn(wslhost.host, 'rootDisk').mockReturnValue({ size: 140 * GIB, used: 83 * GIB });
+    const got = check()['wsl-disk'];
+    expect([got?.ok, got?.message]).toEqual([
+      false,
+      'WSL disk: a fixed 140.0 GiB, 83.0 GiB used; [storage] budget + [wsl] disk_headroom says 120.0 GiB',
+    ]);
+    expect(got?.fix).toContain('a fixed disk is never resized');
   });
 });

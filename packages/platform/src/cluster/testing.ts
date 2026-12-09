@@ -28,6 +28,7 @@ export function exampleCluster(): ClusterJson {
     deploy: 'coolify',
     isolation: 'sysbox',
     wsl_autostart: false,
+    wsl_disk_type: 'dynamic',
     auth: {
       mode: 'cloudflare-access',
       ingress: 'cloudflared',

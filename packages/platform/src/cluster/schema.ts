@@ -83,6 +83,8 @@ export const ClusterJson = z.object({
   deploy: z.enum(['coolify', 'compose']),
   isolation: z.enum(['sysbox', 'unconfined']),
   wsl_autostart: z.boolean(),
+  // [wsl] disk_type: a fixed distro disk is never compacted, so no cleanup asks for it
+  wsl_disk_type: z.enum(['dynamic', 'fixed']).default('dynamic'),
   auth: Auth,
   hub_domain: z.string(),
   publish_address: z.string(),

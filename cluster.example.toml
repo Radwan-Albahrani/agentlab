@@ -177,6 +177,8 @@ max_per_agent = 0 # 0 = no cap
 #                                   # "auto": an hour before [backups] time or [updates] time, whichever is first
 # disk_headroom = "20G"             # the boot task caps the distro's disk (its ext4.vhdx) at [storage] budget + this
 #                                   # (the OS and Docker's shared store: images, logs, a media stack)
+# disk_type = "dynamic"             # "fixed": the distro's disk is a fixed-size VHDX at that cap (like a media .vhd),
+#                                   # never resized or compacted; "dynamic" grows up to the cap and is compacted
 
 # Optional: the host agent, T3 Code with Claude Code and Codex running as ROOT on this host (outside the containers)
 # for the admins: it comes back after reboots on its own, and the hub lists it (admins only) with its own Sign-ins
