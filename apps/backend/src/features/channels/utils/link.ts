@@ -2,7 +2,8 @@
 // companion's key, sends as jobs on its own outbound queue of each channel whose result it waits for, and the lookups a
 // RemoteTransport must answer at once through a worker thread it waits on.
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import {
   channels as api,
   Sent,
@@ -51,17 +52,47 @@ export class Service {
   }
 }
 
-// The lookups a sync call needs now: asked on a worker thread while this one waits (a few ms; nothing past 2.5 s).
+// The lookups a sync call needs now: asked on a worker thread while this one waits (a few ms; nothing past 2.5 s). A
+// worker that can't run is reported once and then answers nothing, at once. A missing file is seen before the first
+// wait; any other failure only after it, as its event reaches this thread when it is not blocked.
 export class SyncLookups {
   private worker: Worker | null = null;
+  private broken = false;
   private readonly service: Service;
+  private readonly log: Logger;
+  private readonly workerUrl: string;
 
-  constructor(service: Service) {
+  constructor(service: Service, log: Logger, workerUrl = new URL('lookup-worker.ts', import.meta.url).href) {
     this.service = service;
+    this.log = log;
+    this.workerUrl = workerUrl;
+  }
+
+  private fail(why: string): void {
+    if (this.broken) return;
+    this.broken = true;
+    this.log.error(`the lookup worker cannot run, lookups answer nothing until restart: ${why}`);
+  }
+
+  private start(): Worker | null {
+    if (!existsSync(fileURLToPath(this.workerUrl))) {
+      this.fail(`${this.workerUrl} is missing`);
+      return null;
+    }
+    const worker = new Worker(new URL(this.workerUrl, import.meta.url));
+    worker.addEventListener('error', (event) => {
+      if (this.worker === worker) this.fail(event.message);
+    });
+    worker.addEventListener('close', () => {
+      if (this.worker === worker) this.fail('it closed');
+    });
+    return worker;
   }
 
   ask(channel: string, calls: LookupCall[]): Lookup[] {
-    this.worker ??= new Worker(new URL('lookup-worker.ts', import.meta.url).href);
+    if (this.broken) return [];
+    this.worker ??= this.start();
+    if (!this.worker) return [];
     this.worker.unref();
     const sab = new SharedArrayBuffer(8 + LOOKUP_BYTES);
     const flag = new Int32Array(sab, 0, 2);
@@ -78,8 +109,9 @@ export class SyncLookups {
   }
 
   close(): void {
-    this.worker?.terminate();
-    this.worker = null;
+    const worker = this.worker;
+    this.worker = null; // its close event is then no failure
+    worker?.terminate();
   }
 }
 

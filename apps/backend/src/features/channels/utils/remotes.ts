@@ -38,7 +38,7 @@ function serviceLink(channel: string): ChannelLink {
   const config = side();
   const service = new Service(config.CHANNELS_URL, config.CHANNELS_KEY);
   outbox ??= new Outbox(channelsQueue(), config.ID);
-  lookups ??= new SyncLookups(service);
+  lookups ??= new SyncLookups(service, config.log);
   return new ServiceLink({ channel, service, outbox, lookups, log: config.log });
 }
 

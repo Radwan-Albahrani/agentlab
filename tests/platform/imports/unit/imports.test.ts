@@ -40,6 +40,39 @@ test('relative imports are followed, in every form, once each, and a cycle ends'
   ]);
 });
 
+test("a file a module starts by new URL('<path>', import.meta.url) is reached, a computed or missing one is not", () => {
+  const root = tree({
+    'apps/a/src/main.ts': [
+      `const w = new Worker(new URL('worker.ts', import.meta.url).href);`,
+      `const x = new Worker(new URL("./sub/other.ts", import.meta.url));`,
+      `const y = new Worker(new URL('../shared.ts', import.meta.url).href);`,
+      `const z = new URL(\`./\${name}.ts\`, import.meta.url);`,
+      `const m = new URL('missing.ts', import.meta.url);`,
+      `const e = new URL('./unused.ts', 'https://example.com');`,
+    ].join('\n'),
+    'apps/a/src/worker.ts': `import './dep.ts';`,
+    'apps/a/src/dep.ts': 'export const d = 1;',
+    'apps/a/src/sub/other.ts': 'export const o = 1;',
+    'apps/a/shared.ts': 'export const s = 1;',
+    'apps/a/src/unused.ts': 'export const u = 1;',
+  });
+  expect(importedFiles(root, ['apps/a/src/main.ts'])).toEqual([
+    'apps/a/shared.ts',
+    'apps/a/src/dep.ts',
+    'apps/a/src/main.ts',
+    'apps/a/src/sub/other.ts',
+    'apps/a/src/worker.ts',
+  ]);
+});
+
+test('every file the repo starts by new URL is reached from the file that starts it', () => {
+  const src = 'apps/backend/src';
+  expect(importedFiles(REPO, [`${src}/features/channels/utils/link.ts`])).toContain(
+    `${src}/features/channels/utils/lookup-worker.ts`,
+  );
+  expect(importedFiles(REPO, ['apps/agentctl/src/utils/steps.ts'])).toContain('apps/agentctl/src/utils/spinner.ts');
+});
+
 test('a type-only import adds nothing, a data file is hashed and not read as code', () => {
   const root = tree({
     'apps/a/src/main.ts': `import type { T } from './types.ts';\nimport data from './data.json' with { type: 'json' };`,

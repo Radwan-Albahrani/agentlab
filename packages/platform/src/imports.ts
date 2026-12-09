@@ -1,4 +1,5 @@
-// The files a program reaches through its imports: what a bundle is made of, what `apply` can run, and what a service's
+// The files a program reaches through its imports and its `new URL('./file', import.meta.url)` references (a worker it
+// starts): what a bundle is made of, what `apply` can run, and what a service's
 // code key and the companion template are made from. Relative imports, the root's `#` imports and workspace packages
 // (where Bun resolves them, else the whole member) are followed; third-party packages are not, the lock stands for them.
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
@@ -9,6 +10,8 @@ import { workspaceMembers } from './workspace.ts';
 
 const SOURCE = /\.(ts|tsx|js|mjs)$/;
 const BUILTIN = new Set(builtinModules);
+// A file a module names by a relative path from itself: `new Worker(new URL('worker.ts', import.meta.url))`.
+const URL_REFERENCE = /new\s+URL\(\s*(['"])([^'"`$]+)\1\s*,\s*import\.meta\.url\s*\)/g;
 
 // Every file under `dir` (relative to `root`), for a package that can't be resolved to the files it was imported by.
 function filesUnder(root: string, dir: string): string[] {
@@ -67,6 +70,10 @@ export function importGraph(root: string): ImportGraph {
     if (!SOURCE.test(file) || !isFile(file)) return out; // a file that is not there (a partial release) reaches nothing
     const text = readFileSync(join(top, file), 'utf8');
     const scan = file.endsWith('x') ? tsx : ts;
+    for (const [, , path = ''] of text.matchAll(URL_REFERENCE)) {
+      const target = relative(top, resolve(top, dirname(file), path));
+      if (isFile(target)) out.files.push(target);
+    }
     for (const { path } of scan.scanImports(text)) {
       const third = packageOf(path);
       if (third) out.packages.push(third);
