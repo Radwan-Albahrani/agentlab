@@ -124,6 +124,28 @@ export async function taggedInThread(ev: Json): Promise<void> {
   }
 }
 
+const HEAD_TRIES = 3;
+const HEAD_WAIT_MS = 1000;
+
+// The first line of a task run in a DM with the companion because it can't post where it was tagged: it names that
+// place. A refusal is tried again; one that stays is logged and shown in the hub, never silent.
+async function postFrom(dm: string, where: string, asked: string): Promise<string | null> {
+  const s = slack();
+  for (let attempt = 1; ; attempt++) {
+    const head = await s.post(dm, null, `From your ${where}: ${firstSentence(asked, 120)}`, {
+      md: `:inbox_tray: **From your ${where}**\n${quote(asked)}`,
+      note: "I can't post there, so I'm working on it here. Reply in this thread to steer it.",
+    });
+    if (head) return head;
+    if (attempt >= HEAD_TRIES) break;
+    await Bun.sleep(HEAD_WAIT_MS * attempt);
+  }
+  const why = s.lastError() || 'no reason given';
+  log.error(`a tag in your ${where} was not taken up: ${why}`);
+  COMP.event('failed', `A tag in your ${where} was not taken up`, { detail: why, ok: false });
+  return null;
+}
+
 // The owner tagged @companion in one of their DMs: errand, or a task run in the owner's DM with the companion.
 export async function taggedInDm(ev: Json): Promise<void> {
   const text = str(ev['text']);
@@ -136,10 +158,7 @@ export async function taggedInDm(ev: Json): Promise<void> {
   const who = c['user'] ? s.name(str(c['user'])) : str(c['name']) || (Object.keys(c).length ? 'a group' : 'someone');
   const asked = s.ask(text).trim();
   const dm = s.dmOwner();
-  const head = await s.post(dm, null, `From your DM with ${who}: ${firstSentence(asked, 120)}`, {
-    md: `:inbox_tray: **From your DM with ${who}**\n${quote(asked)}`,
-    note: 'Working on it here. Reply in this thread to steer it.',
-  });
+  const head = await postFrom(dm, `DM with ${who}`, asked);
   if (head) {
     log.info('tag with instructions in a DM', str(ev['channel']), '-> task');
     await tasks.start(dm, head, head, text, [`their Slack DM with ${who}`, read(msgs)]);
@@ -187,10 +206,7 @@ export async function guestTagged(ev: Json): Promise<void> {
   else where = `#${str(c['name'])}`;
   const asked = s.ask(str(ev['text'])).trim();
   const dm = await s.openDm(user);
-  const head = await s.post(dm, null, `From your ${where}: ${firstSentence(asked, 120)}`, {
-    md: `:inbox_tray: **From your ${where}**\n${quote(asked)}`,
-    note: 'Working on it here. Reply in this thread to steer it.',
-  });
+  const head = await postFrom(dm, where, asked);
   if (head) {
     log.info('guest tag where the bot is not', str(ev['channel']), '->', dm);
     await tasks.start(dm, head, head, str(ev['text']), [`${s.name(user)}'s Slack ${where}`, read(msgs)], user);

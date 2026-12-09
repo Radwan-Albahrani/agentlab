@@ -5,8 +5,13 @@
 //   bun test --isolate ./tests/companion/app/integration/.remote
 import './channels.ts';
 import '../../../../support/companion/env.ts';
-import { afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import type { Message } from '@agentlab/platform/chat';
 import type { ChannelLink, RemoteTransport } from '@agentlab/platform/chat/remote';
+import * as requests from '#backend/src/companion/requests.ts';
+import * as routing from '#backend/src/companion/routing.ts';
+import { settled } from '#backend/src/companion/later.ts';
+import * as tasks from '#backend/src/companion/tasks.ts';
 import type { Directory, Inbound, Lookup, LookupCall, Policy, Query, Send, Sent } from '@agentlab/core/channels';
 import { chat, remotes as channels, slackOrNull } from '#backend/src/features/channels/index.ts';
 import * as config from '#backend/src/entry/companion/config.ts';
@@ -57,18 +62,21 @@ class Scripted implements ChannelLink {
   readonly sends: Send[] = [];
   readonly policies: Policy[] = [];
   dir: Directory;
+  slackReads: (q: Extract<Query, { op: 'slackApi' }>) => unknown = () => null; // Slack's answer to a raw read
+  posted: (send: Send) => Sent | null = () => null; // a scripted answer to a send (else it is sent)
 
   constructor(dir: Directory) {
     this.dir = dir;
   }
 
   query(q: Query): Promise<{ result: unknown; lookups: Lookup[] }> {
-    return Promise.resolve({ result: q.op === 'directory' ? this.dir : null, lookups: [] });
+    const result = q.op === 'directory' ? this.dir : q.op === 'slackApi' ? this.slackReads(q) : null;
+    return Promise.resolve({ result, lookups: [] });
   }
 
   send(send: Send): Promise<Sent> {
     this.sends.push(send);
-    return Promise.resolve({ ts: `${this.sends.length}.0`, thread: null, refused: null });
+    return Promise.resolve(this.posted(send) ?? { ts: `${this.sends.length}.0`, thread: null, refused: null });
   }
 
   sendLater(send: Send): void {
@@ -145,6 +153,101 @@ describe('keys: what Leafy stored keeps its key', () => {
 
   test('the Slack-only features run on its own Slack, through the channel', () => {
     expect(slackOrNull()).not.toBeNull();
+  });
+});
+
+describe("the owner's tag in a DM it is not in", () => {
+  const SLACK_LINK = links['leafy-slack'];
+  const ASK = '<@B_LEAFY> take this over. Add the export button and open a PR';
+  const asked: Message = {
+    channel: 'D_COLLEAGUE',
+    ts: '200.2',
+    thread: '200.1',
+    user: OWNER_SLACK,
+    text: 'take this over. Add the export button and open a PR',
+    raw_text: ASK,
+    files: [],
+    mentioned: true,
+    dm: true,
+    bot: false,
+    native: {
+      channel: 'D_COLLEAGUE',
+      channel_type: 'im',
+      ts: '200.2',
+      thread_ts: '200.1',
+      user: OWNER_SLACK,
+      text: ASK,
+    },
+  };
+  let started: Parameters<typeof tasks.start>[] = [];
+
+  beforeEach(() => {
+    requests.known.clear();
+    started = [];
+    SLACK_LINK.sends.length = 0;
+    SLACK_LINK.slackReads = (q) => {
+      if (q.method === 'conversations.history' && !q.owner) return { ok: false, error: 'channel_not_found' };
+      if (q.method === 'conversations.replies')
+        return { ok: true, messages: [{ user: 'U_COLLEAGUE', ts: '200.1', text: 'a bug' }] };
+      if (q.method === 'users.info') return { ok: true, user: { id: 'U_COLLEAGUE', real_name: 'Colin' } };
+      if (q.method === 'conversations.info') return { ok: true, channel: { is_im: true, user: 'U_COLLEAGUE' } };
+      return null;
+    };
+    spyOn(tasks, 'start').mockImplementation((...args) => {
+      started.push(args);
+      return Promise.resolve();
+    });
+    spyOn(Bun, 'sleep').mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    SLACK_LINK.slackReads = () => null;
+    SLACK_LINK.posted = () => null;
+  });
+
+  test("the Slack-only features know the bot and the owner's DM with it from the channel", () => {
+    expect(slackOrNull()?.botUser()).toBe('B_LEAFY');
+    expect(slackOrNull()?.dmOwner()).toBe('D_OWNER');
+  });
+
+  test("it takes the task and says in the owner's DM with it where it was called", async () => {
+    await routing.route(asked);
+    await settled();
+    const post = SLACK_LINK.sends.find((s) => s.op === 'slackApi' && s.method === 'chat.postMessage');
+    expect(post).toMatchObject({ conversation: 'D_OWNER', args: { channel: 'D_OWNER' } });
+    expect(JSON.stringify(post)).toContain('From your DM with');
+    expect(started).toHaveLength(1);
+    expect(started[0]?.[0]).toBe('D_OWNER');
+    expect(started[0]?.[4]?.[0]).toContain('Slack DM with');
+    expect(started[0]?.[4]?.[1]).toHaveLength(1); // the thread it was asked in, read with the owner's token
+  });
+
+  test('a refused first line is tried again and the task still starts', async () => {
+    let tries = 0;
+    SLACK_LINK.posted = () =>
+      ++tries < 3 ? { ts: null, thread: null, refused: null, answer: { ok: false, error: 'ratelimited' } } : null;
+    await routing.route(asked);
+    await settled();
+    expect(tries).toBe(3);
+    expect(started).toHaveLength(1);
+  });
+
+  test("a first line Slack keeps refusing is recorded as failed with Slack's reason, never dropped silently", async () => {
+    SLACK_LINK.posted = () => ({
+      ts: null,
+      thread: null,
+      refused: null,
+      answer: { ok: false, error: 'channel_not_found' },
+    });
+    const event = spyOn(config.COMP, 'event');
+    await routing.route(asked);
+    await settled();
+    expect(started).toEqual([]);
+    expect(event).toHaveBeenCalledWith(
+      'failed',
+      expect.stringContaining('was not taken up'),
+      expect.objectContaining({ detail: 'channel_not_found', ok: false }),
+    );
   });
 });
 

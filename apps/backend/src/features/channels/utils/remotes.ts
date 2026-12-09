@@ -93,6 +93,7 @@ export async function connected(): Promise<void> {
     const it: SlackTransport = remoteSlack(
       ctx,
       { prefix, link: remote.link, spool: side().SPOOL },
+      { botUser: () => remote.t.down(remote.t.botUser()), dmOwner: () => remote.t.dmOwner() },
       remote.t.ACTS_AS_OWNER,
     );
     useSlack(it);
