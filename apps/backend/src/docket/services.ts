@@ -1,25 +1,107 @@
 // The features' services over the service's base, and the Ctx the rest of the service works with.
 import { Effect, Layer } from 'effect';
-import type { Ctx } from '../entry/docket/ctx.ts';
+import { DocketCtx, type Above, type Ctx } from '../entry/docket/ctx.ts';
 import { Docket, type DocketBase } from '../entry/docket/base.ts';
+import { BoardsService } from '../features/boards/index.ts';
+import { CommentsService, commentsOf } from '../features/comments/index.ts';
 import { CompanionViewService } from '../features/companions/index.ts';
-import { MentionsRepository } from '../features/mentions/docket/index.ts';
+import { FilesRepository, FilesService, type FileStore } from '../features/files/index.ts';
+import { BoardReadService, IssueReadService, IssuesService, keepKeys, moveOrphaned } from '../features/issues/index.ts';
+import type { LinearDeps } from '../features/linear-sync/index.ts';
+import { MentionsRepository, askCompanion, mentionsOf } from '../features/mentions/docket/index.ts';
 import { People } from '../features/people/index.ts';
-import { Runs } from '../features/runs/docket/index.ts';
+import {
+  Runs,
+  archived,
+  assigned,
+  closed,
+  isRunning,
+  moved,
+  pickUp,
+  pushLinear,
+  resumeOf,
+  runOf,
+  runsOf,
+  slotsAhead,
+  startWhy,
+  stopRun,
+  textOf,
+  unblocked,
+  waitingOnAll,
+  waitsOn,
+} from '../features/runs/docket/index.ts';
+import { addNotice, followers, tellClosed } from './inbox.ts';
+
+const above: Above = {
+  addNotice,
+  askCompanion,
+  archived,
+  assigned,
+  closed,
+  commentsOf,
+  followers,
+  isRunning,
+  keepKeys,
+  mentionsOf,
+  moved,
+  moveOrphaned,
+  pickUp,
+  pushLinear,
+  resumeOf,
+  runOf,
+  runsOf,
+  slotsAhead,
+  startWhy,
+  stopRun,
+  tellClosed,
+  textOf,
+  unblocked,
+  waitingOnAll,
+  waitsOn,
+};
+
+// The issues read boards, so one layer makes both.
+const boardsAndIssues = IssuesService.layer.pipe(Layer.provideMerge(BoardsService.layer));
 
 export const featuresOf = (base: DocketBase) =>
-  Layer.mergeAll(People.layer, CompanionViewService.layer, Runs.layer, MentionsRepository.layer).pipe(
-    Layer.provideMerge(Layer.succeed(Docket, base)),
-  );
+  Layer.mergeAll(
+    People.layer,
+    CompanionViewService.layer,
+    Runs.layer,
+    MentionsRepository.layer,
+    CommentsService.layer,
+    boardsAndIssues,
+  ).pipe(Layer.provideMerge(Layer.succeed(Docket, base)));
 
-export const contextOf: Effect.Effect<Ctx, never, Docket | People | CompanionViewService | Runs | MentionsRepository> =
-  Effect.gen(function* context() {
-    const base = yield* Docket;
-    return {
-      ...base,
-      people: yield* People,
-      companions: yield* CompanionViewService,
-      runs: yield* Runs,
-      mentions: yield* MentionsRepository,
-    };
-  });
+type Services =
+  Docket | People | CompanionViewService | Runs | MentionsRepository | BoardsService | IssuesService | CommentsService;
+
+export const contextOf: Effect.Effect<Ctx, never, Services> = Effect.gen(function* context() {
+  const base = yield* Docket;
+  return {
+    ...base,
+    above,
+    people: yield* People,
+    companions: yield* CompanionViewService,
+    boards: yield* BoardsService,
+    issues: yield* IssuesService,
+    comments: yield* CommentsService,
+    runs: yield* Runs,
+    mentions: yield* MentionsRepository,
+  };
+});
+
+// The Ctx as a service, for the features that work with every part of the service.
+export const ctxLayer = Layer.effect(DocketCtx, contextOf);
+
+// The services that read the Ctx whole (the board and issue views) or keep files, made over it for one app's routes.
+export function viewsOf(ctx: Ctx, store: FileStore, linear: LinearDeps) {
+  const layer = Layer.mergeAll(
+    BoardReadService.layer,
+    IssueReadService.layer,
+    FilesService.layer(linear).pipe(Layer.provide(FilesRepository.layer(store))),
+  ).pipe(Layer.provide(Layer.mergeAll(Layer.succeed(DocketCtx, ctx), Layer.succeed(Docket, ctx))));
+  return Effect.runSync(
+    Effect.all({ boards: BoardReadService, issues: IssueReadService, files: FilesService }).pipe(Effect.provide(layer)),
+  );
+}

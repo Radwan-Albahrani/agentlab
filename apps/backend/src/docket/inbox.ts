@@ -4,12 +4,19 @@
 import { and, count, desc, eq, gte, inArray, ne, type SQL } from 'drizzle-orm';
 import { NOTICES_SHOWN, NOTICES_SHOWN_DAYS, type docket, type Notice, type NoticeActor } from '@agentlab/core/docket';
 import type { Output } from '@agentlab/core';
-import type { BoardRow, IssueRow } from './access.ts';
-import { agentsOf, canRead } from './access.ts';
 import type { Ctx } from '../entry/docket/ctx.ts';
-import { boardById, issueById } from './db/rows.ts';
-import { boards, comments, issueLinear, issues, notices, subscribers } from './db/schema.ts';
-import { keyOf, nameOf } from './history.ts';
+import { agentsOf, boards, canRead, type BoardRow } from '../features/boards/index.ts';
+import { comments } from '../features/comments/index.ts';
+import { notices } from '../features/inbox/index.ts';
+import {
+  identifier,
+  issueLinear,
+  issues,
+  keyOf,
+  nameOf,
+  subscribers,
+  type IssueRow,
+} from '../features/issues/index.ts';
 import { isClosedType, RUNNING, stuckQueued, type Actor } from '@agentlab/core/docket-model';
 
 type Needs = Output<typeof docket.needs>;
@@ -17,14 +24,6 @@ const DAY_MS = 86_400_000;
 const EXCERPT = 160; // characters of a comment a notice carries
 
 export type NoticeKind = 'mention' | 'reply' | 'assigned' | 'ask' | 'invite' | 'status';
-
-// An issue's key: Linear's (ENG-5514) when it is synced, else the board's key and its number (ENG-73). Both find it.
-export function identifier(
-  board: BoardRow | { key: string },
-  issue: { number: number; linearKey?: string | null },
-): string {
-  return issue.linearKey || `${board.key}-${issue.number}`;
-}
 
 // Whether the issue still asks its agent's owner: a start waiting for their OK, or its running run's ask.
 function stillAsks(ctx: Ctx, issue: string): boolean {
@@ -138,9 +137,9 @@ export function excerptOf(body: string): string {
 }
 
 function noticeView(ctx: Ctx, n: typeof notices.$inferSelect): Notice {
-  const issue = n.issue ? issueById(ctx.db, n.issue) : undefined;
+  const issue = n.issue ? ctx.issues.byId(n.issue) : undefined;
   const boardId = issue?.board ?? n.board;
-  const board = boardId ? boardById(ctx.db, boardId) : undefined;
+  const board = boardId ? ctx.boards.byId(boardId) : undefined;
   const said = n.comment ? ctx.db.select().from(comments).where(eq(comments.id, n.comment)).get() : undefined;
   return {
     id: n.id,

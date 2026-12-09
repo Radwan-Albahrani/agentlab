@@ -8,38 +8,37 @@ import type { FastifyInstance } from 'fastify';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { boardFor } from '#backend/src/docket/access.ts';
 import { buildApp } from '#backend/src/docket/app.ts';
+import { inbox } from '#backend/src/docket/inbox.ts';
 import {
+  boardFor,
+  boards,
   createBoard,
+  grants,
   invite,
+  invites,
+  labels,
+  members,
   setGrant,
   setMember,
   setPipeline,
-  statusesOf,
+  statuses,
   type StatusRow,
 } from '#backend/src/features/boards/index.ts';
-import { comment, react } from '#backend/src/docket/comments.ts';
+import { comment, comments, reactions, react } from '#backend/src/features/comments/index.ts';
+import { FileStore } from '#backend/src/features/files/index.ts';
+import { notices } from '#backend/src/features/inbox/index.ts';
 import {
-  boards,
-  comments,
-  grants,
+  createIssue,
   history,
-  invites,
   issues,
-  labels,
-  members,
-  notices,
-  reactions,
+  moveIssue,
+  moveIssues,
+  relate,
   relations,
-  runView,
-  statuses,
   subscribers,
-} from '#backend/src/docket/db/schema.ts';
-import { FileStore } from '#backend/src/docket/files.ts';
-import { inbox } from '#backend/src/docket/inbox.ts';
-import { createIssue, findIssue, moveIssue, relate } from '#backend/src/features/issues/index.ts';
-import { moveIssues } from '#backend/src/docket/move.ts';
+} from '#backend/src/features/issues/index.ts';
+import { runView } from '#backend/src/features/runs/docket/index.ts';
 import { ADA, OMAR, SARA, person, teamBoard, world, type World } from '../../support/docket/helpers.ts';
 
 const KEY = new Uint8Array(32).fill(7);
@@ -120,7 +119,7 @@ describe('deleting a board', () => {
     setGrant(w.ctx, person(OMAR), board.id, 'omar', 'work');
     await invite(w.ctx, board, 'guest@example.com', SARA);
     const running = await createIssue(w.ctx, person(OMAR), board, { title: 'Fix login', assignee: OMARS });
-    await moveIssue(w.ctx, person(OMAR), running.id, ready(statusesOf(w.ctx, board.id)));
+    await moveIssue(w.ctx, person(OMAR), running.id, ready(w.ctx.boards.statuses(board.id)));
     const runId = w.ctx.runs.idsOf(running.id, 1)[0] ?? '';
     expect(runId).not.toBe('');
     const said = await comment(w.ctx, person(SARA), running.id, 'Looks right @omar');
@@ -176,7 +175,7 @@ describe('deleting a board', () => {
     expect(boardFor(w.ctx, person(SARA), 'OPS', 'owner').id).toBe(other.id);
     expect(readdirSync(files).sort()).toEqual([keptId, `${keptId}.json`]);
     expect(existsSync(join(secrets, 'linear', `${board.id}.key`))).toBe(false);
-    expect(findIssue(w.ctx, 'ENG-1')).toBeUndefined();
+    expect(w.ctx.issues.find('ENG-1')).toBeUndefined();
   });
 
   test('a notice follows its issue to another board: kept when the old board goes, gone with the new one', async () => {

@@ -7,8 +7,8 @@ import {
   NetworkLinearError,
   RatelimitedLinearError,
 } from '@linear/sdk';
-import { githubPr, prOf } from '../../../docket/utils/pr.ts';
-import type { LinearPerson, LinearRef } from '../../../docket/db/schema.ts';
+import type { LinearPerson } from '../../boards/index.ts';
+import { githubPr, prOf, type LinearRef } from '../../issues/index.ts';
 import type { LinearHistoryRow, LinearIssue, LinearStateChange } from '../linear.client.ts';
 
 const REF = 'id identifier title url state { name type }';

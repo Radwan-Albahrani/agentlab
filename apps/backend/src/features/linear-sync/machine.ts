@@ -2,7 +2,7 @@
 // error as its push ends. `rev` counts the changes waiting to go: a push settles only the revision it read, so an edit
 // made during a push keeps the issue pending and its own push goes next.
 import { assign, setup, transition } from 'xstate';
-import { nextRev } from '../../docket/db/linear.ts';
+import { nextRev } from '../issues/index.ts';
 
 export type SyncState = 'ok' | 'pending' | 'error';
 

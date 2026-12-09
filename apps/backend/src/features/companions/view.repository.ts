@@ -2,7 +2,7 @@
 // companions: the Docket service's view of what the agent keeps.
 import { and, eq, inArray } from 'drizzle-orm';
 import { Effect, Context, Layer } from 'effect';
-import { agents, companions } from '../../docket/db/schema.ts';
+import { agents, companions } from './view.schema.ts';
 import { Docket } from '../../entry/docket/base.ts';
 
 export type AgentRow = typeof agents.$inferSelect;

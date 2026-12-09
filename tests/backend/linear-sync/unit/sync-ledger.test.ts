@@ -3,10 +3,17 @@
 import { describe, expect, test } from 'bun:test';
 import { moveSync } from '#backend/src/features/linear-sync/machine.ts';
 import { endPush } from '#backend/src/features/linear-sync/utils/store.ts';
-import { isOurs, lastPush, markPending, recordPush, revisionOf, saveLink } from '#backend/src/docket/db/linear.ts';
-import { linearPushes } from '#backend/src/docket/db/schema.ts';
+import {
+  createIssue,
+  isOurs,
+  lastPush,
+  linearPushes,
+  markPending,
+  recordPush,
+  revisionOf,
+  saveLink,
+} from '#backend/src/features/issues/index.ts';
 import { SARA, person, teamBoard, world } from '../../support/docket/helpers.ts';
-import { createIssue, get } from '#backend/src/features/issues/index.ts';
 
 describe('the sync machine', () => {
   test('a change makes it pending with a new revision; only the push that read the latest revision settles it', () => {
@@ -43,9 +50,9 @@ describe('the ledger of what Docket pushed', () => {
     const read = revisionOf(w.ctx.db, issue.id);
     markPending(w.ctx.db, issue.id); // an edit while the push is on its way
     endPush(w.ctx.db, issue.id, read, { ok: true });
-    expect(get(w.ctx, issue.id).linearSync.state).toBe('pending');
+    expect(w.ctx.issues.get(issue.id).linearSync.state).toBe('pending');
     endPush(w.ctx.db, issue.id, revisionOf(w.ctx.db, issue.id), { ok: true });
-    expect(get(w.ctx, issue.id).linearSync.state).toBe('ok');
+    expect(w.ctx.issues.get(issue.id).linearSync.state).toBe('ok');
   });
 
   test('a change no newer than the last value pushed is ours; a newer one is not; each field has its own', async () => {

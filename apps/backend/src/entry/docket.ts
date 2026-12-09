@@ -11,7 +11,7 @@ import { buildApp, workers } from '../docket/app.ts';
 import { openDb } from './docket/db.ts';
 import { orphans } from '../utils/database.ts';
 import { readEnv, trustOf } from './docket/env.ts';
-import { FileStore } from '../docket/files.ts';
+import { FileStore } from '../features/files/index.ts';
 import { bullJobs, docketQueue, promoteFor, startWorker } from './docket/queue.ts';
 import { AgentLinks } from '../features/agent-link/index.ts';
 import { LinearSyncService, sdkLinear } from '../features/linear-sync/index.ts';

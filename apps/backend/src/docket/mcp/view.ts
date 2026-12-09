@@ -1,15 +1,20 @@
 // How the Docket MCP tools show issues to a model: compact JSON with empty fields left out, times as ISO minutes,
 // people by name and handle (never an email), and only what the calling agent may read.
 import { and, eq } from 'drizzle-orm';
-import { assignedTo, boardOf, canRead, whoKey, type AgentWho, type BoardRow, type IssueRow } from '../access.ts';
-import { projectsOf, statusById } from '../../features/boards/index.ts';
-import { commentsOf } from '../comments.ts';
 import { hubLink, type Ctx } from '../../entry/docket/ctx.ts';
-import { issueById, issuesWhere } from '../db/rows.ts';
-import { issues } from '../db/schema.ts';
-import { actorName, historyOf, nameOf } from '../history.ts';
-import { followers, identifier } from '../inbox.ts';
-import { linkRows, refView, relationsOf } from '../../features/issues/index.ts';
+import { assignedTo, boardOf, canRead, whoKey, type AgentWho, type BoardRow } from '../../features/boards/index.ts';
+import { commentsOf } from '../../features/comments/index.ts';
+import {
+  actorName,
+  historyOf,
+  identifier,
+  issues,
+  nameOf,
+  refView,
+  relationsOf,
+  type IssueRow,
+} from '../../features/issues/index.ts';
+import { followers } from '../inbox.ts';
 import { closed, runOf, startWhy, waitingOn } from '../../features/runs/docket/index.ts';
 
 export const PRIORITY_NAMES = ['none', 'urgent', 'high', 'medium', 'low'] as const;
@@ -32,7 +37,7 @@ export function when(ms: number): string {
 }
 
 function fetchIssue(ctx: Ctx, id: string): IssueRow | undefined {
-  return id ? issueById(ctx.db, id) : undefined;
+  return id ? ctx.issues.byId(id) : undefined;
 }
 
 export function assigneeView(ctx: Ctx, issue: IssueRow): Out | null {
@@ -72,7 +77,7 @@ function readable(ctx: Ctx, who: AgentWho, id: string): boolean {
 // One issue in a line's worth of fields: what list tools return.
 export function brief(ctx: Ctx, who: AgentWho, issue: IssueRow): Out {
   const board = boardOf(ctx, issue);
-  const status = statusById(ctx, board.id, issue.status);
+  const status = ctx.boards.status(board.id, issue.status);
   const parent = fetchIssue(ctx, issue.parent);
   const run = runOf(ctx, issue);
   return tidy({
@@ -86,7 +91,7 @@ export function brief(ctx: Ctx, who: AgentWho, issue: IssueRow): Out {
     assignee: assigneeView(ctx, issue),
     mine: assignedTo(issue, who.agent),
     labels: issue.labels,
-    project: projectsOf(ctx, board.id).find((p) => p.id === issue.project)?.name ?? '',
+    project: ctx.boards.projects(board.id).find((p) => p.id === issue.project)?.name ?? '',
     cycle: issue.cycle ? issue.cycle.name || `Cycle ${issue.cycle.number}` : '',
     estimate: issue.estimate,
     due: issue.due,
@@ -204,7 +209,7 @@ function said(h: { kind: string; from: string; to: string; detail: string }): st
 }
 
 export function activity(ctx: Ctx, issue: IssueRow, limit: number): Out[] {
-  const projects = new Map(projectsOf(ctx, issue.board).map((p) => [p.id, p.name]));
+  const projects = new Map(ctx.boards.projects(issue.board).map((p) => [p.id, p.name]));
   // people by name, projects by name, as the hub shows them
   const shown = (value: string, field: string) =>
     /^[^@\s]+@[^@\s]+$/.test(value)
@@ -224,7 +229,7 @@ export function activity(ctx: Ctx, issue: IssueRow, limit: number): Out[] {
 
 function linksOut(ctx: Ctx, issue: IssueRow): Out[] {
   const run = runOf(ctx, issue);
-  const out = linkRows(ctx, issue.id).map((l) =>
+  const out = (ctx.issues.linksOf([issue.id]).get(issue.id) ?? []).map((l) =>
     tidy({
       id: l.id,
       title: l.title,
@@ -250,11 +255,12 @@ export interface WholeOpts {
 
 // The whole issue in one answer: what get_issue returns.
 export function whole(ctx: Ctx, who: AgentWho, issue: IssueRow, board: BoardRow, opts: WholeOpts): Out {
-  const kids = issuesWhere(ctx.db, and(eq(issues.parent, issue.id), eq(issues.archived, false)))
+  const kids = ctx.issues
+    .where(and(eq(issues.parent, issue.id), eq(issues.archived, false)))
     .filter((k) => canRead(ctx, who, k))
     .sort((a, b) => a.number - b.number);
   const run = runOf(ctx, issue);
-  const project = projectsOf(ctx, board.id).find((p) => p.id === issue.project);
+  const project = ctx.boards.projects(board.id).find((p) => p.id === issue.project);
   const said = threads(ctx, who, issue.id, opts.comments);
   const parentOk = issue.linearParent !== null || readable(ctx, who, issue.parent);
   const done = kids.filter((k) => closed(ctx, k)).length;

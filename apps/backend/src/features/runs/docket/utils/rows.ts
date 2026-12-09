@@ -1,7 +1,7 @@
 // A run as the rest of the service reads it (its pull request, ask, halt and wait as objects, or null) and as run_view
 // keeps it (a column each).
 import type { RunWait, ResumeTo, Stage, StopCause } from '@agentlab/core/docket-model';
-import type { runView, RunAsk, RunHalt, RunPr } from '../../../../docket/db/schema.ts';
+import type { runView, RunAsk, RunHalt, RunPr } from '../schema.ts';
 
 export type RunColumns = typeof runView.$inferSelect;
 

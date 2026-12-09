@@ -1,8 +1,9 @@
 // What the Linear sync does with an issue's sync state and with the boards it syncs: the machine moves the state, the
-// rows are db/linear.ts's.
+// rows are the boards' and the issues'.
 import { and, eq, lt } from 'drizzle-orm';
 import type { Writer } from '../../../utils/database.ts';
-import { boardLinear, boards, issueLinear } from '../../../docket/db/schema.ts';
+import { boardLinear, boards } from '../../boards/index.ts';
+import { issueLinear } from '../../issues/index.ts';
 import { moveSync, type SyncEvent } from '../machine.ts';
 
 // A push ended: the machine decides what it settles (only the revision it read).

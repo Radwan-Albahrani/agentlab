@@ -5,11 +5,9 @@ import { describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import { toDocket } from '@agentlab/core/docket-link';
 import type { Stage } from '@agentlab/core/docket-model';
-import { setPipeline, statusesOf } from '#backend/src/features/boards/index.ts';
-import { issues, relations } from '#backend/src/docket/db/schema.ts';
-import { createIssue, get, split } from '#backend/src/features/issues/index.ts';
+import { setPipeline } from '#backend/src/features/boards/index.ts';
+import { card, createIssue, issues, relations, split } from '#backend/src/features/issues/index.ts';
 import { report, resume, runOf } from '#backend/src/features/runs/docket/index.ts';
-import { card } from '#backend/src/docket/shown.ts';
 import { OMAR, SARA, person, refused, teamBoard, world } from '../../../support/docket/helpers.ts';
 
 const OMARS = { kind: 'agent', agent: 'omar' } as const;
@@ -18,12 +16,12 @@ async function running() {
   const w = world();
   const made = await teamBoard(w);
   const board = { ...made, pipeline: setPipeline(w.ctx, person(SARA), made.id, { repo: 'acme/app' }) };
-  const ready = statusesOf(w.ctx, board.id).find((s) => s.role === 'ready')?.id ?? '';
+  const ready = w.ctx.boards.statuses(board.id).find((s) => s.role === 'ready')?.id ?? '';
   const issue = await createIssue(w.ctx, person(OMAR), board, { title: 'Fix login', assignee: OMARS, status: ready });
-  const runId = runOf(w.ctx, get(w.ctx, issue.id))?.id ?? '';
+  const runId = runOf(w.ctx, w.ctx.issues.get(issue.id))?.id ?? '';
   const say = (seq: number, stage: Stage, extra = {}) =>
     report(w.ctx, 'omar', { runId, seq, stage, atMs: w.clock.now, detail: `#${seq}`, ...extra });
-  return { w, board, issue, runId, say, run: () => runOf(w.ctx, get(w.ctx, issue.id)) };
+  return { w, board, issue, runId, say, run: () => runOf(w.ctx, w.ctx.issues.get(issue.id)) };
 }
 
 describe("the agent's outbox", () => {
@@ -89,7 +87,7 @@ describe("the agent's outbox", () => {
       [issue.id, api],
       [api, tests],
     ]);
-    expect(card(w.ctx, get(w.ctx, tests), board, OMAR).waitingOn).toEqual(['ENG-2']);
+    expect(card(w.ctx, w.ctx.issues.get(tests), board, OMAR).waitingOn).toEqual(['ENG-2']);
     await refused(split(w.ctx, 'sara', { runId, parts }), 'No run');
   });
 
@@ -102,7 +100,7 @@ describe("the agent's outbox", () => {
       const { w, board, issue, say } = await running();
       await say(1, 'planning');
       await say(2, 'failed', { detail: 'it broke', resumable });
-      expect(await resume(w.ctx, person(OMAR), get(w.ctx, issue.id), board)).toBe(
+      expect(await resume(w.ctx, person(OMAR), w.ctx.issues.get(issue.id), board)).toBe(
         `Resumed: ${words}, in the chat that holds its plan.`,
       );
     }

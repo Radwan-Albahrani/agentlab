@@ -1,10 +1,8 @@
 // A call to an agent that gave up (every try failed, or the agent refused it for good): what it meant shows on its run,
 // so nothing waits on it unseen; a retry from the hub puts it back as it was before.
-import { ownerOf } from '../../../../docket/access.ts';
 import { DocketError, type Ctx } from '../../../../entry/docket/ctx.ts';
-import { issueById } from '../../../../docket/db/rows.ts';
-import { log } from '../../../../docket/history.ts';
-import { addNotice } from '../../../../docket/inbox.ts';
+import { ownerOf } from '../../../boards/index.ts';
+import { log } from '../../../issues/index.ts';
 import type { DispatchData } from '../../../../docket/jobs/defs.ts';
 import { isRunning } from './current.ts';
 import { boardRow } from './follow.ts';
@@ -15,7 +13,7 @@ export type RunCall = Exclude<DispatchData, { call: 'runMention' }>;
 // The last try failed. Nothing is written to the run: its request is refused, and the card shows it (a queued run waits
 // for its agent, a stop is stuck, an answer is asked again).
 export async function unreached(ctx: Ctx, d: RunCall, reason: string): Promise<void> {
-  const issue = issueById(ctx.db, d.issue);
+  const issue = ctx.issues.byId(d.issue);
   const why = reason.slice(0, 300);
   switch (d.call) {
     case 'startRun': {
@@ -28,7 +26,13 @@ export async function unreached(ctx: Ctx, d: RunCall, reason: string): Promise<v
       log(ctx, d.issue, 'unreached', 'pipeline', '', '', `Your answer didn’t get through (${why}): answer again.`);
       const owner = ownerOf(ctx, d.agent);
       if (issue && owner && isRunning(run) && run.ask) {
-        await addNotice(ctx, { person: owner, board: boardRow(ctx, issue.board), issue, kind: 'ask', by: 'pipeline' });
+        await ctx.above.addNotice(ctx, {
+          person: owner,
+          board: boardRow(ctx, issue.board),
+          issue,
+          kind: 'ask',
+          by: 'pipeline',
+        });
       }
       return;
     }

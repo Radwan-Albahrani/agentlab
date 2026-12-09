@@ -15,45 +15,41 @@ import {
 } from '@agentlab/core/docket-model';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
+import { DocketError, type Ctx } from '../../entry/docket/ctx.ts';
 import {
-  agentBoards,
   assignedTo,
   boardOf,
-  findBoard,
   issueLevel,
+  members,
   ownerOf,
-  roleOn,
   whoKey,
   type AgentWho,
   type BoardRow,
-  type IssueRow,
   type Level,
-} from '../access.ts';
-import { roleStatus, statusById, statusByRef, statusesOf, labelsOf, projectsOf } from '../../features/boards/index.ts';
-import { comment, react, resolveThread } from '../comments.ts';
-import { DocketError, type Ctx } from '../../entry/docket/ctx.ts';
-import { issuesWhere } from '../db/rows.ts';
-import { companions, issueLinear, issues, members } from '../db/schema.ts';
-import { actorName } from '../history.ts';
-import { identifier } from '../inbox.ts';
+} from '../../features/boards/index.ts';
+import { comment, react, resolveThread } from '../../features/comments/index.ts';
+import { docketCompanions } from '../../features/companions/index.ts';
 import {
+  actorName,
   addLink,
   applyEdit,
   applyMove,
+  countsOf,
   createIssue,
-  findIssue,
+  identifier,
   issueFor,
-  linkRows,
+  issueLinear,
+  issues,
   moveIssue,
+  moveIssues,
   relate,
   relationsOf,
   removeLink,
   unrelate,
   type Fields,
+  type IssueRow,
 } from '../../features/issues/index.ts';
-import { moveIssues } from '../move.ts';
 import { closed, isRunning, runOf, waitingOn } from '../../features/runs/docket/index.ts';
-import { countsOf } from '../shown.ts';
 import { PRIORITY_NAMES, activity, blockers, branchName, brief, threads, tidy, when, whole } from './view.ts';
 
 const ISSUE = z.string().describe('An identifier (ENG-12) or id');
@@ -135,7 +131,7 @@ function assigneeOf(ctx: Ctx, who: AgentWho, value: unknown): Assignee | null | 
   const someone = ctx.people.byHandle(ref);
   if (someone) return { kind: 'person', email: someone.email };
   if (ownerOf(ctx, ref)) return { kind: 'agent', agent: ref };
-  const companion = ctx.db.select().from(companions).where(eq(companions.handle, ref)).all();
+  const companion = ctx.db.select().from(docketCompanions).where(eq(docketCompanions.handle, ref)).all();
   if (companion.length === 1 && companion[0]) {
     return { kind: 'agent', agent: companion[0].agent, companion: companion[0].handle };
   }
@@ -154,7 +150,7 @@ function fieldsOf(ctx: Ctx, who: AgentWho, board: BoardRow, args: Args, issue: I
   if (typeof args['project'] === 'string') {
     const want = args['project'].trim().toLowerCase();
     out.project =
-      projectsOf(ctx, board.id).find((p) => p.name.toLowerCase() === want || p.id === want)?.id ?? args['project'];
+      ctx.boards.projects(board.id).find((p) => p.name.toLowerCase() === want || p.id === want)?.id ?? args['project'];
   }
   const assignee = assigneeOf(ctx, who, args['assignee']);
   if (assignee !== undefined) out.assignee = assignee;
@@ -172,15 +168,15 @@ function fieldsOf(ctx: Ctx, who: AgentWho, board: BoardRow, args: Args, issue: I
 
 // The issues the agent sees: every issue of its boards, and those assigned to it anywhere.
 function visible(ctx: Ctx, who: AgentWho): IssueRow[] {
-  const ids = new Set(agentBoards(ctx, who.agent).map((b) => b.board.id));
-  return issuesWhere(ctx.db, eq(issues.archived, false)).filter(
-    (i) => ids.has(i.board) || (assignedTo(i, who.agent) && issueLevel(ctx, who, i, boardOf(ctx, i))),
-  );
+  const ids = new Set(ctx.boards.agentBoards(who.agent).map((b) => b.board.id));
+  return ctx.issues
+    .where(eq(issues.archived, false))
+    .filter((i) => ids.has(i.board) || (assignedTo(i, who.agent) && issueLevel(ctx, who, i, boardOf(ctx, i))));
 }
 
 // The boards the agent knows: those it was given, and those of issues assigned to it (as far as those go).
 function knownBoards(ctx: Ctx, who: AgentWho): { board: BoardRow; level: Level; whole: boolean }[] {
-  const out = agentBoards(ctx, who.agent).map((b) => ({ ...b, whole: true }));
+  const out = ctx.boards.agentBoards(who.agent).map((b) => ({ ...b, whole: true }));
   for (const i of visible(ctx, who)) {
     const board = boardOf(ctx, i);
     const level = issueLevel(ctx, who, i, board);
@@ -197,7 +193,7 @@ function boardsArg(ctx: Ctx, who: AgentWho, args: Args): BoardRow[] {
   const known = knownBoards(ctx, who);
   const ref = str(args, 'board');
   if (!ref) return known.map((b) => b.board);
-  const board = findBoard(ctx, ref);
+  const board = ctx.boards.find(ref);
   const found = known.find((b) => b.board.id === board?.id);
   if (!found) throw new DocketError(`No board ${ref} that you can see: list_boards lists yours.`);
   return [found.board];
@@ -213,7 +209,7 @@ function perBoard(ctx: Ctx, who: AgentWho, args: Args, key: string, list: (b: Bo
 function workBoard(ctx: Ctx, who: AgentWho, ref: string): BoardRow {
   const mine = knownBoards(ctx, who).filter((b) => b.level === 'work');
   if (ref) {
-    const board = findBoard(ctx, ref);
+    const board = ctx.boards.find(ref);
     const found = mine.find((b) => b.board.id === board?.id);
     if (!found) throw new DocketError(`You can't add issues to ${ref}: list_boards lists your boards.`);
     return found.board;
@@ -231,13 +227,13 @@ function workBoard(ctx: Ctx, who: AgentWho, ref: string): BoardRow {
 async function newIssue(ctx: Ctx, who: AgentWho, args: Args, parent: IssueRow | null) {
   const board = parent ? boardOf(ctx, parent) : workBoard(ctx, who, str(args, 'board'));
   const status = str(args, 'status')
-    ? statusByRef(ctx, board.id, str(args, 'status'))
-    : roleStatus(ctx, board.id, 'backlog');
+    ? ctx.boards.statusByRef(board.id, str(args, 'status'))
+    : ctx.boards.roleStatus(board.id, 'backlog');
   if (!status) throw new DocketError(`No status ${str(args, 'status')}: list_statuses lists them.`);
   const fields = fieldsOf(ctx, who, board, { ...args, parent: undefined }, null);
   // unless it names someone (or 'none'), the issue is for the agent's owner, if they can be assigned on this board
   const owner = ownerOf(ctx, who.agent);
-  if (fields.assignee === undefined && owner && roleOn(ctx, board, owner)) {
+  if (fields.assignee === undefined && owner && ctx.boards.roleOn(board, owner)) {
     fields.assignee = { kind: 'person', email: owner };
   }
   // a board synced with Linear has every issue in Linear, so this one is made there too
@@ -301,7 +297,7 @@ const FILTERS = {
 
 function listIssues(ctx: Ctx, who: AgentWho, args: Args) {
   const query = str(args, 'query').toLowerCase();
-  const board = str(args, 'board') ? findBoard(ctx, str(args, 'board')) : undefined;
+  const board = str(args, 'board') ? ctx.boards.find(str(args, 'board')) : undefined;
   if (str(args, 'board') && !board) throw new DocketError(`No board ${str(args, 'board')}: list_boards lists yours.`);
   const wantStatus = str(args, 'status').toLowerCase();
   const label = str(args, 'label').toLowerCase();
@@ -314,14 +310,14 @@ function listIssues(ctx: Ctx, who: AgentWho, args: Args) {
   const today = new Date(ctx.now()).toISOString().slice(0, 10);
   const found = visible(ctx, who).filter((i) => {
     const b = boardOf(ctx, i);
-    const status = statusById(ctx, b.id, i.status);
+    const status = ctx.boards.status(b.id, i.status);
     if (board && b.id !== board.id) return false;
     if (wantStatus && status?.name.toLowerCase() !== wantStatus && status?.type !== wantStatus) return false;
     const shut = closed(ctx, i);
     if (args['closed'] === true ? !shut : shut && (args['closed'] === false || !wantStatus)) return false;
     if (label && !i.labels.some((l) => l.toLowerCase() === label)) return false;
     if (project) {
-      const p = projectsOf(ctx, b.id).find((x) => x.id === i.project);
+      const p = ctx.boards.projects(b.id).find((x) => x.id === i.project);
       if (!p || (p.name.toLowerCase() !== project && p.id !== project)) return false;
     }
     if (cycle) {
@@ -477,9 +473,9 @@ export const DEFS: Record<string, Def> = {
     input: z.object({ board: BOARD }),
     run: (ctx, who, args) =>
       perBoard(ctx, who, args, 'statuses', (b) =>
-        statusesOf(ctx, b.id).map((s) =>
-          tidy({ name: s.name, type: s.type, role: s.role, closed: isClosedType(s.type) }),
-        ),
+        ctx.boards
+          .statuses(b.id)
+          .map((s) => tidy({ name: s.name, type: s.type, role: s.role, closed: isClosedType(s.type) })),
       ),
   },
   list_labels: {
@@ -487,7 +483,7 @@ export const DEFS: Record<string, Def> = {
     description: 'A board’s labels.',
     needs: ['board_info'],
     input: z.object({ board: BOARD }),
-    run: (ctx, who, args) => perBoard(ctx, who, args, 'labels', (b) => labelsOf(ctx, b.id).map((l) => l.name)),
+    run: (ctx, who, args) => perBoard(ctx, who, args, 'labels', (b) => ctx.boards.labels(b.id).map((l) => l.name)),
   },
   list_projects: {
     title: 'List projects',
@@ -496,8 +492,8 @@ export const DEFS: Record<string, Def> = {
     input: z.object({ board: BOARD }),
     run: (ctx, who, args) =>
       perBoard(ctx, who, args, 'projects', (b) => {
-        const all = issuesWhere(ctx.db, and(eq(issues.board, b.id), eq(issues.archived, false)));
-        return projectsOf(ctx, b.id).map((p) => {
+        const all = ctx.issues.where(and(eq(issues.board, b.id), eq(issues.archived, false)));
+        return ctx.boards.projects(b.id).map((p) => {
           const its = all.filter((i) => i.project === p.id);
           const done = its.filter((i) => closed(ctx, i)).length;
           return tidy({
@@ -519,7 +515,7 @@ export const DEFS: Record<string, Def> = {
       perBoard(ctx, who, args, 'cycles', (b) => {
         const today = new Date(ctx.now()).toISOString().slice(0, 10);
         const seen = new Map<string, { cycle: NonNullable<IssueRow['cycle']>; open: number; closed: number }>();
-        for (const i of issuesWhere(ctx.db, eq(issues.board, b.id))) {
+        for (const i of ctx.issues.where(eq(issues.board, b.id))) {
           if (!i.cycle || i.archived) continue;
           const row = seen.get(i.cycle.id) ?? { cycle: i.cycle, open: 0, closed: 0 };
           if (closed(ctx, i)) row.closed++;
@@ -565,7 +561,7 @@ export const DEFS: Record<string, Def> = {
             kind: 'person',
             name: p?.name ?? 'someone',
             handle: `@${p?.handle ?? ''}`,
-            role: roleOn(ctx, b, email),
+            role: ctx.boards.roleOn(b, email),
           });
           for (const agent of ctx.cluster().agents.filter((a) => a.owner.toLowerCase() === email)) {
             const theirs = ctx.companions.companionsOf([agent.id]).map((c) => `@${c.handle} (${c.name})`);
@@ -644,8 +640,8 @@ export const DEFS: Record<string, Def> = {
       if (editing && !grants.has('update_issue')) throw new DocketError(`Its fields: ${grantsSay('update_issue')}.`);
       const status = moving
         ? str(args, 'status')
-          ? statusByRef(ctx, board.id, str(args, 'status'))
-          : statusById(ctx, board.id, issue.status)
+          ? ctx.boards.statusByRef(board.id, str(args, 'status'))
+          : ctx.boards.status(board.id, issue.status)
         : undefined;
       if (moving && !status) throw new DocketError(`No status ${str(args, 'status')}: list_statuses lists them.`);
       if (moving && isRunning(runOf(ctx, issue))) {
@@ -654,7 +650,7 @@ export const DEFS: Record<string, Def> = {
       const before = str(args, 'before') ? issueOf(ctx, who, args, 'before').issue.id : undefined;
       let now = editing ? await applyEdit(ctx, who, issue, board, fields, whoKey(who)) : issue;
       if (status) now = await moveIssue(ctx, who, now.id, status.id, before);
-      return brief(ctx, who, findIssue(ctx, now.id) ?? now);
+      return brief(ctx, who, ctx.issues.find(now.id) ?? now);
     },
   },
   add_relation: {
@@ -690,7 +686,7 @@ export const DEFS: Record<string, Def> = {
     run: async (ctx, who, args) => {
       const { issue, board } = issueOf(ctx, who, args, 'issue', 'work');
       const want = str(args, 'to').toUpperCase();
-      const other = findIssue(ctx, str(args, 'to'));
+      const other = ctx.issues.find(str(args, 'to'));
       const type = str(args, 'type').replace(/^duplicate_of$/, 'duplicate');
       const gone = relationsOf(ctx, issue.id).filter(
         (r) => (r.identifier.toUpperCase() === want || (other && r.issue === other.id)) && (!type || r.type === type),
@@ -721,7 +717,7 @@ export const DEFS: Record<string, Def> = {
     run: async (ctx, who, args) => {
       const { issue, board } = issueOf(ctx, who, args, 'issue', 'work');
       const ref = str(args, 'link');
-      const link = linkRows(ctx, issue.id).find((l) => l.id === ref || l.url === ref);
+      const link = (ctx.issues.linksOf([issue.id]).get(issue.id) ?? []).find((l) => l.id === ref || l.url === ref);
       if (!link) throw new DocketError(`${identifier(board, issue)} has no link ${ref}.`);
       await removeLink(ctx, who, issue.id, link.id);
       return { removed: link.url, issue: identifier(board, issue) };
@@ -811,10 +807,10 @@ export const DEFS: Record<string, Def> = {
         : { kind: 'agent', agent: who.agent };
       const by = `agent:${who.agent}`;
       let now = await applyEdit(ctx, who, issue, board, { assignee }, by);
-      const ready = roleStatus(ctx, board.id, 'ready');
+      const ready = ctx.boards.roleStatus(board.id, 'ready');
       if (now.status !== ready.id) now = await applyMove(ctx, who, now, board, ready.id, undefined, by);
       return {
-        ...brief(ctx, who, findIssue(ctx, now.id) ?? now),
+        ...brief(ctx, who, ctx.issues.find(now.id) ?? now),
         pipeline: board.pipeline.on ? board.pipeline.start : 'off',
       };
     },

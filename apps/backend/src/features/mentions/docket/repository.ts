@@ -1,7 +1,9 @@
 // mention_runs: reads and writes only.
-import { and, desc, eq, gte, or } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, or } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
-import { comments, mentionRuns } from '../../../docket/db/schema.ts';
+import { comments } from '../../comments/index.ts';
+import { issues } from '../../issues/index.ts';
+import { mentionRuns } from './schema.ts';
 import { Docket } from '../../../entry/docket/base.ts';
 
 export type MentionRow = typeof mentionRuns.$inferSelect;
@@ -16,6 +18,8 @@ export interface MentionsStore {
   ofIssue(issue: string): MentionRow[];
   // the agent's newest comment in the run's thread since it was asked
   replyTo(run: MentionRow): string | undefined;
+  // every run on the board's issues, gone with the board
+  dropOfBoard(board: string): void;
 }
 
 export class MentionsRepository extends Context.Service<MentionsRepository, MentionsStore>()(
@@ -30,6 +34,11 @@ export class MentionsRepository extends Context.Service<MentionsRepository, Ment
       get: (id) => db.select().from(mentionRuns).where(eq(mentionRuns.id, id)).get(),
       save: (id, patch) => {
         db.update(mentionRuns).set(patch).where(eq(mentionRuns.id, id)).run();
+      },
+      dropOfBoard: (board) => {
+        db.delete(mentionRuns)
+          .where(inArray(mentionRuns.issue, db.select({ id: issues.id }).from(issues).where(eq(issues.board, board))))
+          .run();
       },
       lastAsked: (issue, root, by) =>
         db

@@ -4,15 +4,14 @@
 import { canMove, RUNNING, type MoveCause } from '@agentlab/core/docket-model';
 import { priorityRank } from '@agentlab/core/docket-rules';
 import { and, desc, eq, gte } from 'drizzle-orm';
-import { ownerOf, whoKey, type BoardRow, type IssueRow, type Who } from '../../../../docket/access.ts';
 import { DocketError, type Ctx } from '../../../../entry/docket/ctx.ts';
-import { issueById, issuesWhere, newId, saveIssue } from '../../../../docket/db/rows.ts';
-import { comments, history, issues, links, relations, type RequestPayload } from '../../../../docket/db/schema.ts';
-import { log } from '../../../../docket/history.ts';
-import { addNotice } from '../../../../docket/inbox.ts';
-import { brief } from './brief.ts';
-import { projectsOf, statusById, statusesOf } from '../../../boards/index.ts';
+import { newId } from '../../../../utils/ids.ts';
+import { ownerOf, whoKey, type BoardRow, type Who } from '../../../boards/index.ts';
+import { comments } from '../../../comments/index.ts';
+import { history, issues, links, log, relations, type IssueRow } from '../../../issues/index.ts';
 import type { RequestRow } from '../repository.ts';
+import type { RequestPayload } from '../schema.ts';
+import { brief } from './brief.ts';
 import { askStart, unapprovedBy } from './approval.ts';
 import { closed, waitingOn } from './blockers.ts';
 import { isRunning, runOf } from './current.ts';
@@ -21,7 +20,7 @@ import { causeOf, waitingStop } from './requests.ts';
 import type { RunRow } from './rows.ts';
 
 function repoOf(ctx: Ctx, issue: IssueRow, board: BoardRow): string {
-  const project = projectsOf(ctx, board.id).find((p) => p.id === issue.project);
+  const project = ctx.boards.projects(board.id).find((p) => p.id === issue.project);
   return project?.repo || board.pipeline.repo;
 }
 
@@ -67,7 +66,7 @@ function whoOf(ctx: Ctx, key: string): Who {
 
 // An issue that waited on blockers: once none is open, it goes on as if just readied.
 export async function unblocked(ctx: Ctx, issueId: string): Promise<void> {
-  const issue = issueById(ctx.db, issueId);
+  const issue = ctx.issues.byId(issueId);
   if (issue?.start?.state !== 'blocked' || waitingOn(ctx, issue.id).length) return;
   const by = issue.start.by;
   setStart(ctx, issue, null);
@@ -169,7 +168,7 @@ export async function startRun(
   if (again) ctx.runs.save(run.id, { attempt });
   else ctx.runs.create(run);
   const request = ctx.runs.ask({ run: run.id, kind: again ? 'resume' : 'start', cause: causeOf(by), by });
-  saveIssue(ctx.db, issue.id, { start: null });
+  ctx.issues.save(issue.id, { start: null });
   log(ctx, issue.id, 'stage', by, '', 'queued', again ? `attempt ${attempt}, resumed` : `attempt ${attempt}`);
   await follow(ctx, issue, board, 'queued', by);
   await callStart(ctx, issue, board, run, request, again !== undefined);
@@ -232,11 +231,12 @@ export async function pickUp(ctx: Ctx, boardId: string): Promise<void> {
   const owner = ownerOf(ctx, agent);
   if (!board.pipeline.on || !board.pipeline.autoPickup || !owner) return;
   const ready = new Set(
-    statusesOf(ctx, board.id)
+    ctx.boards
+      .statuses(board.id)
       .filter((s) => s.role === 'ready')
       .map((s) => s.id),
   );
-  const live = issuesWhere(ctx.db, and(eq(issues.board, board.id), eq(issues.archived, false)));
+  const live = ctx.issues.where(and(eq(issues.board, board.id), eq(issues.archived, false)));
   const mine = (i: IssueRow) => i.assignee?.kind === 'agent' && i.assignee.agent === agent;
   let busy = activeRuns(ctx, agent, board.id).length + live.filter((i) => mine(i) && i.start).length;
   const takenSince = (i: IssueRow) =>
@@ -262,7 +262,7 @@ export async function pickUp(ctx: Ctx, boardId: string): Promise<void> {
   for (const issue of free) {
     if (busy >= board.pipeline.wip) return;
     busy++;
-    saveIssue(ctx.db, issue.id, { assignee: { kind: 'agent', agent }, updated: ctx.now() });
+    ctx.issues.save(issue.id, { assignee: { kind: 'agent', agent }, updated: ctx.now() });
     log(ctx, issue.id, 'picked', `agent:${agent}`, '', agent, `Picked up by ${agent} from Ready`);
     if (issue.linearId) await pushLinear(ctx, board, issue);
     await assigned(ctx, issue, fresh(ctx, issue.id), board, by);
@@ -271,15 +271,16 @@ export async function pickUp(ctx: Ctx, boardId: string): Promise<void> {
 
 // The agent's issues on the board that wait for a free slot (wip), in the order they start: most urgent first.
 function inLine(ctx: Ctx, agent: string, board: string): IssueRow[] {
-  return issuesWhere(
-    ctx.db,
-    and(
-      eq(issues.assigneeAgent, agent),
-      eq(issues.board, board),
-      eq(issues.archived, false),
-      eq(issues.startState, 'wip'),
-    ),
-  ).sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority) || a.position - b.position);
+  return ctx.issues
+    .where(
+      and(
+        eq(issues.assigneeAgent, agent),
+        eq(issues.board, board),
+        eq(issues.archived, false),
+        eq(issues.startState, 'wip'),
+      ),
+    )
+    .sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority) || a.position - b.position);
 }
 
 // How many of its agent's issues start before this one, which waits for a free slot.
@@ -364,7 +365,7 @@ export async function askStop(
     payload: { waitsOwner: true, askText: text },
   });
   const owner = ownerOf(ctx, run.agent);
-  if (owner) await addNotice(ctx, { person: owner, board, issue, kind: 'ask', by });
+  if (owner) await ctx.above.addNotice(ctx, { person: owner, board, issue, kind: 'ask', by });
 }
 
 // What follows a new assignee: the agent taken off a running run stops it (its owner's call when someone else did it,
@@ -394,11 +395,12 @@ export async function assigned(
   }
   if (before.start && after.assignee?.kind !== 'agent') setStart(ctx, after, null);
   const now = after.assignee;
-  if (now?.kind === 'person') await addNotice(ctx, { person: now.email, board, issue: after, kind: 'assigned', by });
+  if (now?.kind === 'person')
+    await ctx.above.addNotice(ctx, { person: now.email, board, issue: after, kind: 'assigned', by });
   if (now?.kind === 'agent') {
     const owner = ownerOf(ctx, now.agent);
-    if (owner) await addNotice(ctx, { person: owner, board, issue: after, kind: 'assigned', by });
-    const status = statusById(ctx, board.id, after.status);
+    if (owner) await ctx.above.addNotice(ctx, { person: owner, board, issue: after, kind: 'assigned', by });
+    const status = ctx.boards.status(board.id, after.status);
     if (status?.role === 'ready') await readied(ctx, fresh(ctx, after.id), board, by);
   }
 }

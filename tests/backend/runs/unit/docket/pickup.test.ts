@@ -1,12 +1,17 @@
 // Agents never start a closed issue or one an open issue blocks (it waits, "Waiting on ENG-2", and goes on when the
 // blocker closes); and a board's auto pickup hands its Ready issues that nobody else has to its default agent.
 import { describe, expect, test } from 'bun:test';
-import { setPipeline, statusesOf } from '#backend/src/features/boards/index.ts';
-import { saveLink } from '#backend/src/docket/db/linear.ts';
-import { historyOf } from '#backend/src/docket/history.ts';
-import { createIssue, editIssue, get, moveIssue, relate } from '#backend/src/features/issues/index.ts';
+import { setPipeline } from '#backend/src/features/boards/index.ts';
+import {
+  card,
+  createIssue,
+  editIssue,
+  historyOf,
+  moveIssue,
+  relate,
+  saveLink,
+} from '#backend/src/features/issues/index.ts';
 import { pickUp, report, runOf, start, stop } from '#backend/src/features/runs/docket/index.ts';
-import { card } from '#backend/src/docket/shown.ts';
 import { OMAR, SARA, person, refused, teamBoard, world } from '../../../support/docket/helpers.ts';
 
 const SARAS = { kind: 'agent', agent: 'sara' } as const;
@@ -15,7 +20,7 @@ async function setup(pipeline: Parameters<typeof setPipeline>[3] = {}) {
   const w = world();
   const made = await teamBoard(w);
   const board = { ...made, pipeline: setPipeline(w.ctx, person(SARA), made.id, { repo: 'acme/app', ...pipeline }) };
-  const statuses = statusesOf(w.ctx, made.id);
+  const statuses = w.ctx.boards.statuses(made.id);
   const role = (r: string) => statuses.find((s) => s.role === r)?.id ?? '';
   return { w, board, role };
 }
@@ -28,23 +33,23 @@ describe('blocked and closed issues', () => {
     await relate(w.ctx, person(SARA), blocked.id, 'blocked_by', blocker.id);
     await moveIssue(w.ctx, person(SARA), blocked.id, role('ready'));
     expect(w.jobs.calls('startRun')).toEqual([]);
-    expect(get(w.ctx, blocked.id).start).toMatchObject({ state: 'blocked', why: 'Waiting on ENG-1' });
-    expect(card(w.ctx, get(w.ctx, blocked.id), board, SARA)).toMatchObject({
+    expect(w.ctx.issues.get(blocked.id).start).toMatchObject({ state: 'blocked', why: 'Waiting on ENG-1' });
+    expect(card(w.ctx, w.ctx.issues.get(blocked.id), board, SARA)).toMatchObject({
       blocked: true,
       waitingOn: ['ENG-1'],
       note: 'Waiting on ENG-1',
     });
-    await refused(start(w.ctx, person(SARA), get(w.ctx, blocked.id), board), 'Waiting on ENG-1');
+    await refused(start(w.ctx, person(SARA), w.ctx.issues.get(blocked.id), board), 'Waiting on ENG-1');
     await moveIssue(w.ctx, person(SARA), blocker.id, role('done'));
     expect(w.jobs.calls('startRun').map((c) => c.issue)).toEqual([blocked.id]);
-    expect(get(w.ctx, blocked.id).start).toBeNull();
+    expect(w.ctx.issues.get(blocked.id).start).toBeNull();
   });
 
   test('a closed issue never starts, even on its owner’s Start', async () => {
     const { w, board, role } = await setup();
     const done = await createIssue(w.ctx, person(SARA), board, { title: 'Shipped', assignee: SARAS });
     await moveIssue(w.ctx, person(SARA), done.id, role('done'));
-    await refused(start(w.ctx, person(SARA), get(w.ctx, done.id), board), 'It is closed');
+    await refused(start(w.ctx, person(SARA), w.ctx.issues.get(done.id), board), 'It is closed');
     expect(w.jobs.calls('startRun')).toEqual([]);
   });
 });
@@ -61,14 +66,14 @@ describe('auto pickup', () => {
     w.tick();
     const made = await createIssue(w.ctx, person(SARA), board, { title, status: role('ready'), ...fields });
     if (fields.assignee === null) await editIssue(w.ctx, person(SARA), made.id, { assignee: null });
-    return get(w.ctx, made.id);
+    return w.ctx.issues.get(made.id);
   }
 
   test('does nothing while it is off', async () => {
     const { w, board, role } = await setup();
     const issue = await ready(w, board, role, 'Mine', { assignee: null });
     await pickUp(w.ctx, board.id);
-    expect(get(w.ctx, issue.id).assignee).toBeNull();
+    expect(w.ctx.issues.get(issue.id).assignee).toBeNull();
     expect(w.jobs.calls('startRun')).toEqual([]);
   });
 
@@ -82,7 +87,7 @@ describe('auto pickup', () => {
     setPipeline(w.ctx, person(SARA), board.id, { autoPickup: true });
     await pickUp(w.ctx, board.id);
     expect(w.jobs.calls('startRun').map((c) => c.issue)).toEqual([urgent.id, low.id, first.id, none.id]);
-    for (const i of [urgent, low, none, first]) expect(get(w.ctx, i.id).assignee).toEqual(SARAS);
+    for (const i of [urgent, low, none, first]) expect(w.ctx.issues.get(i.id).assignee).toEqual(SARAS);
     expect(historyOf(w.ctx, low.id).find((h) => h.kind === 'picked')?.detail).toBe('Picked up by sara from Ready');
   });
 
@@ -99,7 +104,7 @@ describe('auto pickup', () => {
     setPipeline(w.ctx, person(SARA), board.id, { autoPickup: true });
     await pickUp(w.ctx, board.id);
     expect(w.jobs.calls('startRun')).toEqual([]);
-    for (const i of [omars, linears, blocked, done]) expect(get(w.ctx, i.id).assignee?.kind).not.toBe('agent');
+    for (const i of [omars, linears, blocked, done]) expect(w.ctx.issues.get(i.id).assignee?.kind).not.toBe('agent');
     await moveIssue(w.ctx, person(SARA), blocker.id, role('done')); // the blocked one is free now
     expect(w.jobs.calls('startRun').map((c) => c.issue)).toEqual([blocked.id]);
   });
@@ -111,8 +116,8 @@ describe('auto pickup', () => {
     setPipeline(w.ctx, person(SARA), board.id, { autoPickup: true });
     await pickUp(w.ctx, board.id);
     expect(w.jobs.calls('startRun').map((c) => c.issue)).toEqual([first.id]);
-    expect(get(w.ctx, second.id).assignee).toBeNull();
-    const runId = runOf(w.ctx, get(w.ctx, first.id))?.id ?? '';
+    expect(w.ctx.issues.get(second.id).assignee).toBeNull();
+    const runId = runOf(w.ctx, w.ctx.issues.get(first.id))?.id ?? '';
     w.tick();
     await report(w.ctx, 'sara', { runId, stage: 'failed', atMs: w.clock.now, detail: 'gave up' });
     expect(w.jobs.calls('startRun').map((c) => c.issue)).toEqual([first.id, second.id]);
@@ -124,17 +129,17 @@ describe('auto pickup', () => {
     setPipeline(w.ctx, person(SARA), board.id, { autoPickup: true });
     await pickUp(w.ctx, board.id);
     w.tick();
-    await stop(w.ctx, person(SARA), get(w.ctx, issue.id));
+    await stop(w.ctx, person(SARA), w.ctx.issues.get(issue.id));
     await moveIssue(w.ctx, person(SARA), issue.id, role('ready')); // the run's Working status back to Ready
     w.tick();
     await editIssue(w.ctx, person(SARA), issue.id, { assignee: null });
     await pickUp(w.ctx, board.id);
-    expect(get(w.ctx, issue.id).assignee).toBeNull();
+    expect(w.ctx.issues.get(issue.id).assignee).toBeNull();
     w.tick();
     await moveIssue(w.ctx, person(SARA), issue.id, role('backlog'));
     w.tick();
     await moveIssue(w.ctx, person(SARA), issue.id, role('ready'));
-    expect(get(w.ctx, issue.id).assignee).toEqual(SARAS);
+    expect(w.ctx.issues.get(issue.id).assignee).toEqual(SARAS);
   });
 
   test('the default agent is one of its setter’s own', async () => {

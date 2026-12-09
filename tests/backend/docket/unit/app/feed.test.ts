@@ -8,12 +8,10 @@ import { cpSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildApp } from '#backend/src/docket/app.ts';
-import { comment } from '#backend/src/docket/comments.ts';
-import { issueLinear } from '#backend/src/docket/db/schema.ts';
-import { saveLink } from '#backend/src/docket/db/linear.ts';
 import { openDb } from '#backend/src/entry/docket/db.ts';
+import { comment } from '#backend/src/features/comments/index.ts';
+import { createIssue, issueLinear, saveLink } from '#backend/src/features/issues/index.ts';
 import { MIGRATIONS } from '#backend/src/utils/database.ts';
-import { createIssue } from '#backend/src/features/issues/index.ts';
 import { OMAR, oldBoard, person, teamBoard, world } from '../../../support/docket/helpers.ts';
 
 const dirs: string[] = [];

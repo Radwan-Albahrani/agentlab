@@ -2,8 +2,11 @@
 import { docket } from '@agentlab/core/docket';
 import { serve } from '@agentlab/platform/rpc/fastify';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { boardFor, type BoardRow, type PersonWho } from '../../docket/access.ts';
 import { guarded, type Ctx } from '../../entry/docket/ctx.ts';
+import { unchanged } from '../../utils/http.ts';
+import type { BoardReadsApi } from '../issues/index.ts';
+import type { BoardRow, PersonWho } from './types.ts';
+import { boardFor } from './utils/access.ts';
 import {
   answerInvite,
   archiveBoard,
@@ -30,17 +33,29 @@ export interface BoardsOutside {
 
 export class BoardsController {
   private readonly ctx: Ctx;
+  private readonly reads: BoardReadsApi;
   private readonly viewer: (req: FastifyRequest) => PersonWho;
   private readonly outside: BoardsOutside;
 
-  constructor(ctx: Ctx, viewer: (req: FastifyRequest) => PersonWho, outside: BoardsOutside) {
+  constructor(ctx: Ctx, reads: BoardReadsApi, viewer: (req: FastifyRequest) => PersonWho, outside: BoardsOutside) {
     this.ctx = ctx;
+    this.reads = reads;
     this.viewer = viewer;
     this.outside = outside;
   }
 
   register(app: FastifyInstance): void {
-    const { ctx, viewer, outside } = this;
+    const { ctx, reads, viewer, outside } = this;
+    serve(app, docket.boards, async (_i, req) => guarded(() => reads.boards(viewer(req))));
+    serve(app, docket.board, async (i, req, reply) =>
+      guarded(async () => {
+        const view = await reads.board(viewer(req), i.board);
+        void reply.header('etag', `W/"${view.version}"`);
+        if (unchanged(req.headers['if-none-match'], view.version)) return reply.code(304).send() as never;
+        return view;
+      }),
+    );
+    serve(app, docket.closed, async (i, req) => guarded(() => reads.closed(viewer(req), i.board, i.before)));
     serve(app, docket.createBoard, async (i, req) =>
       guarded(() => {
         const board = createBoard(ctx, viewer(req), i.kind, i.key, i.name);

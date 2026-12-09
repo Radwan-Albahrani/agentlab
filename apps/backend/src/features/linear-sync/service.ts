@@ -1,8 +1,8 @@
 // The Linear sync's operations as the rest of the service and its jobs call them: a board's connection, its pull and
 // re-sync, a push of one issue, the import of a team. Each runs with this service's database and Linear's access.
 import type { JobView } from '@agentlab/core/jobs';
-import { boardFor, type BoardRow, type PersonWho } from '../../docket/access.ts';
 import { DocketError, type Ctx } from '../../entry/docket/ctx.ts';
+import { boardFor, type BoardRow, type PersonWho } from '../boards/index.ts';
 import type { LinearTeam } from './linear.client.ts';
 import { keyOf } from './utils/deps.ts';
 import { pull, repair } from './utils/pull.ts';

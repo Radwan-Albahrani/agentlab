@@ -7,3 +7,4 @@ export { imports, rowOwners } from './schema.ts';
 export { People, type PeopleApi } from './service.ts';
 export { peopleOf } from './utils/cluster.ts';
 export { ensurePerson } from './utils/owners.ts';
+export { people } from './docket.schema.ts';

@@ -1,10 +1,11 @@
-// Issue routes (contracts' `docket`): made, edited, moved, related, linked, archived and followed.
-import { docket, type Acted } from '@agentlab/core/docket';
+// Issue routes (contracts' `docket`): read, made, edited, moved, related, linked, archived and followed.
+import { docket } from '@agentlab/core/docket';
 import { serve } from '@agentlab/platform/rpc/fastify';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { boardFor, type IssueRow, type PersonWho } from '../../docket/access.ts';
 import { guarded, type Ctx } from '../../entry/docket/ctx.ts';
-import { searchText } from './utils/reads.ts';
+import { boardFor, type PersonWho } from '../boards/index.ts';
+import type { IssueReadsApi } from './read.service.ts';
+import { acted } from './utils/acted.ts';
 import {
   addLink,
   archivedOf,
@@ -19,25 +20,26 @@ import {
   unarchiveIssue,
   unrelate,
 } from './utils/issues.ts';
-
-export type Answer = (who: PersonWho, message: string, issue: IssueRow | null) => Acted;
+import { moveIssues } from './utils/move.ts';
 
 export class IssuesController {
   private readonly ctx: Ctx;
+  private readonly reads: IssueReadsApi;
   private readonly viewer: (req: FastifyRequest) => PersonWho;
-  private readonly answer: Answer;
 
-  // `answer`: a change's message with the issue it touched as the person sees it now
-  constructor(ctx: Ctx, viewer: (req: FastifyRequest) => PersonWho, answer: Answer) {
+  constructor(ctx: Ctx, reads: IssueReadsApi, viewer: (req: FastifyRequest) => PersonWho) {
     this.ctx = ctx;
+    this.reads = reads;
     this.viewer = viewer;
-    this.answer = answer;
   }
 
   register(app: FastifyInstance): void {
-    const { ctx, viewer, answer } = this;
+    const { ctx, reads, viewer } = this;
+    const answer = (who: PersonWho, message: string, issue: Parameters<typeof acted>[3]) =>
+      acted(ctx, who, message, issue);
+    serve(app, docket.issue, async (i, req) => guarded(() => reads.issue(viewer(req), i.ref)));
     serve(app, docket.search, async (i, req) =>
-      guarded(() => ({ ids: searchText(ctx, boardFor(ctx, viewer(req), i.board, 'viewer'), i.q) })),
+      guarded(() => ({ ids: ctx.issues.search(boardFor(ctx, viewer(req), i.board, 'viewer').id, i.q) })),
     );
     serve(app, docket.createIssue, async (i, req) =>
       guarded(async () => {
@@ -57,6 +59,17 @@ export class IssuesController {
       guarded(async () => {
         const who = viewer(req);
         return answer(who, 'Moved.', await moveIssue(ctx, who, i.issue, i.status, i.before));
+      }),
+    );
+    serve(app, docket.moveIssues, async (i, req) =>
+      guarded(async () => {
+        const results = await moveIssues(ctx, viewer(req), i.issues, i.board);
+        const n = results.filter((r) => r.moved).length;
+        const left = results.length - n;
+        return {
+          message: `Moved ${n} issue${n === 1 ? '' : 's'}${left ? `; ${left} stayed` : ''}.`,
+          results,
+        };
       }),
     );
     serve(app, docket.bulk, async (i, req) =>

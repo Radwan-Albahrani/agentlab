@@ -3,13 +3,17 @@
 import { expect } from 'bun:test';
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import { logger } from '@agentlab/platform/log';
-import type { PersonWho, AgentWho } from '#backend/src/docket/access.ts';
-import { createBoard, setMember } from '#backend/src/features/boards/index.ts';
-import { LINEAR_OFF } from '#backend/src/docket/db/linear.ts';
-import { DEFAULT_PIPELINE } from '#backend/src/docket/db/rows.ts';
-import type { PipelineSettings } from '#backend/src/docket/db/schema.ts';
 import type { Ctx } from '#backend/src/entry/docket/ctx.ts';
 import { openDb } from '#backend/src/entry/docket/db.ts';
+import {
+  DEFAULT_PIPELINE,
+  LINEAR_OFF,
+  createBoard,
+  setMember,
+  type AgentWho,
+  type PersonWho,
+  type PipelineSettings,
+} from '#backend/src/features/boards/index.ts';
 import type { Db } from '#backend/src/utils/database.ts';
 import { clusterOf, contextFor, RecordedJobs } from './memory.ts';
 

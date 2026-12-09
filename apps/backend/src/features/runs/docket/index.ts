@@ -27,3 +27,14 @@ export { requestMissed as callMissed, requestSent as callSent } from './utils/re
 export type { RunRow } from './utils/rows.ts';
 export { followRuns, scheduleQueued, scheduleStuck, stuckRan } from './utils/stuck.ts';
 export { retrying, unreached, type RunCall } from './utils/unreached.ts';
+export {
+  REQUEST_CAUSES,
+  REQUEST_KINDS,
+  REQUEST_STATES,
+  runRequests,
+  runView,
+  type RequestPayload,
+  type RunAsk,
+  type RunHalt,
+  type RunPr,
+} from './schema.ts';

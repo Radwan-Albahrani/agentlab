@@ -12,13 +12,9 @@ import {
   type StatusRole,
 } from '@agentlab/core/docket-model';
 import { eq, inArray } from 'drizzle-orm';
-import { ownerOf, whoKey, type BoardRow, type IssueRow, type PersonWho, type Who } from '../../../../docket/access.ts';
 import { DocketError, type Ctx } from '../../../../entry/docket/ctx.ts';
-import { issuesWhere } from '../../../../docket/db/rows.ts';
-import { boards, issues } from '../../../../docket/db/schema.ts';
-import { log } from '../../../../docket/history.ts';
-import { identifier } from '../../../../docket/inbox.ts';
-import { roleStatus, statusById } from '../../../boards/index.ts';
+import { boards, ownerOf, whoKey, type BoardRow, type PersonWho, type Who } from '../../../boards/index.ts';
+import { identifier, issues, log, type IssueRow } from '../../../issues/index.ts';
 import { approve } from './approval.ts';
 import { closed } from './blockers.ts';
 import { isRunning, runOf, runsOf } from './current.ts';
@@ -90,8 +86,7 @@ export function resumesOf(ctx: Ctx, agents: string[]) {
     at: number;
   }[] = [];
   const over = ctx.runs.ofAgents(agents, ['failed', 'stopped']);
-  const rows = issuesWhere(
-    ctx.db,
+  const rows = ctx.issues.where(
     inArray(
       issues.id,
       over.map((r) => r.issue),
@@ -158,7 +153,7 @@ export async function decide(
       return 'Started: it plans first.';
     }
     setStart(ctx, issue, null);
-    const backlog = roleStatus(ctx, board.id, 'backlog');
+    const backlog = ctx.boards.roleStatus(board.id, 'backlog');
     const now = ctx.now();
     ctx.db.update(issues).set({ status: backlog.id, entered: now, updated: now }).where(eq(issues.id, issue.id)).run();
     log(ctx, issue.id, 'moved', by, '', backlog.name, 'not started', { cause: 'run' });
@@ -238,7 +233,7 @@ export async function moved(
   const was = runOf(ctx, issue);
   const key = whoKey(by);
   if (isRunning(was) && ROLE_OF_STAGE[was.stage] !== role) {
-    const to = statusById(ctx, board.id, issue.status)?.name ?? 'another status';
+    const to = ctx.boards.status(board.id, issue.status)?.name ?? 'another status';
     // a move made in Linear never stops a run: its owner is asked, Stop or Keep
     if (cause === 'linear') {
       await askStop(ctx, was, issue, board, `It was moved to ${to} in Linear while it works on it. Stop the run?`, by);

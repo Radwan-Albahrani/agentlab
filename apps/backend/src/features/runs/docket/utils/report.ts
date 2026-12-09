@@ -3,11 +3,10 @@
 import { canHalt, canMove, RESUME_TO_OF, RUNNING, type Stage } from '@agentlab/core/docket-model';
 import type { toDocket } from '@agentlab/core/docket-link';
 import type { z } from 'zod';
-import { ownerOf } from '../../../../docket/access.ts';
 import { DocketError, type Ctx } from '../../../../entry/docket/ctx.ts';
-import type { RunHalt } from '../../../../docket/db/schema.ts';
-import { log } from '../../../../docket/history.ts';
-import { addNotice } from '../../../../docket/inbox.ts';
+import { ownerOf } from '../../../boards/index.ts';
+import { log } from '../../../issues/index.ts';
+import type { RunHalt } from '../schema.ts';
 import { runOf } from './current.ts';
 import { boardRow, follow, fresh } from './follow.ts';
 import { nextWaiting, pickUp, released } from './pipeline.ts';
@@ -105,7 +104,7 @@ export async function report(ctx: Ctx, agent: string, input: Report): Promise<vo
   const owner = ownerOf(ctx, agent);
   if (ask && owner && (run.ask?.kind !== ask.kind || run.ask.text !== ask.text)) {
     log(ctx, issue.id, 'asked', by, '', '', `${ask.kind}: ${ask.text.slice(0, 300)}`);
-    await addNotice(ctx, { person: owner, board, issue, kind: 'ask', by: { kind: 'agent', agent } });
+    await ctx.above.addNotice(ctx, { person: owner, board, issue, kind: 'ask', by: { kind: 'agent', agent } });
   }
   if (over) await nextWaiting(ctx, agent, board);
   if (over) await pickUp(ctx, board.id);

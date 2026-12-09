@@ -1,17 +1,24 @@
 // Pushing to Linear: an issue as it is here, made in Linear when it is not there yet, then its links and comments.
 import { and, eq, or } from 'drizzle-orm';
-import { ownerOf, type BoardRow, type IssueRow } from '../../../docket/access.ts';
 import type { Ctx } from '../../../entry/docket/ctx.ts';
-import { issueById } from '../../../docket/db/rows.ts';
-import { comments, issueLinear, links, projects, relations, type LinearPerson } from '../../../docket/db/schema.ts';
-import { actorName, log } from '../../../docket/history.ts';
-import { statusById } from '../../boards/index.ts';
+import { ownerOf, projects, type BoardRow, type LinearPerson } from '../../boards/index.ts';
+import { comments } from '../../comments/index.ts';
+import {
+  actorName,
+  issueLinear,
+  links,
+  log,
+  recordPush,
+  relations,
+  revisionOf,
+  saveLink,
+  type IssueRow,
+} from '../../issues/index.ts';
 import type { IssueInput, LinearApi, LinearStateRow } from '../linear.client.ts';
-import { recordPush, revisionOf, saveLink } from '../../../docket/db/linear.ts';
-import { endPush } from './store.ts';
 import { apiFor, fresh, type LinearDeps } from './deps.ts';
 import { keyOwner, meOf } from './people.ts';
 import { linearStateOf } from './states.ts';
+import { endPush } from './store.ts';
 
 // The Linear id of an issue of the board, '' when it is not in Linear.
 function remoteIdOf(ctx: Ctx, issue: string): string {
@@ -27,7 +34,7 @@ function inputOf(
   states: LinearStateRow[],
   labelIds: Map<string, string>,
 ): IssueInput {
-  const status = statusById(ctx, board.id, issue.status);
+  const status = ctx.boards.status(board.id, issue.status);
   const state = status ? linearStateOf(status, states) : undefined;
   const names = board.linear.label ? [...issue.labels, board.linear.label] : issue.labels;
   const parent = issue.parent ? remoteIdOf(ctx, issue.parent) : '';
@@ -130,7 +137,7 @@ async function pushComments(ctx: Ctx, api: LinearApi, issue: string, remote: str
 // meanwhile stays pending for the push it queued.
 export async function push(ctx: Ctx, deps: LinearDeps, boardId: string, issueId: string): Promise<void> {
   const board = fresh(ctx, boardId);
-  const issue = issueById(ctx.db, issueId);
+  const issue = ctx.issues.byId(issueId);
   if (!issue || !board.linear.on || !board.linear.team) return;
   const api = apiFor(deps, board);
   const rev = revisionOf(ctx.db, issue.id);
