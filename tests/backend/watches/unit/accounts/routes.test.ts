@@ -43,7 +43,7 @@ function signed(by: Signer, act: { id: string; action: string; hit?: string }, k
   const w = store.watchRow(d, act.id);
   const seen =
     act.action === 'confirm' && w
-      ? planSeen(w.repo, w.plan.reads, w.asks)
+      ? planSeen(w.repo, w.plan.reads, w.asks, w.plan.tools)
       : (store.hitRow(d, act.hit ?? '')?.fixContext?.sha ?? '');
   return signApproval(key, by, buttonOf({ ...act, seen }));
 }
@@ -220,7 +220,12 @@ describe('a confirm, merge or undo needs the owner’s signed approval, from whe
     const asking = moveWatch(restoreWatch('validating', freshWatch(4).context), { type: 'validated', confirm: true });
     d.db
       .update(watches)
-      .set({ state: 'needs_you', context: asking.context, asks: [ASK], plan: { reads: ['logs'], watchFor: [] } })
+      .set({
+        state: 'needs_you',
+        context: asking.context,
+        asks: [ASK],
+        plan: { reads: ['logs'], watchFor: [], tools: { logs: ['query_logs'] } },
+      })
       .where(eq(watches.id, id))
       .run();
   };
@@ -238,7 +243,7 @@ describe('a confirm, merge or undo needs the owner’s signed approval, from whe
       403,
       { error: 'Do that on the hub, or with its button in chat: it carries no approval.' },
       false,
-      false,
+      undefined,
     ]);
   });
 
@@ -278,12 +283,15 @@ describe('a confirm, merge or undo needs the owner’s signed approval, from whe
     waiting('w-mine');
     const r = await act('/api/watches/act', { ...CONFIRM, by: 'the owner', approval: signed('hub', CONFIRM) });
     expect([r.statusCode, store.watchRow(d, 'w-mine')?.asks]).toEqual([200, []]);
-    expect([store.approvedTool(d, 'acme/api', ASK), store.approvedRead(d, 'acme/api', 'logs')]).toEqual([true, true]);
+    expect([store.approvedTool(d, 'acme/api', ASK), store.approvedRead(d, 'acme/api', 'logs')?.tools]).toEqual([
+      true,
+      ['query_logs'],
+    ]);
     expect(store.approvedTool(d, 'acme/api', { ...ASK, args: { q: 'everything' } })).toBe(false);
-    expect(store.approvedRead(d, 'acme/api', 'errors')).toBe(false);
+    expect(store.approvedRead(d, 'acme/api', 'errors')).toBeUndefined();
     expect([store.approvedTool(d, 'acme/shop', ASK), store.approvedRead(d, 'acme/shop', 'logs')]).toEqual([
       false,
-      false,
+      undefined,
     ]);
   });
 

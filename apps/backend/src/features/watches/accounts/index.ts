@@ -7,5 +7,5 @@ export { type WatchDeps } from './utils/engine.ts';
 export { bullJobs, LOOK, WATCH, WATCH_DEFS, watchWorkers } from './utils/watch-jobs.ts';
 export { McpPool, specOf } from './utils/mcp-pool.ts';
 export { serveWatchBridge, serveWatchOwner } from './utils/routes.ts';
-export { type Ask, type CheckOut, type Claim, type Plan, type RepoConfig } from './utils/spec.ts';
+export { type Ask, type CheckOut, type Claim, type Plan, type RepoConfig, type Shown } from './utils/spec.ts';
 export { type WatchContext } from './watch.machine.ts';

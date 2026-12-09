@@ -49,6 +49,7 @@ export type WatchEvent =
   | { type: 'repair' } // a check couldn't follow some of it: the same chat fixes them, once
   | { type: 'validated'; confirm: boolean } // a check can follow something; confirm: it reads what wasn't allowed before
   | { type: 'confirmed' } // the owner approved the watch's plan
+  | { type: 'reconfirm' } // a running watch's checks read a tool its Allow didn't list: the owner is asked again
   | { type: 'no_signal'; detail: string } // nothing connected can see production for this repo
   | { type: 'answered' } // the owner said how they check production, or what to change: mapped again
   | { type: 'signin_lost'; server: string; detail: string }
@@ -151,7 +152,7 @@ export const watchMachine = setup({
       if (event.type === 'signin_lost') return { need: needOf('signin', event.server, event.detail) };
       if (event.type === 'not_connected') return { need: needOf('connect', event.server, event.detail) };
       if (event.type === 'failed') return { need: needOf('error', '', event.detail) };
-      if (event.type === 'validated') return { need: needOf('confirm', '', '') };
+      if (event.type === 'validated' || event.type === 'reconfirm') return { need: needOf('confirm', '', '') };
       return {};
     }),
     resumeTo: assign((_, params: { to: Resumable }) => ({ resumeTo: params.to })),
@@ -270,8 +271,12 @@ export const watchMachine = setup({
     },
     needs_you: {
       on: {
-        // approved: its plan is looked over again (nothing ran before), then it goes as far along as the PR is
-        confirmed: { guard: needIs(['confirm']), target: 'validating', actions: 'clearNeed' },
+        // approved: its plan is looked over again (nothing ran before), then it goes as far along as the PR is; a
+        // running watch asked again goes straight back to its checks
+        confirmed: [
+          { guard: and([needIs(['confirm']), resumeIs('armed')]), target: 'validating', actions: 'clearNeed' },
+          ...resume(['confirm']),
+        ],
         answered: { guard: needIs(['no_signal', 'confirm']), target: 'mapping', actions: 'clearNeed' },
         signed_in: resume(['signin', 'connect', 'no_signal']),
         retry: resume(['error']),
@@ -313,6 +318,7 @@ function holds(from: Resumable) {
     signin_lost: { target: 'needs_you', actions: ['need', to] },
     not_connected: { target: 'needs_you', actions: ['need', to] },
     failed: { target: 'needs_you', actions: ['need', to] },
+    reconfirm: { target: 'needs_you', actions: ['need', to] },
     ...STOP,
   } as const;
 }

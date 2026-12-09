@@ -77,10 +77,14 @@ export const Handover = z.object({
 });
 export type Handover = z.output<typeof Handover>;
 
+// Each connector's read tools by name: the ones a check may call (mcp-pool.ts readTools).
+export type ReadTools = Record<string, string[]>;
+
 // What a watch's checks read and look for, kept on the watch from its hand-over.
 export interface Plan {
   reads: string[]; // every connector its checks read, sorted
   watchFor: WatchFor[];
+  tools?: ReadTools | undefined; // their read tools as validation listed them; absent before then
 }
 
 // One check's answer (T3 hands it back as the turn's output, validated against this schema): each claim judged, what
@@ -156,11 +160,20 @@ export function askKey(repo: string, a: Ask): string {
   return `${repo} ${a.server}/${a.tool} ${hash}`;
 }
 
-// What an Allow was shown: a hash of the repository, the connectors its checks read and every exact call it asks for,
-// whatever their order.
-export function planSeen(repo: string, reads: string[], asks: Ask[]): string {
+// What an Allow showed, as kept with the rows it approved.
+export interface Shown {
+  reads: string[];
+  asks: Ask[];
+  tools?: ReadTools | undefined; // absent on an Allow signed before the tools were listed: it allows no read
+}
+
+// What an Allow was shown: a hash of the repository, the connectors its checks read with the read tools of each, and
+// every exact call it asks for, whatever their order. Without tools it is the hash of an Allow from before they were listed.
+export function planSeen(repo: string, reads: string[], asks: Ask[], tools?: ReadTools): string {
   const calls = asks.map((a) => canonical({ server: a.server, tool: a.tool, args: a.args })).sort();
-  const what = canonical({ repo, reads: [...reads].sort(), calls });
+  const listed =
+    tools && Object.fromEntries(Object.entries(tools).map(([server, names]) => [server, [...names].sort()]));
+  const what = canonical({ repo, reads: [...reads].sort(), calls, ...(listed && { tools: listed }) });
   return new Bun.CryptoHasher('sha256').update(what).digest('hex').slice(0, 32);
 }
 

@@ -88,13 +88,13 @@ export function modelName(id: string): string {
   return `${capitalize(m[1])}${NBSP}${m[2] ?? ''}${m[3] ? `.${m[3]}` : ''}`;
 }
 
-/** What a confirm asks, as its chat notice does: the connectors its checks read, and any release call that isn't
- * marked read-only (its arguments are shown under it). */
+/** What a confirm asks: the connectors its checks read, with only the read tools its card names under it, and any
+ * release call that isn't marked read-only (its arguments are shown under it). */
 export function askLine(w: Watch): string {
   const parts: string[] = [];
   if (w.plan.reads.length)
     parts.push(
-      `Its checks will read ${w.plan.reads.join(', ')} with read-only tools, on a quick model, every 15 minutes at first.`,
+      `Its checks will read ${w.plan.reads.join(', ')} with only the read tools named below, on a quick model, every 15 minutes at first.`,
     );
   if (w.asks.length) {
     const one = w.asks.length === 1;

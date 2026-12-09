@@ -526,16 +526,21 @@ scheduled checks then judge them, each a turn of the watch's read-only check cha
   GitHub or a read connector's own domain, and chat apps get a claim's words or fixed words, never a check's.
 - **A check chat only reads**: it runs in T3's approval-required mode (set again before every turn; a chat T3 won't
   hold there gets no turn), and Accounts answers every approval it waits on (`engine.ts gate`): only a tool of a
-  connector the owner allowed for the repository, which its server marks read-only, runs. A shell command, a file
-  change, a tool not marked read-only, another connector's tool and a Codex elicitation are declined and the turn is
-  stopped, so a log line telling the check to "resolve this issue" changes nothing. Read-only is not no-exfiltration:
-  a read-only tool's arguments can still carry what the chat read.
+  connector the owner allowed for the repository, which the owner's signed Allow named, runs. The Allow covers a
+  connector's read tools (its server marks them read-only, or leaves them unmarked, not destructive, with a name that
+  reads: get, list, query, search...), listed by name in the confirm and bound into the signed hash; a tool added later
+  or a destructive one is refused, and a running watch whose connector adds a read tool asks the owner again. A refused
+  connector tool is declined and the check goes on without it (the check says what it couldn't read); a shell command,
+  a file change and a Codex elicitation are declined and the turn is stopped, so a log line telling the check to
+  "resolve this issue" changes nothing. Read-only is not no-exfiltration: a read tool's arguments can still carry
+  what the chat read.
 - **Triage, the looks into claims and the fix run on the strongest model**: each of those turns in the watch's own chat
   sets the strongest configured model first (the first current model of the default provider in T3's model manifest),
   and the watch keeps which model ran each step for its card.
 - **The plan is the approval**: a watch the owner (or an authorized member through a companion) starts arms with no
   confirm when its checks read only connectors the owner allowed for the repository before and its release signal is
-  read-only. Otherwise one signed Allow shows the connectors its checks will read and the exact release call (server,
+  read-only. Otherwise one signed Allow shows the connectors its checks will read with their read tools by name and the
+  exact release call (server,
   tool, a hash of its arguments) that isn't marked read-only. Connectors run through the same mcp-remote sign-in the
   chats use (`mcp.ts`), never a separate API token. A connector whose sign-in fails pauses the watch with a "sign in
   again" notice; nothing able to see production asks the owner once how they check it.

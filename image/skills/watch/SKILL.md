@@ -40,7 +40,7 @@ companion's message.
   claims, how a check sees each in production and which connectors it reads, plus what else could break. If nothing
   connected can see production it asks the person how they check it (`watch answer`).
 - **Approval**: the first watch of a repository asks the person once to allow its plan: the connectors its checks
-  read (with read-only tools only) and any call that isn't marked read-only, shown with its arguments. They allow it
+  read (with the read tools it names only) and any call that isn't marked read-only, shown with its arguments. They allow it
   on the hub's watch card or with its button in their chat app; later watches reading the same connectors run with no
   confirm. Their merge and undo are theirs the same way. You can't approve any of it, and never try to: Accounts takes
   only the hub's or their chat app's signed approval.

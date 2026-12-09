@@ -5,8 +5,9 @@
 //
 // A check is one turn of the watch's check chat (owner decision 15): T3's quick model, held to approval-required mode,
 // reads the connectors the owner allowed for the repository and answers a schema (spec.ts CheckOut). Every tool it
-// asks for is answered here (gate): only a tool of an allowed connector its server marks read-only runs; anything else
-// (a shell command, a file write, a tool that changes data) is declined and the turn stopped. Triage, the looks into
+// asks for is answered here (gate): only a read tool the owner's Allow named, of an allowed connector, runs; another
+// connector tool is declined and the turn goes on without it, any other request (a shell command, a file write) is
+// declined and the turn stopped. Triage, the looks into
 // claims and the fix run in the watch's own chat on the strongest configured model, set on each of those turns.
 import { existsSync, mkdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -32,7 +33,7 @@ import { checkEveryMs } from './cadence.ts';
 import { APPROVAL_REQUIRED, checksRoot, type Pending, type WatchChats } from './chats.ts';
 import { claimChecked, freshClaim } from '../claim.machine.ts';
 import { brokeBy, verdictOf } from './claims.ts';
-import { McpError, specOf, trustOf, type Mcp, type Tool } from './mcp-pool.ts';
+import { isReadTool, McpError, readTools, specOf, trustOf, type Mcp, type Tool } from './mcp-pool.ts';
 import * as prompts from './prompts.ts';
 import { prDiff, prInfo, releaseSeen, SignalRefused, type Gh, type PrInfo } from './release.ts';
 import { signinUsable, type SigninState } from '../signin.machine.ts';
@@ -45,6 +46,7 @@ import {
   planSeen,
   Triage,
   type Ask,
+  type ReadTools,
   type RepoConfig,
 } from './spec.ts';
 import * as store from './store.ts';
@@ -430,6 +432,17 @@ function unfollowable(id: string, item: { how: string; reads: string[] }, known:
   return unknown.length ? `${id}: ${unknown.join(', ')} isn’t a connector of this agent` : '';
 }
 
+// The tools a check may call on each of these connectors, by name.
+async function readToolsOf(d: WatchDeps, servers: string[]): Promise<ReadTools> {
+  const tools: ReadTools = {};
+  for (const server of servers) tools[server] = readTools(await d.mcp.tools(server));
+  return tools;
+}
+
+// Whether the owner's Allow of a connector (none, or one naming its tools) leaves out a tool a check could call.
+const unallowed = (allow: { tools: string[] } | undefined, live: string[]) =>
+  !allow || live.some((t) => !allow.tools.includes(t));
+
 // A connected tool as the release signal: may code call it? '' yes, 'asks' not before the owner approves, else why not.
 async function signalTrust(
   d: WatchDeps,
@@ -517,9 +530,11 @@ export async function validate(d: WatchDeps, data: { watchId: string }): Promise
   }
   const s = w.config?.release;
   const asks: Ask[] = signal === 'asks' && s?.kind === 'mcp' ? [{ server: s.server, tool: s.tool, args: s.args }] : [];
-  // the owner allows each connector a repository's checks read once, and a release tool that isn't read-only
-  const confirm = asks.length > 0 || reads.some((r) => !store.approvedRead(d, w.repo, r));
-  store.patchWatch(d, w.id, { asks });
+  // the owner allows each connector's read tools once for a repository (again when one is added), and a release tool
+  // that isn't read-only
+  const readable = await readToolsOf(d, reads);
+  const confirm = asks.length > 0 || reads.some((r) => unallowed(store.approvedRead(d, w.repo, r), readable[r] ?? []));
+  store.patchWatch(d, w.id, { asks, plan: { reads, watchFor, tools: readable } });
   const after = must(d, w.id);
   if (!confirm && after.config) store.keepConfig(d, w.repo, after.config, 'its last watch');
   const state = store.move(d, w.id, { type: 'validated', confirm });
@@ -529,11 +544,11 @@ export async function validate(d: WatchDeps, data: { watchId: string }): Promise
   await afterMove(d, w.id);
 }
 
-// The confirm's card: the connectors its checks read and the exact calls it asks for, and an Allow whose value carries
-// their hash, so it approves only those.
+// The confirm's card: the connectors its checks read with their read tools by name and the exact calls it asks for, and
+// an Allow whose value carries their hash, so it approves only those.
 function askConfirm(d: store.Store, w: store.WatchRow): void {
   store.notify(d, w.id, 'needs', prompts.say.confirm(w, hubOf(d.ctx)), [
-    { action: 'confirm', label: 'Allow', hit: '', seen: planSeen(w.repo, w.plan.reads, w.asks) },
+    { action: 'confirm', label: 'Allow', hit: '', seen: planSeen(w.repo, w.plan.reads, w.asks, w.plan.tools) },
     { action: 'stop', label: 'Stop watching', hit: '', seen: '' },
   ]);
 }
@@ -681,18 +696,21 @@ export function checkFolder(d: WatchDeps, watchId: string): string {
 }
 
 // The watch's check chat for the next check: the one it has while it is fresh (fewer than CHECKS_PER_CHAT checks, under
-// a day old, never compacted), else a new one, the old one settled; held to approval-required mode either way.
+// a day old, never compacted, opened after the owner's last Allow, whose tools its primer names), else a new one, the
+// old one settled; held to approval-required mode either way.
 async function checkChat(
   d: WatchDeps,
   w: store.WatchRow,
 ): Promise<{ thread: string; model: string } | { error: string }> {
   const rows = store.checksOf(d, w.id).filter((r) => r.thread);
   const last = rows.at(-1);
+  const allows = w.plan.reads.map((server) => store.approvedRead(d, w.repo, server));
   if (last) {
     const same = rows.filter((r) => r.thread === last.thread);
     const stale =
       same.length >= CHECKS_PER_CHAT ||
       d.ctx.now() - (same[0]?.at ?? 0) >= CHECK_CHAT_S ||
+      allows.some((a) => (a?.at ?? 0) > (same[0]?.at ?? 0)) ||
       (await d.t3.compacted(last.thread));
     if (!stale) {
       if ((await d.t3.mode(last.thread)) !== APPROVAL_REQUIRED) await d.t3.hold(last.thread);
@@ -704,7 +722,8 @@ async function checkChat(
   }
   const n = new Set(rows.map((r) => r.thread)).size + 1;
   const title = `Checks #${w.number}${n > 1 ? ` (${n})` : ''}: ${w.title}`;
-  const opened = await d.t3.open(checkFolder(d, w.id), title, prompts.checkPrimer(w));
+  const allowed = Object.fromEntries(w.plan.reads.map((server, i) => [server, allows[i]?.tools ?? []]));
+  const opened = await d.t3.open(checkFolder(d, w.id), title, prompts.checkPrimer(w, w.plan.reads, allowed));
   if ('error' in opened) return opened;
   if ((await d.t3.mode(opened.thread)) !== APPROVAL_REQUIRED) {
     await d.t3.settle(opened.thread).catch(() => undefined);
@@ -723,25 +742,35 @@ async function settleOpenChecks(d: WatchDeps): Promise<void> {
   for (const thread of new Set(threads)) if (thread) await d.t3.settle(thread).catch(() => undefined);
 }
 
-// A tool a check chat asks to run: '' when it may (a tool of a connector the owner allowed for this repository, which
-// its server marks read-only), else what it was, for the refusal. Shell commands, file changes and every other tool are
-// refused: a check reads logs and errors anyone can write into, so it may only read.
-export async function gate(d: WatchDeps, w: store.WatchRow, p: Pending): Promise<string> {
-  const what = p.tool || `a ${p.kind || 'tool'} request`;
+// The connector and tool of a request for an MCP tool, undefined for any other request.
+function mcpCall(p: Pending): { server: string; name: string } | undefined {
   const m = /^mcp__([a-z][a-z0-9-]*)__(.+)$/.exec(p.tool);
-  if (p.kind !== 'command' || !m?.[1] || !m[2]) return what;
-  const [server, name] = [m[1], m[2]];
-  if (!w.plan.reads.includes(server) || !store.approvedRead(d, w.repo, server))
-    return `${server} ${name} (a connector this watch doesn’t read)`;
-  const tool = (await d.mcp.tools(server).catch(() => [] as Tool[])).find((t) => t.name === name);
-  return tool && trustOf(tool, false) === 'read_only' ? '' : `${server} ${name} (not marked read-only)`;
+  return p.kind === 'command' && m?.[1] && m[2] ? { server: m[1], name: m[2] } : undefined;
 }
 
-type Came = { out: CheckOut } | { missed: string } | typeof STOPPED;
+// A tool a check chat asks to run: '' when it may (a read tool, by name, of a connector the owner allowed for this
+// repository, in the list their Allow showed, and still a read tool as its server lists it now), else what it was, for
+// the refusal. Shell commands, file changes and every other tool are refused: a check reads logs and errors anyone
+// can write into, so it may only read.
+export async function gate(d: WatchDeps, w: store.WatchRow, p: Pending): Promise<string> {
+  const call = mcpCall(p);
+  if (!call) return p.tool || `a ${p.kind || 'tool'} request`;
+  const { server, name } = call;
+  if (!w.plan.reads.includes(server)) return `${server} ${name} (a connector this watch doesn’t read)`;
+  const allow = store.approvedRead(d, w.repo, server);
+  if (!allow) return `${server} ${name} (its read isn’t allowed yet)`;
+  if (!allow.tools.includes(name)) return `${server} ${name} (not in the tools you allowed)`;
+  const tool = (await d.mcp.tools(server).catch(() => [] as Tool[])).find((t) => t.name === name);
+  return tool && isReadTool(tool) ? '' : `${server} ${name} (not a read tool)`;
+}
 
-// Waits for the check's turn: each tool it asks for answered by the gate (one refused stops the turn), its answer once
+type Came = { out: CheckOut; unread: string[] } | { missed: string } | typeof STOPPED;
+
+// Waits for the check's turn: each tool it asks for answered by the gate (a refused connector tool is declined and the
+// turn goes on, what it couldn't read told with its answer; any other refused request stops the turn), its answer once
 // it completes; a turn past CAPS.checkS is stopped.
 async function awaitCheck(d: WatchDeps, watchId: string, row: store.CheckRow): Promise<Came> {
+  const unread: string[] = [];
   for (;;) {
     going(d.stopped);
     const w = store.watchRow(d, watchId);
@@ -756,6 +785,11 @@ async function awaitCheck(d: WatchDeps, watchId: string, row: store.CheckRow): P
         continue;
       }
       await d.t3.respond(row.thread, p.requestId, 'decline').catch(() => undefined);
+      if (mcpCall(p)) {
+        store.log(d, watchId, 'agentlab', `a check asked for ${refused}: refused`);
+        unread.push(refused);
+        continue;
+      }
       await d.chats.stop(row.thread).catch(() => undefined);
       store.log(d, watchId, 'agentlab', `a check asked for ${refused}: refused and stopped`);
       return { missed: `it asked for ${refused}, and checks only read` };
@@ -763,7 +797,7 @@ async function awaitCheck(d: WatchDeps, watchId: string, row: store.CheckRow): P
     const status = await d.t3.status(row.runId);
     if (status === 'completed') {
       const parsed = CheckOut.safeParse(await d.t3.output(row.runId));
-      return parsed.success ? { out: parsed.data } : { missed: 'it ended without its answer' };
+      return parsed.success ? { out: parsed.data, unread } : { missed: 'it ended without its answer' };
     }
     if (ENDED.has(status)) return { missed: `its turn ended ${status}` };
     if (d.ctx.now() - row.at > CAPS.checkS) {
@@ -799,6 +833,10 @@ export async function check(
     const id = `${w.id}/${Math.round(now * 1000)}`;
     // its slot taken before anything is awaited, so a check started alongside this one stops above
     d.db.insert(watchChecks).values({ id, watchId: w.id, thread: '', from, at: now, state: 'running' }).run();
+    if (await askAgain(d, w)) {
+      d.db.delete(watchChecks).where(eq(watchChecks.id, id)).run(); // no check ran, so none is missed
+      return;
+    }
     const chat = await checkChat(d, w);
     if ('error' in chat) {
       store.patchCheck(d, id, { state: 'missed', why: chat.error });
@@ -830,8 +868,27 @@ export async function check(
     await missed(d, w.id, came.missed);
     return;
   }
-  store.patchCheck(d, row.id, { state: 'done', output: came.out });
+  const unread = [...new Set(came.unread)];
+  store.patchCheck(d, row.id, {
+    state: 'done',
+    output: came.out,
+    why: unread.length ? `it couldn’t read: ${unread.join('; ')}`.slice(0, 500) : '',
+  });
   await judged(d, w.id, came.out);
+}
+
+// A running watch whose connector lists a read tool the owner's Allow didn't name (an Allow from before the tools were
+// named, or a tool added since) is held on a new confirm, which shows them; no check starts meanwhile, so none is
+// missed and counted toward MISSED_MAX. True when it asked.
+async function askAgain(d: WatchDeps, w: store.WatchRow): Promise<boolean> {
+  const tools = await readToolsOf(d, w.plan.reads).catch(() => undefined);
+  if (!tools || !w.plan.reads.some((r) => unallowed(store.approvedRead(d, w.repo, r), tools[r] ?? []))) return false;
+  store.patchWatch(d, w.id, { plan: { ...w.plan, tools } });
+  if (!store.moveIf(d, w.id, { type: 'reconfirm' })) return false;
+  store.log(d, w.id, 'agentlab', 'asked the owner again: its checks read tools they had not allowed');
+  askConfirm(d, must(d, w.id));
+  await schedule(d, w.id);
+  return true;
 }
 
 // A check that didn't come back: MISSED_MAX in a row hold the watch on the owner.
@@ -1654,11 +1711,11 @@ export async function act(d: WatchDeps, input: ActInput): Promise<string> {
     case 'confirm': {
       if (w.context.need?.kind !== 'confirm') refused('Nothing to approve.');
       // an Allow shown another plan (it was mapped again since) approves nothing: the new plan is asked for
-      gate(input.approval, planSeen(w.repo, w.plan.reads, w.asks), undefined, () => {
+      gate(input.approval, planSeen(w.repo, w.plan.reads, w.asks, w.plan.tools), undefined, () => {
         askConfirm(d, w);
       });
       if (!store.moveIf(d, w.id, { type: 'confirmed' })) refused('Nothing to approve.');
-      store.approve(d, w.repo, { reads: w.plan.reads, asks: w.asks }, by, input.approval);
+      store.approve(d, w.repo, { reads: w.plan.reads, asks: w.asks, tools: w.plan.tools }, by, input.approval);
       store.patchWatch(d, w.id, { asks: [] });
       const what = [...w.plan.reads.map((s) => `reading ${s}`), ...w.asks.map((a) => `${a.server}/${a.tool}`)];
       store.log(d, w.id, by, `approved ${what.join(', ')} for #${w.number}`);
