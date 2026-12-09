@@ -23,7 +23,7 @@ import { now, text } from '../../utils/shapes.ts';
 import { Refusal } from '../../utils/answer.ts';
 import { readJson, readObject } from '../../utils/files.ts';
 import { asRecord } from '@agentlab/platform/utils/json';
-import type { Secrets } from '../../features/secrets/hub/index.ts';
+import type { SecretStore } from '../../features/secrets/index.ts';
 
 export const LOG_TAIL = 200_000; // bytes
 export const LIVE_WITHIN = 45; // s
@@ -92,7 +92,7 @@ export class Companions {
   readonly root: string;
   private readonly cluster: () => ClusterJson;
   private readonly agentsDir: string;
-  private readonly secrets: Secrets;
+  private readonly secrets: SecretStore;
 
   private readonly channelSettings: ChannelSettings;
   private readonly rendered: string;
@@ -101,7 +101,7 @@ export class Companions {
     root: string,
     cluster: () => ClusterJson,
     agentsDir: string,
-    secrets: Secrets,
+    secrets: SecretStore,
     channelSettings: ChannelSettings,
     rendered: string,
   ) {

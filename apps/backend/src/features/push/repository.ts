@@ -4,7 +4,7 @@ import { and, asc, desc, eq, inArray, max } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
 import { HubBase } from '../../utils/base.ts';
 import type { Db } from '../../utils/database.ts';
-import { ensurePerson } from '../../hub/utils/people.ts';
+import { RowOwnersRepository, type RowOwnersStore } from '../people/index.ts';
 import { barkAlerts, barkDevices, notifyLog, pushSubscriptions, sent } from './schema.ts';
 
 export type SubscriptionRow = typeof pushSubscriptions.$inferSelect;
@@ -24,7 +24,7 @@ export interface PushStore {
   addLog(row: NewLogRow, keep: number): void; // the person's newest `keep` stay
 }
 
-export function pushStore(db: Db): PushStore {
+export function pushStore(db: Db, owners: RowOwnersStore): PushStore {
   return {
     people: () =>
       db
@@ -41,7 +41,7 @@ export function pushStore(db: Db): PushStore {
         .orderBy(asc(pushSubscriptions.createdMs))
         .all(),
     addSubscription: (row, keep) => {
-      ensurePerson(db, row.email);
+      owners.ensure(row.email);
       db.transaction((tx) => {
         tx.insert(pushSubscriptions)
           .values(row)
@@ -71,7 +71,7 @@ export function pushStore(db: Db): PushStore {
       return { device, alerts: db.select().from(barkAlerts).where(eq(barkAlerts.email, email)).all() };
     },
     saveBark: (device, alerts) => {
-      ensurePerson(db, device.email);
+      owners.ensure(device.email);
       db.transaction((tx) => {
         tx.insert(barkDevices).values(device).onConflictDoUpdate({ target: barkDevices.email, set: device }).run();
         tx.delete(barkAlerts).where(eq(barkAlerts.email, device.email)).run();
@@ -90,7 +90,7 @@ export function pushStore(db: Db): PushStore {
         .limit(limit)
         .all(),
     addLog: (row, keep) => {
-      ensurePerson(db, row.email);
+      owners.ensure(row.email);
       db.transaction((tx) => {
         tx.insert(notifyLog).values(row).run();
         const stale = tx
@@ -111,7 +111,10 @@ export function pushStore(db: Db): PushStore {
 export class PushRepository extends Context.Service<PushRepository, PushStore>()('hub/PushRepository') {
   static readonly layer = Layer.effect(
     PushRepository,
-    Effect.map(HubBase, ({ db }) => pushStore(db)),
+    Effect.gen(function* push() {
+      const { db } = yield* HubBase;
+      return pushStore(db, yield* RowOwnersRepository);
+    }),
   );
 }
 

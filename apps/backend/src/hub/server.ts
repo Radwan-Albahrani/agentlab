@@ -12,13 +12,13 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import { readFileSync } from 'node:fs';
 import { GET, POST } from './api.ts';
 import { requestHost } from './cluster.ts';
-import type { Ctx } from './ctx.ts';
+import { resolveRoute, type Ctx } from '../features/display/index.ts';
 import { notifyDocket } from '../features/inbox/index.ts';
 import { changes } from '../features/overview/index.ts';
 import { OPEN_T3, openT3, type Opened } from '../features/pairing/hub/index.ts';
 import type { Hub } from '../entry/hub/hub.ts';
 import { relayRoutes } from './relay.ts';
-import { Forbidden, NotFound, resolve, type Json } from './routes.ts';
+import { Forbidden, NotFound, type Json } from './routes.ts';
 import type { View } from './screens/common.ts';
 import { Refusal } from '../utils/answer.ts';
 import { screensOf, type Told } from './upstream/changes.ts';
@@ -136,7 +136,7 @@ export function buildServer(h: Hub, opts: ServerOptions = {}): FastifyInstance {
     }
     let out: unknown;
     try {
-      const [handler, groups] = resolve(method === 'GET' ? GET : POST, v.ctx, method, path);
+      const [handler, groups] = resolveRoute(method === 'GET' ? GET : POST, v.ctx, method, path);
       out = await handler(v, groups, input);
     } catch (error) {
       const fail = (code: number, why: string): FastifyReply =>
@@ -163,7 +163,7 @@ export function buildServer(h: Hub, opts: ServerOptions = {}): FastifyInstance {
     const agent = url.pathname.split('/')[3] ?? '';
     let opened: Opened;
     try {
-      resolve([OPEN_T3], v.ctx, 'GET', url.pathname.replace(/\/+$/, ''));
+      resolveRoute([OPEN_T3], v.ctx, 'GET', url.pathname.replace(/\/+$/, ''));
       const forwarded = (headerOf(req.headers)('x-forwarded-for') ?? '').split(',')[0]?.trim();
       opened = await openT3(v, agent, url.searchParams.get('to') ?? '/', {
         cookie: headerOf(req.headers)('cookie') ?? '',

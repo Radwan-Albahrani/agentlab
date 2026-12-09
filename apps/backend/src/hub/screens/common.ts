@@ -1,9 +1,8 @@
 // What several screens read the same way: the viewer's agents and companions, their states, chat links, disks.
-import { agentKey } from '../utils/display.ts';
+import { agentKey, mine, mineCompanion, shown, shownCompanion, type Ctx } from '../../features/display/index.ts';
 import type { Usage } from '@agentlab/core/host';
 import type { WatchView } from '@agentlab/core/watch';
 import { companions, ids, isHostAgent, links } from '../cluster.ts';
-import { mine, mineCompanion, shown, shownCompanion, type Ctx } from '../ctx.ts';
 import { agentState, type AgentState } from '../domains.ts';
 import type { Hub } from '../../entry/hub/hub.ts';
 import type { Asking, FailedJobs } from '../../features/inbox/index.ts';

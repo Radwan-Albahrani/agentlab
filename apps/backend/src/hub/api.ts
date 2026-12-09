@@ -18,7 +18,7 @@ import { OVERVIEW_ROUTES } from '../features/overview/index.ts';
 import { PAIRING_ROUTES } from '../features/pairing/hub/index.ts';
 import { PUSH_ROUTES } from '../features/push/index.ts';
 import { ROUTING_ROUTES } from '../features/routing-rules/index.ts';
-import { SECRETS_ROUTES } from '../features/secrets/hub/index.ts';
+import { SECRETS_ROUTES } from '../features/secrets/index.ts';
 import { Refusal } from '../utils/answer.ts';
 import { COMPANION_OWN, OWN, route, NotFound, type Json, type Route } from './routes.ts';
 import {

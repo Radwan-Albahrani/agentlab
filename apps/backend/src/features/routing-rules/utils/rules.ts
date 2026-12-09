@@ -3,7 +3,7 @@
 // decides with the same policy (@agentlab/core/policy); what is written here only says what the owner chose.
 import * as policy from '@agentlab/core/policy';
 import { APPS, apps, displayName } from '../../../hub/cluster.ts';
-import type { Ctx } from '../../../hub/ctx.ts';
+import type { Ctx } from '../../display/index.ts';
 import type { Hub } from '../../../entry/hub/hub.ts';
 import type { View } from '../../../hub/screens/common.ts';
 import { Refusal } from '../../../utils/answer.ts';

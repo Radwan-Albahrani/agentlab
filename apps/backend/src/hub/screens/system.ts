@@ -1,10 +1,9 @@
 // The cluster's screens: Services, Configs, Storage, Manage agents and Cleanup.
-import { agentKey } from '../utils/display.ts';
+import { agentKey, shown, type Ctx } from '../../features/display/index.ts';
 import { hubUrls, type ClusterJson } from '@agentlab/platform/cluster';
 import type { CleanupItem, CleanupRun, Usage } from '@agentlab/core/host';
 import type { JobView } from '@agentlab/core/jobs';
 import { anyPublished, companions, fixedOwner, isHostAgent, owners } from '../cluster.ts';
-import { shown, type Ctx } from '../ctx.ts';
 import { byDomain, byStack, domainOf, healthy, stackLabel, stackRow, AGENT_STACK, type StackRow } from '../domains.ts';
 import { peopleDisks } from '../utils/disks.ts';
 import { watcherAlive } from '../../utils/host-client.ts';

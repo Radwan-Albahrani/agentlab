@@ -3,12 +3,12 @@
 import { check, index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { ALERT_KINDS } from '@agentlab/core/host';
 import { oneOf } from '@agentlab/platform/db';
-import { people } from '../../hub/utils/schema.ts';
+import { rowOwners } from '../people/index.ts';
 
 const person = () =>
   text('email')
     .notNull()
-    .references(() => people.email, { onDelete: 'cascade' });
+    .references(() => rowOwners.email, { onDelete: 'cascade' });
 
 export const pushSubscriptions = sqliteTable(
   'push_subscriptions',
@@ -25,7 +25,7 @@ export const pushSubscriptions = sqliteTable(
 export const barkDevices = sqliteTable('bark_devices', {
   email: text('email')
     .primaryKey()
-    .references(() => people.email, { onDelete: 'cascade' }),
+    .references(() => rowOwners.email, { onDelete: 'cascade' }),
   deviceKey: text('device_key').notNull(),
   sound: text('sound').notNull(),
   muted: integer('muted', { mode: 'boolean' }).notNull(),

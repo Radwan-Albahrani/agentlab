@@ -11,7 +11,7 @@ import { channels, CHANNELS_PORT, Person, type ChannelStatus } from '@agentlab/c
 import { z } from 'zod';
 import type { ChannelRequest } from '@agentlab/platform/requests';
 import type { Host } from '../../../../entry/host/context.ts';
-import { readMap } from '../../../secrets/host/index.ts';
+import { readMap } from '../../../secrets/index.ts';
 
 export type Read = [ok: boolean, message: string, data?: unknown];
 

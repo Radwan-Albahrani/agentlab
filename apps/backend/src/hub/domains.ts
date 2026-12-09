@@ -1,8 +1,7 @@
 // Stacks grouped by agent: its own stack (agentlab-agent-<id>) plus its companions' (agentlab-companion-<name>).
-import { agentKey } from './utils/display.ts';
+import { agentKey, shown, type Ctx } from '../features/display/index.ts';
 import { AGENT_STACK, COMPANION_STACK, type ClusterJson } from '@agentlab/platform/cluster';
 import { agents, companions, displayName, ids } from './cluster.ts';
-import { shown, type Ctx } from './ctx.ts';
 import type { Container } from '@agentlab/core/host';
 
 export { AGENT_STACK, COMPANION_STACK };

@@ -2,7 +2,7 @@
 import { and, eq, gt, lte } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
 import { HubBase } from '../../utils/base.ts';
-import { ensurePerson } from '../../hub/utils/people.ts';
+import { RowOwnersRepository } from '../people/index.ts';
 import { snoozes } from './schema.ts';
 
 export interface InboxStore {
@@ -15,31 +15,35 @@ export interface InboxStore {
 export class InboxRepository extends Context.Service<InboxRepository, InboxStore>()('hub/InboxRepository') {
   static readonly layer = Layer.effect(
     InboxRepository,
-    Effect.map(HubBase, ({ db }) => ({
-      snoozed: (email, after) =>
-        Object.fromEntries(
-          db
-            .select()
-            .from(snoozes)
-            .where(and(eq(snoozes.email, email), gt(snoozes.untilMs, after)))
-            .all()
-            .map((r) => [r.rowKey, r.untilMs]),
-        ),
-      put: (email, key, untilMs) => {
-        ensurePerson(db, email);
-        db.insert(snoozes)
-          .values({ email, rowKey: key, untilMs })
-          .onConflictDoUpdate({ target: [snoozes.email, snoozes.rowKey], set: { untilMs } })
-          .run();
-      },
-      remove: (email, key) => {
-        db.delete(snoozes)
-          .where(and(eq(snoozes.email, email), eq(snoozes.rowKey, key)))
-          .run();
-      },
-      clearPassed: (after) => {
-        db.delete(snoozes).where(lte(snoozes.untilMs, after)).run();
-      },
-    })),
+    Effect.gen(function* inbox() {
+      const { db } = yield* HubBase;
+      const owners = yield* RowOwnersRepository;
+      return InboxRepository.of({
+        snoozed: (email, after) =>
+          Object.fromEntries(
+            db
+              .select()
+              .from(snoozes)
+              .where(and(eq(snoozes.email, email), gt(snoozes.untilMs, after)))
+              .all()
+              .map((r) => [r.rowKey, r.untilMs]),
+          ),
+        put: (email, key, untilMs) => {
+          owners.ensure(email);
+          db.insert(snoozes)
+            .values({ email, rowKey: key, untilMs })
+            .onConflictDoUpdate({ target: [snoozes.email, snoozes.rowKey], set: { untilMs } })
+            .run();
+        },
+        remove: (email, key) => {
+          db.delete(snoozes)
+            .where(and(eq(snoozes.email, email), eq(snoozes.rowKey, key)))
+            .run();
+        },
+        clearPassed: (after) => {
+          db.delete(snoozes).where(lte(snoozes.untilMs, after)).run();
+        },
+      });
+    }),
   );
 }

@@ -3,7 +3,7 @@
 import { sql } from 'drizzle-orm';
 import { check, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { oneOf } from '@agentlab/platform/db';
-import { MODES } from '../../hub/utils/display.ts';
+import { MODES } from './utils/items.ts';
 
 export const display = sqliteTable(
   'display',

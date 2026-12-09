@@ -1,7 +1,7 @@
 // The Display page: every item with its mode, in groups.
-import type { Ctx } from '../../../hub/ctx.ts';
 import type { Json } from '../../../hub/routes.ts';
-import { items, modeOf } from '../../../hub/utils/display.ts';
+import { items, modeOf } from './items.ts';
+import type { Ctx } from './scope.ts';
 
 export function displaySettings(ctx: Ctx): Json {
   const groups = new Map<string, Json[]>();

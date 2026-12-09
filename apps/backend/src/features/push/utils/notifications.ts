@@ -2,7 +2,7 @@
 import { AlertKind } from '@agentlab/core/host';
 import { asString as str } from '@agentlab/platform/utils/json';
 import { owner } from '../../../hub/cluster.ts';
-import { person, type Ctx } from '../../../hub/ctx.ts';
+import { person, type Ctx } from '../../display/index.ts';
 import type { Json } from '../../../hub/routes.ts';
 import { shownProfiles, type View } from '../../../hub/screens/common.ts';
 import { Refusal } from '../../../utils/answer.ts';

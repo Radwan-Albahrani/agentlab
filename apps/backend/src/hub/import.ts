@@ -19,13 +19,11 @@ import { and, count, eq, sql } from 'drizzle-orm';
 import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
-import { display, displayState } from '../features/display/index.ts';
+import { COMPANION_PARTS, display, displayState, MODES } from '../features/display/index.ts';
 import { snoozes } from '../features/inbox/index.ts';
+import { ensurePerson, imports } from '../features/people/index.ts';
 import { barkAlerts, barkDevices, notifyLog, pushSubscriptions, randomText, sent } from '../features/push/index.ts';
 import type { Db } from '../utils/database.ts';
-import { COMPANION_PARTS, MODES } from './utils/display.ts';
-import { ensurePerson } from './utils/people.ts';
-import { imports } from './utils/schema.ts';
 import { errorText } from '@agentlab/platform/utils/text';
 
 export const KEPT_FOLDER = '.pre-redesign';
