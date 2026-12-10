@@ -7,7 +7,7 @@ import * as apply from './features/apply/index.ts';
 import { ApplyLayer } from './features/apply/index.ts';
 import { HelpShown, ParseError, parse, type Args, type Command } from '@/core/utils/args.ts';
 import { backup } from './features/backups/index.ts';
-import * as address from './features/network/command.ts';
+import { NetworkCommand, type NetworkAddress } from './features/network/command.ts';
 import { cloudflare } from './features/network/index.ts';
 import * as channelops from './features/channels/command.ts';
 import * as companions from './features/companions/command.ts';
@@ -83,6 +83,23 @@ export const update = {
   runUpdate: (cfg: config.Cluster, path: string, opts: UpdateOptions) =>
     edge.promise(updates().runUpdate(cfg, path, opts)),
   shown: (error: object): boolean => updates().shown.has(error),
+};
+
+const addressing = NetworkCommand.layer.pipe(Layer.provide(updating));
+
+let addressCommand: NetworkAddress | undefined;
+
+// The address command over the live core, made on first use (the network feature's index cannot import the command).
+const addresses = (): NetworkAddress =>
+  (addressCommand ??= edge.sync(
+    Effect.gen(function* making() {
+      return yield* NetworkCommand;
+    }).pipe(Effect.provide(addressing)),
+  ));
+
+const address = {
+  show: (cfg: config.Cluster) => edge.sync(addresses().show(cfg)),
+  set: (path: string, name: string, dry: boolean) => edge.promise(addresses().set(path, name, dry)),
 };
 
 const dryRun = { flag: '--dry-run', kind: 'flag' } as const;

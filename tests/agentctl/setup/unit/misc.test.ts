@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:
 import { chmodSync, mkdirSync, readFileSync, readlinkSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { deploy } from '#agentctl/src/features/stacks/index.ts';
-import * as hostsfile from '#agentctl/src/features/network/utils/hostsfile.ts';
+import { hostsfile } from '#agentctl/src/features/network/index.ts';
 import * as init from '#agentctl/src/features/setup/utils/init.ts';
 import * as util from '#agentctl/src/core/util.ts';
 import { Failed, LAUNCHER, Needs, OUT, Plan } from '#agentctl/src/core/util.ts';

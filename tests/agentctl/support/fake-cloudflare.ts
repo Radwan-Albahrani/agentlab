@@ -1,6 +1,6 @@
 // A Cloudflare account in memory, answering the API the way agentctl's calls see it (ported from test_cli.py's
 // FakeCloudflare). Install it with spyOn(globalThis, 'fetch').mockImplementation(fake.fetch).
-import { API } from '#agentctl/src/features/network/utils/cloudflare.ts';
+import { API } from '#agentctl/src/features/network/utils/types.ts';
 
 type Json = Record<string, unknown>;
 

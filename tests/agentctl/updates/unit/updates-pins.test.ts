@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import type { Cluster } from '#agentctl/src/core/config.ts';
 import { Failed, OUT, Plan, TimeoutExpired, Util, type UtilApi } from '#agentctl/src/core/util.ts';
 import { edge } from '#agentctl/src/core/utils/edge.ts';
-import * as deps from '#agentctl/src/features/deps/utils/deps.ts';
+import { deps } from '#agentctl/src/features/deps/index.ts';
 import {
   deploy as stackFiles,
   images as imageNames,

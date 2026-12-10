@@ -3,7 +3,11 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { Effect } from 'effect';
 import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import * as cloudflare from '#agentctl/src/features/network/utils/cloudflare.ts';
+import { HTTPS as HTTPS_MACHINE, httpsState, type HttpsState } from '#agentctl/src/features/network/machine.ts';
+import { cloudflare } from '#agentctl/src/features/network/index.ts';
+import { idpStatePath } from '#agentctl/src/features/network/utils/names.ts';
+import { REAUTH } from '#agentctl/src/features/network/utils/reauth.ts';
+import type { Fact } from '#agentctl/src/features/network/utils/types.ts';
 import * as config from '#agentctl/src/core/config.ts';
 import type { Cluster } from '#agentctl/src/core/config.ts';
 import { Checks, render } from '#agentctl/src/features/stacks/index.ts';
@@ -13,11 +17,13 @@ import { IllegalStateError } from '#agentctl/src/core/utils/machine.ts';
 import * as setup from '#agentctl/src/features/setup/command.ts';
 import * as util from '#agentctl/src/core/util.ts';
 import { OUT, Plan } from '#agentctl/src/core/util.ts';
+import { edge } from '#agentctl/src/core/utils/edge.ts';
 import { apply, applying } from '#tests/agentctl/support/apply.ts';
 import { doctorWith } from '#tests/agentctl/support/doctor.ts';
 import { FakeCloudflare } from '#tests/agentctl/support/fake-cloudflare.ts';
 import { at, BASE, problems, PUBLIC, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
+import { networkWith, run, type Network } from '#tests/agentctl/support/network.ts';
 
 type Json = Record<string, unknown>;
 
@@ -25,12 +31,14 @@ let tmp: string;
 let done: () => void;
 let configPath: string;
 let fake: FakeCloudflare;
+let net: Network;
 
 beforeEach(() => {
   [tmp, done] = tempDir();
   mkdirSync(`${tmp}/secrets`);
   writeFileSync(`${tmp}/secrets/cf.token`, 'api-token');
   configPath = `${tmp}/cluster.toml`;
+  net = networkWith();
   fake = new FakeCloudflare();
   spyOn(globalThis, 'fetch').mockImplementation(fake.fetch as typeof fetch);
   quiet();
@@ -48,12 +56,12 @@ function cloudflareSection(): string {
 
 async function runSetup(): Promise<Cluster> {
   const cfg = config.load(configPath);
-  await cloudflare.setup(cfg, new Plan(false), configPath);
+  await run(net.setup.setup(cfg, new Plan(false), configPath));
   return cfg;
 }
 
-async function checksOf(cfg: Cluster = config.load(configPath)): Promise<Record<string, cloudflare.Fact>> {
-  return Object.fromEntries((await cloudflare.clientOnlyChecks(cfg)).map((c) => [c[0], c]));
+async function checksOf(cfg: Cluster = config.load(configPath)): Promise<Record<string, Fact>> {
+  return Object.fromEntries((await run(net.checks.clientOnly(cfg))).map((c) => [c[0], c]));
 }
 
 async function failure(fn: () => Promise<unknown>): Promise<string> {
@@ -202,7 +210,7 @@ describe('PrivateNetwork', () => {
   test('Bark turned on later gets its route on apply, and never an Access login', async () => {
     await runSetup();
     writeFileSync(configPath, `${text}\n[hub]\nbark_port = 7192\n`);
-    await cloudflare.syncPeople(config.load(configPath), new Plan(false));
+    await run(net.setup.syncPeople(config.load(configPath), new Plan(false)));
     expect(fake.routes.map((r) => [r['hostname'], r['tunnel_id']])).toContainEqual(['bark.example.com', 't1']);
     await runSetup();
     expect(fake.apps.length).toBe(1);
@@ -232,7 +240,7 @@ describe('PrivateNetwork', () => {
   });
 
   const hosts = (profile: Json | undefined): unknown[] => objs(profile?.['include']).map((e) => e['host']);
-  const reauth = (host: string): Json => ({ host, description: cloudflare.REAUTH });
+  const reauth = (host: string): Json => ({ host, description: REAUTH });
   function tunnelIdp(): void {
     writeFileSync(configPath, text.replace('team = "example"', 'team = "example"\ntunnel_idp = true'));
   }
@@ -254,7 +262,7 @@ describe('PrivateNetwork', () => {
     const checks = await checksOf();
     expect(checks['client-reauth']?.[1]).toBe(true);
     expect(checks).not.toHaveProperty('split-tunnel-sign-in');
-    expect(existsSync(cloudflare.idpStatePath(config.load(configPath)))).toBe(false);
+    expect(existsSync(idpStatePath(config.load(configPath)))).toBe(false);
   });
 
   test('tunnel_idp adds the sign-in provider and says what it routes', async () => {
@@ -269,7 +277,7 @@ describe('PrivateNetwork', () => {
     ]);
     const changes = OUT.changes.map((c) => c.change).join('\n');
     expect(changes).toContain('every Google sign-in on enrolled devices goes through WARP');
-    expect(cloudflare.addedIdps(config.load(configPath))).toEqual({
+    expect(edge.sync(net.client.addedIdps(config.load(configPath)))).toEqual({
       '/accounts/acc/devices/policy/include': ['accounts.google.com'],
     });
     expect((await checksOf())['client-reauth']?.[1]).toBe(true);
@@ -298,7 +306,7 @@ describe('PrivateNetwork', () => {
 
     const cfg = config.load(configPath);
     const writes = fake.writes.length;
-    await cloudflare.setup(cfg, new Plan(true), configPath);
+    await run(net.setup.setup(cfg, new Plan(true), configPath));
     expect(fake.writes.length).toBe(writes);
     expect(OUT.changes.map((c) => c.change).join('\n')).toContain(
       'remove accounts.google.com from the Include list of the default device profile (agentlab added it; it ' +
@@ -336,7 +344,7 @@ describe('PrivateNetwork', () => {
     expect(checks['client-reauth-idp']?.slice(1, 2)).toEqual([false]);
     expect(checks['client-reauth-idp']?.[4]).toBe('warning');
 
-    await cloudflare.setup(config.load(configPath), new Plan(false), configPath, undefined, true);
+    await run(net.setup.setup(config.load(configPath), new Plan(false), configPath, undefined, true));
     expect(hosts(fake.profile)).toContain('accounts.google.com');
   });
 
@@ -611,18 +619,26 @@ const HTTPS = BASE.replace('team = "example"', 'team = "example"\nhttps = true')
 describe('PrivateHttps', () => {
   let text: string;
   let cert: number | null;
+  let redirected: [boolean, string];
 
   beforeEach(() => {
     text = HTTPS.replace('data = "/srv/agentlab"', `data = "${tmp}"`) + cloudflareSection();
     writeFileSync(configPath, text);
     cert = null; // nothing trusted yet, or the days the edge's certificate has left
-    spyOn(cloudflare.probes, 'edgeCertificate').mockImplementation(() => Promise.resolve([cert, 'no']));
+    // the edge is never asked for real: where its address goes nowhere (a container), a probe waits out its timeout
+    redirected = [true, ''];
+    net = networkWith({
+      probe: {
+        edgeCertificate: () => Effect.succeed<[number | null, string]>([cert, 'no']),
+        edgeRedirect: () => Effect.succeed(redirected),
+      },
+    });
   });
 
   async function finish(): Promise<Cluster> {
     const cfg = config.load(configPath);
-    cloudflare.saveGateSecret(cfg, 'key', 'k'.repeat(64));
-    await cloudflare.finishHttps(cfg, new Plan(false), undefined, 0);
+    edge.sync(net.gate.save(cfg, 'key', 'k'.repeat(64)));
+    await run(net.setup.finishHttps(cfg, new Plan(false), undefined, 0));
     return cfg;
   }
 
@@ -719,17 +735,19 @@ describe('PrivateHttps', () => {
     expect(live()).toBe(false);
   });
 
-  async function state(): Promise<cloudflare.HttpsState> {
-    const cfg = config.load(configPath);
-    const s = new cloudflare.Setup(cfg, await cloudflare.apiFor(cfg), new Plan(false));
-    return cloudflare.httpsState(s.httpsFacts(fake.apps));
+  async function cloudOf(cfg: Cluster) {
+    return net.api.session(cfg, await run(net.api.open(cfg)), new Plan(false));
+  }
+
+  async function state(): Promise<HttpsState> {
+    return httpsState(await run(net.gate.facts(await cloudOf(config.load(configPath)), fake.apps)));
   }
 
   test('the rollout moves one step at a time, and back', async () => {
     const moves: [string, string][] = [];
     const real = machine.moveTo;
     spyOn(machine, 'moveTo').mockImplementation(((m: machine.Moves<string>, from: string, to: string) => {
-      if (m === (cloudflare.HTTPS as machine.Moves<string>)) moves.push([from, to]);
+      if (m === (HTTPS_MACHINE as machine.Moves<string>)) moves.push([from, to]);
       return real(m, from, to);
     }) as typeof machine.moveTo);
     await runSetup();
@@ -756,11 +774,13 @@ describe('PrivateHttps', () => {
     await runSetup();
     await finish();
     const cfg = config.load(configPath);
-    const s = new cloudflare.Setup(cfg, await cloudflare.apiFor(cfg), new Plan(false));
+    const cloud = await cloudOf(cfg);
     const writes = fake.writes.length;
-    expect(s.dropSignIn()).rejects.toThrow(IllegalStateError); // while Access covers 443 and the gate redirects to it
+    // while Access covers 443 and the gate redirects to it
+    expect(await run(net.https.dropSignIn(cloud)).catch((e: unknown) => e)).toBeInstanceOf(IllegalStateError);
     cfg.auth.cloudflare.https = false;
-    expect(s.access()).rejects.toThrow(IllegalStateError); // 443 would go while the gate still redirects plain HTTP to it
+    // 443 would go while the gate still redirects plain HTTP to it
+    expect(await run(net.access.access(cloud)).catch((e: unknown) => e)).toBeInstanceOf(IllegalStateError);
     expect(fake.writes.slice(writes)).toEqual([]);
     expect(live()).toBe(true);
   });
@@ -770,7 +790,7 @@ describe('PrivateHttps', () => {
     fake.apps = fake.apps.filter((a) => a['name'] !== 'agentlab-test sign-in');
     cert = 89;
     const cfg = config.load(configPath);
-    cloudflare.saveGateSecret(cfg, 'key', 'k'.repeat(64));
+    edge.sync(net.gate.save(cfg, 'key', 'k'.repeat(64)));
     const writes = fake.writes.length;
     OUT.warnings = [];
     await apply.finishHttps(cfg, new Plan(false));
@@ -788,22 +808,19 @@ describe('PrivateHttps', () => {
     for (const signIn of [false, true])
       for (const port443 of [false, true])
         for (const isLive of [false, true])
-          states.push(cloudflare.httpsState({ sign_in: signIn, port_443: port443, live: isLive }));
+          states.push(httpsState({ sign_in: signIn, port_443: port443, live: isLive }));
     expect(states).toEqual(['off', 'broken', 'broken', 'broken', 'sign_in', 'broken', 'port_443', 'live']);
-    const illegal: [cloudflare.HttpsState, cloudflare.HttpsState][] = [
+    const illegal: [HttpsState, HttpsState][] = [
       ['off', 'port_443'],
       ['sign_in', 'live'],
       ['live', 'sign_in'],
       ['port_443', 'off'],
     ];
-    for (const [from, to] of illegal)
-      expect(() => machine.moveTo(cloudflare.HTTPS, from, to)).toThrow(IllegalStateError);
-    expect(machine.moveTo(cloudflare.HTTPS, 'broken', 'live')).toBe('live'); // setup repairs a hand-made mix
+    for (const [from, to] of illegal) expect(() => machine.moveTo(HTTPS_MACHINE, from, to)).toThrow(IllegalStateError);
+    expect(machine.moveTo(HTTPS_MACHINE, 'broken', 'live')).toBe('live'); // setup repairs a hand-made mix
   });
 
   test('doctor reports the HTTPS pieces', async () => {
-    // the edge is never asked for real: where its address goes nowhere (a container), a probe waits out its timeout
-    const redirect = spyOn(cloudflare.probes, 'edgeRedirect').mockResolvedValue([true, '']);
     const cfg = await runSetup();
     let checks = await checksOf(cfg);
     expect(checks['certificate-agents.example.com']?.[1]).toBe(false);
@@ -817,11 +834,11 @@ describe('PrivateHttps', () => {
     expect(checks['certificate-agents.example.com']?.[1]).toBe(false);
     expect(checks['certificate-agents.example.com']?.[4]).toBe('warning');
     expect(checks['https-port']?.[1] && checks['gate-secrets']?.[1]).toBe(true);
-    redirect.mockResolvedValue([false, 'HTTP 404 without a redirect']);
+    redirected = [false, 'HTTP 404 without a redirect'];
     checks = await checksOf(cfg);
     expect(checks['https-redirect-agents.example.com']?.[1]).toBe(false);
     expect(checks['https-redirect-agents.example.com']?.[2]).toContain('404');
-    redirect.mockResolvedValue([true, '']);
+    redirected = [true, ''];
     checks = await checksOf(cfg);
     expect(checks['https-redirect-agents.example.com']?.[1]).toBe(true);
   });

@@ -4,17 +4,25 @@ import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname } from 'node:path';
-import * as cloudflare from '#agentctl/src/features/network/utils/cloudflare.ts';
+import { Effect } from 'effect';
+import { ApiError } from '#agentctl/src/features/network/errors.ts';
+import { cloudflare } from '#agentctl/src/features/network/index.ts';
+import type { CloudflareApi } from '#agentctl/src/features/network/utils/cloud.ts';
+import { obj, objs } from '#agentctl/src/features/network/utils/json.ts';
+import { loginMethods } from '#agentctl/src/features/network/utils/reauth.ts';
+import type { Method } from '#agentctl/src/features/network/utils/types.ts';
 import * as config from '#agentctl/src/core/config.ts';
 import * as install from '#agentctl/src/features/setup/utils/install.ts';
 import * as lock from '#agentctl/src/core/lock.ts';
 import { main, update } from '#agentctl/src/main.ts';
 import * as privileges from '#agentctl/src/features/privileges/command.ts';
-import * as secret from '#agentctl/src/features/secrets/utils/secret.ts';
+import { SecretsService } from '#agentctl/src/features/secrets/index.ts';
 import * as setup from '#agentctl/src/features/setup/command.ts';
-import * as util from '#agentctl/src/core/util.ts';
-import { AGENT_UID, Failed, NEEDS, Needs, OUT, Plan, writeAtomic } from '#agentctl/src/core/util.ts';
+import { AGENT_UID, Failed, NEEDS, Needs, OUT, Plan, writeAtomic, type Json } from '#agentctl/src/core/util.ts';
+import { edge } from '#agentctl/src/core/utils/edge.ts';
 import { at, quiet, tempDir } from '#tests/agentctl/support/helpers.ts';
+import { utilWith } from '#tests/agentctl/support/layers.ts';
+import { networkWith, run } from '#tests/agentctl/support/network.ts';
 
 const MACHINE: setup.Facts = { name: 'box', tailnet: '', kvm: false, wsl: false };
 
@@ -267,18 +275,26 @@ name = "tg"
 agent = "b"
 `),
     );
-    spyOn(util, 'needRoot').mockImplementation(() => undefined);
   });
   afterEach(() => {
     done();
   });
 
+  // the service over a host that is root, with `value` on stdin (not at a terminal)
+  function secretsOn(value = ''): ReturnType<typeof SecretsService.make> {
+    return SecretsService.make(utilWith({ needRoot: () => Effect.void }), {
+      isatty: Effect.succeed(false),
+      stdin: Effect.succeed(value),
+      prompt: () => Effect.succeed(''),
+    });
+  }
+
   function put(name: string, value: string): { name: string; path: string } {
     quiet();
-    spyOn(secret.input, 'isatty').mockReturnValue(false);
-    spyOn(secret.input, 'stdin').mockReturnValue(value);
-    return secret.setSecret(cfg, name);
+    return edge.sync(secretsOn(value).setSecret(cfg, name));
   }
+
+  const listing = (): { name: string; about: string; set: boolean }[] => edge.sync(secretsOn().listing(cfg));
 
   test('saved root-only where agentlab reads it', () => {
     const result = put('cloudflare-api', 'value-42\n');
@@ -297,8 +313,8 @@ agent = "b"
     expect((await failure(() => put('companion/tg/telegram-bot-token.txt', 'x'))).message).toContain(
       "a chat app's are its channel's",
     );
-    expect(new Set(secret.listing(cfg).map((r) => r.name))).not.toContain('companion/helper/bot-token.txt');
-    expect(new Set(secret.listing(cfg).map((r) => r.name))).toContain('companion/tg/work-tools.md');
+    expect(new Set(listing().map((r) => r.name))).not.toContain('companion/helper/bot-token.txt');
+    expect(new Set(listing().map((r) => r.name))).toContain('companion/tg/work-tools.md');
     expect((await failure(() => put('companion/other/bot-token.txt', 'x'))).message).toContain("no companion 'other'");
     expect((await failure(() => put('github', 'x'))).message).toContain('unknown secret');
     expect((await failure(() => put('coolify', '\n'))).message).toContain('no value');
@@ -319,41 +335,53 @@ agent = "b"
 
   test('the listing says what is saved', () => {
     put('coolify', 'c');
-    const rows = Object.fromEntries(secret.listing(cfg).map((r) => [r.name, r.set]));
+    const rows = Object.fromEntries(listing().map((r) => [r.name, r.set]));
     expect(rows['coolify']).toBe(true);
     expect(rows['cloudflare-api']).toBe(false);
   });
 });
 
 // A Cloudflare account as discovery reads it.
-class FakeAccount extends cloudflare.Api {
+class FakeAccount implements CloudflareApi {
+  readonly token = 'token';
   readonly calls: [string, string][] = [];
   readonly idps: Record<string, unknown>[];
   readonly orgStatus: number; // HTTP status the organization read fails with (0: it works)
 
   constructor(idps: Record<string, unknown>[] = [{ id: 'o1', name: 'One-time PIN' }], orgStatus = 0) {
-    super('token');
     this.idps = idps;
     this.orgStatus = orgStatus;
   }
 
-  override call(method: cloudflare.Method, path: string): Promise<unknown> {
+  call(method: Method, path: string): Effect.Effect<unknown, ApiError> {
     this.calls.push([method, path]);
     if (path.endsWith('/access/organizations') && this.orgStatus) {
-      return Promise.reject(new cloudflare.ApiError(`Cloudflare GET ${path}: HTTP ${this.orgStatus}`, this.orgStatus));
+      return Effect.fail(
+        new ApiError({ message: `Cloudflare GET ${path}: HTTP ${this.orgStatus}`, status: this.orgStatus }),
+      );
     }
     if (path === '/zones?name=example.com') {
-      return Promise.resolve([{ id: 'z1', name: 'example.com', account: { id: 'acc1' } }]);
+      return Effect.succeed([{ id: 'z1', name: 'example.com', account: { id: 'acc1' } }]);
     }
-    if (path.startsWith('/zones?name=')) return Promise.resolve([]);
-    if (path === '/accounts') return Promise.resolve([{ id: 'acc1' }]);
-    if (path.endsWith('/access/organizations')) return Promise.resolve({ auth_domain: 'acme.cloudflareaccess.com' });
-    if (path.endsWith('/identity_providers')) return Promise.resolve(this.idps);
-    return Promise.reject(new Error(`unexpected ${method} ${path}`));
+    if (path.startsWith('/zones?name=')) return Effect.succeed([]);
+    if (path === '/accounts') return Effect.succeed([{ id: 'acc1' }]);
+    if (path.endsWith('/access/organizations')) return Effect.succeed({ auth_domain: 'acme.cloudflareaccess.com' });
+    if (path.endsWith('/identity_providers')) return Effect.succeed(this.idps);
+    return Effect.die(new Error(`unexpected ${method} ${path}`));
+  }
+
+  list(method: Method, path: string): Effect.Effect<Json[], ApiError> {
+    return Effect.map(this.call(method, path), objs);
+  }
+
+  object(method: Method, path: string): Effect.Effect<Json, ApiError> {
+    return Effect.map(this.call(method, path), obj);
   }
 }
 
 describe('Discover', () => {
+  const net = networkWith();
+
   function cfg(extra = ''): config.Cluster {
     return config.resolve(
       config.parseToml(`[cluster]
@@ -373,28 +401,28 @@ owner = "b@example.com"
 
   test('only the token is needed', async () => {
     const c = cfg();
-    await cloudflare.discover(c, new FakeAccount());
+    await run(net.api.discover(c, new FakeAccount()));
     expect([c.cloudflare.zone, c.cloudflare.account_id]).toEqual(['example.com', 'acc1']);
     expect(c.auth.cloudflare.team).toBe('acme');
   });
 
   test("a token that can't read the organization asks for the permission or the team", async () => {
-    const e = await failure(() => cloudflare.discover(cfg(), new FakeAccount(undefined, 403)));
+    const e = await failure(() => run(net.api.discover(cfg(), new FakeAccount(undefined, 403))));
     expect(e.message).toContain('Access: Organizations → Edit');
     expect(e.message).toContain('[auth.cloudflare] team');
     expect(e.code).toBe(NEEDS);
   });
 
   test('other organization errors stay errors', async () => {
-    const e = await failure(() => cloudflare.discover(cfg(), new FakeAccount(undefined, 500)));
-    expect(e).toBeInstanceOf(cloudflare.ApiError);
-    expect((e as cloudflare.ApiError).status).toBe(500);
+    const e = await Effect.runPromise(Effect.flip(net.api.discover(cfg(), new FakeAccount(undefined, 500))));
+    expect(e).toBeInstanceOf(ApiError);
+    expect((e as ApiError).status).toBe(500);
   });
 
   test('a set team never reads the organization', async () => {
     const c = cfg('[auth.cloudflare]\nteam = "acme"');
     const api = new FakeAccount(undefined, 403);
-    await cloudflare.discover(c, api);
+    await run(net.api.discover(c, api));
     expect(api.calls.some(([, p]) => p.endsWith('/access/organizations'))).toBe(false);
     expect(c.cloudflare.zone).toBe('example.com');
   });
@@ -402,15 +430,15 @@ owner = "b@example.com"
   test('explicit keys win', async () => {
     const c = cfg('[auth.cloudflare]\nteam = "other"\n[cloudflare]\naccount_id = "acc9"\nzone = "example.com"');
     const api = new FakeAccount();
-    await cloudflare.discover(c, api);
+    await run(net.api.discover(c, api));
     expect([c.cloudflare.account_id, c.auth.cloudflare.team]).toEqual(['acc9', 'other']);
     expect(api.calls).toEqual([]);
   });
 
   test('one login method is used straight away', () => {
     const c = cfg();
-    expect(cloudflare.loginMethods(c, [{ id: 'g1', name: 'Google' }])).toEqual(['g1']);
-    expect(cloudflare.loginMethods(c, [{ id: 'g1' }, { id: 'o1' }])).toEqual([]);
+    expect(loginMethods(c, [{ id: 'g1', name: 'Google' }])).toEqual(['g1']);
+    expect(loginMethods(c, [{ id: 'g1' }, { id: 'o1' }])).toEqual([]);
   });
 
   test('setup writes what it found into the config', async () => {
@@ -419,13 +447,15 @@ owner = "b@example.com"
       const path = `${tmp}/cluster.toml`;
       writeFileSync(path, '[cluster]\nname = "t"\n\n[auth]\nadmins = ["b@example.com"]   # me\n');
       const c = cfg();
-      await cloudflare.discover(c, new FakeAccount());
+      await run(net.api.discover(c, new FakeAccount()));
       quiet();
-      const s = new cloudflare.Setup(c, new FakeAccount(), new Plan(false));
-      await s.remember(path, [
-        ['cloudflare', 'zone', 'example.com'],
-        ['auth.cloudflare', 'team', 'acme'],
-      ]);
+      const cloud = net.api.session(c, new FakeAccount(), new Plan(false));
+      await run(
+        net.setup.remember(cloud, path, [
+          ['cloudflare', 'zone', 'example.com'],
+          ['auth.cloudflare', 'team', 'acme'],
+        ]),
+      );
       const written = config.parseToml(readFileSync(path, 'utf8')) as Record<string, Record<string, unknown>>;
       expect(written['cloudflare']?.['zone']).toBe('example.com');
       expect(at(written, 'auth', 'cloudflare', 'team')).toBe('acme');
