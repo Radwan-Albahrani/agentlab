@@ -1,7 +1,7 @@
 // A channel's rules without Zod, so the web app can use them too: its lifecycle's states and what each allows, and
 // what a trigger word may be. channels.ts builds its schemas on these.
 
-// The lifecycle (apps/channels/src/machine.ts).
+// The lifecycle (the channels feature).
 export const CHANNEL_STATES = [
   'unconfigured',
   'connecting',

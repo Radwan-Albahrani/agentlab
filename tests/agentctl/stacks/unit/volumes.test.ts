@@ -2,7 +2,7 @@
 // folders apply makes, and that a writable volume counts as container-writable for the host agent.
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import { mkdirSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
-import * as apply from '#agentctl/src/commands/apply.ts';
+import * as apply from '#agentctl/src/features/apply/command.ts';
 import * as config from '#agentctl/src/utils/config.ts';
 import * as hostagent from '#agentctl/src/features/host-agent/utils/hostagent.ts';
 import * as render from '#agentctl/src/features/stacks/utils/render.ts';

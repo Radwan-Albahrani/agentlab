@@ -104,11 +104,11 @@ function parent(rel: string): string {
   return up === '.' ? '' : up;
 }
 
-const VACUUM = join(import.meta.dir, '..', '..', '..', 'db', 'vacuum.ts');
+const VACUUM = join(import.meta.dir, 'vacuum.ts');
 export const HANG_S = 30; // on top of busyS: a copy still running then is stuck (a FIFO swapped in) and is killed
 
 // A consistent copy of the database `rel` below `base` at `dst`, or an error saying why not; reached through open
-// folders, never a link or a file it leads to (db/vacuum.ts), in a child process killed when it hangs.
+// folders, never a link or a file it leads to (vacuum.ts), in a child process killed when it hangs.
 export function copyDb(base: string, rel: string, dst: string, busyS: number = BUSY_S): void {
   mkdirSync(dirname(dst), { recursive: true });
   const tmp = `${dst}.tmp`;

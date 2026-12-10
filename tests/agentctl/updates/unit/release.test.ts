@@ -28,7 +28,7 @@ function tree(name: string, edits: Record<string, string> = {}): string {
     'bunfig.toml': '',
     'apps/web/package.json': '{"name":"@agentlab/web"}',
     [BACKEND_MANIFEST]: '{"name":"@agentlab/backend","dependencies":{"@agentlab/core":"workspace:*"}}',
-    [`${COMMANDS}/agent-worker.ts`]: 'import "../../agent-tools/worker.ts";\nimport "@agentlab/core/src/index.ts";',
+    [`${COMMANDS}/agent-worker.ts`]: 'import "./worker/index.ts";\nimport "@agentlab/core/src/index.ts";',
     [`${TOOLS}/worker.ts`]: 'export const w = 1;',
     [`${COMMANDS}/watch.ts`]: 'import "../../agent-tools/helper.ts";',
     [`${TOOLS}/helper.ts`]: 'export const h = 1;',
@@ -216,7 +216,7 @@ describe('the agent commands bundled by the real Bun, release after release', ()
   const real = (name: string, edits: Record<string, string> = {}): string =>
     tree(name, {
       [BUILDER]: readFileSync(join(import.meta.dir, '../../../..', BUILDER), 'utf8'),
-      [`${COMMANDS}/agent-worker.ts`]: 'import "../../agent-tools/worker.ts";\nconsole.log("worker");',
+      [`${COMMANDS}/agent-worker.ts`]: 'import "./worker/index.ts";\nconsole.log("worker");',
       [`${COMMANDS}/watch.ts`]: 'import "../../agent-tools/helper.ts";\nconsole.log("watch");',
       [`${TOOLS}/worker.ts`]: 'console.log("w1");',
       [`${TOOLS}/helper.ts`]: 'console.log("h1");',

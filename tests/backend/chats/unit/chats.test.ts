@@ -1,9 +1,9 @@
 // Whose a chat is: the companion that started it over the bridge, the record it speaks for, and a start still running.
 import { afterEach, describe, expect, test } from 'bun:test';
 import { Effect } from 'effect';
-import { chats } from '#backend/src/accounts/db/index.ts';
+import { chats } from '#tests/support/accounts/tables.ts';
 import { ChatsService, START_KEPT_MS } from '#backend/src/features/chats/index.ts';
-import type { ChatsShape } from '#backend/src/accounts/layers.ts';
+import type { ChatsShape } from '#backend/src/entry/accounts/layers.ts';
 import { Database, MIGRATIONS, openDatabase, type Db } from '#backend/src/utils/database.ts';
 
 const closers: (() => void)[] = [];

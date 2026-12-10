@@ -1,6 +1,6 @@
 // The person's own notifications: this browser's web push subscription, and their iPhone (Bark) settings page.
 import { asString as str } from '@agentlab/platform/utils/json';
-import { route, type Route } from '@/hub/routes.ts';
+import { route, type Route } from '@/entry/hub/routes.ts';
 import { answered } from '@/utils/answer.ts';
 import { notification, notifications } from './utils/notifications.ts';
 

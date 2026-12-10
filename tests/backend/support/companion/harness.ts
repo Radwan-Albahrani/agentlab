@@ -55,7 +55,7 @@ useSlack(slack); // as main.ts does when the companion runs Slack
 // nothing sent, jobs run inline, T3 up and answering the fakes, settings cleared.
 export async function fresh(): Promise<FakeSlack> {
   mock.restore();
-  const { wire } = await import('#backend/src/companion/wiring.ts');
+  const { wire } = await import('#backend/src/entry/companion/wiring.ts');
   await wire();
   await settled();
   jobs.useInline();

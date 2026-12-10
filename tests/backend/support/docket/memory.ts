@@ -3,8 +3,8 @@
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import type { JobView } from '@agentlab/core/jobs';
 import { Effect } from 'effect';
-import type { DispatchData, NotifyData } from '#backend/src/docket/jobs/defs.ts';
-import { contextOf, featuresOf } from '#backend/src/docket/services.ts';
+import type { DispatchData, NotifyData } from '#backend/src/entry/docket/defs.ts';
+import { contextOf, featuresOf } from '#backend/src/entry/docket/services.ts';
 import type { DocketBase, JobInfo, Jobs } from '#backend/src/entry/docket/base.ts';
 import type { Ctx } from '#backend/src/entry/docket/ctx.ts';
 

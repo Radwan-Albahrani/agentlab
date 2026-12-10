@@ -2,7 +2,7 @@
 // run started again goes back to the chat that holds its plan, and an over run says what it can be resumed to.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
-import { effects, runs } from '#backend/src/accounts/db/index.ts';
+import { effects, runs } from '#tests/support/accounts/tables.ts';
 import { drain, RETRY_S } from '#backend/src/features/runs/utils/effects.ts';
 import { decide, reportResumables, startRun, stopRun } from '#backend/src/features/runs/utils/owner-events.ts';
 import { tick } from '#backend/src/features/runs/utils/reconcile.ts';

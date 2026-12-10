@@ -1,4 +1,4 @@
-// Channels <-> companions: a person's channels service (apps/channels) owns their chat-app connections and serves the
+// Channels <-> companions: a person's channels service (the channels feature) owns their chat-app connections and serves the
 // companions attached to them. Inbound events go to a queue per companion, outbound sends to a queue per channel and
 // companion, reads are HTTP calls; a companion may take over parts of the handling with hooks it serves itself. Served
 // by the channels service, except `hooks`, which a companion serves.
@@ -27,7 +27,7 @@ export const CompanionName = z.string().regex(COMPANION_NAME);
 export const Trigger = z.string().regex(TRIGGER, { error: (issue) => badTrigger(String(issue.input)) });
 export const Triggers = z.array(Trigger).max(MAX_TRIGGERS, TOO_MANY_TRIGGERS);
 
-// --- the lifecycle (apps/channels/src/machine.ts) -----------------------------------------------------------------
+// --- the lifecycle (the channels feature) -----------------------------------------------------------------
 
 export const ChannelState = z.enum(CHANNEL_STATES);
 export type ChannelState = z.infer<typeof ChannelState>;

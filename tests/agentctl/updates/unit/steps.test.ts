@@ -5,7 +5,7 @@ import { hubUrls } from '@agentlab/platform/cluster';
 import * as deps from '#agentctl/src/features/deps/utils/deps.ts';
 import * as health from '#agentctl/src/features/stacks/utils/health.ts';
 import { line, Steps, verbose, WIDTH, type Sink } from '#agentctl/src/utils/steps.ts';
-import * as update from '#agentctl/src/commands/update.ts';
+import * as update from '#agentctl/src/features/updates/command.ts';
 import { OUT, say, warn } from '#agentctl/src/utils/util.ts';
 import { BASE, quiet, resolve } from '#tests/agentctl/support/helpers.ts';
 

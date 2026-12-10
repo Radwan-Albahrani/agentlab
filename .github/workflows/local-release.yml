@@ -1,4 +1,4 @@
-# agentlab-local's releases: a local-v<version> tag builds a binary per system (apps/local/src/build.ts), runs each on
+# agentlab-local's releases: a local-v<version> tag builds a binary per system (scripts/build-local.ts), runs each on
 # its own system, and publishes them with SHA256SUMS and the install scripts as a GitHub release. The install scripts
 # take the binary of their own tag and check it against its SHA256SUMS.
 name: agentlab-local release
@@ -26,7 +26,7 @@ jobs:
           version=$(jq -r .version apps/local/package.json)
           [ "local-v$version" = "$GITHUB_REF_NAME" ] || { echo "::error::tag $GITHUB_REF_NAME, apps/local is $version"; exit 1; }
           for script in install.sh install.ps1; do grep -q "local-v$version" "apps/local/$script" || { echo "::error::$script does not pin local-v$version"; exit 1; }; done
-      - run: bun apps/local/src/build.ts dist
+      - run: bun scripts/build-local.ts dist
       - run: cp apps/local/install.sh apps/local/install.ps1 dist/ && ls -l dist && cat dist/SHA256SUMS
       - uses: actions/upload-artifact@v7.0.2
         with:

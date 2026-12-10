@@ -3,7 +3,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { Effect } from 'effect';
 import { changes, screensOf } from '#backend/src/features/overview/index.ts';
-import { buildServer } from '#backend/src/hub/server.ts';
+import { buildServer } from '#backend/src/entry/hub/server.ts';
 import { proved, testHub, viewAs, type TestHub } from '#tests/backend/support/hub/harness.ts';
 
 const ADMIN = proved('admin@example.com');

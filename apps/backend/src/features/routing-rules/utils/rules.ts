@@ -8,7 +8,7 @@ import type { Ctx } from '@/features/display/index.ts';
 import type { Hub } from '@/entry/hub/hub.ts';
 import { answered, Refusal } from '@/utils/answer.ts';
 import { text as str } from '@/utils/shapes.ts';
-import type { Json } from '@/hub/routes.ts';
+import type { Json } from '@/entry/hub/routes.ts';
 
 // Each kind's destination, the rules in order (and any the companion leaves out), and the apps and home they can name.
 export function companionRouting(v: View, name: string): Json {

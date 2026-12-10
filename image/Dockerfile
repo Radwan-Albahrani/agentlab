@@ -49,7 +49,7 @@ RUN test -n "${TTYD_VERSION}" && echo "system packages of ${REFRESH:-this build}
  && curl -fsSL -o /usr/local/bin/ttyd "https://github.com/tsl0922/ttyd/releases/download/${TTYD_VERSION}/ttyd.x86_64" \
  && chmod 755 /usr/local/bin/ttyd
 
-# pctx: code mode's MCP server (apps/accounts/src/features/connectors/utils/codemode.ts), pinned by version and checksum; its Deno sandbox is built in.
+# pctx: code mode's MCP server (apps/backend/src/features/connectors/utils/codemode.ts), pinned by version and checksum; its Deno sandbox is built in.
 ARG PCTX_VERSION
 ARG PCTX_SHA256
 RUN test -n "${PCTX_VERSION}" && test -n "${PCTX_SHA256}" && curl -fsSL -o /tmp/pctx.tar.gz \
@@ -59,7 +59,7 @@ RUN test -n "${PCTX_VERSION}" && test -n "${PCTX_SHA256}" && curl -fsSL -o /tmp/
  && install -m 755 /tmp/pctx-x86_64-unknown-linux-gnu/pctx /usr/local/bin/pctx \
  && rm -rf /tmp/pctx.tar.gz /tmp/pctx-x86_64-unknown-linux-gnu && pctx --version
 
-# codebase-memory-mcp: the code index every agent's chats ask over MCP (apps/accounts/src/features/code-index/utils/codeindex.ts), one static
+# codebase-memory-mcp: the code index every agent's chats ask over MCP (apps/backend/src/features/code-index/utils/codeindex.ts), one static
 # binary pinned by version and checksum. The portable build: the standard one needs a newer glibc than bookworm's.
 ARG CBM_VERSION
 ARG CBM_SHA256
@@ -147,7 +147,7 @@ RUN chmod -R u=rwX,go=rX /opt/agentlab/bun /etc/agent/skills \
  && /opt/agentlab/bun/bun --version >/dev/null && valkey-server --version >/dev/null
 
 # The release the container mounts at /opt/agentlab/releases: the Accounts app is /opt/agentlab/app (run from its source),
-# and each agent command (COMMANDS, from apps/agent-tools/src/bin) a bundle in its bin/, linked into /usr/local/bin where
+# and each agent command (COMMANDS, from apps/backend/src/entry/agent-tools) a bundle in its bin/, linked into /usr/local/bin where
 # the agents' configs and the supervisor name them. The links dangle until the mount is there.
 ARG COMMANDS
 RUN test -n "${COMMANDS}" && ln -s /opt/agentlab/releases/current /opt/agentlab/app \

@@ -12,10 +12,10 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { sign, verify } from 'node:crypto';
-import * as apply from '#agentctl/src/commands/apply.ts';
+import * as apply from '#agentctl/src/features/apply/command.ts';
 import * as channels from '#agentctl/src/features/stacks/utils/channels.ts';
 import { HOST_AGENT_ID, type Cluster } from '#agentctl/src/utils/config.ts';
-import * as doctor from '#agentctl/src/commands/doctor.ts';
+import * as doctor from '#agentctl/src/features/doctor/command.ts';
 import { Checks, type Check } from '#agentctl/src/features/stacks/utils/health.ts';
 import * as hostagent from '#agentctl/src/features/host-agent/utils/hostagent.ts';
 import * as render from '#agentctl/src/features/stacks/utils/render.ts';

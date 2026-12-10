@@ -4,7 +4,7 @@
 // hears of the answer in their inbox, never in a chat app.
 import type { toDocket } from '@agentlab/core/docket-link';
 import type { z } from 'zod';
-import type { DispatchData } from '@/docket/jobs/defs.ts';
+import type { DispatchData } from '@/entry/docket/defs.ts';
 import { DocketError, type Ctx } from '@/entry/docket/ctx.ts';
 import { newId } from '@/utils/ids.ts';
 import type { BoardRow } from '@/features/boards/index.ts';

@@ -123,6 +123,20 @@ test('an entry composes only the features its target serves, and a feature is im
   ]);
 });
 
+test("a CLI's main.ts and commands reach another feature's command.ts, and nothing else deep", () => {
+  const r = tree({
+    'apps/agentctl/src/main.ts': "import '@/features/apply/command.ts';\nimport '@/features/apply/utils/x.ts';\n",
+    'apps/agentctl/src/features/apply/command.ts': 'export {};\n',
+    'apps/agentctl/src/features/apply/utils/x.ts': 'export {};\n',
+    'apps/agentctl/src/features/doctor/command.ts': "import '@/features/apply/command.ts';\n",
+    'apps/agentctl/src/features/doctor/utils/y.ts': "import '@/features/apply/command.ts';\n",
+  });
+  expect(rules(check(r))).toEqual([
+    'deep-import apps/agentctl/src/features/doctor/utils/y.ts',
+    'deep-import apps/agentctl/src/main.ts',
+  ]);
+});
+
 test("a target's own folder in a feature is unmerged, and has its own index and service", () => {
   const r = tree({
     'apps/backend/src/entry/agent-tools/channel.ts': "import '@/features/watches/agent-tools/index.ts';\n",

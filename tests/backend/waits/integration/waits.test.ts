@@ -7,7 +7,7 @@ import type { Job, Queue, Worker } from 'bullmq';
 import { Effect } from 'effect';
 import { CANCELLED_KEEP_MS, connection, handle, obliterateAll, queueOf, workerOf } from '@agentlab/platform/queue';
 import { T3Refused, T3Unreachable, type T3Client } from '@agentlab/t3';
-import { waits as waitRows } from '#backend/src/accounts/db/index.ts';
+import { waits as waitRows } from '#tests/support/accounts/tables.ts';
 import { MIGRATIONS, openDatabase, type Db } from '#backend/src/utils/database.ts';
 import {
   CANCELLED,
@@ -20,7 +20,7 @@ import {
   type ResumeData,
   type Stopped,
 } from '#backend/src/features/waits/index.ts';
-import { featuresOf, type WaitsShape } from '#backend/src/accounts/layers.ts';
+import { featuresOf, type WaitsShape } from '#backend/src/entry/accounts/layers.ts';
 import { AGENT } from '#backend/src/utils/queue.ts';
 import { dig, testCtx, until, type TestCtx } from '#tests/support/accounts/agent.ts';
 import { writeMessages, writeRuns, writeThreads } from '#tests/support/accounts/t3-fixture.ts';

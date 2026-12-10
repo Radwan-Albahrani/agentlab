@@ -14,7 +14,7 @@ import { makeHub, type Hub } from '#backend/src/entry/hub/hub.ts';
 import type { Background, Whose } from '#backend/src/features/jobs/index.ts';
 import type { Ping, WebPushData } from '#backend/src/features/push/index.ts';
 import type { View } from '#backend/src/features/agents/index.ts';
-import { buildInternal, buildServer } from '#backend/src/hub/server.ts';
+import { buildInternal, buildServer } from '#backend/src/entry/hub/server.ts';
 import type { HubAsk } from '#backend/src/features/companions/asks.client.ts';
 import { AGENT_URL, DOCKET_URL, Upstream } from './fake.ts';
 import { makeFixtures } from './fixtures.ts';

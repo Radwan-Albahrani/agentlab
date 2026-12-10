@@ -7,7 +7,7 @@ import type { FastifyInstance } from 'fastify';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildApp } from '#backend/src/docket/app.ts';
+import { buildApp } from '#backend/src/entry/docket/app.ts';
 import { createBoard, setMember } from '#backend/src/features/boards/index.ts';
 import { FileStore, safeName, sniff } from '#backend/src/features/files/index.ts';
 import { createIssue, issues, linksOf, saveLink } from '#backend/src/features/issues/index.ts';

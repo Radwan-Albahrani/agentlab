@@ -5,7 +5,7 @@ import { Database } from 'bun:sqlite';
 import { cpSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { chats, effects, runs } from '#backend/src/accounts/db/index.ts';
+import { chats, effects, runs } from '#tests/support/accounts/tables.ts';
 import { MIGRATIONS, openDatabase } from '#backend/src/utils/database.ts';
 
 const V2 = '20261208121102_runs_v2';

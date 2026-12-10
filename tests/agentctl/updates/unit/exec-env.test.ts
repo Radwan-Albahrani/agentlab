@@ -8,8 +8,9 @@ const PRIVILEGES = join(
   'apps',
   'agentctl',
   'src',
-  'commands',
-  'privileges.ts',
+  'features',
+  'privileges',
+  'command.ts',
 );
 
 test('a variable set (or removed) after start reaches the command it hands over to', () => {

@@ -12,7 +12,7 @@ import { peer, type Channel, type Handlers } from '@agentlab/platform/rpc/link';
 import type { Server, ServerWebSocket } from 'bun';
 import { createActor } from 'xstate';
 import { AgentLinks, backoffMs, linkMachine, type LinksApi } from '#backend/src/features/agent-link/index.ts';
-import { mcpOf } from '#backend/src/docket/services.ts';
+import { mcpOf } from '#backend/src/entry/docket/services.ts';
 import { world } from '#tests/backend/support/docket/helpers.ts';
 
 interface Socket {

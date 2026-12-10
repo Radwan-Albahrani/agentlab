@@ -198,7 +198,9 @@ function imports(root: string, aliases: readonly [string, string][], app: string
     const [first = '', ...more] = there.inner.split('/');
     const inner =
       there.app === 'backend' && BACKEND_TARGETS.has(first) && more.length > 0 ? more.join('/') : there.inner;
-    if (!/^(?:index(?:\.tsx?)?)?$/.test(inner) && !(lazy && kind === 'dynamic-import'))
+    // a CLI's main.ts and a command compose the features' commands, which no index exports (that would loop the indexes)
+    const composes = CLI_APPS.includes(app) && inner === 'command.ts' && /(?:^|\/)(?:main|command)\.ts$/.test(file);
+    if (!/^(?:index(?:\.tsx?)?)?$/.test(inner) && !(lazy && kind === 'dynamic-import') && !composes)
       out.push({
         ...base,
         rule: 'deep-import',

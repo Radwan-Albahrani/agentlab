@@ -1,6 +1,6 @@
 // The person's own inbox: a row put off (or brought back), never an answer to it. The page counts in seconds.
 import { asString as str } from '@agentlab/platform/utils/json';
-import { route, type Route } from '@/hub/routes.ts';
+import { route, type Route } from '@/entry/hub/routes.ts';
 import { answered } from '@/utils/answer.ts';
 
 export const INBOX_ROUTES: readonly Route[] = [

@@ -4,12 +4,12 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { connection, queueOf, workerOf } from '@agentlab/platform/queue';
 import type { Queue, Worker } from 'bullmq';
-import { app } from '#backend/src/host/api.ts';
+import { app } from '#backend/src/entry/host/api.ts';
 import { CHORES, HOST, NETWORK, REQUESTS } from '#backend/src/features/jobs/utils/defs.ts';
 import { enqueueOf, newId, type Queues } from '#backend/src/features/jobs/utils/enqueue.ts';
 import { listSchedules, runNow, syncSchedules } from '#backend/src/features/jobs/utils/schedules.ts';
 import { handlers } from '#backend/src/features/jobs/utils/worker.ts';
-import { watchRuntime } from '#backend/src/host/layers.ts';
+import { watchRuntime } from '#backend/src/entry/host/layers.ts';
 import { fakeHost, type Fake } from '#tests/backend/support/host/helpers.ts';
 
 const socket = process.env['AGENTLAB_TEST_QUEUE'];

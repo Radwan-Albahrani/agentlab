@@ -23,7 +23,7 @@ import {
   mode,
   owner,
 } from './companion/config.ts';
-import { migrate } from '@/companion/migrate.ts';
+import { migrate } from '@/utils/migrate/companion.ts';
 import { mirror, requests } from '@/features/cases/index.ts';
 import { outbox } from '@/features/outbox/index.ts';
 import { drafts, polls } from '@/features/posts/index.ts';
@@ -32,7 +32,7 @@ import { handing as handovers, reviewing as reviews } from '@/features/reviews/i
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { decisions, guarded, jobs, machine, save, state, tasking as tasks, writeWith } from '@/features/tasks/index.ts';
 import { watchChat as watches } from '@/features/watches/index.ts';
-import { useHosts, useReviews, wire } from '@/companion/wiring.ts';
+import { useHosts, useReviews, wire } from '@/entry/companion/wiring.ts';
 
 // One pass's clock: seconds per step (the tasks' steps summed) and the slowest task, so a slow pass says where its
 // time went.

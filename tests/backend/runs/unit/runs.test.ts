@@ -34,7 +34,7 @@ import {
 } from '#backend/src/features/runs/index.ts';
 import { retrying, unreached } from '#backend/src/features/agent-link/utils/calls.ts';
 import { AgentLinkController } from '#backend/src/features/agent-link/index.ts';
-import { mcpOf } from '#backend/src/docket/services.ts';
+import { mcpOf } from '#backend/src/entry/docket/services.ts';
 import { OMAR, SARA, agentWho, person, refused, teamBoard, world } from '#tests/backend/support/docket/helpers.ts';
 
 const OMARS = { kind: 'agent', agent: 'omar' } as const;

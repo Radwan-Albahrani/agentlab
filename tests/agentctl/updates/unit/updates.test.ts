@@ -2,7 +2,7 @@
 // state machines, settling a deploy, Coolify's deployments and the update record.
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { lstatSync, mkdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
-import * as apply from '#agentctl/src/commands/apply.ts';
+import * as apply from '#agentctl/src/features/apply/command.ts';
 import * as config from '#agentctl/src/utils/config.ts';
 import * as coolify from '#agentctl/src/features/stacks/utils/coolify.ts';
 import type { StackKind } from '#agentctl/src/features/stacks/utils/coolify.ts';
@@ -15,7 +15,7 @@ import * as storagegc from '#agentctl/src/features/safeguards/utils/storagegc.ts
 import * as machine from '#agentctl/src/utils/machine.ts';
 import { IllegalStateError } from '#agentctl/src/utils/machine.ts';
 import * as render from '#agentctl/src/features/stacks/utils/render.ts';
-import * as update from '#agentctl/src/commands/update.ts';
+import * as update from '#agentctl/src/features/updates/command.ts';
 import * as util from '#agentctl/src/utils/util.ts';
 import { CHECKOUT, Failed, OUT, Plan, TimeoutExpired } from '#agentctl/src/utils/util.ts';
 import { at, quiet, tempDir } from '#tests/agentctl/support/helpers.ts';

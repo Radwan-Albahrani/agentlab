@@ -1,31 +1,31 @@
 // agentctl CLI: exit 0 done, 1 failed, 2 needs --yes, sudo or a manual step.
 import { CHAT_APPS } from '@agentlab/core/chat-apps';
 import { initWideEvents } from '@agentlab/platform/log';
-import * as address from './commands/address.ts';
-import * as agents from './commands/agents.ts';
-import * as apply from './commands/apply.ts';
+import * as agents from './features/agents/command.ts';
+import * as apply from './features/apply/command.ts';
 import { HelpShown, ParseError, parse, type Args, type Command } from './utils/args.ts';
 import { backup } from './features/backups/index.ts';
+import * as address from './features/network/command.ts';
 import { cloudflare } from './features/network/index.ts';
-import * as channelops from './commands/channelops.ts';
-import * as companions from './commands/companions.ts';
+import * as channelops from './features/channels/command.ts';
+import * as companions from './features/companions/command.ts';
 import * as config from './utils/config.ts';
+import * as sizing from './features/storage/command.ts';
 import { convert, diskimages, poolfolders } from './features/storage/index.ts';
-import * as doctor from './commands/doctor.ts';
+import * as doctor from './features/doctor/command.ts';
 import type { Check } from './features/stacks/index.ts';
 import { hostagent } from './features/host-agent/index.ts';
 import { images } from './features/stacks/index.ts';
+import * as setup from './features/setup/command.ts';
 import { init, install } from './features/setup/index.ts';
 import * as lock from './utils/lock.ts';
-import * as privileges from './commands/privileges.ts';
+import * as privileges from './features/privileges/command.ts';
+import * as update from './features/updates/command.ts';
 import { reload } from './features/updates/index.ts';
 import { secret } from './features/secrets/index.ts';
-import * as setup from './commands/setup.ts';
-import * as sizing from './commands/sizing.ts';
-import * as status from './commands/status.ts';
+import * as status from './features/status/command.ts';
 import * as steps from './utils/steps.ts';
 import { storagegc, wslhost } from './features/safeguards/index.ts';
-import * as update from './commands/update.ts';
 import {
   clock,
   errorText,

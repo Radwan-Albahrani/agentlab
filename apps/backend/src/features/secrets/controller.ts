@@ -1,7 +1,7 @@
 // The Secrets page: the secrets this person may open (a companion's or a channel's is its owner's alone, even for an
 // admin), their values and versions, and the changes to them.
 import { asString as str } from '@agentlab/platform/utils/json';
-import { NotFound, route, type Route } from '@/hub/routes.ts';
+import { NotFound, route, type Route } from '@/entry/hub/routes.ts';
 import { ownSecret, secret, secrets } from './utils/page.ts';
 
 export const SECRETS_ROUTES: readonly Route[] = [

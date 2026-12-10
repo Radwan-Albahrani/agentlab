@@ -2,7 +2,7 @@
 // page (their log, the schedules, retry, dismiss, run now).
 import { asString as str } from '@agentlab/platform/utils/json';
 import { Effect } from 'effect';
-import { route, type Route } from '@/hub/routes.ts';
+import { route, type Route } from '@/entry/hub/routes.ts';
 import { answered } from '@/utils/answer.ts';
 import { JobsService } from './service.ts';
 

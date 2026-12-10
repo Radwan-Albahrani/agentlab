@@ -7,7 +7,7 @@ import { PAIR_PATH } from '@agentlab/core/local-rules';
 import { PairRequest, ReportRequest } from '@agentlab/core/local';
 import { Effect } from 'effect';
 import type { FastifyInstance } from 'fastify';
-import { OWN, route, type Route } from '@/hub/routes.ts';
+import { OWN, route, type Route } from '@/entry/hub/routes.ts';
 import { answered, Refusal, settled } from '@/utils/answer.ts';
 import type { ComputersApi } from './service.ts';
 import { bodyOf, callOf, refuse, relayAddress, turnedDown } from './utils/relay.ts';

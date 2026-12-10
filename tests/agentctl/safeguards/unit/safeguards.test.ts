@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Cluster } from '#agentctl/src/utils/config.ts';
-import * as doctor from '#agentctl/src/commands/doctor.ts';
+import * as doctor from '#agentctl/src/features/doctor/command.ts';
 import * as earlyoom from '#agentctl/src/features/safeguards/utils/earlyoom.ts';
 import { Checks } from '#agentctl/src/features/stacks/utils/health.ts';
 import * as guards from '#agentctl/src/features/safeguards/utils/safeguards.ts';

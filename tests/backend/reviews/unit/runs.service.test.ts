@@ -1,7 +1,7 @@
 // A hand-over whose run is over since is withdrawn, the others stay: RunReviews with the runs' answer stood in by RunStages.
 import { afterEach, expect, test } from 'bun:test';
 import { Effect, Layer, ManagedRuntime } from 'effect';
-import { handovers } from '#backend/src/accounts/db/index.ts';
+import { handovers } from '#tests/support/accounts/tables.ts';
 import { RunReviews, RunStages } from '#backend/src/features/reviews/index.ts';
 import { Database, MIGRATIONS, openDatabase } from '#backend/src/utils/database.ts';
 

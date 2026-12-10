@@ -14,7 +14,7 @@ import { mkdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path';
 import * as drafts from '#backend/src/features/posts/utils/drafts.ts';
 import * as errands from '#backend/src/features/cases/utils/errands.ts';
-import { useService } from '#backend/src/companion/runtime.ts';
+import { useService } from '#backend/src/utils/companion-runtime.ts';
 import * as inbox from '#backend/src/features/cases/utils/inbox.ts';
 import { outbox } from '#backend/src/features/outbox/index.ts';
 import * as publish from '#backend/src/entry/companion/publish.ts';

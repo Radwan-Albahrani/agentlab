@@ -31,5 +31,5 @@ export const answered = (s: DecisionState) => s === 'held' || s === 'declining' 
 
 /** How long a no waits for Undo before it goes to the hub. */
 export const DECLINE_WAIT = 4000;
-/** The hub's hold on a yes (apps/hub queue.ts HOLD_MS). */
+/** The hub's hold on a yes (apps/backend/src/features/inbox). */
 export const HOLD = 6000;

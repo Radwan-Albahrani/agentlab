@@ -24,7 +24,7 @@ import { basename, join } from 'node:path';
 import { handle } from '@agentlab/platform/queue';
 import { isRecord, pyStr as str } from '@agentlab/platform/utils/json';
 import type { Job } from 'bullmq';
-import { useService } from '@/companion/runtime.ts';
+import { useService } from '@/utils/companion-runtime.ts';
 import { chat } from '@/features/channels/index.ts';
 import { reviewing as reviews } from '@/features/reviews/index.ts';
 import {

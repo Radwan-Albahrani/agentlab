@@ -222,7 +222,7 @@ An integration that is off, or a path that names none, is a 404. **Published por
 
 **agentlab-local's relay** (`hooks_domain`, the same host, so it is off with the webhooks). The person's computer runs a
 Cloudflare quick tunnel (no account; its address changes on every start), so the agent's connector never points at the
-tunnel: it points at `https://<hooks_domain>/local/<id>/mcp`, the hub's relay (`apps/backend/src/hub/relay.ts`). The sheet makes
+tunnel: it points at `https://<hooks_domain>/local/<id>/mcp`, the hub's relay (`apps/backend/src/features/computers/utils/relay.ts`). The sheet makes
 a one-time pairing code (15 minutes, wrong tries throttled); the command it shows redeems it (`POST /local/pair`) for the
 computer's id and token, and the computer then reports its tunnel address on every (re)start and every minute
 (`POST /local/<id>/report`, bearer: the token; only a `https://*.trycloudflare.com` address is taken), and may forget
@@ -727,9 +727,10 @@ apps/
   backend/   every service: src/features/<f>/ (each feature once), src/utils for what several features share, and
              src/entry/<target>.ts per deploy target (hub, docket, accounts, companion, channels, gate, host, and
              agent-tools/<command>.ts); docker/ (the services' Dockerfiles), drizzle/<target>/ (their migrations),
-             docs/. Until the features are merged, a target's own code sits in src/<target>/ or in
-             src/features/<f>/<target>/ (scripts/arch-check.ts counts them)
-  agentctl  local   the two CLIs
+             docs/. A target's glue (its server, wiring and layers) is in src/entry/<target>/; the first-start
+             migrations of the Python era are in src/utils/migrate/. scripts/arch-check.ts fails on any violation
+  agentctl  local   the two CLIs: src/features/<f>/ (a command is the feature's command.ts, which only main.ts and other
+                    commands import), src/utils, main.ts
 tests/
   <app or package>/<feature>/{unit,integration,e2e,fixtures}, backend/support/<target>, support (the harness), arch (the scripts')
 ```
