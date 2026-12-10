@@ -6,7 +6,7 @@ import { stamp } from '@agentlab/platform/utils/time';
 import type { z } from 'zod';
 import { chat } from '@/features/channels/index.ts';
 import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
-import { now } from './clock.ts';
+import { now } from '@/core/utils/clock.ts';
 import { queued } from './queued.ts';
 import type { Opening } from './turn-data.ts';
 import { historyWith } from './history.ts';

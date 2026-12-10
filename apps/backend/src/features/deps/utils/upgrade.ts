@@ -2,6 +2,7 @@
 // results, the sandbox's command line, and the words of its event. The job itself is upgrade.service.ts (see there).
 import { basename, dirname, join } from 'node:path';
 import { flakeWords } from '@agentlab/core/host';
+import { plural } from '@agentlab/core/text-rules';
 import type { FsError } from '@agentlab/platform/io/errors';
 import { errorText } from '@agentlab/platform/utils/text';
 import type { Ran } from '@/core/run.ts';
@@ -242,11 +243,11 @@ export function depsTitle(report: Report): string {
   const taken = report.upgraded.length;
   const held = report.held.length;
   const flakes = report.flakes.length;
-  const flaky = flakes ? `, ${flakes} flaky check${flakes === 1 ? '' : 's'} to fix` : '';
+  const flaky = flakes ? `, ${plural(flakes, 'flaky check')} to fix` : '';
   const later = report.deferred.length;
   if (!taken && !held && later) return `${later} left for the next run${flaky}`;
   if (!taken && !held) return `Dependencies up to date${flaky}`;
-  if (!held) return `${taken} ${taken === 1 ? 'dependency' : 'dependencies'} upgraded${flaky}`;
+  if (!held) return `${plural(taken, 'dependency', 'dependencies')} upgraded${flaky}`;
   if (!taken) return `${held} held back, none upgraded${flaky}`;
   return `${taken} upgraded, ${held} held back${flaky}`;
 }

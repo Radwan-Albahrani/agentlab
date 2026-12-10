@@ -2,7 +2,7 @@
 import { say } from '@agentlab/platform/chat/when';
 import { noEmoji } from '@agentlab/platform/chat/text';
 import { epoch } from '@agentlab/platform/utils/time';
-import { now } from './clock.ts';
+import { now } from '@/core/utils/clock.ts';
 import { config, slackForGithub } from './host.ts';
 import { isReview } from './lines.ts';
 import * as machine from './lifecycle.ts';

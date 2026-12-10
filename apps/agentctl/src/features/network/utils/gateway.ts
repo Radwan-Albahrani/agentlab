@@ -2,6 +2,7 @@
 // One promise, whatever the account's own rules say: agentlab's people reach agentlab's names, an Allow ahead of every
 // other rule (Gateway stops at the first match). agentlab never changes the account's rules, it only moves them down
 // when there's no room ahead of them. This module plans the rules; cloudflare.ts reads and writes them.
+import { emailKey } from '@agentlab/core/person-rules';
 import { sha256Hex } from '@agentlab/platform/utils/hash';
 import { privateNetwork, type Cluster } from '@/core/config.ts';
 import { render } from '@/features/stacks/index.ts';
@@ -48,7 +49,7 @@ function who(emails: Set<string>, domains: Set<string>): string {
 // The rules in the order they run. Gateway's network rules see the address a private hostname resolves to inside the
 // tunnel (the edge's).
 export function wanted(cfg: Cluster): Wanted[] {
-  const emails = new Set(render.people(cfg).map((e) => e.toLowerCase()));
+  const emails = new Set(render.people(cfg).map(emailKey));
   const domains = new Set(cfg.auth.allow_domains.map((d) => d.toLowerCase()));
   if (!privateNetwork(cfg)) return [];
   const edge = `net.dst.ip == ${render.EDGE_IP} and net.dst.port in {80 443}`;

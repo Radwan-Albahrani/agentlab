@@ -1,6 +1,6 @@
 // A task's thinking line in its chat thread, and the tasks whose thread stays quiet.
 import { chat } from '@/features/channels/index.ts';
-import { now } from './clock.ts';
+import { now } from '@/core/utils/clock.ts';
 import * as machine from './lifecycle.ts';
 import type { Line, Task } from './shapes.ts';
 import { reviewOf } from './state.ts';

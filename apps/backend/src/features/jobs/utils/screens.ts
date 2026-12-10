@@ -8,6 +8,8 @@ import type { HubJob, JobSourceKind, JobsPage } from '@agentlab/core/hub-system'
 import type { JobAction, JobLink, JobRef, jobs, JobView } from '@agentlab/core/jobs';
 import { JOB_ACTIONS } from '@agentlab/core/jobs';
 import { kindLabel } from '@agentlab/core/jobs-rules';
+import { emailKey } from '@agentlab/core/person-rules';
+import { capitalize, plural } from '@agentlab/core/text-rules';
 import { agentIds, companions, displayName, isHostAgent } from '@agentlab/platform/cluster';
 import type { Whose } from './queues.ts';
 import { Refusal } from '@/core/answer.ts';
@@ -68,7 +70,7 @@ function sourceOf(v: View, key: string): Source {
 
 // A hub job is the viewer's when it is for them (a push) or for a companion of theirs (an ask).
 function mineHub(v: View, w: Whose): boolean {
-  if (w.person) return w.person.toLowerCase() === v.ctx.viewer.email;
+  if (w.person) return emailKey(w.person) === v.ctx.viewer.email;
   if (w.companion) return mineCompanion(v.ctx, w.companion);
   return false;
 }
@@ -248,12 +250,10 @@ export async function jobBulk(v: View, body: Record<string, unknown>): Promise<s
       why.push(...mine.map(() => (error as Error).message));
     }
   }
-  const n = (k: number): string => `${k} job${k === 1 ? '' : 's'}`;
+  const n = (k: number): string => plural(k, 'job');
   if (!why.length) return `${n(done)} ${DID[action]}.`;
   const first = why[0] ?? '';
-  return done
-    ? `${n(done)} ${DID[action]}; ${n(why.length)} not: ${first}.`
-    : `${first.charAt(0).toUpperCase()}${first.slice(1)}.`;
+  return done ? `${n(done)} ${DID[action]}; ${n(why.length)} not: ${first}.` : `${capitalize(first)}.`;
 }
 
 export async function queueAct(v: View, body: Record<string, unknown>): Promise<string> {

@@ -5,6 +5,7 @@
 // of live threads for anything those missed. On Slack a copy shows the message's own blocks (slack-mirror.ts);
 // elsewhere its words as Markdown under a head line.
 import { createHash } from 'node:crypto';
+import { plural } from '@agentlab/core/text-rules';
 import { pause } from '@agentlab/platform/io/time';
 import { pyDumps } from '@agentlab/platform/utils/json';
 import type { LineData, LineKind, LineRow, LineSide, LineState } from '@agentlab/platform/companion';
@@ -389,7 +390,7 @@ function summaryOf(name: string, msg: ThreadMessage, where: string): string {
   const words = firstSentence(chat.readable(msg.raw_text), 150);
   const n = msg.files.length;
   if (words) return `${name}: ${words}`;
-  return n ? `${name} sent ${n} file${n !== 1 ? 's' : ''}` : name;
+  return n ? `${name} sent ${plural(n, 'file')}` : name;
 }
 
 // Post a copy, files and all: its ts ('' when the app doesn't say where an upload landed). Throws when refused, or when

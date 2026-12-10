@@ -1,4 +1,5 @@
 import { useCallback } from 'react';
+import { errorText } from '@agentlab/core/text-rules';
 import { usePost } from '@/shared/api/actions';
 import { say, sayError, useAsk, type Question } from '@agentlab/ui';
 
@@ -19,7 +20,7 @@ export function useAct() {
         if (!how.quiet) say(said);
         return true;
       } catch (e) {
-        if (how.refused) how.refused(e instanceof Error ? e.message : String(e));
+        if (how.refused) how.refused(errorText(e));
         else sayError(e);
         return false;
       }

@@ -9,7 +9,7 @@ import type { Job } from 'bullmq';
 import { Context, Effect, Layer } from 'effect';
 import { HostContext, type Host } from '@/entry/host/context.ts';
 import { unitActive } from '@/core/run.ts';
-import { now } from '@/core/watch-folder.ts';
+import { now } from '@/core/utils/clock.ts';
 import { UnitLost, UnitNotStarted } from './errors.ts';
 import { command } from './utils/manage.ts';
 import { exitCodeOf, logPath, LOST_AFTER_S, unitCommand, unitName, UnitRun, type Ended } from './utils/units.ts';

@@ -7,6 +7,7 @@ import {
   STATUS_ROLES,
   type StatusRole,
 } from '@agentlab/core/docket-model';
+import { capitalize } from '@agentlab/core/text-rules';
 import { typeOf } from './states.ts';
 import type { LinearStateRow } from './types.ts';
 
@@ -46,7 +47,7 @@ export function statusPlan(states: LinearStateRow[]): StatusPlan[] {
       taken.add(pick.n);
     } else {
       rows.push({
-        name: role === 'review' ? 'Review' : role[0]?.toUpperCase() + role.slice(1),
+        name: role === 'review' ? 'Review' : capitalize(role),
         type: ROLE_TYPE[role],
         color: '#0f783c',
         role,

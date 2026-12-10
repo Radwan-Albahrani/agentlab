@@ -1,5 +1,6 @@
 // Issue routes (contracts' `docket`): read, made, edited, moved, related, linked, archived and followed.
 import { docket } from '@agentlab/core/docket';
+import { plural } from '@agentlab/core/text-rules';
 import { serve } from '@agentlab/platform/rpc/fastify';
 import { Context, Effect, Layer } from 'effect';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -60,7 +61,7 @@ export class IssuesController extends Context.Service<
             const n = results.filter((r) => r.moved).length;
             const left = results.length - n;
             return {
-              message: `Moved ${n} issue${n === 1 ? '' : 's'}${left ? `; ${left} stayed` : ''}.`,
+              message: `Moved ${plural(n, 'issue')}${left ? `; ${left} stayed` : ''}.`,
               results,
             };
           });
@@ -69,7 +70,7 @@ export class IssuesController extends Context.Service<
         serve(app, docket.bulk, (i, req) => {
           const who = viewer(req);
           const work = Effect.map(edit.bulk(who, i.issues, i.values), (out) => ({
-            message: `Changed ${out.length} issue${out.length === 1 ? '' : 's'}.`,
+            message: `Changed ${plural(out.length, 'issue')}.`,
             issue: null,
           }));
           return answeredWith('docket.issues.bulk', work, REFUSED);

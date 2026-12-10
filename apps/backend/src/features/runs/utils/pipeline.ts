@@ -31,6 +31,7 @@ import { stageOf, type Effect as Owes, type PipelineSnapshot } from '@/features/
 import type { Finding, Part } from './handoff.ts';
 import type { SavedTurn } from '@/features/runs/turn.machine.ts';
 import type { ModelSettings } from '@agentlab/core/models';
+import { capitalize, slugify } from '@agentlab/core/text-rules';
 import type { Models } from '@agentlab/platform/review/brief';
 import type { Plan, Ask as Rung } from '@agentlab/platform/review/triage';
 import type { Ctx } from '@/entry/accounts/ctx.ts';
@@ -211,12 +212,7 @@ function quoted(text: string): string {
 }
 
 export function branchOf(dispatch: Dispatch): string {
-  const slug =
-    dispatch.issue.title
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, 40) || 'issue';
+  const slug = slugify(dispatch.issue.title, 40) || 'issue';
   return `docket/${dispatch.issue.identifier.toLowerCase()}-${slug}`;
 }
 
@@ -373,7 +369,7 @@ export function holdText(hold: Hold, stage: Stage, stallS: number, why = ''): st
     case 'restart':
       return `T3's restarts cut ${chat}'s turns again and again. Nudge it to carry on, or stop the run.`;
     case 'gone':
-      return `${chat.charAt(0).toUpperCase()}${chat.slice(1)} was archived or deleted in T3. Stop the run, then Resume or Start it again.`;
+      return `${capitalize(chat)} was archived or deleted in T3. Stop the run, then Resume or Start it again.`;
   }
 }
 

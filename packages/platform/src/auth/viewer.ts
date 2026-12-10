@@ -1,5 +1,6 @@
 // Who a request is for and what they may see: their own agents and companions; admins see everyone's status, but only
 // owners see and act inside their agents and companions.
+import { emailKey } from '@agentlab/core/person-rules';
 import { companionAgent, type ClusterJson } from '../cluster/index.ts';
 
 export interface Viewer {
@@ -23,9 +24,9 @@ export const ADMIN_ONLY: ReadonlySet<string> = new Set([
 ]);
 
 export function viewerOf(cluster: ClusterJson, email: string | undefined, admin?: boolean): Viewer {
-  const who = (email ?? '').trim().toLowerCase();
-  const admins = new Set(cluster.auth.admins.map((a) => a.toLowerCase()));
-  const agents = new Set(cluster.agents.filter((a) => a.owner.toLowerCase() === who).map((a) => a.id));
+  const who = emailKey(email ?? '');
+  const admins = new Set(cluster.auth.admins.map(emailKey));
+  const agents = new Set(cluster.agents.filter((a) => emailKey(a.owner) === who).map((a) => a.id));
   return { email: who, admin: admin ?? admins.has(who), agents };
 }
 
@@ -49,7 +50,7 @@ export function ownsCompanion(cluster: ClusterJson, viewer: Viewer, name: string
 }
 
 export function seesPerson(viewer: Viewer, email: string | undefined): boolean {
-  return viewer.admin || (email ?? '').toLowerCase() === viewer.email;
+  return viewer.admin || emailKey(email ?? '') === viewer.email;
 }
 
 // Whether a display key ('page.services', 'agent:<id>', 'own.<id>', 'owncompanion.<id>', 'companion:<id>',

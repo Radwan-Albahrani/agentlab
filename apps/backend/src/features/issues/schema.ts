@@ -119,6 +119,9 @@ export const issues = sqliteTable(
     uniqueIndex('issues_number').on(t.board, t.number),
     index('issues_board').on(t.board, t.status),
     index('issues_parent').on(t.parent),
+    index('issues_project').on(t.project),
+    index('issues_cycle').on(t.cycle),
+    index('issues_milestone').on(t.milestone),
     index('issues_part')
       .on(t.part)
       .where(sql`"part" <> ''`),

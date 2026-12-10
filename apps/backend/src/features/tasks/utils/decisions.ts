@@ -26,6 +26,7 @@ import { cases, drafts, errands, inbox, log, posts } from './host.ts';
 import { later } from './later.ts';
 import * as ledger from './ledger.ts';
 import type { Draft, Item, Json, Task } from './shapes.ts';
+import { now } from '@/core/utils/clock.ts';
 import { save, state } from './state.ts';
 import * as tasks from './api.ts';
 
@@ -51,10 +52,6 @@ export function restore(): void {
 const EMOJI = /:[a-z0-9_+-]+:\s?/g;
 // what change() can send back to be redone: not a login (nothing to reword) nor someone's ask (theirs, not ours)
 export const CHANGEABLE: readonly DecisionKind[] = ['approval', 'reply', 'post', 'edit', 'draft'];
-
-function now(): number {
-  return Date.now() / 1000;
-}
 
 // A card's Markdown without the chat app's emoji codes (the hub draws its own marks).
 function plain(md: string | null | undefined): string {

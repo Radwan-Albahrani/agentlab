@@ -15,7 +15,7 @@ import type {
   Waits as DocketWaits,
 } from '@agentlab/core/docket';
 import { actorKey as keyOf, compareStatuses, isClosedType, priorityRank } from '@agentlab/core/docket-rules';
-import { ago, plural, span, thousands, upcoming } from '@/shared/utils/format';
+import { ago, capitalize, plural, span, thousands, upcoming } from '@/shared/utils/format';
 
 // Docket's rules, as core has them for the backends too.
 export {
@@ -780,7 +780,7 @@ const ASKED: Record<string, string> = {
 export function byName(by: string, me: string): string {
   if (by === me) return 'You';
   if (by === 'pipeline') return 'The agent';
-  return by.charAt(0).toUpperCase() + by.slice(1);
+  return capitalize(by);
 }
 
 /** One line of the history ("You moved it from Ready to Working"), or null for what the timeline shows otherwise (a
@@ -867,7 +867,7 @@ export function historyLine(
 const TSHIRT: Record<number, string> = { 1: 'XS', 2: 'S', 3: 'M', 5: 'L', 8: 'XL' };
 /** An estimate as the board's scale says it: "3 points", or a T-shirt size. */
 export const estimateLabel = (d: Pick<DocketBoard, 'board'>, n: number) =>
-  d.board.estimates === 'tshirt' ? (TSHIRT[n] ?? String(n)) : `${n} point${n === 1 ? '' : 's'}`;
+  d.board.estimates === 'tshirt' ? (TSHIRT[n] ?? String(n)) : plural(n, 'point');
 
 /** The key a name suggests: its words' first letters, else its first letters, in capitals. */
 export function keyFor(name: string): string {

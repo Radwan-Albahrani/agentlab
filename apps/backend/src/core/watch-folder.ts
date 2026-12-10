@@ -9,8 +9,6 @@ import { Context, Effect, Layer } from 'effect';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-export const now = (): number => Date.now() / 1000;
-
 export interface WatchFolderApi {
   readonly dir: string;
   path(...parts: string[]): string;

@@ -1,3 +1,4 @@
+import { errorText } from '@agentlab/core/text-rules';
 import { toast } from 'liquid-glass-ui-sdk';
 
 // Every change says so in a toast: three to five words, with Undo while it can be undone. Errors stay until read.
@@ -29,7 +30,7 @@ export function say(text: string, how: Say = {}) {
 }
 
 /** A failed action's toast: the hub's reason, kept until dismissed. */
-export const sayError = (e: unknown, id?: string) => say(e instanceof Error ? e.message : String(e), { bad: true, id });
+export const sayError = (e: unknown, id?: string) => say(errorText(e), { bad: true, id });
 
 /** Takes every toast away and the overlay entries they made; for tests, whose toasts outlive them in the one toaster. */
 export function clearToasts() {

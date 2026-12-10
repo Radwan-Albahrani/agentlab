@@ -3,6 +3,7 @@
 // In a terminal (look.ts): a title, a spinner and progress bar on the running step (spinner.ts, on its own thread),
 // warnings in amber under their step, a summary panel, a failure panel and what to do next. Elsewhere each step is one
 // plain line, as a log reads best. --verbose, or AGENTLAB_VERBOSE=1, keeps the detailed output.
+import { clip } from '@agentlab/core/text-rules';
 import { Cause, Context, Effect, Layer } from 'effect';
 import { writeSync } from 'node:fs';
 import * as look from '@/core/utils/look.ts';
@@ -22,7 +23,7 @@ export function verbose(flag: boolean, env: Record<string, string | undefined> =
 export function line(mark: string, label: string, result: string, took = ''): string {
   const time = took ? ` · ${took}` : '';
   const room = WIDTH - 2 - LABEL - 1 - time.length;
-  const short = result.length > room ? `${result.slice(0, room - 1)}…` : result;
+  const short = clip(result, room);
   return `${mark} ${label.padEnd(LABEL)} ${short}${time}`.trimEnd();
 }
 

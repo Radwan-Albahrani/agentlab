@@ -1,6 +1,7 @@
 // What `agentctl update` is made of that needs no machine: the record it keeps, the machine of an agent's step while the
 // update waits for it, and the lines it says and shows (the command, command.ts, runs them in order).
 import { join } from 'node:path';
+import { plural } from '@agentlab/core/text-rules';
 import { hubUrls } from '@agentlab/platform/cluster';
 import type { Cluster } from '@/core/config.ts';
 import { g } from '@/core/util.ts';
@@ -160,7 +161,7 @@ export function nextStepsOf(cfg: Cluster, r: UpdateRecord, signedOut: string[], 
   out.push(...(r.code_index?.next ?? []));
   if (held) {
     out.push({
-      what: `${held} dependency upgrade${held === 1 ? '' : 's'} held back by a failing check`,
+      what: `${plural(held, 'dependency upgrade')} held back by a failing check`,
       run: 'agentctl doctor',
     });
   }

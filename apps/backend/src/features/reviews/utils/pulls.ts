@@ -3,7 +3,7 @@ import { basename } from 'node:path';
 import type { Ci, GithubUser, OpenPull } from '@agentlab/platform/companion';
 import { GitHubError, type GitHub } from '@/features/github/index.ts';
 import { boxes } from './host.ts';
-import type { Inline } from './report.ts';
+import { permalink, type Inline } from './report.ts';
 
 const LIST = `query($q: String!) { search(query: $q, type: ISSUE, first: 100) { nodes { ... on PullRequest {
   number title url isDraft additions deletions createdAt updatedAt headRefOid
@@ -364,11 +364,7 @@ export async function postReview(
     r = await app.call<Url>('POST', path, payload, { installation: f.installation });
   } catch (error) {
     if (!(error instanceof GitHubError) || error.status !== 422 || !comments.length) throw error;
-    const moved = comments.map(
-      (c) =>
-        (c.body.split('\n```suggestion')[0] ?? '') +
-        `\n\nhttps://github.com/${f.repo}/blob/${head}/${c.path}#L${c.start_line ?? c.line}-L${c.line}`,
-    );
+    const moved = comments.map((c) => (c.body.split('\n```suggestion')[0] ?? '') + `\n\n${permalink(f.repo, head, c)}`);
     const again = { ...payload, body: [...moved, body].filter(Boolean).join('\n\n---\n\n'), comments: [] };
     r = await app.call<Url>('POST', path, again, { installation: f.installation });
   }

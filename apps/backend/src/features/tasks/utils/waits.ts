@@ -5,7 +5,7 @@ import { stamp } from '@agentlab/platform/utils/time';
 import { chat } from '@/features/channels/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { RETRY } from '@/features/tasks/machine.ts';
-import { now } from './clock.ts';
+import { now } from '@/core/utils/clock.ts';
 import { where } from './follow-up.ts';
 import { ended, finishTurn, nextInLine } from './finish.ts';
 import { COMP, autoRetry, config, log } from './host.ts';

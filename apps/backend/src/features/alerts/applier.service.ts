@@ -9,7 +9,7 @@ import { basename } from 'node:path';
 import { Context, Effect, Layer } from 'effect';
 import { askAccounts } from '@/core/accounts-client.ts';
 import { failing, CheckFailed } from '@/core/errors.ts';
-import { now } from '@/core/watch-folder.ts';
+import { now } from '@/core/utils/clock.ts';
 import { HostContext, type Host, type Tell } from '@/entry/host/context.ts';
 import { MEMORY_STALL_MIN, MEMORY_SOME_AVG10, MEMORY_FULL_AVG10 } from '@/entry/host/settings.ts';
 import { agentContainer, containersOf } from '@/features/stacks/index.ts';

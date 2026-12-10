@@ -2,6 +2,7 @@
 // exactly, its own blocks (rich text keeps every bit of formatting), attachments and files, under a head line with the
 // author's picture, where it was said (a link to it) and when. Everything here reads the Slack message itself
 // (ThreadMessage.native).
+import { plural } from '@agentlab/core/text-rules';
 import { config, log } from '@/core/companion-config.ts';
 import * as mirror from './mirror.ts';
 import { ATTACHMENT, type Attachment, type Json, type Task } from '@/features/tasks/index.ts';
@@ -251,7 +252,7 @@ export function summary(text: string, msg: Json): string {
   const said = firstSentence(slack().readable(plain(str(msg['text']))), 150);
   const n = arr(msg['files']).length;
   if (said) return `${text}: ${said}`;
-  return n ? `${text} sent ${n} file${n !== 1 ? 's' : ''}` : text;
+  return n ? `${text} sent ${plural(n, 'file')}` : text;
 }
 
 // A line naming the files that didn't come through, and why.

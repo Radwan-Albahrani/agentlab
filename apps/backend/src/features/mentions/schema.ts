@@ -15,7 +15,7 @@ export const mentions = sqliteTable(
     context: text('context', { mode: 'json' }).$type<MentionContext>(), // ...and its context; null on a row from before
     atMs: integer('at_ms').notNull(),
   },
-  (t) => [index('mentions_state').on(t.state)],
+  (t) => [index('mentions_state').on(t.state), index('mentions_root').on(t.root, t.companion, t.atMs)],
 );
 
 export type MentionRow = typeof mentions.$inferSelect;

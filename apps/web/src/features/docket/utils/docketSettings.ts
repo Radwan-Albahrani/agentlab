@@ -8,6 +8,7 @@ import type {
 } from '@agentlab/core/docket';
 
 import { HANDLE, HANDLE_RULE, ROLE_TYPE, STATUS_TYPES, statusListProblem } from '@agentlab/core/docket-rules';
+import { plural } from '@agentlab/core/text-rules';
 
 // The rules behind a board's settings and its companions: presets, the workflow's statuses, Linear's colours, handles
 // and Docket's MCP tools. Docket refuses the same things; these say why before a save.
@@ -241,7 +242,7 @@ export const toggledTool = (groups: McpGroup[], tools: string[], t: string) =>
 export function toolSummary(groups: McpGroup[], tools: string[]): string {
   if (!tools.length) return 'No tools';
   const writes = toolsOf(groups).filter((t) => t.writes && tools.includes(t.id)).length;
-  return `${tools.length} tool${tools.length === 1 ? '' : 's'}${writes ? `, ${writes} that write${writes === 1 ? 's' : ''}` : ''}`;
+  return `${plural(tools.length, 'tool')}${writes ? `, ${writes} that ${writes === 1 ? 'writes' : 'write'}` : ''}`;
 }
 
 /** What is wrong with a handle ('' : nothing), by the agent's rules: `taken` holds the agent's id, the owner's and

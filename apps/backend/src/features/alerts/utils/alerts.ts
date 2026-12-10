@@ -11,6 +11,7 @@ import { AGENT_STACK, COMPANION_STACK, displayName, type ClusterJson } from '@ag
 import { gigabytes, GIB } from '@agentlab/core/size-rules';
 import type { AlertKind, AlertNotice, Container, Containers, Usage } from '@agentlab/core/host';
 import * as disk from '@agentlab/core/storage';
+import { capitalize } from '@agentlab/core/text-rules';
 import type { Tell } from '@/entry/host/context.ts';
 import { fresh, KINDS, step, type AlertEvent, type Persisted } from '@/features/alerts/machine.ts';
 import {
@@ -24,7 +25,7 @@ import {
   NOTICES_KEPT,
   REARM_BELOW,
 } from '@/entry/host/settings.ts';
-import { now } from '@/core/watch-folder.ts';
+import { now } from '@/core/utils/clock.ts';
 import { sharesOf, type Share } from '@/features/storage/index.ts';
 
 export interface Text {
@@ -83,7 +84,6 @@ const OWN_STACKS: Readonly<Record<string, string>> = { 'agentlab-docket': 'docke
 const CHANNELS_STACK = 'agentlab-channels-';
 const SERVICE_NAMES: Readonly<Record<string, string>> = { files: 'File Browser' };
 
-const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 const whose = (owner: string): string => (owner.endsWith('s') ? `${owner}'` : `${owner}'s`);
 export const plain = (name: string): Who => ({ name, agent: false });
 export const foreign = (name: string): Who => ({ name, agent: false, foreign: true });
@@ -105,14 +105,14 @@ export function whoIs(c: ClusterJson, container: string, seen: Seen = {}): Who {
     const name = displayName(c, stack.slice(COMPANION_STACK.length));
     return service === 'companion' ? plain(`${name} (companion)`) : owned(name, false);
   }
-  if (stack === 'agentlab-core') return CORE_SERVICES.has(service) ? plain(capital(service)) : owned('Core', false);
+  if (stack === 'agentlab-core') return CORE_SERVICES.has(service) ? plain(capitalize(service)) : owned('Core', false);
   if (stack.startsWith(CHANNELS_STACK)) return owned('Channels', service === 'channels');
   const own = OWN_STACKS[stack];
-  if (own) return owned(capital(own), service === own);
+  if (own) return owned(capitalize(own), service === own);
   if (stack === 'coolify') return plain(container === 'coolify' ? 'Coolify' : container);
   const coolify = labels['coolify.type'] === 'service' ? labels['coolify.serviceName'] : labels['coolify.resourceName'];
-  if (coolify) return plain(capital(coolify));
-  if (stack && service) return plain(capital(service)); // one of hub.extra_stacks, seen without its labels
+  if (coolify) return plain(capitalize(coolify));
+  if (stack && service) return plain(capitalize(service)); // one of hub.extra_stacks, seen without its labels
   return labels[COMPOSE_SERVICE] ? plain(container) : foreign(container); // no stack, no compose: a throwaway
 }
 

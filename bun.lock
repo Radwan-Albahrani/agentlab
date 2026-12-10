@@ -147,6 +147,9 @@
     },
     "packages/ui": {
       "name": "@agentlab/ui",
+      "dependencies": {
+        "@agentlab/core": "workspace:*",
+      },
       "peerDependencies": {
         "@stylexjs/stylex": "*",
         "@tanstack/react-virtual": "*",

@@ -2,6 +2,7 @@
 // deploys among them.
 import { hubUrls, isHostAgent, owners, type ClusterJson } from '@agentlab/platform/cluster';
 import type { JobView } from '@agentlab/core/jobs';
+import { emailKey } from '@agentlab/core/person-rules';
 import { anyPublished, fixedOwner, type View } from '@/features/agents/index.ts';
 import type { Ctx } from '@/features/display/index.ts';
 import { peopleDisks } from '@/core/utils/disks.ts';
@@ -53,7 +54,7 @@ export async function manage(v: View): Promise<Json> {
         customCpus: a.cpus !== c.defaults.cpus,
         state,
         used: scan.get(a.id) ?? null,
-        disk: perPerson ? (people.get(a.owner.toLowerCase()) ?? null) : null,
+        disk: perPerson ? (people.get(emailKey(a.owner)) ?? null) : null,
       };
     });
   return {

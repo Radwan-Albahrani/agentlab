@@ -7,6 +7,7 @@ import {
   NetworkLinearError,
   RatelimitedLinearError,
 } from '@linear/sdk';
+import { emailKey } from '@agentlab/core/person-rules';
 import type { LinearPerson } from '@/features/boards/index.ts';
 import { githubPr, prOf, type LinearRef } from '@/features/issues/index.ts';
 import type { LinearHistoryRow, LinearIssue, LinearStateChange } from './types.ts';
@@ -112,7 +113,7 @@ export interface RawIssue {
 }
 
 export function personOf(raw: RawPerson): LinearPerson {
-  return { id: raw.id, name: raw.name, email: raw.email.toLowerCase(), avatar: raw.avatarUrl ?? '' };
+  return { id: raw.id, name: raw.name, email: emailKey(raw.email), avatar: raw.avatarUrl ?? '' };
 }
 
 function refOf(raw: RawRef): LinearRef {
@@ -189,15 +190,15 @@ export function issueOf(raw: RawIssue): LinearIssue {
       createdAt: c.createdAt,
       parentId: c.parent?.id ?? '',
       userName: c.user?.name ?? 'Linear',
-      userEmail: c.user?.email.toLowerCase() ?? '',
+      userEmail: emailKey(c.user?.email ?? ''),
       reactions: (c.reactions ?? []).map((r) => ({
         emoji: r.emoji,
         name: r.user?.name ?? 'Linear',
-        email: r.user?.email.toLowerCase() ?? '',
+        email: emailKey(r.user?.email ?? ''),
       })),
       resolvedAt: c.resolvedAt ?? '',
       resolvedByName: c.resolvingUser?.name ?? '',
-      resolvedByEmail: c.resolvingUser?.email.toLowerCase() ?? '',
+      resolvedByEmail: emailKey(c.resolvingUser?.email ?? ''),
     })),
     assignee: raw.assignee ? personOf(raw.assignee) : null,
     parent: raw.parent ? refOf(raw.parent) : null,
@@ -222,7 +223,7 @@ export function issueOf(raw: RawIssue): LinearIssue {
       ...raw.relations.nodes.map((r) => ({ id: r.id, type: r.type, from: self, to: refOf(r.relatedIssue) })),
       ...raw.inverseRelations.nodes.map((r) => ({ id: r.id, type: r.type, from: refOf(r.issue), to: self })),
     ],
-    subscribers: raw.subscribers.nodes.map((s) => s.email.toLowerCase()),
+    subscribers: raw.subscribers.nodes.map((s) => emailKey(s.email)),
     history: raw.history.nodes.flatMap((h) =>
       [...historyOf(h)].map((row, n) => ({ ...row, id: `${h.id}#${n}`, at: h.createdAt, by: h.actor?.name ?? '' })),
     ),
@@ -236,7 +237,7 @@ function stateChangeOf(nodes: RawHistory[], state: string): LinearStateChange | 
     .filter((h) => h.toState)
     .reduce<RawHistory | null>((a, h) => (!a || Date.parse(h.createdAt) > Date.parse(a.createdAt) ? h : a), null);
   if (last?.toState?.name !== state) return null;
-  const person = last.actor && !last.botActor ? { id: last.actor.id, email: last.actor.email.toLowerCase() } : null;
+  const person = last.actor && !last.botActor ? { id: last.actor.id, email: emailKey(last.actor.email) } : null;
   return { at: last.createdAt, person };
 }
 

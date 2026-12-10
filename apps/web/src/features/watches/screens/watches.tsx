@@ -3,6 +3,7 @@ import { usePost } from '@/shared/api/actions';
 import { useWatches } from '@/shared/api/queries';
 import { useOpenT3 } from '@/shared/api/t3';
 import type { AgentWatch as Watch } from '@agentlab/core/hub-agents';
+import { prRef } from '@agentlab/core/pull-rules';
 import type { ClaimView as WatchClaim, HitView as WatchHit } from '@agentlab/core/watch';
 import { useFeedback } from '@/shared/hooks/feedback';
 import { capitalize, exact, ago, timeOfDay } from '@/shared/utils/format';
@@ -710,7 +711,7 @@ function StartSheet({
       title="Watch a PR"
       submit="Watch"
       busy={busy}
-      canSubmit={/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+|^[\w.-]+\/[\w.-]+#\d+$/.test(given)}
+      canSubmit={prRef(given) !== undefined}
       onSubmit={() => {
         setBusy(true);
         void act(`/api/agents/${agent}/watches/start`, { pr: given, hours: Number(hours) })

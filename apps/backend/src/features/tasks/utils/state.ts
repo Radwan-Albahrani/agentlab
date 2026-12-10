@@ -3,6 +3,7 @@
 // the rest one JSON document per key in the store. The transports of old kept their own rows there (Telegram tg:*),
 // which this leaves alone.
 import type { JobLink } from '@agentlab/core/jobs';
+import { clip } from '@agentlab/core/text-rules';
 import { itemFromRow, ledgerRow, type LineRow } from '@agentlab/platform/companion';
 import { isRecord } from '@agentlab/platform/utils/json';
 import { stamp } from '@agentlab/platform/utils/time';
@@ -198,7 +199,7 @@ export const state: State = new Proxy({} as State, {
 // A job about task `k`, said in its titles: the task's title in quotes, or "a chat" before it has one.
 export function taskName(k: string): string {
   const title = state.tasks[k]?.title.trim();
-  return title ? `“${title.length > 60 ? `${title.slice(0, 59)}…` : title}”` : 'a chat';
+  return title ? `“${clip(title, 60)}”` : 'a chat';
 }
 
 // The task's T3 chat, as a job's link (the hub makes it a link into the agent's T3).
