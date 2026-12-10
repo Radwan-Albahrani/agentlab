@@ -64,7 +64,7 @@ export type Result = Json; // a command's --json result
 export interface Seams {
   util?: UtilApi;
   lock?: LockApi; // never the host's real change lock
-  services?: Layer.Layer<Layer.Success<typeof appLayer>>;
+  services?: Layer.Layer<never>; // services that replace the real ones of the same name
 }
 
 // Every feature's services and commands, the lowest first, each feature over those below it (left to provide: the core).
@@ -72,31 +72,18 @@ const appLayer = Layer.mergeAll(
   AgentsCommand.layer,
   ChannelsLayer,
   CompanionsCommand.layer,
-  DoctorLayer,
   NetworkCommand.layer,
   SetupCommand.layer,
   StatusCommand.layer,
   StorageCommand.layer,
 ).pipe(
+  Layer.provideMerge(DoctorLayer),
   Layer.provideMerge(UpdatesCommand.layer),
   Layer.provideMerge(ApplyLayer),
+  Layer.provideMerge(Layer.mergeAll(SafeguardsLayer, StatusLayer, UpdatesLayer)),
+  Layer.provideMerge(Layer.mergeAll(CodeIndexLayer, CompanionsLayer, SetupLayer, StorageLayer)),
   Layer.provideMerge(
-    Layer.mergeAll(
-      AgentsLayer,
-      BackupsLayer,
-      CodeIndexLayer,
-      CompanionsLayer,
-      DepsLayer,
-      HostAgentLayer,
-      NetworkLayer,
-      PrivilegesLayer,
-      SafeguardsLayer,
-      SecretsLayer,
-      SetupLayer,
-      StatusLayer,
-      StorageLayer,
-      UpdatesLayer,
-    ),
+    Layer.mergeAll(AgentsLayer, BackupsLayer, DepsLayer, HostAgentLayer, NetworkLayer, PrivilegesLayer, SecretsLayer),
   ),
   Layer.provideMerge(StacksLayer),
 );

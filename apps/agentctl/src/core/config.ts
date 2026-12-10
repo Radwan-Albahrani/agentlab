@@ -1,6 +1,5 @@
 // cluster.toml on disk -> the resolved cluster (resolution itself is @agentlab/platform/cluster's toml.ts); the companions'
-// and channels' state files. `Config` is the service (every method an Effect); the plain functions below it are what the
-// code that is not on Effect yet calls. What a cluster says about itself is utils/cluster.ts.
+// and channels' state files. What a cluster says about itself is utils/cluster.ts.
 import {
   ConfigProblems,
   previousSubnets,
@@ -11,9 +10,8 @@ import {
 import { Context, Effect, Layer } from 'effect';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { Failed, isObject, run, stamp, Util, type UtilApi } from './util.ts';
+import { Failed, isObject, stamp, Util, type UtilApi } from './util.ts';
 import { channelsFile, dataOf, DEFAULT_PATH, parseToml, stateFile, type Cluster } from './utils/cluster.ts';
-import { edge } from './utils/edge.ts';
 
 export {
   agent,
@@ -54,25 +52,33 @@ export function ramBytes(): number {
   }
 }
 
-function addresses(name: string): Set<string> {
-  try {
-    const [rc, out] = run(['getent', 'hosts', name], { check: false, timeout: 3 });
-    return new Set(rc ? [] : out.split('\n').map((line) => line.split(/\s+/)[0] ?? ''));
-  } catch {
-    return new Set(); // a lookup that hangs is no answer
-  }
+// What resolving a cluster reads off this machine (resolution is synchronous, so these are plain functions).
+export interface ConfigHost {
+  ramBytes(): number;
+  // the first part of a MagicDNS name ('box' for box.tail1234.ts.net) when this machine resolves it to the same address
+  tailnetShort(domain: string): string;
 }
 
-// The first part of a MagicDNS name ('box' for box.tail1234.ts.net) when this machine resolves it to the same address.
-export function tailnetShort(domain: string): string {
-  const name = domain.toLowerCase();
-  const short = name.split('.')[0] ?? '';
-  if (!name.endsWith('.ts.net') || !short) return '';
-  const full = addresses(name);
-  return [...addresses(short)].some((ip) => ip && full.has(ip)) ? short : '';
-}
-
-export const host = { ramBytes, tailnetShort };
+export const liveHost = (util: UtilApi): ConfigHost => {
+  const addresses = (name: string): Set<string> => {
+    try {
+      const [rc, out] = Effect.runSync(util.run(['getent', 'hosts', name], { check: false, timeout: 3 }));
+      return new Set(rc ? [] : out.split('\n').map((line) => line.split(/\s+/)[0] ?? ''));
+    } catch {
+      return new Set(); // a lookup that hangs is no answer
+    }
+  };
+  return {
+    ramBytes,
+    tailnetShort: (domain) => {
+      const name = domain.toLowerCase();
+      const short = name.split('.')[0] ?? '';
+      if (!name.endsWith('.ts.net') || !short) return '';
+      const full = addresses(name);
+      return [...addresses(short)].some((ip) => ip && full.has(ip)) ? short : '';
+    },
+  };
+};
 
 export interface ConfigApi {
   // the cluster.toml at `path`, resolved with the state files beside its data folder
@@ -101,7 +107,7 @@ const failedOrDie = (error: unknown): Effect.Effect<never, Failed> =>
   error instanceof Failed ? Effect.fail(error) : Effect.die(error);
 
 export class Config extends Context.Service<Config, ConfigApi>()('agentlab/Config') {
-  static make(util: UtilApi): ConfigApi {
+  static make(util: UtilApi, host: ConfigHost = liveHost(util)): ConfigApi {
     const loadState = (data: string): Effect.Effect<CompanionState> =>
       Effect.map(util.loadJson(stateFile(data)), (loaded) => {
         const state = Array.isArray(loaded) ? { companions: loaded } : loaded;
@@ -137,7 +143,7 @@ export class Config extends Context.Service<Config, ConfigApi>()('agentlab/Confi
             ramBytes: () => host.ramBytes(),
             shortHost: (domain) => host.tailnetShort(domain),
             warn: (msg) => {
-              edge.sync(util.warn(msg));
+              Effect.runSync(util.warn(msg));
             },
           }),
         catch: (error) => (error instanceof ConfigProblems ? new Failed(error.message) : error),
@@ -191,25 +197,3 @@ export class Config extends Context.Service<Config, ConfigApi>()('agentlab/Confi
     }),
   );
 }
-
-const config = Config.make(Util.make());
-
-export const load = (path: string = DEFAULT_PATH): Cluster => edge.sync(config.load(path));
-export const loads = (text: string, where = 'cluster.toml'): Cluster => edge.sync(config.loads(text, where));
-export const resolve = (
-  raw: Record<string, unknown>,
-  previous: Record<string, number> = {},
-  state?: CompanionState,
-  channels?: ChannelsState,
-): Cluster => edge.sync(config.resolve(raw, previous, state, channels));
-export const loadState = (data: string): CompanionState => edge.sync(config.loadState(data));
-export const saveState = (data: string, state: CompanionState): void => {
-  edge.sync(config.saveState(data, state));
-};
-export const loadChannels = (data: string): ChannelsState => edge.sync(config.loadChannels(data));
-export const saveChannels = (data: string, state: ChannelsState): void => {
-  edge.sync(config.saveChannels(data, state));
-};
-export const persistSeeds = (cfg: Cluster): void => {
-  edge.sync(config.persistSeeds(cfg));
-};

@@ -1,6 +1,5 @@
 // What every command shares: output (--json for agents), running commands, dry runs, atomic writes; nothing prompts.
-// `Util` is the service (every method an Effect); the plain functions below it are what the code that is not on Effect
-// yet calls.
+// `Util` is the service: every method is an Effect, and everything that runs a command or touches the host goes through it.
 import { readJsonLoose, writeFileAtomic } from '@agentlab/platform/files';
 import { asRecord, pyDumps } from '@agentlab/platform/utils/json';
 import { runProgramEffect } from '@agentlab/platform/utils/process';
@@ -8,7 +7,6 @@ import { Context, Effect, Layer } from 'effect';
 import { chmodSync, chownSync, mkdirSync, readFileSync, statSync, type Stats } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { FAILED, Failed, Needs, NEEDS, OK, TimeoutExpired } from './errors.ts';
-import { edge } from './utils/edge.ts';
 import { fixed, g, stamp } from './utils/format.ts';
 
 export { gb, sizeBytes } from '@agentlab/platform/cluster';
@@ -83,6 +81,7 @@ export interface RunOptions {
   check?: boolean;
   capture?: boolean;
   timeout?: number; // seconds
+  stdoutOnly?: boolean; // the output is the program's stdout alone (what a caller that parses it needs)
   input?: string;
   env?: Record<string, string | undefined>;
   cwd?: string;
@@ -97,14 +96,12 @@ export interface Owner {
   gid: number;
 }
 
-// Seconds-based time, injectable in tests through spyOn.
-export const clock = {
+// Seconds-based time; a test replaces `now`, `monotonic` and `sleep` of the Util it hands over.
+const clock = {
   now: (): number => Date.now() / 1000,
   monotonic: (): number => performance.now() / 1000,
   sleep: (seconds: number): Promise<void> => Effect.runPromise(Effect.sleep(seconds * 1000)),
 };
-
-export type Sleep = (seconds: number) => Promise<void>;
 
 export interface UtilApi {
   // a line of output: to the terminal, or collected (--json) or logged (quiet)
@@ -201,7 +198,8 @@ export class Util extends Context.Service<Util, UtilApi>()('agentlab/Util') {
           Effect.flatMap((p): Effect.Effect<[number, string], Failed | TimeoutExpired> => {
             if (p === undefined) return Effect.succeed([127, `${cmd[0]}: not installed`]);
             if (p.exitedDueToTimeout) return Effect.fail(new TimeoutExpired(`${cmd.join(' ')} timed out`));
-            const out = capture ? `${p.stdout?.toString() ?? ''}${p.stderr?.toString() ?? ''}`.trim() : '';
+            const err = opts.stdoutOnly ? '' : (p.stderr?.toString() ?? '');
+            const out = capture ? `${p.stdout?.toString() ?? ''}${err}`.trim() : '';
             const code = p.success ? 0 : p.exitCode || 1; // killed by a signal: no exit code of its own
             if (check && code) return Effect.fail(new Failed(`${cmd.join(' ')} failed (${code}): ${out.slice(-3000)}`));
             return Effect.succeed([code, out]);
@@ -339,14 +337,12 @@ export class Util extends Context.Service<Util, UtilApi>()('agentlab/Util') {
   static layer: Layer.Layer<Util> = Layer.sync(Util, () => Util.make());
 }
 
-const util = Util.make();
-
 // Runs changes for real, or on a dry run only prints them. Reads always run: a dry run must see the real state.
 export class Plan {
   readonly dry: boolean;
   private readonly util: UtilApi; // what `change` says and runs commands with
 
-  constructor(dry: boolean, using: UtilApi = util) {
+  constructor(dry: boolean, using: UtilApi = Util.make()) {
     this.dry = dry;
     this.util = using;
   }
@@ -369,55 +365,4 @@ export class Plan {
       return effect ? yield* effect : undefined;
     });
   }
-
-  async do<T = unknown>(
-    what: string,
-    cmd?: string[] | null,
-    fn?: () => T | Promise<T>,
-  ): Promise<T | string | undefined> {
-    OUT.changes.push({ change: what, command: cmd ?? null, done: !this.dry });
-    if (this.dry) {
-      say(`  would ${what}${cmd ? `: ${cmd.join(' ')}` : ''}`);
-      return undefined;
-    }
-    say(`  ${what}`);
-    if (cmd) return run(cmd)[1];
-    return fn ? await fn() : undefined;
-  }
 }
-
-export const say = (...parts: unknown[]): void => {
-  edge.sync(util.say(...parts));
-};
-export const warn = (msg: string): void => {
-  edge.sync(util.warn(msg));
-};
-export const run = (cmd: string[], opts: RunOptions = {}): [number, string] => edge.sync(util.run(cmd, opts));
-export const runAsync = (cmd: string[], opts: AsyncRunOptions = {}): Promise<[number, string]> =>
-  edge.promise(util.runAsync(cmd, opts));
-export const writeAtomic = (path: string, text: string, mode = 0o644, owner?: Owner): void => {
-  edge.sync(util.writeAtomic(path, text, mode, owner));
-};
-export const writeJson = (path: string, data: unknown, indent?: number, mode = 0o644): void => {
-  edge.sync(util.writeJson(path, data, indent, mode));
-};
-export const writeIfChanged = (path: string, text: string, mode = 0o644): boolean =>
-  edge.sync(util.writeIfChanged(path, text, mode));
-export const editKeeping = (path: string, text: string): boolean => edge.sync(util.editKeeping(path, text));
-export const differs = (path: string, text: string): boolean => edge.sync(util.differs(path, text));
-export const chown = (path: string, uid: number, gid = uid): void => {
-  edge.sync(util.chown(path, uid, gid));
-};
-export const loadObject = (path: string): Json => edge.sync(util.loadObject(path));
-export const exists = (path: string): boolean => edge.sync(util.exists(path));
-export const isDir = (path: string): boolean => edge.sync(util.isDir(path));
-export const isFile = (path: string): boolean => edge.sync(util.isFile(path));
-export const fileSize = (path: string): number => edge.sync(util.fileSize(path));
-export const isMount = (path: string): boolean => edge.sync(util.isMount(path));
-export const which = (program: string): string | null => edge.sync(util.which(program));
-export const isRoot = (): boolean => edge.sync(util.isRoot);
-export const needRoot = (what: string): void => {
-  edge.sync(util.needRoot(what));
-};
-export const lockPid = (path: string = LOCK): number => edge.sync(util.lockPid(path));
-export const lockHolder = (path: string = LOCK): string => edge.sync(util.lockHolder(path));

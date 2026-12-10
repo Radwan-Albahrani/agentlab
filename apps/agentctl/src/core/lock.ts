@@ -1,10 +1,7 @@
 // flock(2) on agentctl's lock file: changes wait for each other, and the conversion job takes it for its switch.
-// `Lock` is the service (every method an Effect); the plain functions below it are what the code that is not on Effect
-// yet calls.
 import { dlopen, FFIType } from 'bun:ffi';
 import { Context, Effect, Layer } from 'effect';
 import { closeSync, ftruncateSync, openSync, writeSync } from 'node:fs';
-import { edge } from './utils/edge.ts';
 
 const LOCK_SH = 1;
 const LOCK_EX = 2;
@@ -80,26 +77,3 @@ export class Lock extends Context.Service<Lock, LockApi>()('agentlab/Lock') {
 
   static layer: Layer.Layer<Lock> = Layer.sync(Lock, () => Lock.make());
 }
-
-const lock = Lock.make();
-
-export const openLock = (path: string): number | undefined => edge.sync(lock.openLock(path));
-export const openRead = (path: string): number => {
-  const fd = edge.sync(lock.openRead(path));
-  if (fd === undefined) throw new Error(`${path} is not there`);
-  return fd;
-};
-export const tryExclusive = (fd: number): boolean => edge.sync(lock.tryExclusive(fd));
-export const tryShared = (fd: number): boolean => edge.sync(lock.tryShared(fd));
-export const record = (fd: number, text: string): void => {
-  edge.sync(lock.record(fd, text));
-};
-export const close = (fd: number): void => {
-  edge.sync(lock.close(fd));
-};
-export const hold = (fd: number): void => {
-  edge.sync(lock.hold(fd));
-};
-export const letGo = (): void => {
-  edge.sync(lock.letGo);
-};

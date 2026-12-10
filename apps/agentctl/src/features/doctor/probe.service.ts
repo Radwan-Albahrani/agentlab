@@ -13,6 +13,7 @@ import { SafeguardsWslhostService, type SafeguardsWslhost } from '@/features/saf
 import { StorageDisksService, type StorageDisks } from '@/features/storage/index.ts';
 import { SYSBOX_DROPIN, WINDOWS_TAILSCALE } from './utils/constants.ts';
 import type { Fails } from '@/core/utils/calling.ts';
+import { measuring } from '@/core/utils/measuring.ts';
 
 // A filesystem: its device, and bytes used and free as df counts them.
 export interface Filesystem {
@@ -63,7 +64,7 @@ export class DoctorProbeService extends Context.Service<DoctorProbeService, Doct
       osRelease: util.readText('/etc/os-release'),
       memTotal: Effect.sync(() => config.ramBytes()),
       isWsl: wslhost.isWsl,
-      budget: (cfg) => Effect.sync(() => measure(placesOf(publicCluster(cfg)))),
+      budget: (cfg) => Effect.sync(() => measure(placesOf(publicCluster(cfg)), measuring(util))),
       dockerRoot: Effect.gen(function* rooting() {
         const [rc, out] = yield* util.run(['docker', 'info', '-f', '{{.DockerRootDir}}'], {
           check: false,

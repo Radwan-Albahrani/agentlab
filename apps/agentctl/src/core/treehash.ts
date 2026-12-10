@@ -1,11 +1,9 @@
 // One hash over the content of files of a tree: an image's inputs (images.ts) and the code a running service loaded
-// (reload.ts) are told apart from another's by it. `Treehash` is the service; the plain functions below it are what the
-// code that is not on Effect yet calls.
+// (reload.ts) are told apart from another's by it.
 import { createHash } from 'node:crypto';
 import { lstatSync, readdirSync, readFileSync, readlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { Context, Effect, Layer } from 'effect';
-import { edge } from './utils/edge.ts';
 
 export interface TreehashApi {
   // what .dockerignore keeps out of the build context: `**/name` anywhere, else that path and what is under it
@@ -72,13 +70,3 @@ export class Treehash extends Context.Service<Treehash, TreehashApi>()('agentlab
 
   static layer: Layer.Layer<Treehash> = Layer.sync(Treehash, () => Treehash.make());
 }
-
-const treehash = Treehash.make();
-
-export const ignoredBy = (repo: string): ((rel: string) => boolean) => edge.sync(treehash.ignoredBy(repo));
-export const hashTree = (
-  repo: string,
-  paths: readonly string[],
-  seed: unknown = '',
-  ignored?: (rel: string) => boolean,
-): string => edge.sync(treehash.hashTree(repo, paths, seed, ignored));
