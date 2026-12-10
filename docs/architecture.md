@@ -506,7 +506,7 @@ scheduled checks then judge them, each a turn of the watch's read-only check cha
   rollback, needs you, done, stopped, expired), each claim (proposed, watching, confirmed, failing, not confirmed, can't
   be checked), each connector's sign-in (not connected, ok, refreshing, expired, needs sign-in) and each fix (triage,
   drafting, PR open, reviewed, waiting for the owner, merging, merged, dismissed, declined, failed). Only events move
-  them, with guards for the budget (3 wakes, 1 fix, 1 repair round), the window (1 to 24 h after release, 4 by default;
+  them, with guards for the budget (1 repair round; wakes and fixes have no cap), the window (1 to 24 h after release, 4 by default;
   a window that ends with a claim still unsure grows by 2 h, up to the 24 h) and rollbacks. Their state and context are columns of the agent's runs database (`watches`, `watch_claims`,
   `watch_checks`, `watch_hits`, `watch_signins`), restored on start. The hub and the notices read them; nothing derives
   a state.
@@ -568,9 +568,10 @@ scheduled checks then judge them, each a turn of the watch's read-only check cha
   owner. A newer deploy without it is a rollback and pauses the watch; GitHub not answering the compare is no rollback.
 - **Triage starts only on a hit**, in the watch's own T3 thread: one wake looks at every issue waiting (one turn, one
   verdict per issue) from evidence quoted as data; an issue that comes while a triage or fix runs waits for the next
-  wake, so none is left untriaged while wakes are left (past the cap it is only reported). "Ours" issues share one
-  draft fix PR (one fix per watch), started through the normal flow, reviewed by a companion's GitHub App when there is one (the
-  `handovers` review flow). It must be in the watched repository, authored by the owner's login, opened after the fix
+  wake, so every issue is triaged (there is no cap on wakes). A check names an issue once: the same error tracker issue
+  (a Sentry id in the title, or an issue link in the evidence) under a new title updates its hit. "Ours" issues of one
+  wake share one draft fix PR, and a later wake's "ours" issue gets its own, started through the normal flow, reviewed
+  by a companion's GitHub App when there is one (the `handovers` review flow). It must be in the watched repository, authored by the owner's login, opened after the fix
   started, and a draft. Nothing merges, deploys or rolls back without the owner: a merge is their button, run as them,
   of the reviewed commit only (`--match-head-commit`), with 6 s to undo. A fix closed unmerged on GitHub counts as
   declined; one nobody answers ends its watch a day after the window, freeing its slot.

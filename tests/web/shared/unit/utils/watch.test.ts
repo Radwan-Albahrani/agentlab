@@ -55,7 +55,7 @@ function watch(state: WatchState, extra: Partial<Watch> = {}): Watch {
     checks: { thread: '', link: '', model: '', last: 0, count: 0, missed: 0, note: '', every: 0, runs: [] },
     signins: [],
     next: { check: null, release: null },
-    budget: { wakes: 0, maxWakes: 3, fixes: 0, maxFixes: 1, reported: 0 },
+    budget: { wakes: 0 },
     noSignal: [],
     summary: '',
     log: [],

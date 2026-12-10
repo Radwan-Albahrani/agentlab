@@ -39,7 +39,7 @@ import * as prompts from '#backend/src/features/watches/accounts/utils/prompts.t
 import { askKey, checkSchema, planSeen } from '#backend/src/features/watches/accounts/utils/spec.ts';
 import * as store from '#backend/src/features/watches/accounts/utils/store.ts';
 import { viewOf } from '#backend/src/features/watches/accounts/utils/view.ts';
-import { FIX_WAIT_S, LIMITS } from '#backend/src/features/watches/accounts/watch.machine.ts';
+import { FIX_WAIT_S } from '#backend/src/features/watches/accounts/watch.machine.ts';
 
 // The fake connector, in this process so no test waits on a child's start: its tools and answers are set by each test.
 interface FakeState {
@@ -1496,27 +1496,37 @@ describe('one wake triages every issue waiting', () => {
     expect(rig.sent.at(-1)).not.toContain('Card declines'); // the second wake names only the one that came meanwhile
   });
 
-  test('with no wake left the rest are reported with no model, once, and said plainly', async () => {
+  test('there is no cap on wakes: the fourth issue is triaged by a fourth wake, with the model', async () => {
+    const id = await released();
+    for (const [i, issue] of ISSUES.entries()) {
+      await checked(id, { broke: [issue] });
+      const hit = hitFor(id, issue.title);
+      expect([state(id), row(id).context.wakes, hit.fixState]).toEqual(['hit', i + 1, 'triage']);
+      triage(id, [hit.id, 'noise', 'A batch job.']);
+      await engine.wake(rig.d, { watchId: id }, noop);
+      expect([state(id), hitFor(id, issue.title).fixState]).toEqual(['watching', 'dismissed']);
+    }
+    expect(rig.jobs.added.filter((j) => j.name === 'watch-wake')).toHaveLength(4);
+    expect(rig.sent.at(-1)).toContain(`Issue "${hitFor(id, 'Webhook retries').id.slice(id.length + 1)}"`); // the fourth wake asked the model
+  });
+
+  test('a second issue that is ours opens its own fix once the first fix is over', async () => {
     const id = await released();
     await checked(id, { broke: [ISSUES[0]] });
-    await checked(id, { broke: [ISSUES[2], ISSUES[3]] }); // while the first is triaged
-    store.patchWatch(rig.d, id, { context: { ...row(id).context, wakes: LIMITS.wakes } }); // the first took the last wake
-    triage(id, [hitFor(id, 'Card declines').id, 'noise', 'A batch job.']);
+    const first = hitFor(id, 'Card declines').id;
+    triage(id, [first, 'ours', 'The cart total rounds.']);
     await engine.wake(rig.d, { watchId: id }, noop);
-    const view = await viewOf(rig.d, row(id));
-    expect([state(id), view.budget.reported, rig.jobs.added.filter((j) => j.name === 'watch-wake').length]).toEqual([
-      'watching',
-      2,
-      1,
-    ]);
-    expect(
-      notices()
-        .filter((n) => n[0] === 'hit')
-        .map((n) => n[1]),
-    ).toEqual([`#123: something new broke. ${LOGS_LINK}`, `#123: something new broke. ${LOGS_LINK}`]);
-    await engine.schedule(rig.d, id); // looking again counts nothing twice
-    expect((await viewOf(rig.d, row(id))).budget.reported).toBe(2);
-    expect(hitFor(id, 'Slow receipts').fixState).toBeNull();
+    await fixOpened(id, first);
+    await checked(id, { broke: [ISSUES[0], ISSUES[1]] }); // while the first fix waits for the owner
+    const second = hitFor(id, 'Timeouts in checkout').id;
+    expect([state(id), store.hitRow(rig.d, second)?.fixState]).toEqual(['fixing', null]);
+    await engine.act(rig.d, { id, action: 'decline', hit: first, by: 'the owner' });
+    expect([state(id), store.hitRow(rig.d, second)?.fixState]).toEqual(['hit', 'triage']);
+    triage(id, [second, 'ours', 'The retry drops the key.']);
+    await engine.wake(rig.d, { watchId: id }, noop);
+    const own = store.hitRow(rig.d, second);
+    expect([state(id), own?.fixState, own?.fixContext?.coveredBy]).toEqual(['fixing', 'drafting', '']);
+    expect(rig.jobs.added.filter((j) => j.name === 'watch-fix').map((j) => j.data['hitId'])).toEqual([first, second]);
   });
 
   test('issues that are ours lead to one fix PR that covers them together; one that came meanwhile waits for the wake after it', async () => {
@@ -1539,7 +1549,7 @@ describe('one wake triages every issue waiting', () => {
       'drafting',
       'dismissed',
     ]);
-    expect([store.hitRow(rig.d, declines)?.fixContext?.coveredBy, row(id).context.fixes]).toEqual([timeouts, 1]);
+    expect(store.hitRow(rig.d, declines)?.fixContext?.coveredBy).toBe(timeouts);
     expect(rig.jobs.added.filter((j) => j.name === 'watch-fix').map((j) => j.data['hitId'])).toEqual([timeouts]);
     // a hit during the fix waits
     await checked(id, { broke: [ISSUES[3]] });
@@ -1559,6 +1569,52 @@ describe('one wake triages every issue waiting', () => {
     // the owner leaves it unmerged: the fix is over and the wake for the one that came meanwhile starts
     await engine.act(rig.d, { id, action: 'decline', hit: timeouts, by: 'the owner' });
     expect([state(id), hitFor(id, 'Webhook retries').fixState, row(id).context.wakes]).toEqual(['hit', 'triage', 2]);
+  });
+});
+
+describe('one hit per tracker issue', () => {
+  const issue = (title: string, why: string, evidence: unknown[] = []) => ({ title, why, evidence, severe: false });
+  const rows = (id: string) => store.hitsOf(rig.d, id).filter((h) => !h.claim);
+
+  test('the same Sentry id under a new title updates its row instead of adding one', async () => {
+    const id = await released();
+    await checked(id, { broke: [issue('NODE-API-1DH: New AggregateError in the queue', 'first seen 14:05')] });
+    await checked(id, { broke: [issue('NODE-API-1DH quiet now', 'no events since 15:10', [])] });
+    await checked(id, { broke: [{ ...issue('NODE-API-1DH still active', 'events again'), severe: true }] });
+    const [only, ...none] = rows(id);
+    expect([none.length, only?.title, only?.why, only?.severe]).toEqual([
+      0,
+      'NODE-API-1DH still active',
+      'events again',
+      true,
+    ]);
+    expect(rig.jobs.added.filter((j) => j.name === 'watch-wake')).toHaveLength(1); // the first one woke; the rest only updated it
+  });
+
+  test('the same issue link in the evidence is the same issue, a different one is another', async () => {
+    const id = await released();
+    const link = (n: number) => [{ label: 'issue', url: `https://logs.example.com/org/x/issues/${n}/events/abc` }];
+    await checked(id, { broke: [issue('Queue crash', 'a', link(4711))] });
+    await checked(id, {
+      broke: [issue('Worker keeps dying', 'b', link(4711)), issue('Receipts slow', 'c', link(4712))],
+    });
+    expect(
+      rows(id)
+        .map((h) => `${h.title}: ${h.why}`)
+        .toSorted((a, b) => a.localeCompare(b)),
+    ).toEqual(['Receipts slow: c', 'Worker keeps dying: b']);
+  });
+
+  test('titles with no issue id stay one hit each, and a row keeps its evidence when a later check gives none', async () => {
+    const id = await released();
+    await checked(id, {
+      broke: [issue('Card declines', 'a', [{ label: 'q', url: LOGS_LINK }]), issue('Slow receipts', 'b')],
+    });
+    await checked(id, { broke: [issue('Card declines', 'c')] });
+    expect(rows(id).map((h) => `${h.title}: ${h.why}: ${h.evidence.length}`)).toEqual([
+      'Card declines: c: 1',
+      'Slow receipts: b: 0',
+    ]);
   });
 });
 
@@ -1946,11 +2002,7 @@ describe('a colleague’s fix the watch adopts', () => {
       'h144',
       { by: 'yosef-gh', title: 'fix: guard the retry key' },
     ]);
-    expect([fix?.pr?.number, fix?.pr?.url, row(id).context.fixes]).toEqual([
-      COLLEAGUE,
-      `https://github.com/acme/api/pull/${COLLEAGUE}`,
-      LIMITS.fixes,
-    ]);
+    expect([fix?.pr?.number, fix?.pr?.url]).toEqual([COLLEAGUE, `https://github.com/acme/api/pull/${COLLEAGUE}`]);
     expect(job('watch-fix')?.id).toBe(`adopt-${hit.replace(/[^\w.-]/g, '-')}-h144`);
     expect(notices().at(-1)?.[1]).toBe(
       `yosef-gh already opened a fix for #123: https://github.com/acme/api/pull/${COLLEAGUE}. Reviewing it instead of drafting another; nothing is posted on it.`,
@@ -2156,7 +2208,10 @@ describe('a colleague’s fix the watch adopts', () => {
     rig.ctx.clock = ends;
     await engine.end(rig.d, { watchId: id });
     expect([state(id), row(id).context.endsAt - ends]).toEqual(['watching', 2 * 3600]);
-    expect(notices().at(-1)?.[1]).toContain('still unsure about "the fix in #144"');
+    expect(row(id).log.at(-1)?.what).toBe('extended it by 2 h: waiting for a release that includes #144');
+    expect(notices().at(-1)?.[1]).toMatch(
+      /^#123: waiting for a release that includes #144, watching 2 h longer \(until .+\)\.$/,
+    );
     // at the cap it ends as before: the issue was not seen fixed, so the watch did not work
     atTheCap(id);
     await engine.end(rig.d, { watchId: id });

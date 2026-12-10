@@ -53,7 +53,7 @@ import {
   type RepoConfig,
 } from './spec.ts';
 import * as store from './store.ts';
-import { freshWatch, LIMITS, MAX_HOURS, watchOver, type WatchState } from '../watch.machine.ts';
+import { freshWatch, MAX_HOURS, watchOver, type WatchState } from '../watch.machine.ts';
 import { errorText } from '@agentlab/platform/utils/text';
 
 export const WATCH = 'watch';
@@ -67,6 +67,7 @@ export const UNDO_MS = 6000; // the owner's Merge waits this long for an Undo
 export const CHECKS_PER_CHAT = 12; // a check chat this full (or a day old, or compacted) is settled for a fresh one
 export const CHECK_CHAT_S = 86400;
 const UNSURE_EXTEND_S = 2 * 3600; // a window that ends with a claim still unsure grows by this
+const MAX_LOOKS = 3; // claims a finished watch looks into
 export const MISSED_MAX = 3; // checks in a row that didn't come back hold the watch on the owner
 const PICKUP_S = 300; // the companion looks for hand-overs every minute
 const REVIEW_WAIT_S = 3 * 3600;
@@ -1031,13 +1032,20 @@ async function judged(d: WatchDeps, id: string, out: CheckOut, check: { at: numb
     if (added.changes) fresh.push(hit);
   }
   for (const b of out.broke) {
-    const hit = brokeId(id, b.title);
     const evidence = links(d, w, b.evidence);
-    const known = store.hitRow(d, hit);
+    const key = issueKey(b.title, evidence);
+    const known = store.hitsOf(d, id).find((h) => sameIssue(h, key, b.title));
+    const hit = known?.id ?? brokeId(id, key || b.title);
     if (known) {
       d.db
         .update(watchHits)
-        .set({ why: b.why, evidence, last: now, severe: known.severe || b.severe })
+        .set({
+          title: b.title,
+          why: b.why,
+          evidence: evidence.length ? evidence : known.evidence,
+          last: now,
+          severe: known.severe || b.severe,
+        })
         .where(eq(watchHits.id, hit))
         .run();
       continue;
@@ -1075,9 +1083,40 @@ async function judged(d: WatchDeps, id: string, out: CheckOut, check: { at: numb
   await schedule(d, id);
 }
 
-// A check names what broke by its title: the same title is the same issue.
-const brokeId = (watchId: string, title: string) =>
-  `${watchId}/broke/${Bun.hash(title.trim().toLowerCase()).toString(36)}`;
+// A check names what broke by its title: the same title is the same issue, and so is the same error tracker issue (a
+// Sentry id such as NODE-API-1DH in the title, or an issue link in the evidence) under any title.
+const brokeId = (watchId: string, seed: string) =>
+  `${watchId}/broke/${Bun.hash(seed.trim().toLowerCase()).toString(36)}`;
+
+const ISSUE_ID = /\b[A-Z][A-Z0-9]*(?:-[A-Z][A-Z0-9]*)+-[A-Z0-9]*\d[A-Z0-9]*\b/;
+const ISSUE_ID_WHOLE = /^[A-Z][A-Z0-9]*(?:-[A-Z][A-Z0-9]*)*-[A-Z0-9]*\d[A-Z0-9]*$/i;
+
+// The tracker issue a title and its evidence name, '' when none.
+function issueKey(title: string, evidence: Evidence[]): string {
+  const named = ISSUE_ID.exec(title)?.[0];
+  if (named) return `id:${named}`;
+  for (const e of evidence) {
+    const label = ISSUE_ID.exec(e.label)?.[0];
+    if (label) return `id:${label}`;
+    try {
+      const url = new URL(e.url);
+      const issue = /^(.*\/issues\/)([^/]+)/.exec(url.pathname);
+      if (!issue) continue;
+      const [, folder = '', seg = ''] = issue;
+      return ISSUE_ID_WHOLE.test(seg) ? `id:${seg.toUpperCase()}` : `${url.host}${folder}${seg}`;
+    } catch {
+      continue;
+    }
+  }
+  return '';
+}
+
+// Whether a hit is the issue a check names: the same tracker issue, or else the same title.
+function sameIssue(h: store.HitRow, key: string, title: string): boolean {
+  if (h.claim) return false;
+  if (key) return issueKey(h.title, h.evidence) === key || h.id === brokeId(h.watchId, key);
+  return h.id === brokeId(h.watchId, title);
+}
 
 // A colleague's fix in production is confirmed once a check that began after its release no longer sees the issue (a
 // claim's verdict working, an issue it no longer reports), and every issue the fix PR covers with it; a check that
@@ -1085,10 +1124,11 @@ const brokeId = (watchId: string, title: string) =>
 function confirmAdopted(d: store.Store, id: string, out: CheckOut, check: { at: number; whole: boolean }): void {
   if (!check.whole || out.blocked.length) return;
   const hits = store.hitsOf(d, id);
+  const w = must(d, id);
   const gone = (h: store.HitRow) =>
     h.claim
       ? out.claims.find((v) => v.id === h.claim)?.verdict === 'working'
-      : !out.broke.some((b) => brokeId(id, b.title) === h.id);
+      : !out.broke.some((b) => sameIssue(h, issueKey(b.title, links(d, w, b.evidence)), b.title));
   for (const hit of hits) {
     const c = hit.fixContext;
     if (hit.fixState !== 'released' || !c?.pr || check.at <= c.releasedAt) continue;
@@ -1141,19 +1181,13 @@ function told(d: WatchDeps, watchId: string, id: string): void {
 }
 
 // The issues that came while the watch could not look (a triage or fix ran, it was held or rolled back): once it is
-// watching, one wake takes up to MAX_ISSUES of them together; with no wake left they are reported with no model.
+// watching, one wake takes up to MAX_ISSUES of them together, and the rest wait for the next wake.
 async function wakeForQueued(d: WatchDeps, id: string): Promise<void> {
   if (must(d, id).state !== 'watching') return;
   const queued = store.queuedHits(d, id);
-  for (const hit of queued) {
-    if (store.moveIf(d, id, { type: 'hit' }) === 'hit') {
-      for (const taken of queued.slice(0, MAX_ISSUES)) store.startFix(d, taken.id);
-      await d.jobs.add('watch-wake', { watchId: id }, wakeJob(must(d, id)));
-      return;
-    }
-    store.markReported(d, hit.id);
-    if (!hit.severe && !hit.claim) store.notify(d, id, 'hit', prompts.say.reported(must(d, id), chatHit(d, hit)));
-  }
+  if (!queued.length || store.moveIf(d, id, { type: 'hit' }) !== 'hit') return;
+  for (const taken of queued.slice(0, MAX_ISSUES)) store.startFix(d, taken.id);
+  await d.jobs.add('watch-wake', { watchId: id }, wakeJob(must(d, id)));
 }
 
 // One wake job per wake the watch has used.
@@ -1230,11 +1264,9 @@ export async function wake(
   }
   const lead = verdicts.find((v) => v.t.verdict === 'ours')?.hit; // the most severe: its fix PR covers the other ours
   const state = store.move(d, w.id, { type: 'triaged', verdict: lead ? 'ours' : 'not_ours' });
-  // held on the owner meanwhile: where it goes on once they answer (its fix job is added then)
-  const fixing = (state === 'needs_you' ? must(d, w.id).context.resumeTo : state) === 'fixing';
   for (const { hit, t } of verdicts) {
     const words = chatHit(d, hit);
-    if (t.verdict === 'ours' && fixing && lead && hit.id !== lead.id) {
+    if (t.verdict === 'ours' && lead && hit.id !== lead.id) {
       store.moveFixRow(d, hit.id, { type: 'covered', by: lead.id, summary: t.summary });
       store.notify(d, w.id, 'hit', prompts.say.ours(w, words));
       continue;
@@ -1244,13 +1276,11 @@ export async function wake(
       store.log(d, w.id, 'triage', `${hit.title}: noise. ${t.summary}`.slice(0, 300));
     } else if (t.verdict === 'not_ours') {
       store.notify(d, w.id, 'hit', prompts.say.notOurs(w, words, hubOf(d.ctx)));
-    } else if (fixing) {
+    } else {
+      // held on the owner meanwhile: its fix job is added once they answer
       store.notify(d, w.id, 'hit', prompts.say.ours(w, words));
       if (state === 'fixing')
         await d.jobs.add('watch-fix', { watchId: w.id, hitId: hit.id }, { id: `fix-${safeId(hit.id)}` });
-    } else {
-      store.moveFixRow(d, hit.id, { type: 'failed', why: `one fix per watch (${LIMITS.fixes}): reported only` });
-      store.notify(d, w.id, 'hit', prompts.say.reported(w, words));
     }
   }
   await schedule(d, w.id);
@@ -1663,13 +1693,15 @@ async function extendUnsure(d: WatchDeps, w: store.WatchRow): Promise<boolean> {
   const to = Math.min(Math.max(endsAt, d.ctx.now()) + UNSURE_EXTEND_S, releasedAt + MAX_HOURS * 3600);
   if (to <= d.ctx.now()) return false;
   const hours = Math.round(((to - endsAt) / 3600) * 10) / 10;
-  const names = [
-    ...unsure.map((c) => c.spec.text),
-    ...adopted.flatMap((h) => (h.fixContext?.pr ? [`the fix in #${h.fixContext.pr.number}`] : [])),
-  ];
-  const what = `extended it by ${hours} h: still unsure about ${prompts.claimNames(names)}`;
-  if (!(await extendTo(d, w, to, 'agentlab', what))) return false;
-  store.notify(d, w.id, 'released', prompts.say.stillUnsure(w, names, hours, to));
+  const pending = adopted.flatMap((h) =>
+    h.fixContext?.pr ? [{ number: h.fixContext.pr.number, state: h.fixState }] : [],
+  );
+  const why = prompts.extendWhy(
+    unsure.map((c) => c.spec.text),
+    pending,
+  );
+  if (!(await extendTo(d, w, to, 'agentlab', `extended it by ${hours} h: ${why}`))) return false;
+  store.notify(d, w.id, 'released', prompts.say.extended(w, why, hours, to));
   return true;
 }
 
@@ -1700,7 +1732,7 @@ async function finish(d: WatchDeps, id: string): Promise<void> {
         c.state === 'not_confirmed' ||
         (c.state === 'failing' && !store.hitRow(d, `${id}/claim/${c.spec.id}`)?.fixState),
     )
-    .slice(0, LIMITS.wakes);
+    .slice(0, MAX_LOOKS);
   for (const c of looks)
     await d.jobs.add('watch-investigate', { watchId: id, claimId: c.id }, { id: `look-${safeId(c.id)}` });
 }

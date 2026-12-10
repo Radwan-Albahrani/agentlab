@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test';
 import {
   FIX_WAIT_S,
   freshWatch,
-  LIMITS,
   MAX_HOURS,
   moveWatch,
   restoreWatch,
@@ -255,22 +254,24 @@ describe('the watch machine', () => {
     }
   });
 
-  test('wakes are capped: past the cap a hit is reported with no model', () => {
+  test('every hit wakes the model: there is no cap on wakes', () => {
     let s = at('watching', RELEASED);
-    for (let i = 0; i < LIMITS.wakes; i++) s = run([{ type: 'hit' }, { type: 'triaged', verdict: 'noise' }], s);
-    expect(s.context.wakes).toBe(LIMITS.wakes);
-    const capped = moveWatch(s, { type: 'hit' });
-    expect([watchState(capped), capped.context.reported]).toEqual(['watching', 1]);
+    for (let i = 0; i < 5; i++) {
+      s = moveWatch(s, { type: 'hit' });
+      expect(watchState(s)).toBe('hit');
+      s = moveWatch(s, { type: 'triaged', verdict: 'noise' });
+    }
+    expect([watchState(s), s.context.wakes]).toEqual(['watching', 5]);
   });
 
-  test('one fix per watch: a second hit of ours is triaged but not fixed', () => {
-    const fixing = run([{ type: 'hit' }, { type: 'triaged', verdict: 'ours' }], at('watching', RELEASED));
-    expect([watchState(fixing), fixing.context.fixes]).toEqual(['fixing', 1]);
-    const again = run([{ type: 'fix_over' }, { type: 'hit' }, { type: 'triaged', verdict: 'ours' }], fixing);
-    expect([watchState(again), again.context.fixes]).toEqual(['watching', LIMITS.fixes]);
-    expect(watchState(run([{ type: 'hit' }, { type: 'triaged', verdict: 'not_ours' }], at('watching', RELEASED)))).toBe(
-      'watching',
-    );
+  test('every hit of ours opens its own fix, however many came before', () => {
+    let s = at('watching', RELEASED);
+    for (let i = 0; i < 3; i++) {
+      s = run([{ type: 'hit' }, { type: 'triaged', verdict: 'ours' }], s);
+      expect(watchState(s)).toBe('fixing');
+      s = moveWatch(s, { type: 'fix_over' });
+    }
+    expect(watchState(run([{ type: 'hit' }, { type: 'triaged', verdict: 'not_ours' }], s))).toBe('watching');
   });
 
   test('one repair round for what a check couldn’t follow', () => {
@@ -361,7 +362,7 @@ describe('the watch machine', () => {
   test('a triage of ours that ended while held goes on to the fix once the hold is resolved', () => {
     let s = moveWatch(at('hit', RELEASED), { type: 'signin_lost', server: 'logs', detail: '' });
     s = moveWatch(s, { type: 'triaged', verdict: 'ours' });
-    expect([s.context.resumeTo, s.context.fixes]).toEqual(['fixing', 1]);
+    expect(s.context.resumeTo).toBe('fixing');
     expect(watchState(moveWatch(s, { type: 'signed_in' }))).toBe('fixing');
   });
 

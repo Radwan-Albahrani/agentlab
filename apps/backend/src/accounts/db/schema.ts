@@ -116,7 +116,7 @@ export const watchHits = sqliteTable(
     evidence: text('evidence', { mode: 'json' }).$type<Evidence[]>().notNull().default([]),
     first: real('first').notNull(),
     last: real('last').notNull(),
-    woken: integer('woken', { mode: 'boolean' }).notNull().default(false), // a wake took it, or it was reported with none left
+    woken: integer('woken', { mode: 'boolean' }).notNull().default(false), // a wake took it
     models: text('models', { mode: 'json' })
       .$type<{ triage: string; fix: string }>()
       .notNull()

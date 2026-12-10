@@ -161,10 +161,10 @@ export function startFix(s: Store, id: string): void {
 // The most severe first, then the oldest.
 const bySeverity = (a: HitRow, b: HitRow) => Number(b.severe) - Number(a.severe) || a.first - b.first;
 
-// The hits no wake has taken and no report has counted yet, waiting for the next wake.
+// The hits no wake has taken yet (no fix machine), waiting for the next wake.
 export function queuedHits(s: Store, watchId: string): HitRow[] {
   return hitsOf(s, watchId)
-    .filter((h) => !h.woken)
+    .filter((h) => !h.fixState)
     .sort(bySeverity);
 }
 
@@ -173,11 +173,6 @@ export function triageHits(s: Store, watchId: string): HitRow[] {
   return hitsOf(s, watchId)
     .filter((h) => h.fixState === 'triage')
     .sort(bySeverity);
-}
-
-// A hit counted as reported because no wake was left: it waits for none.
-export function markReported(s: Store, id: string): void {
-  s.db.update(watchHits).set({ woken: true }).where(eq(watchHits.id, id)).run();
 }
 
 // A colleague's PR taken as the fix that isn't confirmed or ended yet: its issue stays open until a check after the

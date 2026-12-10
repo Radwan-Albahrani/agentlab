@@ -268,13 +268,7 @@ export const WatchView = z.object({
   }),
   signins: z.array(z.object({ server: z.string(), state: z.enum(SIGNIN_STATES), why: z.string() })),
   next: z.object({ check: z.number().nullable(), release: z.number().nullable() }), // its jobs' next runs, epoch s
-  budget: z.object({
-    wakes: z.number(),
-    maxWakes: z.number(),
-    fixes: z.number(),
-    maxFixes: z.number(),
-    reported: z.number(),
-  }),
+  budget: z.object({ wakes: z.number() }), // triages run
   noSignal: z.array(z.string()),
   summary: z.string(),
   log: z.array(WatchLog),
