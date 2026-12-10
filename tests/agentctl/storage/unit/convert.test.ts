@@ -1,19 +1,15 @@
-// Ported from cli/tests/test_cli.py: DiskSizes (the ext4 -> btrfs conversion: its launch, its lines in status and doctor,
-// and the background job against real image files).
-import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+// Ported from cli/tests/test_cli.py: DiskSizes (the ext4 -> btrfs conversion: its launch, its lines and the background
+// job against real image files; what status and doctor say of it is consumers.test.ts).
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { Effect } from 'effect';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import type { AgentCfg, Cluster } from '#agentctl/src/core/config.ts';
+import type { Cluster } from '#agentctl/src/core/config.ts';
 import type { LockApi } from '#agentctl/src/core/lock.ts';
 import { Lock } from '#agentctl/src/core/lock.ts';
 import { OUT, Util } from '#agentctl/src/core/util.ts';
 import { edge } from '#agentctl/src/core/utils/edge.ts';
 import { IllegalStateError } from '#agentctl/src/core/utils/machine.ts';
-import { template } from '#agentctl/src/features/companions/index.ts';
-import { Checks } from '#agentctl/src/features/stacks/index.ts';
 import {
-  convert as plainConvert,
-  disks as plainDisks,
   StorageConvertService,
   StorageEventsService,
   StorageJobService,
@@ -32,10 +28,6 @@ import {
   type State,
 } from '#agentctl/src/features/storage/utils/convert.ts';
 import type { Unit } from '#agentctl/src/features/storage/utils/disks.ts';
-import { update } from '#agentctl/src/features/updates/index.ts';
-import * as util from '#agentctl/src/core/util.ts';
-import { doctorWith } from '#tests/agentctl/support/doctor.ts';
-import { statusWith } from '#tests/agentctl/support/status.ts';
 import { hostEvents, quiet, tempDir } from '#tests/agentctl/support/helpers.ts';
 import { fakeRun, utilWith, type Answer } from '#tests/agentctl/support/layers.ts';
 import { deployWith, disksWith, GIB, perPerson, saveProgress } from '#tests/agentctl/support/storage.ts';
@@ -205,7 +197,8 @@ describe('DiskSizes: launching the conversion', () => {
     expect(done.stderr.toString()).not.toContain('error:');
     expect(done.exitCode).toBe(0);
     // no images or mounts here: it waits for btrfs-progs, or pauses for want of the disk, but never sits silent
-    expect(['blocked', 'paused']).toContain(plainConvert.progress(cfg, 'sara-example-com')?.state ?? '');
+    const after = await edge.promise(convert.progress(cfg, 'sara-example-com'));
+    expect(['blocked', 'paused']).toContain(after?.state ?? '');
   });
 });
 
@@ -265,83 +258,46 @@ describe('DiskSizes: lines of a conversion', () => {
     );
   });
 
-  test("status says each disk's filesystem as mounted, and when it became btrfs", async () => {
+  test("a disk's filesystem is the one mounted at its path, the last mount of it winning", async () => {
     const tmp = temp();
     writeFileSync(
       `${tmp}/mounts`,
       '/dev/loop1 /p/omar ext4 rw 0 0\n/dev/loop2 /p/omar btrfs rw,compress=zstd:1 0 0\n/dev/loop3 /p/sara ext4 rw 0 0\n',
     );
-    expect(['/p/omar', '/p/sara', '/p/x'].map((p) => plainDisks.mountFs(p, `${tmp}/mounts`))).toEqual([
-      'btrfs',
-      'ext4',
-      '',
-    ]);
-    const cfg = perPerson({}, tmp);
-    const at = new Date(2026, 11, 1, 12).getTime() / 1000;
-    saveProgress(cfg, 'omar-example-com', { state: 'done', at, why: '', data: 0, started: 0 });
-    const omar = { owner: 'omar@example.com', storage_unit: '/p/omar' } as AgentCfg;
-    const fs = spyOn(plainDisks, 'mountFs').mockReturnValue('btrfs');
-    const { collect } = statusWith();
-    const fsOf = (a: AgentCfg): Promise<string> => Effect.runPromise(collect.fsOf(cfg, a));
-    expect(await fsOf(omar)).toBe('btrfs (converted 2026-12-01)');
-    expect(await fsOf({ ...omar, owner: 'sara@example.com' })).toBe('btrfs'); // made btrfs
-    fs.mockReturnValue('ext4');
-    expect(await fsOf(omar)).toBe('ext4');
-    fs.mockRestore();
+    const disks = disksWith(utilWith());
+    const fs = (path: string): Promise<string> => edge.promise(disks.mountFs(path, `${tmp}/mounts`));
+    expect([await fs('/p/omar'), await fs('/p/sara'), await fs('/p/x')]).toEqual(['btrfs', 'ext4', '']);
   });
 
-  test("status and doctor print each disk's conversion", async () => {
+  test("each disk's conversion has its line, from its state file and its unit", async () => {
     const tmp = temp();
     const cfg = perPerson({}, tmp);
     const p = { state: 'copying', at: 0, why: '', data: 27 * GIB, started: 0, copied: 11 * GIB, eta: 360 };
     saveProgress(cfg, 'sara-example-com', { ...p, fresh: true, passes: 1 });
     saveProgress(cfg, 'omar-example-com', { ...p, state: 'paused', why: 'the copy ran too long' });
-    const run = spyOn(util, 'run').mockReturnValue([0, 'active']);
-    expect(plainConvert.lines(cfg)).toEqual(
+    const fake = utilWith({ run: fakeRun(() => [0, 'active']) });
+    const convert = StorageConvertService.make(fake, disksWith(fake), noEvents);
+    expect(await edge.promise(convert.lines(cfg))).toEqual(
       new Map<string, [boolean, string]>([
         ['sara-example-com', [true, 'ext4 → btrfs · Copying 40% · 11 of 27 GB · ~6 min left']],
         ['omar-example-com', [false, 'ext4 → btrfs · Paused: the copy ran too long · sudo agentctl apply retries']],
       ]),
     );
-    const checks = new Checks();
-    spyOn(util, 'isMount').mockReturnValue(true);
-    await Effect.runPromise(doctorWith({ util: { isMount: () => Effect.succeed(true) } }).storage.storage(cfg, checks));
-    spyOn(update, 'last').mockReturnValue({});
-    spyOn(template, 'summary').mockReturnValue([]);
-    const { command } = statusWith({
-      util: { isRoot: Effect.succeed(true) },
-      collect: { collect: () => Effect.succeed({ core: {}, agents: [], companions: [] }) },
-      queues: { hostJobs: () => Effect.succeed([]) },
-    });
-    const shown = await Effect.runPromise(command.show({ ...cfg, name: 'lab', domain: 'x', hub_domain: 'y' }));
-    const converts = Object.fromEntries(
-      checks.items.filter((c) => c.id.startsWith('convert')).map((c) => [c.id, c.severity]),
-    );
-    expect(converts['convert-sara-example-com']).toBe('ok');
-    expect(converts['convert-omar-example-com']).toBe('warning');
-    expect(OUT.messages).toContain('sara-example-com disk: ext4 → btrfs · Copying 40% · 11 of 27 GB · ~6 min left');
-    expect(shown.conversions?.['omar-example-com']).toContain('Paused: the copy ran too long');
-    run.mockRestore();
   });
 
-  test('status and doctor show what each agent stores, as the hub does', async () => {
+  test('what each agent stores is read from the watcher’s scan, as the hub does', async () => {
     const tmp = temp();
     const cfg = perPerson({}, tmp);
+    const disks = disksWith(utilWith());
     mkdirSync(`${tmp}/hub/watch`, { recursive: true });
     const items = [
       { agent: 'sara', path: '', bytes: 3 * GIB },
       { agent: 'sara', path: 'home', bytes: 2 * GIB },
     ];
     writeFileSync(`${tmp}/hub/watch/usage.json`, JSON.stringify({ scan: { at: 5, items } }));
-    expect(plainDisks.stored(cfg)).toEqual([new Map<string, number>(), 0]); // an older scan measured file sizes
+    expect(await edge.promise(disks.stored(cfg))).toEqual([new Map<string, number>(), 0]); // an older scan measured file sizes
     writeFileSync(`${tmp}/hub/watch/usage.json`, JSON.stringify({ scan: { at: 5, items, stored: true } }));
-    expect(plainDisks.stored(cfg)).toEqual([new Map([['sara', 3 * GIB]]), 5]);
-    const checks = new Checks();
-    const usage = spyOn(plainDisks, 'usage').mockReturnValue({ size: 60 * GIB, used: 9 * GIB, avail: 51 * GIB });
-    await Effect.runPromise(doctorWith({ util: { isMount: () => Effect.succeed(true) } }).storage.storage(cfg, checks));
-    const sara = checks.items.find((c) => c.id === 'storage-sara-example-com')?.message;
-    expect(sara).toContain('9.0 of 60 GiB used, its agents store 3.0 GiB (last scan)');
-    usage.mockRestore();
+    expect(await edge.promise(disks.stored(cfg))).toEqual([new Map([['sara', 3 * GIB]]), 5]);
   });
 
   test('the conversion moves only along its machine', async () => {

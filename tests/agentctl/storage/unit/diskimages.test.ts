@@ -12,20 +12,14 @@ import {
   readFileSync,
   writeSync,
 } from 'node:fs';
-import type { Apply } from '#agentctl/src/features/apply/command.ts';
-import { AgentsCommand } from '#agentctl/src/features/agents/command.ts';
-import * as config from '#agentctl/src/core/config.ts';
 import { edge } from '#agentctl/src/core/utils/edge.ts';
-import type { StacksDeploy } from '#agentctl/src/features/stacks/index.ts';
 import type { Cluster } from '#agentctl/src/core/config.ts';
 import {
   StorageDiskimagesService,
   StorageEventsService,
   type StorageDisks,
 } from '#agentctl/src/features/storage/index.ts';
-import { Checks } from '#agentctl/src/features/stacks/utils/health.ts';
 import { Needs } from '#agentctl/src/core/util.ts';
-import { doctorWith } from '#tests/agentctl/support/doctor.ts';
 import { hostEvents, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
 
@@ -110,15 +104,6 @@ describe('UnusedDisks', () => {
     expect(rows['alex-example-org']?.size).toBe(60 * 2 ** 30);
     expect(rows['alex-example-org']?.real ?? Infinity).toBeLessThan(2 * 2 ** 20); // what it takes, not what `ls` says
     expect((await Effect.runPromise(service.orphans(cfg))).map((i) => i.person)).toEqual(['alex-example-org']);
-    const checks = new Checks();
-    const { storage } = doctorWith({ util: { isMount: () => Effect.succeed(true) } });
-    await Effect.runPromise(storage.storage(cfg, checks));
-    const unused = checks.items.filter((c) => c.id.startsWith('storage-unused'));
-    expect(unused.length).toBe(1);
-    expect(unused[0]?.severity).toBe('warning');
-    expect(unused[0]?.message).toContain('not used by any agent');
-    expect(unused[0]?.fix).toContain('sudo agentctl disk remove alex-example-org');
-    expect(unused[0]?.fix).toContain('agentlab never deletes a disk itself');
   });
 
   test('an unused disk is deleted only when asked, and free', async () => {
@@ -148,20 +133,5 @@ describe('UnusedDisks', () => {
     expect(kept.length).toBe(1);
     expect(kept[0]).toMatch(/^alex-example-org-\d{8}-\d{6}\.img$/);
     expect(existsSync(`${tmp}/disks/alex-example-org.img`)).toBe(false);
-  });
-
-  test("removing a person's last agent says their disk stays, and how to remove it", () => {
-    const sara = config.agent(cfg, 'sara');
-    const agents = AgentsCommand.make(utilWith(), config.Config.make(utilWith()), {} as Apply, {} as StacksDeploy);
-    const lines = edge.sync(agents.personDisk(cfg, sara));
-    expect(lines.length).toBe(1);
-    expect(lines[0]).toContain('keep the sara-example-com disk');
-    expect(lines[0]).toContain(
-      'sara@example.com has no other agent; remove it with `sudo agentctl disk remove sara-example-com`',
-    );
-    const two = { ...cfg, agents: [...cfg.agents, { ...sara, id: 'sara2' }] };
-    const again = edge.sync(agents.personDisk(two, sara));
-    expect(again.length).toBe(1);
-    expect(again[0]).toContain('used by their other agents (sara2)');
   });
 });

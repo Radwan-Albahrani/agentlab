@@ -8,7 +8,7 @@ import type { Cluster } from '@/core/config.ts';
 import { Failed, Plan, Util, type UtilApi } from '@/core/util.ts';
 import { StacksDeployService } from '@/features/stacks/index.ts';
 import { StorageDisksService, type StorageDisks } from './disks.service.ts';
-import { attempt, type Fails } from '@/core/utils/calling.ts';
+import type { Fails } from '@/core/utils/calling.ts';
 import type { Deploy } from './utils/deploy.ts';
 import { gib0, HEADROOM, superblockBytes, undoFile, type Unit } from './utils/disks.ts';
 
@@ -75,7 +75,9 @@ export class StorageShrinkService extends Context.Service<StorageShrinkService, 
       });
 
     const fsBytes = (img: string): Effect.Effect<number, Fails> =>
-      Effect.flatMap(asked(['dumpe2fs', '-h', img]), ([, out]) => attempt(() => superblockBytes(out, img))); // prints the superblock even when it fails further on
+      Effect.flatMap(asked(['dumpe2fs', '-h', img]), ([, out]) =>
+        Effect.try({ try: () => superblockBytes(out, img), catch: (error) => error as Failed }),
+      ); // dumpe2fs prints the superblock even when it fails further on
 
     const shrinkLive = (u: Unit, want: number): Effect.Effect<void, Fails> =>
       Effect.gen(function* shrinking() {
