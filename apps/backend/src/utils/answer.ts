@@ -24,7 +24,7 @@ interface Tagged extends Refused {
 }
 
 // Runs `work` as the wide event `action`: its value, or the failure it ended with.
-async function ran<A, E>(
+export async function settled<A, E>(
   action: string,
   work: Effect.Effect<A, E, EvlogLogger>,
 ): Promise<{ ok: true; value: A } | { ok: false; e: E }> {
@@ -44,7 +44,7 @@ export async function answered<A, E extends Refused>(
   action: string,
   work: Effect.Effect<A, E, EvlogLogger>,
 ): Promise<A> {
-  const out = await ran(action, work);
+  const out = await settled(action, work);
   if (out.ok) return out.value;
   throw new Refusal(out.e.message);
 }
@@ -55,7 +55,7 @@ export async function answeredWith<A, E extends Tagged>(
   work: Effect.Effect<A, E, EvlogLogger>,
   statuses: Readonly<Record<E['_tag'], number>>,
 ): Promise<A> {
-  const out = await ran(action, work);
+  const out = await settled(action, work);
   if (out.ok) return out.value;
   throw refuse(statuses[out.e._tag as E['_tag']], out.e.message);
 }

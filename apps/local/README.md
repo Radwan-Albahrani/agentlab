@@ -51,7 +51,7 @@ stream, so every answer is plain JSON and the GET stream is refused (405), which
 The connector address is the hub's relay, `https://<relay>/local/<id>/mcp`, and stays the same: a quick tunnel
 (`cloudflared tunnel --url`, no account, no login) gets a new address on every start, so the computer reports its
 current one to the hub (`POST /local/<id>/report`, bearer: its token) whenever the tunnel opens and then every minute,
-and the hub passes the connector's requests on to it (`apps/hub/src/relay.ts`). A tunnel that drops is opened again
+and the hub passes the connector's requests on to it (`apps/backend/src/features/computers`). A tunnel that drops is opened again
 and its new address reported; nothing to do on either end. After each report it checks the connector address through the
 hub: an MCP `initialize` with the token must answer, and one without it must get 401; again every 10 minutes.
 

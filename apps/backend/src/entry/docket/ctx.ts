@@ -29,7 +29,7 @@ import type {
   waitingOnAll,
   waitsOn,
 } from '@/features/runs/index.ts';
-import type { addNotice, followers, tellClosed } from '@/docket/inbox.ts';
+import type { addNotice, followers, tellClosed } from '@/features/inbox/index.ts';
 import type { DocketBase } from './base.ts';
 
 // What a feature calls in one above it (a run's rules, a notice, a thread): handed over here so that no feature imports

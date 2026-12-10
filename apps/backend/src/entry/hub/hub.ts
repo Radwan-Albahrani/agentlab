@@ -14,14 +14,14 @@ import type { DisplayApi } from '@/features/display/index.ts';
 import { cancelledRuns, T3Activity, type T3ActivityApi } from '@/features/chats/index.ts';
 import type { InboxApi } from '@/features/inbox/index.ts';
 import type { Background } from '@/features/jobs/index.ts';
-import { Bark, WebPush, type PushApi, type SentApi, type Watcher } from '@/features/push/index.ts';
+import { Bark, WebPush, type PushApi, type SentApi, type WatcherApi } from '@/features/push/index.ts';
 import { peopleOf } from '@/features/people/index.ts';
 import type { MapEntry, SecretStore } from '@/features/secrets/index.ts';
 import { importHubFiles } from '@/hub/import.ts';
 import { featuresOf } from '@/hub/layers.ts';
-import { Computers } from '@/hub/store/computers.ts';
+import { ComputersRepository, ComputersService, type ComputersApi } from '@/features/computers/index.ts';
 import { StacksRepository, StacksService, type StacksApi } from '@/features/stacks/index.ts';
-import { Changes } from '@/hub/upstream/changes.ts';
+import { ChangesService, type ChangesApi } from '@/features/overview/index.ts';
 import { Docket } from '@/hub/upstream/docket.ts';
 import { Effect, Layer } from 'effect';
 import { Host } from '@/utils/host-client.ts';
@@ -36,11 +36,11 @@ export interface Hub {
   readonly fetch: typeof fetch | undefined; // tests: the fakes (an agent's T3 here; the rest have their own clients)
   readonly docket: Docket;
   readonly publishedDocket: Docket | null; // Docket's listener for the published port's person (one-person clusters)
-  readonly changes: Changes; // what changed upstream, for every open tab
+  readonly changes: ChangesApi; // what changed upstream, for every open tab
   readonly secrets: SecretStore;
   readonly companions: HubCompanionsApi;
   readonly rules: RoutingRulesApi; // what the owner set for each companion's notices, routing and instructions: config.db
-  readonly computers: Computers; // the computers agents use through agentlab-local, and the relay's view of them
+  readonly computers: ComputersApi; // the computers agents use through agentlab-local, and the relay's view of them
   readonly stacks: StacksApi; // the compose files agentctl rendered
   readonly display: DisplayApi;
   readonly inbox: InboxApi;
@@ -55,7 +55,7 @@ export interface Hub {
   readonly settings: ChannelSettings; // what the owner set for each companion on its channels (the channels service's)
   close(): void; // hub.db
   build: string; // the web app's build, sent on every reply
-  watcher: Watcher | null; // the phone-ping loop, when Bark is set up
+  watcher: WatcherApi | null; // the phone-ping loop, when Bark is set up
 }
 
 export interface Parts {
@@ -130,10 +130,18 @@ export function makeHub(env: Env, parts: Parts): Hub {
     fetch: parts.fetch,
     docket: new Docket(env.docketUrl, parts.fetch),
     publishedDocket: env.docketPublishedUrl ? new Docket(env.docketPublishedUrl, parts.fetch) : null,
-    changes: new Changes(),
+    changes: Effect.runSync(Effect.service(ChangesService).pipe(Effect.provide(ChangesService.layer))),
     companions,
     rules,
-    computers: new Computers(env.data),
+    computers: Effect.runSync(
+      Effect.service(ComputersService).pipe(
+        Effect.provide(
+          ComputersService.layer(parts.fetch ? { fetch: parts.fetch } : {}).pipe(
+            Layer.provide(ComputersRepository.layer(env.data)),
+          ),
+        ),
+      ),
+    ),
     stacks: Effect.runSync(
       Effect.service(StacksService).pipe(
         Effect.provide(StacksService.layer.pipe(Layer.provide(StacksRepository.layer(env.rendered)))),

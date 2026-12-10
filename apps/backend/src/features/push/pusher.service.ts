@@ -3,57 +3,86 @@
 // the hub was down still goes out; a person's first look in a run with nothing kept starts from what waits now: no
 // backlog. A look is made when something changed (a change event) and by a slow sweep for the sources that tell
 // nothing yet.
+import { wide } from '@agentlab/platform/log/wide';
+import { Context, Effect, Layer } from 'effect';
+import { whyOf } from '@/utils/errors.ts';
+import { PushFailed } from './errors.ts';
 import type { PushBackground } from './jobs.ts';
-import type { PushApi } from './service.ts';
-import type { SentApi } from './sent.service.ts';
+import { PushService } from './service.ts';
+import { SentService } from './sent.service.ts';
 import type { Message } from './webpush.client.ts';
 
 export const SWEEP = 30; // s between looks nothing prompted
 
 export type Cases = Record<string, Message>; // {case key: {title, body, url}}
 
-export class Pusher {
-  private readonly looked = new Set<string>(); // the people looked at since the hub started
-  private readonly push: PushApi;
-  private readonly sent: SentApi;
-  private readonly background: PushBackground;
-  cases: (person: string) => Promise<Cases>;
+export interface PusherOptions {
+  background: PushBackground;
+  cases: (person: string) => Promise<Cases>; // what waits on the person now
+}
 
-  constructor(push: PushApi, sent: SentApi, background: PushBackground, cases: (person: string) => Promise<Cases>) {
-    this.push = push;
-    this.sent = sent;
-    this.background = background;
-    this.cases = cases;
-  }
+export interface PusherApi {
+  // one look for everyone; one person's failure never stops the others' (`onError` is told of it)
+  round(onError: (person: string, error: PushFailed) => void): Effect.Effect<void>;
+  check(person: string): Effect.Effect<void, PushFailed>;
+}
 
-  // One look for everyone; one person's failure never stops the others'.
-  async round(onError: (person: string, error: unknown) => void): Promise<void> {
-    for (const person of this.push.people()) {
-      try {
-        await this.check(person);
-      } catch (error) {
-        onError(person, error);
-      }
-    }
-  }
+export class Pusher extends Context.Service<Pusher, PusherApi>()('agentlab/push/Pusher') {
+  static layer(options: PusherOptions): Layer.Layer<Pusher, never, PushService | SentService> {
+    return Layer.effect(
+      Pusher,
+      Effect.gen(function* pusher() {
+        const { background, cases } = options;
+        const push = yield* PushService;
+        const sent = yield* SentService;
+        const looked = new Set<string>(); // the people looked at since the hub started
 
-  async check(person: string): Promise<void> {
-    const now = await this.cases(person);
-    const keys = Object.keys(now);
-    const kept = this.sent.webPushSeen(person);
-    const first = !this.looked.has(person) && kept.length === 0;
-    const before = first ? new Set(keys) : new Set(kept);
-    this.looked.add(person);
-    for (const key of keys.filter((k) => !before.has(k))) {
-      await this.send(person, key, { ...now[key], tag: key, badge: keys.length });
-    }
-    this.sent.setWebPushSeen(person, keys);
-  }
+        // one notification to each of the person's devices
+        const send = (person: string, key: string, message: Message): Effect.Effect<void, PushFailed> =>
+          Effect.forEach(
+            push.subscriptions(person),
+            (sub) =>
+              Effect.tryPromise({
+                try: () => background.webPush({ person, endpoint: sub.endpoint, case: key, message }),
+                catch: (error) => new PushFailed({ message: whyOf(error) }),
+              }),
+            { discard: true },
+          ).pipe(wide('hub.push.case', { person, case: key }));
 
-  // One notification to each of the person's devices.
-  async send(person: string, key: string, message: Message): Promise<void> {
-    for (const sub of this.push.subscriptions(person)) {
-      await this.background.webPush({ person, endpoint: sub.endpoint, case: key, message });
-    }
+        const check = (person: string): Effect.Effect<void, PushFailed> =>
+          Effect.gen(function* checking() {
+            const now = yield* Effect.tryPromise({
+              try: () => cases(person),
+              catch: (error) => new PushFailed({ message: whyOf(error) }),
+            });
+            const keys = Object.keys(now);
+            const kept = sent.webPushSeen(person);
+            const first = !looked.has(person) && kept.length === 0;
+            const before = first ? new Set(keys) : new Set(kept);
+            looked.add(person);
+            for (const key of keys.filter((k) => !before.has(k))) {
+              yield* send(person, key, { ...now[key], tag: key, badge: keys.length });
+            }
+            sent.setWebPushSeen(person, keys);
+          });
+
+        return Pusher.of({
+          check,
+          round: (onError) =>
+            Effect.forEach(
+              push.people(),
+              (person) =>
+                check(person).pipe(
+                  Effect.catch((error) =>
+                    Effect.sync(() => {
+                      onError(person, error);
+                    }),
+                  ),
+                ),
+              { discard: true },
+            ),
+        });
+      }),
+    );
   }
 }

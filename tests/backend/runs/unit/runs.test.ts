@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test';
 import { QUEUED_STUCK_MS, type Halt, type Stage } from '@agentlab/core/docket-model';
 import { toDocket } from '@agentlab/core/docket-link';
 import { Effect } from 'effect';
-import { inbox, needs } from '#backend/src/docket/inbox.ts';
+import { docketInbox as inbox, docketNeeds as needs } from '#backend/src/features/inbox/index.ts';
 import { setGrant, setPipeline, setProjects } from '#backend/src/features/boards/index.ts';
 import { comment } from '#backend/src/features/comments/index.ts';
 import {

@@ -4,7 +4,7 @@
 import { Failing, initWideEvents, logger } from '@agentlab/platform/log';
 import { connection, recoverStalled, stopWorkers } from '@agentlab/platform/queue';
 import { LOCAL } from '@agentlab/platform/auth';
-import { Effect, PubSub } from 'effect';
+import { Effect, Layer, PubSub } from 'effect';
 import { agentIds, ownerOf } from '@agentlab/platform/cluster';
 import { as } from '@/features/display/index.ts';
 import { readEnv } from './hub/env.ts';
@@ -13,7 +13,7 @@ import { migrate } from '@/hub/migrate.ts';
 import { AlertsService, ALERTS_POLL } from '@/features/alerts/index.ts';
 import { Queues, workers } from '@/features/jobs/index.ts';
 import { waitingCases } from '@/features/overview/index.ts';
-import { PING_POLL, Pusher, SWEEP, Watcher } from '@/features/push/index.ts';
+import { PING_POLL, Pusher, PushService, SentService, SWEEP, Watcher } from '@/features/push/index.ts';
 import { buildInternal, buildServer } from '@/hub/server.ts';
 
 const log = logger('hub');
@@ -58,16 +58,23 @@ async function loop(label: string, everyMs: number, round: () => Promise<void>):
   }
 }
 
+// what the push services read: the settings and the record of what was sent, made with the hub
+const pushed = Layer.mergeAll(Layer.succeed(PushService, hub.push), Layer.succeed(SentService, hub.sent));
+
 if (env.barkUrl) {
-  const watcher = new Watcher(
-    hub.t3,
-    hub.push,
-    hub.sent,
-    (p) => ownerOf(hub.cluster(), p),
-    (p) => queues.bark(p),
+  const watcher = Effect.runSync(
+    Effect.service(Watcher).pipe(
+      Effect.provide(
+        Watcher.layer({
+          t3: hub.t3,
+          owner: (p) => ownerOf(hub.cluster(), p),
+          deliver: (p) => queues.bark(p),
+        }).pipe(Layer.provide(pushed)),
+      ),
+    ),
   );
   hub.watcher = watcher;
-  void loop('phone pings', PING_POLL * 1000, () => watcher.round(agentIds(hub.cluster())));
+  void loop('phone pings', PING_POLL * 1000, () => Effect.runPromise(watcher.round(agentIds(hub.cluster()))));
   const alerts = Effect.runSync(
     Effect.service(AlertsService).pipe(
       Effect.provide(
@@ -86,18 +93,31 @@ if (env.barkUrl) {
   });
 }
 
-const pusher = new Pusher(hub.push, hub.sent, queues, (person) => {
-  const ctx = as({ cluster: hub.cluster(), viewer: LOCAL, host: '', display: hub.display.load() }, person);
-  // no sign-in to show Docket: only the published port's one person, on Docket's listener for them, gets its rows
-  return Promise.resolve(waitingCases({ hub, ctx, identity: {}, docket: hub.publishedDocket ?? hub.docket }, person));
-});
+const pusher = Effect.runSync(
+  Effect.service(Pusher).pipe(
+    Effect.provide(
+      Pusher.layer({
+        background: queues,
+        cases: (person) => {
+          const ctx = as({ cluster: hub.cluster(), viewer: LOCAL, host: '', display: hub.display.load() }, person);
+          // no sign-in to show Docket: only the published port's one person, on Docket's listener for them, gets its rows
+          return Promise.resolve(
+            waitingCases({ hub, ctx, identity: {}, docket: hub.publishedDocket ?? hub.docket }, person),
+          );
+        },
+      }).pipe(Layer.provide(pushed)),
+    ),
+  ),
+);
 // one look at a time, so a change and the sweep never send a case twice
 let looking: Promise<void> = Promise.resolve();
 const look = (): Promise<void> => {
   looking = looking.then(() =>
-    pusher.round((person, error) => {
-      failing.failed(`web push for ${person}`, error);
-    }),
+    Effect.runPromise(
+      pusher.round((person, error) => {
+        failing.failed(`web push for ${person}`, error);
+      }),
+    ),
   );
   return looking;
 };
