@@ -191,6 +191,8 @@ test("a feature's files are its roles; role files keep helpers to one expression
       'apps/hub/src/features/runs/things/a.ts': 'export {};\n',
       'apps/local/src/features/status/command.ts':
         'const one = (x: number) => x + 1;\nconst long = (x: number) => {\n  const y = x + 1;\n  return y;\n};\nexport class StatusCommand {\n  go() {\n    return long(one(1));\n  }\n}\n',
+      'apps/local/src/features/status/utils/command.ts':
+        'export const long = (x: number) => {\n  const y = x + 1;\n  return y;\n};\n',
       'apps/web/src/features/docket/screens/Board.tsx': 'export {};\n',
       'apps/web/src/features/docket/Board.tsx': 'export {};\n',
     }),

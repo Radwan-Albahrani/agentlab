@@ -299,7 +299,7 @@ const fileRoles: Rule = {
 
 // Role files that hold one class, its types and constant data; a helper there is a one-liner.
 const CLASS_ROLES =
-  /^apps\/[\w-]+\/src\/features\/[\w-]+\/(?:.+\/)?(?:[\w-]+\.)?(?:service|command|controller|repository|jobs|mcp|cli|client)\.ts$/;
+  /^apps\/[\w-]+\/src\/features\/[\w-]+\/(?:(?!utils\/).+\/)?(?:[\w-]+\.)?(?:service|command|controller|repository|jobs|mcp|cli|client)\.ts$/;
 
 function longFunction(node: Node | null | undefined): boolean {
   if (!node || !['FunctionDeclaration', 'ArrowFunctionExpression', 'FunctionExpression'].includes(node.type))
