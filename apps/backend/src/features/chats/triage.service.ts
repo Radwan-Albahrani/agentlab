@@ -7,7 +7,7 @@ import { readJsonLoose } from '@agentlab/platform/files';
 import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
 import type { T3Client } from '@agentlab/t3';
 import { Context, Effect, Layer } from 'effect';
-import { AgentCtx } from '@/entry/accounts/ctx.ts';
+import { AgentCtx } from '@/core/agent-ctx.ts';
 import { claudeArgv, codexArgv, effortFor, type TriageAnswer } from './utils/triage.ts';
 
 export class ChatsTriageService extends Context.Service<

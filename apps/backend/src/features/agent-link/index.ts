@@ -18,7 +18,14 @@ export const AgentLinkLayer = Layer.mergeAll(
   AgentLinkEndpointController.layer,
 );
 
-export { AgentLinkAgentClient, SERVED, type DocketLink, type ToDocket } from './agent.client.ts';
+export { AgentLinkAgentClient, SERVED, type DocketLink, type OnConnect, type ToDocket } from './agent.client.ts';
+export { AgentLinkAgentJobs } from './agent.jobs.ts';
+export { AgentLinkCompanionsController } from './companions.controller.ts';
+export { AgentLinkHandlersService } from './handlers.service.ts';
+export { AgentLinkMentionsHostService } from './mentions-host.service.ts';
+export { AgentLinkMentionsJobs } from './mentions.jobs.ts';
+export { AgentLinkRunsHostService } from './runs-host.service.ts';
+export { AgentLinkRunsJobs } from './runs.jobs.ts';
 export { AgentLinkController } from './controller.ts';
 export { AgentLinkEndpointController } from './endpoint.controller.ts';
 export { AgentUnreachable } from './errors.ts';
@@ -26,4 +33,5 @@ export { AGENT_CALLS, AgentLinkDialClient, type AgentClient, type LinkOptions } 
 export { backoffMs, linkMachine, MAX_BACKOFF_MS, type LinkEvent } from './machine.ts';
 export { AgentLinkService, type LinksApi } from './service.ts';
 export { retrying, unreached } from './utils/calls.ts';
+export { docketReport } from './utils/defs.ts';
 export { AgentLinkOptions } from './utils/options.ts';

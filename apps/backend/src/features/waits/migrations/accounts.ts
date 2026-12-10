@@ -11,7 +11,7 @@ import { existsSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { Queue } from 'bullmq';
 import { eq } from 'drizzle-orm';
-import { Effect } from 'effect';
+import { Effect, type Context } from 'effect';
 import { z } from 'zod';
 import { chmod, copyFile, mkdir, rm } from '@agentlab/platform/files/fs';
 import type { FsError } from '@agentlab/platform/io/errors';
@@ -20,18 +20,21 @@ import { READ_TOOLS, TOOLS } from '@agentlab/core/docket-model';
 import { COMPANION_NAME } from '@agentlab/core/names';
 import { readSettings, writeSetting } from '@/features/agent-settings/index.ts';
 import { records as companions } from '@/features/companions/index.ts';
-import type { Ctx } from '@/entry/accounts/ctx.ts';
+import type { Ctx } from '@/core/agent-ctx.ts';
 import { chats } from '@/features/chats/index.ts';
 import type { Db } from '@/core/database.ts';
-import { oldGrants } from './old-docket.ts';
+import { oldGrants } from '@/core/migrate/old-docket.ts';
 import { readJsonLoose } from '@agentlab/platform/files';
 import { isRecord } from '@agentlab/platform/utils/json';
 import { toMs } from '@agentlab/platform/utils/time';
 import { writeText } from '@/core/files.ts';
 import { MigrationFailed } from '@/core/errors.ts';
 import { capitalize } from '@agentlab/core/text-rules';
-import { jobId, MAX_TRIES } from '@/features/waits/index.ts';
-import type { WaitsShape } from '@/entry/accounts/layers.ts';
+import { jobId } from '@/features/waits/utils/ids.ts';
+import { MAX_TRIES } from '@/features/waits/utils/resume.ts';
+import type { WaitsService } from '@/features/waits/service.ts';
+
+type WaitsShape = Context.Service.Shape<typeof WaitsService>;
 
 function record(ctx: Ctx): Record<string, string> {
   const got = readJsonLoose(join(ctx.paths.state, '.migrations.json'));

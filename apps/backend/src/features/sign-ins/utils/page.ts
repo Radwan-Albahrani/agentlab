@@ -1,7 +1,7 @@
 // The hub's Accounts page: everything it shows.
 import type { Page } from '@agentlab/core/accounts';
 import type { Queue } from 'bullmq';
-import type { Ctx } from '@/entry/accounts/ctx.ts';
+import type { Ctx } from '@/core/agent-ctx.ts';
 import { envfile } from '@/features/agent-settings/index.ts';
 import { status as codeIndexStatus } from '@/features/code-index/index.ts';
 import { codemode, connectors } from '@/features/connectors/index.ts';

@@ -8,8 +8,8 @@ import { Effect } from 'effect';
 import * as companions from '#backend/src/features/companions/utils/records.ts';
 import { useCompanions } from '#backend/src/features/chats/index.ts';
 import { chats, waits } from '#tests/support/accounts/tables.ts';
-import { chatsRoutesOf, featuresOf } from '#backend/src/entry/accounts/layers.ts';
-import * as steps from '#backend/src/core/migrate/accounts.ts';
+import { chatsRoutesOf, featuresOf } from '#tests/support/accounts/layers.ts';
+import { migrateAccounts as steps } from '#backend/src/features/waits/index.ts';
 import { MIGRATIONS, openDatabase, type Db } from '#backend/src/core/database.ts';
 import { AGENT } from '#backend/src/core/queue.ts';
 import { dig, testCtx, type TestCtx } from '#tests/support/accounts/agent.ts';
@@ -77,7 +77,7 @@ function runsDb(ctx: TestCtx): Db {
   return db;
 }
 
-const waitsOf = (ctx: TestCtx, db: Db, queue: Queue) => featuresOf(db, queue, ctx.t3.client()).waits;
+const waitsOf = (ctx: TestCtx, db: Db, queue: Queue) => featuresOf(db, queue, ctx.t3.client(), ctx).waits;
 
 describe('the resumer', () => {
   let queue: Queue;
@@ -264,7 +264,7 @@ describe('the chats companion bots started before the bridge kept them', () => {
       ['mcp:sages', null, sage.id, 1],
     ]);
     const { rules } = chatsRoutesOf(ctx, () => Promise.resolve([]));
-    const { chats: owners } = featuresOf(db, {} as Queue, ctx.t3.client());
+    const { chats: owners } = featuresOf(db, {} as Queue, ctx.t3.client(), ctx);
     const owns = (companion: string, thread: string) => Effect.runSync(rules.owns(owners, companion, thread));
     expect([owns('leafy', 'mcp:old'), owns('sage', 'mcp:old'), owns('leafy', 'mcp:x')]).toEqual([true, false, false]);
     expect([owns('leafy', 'mcp:sages'), owns('sage', 'mcp:sages')]).toEqual([false, true]);

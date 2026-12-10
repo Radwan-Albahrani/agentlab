@@ -4,7 +4,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { runtime } from '@agentlab/core/runtime';
 import { useContracts } from '@agentlab/platform/rpc/fastify';
 import Fastify, { type FastifyInstance } from 'fastify';
-import { chatsRoutesOf } from '#backend/src/entry/accounts/layers.ts';
+import { chatsRoutesOf } from '#tests/support/accounts/layers.ts';
 import { testCtx, type TestCtx } from '#tests/support/accounts/agent.ts';
 
 const stops: (() => unknown)[] = [];

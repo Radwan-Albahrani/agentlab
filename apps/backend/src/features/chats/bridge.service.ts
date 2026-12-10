@@ -5,7 +5,7 @@ import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { toMs } from '@agentlab/platform/utils/time';
 import { Context, Effect, Layer } from 'effect';
-import { AgentCtx } from '@/entry/accounts/ctx.ts';
+import { AgentCtx } from '@/core/agent-ctx.ts';
 import { COMPANION_NAME } from '@agentlab/core/names';
 import { keyMatches } from '@/core/key.ts';
 import type { ChatsService } from './service.ts';

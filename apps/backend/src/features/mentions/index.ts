@@ -28,7 +28,9 @@ export {
 export { MentionsRepository } from './repository.ts';
 export { mentions, type MentionRow } from './schema.ts';
 export { MentionsService } from './service.ts';
+export { mentionRun } from './utils/defs.ts';
 export { MentionHost } from './utils/host.ts';
+export { stopChatOn } from './utils/stop.ts';
 export { GIVE_UP_S, handoff, MAX_CHATS } from './utils/run.ts';
 export type {
   Checkpoint,

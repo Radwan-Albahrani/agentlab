@@ -1,12 +1,21 @@
-// The features shaped as Effect services, built once from what the app opened: runs.db, the agent queue, T3 and the
-// models feature's files; the workspace from where it is; the runs' and mentions' services from the agent's wiring (the
-// link, chats and queues they run on). The rest of the app reaches them through the shapes this gives.
+// The features shaped as Effect services, built once from what a test opened: runs.db, the agent queue, T3 and the
+// models feature's files; the workspace from where it is; the runs' and mentions' services from a test's wiring (the
+// link, chats and queues they run on). The tests reach them through the shapes this gives.
 import type { Queue } from 'bullmq';
 import { Effect, Layer, type Context } from 'effect';
 import { T3, type T3Client } from '@agentlab/t3';
-import { AgentLinkAgentClient, AgentLinkEndpointController, type ToDocket } from '@/features/agent-link/index.ts';
-import { AgentsController } from '@/features/agents/index.ts';
-import { AgentSettingsController } from '@/features/agent-settings/index.ts';
+import { AgentCtx, type Ctx } from '#backend/src/core/agent-ctx.ts';
+import { Database, type Db } from '#backend/src/core/database.ts';
+import { AgentQueue, IndexQueue } from '#backend/src/core/queue.ts';
+import { Runner } from '#backend/src/core/runner.ts';
+import type { ShellRunner } from '#backend/src/core/shell.ts';
+import {
+  AgentLinkAgentClient,
+  AgentLinkEndpointController,
+  type OnConnect,
+} from '#backend/src/features/agent-link/index.ts';
+import { AgentsController } from '#backend/src/features/agents/index.ts';
+import { AgentSettingsController } from '#backend/src/features/agent-settings/index.ts';
 import {
   ChatsBridgeController,
   ChatsBridgeService,
@@ -15,33 +24,28 @@ import {
   ChatsService,
   ChatsTriageService,
   type Cancelled,
-} from '@/features/chats/index.ts';
-import { CodeIndexService } from '@/features/code-index/index.ts';
-import { ConnectorsService } from '@/features/connectors/index.ts';
-import { DocketMcpController, DocketMcpRegisterService } from '@/features/docket-mcp/index.ts';
-import { PairingController } from '@/features/pairing/index.ts';
-import { SignInsController, SignInsService } from '@/features/sign-ins/index.ts';
-import { MentionHost, MentionsService, type MentionHostApi } from '@/features/mentions/index.ts';
-import { ModelsController, ModelsLayer, ModelsService } from '@/features/models/index.ts';
-import { ReviewsService, ReviewsRunService } from '@/features/reviews/index.ts';
-import { liveLayer, runStagesLayer, RunsService, type PipelineDeps } from '@/features/runs/index.ts';
-import { WaitsController, WaitsJobs, WaitsService } from '@/features/waits/index.ts';
+} from '#backend/src/features/chats/index.ts';
+import { CodeIndexService } from '#backend/src/features/code-index/index.ts';
+import { ConnectorsService } from '#backend/src/features/connectors/index.ts';
+import { DocketMcpController, DocketMcpRegisterService } from '#backend/src/features/docket-mcp/index.ts';
+import { MentionHost, MentionsService, type MentionHostApi } from '#backend/src/features/mentions/index.ts';
+import { ModelsController, ModelsLayer, ModelsService } from '#backend/src/features/models/index.ts';
+import { PairingController } from '#backend/src/features/pairing/index.ts';
+import { ReviewsRunService, ReviewsService } from '#backend/src/features/reviews/index.ts';
+import { liveLayer, runStagesLayer, RunsService, type PipelineDeps } from '#backend/src/features/runs/index.ts';
+import { SignInsCardService, SignInsController, SignInsService } from '#backend/src/features/sign-ins/index.ts';
+import { WaitsController, WaitsJobs, WaitsService } from '#backend/src/features/waits/index.ts';
 import {
   WatchesController,
   WatchesFolderService,
+  WatchesHostService,
   WatchesMcpClient,
   WatchesRepository,
   WatchesService,
-  WatchHost,
   type Spec,
   type WatchDeps,
-} from '@/features/watches/index.ts';
-import { WorkspaceHost, WorkspaceService } from '@/features/workspace/index.ts';
-import type { ShellRunner } from '@/core/shell.ts';
-import { AgentCardLive } from '@/entry/accounts/card.ts';
-import { AgentCtx, type Ctx } from '@/entry/accounts/ctx.ts';
-import { Database, type Db } from '@/core/database.ts';
-import { AgentQueue, IndexQueue } from '@/core/queue.ts';
+} from '#backend/src/features/watches/index.ts';
+import { WorkspaceHost, WorkspaceService } from '#backend/src/features/workspace/index.ts';
 
 export type ChatsShape = Context.Service.Shape<typeof ChatsService>;
 export type WaitsShape = Context.Service.Shape<typeof WaitsService>;
@@ -71,7 +75,7 @@ export interface ModelsEnv {
 
 const NO_MODELS: ModelsEnv = { models: '', agent: '', notes: '', refreshNotes: () => Promise.resolve() };
 
-export function featuresLayer(db: Db, agentQueue: Queue, t3: T3Client, models: ModelsEnv = NO_MODELS) {
+export function featuresLayer(db: Db, agentQueue: Queue, t3: T3Client, ctx: Ctx, models: ModelsEnv = NO_MODELS) {
   const modelsLayer = ModelsLayer(
     { models: models.models, agent: models.agent, notes: models.notes },
     models.refreshNotes,
@@ -86,12 +90,18 @@ export function featuresLayer(db: Db, agentQueue: Queue, t3: T3Client, models: M
     modelsLayer,
   ).pipe(
     Layer.provide(
-      Layer.mergeAll(Layer.succeed(Database, db), Layer.succeed(AgentQueue, agentQueue), Layer.succeed(T3, t3)),
+      Layer.mergeAll(
+        Layer.succeed(Database, db),
+        Layer.succeed(AgentQueue, agentQueue),
+        Layer.succeed(T3, t3),
+        AgentCtx.layer(ctx),
+        Runner.layer(Effect.runPromise),
+      ),
     ),
   );
 }
 
-export function featuresOf(db: Db, agentQueue: Queue, t3: T3Client, models?: ModelsEnv): Features {
+export function featuresOf(db: Db, agentQueue: Queue, t3: T3Client, ctx: Ctx, models?: ModelsEnv): Features {
   const services = Effect.gen(function* services() {
     return {
       chats: yield* ChatsService,
@@ -104,7 +114,7 @@ export function featuresOf(db: Db, agentQueue: Queue, t3: T3Client, models?: Mod
       runReviews: yield* ReviewsRunService,
     };
   });
-  return Effect.runSync(services.pipe(Effect.provide(featuresLayer(db, agentQueue, t3, models))));
+  return Effect.runSync(services.pipe(Effect.provide(featuresLayer(db, agentQueue, t3, ctx, models))));
 }
 
 // The agent's own settings, sign-ins, connectors, code index, pairing and card, built once from its Ctx and the code
@@ -139,9 +149,9 @@ export function appFeaturesOf(ctx: Ctx, indexQueue?: Queue): AppFeatures {
     DocketMcpController.layer,
     DocketMcpRegisterService.layer,
   ).pipe(
-    Layer.provide(AgentCardLive),
+    Layer.provide(SignInsCardService.asCard),
     Layer.provideMerge(services),
-    Layer.provide(Layer.mergeAll(Layer.succeed(AgentCtx, ctx), Layer.succeed(IndexQueue, indexQueue))),
+    Layer.provide(Layer.mergeAll(AgentCtx.layer(ctx), Layer.succeed(IndexQueue, indexQueue))),
   );
   const built = Effect.gen(function* built() {
     return {
@@ -162,9 +172,12 @@ export function appFeaturesOf(ctx: Ctx, indexQueue?: Queue): AppFeatures {
 }
 
 // The agent's end of the Docket link; `onConnect` runs each time the service dials in.
-export function agentLinkOf(ctx: Ctx, onConnect: (client: ToDocket) => Promise<void>) {
-  const link = Effect.map(Effect.service(AgentLinkAgentClient), (client) => client.open(ctx, onConnect));
-  return Effect.runSync(link.pipe(Effect.provide(AgentLinkAgentClient.layer)));
+export function agentLinkOf(ctx: Ctx, onConnect: OnConnect) {
+  const link = Effect.map(Effect.service(AgentLinkAgentClient), (client) => {
+    client.link.connected = onConnect;
+    return client.link;
+  });
+  return Effect.runSync(link.pipe(Effect.provide(AgentLinkAgentClient.layer), Effect.provide(AgentCtx.layer(ctx))));
 }
 
 // The agent's workspace: the folder its repositories are cloned in, read through the shell.
@@ -201,7 +214,7 @@ export function watchPartsOf(db: Db, specFor: (server: string) => Spec | 'not_si
   return Effect.runSync(parts.pipe(Effect.provide(layer)));
 }
 
-// The watches' service and routes, on what the agent runs them with (its context, runs.db, chats, T3, queue).
+// The watches' service and routes, on what a test runs them with (its context, runs.db, chats, T3, queue).
 export function watchesOf(
   db: Db,
   d: WatchDeps,
@@ -213,12 +226,12 @@ export function watchesOf(
     return { service: yield* WatchesService, controller: yield* WatchesController };
   });
   const layer = Layer.mergeAll(WatchesService.layer, WatchesController.layer).pipe(
-    Layer.provide(Layer.mergeAll(Layer.succeed(WatchHost, d), Database.layer(db))),
+    Layer.provide(Layer.mergeAll(Layer.succeed(WatchesHostService, d), Database.layer(db))),
   );
   return Effect.runSync(watches.pipe(Effect.provide(layer)));
 }
 
-// A companion's @mention runs, on runs.db and the agent's wiring.
+// A companion's @mention runs, on runs.db and a test's wiring.
 export function mentionsOf(db: Db, host: MentionHostApi): MentionsShape {
   const mentions = Effect.gen(function* mentions() {
     return yield* MentionsService;

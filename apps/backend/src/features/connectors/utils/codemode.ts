@@ -4,7 +4,7 @@
 // module owns the switch: the setting, the `code` server in Claude Code and Codex, the service that serves it
 // (codeservice.ts, supervisord's `code-mode`) and the notes that say when to use it.
 import * as codeservice from './codeservice.ts';
-import type { Ctx } from '@/entry/accounts/ctx.ts';
+import type { Ctx } from '@/core/agent-ctx.ts';
 import { readText } from '@agentlab/platform/files';
 import { readSettings, writeSetting } from '@/features/agent-settings/index.ts';
 import { pathExists, writeText } from '@/core/files.ts';

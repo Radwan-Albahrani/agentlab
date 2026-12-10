@@ -18,6 +18,7 @@ export { AgentsController } from './controller.ts';
 export { AgentsClient, ASKS_TIMEOUT, SUMMARY_FRESH, SUMMARY_KEEP, type AgentsApi, type Summary } from './client.ts';
 export { AgentsCardService, type Card } from './card.service.ts';
 export { AgentsHubController } from './hub.controller.ts';
+export { AgentsPagesController } from './pages.controller.ts';
 export { AgentsService } from './service.ts';
 export {
   ACCOUNTS,

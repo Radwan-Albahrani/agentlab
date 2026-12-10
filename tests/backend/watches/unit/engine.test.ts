@@ -25,7 +25,7 @@ import type { Pending, WatchChats } from '#backend/src/features/watches/utils/ch
 import * as engine from '#backend/src/features/watches/utils/engine.ts';
 import * as jobs from '#backend/src/features/watches/utils/watch-jobs.ts';
 import type { FixContext } from '#backend/src/features/watches/fix.machine.ts';
-import { watchPartsOf } from '#backend/src/entry/accounts/layers.ts';
+import { watchPartsOf } from '#tests/support/accounts/layers.ts';
 import { isReadTool, McpError, readTools, type Mcp, type Tool } from '#backend/src/features/watches/utils/mcp-pool.ts';
 import * as prompts from '#backend/src/features/watches/utils/prompts.ts';
 import { askKey, checkSchema, planSeen } from '#backend/src/features/watches/utils/spec.ts';

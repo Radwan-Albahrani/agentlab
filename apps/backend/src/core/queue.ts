@@ -20,6 +20,26 @@ export class IndexQueue extends Context.Service<IndexQueue, Queue | undefined>()
   }
 }
 
+// The Docket queue: a Docket run's reconciler and effects, a mention's run and the reports to the Docket service.
+export class DocketQueue extends Context.Service<DocketQueue, Queue>()('agentlab/accounts/DocketQueue') {
+  static layer(queue: Queue): Layer.Layer<DocketQueue> {
+    return Layer.succeed(DocketQueue, queue);
+  }
+}
+
+// The watches' queue and, on a lane of its own, their looks into claims.
+export class WatchQueue extends Context.Service<WatchQueue, Queue>()('agentlab/accounts/WatchQueue') {
+  static layer(queue: Queue): Layer.Layer<WatchQueue> {
+    return Layer.succeed(WatchQueue, queue);
+  }
+}
+
+export class LookQueue extends Context.Service<LookQueue, Queue>()('agentlab/accounts/LookQueue') {
+  static layer(queue: Queue): Layer.Layer<LookQueue> {
+    return Layer.succeed(LookQueue, queue);
+  }
+}
+
 // A failed job as one log line. An upstream that answers with an HTTP error says its status (and the host the request
 // went to, which the call that made it put on the error): never the page it answered with, which can be a whole
 // HTML document.

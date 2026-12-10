@@ -18,6 +18,8 @@ export {
   type RunSummary,
 } from './repository.ts';
 export { RunsService } from './service.ts';
+export { cardOf } from './utils/moves.ts';
+export { again, schedule } from './utils/schedule.ts';
 export { NotWaiting, RunMissing, type DocketError } from './errors.ts';
 export {
   Deps,
@@ -36,6 +38,7 @@ export { stageOf, type PipelineEvent, type PipelineSnapshot } from './machine.ts
 export { resumeToOf, stopOf } from './utils/over.ts';
 export { CI_WAITS, HALT_RETRY_S, PICKUP_S, type Dispatch, type Facts, type PipelineDeps } from './utils/pipeline.ts';
 export { runStagesLayer } from './utils/stages.ts';
+export { docketEffects, docketTick, LANE_WORDS, pipelineStall, pipelineStep } from './utils/defs.ts';
 export { RunsController } from './controller.ts';
 export { RunsFolderService } from './folder.service.ts';
 export { RunsViewRepository, type RequestRow } from './view.repository.ts';

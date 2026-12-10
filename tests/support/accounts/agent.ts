@@ -3,10 +3,10 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Logger } from '@agentlab/platform/log';
-import type { Ctx } from '#backend/src/entry/accounts/ctx.ts';
-import { agentEnv, pathsOf, type AgentEnv } from '#backend/src/entry/accounts/env.ts';
-import { t3Access } from '#backend/src/entry/accounts/t3.ts';
-import { Logins, type Sessions } from '#backend/src/features/sign-ins/utils/logins.ts';
+import type { Ctx } from '#backend/src/core/agent-ctx.ts';
+import { agentEnv, pathsOf, type AgentEnv } from '#backend/src/core/utils/agent-env.ts';
+import { ModelsT3Service } from '#backend/src/features/models/index.ts';
+import { Logins, type Sessions } from '#backend/src/core/utils/logins.ts';
 import type { Exec, ExecOptions, Ran, ShellRunner } from '#backend/src/core/shell.ts';
 
 export class FakeShell implements ShellRunner {
@@ -88,7 +88,7 @@ export function testCtx(env: Partial<AgentEnv> = {}): TestCtx {
     sessions,
     logins: new Logins(sessions),
     log: quiet,
-    t3: t3Access(() => ctx),
+    t3: ModelsT3Service.make(() => ctx),
     now: () => Date.now() / 1000,
     fetch: () => Promise.reject(new Error('no network in tests')),
   };

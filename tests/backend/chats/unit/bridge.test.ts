@@ -5,14 +5,13 @@ import type { Queue } from 'bullmq';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { useContracts } from '@agentlab/platform/rpc/fastify';
 import { add } from '@agentlab/platform/queue';
-import { useCompanions } from '#backend/src/features/chats/index.ts';
-import { release } from '#backend/src/entry/accounts/queue.ts';
+import { release, useCompanions } from '#backend/src/features/chats/index.ts';
 import { loginChangedAt } from '#backend/src/features/sign-ins/index.ts';
 import * as companions from '#backend/src/features/companions/utils/records.ts';
 import { eq } from 'drizzle-orm';
 import { Effect } from 'effect';
 import { chats, handovers, runs } from '#tests/support/accounts/tables.ts';
-import { appFeaturesOf, chatsRoutesOf, featuresOf } from '#backend/src/entry/accounts/layers.ts';
+import { appFeaturesOf, chatsRoutesOf, featuresOf } from '#tests/support/accounts/layers.ts';
 import { MIGRATIONS, openDatabase } from '#backend/src/core/database.ts';
 import { fakeT3Mcp, t3Sessions, testCtx, type FakeMcp, type TestCtx } from '#tests/support/accounts/agent.ts';
 import { writeProjects, writeRuns, writeThreads } from '#tests/support/accounts/t3-fixture.ts';
@@ -54,7 +53,7 @@ async function bridged(ctx: TestCtx, mcp?: FakeMcp) {
     // nothing cancelled
     backend: { client: Promise.resolve({ hget: () => Promise.resolve(null), hgetall: () => Promise.resolve({}) }) },
   } as unknown as Queue;
-  const features = featuresOf(db, agentQueue, ctx.t3.client());
+  const features = featuresOf(db, agentQueue, ctx.t3.client(), ctx);
   const app: FastifyInstance = Fastify();
   useContracts(app);
   chatsRoutesOf(ctx, () => Promise.resolve([])).bridge.routes(app, {

@@ -20,7 +20,7 @@ import {
   type ResumeData,
   type Stopped,
 } from '#backend/src/features/waits/index.ts';
-import { featuresOf, type Features, type WaitsShape } from '#backend/src/entry/accounts/layers.ts';
+import { featuresOf, type Features, type WaitsShape } from '#tests/support/accounts/layers.ts';
 import { AGENT } from '#backend/src/core/queue.ts';
 import { dig, testCtx, until, type TestCtx } from '#tests/support/accounts/agent.ts';
 import { writeMessages, writeRuns, writeThreads } from '#tests/support/accounts/t3-fixture.ts';
@@ -74,7 +74,7 @@ type JobsShape = Features['waitsJobs'];
 function waitsOn(queue: Queue, w: World, ctx = testCtx()): { waits: WaitsShape; jobs: JobsShape; db: Db } {
   const { db, close } = openDatabase(':memory:', MIGRATIONS.accounts);
   closers.push(close);
-  const features = featuresOf(db, queue, t3With(ctx, w));
+  const features = featuresOf(db, queue, t3With(ctx, w), ctx);
   return { waits: features.waits, jobs: features.waitsJobs, db };
 }
 
@@ -92,7 +92,7 @@ describe('the nudge', () => {
     const ctx = testCtx({ workspace: '/root/work' });
     const { db, close } = openDatabase(':memory:', MIGRATIONS.accounts);
     closers.push(close);
-    const { waits } = featuresOf(db, {} as Queue, ctx.t3.client());
+    const { waits } = featuresOf(db, {} as Queue, ctx.t3.client(), ctx);
     expect(await run(waits.sayContinue('T1'))).toEqual({ ok: true, detail: '' });
     const [sent] = ctx.sh.execs;
     expect(sent?.argv).toEqual(['t3', 'thread', 'send', '--json', 'T1', '-']);
@@ -117,7 +117,7 @@ describe('the nudge', () => {
     writeMessages(ctx.paths.t3Db, []);
     const { db, close } = openDatabase(':memory:', MIGRATIONS.accounts);
     closers.push(close);
-    const { waits } = featuresOf(db, {} as Queue, ctx.t3.client());
+    const { waits } = featuresOf(db, {} as Queue, ctx.t3.client(), ctx);
     expect(await run(waits.settledNow(['r1', 'r2']))).toEqual({ r1: 'deleted' });
     expect(await run(waits.settledNow([]))).toEqual({});
   });
@@ -128,7 +128,7 @@ describe('the nudge', () => {
     writeFileSync(ctx.paths.t3Db, 'not a database');
     const { db, close } = openDatabase(':memory:', MIGRATIONS.accounts);
     closers.push(close);
-    const { waits } = featuresOf(db, {} as Queue, ctx.t3.client());
+    const { waits } = featuresOf(db, {} as Queue, ctx.t3.client(), ctx);
     expect(await run(waits.settledNow(['r1']))).toBeUndefined();
   });
 

@@ -8,7 +8,7 @@
 // one that didn't is left out, named in the server's instructions, and tried again every RETRY_SECONDS, so it never
 // stops the others.
 import * as connectors from './connectors.ts';
-import type { Ctx } from '@/entry/accounts/ctx.ts';
+import type { Ctx } from '@/core/agent-ctx.ts';
 
 export const PORT = 8792;
 export const URL = `http://127.0.0.1:${PORT}/mcp`;

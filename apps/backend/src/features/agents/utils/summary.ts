@@ -2,7 +2,7 @@
 // throttle's heavy jobs, never what it works on.
 import { dirname, join, normalize } from 'node:path';
 import type { Summary } from '@agentlab/core/accounts';
-import type { Ctx } from '@/entry/accounts/ctx.ts';
+import type { Ctx } from '@/core/agent-ctx.ts';
 import { readJsonLoose, readText } from '@agentlab/platform/files';
 import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
 import { browserUp } from '@/core/browser.ts';

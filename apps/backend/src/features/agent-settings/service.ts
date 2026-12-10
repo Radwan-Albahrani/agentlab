@@ -2,7 +2,7 @@
 // imported whole.
 import { withLogger, set } from 'evlog/effect';
 import { Context, Effect, Layer } from 'effect';
-import { AgentCtx } from '@/entry/accounts/ctx.ts';
+import { AgentCtx } from '@/core/agent-ctx.ts';
 import { importText, load, masked, remove, set as setVar, type Applied } from './utils/envfile.ts';
 
 export class AgentSettingsService extends Context.Service<

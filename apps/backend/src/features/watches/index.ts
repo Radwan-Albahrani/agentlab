@@ -40,9 +40,11 @@ export * as watchChat from './utils/chat-command.ts';
 export { type WatchDeps } from './utils/engine.ts';
 export { type WatchCalls } from './utils/command.ts';
 export { type Pending, type WatchChats } from './utils/chats.ts';
-export { WatchHost } from './utils/host.ts';
+export { WatchesChatsClient } from './chats.client.ts';
+export { WatchesHostService } from './host.service.ts';
+export { WatchesJobs } from './jobs.ts';
 export { McpPool, specOf, type Mcp, type Spec } from './utils/mcp-pool.ts';
-export { bullJobs, LOOK, WATCH, WATCH_DEFS, watchWorkers } from './utils/watch-jobs.ts';
+export { bullJobs, LOOK, WATCH, WATCH_DEFS } from './utils/watch-jobs.ts';
 export { type Ask, type CheckOut, type Claim, type Plan, type RepoConfig, type Shown } from './utils/spec.ts';
 
 export const WatchesLayer = Layer.mergeAll(

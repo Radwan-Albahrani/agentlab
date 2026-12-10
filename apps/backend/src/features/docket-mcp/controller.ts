@@ -8,7 +8,7 @@ import { isRecord } from '@agentlab/platform/utils/json';
 import { errorText } from '@agentlab/platform/utils/text';
 import { Context, Effect, Layer } from 'effect';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { AgentCtx } from '@/entry/accounts/ctx.ts';
+import { AgentCtx } from '@/core/agent-ctx.ts';
 import { keyMatches } from '@/core/key.ts';
 import type { Message } from '@/core/mcp-transport.ts';
 import type { DocketLink } from '@/features/agent-link/index.ts';

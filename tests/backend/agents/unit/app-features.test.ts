@@ -2,8 +2,8 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { existsSync, rmSync } from 'node:fs';
 import { Effect, Layer } from 'effect';
 import { AgentSettingsService } from '#backend/src/features/agent-settings/index.ts';
-import { appFeaturesOf } from '#backend/src/entry/accounts/layers.ts';
-import { AgentCtx } from '#backend/src/entry/accounts/ctx.ts';
+import { appFeaturesOf } from '#tests/support/accounts/layers.ts';
+import { AgentCtx } from '#backend/src/core/agent-ctx.ts';
 import { testCtx, type TestCtx } from '#tests/support/accounts/agent.ts';
 
 const made: TestCtx[] = [];

@@ -2,7 +2,7 @@
 // tools held back and the code index).
 import { Context, Effect, Layer } from 'effect';
 import type { Summary } from '@agentlab/core/accounts';
-import { AgentCtx } from '@/entry/accounts/ctx.ts';
+import { AgentCtx } from '@/core/agent-ctx.ts';
 import { AgentsCardService } from './card.service.ts';
 import { summary } from './utils/summary.ts';
 

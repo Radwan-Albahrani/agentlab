@@ -6,30 +6,32 @@ import { toAgent, toDocket } from '@agentlab/core/docket-link';
 import { toAgentSteer } from '@agentlab/core/docket-steer';
 import { peer, type Channel, type Handlers } from '@agentlab/platform/rpc/link';
 import { Context, Effect, Layer } from 'effect';
-import type { Ctx } from '@/entry/accounts/ctx.ts';
+import { AgentCtx } from '@/core/agent-ctx.ts';
 
 export type ToDocket = Client<typeof toDocket>;
 // What the service may ask of this agent.
 export const SERVED = { ...toAgent, ...toAgentSteer };
 
+export type OnConnect = (client: ToDocket) => Promise<void>;
+
 export interface DocketLink {
   handlers: Handlers<typeof SERVED> | undefined;
+  // what the agent tells the service each time it links in
+  connected: OnConnect | undefined;
   // The service's calls, when it is linked; undefined while it is not.
   readonly client: ToDocket | undefined;
   attach(channel: Channel, close: () => void): ToDocket;
 }
 
-type OnConnect = (client: ToDocket) => Promise<void>;
-
-export class AgentLinkAgentClient extends Context.Service<
-  AgentLinkAgentClient,
-  { readonly open: (ctx: Ctx, onConnect: OnConnect) => DocketLink }
->()('agentlab/agent-link/AgentLinkAgentClient', {
-  make: Effect.sync(() => {
-    function open(ctx: Ctx, onConnect: OnConnect): DocketLink {
+export class AgentLinkAgentClient extends Context.Service<AgentLinkAgentClient, { readonly link: DocketLink }>()(
+  'agentlab/agent-link/AgentLinkAgentClient',
+  {
+    make: Effect.gen(function* make() {
+      const ctx = yield* AgentCtx;
       let live: { client: ToDocket; close: () => void } | undefined;
       const link: DocketLink = {
         handlers: undefined,
+        connected: undefined,
         get client() {
           return live?.client;
         },
@@ -47,16 +49,15 @@ export class AgentLinkAgentClient extends Context.Service<
           channel.onClose(() => {
             if (live === mine) live = undefined;
           });
-          void onConnect(client).catch((error: unknown) => {
+          void Promise.resolve(link.connected?.(client)).catch((error: unknown) => {
             ctx.log.warn('docket link: telling Docket our companions failed:', error);
           });
           return client;
         },
       };
-      return link;
-    }
-    return { open };
-  }),
-}) {
+      return { link };
+    }),
+  },
+) {
   static readonly layer = Layer.effect(this, this.make);
 }

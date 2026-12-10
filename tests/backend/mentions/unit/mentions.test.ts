@@ -11,7 +11,7 @@ import { freshMention, mentionState } from '#backend/src/features/mentions/machi
 import { ReleasedError } from '@agentlab/platform/queue';
 import type { Chats, Turn } from '#backend/src/features/chats/index.ts';
 import { ChatsService } from '#backend/src/features/chats/index.ts';
-import type { ChatsShape } from '#backend/src/entry/accounts/layers.ts';
+import type { ChatsShape } from '#tests/support/accounts/layers.ts';
 import { MentionsRepository } from '#backend/src/features/mentions/repository.ts';
 import { MentionsService } from '#backend/src/features/mentions/service.ts';
 import { MentionHost } from '#backend/src/features/mentions/utils/host.ts';

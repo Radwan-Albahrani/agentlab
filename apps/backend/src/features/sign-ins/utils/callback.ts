@@ -1,5 +1,5 @@
 // A sign-in's localhost redirect, opened inside the container (the owner's browser can't reach it).
-import type { Ctx } from '@/entry/accounts/ctx.ts';
+import type { Ctx } from '@/core/agent-ctx.ts';
 
 export async function openCallback(ctx: Ctx, url: string): Promise<void> {
   const full = url.startsWith('http') ? url : `http://${url}`;
