@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { useJobLog, useManage } from '@/shared/api/queries';
-import { LABEL } from '@agentlab/core/name-rules';
+import { agentIdFromEmail, LABEL } from '@agentlab/core/name-rules';
+import { emailKey } from '@agentlab/core/person-rules';
 import type { Addresses, Manage as Data, ManagedAgent, ManageJob as Job, PersonDisk } from '@agentlab/core/hub-system';
 import { ago, dockerSize, duration, gb, pct, plural, toneFor } from '@/shared/utils/format';
 import {
@@ -417,9 +418,9 @@ function AddSheet({ d, onClose }: { d: Data; onClose: () => void }) {
   const [cpus, setCpus] = useState('');
   const fromEmail = (v: string) => {
     setEmail(v);
-    if (!id || id === slug(email.split('@')[0] ?? '')) setId(slug(v.split('@')[0] ?? ''));
+    if (!id || id === agentIdFromEmail(email)) setId(agentIdFromEmail(v));
   };
-  const newPerson = !fixed && email.includes('@') && !d.owners.includes(email.trim().toLowerCase());
+  const newPerson = !fixed && email.includes('@') && !d.owners.includes(emailKey(email));
   const taken = d.agents.some((a) => a.id === id);
   const access = d.access.published
     ? 'Its own container and files, on your tailnet. Its AI accounts are set up the first time it’s opened.'

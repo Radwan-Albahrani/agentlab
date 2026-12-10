@@ -1,5 +1,6 @@
 // How the Docket MCP tools show issues to a model: compact JSON with empty fields left out, times as ISO minutes,
 // people by name and handle (never an email), and only what the calling agent may read.
+import { slugify } from '@agentlab/core/text-rules';
 import { and, eq } from 'drizzle-orm';
 import { hubLink, type Ctx } from '@/entry/docket/ctx.ts';
 import { boardOf, canRead } from '@/entry/docket/legacy/boards.ts';
@@ -309,13 +310,6 @@ export function whole(ctx: Ctx, who: AgentWho, issue: IssueRow, board: BoardRow,
 
 // Linear's git branch name: who/eng-12-the-title.
 export function branchName(who: AgentWho, ident: string, title: string): string {
-  const slug = title
-    .toLowerCase()
-    .normalize('NFKD')
-    .replace(/[̀-ͯ]/g, '')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 50)
-    .replace(/-+$/, '');
+  const slug = slugify(title, 50);
   return `${who.agent}/${[ident.toLowerCase(), slug].filter(Boolean).join('-')}`;
 }

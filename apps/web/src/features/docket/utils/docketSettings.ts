@@ -7,7 +7,8 @@ import type {
   Tools as DocketTools,
 } from '@agentlab/core/docket';
 
-import { deriveHandle as cleanHandle, HANDLE, HANDLE_RULE, HEX_COLOR } from '@agentlab/core/docket-rules';
+import { HANDLE, HANDLE_RULE, ROLE_TYPE, STATUS_TYPES, statusListProblem } from '@agentlab/core/docket-rules';
+import { plural } from '@agentlab/core/text-rules';
 
 // The rules behind a board's settings and its companions: presets, the workflow's statuses, Linear's colours, handles
 // and Docket's MCP tools. Docket refuses the same things; these say why before a save.
@@ -96,7 +97,6 @@ export interface StatusRow {
   linear: string;
 }
 
-export const TYPES: DocketStatusType[] = ['backlog', 'unstarted', 'started', 'completed', 'canceled'];
 export const TYPE_NAME: Record<DocketStatusType, string> = {
   backlog: 'Backlog',
   unstarted: 'Unstarted',
@@ -104,15 +104,6 @@ export const TYPE_NAME: Record<DocketStatusType, string> = {
   completed: 'Completed',
   canceled: 'Canceled',
 };
-export const ROLE_TYPE: Record<DocketRole, DocketStatusType> = {
-  backlog: 'backlog',
-  ready: 'unstarted',
-  working: 'started',
-  review: 'started',
-  done: 'completed',
-  canceled: 'canceled',
-};
-const ROLES = Object.keys(ROLE_TYPE) as DocketRole[];
 export const ROLE_TAG: Record<DocketRole, string> = {
   backlog: 'Backlog',
   ready: 'Agents start here',
@@ -129,7 +120,7 @@ const NEW_COLOR: Record<DocketStatusType, string> = {
   canceled: 'Grey',
 };
 
-const byType = (rows: StatusRow[]) => TYPES.flatMap((t) => rows.filter((r) => r.type === t));
+const byType = (rows: StatusRow[]) => STATUS_TYPES.flatMap((t) => rows.filter((r) => r.type === t));
 
 export const rowsOf = (statuses: DocketStatus[]): StatusRow[] =>
   byType(
@@ -148,17 +139,20 @@ export const rowsOf = (statuses: DocketStatus[]): StatusRow[] =>
 
 /** What Docket would refuse in these statuses ('' : nothing), by its own rules. */
 export function statusProblem(rows: StatusRow[]): string {
-  for (const r of rows) {
-    if (!r.name.trim()) return 'Every status needs a name.';
-    if (!HEX_COLOR.test(r.color)) return `${r.name}: pick a colour.`;
-    if (r.role && ROLE_TYPE[r.role] !== r.type)
-      return `${r.name}: a ${TYPE_NAME[r.type].toLowerCase()} status can't be "${ROLE_TAG[r.role]}".`;
+  const p = statusListProblem(rows);
+  if (!p) return '';
+  switch (p.kind) {
+    case 'unnamed':
+      return 'Every status needs a name.';
+    case 'color':
+      return `${p.name}: pick a colour.`;
+    case 'role-type':
+      return `${p.name}: a ${TYPE_NAME[p.type].toLowerCase()} status can't be "${ROLE_TAG[p.role]}".`;
+    case 'duplicate':
+      return `Two statuses are called ${p.name}.`;
+    case 'role-count':
+      return `One ${TYPE_NAME[ROLE_TYPE[p.role]].toLowerCase()} status must be "${ROLE_TAG[p.role]}".`;
   }
-  const names = rows.map((r) => r.name.trim().toLowerCase());
-  const twice = rows.find((r, i) => names.indexOf(r.name.trim().toLowerCase()) !== i);
-  if (twice) return `Two statuses are called ${twice.name.trim()}.`;
-  const missing = ROLES.find((role) => rows.filter((r) => r.role === role).length !== 1);
-  return missing ? `One ${TYPE_NAME[ROLE_TYPE[missing]].toLowerCase()} status must be "${ROLE_TAG[missing]}".` : '';
 }
 
 /** The statuses a row's role can move to: those of the role's type without a role of their own. */
@@ -195,7 +189,7 @@ export function addStatus(rows: StatusRow[], type: DocketStatusType, key: string
 
 /** A type's statuses in a new order; the other types stay. */
 export const reorder = (rows: StatusRow[], type: DocketStatusType, order: string[]) =>
-  TYPES.flatMap((t) =>
+  STATUS_TYPES.flatMap((t) =>
     t === type ? order.flatMap((k) => rows.filter((r) => r.key === k)) : rows.filter((r) => r.type === t),
   );
 
@@ -248,11 +242,8 @@ export const toggledTool = (groups: McpGroup[], tools: string[], t: string) =>
 export function toolSummary(groups: McpGroup[], tools: string[]): string {
   if (!tools.length) return 'No tools';
   const writes = toolsOf(groups).filter((t) => t.writes && tools.includes(t.id)).length;
-  return `${tools.length} tool${tools.length === 1 ? '' : 's'}${writes ? `, ${writes} that write${writes === 1 ? 's' : ''}` : ''}`;
+  return `${plural(tools.length, 'tool')}${writes ? `, ${writes} that ${writes === 1 ? 'writes' : 'write'}` : ''}`;
 }
-
-/** The handle a name suggests, as the agent would make it, starting with a letter. */
-export const deriveHandle = (name: string) => cleanHandle(name).replace(/^[^a-z]+/, '');
 
 /** What is wrong with a handle ('' : nothing), by the agent's rules: `taken` holds the agent's id, the owner's and
  * the other companions' handles. */

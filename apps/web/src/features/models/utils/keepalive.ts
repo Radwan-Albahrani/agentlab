@@ -1,5 +1,5 @@
 import type { KeepaliveProvider } from '@agentlab/core/keepalive';
-import { ago, span } from '@/shared/utils/format';
+import { ago, capitalize, span } from '@/shared/utils/format';
 
 // How the hub names a provider by T3's driver; one it doesn't know shows the driver's own name, capitalized.
 const PROVIDERS: Record<string, { name: string; brand: string }> = {
@@ -8,7 +8,7 @@ const PROVIDERS: Record<string, { name: string; brand: string }> = {
 };
 
 export function providerOf(driver: string): { name: string; brand: string } {
-  return PROVIDERS[driver] ?? { name: driver.charAt(0).toUpperCase() + driver.slice(1), brand: '' };
+  return PROVIDERS[driver] ?? { name: capitalize(driver), brand: '' };
 }
 
 // a time never breaks inside itself on a phone, only between the parts of the line

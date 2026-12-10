@@ -1,7 +1,7 @@
 import type { Status as DocketStatus, Tools as DocketTools } from '@agentlab/core/docket';
+import { deriveHandle } from '@agentlab/core/docket-rules';
 import {
   addStatus,
-  deriveHandle,
   handleProblem,
   moveRole,
   movesTo,

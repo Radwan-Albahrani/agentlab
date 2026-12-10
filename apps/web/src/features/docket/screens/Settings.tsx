@@ -8,7 +8,7 @@ import type {
   Pipeline as DocketPipeline,
   Project as DocketProject,
 } from '@agentlab/core/docket';
-import { BOARD_KEY, HANDLE, HANDLE_RULE } from '@agentlab/core/docket-rules';
+import { BOARD_KEY, HANDLE, HANDLE_RULE, handleOf, STATUS_TYPES } from '@agentlab/core/docket-rules';
 import { resyncLine, ROLE_HELP, ROLE_LABEL } from '@/features/docket/utils/docket';
 import {
   addStatus,
@@ -30,7 +30,6 @@ import {
   statusesBody,
   statusProblem,
   TYPE_NAME,
-  TYPES,
   type StatusRow,
 } from '@/features/docket/utils/docketSettings';
 import { useFeedback } from '@/shared/hooks/feedback';
@@ -290,7 +289,7 @@ function BoardSection({ d, act, home }: { d: DocketBoard; act: DocketAct; home: 
         value={d.me.handle}
         placeholder="you"
         footer="How people @mention you."
-        clean={(v) => v.replace(/^@/, '').toLowerCase()}
+        clean={handleOf}
         problem={(v) => (v === '' || HANDLE.test(v) ? '' : HANDLE_RULE)}
         onSave={(handle) => act('set-handle', { handle })}
       />
@@ -738,9 +737,7 @@ function StatusesEditor({ d, act }: { d: DocketBoard; act: DocketAct }) {
   const remove = async (r: StatusRow) => {
     const to = movesTo(rows, r.key)?.name ?? 'another status';
     const n = r.id ? count(r.id) : 0;
-    const where = n
-      ? `Its ${n} issue${n === 1 ? '' : 's'} move to ${to} when you save.`
-      : `Issues in it would move to ${to}.`;
+    const where = n ? `Its ${plural(n, 'issue')} move to ${to} when you save.` : `Issues in it would move to ${to}.`;
     if (await confirm(`Delete ${r.name || 'this status'}? ${where}`, { action: 'Delete', danger: true }))
       edit(removeStatus(rows, r.key));
   };
@@ -764,7 +761,7 @@ function StatusesEditor({ d, act }: { d: DocketBoard; act: DocketAct }) {
           />
         )}
       </Group>
-      {TYPES.map((type) => {
+      {STATUS_TYPES.map((type) => {
         const group = rows.filter((r) => r.type === type);
         return (
           <Group key={type} header={TYPE_NAME[type]}>

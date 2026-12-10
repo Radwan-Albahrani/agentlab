@@ -4,6 +4,7 @@
 // use the same job controls as the hub's Jobs page. The host's jobs are the hub's to control, not a companion's.
 import type { Client } from '@agentlab/core';
 import { jobs as jobsCalls, type JobAction, type JobView } from '@agentlab/core/jobs';
+import { clip } from '@agentlab/core/text-rules';
 import { jobsApi } from '@agentlab/platform/queue';
 import { chat } from '@/features/channels/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
@@ -183,7 +184,7 @@ function stateWords(j: JobView): string {
 
 function title(j: JobView): string {
   const t = j.title || kindOf(j.name);
-  return t.length > 70 ? `${t.slice(0, 69)}…` : t;
+  return clip(t, 70);
 }
 
 export function listing(listed: Listed[], down: string[]): string {

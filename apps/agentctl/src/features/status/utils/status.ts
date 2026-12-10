@@ -1,6 +1,7 @@
 // What `agentctl status` shows: the shape of its result, and how it words the facts it collects.
 import type { JobView } from '@agentlab/core';
 import { type Budget, gb, type Level, overCap } from '@agentlab/core/storage';
+import { minutesAgo } from '@agentlab/core/text-rules';
 import { hubUrls } from '@agentlab/platform/cluster';
 import type { Cluster } from '@/core/config.ts';
 import { isObject, type Json } from '@/core/util.ts';
@@ -129,7 +130,7 @@ export const budgetLine = (b: Budget, now = Date.now() / 1000): string => {
   const wsl = b.wsl ? `; WSL disk ${gb(b.wsl.free)} free of ${gb(b.wsl.size)}${said(b.wsl.level)}` : '';
   return (
     `${gb(b.used)} of ${gb(b.budget)} (${b.pct}%${said(b.pool)})${wsl}, ` +
-    `measured ${Math.max(0, Math.round((now - b.at) / 60))} min ago` +
+    `measured ${minutesAgo(now - b.at)}` +
     (over.length ? `; past their share: ${over.join(', ')}` : '')
   );
 };

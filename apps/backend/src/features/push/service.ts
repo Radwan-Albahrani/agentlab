@@ -1,6 +1,7 @@
 // How the hub reaches a person: their browsers' web push subscriptions, their iPhone's Bark settings and the log of what
 // went to it. Times that reach the page are seconds, as the page counts them; hub.db keeps ms.
 import { ALERT_KINDS } from '@agentlab/core/host';
+import { emailKey } from '@agentlab/core/person-rules';
 import { Context, Effect, Layer } from 'effect';
 import { HubBase } from '@/core/base.ts';
 import { tokenless, type Result } from './utils/bark.ts';
@@ -92,7 +93,7 @@ export class PushService extends Context.Service<
     return {
       people: repo.people,
       subscriptions: (email) =>
-        Effect.map(repo.subscriptions(email.toLowerCase()), (rows) =>
+        Effect.map(repo.subscriptions(emailKey(email)), (rows) =>
           rows.map((r) => ({ endpoint: r.endpoint, keys: { p256dh: r.p256dh, auth: r.auth }, at: r.createdMs })),
         ),
       subscribe: (email, sub) =>
@@ -110,7 +111,7 @@ export class PushService extends Context.Service<
           yield* repo.addSubscription(
             {
               endpoint,
-              email: email.toLowerCase(),
+              email: emailKey(email),
               p256dh: String(keys['p256dh']),
               auth: String(keys['auth']),
               createdMs: now(),
@@ -120,12 +121,12 @@ export class PushService extends Context.Service<
           return 'Notifications are on for this device.';
         }),
       unsubscribe: (email, endpoint) =>
-        Effect.as(repo.removeSubscription(email.toLowerCase(), endpoint), 'Notifications are off for this device.'),
-      settings: (email) => load(email.toLowerCase()),
-      reregister: (email) => reregister(email.toLowerCase()),
-      update: (email, change) => update(email.toLowerCase(), change),
+        Effect.as(repo.removeSubscription(emailKey(email), endpoint), 'Notifications are off for this device.'),
+      settings: (email) => load(emailKey(email)),
+      reregister: (email) => reregister(emailKey(email)),
+      update: (email, change) => update(emailKey(email), change),
       history: (email) =>
-        Effect.map(repo.log(email.toLowerCase(), HISTORY), (rows) =>
+        Effect.map(repo.log(emailKey(email), HISTORY), (rows) =>
           rows.map((r) => ({
             at: Math.trunc(r.atMs / 1000),
             kind: r.kind,
@@ -142,7 +143,7 @@ export class PushService extends Context.Service<
         repo
           .addLog(
             {
-              email: p.person.toLowerCase(),
+              email: emailKey(p.person),
               atMs: now(),
               kind: p.kind,
               profile: p.profile,
@@ -157,7 +158,7 @@ export class PushService extends Context.Service<
           .pipe(Effect.catchDefect(() => Effect.void)),
       note: (email, result) =>
         Effect.gen(function* noting() {
-          const who = email.toLowerCase();
+          const who = emailKey(email);
           if (tokenless(result)) {
             yield* update(who, { reregister: { at: Math.trunc(now() / 1000), reason: result[1] } });
           } else if (result[0] && (yield* reregister(who))) {

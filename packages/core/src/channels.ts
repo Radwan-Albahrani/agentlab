@@ -4,7 +4,7 @@
 // by the channels service, except `hooks`, which a companion serves.
 import { badTrigger, CHANNEL_STATES, MAX_TRIGGERS, TOO_MANY_TRIGGERS, TRIGGER } from './channel-rules.ts';
 import { accountProblem, CHAT_APPS, type ChatApp } from './chat-apps.ts';
-import { CHANNEL_ID, COMPANION_NAME } from './names.ts';
+import { ChannelIdText, CompanionName } from './ids.ts';
 import { z } from 'zod';
 import { call, Done } from './rpc.ts';
 
@@ -22,8 +22,8 @@ export function gowaHost(channel: string): string {
 }
 
 // A channel's id: cluster-unique, a companion name's rules (leafy-slack, work-whatsapp).
-export const ChannelId = z.string().regex(CHANNEL_ID);
-export const CompanionName = z.string().regex(COMPANION_NAME);
+export const ChannelId = ChannelIdText;
+export { CompanionName };
 export const Trigger = z.string().regex(TRIGGER, { error: (issue) => badTrigger(String(issue.input)) });
 export const Triggers = z.array(Trigger).max(MAX_TRIGGERS, TOO_MANY_TRIGGERS);
 

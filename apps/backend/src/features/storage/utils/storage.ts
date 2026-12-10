@@ -9,7 +9,8 @@ import { measure, placesOf } from '@agentlab/platform/storage/measure';
 import type { Host } from '@/entry/host/context.ts';
 import { unitActive } from '@/core/run.ts';
 import { ALERT_LEVELS, CLUSTER_PATH, JANITOR_AT, MAIN, REARM_BELOW, SCAN_MIN_BYTES } from '@/entry/host/settings.ts';
-import { now, type WatchStore } from '@/core/watch-folder.ts';
+import { now } from '@/core/utils/clock.ts';
+import type { WatchStore } from '@/core/watch-folder.ts';
 
 export const SCAN_UNIT = 'agentlab-watch-scan';
 export const BUDGET_UNIT = 'agentlab-watch-budget';

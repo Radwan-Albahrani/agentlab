@@ -1,4 +1,5 @@
 // What needs the owner's decision or a fix, most urgent first.
+import { plural } from '@agentlab/core/text-rules';
 import { agentKey, companionKey, mineCompanion, shown, type Ctx } from '@/features/display/index.ts';
 import { budgetDisk, peopleDisks, type Disk } from '@/core/utils/disks.ts';
 import { gigabytes } from '@agentlab/core/size-rules';
@@ -149,7 +150,7 @@ export type Asking = Map<string, [number, string]>;
 function* asking(chats: Asking): Generator<Need> {
   for (const [name, [n, chat]] of chats) {
     if (!n) continue;
-    const title = `${name}: ${n} chat${n > 1 ? 's' : ''} asking you`;
+    const title = `${name}: ${plural(n, 'chat')} asking you`;
     const why = 'T3 waits for your answer or approval.';
     yield item(agentKey(name), 'warn', 'chat', title, why, [link('Open T3', chat, 'arrow', true)], {
       badge: 'question',
@@ -234,7 +235,7 @@ function* companionNeeds(ctx: Ctx, comps: Companion[]): Generator<Need> {
     }
     const n = loose(ctx, c);
     if (n) {
-      const title = `${nice}: ${n} request${n > 1 ? 's' : ''} for your OK`;
+      const title = `${nice}: ${plural(n, 'request')} for your OK`;
       const decide = link('Decide here', `${c.url}#work`, 'check');
       const why = 'Requests and drafts with no task of their own.';
       yield withDecisions(
@@ -448,8 +449,8 @@ function* heldUpdates(snapshot: Snapshot): Generator<Need> {
     return;
   }
   const parts = [
-    held.length && `${held.length} update${held.length === 1 ? '' : 's'} held back`,
-    flakes.length && `${flakes.length} flaky check${flakes.length === 1 ? '' : 's'} to fix`,
+    held.length && `${plural(held.length, 'update')} held back`,
+    flakes.length && `${plural(flakes.length, 'flaky check')} to fix`,
   ].filter(Boolean);
   const holds = held.map((h) => `${label(h.name, h.version)}:${sentence(h.error) || ' not taken.'}`);
   const bugs = flakeWords(flakes);
@@ -470,9 +471,9 @@ function* heldUpdates(snapshot: Snapshot): Generator<Need> {
 // "in 14 hours", "in 40 minutes": the same in every viewer's time zone
 export function retryWords(at: number, now = Date.now()): string {
   const min = Math.max(1, Math.round((at - now) / 60_000));
-  if (min < 60) return `in ${min} minute${min === 1 ? '' : 's'}`;
+  if (min < 60) return `in ${plural(min, 'minute')}`;
   const h = Math.round(min / 60);
-  return `in ${h} hour${h === 1 ? '' : 's'}`;
+  return `in ${plural(h, 'hour')}`;
 }
 
 // An agent's CLI releases the tools updater rolled back: the version before runs until a newer one is out.

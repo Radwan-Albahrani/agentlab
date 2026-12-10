@@ -7,7 +7,7 @@
 // (chat, thread), with the edits Telegram reports (it never reports deletions); people and groups are remembered the
 // same way. replies() and threadMessages() read that log. Persisted rows live in the companion store under `tg:`, in
 // the Python companion's exact shapes (an upgrade carries the offset, logs and button values over as they are).
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
 import type { Channel } from '../../companion/index.ts';
@@ -18,7 +18,8 @@ import { z } from 'zod';
 import { POLL_SECONDS, TelegramError, TelegramLink, type CallOptions, type Fetcher } from './link.ts';
 import { GUEST, type GuestState } from './machines.ts';
 import * as background from '../later.ts';
-import { cap, emoji, freeName, head, split } from '../text.ts';
+import { OUTBOX_FILE_MAX, OUTBOX_FILE_MAX_MB } from '../limits.ts';
+import { buttonData, cap, emoji, freeName, head, split } from '../text.ts';
 import { asRecord as rec, asRecords as arr, asString as str } from '../../utils/json.ts';
 import { say } from '../when.ts';
 import * as fmt from './format.ts';
@@ -51,7 +52,6 @@ export const HTML_LIMIT = 3900; // 4096 per sendMessage
 export const PLAIN_LIMIT = 4000;
 export const CAPTION_LIMIT = 1024; // per photo/video/document caption
 export const MAX_DOWNLOAD = 20 * 1024 * 1024; // what getFile serves bots
-export const MAX_UPLOAD = 50 * 1024 * 1024;
 export const GROUPS_PER_PERSON = 20;
 export const GROUP_WAIT = 1; // seconds to collect the photos of an album into one message
 export const ALLOWED_UPDATES = ['message', 'edited_message', 'callback_query', 'my_chat_member', 'guest_message'];
@@ -1537,8 +1537,8 @@ export class TelegramTransport implements Transport {
     for (const p of paths) {
       let r: Json;
       try {
-        if (statSync(p).size > MAX_UPLOAD) {
-          this.log.warn('telegram: file too big to send (50 MB limit):', basename(p));
+        if (statSync(p).size > OUTBOX_FILE_MAX) {
+          this.log.warn(`telegram: file too big to send (${OUTBOX_FILE_MAX_MB} MB limit):`, basename(p));
           continue;
         }
         const kind = kindOf(p);
@@ -1721,14 +1721,14 @@ export class TelegramTransport implements Transport {
   // callback_data (max 64 bytes): 'action|value', or '#id' for a stored (action, value) when it doesn't fit.
   data(action: string, value: unknown): string {
     const val = idOf(value);
-    const raw = `${action}|${val}`;
-    if (Buffer.byteLength(raw) <= 64 && !raw.startsWith('#')) return raw;
-    const key = `#${createHash('sha256').update(raw).digest('base64url').slice(0, 11)}`;
-    this.values.delete(key);
-    this.values.set(key, [action, val]);
-    cap(this.values, this.limits.valuesMax);
-    this.dirty.add('values');
-    return key;
+    return buttonData(
+      this.values,
+      this.dirty,
+      this.limits.valuesMax,
+      action,
+      val,
+      (raw) => Buffer.byteLength(raw) <= 64,
+    );
   }
 
   // [action, value], or null for a stored value that is gone.
@@ -2646,8 +2646,8 @@ export class TelegramTransport implements Transport {
     };
     for (const p of paths) {
       try {
-        if (statSync(p).size > MAX_UPLOAD) {
-          this.log.warn('telegram: file too big to send (50 MB limit):', basename(p));
+        if (statSync(p).size > OUTBOX_FILE_MAX) {
+          this.log.warn(`telegram: file too big to send (${OUTBOX_FILE_MAX_MB} MB limit):`, basename(p));
           continue;
         }
         groups[kindOf(p)].push([p, new Uint8Array(readFileSync(p))]);

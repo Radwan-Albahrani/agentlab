@@ -1,6 +1,7 @@
 // How a route answers: a feature's operation as one wide event with its refusals told to the person, and a refusal's
 // own class. `Answer` is the service; `settled`, `answered` and `answeredWith` are the promise forms the routes call.
 import type { CallError } from '@agentlab/core';
+import { errorText } from '@agentlab/core/text-rules';
 import { refuse } from '@agentlab/platform/rpc/fastify';
 import { Context, Effect, Layer } from 'effect';
 import { withLogger, type EvlogLogger } from 'evlog/effect';
@@ -12,9 +13,7 @@ export class Refusal extends Error {
 
 // A failure as a Refusal: one already is, anything else is told as it came.
 export const refusing = (error: unknown): Refusal =>
-  error instanceof Refusal
-    ? error
-    : new Refusal(error instanceof Error ? error.message : String(error), { cause: error });
+  error instanceof Refusal ? error : new Refusal(errorText(error), { cause: error });
 
 interface Refused {
   readonly message: string;

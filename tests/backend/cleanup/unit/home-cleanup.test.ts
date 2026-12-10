@@ -210,7 +210,7 @@ describe.skipIf(!hasGit)("the host agent's T3 worktrees", () => {
     const expected = {
       archived: 'cleaned: its chats are archived or deleted',
       stale: 'cleaned: no chat ran in it for 7 days',
-      fresh: 'skipped: its chat ran 24 h ago',
+      fresh: 'skipped: its chat ran 1 d ago',
       running: 'skipped: its chat is running',
       dirty: 'skipped: 1 uncommitted or untracked changes',
       unpushed: 'skipped: 1 commits on no remote branch',

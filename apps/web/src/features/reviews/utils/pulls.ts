@@ -1,5 +1,6 @@
 import type { AgentWatch as Watch } from '@agentlab/core/hub-agents';
 import type { Pull, PullOutcome, ReviewPlan } from '@agentlab/core/hub-companions';
+import { minutes } from '@agentlab/core/convert-rules';
 import type { Tone } from '@agentlab/core/hub-parts';
 import { resumesLabel, SIGNIN_LABEL } from '@/shared/utils/companion';
 import { ago, capitalize, plural, thousands } from '@/shared/utils/format';
@@ -181,12 +182,6 @@ export function reviewState(p: Pull, starting: boolean): StateWord | null {
   };
 }
 
-/** The time a watch has left: "2 h" or "40 min". */
-function left(seconds: number): string {
-  const min = Math.max(1, Math.round(seconds / 60));
-  return min >= 90 ? `${Math.round(min / 60)} h` : `${min} min`;
-}
-
 /** Where its watch stands, in the words of the row's chip: "Watching · 2 h left", "Watch needs you". */
 export function watchState(w: Watch, now = Date.now() / 1000): StateWord {
   switch (w.state) {
@@ -200,7 +195,7 @@ export function watchState(w: Watch, now = Date.now() / 1000): StateWord {
     case 'watching':
       return {
         word: 'Watching',
-        detail: w.endsAt > now ? `${left(w.endsAt - now)} left` : undefined,
+        detail: w.endsAt > now ? `${minutes(w.endsAt - now)} left` : undefined,
         tone: 'ok',
         live: true,
       };

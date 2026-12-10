@@ -11,6 +11,7 @@ import { pause } from '../../io/time.ts';
 import { ErrorCode, type ChatPostMessageArguments, type WebClient } from '@slack/web-api';
 import { ownerClient, slackApp } from './link.ts';
 import * as background from '../later.ts';
+import { OUTBOX_FILE_MAX, OUTBOX_FILE_MAX_MB } from '../limits.ts';
 import { toSlack, withoutMention } from '../text.ts';
 import { asRecord as rec, asRecords as arr, asString as str } from '../../utils/json.ts';
 import { say } from '../when.ts';
@@ -42,7 +43,6 @@ const VIDEOS = ['.mp4', '.mov', '.webm'];
 const SHARE_TRIES = 30;
 const SHARE_EVERY = 2_000;
 const FILE_ID = /\bF[A-Z0-9]{8,}\b/;
-const FETCH_MAX = 50 * 1024 * 1024; // bytes of a file the agent may fetch (the outbox's own cap)
 export const MANIFEST = join(import.meta.dir, 'manifest.yml');
 export const BROADCASTS = new Set(['here', 'channel', 'everyone']);
 // code, Slack's own <…> tokens (mentions, links) and bare URLs: never tagged
@@ -845,9 +845,9 @@ export class SlackTransport implements ApiTransport {
       if (!mine) return ['', "the owner isn't in a conversation this file was shared in"];
     }
     const size = Number(file['size'] || 0);
-    if (size > FETCH_MAX)
-      return ['', `it is ${Math.ceil(size / 1024 / 1024)} MB, over the ${FETCH_MAX / 1024 / 1024} MB it fetches`];
-    return this.saveFile(file, folder, this.ctx.secret.optional('user-token.txt'), FETCH_MAX);
+    if (size > OUTBOX_FILE_MAX)
+      return ['', `it is ${Math.ceil(size / 1024 / 1024)} MB, over the ${OUTBOX_FILE_MAX_MB} MB it fetches`];
+    return this.saveFile(file, folder, this.ctx.secret.optional('user-token.txt'), OUTBOX_FILE_MAX);
   }
 
   private async ownerInfo(owner: WebClient): Promise<Json> {

@@ -5,9 +5,10 @@ import { join } from 'node:path';
 import type { Container, Containers } from '@agentlab/core/host';
 import { Context, Effect, Layer } from 'effect';
 import { failing, type CheckFailed } from '@/core/errors.ts';
-import { now } from '@/core/watch-folder.ts';
+import { now } from '@/core/utils/clock.ts';
 import type { Host } from '@/entry/host/context.ts';
 import { NetworkFixFailed } from './errors.ts';
+import { capitalize } from '@agentlab/core/text-rules';
 import { saveContainers } from './utils/containers.ts';
 import { ALREADY_JOINED, ALREADY_LEFT, extraNetworks, tag, type NetworkFix, type Stack } from './utils/inventory.ts';
 
@@ -131,7 +132,7 @@ export class StacksInventoryService extends Context.Service<StacksInventoryServi
             const { code, out } = yield* docker(host, ['docker', 'network', 'connect', ...alias, net, fix.container]);
             if (code !== 0 && out.includes(ALREADY_JOINED)) continue;
             const agent = net.slice('agentlab-'.length);
-            const service = fix.service.charAt(0).toUpperCase() + fix.service.slice(1);
+            const service = capitalize(fix.service);
             host.events.record(
               'network',
               `${service} reconnected to the ${agent} agent`,

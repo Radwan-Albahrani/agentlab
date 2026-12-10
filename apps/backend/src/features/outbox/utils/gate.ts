@@ -2,6 +2,7 @@
 // same values to the agent), and which files may leave: only files in its outbox folder, of an allowed type, under the
 // size cap.
 import { basename, extname, join, sep } from 'node:path';
+import { OUTBOX_FILE_MAX, OUTBOX_FILE_MAX_MB } from '@agentlab/platform/chat/limits';
 import { pathExists, realPathOf, statOf } from '@/core/files.ts';
 
 export const ITEM_TYPES = [
@@ -72,7 +73,6 @@ export const TYPES = new Set([
   '.md',
   '.zip',
 ]);
-export const MAX = 50 * 1024 * 1024; // bytes per file
 
 // [path, ''] for a file the agent put in `box` that may leave, else ['', why not].
 export function one(box: string, name: string): [string, string] {
@@ -81,7 +81,7 @@ export function one(box: string, name: string): [string, string] {
   const p = realPathOf(candidate);
   if (!p.startsWith(realPathOf(box) + sep) || !statOf(p).file) return ['', 'missing'];
   if (!TYPES.has(extname(p).toLowerCase())) return ['', 'file type not allowed'];
-  if (statOf(p).size > MAX) return ['', 'over 50 MB'];
+  if (statOf(p).size > OUTBOX_FILE_MAX) return ['', `over ${OUTBOX_FILE_MAX_MB} MB`];
   return [p, ''];
 }
 

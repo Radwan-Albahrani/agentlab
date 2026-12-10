@@ -5,6 +5,7 @@
 //   agent-config skills                          install our skills for Claude Code and Codex (only our own folders)
 // The rules for what the files say are utils/agent-notes.ts.
 import { ModelsView } from '@agentlab/core/models';
+import { writeErr } from '@agentlab/platform/io/stdio';
 import { errorText } from '@agentlab/platform/utils/text';
 import { Context, Effect, Layer } from 'effect';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -171,7 +172,7 @@ export class AgentSettingsConfigService extends Context.Service<
       });
     const stderr = (text: string) =>
       Effect.sync(() => {
-        process.stderr.write(text);
+        writeErr(text);
       });
     const run = (argv: readonly string[], companions: () => string[]) =>
       Effect.gen(function* running() {

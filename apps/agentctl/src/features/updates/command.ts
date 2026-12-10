@@ -2,6 +2,7 @@
 // agents ([updates] on_busy). Effects only; what it says and shows that needs no machine is utils/update.ts.
 import { join } from 'node:path';
 import { runtime } from '@agentlab/core/runtime';
+import { plural } from '@agentlab/core/text-rules';
 import { importedFiles } from '@agentlab/platform/imports';
 import { Cause, Context, Effect, Layer } from 'effect';
 import type { AgentCfg, Cluster } from '@/core/config.ts';
@@ -613,7 +614,7 @@ export class UpdatesCommand extends Context.Service<UpdatesCommand, UpdatesComma
             const n = stackFiles.DEPLOYED.size;
             const files = a.changed_files.length ? `, ${a.changed_files.length} files changed` : '';
             const slowest = a.slow?.length ? ` (${a.slow.slice(0, 3).join(', ')})` : '';
-            return `${n ? `${n} stack${n === 1 ? '' : 's'} deployed` : 'nothing to deploy'}${files}${slowest}`;
+            return `${n ? `${plural(n, 'stack')} deployed` : 'nothing to deploy'}${files}${slowest}`;
           },
         );
         // apply cleans after a deploy only

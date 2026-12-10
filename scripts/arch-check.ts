@@ -55,6 +55,8 @@ export const ENTRIES: Record<string, string[]> = {
 };
 
 const CONSOLE = /\bconsole\.\w+/;
+// a feature or the core writes to the process's streams through platform/io/stdio, never directly
+const STREAM_WRITE = /\bprocess\.std(?:out|err)\.write\b/;
 // code that is backend by what it does: the backend apps and the two packages that serve them
 const BACKEND_PACKAGES = ['packages/platform', 'packages/t3'];
 
@@ -133,15 +135,22 @@ function unmergedFeatures(root: string, app: string): Violation[] {
 
 function consoleCalls(root: string, place: string, file: string): Violation[] {
   const text = readFileSync(join(root, file), 'utf8');
-  if (!text.includes('console.')) return [];
+  const streams = /\/src\/(?:features|core)\//.test(file) && text.includes('process.std');
+  if (!text.includes('console.') && !streams) return [];
   // the transpiler drops the comments, so a word in one is not a call
   const lines = transpilerFor(file).transformSync(text).split('\n');
   const feature = featureOf(file)?.feature ?? '(outside features)';
-  return lines.flatMap((line) =>
-    CONSOLE.test(line)
-      ? [{ place, feature, rule: 'console' as const, file, why: `${line.trim()} (backend logs go through evlog)` }]
-      : [],
-  );
+  return lines.flatMap((line) => {
+    if (CONSOLE.test(line))
+      return [
+        { place, feature, rule: 'console' as const, file, why: `${line.trim()} (backend logs go through evlog)` },
+      ];
+    if (streams && STREAM_WRITE.test(line))
+      return [
+        { place, feature, rule: 'console' as const, file, why: `${line.trim()} (write through platform/io/stdio)` },
+      ];
+    return [];
+  });
 }
 
 const MOCKED = /\b(?:mock\.module|vi\.mock|vi\.doMock|vi\.importActual)\(\s*['"](\.\.\/[^'"]*)['"]/g;

@@ -1,7 +1,7 @@
 // Where the files are: people's uploads (images and PDFs, known by their bytes) kept under <data>/docket/files, and the
 // images of issues imported from Linear, which only load with the board's Linear key: kept in a size-capped cache inside.
-import { createHash } from 'node:crypto';
 import { join } from 'node:path';
+import { sha256Hex } from '@agentlab/platform/utils/hash';
 import type { Cached } from './types.ts';
 
 export const CACHE_MAX = 256 * 1024 * 1024; // bytes of Linear files kept; the oldest go first
@@ -16,7 +16,7 @@ export const uploadMetaPath = (dir: string, id: string): string => join(dir, `${
 
 export const cacheDir = (dir: string): string => join(dir, 'linear');
 
-const cacheName = (url: string): string => createHash('sha256').update(url).digest('hex');
+const cacheName = (url: string): string => sha256Hex(url);
 
 export const cachePath = (dir: string, url: string): string => join(cacheDir(dir), cacheName(url));
 

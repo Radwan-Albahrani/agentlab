@@ -34,7 +34,6 @@ export interface Command {
 }
 
 const WATCH = /^watch\s+(.+?)(?:\s+(?:for\s+)?(\d{1,2}(?:\.\d)?)\s*(?:h|hrs?|hours?))?[.!]?$/i;
-const FULL = /^(?:<?https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+[^\s>]*>?|[\w.-]+\/[\w.-]+#\d+)$/;
 const BARE = /^#(\d+)$/;
 
 // `watch <PR link or owner/repo#N> ... [4h]` in the owner's words, else null (anything else is asked of the
@@ -48,7 +47,7 @@ export function parse(words: string): Command | null {
   for (const t of tokens) {
     const bare = BARE.exec(t)?.[1];
     if (bare && repo) prs.push(`${repo}#${bare}`);
-    else if (FULL.test(t)) prs.push(t);
+    else if (prRef(t)) prs.push(t);
     else return null;
   }
   return { prs, hours: m[2] ? Number(m[2]) : undefined };

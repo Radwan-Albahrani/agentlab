@@ -2,9 +2,11 @@
 // their owner here first); companions' read their files and ask them through the hub's queue; the cluster's call the
 // host API. Docket's routes are the Docket service's own (forwarded in server.ts).
 import { readFileSync } from 'node:fs';
+import { plural } from '@agentlab/core/text-rules';
 import { buttonOf, signApproval } from '@agentlab/platform/auth/approval';
 import { ActInput } from '@agentlab/core/watch';
 import { ModelSettings } from '@agentlab/core/models';
+import { CHANNEL_ID } from '@agentlab/core/names';
 import { KeepaliveSave } from '@agentlab/core/keepalive';
 import * as actions from './actions.ts';
 import type { AgentCompanions } from '@agentlab/core/accounts';
@@ -241,7 +243,7 @@ const POSTS: readonly Route[] = [
   route('POST', `/api/agents/${AGENT}/nudges/all`, OWN(), async (v, m) => {
     const { continued, refused, settled } = await v.hub.agents.post(m[0] ?? '', 'nudgeAll', {});
     if (!continued && !refused.length && !settled.length) throw new Refusal('Nothing is waiting to be nudged.');
-    const chats = (n: number) => `${n} chat${n === 1 ? '' : 's'}`;
+    const chats = (n: number) => plural(n, 'chat');
     const left = settled.length ? ` Left ${chats(settled.length)} alone: settled.` : '';
     if (!continued && !refused.length) return left.trim();
     const said = `Said continue to ${chats(continued)}.`;
@@ -354,7 +356,7 @@ const POSTS: readonly Route[] = [
   route('POST', '/api/channels', 'page.channels', (v, _m, b) => channelAdd(v, b)),
   route(
     'POST',
-    '/api/channels/([a-z][a-z0-9-]{1,40})/(secret|pause|resume|restart|whatsapp-link|remove|attach|detach|move|label)',
+    `/api/channels/(${CHANNEL_ID.source.slice(1, -1)})/(secret|pause|resume|restart|whatsapp-link|remove|attach|detach|move|label)`,
     'page.channels',
     (v, m, b) => channelAct(v, m[0] ?? '', m[1] ?? '', b),
   ),

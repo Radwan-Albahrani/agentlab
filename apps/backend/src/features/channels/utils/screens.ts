@@ -3,6 +3,7 @@
 // admin sees everyone else's app and state only. Adding, removing, attaching and detaching are host jobs (agentctl
 // changes the cluster's channels and applies them); pausing, resuming, restarting and linking WhatsApp ask the service.
 import { adapter, ADAPTERS, isChatApp, sharable } from '@agentlab/core/chat-apps';
+import { labelTaken } from '@agentlab/core/channel-rules';
 import { companions, displayName, person as personOf, type ClusterChannel } from '@agentlab/platform/cluster';
 import {
   ChannelId,
@@ -18,6 +19,7 @@ import type { View } from '@/features/agents/index.ts';
 import { mineChannel, mineCompanion, person } from '@/features/display/index.ts';
 import type { Json } from '@/entry/hub/routes.ts';
 import { linkPhone } from './phone.ts';
+import { channelSlug } from './slug.ts';
 import { Refusal } from '@/core/answer.ts';
 import { isFile } from '@/core/files.ts';
 import { asString as str } from '@agentlab/platform/utils/json';
@@ -146,14 +148,7 @@ export function listensOn(v: View, companion: string): Json[] {
 
 // A new channel's id from its label: unique in the cluster, a channel id's rules.
 export function newId(label: string, app: string, taken: ReadonlySet<string>): string {
-  const slug = label
-    .normalize('NFKD')
-    .replace(/\p{M}/gu, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-  let base = /^[a-z]/.test(slug) ? slug : `${app}-${slug}`.replace(/-+$/, '');
-  base = base.slice(0, 36).replace(/-+$/, '');
+  let base = channelSlug(label, app, 36);
   if (!ChannelId.safeParse(base).success) base = app;
   if (!taken.has(base)) return base;
   for (let n = 2; ; n++) if (!taken.has(`${base}-${n}`)) return `${base}-${n}`;
@@ -173,10 +168,8 @@ async function job(v: View, m: Manage): Promise<void> {
 function checkLabel(v: View, owner: string, label: string, id: string): void {
   if (!ChannelLabel.safeParse(label).success)
     throw new Refusal('Name it with letters, digits and spaces (40 at most).');
-  const taken = v.ctx.cluster.channels.some(
-    (c) => c.owner === owner && c.id !== id && c.label.toLowerCase() === label.toLowerCase(),
-  );
-  if (taken) throw new Refusal(`You have a channel named ${label} already.`);
+  if (labelTaken(v.ctx.cluster.channels, owner, id, label))
+    throw new Refusal(`You have a channel named ${label} already.`);
 }
 
 export async function channelAdd(v: View, b: Json): Promise<string> {

@@ -5,6 +5,7 @@
 import { CallError, type Client } from '@agentlab/core';
 import { watchOver, type ActInput, type watchOwner, type Verdict, type WatchView } from '@agentlab/core/watch';
 import { prRef } from '@agentlab/core/pull-rules';
+import { errorText, minutesAgo } from '@agentlab/core/text-rules';
 
 export type WatchCalls = Pick<Client<typeof watchOwner>, 'list' | 'start' | 'startMany' | 'act'>;
 
@@ -25,7 +26,7 @@ export function hoursOf(word: string | undefined): number | undefined {
 
 const VERDICT: Record<Verdict, string> = { verified: 'verified', partly: 'partly verified', failed: 'didn’t work' };
 
-const ago = (s: number, now: number) => `${Math.max(0, Math.round((now - s) / 60))} min ago`;
+const ago = (s: number, now: number) => minutesAgo(now - s);
 
 export function line(w: WatchView, now: number): string {
   const need = w.need ? ` (${w.need.kind.replace('_', ' ')}${w.need.server ? `: ${w.need.server}` : ''})` : '';
@@ -66,7 +67,7 @@ export const BY = 'the owner in T3';
 export function failure(error: unknown): string {
   if (error instanceof CallError && error.status === 0)
     return `the Accounts app does not answer (${error.message}); its log is ~/logs/accounts.log`;
-  return error instanceof Error ? error.message : String(error);
+  return errorText(error);
 }
 
 // What `watch <args>` prints; throws with what went wrong.

@@ -1,7 +1,8 @@
 // What Docket's words mean wherever they are used: the Docket service (which stores them), an agent (which works
 // issues and runs the pipeline) and the hub (which shows them).
 import { z } from 'zod';
-import { BOARD_ROLES, HANDLE, STATUS_TYPES } from './docket-rules.ts';
+import { BOARD_ROLES, HANDLE, STATUS_ROLES, STATUS_TYPES } from './docket-rules.ts';
+import { ID } from './names.ts';
 
 export {
   actorKey,
@@ -11,6 +12,7 @@ export {
   deriveHandle,
   HANDLE,
   HANDLE_RULE,
+  handleOf,
   HEX_COLOR,
   IDENTIFIER,
   identifierOf,
@@ -18,6 +20,10 @@ export {
   localHandle,
   priorityRank,
   roleAtLeast,
+  ROLE_TYPE,
+  STATUS_ROLES,
+  statusListProblem,
+  type StatusProblem,
   STATUS_TYPES,
   TYPED_IDENTIFIER,
 } from './docket-rules.ts';
@@ -30,21 +36,11 @@ export type BoardKind = z.infer<typeof BoardKind>;
 export const BoardRole = z.enum(BOARD_ROLES);
 export type BoardRole = z.infer<typeof BoardRole>;
 
-// Every status of a board plays one of these roles; the pipeline moves issues by role, never by a status's name.
-export const STATUS_ROLES = ['backlog', 'ready', 'working', 'review', 'done', 'canceled'] as const;
 export const StatusRole = z.enum(STATUS_ROLES);
 export type StatusRole = z.infer<typeof StatusRole>;
 
 export const StatusType = z.enum(STATUS_TYPES);
 export type StatusType = z.infer<typeof StatusType>;
-export const ROLE_TYPE: Record<StatusRole, StatusType> = {
-  backlog: 'backlog',
-  ready: 'unstarted',
-  working: 'started',
-  review: 'started',
-  done: 'completed',
-  canceled: 'canceled',
-};
 
 export const PRIORITIES = [0, 1, 2, 3, 4] as const; // Linear's: 0 none, 1 urgent, 2 high, 3 medium, 4 low
 export const Priority = z.literal(PRIORITIES);
@@ -234,9 +230,8 @@ export const Ask = z.enum(ASKS);
 export type Ask = z.infer<typeof Ask>;
 export const UNDO_MS = 6000; // a merge's yes waits this long for an Undo
 
-export const AGENT_ID = /^[a-z][a-z0-9-]{0,30}$/;
 const Email = z.string().trim().toLowerCase().pipe(z.email());
-const AgentId = z.string().regex(AGENT_ID);
+const AgentId = z.string().regex(ID);
 const Handle = z.string().regex(HANDLE);
 
 // Who did something: a person (from the gate's proof, through the hub) or an agent (from its link, which the Docket

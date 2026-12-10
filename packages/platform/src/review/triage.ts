@@ -6,6 +6,7 @@
 // the brief's escalations), and only the deep tier can ask the top model, for advice. The ladder always ends in a plan.
 // Tiers are positions among the provider's models, not model names.
 import { effortOfStored, EFFORTS, tierOfStored, TIERS, type Effort, type Tier } from '@agentlab/core/models';
+import { capitalize } from '@agentlab/core/text-rules';
 import { Effect } from 'effect';
 import { z } from 'zod';
 
@@ -306,7 +307,7 @@ export async function ladder(f: Facts, ask: Ask, diff: () => Promise<string | nu
 }
 
 export function name(m: Model): string {
-  return m.charAt(0).toUpperCase() + m.slice(1);
+  return capitalize(m);
 }
 
 const shown = (p: Pick): string => `${name(p.model)}/${p.effort}`;

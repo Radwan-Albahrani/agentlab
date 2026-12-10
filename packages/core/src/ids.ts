@@ -15,9 +15,11 @@ export type ThreadId = z.infer<typeof ThreadId>;
 export const AgentId = z.string().regex(ID).brand<'AgentId'>();
 export type AgentId = z.infer<typeof AgentId>;
 // the cluster-unique companion name; its handle, bot name and container name are its columns, never keys elsewhere
-export const CompanionId = z.string().regex(COMPANION_NAME).brand<'CompanionId'>();
+export const CompanionName = z.string().regex(COMPANION_NAME); // unbranded, for the wire shapes
+export const CompanionId = CompanionName.brand<'CompanionId'>();
 export type CompanionId = z.infer<typeof CompanionId>;
-export const ChannelId = z.string().regex(CHANNEL_ID).brand<'ChannelId'>();
+export const ChannelIdText = z.string().regex(CHANNEL_ID); // unbranded, for the wire shapes
+export const ChannelId = ChannelIdText.brand<'ChannelId'>();
 export type ChannelId = z.infer<typeof ChannelId>;
 // a person: their email, lower-cased
 export const PersonId = z.string().regex(EMAIL).toLowerCase().brand<'PersonId'>();

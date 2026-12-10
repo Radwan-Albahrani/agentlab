@@ -1,5 +1,5 @@
 // list_issues and list_my_issues: the issues the agent sees, filtered like Linear, ordered and paged.
-import { priorityRank } from '@agentlab/core/docket-model';
+import { handleOf, priorityRank } from '@agentlab/core/docket-model';
 import { DocketError, type Ctx } from '@/entry/docket/ctx.ts';
 import { boardOf } from '@/entry/docket/legacy/boards.ts';
 import { assignedTo, type AgentWho } from '@/features/boards/index.ts';
@@ -24,7 +24,7 @@ function sinceOf(ctx: Ctx, text: string): number {
 }
 
 function assigneeFilter(ctx: Ctx, who: AgentWho, raw: string): (i: IssueRow) => boolean {
-  const ref = raw.trim().replace(/^@/, '').toLowerCase();
+  const ref = handleOf(raw);
   if (ref === 'me') return (i) => assignedTo(i, who.agent);
   if (ref === 'none' || ref === '') return (i) => !i.assignee && !i.linearAssignee;
   if (ref === 'agents') return (i) => i.assignee?.kind === 'agent';

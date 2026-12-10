@@ -1,5 +1,6 @@
 // cluster.json as the hub reads it: where an agent's Accounts app is, links to agents, the chat apps of companions, sizes.
 import { ADAPTERS, isChatApp, type ChatApp } from '@agentlab/core/chat-apps';
+import { sizeOf } from '@agentlab/core/size-rules';
 import { agents, shortened, type ClusterJson } from '@agentlab/platform/cluster';
 import { urlQuote as quote } from '@agentlab/platform/utils/quote';
 import { KEYS_DIR } from '@agentlab/core/accounts';
@@ -122,17 +123,7 @@ export function fixedOwner(c: ClusterJson): string {
   return anyPublished(c) && people.length === 1 ? (people[0] ?? '') : '';
 }
 
-// '96g' / '512m' / '1t' -> MB; undefined when unreadable.
-export function sizeMb(text: unknown): number | undefined {
-  const m = /^\s*(\d+(?:\.\d+)?)\s*([kmgt]?)i?b?\s*$/.exec(
-    (typeof text === 'string' || typeof text === 'number' ? String(text) : '').toLowerCase(),
-  );
-  if (!m) return undefined;
-  const unit: Record<string, number> = { k: 1 / 1024, '': 1 / 2 ** 20, m: 1, g: 1024, t: 2 ** 20 };
-  return Math.trunc(Number(m[1]) * (unit[m[2] ?? ''] ?? 0));
-}
-
 // Memory for all agents together (agentlab.slice MemoryMax).
 export function poolMb(c: ClusterJson): number {
-  return sizeMb(c.limits.total_memory) ?? 0;
+  return Math.trunc((sizeOf(c.limits.total_memory) ?? 0) / 2 ** 20);
 }

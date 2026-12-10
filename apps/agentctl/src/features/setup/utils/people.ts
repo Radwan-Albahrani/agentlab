@@ -1,5 +1,7 @@
 // The people and agent names setup reads: emails with a count, names of agents.
+import { agentIdFromEmail } from '@agentlab/core/name-rules';
 import { EMAIL, ID, RESERVED } from '@agentlab/core/names';
+import { emailKey } from '@agentlab/core/person-rules';
 import { Failed } from '@/core/errors.ts';
 
 const repr = (s: string): string => `'${s}'`;
@@ -13,7 +15,7 @@ export const parsePeople = (text: string): [string, number][] => {
     const [email, n] = at < 0 ? [part, ''] : [part.slice(0, at), part.slice(at + 1)];
     if (!EMAIL.test(email)) throw new Failed(`${repr(email)} is not an email address`);
     if (n && !/^\d+$/.test(n)) throw new Failed(`${repr(part)}: the number of agents must be a whole number`);
-    out.push([email.toLowerCase(), Number(n || 1)]);
+    out.push([emailKey(email), Number(n || 1)]);
   }
   return out;
 };
@@ -24,13 +26,7 @@ export const agentIds = (people: [string, number][], given?: string[]): [string,
   const out: [string, string][] = [];
   const used = new Set<string>();
   for (const [email, count] of people) {
-    let base =
-      (email.split('@')[0] ?? '')
-        .toLowerCase()
-        .replace(/[^a-z0-9-]+/g, '-')
-        .replace(/^-+|-+$/g, '')
-        .slice(0, 24) || 'agent';
-    if (!/^[a-z]/.test(base)) base = `a-${base}`;
+    const base = agentIdFromEmail(email);
     for (let i = 0; i < count; i++) {
       let id = i === 0 ? base : `${base}-${i + 1}`;
       while (used.has(id) || RESERVED.has(id)) id += '-x';

@@ -1,6 +1,7 @@
 // What the senders have already sent or seen, kept so a restart neither repeats a push nor starts from nothing: the
 // cases waiting at the last look (web push), each agent's watermarks and each chat's last ping (phone pings), and the
 // homelab notices sent. Senders count in seconds; hub.db keeps ms.
+import { emailKey } from '@agentlab/core/person-rules';
 import { Context, Effect, Layer } from 'effect';
 import { HubBase } from '@/core/base.ts';
 import { PushSentRepository } from './sent.repository.ts';
@@ -36,8 +37,8 @@ export class PushSentService extends Context.Service<
     const { now } = yield* HubBase;
     const repo = yield* PushSentRepository;
     return {
-      webPushSeen: (email) => repo.keys(`${WEB_PUSH}${email.toLowerCase()}`),
-      setWebPushSeen: (email, cases) => repo.replace(`${WEB_PUSH}${email.toLowerCase()}`, cases, now()),
+      webPushSeen: (email) => repo.keys(`${WEB_PUSH}${emailKey(email)}`),
+      setWebPushSeen: (email, cases) => repo.replace(`${WEB_PUSH}${emailKey(email)}`, cases, now()),
       pingMark: (agent, nowS) =>
         Effect.gen(function* marking() {
           const runs = yield* repo.at(RUNS, agent);

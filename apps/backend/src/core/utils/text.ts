@@ -1,4 +1,6 @@
 // Markdown and chat text made into short notification text.
+import { oneLine } from '@agentlab/core/text-rules';
+
 export const FULL = 1500; // characters of detail kept
 
 function cut(t: string, limit: number): string {
@@ -23,11 +25,11 @@ export function plain(text: string | null | undefined, limit = FULL): string {
 }
 
 export function short(text: string | null | undefined, limit = 120): string {
-  return cut((text ?? '').replace(/\s+/g, ' ').trim(), limit);
+  return cut(oneLine(text ?? ''), limit);
 }
 
 export function firstSentence(text: string | null | undefined): string {
-  const t = (text ?? '').replace(/\s+/g, ' ').trim();
+  const t = oneLine(text ?? '');
   const m = /^(.+?[.!?])(\s|$)/.exec(t);
   return short(m ? m[1] : t);
 }
@@ -40,9 +42,4 @@ export function lastQuestion(text: string | null | undefined): string {
 
 export function endsWithQuestion(text: string | null | undefined): boolean {
   return (text ?? '').replace(/[\s*_`)]+$/, '').endsWith('?');
-}
-
-// Text as one line: trimmed, with each run of white space made one space.
-export function oneLine(text: string): string {
-  return text.trim().replace(/\s+/g, ' ');
 }

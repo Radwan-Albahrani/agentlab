@@ -11,6 +11,7 @@ import {
   type Resumable,
   type StatusRole,
 } from '@agentlab/core/docket-model';
+import { oneLine } from '@agentlab/core/text-rules';
 import { inArray } from 'drizzle-orm';
 import { DocketError, type Ctx } from '@/entry/docket/ctx.ts';
 import { ownerOf } from '@/entry/docket/legacy/boards.ts';
@@ -144,7 +145,7 @@ export async function decide(
   yes: boolean,
   text: string,
 ): Promise<string> {
-  const words = text.trim().replace(/\s+/g, ' ');
+  const words = oneLine(text);
   const by = `person:${who.email}`;
   if (issue.start?.state === 'ask' && issue.assignee?.kind === 'agent') {
     mustOwn(ctx, who, issue.assignee.agent);

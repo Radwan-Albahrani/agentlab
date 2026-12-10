@@ -15,7 +15,6 @@
 // (anyone sharing a server with the bot can write to it: PUBLIC_BOT, so the core refuses strangers once each).
 // Persisted (the companion store, `dc:` rows): the people seen, the stored values of long button ids, and which
 // channel holds a message sent into a thread (so an edit after a restart finds it).
-import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { adapter, qualify, rawId } from '@agentlab/core/chat-apps';
@@ -26,7 +25,7 @@ import { fetched } from '../../io/http.ts';
 import { pause } from '../../io/time.ts';
 import { DiscordError, DiscordJs, type Call, type Link, type Packet } from './link.ts';
 import * as background from '../later.ts';
-import { EMOJI, cap, freeName, head, emoji as shortcodes } from '../text.ts';
+import { EMOJI, buttonData, cap, freeName, head, emoji as shortcodes } from '../text.ts';
 import { asRecord as rec, asRecords as arr, asScalarString as str } from '../../utils/json.ts';
 import { say } from '../when.ts';
 import * as fmt from './format.ts';
@@ -784,14 +783,7 @@ export class DiscordTransport implements Transport {
   // custom_id (max 100 characters): 'action|value', or '#id' for a stored (action, value) when it doesn't fit.
   data(action: string, value: unknown): string {
     const val = str(value);
-    const raw = `${action}|${val}`;
-    if (raw.length <= CUSTOM_ID && !raw.startsWith('#')) return raw;
-    const key = `#${createHash('sha256').update(raw).digest('base64url').slice(0, 11)}`;
-    this.values.delete(key);
-    this.values.set(key, [action, val]);
-    cap(this.values, this.limits.valuesMax);
-    this.dirty.add('values');
-    return key;
+    return buttonData(this.values, this.dirty, this.limits.valuesMax, action, val, (raw) => raw.length <= CUSTOM_ID);
   }
 
   // [action, value], or null for a stored value that is gone.

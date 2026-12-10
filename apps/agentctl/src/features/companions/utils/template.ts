@@ -69,8 +69,6 @@ export const statePath = (cfg: Cluster): string => join(cfg.data, 'rendered', 'c
 // The record agentctl kept in state/ before the hub read it from rendered/.
 export const oldStatePath = (cfg: Cluster): string => join(cfg.data, 'state', 'companions-template.json');
 
-export const short = (sha: string): string => sha.slice(0, 7);
-
 // The seconds of a step as a line shows them.
 export const took = (s: number): string => `${s.toFixed(1)}s`;
 

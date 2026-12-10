@@ -1,5 +1,6 @@
 // Public button polls the companion runs in a channel; state.polls[id].votes: user -> chosen option indexes.
 import { randomBytes } from 'node:crypto';
+import { plural } from '@agentlab/core/text-rules';
 import type { PollRow } from '@agentlab/platform/companion';
 import { chat } from '@/features/channels/index.ts';
 import { COMP, log } from '@/core/companion-config.ts';
@@ -88,7 +89,7 @@ export function parts(poll: Poll): [string, Row[], string, Button[]] {
     const c = n[i] ?? 0;
     const voted = c ? who(poll, i) : [];
     return [
-      `**${o}**  \`${'█'.repeat(Math.round((BAR * c) / top)) || '·'}\` ${c} vote${c !== 1 ? 's' : ''}`,
+      `**${o}**  \`${'█'.repeat(Math.round((BAR * c) / top)) || '·'}\` ${plural(c, 'vote')}`,
       voted.map((u): [string, string] => [chat.name(u), chat.avatar(u)]),
       voted.map((u) => voter(poll, u)).join(', '),
     ];
@@ -308,7 +309,7 @@ export function result(poll: Poll): string {
     head = `:handshake: A tie between ${winners.map((w) => `**${w}**`).join(' and ')}, ${best} votes each.`;
   else if (poll.multiple)
     head = `:trophy: **${winners[0] ?? ''}** wins: ${best} of the ${people(voted)} who voted picked it.`;
-  else head = `:trophy: **${winners[0] ?? ''}** wins with ${best} of ${voted} vote${voted !== 1 ? 's' : ''}.`;
+  else head = `:trophy: **${winners[0] ?? ''}** wins with ${best} of ${plural(voted, 'vote')}.`;
   const rows = poll.options.map((o, i) => [i, o, n[i] ?? 0] as const).sort((a, b) => b[2] - a[2]);
   const table = rows
     .map(

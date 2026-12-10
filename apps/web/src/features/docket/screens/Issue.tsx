@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useParams } from 'react-router';
 import { ApiError } from '@/shared/api/client';
+import { errorText } from '@agentlab/core/text-rules';
 import {
   useDocketAct,
   useDocketBoard,
@@ -734,7 +735,7 @@ export function Decision({ card, d, act }: { card: DocketCard; d: DocketBoard; a
           });
       },
       (e: unknown) => {
-        setError(e instanceof Error ? e.message : String(e));
+        setError(errorText(e));
         setState('failed');
       },
     );
@@ -1229,7 +1230,7 @@ function useComments(act: DocketAct, card: DocketCard, d: DocketBoard) {
       return !!reply;
     } catch (e) {
       const offer = e instanceof ApiError ? e.offer : undefined;
-      const why = e instanceof Error ? e.message : String(e);
+      const why = errorText(e);
       say(
         why,
         offer

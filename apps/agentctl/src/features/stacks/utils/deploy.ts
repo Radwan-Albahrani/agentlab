@@ -1,7 +1,7 @@
 // Networks and stack deploys (plain Compose or Coolify): where a stack lives, what a deploy is told by and why one
 // happens. Running them is deploy.service.ts.
-import { createHash } from 'node:crypto';
 import { join } from 'node:path';
+import { sha256Hex } from '@agentlab/platform/utils/hash';
 import type { AgentCfg, Cluster } from '@/core/config.ts';
 import type { StackKind } from './coolify.ts';
 import * as render from './render.ts';
@@ -29,18 +29,13 @@ export function composeFile(cfg: Cluster, stack: string): string {
   return join(stackFolder(cfg, stack), 'docker-compose.yml');
 }
 
-// A rendered file's digest, which a deploy leaves beside it (.deployed).
-export function digest(text: string): string {
-  return createHash('sha256').update(text).digest('hex');
-}
-
 export function marker(cfg: Cluster, stack: string): string {
   return join(stackFolder(cfg, stack), '.deployed');
 }
 
 // Whether the text differs from the digest a deploy left (`seen`: its file's content, undefined when there is none).
 export function changedFrom(seen: string | undefined, text: string): boolean {
-  return seen === undefined || seen.trim() !== digest(text);
+  return seen === undefined || seen.trim() !== sha256Hex(text);
 }
 
 // [network, bridge interface, subnet]: the edge's, Docket's, the published hub port's and one per agent.

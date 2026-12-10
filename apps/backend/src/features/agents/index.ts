@@ -32,7 +32,6 @@ export {
   links,
   poolMb,
   requestHost,
-  sizeMb,
   type Links,
 } from './utils/cluster.ts';
 export { accountsPage, agent, agentCard, agents, poolMemory, withState } from './utils/screens.ts';

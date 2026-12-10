@@ -8,11 +8,11 @@
 // run that leaves anything of its own in `git status` fails.
 // A job never fails: what went wrong in a repository is kept with it (the Sign-ins page's rows, and one count in the
 // agent's summary for the hub's Needs you), and a missing or broken program pauses every build until the setup changes.
-import { createHash } from 'node:crypto';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import type { CodeIndexHealth } from '@agentlab/core/accounts';
 import type { Queue } from 'bullmq';
 import { add, obliterateAll } from '@agentlab/platform/queue';
+import { sha256Hex } from '@agentlab/platform/utils/hash';
 import { readNow } from '@agentlab/t3';
 import { epoch } from '@agentlab/t3/db';
 import { projectsEnded } from '@agentlab/t3/db/chats';
@@ -23,6 +23,7 @@ import { readJsonLoose } from '@agentlab/platform/files';
 import { fileText, folderNames, pathExists, removeTree, writeText } from '@/core/files.ts';
 import { codeIndex, codeIndexNightly } from './defs.ts';
 import { errorText, plural } from '@agentlab/platform/utils/text';
+import { capitalize } from '@agentlab/core/text-rules';
 import { short } from '@/core/utils/text.ts';
 
 export const DEBOUNCE_S = 600; // a repository is updated at most this often after chat turns
@@ -168,7 +169,7 @@ export async function fingerprint(ctx: Ctx, repo: string): Promise<string | null
   const head = (await git(ctx, repo, 'rev-parse', '--verify', '--quiet', 'HEAD')) ?? '';
   const changed = await git(ctx, repo, 'status', '--porcelain=v1', '-z');
   if (changed === null) return null;
-  return createHash('sha256').update(head).update('\0').update(changed).digest('hex').slice(0, 16);
+  return sha256Hex(`${head}\0${changed}`, 16);
 }
 
 // `git status` paths (untracked ones in full, ignored ones left out).
@@ -301,7 +302,7 @@ export async function due(ctx: Ctx, nightly = false): Promise<IndexData[]> {
 }
 
 export function dedupeId(repo: string): string {
-  return `index-${createHash('sha256').update(repo).digest('hex').slice(0, 16)}`;
+  return `index-${sha256Hex(repo, 16)}`;
 }
 
 export async function enqueue(queue: Queue, list: readonly IndexData[]): Promise<void> {
@@ -356,7 +357,7 @@ export async function status(ctx: Ctx, queue: Queue | undefined): Promise<Status
   if (!on(ctx))
     return { on: false, detail: 'Chats find their way around repositories by reading files.', notIndexed: [] };
   const why = await paused(ctx);
-  if (why) return { on: true, detail: 'Indexing is paused', paused: `${capital(why)}. ${FIX}`, notIndexed: [] };
+  if (why) return { on: true, detail: 'Indexing is paused', paused: `${capitalize(why)}. ${FIX}`, notIndexed: [] };
   const all = current(ctx).toSorted(([a], [b]) => nameOf(a).localeCompare(nameOf(b)));
   const notIndexed = all.flatMap(([repo, s]) => (s.ok ? [] : [{ name: nameOf(repo), why: whyNot(s) }]));
   const [job] = queue ? await queue.getActive(0, 0) : [];
@@ -413,10 +414,6 @@ export function pausedLine(why: string): string {
   if (why.startsWith('the code index (') && why.endsWith(' does not start'))
     return 'the code index does not start; agentctl update reinstalls it';
   return `${why.replace(/ at \/\S+/g, '').slice(0, 80)}; agentctl doctor says how to fix it`;
-}
-
-function capital(text: string): string {
-  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 function nameOf(repo: string): string {

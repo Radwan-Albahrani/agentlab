@@ -11,6 +11,7 @@ import type {
 } from '@agentlab/core/hub-companions';
 import type { ChatAppId } from '@agentlab/core/hub-parts';
 import { CHAT_APPS, chatApp } from '@/shared/utils/companion';
+import { capitalize } from '@/shared/utils/format';
 
 // The Routing tab's words. A rule reads as a sentence of tokens: "When [someone else] asks for [a task] [in Slack]
 // [about anything] [in any folder], then [send its notices] to [Telegram]". Each token is one part of policy.Match or
@@ -169,8 +170,6 @@ export function exampleOf(m: Match, home: ChatAppId): Record<string, unknown> {
   };
 }
 
-const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-
 /** "Telegram", or "where it started (Slack)". */
 export const whereText = (w: Where) => (w.origin ? `where it started (${appName(w.to)})` : appName(w.to));
 
@@ -208,7 +207,7 @@ export function verdict(
   if (decider !== self) {
     const other = ruleRef(rules, decider);
     return other
-      ? { tone: 'warn', text: `${cap(other)} comes first, so this one never applies. Move it higher.` }
+      ? { tone: 'warn', text: `${capitalize(other)} comes first, so this one never applies. Move it higher.` }
       : { tone: 'warn', text: 'This doesn’t apply to work like this.' };
   }
   const a = rule.action;

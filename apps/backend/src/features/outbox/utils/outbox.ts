@@ -21,6 +21,7 @@
 //   {"type": "fetch", "file": "<id or link>"}              a file found by search or history into the outbox folder
 // review.json is a PR review's own hand-over (features/reviews).
 import { basename, join } from 'node:path';
+import { handleOf } from '@agentlab/core/docket-rules';
 import { handle } from '@agentlab/platform/queue';
 import { isRecord, pyStr as str } from '@agentlab/platform/utils/json';
 import type { Job } from 'bullmq';
@@ -84,7 +85,7 @@ export function resolve(task: Task, to: unknown): [string, string, string] {
   let t = str(to).trim();
   if (!t && p.kind === 'owner') t = 'thread'; // the owner's own task: its thread is where the reply goes anyway
   if (!t) return ['', '', `${gate.TO_HELP}; it is required`];
-  const low = t.replace(/^@+/, '').toLowerCase();
+  const low = handleOf(t);
   if (low === 'owner' || low === chat.name(owner()).toLowerCase()) return ['owner', chat.name(owner()), ''];
   if (p.kind === 'colleague' && (low === 'colleague' || low === chat.name(p.user).toLowerCase())) {
     return ['colleague', chat.name(p.user), ''];

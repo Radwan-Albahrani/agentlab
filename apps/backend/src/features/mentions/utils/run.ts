@@ -8,6 +8,7 @@
 // tools. A later mention of the same companion in the same thread goes on in the same chat. The run's states are its
 // machine's (machine.ts), kept on its row; this file holds what the job reads and writes, as plain values.
 import { join } from 'node:path';
+import { emailKey } from '@agentlab/core/person-rules';
 import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
 import { toMs } from '@agentlab/platform/utils/time';
 import { freshMention, mentionState, restoreMention, type MentionSnapshot } from '@/features/mentions/machine.ts';
@@ -90,8 +91,8 @@ export function followup(m: Mention, file: string): string {
 
 // Only the owner's words start this agent's companions: a mention someone else wrote never runs here.
 export function fromOwner(owner: string, by: Mention['comment']['by']): boolean {
-  const own = owner.trim().toLowerCase();
-  return by.kind === 'person' && own !== '' && by.email.toLowerCase() === own;
+  const own = emailKey(owner);
+  return by.kind === 'person' && own !== '' && emailKey(by.email) === own;
 }
 
 // Docket's id of the issue, which never changes (its identifier changes when Linear renames it or it moves board); an

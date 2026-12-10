@@ -1,6 +1,6 @@
 // The issue tools: find and read an issue, create and change one, relate and link it, move it, start work on it. Each is
 // a thin wrapper over the issues service's functions people's routes use, scoped to the calling agent.
-import type { Assignee } from '@agentlab/core/docket-model';
+import { handleOf, type Assignee } from '@agentlab/core/docket-model';
 import { Context, Effect, Layer } from 'effect';
 import { z } from 'zod';
 import { DocketError } from '@/entry/docket/ctx.ts';
@@ -259,7 +259,7 @@ const issueTools: Record<string, Def> = {
         if (open.length) {
           throw new DocketError(`It waits on ${open.join(', ')}: it starts once those are closed, not before.`);
         }
-        const as = str(args, 'as').replace(/^@/, '').toLowerCase();
+        const as = handleOf(str(args, 'as'));
         if (as && !ctx.companions.companionsOf([who.agent]).some((c) => c.handle === as))
           throw new DocketError(`You have no companion @${as}.`);
         const assignee: Assignee = as

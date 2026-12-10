@@ -14,6 +14,9 @@
     "./theme": "./src/theme.ts",
     "./WindowRows": "./src/WindowRows.tsx"
   },
+  "dependencies": {
+    "@agentlab/core": "workspace:*"
+  },
   "peerDependencies": {
     "@stylexjs/stylex": "*",
     "@tanstack/react-virtual": "*",

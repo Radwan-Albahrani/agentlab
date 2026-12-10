@@ -1,6 +1,6 @@
 // A board's statuses: the ones a new board starts with, and what a set of them must hold to be saved.
-import { ROLE_TYPE, STATUS_ROLES, type StatusRole, type StatusType } from '@agentlab/core/docket-model';
-import { oneLine } from '@/core/utils/text.ts';
+import { statusListProblem, type StatusRole, type StatusType } from '@agentlab/core/docket-model';
+import { oneLine } from '@agentlab/core/text-rules';
 
 // Linear's default workflow colours.
 export const DEFAULT_STATUSES: { name: string; type: StatusType; color: string; role: StatusRole }[] = [
@@ -37,15 +37,18 @@ export function tidyStatuses(rows: StatusInput[]): StatusInput[] {
 
 // What is wrong with the statuses, if anything: names unique, each role exactly once and on a status of its type.
 export function statusProblem(rows: StatusInput[]): string | undefined {
-  for (const s of rows) {
-    if (!s.name) return 'Every status needs a name.';
-    if (s.role && ROLE_TYPE[s.role] !== s.type) {
-      return `${s.name}: a ${s.type} status can’t be where ${ROLE_WORD[s.role]}.`;
-    }
+  const p = statusListProblem(rows);
+  if (!p) return undefined;
+  switch (p.kind) {
+    case 'unnamed':
+      return 'Every status needs a name.';
+    case 'color':
+      return `${p.name}: the colour must be a #rrggbb value.`;
+    case 'role-type':
+      return `${p.name}: a ${p.type} status can’t be where ${ROLE_WORD[p.role]}.`;
+    case 'duplicate':
+      return 'Two statuses share a name.';
+    case 'role-count':
+      return `One status must be where ${ROLE_WORD[p.role]}.`;
   }
-  if (new Set(rows.map((s) => s.name.toLowerCase())).size !== rows.length) return 'Two statuses share a name.';
-  for (const role of STATUS_ROLES) {
-    if (rows.filter((s) => s.role === role).length !== 1) return `One status must be where ${ROLE_WORD[role]}.`;
-  }
-  return undefined;
 }

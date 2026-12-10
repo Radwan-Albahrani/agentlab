@@ -1,7 +1,7 @@
 // The fields of an issue that are checked by their value alone (the others, an assignee, a parent and a project, by what
 // is on the board), and how a field's value reads as one line of the history.
 import { ESTIMATES, PRIORITIES, type Actor, type EstimateScale } from '@agentlab/core/docket-model';
-import { oneLine } from '@/core/utils/text.ts';
+import { oneLine } from '@agentlab/core/text-rules';
 import type { Field } from './types.ts';
 
 export const FIELDS: Field[] = [

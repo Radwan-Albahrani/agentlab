@@ -3,6 +3,7 @@
 import { writeFileAtomicEffect } from '@agentlab/platform/files';
 import { mkdir, rm } from '@agentlab/platform/files/fs';
 import { request } from '@agentlab/platform/io/http';
+import { sha256Hex } from '@agentlab/platform/utils/hash';
 import { errorText } from '@agentlab/platform/utils/text';
 import { Context, Effect, Layer } from 'effect';
 import { existsSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
@@ -10,7 +11,7 @@ import { join } from 'node:path';
 import { Programs } from '@/core/programs.ts';
 import { binDir } from '@/core/utils/paths.ts';
 import { TunnelFailed } from './errors.ts';
-import { assetFor, CLOUDFLARED_VERSION, cloudflaredPath, outdated, releaseBase, sha256 } from './utils/cloudflared.ts';
+import { assetFor, CLOUDFLARED_VERSION, cloudflaredPath, outdated, releaseBase } from './utils/cloudflared.ts';
 
 export class TunnelCloudflaredService extends Context.Service<
   TunnelCloudflaredService,
@@ -63,7 +64,7 @@ export class TunnelCloudflaredService extends Context.Service<
             try: async () => new Uint8Array(await res.arrayBuffer()),
             catch: (error) => failed(errorText(error)),
           });
-          if (sha256(bytes) !== asset.sha256)
+          if (sha256Hex(bytes) !== asset.sha256)
             return yield* failed("the cloudflared download's checksum doesn't match the pinned one: not using it");
           yield* mkdir(dir, { recursive: true, mode: 0o700 }).pipe(Effect.mapError(files));
           const program = asset.file.endsWith('.tgz') ? yield* unpacked(dir, asset.file, bytes) : bytes;

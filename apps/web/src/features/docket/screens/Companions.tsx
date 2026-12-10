@@ -4,10 +4,10 @@ import { useState } from 'react';
 import { useAgentCompanions, useCompanionAct, useDocketTools, type CompanionAct } from '@/features/docket/api/docket';
 import type { AgentCompanion, AgentCompanions } from '@agentlab/core/accounts';
 import type { Board as DocketBoard } from '@agentlab/core/docket';
+import { deriveHandle, handleOf } from '@agentlab/core/docket-rules';
 import { chatApp } from '@/shared/utils/companion';
 import {
   blankPersona,
-  deriveHandle,
   handleProblem,
   PALETTE,
   PERSONA_TEMPLATES,
@@ -319,7 +319,7 @@ export function PersonaForm({
               value={f.handle}
               onChange={(e) => {
                 setOwnHandle(true);
-                set({ handle: e.target.value.replace(/^@/, '').toLowerCase() });
+                set({ handle: handleOf(e.target.value) });
               }}
             />
           }
