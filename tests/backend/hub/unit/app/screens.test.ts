@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { diskOf, summarize } from '@agentlab/core/storage';
 import { addT3 } from '#tests/backend/support/hub/t3db.ts';
-import { agentState, containerNames, domainOf } from '#backend/src/hub/domains.ts';
+import { agentState, containerNames, domainOf } from '#backend/src/utils/stacks.ts';
 import { displaySettings } from '#backend/src/features/display/index.ts';
 import { agent, agents, links, requestHost } from '#backend/src/features/agents/index.ts';
 import { secretNeeds } from '#backend/src/features/inbox/index.ts';
@@ -15,16 +15,10 @@ import { notifications } from '#backend/src/features/push/index.ts';
 import { secrets } from '#backend/src/features/secrets/index.ts';
 import { activity, changes, nav, now, overview, search } from '#backend/src/features/overview/index.ts';
 import { askedIn, companionPage, health, outcome } from '#backend/src/features/companions/utils/screens.ts';
-import {
-  biggest,
-  cleanup,
-  config,
-  configs,
-  manage,
-  reconcile,
-  services,
-  storage,
-} from '#backend/src/hub/screens/system.ts';
+import { manage } from '#backend/src/features/deploys/utils/page.ts';
+import { config, configs, services } from '#backend/src/features/stacks/utils/screens.ts';
+import { biggest, reconcile, storage } from '#backend/src/features/storage/utils/screens.ts';
+import { cleanup } from '#backend/src/hub/screens/system.ts';
 import { buildServer } from '#backend/src/hub/server.ts';
 import type { AppLink } from '#backend/src/features/companions/utils/view.ts';
 import { buildId } from '#backend/src/entry/hub/hub.ts';

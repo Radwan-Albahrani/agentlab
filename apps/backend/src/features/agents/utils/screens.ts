@@ -2,7 +2,7 @@
 // out-of-scope things are left out here, never sent to the browser.
 import { agents as agentsOf, isHostAgent, ownerOf } from '@agentlab/platform/cluster';
 import { mine, shown, shownProfiles, type Ctx } from '@/features/display/index.ts';
-import { byStack, domainOf, healthy, stackRow, type AgentState, type StackRow } from '@/hub/domains.ts';
+import { byStack, domainOf, healthy, stackRow, type AgentState, type StackRow } from '@/utils/stacks.ts';
 import type { Companion } from '@/features/companions/index.ts';
 import { waiting } from '@/features/inbox/index.ts';
 import type { Summary } from '@/features/agents/client.ts';

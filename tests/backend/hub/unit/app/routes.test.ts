@@ -8,9 +8,10 @@ import type { Nudge } from '@agentlab/core/accounts';
 import { readApproval } from '@agentlab/platform/auth/approval';
 import type { Payload } from '@agentlab/t3/db';
 import * as actions from '#backend/src/hub/actions.ts';
+import * as deploys from '#backend/src/features/deploys/utils/actions.ts';
 import { addT3 } from '#tests/backend/support/hub/t3db.ts';
 import { overview } from '#backend/src/features/overview/index.ts';
-import { accessSetup } from '#backend/src/hub/screens/system.ts';
+import { accessSetup } from '#backend/src/features/deploys/index.ts';
 import {
   editCluster,
   get,
@@ -41,7 +42,7 @@ beforeEach(() => {
 const local = (): ReturnType<typeof viewAs> => viewAs(t);
 const act = (name: string, what: string, b: Json = {}): Promise<string> =>
   actions.companion(t.hub, local().ctx, name, what, b);
-const manage = (what: string, b: Json): Promise<string> => actions.manage(t.hub, local().ctx, what, b);
+const manage = (what: string, b: Json): Promise<string> => deploys.manage(t.hub, local().ctx, what, b);
 
 function said(a: Answer): unknown {
   const body = a.json as { message?: unknown; error?: unknown };
@@ -248,9 +249,9 @@ describe('routes', () => {
   });
 
   test('a deploy is a job for the host', async () => {
-    expect(await actions.configDeploy(t.hub, local().ctx, { id: 'agentlab-agent-sara' })).toContain('Deploying');
+    expect(await deploys.configDeploy(t.hub, local().ctx, { id: 'agentlab-agent-sara' })).toContain('Deploying');
     expect(t.up.manageAsked).toEqual([{ by: 'local', job: { op: 'stack.deploy', stack: 'agentlab-agent-sara' } }]);
-    await refusal(actions.configDeploy(t.hub, local().ctx, { id: '../etc' }));
+    await refusal(deploys.configDeploy(t.hub, local().ctx, { id: '../etc' }));
   });
 
   test('removing a companion is a job for the host', async () => {
@@ -293,9 +294,9 @@ describe('routes', () => {
     }
     await manage('remove', { id: 'lab', deleteData: true, confirm: 'lab' });
     expect(t.up.manageAsked.at(-1)?.job).toEqual({ op: 'agent.remove', id: 'lab', deleteData: true });
-    const sizes = await actions.diskSizes(t.hub, local().ctx, { personSize: 'auto', hostReserve: '64g' });
+    const sizes = await deploys.diskSizes(t.hub, local().ctx, { personSize: 'auto', hostReserve: '64g' });
     expect(sizes).toContain('Resizing disks');
-    await refusal(actions.diskSizes(t.hub, local().ctx, { personSize: 'huge' }));
+    await refusal(deploys.diskSizes(t.hub, local().ctx, { personSize: 'huge' }));
   });
 
   test('nothing changes while the host watcher is not running', async () => {

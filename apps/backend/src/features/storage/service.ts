@@ -1,40 +1,29 @@
-// Disk usage and the budget: the round's fill alerts (and the cleanup a full disk starts), the per-folder breakdown and
-// the budget's measure, each run in a unit of its own by the watcher.
-import { wide } from '@agentlab/platform/log/wide';
+// The hub's side: what the Storage page asks of the host (the controller names each one as a wide event). The host's
+// side, measuring and alerting, is applier.service.ts.
 import { Context, Effect, Layer } from 'effect';
-import { HostContext } from '@/entry/host/context.ts';
-import { failing, type CheckFailed } from '@/utils/errors.ts';
-import { check, measureBudget, scan, startScan, type StorageState } from './utils/storage.ts';
+import { refusing, type Refusal } from '@/utils/answer.ts';
+import type { Host } from '@/utils/host-client.ts';
+import { cleanNow, diskImage, rescan, retryConvert, type DiskAction } from './utils/actions.ts';
+
+type Said = Effect.Effect<string, Refusal>; // the toast text
 
 export class StorageService extends Context.Service<
   StorageService,
   {
-    readonly check: (state: StorageState) => Effect.Effect<void, CheckFailed>;
-    readonly scan: Effect.Effect<void, CheckFailed>;
-    readonly budget: Effect.Effect<void, CheckFailed>;
-    readonly rescan: Effect.Effect<void, CheckFailed>; // starts the breakdown's unit now
+    readonly rescan: (host: Host) => Said;
+    readonly clean: (host: Host) => Said;
+    readonly retryConvert: (host: Host, by: string, disk: string) => Said;
+    readonly diskImage: (host: Host, by: string, disk: string, what: DiskAction) => Said;
   }
->()('agentlab/host/storage/StorageService') {
-  static readonly layer: Layer.Layer<StorageService, never, HostContext> = Layer.effect(
+>()('agentlab/storage/StorageService') {
+  static readonly layer: Layer.Layer<StorageService> = Layer.succeed(
     StorageService,
-    Effect.gen(function* make() {
-      const host = yield* HostContext;
-      return StorageService.of({
-        check: (state) =>
-          Effect.tryPromise({ try: () => check(host, state), catch: failing('storage') }).pipe(
-            wide('host.storage.check'),
-          ),
-        scan: Effect.tryPromise({ try: () => scan(host), catch: failing('scan') }).pipe(wide('host.storage.scan')),
-        budget: Effect.try({
-          try: () => {
-            measureBudget(host);
-          },
-          catch: failing('budget'),
-        }).pipe(wide('host.storage.budget')),
-        rescan: Effect.tryPromise({ try: () => startScan(host), catch: failing('scan') }).pipe(
-          wide('host.storage.rescan'),
-        ),
-      });
+    StorageService.of({
+      rescan: (host) => Effect.tryPromise({ try: () => rescan(host), catch: refusing }),
+      clean: (host) => Effect.tryPromise({ try: () => cleanNow(host), catch: refusing }),
+      retryConvert: (host, by, disk) => Effect.tryPromise({ try: () => retryConvert(host, by, disk), catch: refusing }),
+      diskImage: (host, by, disk, what) =>
+        Effect.tryPromise({ try: () => diskImage(host, by, disk, what), catch: refusing }),
     }),
   );
 }

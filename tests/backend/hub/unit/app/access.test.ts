@@ -5,10 +5,10 @@ import { beforeEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { shortHost } from '#backend/src/hub/actions.ts';
+import { shortHost } from '#backend/src/features/deploys/utils/actions.ts';
 import { accountsUrl, agent, agents } from '#backend/src/features/agents/index.ts';
 import { nav, overview } from '#backend/src/features/overview/index.ts';
-import { manage } from '#backend/src/hub/screens/system.ts';
+import { manage } from '#backend/src/features/deploys/utils/page.ts';
 import { buildServer } from '#backend/src/hub/server.ts';
 import {
   editCluster,

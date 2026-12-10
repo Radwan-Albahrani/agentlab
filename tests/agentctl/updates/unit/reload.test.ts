@@ -151,7 +151,7 @@ describe('the key of a unit', () => {
 
   test("the host entry's real files include the worker and the upgrade the watcher runs", () => {
     const files = importedFiles(REPO, ['apps/backend/src/entry/host.ts']);
-    expect(files).toContain('apps/backend/src/features/jobs/host/utils/worker.ts');
+    expect(files).toContain('apps/backend/src/features/jobs/utils/worker.ts');
     expect(files).toContain('apps/backend/src/features/deps/utils/upgrade.ts');
   });
 

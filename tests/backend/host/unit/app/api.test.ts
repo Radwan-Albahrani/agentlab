@@ -7,7 +7,7 @@ import { client } from '@agentlab/core';
 import { host as calls } from '@agentlab/core/host';
 import type { FastifyInstance } from 'fastify';
 import { app, listen } from '#backend/src/host/api.ts';
-import type { Queues } from '#backend/src/features/jobs/host/utils/enqueue.ts';
+import type { Queues } from '#backend/src/features/jobs/utils/enqueue.ts';
 import { watchRuntime } from '#backend/src/host/layers.ts';
 import { fakeHost, me, write, type Fake } from '#tests/backend/support/host/helpers.ts';
 

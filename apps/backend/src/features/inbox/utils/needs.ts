@@ -1,6 +1,6 @@
 // What needs the owner's decision or a fix, most urgent first.
 import { agentKey, companionKey, mineCompanion, shown, type Ctx } from '@/features/display/index.ts';
-import { budgetDisk, peopleDisks, type Disk } from '@/hub/utils/disks.ts';
+import { budgetDisk, peopleDisks, type Disk } from '@/utils/disks.ts';
 import { gigabytes } from '@agentlab/core/size-rules';
 import { DAY } from '@agentlab/platform/utils/time';
 import { adapter } from '@agentlab/core/chat-apps';
@@ -12,7 +12,7 @@ import type { JobView } from '@agentlab/core/jobs';
 import type { NeedActor, NeedBadge } from '@agentlab/core/inbox';
 import type { NeedKind, WatchView } from '@agentlab/core/watch';
 import type { DecisionRow } from '@agentlab/platform/companion';
-import { healthy, stackLabel, uptime } from '@/hub/domains.ts';
+import { healthy, stackLabel, uptime } from '@/utils/stacks.ts';
 import { epoch, link, now, post, type Button, type PostButton } from '@/utils/shapes.ts';
 import type { Reregister } from '@/features/push/index.ts';
 import type { Companion } from '@/features/companions/index.ts';

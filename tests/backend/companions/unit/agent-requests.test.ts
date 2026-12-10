@@ -15,7 +15,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { newRequestId, type Request } from '@agentlab/platform/requests';
-import { requestJobRun } from '#backend/src/features/jobs/host/utils/requests.ts';
+import { requestJobRun } from '#backend/src/features/jobs/utils/requests.ts';
 import { intake } from '#backend/src/features/companions/utils/requests.ts';
 import type { RunOptions } from '#backend/src/utils/run.ts';
 import { fakeHost, fakeJob, readFixture, rejection, type Fake } from '#tests/backend/support/host/helpers.ts';

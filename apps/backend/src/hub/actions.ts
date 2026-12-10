@@ -1,16 +1,13 @@
 // The page's button actions: each answers the toast text; a Refusal carries a message for the person.
-import { EMAIL, ID, LABEL, RESERVED } from '@agentlab/core/names';
 import type { ChatApp } from '@agentlab/core/chat-apps';
-import { agents, companions, displayName } from '@agentlab/platform/cluster';
-import { APPS, apps, fixedOwner } from '@/features/agents/index.ts';
+import { companions, displayName } from '@agentlab/platform/cluster';
+import { APPS, apps } from '@/features/agents/index.ts';
 import { mineCompanion, type Ctx } from '@/features/display/index.ts';
-import { containerNames } from './domains.ts';
-import { HOLD_MS } from '@/features/jobs/hub/index.ts';
+import { HOLD_MS } from '@/features/jobs/index.ts';
 import type { Hub } from '@/entry/hub/hub.ts';
 import { Refusal } from '@/utils/answer.ts';
 import { whatsappPerson } from '@/features/channels/index.ts';
 import { checked, DMS, type HubAsk } from '@/features/companions/index.ts';
-import { NO_WATCHER } from '@/utils/host-client.ts';
 import { text } from '@/utils/shapes.ts';
 
 type Json = Record<string, unknown>;
@@ -203,119 +200,6 @@ async function decide(h: Hub, name: string, nice: string, what: string, b: Json)
   return `${row.no}: ${nice} is on it.`;
 }
 
-export async function service(h: Hub, ctx: Ctx, what: string, b: Json): Promise<string> {
-  const name = str(b['name']);
-  const snapshot = await h.host.snapshot();
-  if (!containerNames(ctx.cluster, snapshot.containers.items).has(name)) throw new Refusal('Unknown container.');
-  if (what === 'restart') {
-    await h.host.restart(name);
-    return 'Restarting.';
-  }
-  return 'Fetching logs…';
-}
-
-export async function configDeploy(h: Hub, ctx: Ctx, b: Json): Promise<string> {
-  const id = str(b['id']);
-  if (!h.stacks.list().some((s) => s.id === id)) throw new Refusal('Unknown stack.');
-  await h.host.manage(ctx.viewer.email, { op: 'stack.deploy', stack: id });
-  return 'Deploying; the result shows under Deploys.';
-}
-
-const SIZE = /^\d+(\.\d+)?[kmgt]?b?$/i;
-const RESERVE = /^\d{1,2}%$|^\d+(\.\d+)?[kmgt]?b?$/i;
-
-function limitArgs(b: Json): { memory?: string; cpus?: string } {
-  const out: { memory?: string; cpus?: string } = {};
-  const memory = str(b['memory']).trim().toLowerCase();
-  const cpus = str(b['cpus']).trim().toLowerCase();
-  if (memory) {
-    if (memory !== 'default' && memory !== 'auto' && !SIZE.test(memory))
-      throw new Refusal('Memory is a size such as 8g or 16g, or auto.');
-    out.memory = memory;
-  }
-  if (cpus) {
-    const n = Number(cpus);
-    if (!(cpus === 'default' || (Number.isFinite(n) && n > 0 && n <= 512)))
-      throw new Refusal('CPUs is a number such as 2 or 4.');
-    out.cpus = cpus;
-  }
-  return out;
-}
-
-async function needWatcher(h: Hub): Promise<void> {
-  if (!(await h.host.alive())) throw new Refusal(NO_WATCHER);
-}
-
-// A Manage agents job for the host queue; the toast text.
-export async function manage(h: Hub, ctx: Ctx, what: string, b: Json): Promise<string> {
-  await needWatcher(h);
-  const by = ctx.viewer.email;
-  const known = agents(ctx.cluster);
-  const aid = str(b['id']).trim().toLowerCase();
-  if (what === 'add') {
-    let email = str(b['email']).trim().toLowerCase();
-    const fixed = fixedOwner(ctx.cluster);
-    if (fixed && email && email !== fixed) {
-      throw new Refusal(`This setup is for one person (${fixed}): its agents are published straight on the network.`);
-    }
-    email ||= fixed;
-    if (!ID.test(aid)) throw new Refusal('The name is lowercase letters, digits and dashes, starting with a letter.');
-    if (RESERVED.has(aid)) throw new Refusal(`${aid} is a name the cluster uses itself; pick another.`);
-    if (known.has(aid)) throw new Refusal(`There is already an agent called ${aid}.`);
-    if (!EMAIL.test(email)) throw new Refusal('Enter the email address the person signs in with.');
-    await h.host.manage(by, { op: 'agent.add', id: aid, email, ...limitArgs(b) });
-    return `Adding ${aid}. Follow along below; it takes a few minutes.`;
-  }
-  if (!known.has(aid)) throw new Refusal('Unknown agent.');
-  if (what === 'resize') {
-    const args = limitArgs(b);
-    if (!args.memory && !args.cpus) throw new Refusal('Nothing to change.');
-    await h.host.manage(by, { op: 'agent.set', id: aid, ...args });
-    return `Resizing ${aid}; it restarts with the new limits.`;
-  }
-  const deleteData = b['deleteData'] === true;
-  if (deleteData && str(b['confirm']).trim() !== aid) throw new Refusal(`Type ${aid} to confirm deleting its files.`);
-  const tied = [...companions(ctx.cluster)].filter(([, a]) => a === aid).map(([n]) => n);
-  if (tied.length) throw new Refusal(`${aid} has companions (${tied.join(', ')}): remove them first, on their pages.`);
-  await h.host.manage(by, { op: 'agent.remove', id: aid, deleteData });
-  return `Removing ${aid}.`;
-}
-
-export async function diskSizes(h: Hub, ctx: Ctx, b: Json): Promise<string> {
-  await needWatcher(h);
-  const size = str(b['personSize']).trim().toLowerCase();
-  const reserve = str(b['hostReserve']).trim().toLowerCase();
-  if (size && size !== 'auto' && !SIZE.test(size)) throw new Refusal('The disk size is "auto" or a size such as 80g.');
-  if (reserve && !RESERVE.test(reserve))
-    throw new Refusal('The host reserve is a share such as 15% or a size such as 64g.');
-  if (!size && !reserve) throw new Refusal('Nothing to change.');
-  await h.host.manage(ctx.viewer.email, {
-    op: 'storage.set',
-    ...(size ? { personSize: size } : {}),
-    ...(reserve ? { hostReserve: reserve } : {}),
-  });
-  return 'Resizing disks. Agents on a disk that shrinks stop for a few minutes.';
-}
-
-// The short tailnet name links use: a name, or '' to find it again.
-export async function shortHost(h: Hub, ctx: Ctx, b: Json): Promise<string> {
-  if (ctx.cluster.auth.mode !== 'tailscale') throw new Refusal('A short address is for a cluster on a tailnet.');
-  await needWatcher(h);
-  const name = str(b['shortHost']).trim().toLowerCase();
-  if (name && !LABEL.test(name)) throw new Refusal('The short address is one name with no dots, such as box.');
-  await h.host.manage(ctx.viewer.email, { op: 'address.set', shortHost: name || 'auto' });
-  return name ? `Links will use ${name}.` : 'Looking for the short address.';
-}
-
-export async function storage(h: Hub, what: string): Promise<string> {
-  if (what === 'rescan') {
-    await h.host.call(() => h.host.api.rescan({}));
-    return 'Measuring now; the breakdown updates in about a minute.';
-  }
-  await h.host.call(() => h.host.api.runNow({ name: 'janitor' }));
-  return 'Cleanup started; the result shows below.';
-}
-
 // The Cleanup page's: a cleanup now, or a dry one that only says what it would do.
 export async function cleanup(h: Hub, what: string): Promise<string> {
   if (what === 'preview') {
@@ -324,31 +208,4 @@ export async function cleanup(h: Hub, what: string): Promise<string> {
   }
   await h.host.call(() => h.host.api.runNow({ name: 'janitor' }));
   return 'Cleanup started.';
-}
-
-export async function convertRetry(h: Hub, ctx: Ctx, disk: string): Promise<string> {
-  await needWatcher(h);
-  if (!Object.hasOwn((await h.host.snapshot()).usage?.converts ?? {}, disk)) {
-    throw new Refusal(`No conversion of the ${disk} disk to retry.`);
-  }
-  await h.host.call(() => h.host.api.convert({ by: ctx.viewer.email, disk }));
-  return `Starting the ${disk} disk conversion again; the copy so far is kept.`;
-}
-
-const DISK_JOBS = {
-  peek: ['disk.peek', 'Looking inside; its folders show here in a minute.'],
-  delete: ['disk.remove', 'Deleting the disk; the result shows under Recent activity.'],
-  archive: ['disk.archive', 'Moving the disk into the archive folder; the result shows under Recent activity.'],
-} as const;
-
-// Look inside, delete or archive a disk image no agent uses (agentctl disk peek | remove, run by the host).
-export async function diskImage(h: Hub, ctx: Ctx, disk: string, what: keyof typeof DISK_JOBS): Promise<string> {
-  await needWatcher(h);
-  const image = (await h.host.snapshot()).usage?.images.find((i) => i.person === disk);
-  if (!image) throw new Refusal(`No disk image ${disk}.`);
-  if (image.used)
-    throw new Refusal(`The ${disk} disk is in use by an agent: only an unused disk can be opened or removed here.`);
-  const [op, said] = DISK_JOBS[what];
-  await h.host.manage(ctx.viewer.email, { op, disk });
-  return said;
 }

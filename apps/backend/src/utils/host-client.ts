@@ -82,6 +82,11 @@ export class Host {
     return watcherAlive(await this.snapshot());
   }
 
+  // A change that needs the watcher refuses, in words for the person, while it is not running.
+  async needWatcher(): Promise<void> {
+    if (!(await this.alive())) throw new Refusal(NO_WATCHER);
+  }
+
   // A Manage job for the host queue, checked here and again there; its job.
   async manage(by: string, job: Manage): Promise<string> {
     return (await this.call(() => this.api.manage({ by, job }))).id;

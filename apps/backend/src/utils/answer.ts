@@ -9,6 +9,12 @@ export class Refusal extends Error {
   override readonly name = 'Refusal';
 }
 
+// A failure as a Refusal: one already is, anything else is told as it came.
+export const refusing = (error: unknown): Refusal =>
+  error instanceof Refusal
+    ? error
+    : new Refusal(error instanceof Error ? error.message : String(error), { cause: error });
+
 interface Refused {
   readonly message: string;
 }
