@@ -92,7 +92,7 @@ new connector address to paste once. The token doesn't change, so nothing else d
 
 ## Building and releasing
 
-`bun src/build.ts [out] [target...]` builds the binaries (`bun build --compile`: macOS arm64 and x64, Linux x64 and
+`bun ../../scripts/build-local.ts [out] [target...]` builds the binaries (`bun build --compile`: macOS arm64 and x64, Linux x64 and
 arm64, Windows x64) and their `SHA256SUMS`. A `local-v<version>` tag matching `package.json`'s version runs
 `.github/workflows/local-release.yml`: it builds, runs each binary on its own system, and publishes the release with
 the install scripts.

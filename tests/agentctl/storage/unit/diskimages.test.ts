@@ -11,12 +11,12 @@ import {
   readFileSync,
   writeSync,
 } from 'node:fs';
-import * as agents from '#agentctl/src/commands/agents.ts';
+import * as agents from '#agentctl/src/features/agents/command.ts';
 import * as config from '#agentctl/src/utils/config.ts';
 import type { Cluster } from '#agentctl/src/utils/config.ts';
 import * as diskimages from '#agentctl/src/features/storage/utils/diskimages.ts';
 import * as disks from '#agentctl/src/features/storage/utils/disks.ts';
-import * as doctor from '#agentctl/src/commands/doctor.ts';
+import * as doctor from '#agentctl/src/features/doctor/command.ts';
 import { Checks } from '#agentctl/src/features/stacks/utils/health.ts';
 import * as util from '#agentctl/src/utils/util.ts';
 import { Needs } from '#agentctl/src/utils/util.ts';

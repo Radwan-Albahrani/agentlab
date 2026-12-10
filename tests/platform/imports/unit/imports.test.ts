@@ -122,10 +122,10 @@ test("in this repo a command reaches its own files and the packages' files it im
   const src = 'apps/backend/src';
   const docket = importedFiles(REPO, [`${src}/entry/agent-tools/docket-mcp.ts`]);
   expect(docket).toContain(`${src}/utils/stdio-relay.ts`);
-  expect(docket).not.toContain(`${src}/agent-tools/worker.ts`);
+  expect(docket).not.toContain(`${src}/entry/agent-tools/worker/index.ts`);
   expect(docket.some((f) => f.startsWith('node_modules/'))).toBe(false);
   const worker = importedFiles(REPO, [`${src}/entry/agent-tools/agent-worker.ts`]);
-  expect(worker).toContain(`${src}/agent-tools/worker.ts`);
+  expect(worker).toContain(`${src}/entry/agent-tools/worker/index.ts`);
   expect(worker).not.toContain(`${src}/utils/stdio-relay.ts`);
 });
 
@@ -144,10 +144,10 @@ test('a file left out is not entered, and nothing only it reaches comes in', () 
 
 test('in this repo apply reaches the code that deploys, not the update that runs it', () => {
   const src = 'apps/agentctl/src';
-  const apply = importedFiles(REPO, [`${src}/commands/apply.ts`]);
+  const apply = importedFiles(REPO, [`${src}/features/apply/command.ts`]);
   expect(apply).toContain(`${src}/features/stacks/utils/deploy.ts`);
-  expect(apply).not.toContain(`${src}/commands/update.ts`);
-  expect(apply).not.toContain(`${src}/commands/doctor.ts`);
+  expect(apply).not.toContain(`${src}/features/updates/command.ts`);
+  expect(apply).not.toContain(`${src}/features/doctor/command.ts`);
   // how a release is built is the launcher's, no part of what an apply does
   expect(apply).toContain(`${src}/features/stacks/utils/layout.ts`);
   expect(apply).not.toContain(`${src}/features/stacks/utils/release.ts`);

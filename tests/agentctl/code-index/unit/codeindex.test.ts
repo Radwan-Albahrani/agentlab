@@ -10,7 +10,7 @@ import * as hostagent from '#agentctl/src/features/host-agent/utils/hostagent.ts
 import * as images from '#agentctl/src/features/stacks/utils/images.ts';
 import * as pins from '#agentctl/src/features/stacks/utils/pins.ts';
 import { Steps } from '#agentctl/src/utils/steps.ts';
-import * as update from '#agentctl/src/commands/update.ts';
+import * as update from '#agentctl/src/features/updates/command.ts';
 import * as util from '#agentctl/src/utils/util.ts';
 import { ONE, quiet, resolve } from '#tests/agentctl/support/helpers.ts';
 

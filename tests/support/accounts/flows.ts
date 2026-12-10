@@ -1,6 +1,6 @@
 // The common ways into a run for the core's tests: to its review, to its approved plan, a companion's answer.
 import { eq } from 'drizzle-orm';
-import { handovers } from '#backend/src/accounts/db/index.ts';
+import { handovers } from '#tests/support/accounts/tables.ts';
 import { moveHandover, type HandoverEvent } from '#backend/src/features/reviews/handover.machine.ts';
 import { decide, startRun } from '#backend/src/features/runs/utils/owner-events.ts';
 import { dispatch, PLAN, PR, type World } from './world.ts';

@@ -8,7 +8,7 @@ import type { Hub } from '@/entry/hub/hub.ts';
 import type { Asking, FailedJobs } from '@/features/inbox/index.ts';
 import { peopleDisks, type Disk } from '@/utils/disks.ts';
 import type { Companion } from '@/features/companions/index.ts';
-import type { Docket, DocketNeeds } from '@/hub/upstream/docket.ts';
+import type { Docket, DocketNeeds } from '@/entry/hub/docket.ts';
 import type { Snapshot } from '@/utils/host-client.ts';
 import type { Summary } from '@/features/agents/client.ts';
 import { links } from './cluster.ts';

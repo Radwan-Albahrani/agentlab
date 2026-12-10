@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Cluster } from '#agentctl/src/utils/config.ts';
-import * as doctor from '#agentctl/src/commands/doctor.ts';
+import * as doctor from '#agentctl/src/features/doctor/command.ts';
 import { type Check, Checks } from '#agentctl/src/features/stacks/utils/health.ts';
 import { IllegalStateError } from '#agentctl/src/utils/machine.ts';
 import { clock, OUT, Plan, REPO } from '#agentctl/src/utils/util.ts';

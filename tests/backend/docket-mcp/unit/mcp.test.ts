@@ -3,7 +3,7 @@
 // agent's scope, get_issue gives the whole issue in one call, and merging, archiving and stopping are never tools.
 import { describe, expect, test } from 'bun:test';
 import { TOOLS, type Tool } from '@agentlab/core/docket-model';
-import { mcpOf } from '#backend/src/docket/services.ts';
+import { mcpOf } from '#backend/src/entry/docket/services.ts';
 import { DEFS, INSTRUCTIONS, catalogue, type DocketMcpApi } from '#backend/src/features/docket-mcp/index.ts';
 import {
   setGrant,

@@ -16,7 +16,7 @@ import {
 import { dirname, join, relative } from 'node:path';
 import { runtime } from '@agentlab/core/runtime';
 import { replaceFile } from '@agentlab/platform/files/safe';
-import * as apply from '#agentctl/src/commands/apply.ts';
+import * as apply from '#agentctl/src/features/apply/command.ts';
 import type { Cluster } from '#agentctl/src/utils/config.ts';
 import * as deploy from '#agentctl/src/features/stacks/utils/deploy.ts';
 import * as render from '#agentctl/src/features/stacks/utils/render.ts';

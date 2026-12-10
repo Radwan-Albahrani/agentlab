@@ -16,7 +16,7 @@ import { healthy, stackLabel, uptime } from '@/utils/stacks.ts';
 import { epoch, link, now, post, type Button, type PostButton } from '@/utils/shapes.ts';
 import type { Reregister } from '@/features/push/index.ts';
 import type { Companion } from '@/features/companions/index.ts';
-import type { DocketNeeds } from '@/hub/upstream/docket.ts';
+import type { DocketNeeds } from '@/entry/hub/docket.ts';
 import type { Snapshot } from '@/utils/host-client.ts';
 import { watcherAlive } from '@/utils/host-client.ts';
 import type { Summary } from '@/features/agents/index.ts';

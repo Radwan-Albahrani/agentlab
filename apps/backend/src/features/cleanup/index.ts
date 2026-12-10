@@ -4,3 +4,4 @@
 export { CleanupService, type CleanupDone } from './service.ts';
 export { cleanupLog } from './utils/log.ts';
 export { OrphansService } from './orphans.service.ts';
+export { cleanup } from './hub.page.ts';

@@ -22,7 +22,7 @@ import {
 import { mirror } from '@/features/cases/index.ts';
 import { PostsService, polls } from '@/features/posts/index.ts';
 import { PullsService, reviewing as reviews } from '@/features/reviews/index.ts';
-import { useService } from '@/companion/runtime.ts';
+import { useService } from '@/utils/companion-runtime.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 
 export const DOWN_AFTER = 60; // seconds an app may take to connect before it counts as down

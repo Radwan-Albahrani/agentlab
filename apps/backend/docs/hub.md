@@ -76,6 +76,6 @@ the phone-ping loop keeps its 4 s poll until the Accounts apps serve a `chat` ch
 ## Tests
 
 `TESTS=tests/backend/hub scripts/check.sh tests` (the queue tests need a Valkey at `AGENTLAB_TEST_QUEUE`; without one they are skipped).
-`tests/backend/hub/unit/app/golden.test.ts` holds the screens to what the Python hub sent
+`tests/backend/companions/unit/golden.test.ts` holds the screens to what the Python hub sent
 (`tests/backend/support/hub/fixtures/python/golden_screens.json`). `tests/backend/support/hub/instance.ts` is the throwaway hub the
 browser suite clicks through (`apps/web/test.sh instance`).

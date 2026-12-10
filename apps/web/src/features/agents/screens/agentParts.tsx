@@ -274,7 +274,7 @@ function PairCode({ link: l, onClose }: { link: Extract<PairLink, { available: t
   );
 }
 
-// state -> (icon, tone, word); the agent's resumer moves them (apps/accounts/src/resumer.ts)
+// state -> (icon, tone, word); the agent's resumer moves them (apps/backend/src/features/waits)
 const LOOK: Record<NudgeState, [string, Tone, string]> = {
   scheduled: ['clock', 'info', 'Scheduled'],
   failed: ['alert', 'warn', 'Retrying'],

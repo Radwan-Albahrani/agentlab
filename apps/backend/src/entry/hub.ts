@@ -9,12 +9,12 @@ import { agentIds, ownerOf } from '@agentlab/platform/cluster';
 import { as } from '@/features/display/index.ts';
 import { readEnv } from './hub/env.ts';
 import { makeHub } from './hub/hub.ts';
-import { migrate } from '@/hub/migrate.ts';
+import { migrate } from '@/utils/migrate/hub.ts';
 import { AlertsService, ALERTS_POLL } from '@/features/alerts/index.ts';
 import { Queues, workers } from '@/features/jobs/index.ts';
 import { waitingCases } from '@/features/overview/index.ts';
 import { PING_POLL, Pusher, PushService, SentService, SWEEP, Watcher } from '@/features/push/index.ts';
-import { buildInternal, buildServer } from '@/hub/server.ts';
+import { buildInternal, buildServer } from '@/entry/hub/server.ts';
 
 const log = logger('hub');
 initWideEvents('hub');

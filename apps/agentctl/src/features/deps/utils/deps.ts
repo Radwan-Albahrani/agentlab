@@ -1,4 +1,4 @@
-// What the host's dependency upgrades (the deps-upgrade job, apps/host) left in <data>/state/deps, for status and
+// What the host's dependency upgrades (the deps-upgrade job, apps/backend/src/features/deps) left in <data>/state/deps, for status and
 // doctor: the last run's outcome and the packages held back at a version that failed a check.
 import { join } from 'node:path';
 import { liveHolds } from '@agentlab/platform/releases/held';

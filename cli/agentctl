@@ -123,7 +123,7 @@ data_dir() {
   printf '%s\n' "${d:-/srv/agentlab}"
 }
 
-# The accepted overlay (the dependency upgrades', apps/host deps); made against another bun.lock than HEAD's (main moved
+# The accepted overlay (the dependency upgrades', apps/backend/src/features/deps); made against another bun.lock than HEAD's (main moved
 # on), the release takes its pins and Bun but not its packages (overlay.ts), so it is named apart as -partial.
 OVERLAY="$(data_dir)/state/deps/overlay"
 lock_sum=$(git -C "$CHECKOUT" show HEAD:bun.lock 2>/dev/null | sha256sum | cut -c1-64)

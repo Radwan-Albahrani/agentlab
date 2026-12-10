@@ -4,7 +4,7 @@ import { asString as str } from '@agentlab/platform/utils/json';
 import { ownerOf } from '@agentlab/platform/cluster';
 import type { View } from '@/features/agents/index.ts';
 import { person, shownProfiles, type Ctx } from '@/features/display/index.ts';
-import type { Json } from '@/hub/routes.ts';
+import type { Json } from '@/entry/hub/routes.ts';
 import { Refusal } from '@/utils/answer.ts';
 import { ping, type Result } from './bark.ts';
 import type { Hub } from '@/entry/hub/hub.ts';

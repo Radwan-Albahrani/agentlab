@@ -2,7 +2,7 @@
 // agent's queue workers; `main.ts code-mode` is code mode's service (supervisord `code-mode`, only while it is on).
 import { initWideEvents, logger } from '@agentlab/platform/log';
 import { connection, recoverStalled, stopWorkers } from '@agentlab/platform/queue';
-import { agentOf, docketSweep, modelsLoop, reposLoop, scanLoop, workers } from '@/accounts/agent.ts';
+import { agentOf, docketSweep, modelsLoop, reposLoop, scanLoop, workers } from '@/entry/accounts/agent.ts';
 import { ChannelsMcp, ChannelTools, fileAsk } from '@/features/channels/index.ts';
 import { records } from '@/features/companions/index.ts';
 import { clearIndexQueue, indexLoop, scheduleNightly } from '@/features/code-index/index.ts';
@@ -13,15 +13,15 @@ import { t3Access } from './accounts/t3.ts';
 import { MIGRATIONS, openDatabase } from '@/utils/database.ts';
 import { realShell } from '@/utils/shell.ts';
 import { ensureKey, RelayController, register } from '@/features/docket-mcp/index.ts';
-import type { AppFeatures } from '@/accounts/layers.ts';
-import { migrate } from '@/accounts/migrate.ts';
+import type { AppFeatures } from '@/entry/accounts/layers.ts';
+import { migrate } from '@/utils/migrate/accounts.ts';
 import { FLOWS, Logins, tmuxSessions } from '@/features/sign-ins/index.ts';
 import { Effect } from 'effect';
 import { toMs } from '@agentlab/platform/utils/time';
 import { PORT } from '@agentlab/core/accounts';
 import { RELAY_PORT } from '@agentlab/core/mcp';
 import Fastify from 'fastify';
-import { server } from '@/accounts/server.ts';
+import { server } from '@/entry/accounts/server.ts';
 
 function realCtx(): Ctx {
   const env = agentEnv();

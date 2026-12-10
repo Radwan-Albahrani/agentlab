@@ -50,7 +50,7 @@ export const CHECK_LABEL = 'agentlab.check'; // scripts/check.sh and apps/web/te
 export const FAILED_CHECKS = 6; // health checks failed in a row before a restart (several minutes)
 export const SYSTEM_RESERVE = '6G'; // system.slice's MemoryLow: the host's services keep this much
 
-// Where each restart is recorded, one JSON line, for the watcher (apps/host watch/alerts.ts).
+// Where each restart is recorded, one JSON line, for the watcher (apps/backend/src/features/alerts).
 export function autohealLog(cfg: Pick<Cluster, 'data'>): string {
   return `${cfg.data}/hub/watch/autoheal.jsonl`;
 }

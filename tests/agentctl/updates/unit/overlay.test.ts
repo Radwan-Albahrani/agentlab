@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Cluster } from '#agentctl/src/utils/config.ts';
 import * as overlay from '#agentctl/src/features/updates/utils/overlay.ts';
-import * as update from '#agentctl/src/commands/update.ts';
+import * as update from '#agentctl/src/features/updates/command.ts';
 import { BASE, quiet, REPO, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 // the dry run reads HEAD's files from git: a copy outside a checkout (the deps check's scratch) has none

@@ -1,7 +1,7 @@
 // The Storage page's routes: what is stored where, and the buttons that measure again, clean, retry a conversion or
 // open, archive or delete a disk image.
 import { Effect } from 'effect';
-import { route, type Route } from '@/hub/routes.ts';
+import { route, type Route } from '@/entry/hub/routes.ts';
 import { answered } from '@/utils/answer.ts';
 import { StorageService } from './service.ts';
 import type { DiskAction } from './utils/actions.ts';

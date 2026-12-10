@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import * as cloudflare from '#agentctl/src/features/network/utils/cloudflare.ts';
 import * as config from '#agentctl/src/utils/config.ts';
-import * as doctor from '#agentctl/src/commands/doctor.ts';
+import * as doctor from '#agentctl/src/features/doctor/command.ts';
 import { Checks } from '#agentctl/src/features/stacks/utils/health.ts';
 import * as tomledit from '#agentctl/src/utils/tomledit.ts';
 import { Failed, OUT, Plan } from '#agentctl/src/utils/util.ts';

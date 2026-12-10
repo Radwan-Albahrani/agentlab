@@ -103,8 +103,8 @@ relay for agentlab-local, which the edge routes only on its exact `/local` paths
 Nothing on disk changed: `GATE_SECRETS` keeps its files as agentctl writes them, and `__Host-agentlab_session` /
 `__Host-agentlab_oidc` stay Fernet tokens under the same derived keys (`agentlab session v1`, `agentlab pending v1`)
 with the same JSON. A browser signed in by the Python gate stays signed in, and a sign-in it started finishes here.
-`tests/backend/gate/unit/migrate/python.test.ts` checks this against cookies the Python gate minted
-(`tests/backend/gate/fixtures/migrate/python/`);
+`tests/backend/sessions/unit/python.test.ts` checks this against cookies the Python gate minted
+(`tests/backend/sessions/fixtures/migrate/python/`);
 `tests/platform/auth/unit/fernet.test.ts` checks the Fernet bytes.
 
 Tests: `TESTS=tests/backend/sessions scripts/check.sh tests`, and `tests/backend/gate`.

@@ -23,7 +23,7 @@ import {
   type Turn,
 } from '@agentlab/t3';
 import { stubClient } from '@agentlab/t3/testing';
-import { effects, runs } from '#backend/src/accounts/db/index.ts';
+import { effects, runs } from '#tests/support/accounts/tables.ts';
 import { MIGRATIONS, openDatabase } from '#backend/src/utils/database.ts';
 import { testCtx, type TestCtx } from './agent.ts';
 import type { Chats } from '#backend/src/features/chats/index.ts';

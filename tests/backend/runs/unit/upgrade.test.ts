@@ -2,7 +2,7 @@
 // resume to their real step after the upgrade: the shape below is a stopped live run's, its texts made up.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { stageOf, stuckOf } from '#backend/src/features/runs/machine.ts';
-import { handovers, runs } from '#backend/src/accounts/db/index.ts';
+import { handovers, runs } from '#tests/support/accounts/tables.ts';
 import { tick } from '#backend/src/features/runs/utils/reconcile.ts';
 import { reportResumables, startRun } from '#backend/src/features/runs/utils/owner-events.ts';
 import { dispatch, loudLog, quietLog, World } from '#tests/support/accounts/world.ts';

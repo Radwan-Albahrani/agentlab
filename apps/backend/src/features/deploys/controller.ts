@@ -1,7 +1,7 @@
 // The Manage page's routes and the stacks' Deploy: add, resize or remove an agent, resize the disks, set the short
 // address, deploy a stack.
 import { Effect } from 'effect';
-import { route, type Route } from '@/hub/routes.ts';
+import { route, type Route } from '@/entry/hub/routes.ts';
 import { answered } from '@/utils/answer.ts';
 import { DeploysService } from './service.ts';
 import { manage } from './utils/page.ts';

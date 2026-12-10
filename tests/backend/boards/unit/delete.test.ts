@@ -8,7 +8,7 @@ import type { FastifyInstance } from 'fastify';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildApp } from '#backend/src/docket/app.ts';
+import { buildApp } from '#backend/src/entry/docket/app.ts';
 import {
   boardFor,
   boards,

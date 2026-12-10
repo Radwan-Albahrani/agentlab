@@ -10,7 +10,7 @@ import type { RunWait } from '@agentlab/core/docket-model';
 import { logger } from '@agentlab/platform/log';
 import { AuthenticationLinearError, NetworkLinearError } from '@linear/sdk';
 import { eq } from 'drizzle-orm';
-import { buildApp } from '#backend/src/docket/app.ts';
+import { buildApp } from '#backend/src/entry/docket/app.ts';
 import type { Ctx } from '#backend/src/entry/docket/ctx.ts';
 import type { JobInfo } from '#backend/src/entry/docket/base.ts';
 import { openDb } from '#backend/src/entry/docket/db.ts';

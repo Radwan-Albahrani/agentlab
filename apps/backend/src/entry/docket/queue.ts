@@ -25,7 +25,7 @@ import {
   linearSync,
   RESYNC_PATTERN,
 } from '@/features/linear/index.ts';
-import { DEFS, dispatch, mergeOk, notify, runStuck, type DispatchData, type NotifyData } from '@/docket/jobs/defs.ts';
+import { DEFS, dispatch, mergeOk, notify, runStuck, type DispatchData, type NotifyData } from '@/entry/docket/defs.ts';
 
 const STATES: JobType[] = ['waiting', 'prioritized', 'delayed', 'active', 'failed'];
 const LIMIT = 500;

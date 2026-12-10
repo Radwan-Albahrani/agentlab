@@ -3,7 +3,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import { HALT_CHECK_MS, HALT_TRIES } from '@agentlab/core/docket-model';
-import { effects } from '#backend/src/accounts/db/index.ts';
+import { effects } from '#tests/support/accounts/tables.ts';
 import {
   fixPrompt,
   folder,

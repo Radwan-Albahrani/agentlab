@@ -1,7 +1,7 @@
 // This install's dependency versions taken into a release: the launcher (cli/agentctl) runs this file on the release it
 // builds, before installing it. The image and build pins (versions.json) and Bun are the install's own state
 // (<data>/state/deps/pins.json): a pull brings code, never other versions of them. Only the dependency upgrades move
-// them (apps/host deps-upgrade, which takes versions at least 7 days old and keeps what passes as the accepted overlay
+// them (apps/backend/src/features/deps, which takes versions at least 7 days old and keeps what passes as the accepted overlay
 // in <data>/state/deps/overlay). So a release's pins are the commit's list of pins (one it adds starts at the commit's
 // version, one it drops goes), each at the install's version, the accepted overlay over those; Bun never below the
 // commit's, which the code needs. Packages follow the commit's bun.lock (code and lock go together), the overlay's
@@ -14,7 +14,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node
 import { dirname, join } from 'node:path';
 import { manifests } from './manifests.ts';
 
-// The commit's own dependency files in a release built with an overlay (apps/host deps' accept() reads them).
+// The commit's own dependency files in a release built with an overlay (apps/backend/src/features/deps' accept() reads them).
 export const BASE = '.deps-base';
 // This install's pins, beside the overlay folder: written each time the launcher builds a release.
 export const PINS = 'pins.json';

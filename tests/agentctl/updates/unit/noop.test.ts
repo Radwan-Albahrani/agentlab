@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import * as deploy from '#agentctl/src/features/stacks/utils/deploy.ts';
 import * as render from '#agentctl/src/features/stacks/utils/render.ts';
 import * as safe from '#agentctl/src/features/updates/utils/safeupdate.ts';
-import * as update from '#agentctl/src/commands/update.ts';
+import * as update from '#agentctl/src/features/updates/command.ts';
 import * as util from '#agentctl/src/utils/util.ts';
 import * as verified from '#agentctl/src/utils/verified.ts';
 import { BASE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
@@ -119,10 +119,10 @@ describe('an apply that already saw the same inputs', () => {
   // a release of its own, as the host has one: apply's key reads the code of the release it is running from
   beforeEach(() => {
     const current = join(tmp, 'releases', 'current');
-    mkdirSync(join(current, 'apps/agentctl/src/commands'), { recursive: true });
+    mkdirSync(join(current, 'apps/agentctl/src/features/apply'), { recursive: true });
     writeFileSync(join(current, 'package.json'), '{"workspaces":["apps/*"]}');
     writeFileSync(join(current, 'apps/agentctl/package.json'), '{"name":"@agentlab/agentctl"}');
-    writeFileSync(join(current, 'apps/agentctl/src/commands/apply.ts'), 'export const a = 1;');
+    writeFileSync(join(current, 'apps/agentctl/src/features/apply/command.ts'), 'export const a = 1;');
     safe.releases.dir = join(tmp, 'releases');
   });
 
@@ -161,9 +161,9 @@ describe('an apply that already saw the same inputs', () => {
     write('apps/agentctl/package.json', '{"name":"@agentlab/agentctl"}');
     write('packages/core/package.json', '{"name":"@agentlab/core"}');
     write('apps/backend/package.json', '{"name":"@agentlab/backend"}');
-    write(`${src}/commands/apply.ts`, `import '../utils/a.ts';\nimport '@agentlab/core/src/c.ts';`);
+    write(`${src}/features/apply/command.ts`, `import '../../utils/a.ts';\nimport '@agentlab/core/src/c.ts';`);
     write(`${src}/utils/a.ts`, 'export const a = 1;');
-    write(`${src}/commands/update.ts`, `import './apply.ts';\nexport const u = 1;`); // runs apply, apply never runs it
+    write(`${src}/features/updates/command.ts`, `import '../apply/command.ts';\nexport const u = 1;`); // runs apply, apply never runs it
     write(`${src}/features/updates/utils/reload.ts`, 'export const r = 1;'); // an update's own step
     write(`${src}/features/companions/utils/template.ts`, 'export const t = 1;'); // and another
     write('packages/core/src/c.ts', 'export const c = 1;');
@@ -172,7 +172,7 @@ describe('an apply that already saw the same inputs', () => {
     const before = sameKey(cfg);
     for (const [path, text] of [
       ['apps/backend/src/h.ts', 'export const h = 2;'],
-      [`${src}/commands/update.ts`, `import './apply.ts';\nexport const u = 2;`],
+      [`${src}/features/updates/command.ts`, `import '../apply/command.ts';\nexport const u = 2;`],
       [`${src}/features/updates/utils/reload.ts`, 'export const r = 2;'],
       [`${src}/features/companions/utils/template.ts`, 'export const t = 2;'],
     ] as const) {

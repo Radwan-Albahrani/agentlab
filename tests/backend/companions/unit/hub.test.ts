@@ -17,7 +17,7 @@ import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import * as actions from '#backend/src/hub/actions.ts';
+import * as actions from '#backend/src/entry/hub/actions.ts';
 import { addBusyTasks, olderCompanionDb, rowsOf } from '#tests/backend/support/hub/companion-db.ts';
 import { TASK_KINDS, TASK_OUTCOMES, TASKS_SHOWN } from '#backend/src/features/companions/utils/companion-db.ts';
 import { agent, agents, apps } from '#backend/src/features/agents/index.ts';

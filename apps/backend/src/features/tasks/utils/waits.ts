@@ -61,7 +61,7 @@ export async function retryTransient(task: Task, s: t3.Snapshot, at: number): Pr
   return true;
 }
 
-export const LIMIT_GRACE = 15 * 60; // after the reset, the agent's resumer (apps/accounts resumer) gets this long
+export const LIMIT_GRACE = 15 * 60; // after the reset, the agent's resumer (the waits feature) gets this long
 export const LIMIT_UNKNOWN = 5 * 3600; // no reset time given: the 5-hour window at most
 
 export const RESUMER_AFTER = 60; // the agent's resumer says "continue" this long after the reset

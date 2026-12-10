@@ -23,7 +23,7 @@ interface Rule {
 
 interface Repo {
   root: string;
-  members: Map<string, string>; // @agentlab/<x> -> its folder, e.g. apps/hub
+  members: Map<string, string>; // @agentlab/<x> -> its folder, e.g. apps/backend
   breaks: Map<string, Set<string>>; // rule -> the files it may still break
   aliases: [string, string][]; // the root's package.json `imports`, e.g. ['#backend/', 'apps/backend/']
 }
@@ -94,6 +94,8 @@ function targetOf(repo: Repo, file: string, spec: string): Target | undefined {
 // The app's own feature a path is in (apps/<a>/src/features/<f>/), and its layer: app, shared (src/shared and
 // src/utils, below every feature) or feature.
 function featureOf(rel: string): { app: string; layer: 'feature' | 'app' | 'shared' | 'other'; feature?: string } {
+  // the first-start migrations read the tables of the features they carry data into, so they sit above them
+  if (rel.startsWith('apps/backend/src/utils/migrate/')) return { app: 'backend', layer: 'other' };
   const m = /^apps\/([\w-]+)\/src\/(?:features\/([\w-]+)\/|(app|shared|utils)\/)?/.exec(rel);
   if (!m) return { app: '', layer: 'other' };
   if (m[2]) return { app: m[1] ?? '', layer: 'feature', feature: m[2] };
@@ -103,8 +105,8 @@ function featureOf(rel: string): { app: string; layer: 'feature' | 'app' | 'shar
 
 const WEB_PACKAGES = new Set(['packages/ui', 'packages/core']);
 
-// The backend's deploy targets. Until every feature is one for all of them, a target's own code sits in
-// src/<target>/ or in a feature's <target>/ folder (src/features/<f>/<target>/), and its entry in src/entry/.
+// The backend's deploy targets: each has its entry in src/entry/<target>.ts and its own glue in src/entry/<target>/. A
+// feature is one folder for all of them (a target's folder inside one, src/features/<f>/<target>/, is code still to merge).
 export const BACKEND_TARGETS = new Set([
   'accounts',
   'agent-tools',
@@ -176,7 +178,10 @@ function zoneProblem(from: string, to: Target, dynamic: boolean): string | undef
   const inner = b.app === 'backend' ? withoutTarget(written) : written;
   if (inner.startsWith('utils/')) return `imports ${to.rel}; a feature's utils stay inside that feature`;
   // the app may load a feature's screen lazily, by its path
-  if (!/^index\.tsx?$/.test(inner) && !(dynamic && a.layer === 'app'))
+  const lazy = dynamic && a.layer === 'app';
+  // a CLI's main.ts and a command compose the features' commands, which no index exports (that would loop the indexes)
+  const composes = here.name === 'agentctl' && inner === 'command.ts' && /(?:^|\/)(?:main|command)\.ts$/.test(from);
+  if (!/^index\.tsx?$/.test(inner) && !lazy && !composes)
     return `imports ${to.rel}; another feature is reached only through its index.ts`;
   return undefined;
 }
@@ -243,6 +248,7 @@ const zones: Rule = {
 // The files a feature may hold, by name: a backend feature's roles (or `<qualifier>.<role>.ts`), its utils/ and
 // migrations/; a web feature's screens/, hooks/, api/, state/, utils/ and components/. Each has an index.ts.
 const BACKEND_ROLES = new Set([
+  'command',
   'controller',
   'service',
   'repository',

@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test';
 import { viewerOf } from '@agentlab/platform/auth';
 import { exampleCluster } from '@agentlab/platform/cluster/testing';
 import { resolveRoute, shown, type Ctx } from '#backend/src/features/display/index.ts';
-import { Forbidden, NotFound, OWN, route, type Route } from '#backend/src/hub/routes.ts';
+import { Forbidden, NotFound, OWN, route, type Route } from '#backend/src/entry/hub/routes.ts';
 
 const cluster = exampleCluster();
 const [first] = cluster.agents;

@@ -16,7 +16,7 @@ import {
   watchReads,
   watchRepos,
   watchTools,
-} from '#backend/src/accounts/db/index.ts';
+} from '#tests/support/accounts/tables.ts';
 import type { Chats } from '#backend/src/features/chats/index.ts';
 import { MIGRATIONS, openDatabase } from '#backend/src/utils/database.ts';
 import { testCtx, within, type TestCtx } from '#tests/support/accounts/agent.ts';

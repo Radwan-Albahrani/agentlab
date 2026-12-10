@@ -18,7 +18,7 @@ simple bar: small, tested, and easy to read.
 3. Run the checks. They need only Docker:
    ```sh
    scripts/check.sh                   # types, shell and hub (the full tests and browser suite run on CI)
-   TESTS=tests/backend/gate scripts/check.sh tests  # the tests of one app, package, feature or test file, capped
+   TESTS=tests/backend/sessions scripts/check.sh tests  # the tests of one app, package, feature or test file, capped
    FIX=1 scripts/check.sh types       # format first, then check types, lint and boundaries
    ```
    `bun install` also sets up the `pre-push` hook (`lefthook.yml`): it checks format, lint and types over what a push

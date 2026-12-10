@@ -1,7 +1,7 @@
 // Ported from cli/tests/test_cli.py: Rendering, Yaml, TomlEdits, and Migration's rendering cases (bark, hub mounts).
 import { afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import { mkdirSync, readFileSync } from 'node:fs';
-import * as apply from '#agentctl/src/commands/apply.ts';
+import * as apply from '#agentctl/src/features/apply/command.ts';
 import * as channels from '#agentctl/src/features/stacks/utils/channels.ts';
 import * as cloudflare from '#agentctl/src/features/network/utils/cloudflare.ts';
 import * as config from '#agentctl/src/utils/config.ts';

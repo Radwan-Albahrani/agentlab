@@ -3,7 +3,7 @@
 Makes one Linux server match `/etc/agentlab/cluster.toml` (or `--config`, or `$AGENTLAB_CONFIG`). `cli/agentctl
 setup` is the usual start: it asks a few questions (or takes them as flags), writes the config, puts agentctl on PATH
 with an `agentlab` group whose members run the read-only commands without sudo, then installs and starts everything.
-Commands that change the host re-run themselves through sudo, so nobody types `sudo agentctl` (`src/commands/privileges.ts`).
+Commands that change the host re-run themselves through sudo, so nobody types `sudo agentctl` (`src/features/privileges/command.ts`).
 
 ```
 agentctl setup [--reach me|tailnet|cloudflare|tinyauth] [--admin E] [--domain D] [--people P] [...]
@@ -58,9 +58,10 @@ Bun on `PATH`.
 
 ## Modules
 
-`src/main.ts` parses the command and calls into `src/commands` (`apply`, `doctor`, `status`, `update`, `setup`, `agents`,
-`companions`, `channelops`, `address`, `sizing`, `privileges`: the commands that compose features), which use the
-features in `src/features/<feature>/` (`stacks`, `updates`, `storage`, `agents`, `backups`, `deps`, `secrets`,
+`src/main.ts` parses the command and calls into the commands in `src/features/<feature>/command.ts` (`apply`, `doctor`,
+`status`, `updates`, `setup`, `agents`, `companions`, `channels`, `network`, `storage`, `privileges`: they compose the other
+features, and no index exports them), which use the features in `src/features/<feature>/` (`stacks`, `updates`, `storage`,
+`agents`, `backups`, `deps`, `secrets`,
 `network`, `setup`, `host-agent`, `companions`, `safeguards`, `code-index`). A feature's modules are in its `utils/`, and
 another feature is reached only through its `index.ts`; the features' graph has no cycles (stacks is the lowest).
 Helpers every feature uses are in `src/utils` (`config`, `util`, `look`, `steps`, `tomledit`, `yaml`, ...). The modules

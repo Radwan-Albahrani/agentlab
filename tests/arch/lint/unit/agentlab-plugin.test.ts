@@ -147,6 +147,22 @@ test("features meet through their index, a feature's utils stay inside it, share
   ]);
 });
 
+test("a CLI's main.ts and commands reach another feature's command.ts", () => {
+  expect(
+    lint({
+      'apps/agentctl/src/features/apply/command.ts': 'export const apply = 1;\n',
+      'apps/agentctl/src/features/apply/utils/x.ts': 'export const x = 1;\n',
+      'apps/agentctl/src/features/doctor/command.ts':
+        "import { apply } from '@/features/apply/command.ts';\nexport { apply };\n",
+      'apps/agentctl/src/features/doctor/utils/y.ts':
+        "import { apply } from '@/features/apply/command.ts';\nexport { apply };\n",
+      'apps/agentctl/src/main.ts': "import { apply } from './features/apply/command.ts';\nexport { apply };\n",
+    }),
+  ).toEqual([
+    'apps/agentctl/src/features/doctor/utils/y.ts: imports apps/agentctl/src/features/apply/command.ts; another feature is reached only through its index.ts',
+  ]);
+});
+
 test("a test reaches only its own app's tests and tests/support", () => {
   expect(
     lint({

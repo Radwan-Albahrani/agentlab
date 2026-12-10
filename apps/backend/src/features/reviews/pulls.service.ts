@@ -2,7 +2,7 @@
 // GitHub and joined with their reviews is utils/pulls.ts and utils/list.ts; this is where the list is stored.
 import type { PullRow } from '@agentlab/platform/companion';
 import { Context, Effect, Layer } from 'effect';
-import { serve } from '@/companion/runtime.ts';
+import { serve } from '@/utils/companion-runtime.ts';
 import { PullsRepository } from './pulls.repository.ts';
 
 export class PullsService extends Context.Service<

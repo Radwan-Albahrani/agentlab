@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 import { Effect, Layer } from 'effect';
-import { runs } from '#backend/src/accounts/db/index.ts';
+import { runs } from '#tests/support/accounts/tables.ts';
 import { RunsRepository } from '#backend/src/features/runs/index.ts';
 import { Database, MIGRATIONS, openDatabase, type Db } from '#backend/src/utils/database.ts';
 
