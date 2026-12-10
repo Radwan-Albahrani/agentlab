@@ -25,8 +25,15 @@ Linear team: its first pull, the whole team, its progress followed by whoever im
 it), `linear-repair` (every linked issue read again, its progress on the board) and `linear-resync` (a second scheduler
 per board, every 6 hours: it queues the board's `linear-repair`, never beside one already there). A call whose last
 try failed shows
-on its issue (`features/agent-link/utils/calls.ts`: a start waits for its agent, a stop shows stuck, the answer is asked again, the mention
-failed in its thread), and only the agent's owner sends it again from the hub, which puts the request back in line.
+on its issue (`features/agent-link/calls.service.ts`, over the runs' `call.service.ts` and the mentions' report: a start
+waits for its agent, a stop shows stuck, the answer is asked again, the mention failed in its thread), and only the
+agent's owner sends it again from the hub, which puts the request back in line.
+
+`entry/docket.ts` is the layers, the routes and the start, nothing else. `docketOf(base, jobs, edge, settings)` builds
+every feature's service over the Docket base, the jobs (the queue's, or a recorder in tests) and the edge (files,
+Linear keys, Linear); where a lower feature needs something an upper one has, it declares a port service and the upper
+feature's `index.ts` fills it (`InboxPortsLayer`, `MentionsPortsLayer`, `RunsPortsLayer`, `IssuesPortsLayer`, ...).
+`buildApp` registers the routes, and `program` runs one ManagedRuntime for the workers, the links and the apps.
 
 A run is its agent's alone to move. `run_view` keeps it as the agent last reported it (one row per run, written only by
 its reports); `run_requests` keeps what Docket asked of it (start, stop, decide, resume, steer: queued, sent, done once
