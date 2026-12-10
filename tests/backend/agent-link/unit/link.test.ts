@@ -12,9 +12,8 @@ import { peer, type Channel, type Handlers } from '@agentlab/platform/rpc/link';
 import type { Server, ServerWebSocket } from 'bun';
 import { createActor } from 'xstate';
 import { AgentUnreachable, backoffMs, linkMachine, type LinksApi } from '#backend/src/features/agent-link/index.ts';
-import { callAgent } from '#backend/src/entry/docket/app.ts';
+import { callAgent, linksOf, mcpOf } from '#backend/src/entry/docket.ts';
 import type { DispatchData } from '#backend/src/entry/docket/defs.ts';
-import { linksOf, mcpOf } from '#backend/src/entry/docket/services.ts';
 import { world } from '#tests/backend/support/docket/helpers.ts';
 
 interface Socket {

@@ -24,7 +24,7 @@ import type {
 } from '@/features/issues/index.ts';
 import type { LinearController, LinearJobs, LinearService } from '@/features/linear/index.ts';
 import type { MentionsViewService } from '@/features/mentions/index.ts';
-import type { PeopleController, PeopleService } from '@/features/people/index.ts';
+import type { PeopleController, PeopleService, PeopleViewerController } from '@/features/people/index.ts';
 import type {
   archived,
   assigned,
@@ -100,6 +100,7 @@ export interface Services {
   // the routes each feature serves
   people: PeopleService['Service'];
   peopleController: PeopleController['Service'];
+  peopleViewer: PeopleViewerController['Service'];
   inboxNotices: InboxNoticesService['Service'];
   inboxNoticesController: InboxNoticesController['Service'];
   boardsController: BoardsController['Service'];

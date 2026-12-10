@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { Database } from '#backend/src/core/database.ts';
-import { buildApp } from '#backend/src/entry/docket/app.ts';
+import { buildApp } from '#backend/src/entry/docket.ts';
 import { createBoard, setMember } from '#backend/src/entry/docket/legacy/boards.ts';
 import { createIssue, linksOf, saveLink } from '#backend/src/entry/docket/legacy/issues.ts';
 import {

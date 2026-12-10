@@ -2,11 +2,14 @@
 import { Layer } from 'effect';
 import { PeopleController } from './controller.ts';
 import { PeopleService } from './service.ts';
+import { PeopleViewerController } from './viewer.controller.ts';
 
-// Docket's side: the people, their handles and their route. It needs the Docket service and the database.
-export const PeopleLayer = Layer.mergeAll(PeopleService.layer, PeopleController.layer);
+// Docket's side: the people, their handles, their route and the viewer of a request. It needs the Docket service and
+// the database.
+export const PeopleLayer = Layer.mergeAll(PeopleService.layer, PeopleController.layer, PeopleViewerController.layer);
 
 export { PeopleController } from './controller.ts';
+export { PeopleViewerController } from './viewer.controller.ts';
 export { BadHandle, HandleTaken, NotInCluster, type HandleRefused } from './errors.ts';
 export { PeopleOwnersRepository } from './owners.repository.ts';
 export { PeopleRepository, type PersonRow } from './repository.ts';

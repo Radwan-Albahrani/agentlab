@@ -4,7 +4,7 @@ import type { ClusterJson } from '@agentlab/platform/cluster';
 import type { JobView } from '@agentlab/core/jobs';
 import { Effect, Layer } from 'effect';
 import type { DispatchData, NotifyData } from '#backend/src/entry/docket/defs.ts';
-import { docketOf, type Edge } from '#backend/src/entry/docket/services.ts';
+import { docketOf, type Edge } from '#backend/src/entry/docket.ts';
 import type { DocketBase, JobInfo, Jobs } from '#backend/src/entry/docket/base.ts';
 import { DocketCtx, type Ctx } from '#backend/src/entry/docket/ctx.ts';
 import { FilesConfig } from '#backend/src/features/files/index.ts';

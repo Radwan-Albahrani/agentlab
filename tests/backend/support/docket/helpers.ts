@@ -4,9 +4,8 @@ import { expect } from 'bun:test';
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import { logger } from '@agentlab/platform/log';
 import { DocketCtx, type Ctx } from '#backend/src/entry/docket/ctx.ts';
-import { openDb } from '#backend/src/entry/docket/db.ts';
+import { mcpOf, type Edge } from '#backend/src/entry/docket.ts';
 import { createBoard, setMember } from '#backend/src/entry/docket/legacy/boards.ts';
-import { mcpOf, type Edge } from '#backend/src/entry/docket/services.ts';
 import { AgentLinkController } from '#backend/src/features/agent-link/index.ts';
 import { DocketMcpService } from '#backend/src/features/docket-mcp/index.ts';
 import {
@@ -18,6 +17,7 @@ import {
 } from '#backend/src/features/boards/index.ts';
 import type { Db } from '#backend/src/core/database.ts';
 import { Effect, Layer } from 'effect';
+import { openDb } from './database.ts';
 import { clusterOf, contextFor, RecordedJobs } from './memory.ts';
 
 export const SARA = 'sara@example.com';

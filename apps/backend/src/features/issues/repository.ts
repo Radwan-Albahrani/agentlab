@@ -1,9 +1,11 @@
 // The issues' rows: an issue whole (its labels, cycle, milestone and Linear link joined in), its relations, links,
 // followers and history, where it sits in its status, and the Linear ledger. Reads and writes of those tables, no rules.
+import { unwatch, watch } from '@agentlab/platform/changes';
 import type { Database as Sqlite } from 'bun:sqlite';
 import { and, count, desc, eq, inArray, isNotNull, isNull, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
-import { Database } from '@/core/database.ts';
+import { Database, MIGRATIONS, type Hooks } from '@/core/database.ts';
+import { WATCHES } from '@/core/utils/feed.ts';
 import { newId } from '@/core/utils/ids.ts';
 import { labels } from '@/features/boards/index.ts';
 import {
@@ -591,6 +593,23 @@ export class IssuesRepository extends Context.Service<
   });
 
   static readonly layer = Layer.effect(this, this.make);
+
+  // What opening docket.db does around its migrations: the changes feed's and the search index's triggers are dropped
+  // before them (a migration may rebuild or alter a watched table) and made again after. `migrations`: a test may start
+  // from older ones, whose tables these don't know.
+  static databaseHooks(migrations = MIGRATIONS.docket): Hooks {
+    return {
+      before: (sqlite) => {
+        unwatch(sqlite);
+        IssuesRepository.unindexSearch(sqlite);
+      },
+      after: (sqlite, pending) => {
+        if (migrations !== MIGRATIONS.docket) return;
+        watch(sqlite, WATCHES);
+        IssuesRepository.indexSearch(sqlite, pending);
+      },
+    };
+  }
 
   // The search index and its triggers made when missing (`refill`: after a migration, every issue is indexed again).
   // It runs on the connection a database is opened with, before any Effect: the entry's hooks call it.

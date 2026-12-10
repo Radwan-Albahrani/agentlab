@@ -8,7 +8,7 @@ import type { FastifyInstance } from 'fastify';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildApp } from '#backend/src/entry/docket/app.ts';
+import { buildApp, edgeOf } from '#backend/src/entry/docket.ts';
 import {
   boardFor,
   createBoard,
@@ -19,7 +19,6 @@ import {
 } from '#backend/src/entry/docket/legacy/boards.ts';
 import { comment, react } from '#backend/src/entry/docket/legacy/comments.ts';
 import { createIssue, moveIssue, moveIssues, relate } from '#backend/src/entry/docket/legacy/issues.ts';
-import { edgeOf } from '#backend/src/entry/docket/services.ts';
 import {
   boards,
   grants,
