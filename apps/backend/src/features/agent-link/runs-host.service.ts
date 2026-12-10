@@ -45,7 +45,7 @@ export class AgentLinkRunsHostService extends Context.Service<AgentLinkRunsHostS
       return {
         ctx,
         db,
-        chats: realChats(ctx),
+        chats: realChats(ctx, run),
         gh: gh.promise,
         kick: async (runId, delayMs = 0) =>
           schedule(queue, docketTick, `tick-${safeJobId(runId)}`, { runId, ...(await card(runId)) }, delayMs),

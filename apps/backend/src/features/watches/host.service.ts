@@ -5,6 +5,7 @@ import { AgentCtx } from '@/core/agent-ctx.ts';
 import { AgentBots } from '@/core/bots.ts';
 import { Pause } from '@/core/pause.ts';
 import { WatchQueue, LookQueue } from '@/core/queue.ts';
+import { Runner } from '@/core/runner.ts';
 import { Shutdown } from '@/core/stopping.ts';
 import { realChats } from '@/features/chats/index.ts';
 import { GithubGhClient } from '@/features/github/index.ts';
@@ -33,11 +34,12 @@ export class WatchesHostService extends Context.Service<WatchesHostService, Watc
       const workspace = yield* WorkspaceService;
       const pause = yield* Pause;
       const stopping = yield* Shutdown;
+      const run = (yield* Runner).promise;
       return {
         ctx,
         repo: repository.store,
         files: folders.files,
-        chats: realChats(ctx),
+        chats: realChats(ctx, run),
         t3,
         mcp: mcp.pool((server) => specOf(ctx, server)),
         gh: gh.promise,

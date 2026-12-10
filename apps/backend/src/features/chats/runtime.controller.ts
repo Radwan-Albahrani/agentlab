@@ -6,6 +6,7 @@ import { runtime } from '@agentlab/core/runtime';
 import { serve } from '@agentlab/platform/rpc/fastify';
 import { Context, Effect, Layer } from 'effect';
 import type { FastifyInstance } from 'fastify';
+import { Runner } from '@/core/runner.ts';
 import { ChatsRuntimeService } from './runtime.service.ts';
 import { answerOf } from './utils/answer.ts';
 
@@ -20,8 +21,9 @@ export class ChatsRuntimeController extends Context.Service<
 >()('agentlab/chats/ChatsRuntimeController', {
   make: Effect.gen(function* chatsRuntimeController() {
     const r = yield* ChatsRuntimeService;
+    const run = (yield* Runner).promise;
     const mapped = <A, E extends Parameters<typeof answerOf>[0]>(work: Effect.Effect<A, E>) =>
-      Effect.runPromise(Effect.mapError(work, answerOf));
+      run(Effect.mapError(work, answerOf));
     return {
       owner: (app) => {
         serve(app, runtime.activity, () => mapped(r.activity));
@@ -36,7 +38,7 @@ export class ChatsRuntimeController extends Context.Service<
         );
         serve(app, runtime.startChat, (input) => mapped(Effect.map(r.startChat(input), (thread) => ({ thread }))));
         serve(app, runtime.restart, () => mapped(Effect.as(r.restart, { ok: true as const })));
-        serve(app, runtime.health, () => Effect.runPromise(Effect.map(r.health, (up) => ({ up }))));
+        serve(app, runtime.health, () => run(Effect.map(r.health, (up) => ({ up }))));
       },
       companion: (app) => {
         serve(app, bridge.read, (input) => mapped(r.chats(input.chats)));
@@ -45,10 +47,10 @@ export class ChatsRuntimeController extends Context.Service<
         );
         serve(app, bridge.record, (input) => mapped(r.record(input.thread)));
         serve(app, bridge.settled, (input) =>
-          Effect.runPromise(Effect.map(r.settled(input.thread, input.waitS), (settled) => ({ settled }))),
+          run(Effect.map(r.settled(input.thread, input.waitS), (settled) => ({ settled }))),
         );
         serve(app, bridge.routing, () => mapped(r.routing));
-        serve(app, bridge.model, () => Effect.runPromise(Effect.map(r.model, (model) => ({ model }))));
+        serve(app, bridge.model, () => run(Effect.map(r.model, (model) => ({ model }))));
       },
     };
   }),
