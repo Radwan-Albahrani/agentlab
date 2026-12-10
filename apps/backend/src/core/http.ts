@@ -3,17 +3,31 @@
 // `Http` is the service; the plain functions are what the code that is not on Effect yet calls.
 import { ListenError, FetchError } from '@agentlab/platform/io/errors';
 import { request } from '@agentlab/platform/io/http';
-import { Context, Effect, Layer } from 'effect';
+import { Context, Effect, Fiber, Layer } from 'effect';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { NoKeys } from './errors.ts';
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { extname, join, sep } from 'node:path';
 import { gzipSync } from 'node:zlib';
 
-// What a hub reply reads of the hub: the web app's build and its built files.
-interface Hub {
+// What a reply reads of the web app it serves: its build and its built files.
+export interface Shell {
   readonly build: string;
-  readonly env: { readonly static: string };
+  readonly static: string;
+}
+
+// The web app's build, from the meta tag its build writes into index.html: an open page that sees another one on
+// /api/events or X-Hub-Build knows a newer app is out. '' when no app is built (tests, a backend run on its own).
+export function buildId(staticDir: string): string {
+  let html: string;
+  try {
+    html = readFileSync(join(staticDir, 'index.html'), 'utf8');
+  } catch {
+    return '';
+  }
+  const m = /<meta name="hub-build" content="([^"]+)"/.exec(html);
+  return m?.[1] ?? createHash('sha256').update(html).digest('hex').slice(0, 12);
 }
 
 const TYPES: Record<string, string> = {
@@ -49,7 +63,7 @@ function takesGzip(req: FastifyRequest): boolean {
 // One reply with the hub's headers: gzip for a text body over 1 KB a client takes it for (or a body gzipped at build
 // time), never cached unless asked, never framed, and the app's build on every reply.
 export function send(
-  h: Hub,
+  h: Shell,
   req: FastifyRequest,
   reply: FastifyReply,
   code: number,
@@ -74,12 +88,12 @@ export function send(
     .send(bytes);
 }
 
-export function json(h: Hub, req: FastifyRequest, reply: FastifyReply, value: unknown, code = 200): FastifyReply {
+export function json(h: Shell, req: FastifyRequest, reply: FastifyReply, value: unknown, code = 200): FastifyReply {
   return send(h, req, reply, code, JSON.stringify(value ?? null));
 }
 
-export function staticFile(h: Hub, req: FastifyRequest, reply: FastifyReply, path: string): FastifyReply {
-  const root = h.env.static;
+export function staticFile(h: Shell, req: FastifyRequest, reply: FastifyReply, path: string): FastifyReply {
+  const root = h.static;
   let file = '';
   try {
     const real = realpathSync(join(root, path.replace(/^\/+/, '')));
@@ -163,6 +177,10 @@ export interface HttpApi {
   isRefused: typeof isRefused;
   sameOrigin: typeof sameOrigin;
   unchanged: typeof unchanged;
+  // the one place a request's Effect is run as the promise Fastify answers with
+  run<A, E>(work: Effect.Effect<A, E>): Promise<A>;
+  // `work` on its own fiber (a stream a request leaves open); what it returns interrupts it
+  fork<A, E>(work: Effect.Effect<A, E>): () => void;
   getJson(url: string): Effect.Effect<unknown, Failed>;
   postForm(url: string, form: Record<string, string>, headers: Record<string, string>): Effect.Effect<unknown, Failed>;
   // the public keys Cloudflare Access signs the team's tokens with
@@ -187,6 +205,13 @@ export class Http extends Context.Service<Http, HttpApi>()('agentlab/Http') {
       isRefused,
       sameOrigin,
       unchanged,
+      run: (work) => Effect.runPromise(work),
+      fork: (work) => {
+        const fiber = Effect.runFork(work);
+        return () => {
+          Effect.runFork(Fiber.interrupt(fiber));
+        };
+      },
       getJson,
       postForm: (url, form, headers) =>
         answered(

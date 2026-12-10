@@ -4,7 +4,6 @@ import type { AddressInfo } from 'node:net';
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { Effect } from 'effect';
 import { changes, screensOf } from '#backend/src/features/overview/index.ts';
-import { buildServer } from '#backend/src/entry/hub/server.ts';
 import { proved, testHub, viewAs, type TestHub } from '#tests/backend/support/hub/harness.ts';
 
 const ADMIN = proved('admin@example.com');
@@ -52,7 +51,7 @@ describe('live updates', () => {
     const after = await changes(local());
     expect(Object.keys(after).filter((k) => before[k] !== after[k])).toEqual(['overview']);
     // the stream: a retry hint, then a notice or a quiet line every few seconds, ending so the sign-in is re-checked
-    const app = buildServer(t.hub, { eventsEvery: 50, eventsFor: 200 });
+    const app = t.hub.hub.server({ eventsEvery: 50, eventsFor: 200 });
     const r = await app.inject({ method: 'GET', url: '/api/events', headers: { host: 'hub.example.com', ...ADMIN } });
     expect(r.headers['content-type']).toBe('text/event-stream');
     const first = `data: ${JSON.stringify({ changed: [], build: t.hub.build })}\n\n`;
@@ -60,7 +59,7 @@ describe('live updates', () => {
   });
 
   test("Docket's changes reach each tab as they come, a person's inbox only theirs", async () => {
-    const app = buildServer(t.hub, { eventsEvery: 10_000 });
+    const app = t.hub.hub.server({ eventsEvery: 10_000 });
     const stop = new AbortController();
     try {
       await app.listen({ host: '127.0.0.1', port: 0 });

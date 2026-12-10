@@ -2,7 +2,7 @@
 // companion's, the hub's own), with the controls on them. People see and control their own; an admin also sees the
 // status of everyone else's (what kind of job, its state and times: never its title, reason or log, which can carry
 // chat content) and controls the host's. Every control goes to the stack that owns the job, in the viewer's name.
-import { agentKey, mine, mineCompanion, shown, shownCompanion } from '@/features/display/index.ts';
+import { agentKey, mine, mineCompanion, shown, shownCompanion, type View } from '@/features/display/index.ts';
 import { CallError, type Client } from '@agentlab/core';
 import type { HubJob, JobSourceKind, JobsPage } from '@agentlab/core/hub-system';
 import type { JobAction, JobLink, JobRef, jobs, JobView } from '@agentlab/core/jobs';
@@ -13,7 +13,7 @@ import { capitalize, plural } from '@agentlab/core/text-rules';
 import { agentIds, companions, displayName, isHostAgent } from '@agentlab/platform/cluster';
 import type { Whose } from './queues.ts';
 import { Refusal } from '@/core/answer.ts';
-import { ownT3Ready, type View } from '@/features/agents/index.ts';
+import { ownT3Ready } from '@/features/agents/index.ts';
 
 type JobsApi = Client<typeof jobs>;
 
@@ -33,7 +33,7 @@ function sources(v: View): Source[] {
   const { cluster, viewer } = v.ctx;
   const out: Source[] = [];
   if (viewer.admin) {
-    out.push({ key: 'host', kind: 'host', label: HOST_LABEL, agent: '', owned: true, api: () => v.hub.host.api });
+    out.push({ key: 'host', kind: 'host', label: HOST_LABEL, agent: '', owned: true, api: () => v.services.host.api });
   }
   for (const id of agentIds(cluster)) {
     if (!shown(v.ctx, agentKey(id))) continue;
@@ -43,7 +43,7 @@ function sources(v: View): Source[] {
       label: isHostAgent(cluster, id) ? 'Host agent' : id,
       agent: id,
       owned: mine(v.ctx, id),
-      api: () => v.hub.agents.jobsApi(id),
+      api: () => v.services.agents.jobsApi(id),
     });
   }
   for (const [name, agent] of companions(cluster)) {
@@ -54,10 +54,10 @@ function sources(v: View): Source[] {
       label: displayName(cluster, name),
       agent,
       owned: mineCompanion(v.ctx, name),
-      api: () => v.hub.companionApi.jobsApi(name),
+      api: () => v.services.companionApi.jobsApi(name),
     });
   }
-  const own = v.hub.background.jobsApi;
+  const own = v.services.background.jobsApi;
   if (own) out.push({ key: 'hub', kind: 'hub', label: HUB_LABEL, agent: '', owned: viewer.admin, api: () => own });
   return out;
 }
@@ -89,7 +89,7 @@ export function statusOnly(j: JobView): JobView {
 
 // The job's link as the viewer opens it: a T3 chat becomes a link into its agent's T3 app; none when it can't be.
 function linked(v: View, s: Source, link: JobLink): HubJob['link'] {
-  const href = (link.thread && s.agent ? v.hub.t3.threadLink(s.agent, link.thread) : '') || link.href;
+  const href = (link.thread && s.agent ? v.services.t3.threadLink(s.agent, link.thread) : '') || link.href;
   return href ? { label: link.label, href } : undefined;
 }
 
@@ -108,7 +108,7 @@ function shaped(v: View, s: Source, j: JobView, owned: boolean): HubJob {
 }
 
 async function hubOwned(v: View, j: JobView): Promise<boolean | null> {
-  const mine = mineHub(v, await v.hub.background.whose(j.queue, j.id));
+  const mine = mineHub(v, await v.services.background.whose(j.queue, j.id));
   if (mine) return true;
   return v.ctx.viewer.admin ? false : null; // null: not theirs to see at all
 }
@@ -130,7 +130,7 @@ async function through<T>(s: Source, work: () => Promise<T>): Promise<T> {
 export async function jobsPage(v: View): Promise<JobsPage> {
   const all = sources(v);
   await ownT3Ready(v); // a T3 chat's link names its agent's environment, which the agent answers
-  const held = v.ctx.viewer.admin ? v.hub.host.snapshot().then((s) => s.held) : Promise.resolve([]);
+  const held = v.ctx.viewer.admin ? v.services.host.snapshot().then((s) => s.held) : Promise.resolve([]);
   const read = await Promise.all(
     all.map(async (s) => {
       try {
@@ -157,7 +157,7 @@ export async function jobsPage(v: View): Promise<JobsPage> {
 }
 
 async function controls(v: View, s: Source, ref: JobRef): Promise<boolean> {
-  return s.kind === 'hub' ? mineHub(v, await v.hub.background.whose(ref.queue, ref.id)) : s.owned;
+  return s.kind === 'hub' ? mineHub(v, await v.services.background.whose(ref.queue, ref.id)) : s.owned;
 }
 
 // One job with its record and log; another person's, its status only.

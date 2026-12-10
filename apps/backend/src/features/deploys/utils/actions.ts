@@ -8,8 +8,7 @@ import { emailKey } from '@agentlab/core/person-rules';
 import { SIZE } from '@agentlab/core/size-rules';
 import { agents, companions } from '@agentlab/platform/cluster';
 import { fixedOwner } from '@/features/agents/index.ts';
-import type { Ctx } from '@/features/display/index.ts';
-import type { Hub } from '@/entry/hub/hub.ts';
+import type { Ctx, ViewServices } from '@/features/display/index.ts';
 import { Refusal } from '@/core/answer.ts';
 import { text as str } from '@/core/utils/shapes.ts';
 
@@ -33,7 +32,7 @@ function limitArgs(b: Json): { memory?: string; cpus?: string } {
   return out;
 }
 
-export async function configDeploy(h: Hub, ctx: Ctx, b: Json): Promise<string> {
+export async function configDeploy(h: ViewServices, ctx: Ctx, b: Json): Promise<string> {
   const id = str(b['id']);
   if (!h.stacks.list().some((s) => s.id === id)) throw new Refusal('Unknown stack.');
   await h.host.manage(ctx.viewer.email, { op: 'stack.deploy', stack: id });
@@ -41,7 +40,7 @@ export async function configDeploy(h: Hub, ctx: Ctx, b: Json): Promise<string> {
 }
 
 // A Manage agents job for the host queue; the toast text.
-export async function manage(h: Hub, ctx: Ctx, what: string, b: Json): Promise<string> {
+export async function manage(h: ViewServices, ctx: Ctx, what: string, b: Json): Promise<string> {
   await h.host.needWatcher();
   const by = ctx.viewer.email;
   const known = agents(ctx.cluster);
@@ -75,7 +74,7 @@ export async function manage(h: Hub, ctx: Ctx, what: string, b: Json): Promise<s
   return `Removing ${aid}.`;
 }
 
-export async function diskSizes(h: Hub, ctx: Ctx, b: Json): Promise<string> {
+export async function diskSizes(h: ViewServices, ctx: Ctx, b: Json): Promise<string> {
   await h.host.needWatcher();
   const size = str(b['personSize']).trim().toLowerCase();
   const reserve = str(b['hostReserve']).trim().toLowerCase();
@@ -92,7 +91,7 @@ export async function diskSizes(h: Hub, ctx: Ctx, b: Json): Promise<string> {
 }
 
 // The short tailnet name links use: a name, or '' to find it again.
-export async function shortHost(h: Hub, ctx: Ctx, b: Json): Promise<string> {
+export async function shortHost(h: ViewServices, ctx: Ctx, b: Json): Promise<string> {
   if (ctx.cluster.auth.mode !== 'tailscale') throw new Refusal('A short address is for a cluster on a tailnet.');
   await h.host.needWatcher();
   const name = str(b['shortHost']).trim().toLowerCase();

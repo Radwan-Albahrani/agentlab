@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SecretsService, type SecretStore } from '#backend/src/features/secrets/index.ts';
-import { secretStoreOf } from '#backend/src/entry/hub/layers.ts';
+import { secretStoreOf } from '#backend/src/entry/hub.ts';
 import { Refusal } from '#backend/src/core/answer.ts';
 import { HubBase } from '#backend/src/core/base.ts';
 import { MIGRATIONS, openDatabase } from '#backend/src/core/database.ts';

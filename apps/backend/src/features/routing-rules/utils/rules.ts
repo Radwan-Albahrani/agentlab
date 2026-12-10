@@ -3,23 +3,21 @@
 // decides with the same policy (@agentlab/core/policy); what is written here only says what the owner chose.
 import * as policy from '@agentlab/core/policy';
 import { displayName } from '@agentlab/platform/cluster';
-import { APPS, apps, type View } from '@/features/agents/index.ts';
-import type { Ctx } from '@/features/display/index.ts';
-import type { Hub } from '@/entry/hub/hub.ts';
+import { APPS, apps } from '@/features/agents/index.ts';
+import type { Ctx, Json, View, ViewServices } from '@/features/display/index.ts';
 import { answered, Refusal } from '@/core/answer.ts';
 import { text as str } from '@/core/utils/shapes.ts';
-import type { Json } from '@/entry/hub/routes.ts';
 
 // Each kind's destination, the rules in order (and any the companion leaves out), and the apps and home they can name.
 export function companionRouting(v: View, name: string): Json {
   const list = apps(v.ctx.cluster, name);
-  const r = v.hub.rules.routing(v.hub.companions.folder(name), list);
+  const r = v.services.rules.routing(v.services.companions.folder(name), list);
   return {
     notices: r.notices,
     rules: r.rules,
     broken: r.broken,
     apps: list,
-    home: v.hub.companions.settingsOf(name).home,
+    home: v.services.companions.settingsOf(name).home,
   };
 }
 
@@ -40,7 +38,7 @@ export function companionRoutingTry(v: View, name: string, b: Json): Json {
     project: typeof b['project'] === 'string' ? b['project'] : '',
     text: typeof b['text'] === 'string' ? b['text'] : '',
   };
-  const r = v.hub.rules.routing(v.hub.companions.folder(name), list);
+  const r = v.services.rules.routing(v.services.companions.folder(name), list);
   let rules = r.rules;
   const draftRaw = b['rule'];
   if (typeof draftRaw === 'object' && draftRaw !== null && !Array.isArray(draftRaw)) {
@@ -52,11 +50,11 @@ export function companionRoutingTry(v: View, name: string, b: Json): Json {
     if (!old) draft.id = '';
     rules = [...rules.map((x) => (x === old ? draft : x)), ...(old ? [] : [draft])];
   }
-  const live = v.hub.companions
+  const live = v.services.companions
     .companion(name)
     .apps.filter((a) => a.state === 'live')
     .map((a) => a.id);
-  const home = v.hub.companions.settingsOf(name).home;
+  const home = v.services.companions.settingsOf(name).home;
   const where = (k: policy.NoticeKind): Json => {
     const d = policy.decide(k, event, rules, r.notices, home, live);
     const to = d.to === policy.ORIGIN ? event.origin || home : d.to;
@@ -70,7 +68,7 @@ export function companionRoutingTry(v: View, name: string, b: Json): Json {
 }
 
 // What the owner chose, saved: each answers the toast text. The companion follows within seconds.
-export async function setNotice(h: Hub, ctx: Ctx, name: string, b: Json): Promise<string> {
+export async function setNotice(h: ViewServices, ctx: Ctx, name: string, b: Json): Promise<string> {
   const nice = displayName(ctx.cluster, name);
   const kind = str(b['kind']);
   const dest = str(b['dest']);
@@ -80,24 +78,24 @@ export async function setNotice(h: Hub, ctx: Ctx, name: string, b: Json): Promis
   return `Saved: ${kind} notices go to ${where}. ${nice} follows it within seconds.`;
 }
 
-export async function saveRule(h: Hub, ctx: Ctx, name: string, b: Json): Promise<string> {
+export async function saveRule(h: ViewServices, ctx: Ctx, name: string, b: Json): Promise<string> {
   const isNew = !b['id'];
   const save = h.rules.saveRule(h.companions.folder(name), apps(ctx.cluster, name), b, ctx.viewer.email);
   await answered('hub.routing.save-rule', save);
   return `Rule ${isNew ? 'added' : 'saved'}. ${displayName(ctx.cluster, name)} follows it within seconds.`;
 }
 
-export async function deleteRule(h: Hub, name: string, b: Json): Promise<string> {
+export async function deleteRule(h: ViewServices, name: string, b: Json): Promise<string> {
   await answered('hub.routing.delete-rule', h.rules.deleteRule(h.companions.folder(name), str(b['id'])));
   return 'Rule deleted.';
 }
 
-export async function moveRule(h: Hub, name: string, b: Json): Promise<string> {
+export async function moveRule(h: ViewServices, name: string, b: Json): Promise<string> {
   await answered('hub.routing.move-rule', h.rules.moveRule(h.companions.folder(name), str(b['id']), b['up'] ? -1 : 1));
   return 'Moved.';
 }
 
-export async function setInstructions(h: Hub, ctx: Ctx, name: string, b: Json): Promise<string> {
+export async function setInstructions(h: ViewServices, ctx: Ctx, name: string, b: Json): Promise<string> {
   const nice = displayName(ctx.cluster, name);
   const set = h.rules.setInstructions(
     h.companions.folder(name),
@@ -111,6 +109,6 @@ export async function setInstructions(h: Hub, ctx: Ctx, name: string, b: Json): 
   return `Saved. ${nice} follows them from its next new conversation.`;
 }
 
-export function instructionsOf(h: Hub, name: string): Json {
+export function instructionsOf(h: ViewServices, name: string): Json {
   return { instructions: h.rules.instructions(h.companions.folder(name), h.companions.apps(name)) };
 }

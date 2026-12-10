@@ -15,9 +15,7 @@ import {
 } from '@agentlab/core/channels';
 import { COMPANION_PORT } from '@agentlab/core/hub-companion';
 import { ChannelLabel, PERSON_ID, Words, type Manage } from '@agentlab/core/host';
-import type { View } from '@/features/agents/index.ts';
-import { mineChannel, mineCompanion, person } from '@/features/display/index.ts';
-import type { Json } from '@/entry/hub/routes.ts';
+import { mineChannel, mineCompanion, person, type Json, type View } from '@/features/display/index.ts';
 import { linkPhone } from './phone.ts';
 import { channelSlug } from './slug.ts';
 import { Refusal } from '@/core/answer.ts';
@@ -42,7 +40,7 @@ function appSecrets(v: View, app: string): { file: string; label: string; how: s
   const { required, optional } = adapter(app).secrets;
   return [...required.map((f) => [f, true] as const), ...optional.map((f) => [f, false] as const)].flatMap(
     ([file, needed]) => {
-      const info = v.hub.secrets.appFile(file);
+      const info = v.services.secrets.appFile(file);
       if (!info || info['generated']) return [];
       return [{ file, label: info.label ?? file, how: info.how ?? '', required: needed }];
     },
@@ -51,7 +49,7 @@ function appSecrets(v: View, app: string): { file: string; label: string; how: s
 
 function isSet(v: View, id: string, file: string): boolean {
   try {
-    return v.hub.secrets.value(`channels/${id}/${file}`).trim() !== '';
+    return v.services.secrets.value(`channels/${id}/${file}`).trim() !== '';
   } catch {
     return false;
   }
@@ -103,7 +101,7 @@ export async function channelsPage(v: View): Promise<Json> {
   const who = viewerPerson(v);
   const all = v.ctx.cluster.channels;
   const people = [...new Set(all.map((c) => c.owner))].filter((p) => p === who || v.ctx.viewer.admin);
-  const answers = new Map(await Promise.all(people.map(async (p) => [p, await v.hub.channels.list(p)] as const)));
+  const answers = new Map(await Promise.all(people.map(async (p) => [p, await v.services.channels.list(p)] as const)));
   const statusOf = (c: ClusterChannel): ChannelStatus | undefined => answers.get(c.owner)?.find((s) => s.id === c.id);
   const reachable = who !== '' && answers.get(who) !== null;
   return {
@@ -161,7 +159,7 @@ function ownChannel(v: View, id: string): ClusterChannel {
 }
 
 async function job(v: View, m: Manage): Promise<void> {
-  await v.hub.host.manage(v.ctx.viewer.email, m);
+  await v.services.host.manage(v.ctx.viewer.email, m);
 }
 
 // A channel's name: its rules, and none of the person's other channels named the same.
@@ -198,24 +196,25 @@ export async function channelAct(v: View, id: string, what: string, b: Json): Pr
       const app = adapter(c.app);
       if (file === app.secrets.owner && !app.rawId.test(value)) throw new Refusal(`That isn't a ${app.name} user ID.`);
       const name = `channels/${id}/${file}`;
-      if (!v.hub.secrets.save(name, `${value}\n`, !isFile(v.hub.secrets.path(name)))) return 'No change.';
-      if ((await v.hub.channels.list(owner)) === null) return 'Saved; it takes effect when the channels service runs.';
-      await v.hub.channels.control(owner, id, 'RESTART');
+      if (!v.services.secrets.save(name, `${value}\n`, !isFile(v.services.secrets.path(name)))) return 'No change.';
+      if ((await v.services.channels.list(owner)) === null)
+        return 'Saved; it takes effect when the channels service runs.';
+      await v.services.channels.control(owner, id, 'RESTART');
       return `Saved; ${c.label} reconnects with it.`;
     }
     case 'pause':
-      await v.hub.channels.control(owner, id, 'PAUSE');
+      await v.services.channels.control(owner, id, 'PAUSE');
       return `${c.label} is paused.`;
     case 'resume':
-      await v.hub.channels.control(owner, id, 'RESUME');
+      await v.services.channels.control(owner, id, 'RESUME');
       return `${c.label} is connecting again.`;
     case 'restart':
-      await v.hub.channels.control(owner, id, 'RESTART');
+      await v.services.channels.control(owner, id, 'RESTART');
       return `${c.label} is reconnecting.`;
     case 'whatsapp-link': {
       if (adapter(c.app).pairing !== 'device') throw new Refusal(`${c.label} is not a WhatsApp channel.`);
       const phone = linkPhone(str(b['phone']));
-      await v.hub.channels.link(owner, id, phone);
+      await v.services.channels.link(owner, id, phone);
       return phone
         ? 'Asking WhatsApp for a code; it shows here in a few seconds.'
         : 'The QR code shows here in a few seconds.';

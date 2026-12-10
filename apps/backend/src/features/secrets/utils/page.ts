@@ -1,15 +1,12 @@
 // The Secrets page and the changes to a secret.
 import { asString as str } from '@agentlab/platform/utils/json';
-import { Forbidden, type Json } from '@/entry/hub/routes.ts';
-import type { View } from '@/features/agents/index.ts';
 import { Refusal } from '@/core/answer.ts';
-import type { Hub } from '@/entry/hub/hub.ts';
-import { mineSecret } from '@/features/display/index.ts';
+import { HubForbidden, mineSecret, type Json, type View, type ViewServices } from '@/features/display/index.ts';
 import type { SecretRow } from './types.ts';
 
 // The name of a secret this admin may open: another person's companion's secrets are refused.
 export function ownSecret(v: View, name: string): string {
-  if (!mineSecret(v.ctx, name)) throw new Forbidden();
+  if (!mineSecret(v.ctx, name)) throw new HubForbidden({ message: 'not yours' });
   return name;
 }
 
@@ -35,7 +32,7 @@ export function kinds(s: SecretRow): string[] {
 }
 
 export async function secrets(v: View): Promise<Json> {
-  const mine = v.hub.secrets.all().filter((s) => mineSecret(v.ctx, s.name));
+  const mine = v.services.secrets.all().filter((s) => mineSecret(v.ctx, s.name));
   const items = mine.map((s) => ({
     name: s.name,
     label: s.label,
@@ -48,11 +45,11 @@ export async function secrets(v: View): Promise<Json> {
     effect: effect(s),
     kinds: kinds(s),
   }));
-  const events = (await v.hub.host.snapshot()).events.filter((e) => e.kind === 'secret').slice(0, 20);
+  const events = (await v.services.host.snapshot()).events.filter((e) => e.kind === 'secret').slice(0, 20);
   return { items, events };
 }
 
-export function secret(h: Hub, what: string, b: Json): string {
+export function secret(h: ViewServices, what: string, b: Json): string {
   const name = str(b['name']);
   if (what === 'save')
     return h.secrets.save(name, str(b['value'])) ? `${name} saved; it applies within 30 s.` : 'No change.';

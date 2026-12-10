@@ -4,8 +4,7 @@ import { PullOutcome } from '@agentlab/core/hub-companions';
 import type { Heartbeat } from '@agentlab/platform/companion';
 import { DAY } from '@agentlab/platform/utils/time';
 import { companions } from '@agentlab/platform/cluster';
-import type { View } from '@/features/agents/index.ts';
-import { mineCompanion, shown, type Ctx } from '@/features/display/index.ts';
+import { mineCompanion, shown, type Ctx, type View, type ViewServices } from '@/features/display/index.ts';
 import {
   TASK_KINDS,
   TASK_OUTCOMES,
@@ -14,7 +13,6 @@ import {
   type TaskKind,
   type TaskOutcome,
 } from './companion-db.ts';
-import type { Hub } from '@/entry/hub/hub.ts';
 import { waiting } from '@/features/inbox/index.ts';
 import { epoch, now, text } from '@/core/utils/shapes.ts';
 import type { AppLink, Companion } from './view.ts';
@@ -112,12 +110,18 @@ export function askedIn(source: string, names: Map<string, string>): string {
   return ch.startsWith('C') ? 'a channel' : 'a group DM';
 }
 
-function channelNames(h: Hub, name: string): Map<string, string> {
+function channelNames(h: ViewServices, name: string): Map<string, string> {
   return new Map((h.companions.channels(name) ?? []).map((c) => [c.id, c.name]));
 }
 
 // A task card as the page shows it: times as epochs, its T3 link, who and where, its ledger and route.
-function taskView(h: Hub, task: Task, profile: string, pollOf: Map<string, string>, names: Map<string, string>): Json {
+function taskView(
+  h: ViewServices,
+  task: Task,
+  profile: string,
+  pollOf: Map<string, string>,
+  names: Map<string, string>,
+): Json {
   const {
     party,
     phase,
@@ -194,7 +198,7 @@ export function health(hb: Heartbeat, appLinks: Pick<AppLink, 'name' | 'state'>[
 }
 
 export function companionPage(v: View, name: string): Json {
-  const h = v.hub;
+  const h = v.services;
   const c = h.companions.companion(name, true);
   const settings = h.companions.settings(name);
   const pollOf = new Map(c.polls.map((p) => [String(p['task']), String(p['id'])]));
@@ -269,12 +273,12 @@ export function companionPage(v: View, name: string): Json {
 // A page of the companion's cases (needs you, open or all, newest first) and every filter's count.
 export function companionCases(v: View, name: string, show: string, limit: number): Json {
   const f: CaseShow = show === 'you' ? 'you' : show === 'open' ? 'open' : 'all';
-  const page = v.hub.companions.db(name).cases(f, limit);
+  const page = v.services.companions.db(name).cases(f, limit);
   const profile = companions(v.ctx.cluster).get(name) ?? '';
-  const names = channelNames(v.hub, name);
+  const names = channelNames(v.services, name);
   const cases = page.cases.map((c) => {
     const { open, needs_you, ...task } = c;
-    return { ...taskView(v.hub, task, profile, new Map(), names), open, needsYou: needs_you };
+    return { ...taskView(v.services, task, profile, new Map(), names), open, needsYou: needs_you };
   });
   return { counts: page.counts, total: page.total, cases };
 }
@@ -293,25 +297,25 @@ export function companionTasks(
   const k: TaskKind = (TASK_KINDS as readonly string[]).includes(kind) ? (kind as TaskKind) : 'all';
   const o: TaskOutcome = (TASK_OUTCOMES as readonly string[]).includes(out) ? (out as TaskOutcome) : 'any';
   const asker = who === 'me' ? '' : who.startsWith('@') ? who.slice(1) : undefined;
-  const found = v.hub.companions.db(name).tasks(k, o, asker, page, limit);
+  const found = v.services.companions.db(name).tasks(k, o, asker, page, limit);
   const profile = companions(v.ctx.cluster).get(name) ?? '';
-  const names = channelNames(v.hub, name);
-  const tasks = found.tasks.map((t) => ({ ...taskView(v.hub, t, profile, new Map(), names), brief: true }));
+  const names = channelNames(v.services, name);
+  const tasks = found.tasks.map((t) => ({ ...taskView(v.services, t, profile, new Map(), names), brief: true }));
   return { counts: found.counts, total: found.total, page: found.page, tasks };
 }
 
 // One task as the companion page shows it, with its whole ledger and conversation; undefined when there is none.
 export function companionTask(v: View, name: string, id: string): Json | undefined {
-  const found = v.hub.companions.db(name).task(id);
+  const found = v.services.companions.db(name).task(id);
   if (!found) return undefined;
   const [task, polls] = found;
   const polled = new Map(polls.map((p) => [String(p['task']), String(p['id'])]));
-  return taskView(v.hub, task, companions(v.ctx.cluster).get(name) ?? '', polled, channelNames(v.hub, name));
+  return taskView(v.services, task, companions(v.ctx.cluster).get(name) ?? '', polled, channelNames(v.services, name));
 }
 
 // The companion's own secrets that its owner sets, by group (secrets-map.json: what each connects it to; one in no
 // group, the agent bridge key agentctl makes, isn't on its page: admins still find it under Secrets).
-export function companionSecrets(h: Hub, name: string): Json {
+export function companionSecrets(h: ViewServices, name: string): Json {
   const prefix = `companions/${name}/`;
   const groups = h.secrets.companionGroups();
   const known = h.secrets.secretsMap();
@@ -348,7 +352,7 @@ export function companionSecrets(h: Hub, name: string): Json {
   return { items: [...items.map((s) => row(s, true)), ...missing.map((m) => row(m, false))] };
 }
 
-export function companionLogs(h: Hub, name: string): Json {
+export function companionLogs(h: ViewServices, name: string): Json {
   return h.companions.logTail(name);
 }
 

@@ -2,7 +2,7 @@
 // files' keys become the new ones when they are imported.
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { Effect } from 'effect';
-import { displayKey } from '#backend/src/core/migrate/hub-files.ts';
+import { displayKey } from '#backend/src/features/overview/index.ts';
 import { testHub, type TestHub } from '#tests/backend/support/hub/harness.ts';
 
 let t: TestHub;

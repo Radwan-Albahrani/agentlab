@@ -2,12 +2,9 @@
 import { AlertKind } from '@agentlab/core/host';
 import { asString as str } from '@agentlab/platform/utils/json';
 import { ownerOf } from '@agentlab/platform/cluster';
-import type { View } from '@/features/agents/index.ts';
-import { person, shownProfiles, type Ctx } from '@/features/display/index.ts';
-import type { Json } from '@/entry/hub/routes.ts';
+import { person, shownProfiles, type Ctx, type Json, type View, type ViewServices } from '@/features/display/index.ts';
 import { Refusal } from '@/core/answer.ts';
 import { ping, type Result } from './bark.ts';
-import type { Hub } from '@/entry/hub/hub.ts';
 import { sendNow } from './senders.ts';
 import { DEFAULTS } from './settings.ts';
 
@@ -16,10 +13,10 @@ const ACTS = new Set(['test', 'mute', 'encrypt', 'minutes', 'enckey', 'key', 'un
 // The signed-in person's own phone: its settings, their agents being watched, and their own recent pushes.
 export async function notifications(v: View): Promise<Json> {
   const who = person(v.ctx);
-  const s = who ? v.hub.push.settings(who) : { ...DEFAULTS };
+  const s = who ? v.services.push.settings(who) : { ...DEFAULTS };
   const mine = shownProfiles(v.ctx).filter((p) => ownerOf(v.ctx.cluster, p) === who); // pings go to an agent's owner only
-  const watching = v.hub.watcher?.status ?? new Map<string, string>();
-  const recent = (who ? v.hub.push.history(who) : []).slice(0, 15).map((r) => ({
+  const watching = v.services.watcher?.status ?? new Map<string, string>();
+  const recent = (who ? v.services.push.history(who) : []).slice(0, 15).map((r) => ({
     at: r.at,
     kind: r.ok ? 'sent' : 'failed',
     ok: r.ok,
@@ -27,9 +24,9 @@ export async function notifications(v: View): Promise<Json> {
     detail: r.ok ? r.body : `not sent: ${r.detail}`,
   }));
   return {
-    configured: Boolean(v.hub.bark.url),
-    barkUp: await v.hub.bark.serverUp(),
-    barkPublic: v.hub.env.barkPublic,
+    configured: Boolean(v.services.bark.url),
+    barkUp: await v.services.bark.serverUp(),
+    barkPublic: v.services.env.barkPublic,
     person: who,
     agents: mine.length,
     watching: mine.filter((n) => watching.get(n) === 'watching').length,
@@ -47,7 +44,7 @@ export async function notifications(v: View): Promise<Json> {
 }
 
 // The signed-in person's own iPhone (Bark) settings.
-export async function notification(h: Hub, ctx: Ctx, act: string, b: Json): Promise<string> {
+export async function notification(h: ViewServices, ctx: Ctx, act: string, b: Json): Promise<string> {
   const who = person(ctx);
   if (!ACTS.has(act)) throw new Refusal('Unknown action.');
   if (!who) throw new Refusal('Sign in to set up notifications: they go to the phone of the person signed in.');

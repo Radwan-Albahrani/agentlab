@@ -1,10 +1,7 @@
 // The Cleanup screen.
-import { shown } from '@/features/display/index.ts';
+import { shown, type Json, type View } from '@/features/display/index.ts';
 import type { CleanupItem, CleanupRun } from '@agentlab/core/host';
 import type { JobView } from '@agentlab/core/jobs';
-import type { View } from '@/features/agents/index.ts';
-
-type Json = Record<string, unknown>;
 
 const JANITOR_JOBS = new Set(['janitor', 'janitor-preview']);
 
@@ -34,8 +31,11 @@ function stepOf(progress: JobView['progress']): string | null {
 // The Cleanup page: the janitor's schedule, the job under way (its state drives the page), its last failure, the
 // preview and every run kept.
 export async function cleanup(v: View): Promise<Json> {
-  const snapshot = await v.hub.host.snapshot();
-  const [log, schedules] = await Promise.allSettled([v.hub.host.api.cleanup({}), v.hub.host.api.schedules({})]);
+  const snapshot = await v.services.host.snapshot();
+  const [log, schedules] = await Promise.allSettled([
+    v.services.host.api.cleanup({}),
+    v.services.host.api.schedules({}),
+  ]);
   const jobs = snapshot.jobs.filter((j) => JANITOR_JOBS.has(j.name)).sort((a, b) => b.createdAt - a.createdAt);
   // a delayed one is the schedule's next run, shown as `next`, not one waiting its turn
   const live = jobs.find((j) => ['waiting', 'active', 'retrying'].includes(j.state));
@@ -64,4 +64,15 @@ export async function cleanup(v: View): Promise<Json> {
     preview: preview && (!runs[0] || preview.at > runs[0].at) ? cleanupRun(v, preview) : null,
     runs: runs.map((r) => cleanupRun(v, r)),
   };
+}
+
+// The Cleanup page's buttons: a cleanup now, or a dry one that only says what it would do.
+export async function cleanupNow(v: View, what: string): Promise<string> {
+  const { host } = v.services;
+  if (what === 'preview') {
+    await host.call(() => host.api.cleanupPreview({}));
+    return 'Looking; the preview shows here in a minute or two.';
+  }
+  await host.call(() => host.api.runNow({ name: 'janitor' }));
+  return 'Cleanup started.';
 }

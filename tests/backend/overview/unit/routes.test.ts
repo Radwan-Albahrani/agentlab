@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import type { Nudge } from '@agentlab/core/accounts';
 import { readApproval } from '@agentlab/platform/auth/approval';
 import type { Payload } from '@agentlab/t3/db';
-import * as actions from '#backend/src/entry/hub/actions.ts';
+import * as actions from '#backend/src/features/companions/utils/actions.ts';
 import * as deploys from '#backend/src/features/deploys/utils/actions.ts';
 import { addT3 } from '#tests/backend/support/hub/t3db.ts';
 import { overview } from '#backend/src/features/overview/index.ts';

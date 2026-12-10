@@ -3,34 +3,33 @@ import type { Usage } from '@agentlab/core/host';
 import { emailKey } from '@agentlab/core/person-rules';
 import type { WatchView } from '@agentlab/core/watch';
 import { companions, isHostAgent } from '@agentlab/platform/cluster';
-import { mine, mineCompanion, shown, shownCompanion, shownProfiles, type Ctx } from '@/features/display/index.ts';
+import {
+  mine,
+  mineCompanion,
+  shown,
+  shownCompanion,
+  shownProfiles,
+  type View,
+  type ViewServices,
+} from '@/features/display/index.ts';
 import { agentState, type AgentState } from '@/core/utils/stacks.ts';
-import type { Hub } from '@/entry/hub/hub.ts';
-import type { Asking, FailedJobs } from '@/features/inbox/index.ts';
+import type { Asking, DocketNeeds, FailedJobs } from '@/features/inbox/index.ts';
 import { peopleDisks, type Disk } from '@/core/utils/disks.ts';
 import type { Companion } from '@/features/companions/index.ts';
-import type { Docket, DocketNeeds } from '@/entry/hub/docket.ts';
 import type { Snapshot } from '@/core/host-client.ts';
 import type { Summary } from '@/features/agents/client.ts';
 import { links } from './cluster.ts';
-
-export interface View {
-  hub: Hub;
-  ctx: Ctx;
-  identity: Record<string, string>; // the request's identity headers, which Docket checks itself
-  docket: Docket; // the Docket listener the request's own listener uses (the published one's for the published port)
-}
 
 // The viewer's companions (one agent's, or all) as list screens show them: each read once, without its ledger.
 export function shownCompanions(v: View, profile?: string): Companion[] {
   return [...companions(v.ctx.cluster)]
     .filter(([n, p]) => (profile === undefined || p === profile) && shownCompanion(v.ctx, n))
-    .map(([n]) => v.hub.companions.companion(n));
+    .map(([n]) => v.services.companions.companion(n));
 }
 
 // The viewer's own agents' first answers of how busy they are, before a screen reads them.
 export function ownT3Ready(v: View): Promise<void> {
-  return v.hub.t3.ready(shownProfiles(v.ctx).filter((p) => mine(v.ctx, p)));
+  return v.services.t3.ready(shownProfiles(v.ctx).filter((p) => mine(v.ctx, p)));
 }
 
 // Chat opens your newest chat (the T3 app's link, which the web app opens in the app or on the web) for your own
@@ -40,14 +39,15 @@ export function chatLink(v: View, p: string): string {
   if (!mine(v.ctx, p)) return plain;
   // the host agent's T3 pairs only devices from its own host, so its page opens as it is
   return (
-    v.hub.t3.newestChatLink(p) || (isHostAgent(v.ctx.cluster, p) ? plain : `/api/agents/${encodeURIComponent(p)}/t3`)
+    v.services.t3.newestChatLink(p) ||
+    (isHostAgent(v.ctx.cluster, p) ? plain : `/api/agents/${encodeURIComponent(p)}/t3`)
   );
 }
 
 // The viewer's own agents' T3 chats asking them something (counts only).
 export function askingChats(v: View): Asking {
   const out: Asking = new Map();
-  for (const p of shownProfiles(v.ctx)) if (mine(v.ctx, p)) out.set(p, [v.hub.t3.live(p).waiting, chatLink(v, p)]);
+  for (const p of shownProfiles(v.ctx)) if (mine(v.ctx, p)) out.set(p, [v.services.t3.live(p).waiting, chatLink(v, p)]);
   return out;
 }
 
@@ -110,7 +110,7 @@ const watchingAgents = (v: View) =>
 // How many asks each own agent's PR watches have waiting: its kept count, for the menu's Needs you number.
 export async function ownWatchAsks(v: View): Promise<Map<string, number>> {
   const own = watchingAgents(v);
-  const counts = await Promise.all(own.map((p) => v.hub.agents.watchAsks(p)));
+  const counts = await Promise.all(own.map((p) => v.services.agents.watchAsks(p)));
   return new Map(own.map((p, i) => [p, counts[i] ?? 0]));
 }
 
@@ -119,7 +119,7 @@ export async function ownWatches(v: View): Promise<Map<string, WatchView[]>> {
   const own = watchingAgents(v);
   const read = async (p: string): Promise<[string, WatchView[]]> => {
     try {
-      return [p, (await v.hub.agents.watches(p)).watches];
+      return [p, (await v.services.agents.watches(p)).watches];
     } catch {
       return [p, []];
     }
@@ -132,22 +132,22 @@ export async function failedJobs(v: View, comps: Companion[]): Promise<FailedJob
   const own = shownProfiles(v.ctx).filter((p) => mine(v.ctx, p));
   const agents = new Map(
     await Promise.all(
-      own.map(async (p): Promise<[string, Awaited<ReturnType<Hub['agents']['jobs']>>]> => [
+      own.map(async (p): Promise<[string, Awaited<ReturnType<ViewServices['agents']['jobs']>>]> => [
         p,
-        await v.hub.agents.jobs(p, 'failed'),
+        await v.services.agents.jobs(p, 'failed'),
       ]),
     ),
   );
   const host = shown(v.ctx, 'page.manage')
-    ? (await v.hub.host.snapshot()).jobs.filter((j) => j.state === 'failed')
+    ? (await v.services.host.snapshot()).jobs.filter((j) => j.state === 'failed')
     : [];
   const asks: FailedJobs['asks'] = [];
   const companions: FailedJobs['companions'] = [];
   for (const c of comps) {
     if (!mineCompanion(v.ctx, c.name)) continue;
     const [failedAsks, own] = await Promise.all([
-      v.hub.background.failedAsks(c.name),
-      v.hub.companionApi.jobs(c.name, 'failed'),
+      v.services.background.failedAsks(c.name),
+      v.services.companionApi.jobs(c.name, 'failed'),
     ]);
     for (const j of failedAsks) asks.push([c.name, j]);
     for (const j of own) companions.push([c.name, j]);

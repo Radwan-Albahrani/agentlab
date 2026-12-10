@@ -5,6 +5,7 @@
 import { Layer } from 'effect';
 import { CompanionsApiService } from './api.service.ts';
 import { CompanionsCli } from './cli.ts';
+import { CompanionsHubController } from './hub.controller.ts';
 import { CompanionsMigrationService } from './migration.service.ts';
 import { CompanionsPassService } from './pass.service.ts';
 import { CompanionsProcessService } from './process.service.ts';
@@ -31,6 +32,7 @@ export * as wiring from './utils/wiring.ts';
 export { CompanionInvalid, CompanionRefused, UnknownCompanionSetting } from './errors.ts';
 export { CompanionsAsksClient, HubAsk, type AskBox, type CompanionAsksApi } from './asks.client.ts';
 export { CompanionsCli } from './cli.ts';
+export { CompanionsHubController } from './hub.controller.ts';
 export { Command } from './utils/companion-command.ts';
 export { CompanionsHubService, type HubCompanionsApi, type HubCompanionsOptions } from './hub.service.ts';
 export { CompanionsReaderRepository, type CompanionReads } from './reader.repository.ts';
@@ -152,3 +154,6 @@ export const CompanionProcessLayer = Layer.mergeAll(
   CompanionsProcessService.layer,
   CompanionsWiringService.layer,
 );
+
+// The hub's side: the companions' pages and buttons.
+export const CompanionsHubLayer = CompanionsHubController.layer;

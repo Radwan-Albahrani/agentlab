@@ -2,7 +2,7 @@
 // admin), their values and versions, and the changes to them.
 import { asString as str } from '@agentlab/platform/utils/json';
 import { Context, Effect, Layer } from 'effect';
-import { NotFound, route, type Route } from '@/entry/hub/routes.ts';
+import { HubNotFound, route, type Route } from '@/features/display/index.ts';
 import { ownSecret, secret, secrets } from './utils/page.ts';
 
 export class SecretsController extends Context.Service<SecretsController, { readonly routes: readonly Route[] }>()(
@@ -14,16 +14,16 @@ export class SecretsController extends Context.Service<SecretsController, { read
         route('GET', '/api/secrets/value', 'page.secrets', (v, _m, q) => {
           const name = ownSecret(v, str(q['name']));
           try {
-            return { value: v.hub.secrets.value(name) };
-          } catch (error) {
-            throw new NotFound(undefined, { cause: error });
+            return { value: v.services.secrets.value(name) };
+          } catch {
+            throw new HubNotFound({ message: 'not found' });
           }
         }),
         route('GET', '/api/secrets/versions', 'page.secrets', (v, _m, q) => ({
-          versions: v.hub.secrets.versions(ownSecret(v, str(q['name']))),
+          versions: v.services.secrets.versions(ownSecret(v, str(q['name']))),
         })),
         route('POST', '/api/secrets/(save|create|delete|restore)', 'page.secrets', (v, m, b) =>
-          secret(v.hub, m[0] ?? '', { ...b, name: ownSecret(v, str(b['name'])) }),
+          secret(v.services, m[0] ?? '', { ...b, name: ownSecret(v, str(b['name'])) }),
         ),
       ],
     })),

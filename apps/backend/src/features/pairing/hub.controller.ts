@@ -4,7 +4,7 @@
 // plainly. Only whoever serves a page on T3's own host can set T3's cookie: the hub beside a published T3 port (cookies
 // ignore ports), else the gate on the cluster domain (/_agentlab/t3/<id>).
 import { Context, Effect, Layer } from 'effect';
-import { route, type Route } from '@/entry/hub/routes.ts';
+import { route, type Route } from '@/features/display/index.ts';
 import { t3Apps } from './utils/open.ts';
 
 export class PairingHubController extends Context.Service<

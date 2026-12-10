@@ -1,13 +1,13 @@
 // The agents' screens, the hub's side: each agent's card, the All agents page and an agent's own page. Hidden or
 // out-of-scope things are left out here, never sent to the browser.
 import { agents as agentsOf, isHostAgent, ownerOf } from '@agentlab/platform/cluster';
-import { mine, shown, shownProfiles, type Ctx } from '@/features/display/index.ts';
+import { mine, shown, shownProfiles, type Ctx, type View } from '@/features/display/index.ts';
 import { byStack, domainOf, healthy, stackRow, type AgentState, type StackRow } from '@/core/utils/stacks.ts';
 import type { Companion } from '@/features/companions/index.ts';
 import { waiting } from '@/features/inbox/index.ts';
 import type { Summary } from '@/features/agents/client.ts';
 import { ACCOUNTS, links, poolMb } from './cluster.ts';
-import { agentStates, chatLink, converts, ownT3Ready, shownCompanions, type View } from './view.ts';
+import { agentStates, chatLink, converts, ownT3Ready, shownCompanions } from './view.ts';
 
 type Json = Record<string, unknown>;
 
@@ -65,16 +65,16 @@ export function agentCard(v: View, n: string, s: Summary | null, comps: Companio
 }
 
 export async function agents(v: View): Promise<Json> {
-  const [sums] = await Promise.all([v.hub.agents.summaries(shownProfiles(v.ctx)), ownT3Ready(v)]);
+  const [sums] = await Promise.all([v.services.agents.summaries(shownProfiles(v.ctx)), ownT3Ready(v)]);
   const comps = shownCompanions(v);
-  const states = agentStates(await v.hub.host.snapshot(), sums);
+  const states = agentStates(await v.services.host.snapshot(), sums);
   const out: Json = { agents: [...sums].map(([n, s]) => ({ ...agentCard(v, n, s, comps), state: states.get(n) })) };
   if (shown(v.ctx, 'agent.resources')) out['memory'] = poolMemory(sums, v);
   return out;
 }
 
 export async function agent(v: View, prof: string): Promise<Json> {
-  const [s, snapshot] = await Promise.all([v.hub.agents.summary(prof), v.hub.host.snapshot()]);
+  const [s, snapshot] = await Promise.all([v.services.agents.summary(prof), v.services.host.snapshot()]);
   const comps = shownCompanions(v, prof);
   const host = isHostAgent(v.ctx.cluster, prof);
   const states = agentStates(snapshot, new Map([[prof, s]]));

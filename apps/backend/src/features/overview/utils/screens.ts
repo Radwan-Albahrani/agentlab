@@ -16,7 +16,6 @@ import {
   poolMemory,
   shownCompanions,
   withState,
-  type View,
 } from '@/features/agents/index.ts';
 import {
   agentKey,
@@ -27,6 +26,7 @@ import {
   shown,
   shownCompanion,
   shownProfiles,
+  type View,
 } from '@/features/display/index.ts';
 import { AGENT_STACK, byDomain, byStack, healthy, stackRow } from '@/core/utils/stacks.ts';
 import { count, needs, snoozedSeconds, waiting } from '@/features/inbox/index.ts';
@@ -49,12 +49,12 @@ const SYSTEM: [string, string, string][] = [
 ];
 
 export async function nav(v: View): Promise<Json> {
-  const [snapshot] = await Promise.all([v.hub.host.snapshot(), ownT3Ready(v)]);
+  const [snapshot] = await Promise.all([v.services.host.snapshot(), ownT3Ready(v)]);
   const items = snapshot.containers.items;
   const profiles = shownProfiles(v.ctx);
   const comps = shownCompanions(v);
   const [sums, docket, watchAsks] = await Promise.all([
-    v.hub.agents.summaries(profiles),
+    v.services.agents.summaries(profiles),
     docketNeeds(v),
     ownWatchAsks(v),
   ]);
@@ -106,9 +106,9 @@ export async function nav(v: View): Promise<Json> {
 }
 
 export async function overview(v: View): Promise<Json> {
-  const [snapshot] = await Promise.all([v.hub.host.snapshot(), ownT3Ready(v)]);
+  const [snapshot] = await Promise.all([v.services.host.snapshot(), ownT3Ready(v)]);
   const profiles = shownProfiles(v.ctx);
-  const sums = await v.hub.agents.summaries(profiles);
+  const sums = await v.services.agents.summaries(profiles);
   const states = agentStates(snapshot, sums);
   const comps = shownCompanions(v);
   const out: Json = {};
@@ -133,7 +133,7 @@ export async function overview(v: View): Promise<Json> {
         live: comps.filter((c) => c.state === 'live').length,
         total: comps.length,
         waiting: comps.reduce((a, c) => a + waiting(v.ctx, c), 0),
-        link: v.hub.companions.url(first.name),
+        link: v.services.companions.url(first.name),
         apps: [...appNames].sort(),
         appIds: [...appIds].sort(), // the apps they are on, for their icons (not the paused ones)
       };
@@ -150,10 +150,10 @@ export async function overview(v: View): Promise<Json> {
   if (shown(v.ctx, 'overview.needs')) {
     const [docket, failed, watches] = await Promise.all([docketNeeds(v), failedJobs(v, comps), ownWatches(v)]);
     const who = person(v.ctx);
-    const phone = who ? v.hub.push.reregister(who) : null;
+    const phone = who ? v.services.push.reregister(who) : null;
     const chats = askingChats(v);
     out['needs'] = needs(v.ctx, { summaries: sums, comps, chats, snapshot, docket, failed, phone, watches });
-    out['snoozed'] = snoozedSeconds(v.hub.inbox.snoozed(v.ctx.viewer.email)); // the rows this person put off for later
+    out['snoozed'] = snoozedSeconds(v.services.inbox.snoozed(v.ctx.viewer.email)); // the rows this person put off for later
   }
   if (shown(v.ctx, 'overview.activity')) out['activity'] = feed(v, comps, snapshot, 40).slice(0, 14);
   if (shown(v.ctx, 'companion.pulls')) out['reviews'] = comps.map(reviewSummary).filter((r) => r !== null);
@@ -200,7 +200,7 @@ function feed(v: View, comps: Companion[], snapshot: Snapshot, each: number): Js
 
 // A page of the whole feed (25 to a page, counted from 0) under one filter, with every filter's count.
 export async function activity(v: View, show: string, page: number): Promise<Json> {
-  let events = feed(v, shownCompanions(v), await v.hub.host.snapshot(), 200);
+  let events = feed(v, shownCompanions(v), await v.services.host.snapshot(), 200);
   const counts: Record<string, number> = { all: events.length };
   for (const f of ACTIVITY_FILTERS.slice(1)) {
     counts[f] = events.filter((e) => (f === 'failed' ? e['ok'] === false : e.group === f)).length;
@@ -230,7 +230,7 @@ export function search(v: View, q: string): Json {
     if (!(shownCompanion(v.ctx, name) && mineCompanion(v.ctx, name))) continue;
     const base = `/agents/${profile}/${name}`;
     const display = displayName(v.ctx.cluster, name);
-    const db = v.hub.companions.db(name);
+    const db = v.services.companions.db(name);
     for (const t of db.find(words, SEARCH_EACH)) {
       found.push({
         kind: (t.party || 'owner') === 'owner' ? 'Task' : 'Case',
@@ -244,7 +244,7 @@ export function search(v: View, q: string): Json {
       found.push({ kind: 'Person', label: who.name, hint: `${who.count} asked · ${display}`, to: `${base}#history` });
     }
     const number = words.replace(/^#+/, '');
-    const pulls = v.hub.companions
+    const pulls = v.services.companions
       .companion(name)
       .pulls.filter(
         (p) =>
@@ -270,10 +270,10 @@ export async function now(v: View): Promise<Json> {
   await ownT3Ready(v);
   const own = shownProfiles(v.ctx).filter((p) => mine(v.ctx, p));
   const agents = own.map((p) => {
-    const live = v.hub.t3.live(p);
+    const live = v.services.t3.live(p);
     const chat = chatLink(v, p);
     // each running chat's title and link: only its owner reads this
-    const chats = live.chats.map((c) => ({ ...c, link: v.hub.t3.threadLink(p, c.thread) || chat }));
+    const chats = live.chats.map((c) => ({ ...c, link: v.services.t3.threadLink(p, c.thread) || chat }));
     return { name: p, chat, ...live, chats };
   });
   return { agents, at: nowSeconds() };
@@ -311,7 +311,7 @@ function fingerprint(value: unknown, replacer?: (k: string, x: unknown) => unkno
 // its changes feed instead (changes.service.ts); its counts on the menu and Home are kept until that feed says they
 // changed.
 export async function changes(v: View): Promise<Record<string, string>> {
-  const snapshot = await v.hub.host.snapshot();
+  const snapshot = await v.services.host.snapshot();
   const home = await overview(v);
   const seen = snapshot.containers.items.map((r) => [r.name, r.state, healthy(r)]); // not when the watcher looked
   const out: Record<string, string> = {

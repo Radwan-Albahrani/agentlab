@@ -1,6 +1,6 @@
 // The secrets feature: the files under <data>/secrets (and the optional extra folder) with their versions and the Secrets
 // page, on the hub; and, on the host, the applier that puts a changed file where it is used.
-import { Effect, Layer } from 'effect';
+import { Layer } from 'effect';
 import { SecretsController } from './controller.ts';
 import { SecretsService } from './service.ts';
 import type { SecretsOptions } from './utils/types.ts';
@@ -8,9 +8,6 @@ import type { SecretsOptions } from './utils/types.ts';
 // What the hub's side needs: the hub's base (`SecretsService.layer(options)` is built from the hub's options).
 export const SecretsLayer = (options: SecretsOptions) =>
   Layer.mergeAll(SecretsService.layer(options), SecretsController.layer);
-
-// The hub's routes for it: where the hub's api lists them.
-export const SECRETS_ROUTES = Effect.runSync(Effect.map(SecretsController.make, ({ routes }) => routes));
 
 export { SecretsApplierService, type SecretsApplier } from './applier.service.ts';
 export { SecretsController } from './controller.ts';

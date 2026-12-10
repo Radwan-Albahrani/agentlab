@@ -1,10 +1,11 @@
 // The JSON API the web app calls: one table, each route with the display keys it needs ('{0}' is the first path group)
 // and its handler. The display feature decides which of them a request may use.
-import type { View } from '@/features/agents/index.ts';
+import type { View } from './view.ts';
 
 export type Method = 'GET' | 'POST';
 export type Json = Record<string, unknown>;
-// (view, path groups, query or body) -> the JSON answer (a POST's: the toast text, or the data it asked for)
+// (view, path groups, query or body) -> the JSON answer (a POST's: the toast text, or the data it asked for), made now,
+// later (a Promise) or as an Effect
 export type Handler = (v: View, m: string[], input: Json) => unknown;
 
 export interface Route {
@@ -12,14 +13,6 @@ export interface Route {
   pattern: RegExp; // the whole path
   keys: readonly string[]; // display keys it needs; none for the shell's own routes
   handler: Handler;
-}
-
-export class NotFound extends Error {
-  override readonly name = 'NotFound';
-}
-
-export class Forbidden extends Error {
-  override readonly name = 'Forbidden';
 }
 
 export function route(method: Method, path: string, keys: string | readonly string[] | null, handler: Handler): Route {

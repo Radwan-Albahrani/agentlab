@@ -1,7 +1,7 @@
 // The Services and Configs pages' routes: the stacks' containers (restart, logs) and their rendered compose files.
 import { asString as str } from '@agentlab/platform/utils/json';
 import { Context, Effect, Layer } from 'effect';
-import { route, type Route } from '@/entry/hub/routes.ts';
+import { route, type Route } from '@/features/display/index.ts';
 import { act, config, configs, logs, services } from './utils/screens.ts';
 
 export class StacksController extends Context.Service<StacksController, { readonly routes: readonly Route[] }>()(

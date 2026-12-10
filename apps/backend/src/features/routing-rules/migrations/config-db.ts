@@ -12,7 +12,8 @@ import type { FsError } from '@agentlab/platform/io/errors';
 import { readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Layer } from 'effect';
-import { RoutingRulesRepository, RoutingRulesService } from '@/features/routing-rules/index.ts';
+import { RoutingRulesRepository } from '@/features/routing-rules/repository.ts';
+import { RoutingRulesService } from '@/features/routing-rules/service.ts';
 import { readObject } from '@/core/files.ts';
 
 export const CONFIG_STEP = 'config-db-drizzle';

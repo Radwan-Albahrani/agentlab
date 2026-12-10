@@ -1,7 +1,7 @@
 // The deploys feature: the changes an admin asks of the machine (add, resize or remove an agent, disk sizes, the short
 // address, deploy a stack). The hub's side validates them and queues each as a host job; the host's side runs the
 // job's agentctl command in a transient systemd unit with a memory cap and keeps its log.
-import { Effect, Layer } from 'effect';
+import { Layer } from 'effect';
 import { DeploysApplierService } from './applier.service.ts';
 import { DeploysController } from './controller.ts';
 import { DeploysService } from './service.ts';
@@ -11,11 +11,6 @@ export const DeploysLayer = Layer.mergeAll(
   DeploysApplierService.layer,
   DeploysService.layer,
   DeploysController.layer.pipe(Layer.provide(DeploysService.layer)),
-);
-
-// The hub's routes for it: where the hub's api lists them.
-export const DEPLOYS_ROUTES = Effect.runSync(
-  Effect.map(DeploysController.make.pipe(Effect.provide(DeploysService.layer)), ({ routes }) => routes),
 );
 
 export { DeploysApplierController } from './applier.controller.ts';
