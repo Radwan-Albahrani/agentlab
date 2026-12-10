@@ -14,7 +14,8 @@ export function wide(action: string, fields: Record<string, unknown> = {}) {
         Effect.onExit((exit) =>
           Effect.sync(() => {
             // a loop that is stopped by interruption ends normally
-            if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) logger.error(Cause.squash(exit.cause) as Error);
+            if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause))
+              logger.error(Cause.squash(exit.cause) as Error);
             logger.emit({ _durationMs: Date.now() - start });
           }),
         ),
