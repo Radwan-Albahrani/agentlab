@@ -31,7 +31,7 @@ import {
   waitingOnAll,
   waitsOn,
 } from '@/features/runs/index.ts';
-import { addNotice, followers, tellClosed } from './inbox.ts';
+import { addNotice, followers, tellClosed } from '@/features/inbox/index.ts';
 
 const above: Above = {
   addNotice,

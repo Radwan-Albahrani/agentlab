@@ -7,7 +7,7 @@ import type { Output } from '@agentlab/core';
 import type { Ctx } from '@/entry/docket/ctx.ts';
 import { agentsOf, boards, canRead, type BoardRow } from '@/features/boards/index.ts';
 import { comments } from '@/features/comments/index.ts';
-import { notices } from '@/features/inbox/index.ts';
+import { notices } from '@/features/inbox/docket.schema.ts';
 import { identifier, issueLinear, issues, keyOf, nameOf, subscribers, type IssueRow } from '@/features/issues/index.ts';
 import { isClosedType, RUNNING, stuckQueued, type Actor } from '@agentlab/core/docket-model';
 
@@ -149,7 +149,7 @@ function noticeView(ctx: Ctx, n: typeof notices.$inferSelect): Notice {
   };
 }
 
-export function inbox(ctx: Ctx, email: string, limit = 100) {
+export function docketInbox(ctx: Ctx, email: string, limit = 100) {
   const rows = ctx.db
     .select()
     .from(notices)
@@ -236,7 +236,7 @@ function asksOf(ctx: Ctx, mine: string[]): Needs['asks'] {
 
 // Home's Needs-you rows, one per thing: what their agents' issues ask of them, their newest notices (asks are rows of
 // their own), failed calls to their agents, and their queued runs that are stuck.
-export async function needs(ctx: Ctx, email: string): Promise<Omit<Needs, 'resumes'>> {
+export async function docketNeeds(ctx: Ctx, email: string): Promise<Omit<Needs, 'resumes'>> {
   const mine = agentsOf(ctx, email);
   const since = ctx.now() - NOTICES_SHOWN_DAYS * DAY_MS;
   const shown = ctx.db

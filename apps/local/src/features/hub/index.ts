@@ -1,4 +1,4 @@
-// What this computer says to the hub's relay (apps/hub/src/relay.ts): pair once with the command's code, report the
+// What this computer says to the hub's relay (apps/backend/src/features/computers): pair once with the command's code, report the
 // tunnel's address now and then, forget itself. Nothing but the pairing code and the token goes over it.
 import { forgetPath, mcpPath, PAIR_PATH, reportPath } from '@agentlab/core/local-rules';
 import { Paired, type PairRequest, type ReportRequest } from '@agentlab/core/local';

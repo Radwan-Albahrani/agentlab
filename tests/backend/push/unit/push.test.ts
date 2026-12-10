@@ -1,18 +1,21 @@
 // Web push for what needs you (hub/tests/test_push.py): each person's own subscriptions, one notification per new case
 // (never the message), encrypted as RFC 8291 says and signed with the hub's VAPID key; and the queue's senders.
 import { beforeEach, describe, expect, test } from 'bun:test';
-import { Effect } from 'effect';
+import { Effect, Layer } from 'effect';
 import { createDecipheriv, createECDH, createPublicKey, hkdfSync, verify } from 'node:crypto';
 import type { Senders } from '#backend/src/features/jobs/index.ts';
 import { overview, waitingCases } from '#backend/src/features/overview/index.ts';
 import {
   Pusher,
+  PushService,
+  SentService,
   b64,
   encrypt,
   ping,
   sendBark,
   sendNow,
   sendWebPush,
+  type Cases,
   type Subscription,
   unb64,
 } from '#backend/src/features/push/index.ts';
@@ -40,6 +43,18 @@ let t: TestHub;
 beforeEach(() => {
   t = testHub();
 });
+
+// The pusher over the hub's own settings and record of what was sent, looking at these cases
+const pusherOf = (waiting: () => Cases) =>
+  Effect.runSync(
+    Effect.service(Pusher).pipe(
+      Effect.provide(
+        Pusher.layer({ background: t.background, cases: () => Promise.resolve(waiting()) }).pipe(
+          Layer.provide(Layer.mergeAll(Layer.succeed(PushService, t.hub.push), Layer.succeed(SentService, t.hub.sent))),
+        ),
+      ),
+    ),
+  );
 
 // A browser's side: its key, its auth secret and the subscription it hands the hub.
 function browser(): { ecdh: ReturnType<typeof createECDH>; auth: Buffer; sub: Subscription } {
@@ -117,11 +132,11 @@ describe('web push', () => {
     const { sub } = browser();
     Effect.runSync(t.hub.push.subscribe('admin@example.com', sub));
     const waiting: Record<string, Record<string, unknown>> = { ...cases };
-    const pusher = new Pusher(t.hub.push, t.hub.sent, t.background, () => Promise.resolve({ ...waiting }));
-    await pusher.check('admin@example.com'); // what waits already: no backlog
+    const pusher = pusherOf(() => ({ ...waiting }));
+    await Effect.runPromise(pusher.check('admin@example.com')); // what waits already: no backlog
     waiting['scout/t9'] = { title: 'Scout needs your OK', body: 'Sara is waiting', url: '/' };
-    await pusher.check('admin@example.com');
-    await pusher.check('admin@example.com'); // still waiting: not again
+    await Effect.runPromise(pusher.check('admin@example.com'));
+    await Effect.runPromise(pusher.check('admin@example.com')); // still waiting: not again
     expect(t.background.pushes.map((p) => [p.message['tag'], p.message['badge'], p.case])).toEqual([
       ['scout/t9', 3, 'scout/t9'],
     ]);
@@ -132,12 +147,12 @@ describe('web push', () => {
     const { sub } = browser();
     Effect.runSync(t.hub.push.subscribe('admin@example.com', sub));
     const waiting: Record<string, Record<string, unknown>> = { a: { title: 'A', body: 'a', url: '/' } };
-    const first = new Pusher(t.hub.push, t.hub.sent, t.background, () => Promise.resolve({ ...waiting }));
-    await first.check('admin@example.com'); // its first look: no backlog
+    const first = pusherOf(() => ({ ...waiting }));
+    await Effect.runPromise(first.check('admin@example.com')); // its first look: no backlog
     waiting['b'] = { title: 'B', body: 'b', url: '/' }; // began waiting while the hub is down
-    const restarted = new Pusher(t.hub.push, t.hub.sent, t.background, () => Promise.resolve({ ...waiting }));
-    await restarted.check('admin@example.com');
-    await restarted.check('admin@example.com');
+    const restarted = pusherOf(() => ({ ...waiting }));
+    await Effect.runPromise(restarted.check('admin@example.com'));
+    await Effect.runPromise(restarted.check('admin@example.com'));
     expect(t.background.pushes.map((p) => p.case)).toEqual(['b']);
   });
 

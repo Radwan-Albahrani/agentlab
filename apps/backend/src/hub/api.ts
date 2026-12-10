@@ -7,10 +7,10 @@ import { ActInput } from '@agentlab/core/watch';
 import { ModelSettings } from '@agentlab/core/models';
 import * as actions from './actions.ts';
 import type { AgentCompanions } from '@agentlab/core/accounts';
-import type { ComputerPage } from '@agentlab/core/hub-computer';
 import { companions, displayName } from '@agentlab/platform/cluster';
 import { accountsPage, AGENTS_ROUTES, apps, chatApps, type View } from '@/features/agents/index.ts';
 import { cancelledRuns } from '@/features/chats/index.ts';
+import { COMPUTERS_ROUTES } from '@/features/computers/index.ts';
 import { DEPLOYS_ROUTES } from '@/features/deploys/index.ts';
 import { DISPLAY_ROUTES } from '@/features/display/index.ts';
 import { INBOX_ROUTES, watchAsks } from '@/features/inbox/index.ts';
@@ -53,12 +53,6 @@ function hubApproval(v: View, act: { id: string; action: string; hit?: string; s
     throw new Refusal(`Couldn't do that: ${NO_APPROVAL_KEY}.`);
   }
   return signApproval(pem, 'hub', buttonOf(act));
-}
-// The relay's public address on the hub's hooks host; '' when the cluster has none.
-const relayOf = (v: View): string => (v.ctx.cluster.hooks_domain ? `https://${v.ctx.cluster.hooks_domain}` : '');
-
-function computerPage(v: View, agent: string): ComputerPage {
-  return v.hub.computers.page(agent, relayOf(v));
 }
 
 async function nudges(v: View, agentId: string): Promise<Json> {
@@ -111,8 +105,6 @@ const GETS: readonly Route[] = [
       throw new Refusal('Not available.', { cause: error });
     }
   }),
-  // the computer the agent uses through agentlab-local: its pairing code or its connector, for the sheet
-  route('GET', `/api/agents/${AGENT}/computer`, OWN(), (v, m) => computerPage(v, m[0] ?? '')),
   route('GET', `/api/agents/${AGENT}/onboarding`, OWN(), (v, m) => v.hub.agents.get(m[0] ?? '', 'onboarding', {})),
   // the model tiers as T3 reports them and the owner's model settings (Token efficiency mode)
   route('GET', `/api/agents/${AGENT}/models`, OWN(), (v, m) => v.hub.agents.get(m[0] ?? '', 'models', {})),
@@ -207,15 +199,6 @@ async function agentPost(make: () => Promise<unknown>, said: string): Promise<st
 }
 
 const POSTS: readonly Route[] = [
-  route('POST', `/api/agents/${AGENT}/computer/pair`, OWN(), (v, m) => {
-    if (!relayOf(v)) throw new Refusal('This hub has no public address for computers yet.');
-    v.hub.computers.startPairing(m[0] ?? '');
-    return computerPage(v, m[0] ?? '');
-  }),
-  route('POST', `/api/agents/${AGENT}/computer/forget`, OWN(), (v, m) => {
-    v.hub.computers.forget(m[0] ?? '');
-    return 'Computer forgotten';
-  }),
   route('POST', `/api/agents/${AGENT}/accounts/act`, OWN(), async (v, m, b) => {
     const out = await v.hub.agents.post(m[0] ?? '', 'act', { ...b, action: str(b['action']), p: str(b['p']) });
     return out.message || 'Done.';
@@ -380,6 +363,7 @@ const ROUTES: readonly Route[] = [
   ...DISPLAY_ROUTES,
   ...ROUTING_ROUTES,
   ...PAIRING_ROUTES,
+  ...COMPUTERS_ROUTES,
   ...GETS,
   ...POSTS,
 ];

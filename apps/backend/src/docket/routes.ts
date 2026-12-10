@@ -17,8 +17,8 @@ import { FilesController, type FileStore } from '@/features/files/index.ts';
 import { acted, dropAgentsOf, IssuesController, issueFor } from '@/features/issues/index.ts';
 import { LinearController, dropKey, type LinearDeps } from '@/features/linear/index.ts';
 import { PeopleController } from '@/features/people/index.ts';
-import { pickUp, resumesOf, RunsController } from '@/features/runs/index.ts';
-import { dismissNotice, inbox, markNotice, needs, readInbox } from './inbox.ts';
+import { NoticesController } from '@/features/inbox/index.ts';
+import { pickUp, RunsController } from '@/features/runs/index.ts';
 import { DispatchData } from './jobs/defs.ts';
 import { viewsOf } from './services.ts';
 
@@ -31,13 +31,6 @@ export interface RouteDeps {
 export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps): void {
   const views = viewsOf(ctx, deps.files, deps.linear);
   // reads
-  serve(app, docket.inbox, async (_i, req) => guarded(() => inbox(ctx, viewerOf(ctx, deps, req).email)));
-  serve(app, docket.needs, async (_i, req) =>
-    guarded(async () => {
-      const email = viewerOf(ctx, deps, req).email;
-      return { ...(await needs(ctx, email)), resumes: resumesOf(ctx, agentsOf(ctx, email)) };
-    }),
-  );
   serve(app, docket.tools, async (_i, req) => guarded(() => views.boards.tools(viewerOf(ctx, deps, req), catalogue())));
 
   // boards
@@ -67,31 +60,7 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
   // the run
   new RunsController(ctx, viewer, (who, message, issue) => acted(ctx, who, message, issue), issueFor).register(app);
 
-  serve(app, docket.readInbox, async (i, req) =>
-    guarded(() => {
-      const who = viewerOf(ctx, deps, req);
-      const issue = i.issue ? ctx.issues.find(i.issue) : undefined;
-      // an issue named but gone (deleted, or a page open from before) reads nothing, never the whole inbox
-      if (!i.issue || issue) readInbox(ctx, who.email, issue?.id);
-      return { message: '', issue: null };
-    }),
-  );
-  serve(app, docket.markNotice, async (i, req) =>
-    guarded(() => {
-      if (!markNotice(ctx, viewerOf(ctx, deps, req).email, i.notice, i.read)) {
-        throw new DocketError('No such notice in your inbox.', 404);
-      }
-      return { message: i.read ? 'Marked read' : 'Marked unread', issue: null };
-    }),
-  );
-  serve(app, docket.dismissNotice, async (i, req) =>
-    guarded(() => {
-      if (!dismissNotice(ctx, viewerOf(ctx, deps, req).email, i.notice)) {
-        throw new DocketError('No such notice in your inbox.', 404);
-      }
-      return { message: 'Dismissed', issue: null };
-    }),
-  );
+  new NoticesController(ctx, viewer).register(app);
   serve(app, docket.retryJob, async (i, req) =>
     guarded(async () => {
       const who = viewerOf(ctx, deps, req);

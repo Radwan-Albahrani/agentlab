@@ -3,7 +3,7 @@
 // service finds the viewer itself, so a hub bug can't widen anyone's view.
 import { client, type Client, type Output } from '@agentlab/core';
 import { docket } from '@agentlab/core/docket';
-import type { Kept } from './changes.ts';
+import type { Kept } from '@/features/overview/index.ts';
 
 export const IDENTITY = ['x-agentlab-user', 'x-agentlab-admin', 'x-agentlab-agent', 'x-agentlab-proof'] as const;
 export const FORWARD_TIMEOUT_MS = 60_000;

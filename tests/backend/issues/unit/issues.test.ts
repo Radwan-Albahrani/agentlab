@@ -2,7 +2,7 @@
 // bulk edits that change every picked issue or none, archiving, and who follows them.
 import { describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
-import { followers } from '#backend/src/docket/inbox.ts';
+import { followers } from '#backend/src/features/inbox/index.ts';
 import { setMember } from '#backend/src/features/boards/index.ts';
 import { comment, deleteComment } from '#backend/src/features/comments/index.ts';
 import {

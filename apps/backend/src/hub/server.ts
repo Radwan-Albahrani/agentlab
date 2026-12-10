@@ -14,13 +14,12 @@ import { GET, POST } from './api.ts';
 import { requestHost, type View } from '@/features/agents/index.ts';
 import { resolveRoute, type Ctx } from '@/features/display/index.ts';
 import { notifyDocket } from '@/features/inbox/index.ts';
-import { changes } from '@/features/overview/index.ts';
+import { RelayController } from '@/features/computers/index.ts';
+import { changes, screensOf, type Told } from '@/features/overview/index.ts';
 import { OPEN_T3, openT3, type Opened } from '@/features/pairing/index.ts';
 import type { Hub } from '@/entry/hub/hub.ts';
-import { relayRoutes } from './relay.ts';
 import { Forbidden, NotFound, type Json } from './routes.ts';
 import { Refusal } from '@/utils/answer.ts';
-import { screensOf, type Told } from './upstream/changes.ts';
 import { identityOf } from './upstream/docket.ts';
 import { isRefused, json, sameOrigin, send, staticFile } from '@/utils/http.ts';
 
@@ -70,8 +69,8 @@ export function buildServer(h: Hub, opts: ServerOptions = {}): FastifyInstance {
   });
 
   app.get('/health', (req, reply) => send(h, req, reply, 200, 'ok', 'text/plain'));
-  // agentlab-local's relay: no sign-in, its own credentials (relay.ts)
-  relayRoutes(app, h);
+  // agentlab-local's relay: no sign-in, its own credentials
+  new RelayController(h.computers).register(app);
   // the published listener's requests reach Docket's own published listener: no other one takes them as its person
   const docket = opts.published ? (h.publishedDocket ?? h.docket) : h.docket;
 

@@ -9,7 +9,6 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildApp } from '#backend/src/docket/app.ts';
-import { inbox } from '#backend/src/docket/inbox.ts';
 import {
   boardFor,
   boards,
@@ -27,7 +26,7 @@ import {
 } from '#backend/src/features/boards/index.ts';
 import { comment, comments, reactions, react } from '#backend/src/features/comments/index.ts';
 import { FileStore } from '#backend/src/features/files/index.ts';
-import { notices } from '#backend/src/features/inbox/index.ts';
+import { docketInbox as inbox, notices } from '#backend/src/features/inbox/index.ts';
 import {
   createIssue,
   history,

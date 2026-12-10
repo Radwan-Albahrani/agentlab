@@ -5,7 +5,7 @@ import { useContracts } from '@agentlab/platform/rpc/fastify';
 import { notify } from '@agentlab/core/docket-notify';
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { Ctx } from '@/entry/docket/ctx.ts';
-import { unreadOf } from './inbox.ts';
+import { unreadOf } from '@/features/inbox/index.ts';
 import type { DispatchData } from './jobs/defs.ts';
 import type { Workers } from '@/entry/docket/queue.ts';
 import { unreached, type LinksApi } from '@/features/agent-link/index.ts';
