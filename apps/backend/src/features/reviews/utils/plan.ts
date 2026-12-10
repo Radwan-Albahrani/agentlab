@@ -67,18 +67,18 @@ async function diffOf(gh: Gh, pr: Pr, first: Record<string, unknown>[], cap: num
   }
 }
 
-// The review's plan: the ladder's, or the owner's one tier. A PR that cannot be read is sized as nothing known, so the
-// deep tier leads it with every lane.
+// The review's plan: the ladder's, or the owner's one tier. A PR that cannot be read is sized as nothing known: the
+// standard tier leads it with every lane.
 export async function size(gh: Gh, ask: Ask, pr: Pr, reviews: 'ladder' | Tier = 'ladder'): Promise<Plan> {
+  if (reviews !== 'ladder') return fixed(reviews);
   let first: Record<string, unknown>[] = [];
   let facts: Facts;
   try {
     first = await filesOf(gh, pr, 1);
     facts = await factsOf(gh, pr, first);
   } catch {
-    return everything({ title: '', body: '', changed: 0, files: [] });
+    return everything();
   }
-  if (reviews !== 'ladder') return fixed(facts, reviews);
   return ladder(facts, ask, () => diffOf(gh, pr, first, MAX_DIFF));
 }
 

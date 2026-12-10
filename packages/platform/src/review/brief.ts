@@ -169,6 +169,18 @@ export const NO_MODELS: Models = {
 // A tier as the lead reads it: "the standard tier (model-id)".
 const tierName = (models: Models, tier: Tier): string => `the ${tier} tier (${models[tier].model})`;
 
+// The one lane the plan puts on the deep tier (none, or every lane when the owner fixed the deep tier).
+function deepLane(plan: Plan): Plan['lanes'][number] | undefined {
+  return plan.sized === 'fixed' ? undefined : plan.lanes.find((l) => l.model === 'deep');
+}
+
+// A candidate the deep lane marks severe is the one thing the standard verifier does not settle.
+function severe(plan: Plan, models: Models): string {
+  const lane = deepLane(plan);
+  if (!lane || plan.verify?.model === 'deep') return '';
+  return `\nThe exception: a candidate that lane ${lane.id} (on the deep tier) reports as severe (a security hole, lost money or data, a large blast radius) is verified by a child on ${onModel(models, lane)}.`;
+}
+
 // What the lead tells its children and itself about models, for a triaged review.
 export function planNote(plan: Plan, models: Models): string {
   const rows = [
@@ -180,16 +192,17 @@ export function planNote(plan: Plan, models: Models): string {
   const size = `${plan.complexity}${plan.risk ? ' and risky' : ''}`;
   const sizer =
     plan.sized === 'none'
-      ? 'no model could size it, so every lane runs'
+      ? 'no model could size it, so every lane runs on the standard tier'
       : plan.sized === 'fixed'
         ? 'the owner fixed this tier for reviews, so every lane runs'
         : plan.sized === 'quick'
           ? `a quick triage read the PR's facts and sized it ${size}`
           : `${tierName(models, plan.sized)} read its diff and sized it ${size}`;
   const which = `This chat runs on ${tierName(models, plan.reviewer.model)}: ${sizer}.`;
-  const guard = plan.guard
-    ? ` It touches security, secrets, data loss or shared-state concurrency: its correctness lanes and verify run on ${tierName(models, 'deep')}\ndirectly, since an advisor only sees what the lead noticed.`
-    : '';
+  const guard =
+    plan.deepWhy && deepLane(plan)
+      ? ` Lane ${deepLane(plan)?.id}, the traced correctness lane, runs on ${tierName(models, 'deep')} (deep: ${plan.deepWhy}); it is the only\nlane on that tier.`
+      : '';
   if (!plan.lanes.length) {
     return `${which}${guard} It is small enough to review yourself in this chat, in one pass, without child threads, except the\nadvisor of step 5.\n\n`;
   }
@@ -279,7 +292,7 @@ ${only}${plan ? lanes.map((id) => LANE[id]).join('\n') : LANES}
 ${candidate}${qa}
 
 ## 5. Verify
-${VERIFY}${plan ? `\n\n${ADVISE(plan, models)}` : ''}
+${VERIFY}${plan ? `${severe(plan, models)}\n\n${ADVISE(plan, models)}` : ''}
 
 ${REST}`;
 }

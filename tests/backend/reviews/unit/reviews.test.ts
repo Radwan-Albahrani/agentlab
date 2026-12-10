@@ -421,7 +421,7 @@ describe('asking in a chat', () => {
     expect([task?.channel, task?.thread_ts]).toEqual(['C1', '50.1']);
   });
 
-  test('a review no rung could size starts on the default model, Opus at medium, with every lane', async () => {
+  test('a review no rung could size starts on Sonnet at medium, with every lane and no deep lane', async () => {
     const asked: (string | undefined)[] = [];
     const tiers: string[] = [];
     const briefs: string[] = [];
@@ -444,40 +444,37 @@ describe('asking in a chat', () => {
       await receive(route, { channel: 'C1', ts, user: OWNER, text: `<@BCOMPANION> ${said}` }, true);
     }
     await poll();
-    expect(tiers).toEqual(['deep', 'deep']);
+    expect(tiers).toEqual(['standard', 'standard']);
     expect(efforts).toEqual(['default', 'default']);
-    // each climbed the whole ladder: Haiku, Sonnet on the diff, Opus on the diff
+    // each climbed the whole ladder: Haiku, then Sonnet on the diff; Opus is never asked
     expect(asked.filter((m) => m === 'quick')).toHaveLength(2);
     expect(asked.filter((m) => m === 'standard')).toHaveLength(2);
-    expect(asked.filter((m) => m === 'deep')).toHaveLength(2);
+    expect(asked.filter((m) => m === 'deep')).toHaveLength(0);
     for (const b of briefs) {
-      expect(b).toContain('no model could size it, so every lane runs');
+      expect(b).toContain('no model could size it, so every lane runs on the standard tier');
+      expect(b).not.toContain('(deep:');
       expect(b).toContain('d. QA, only when the PR changes behaviour that can be run');
       expect(b).toContain('e. What the PR takes away');
     }
     for (const t of Object.values(state.tasks)) {
-      expect(reviewOf(t).plan).toMatchObject({ sized: 'none', reviewer: { model: 'deep', effort: 'default' } });
+      expect(reviewOf(t).plan).toMatchObject({ sized: 'none', reviewer: { model: 'standard', effort: 'default' } });
       expect(reviewOf(t).plan?.lanes.map((l) => l.id)).toEqual(['a', 'b', 'c', 'd', 'e']);
     }
   });
 
-  test('when Sonnet fails, Opus at medium sizes the review', async () => {
+  test('when Sonnet fails, the review is not sized on Opus: every lane runs on Sonnet', async () => {
     const asked: (string | undefined)[] = [];
     spyOn(t3, 'models').mockResolvedValue(claudeView());
     spyOn(t3, 'triage').mockImplementation((_prompt, model) => {
       asked.push(model);
       if (model === 'standard') return Promise.resolve({ ok: false, text: '', error: 'down' });
       const facets = '"risk": false, "guard": false, "runnable": true, "removes": false';
-      const text =
-        model === 'deep'
-          ? `{"complexity": "small", ${facets}, "lead": "standard"}`
-          : `{"complexity": "small", ${facets}, "sure": false}`;
-      return Promise.resolve({ ok: true, text, error: '' });
+      return Promise.resolve({ ok: true, text: `{"complexity": "small", ${facets}, "sure": false}`, error: '' });
     });
-    spyOn(t3, 'startThread').mockResolvedValue(['T_OPUS', '']);
+    spyOn(t3, 'startThread').mockResolvedValue(['T_SONNET', '']);
     const t = await started();
-    expect(asked).toEqual(['quick', 'standard', 'deep']);
-    expect(reviewOf(t).plan).toMatchObject({ sized: 'deep', reviewer: { model: 'standard', effort: 'lowest' } });
+    expect(asked).toEqual(['quick', 'standard']);
+    expect(reviewOf(t).plan).toMatchObject({ sized: 'none', reviewer: { model: 'standard', effort: 'default' } });
   });
 
   test('a small review starts on Sonnet with the lanes its sizing chose, and keeps the plan', async () => {
@@ -576,7 +573,7 @@ describe('asking in a chat', () => {
     const back = spyOn(t3, 'agentBack').mockResolvedValue(true);
     const empty = { title: '', body: '', files: [], changed: 0 } as never;
     expect((await reviews.size(empty))?.sized).toBe('none');
-    expect(asked).toEqual(['quick', 'standard', 'deep']);
+    expect(asked).toEqual(['quick', 'standard']);
     expect(back).not.toHaveBeenCalled();
   });
 
@@ -590,7 +587,7 @@ describe('asking in a chat', () => {
     spyOn(t3, 'agentBack').mockResolvedValue(false);
     const empty = { title: '', body: '', files: [], changed: 0 } as never;
     expect((await reviews.size(empty))?.sized).toBe('none');
-    expect(asked).toEqual(['quick', 'standard', 'deep']);
+    expect(asked).toEqual(['quick', 'standard']);
   });
 
   test('a bare pr link is a review', async () => {

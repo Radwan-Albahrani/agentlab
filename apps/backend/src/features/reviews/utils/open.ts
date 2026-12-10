@@ -35,7 +35,7 @@ export class ReviewsOffError extends Error {
 }
 
 // A rung that failed because the agent is restarting waits for it and asks the same rung again (a restart never sends the
-// review down the ladder to the deep tier); a rung that failed with the agent up gives way to the next.
+// review down the ladder to its all-standard fallback); a rung that failed with the agent up gives way to the next.
 const askRung: triage.Ask = async (prompt, rung) => {
   for (;;) {
     const seen = { away: false };
@@ -56,14 +56,14 @@ export async function size(f: pulls.Facts): Promise<triage.Plan | null> {
   const view = await t3.models();
   if (!view?.tiers) return null;
   const fixed = view.settings.uses.reviews;
-  if (fixed !== 'ladder') return triage.fixed(f, fixed);
+  if (fixed !== 'ladder') return triage.fixed(fixed);
   const a = app();
   const diff = async (): Promise<string | null> => {
     if (!a) return null;
     try {
       return await pulls.diffText(a, f, triage.MAX_DIFF);
     } catch {
-      return null; // the diff could not be read: the standard tier is skipped, and the deep one sizes it from the facts
+      return null; // the diff could not be read: the standard tier sizes it from the facts
     }
   };
   const plan = await triage.ladder(f, askRung, diff);
