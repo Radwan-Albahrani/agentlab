@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { check, recorded, report, type Violation } from '#scripts/arch-check.ts';
+import { check, recorded, report, type Rule, type Violation } from '#scripts/arch-check.ts';
 
 const roots: string[] = [];
 
@@ -16,10 +16,27 @@ function tree(files: Record<string, string>): string {
   return root;
 }
 
-const service = (name: string): string =>
-  `import { Context } from 'effect';\nexport class ${name} extends Context.Service<${name}, object>()('x/${name}') {}\n`;
+// a role file that follows the conventions: one Context.Service class with its tag, a make and a static layer
+const klass = (feature: string, name: string, body = ''): string =>
+  `import { Context, Effect, Layer } from 'effect';\n${body}export class ${name} extends Context.Service<${name}, object>()('agentlab/${feature}/${name}', {\n  make: Effect.succeed({}),\n}) {\n  static readonly layer = Layer.effect(this, this.make);\n}\n`;
 
-const rules = (found: Violation[]): string[] => found.map((v) => `${v.rule} ${v.file}`).toSorted();
+const index = (feature: string, name: string): string =>
+  `export { ${name}Layer } from './service.ts';\n// ${feature}\n`;
+
+// a feature in the target shape: service, index with its layer
+const feature = (app: string, name: string, Class: string): Record<string, string> => ({
+  [`apps/${app}/src/features/${name}/service.ts`]: klass(name, `${Class}Service`),
+  [`apps/${app}/src/features/${name}/index.ts`]: index(name, Class),
+});
+
+// only the given rules, as `rule file`
+const rules = (found: Violation[], ...only: Rule[]): string[] =>
+  found
+    .filter((v) => only.length === 0 || only.includes(v.rule))
+    .map((v) => `${v.rule} ${v.file}`)
+    .toSorted();
+
+const whys = (found: Violation[], rule: Rule): string[] => found.filter((v) => v.rule === rule).map((v) => v.why);
 
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
@@ -28,13 +45,18 @@ afterEach(() => {
 test('a tree in the target layout has no violation', () => {
   const r = tree({
     'apps/backend/src/entry/gate.ts':
-      "import { Sessions } from '@/features/sessions/index.ts';\nexport { Sessions };\n",
-    'apps/backend/src/features/sessions/index.ts': "export { Sessions } from './service.ts';\n",
-    'apps/backend/src/features/sessions/service.ts': service('Sessions'),
-    'apps/backend/src/features/sessions/repository.ts': service('SessionsRepository'),
+      "import { SessionsLayer } from '@/features/sessions/index.ts';\nexport { SessionsLayer };\n",
+    ...feature('backend', 'sessions', 'Sessions'),
+    'apps/backend/src/features/sessions/repository.ts': klass(
+      'sessions',
+      'SessionsRepository',
+      "import { Database } from '@/core/database.ts';\nexport const SESSIONS = 'table';\n",
+    ),
+    'apps/backend/src/core/database.ts': klass('core', 'Database'),
     'apps/backend/src/core/utils/text.ts': 'export const t = 1;\n',
+    'apps/backend/src/core/errors.ts': "export class Failed extends Schema.TaggedError<Failed>()('Failed', {}) {}\n",
     'apps/agentctl/src/main.ts': 'export {};\n',
-    'apps/agentctl/src/features/stacks/service.ts': 'export {};\n',
+    ...feature('agentctl', 'stacks', 'Stacks'),
     'apps/local/src/main.ts': 'export {};\n',
     'apps/web/src/app/main.tsx': 'export {};\n',
     'apps/web/src/features/home/index.ts': 'export {};\n',
@@ -51,27 +73,12 @@ test('an app of the old list, and each file loose in its src, are violations', (
     'apps/web/src/main.tsx': 'export {};\n',
     'apps/local/src/build.ts': 'export {};\n',
   });
-  expect(rules(check(r))).toEqual([
+  expect(rules(check(r), 'extra-app', 'loose-file')).toEqual([
     'extra-app apps/hub',
     'loose-file apps/hub/src/db/x.ts',
     'loose-file apps/hub/src/main.ts',
     'loose-file apps/local/src/build.ts',
     'loose-file apps/web/src/main.tsx',
-  ]);
-});
-
-test("a feature's service and repository are Effect services, and it has a service", () => {
-  const r = tree({
-    'apps/backend/src/features/runs/service.ts': service('Runs'),
-    'apps/backend/src/features/runs/repository.ts': 'export class Runs {}\n',
-    'apps/backend/src/features/runs/a.service.ts': 'export const x = 1;\n',
-    'apps/backend/src/features/boards/utils/names.ts': 'export {};\n',
-    'apps/agentctl/src/features/stacks/service.ts': 'export {};\n',
-  });
-  expect(rules(check(r))).toEqual([
-    'no-service apps/backend/src/features/boards',
-    'not-effect apps/backend/src/features/runs/a.service.ts',
-    'not-effect apps/backend/src/features/runs/repository.ts',
   ]);
 });
 
@@ -82,13 +89,15 @@ test('console in backend code is a violation, a comment about it is not', () => 
     'apps/agentctl/src/core/c.ts': "export const f = () => console.log('a cli prints');\n",
     'packages/platform/src/log.ts': 'export const g = () => console.error(1);\n',
   });
-  expect(rules(check(r))).toEqual(['console apps/backend/src/core/a.ts', 'console packages/platform/src/log.ts']);
+  expect(rules(check(r), 'console')).toEqual([
+    'console apps/backend/src/core/a.ts',
+    'console packages/platform/src/log.ts',
+  ]);
 });
 
 test('code imports through an alias, never a path that climbs out of its folder', () => {
   const r = tree({
     'apps/backend/src/features/sessions/index.ts': 'export {};\n',
-    'apps/backend/src/features/sessions/service.ts': service('Sessions'),
     'apps/backend/src/features/sessions/utils/y.ts': "import './z.ts';\nimport '@/core/x.ts';\n",
     'apps/backend/src/features/sessions/utils/z.ts': "import '../../../core/x.ts';\nexport {};\n",
     'apps/backend/src/core/x.ts': 'export {};\n',
@@ -97,7 +106,7 @@ test('code imports through an alias, never a path that climbs out of its folder'
     'tests/backend/sessions/unit/b.test.ts': 'const s = "import \'../../support/x.ts\';";\nexport { s };\n',
     'tests/backend/support/x.ts': 'export {};\n',
   });
-  expect(rules(check(r))).toEqual([
+  expect(rules(check(r), 'relative-import')).toEqual([
     'relative-import apps/backend/src/features/sessions/utils/z.ts',
     'relative-import tests/backend/sessions/unit/a.test.ts',
     'relative-import tests/backend/sessions/unit/a.test.ts',
@@ -108,15 +117,13 @@ test('an entry composes only the features its target serves, and a feature is im
   const r = tree({
     'apps/backend/src/entry/gate.ts':
       "import '@/features/sessions/index.ts';\nimport '@/features/runs/index.ts';\nimport '@/features/sessions/service.ts';\n",
-    'apps/backend/src/features/sessions/index.ts': 'export {};\n',
-    'apps/backend/src/features/sessions/service.ts': service('Sessions'),
-    'apps/backend/src/features/runs/index.ts': 'export {};\n',
-    'apps/backend/src/features/runs/service.ts': service('Runs'),
+    ...feature('backend', 'sessions', 'Sessions'),
+    ...feature('backend', 'runs', 'Runs'),
     'apps/backend/src/features/runs/uses.ts': "import './utils/x.ts';\nimport '@/features/sessions/utils/y.ts';\n",
     'apps/backend/src/features/runs/utils/x.ts': 'export {};\n',
     'apps/backend/src/features/sessions/utils/y.ts': 'export {};\n',
   });
-  expect(rules(check(r))).toEqual([
+  expect(rules(check(r), 'deep-import', 'entry-import')).toEqual([
     'deep-import apps/backend/src/entry/gate.ts',
     'deep-import apps/backend/src/features/runs/uses.ts',
     'entry-import apps/backend/src/entry/gate.ts',
@@ -131,23 +138,21 @@ test("a CLI's main.ts and commands reach another feature's command.ts, and nothi
     'apps/agentctl/src/features/doctor/command.ts': "import '@/features/apply/command.ts';\n",
     'apps/agentctl/src/features/doctor/utils/y.ts': "import '@/features/apply/command.ts';\n",
   });
-  expect(rules(check(r))).toEqual([
+  expect(rules(check(r), 'deep-import')).toEqual([
     'deep-import apps/agentctl/src/features/doctor/utils/y.ts',
     'deep-import apps/agentctl/src/main.ts',
   ]);
 });
 
-test("a target's own folder in a feature is unmerged, and has its own index and service", () => {
+test("a target's own folder in a feature is unmerged, and its entry may not use the feature it does not serve", () => {
   const r = tree({
     'apps/backend/src/entry/agent-tools/channel.ts': "import '@/features/watches/agent-tools/index.ts';\n",
     'apps/backend/src/entry/hub.ts':
       "import '@/features/watches/hub/index.ts';\nimport '@/features/watches/hub/service.ts';\n",
     'apps/backend/src/features/watches/agent-tools/index.ts': 'export {};\n',
-    'apps/backend/src/features/watches/agent-tools/service.ts': service('Watches'),
     'apps/backend/src/features/watches/hub/index.ts': 'export {};\n',
-    'apps/backend/src/features/watches/hub/service.ts': service('HubWatches'),
   });
-  expect(rules(check(r))).toEqual([
+  expect(rules(check(r), 'deep-import', 'entry-import', 'unmerged')).toEqual([
     'deep-import apps/backend/src/entry/hub.ts',
     'entry-import apps/backend/src/entry/hub.ts',
     'entry-import apps/backend/src/entry/hub.ts',
@@ -156,21 +161,168 @@ test("a target's own folder in a feature is unmerged, and has its own index and 
   ]);
 });
 
+test('effect-io counts I/O outside an Effect, and not inside one or in a pure function', () => {
+  const r = tree({
+    'apps/backend/src/core/a.ts':
+      "import { Effect } from 'effect';\nimport { mkdirSync } from 'node:fs';\nexport const bad = () => mkdirSync('x');\nexport const good = Effect.tryPromise(() => fetch('/x'));\nexport const alsoBad = async () => fetch('/y');\n",
+    'apps/backend/src/core/b.ts':
+      "export const pure = (a: string) => a.split('/').map((p) => p.trim());\nexport const re = /fetch\\(/.test('fetch(');\n",
+    'apps/agentctl/src/core/c.ts':
+      "export const run = () => Bun.spawnSync(['ls']);\nexport const t = setInterval(() => 1, 5);\n",
+    'packages/t3/src/d.ts': "export const open = () => new Database('x');\n",
+  });
+  expect(whys(check(r), 'effect-io')).toEqual([
+    'fs write: mkdirSync( outside an Effect',
+    'fetch: fetch( outside an Effect',
+    'process: Bun.spawnSync( outside an Effect',
+    'timer: setInterval( outside an Effect',
+    'sqlite: new Database( outside an Effect',
+  ]);
+});
+
+test('effect-feature wants a service class with a layer, a repository on Database and a controller of Effects', () => {
+  const r = tree({
+    'apps/backend/src/features/runs/index.ts': index('runs', 'Runs'),
+    'apps/backend/src/features/runs/service.ts': 'export class RunsService {}\n',
+    'apps/backend/src/features/runs/repository.ts': klass('runs', 'RunsRepository'),
+    'apps/backend/src/features/runs/controller.ts':
+      "import { Context, Layer } from 'effect';\nexport class RunsController extends Context.Service<RunsController, object>()('agentlab/runs/RunsController', { make: 1 }) {\n  static readonly layer = Layer.empty;\n  go = async () => fetch('/x').then((r) => r);\n}\n",
+    'apps/backend/src/features/boards/utils/names.ts': 'export {};\n',
+    'apps/agentctl/src/features/stacks/command.ts': 'export {};\n',
+    'apps/backend/src/core/plain.ts': 'export const x = 1;\n',
+  });
+  const found = check(r);
+  expect(
+    found
+      .filter((v) => v.rule === 'effect-feature')
+      .map((v) => `${v.file}: ${v.why}`)
+      .toSorted(),
+  ).toEqual([
+    'apps/agentctl/src/features/stacks/command.ts: declares no Context.Service class',
+    'apps/agentctl/src/features/stacks: the feature has no service',
+    'apps/backend/src/core/plain.ts: shared infrastructure is a Context.Service class with a static layer',
+    'apps/backend/src/features/boards: the feature has no service',
+    'apps/backend/src/features/runs/controller.ts: 2 promise chains, async functions or awaits around its services',
+    'apps/backend/src/features/runs/repository.ts: its repository does not use the shared Database service',
+    'apps/backend/src/features/runs/service.ts: declares no Context.Service class',
+  ]);
+});
+
+test('effect-errors counts what a service or repository throws, and an error that is not tagged', () => {
+  const r = tree({
+    ...feature('backend', 'runs', 'Runs'),
+    'apps/backend/src/features/runs/repository.ts': `${klass('runs', 'RunsRepository', "import { Database } from '@/core/database.ts';\n")}export const f = () => { throw new Error('x'); };\n`,
+    'apps/backend/src/features/runs/errors.ts':
+      "export class Bad extends Error {}\nexport class Good extends Schema.TaggedError<Good>()('Good', {}) {}\n",
+    'apps/backend/src/features/runs/utils/x.ts': "export const f = () => { throw new Error('a util may'); };\n",
+  });
+  expect(whys(check(r), 'effect-errors')).toEqual([
+    'throw new Error("x") (a feature fails with a tagged error)',
+    'Bad extends Error; an error is a Schema.TaggedError',
+  ]);
+});
+
+test('role-shape: files are named by role, one class each with its tag, no free exported functions', () => {
+  const r = tree({
+    ...feature('backend', 'runs', 'Runs'),
+    'apps/backend/src/features/runs/layer.ts': 'export {};\n',
+    'apps/backend/src/features/runs/types.ts': 'export {};\n',
+    'apps/backend/src/features/runs/helpers.ts': 'export {};\n',
+    'apps/backend/src/features/runs/a.b.service.ts': klass('runs', 'RunsAService'),
+    'apps/backend/src/features/runs/jobs.ts': `${klass('runs', 'Other')}export class Two extends Context.Service<Two, object>()('x', {}) {}\nexport function loose() { return 1; }\nexport const arrow = (a: number) => a;\n`,
+  });
+  expect(whys(check(r), 'role-shape').toSorted()).toEqual(
+    [
+      'no layer.ts: index.ts exports the merged layer',
+      'types.ts is no role; name it <role>.ts or <qualifier>.<role>.ts, or put it in utils/',
+      'helpers.ts is no role; name it <role>.ts or <qualifier>.<role>.ts, or put it in utils/',
+      'a.b.service.ts has more than one qualifier',
+      '2 classes (Other, Two); a role file holds one',
+      'class Other is not named <Runs><Side?>Jobs',
+      'class Two is not named <Runs><Side?>Jobs',
+      "Two's tag is x, not agentlab/runs/Two",
+      'Two has no static make',
+      'exports the free function loose',
+      'exports the free function arrow',
+    ].toSorted(),
+  );
+});
+
+test('role-shape: index exports the layer, utils do no I/O, a table and an error are declared once, errors.ts holds errors', () => {
+  const r = tree({
+    'apps/backend/src/features/runs/service.ts': klass('runs', 'RunsService'),
+    'apps/backend/src/features/runs/index.ts': "export { RunsService } from './service.ts';\n",
+    'apps/backend/src/features/runs/utils/disk.ts':
+      "import { readFileSync } from 'node:fs';\nexport const f = () => readFileSync('x');\n",
+    'apps/backend/src/features/runs/utils/pure.ts': 'export const f = (a: number) => a + 1;\n',
+    'apps/backend/src/features/runs/schema.ts':
+      "export const a = sqliteTable('things', {});\nexport function helper() {}\n",
+    'apps/backend/src/features/runs/errors.ts':
+      "export class Dup extends Schema.TaggedError<Dup>()('Dup', {}) {}\nexport const notAnError = 1;\n",
+    'apps/backend/src/features/boards/service.ts': klass('boards', 'BoardsService'),
+    'apps/backend/src/features/boards/index.ts': "export { BoardsLayer } from './service.ts';\n",
+    'apps/backend/src/features/boards/schema.ts': "export const b = sqliteTable('things', {});\n",
+    'apps/backend/src/features/boards/errors.ts': "export class Dup extends Schema.TaggedError<Dup>()('Dup', {}) {}\n",
+    'apps/backend/src/features/boards/repository.ts': `${klass('boards', 'BoardsRepository', "import { Database } from '@/core/database.ts';\n")}const x = sqliteTable('loose', {});\n`,
+    'apps/backend/src/core/utils/io.ts': "export const f = () => fetch('x');\n",
+  });
+  expect(whys(check(r), 'role-shape').toSorted()).toEqual(
+    [
+      'index.ts exports no RunsLayer (the merged layer)',
+      'a utils file is pure, and this one does I/O (fs read, imports node:fs)',
+      'a utils file is pure, and this one does I/O (fetch)',
+      'schema.ts holds tables, and this has helper',
+      'table things is also declared in apps/backend/src/features/boards/schema.ts',
+      'errors.ts exports notAnError, which is no tagged error',
+      'error Dup is also declared in apps/backend/src/features/boards/errors.ts',
+      'declares a table outside a schema file',
+    ].toSorted(),
+  );
+});
+
+test('role-shape: a repository holds queries and a controller reaches only its service', () => {
+  const r = tree({
+    ...feature('backend', 'runs', 'Runs'),
+    'apps/backend/src/features/runs/repository.ts': klass(
+      'runs',
+      'RunsRepository',
+      "import { Database } from '@/core/database.ts';\nimport { RunsService } from './service.ts';\n",
+    ),
+    'apps/backend/src/features/runs/controller.ts': klass(
+      'runs',
+      'RunsController',
+      "import { RunsRepository } from './repository.ts';\nimport { eq } from 'drizzle-orm';\n",
+    ),
+  });
+  expect(whys(check(r), 'role-shape').toSorted()).toEqual([
+    'its controller imports ./repository.ts; it goes through the service',
+    'its controller imports drizzle-orm; it goes through the service',
+    'its repository imports ./service.ts; it holds queries and transactions, no rules',
+  ]);
+});
+
+test('role-shape: a command is a class whose helpers are one expression', () => {
+  const r = tree({
+    'apps/agentctl/src/features/doctor/command.ts': `${klass('doctor', 'DoctorCommand')}const one = (a: number) => a + 1;\nconst two = (a: number) => {\n  const b = a + 1;\n  return b;\n};\nfunction three() {\n  return 3;\n}\nfunction four() {\n  if (1) {\n    return 4;\n  }\n}\n`,
+  });
+  expect(whys(check(r), 'role-shape')).toEqual([
+    'its helper two is longer than one expression',
+    'its helper four is longer than one expression',
+  ]);
+});
+
 test('the report groups by app and feature and ends with the rule totals', () => {
   const r = tree({ 'apps/hub/src/features/push/service.ts': 'export {};\n', 'apps/hub/src/main.ts': 'export {};\n' });
   expect(report(check(r))).toBe(
     [
-      'apps/hub: 3',
+      'apps/hub: 2',
       '  (app): 1',
       '    extra-app: apps/hub: the target apps are web, backend, agentctl, local; its features move into apps/backend',
       '  (src root): 1',
       '    loose-file: apps/hub/src/main.ts: src holds only features/, core/, entry/',
-      '  push: 1',
-      '    not-effect: apps/hub/src/features/push/service.ts: declares no Context.Service class',
       '',
       'extra-app: 1',
       'loose-file: 1',
-      'not-effect: 1',
     ].join('\n'),
   );
 });

@@ -757,7 +757,15 @@ tests/
   `apps/` and `packages/`, with no exception list: `scripts/lint/known-breaks.json` stays empty and `boundaries` fails on an entry.
   `scripts/arch-check.ts` measures the move to the target layout (apps `web`, `backend`, `agentctl` and `local`; every
   backend feature once, on Effect services, with one entry per deploy target): it prints every violation by app and
-  feature and fails when the total is above `scripts/arch-check.count`, which only goes down.
+  feature and fails when the total is above `scripts/arch-check.count`, which only goes down. Besides the layout, the
+  imports and `console`, it counts four rules for "Effect everywhere" (`scripts/arch-effect.ts`): `effect-io` (I/O
+  outside an Effect: sqlite, fs writes, fetch, spawn, BullMQ, sockets, timers; pure functions are fine),
+  `effect-feature` (a service in every feature, each role file one `Context.Service` class with a static layer, a
+  repository on the shared `Database`, controllers and commands running Effects, `core/<concern>.ts` the same),
+  `effect-errors` (a feature's services and repositories fail with tagged errors, never throw) and `role-shape` (role
+  files named by role, one class per file named `<Feature><Side?><Role>` with the tag `agentlab/<feature>/<Class>`, no
+  exported free functions, `index.ts` exporting `<Feature>Layer`, `schema.ts` and `errors.ts` holding only their
+  feature's tables and errors, pure `utils/`).
 
 ## Server layout
 
