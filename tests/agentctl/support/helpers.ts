@@ -3,7 +3,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve as resolvePath } from 'node:path';
 import * as config from '#agentctl/src/core/config.ts';
-import { Failed, OUT, writeNow } from '#agentctl/src/core/util.ts';
+import { Failed, OUT } from '#agentctl/src/core/util.ts';
 
 export const REPO = resolvePath(import.meta.dir, '..', '..', '..');
 export const EXAMPLE = join(REPO, 'cluster.example.toml');
@@ -108,14 +108,8 @@ export function hostEvents(data: string): () => Promise<void> {
 
 // Quiet output that tests can read: say/warn collect into OUT instead of printing.
 export function quiet(): void {
+  OUT.reset();
   OUT.json = true;
-  OUT.quiet = false;
-  OUT.log = [];
-  OUT.pause = writeNow;
-  OUT.warnLine = null;
-  OUT.messages = [];
-  OUT.warnings = [];
-  OUT.changes = [];
 }
 
 // A value deep inside a rendered document (objects by key, arrays by index); undefined when the path isn't there.
