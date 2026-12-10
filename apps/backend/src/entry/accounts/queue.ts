@@ -5,6 +5,7 @@ import { defineJob } from '@agentlab/platform/queue';
 import { toAgent } from '@agentlab/core/docket-link';
 import { z } from 'zod';
 import { codeIndex, codeIndexNightly } from '@/features/code-index/index.ts';
+import { usagePing } from '@/features/keepalive/index.ts';
 import { resume } from '@/features/waits/index.ts';
 import { AGENT, DOCKET } from '@/core/queue.ts';
 
@@ -126,4 +127,5 @@ export const DEFS = [
   docketReport,
   codeIndex,
   codeIndexNightly,
+  usagePing,
 ];

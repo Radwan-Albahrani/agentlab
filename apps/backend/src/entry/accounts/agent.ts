@@ -19,6 +19,8 @@ import { HALT_RETRY_S, NotWaiting, PICKUP_S, type PipelineDeps } from '@/feature
 import type { Mention, MentionHostApi } from '@/features/mentions/index.ts';
 import type { Workspace } from '@/features/workspace/index.ts';
 import { CODE_INDEX, codeIndex, codeIndexNightly, due, enqueue, runIndex } from '@/features/code-index/index.ts';
+import { usagePing } from '@/features/keepalive/index.ts';
+import { keepaliveOf, type Keepalive } from '@/entry/accounts/keepalive.ts';
 import {
   docketEffects,
   docketReport,
@@ -56,6 +58,7 @@ export interface Agent {
   signIns: SignIns;
   features: Features; // the features shaped as Effect services (src/features)
   app: AppFeatures; // the agent's own settings, sign-ins, connectors, code index, pairing and card
+  keepalive: Keepalive; // the usage window pings (src/features/keepalive)
   link: DocketLink;
   agentQueue: Queue;
   docketQueue: Queue;
@@ -207,6 +210,7 @@ export function agentOf(ctx: Ctx, db: Db, connection: ConnectionOptions, chats: 
     signIns: app.signIns.signIns,
     features,
     app,
+    keepalive: keepaliveOf(ctx, app, agentQueue),
     link,
     agentQueue,
     docketQueue,
@@ -313,6 +317,12 @@ export function workers(a: Agent, connection: ConnectionOptions): Worker[] {
         Effect.runPromise(a.features.waitsJobs.resume(data, () => postpone(job), toMs(ctx.now()))),
       ),
       handle(release, (data) => Effect.runPromise(a.app.chatsTriage.release(data.thread))),
+      // pings, then delays itself to the next one (what it did is in its data); a switch turned off ends it
+      handle(usagePing, async (data, job) => {
+        const done = await Effect.runPromise(a.keepalive.jobs.ping(data));
+        await job.updateData(done.data);
+        if (done.next !== null) await delayUntil(done.next, 'the next ping');
+      }),
     ],
     connection,
     { concurrency: 4 },
@@ -457,6 +467,22 @@ export function scanLoop(a: Agent): () => void {
   };
   void tick();
   const timer = every(SCAN_MS, () => void tick());
+  return () => {
+    timer.cancel();
+  };
+}
+
+// The usage window pings' jobs follow the switch and T3's providers, each minute.
+export function keepaliveLoop(a: Agent): () => void {
+  const tick = async () => {
+    try {
+      await Effect.runPromise(a.keepalive.service.follow);
+    } catch (error) {
+      a.ctx.log.warn('following the usage window pings failed:', error);
+    }
+  };
+  void tick();
+  const timer = every(60_000, () => void tick());
   return () => {
     timer.cancel();
   };

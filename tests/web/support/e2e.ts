@@ -7,6 +7,7 @@ export const SCREENS = [
   '/agents',
   '/agents/admin',
   '/agents/admin/accounts',
+  '/agents/admin/models',
   '/agents/sara/onboarding',
   '/companions',
   '/companions/scout',

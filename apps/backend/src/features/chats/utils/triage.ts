@@ -38,6 +38,9 @@ export const codexArgv = (model: string, level: string | undefined, out: string)
   '-',
 ];
 
+// The drivers that have a headless call above.
+export const HEADLESS: readonly string[] = ['claudeAgent', 'codex'];
+
 // The effort a call runs at: the one asked for, else the lowest for the quick tier.
 export const effortFor = (asked: string, effort: Effort | undefined): Effort | undefined =>
   effort ?? (asked === 'quick' ? 'lowest' : undefined);

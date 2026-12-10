@@ -54,6 +54,7 @@ export {
 export { type BridgeDeps } from './utils/bridge.ts';
 export { useCompanions } from './utils/companions.ts';
 export { answerOf } from './utils/answer.ts';
+export { HEADLESS } from './utils/triage.ts';
 export * as bridgeClient from './utils/bridge-client.ts';
 export { realChats, type Chats, type ChatRuns, type Sent, type Tree, type Turn } from './utils/chats.ts';
 export { describeApproval, describeQuestion, requestItem } from './utils/pending.ts';

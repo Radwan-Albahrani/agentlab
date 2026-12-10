@@ -4,6 +4,7 @@
 // the gate have: the agent's companions reach :8790 too. The hub scopes each call to the agent's owner before it
 // makes it.
 import { Tool } from './docket-model.ts';
+import { KeepaliveSave, KeepaliveView } from './keepalive.ts';
 import { ModelSettings, ModelsView } from './models.ts';
 import { z } from 'zod';
 import { call, Done } from './rpc.ts';
@@ -297,6 +298,9 @@ export const accounts = {
   models: call({ method: 'GET', path: '/api/models', input: z.object({}), output: ModelsView }),
   // the owner's model settings, saved whole (Token efficiency mode, what each kind of work uses, the pinned tiers)
   saveModels: call({ method: 'POST', path: '/api/models', input: ModelSettings, output: ModelsView }),
+  // keeping each signed-in provider's usage window running (off unless the owner turns it on), and the switch saved
+  keepalive: call({ method: 'GET', path: '/api/keepalive', input: z.object({}), output: KeepaliveView }),
+  saveKeepalive: call({ method: 'POST', path: '/api/keepalive', input: KeepaliveSave, output: KeepaliveView }),
   nudges: call({
     method: 'GET',
     path: '/api/nudges',

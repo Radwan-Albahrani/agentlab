@@ -113,6 +113,7 @@ function ownerRoutes(app: FastifyInstance, a: Agent, chats: ReturnType<typeof ch
   a.app.pairing.routes(app);
   a.features.waitsController.routes(app, () => toMs(ctx.now()));
   a.features.modelsController.routes(app);
+  a.keepalive.controller.routes(app);
   a.app.settings.routes(app);
 
   const changed = () => {

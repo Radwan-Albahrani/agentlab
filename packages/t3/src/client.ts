@@ -40,7 +40,7 @@ import { op } from './op.ts';
 import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
 import { environmentId, serverStarted, type Json } from './runtime.ts';
 import { restart, up } from './server.ts';
-import { tiers } from './tiers.ts';
+import { providerTiers, tiers } from './tiers.ts';
 
 export type { Pending, Turn, Watched, WatchAsk, Model, Pick, ProjectChat, ChatsRead };
 export type { Exec, ExecOptions, Run } from './cli.ts';
@@ -166,6 +166,8 @@ export interface T3Client extends T3Reads {
   // what each tier runs on, on the default's provider: from T3's settings, manifest and live listing (tiers.ts);
   // undefined when T3 reports no model
   tiers: Effect.Effect<Resolved | undefined>;
+  // every provider instance's tiers with Token efficiency mode counted as on, for work that runs on each provider
+  providers: Effect.Effect<Resolved[]>;
 }
 
 export class T3 extends Context.Service<T3, T3Client>()('agentlab/T3') {}
@@ -591,6 +593,7 @@ export function client(c: Config): T3Client {
       ),
     selection: { default: () => defaultSelection(c.userdata) },
     tiers: tiersOf,
+    providers: Effect.suspend(() => providerTiers(c)),
   };
 }
 

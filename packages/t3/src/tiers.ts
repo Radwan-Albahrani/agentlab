@@ -169,14 +169,19 @@ const currentOf = (man: Json, driver: string): string[] => {
 };
 
 // What T3 reports of the instance a chat starts on, put together: live models with the manifest's order and aliases.
-export function factsOf(userdata: string, listing: unknown, owner: ModelSettings): InstanceFacts | undefined {
+export function factsOf(
+  userdata: string,
+  listing: unknown,
+  owner: ModelSettings,
+  instance?: string,
+): InstanceFacts | undefined {
   const s = settings(userdata);
   const man = manifest(userdata);
   const def = asRecord(s['defaultModelSelection']);
   const text = asRecord(s['textGenerationModelSelection']);
   const configured = asRecord(s['providerInstances']);
   const live = instancesOf(listing).filter((i) => i.id);
-  const wanted = str(def['instanceId']) || live.find((i) => i.models.length)?.id || '';
+  const wanted = instance || str(def['instanceId']) || live.find((i) => i.models.length)?.id || '';
   if (!wanted) return undefined;
   const driver = live.find((i) => i.id === wanted)?.driver || str(asRecord(configured[wanted])['driver']) || wanted;
   const order = currentOf(man, driver);
@@ -209,10 +214,12 @@ interface Kept {
 }
 
 const kept = new Map<string, Kept>();
+const keptAll = new Map<string, { key: string; at: number; value: Resolved[] }>();
 
 // Tests put it back between files.
 export function resetTiers(): void {
   kept.clear();
+  keptAll.clear();
 }
 
 const stamp = (path: string): number => {
@@ -249,6 +256,32 @@ export function tiers(
     const facts = factsOf(c.userdata, listing, owner);
     const value = facts && chooseTiers(facts);
     kept.set(c.userdata, { key, at: now, value });
+    return value;
+  });
+}
+
+// Every provider instance T3 lists with models, each with its tiers: Token efficiency mode counts as on (a tier is
+// what the work needs, whatever the owner's switch), the owner's pins still hold. For work that runs on each provider
+// (the usage window pings). T3 not answering: none.
+export function providerTiers(
+  c: Pick<cli.Reach, 'home' | 'workspace' | 'mcp' | 'exec'> & { userdata: string; modelSettings?: () => ModelSettings },
+  now = Date.now(),
+): Effect.Effect<Resolved[]> {
+  const owner = { ...(c.modelSettings?.() ?? DEFAULT_SETTINGS), enabled: true };
+  const key = `all:${tiersKey(c.userdata, owner)}`;
+  const have = keptAll.get(c.userdata);
+  if (have?.key === key && now - have.at < MAX_AGE_MS) return Effect.succeed(have.value);
+  return Effect.gen(function* providerTiers() {
+    const listing = yield* cli
+      .withTools(c, 'models', 'models', (t3) => t3.call('orchestrator_capabilities', {}))
+      .pipe(Effect.orElseSucceed(() => undefined));
+    const value = instancesOf(listing)
+      .filter((i) => i.id && i.models.length)
+      .flatMap((i) => {
+        const facts = factsOf(c.userdata, listing, owner, i.id);
+        return (facts && chooseTiers(facts)) ?? [];
+      });
+    keptAll.set(c.userdata, { key, at: now, value });
     return value;
   });
 }

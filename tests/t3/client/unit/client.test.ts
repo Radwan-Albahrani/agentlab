@@ -12,7 +12,8 @@ import { client, type Config, type T3Client } from '#packages/t3/src/client.ts';
 import { RESTART_CUT_S } from '#packages/t3/src/ended.ts';
 import { fakeT3Mcp, type FakeMcp } from '#tests/support/t3/testing.ts';
 import { resetTiers } from '#packages/t3/src/tiers.ts';
-import { CLAUDE, listing, manifestFile } from '#tests/support/t3-models.ts';
+import { DEFAULT_SETTINGS } from '@agentlab/core/models';
+import { CLAUDE, CODEX, GEMINI, listing, manifestFile } from '#tests/support/t3-models.ts';
 
 const root = mkdtempSync(join(tmpdir(), 't3-client-'));
 let n = 0;
@@ -20,6 +21,7 @@ let dir: string;
 let db: FakeT3Db;
 let mcp: FakeMcp;
 let t3: T3Client;
+let config: Config;
 let ran: { argv: string[]; input: string }[];
 let answer: (argv: string[], opts: ExecOptions) => Exec;
 let stopSettles: boolean;
@@ -58,7 +60,7 @@ beforeEach(() => {
     if (argv[1] === 'auth' && argv[3] === 'issue') return Promise.resolve(ok({ token: 't0k', sessionId: 's1' }));
     return Promise.resolve(answer(argv, opts));
   };
-  const config: Config = {
+  config = {
     home: dir,
     userdata: join(dir, 'userdata'),
     db: join(dir, 'userdata', 'statev2.sqlite'),
@@ -159,6 +161,27 @@ describe('start', () => {
     );
     await start();
     expect(asked()).toBe(2);
+  });
+
+  test('every provider T3 lists gets its own quick tier, with Token efficiency mode off too', async () => {
+    const many = fakeT3Mcp({ orchestrator_capabilities: () => listing(CLAUDE, CODEX, GEMINI) });
+    writeFileSync(
+      join(dir, 'userdata', 'settings.json'),
+      JSON.stringify({ defaultModelSelection: { instanceId: 'codex' } }),
+    );
+    writeFileSync(join(dir, 'userdata', 'model-manifest.json'), JSON.stringify(manifestFile(CLAUDE, CODEX, GEMINI)));
+    try {
+      const off = client({ ...config, mcp: many.url, modelSettings: () => ({ ...DEFAULT_SETTINGS, enabled: false }) });
+      const got = await run(off.providers);
+      expect(got.map((r) => [r.instance, r.driver, r.tiers.quick.model])).toEqual([
+        ['claudeAgent', 'claudeAgent', 'claude-haiku-5-5'],
+        ['codex', 'codex', 'gpt-daybreak-red-latest'],
+        ['antigravity', 'antigravity', 'gemini-3.8-flash-low'],
+      ]);
+      expect(got[0]?.tiers.quick.effort?.levels[0]).toBe('low');
+    } finally {
+      many.stop();
+    }
   });
 
   test('a keyed start finds the chat a cut-off start made instead of making another', async () => {
