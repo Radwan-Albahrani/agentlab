@@ -8,7 +8,7 @@ import type { Queue } from 'bullmq';
 import { Effect, type ManagedRuntime } from 'effect';
 import { AlertsApplier } from '@/features/alerts/index.ts';
 import { CompanionsRequestsService } from '@/features/companions/index.ts';
-import { SecretsApplier, type SecretsState } from '@/features/secrets/index.ts';
+import { SecretsApplierService, type SecretsState } from '@/features/secrets/index.ts';
 import { StacksApplier } from '@/features/stacks/index.ts';
 import { StorageApplier, type StorageState } from '@/features/storage/index.ts';
 import type { WatchServices } from '@/entry/host/layers.ts';
@@ -71,7 +71,7 @@ export async function checkOnce(host: Host, queues: readonly Queue[], services: 
       yield* guarded(
         host,
         'secrets',
-        Effect.flatMap(Effect.service(SecretsApplier), (s) => s.check(state)),
+        Effect.flatMap(Effect.service(SecretsApplierService), (s) => s.check(state)),
       );
       yield* guarded(
         host,

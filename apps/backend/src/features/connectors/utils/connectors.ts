@@ -1,15 +1,14 @@
 // MCP connectors for Claude Code and Codex. OAuth servers run through mcp-remote, so both share one sign-in (its token
 // in ~/.mcp-auth); token servers (GitHub's) are called over HTTP with the token as a header.
 import { createHash } from 'node:crypto';
-import { rmSync } from 'node:fs';
-import { BlockList, isIP } from 'node:net';
 import { join } from 'node:path';
 import type { LoginState } from '@agentlab/core/accounts';
 import { CONNECTOR_NAME } from '@agentlab/core/local-rules';
 import type { Ctx } from '@/entry/accounts/ctx.ts';
 import { readJsonLoose, readText } from '@agentlab/platform/files';
 import { isRecord } from '@agentlab/platform/utils/json';
-import { writeText } from '@/core/files.ts';
+import { isPrivateAddress } from '@agentlab/platform/utils/address';
+import { removeTree, writeText } from '@/core/files.ts';
 import { shQuote } from '@/core/shell.ts';
 
 export const GITHUB_MCP = 'https://api.githubcopilot.com/mcp/';
@@ -201,7 +200,7 @@ export async function loginState(ctx: Ctx, name: string): Promise<LoginState> {
 export async function remove(ctx: Ctx, name: string): Promise<void> {
   await ctx.logins.stop(flowOf(name));
   const s = load(ctx)[name];
-  for (const f of s ? tokenFiles(ctx, s.url) : []) rmSync(f, { force: true });
+  for (const f of s ? tokenFiles(ctx, s.url) : []) removeTree(f);
   await unregister(ctx, name);
 }
 
@@ -227,18 +226,6 @@ export function servers(ctx: Ctx): Record<string, Server> {
   return out;
 }
 
-// Networks only the agent's host and its neighbours reach (a LAN, a VPN, a tailnet): plain http is allowed there.
-const PRIVATE = new BlockList();
-for (const [net, bits] of [
-  ['10.0.0.0', 8],
-  ['172.16.0.0', 12],
-  ['192.168.0.0', 16],
-  ['100.64.0.0', 10],
-] as const) {
-  PRIVATE.addSubnet(net, bits, 'ipv4');
-}
-PRIVATE.addSubnet('fc00::', 7, 'ipv6');
-
 // https anywhere; plain http only to a private address (written as one, so no name can point it elsewhere).
 export function addressAllowed(url: string): boolean {
   if (!URL.canParse(url) || /\s/.test(url)) return false;
@@ -246,8 +233,8 @@ export function addressAllowed(url: string): boolean {
   if (u.protocol === 'https:') return u.hostname !== '';
   if (u.protocol !== 'http:') return false;
   const host = u.hostname.replace(/^\[|\]$/g, '');
-  const family = isIP(host);
-  return family !== 0 && PRIVATE.check(host, family === 4 ? 'ipv4' : 'ipv6');
+
+  return isPrivateAddress(host);
 }
 
 // The token as pasted: its Bearer prefix is optional; it must fit in a header.

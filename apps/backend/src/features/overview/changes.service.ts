@@ -3,7 +3,7 @@
 // refetches what it shows of them.
 import { follow, type FollowOptions } from '@agentlab/platform/changes';
 import { Context, Effect, Layer, PubSub, type Scope } from 'effect';
-import type { Kept, Told } from './types.ts';
+import type { Kept, Told } from './utils/types.ts';
 
 export interface ChangesApi {
   // a tab's own subscription, for as long as its scope
@@ -15,40 +15,41 @@ export interface ChangesApi {
   follow(upstream: string, base: string, kept: readonly Kept[], options?: FollowOptions): Effect.Effect<never>;
 }
 
-export class ChangesService extends Context.Service<ChangesService, ChangesApi>()('agentlab/overview/ChangesService') {
-  static readonly layer: Layer.Layer<ChangesService> = Layer.effect(
-    ChangesService,
-    Effect.gen(function* changes() {
-      const pubsub = yield* PubSub.unbounded<Told>();
-      const tell = (told: Told): void => {
-        Effect.runSync(PubSub.publish(pubsub, told));
-      };
-      return ChangesService.of({
-        subscribe: PubSub.subscribe(pubsub),
-        tell,
-        follow: (upstream, base, kept, options) => {
-          const changed = (live: boolean) => {
-            for (const k of kept) k.changed(live);
-          };
-          return follow(
-            base,
-            {
-              change: (e) => {
-                changed(true);
-                tell({ upstream, topic: e.topic, id: e.id });
-              },
-              reset: () => {
-                changed(true);
-                tell({ upstream, topic: '', id: '' });
-              },
-              down: () => {
-                changed(false);
-              },
+export class OverviewChangesService extends Context.Service<OverviewChangesService, ChangesApi>()(
+  'agentlab/overview/OverviewChangesService',
+) {
+  static readonly make: Effect.Effect<ChangesApi> = Effect.gen(function* changes() {
+    const pubsub = yield* PubSub.unbounded<Told>();
+    const tell = (told: Told): void => {
+      Effect.runSync(PubSub.publish(pubsub, told));
+    };
+    return {
+      subscribe: PubSub.subscribe(pubsub),
+      tell,
+      follow: (upstream, base, kept, options) => {
+        const changed = (live: boolean) => {
+          for (const k of kept) k.changed(live);
+        };
+        return follow(
+          base,
+          {
+            change: (e) => {
+              changed(true);
+              tell({ upstream, topic: e.topic, id: e.id });
             },
-            options,
-          );
-        },
-      });
-    }),
-  );
+            reset: () => {
+              changed(true);
+              tell({ upstream, topic: '', id: '' });
+            },
+            down: () => {
+              changed(false);
+            },
+          },
+          options,
+        );
+      },
+    };
+  });
+
+  static readonly layer: Layer.Layer<OverviewChangesService> = Layer.effect(this, this.make);
 }

@@ -2,7 +2,7 @@
 // old one still finding it, the history saying so, and the Linear link kept, moved to the target's team, or kept as a
 // link when the target does not sync Linear. An issue its agent is working on stays.
 import { describe, expect, test } from 'bun:test';
-import { docketInbox as inbox } from '#backend/src/features/inbox/index.ts';
+import { docketInbox as inbox } from '#tests/backend/support/docket/inbox.ts';
 import {
   createBoard,
   deleteBoard,

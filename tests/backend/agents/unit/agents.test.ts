@@ -2,7 +2,7 @@
 // that hangs never holds the menu.
 import { expect, test } from 'bun:test';
 import { DEFAULT_SETTINGS } from '@agentlab/core/models';
-import { Agents } from '#backend/src/features/agents/client.ts';
+import { AgentsClient } from '#backend/src/features/agents/client.ts';
 
 // An agent's Accounts app as fetch: the count it answers, or never an answer (only the request's own timeout ends it).
 function agentApp(answer: () => number | 'hang') {
@@ -24,7 +24,7 @@ function agentApp(answer: () => number | 'hang') {
 test('the count is asked of the light needs route, kept, and asked again after a watch is acted on', async () => {
   let n = 2;
   const app = agentApp(() => n);
-  const agents = new Agents(
+  const agents = AgentsClient.make(
     () => 'http://agent-a:8790',
     () => 'key',
     app.fetcher,
@@ -39,7 +39,7 @@ test('the count is asked of the light needs route, kept, and asked again after a
 
 test('an agent that hangs answers its last count (0 at first) within the short timeout', async () => {
   const app = agentApp(() => 'hang');
-  const agents = new Agents(
+  const agents = AgentsClient.make(
     () => 'http://agent-a:8790',
     () => 'key',
     app.fetcher,
@@ -62,7 +62,7 @@ test("an agent's model tiers are read, and the owner's model settings saved whol
     });
     return Promise.resolve(Response.json(view));
   }) as typeof fetch;
-  const agents = new Agents(
+  const agents = AgentsClient.make(
     () => 'http://agent-a:8790',
     () => 'key',
     fetcher,

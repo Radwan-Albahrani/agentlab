@@ -9,7 +9,7 @@ import { DepsService } from '@/features/deps/index.ts';
 import { DeploysApplier } from '@/features/deploys/index.ts';
 import { EventsRepository, EventsService } from '@/features/events/index.ts';
 import { JobsApplier, type HostQueues } from '@/features/jobs/index.ts';
-import { SecretsApplier } from '@/features/secrets/index.ts';
+import { SecretsApplierService } from '@/features/secrets/index.ts';
 import { StacksApplier } from '@/features/stacks/index.ts';
 import { StorageApplier } from '@/features/storage/index.ts';
 import { ThrottleService } from '@/features/throttle/index.ts';
@@ -22,7 +22,7 @@ export type HostServices =
   | CompanionsRequestsService
   | DepsService
   | EventsService
-  | SecretsApplier
+  | SecretsApplierService
   | StacksApplier
   | StorageApplier
   | ThrottleService;
@@ -36,7 +36,7 @@ function hostLayer(host: Host): Layer.Layer<HostServices> {
     DeploysApplier.layer,
     CompanionsRequestsService.layer,
     DepsService.layer,
-    SecretsApplier.layer,
+    SecretsApplierService.layer,
     StacksApplier.layer,
     StorageApplier.layer,
     ThrottleService.layer,

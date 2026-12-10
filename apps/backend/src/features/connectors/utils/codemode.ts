@@ -3,12 +3,11 @@
 // sandbox (no files, environment, network or processes: only the connectors' functions). The direct tools stay. This
 // module owns the switch: the setting, the `code` server in Claude Code and Codex, the service that serves it
 // (codeservice.ts, supervisord's `code-mode`) and the notes that say when to use it.
-import { existsSync } from 'node:fs';
 import * as codeservice from './codeservice.ts';
 import type { Ctx } from '@/entry/accounts/ctx.ts';
 import { readText } from '@agentlab/platform/files';
 import { readSettings, writeSetting } from '@/features/agent-settings/index.ts';
-import { writeText } from '@/core/files.ts';
+import { pathExists, writeText } from '@/core/files.ts';
 import { shQuote } from '@/core/shell.ts';
 import { supervise } from '@/core/supervisor.ts';
 
@@ -48,7 +47,7 @@ export function follow(ctx: Ctx): Promise<void> {
 }
 
 export function writeCodex(ctx: Ctx, want: boolean): void {
-  if (!want && !existsSync(ctx.paths.codexConfig)) return;
+  if (!want && !pathExists(ctx.paths.codexConfig)) return;
   let text = readText(ctx.paths.codexConfig) ?? '';
   for (const ours of CODEX_OURS) text = text.replace(ours, '\n');
   text = text.replace(/\n{3,}/g, '\n\n').trim();
@@ -66,7 +65,7 @@ export function writeCodex(ctx: Ctx, want: boolean): void {
 }
 
 // The service's command: it runs only while code mode is on.
-export async function serve(ctx: Ctx, run: (ctx: Ctx) => Promise<unknown> = codeservice.serve): Promise<boolean> {
+export async function serve(ctx: Ctx, run: (ctx: Ctx) => Promise<unknown>): Promise<boolean> {
   if (!on(ctx)) {
     ctx.log.error('Code mode is off: the Sign-ins page turns it on.');
     return false;

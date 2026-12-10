@@ -1,5 +1,6 @@
 // RS256 only, for Cloudflare Access tokens and the sign-in's ID tokens: `none` or HS* would let anyone forge one.
 import { createPublicKey, type KeyObject } from 'node:crypto';
+import { Effect } from 'effect';
 import { decodeProtectedHeader, jwtVerify, type JWTPayload } from 'jose';
 import { TokenError } from '@/features/sessions/errors.ts';
 
@@ -67,4 +68,19 @@ export function emailClaim(payload: JWTPayload, why = 'no email in token'): stri
   const email = payload['email'];
   if (typeof email !== 'string' || !email.includes('@')) throw new TokenError({ why });
   return email.trim().toLowerCase();
+}
+
+// A synchronous check as an Effect: its TokenError is the failure, any other error a defect.
+function checked<A>(run: () => A): Effect.Effect<A, TokenError> {
+  return Effect.try({ try: run, catch: (error) => error }).pipe(
+    Effect.catch((error) => (error instanceof TokenError ? Effect.fail(error) : Effect.die(error))),
+  );
+}
+
+export function kidOf(token: string): Effect.Effect<string | undefined, TokenError> {
+  return checked(() => rs256Kid(token));
+}
+
+export function emailIn(payload: JWTPayload, why?: string): Effect.Effect<string, TokenError> {
+  return checked(() => emailClaim(payload, why));
 }

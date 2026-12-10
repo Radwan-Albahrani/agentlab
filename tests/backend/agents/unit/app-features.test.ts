@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { existsSync, rmSync } from 'node:fs';
 import { Effect, Layer } from 'effect';
-import { SettingsService } from '#backend/src/features/agent-settings/index.ts';
+import { AgentSettingsService } from '#backend/src/features/agent-settings/index.ts';
 import { appFeaturesOf } from '#backend/src/entry/accounts/layers.ts';
 import { AgentCtx } from '#backend/src/entry/accounts/ctx.ts';
 import { testCtx, type TestCtx } from '#tests/support/accounts/agent.ts';
@@ -23,11 +23,11 @@ describe('the agent-settings, sign-ins, connectors and code-index services', () 
   test('the settings service keeps what the env routes set, and refuses a key it may not', async () => {
     const { ctx } = agent();
     const run = Effect.gen(function* run() {
-      const settings = yield* SettingsService;
+      const settings = yield* AgentSettingsService;
       const refused = yield* settings.set('PATH', 'x');
       const kept = yield* settings.set('API_TOKEN', 'abc');
       return { refused, kept, value: yield* settings.value('API_TOKEN'), masked: yield* settings.masked };
-    }).pipe(Effect.provide(SettingsService.layer.pipe(Layer.provide(Layer.succeed(AgentCtx, ctx)))));
+    }).pipe(Effect.provide(AgentSettingsService.layer.pipe(Layer.provide(Layer.succeed(AgentCtx, ctx)))));
     const done = await Effect.runPromise(run);
     expect([done.refused.ok, done.refused.count]).toEqual([false, 0]);
     expect(done.kept).toEqual({ ok: true, errors: [], count: 1 });

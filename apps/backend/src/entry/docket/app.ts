@@ -6,7 +6,6 @@ import { useContracts } from '@agentlab/platform/rpc/fastify';
 import { notify } from '@agentlab/core/docket-notify';
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { Ctx } from '@/entry/docket/ctx.ts';
-import { unreadOf } from '@/features/inbox/index.ts';
 import type { DispatchData } from './defs.ts';
 import type { Workers } from '@/entry/docket/queue.ts';
 import { unreached, type LinksApi } from '@/features/agent-link/index.ts';
@@ -68,9 +67,10 @@ export function workers(ctx: Ctx, links: LinksApi, hub: string): Workers {
     },
     mergeOk: (runId, by) => mergeOkRan(ctx, runId, by),
     notify: async (d) => {
+      const unread = await Effect.runPromise(ctx.services.inboxNotices.unreadOf(ctx, d.person));
       await invoke(
         notify,
-        { person: d.person, kind: d.kind, issue: d.issue, board: d.board, unread: unreadOf(ctx, d.person) },
+        { person: d.person, kind: d.kind, issue: d.issue, board: d.board, unread },
         { base: hub, timeoutMs: 15_000 },
       );
     },

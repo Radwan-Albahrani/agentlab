@@ -1,21 +1,21 @@
 // The people hub.db's rows are about: a person is added the first time a row of theirs is written.
 import { Context, Effect, Layer } from 'effect';
-import { HubBase } from '@/core/base.ts';
-import { ensurePerson } from './utils/owners.ts';
+import { Database } from '@/core/database.ts';
+import { rowOwners } from './schema.ts';
 
-export interface RowOwnersStore {
-  ensure(email: string): void;
-}
-
-export class RowOwnersRepository extends Context.Service<RowOwnersRepository, RowOwnersStore>()(
-  'hub/RowOwnersRepository',
-) {
-  static readonly layer = Layer.effect(
-    RowOwnersRepository,
-    Effect.map(HubBase, ({ db }) => ({
-      ensure: (email) => {
-        ensurePerson(db, email);
-      },
-    })),
-  );
+export class PeopleOwnersRepository extends Context.Service<
+  PeopleOwnersRepository,
+  { readonly ensure: (email: string) => Effect.Effect<void> }
+>()('agentlab/people/PeopleOwnersRepository', {
+  make: Effect.gen(function* make() {
+    const db = yield* Database;
+    return {
+      ensure: (email) =>
+        Effect.sync(() => {
+          db.insert(rowOwners).values({ email }).onConflictDoNothing().run();
+        }),
+    };
+  }),
+}) {
+  static readonly layer = Layer.effect(this, this.make);
 }

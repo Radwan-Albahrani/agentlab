@@ -2,7 +2,7 @@
 // one-time imports from the files an older hub kept. Docket's own people (with handles) are another table, in its database.
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
-export const rowOwners = sqliteTable('people', {
+export const rowOwners = sqliteTable('row_owners', {
   email: text('email').primaryKey(),
 });
 

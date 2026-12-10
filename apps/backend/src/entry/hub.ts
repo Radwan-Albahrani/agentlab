@@ -18,7 +18,7 @@ import { migrate } from '@/core/migrate/hub.ts';
 import { AlertsService, ALERTS_POLL } from '@/features/alerts/index.ts';
 import { Queues, workers } from '@/features/jobs/index.ts';
 import { waitingCases } from '@/features/overview/index.ts';
-import { PING_POLL, Pusher, PushService, SentService, SWEEP, Watcher } from '@/features/push/index.ts';
+import { PING_POLL, PushPusherService, PushWatcherService, SWEEP } from '@/features/push/index.ts';
 import { buildInternal, buildServer } from '@/entry/hub/server.ts';
 
 const program = Effect.gen(function* hubProgram() {
@@ -74,13 +74,13 @@ const program = Effect.gen(function* hubProgram() {
     );
 
   // what the push services read: the settings and the record of what was sent, made with the hub
-  const pushed = Layer.mergeAll(Layer.succeed(PushService, hub.push), Layer.succeed(SentService, hub.sent));
+  const pushed = hub.pushLayer;
 
   if (env.barkUrl) {
     const watcher = Effect.runSync(
-      Effect.service(Watcher).pipe(
+      Effect.service(PushWatcherService).pipe(
         Effect.provide(
-          Watcher.layer({
+          PushWatcherService.layer({
             t3: hub.t3,
             owner: (p) => ownerOf(hub.cluster(), p),
             deliver: (p) => queues.bark(p),
@@ -109,9 +109,9 @@ const program = Effect.gen(function* hubProgram() {
   }
 
   const pusher = Effect.runSync(
-    Effect.service(Pusher).pipe(
+    Effect.service(PushPusherService).pipe(
       Effect.provide(
-        Pusher.layer({
+        PushPusherService.layer({
           background: queues,
           cases: (person) => {
             const ctx = as({ cluster: hub.cluster(), viewer: LOCAL, host: '', display: hub.display.load() }, person);

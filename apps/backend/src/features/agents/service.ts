@@ -3,19 +3,15 @@
 import { Context, Effect, Layer } from 'effect';
 import type { Summary } from '@agentlab/core/accounts';
 import { AgentCtx } from '@/entry/accounts/ctx.ts';
-import { summary, type CardParts } from './utils/summary.ts';
-
-// The card's parts that the agent's other features know, given by the Accounts entry.
-export class AgentCard extends Context.Service<AgentCard, { readonly parts: Effect.Effect<CardParts> }>()(
-  'agentlab/agents/AgentCard',
-) {}
+import { AgentsCardService } from './card.service.ts';
+import { summary } from './utils/summary.ts';
 
 export class AgentsService extends Context.Service<AgentsService, { readonly summary: Effect.Effect<Summary> }>()(
   'agentlab/agents/AgentsService',
   {
     make: Effect.gen(function* make() {
       const ctx = yield* AgentCtx;
-      const card = yield* AgentCard;
+      const card = yield* AgentsCardService;
       return {
         summary: Effect.gen(function* read() {
           const parts = yield* card.parts;

@@ -14,8 +14,8 @@ import {
 } from '@/entry/accounts/agent.ts';
 import { ChannelsMcp, ChannelTools, fileAsk } from '@/features/channels/index.ts';
 import { records } from '@/features/companions/index.ts';
-import { clearIndexQueue, indexLoop, scheduleNightly } from '@/features/code-index/index.ts';
-import { codemode } from '@/features/connectors/index.ts';
+import { clearIndexQueue, CodeIndexJobs, scheduleNightly } from '@/features/code-index/index.ts';
+import { codemode, ConnectorsCodeserviceService } from '@/features/connectors/index.ts';
 import type { Ctx } from './accounts/ctx.ts';
 import { agentEnv, pathsOf } from './accounts/env.ts';
 import { t3Access } from './accounts/t3.ts';
@@ -86,7 +86,7 @@ const accounts = (ctx: Ctx) =>
     modelsLoop(agent); // the model tiers follow T3, and the agent's instructions follow them
     keepaliveLoop(agent); // the usage window pings follow their switch
     reposLoop(agent); // the workspace's repositories, for the board settings' Repository menu
-    indexLoop(ctx, agent.indexQueue); // the T3 projects' repositories indexed, and updated after chat turns change them
+    Effect.runSync(CodeIndexJobs.make().indexLoop(ctx, agent.indexQueue)); // the T3 projects' repositories indexed, and updated after chat turns change them
     const background = (label: string, work: Promise<unknown>) => {
       work.catch((error: unknown) => {
         ctx.log.error(`${label} failed:`, error);
@@ -113,9 +113,9 @@ const accounts = (ctx: Ctx) =>
 const ctx = realCtx();
 if (process.argv[2] === 'code-mode') {
   runMain(
-    Effect.promise(() => codemode.serve(ctx)).pipe(
-      Effect.flatMap((served) => (served ? Effect.void : Effect.sync(() => process.exit(1)))),
-    ),
+    Effect.promise(() =>
+      codemode.serve(ctx, (c) => Effect.runPromise(ConnectorsCodeserviceService.make().serve(c))),
+    ).pipe(Effect.flatMap((served) => (served ? Effect.void : Effect.sync(() => process.exit(1))))),
   );
 } else if (process.argv[2] === undefined) {
   runMain(Effect.scoped(accounts(ctx)).pipe(Effect.provide(Layer.mergeAll(Log.layer('accounts'), Http.layer))));

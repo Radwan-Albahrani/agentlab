@@ -6,15 +6,7 @@ import { join } from 'node:path';
 import { readCluster } from '@agentlab/platform/cluster';
 import { check, keyBytes } from '@agentlab/platform/auth';
 import { fromEnv } from '#backend/src/entry/gate.ts';
-import {
-  AccessKeys,
-  Config,
-  hostOf,
-  portOf,
-  Provider,
-  safeNext,
-  SignIn,
-} from '#backend/src/features/sessions/index.ts';
+import { Config, hostOf, portOf, safeNext, SessionsTokensService } from '#backend/src/features/sessions/index.ts';
 import {
   cluster,
   COOLIFY,
@@ -25,6 +17,7 @@ import {
   KEY1,
   KEY2,
   quiet,
+  signingIn,
   token,
 } from '#tests/backend/support/gate/harness.ts';
 import { REPO } from '#tests/support/repo.ts';
@@ -327,7 +320,7 @@ describe('the proof', () => {
     mkdirSync(folder);
     keyFile = join(folder, 'session.key');
     writeFileSync(keyFile, 'ab'.repeat(32));
-    await g.use({ signin: new SignIn(folder, new Provider(quiet)) });
+    await g.use({ oidc: signingIn(folder) });
   });
 
   test('every signed-in mode signs its answer', async () => {
@@ -669,7 +662,7 @@ describe('Access keys right after a start', () => {
     });
     let fetched = 0;
     await g.use({
-      keys: new AccessKeys(
+      keys: SessionsTokensService.make(
         quiet,
         async () => {
           fetched += 1;

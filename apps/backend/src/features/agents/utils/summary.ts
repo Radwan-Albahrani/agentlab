@@ -1,12 +1,12 @@
 // What the hub shows on this agent's card. Anyone who sees the agent sees it: sign-ins, connectors, memory and the
 // throttle's heavy jobs, never what it works on.
-import { existsSync } from 'node:fs';
 import { dirname, join, normalize } from 'node:path';
 import type { Summary } from '@agentlab/core/accounts';
 import type { Ctx } from '@/entry/accounts/ctx.ts';
 import { readJsonLoose, readText } from '@agentlab/platform/files';
 import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
 import { browserUp } from '@/core/browser.ts';
+import { pathExists } from '@/core/files.ts';
 
 const MB = 2 ** 20;
 export const CGROUP = '/sys/fs/cgroup';
@@ -27,7 +27,7 @@ export function ownCgroup(cgroup = CGROUP, procCgroup = '/proc/self/cgroup'): st
   const line = (readText(procCgroup) ?? '').split('\n').find((l) => l.startsWith('0::'));
   if (line === undefined) return cgroup;
   let here = normalize(join(cgroup, line.slice(3).trim().replace(/^\/+/, '')));
-  while (here !== cgroup && here.startsWith(cgroup) && !existsSync(join(here, 'memory.current'))) here = dirname(here);
+  while (here !== cgroup && here.startsWith(cgroup) && !pathExists(join(here, 'memory.current'))) here = dirname(here);
   return here.startsWith(cgroup) ? here : cgroup;
 }
 

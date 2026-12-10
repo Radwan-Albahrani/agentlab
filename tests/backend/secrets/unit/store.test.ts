@@ -6,7 +6,8 @@ import { Effect, Layer } from 'effect';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Secrets, type SecretStore } from '#backend/src/features/secrets/index.ts';
+import { SecretsService, type SecretStore } from '#backend/src/features/secrets/index.ts';
+import { secretStoreOf } from '#backend/src/entry/hub/layers.ts';
 import { Refusal } from '#backend/src/core/answer.ts';
 import { HubBase } from '#backend/src/core/base.ts';
 import { MIGRATIONS, openDatabase } from '#backend/src/core/database.ts';
@@ -21,13 +22,13 @@ function store(): { secrets: SecretStore; root: string } {
   const opened = openDatabase('', MIGRATIONS.hub);
   const quiet = { info: () => undefined, warn: () => undefined, error: () => undefined };
   const base = { db: opened.db, now: Date.now, cluster: exampleCluster, log: quiet };
-  const layer = Secrets.layer({
+  const layer = SecretsService.layer({
     root,
     map: { 'api.key': { label: 'API key', apply: [{ restart: 'hub' }] } },
     extra: { folder: '', map: '', label: '' },
   }).pipe(Layer.provide(Layer.succeed(HubBase, base)));
   opened.close(); // the secrets never touch the database
-  return { secrets: Effect.runSync(Effect.service(Secrets).pipe(Effect.provide(layer))), root };
+  return { secrets: secretStoreOf(Effect.runSync(Effect.service(SecretsService).pipe(Effect.provide(layer)))), root };
 }
 
 let s: SecretStore;

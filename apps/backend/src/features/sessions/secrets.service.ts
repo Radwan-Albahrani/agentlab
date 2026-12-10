@@ -9,58 +9,48 @@ export const LIVE = 'https-live'; // agentctl writes it once Access covers 443; 
 
 export type SecretName = keyof typeof FILES;
 
-export class Secrets {
-  readonly folder: string;
-  private readonly seen = new Map<string, { stamp: string; value: string }>();
-
-  constructor(folder: string) {
-    this.folder = folder;
-  }
-
-  get(name: SecretName): string {
-    const path = join(this.folder, FILES[name]);
-    let stamp: string;
-    try {
-      const st = statSync(path);
-      stamp = `${st.mtimeMs}:${st.size}:${st.ino}`;
-    } catch {
-      return '';
-    }
-    const seen = this.seen.get(path);
-    if (seen?.stamp === stamp) return seen.value;
-    let value: string;
-    try {
-      value = readFileSync(path, 'utf8').trim();
-    } catch {
-      return '';
-    }
-    this.seen.set(path, { stamp, value });
-    return value;
-  }
-
-  ready(): boolean {
-    return (Object.keys(FILES) as SecretName[]).every((k) => this.get(k));
-  }
-
-  live(): boolean {
-    return existsSync(join(this.folder, LIVE));
-  }
+export interface SessionsSecrets {
+  readonly get: (name: SecretName) => string; // '' when unset
+  readonly ready: () => boolean; // every secret is set
+  readonly live: () => boolean; // HTTPS sign-in is on
 }
 
-// The gate's secrets as the sessions' service sees them; without GATE_SECRETS (no `secrets`) none is set.
-export class SecretsService extends Context.Service<
-  SecretsService,
-  {
-    readonly get: (name: SecretName) => string; // '' when unset
-    readonly ready: () => boolean; // every secret is set
-    readonly live: () => boolean; // HTTPS sign-in is on
+// The gate's secrets as the sessions' service sees them; without GATE_SECRETS (no folder) none is set.
+export class SessionsSecretsService extends Context.Service<SessionsSecretsService, SessionsSecrets>()(
+  'agentlab/sessions/SessionsSecretsService',
+) {
+  static make(folder: string | undefined): SessionsSecrets {
+    const seen = new Map<string, { stamp: string; value: string }>();
+    const get = (name: SecretName): string => {
+      if (folder === undefined) return '';
+      const path = join(folder, FILES[name]);
+      let stamp: string;
+      try {
+        const st = statSync(path);
+        stamp = `${st.mtimeMs}:${st.size}:${st.ino}`;
+      } catch {
+        return '';
+      }
+      const known = seen.get(path);
+      if (known?.stamp === stamp) return known.value;
+      let value: string;
+      try {
+        value = readFileSync(path, 'utf8').trim();
+      } catch {
+        return '';
+      }
+      seen.set(path, { stamp, value });
+      return value;
+    };
+    const ready = (): boolean => (Object.keys(FILES) as SecretName[]).every((k) => get(k));
+    return {
+      get,
+      ready,
+      live: () => folder !== undefined && existsSync(join(folder, LIVE)),
+    };
   }
->()('agentlab/gate/sessions/SecretsService') {
-  static layer(secrets: Secrets | undefined): Layer.Layer<SecretsService> {
-    return Layer.succeed(SecretsService, {
-      get: (name) => secrets?.get(name) ?? '',
-      ready: () => secrets?.ready() ?? false,
-      live: () => secrets?.live() ?? false,
-    });
+
+  static layer(folder: string | undefined): Layer.Layer<SessionsSecretsService> {
+    return Layer.succeed(SessionsSecretsService, SessionsSecretsService.make(folder));
   }
 }

@@ -5,6 +5,10 @@ import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as codeservice from '#backend/src/features/connectors/utils/codeservice.ts';
+import {
+  ConnectorsCodeserviceService,
+  type CodeConnector,
+} from '#backend/src/features/connectors/codeservice.service.ts';
 import * as connectors from '#backend/src/features/connectors/utils/connectors.ts';
 import { dig, testCtx } from '#tests/support/accounts/agent.ts';
 
@@ -37,7 +41,8 @@ for await (const chunk of Bun.stdin.stream()) {
 }
 `;
 
-const started: codeservice.Connector[] = [];
+const service = ConnectorsCodeserviceService.make();
+const started: CodeConnector[] = [];
 afterEach(async () => {
   for (const c of started.splice(0)) await c.stop();
 });
@@ -46,11 +51,11 @@ function folder(): string {
   return mkdtempSync(join(tmpdir(), 'cm-')); // unix socket paths are short
 }
 
-function fake(): codeservice.Connector {
+function fake(): CodeConnector {
   const dir = folder();
   const script = join(dir, 'fake.ts');
   writeFileSync(script, FAKE);
-  const c = new codeservice.Connector(dir, 'fake', { command: [process.execPath, script], env: {} });
+  const c = service.connector(dir, 'fake', { command: [process.execPath, script], env: {} });
   started.push(c);
   return c;
 }
@@ -172,7 +177,7 @@ describe('code mode service', () => {
   });
 
   test('a connector that fails or hangs is left out, with why', async () => {
-    const broken = new codeservice.Connector(folder(), 'broken', {
+    const broken = service.connector(folder(), 'broken', {
       command: [process.execPath, '-e', 'process.exit(1)'],
       env: {},
     });
@@ -180,7 +185,7 @@ describe('code mode service', () => {
     expect(await broken.start(5000)).toBe(false);
     expect(broken.up).toBe(false);
     expect(broken.error).not.toBe('');
-    const hung = new codeservice.Connector(folder(), 'hung', {
+    const hung = service.connector(folder(), 'hung', {
       command: [process.execPath, '-e', 'await Bun.sleep(30000)'],
       env: {},
     });

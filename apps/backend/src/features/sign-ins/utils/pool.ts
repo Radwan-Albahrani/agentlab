@@ -2,14 +2,13 @@
 // accounts. Claude and Codex are pointed at it only while it holds an account for them; otherwise they go direct.
 // Every edit of a tool's own file leaves alone what the owner set there themselves.
 import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { z } from 'zod';
 import type { Flow, Pool, PoolAccount } from '@agentlab/core/accounts';
 import type { Ctx } from '@/entry/accounts/ctx.ts';
 import { readJsonLoose, readText } from '@agentlab/platform/files';
 import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
-import { writeText } from '@/core/files.ts';
+import { pathExists, writeText } from '@/core/files.ts';
 import { shQuote } from '@/core/shell.ts';
 import { supervise } from '@/core/supervisor.ts';
 import { sessionName } from './logins.ts';
@@ -154,13 +153,13 @@ export function t3Settings(settings: unknown, on: boolean, key = '', stored = ''
   return out;
 }
 
-function writeJson(path: string, data: unknown): void {
+function saveJson(path: string, data: unknown): void {
   writeText(path, `${JSON.stringify(data, null, 2)}\n`);
 }
 
 // Missing, or JSON: an unreadable file of a tool's is left alone.
 function readable(path: string): boolean {
-  return !existsSync(path) || readJsonLoose(path) !== undefined;
+  return !pathExists(path) || readJsonLoose(path) !== undefined;
 }
 
 let syncing: Promise<void> = Promise.resolve();
@@ -175,13 +174,13 @@ export function sync(ctx: Ctx): Promise<void> {
 async function syncNow(ctx: Ctx): Promise<void> {
   const p = ctx.paths;
   const seeded = seedConfig(readJsonLoose(p.teamclaude));
-  if (seeded.changed) writeJson(p.teamclaude, seeded.config);
+  if (seeded.changed) saveJson(p.teamclaude, seeded.config);
   const accts = accounts(seeded.config);
   const on = wanted(accts);
   await supervise(ctx, 'pool', accts.length > 0);
   if (readable(p.claudeSettings)) {
     const next = claudeSettings(readJsonLoose(p.claudeSettings), on.claude);
-    if (next) writeJson(p.claudeSettings, next);
+    if (next) saveJson(p.claudeSettings, next);
   }
   try {
     const next = codexConfig(readText(p.codexConfig) ?? '', on.codex);
@@ -189,11 +188,11 @@ async function syncNow(ctx: Ctx): Promise<void> {
   } catch {
     // Codex's config is broken already; agent-config reports that at start
   }
-  if (existsSync(dirname(p.t3Settings)) && readable(p.t3Settings)) {
+  if (pathExists(dirname(p.t3Settings)) && readable(p.t3Settings)) {
     const proxy = seeded.config['proxy'];
     const key = isRecord(proxy) ? str(proxy['apiKey']) : '';
     const next = t3Settings(readJsonLoose(p.t3Settings), accts.length > 0, key, t3StoredKey(p.t3Secrets));
-    if (next) writeJson(p.t3Settings, next);
+    if (next) saveJson(p.t3Settings, next);
   }
 }
 

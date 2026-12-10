@@ -1,34 +1,41 @@
 // People's own routes (contracts' `docket`): their handle and name.
 import { docket } from '@agentlab/core/docket';
 import { serve } from '@agentlab/platform/rpc/fastify';
-import { Effect } from 'effect';
+import { Context, Effect, Layer } from 'effect';
 import { useLogger } from 'evlog/effect';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { answeredWith } from '@/core/answer.ts';
-import type { PeopleApi } from './service.ts';
+import { Answer } from '@/core/answer.ts';
+import { PeopleService } from './service.ts';
 
 const REFUSED = { NotInCluster: 403, BadHandle: 400, HandleTaken: 400 } as const;
 
-export class PeopleController {
-  private readonly people: PeopleApi;
-  private readonly viewer: (req: FastifyRequest) => { email: string };
-
-  constructor(people: PeopleApi, viewer: (req: FastifyRequest) => { email: string }) {
-    this.people = people;
-    this.viewer = viewer;
+export class PeopleController extends Context.Service<
+  PeopleController,
+  {
+    readonly routes: (app: FastifyInstance, viewer: (req: FastifyRequest) => { email: string }) => void;
   }
-
-  register(app: FastifyInstance): void {
-    serve(app, docket.setHandle, async (i, req) => {
-      const who = this.viewer(req);
-      const { people } = this;
-      const work = Effect.gen(function* setHandle() {
-        const log = yield* useLogger();
-        log.set({ person: { handle: i.handle } });
-        const me = yield* people.setHandle(who.email, i.handle, i.name);
-        return { message: `You are @${me.handle}.`, issue: null };
-      });
-      return answeredWith('docket.people.set-handle', work, REFUSED);
-    });
-  }
+>()('agentlab/people/PeopleController', {
+  make: Effect.gen(function* make() {
+    const people = yield* PeopleService;
+    const answer = yield* Answer;
+    return {
+      routes: (app, viewer) => {
+        serve(app, docket.setHandle, (i, req) => {
+          const who = viewer(req);
+          const work = Effect.gen(function* setHandle() {
+            const log = yield* useLogger();
+            log.set({ person: { handle: i.handle } });
+            const me = yield* people.setHandle(who.email, i.handle, i.name);
+            return { message: `You are @${me.handle}.`, issue: null };
+          });
+          return Effect.runPromise(answer.answeredWith('docket.people.set-handle', work, REFUSED));
+        });
+      },
+    };
+  }),
+}) {
+  static readonly layer = Layer.effect(this, this.make).pipe(
+    Layer.provide(PeopleService.layer),
+    Layer.provide(Answer.layer),
+  );
 }

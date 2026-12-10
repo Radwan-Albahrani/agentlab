@@ -1,7 +1,7 @@
 // Claude / Codex / GitHub / Expo sign-ins through each official CLI, driven in tmux (device code, or a link and a
 // pasted code). Whether each is signed in is cached and checked again in the background: `codex login status` can
 // take minutes under load.
-import { existsSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { pathExists, removeTree, statOf, writeText } from '@/core/files.ts';
 import type { Flow } from '@agentlab/core/accounts';
 import { connectors } from '@/features/connectors/index.ts';
 import type { Ctx } from '@/entry/accounts/ctx.ts';
@@ -154,7 +154,7 @@ export function loginChangedAt(ctx: Ctx): number {
   let newest = 0;
   for (const file of [p.claudeCredentials, p.codexAuth, p.teamclaude, p.envFile]) {
     try {
-      newest = Math.max(newest, statSync(file).mtimeMs / 1000);
+      newest = Math.max(newest, statOf(file).mtimeMs / 1000);
     } catch {
       // not there: that login is not in use
     }
@@ -200,8 +200,8 @@ export async function state(ctx: Ctx, signIns: SignIns, flow: string): Promise<F
   const code = CODE_FLOWS.has(flow) && ctx.logins.mode(flow) !== 'browser' ? (DEVICE_CODE.exec(screen)?.[0] ?? '') : '';
   const done = signedIn && (DONE.test(screen) || flow === 'github');
   if (done || screen.includes('[login finished]')) ctx.logins.finished(flow);
-  if (flow === 'github' && signedIn && !existsSync(ctx.paths.ghWired)) {
-    writeFileSync(ctx.paths.ghWired, ''); // once per container run
+  if (flow === 'github' && signedIn && !pathExists(ctx.paths.ghWired)) {
+    writeText(ctx.paths.ghWired, ''); // once per container run
     const wired = (await ctx.sh.run('git config --global --get-regexp credential')).out;
     if (!('github' in connectors.load(ctx)) || !wired) await afterGithubLogin(ctx, signIns);
   }
@@ -222,7 +222,7 @@ export async function flowOf(ctx: Ctx, signIns: SignIns, flow: string): Promise<
 }
 
 export async function start(ctx: Ctx, flow: string, how = 'default'): Promise<void> {
-  if (flow === 'github') rmSync(ctx.paths.ghWired, { force: true });
+  if (flow === 'github') removeTree(ctx.paths.ghWired);
   const cmd = flow === 'codex' && how === 'browser' ? CODEX_BROWSER_LOGIN : (FLOWS[flow]?.login ?? '');
   await ctx.logins.start(flow, cmd, how);
 }

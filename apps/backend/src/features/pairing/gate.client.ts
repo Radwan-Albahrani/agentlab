@@ -18,22 +18,26 @@ export interface Browser {
 // T3's Set-Cookie for the browser, asked of the agent's Accounts app at `upstream`.
 export type BrowserSession = (agentId: string, upstream: string, browser: Browser) => Promise<string[]>;
 
-export function askBrowserSession(keys: string): BrowserSession {
-  return async (agentId, upstream, browser) =>
-    (await invoke(accounts.browserSession, browser, { ...accountsAt(keys, agentId, upstream), timeoutMs: TIMEOUT_MS }))
-      .cookies;
+export interface Pairing {
+  // T3's Set-Cookie for a browser paired now, [] when it is signed in already or Accounts can't be asked (T3 then
+  // shows its own pairing page)
+  readonly signIn: (agentId: string, upstream: string, browser: Browser) => Effect.Effect<string[]>;
 }
 
-export class PairingClient extends Context.Service<
-  PairingClient,
-  {
-    // T3's Set-Cookie for a browser paired now, [] when it is signed in already or Accounts can't be asked (T3 then
-    // shows its own pairing page).
-    readonly signIn: (agentId: string, upstream: string, browser: Browser) => Effect.Effect<string[]>;
+export class PairingClient extends Context.Service<PairingClient, Pairing>()('agentlab/pairing/PairingClient') {
+  // the ask over the agents' Accounts keys (the folder `keys`)
+  static ask(keys: string): BrowserSession {
+    return async (agentId, upstream, browser) =>
+      (
+        await invoke(accounts.browserSession, browser, {
+          ...accountsAt(keys, agentId, upstream),
+          timeoutMs: TIMEOUT_MS,
+        })
+      ).cookies;
   }
->()('agentlab/gate/pairing/PairingClient') {
-  static layer(ask: BrowserSession): Layer.Layer<PairingClient> {
-    return Layer.succeed(PairingClient, {
+
+  static make(ask: BrowserSession): Pairing {
+    return {
       signIn: (agentId, upstream, browser) =>
         Effect.tryPromise(() => ask(agentId, upstream, browser)).pipe(
           Effect.catchCause((cause) => {
@@ -44,6 +48,10 @@ export class PairingClient extends Context.Service<
             );
           }),
         ),
-    });
+    };
+  }
+
+  static layer(ask: BrowserSession): Layer.Layer<PairingClient> {
+    return Layer.succeed(PairingClient, PairingClient.make(ask));
   }
 }

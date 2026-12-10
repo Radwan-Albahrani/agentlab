@@ -36,7 +36,7 @@ import {
   LinearService,
 } from '@/features/linear/index.ts';
 import { MentionViewLayer, MentionsViewService } from '@/features/mentions/index.ts';
-import { People } from '@/features/people/index.ts';
+import { PeopleController, PeopleService } from '@/features/people/index.ts';
 import {
   RunsController,
   RunsViewService,
@@ -58,14 +58,15 @@ import {
   waitingOnAll,
   waitsOn,
 } from '@/features/runs/index.ts';
-import { addNotice, followers, tellClosed } from '@/features/inbox/index.ts';
+import { InboxNoticesController, InboxNoticesService } from '@/features/inbox/index.ts';
 
-const above: Above = {
-  addNotice,
+// What the features reach in one above them: the notices through their service, the runs' rules as they are.
+const aboveOf = (notices: InboxNoticesService['Service']): Above => ({
+  addNotice: (ctx, n) => Effect.runPromise(notices.addNotice(ctx, n)),
   archived,
   assigned,
   closed,
-  followers,
+  followers: (_ctx, issue) => Effect.runSync(notices.followers(issue)),
   isRunning,
   moved,
   pickUp,
@@ -76,12 +77,13 @@ const above: Above = {
   slotsAhead,
   startWhy,
   stopRun,
-  tellClosed,
+  tellClosed: (ctx, issue, board, from, to, by) =>
+    Effect.runPromise(notices.tellClosed(ctx, issue, board, from, to, by)),
   textOf,
   unblocked,
   waitingOnAll,
   waitsOn,
-};
+});
 
 // What the service is given from outside its features: where the files are kept, where the Linear keys are kept, and
 // Linear itself (LinearClient.layer; a fake in the tests).
@@ -93,7 +95,10 @@ export const edgeOf = (files: string, secrets: string): Layer.Layer<Edge> =>
 
 type Needs =
   | Docket
-  | People
+  | PeopleService
+  | PeopleController
+  | InboxNoticesService
+  | InboxNoticesController
   | CompanionsViewService
   | RunsViewService
   | RunsController
@@ -124,10 +129,12 @@ const contextOf: Effect.Effect<Ctx, never, Needs> = Effect.gen(function* context
   const issues = yield* IssuesService;
   const comments = yield* CommentsService;
   const mentionViews = yield* MentionsViewService;
+  const people = yield* PeopleService;
+  const inboxNotices = yield* InboxNoticesService;
   return {
     ...base,
-    above,
-    people: yield* People,
+    above: aboveOf(inboxNotices),
+    people: syncOf(people),
     companions: yield* CompanionsViewService,
     runs: yield* RunsViewService,
     services: {
@@ -144,6 +151,10 @@ const contextOf: Effect.Effect<Ctx, never, Needs> = Effect.gen(function* context
       linear: yield* LinearService,
       linearJobs: yield* LinearJobs,
       mentionViews,
+      people,
+      peopleController: yield* PeopleController,
+      inboxNotices,
+      inboxNoticesController: yield* InboxNoticesController,
       boardsController: yield* BoardsController,
       issuesController: yield* IssuesController,
       boardReadController: yield* IssuesBoardReadController,
@@ -173,7 +184,10 @@ export const docketOf = (base: DocketBase, edge: Layer.Layer<Edge>): Layer.Layer
   );
   // each feature is built over the ones below it: files, mentions and Linear over comments, over issues, over boards
   const features = Layer.mergeAll(
-    People.layer,
+    PeopleService.layer,
+    PeopleController.layer,
+    InboxNoticesService.layer,
+    InboxNoticesController.layer,
     CompanionsViewService.layer,
     RunsViewService.layer,
     RunsController.layer,

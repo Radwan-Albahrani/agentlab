@@ -18,7 +18,7 @@ import { connection, handle, obliterateAll, queueOf, workerOf } from '@agentlab/
 import * as codeindex from '#backend/src/features/code-index/utils/codeindex.ts';
 import * as job from '#backend/src/features/code-index/utils/job.ts';
 import type { Ctx } from '#backend/src/entry/accounts/ctx.ts';
-import { CODE_INDEX, codeIndex } from '#backend/src/features/code-index/jobs.ts';
+import { CODE_INDEX, codeIndex, CodeIndexJobs } from '#backend/src/features/code-index/jobs.ts';
 import { realShell } from '#backend/src/core/shell.ts';
 import { testCtx, until } from '#tests/support/accounts/agent.ts';
 import { writeProjects, type FixtureProject } from '#tests/support/accounts/t3-fixture.ts';
@@ -209,7 +209,7 @@ describe('indexing a repository', () => {
   test('a program that does not start pauses every build, with one line, until the setup changes', async () => {
     const { ctx, repo } = setup();
     t3(ctx, [{ id: 'p1', root: repo }]);
-    const missing = job.spawnRunner(['/nowhere/agent-throttle-run', 'codebase-memory-mcp'], () => ({
+    const missing = CodeIndexJobs.make().spawnRunner(['/nowhere/agent-throttle-run', 'codebase-memory-mcp'], () => ({
       limitMs: 10_000,
       memoryMb: 2560,
     }));
@@ -281,11 +281,14 @@ describe('indexing a repository', () => {
     const token = `escaped-${randomUUID()}`;
     const hungry = `const b = Buffer.alloc(${300 * 2 ** 20}, 1); await Bun.sleep(30_000); console.log(b.length, "${token}");`;
     // the worker starts in a session of its own, as codebase-memory-mcp's daemon does
-    const runner = job.spawnRunner(['bash', '-c', `setsid ${process.execPath} -e '${hungry}' & wait`], () => ({
-      limitMs: 20_000,
-      memoryMb: 150,
-      watchMs: 100,
-    }));
+    const runner = CodeIndexJobs.make().spawnRunner(
+      ['bash', '-c', `setsid ${process.execPath} -e '${hungry}' & wait`],
+      () => ({
+        limitMs: 20_000,
+        memoryMb: 150,
+        watchMs: 100,
+      }),
+    );
     const started = Date.now();
     const ran = await runner(['cli'], never);
     expect(Date.now() - started).toBeLessThan(10_000);
@@ -312,7 +315,7 @@ describe('indexing a repository', () => {
   });
 
   test('an index still running at the time limit is stopped, and its line says so', async () => {
-    const slow = job.spawnRunner(['bash', '-c', 'sleep 30'], () => ({ limitMs: 200, memoryMb: 2560 }));
+    const slow = CodeIndexJobs.make().spawnRunner(['bash', '-c', 'sleep 30'], () => ({ limitMs: 200, memoryMb: 2560 }));
     const started = Date.now();
     const ran = await slow(['cli'], never);
     expect(Date.now() - started).toBeLessThan(10_000);
@@ -322,9 +325,13 @@ describe('indexing a repository', () => {
 
   test('each build has a daemon of its own, never a chat’s', async () => {
     const out = join(tmp(), 'env');
-    const runner = job.spawnRunner(['bash', '-c', `env > ${out}`], () => ({ limitMs: 10_000, memoryMb: 2560 }), {
-      CBM_CACHE_DIR: '/home/agent/.cache/codebase-memory-mcp',
-    });
+    const runner = CodeIndexJobs.make().spawnRunner(
+      ['bash', '-c', `env > ${out}`],
+      () => ({ limitMs: 10_000, memoryMb: 2560 }),
+      {
+        CBM_CACHE_DIR: '/home/agent/.cache/codebase-memory-mcp',
+      },
+    );
     expect((await runner([], never)).code).toBe(0);
     const env = readFileSync(out, 'utf8');
     const runtime = /^CBM_RUNTIME_DIR=(.+)$/m.exec(env)?.[1] ?? '';

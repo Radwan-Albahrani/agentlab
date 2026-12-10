@@ -24,7 +24,7 @@ import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { COMPANION_PARTS, display, displayState, MODES } from '@/features/display/index.ts';
 import { snoozes } from '@/features/inbox/index.ts';
-import { ensurePerson, imports } from '@/features/people/index.ts';
+import { imports, rowOwners } from '@/features/people/index.ts';
 import { barkAlerts, barkDevices, notifyLog, pushSubscriptions, randomText, sent } from '@/features/push/index.ts';
 import type { Db } from '@/core/database.ts';
 import { errorText } from '@agentlab/platform/utils/text';
@@ -330,7 +330,7 @@ export const importHubFiles = (opts: ImportOptions): Effect.Effect<string[], unk
           yield* Effect.try({
             try: () => {
               db.transaction((tx) => {
-                if (step.email) ensurePerson(tx, step.email);
+                if (step.email) tx.insert(rowOwners).values({ email: step.email }).onConflictDoNothing().run();
                 const found = Effect.runSync(loaded.write(tx));
                 if (found < loaded.rows) throw new Error(`${found} rows read back of ${loaded.rows}`);
                 tx.insert(imports).values({ step: name, atMs: now() }).run();

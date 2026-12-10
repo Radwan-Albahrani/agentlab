@@ -18,7 +18,7 @@ import {
   type T3ActivityApi,
   type WatchOf,
 } from '#backend/src/features/chats/index.ts';
-import { Watcher, PushService, SentService, type Ping, type WatcherApi } from '#backend/src/features/push/index.ts';
+import { PushWatcherService, type Ping, type WatcherApi } from '#backend/src/features/push/index.ts';
 import { editCluster, t3Db, testHub, type TestHub } from '#tests/backend/support/hub/harness.ts';
 
 // thread payloads as T3 writes them: started by the owner, by a tool (a worker), or a subagent of another chat
@@ -59,12 +59,8 @@ const add = (rows: T3Rows): void => {
 // The watcher over the hub's own settings and record of what was sent
 const watcherOf = (t3: T3ActivityApi, owner: (agent: string) => string, deliver: (p: Ping) => Promise<unknown>) =>
   Effect.runSync(
-    Effect.service(Watcher).pipe(
-      Effect.provide(
-        Watcher.layer({ t3, owner, deliver }).pipe(
-          Layer.provide(Layer.mergeAll(Layer.succeed(PushService, t.hub.push), Layer.succeed(SentService, t.hub.sent))),
-        ),
-      ),
+    Effect.service(PushWatcherService).pipe(
+      Effect.provide(PushWatcherService.layer({ t3, owner, deliver }).pipe(Layer.provide(t.hub.pushLayer))),
     ),
   );
 

@@ -18,7 +18,15 @@ import type { DocketLink, SERVED, ToDocket } from '@/features/agent-link/index.t
 import { HALT_RETRY_S, NotWaiting, PICKUP_S, type PipelineDeps } from '@/features/runs/index.ts';
 import type { Mention, MentionHostApi } from '@/features/mentions/index.ts';
 import type { Workspace } from '@/features/workspace/index.ts';
-import { CODE_INDEX, codeIndex, codeIndexNightly, due, enqueue, runIndex } from '@/features/code-index/index.ts';
+import {
+  CODE_INDEX,
+  codeIndex,
+  CodeIndexJobs,
+  codeIndexNightly,
+  due,
+  enqueue,
+  runIndex,
+} from '@/features/code-index/index.ts';
 import { usagePing } from '@/features/keepalive/index.ts';
 import { keepaliveOf, type Keepalive } from '@/entry/accounts/keepalive.ts';
 import {
@@ -385,7 +393,9 @@ export function workers(a: Agent, connection: ConnectionOptions): Worker[] {
   const indexWorker = workerOf(
     CODE_INDEX,
     [
-      handle(codeIndex, (data, _job, cancelled) => runIndex(ctx, data, cancelled)),
+      handle(codeIndex, (data, _job, cancelled) =>
+        runIndex(ctx, data, cancelled, CodeIndexJobs.make().realRunner(ctx)),
+      ),
       handle(codeIndexNightly, async () => {
         await enqueue(a.indexQueue, await due(ctx, true));
       }),

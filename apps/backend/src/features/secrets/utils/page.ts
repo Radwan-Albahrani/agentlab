@@ -5,7 +5,7 @@ import type { View } from '@/features/agents/index.ts';
 import { Refusal } from '@/core/answer.ts';
 import type { Hub } from '@/entry/hub/hub.ts';
 import { mineSecret } from '@/features/display/index.ts';
-import type { SecretRow } from '@/features/secrets/service.ts';
+import type { SecretRow } from './types.ts';
 
 // The name of a secret this admin may open: another person's companion's secrets are refused.
 export function ownSecret(v: View, name: string): string {

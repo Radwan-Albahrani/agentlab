@@ -5,7 +5,7 @@ import { logger, type Logger } from '@agentlab/platform/log';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { accountsKey, accountsUrl, Agents } from '@/features/agents/index.ts';
+import { accountsKey, accountsUrl, AgentsClient, type AgentsApi } from '@/features/agents/index.ts';
 import { ChannelsClient, ChannelsSettingsClient } from '@/features/channels/index.ts';
 import {
   CompanionsAsksClient,
@@ -19,14 +19,29 @@ import type { DisplayApi } from '@/features/display/index.ts';
 import { cancelledRuns, ChatsActivityHost, ChatsActivityService, type T3ActivityApi } from '@/features/chats/index.ts';
 import type { InboxApi } from '@/features/inbox/index.ts';
 import type { Background } from '@/features/jobs/index.ts';
-import { Bark, WebPush, type PushApi, type SentApi, type WatcherApi } from '@/features/push/index.ts';
+import {
+  PushBarkClient,
+  PushWebpushClient,
+  type BarkApi,
+  type PushApi,
+  type PushSentService,
+  type PushService,
+  type SentApi,
+  type WatcherApi,
+  type WebPushApi,
+} from '@/features/push/index.ts';
 import { peopleOf } from '@/features/people/index.ts';
 import type { MapEntry, SecretStore } from '@/features/secrets/index.ts';
 import { importHubFiles } from '@/core/migrate/hub-files.ts';
-import { featuresOf } from '@/entry/hub/layers.ts';
-import { ComputersRepository, ComputersService, type ComputersApi } from '@/features/computers/index.ts';
+import { barkApiOf, featuresOf, webPushApiOf } from '@/entry/hub/layers.ts';
+import {
+  ComputersController,
+  ComputersLayer,
+  ComputersService,
+  type ComputersApi,
+} from '@/features/computers/index.ts';
 import { StacksRepository, StacksService, type StacksApi } from '@/features/stacks/index.ts';
-import { ChangesService, type ChangesApi } from '@/features/overview/index.ts';
+import { OverviewChangesService, type ChangesApi } from '@/features/overview/index.ts';
 import { Docket } from '@/entry/hub/docket.ts';
 import { Effect, Layer, type Context } from 'effect';
 import { Host } from '@/core/host-client.ts';
@@ -37,7 +52,7 @@ export interface Hub {
   readonly log: Logger;
   cluster(): ClusterJson;
   readonly host: Host;
-  readonly agents: Agents;
+  readonly agents: AgentsApi;
   readonly fetch: typeof fetch | undefined; // tests: the fakes (an agent's T3 here; the rest have their own clients)
   readonly docket: Docket;
   readonly publishedDocket: Docket | null; // Docket's listener for the published port's person (one-person clusters)
@@ -46,13 +61,15 @@ export interface Hub {
   readonly companions: HubCompanionsApi;
   readonly rules: RoutingRulesApi; // what the owner set for each companion's notices, routing and instructions: config.db
   readonly computers: ComputersApi; // the computers agents use through agentlab-local, and the relay's view of them
+  readonly computersController: Context.Service.Shape<typeof ComputersController>; // the relay's routes
   readonly stacks: StacksApi; // the compose files agentctl rendered
   readonly display: DisplayApi;
   readonly inbox: InboxApi;
   readonly push: PushApi; // push subscriptions, Bark settings, snoozes' log: hub.db
   readonly sent: SentApi; // what was already sent, so a restart sends nothing twice: hub.db
-  readonly bark: Bark;
-  readonly webpush: WebPush;
+  readonly bark: BarkApi;
+  readonly webpush: WebPushApi;
+  readonly pushLayer: Layer.Layer<PushService | PushSentService>; // what the pusher and the watcher read
   readonly t3: T3ActivityApi;
   readonly background: Background;
   readonly companionApi: Context.Service.Shape<typeof CompanionsAsksClient>;
@@ -102,7 +119,7 @@ export function makeHub(env: Env, parts: Parts): Hub {
       extra: { folder: env.extraSecrets, map: env.extraSecretsMap, label: env.extraSecretsLabel },
     },
   );
-  const agents = new Agents(
+  const agents = AgentsClient.make(
     (id) => accountsUrl(cluster(), env.agentUrl, id),
     (id) => accountsKey(env.secrets, id),
     parts.fetch,
@@ -130,6 +147,11 @@ export function makeHub(env: Env, parts: Parts): Hub {
       ),
     ),
   );
+  const computers = Effect.runSync(
+    Effect.all({ service: ComputersService, controller: ComputersController }).pipe(
+      Effect.provide(ComputersLayer(env.data, parts.fetch ? { fetch: parts.fetch } : {})),
+    ),
+  );
   return {
     env,
     log,
@@ -139,26 +161,19 @@ export function makeHub(env: Env, parts: Parts): Hub {
     fetch: parts.fetch,
     docket: new Docket(env.docketUrl, parts.fetch),
     publishedDocket: env.docketPublishedUrl ? new Docket(env.docketPublishedUrl, parts.fetch) : null,
-    changes: Effect.runSync(Effect.service(ChangesService).pipe(Effect.provide(ChangesService.layer))),
+    changes: Effect.runSync(Effect.service(OverviewChangesService).pipe(Effect.provide(OverviewChangesService.layer))),
     companions,
     rules,
-    computers: Effect.runSync(
-      Effect.service(ComputersService).pipe(
-        Effect.provide(
-          ComputersService.layer(parts.fetch ? { fetch: parts.fetch } : {}).pipe(
-            Layer.provide(ComputersRepository.layer(env.data)),
-          ),
-        ),
-      ),
-    ),
+    computers: computers.service,
+    computersController: computers.controller,
     stacks: Effect.runSync(
       Effect.service(StacksService).pipe(
         Effect.provide(StacksService.layer.pipe(Layer.provide(StacksRepository.layer(env.rendered)))),
       ),
     ),
     ...features,
-    bark: new Bark(env.barkUrl, parts.fetch),
-    webpush: new WebPush(env.data),
+    bark: barkApiOf(PushBarkClient.make(env.barkUrl, parts.fetch)),
+    webpush: webPushApiOf(PushWebpushClient.make(env.data)),
     t3: Effect.runSync(
       Effect.service(ChatsActivityService).pipe(
         Effect.provide(

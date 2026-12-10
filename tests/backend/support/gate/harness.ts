@@ -11,7 +11,15 @@ import { signIn, T3_PORT } from '@agentlab/t3/auth';
 import { Effect } from 'effect';
 import type { FastifyInstance } from 'fastify';
 import { buildGate, type Parts } from '#backend/src/entry/gate.ts';
-import { GateConfig, Onboarding, AccessKeys } from '#backend/src/features/sessions/index.ts';
+import {
+  SessionsConfigService,
+  SessionsOidcService,
+  SessionsOnboardingClient,
+  SessionsSecretsService,
+  SessionsTokensService,
+  type OidcOptions,
+  type SessionsOidc,
+} from '#backend/src/features/sessions/index.ts';
 
 export const TEAM = 'example';
 export const AUD = 'aud-tag-123';
@@ -113,6 +121,11 @@ export function cluster(o: ClusterOptions = {}): ClusterJson {
 
 export const quiet: Logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
 
+// The HTTPS sign-in over a secrets folder; the provider's fetches and the clock can be faked.
+export function signingIn(folder: string, options: OidcOptions = {}): SessionsOidc {
+  return SessionsOidcService.make(SessionsSecretsService.make(folder), quiet, options);
+}
+
 export interface Reply {
   status: number;
   headers: Record<string, string | string[] | undefined>;
@@ -140,8 +153,8 @@ export class Harness {
   constructor(o: ClusterOptions = {}) {
     this.write(cluster(o));
     this.gate = {
-      config: new GateConfig(this.path, quiet),
-      keys: new AccessKeys(
+      config: SessionsConfigService.make(this.path, quiet),
+      keys: SessionsTokensService.make(
         quiet,
         (team) => {
           this.fetches.push(team);
@@ -149,7 +162,7 @@ export class Harness {
         },
         0,
       ),
-      onboarding: new Onboarding(quiet, (agent) => {
+      onboarding: SessionsOnboardingClient.make(quiet, (agent) => {
         this.asked.push(agent);
         const answer = this.done[agent];
         if (answer instanceof Error) return Promise.reject(answer);
@@ -164,7 +177,7 @@ export class Harness {
         const base = `${upstream.replace(/\/+$/, '')}:${T3_PORT}`;
         return Effect.runPromise(signIn(base, browser, mint, { fetch: this.fakeT3 }));
       },
-      signin: undefined,
+      oidc: SessionsOidcService.make(undefined, quiet),
       log: quiet,
     };
     this.app = buildGate(this.gate);

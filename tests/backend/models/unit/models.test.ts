@@ -8,13 +8,7 @@ import { accounts } from '@agentlab/core/accounts';
 import { DEFAULT_SETTINGS, ModelsView, type ModelSettings, type Resolved } from '@agentlab/core/models';
 import { useContracts } from '@agentlab/platform/rpc/fastify';
 import { T3, type T3Client } from '@agentlab/t3';
-import {
-  ModelsController,
-  ModelsFiles,
-  ModelsNotes,
-  ModelsService,
-  readSettings,
-} from '#backend/src/features/models/index.ts';
+import { ModelsController, ModelsLayer, ModelsService, readSettings } from '#backend/src/features/models/index.ts';
 import { CLAUDE, CODEX, tiersOf } from '#tests/support/t3-models.ts';
 
 const dirs: string[] = [];
@@ -38,18 +32,10 @@ function setup() {
   const now: { tiers: Resolved | undefined } = { tiers: tiersOf(CLAUDE) };
   const refreshed = { count: 0 };
   const t3 = { tiers: Effect.sync(() => now.tiers) } as unknown as T3Client;
-  const layer = Layer.mergeAll(
-    ModelsService.layer,
-    ModelsController.layer.pipe(Layer.provide(ModelsService.layer)),
-  ).pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        Layer.succeed(T3, t3),
-        Layer.succeed(ModelsFiles, files),
-        Layer.succeed(ModelsNotes, { refresh: Effect.sync(() => void (refreshed.count += 1)) }),
-      ),
-    ),
-  );
+  const layer = ModelsLayer(files, () => {
+    refreshed.count += 1;
+    return Promise.resolve();
+  }).pipe(Layer.provide(Layer.succeed(T3, t3)));
   const run = <A>(effect: Effect.Effect<A, never, ModelsService | ModelsController>) =>
     Effect.runPromise(effect.pipe(Effect.provide(layer)));
   return { files, now, refreshed, run, layer };

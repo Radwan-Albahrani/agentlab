@@ -11,24 +11,37 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Effect } from 'effect';
+import { AgentSettingsConfigService } from '#backend/src/features/agent-settings/index.ts';
 import {
   BLOCK_BEGIN,
   codexWithBrowser,
   codexWithoutRtkHook,
-  installSkills,
   rtkConfig,
   MODEL_TIERS,
-  tokenEfficiency,
-  writeCodex,
-  writeNotes,
-  writeRtk,
   type NotesOptions,
-} from '#backend/src/features/agent-settings/utils/agent-config.ts';
+} from '#backend/src/features/agent-settings/utils/agent-notes.ts';
 import { SETTINGS } from '#backend/src/features/agent-settings/utils/settings.ts';
 import { names } from '#backend/src/features/companions/utils/live.ts';
 import { DEFAULT_SETTINGS } from '@agentlab/core/models';
 import { REPO } from '#tests/support/repo.ts';
 import { CLAUDE, CODEX, tiersOf } from '#tests/support/t3-models.ts';
+
+const config = Effect.runSync(
+  Effect.service(AgentSettingsConfigService).pipe(Effect.provide(AgentSettingsConfigService.layer)),
+);
+const writeCodex = (path: string, command: string): void => {
+  Effect.runSync(config.writeCodex(path, command));
+};
+const writeRtk = (home: string): void => {
+  Effect.runSync(config.writeRtk(home));
+};
+const writeNotes = (agent: string, home: string, opts?: NotesOptions): void => {
+  Effect.runSync(config.writeNotes(agent, home, opts));
+};
+const installSkills = (src: string, home: string, env?: Record<string, string | undefined>): string[] =>
+  Effect.runSync(config.installSkills(src, home, env));
+const tokenEfficiency = (home: string): boolean => Effect.runSync(config.tokenEfficiency(home));
 
 const BROWSER = '/usr/local/bin/browser-mcp-lazy';
 const IMAGE = join(REPO, 'image');
