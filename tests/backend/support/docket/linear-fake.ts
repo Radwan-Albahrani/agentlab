@@ -1,26 +1,42 @@
 // An in-memory Linear for the sync's tests: a team with Linear's default workflow (and its Duplicate state), people,
-// issues with their relations, links, comments and history, and a board connected to it.
+// issues with their relations, links, comments and history, and a board connected to it. The world's Linear service
+// runs with this fake as its LinearClient and a folder of its own for the keys.
 import { AuthenticationLinearError, NetworkLinearError } from '@linear/sdk';
 import { eq } from 'drizzle-orm';
 import { Effect, Layer } from 'effect';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Docket, type DocketBase } from '#backend/src/entry/docket/base.ts';
-import type { LinearPerson } from '#backend/src/features/boards/index.ts';
-import { issueLinear, type LinearRef } from '#backend/src/features/issues/index.ts';
-import type {
-  IssueInput,
-  LinearApi,
-  LinearIssue,
-  LinearRelation,
-  LinearStateRow,
-  LinearTeam,
-  LinearUploadTarget,
-} from '#backend/src/features/linear/linear.client.ts';
-import { LinearRepository, type LinearStore } from '#backend/src/features/linear/repository.ts';
-import type { LinearEnv } from '#backend/src/features/linear/utils/deps.ts';
-import { importStates, setKey, setSettings } from '#backend/src/features/linear/utils/settings.ts';
+import { Docket } from '#backend/src/entry/docket/base.ts';
+import type { Ctx } from '#backend/src/entry/docket/ctx.ts';
+import { goAsync } from '#backend/src/entry/docket/legacy/run.ts';
+import { Outside } from '#backend/src/entry/docket/outside.ts';
+import {
+  BoardsAccessService,
+  BoardsEditService,
+  BoardsService,
+  type LinearPerson,
+  type PersonWho,
+} from '#backend/src/features/boards/index.ts';
+import { CommentsEditService, CommentsService } from '#backend/src/features/comments/index.ts';
+import { FilesConfig } from '#backend/src/features/files/index.ts';
+import { IssuesEditService, IssuesService, issueLinear, type LinearRef } from '#backend/src/features/issues/index.ts';
+import {
+  LinearClient,
+  LinearKeysService,
+  LinearUnreachable,
+  type IssueInput,
+  type LinearApi,
+  type LinearIssue,
+  type LinearOps,
+  type LinearRelation,
+  type LinearStateRow,
+  type LinearTeam,
+  type LinearUploadTarget,
+} from '#backend/src/features/linear/index.ts';
+import { LinearLedgerService } from '#backend/src/features/linear/ledger.service.ts';
+import { linearTrouble } from '#backend/src/features/linear/utils/linear-parse.ts';
+import type { Progress } from '#backend/src/features/linear/utils/types.ts';
 import { SARA, person, teamBoard, world, type World } from './helpers.ts';
 
 export const TEAM: LinearTeam = { id: 'team-1', key: 'LIN', name: 'Linear team' };
@@ -42,6 +58,14 @@ export const JORDAN: LinearPerson = {
 };
 export const OMAR_L: LinearPerson = { id: 'u-omar', name: 'Omar', email: 'omar@example.com', avatar: '' };
 
+// What the client makes of an error from the sdk: Linear not answering or turning the request down.
+export const unreachable = (error: Error): LinearUnreachable =>
+  new LinearUnreachable({ message: linearTrouble(error), detail: String(error) });
+
+// Linear as a key it does not take sees it: every call fails.
+export const down = (error: Error): LinearApi =>
+  new Proxy({} as LinearApi, { get: () => () => Effect.fail(unreachable(error)) });
+
 export class FakeLinear implements LinearApi {
   readonly issues = new Map<string, LinearIssue>();
   readonly labels = [
@@ -60,27 +84,27 @@ export class FakeLinear implements LinearApi {
   }
 
   teamList: LinearTeam[] = [{ ...TEAM, issues: 3 }];
-  teams(): Promise<LinearTeam[]> {
-    return Promise.resolve(this.teamList);
+  teams() {
+    return Effect.succeed(this.teamList);
   }
-  viewer(): Promise<LinearPerson> {
-    return Promise.resolve(ME);
+  viewer() {
+    return Effect.succeed(ME);
   }
-  users(): Promise<LinearPerson[]> {
-    return Promise.resolve(this.people);
+  users() {
+    return Effect.succeed(this.people);
   }
-  states(): Promise<{ states: LinearStateRow[]; labels: { id: string; name: string }[] }> {
-    return Promise.resolve({ states: STATES, labels: this.labels });
+  states() {
+    return Effect.succeed({ states: STATES, labels: this.labels });
   }
-  issuesSince(_team: string, label: string, since: string): Promise<LinearIssue[]> {
-    return Promise.resolve(
+  issuesSince(_team: string, label: string, since: string): Effect.Effect<LinearIssue[], LinearUnreachable> {
+    return Effect.succeed(
       [...this.issues.values()].filter(
         (i) => i.updatedAt > since && (!label || i.labels.some((l) => l.toLowerCase() === label.toLowerCase())),
       ),
     );
   }
-  issuesByIds(ids: string[]): Promise<LinearIssue[]> {
-    return Promise.resolve(ids.map((id) => this.issues.get(id)).filter((i): i is LinearIssue => i !== undefined));
+  issuesByIds(ids: string[]) {
+    return Effect.succeed(ids.map((id) => this.issues.get(id)).filter((i): i is LinearIssue => i !== undefined));
   }
   ref(id: string): LinearRef {
     const i = this.issues.get(id);
@@ -162,17 +186,17 @@ export class FakeLinear implements LinearApi {
     this.issues.set(next.id, next);
     return next;
   }
-  createIssue(_team: string, input: IssueInput): Promise<LinearIssue> {
+  createIssue(_team: string, input: IssueInput): Effect.Effect<LinearIssue, LinearUnreachable> {
     this.calls.push('createIssue');
-    return Promise.resolve(this.apply(this.add(), input));
+    return Effect.succeed(this.apply(this.add(), input));
   }
-  updateIssue(id: string, input: IssueInput): Promise<LinearIssue> {
+  updateIssue(id: string, input: IssueInput): Effect.Effect<LinearIssue, LinearUnreachable> {
     this.calls.push(`updateIssue ${id}${input.teamId && input.teamId !== TEAM.id ? ` team ${input.teamId}` : ''}`);
     const issue = this.issues.get(id);
-    if (!issue) return Promise.reject(new Error('Entity not found'));
-    return Promise.resolve(this.apply(issue, input));
+    if (!issue) return Effect.fail(unreachable(new Error('Entity not found')));
+    return Effect.succeed(this.apply(issue, input));
   }
-  createComment(issue: string, body: string, parent?: string): Promise<string> {
+  createComment(issue: string, body: string, parent?: string) {
     const found = this.issues.get(issue);
     const id = `c-${++this.n}`;
     if (found) {
@@ -189,105 +213,185 @@ export class FakeLinear implements LinearApi {
         resolvedByEmail: '',
       });
     }
-    return Promise.resolve(id);
+    return Effect.succeed(id);
   }
   private commentOf(id: string) {
     return [...this.issues.values()]
       .flatMap((i) => i.comments.map((c) => ({ issue: i, c })))
       .find((x) => x.c.id === id);
   }
-  updateComment(id: string, body: string): Promise<void> {
+  updateComment(id: string, body: string) {
     const found = this.commentOf(id);
-    if (!found) return Promise.reject(new Error('Entity not found'));
+    if (!found) return Effect.fail(unreachable(new Error('Entity not found')));
     found.c.body = body;
-    return Promise.resolve();
+    return Effect.void;
   }
-  deleteComment(id: string): Promise<void> {
+  deleteComment(id: string) {
     const found = this.commentOf(id);
-    if (!found) return Promise.reject(new Error('Entity not found'));
+    if (!found) return Effect.fail(unreachable(new Error('Entity not found')));
     found.issue.comments = found.issue.comments.filter((c) => c.id !== id);
-    return Promise.resolve();
+    return Effect.void;
   }
   // as the key's user, the way Linear resolves a thread for whoever asks
-  resolveComment(id: string): Promise<void> {
+  resolveComment(id: string) {
     this.calls.push(`resolveComment ${id}`);
     const found = this.commentOf(id);
-    if (!found) return Promise.reject(new Error('Entity not found'));
+    if (!found) return Effect.fail(unreachable(new Error('Entity not found')));
     Object.assign(found.c, { resolvedAt: this.stamp(), resolvedByName: ME.name, resolvedByEmail: ME.email });
-    return Promise.resolve();
+    return Effect.void;
   }
-  unresolveComment(id: string): Promise<void> {
+  unresolveComment(id: string) {
     this.calls.push(`unresolveComment ${id}`);
     const found = this.commentOf(id);
-    if (!found) return Promise.reject(new Error('Entity not found'));
+    if (!found) return Effect.fail(unreachable(new Error('Entity not found')));
     Object.assign(found.c, { resolvedAt: '', resolvedByName: '', resolvedByEmail: '' });
-    return Promise.resolve();
+    return Effect.void;
   }
-  createRelation(from: string, to: string, type: string): Promise<string> {
+  createRelation(from: string, to: string, type: string) {
     this.calls.push(`createRelation ${from} ${type} ${to}`);
-    return Promise.resolve(this.relate(from, to, type));
+    return Effect.succeed(this.relate(from, to, type));
   }
-  deleteRelation(id: string): Promise<void> {
+  deleteRelation(id: string) {
     this.calls.push(`deleteRelation ${id}`);
     for (const [key, i] of this.issues) {
       this.issues.set(key, { ...i, relations: i.relations.filter((r) => r.id !== id) });
     }
-    return Promise.resolve();
+    return Effect.void;
   }
-  createLink(issue: string, url: string, title: string): Promise<string> {
+  createLink(issue: string, url: string, title: string) {
     this.calls.push(`createLink ${issue} ${url}`);
     const id = `a-${++this.n}`;
     const i = this.issues.get(issue);
     if (i) this.issues.set(issue, { ...i, attachments: [...i.attachments, { id, url, title, pr: null }] });
-    return Promise.resolve(id);
+    return Effect.succeed(id);
   }
-  deleteLink(id: string): Promise<void> {
+  deleteLink(id: string) {
     this.calls.push(`deleteLink ${id}`);
     for (const [key, i] of this.issues) {
       this.issues.set(key, { ...i, attachments: i.attachments.filter((a) => a.id !== id) });
     }
-    return Promise.resolve();
+    return Effect.void;
   }
-  fileUpload(contentType: string, filename: string, size: number): Promise<LinearUploadTarget> {
+  fileUpload(contentType: string, filename: string, size: number) {
     this.calls.push(`fileUpload ${contentType} ${filename} ${size}`);
     const n = ++this.n;
-    return Promise.resolve({
+    const target: LinearUploadTarget = {
       uploadUrl: `https://storage.example/put/${n}`,
       assetUrl: `https://uploads.linear.app/org/${n}/${filename}`,
       headers: [{ key: 'x-goog-meta', value: 'linear' }],
-    });
+    };
+    return Effect.succeed(target);
   }
 }
 
-// The Linear feature's rows, over a service's database.
-export function storeOf(base: DocketBase): LinearStore {
-  return Effect.runSync(
-    Effect.service(LinearRepository).pipe(
-      Effect.provide(LinearRepository.layer.pipe(Layer.provide(Layer.succeed(Docket, base)))),
-    ),
-  );
+// What the service gives a test: each of its Effects as a promise that rejects with the refusal it always threw.
+type Promised<S> = {
+  [K in keyof S]: S[K] extends (...args: infer A) => Effect.Effect<infer R, unknown>
+    ? (...args: A) => Promise<R>
+    : S[K];
+};
+
+function promised<S extends object>(service: S): Promised<S> {
+  const entries = Object.entries(service).map(([name, member]): [string, unknown] => [
+    name,
+    typeof member === 'function'
+      ? (...args: unknown[]) => goAsync((member as (...a: unknown[]) => Effect.Effect<unknown, unknown>)(...args))
+      : member,
+  ]);
+  return Object.fromEntries(entries) as Promised<S>;
 }
 
-export async function setup(key = 'ENG'): Promise<{ w: World; linear: FakeLinear; deps: LinearEnv; board: string }> {
-  const w = world();
-  w.clock.now = Date.parse('2026-12-02T00:00:00Z');
-  const board = await teamBoard(w, key);
-  const linear = new FakeLinear();
-  const deps: LinearEnv = {
-    store: storeOf(w.ctx),
-    secrets: mkdtempSync(join(tmpdir(), 'docket-secrets-')),
-    api: (apiKey) => {
-      linear.keys.push(apiKey);
-      if (apiKey === 'lin_api_down') throw new NetworkLinearError({ message: 'fetch failed' }, []);
-      if (apiKey !== 'lin_api_good') throw new AuthenticationLinearError({ message: 'Authentication required' }, []);
-      return linear;
+// The services Linear works with, as the world has them.
+const worldServices = (ctx: Ctx) =>
+  Layer.mergeAll(
+    Layer.succeed(Docket, ctx),
+    Outside.layer(() => ctx),
+    Layer.succeed(BoardsService, ctx.services.boards),
+    Layer.succeed(BoardsAccessService, ctx.services.boardsAccess),
+    Layer.succeed(BoardsEditService, ctx.services.boardsEdit),
+    Layer.succeed(IssuesService, ctx.services.issues),
+    Layer.succeed(IssuesEditService, ctx.services.issueEdit),
+    Layer.succeed(CommentsService, ctx.services.comments),
+    Layer.succeed(CommentsEditService, ctx.services.commentsEdit),
+  );
+
+// What a test hands the calls below: the Linear service as promises, and where its keys are.
+export interface LinearDeps {
+  secrets: string;
+  sync: Promised<LinearOps>;
+}
+
+// An issue's sync state as pushes and pulls end it.
+export function storeOf(ctx: Ctx) {
+  const layer = LinearLedgerService.layer.pipe(Layer.provide(worldServices(ctx)));
+  const ledger = Effect.runSync(Effect.service(LinearLedgerService).pipe(Effect.provide(layer)));
+  return {
+    endPush: (issue: string, rev: number, ended: { ok: true } | { ok: false; note: string }): void => {
+      Effect.runSync(ledger.endPush(issue, rev, ended));
+    },
+    pulled: (issue: string): void => {
+      Effect.runSync(ledger.pulled(issue));
     },
   };
+}
+
+// The calls the sync's tests make, as they were made before the services (the world and its dependencies come first).
+export const setKey = (_ctx: Ctx, deps: LinearDeps, who: PersonWho, ref: string, key: string) =>
+  deps.sync.setKey(who, ref, key);
+export const setSettings = (
+  _ctx: Ctx,
+  deps: LinearDeps,
+  who: PersonWho,
+  ref: string,
+  v: { on: boolean; team: string; label: string; comments: boolean },
+) => deps.sync.setSettings(who, ref, v);
+export const importStates = (_ctx: Ctx, deps: LinearDeps, who: PersonWho, ref: string) =>
+  deps.sync.followWorkflow(who, ref);
+export const teamsFor = (deps: LinearDeps, key: string) => deps.sync.teamsFor(key);
+export const importBoard = (_ctx: Ctx, deps: LinearDeps, who: PersonWho, v: Parameters<LinearOps['importBoard']>[1]) =>
+  deps.sync.importBoard(who, v);
+// how far a job got, as a test hears it
+type Heard = (done: number, total: number) => Promise<void>;
+const progressOf =
+  (heard: Heard): Progress =>
+  (done, total) =>
+    Effect.promise(() => heard(done, total));
+
+export const pull = (_ctx: Ctx, deps: LinearDeps, board: string, opts: { all?: boolean; progress?: Heard } = {}) => {
+  const { progress, ...rest } = opts;
+  return deps.sync.pull(board, progress ? { ...rest, progress: progressOf(progress) } : rest);
+};
+export const repair = (_ctx: Ctx, deps: LinearDeps, board: string, progress?: Heard) =>
+  deps.sync.repair(board, progress && progressOf(progress));
+export const push = (_ctx: Ctx, deps: LinearDeps, board: string, issue: string) => deps.sync.push(board, issue);
+export const runImport = (_ctx: Ctx, deps: LinearDeps, board: string, last: boolean, progress: Heard) =>
+  deps.sync.runImport(board, last, progressOf(progress));
+export const dropKey = (_ctx: Ctx, deps: LinearDeps, board: string) => deps.sync.dropKey(board);
+
+// A world whose Linear is the fake, with a folder of its own for the keys; `files` is where it keeps its files.
+export async function setup(
+  key = 'ENG',
+  files: Layer.Layer<FilesConfig> = FilesConfig.layer('/nonexistent/docket-files'),
+): Promise<{ w: World; linear: FakeLinear; deps: LinearDeps; board: string }> {
+  const linear = new FakeLinear();
+  const secrets = mkdtempSync(join(tmpdir(), 'docket-secrets-'));
+  const api = (apiKey: string): LinearApi => {
+    linear.keys.push(apiKey);
+    if (apiKey === 'lin_api_down') return down(new NetworkLinearError({ message: 'fetch failed' }, []));
+    if (apiKey !== 'lin_api_good')
+      return down(new AuthenticationLinearError({ message: 'Authentication required' }, []));
+    return linear;
+  };
+  const edge = Layer.mergeAll(files, LinearKeysService.layer(secrets), Layer.succeed(LinearClient, { api }));
+  const w = world(undefined, edge);
+  w.clock.now = Date.parse('2026-12-02T00:00:00Z');
+  const board = await teamBoard(w, key);
+  const deps: LinearDeps = { secrets, sync: promised(w.ctx.services.linear) };
   return { w, linear, deps, board: board.id };
 }
 
-export async function connected(label = 'agent') {
-  const s = await setup();
+export async function connected(label = 'agent', files?: Layer.Layer<FilesConfig>) {
+  const s = await setup('ENG', files);
   await setKey(s.w.ctx, s.deps, person(SARA), s.board, 'lin_api_good');
   await setSettings(s.w.ctx, s.deps, person(SARA), s.board, { on: true, team: 'LIN', label, comments: true });
   await importStates(s.w.ctx, s.deps, person(SARA), s.board);

@@ -5,8 +5,8 @@ import { QUEUED_STUCK_MS, type Halt, type Stage } from '@agentlab/core/docket-mo
 import { toDocket } from '@agentlab/core/docket-link';
 import { Effect } from 'effect';
 import { docketInbox as inbox, docketNeeds as needs } from '#backend/src/features/inbox/index.ts';
-import { setGrant, setPipeline, setProjects } from '#backend/src/features/boards/index.ts';
-import { comment } from '#backend/src/features/comments/index.ts';
+import { setGrant, setPipeline, setProjects } from '#backend/src/entry/docket/legacy/boards.ts';
+import { comment } from '#backend/src/entry/docket/legacy/comments.ts';
 import {
   addLink,
   archiveIssue,
@@ -15,7 +15,7 @@ import {
   editIssue,
   historyOf,
   moveIssue,
-} from '#backend/src/features/issues/index.ts';
+} from '#backend/src/entry/docket/legacy/issues.ts';
 import {
   decide,
   dismissResume,
@@ -42,7 +42,7 @@ const OMARS = { kind: 'agent', agent: 'omar' } as const;
 async function setup(opts: { repo?: string; wip?: number } = {}) {
   const w = world();
   const made = await teamBoard(w);
-  const pipeline = setPipeline(w.ctx, person(SARA), made.id, { repo: opts.repo ?? 'acme/app', wip: opts.wip });
+  const pipeline = await setPipeline(w.ctx, person(SARA), made.id, { repo: opts.repo ?? 'acme/app', wip: opts.wip });
   const board = { ...made, pipeline };
   const statuses = w.ctx.boards.statuses(board.id);
   const role = (r: string) => statuses.find((s) => s.role === r)?.id ?? '';
@@ -141,7 +141,10 @@ describe('starting a run', () => {
 
   test('a board that starts on the owner’s Start asks even the owner', async () => {
     const { w, board, role } = await setup();
-    const asks = { ...board, pipeline: setPipeline(w.ctx, person(SARA), board.id, { repo: 'acme/app', start: 'ask' }) };
+    const asks = {
+      ...board,
+      pipeline: await setPipeline(w.ctx, person(SARA), board.id, { repo: 'acme/app', start: 'ask' }),
+    };
     const b = await createIssue(w.ctx, person(OMAR), asks, { title: 'B', assignee: OMARS, status: role('ready') });
     expect(w.ctx.issues.get(b.id).start?.why).toBe('The board starts runs on your Start.');
   });
@@ -149,7 +152,7 @@ describe('starting a run', () => {
   test('the pipeline off, or a person assignee, starts nothing', async () => {
     const { w, board, role } = await setup();
     await createIssue(w.ctx, person(OMAR), board, { title: 'Mine', status: role('ready') });
-    const off = { ...board, pipeline: setPipeline(w.ctx, person(SARA), board.id, { on: false }) };
+    const off = { ...board, pipeline: await setPipeline(w.ctx, person(SARA), board.id, { on: false }) };
     const b = await createIssue(w.ctx, person(OMAR), off, { title: 'B', assignee: OMARS, status: role('ready') });
     expect(w.jobs.calls('startRun')).toHaveLength(0);
     await refused(start(w.ctx, person(OMAR), w.ctx.issues.get(b.id), off), 'The pipeline is off');
@@ -465,7 +468,7 @@ describe('stopping a run', () => {
 
   test('an agent cannot move an issue while it works on it', async () => {
     const { w, role, board } = await setup();
-    setGrant(w.ctx, person(OMAR), board.id, 'omar', 'work');
+    await setGrant(w.ctx, person(OMAR), board.id, 'omar', 'work');
     const issue = await createIssue(w.ctx, person(OMAR), board, { title: 'R', assignee: OMARS, status: role('ready') });
     await refused(moveIssue(w.ctx, agentWho('omar', OMAR), issue.id, role('done')), 'only its owner moves it now');
   });
@@ -790,7 +793,7 @@ describe('the owner’s word to a working run', () => {
 describe('a board whose people merge by hand', () => {
   test('a pull request ready to merge waits on the agent’s owner, on GitHub', async () => {
     const { w, board, role } = await setup();
-    const byHand = { ...board, pipeline: setPipeline(w.ctx, person(SARA), board.id, { merge: 'never' }) };
+    const byHand = { ...board, pipeline: await setPipeline(w.ctx, person(SARA), board.id, { merge: 'never' }) };
     const issue = await createIssue(w.ctx, person(OMAR), byHand, {
       title: 'R',
       assignee: OMARS,

@@ -1,15 +1,6 @@
-// A board's Linear settings (board_linear, its teams, its re-sync job) as the rest of the service reads them: the only
-// place that knows how these tables map to a board's `linear`.
-import { and, eq, inArray } from 'drizzle-orm';
-import type { Writer } from '@/core/database.ts';
-import {
-  boardLinear,
-  boardLinearTeams,
-  linearJobs,
-  type LinearPerson,
-  type LinearRepair,
-  type LinearSettings,
-} from '@/features/boards/schema.ts';
+// A board's Linear settings (board_linear, its teams, its re-sync job) as a board carries them, and the columns they are
+// written as.
+import type { boardLinear, LinearPerson, LinearRepair, LinearSettings, linearJobs } from '@/features/boards/schema.ts';
 
 export const LINEAR_OFF: LinearSettings = {
   on: false,
@@ -24,12 +15,21 @@ export const LINEAR_OFF: LinearSettings = {
 };
 
 type SettingsRow = typeof boardLinear.$inferSelect;
+type JobRow = typeof linearJobs.$inferSelect;
 
 function personOf(id: string, name: string, email: string, avatar: string): LinearPerson | undefined {
   return id ? { id, name, email, avatar } : undefined;
 }
 
-function settingsOf(row: SettingsRow | null, teams: LinearSettings['teams'], repair: LinearRepair | undefined) {
+export function repairOf(job: JobRow): LinearRepair {
+  return { state: job.state, done: job.done, total: job.total, changed: job.changed, at: job.atMs, note: job.note };
+}
+
+export function settingsOf(
+  row: SettingsRow | null,
+  teams: LinearSettings['teams'],
+  repair: LinearRepair | undefined,
+): LinearSettings {
   if (!row) return { ...LINEAR_OFF, teams };
   const me = personOf(row.meId, row.meName, row.meEmail, row.meAvatar);
   const settings: LinearSettings = {
@@ -50,41 +50,8 @@ function settingsOf(row: SettingsRow | null, teams: LinearSettings['teams'], rep
   return settings;
 }
 
-// The boards' Linear settings, by board id (a board with no row is one never connected).
-export function settingsOfBoards(db: Writer, ids: string[]): Map<string, LinearSettings> {
-  const rows = new Map(
-    db
-      .select()
-      .from(boardLinear)
-      .where(inArray(boardLinear.board, ids))
-      .all()
-      .map((r) => [r.board, r]),
-  );
-  const teams = new Map<string, LinearSettings['teams']>();
-  for (const t of db.select().from(boardLinearTeams).where(inArray(boardLinearTeams.board, ids)).all()) {
-    teams.set(t.board, [...(teams.get(t.board) ?? []), { id: t.id, key: t.key, name: t.name }]);
-  }
-  const repairs = new Map<string, LinearRepair>();
-  for (const j of db
-    .select()
-    .from(linearJobs)
-    .where(and(inArray(linearJobs.board, ids), eq(linearJobs.kind, 'repair')))
-    .all()) {
-    repairs.set(j.board, {
-      state: j.state,
-      done: j.done,
-      total: j.total,
-      changed: j.changed,
-      at: j.atMs,
-      note: j.note,
-    });
-  }
-  return new Map(ids.map((id) => [id, settingsOf(rows.get(id) ?? null, teams.get(id) ?? [], repairs.get(id))]));
-}
-
-// A board's Linear settings written whole; its teams and re-sync only when they differ from what is kept.
-export function saveSettings(db: Writer, board: string, s: LinearSettings): void {
-  const values = {
+export function settingsValues(s: LinearSettings) {
+  return {
     on: s.on,
     team: s.team,
     label: s.label,
@@ -100,32 +67,17 @@ export function saveSettings(db: Writer, board: string, s: LinearSettings): void
     meAvatar: s.me?.avatar ?? '',
     repaired: s.repaired ?? 0,
   };
-  db.insert(boardLinear)
-    .values({ board, ...values })
-    .onConflictDoUpdate({ target: boardLinear.board, set: values })
-    .run();
-  const kept = db.select().from(boardLinearTeams).where(eq(boardLinearTeams.board, board)).all();
-  const same =
-    kept.length === s.teams.length &&
-    s.teams.every((t) => kept.some((k) => k.id === t.id && k.name === t.name && k.key === t.key));
-  if (!same) {
-    db.delete(boardLinearTeams).where(eq(boardLinearTeams.board, board)).run();
-    for (const t of s.teams)
-      db.insert(boardLinearTeams)
-        .values({ board, ...t })
-        .onConflictDoNothing()
-        .run();
-  }
-  const r = s.repair;
-  if (!r || r.state === '') {
-    db.delete(linearJobs)
-      .where(and(eq(linearJobs.board, board), eq(linearJobs.kind, 'repair')))
-      .run();
-    return;
-  }
-  const job = { state: r.state, done: r.done, total: r.total, changed: r.changed, atMs: r.at, note: r.note };
-  db.insert(linearJobs)
-    .values({ board, kind: 'repair', ...job })
-    .onConflictDoUpdate({ target: [linearJobs.board, linearJobs.kind], set: job })
-    .run();
+}
+
+// Whether the kept teams are the ones given (a write that changes nothing is skipped).
+export function sameTeams(kept: LinearSettings['teams'], teams: LinearSettings['teams']): boolean {
+  return (
+    kept.length === teams.length &&
+    teams.every((t) => kept.some((k) => k.id === t.id && k.name === t.name && k.key === t.key))
+  );
+}
+
+// The re-sync job's columns, for a state that is a job's (not '': no re-sync).
+export function repairValues(r: LinearRepair, state: Exclude<LinearRepair['state'], ''>) {
+  return { state, done: r.done, total: r.total, changed: r.changed, atMs: r.at, note: r.note };
 }

@@ -9,8 +9,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildApp } from '#backend/src/entry/docket/app.ts';
 import { openDb } from '#backend/src/entry/docket/db.ts';
-import { comment } from '#backend/src/features/comments/index.ts';
-import { createIssue, issueLinear, saveLink } from '#backend/src/features/issues/index.ts';
+import { comment } from '#backend/src/entry/docket/legacy/comments.ts';
+import { createIssue, saveLink } from '#backend/src/entry/docket/legacy/issues.ts';
+import { issueLinear } from '#backend/src/features/issues/index.ts';
 import { MIGRATIONS } from '#backend/src/core/database.ts';
 import { OMAR, oldBoard, person, teamBoard, world } from '#tests/backend/support/docket/helpers.ts';
 
@@ -62,7 +63,7 @@ describe("Docket's changes feed", () => {
     await comment(w.ctx, person(OMAR), issue.id, 'Looks good');
     const after = changesOf(w, commented);
     expect(after).toContainEqual({ topic: 'issue', id: issue.id });
-    saveLink(w.ctx.db, issue.id, { linearId: 'lin-1' });
+    saveLink(w.ctx, issue.id, { linearId: 'lin-1' });
     const stamped = seqOf(w);
     w.ctx.db
       .update(issueLinear)

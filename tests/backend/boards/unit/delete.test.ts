@@ -11,33 +11,29 @@ import { join } from 'node:path';
 import { buildApp } from '#backend/src/entry/docket/app.ts';
 import {
   boardFor,
-  boards,
   createBoard,
-  grants,
   invite,
-  invites,
-  labels,
-  members,
   setGrant,
   setMember,
   setPipeline,
+} from '#backend/src/entry/docket/legacy/boards.ts';
+import { comment, react } from '#backend/src/entry/docket/legacy/comments.ts';
+import { createIssue, moveIssue, moveIssues, relate } from '#backend/src/entry/docket/legacy/issues.ts';
+import { edgeOf } from '#backend/src/entry/docket/services.ts';
+import {
+  boards,
+  grants,
+  invites,
+  labels,
+  members,
   statuses,
   type StatusRow,
 } from '#backend/src/features/boards/index.ts';
-import { comment, comments, reactions, react } from '#backend/src/features/comments/index.ts';
-import { FileStore } from '#backend/src/features/files/index.ts';
+import { comments, reactions } from '#backend/src/features/comments/index.ts';
 import { docketInbox as inbox, notices } from '#backend/src/features/inbox/index.ts';
-import {
-  createIssue,
-  history,
-  issues,
-  moveIssue,
-  moveIssues,
-  relate,
-  relations,
-  subscribers,
-} from '#backend/src/features/issues/index.ts';
+import { history, issues, relations, subscribers } from '#backend/src/features/issues/index.ts';
 import { runView } from '#backend/src/features/runs/index.ts';
+import { clusterOf } from '#tests/backend/support/docket/memory.ts';
 import { ADA, OMAR, SARA, person, teamBoard, world, type World } from '#tests/backend/support/docket/helpers.ts';
 
 const KEY = new Uint8Array(32).fill(7);
@@ -67,14 +63,10 @@ interface Setup {
 }
 
 async function setup(): Promise<Setup> {
-  const w = world();
   const files = temp();
   const secrets = temp();
-  const a = buildApp(w.ctx, {
-    trust: () => ({ key: KEY, publishedOwner: '', allowNone: false }),
-    linear: { secrets, api: () => ({}) as never },
-    files: new FileStore(files),
-  });
+  const w = world(clusterOf(), edgeOf(files, secrets));
+  const a = buildApp(w.ctx, { trust: () => ({ key: KEY, publishedOwner: '', allowNone: false }) });
   const board = await teamBoard(w);
   await setMember(w.ctx, person(SARA), board.id, ADA, 'viewer');
   return { w, a, files, secrets, board };
@@ -114,8 +106,8 @@ describe('deleting a board', () => {
 
   test('its jobs are cancelled and its running runs stopped first, then all on it goes, its files and key too', async () => {
     const { w, a, files, secrets, board } = await setup();
-    setPipeline(w.ctx, person(SARA), board.id, { repo: 'acme/app' });
-    setGrant(w.ctx, person(OMAR), board.id, 'omar', 'work');
+    await setPipeline(w.ctx, person(SARA), board.id, { repo: 'acme/app' });
+    await setGrant(w.ctx, person(OMAR), board.id, 'omar', 'work');
     await invite(w.ctx, board, 'guest@example.com', SARA);
     const running = await createIssue(w.ctx, person(OMAR), board, { title: 'Fix login', assignee: OMARS });
     await moveIssue(w.ctx, person(OMAR), running.id, ready(w.ctx.boards.statuses(board.id)));

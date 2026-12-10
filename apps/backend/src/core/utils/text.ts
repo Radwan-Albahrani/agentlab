@@ -41,3 +41,8 @@ export function lastQuestion(text: string | null | undefined): string {
 export function endsWithQuestion(text: string | null | undefined): boolean {
   return (text ?? '').replace(/[\s*_`)]+$/, '').endsWith('?');
 }
+
+// Text as one line: trimmed, with each run of white space made one space.
+export function oneLine(text: string): string {
+  return text.trim().replace(/\s+/g, ' ');
+}

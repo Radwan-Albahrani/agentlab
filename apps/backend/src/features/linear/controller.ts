@@ -1,52 +1,76 @@
 // Linear's routes (contracts' `docket`): a board's key, settings, statuses, re-sync and the import of a team.
 import { docket } from '@agentlab/core/docket';
 import { serve } from '@agentlab/platform/rpc/fastify';
+import { Context, Effect, Layer } from 'effect';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { guarded } from '@/entry/docket/ctx.ts';
+import { answeredWith } from '@/core/answer.ts';
 import type { PersonWho } from '@/features/boards/index.ts';
-import type { LinearOps } from './service.ts';
+import { LinearService } from './service.ts';
 
-export class LinearController {
-  private readonly sync: LinearOps;
-  private readonly viewer: (req: FastifyRequest) => PersonWho;
+const REFUSED = {
+  LinearUnreachable: 502,
+  LinearRefused: 400,
+  LinearNotFound: 404,
+  BoardNotFound: 404,
+  BoardForbidden: 403,
+  BoardRefused: 400,
+} as const;
 
-  constructor(sync: LinearOps, viewer: (req: FastifyRequest) => PersonWho) {
-    this.sync = sync;
-    this.viewer = viewer;
-  }
+export class LinearController extends Context.Service<
+  LinearController,
+  { readonly routes: (app: FastifyInstance, viewer: (req: FastifyRequest) => PersonWho) => void }
+>()('agentlab/linear/LinearController') {
+  static readonly make = Effect.gen(function* make() {
+    const sync = yield* LinearService;
+    return {
+      routes: (app, viewer) => {
+        serve(app, docket.linearKey, (i, req) => {
+          const who = viewer(req);
+          const work = Effect.map(sync.setKey(who, i.board, i.key), (message) => ({ message, issue: null }));
+          return answeredWith('docket.linear.key', work, REFUSED);
+        });
+        serve(app, docket.linearSettings, (i, req) => {
+          const who = viewer(req);
+          const work = Effect.map(sync.setSettings(who, i.board, i), (message) => ({ message, issue: null }));
+          return answeredWith('docket.linear.settings', work, REFUSED);
+        });
+        serve(app, docket.linearStates, (i, req) => {
+          const who = viewer(req);
+          const work = Effect.map(sync.followWorkflow(who, i.board), (message) => ({ message, issue: null }));
+          return answeredWith('docket.linear.states', work, REFUSED);
+        });
+        serve(app, docket.linearResync, (i, req) => {
+          const who = viewer(req);
+          const work = Effect.map(sync.resync(who, i.board), () => ({
+            message: 'Re-syncing every issue with Linear.',
+            issue: null,
+          }));
+          return answeredWith('docket.linear.resync', work, REFUSED);
+        });
+        serve(app, docket.linearTeams, (i, req) => {
+          viewer(req);
+          const work = Effect.map(sync.teamsFor(i.key), (teams) => ({
+            teams: teams.map((t) => ({ id: t.id, key: t.key, name: t.name, issues: t.issues ?? 0 })),
+          }));
+          return answeredWith('docket.linear.teams', work, REFUSED);
+        });
+        serve(app, docket.linearImport, (i, req) => {
+          const who = viewer(req);
+          const work = Effect.map(sync.importBoard(who, i), ({ board, job }) => ({
+            message: `Made ${board.key}; its issues are on their way from Linear.`,
+            board: board.key,
+            job,
+          }));
+          return answeredWith('docket.linear.import', work, REFUSED);
+        });
+        serve(app, docket.linearImportJob, (i, req) => {
+          const who = viewer(req);
+          const work = Effect.map(sync.importJob(who, i.job), (job) => ({ job }));
+          return answeredWith('docket.linear.import-job', work, REFUSED);
+        });
+      },
+    } satisfies LinearController['Service'];
+  });
 
-  register(app: FastifyInstance): void {
-    const { sync, viewer } = this;
-    serve(app, docket.linearKey, async (i, req) =>
-      guarded(async () => ({ message: await sync.setKey(viewer(req), i.board, i.key), issue: null })),
-    );
-    serve(app, docket.linearSettings, async (i, req) =>
-      guarded(async () => ({ message: await sync.setSettings(viewer(req), i.board, i), issue: null })),
-    );
-    serve(app, docket.linearStates, async (i, req) =>
-      guarded(async () => ({ message: await sync.followWorkflow(viewer(req), i.board), issue: null })),
-    );
-    serve(app, docket.linearResync, async (i, req) =>
-      guarded(async () => {
-        await sync.resync(viewer(req), i.board);
-        return { message: 'Re-syncing every issue with Linear.', issue: null };
-      }),
-    );
-    serve(app, docket.linearTeams, async (i, req) =>
-      guarded(async () => {
-        viewer(req);
-        const teams = await sync.teamsFor(i.key);
-        return { teams: teams.map((t) => ({ id: t.id, key: t.key, name: t.name, issues: t.issues ?? 0 })) };
-      }),
-    );
-    serve(app, docket.linearImport, async (i, req) =>
-      guarded(async () => {
-        const { board, job } = await sync.importBoard(viewer(req), i);
-        return { message: `Made ${board.key}; its issues are on their way from Linear.`, board: board.key, job };
-      }),
-    );
-    serve(app, docket.linearImportJob, async (i, req) =>
-      guarded(async () => ({ job: await sync.importJob(viewer(req), i.job) })),
-    );
-  }
+  static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(LinearService.layer));
 }

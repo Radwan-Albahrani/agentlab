@@ -2,7 +2,7 @@
 // other call is a run's.
 import type { Ctx } from '@/entry/docket/ctx.ts';
 import type { DispatchData } from '@/entry/docket/defs.ts';
-import { mentionRetrying, mentionUnreached } from '@/features/mentions/index.ts';
+import { mentionRetrying, mentionUnreached } from '@/entry/docket/legacy/mentions.ts';
 import { retrying as runRetrying, unreached as runUnreached } from '@/features/runs/index.ts';
 
 export async function unreached(ctx: Ctx, d: DispatchData, why: string): Promise<void> {

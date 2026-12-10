@@ -11,7 +11,7 @@ import {
   readInbox,
 } from '#backend/src/features/inbox/index.ts';
 import { DocketError } from '#backend/src/entry/docket/ctx.ts';
-import { setGrant, setMember } from '#backend/src/features/boards/index.ts';
+import { setGrant, setMember } from '#backend/src/entry/docket/legacy/boards.ts';
 import {
   comment,
   commentsOf,
@@ -19,9 +19,9 @@ import {
   editComment,
   react,
   resolveThread,
-} from '#backend/src/features/comments/index.ts';
-import { createIssue, moveIssue } from '#backend/src/features/issues/index.ts';
-import { mentionReport, mentionsOf } from '#backend/src/features/mentions/index.ts';
+} from '#backend/src/entry/docket/legacy/comments.ts';
+import { createIssue, moveIssue } from '#backend/src/entry/docket/legacy/issues.ts';
+import { mentionReport, mentionsOf } from '#backend/src/entry/docket/legacy/mentions.ts';
 import { retrying, unreached } from '#backend/src/features/agent-link/utils/calls.ts';
 import { ADA, OMAR, SARA, agentWho, person, refused, teamBoard, world } from '#tests/backend/support/docket/helpers.ts';
 
@@ -91,7 +91,7 @@ describe('threads', () => {
     const { w, board, issue } = await setup();
     await setMember(w.ctx, person(SARA), board.id, ADA, 'viewer');
     await comment(w.ctx, person(ADA), issue.id, 'Seen');
-    setGrant(w.ctx, person(SARA), board.id, 'sara', 'read');
+    await setGrant(w.ctx, person(SARA), board.id, 'sara', 'read');
     await comment(w.ctx, agentWho('sara', SARA, 'reviewer'), issue.id, 'Looks fine');
     expect(commentsOf(w.ctx, issue.id).map((c) => c.authorName)).toEqual(['Ada', 'Reviewer']);
     await refused(comment(w.ctx, agentWho('omar', OMAR), issue.id, 'Hi'), 'No such issue.');
@@ -220,7 +220,7 @@ describe('mentions of companions', () => {
       comment(w.ctx, person(SARA), issue.id, '@reviewer please check'),
       'Reviewer can’t see this board yet.',
     );
-    setGrant(w.ctx, person(SARA), board.id, 'sara', 'read');
+    await setGrant(w.ctx, person(SARA), board.id, 'sara', 'read');
     const out = await comment(w.ctx, person(SARA), issue.id, '@reviewer please check');
     expect(out.asked).toEqual(['Reviewer']);
     const [call] = w.jobs.calls('runMention');
@@ -261,14 +261,14 @@ describe('mentions of companions', () => {
 
   test('a teammate’s @reviewer is never yours: omar’s mention runs omar’s', async () => {
     const { w, board, issue } = await setup();
-    setGrant(w.ctx, person(OMAR), board.id, 'omar', 'read');
+    await setGrant(w.ctx, person(OMAR), board.id, 'omar', 'read');
     await comment(w.ctx, person(OMAR), issue.id, '@reviewer?');
     expect(w.jobs.calls('runMention').map((d) => d.agent)).toEqual(['omar']);
   });
 
   test('@agent (or the agent’s id) asks the writer’s agent itself', async () => {
     const { w, board, issue } = await setup();
-    setGrant(w.ctx, person(SARA), board.id, 'sara', 'read');
+    await setGrant(w.ctx, person(SARA), board.id, 'sara', 'read');
     await comment(w.ctx, person(SARA), issue.id, '@agent what do you think?');
     await comment(w.ctx, person(SARA), issue.id, 'And @sara?'); // her handle: a person, herself, so nothing
     expect(w.jobs.calls('runMention').map((d) => (d.call === 'runMention' ? d.input.companion : '-'))).toEqual([
@@ -278,7 +278,7 @@ describe('mentions of companions', () => {
 
   test('a reply in the companion’s thread goes on with it; agents’ mentions never start runs', async () => {
     const { w, board, issue } = await setup();
-    setGrant(w.ctx, person(SARA), board.id, 'sara', 'read');
+    await setGrant(w.ctx, person(SARA), board.id, 'sara', 'read');
     const asked = await comment(w.ctx, person(SARA), issue.id, '@reviewer check');
     await comment(w.ctx, agentWho('sara', SARA, 'reviewer'), issue.id, 'Checked. @sara see', asked.comment.id);
     await comment(w.ctx, person(SARA), issue.id, 'Thanks, and the tests?', asked.comment.id);
@@ -298,14 +298,14 @@ describe('mentions of companions', () => {
       [],
       ['a1', 'a2', 'a3', 'a4'].map((h) => ({ handle: h, displayName: h, tools: [], bot: '' })),
     );
-    setGrant(w.ctx, person(SARA), board.id, 'sara', 'read');
+    await setGrant(w.ctx, person(SARA), board.id, 'sara', 'read');
     const out = await comment(w.ctx, person(SARA), issue.id, '@a1 @a2 @a3 @a4');
     expect(out.asked).toEqual(['a1', 'a2', 'a3']);
   });
 
   test('the agent’s report: started, then answered with the companion’s reply, and the asker hears of it', async () => {
     const { w, board, issue } = await setup();
-    setGrant(w.ctx, person(SARA), board.id, 'sara', 'read');
+    await setGrant(w.ctx, person(SARA), board.id, 'sara', 'read');
     const asked = await comment(w.ctx, person(SARA), issue.id, '@reviewer check');
     const [m] = mentionsOf(w.ctx, issue.id);
     await refused(mentionReport(w.ctx, 'omar', { mentionId: m?.id ?? '', state: 'started' }), 'No mention run');
@@ -322,7 +322,7 @@ describe('mentions of companions', () => {
 
   test('a run that failed says so in the thread, in the companion’s name', async () => {
     const { w, board, issue } = await setup();
-    setGrant(w.ctx, person(SARA), board.id, 'sara', 'read');
+    await setGrant(w.ctx, person(SARA), board.id, 'sara', 'read');
     await comment(w.ctx, person(SARA), issue.id, '@reviewer check');
     const [m] = mentionsOf(w.ctx, issue.id);
     await mentionReport(w.ctx, 'sara', { mentionId: m?.id ?? '', state: 'failed', reason: 'usage limit' });
@@ -333,7 +333,7 @@ describe('mentions of companions', () => {
 
   test('a mention its agent never took fails in the thread; a retry asks again', async () => {
     const { w, board, issue } = await setup();
-    setGrant(w.ctx, person(SARA), board.id, 'sara', 'read');
+    await setGrant(w.ctx, person(SARA), board.id, 'sara', 'read');
     await comment(w.ctx, person(SARA), issue.id, '@reviewer check');
     const call = w.jobs.calls('runMention')[0];
     if (!call) throw new Error('no mention call');

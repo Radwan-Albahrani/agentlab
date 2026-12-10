@@ -3,7 +3,8 @@ import { docket } from '@agentlab/core/docket';
 import { serve } from '@agentlab/platform/rpc/fastify';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { DocketError, guarded, type Ctx } from '@/entry/docket/ctx.ts';
-import { agentsOf, type PersonWho } from '@/features/boards/index.ts';
+import { agentsOf } from '@/entry/docket/legacy/boards.ts';
+import type { PersonWho } from '@/features/boards/index.ts';
 import { resumesOf } from '@/features/runs/index.ts';
 import { dismissNotice, docketInbox, docketNeeds, markNotice, readInbox } from './utils/notices.ts';
 

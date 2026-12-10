@@ -28,3 +28,5 @@ export const mentionRuns = sqliteTable(
   },
   (t) => [index('mention_runs_issue').on(t.issue), index('mention_runs_thread').on(t.issue, t.root, t.by, t.asked)],
 );
+
+export type MentionViewRow = typeof mentionRuns.$inferSelect;

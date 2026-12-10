@@ -1,8 +1,7 @@
 // A Linear state and a board's status told apart: the type one has for the other.
 import type { StatusType } from '@agentlab/core/docket-model';
-import type { Ctx } from '@/entry/docket/ctx.ts';
-import type { BoardRow, StatusRow } from '@/features/boards/index.ts';
-import type { LinearStateRow } from '@/features/linear/linear.client.ts';
+import type { StatusRow } from '@/features/boards/index.ts';
+import type { LinearStateRow } from './types.ts';
 
 // A Linear state's type as a status's: triage is backlog, a duplicate is canceled (closed: never open work).
 export function typeOf(linear: string): StatusType {
@@ -11,8 +10,8 @@ export function typeOf(linear: string): StatusType {
   return (['backlog', 'unstarted', 'started', 'completed', 'canceled'] as const).find((t) => t === linear) ?? 'backlog';
 }
 
-export function statusFor(ctx: Ctx, board: BoardRow, state: { id: string; type: string }): string {
-  const all = ctx.boards.statuses(board.id);
+// The board's status (of its `all`) a Linear state is pulled as.
+export function statusFor(all: StatusRow[], state: { id: string; type: string }): string {
   return (
     (
       all.find((s) => s.linear === state.id) ??

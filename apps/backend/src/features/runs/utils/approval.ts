@@ -3,7 +3,8 @@ import { actorKey } from '@agentlab/core/docket-model';
 import { eq } from 'drizzle-orm';
 import type { Ctx } from '@/entry/docket/ctx.ts';
 import type { BoardRow } from '@/features/boards/index.ts';
-import { issues, log, nameOf, type IssueRow, type PendingStart } from '@/features/issues/index.ts';
+import { log, nameOf } from '@/entry/docket/legacy/issues.ts';
+import { issues, type IssueRow, type PendingStart } from '@/features/issues/index.ts';
 import { setStart } from './follow.ts';
 
 export function textOf(issue: Pick<IssueRow, 'title' | 'body'>): string {

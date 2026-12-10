@@ -12,7 +12,7 @@ import { CodeIndexService } from '@/features/code-index/index.ts';
 import { ConnectorsService } from '@/features/connectors/index.ts';
 import { PairingController } from '@/features/pairing/index.ts';
 import { SignInsController, SignInsService } from '@/features/sign-ins/index.ts';
-import { MentionHost, MentionsService, type MentionDeps } from '@/features/mentions/index.ts';
+import { MentionHost, MentionsService, type MentionHostApi } from '@/features/mentions/index.ts';
 import { ModelsController, ModelsFiles, ModelsNotes, ModelsService } from '@/features/models/index.ts';
 import { ReviewsService, RunReviews } from '@/features/reviews/index.ts';
 import { liveLayer, runStagesLayer, RunsService, type PipelineDeps } from '@/features/runs/index.ts';
@@ -169,7 +169,7 @@ export function watchesOf(d: WatchDeps): {
 }
 
 // A companion's @mention runs, on runs.db and the agent's wiring.
-export function mentionsOf(db: Db, host: Omit<MentionDeps, 'repo'>): MentionsShape {
+export function mentionsOf(db: Db, host: MentionHostApi): MentionsShape {
   const mentions = Effect.gen(function* mentions() {
     return yield* MentionsService;
   });

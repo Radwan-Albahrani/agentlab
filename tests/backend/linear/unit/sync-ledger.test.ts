@@ -2,16 +2,8 @@
 // Docket pushed, which echo detection reads.
 import { describe, expect, test } from 'bun:test';
 import { moveSync } from '#backend/src/features/linear/machine.ts';
-import {
-  createIssue,
-  isOurs,
-  lastPush,
-  linearPushes,
-  markPending,
-  recordPush,
-  revisionOf,
-  saveLink,
-} from '#backend/src/features/issues/index.ts';
+import { goAsync } from '#backend/src/entry/docket/legacy/run.ts';
+import { linearPushes } from '#backend/src/features/issues/index.ts';
 import { SARA, person, teamBoard, world } from '#tests/backend/support/docket/helpers.ts';
 import { storeOf } from '#tests/backend/support/docket/linear-fake.ts';
 
@@ -40,41 +32,41 @@ describe('the ledger of what Docket pushed', () => {
   async function issueOf() {
     const w = world();
     const board = await teamBoard(w);
-    const issue = await createIssue(w.ctx, person(SARA), board, { title: 'Ledger' });
-    return { w, issue };
+    const issue = await goAsync(w.ctx.services.issueEdit.createIssue(person(SARA), board, { title: 'Ledger' }));
+    return { w, issue, issues: w.ctx.issues };
   }
 
   test('an edit during a push keeps the issue pending for its own push', async () => {
-    const { w, issue } = await issueOf();
-    markPending(w.ctx.db, issue.id);
-    const read = revisionOf(w.ctx.db, issue.id);
-    markPending(w.ctx.db, issue.id); // an edit while the push is on its way
+    const { w, issue, issues } = await issueOf();
+    issues.markPending(issue.id);
+    const read = issues.revisionOf(issue.id);
+    issues.markPending(issue.id); // an edit while the push is on its way
     const store = storeOf(w.ctx);
     store.endPush(issue.id, read, { ok: true });
-    expect(w.ctx.issues.get(issue.id).linearSync.state).toBe('pending');
-    store.endPush(issue.id, revisionOf(w.ctx.db, issue.id), { ok: true });
-    expect(w.ctx.issues.get(issue.id).linearSync.state).toBe('ok');
+    expect(issues.get(issue.id).linearSync.state).toBe('pending');
+    store.endPush(issue.id, issues.revisionOf(issue.id), { ok: true });
+    expect(issues.get(issue.id).linearSync.state).toBe('ok');
   });
 
   test('a change no newer than the last value pushed is ours; a newer one is not; each field has its own', async () => {
-    const { w, issue } = await issueOf();
-    saveLink(w.ctx.db, issue.id, { linearId: 'lin-1' });
-    recordPush(w.ctx.db, issue.id, 'state', { value: 's-review', pushedMs: 10, remoteUpdatedMs: 1_000 });
-    expect(isOurs(w.ctx.db, issue.id, 'state', 1_000)).toBe(true);
-    expect(isOurs(w.ctx.db, issue.id, 'state', 900)).toBe(true);
-    expect(isOurs(w.ctx.db, issue.id, 'state', 1_001)).toBe(false);
-    expect(isOurs(w.ctx.db, issue.id, 'assignee', 1)).toBe(false);
-    recordPush(w.ctx.db, issue.id, 'state', { value: 's-done', pushedMs: 20, remoteUpdatedMs: 2_000 });
-    expect(lastPush(w.ctx.db, issue.id, 'state')?.value).toBe('s-done');
+    const { issue, issues } = await issueOf();
+    issues.saveLink(issue.id, { linearId: 'lin-1' });
+    issues.recordPush(issue.id, 'state', { value: 's-review', pushedMs: 10, remoteUpdatedMs: 1_000 });
+    expect(issues.isOurs(issue.id, 'state', 1_000)).toBe(true);
+    expect(issues.isOurs(issue.id, 'state', 900)).toBe(true);
+    expect(issues.isOurs(issue.id, 'state', 1_001)).toBe(false);
+    expect(issues.isOurs(issue.id, 'assignee', 1)).toBe(false);
+    issues.recordPush(issue.id, 'state', { value: 's-done', pushedMs: 20, remoteUpdatedMs: 2_000 });
+    expect(issues.lastPush(issue.id, 'state')?.value).toBe('s-done');
   });
 
   test('the ledger keeps the last ten pushes of a field, and goes with its issue', async () => {
-    const { w, issue } = await issueOf();
-    saveLink(w.ctx.db, issue.id, { linearId: 'lin-1' });
+    const { w, issue, issues } = await issueOf();
+    issues.saveLink(issue.id, { linearId: 'lin-1' });
     for (let n = 1; n <= 12; n++) {
-      recordPush(w.ctx.db, issue.id, 'state', { value: `s-${n}`, pushedMs: n, remoteUpdatedMs: n * 10 });
+      issues.recordPush(issue.id, 'state', { value: `s-${n}`, pushedMs: n, remoteUpdatedMs: n * 10 });
     }
     expect(w.ctx.db.select().from(linearPushes).all()).toHaveLength(10);
-    expect(lastPush(w.ctx.db, issue.id, 'state')?.value).toBe('s-12');
+    expect(issues.lastPush(issue.id, 'state')?.value).toBe('s-12');
   });
 });

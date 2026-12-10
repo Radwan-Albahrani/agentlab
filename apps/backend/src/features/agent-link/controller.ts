@@ -4,10 +4,10 @@ import { CallError } from '@agentlab/core';
 import type { toDocket } from '@agentlab/core/docket-link';
 import type { Handlers } from '@agentlab/platform/rpc/link';
 import { DocketError, type Ctx } from '@/entry/docket/ctx.ts';
-import { ownerOf } from '@/features/boards/index.ts';
+import { ownerOf } from '@/entry/docket/legacy/boards.ts';
 import type { DocketMcpApi } from '@/features/docket-mcp/index.ts';
-import { split } from '@/features/issues/index.ts';
-import { mentionReport } from '@/features/mentions/index.ts';
+import { split } from '@/entry/docket/legacy/issues.ts';
+import { mentionReport } from '@/entry/docket/legacy/mentions.ts';
 import { report } from '@/features/runs/index.ts';
 
 export class AgentLinkController {

@@ -5,8 +5,9 @@ import { describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import { toDocket } from '@agentlab/core/docket-link';
 import type { Stage } from '@agentlab/core/docket-model';
-import { setPipeline } from '#backend/src/features/boards/index.ts';
-import { card, createIssue, issues, relations, split } from '#backend/src/features/issues/index.ts';
+import { setPipeline } from '#backend/src/entry/docket/legacy/boards.ts';
+import { card, createIssue, split } from '#backend/src/entry/docket/legacy/issues.ts';
+import { issues, relations } from '#backend/src/features/issues/index.ts';
 import { report, resume, runOf } from '#backend/src/features/runs/index.ts';
 import { OMAR, SARA, person, refused, teamBoard, world } from '#tests/backend/support/docket/helpers.ts';
 
@@ -15,7 +16,7 @@ const OMARS = { kind: 'agent', agent: 'omar' } as const;
 async function running() {
   const w = world();
   const made = await teamBoard(w);
-  const board = { ...made, pipeline: setPipeline(w.ctx, person(SARA), made.id, { repo: 'acme/app' }) };
+  const board = { ...made, pipeline: await setPipeline(w.ctx, person(SARA), made.id, { repo: 'acme/app' }) };
   const ready = w.ctx.boards.statuses(board.id).find((s) => s.role === 'ready')?.id ?? '';
   const issue = await createIssue(w.ctx, person(OMAR), board, { title: 'Fix login', assignee: OMARS, status: ready });
   const runId = runOf(w.ctx, w.ctx.issues.get(issue.id))?.id ?? '';

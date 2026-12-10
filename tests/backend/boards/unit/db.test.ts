@@ -1,29 +1,42 @@
 // docket.db: created 0600 with its folder 0700, migrated at start, opened again without change, and copied aside before
 // a migration runs on a database that already exists.
 import { describe, expect, test } from 'bun:test';
-import { eq } from 'drizzle-orm';
+import { Effect } from 'effect';
 import { cpSync, existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDb } from '#backend/src/entry/docket/db.ts';
-import { DEFAULT_PIPELINE, boards, boardsWhere, labels } from '#backend/src/features/boards/index.ts';
+import { DEFAULT_PIPELINE, BoardsRepository, boards, labels } from '#backend/src/features/boards/index.ts';
 import { comments } from '#backend/src/features/comments/index.ts';
 import { notices } from '#backend/src/features/inbox/index.ts';
 import {
+  IssuesRepository,
   cycles,
   history,
   issueLabels,
   issueLinear,
-  issues,
-  issuesWhere,
   linearPushes,
   milestones,
 } from '#backend/src/features/issues/index.ts';
 import { runView } from '#backend/src/features/runs/index.ts';
-import { MIGRATIONS, orphans, type Db } from '#backend/src/core/database.ts';
+import { Database, MIGRATIONS, orphans, type Db } from '#backend/src/core/database.ts';
 import { oldBoard } from '#tests/backend/support/docket/helpers.ts';
 
-const issueById = (db: Db, id: string) => issuesWhere(db, eq(issues.id, id))[0];
+// The boards and issues as the features' repositories read them from `db`.
+const boardsWhere = (db: Db) =>
+  Effect.runSync(
+    Effect.flatMap(Effect.service(BoardsRepository), (repo) => repo.all()).pipe(
+      Effect.provide(BoardsRepository.layer),
+      Effect.provideService(Database, db),
+    ),
+  );
+const issueById = (db: Db, id: string) =>
+  Effect.runSync(
+    Effect.flatMap(Effect.service(IssuesRepository), (repo) => repo.byId(id)).pipe(
+      Effect.provide(IssuesRepository.layer),
+      Effect.provideService(Database, db),
+    ),
+  );
 
 describe('the database', () => {
   test('a new one is made private and migrated; opening it again changes nothing and copies nothing', () => {

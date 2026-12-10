@@ -4,9 +4,11 @@
 import { describe, expect, test } from 'bun:test';
 import { NetworkLinearError } from '@linear/sdk';
 import { eq } from 'drizzle-orm';
+import { Effect } from 'effect';
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
-import { setGrant, type StatusRow } from '#backend/src/features/boards/index.ts';
+import { setGrant } from '#backend/src/entry/docket/legacy/boards.ts';
+import type { StatusRow } from '#backend/src/features/boards/index.ts';
 import {
   comment,
   commentsOf,
@@ -14,12 +16,11 @@ import {
   editComment,
   resolveThread,
   shareComment,
-} from '#backend/src/features/comments/index.ts';
-import { createIssue, editIssue, historyOf, issues, saveLink } from '#backend/src/features/issues/index.ts';
-import type { LinearCommentRow } from '#backend/src/features/linear/linear.client.ts';
-import { pull, repair } from '#backend/src/features/linear/utils/pull.ts';
-import { push } from '#backend/src/features/linear/utils/push.ts';
-import { importBoard, runImport, setKey, setSettings, teamsFor } from '#backend/src/features/linear/utils/settings.ts';
+} from '#backend/src/entry/docket/legacy/comments.ts';
+import { createIssue, editIssue, historyOf, saveLink } from '#backend/src/entry/docket/legacy/issues.ts';
+import { issues } from '#backend/src/features/issues/index.ts';
+import { LinearUnreachable } from '#backend/src/features/linear/index.ts';
+import type { LinearCommentRow } from '#backend/src/features/linear/utils/types.ts';
 import { linearStateOf } from '#backend/src/features/linear/utils/states.ts';
 import { OMAR, SARA, agentWho, person, refused } from '#tests/backend/support/docket/helpers.ts';
 import {
@@ -30,7 +31,16 @@ import {
   changeInLinear,
   connected,
   findLinear,
+  importBoard,
+  pull,
+  push,
+  repair,
+  runImport,
+  setKey,
+  setSettings,
   setup,
+  teamsFor,
+  unreachable,
 } from '#tests/backend/support/docket/linear-fake.ts';
 
 describe('connecting', () => {
@@ -48,10 +58,10 @@ describe('connecting', () => {
       await setSettings(w.ctx, deps, person(SARA), board, { on: true, team: 'LIN', label: '', comments: true }),
     ).toBe('Syncing with Linear team.');
     expect(w.jobs.scheduled.get(board)).toBe(true);
-    expect(deps.store.syncedBoards()).toEqual([board]);
+    expect(w.ctx.boards.syncedBoards()).toEqual([board]);
     expect(await setKey(w.ctx, deps, person(SARA), board, '')).toBe('Linear key removed; the board stays as it is.');
     expect(w.jobs.scheduled.get(board)).toBe(false);
-    expect(deps.store.syncedBoards()).toEqual([]);
+    expect(w.ctx.boards.syncedBoards()).toEqual([]);
     expect(linear.keys.every((k) => k.startsWith('lin_api_'))).toBe(true);
   });
 
@@ -137,7 +147,7 @@ describe('importing a board from Linear', () => {
   test('a failed try says why plainly; the sync starts only after the last one', async () => {
     const { w, deps, linear } = await setup();
     const { board } = await importBoard(w.ctx, deps, person(SARA), IMPORT);
-    linear.issuesSince = () => Promise.reject(new NetworkLinearError({ message: 'fetch failed' }, []));
+    linear.issuesSince = () => Effect.fail(unreachable(new NetworkLinearError({ message: 'fetch failed' }, [])));
     const none = () => Promise.resolve();
     await refused(runImport(w.ctx, deps, board.id, false, none), 'Linear is not answering right now.');
     expect(w.jobs.scheduled.get(board.id)).toBe(false);
@@ -199,7 +209,8 @@ describe('pulling', () => {
 
   test('a failing pull marks the board and the job fails with Linear’s reason', async () => {
     const { w, deps, linear, board } = await connected();
-    linear.issuesSince = () => Promise.reject(new Error('Rate limited'));
+    linear.issuesSince = () =>
+      Effect.fail(new LinearUnreachable({ message: 'Rate limited', detail: 'Error: Rate limited' }));
     await refused(pull(w.ctx, deps, board), 'Rate limited');
     expect(boardOf(w, board).linear).toMatchObject({ state: 'error', note: 'Error: Rate limited' });
   });
@@ -233,11 +244,10 @@ describe('pushing', () => {
     const made = await createIssue(w.ctx, person(SARA), boardOf(w, board), { title: 'Ours' });
     await push(w.ctx, deps, board, made.id);
     const update = linear.updateIssue.bind(linear);
-    linear.updateIssue = async (id, input) => {
-      const sent = await update(id, input);
-      await editIssue(w.ctx, person(SARA), made.id, { title: 'Newer' });
-      return sent;
-    };
+    linear.updateIssue = (id, input) =>
+      update(id, input).pipe(
+        Effect.tap(() => Effect.promise(() => editIssue(w.ctx, person(SARA), made.id, { title: 'Newer' }))),
+      );
     await editIssue(w.ctx, person(SARA), made.id, { title: 'Older' });
     await push(w.ctx, deps, board, made.id);
     expect(w.ctx.issues.get(made.id)).toMatchObject({ title: 'Newer', linearSync: { state: 'pending' } });
@@ -251,7 +261,7 @@ describe('pushing', () => {
     const { w, deps, board } = await connected();
     const left = await createIssue(w.ctx, person(SARA), boardOf(w, board), { title: 'Left behind' });
     const old = await createIssue(w.ctx, person(SARA), boardOf(w, board), { title: 'Archived' });
-    saveLink(w.ctx.db, left.id, { linearSync: { state: '', note: '' } });
+    saveLink(w.ctx, left.id, { linearSync: { state: '', note: '' } });
     w.ctx.db.update(issues).set({ archived: true }).where(eq(issues.id, old.id)).run();
     w.jobs.pushed.length = 0;
     await repair(w.ctx, deps, board);
@@ -261,7 +271,7 @@ describe('pushing', () => {
 
   test('an edited or deleted comment follows to Linear; an agent’s goes only when its owner shares it', async () => {
     const { w, deps, linear, board } = await connected();
-    setGrant(w.ctx, person(OMAR), board, 'omar', 'read');
+    await setGrant(w.ctx, person(OMAR), board, 'omar', 'read');
     const made = await createIssue(w.ctx, person(SARA), boardOf(w, board), { title: 'Ours' });
     await push(w.ctx, deps, board, made.id);
     const remote = () => [...linear.issues.values()].at(-1)?.comments.map((c) => c.body);
@@ -284,7 +294,7 @@ describe('pushing', () => {
 
   test('a thread resolved or opened again here follows to Linear, once', async () => {
     const { w, deps, linear, board } = await connected();
-    setGrant(w.ctx, person(OMAR), board, 'omar', 'read');
+    await setGrant(w.ctx, person(OMAR), board, 'omar', 'read');
     const made = await createIssue(w.ctx, person(SARA), boardOf(w, board), { title: 'Ours' });
     await push(w.ctx, deps, board, made.id);
     const note = await comment(w.ctx, person(OMAR), made.id, 'Settle this');
@@ -400,7 +410,8 @@ describe('pushing', () => {
   test('a failed push marks the issue, and the job fails with Linear’s reason', async () => {
     const { w, deps, linear, board } = await connected();
     const made = await createIssue(w.ctx, person(SARA), boardOf(w, board), { title: 'Ours' });
-    linear.createIssue = () => Promise.reject(new Error('Team archived'));
+    linear.createIssue = () =>
+      Effect.fail(new LinearUnreachable({ message: 'Team archived', detail: 'Error: Team archived' }));
     await refused(push(w.ctx, deps, board, made.id), 'Team archived');
     expect(w.ctx.issues.get(made.id).linearSync).toEqual({ state: 'error', note: 'Error: Team archived' });
   });

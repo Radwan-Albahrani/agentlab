@@ -2,7 +2,7 @@
 // each over the comments service's functions people's routes use.
 import { REACTIONS } from '@agentlab/core/docket-model';
 import { z } from 'zod';
-import { comment, react, resolveThread } from '@/features/comments/index.ts';
+import { comment, react, resolveThread } from '@/entry/docket/legacy/comments.ts';
 import { identifier } from '@/features/issues/index.ts';
 import { cursorOf, ISSUE, num, str } from './utils/args.ts';
 import { issueOf } from './utils/scope.ts';

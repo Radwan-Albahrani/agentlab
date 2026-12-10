@@ -5,17 +5,21 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import * as companions from '#backend/src/features/companions/utils/records.ts';
 import { eq } from 'drizzle-orm';
-import { mentions as rows } from '#tests/support/accounts/tables.ts';
+import { mentions as rows } from '#backend/src/features/mentions/schema.ts';
 import { HALT_TRIES } from '@agentlab/core/docket-model';
 import { freshMention, mentionState } from '#backend/src/features/mentions/machine.ts';
 import { ReleasedError } from '@agentlab/platform/queue';
 import type { Chats, Turn } from '#backend/src/features/chats/index.ts';
 import { ChatsService } from '#backend/src/features/chats/index.ts';
 import type { ChatsShape } from '#backend/src/entry/accounts/layers.ts';
-import { MentionsRepository } from '#backend/src/features/mentions/index.ts';
+import { MentionsRepository } from '#backend/src/features/mentions/repository.ts';
+import { MentionsService } from '#backend/src/features/mentions/service.ts';
+import { MentionHost } from '#backend/src/features/mentions/utils/host.ts';
+import { fromOwner, handoff, MAX_CHATS } from '#backend/src/features/mentions/utils/run.ts';
+import type { Mention, MentionHostApi } from '#backend/src/features/mentions/utils/types.ts';
+import { Stopping } from '#backend/src/core/stopping.ts';
 import { Database, MIGRATIONS, openDatabase, type Db } from '#backend/src/core/database.ts';
-import { Effect } from 'effect';
-import * as mentions from '#backend/src/features/mentions/utils/run.ts';
+import { Effect, Layer } from 'effect';
 import { stopAll, testCtx, until, within, type TestCtx } from '#tests/support/accounts/agent.ts';
 
 const closers: (() => Promise<void> | void)[] = [];
@@ -40,8 +44,9 @@ class World implements Chats {
   readonly ctx: TestCtx;
   readonly owners: ChatsShape;
   readonly db: Db;
-  readonly deps: mentions.MentionDeps;
+  readonly service: MentionsService['Service'];
   readonly stopping = new AbortController();
+  reads = 0; // reads of a run's row
   jobs: Promise<void>[] = []; // every mention run started, ended before the database closes
 
   constructor() {
@@ -52,11 +57,11 @@ class World implements Chats {
       ChatsService.pipe(Effect.provide(ChatsService.layer), Effect.provide(Database.layer(db))),
     );
     this.db = db;
-    this.deps = {
+    const repo = Effect.runSync(
+      MentionsRepository.pipe(Effect.provide(MentionsRepository.layer), Effect.provide(Database.layer(db))),
+    );
+    const host: MentionHostApi = {
       ctx: this.ctx,
-      repo: Effect.runSync(
-        MentionsRepository.pipe(Effect.provide(MentionsRepository.layer), Effect.provide(Database.layer(db))),
-      ),
       chats: this,
       owners: this.owners,
       companions,
@@ -81,6 +86,36 @@ class World implements Chats {
       retryMs: 1,
       stopped: this.stopping.signal,
     };
+    const counted = {
+      ...repo,
+      get: (id: string) =>
+        Effect.suspend(() => {
+          this.reads += 1;
+          return repo.get(id);
+        }),
+    };
+    this.service = Effect.runSync(
+      MentionsService.make.pipe(
+        Effect.provide(
+          Layer.mergeAll(Layer.succeed(MentionHost, host), Layer.succeed(MentionsRepository, counted), Stopping.layer),
+        ),
+      ),
+    );
+  }
+
+  // A run's machine state, as its row keeps it.
+  state(mentionId: string) {
+    return mentionState(Effect.runSync(this.service.stateOf(mentionId)) ?? freshMention());
+  }
+
+  // The dispatch noted, as the service does when it arrives.
+  note(m: Mention): void {
+    Effect.runSync(this.service.dispatched(m));
+  }
+
+  // The job, ended by the world at the test's end.
+  job(m: Mention, checkpoint: (change: Partial<Mention>) => Promise<void>, cancelled?: AbortSignal): Promise<void> {
+    return this.track(Effect.runPromise(this.service.run(m, checkpoint, cancelled)));
   }
 
   // A run the world ends at the test's end; one a failed test never awaited ends there unreported, awaited it throws.
@@ -149,7 +184,7 @@ class World implements Chats {
   // The chat ends, having written its reply (or nothing).
   end(thread: string, mentionId: string, reply?: string): void {
     if (reply !== undefined) {
-      const path = mentions.handoff(this.ctx, mentionId);
+      const path = handoff(this.ctx.paths.handoff, mentionId);
       mkdirSync(dirname(path), { recursive: true });
       writeFileSync(path, JSON.stringify({ reply }));
     }
@@ -157,19 +192,17 @@ class World implements Chats {
   }
 
   // The mention-run job, its checkpoints kept as the queue keeps them.
-  run(m: mentions.Mention): Promise<void> {
+  run(m: Mention): Promise<void> {
     let data = m;
-    mentions.dispatched(this.deps, data);
-    return this.track(
-      mentions.runMention(this.deps, data, (change) => {
-        data = { ...data, ...change };
-        return Promise.resolve();
-      }),
-    );
+    this.note(data);
+    return this.job(data, (change) => {
+      data = { ...data, ...change };
+      return Promise.resolve();
+    });
   }
 }
 
-function mention(id: string, over: Partial<mentions.Mention> = {}): mentions.Mention {
+function mention(id: string, over: Partial<Mention> = {}): Mention {
   return {
     mentionId: id,
     companion: 'maya',
@@ -209,10 +242,10 @@ function maya(ctx: TestCtx, container = '') {
 describe('mention runs', () => {
   test("only the owner's words start a companion here", () => {
     const ctx = testCtx(); // owned by sara@example.com
-    expect(mentions.fromOwner(ctx, { kind: 'person', email: 'Sara@Example.com' })).toBe(true);
-    expect(mentions.fromOwner(ctx, { kind: 'person', email: 'omar@example.com' })).toBe(false);
-    expect(mentions.fromOwner(ctx, { kind: 'agent', agent: 'sara' })).toBe(false);
-    expect(mentions.fromOwner(testCtx({ owner: '' }), { kind: 'person', email: '' })).toBe(false);
+    expect(fromOwner(ctx.env.owner, { kind: 'person', email: 'Sara@Example.com' })).toBe(true);
+    expect(fromOwner(ctx.env.owner, { kind: 'person', email: 'omar@example.com' })).toBe(false);
+    expect(fromOwner(ctx.env.owner, { kind: 'agent', agent: 'sara' })).toBe(false);
+    expect(fromOwner(testCtx({ owner: '' }).env.owner, { kind: 'person', email: '' })).toBe(false);
   });
 
   test('a stopped run lets go at its next wait and reads nothing more', async () => {
@@ -223,17 +256,9 @@ describe('mention runs', () => {
       () => w.started.length,
       (n) => n === 1,
     ); // waiting on its chat, reading the run each pollMs
-    let reads = 0;
-    const repo = w.deps.repo;
-    w.deps.repo = {
-      ...repo,
-      get: (id) => {
-        reads += 1;
-        return repo.get(id);
-      },
-    };
+    w.reads = 0;
     await until(
-      () => reads,
+      () => w.reads,
       (n) => n > 0,
     );
     w.stopping.abort();
@@ -245,10 +270,10 @@ describe('mention runs', () => {
       1000,
     );
     expect(outcome).toBeInstanceOf(ReleasedError);
-    const atStop = reads;
+    const atStop = w.reads;
     await Bun.sleep(50); // 25 polls
-    expect(reads).toBe(atStop);
-    expect(mentionState(mentions.mentionOf(w.deps, 'm1') ?? freshMention())).toBe('started'); // let go, not failed
+    expect(w.reads).toBe(atStop);
+    expect(w.state('m1')).toBe('started'); // let go, not failed
   });
 
   test('the companion is asked in its role, granted its chat, and its reply goes back as its comment', async () => {
@@ -300,7 +325,7 @@ describe('mention runs', () => {
     const third = w.run(mention('m3', { root: 'r3' }));
     await until(
       () => w.started.length,
-      (n) => n === mentions.MAX_CHATS,
+      (n) => n === MAX_CHATS,
     );
     await Bun.sleep(20);
     expect(w.started.length).toBe(2);
@@ -454,7 +479,7 @@ describe('mention runs', () => {
     now += 3601;
     await run;
     expect(w.stopped).toEqual(Array.from({ length: HALT_TRIES }, () => 't1'));
-    expect(mentionState(mentions.mentionOf(w.deps, 'm1') ?? freshMention())).toBe('stuck');
+    expect(w.state('m1')).toBe('stuck');
     expect(w.reports.at(-1)?.extra.reason).toBe(
       'it took over an hour, and its T3 chat is still running (T3 still shows running: the chat (status running)): ' +
         'stop it in T3',
@@ -466,26 +491,22 @@ describe('mention runs', () => {
     maya(w.ctx);
     const m = mention('m1');
     const cancelled = new AbortController();
-    mentions.dispatched(w.deps, m);
-    const job = w.track(mentions.runMention(w.deps, m, () => Promise.resolve(), cancelled.signal));
+    w.note(m);
+    const job = w.job(m, () => Promise.resolve(), cancelled.signal);
     await until(
       () => w.started.length,
       (n) => n === 1,
     );
     cancelled.abort('owner');
-    await mentions.cancel(w.deps, { ...m, thread: 't1' }, 'owner');
+    await Effect.runPromise(w.service.cancel({ ...m, thread: 't1' }, 'owner'));
     await job; // the cancelled job sees its run taken over and ends, sending nothing
-    expect([w.stopJobs, w.sent, mentionState(mentions.mentionOf(w.deps, 'm1') ?? freshMention())]).toEqual([
-      ['m1'],
-      [],
-      'stopping',
-    ]);
+    expect([w.stopJobs, w.sent, w.state('m1')]).toEqual([['m1'], [], 'stopping']);
     await w.run({ ...m, thread: 't1' }); // the stop job
     expect(w.stopped).toEqual(['t1']);
     expect(w.reports.at(-1)).toEqual({ id: 'm1', state: 'failed', extra: { reason: 'cancelled by owner' } });
     const fresh = mention('m2');
-    mentions.dispatched(w.deps, fresh);
-    await mentions.cancel(w.deps, fresh, 'owner'); // no chat yet: failed at once
+    w.note(fresh);
+    await Effect.runPromise(w.service.cancel(fresh, 'owner')); // no chat yet: failed at once
     expect([w.stopJobs, w.reports.at(-1)?.extra.reason]).toEqual([['m1'], 'cancelled by owner']);
   });
 
@@ -493,7 +514,7 @@ describe('mention runs', () => {
     const w = new World();
     maya(w.ctx);
     const m = mention('m1');
-    mentions.dispatched(w.deps, m);
+    w.note(m);
     const context = { thread: 't5', started: 1, reply: '', why: '' };
     w.db
       .update(rows)
@@ -510,14 +531,14 @@ describe('mention runs', () => {
     const w = new World();
     maya(w.ctx);
     const m = mention('m1');
-    mentions.dispatched(w.deps, m);
+    w.note(m);
     const context = { thread: 't7', started: 1, reply: 'kept', why: '' };
     w.db.update(rows).set({ state: 'replied', context }).where(eq(rows.mentionId, 'm1')).run();
     await w.run(m);
     expect(w.started).toHaveLength(0);
     expect(w.mcp.find((x) => x.message['method'] === 'tools/call')?.thread).toBe('t7');
     expect(w.reports.at(-1)).toEqual({ id: 'm1', state: 'answered', extra: { thread: 't7' } });
-    expect(mentionState(mentions.mentionOf(w.deps, 'm1') ?? freshMention())).toBe('answered');
+    expect(w.state('m1')).toBe('answered');
     await w.run(m); // an answered run is over
     expect(w.reports).toHaveLength(1);
   });
@@ -526,7 +547,7 @@ describe('mention runs', () => {
     const w = new World();
     maya(w.ctx);
     const m = mention('m1');
-    mentions.dispatched(w.deps, m);
+    w.note(m);
     w.db
       .update(rows)
       .set({ state: 'started', thread: 't9', context: null, atMs: w.ctx.now() * 1000 })

@@ -13,8 +13,10 @@ import {
 } from '@agentlab/core/docket-model';
 import { eq, inArray } from 'drizzle-orm';
 import { DocketError, type Ctx } from '@/entry/docket/ctx.ts';
-import { boards, ownerOf, whoKey, type BoardRow, type PersonWho, type Who } from '@/features/boards/index.ts';
-import { identifier, issues, log, type IssueRow } from '@/features/issues/index.ts';
+import { ownerOf } from '@/entry/docket/legacy/boards.ts';
+import { boards, whoKey, type BoardRow, type PersonWho, type Who } from '@/features/boards/index.ts';
+import { log } from '@/entry/docket/legacy/issues.ts';
+import { identifier, issues, type IssueRow } from '@/features/issues/index.ts';
 import { approve } from './approval.ts';
 import { closed } from './blockers.ts';
 import { isRunning, runOf, runsOf } from './current.ts';

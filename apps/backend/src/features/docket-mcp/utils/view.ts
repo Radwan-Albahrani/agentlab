@@ -2,18 +2,11 @@
 // people by name and handle (never an email), and only what the calling agent may read.
 import { and, eq } from 'drizzle-orm';
 import { hubLink, type Ctx } from '@/entry/docket/ctx.ts';
-import { assignedTo, boardOf, canRead, whoKey, type AgentWho, type BoardRow } from '@/features/boards/index.ts';
-import { commentsOf } from '@/features/comments/index.ts';
-import {
-  actorName,
-  historyOf,
-  identifier,
-  issues,
-  nameOf,
-  refView,
-  relationsOf,
-  type IssueRow,
-} from '@/features/issues/index.ts';
+import { boardOf, canRead } from '@/entry/docket/legacy/boards.ts';
+import { assignedTo, whoKey, type AgentWho, type BoardRow } from '@/features/boards/index.ts';
+import { commentsOf } from '@/entry/docket/legacy/comments.ts';
+import { actorName, historyOf, nameOf, refView, relationsOf } from '@/entry/docket/legacy/issues.ts';
+import { identifier, issues, type IssueRow } from '@/features/issues/index.ts';
 import { closed, runOf, startWhy, waitingOn } from '@/features/runs/index.ts';
 
 export const PRIORITY_NAMES = ['none', 'urgent', 'high', 'medium', 'low'] as const;

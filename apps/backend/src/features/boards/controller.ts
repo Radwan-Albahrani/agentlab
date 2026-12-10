@@ -1,150 +1,140 @@
-// Board routes (contracts' `docket`): boards, members, invitations, grants, statuses, labels, projects, views, pipeline.
+// Board routes (contracts' `docket`): made, edited, archived, restored, deleted, their members, invitations, grants,
+// statuses, labels, projects, views and pipeline. What the boards and one board show is the issues feature's.
 import { docket } from '@agentlab/core/docket';
 import { serve } from '@agentlab/platform/rpc/fastify';
+import { Context, Effect, Layer } from 'effect';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { guarded, type Ctx } from '@/entry/docket/ctx.ts';
-import { unchanged } from '@/core/http.ts';
-import type { BoardReadsApi } from '@/features/issues/index.ts';
-import type { BoardRow, PersonWho } from './types.ts';
-import { boardFor } from './utils/access.ts';
-import {
-  answerInvite,
-  archiveBoard,
-  createBoard,
-  deleteView,
-  editBoard,
-  removeMember,
-  restoreBoard,
-  saveView,
-  setGrant,
-  setLabels,
-  setMember,
-  setPipeline,
-  setProjects,
-  setStatuses,
-} from './utils/boards.ts';
+import { answeredWith } from '@/core/answer.ts';
+import { BoardsEditService } from './edit.service.ts';
+import type { PersonWho } from './utils/types.ts';
 
-// What the routes need of the rest of the service, given by it (the pipeline and the deletion need this feature).
-export interface BoardsOutside {
-  remove(who: PersonWho, ref: string, confirm: string): Promise<BoardRow>; // the board, with what it holds, gone
-  pickUp(board: string): Promise<void>; // the pipeline looks at the board's ready issues
-  dropAgents(who: PersonWho, board: BoardRow, email: string): Promise<void>; // someone left: their agents stop work
-}
+const REFUSED = { BoardNotFound: 404, BoardForbidden: 403, BoardRefused: 400 } as const;
 
-export class BoardsController {
-  private readonly ctx: Ctx;
-  private readonly reads: BoardReadsApi;
-  private readonly viewer: (req: FastifyRequest) => PersonWho;
-  private readonly outside: BoardsOutside;
+export class BoardsController extends Context.Service<
+  BoardsController,
+  { readonly routes: (app: FastifyInstance, viewer: (req: FastifyRequest) => PersonWho) => void }
+>()('agentlab/boards/BoardsController') {
+  static readonly make = Effect.gen(function* make() {
+    const edit = yield* BoardsEditService;
+    return {
+      routes: (app, viewer) => {
+        serve(app, docket.createBoard, (i, req) => {
+          const who = viewer(req);
+          const work = Effect.map(edit.createBoard(who, i.kind, i.key, i.name), (board) => ({
+            message: `Made ${board.key}.`,
+            issue: null,
+          }));
+          return answeredWith('docket.boards.create', work, REFUSED);
+        });
+        serve(app, docket.editBoard, (i, req) => {
+          const who = viewer(req);
+          const work = Effect.map(edit.editBoard(who, i.board, i), () => ({ message: 'Saved.', issue: null }));
+          return answeredWith('docket.boards.edit', work, REFUSED);
+        });
+        serve(app, docket.archiveBoard, (i, req) => {
+          const who = viewer(req);
+          const work = Effect.map(edit.archiveBoard(who, i.board), () => ({ message: 'Board archived.', issue: null }));
+          return answeredWith('docket.boards.archive', work, REFUSED);
+        });
+        serve(app, docket.restoreBoard, (i, req) => {
+          const who = viewer(req);
+          const work = Effect.map(edit.restoreBoard(who, i.board), (board) => ({
+            message: `${board.name} is back.`,
+            issue: null,
+          }));
+          return answeredWith('docket.boards.restore', work, REFUSED);
+        });
+        serve(app, docket.deleteBoard, (i, req) => {
+          const who = viewer(req);
+          const work = Effect.map(edit.deleteBoard(who, i.board, i.confirm), (board) => ({
+            message: `Deleted ${board.name}.`,
+            issue: null,
+          }));
+          return answeredWith('docket.boards.delete', work, REFUSED);
+        });
+        serve(app, docket.setMember, (i, req) => {
+          const who = viewer(req);
+          const work = Effect.map(edit.setMember(who, i.board, i.email, i.role), () => ({
+            message: 'Saved.',
+            issue: null,
+          }));
+          return answeredWith('docket.boards.set-member', work, REFUSED);
+        });
+        serve(app, docket.removeMember, (i, req) => {
+          const who = viewer(req);
+          const work = Effect.map(edit.removeMember(who, i.board, i.email), () => ({
+            message: 'Removed.',
+            issue: null,
+          }));
+          return answeredWith('docket.boards.remove-member', work, REFUSED);
+        });
+        serve(app, docket.answerInvite, (i, req) => {
+          const who = viewer(req);
+          const work = Effect.map(edit.answerInvite(who, i.board, i.email, i.accept, i.role), (message) => ({
+            message,
+            issue: null,
+          }));
+          return answeredWith('docket.boards.answer-invite', work, REFUSED);
+        });
+        serve(app, docket.setGrant, (i, req) => {
+          const who = viewer(req);
+          const work = Effect.map(edit.setGrant(who, i.board, i.agent, i.level), (message) => ({
+            message,
+            issue: null,
+          }));
+          return answeredWith('docket.boards.set-grant', work, REFUSED);
+        });
+        serve(app, docket.setStatuses, (i, req) => {
+          const who = viewer(req);
+          const work = Effect.map(edit.setStatuses(who, i.board, i.statuses), () => ({
+            message: 'Statuses saved.',
+            issue: null,
+          }));
+          return answeredWith('docket.boards.set-statuses', work, REFUSED);
+        });
+        serve(app, docket.setLabels, (i, req) => {
+          const who = viewer(req);
+          const work = Effect.map(edit.setLabels(who, i.board, i.labels), () => ({
+            message: 'Labels saved.',
+            issue: null,
+          }));
+          return answeredWith('docket.boards.set-labels', work, REFUSED);
+        });
+        serve(app, docket.setProjects, (i, req) => {
+          const who = viewer(req);
+          const work = Effect.map(edit.setProjects(who, i.board, i.projects), () => ({
+            message: 'Projects saved.',
+            issue: null,
+          }));
+          return answeredWith('docket.boards.set-projects', work, REFUSED);
+        });
+        serve(app, docket.saveView, (i, req) => {
+          const who = viewer(req);
+          const work = Effect.map(edit.saveView(who, i.board, i.view), (name) => ({
+            message: `Saved the view ${name}.`,
+            issue: null,
+          }));
+          return answeredWith('docket.boards.save-view', work, REFUSED);
+        });
+        serve(app, docket.deleteView, (i, req) => {
+          const who = viewer(req);
+          const work = Effect.map(edit.deleteView(who, i.board, i.view), () => ({
+            message: 'View removed.',
+            issue: null,
+          }));
+          return answeredWith('docket.boards.delete-view', work, REFUSED);
+        });
+        serve(app, docket.setPipeline, (i, req) => {
+          const who = viewer(req);
+          const work = Effect.map(edit.setPipeline(who, i.board, i.pipeline), () => ({
+            message: 'Saved.',
+            issue: null,
+          }));
+          return answeredWith('docket.boards.set-pipeline', work, REFUSED);
+        });
+      },
+    } satisfies BoardsController['Service'];
+  });
 
-  constructor(ctx: Ctx, reads: BoardReadsApi, viewer: (req: FastifyRequest) => PersonWho, outside: BoardsOutside) {
-    this.ctx = ctx;
-    this.reads = reads;
-    this.viewer = viewer;
-    this.outside = outside;
-  }
-
-  register(app: FastifyInstance): void {
-    const { ctx, reads, viewer, outside } = this;
-    serve(app, docket.boards, async (_i, req) => guarded(() => reads.boards(viewer(req))));
-    serve(app, docket.board, async (i, req, reply) =>
-      guarded(async () => {
-        const view = await reads.board(viewer(req), i.board);
-        void reply.header('etag', `W/"${view.version}"`);
-        if (unchanged(req.headers['if-none-match'], view.version)) return reply.code(304).send() as never;
-        return view;
-      }),
-    );
-    serve(app, docket.closed, async (i, req) => guarded(() => reads.closed(viewer(req), i.board, i.before)));
-    serve(app, docket.createBoard, async (i, req) =>
-      guarded(() => {
-        const board = createBoard(ctx, viewer(req), i.kind, i.key, i.name);
-        return { message: `Made ${board.key}.`, issue: null };
-      }),
-    );
-    serve(app, docket.editBoard, async (i, req) =>
-      guarded(() => {
-        editBoard(ctx, viewer(req), i.board, i);
-        return { message: 'Saved.', issue: null };
-      }),
-    );
-    serve(app, docket.archiveBoard, async (i, req) =>
-      guarded(() => {
-        archiveBoard(ctx, viewer(req), i.board);
-        return { message: 'Board archived.', issue: null };
-      }),
-    );
-    serve(app, docket.restoreBoard, async (i, req) =>
-      guarded(() => {
-        const board = restoreBoard(ctx, viewer(req), i.board);
-        return { message: `${board.name} is back.`, issue: null };
-      }),
-    );
-    serve(app, docket.deleteBoard, async (i, req) =>
-      guarded(async () => {
-        const board = await outside.remove(viewer(req), i.board, i.confirm);
-        return { message: `Deleted ${board.name}.`, issue: null };
-      }),
-    );
-    serve(app, docket.setMember, async (i, req) =>
-      guarded(async () => {
-        await setMember(ctx, viewer(req), i.board, i.email, i.role);
-        return { message: 'Saved.', issue: null };
-      }),
-    );
-    serve(app, docket.removeMember, async (i, req) =>
-      guarded(async () => {
-        const who = viewer(req);
-        await outside.dropAgents(who, removeMember(ctx, who, i.board, i.email), i.email.trim().toLowerCase());
-        return { message: 'Removed.', issue: null };
-      }),
-    );
-    serve(app, docket.answerInvite, async (i, req) =>
-      guarded(async () => ({
-        message: await answerInvite(ctx, viewer(req), i.board, i.email, i.accept, i.role),
-        issue: null,
-      })),
-    );
-    serve(app, docket.setGrant, async (i, req) =>
-      guarded(() => ({ message: setGrant(ctx, viewer(req), i.board, i.agent, i.level), issue: null })),
-    );
-    serve(app, docket.setStatuses, async (i, req) =>
-      guarded(() => {
-        setStatuses(ctx, viewer(req), i.board, i.statuses);
-        return { message: 'Statuses saved.', issue: null };
-      }),
-    );
-    serve(app, docket.setLabels, async (i, req) =>
-      guarded(() => {
-        setLabels(ctx, viewer(req), i.board, i.labels);
-        return { message: 'Labels saved.', issue: null };
-      }),
-    );
-    serve(app, docket.setProjects, async (i, req) =>
-      guarded(() => {
-        setProjects(ctx, viewer(req), i.board, i.projects);
-        return { message: 'Projects saved.', issue: null };
-      }),
-    );
-    serve(app, docket.saveView, async (i, req) =>
-      guarded(() => ({
-        message: `Saved the view ${saveView(ctx, viewer(req), i.board, i.view)}.`,
-        issue: null,
-      })),
-    );
-    serve(app, docket.deleteView, async (i, req) =>
-      guarded(() => {
-        deleteView(ctx, viewer(req), i.board, i.view);
-        return { message: 'View removed.', issue: null };
-      }),
-    );
-    serve(app, docket.setPipeline, async (i, req) =>
-      guarded(async () => {
-        const who = viewer(req);
-        setPipeline(ctx, who, i.board, i.pipeline);
-        await outside.pickUp(boardFor(ctx, who, i.board, 'owner').id);
-        return { message: 'Saved.', issue: null };
-      }),
-    );
-  }
+  static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(BoardsEditService.layer));
 }

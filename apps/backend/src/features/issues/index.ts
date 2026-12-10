@@ -1,8 +1,38 @@
-// The issues feature: issues made, edited, moved, related, linked, archived and followed, singly and in bulk.
+// The issues feature: issues made, edited, moved, related, linked, archived and followed, singly and in bulk, and what
+// people see of them and of the boards that hold them.
+import { Layer } from 'effect';
+import { IssuesBoardReadController } from './board-read.controller.ts';
+import { IssuesBoardReadService } from './board-read.service.ts';
+import { IssuesController } from './controller.ts';
+import { IssuesEditService } from './edit.service.ts';
+import { IssuesReadService } from './read.service.ts';
+import { IssuesService } from './service.ts';
+
+// What the issues need from the process: the database, its transactions, the Docket base and what lies outside.
+export const IssuesLayer = Layer.mergeAll(
+  IssuesService.layer,
+  IssuesEditService.layer,
+  IssuesReadService.layer,
+  IssuesBoardReadService.layer,
+  IssuesController.layer,
+  IssuesBoardReadController.layer,
+);
+
+export { IssuesBoardReadController } from './board-read.controller.ts';
+export { IssuesBoardReadService, type ToolEntry } from './board-read.service.ts';
 export { IssuesController } from './controller.ts';
-export { BoardReadService, type BoardReadsApi } from './board-read.service.ts';
-export { IssueReadService, type IssueReadsApi } from './read.service.ts';
-export { IssuesRepository, type HistoryRow, type IssuesStore, type NewHistory } from './repository.ts';
+export { IssuesEditService } from './edit.service.ts';
+export { IssueForbidden, IssueNotFound, IssueRefused } from './errors.ts';
+export { IssuesReadService } from './read.service.ts';
+export {
+  IssuesRepository,
+  type HistoryRow,
+  type LinkEntryRow,
+  type NewHistory,
+  type NewLinkEntry,
+  type NewRelation,
+  type RelationRow,
+} from './repository.ts';
 export {
   START_ABOUTS,
   START_STATES,
@@ -25,69 +55,28 @@ export {
   type LinkPr,
   type PendingStart,
 } from './schema.ts';
-export {
-  LINK_KEYS,
-  NO_LINK,
-  isOurs,
-  lastPush,
-  linkOf,
-  markPending,
-  nextRev,
-  recordPush,
-  revisionOf,
-  saveLink,
-  type IssueLink,
-  type Push,
-} from './utils/linear.ts';
-export { IssuesService, type IssuesApi } from './service.ts';
-export type { IssueColumns, IssueRow, IssueValues, Joined, LinkRow, Milestone } from './types.ts';
-export { acted } from './utils/acted.ts';
-export { actorName, historyOf, keyOf, log, nameOf } from './utils/history.ts';
-export {
-  addLink,
-  applyEdit,
-  applyMove,
-  archiveIssue,
-  archivedOf,
-  bulk,
-  checkAssignee,
-  createIssue,
-  dropAgentsOf,
-  duplicateOf,
-  duplicatesOf,
-  editIssue,
-  issueFor,
-  linksOf,
-  moveIssue,
-  refView,
-  relate,
-  relationsOf,
-  removeLink,
-  setSubscribed,
-  subscribe,
-  unarchiveIssue,
-  unrelate,
-  type BulkValues,
-  type Fields,
-  type NewIssue,
-} from './utils/issues.ts';
-export { keepKeys, moveOrphaned } from './utils/board-changes.ts';
+export { IssuesService } from './service.ts';
+export { briefOf } from './utils/brief.ts';
+export { CLOSED_DAYS, CLOSED_PAGE } from './utils/board-view.ts';
+export type { CardParts, Lookups } from './utils/card.ts';
+export { keyOf } from './utils/history.ts';
 export { identifier } from './utils/identifier.ts';
-export { issueBrief } from './utils/brief.ts';
-export { takeNumber } from './utils/number.ts';
-export { moveIssues, type MoveOutcome } from './utils/move.ts';
-export { positionBefore } from './utils/positions.ts';
+export { LINK_KEYS, NO_LINK, linkOf, nextRev, type IssueLink, type Push } from './utils/linear.ts';
 export { githubPr, prOf } from './utils/pr.ts';
-export { dueMs, insertIssue, issuesWhere, labelNames, saveIssue } from './utils/rows.ts';
-export { indexSearch, searchMatch, unindexSearch } from './utils/search.ts';
-export { split } from './utils/split.ts';
-export {
-  CLOSED_DAYS,
-  CLOSED_PAGE,
-  boardView,
-  boardsView,
-  closedPage,
-  countsOf,
-  toolsView,
-} from './utils/board-view.ts';
-export { card, issueView, lookups, type Lookups } from './utils/view.ts';
+export { dueMs } from './utils/rows.ts';
+export type {
+  ArchivedView,
+  BulkValues,
+  Fields,
+  IssueColumns,
+  IssueRow,
+  IssueValues,
+  Joined,
+  LinkRow,
+  LinkView,
+  Milestone,
+  MoveOutcome,
+  NewIssue,
+  RefView,
+  RelationView,
+} from './utils/types.ts';

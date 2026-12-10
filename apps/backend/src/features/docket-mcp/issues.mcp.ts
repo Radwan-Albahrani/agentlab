@@ -3,19 +3,20 @@
 import type { Assignee } from '@agentlab/core/docket-model';
 import { z } from 'zod';
 import { DocketError } from '@/entry/docket/ctx.ts';
-import { boardOf, whoKey } from '@/features/boards/index.ts';
+import { boardOf } from '@/entry/docket/legacy/boards.ts';
 import {
   addLink,
   applyEdit,
   applyMove,
-  identifier,
   moveIssue,
   moveIssues,
   relate,
   relationsOf,
   removeLink,
   unrelate,
-} from '@/features/issues/index.ts';
+} from '@/entry/docket/legacy/issues.ts';
+import { whoKey } from '@/features/boards/index.ts';
+import { identifier } from '@/features/issues/index.ts';
 import { closed, isRunning, runOf } from '@/features/runs/index.ts';
 import { FIELDS, FILTERS, ISSUE, num, str } from './utils/args.ts';
 import { fieldsOf, newIssue } from './utils/issue-fields.ts';

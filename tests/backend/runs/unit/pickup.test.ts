@@ -1,7 +1,7 @@
 // Agents never start a closed issue or one an open issue blocks (it waits, "Waiting on ENG-2", and goes on when the
 // blocker closes); and a board's auto pickup hands its Ready issues that nobody else has to its default agent.
 import { describe, expect, test } from 'bun:test';
-import { setPipeline } from '#backend/src/features/boards/index.ts';
+import { setPipeline } from '#backend/src/entry/docket/legacy/boards.ts';
 import {
   card,
   createIssue,
@@ -10,7 +10,7 @@ import {
   moveIssue,
   relate,
   saveLink,
-} from '#backend/src/features/issues/index.ts';
+} from '#backend/src/entry/docket/legacy/issues.ts';
 import { pickUp, report, runOf, start, stop } from '#backend/src/features/runs/index.ts';
 import { OMAR, SARA, person, refused, teamBoard, world } from '#tests/backend/support/docket/helpers.ts';
 
@@ -19,7 +19,10 @@ const SARAS = { kind: 'agent', agent: 'sara' } as const;
 async function setup(pipeline: Parameters<typeof setPipeline>[3] = {}) {
   const w = world();
   const made = await teamBoard(w);
-  const board = { ...made, pipeline: setPipeline(w.ctx, person(SARA), made.id, { repo: 'acme/app', ...pipeline }) };
+  const board = {
+    ...made,
+    pipeline: await setPipeline(w.ctx, person(SARA), made.id, { repo: 'acme/app', ...pipeline }),
+  };
   const statuses = w.ctx.boards.statuses(made.id);
   const role = (r: string) => statuses.find((s) => s.role === r)?.id ?? '';
   return { w, board, role };
@@ -84,7 +87,7 @@ describe('auto pickup', () => {
     const none = await ready(w, board, role, 'No priority', { assignee: null });
     const first = await ready(w, board, role, 'No priority, put first', { assignee: null });
     await moveIssue(w.ctx, person(SARA), first.id, role('ready'), none.id);
-    setPipeline(w.ctx, person(SARA), board.id, { autoPickup: true });
+    await setPipeline(w.ctx, person(SARA), board.id, { autoPickup: true });
     await pickUp(w.ctx, board.id);
     expect(w.jobs.calls('startRun').map((c) => c.issue)).toEqual([urgent.id, low.id, first.id, none.id]);
     for (const i of [urgent, low, none, first]) expect(w.ctx.issues.get(i.id).assignee).toEqual(SARAS);
@@ -95,13 +98,13 @@ describe('auto pickup', () => {
     const { w, board, role } = await setup({ wip: 5 });
     const omars = await ready(w, board, role, 'Omar’s', { assignee: { kind: 'person', email: OMAR } });
     const linears = await ready(w, board, role, 'Jordan’s in Linear', { assignee: null });
-    saveLink(w.ctx.db, linears.id, { linearAssignee: { id: 'u-b', name: 'Jordan', email: 'jordan@x', avatar: '' } });
+    saveLink(w.ctx, linears.id, { linearAssignee: { id: 'u-b', name: 'Jordan', email: 'jordan@x', avatar: '' } });
     const blocker = await createIssue(w.ctx, person(SARA), board, { title: 'Blocker' });
     const blocked = await ready(w, board, role, 'Blocked', { assignee: null });
     await relate(w.ctx, person(SARA), blocker.id, 'blocks', blocked.id);
     const done = await createIssue(w.ctx, person(SARA), board, { title: 'Done', assignee: null });
     await moveIssue(w.ctx, person(SARA), done.id, role('done'));
-    setPipeline(w.ctx, person(SARA), board.id, { autoPickup: true });
+    await setPipeline(w.ctx, person(SARA), board.id, { autoPickup: true });
     await pickUp(w.ctx, board.id);
     expect(w.jobs.calls('startRun')).toEqual([]);
     for (const i of [omars, linears, blocked, done]) expect(w.ctx.issues.get(i.id).assignee?.kind).not.toBe('agent');
@@ -113,7 +116,7 @@ describe('auto pickup', () => {
     const { w, board, role } = await setup({ wip: 1 });
     const first = await ready(w, board, role, 'First', { assignee: null });
     const second = await ready(w, board, role, 'Second', { assignee: null });
-    setPipeline(w.ctx, person(SARA), board.id, { autoPickup: true });
+    await setPipeline(w.ctx, person(SARA), board.id, { autoPickup: true });
     await pickUp(w.ctx, board.id);
     expect(w.jobs.calls('startRun').map((c) => c.issue)).toEqual([first.id]);
     expect(w.ctx.issues.get(second.id).assignee).toBeNull();
@@ -126,7 +129,7 @@ describe('auto pickup', () => {
   test('one taken back (off the agent, or out of Ready) is not picked again until it comes back to Ready', async () => {
     const { w, board, role } = await setup({ wip: 1 });
     const issue = await ready(w, board, role, 'Pulled back', { assignee: null });
-    setPipeline(w.ctx, person(SARA), board.id, { autoPickup: true });
+    await setPipeline(w.ctx, person(SARA), board.id, { autoPickup: true });
     await pickUp(w.ctx, board.id);
     w.tick();
     await stop(w.ctx, person(SARA), w.ctx.issues.get(issue.id));
@@ -144,10 +147,7 @@ describe('auto pickup', () => {
 
   test('the default agent is one of its setter’s own', async () => {
     const { w, board } = await setup();
-    await refused(
-      Promise.resolve().then(() => setPipeline(w.ctx, person(SARA), board.id, { agent: 'omar' })),
-      'your own agents',
-    );
-    expect(setPipeline(w.ctx, person(SARA), board.id, { autoPickup: true }).agent).toBe('sara');
+    await refused(setPipeline(w.ctx, person(SARA), board.id, { agent: 'omar' }), 'your own agents');
+    expect((await setPipeline(w.ctx, person(SARA), board.id, { autoPickup: true })).agent).toBe('sara');
   });
 });

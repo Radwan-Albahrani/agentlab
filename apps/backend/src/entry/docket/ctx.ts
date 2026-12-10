@@ -3,11 +3,25 @@ import { hubUrls } from '@agentlab/platform/cluster';
 import { refuse } from '@agentlab/platform/rpc/fastify';
 import type { GrantOffer } from '@agentlab/core/docket';
 import { Context } from 'effect';
-import type { BoardsApi } from '@/features/boards/index.ts';
-import type { CommentsApi, commentsOf } from '@/features/comments/index.ts';
+import type {
+  BoardsAccessService,
+  BoardsController,
+  BoardsEditService,
+  BoardsService,
+} from '@/features/boards/index.ts';
+import type { CommentsController, CommentsEditService, CommentsService } from '@/features/comments/index.ts';
 import type { CompanionViewApi } from '@/features/companions/index.ts';
-import type { IssuesApi, keepKeys, moveOrphaned } from '@/features/issues/index.ts';
-import type { askCompanion, MentionViewStore, mentionsOf } from '@/features/mentions/index.ts';
+import type { FilesController, FilesService } from '@/features/files/index.ts';
+import type {
+  IssuesBoardReadController,
+  IssuesBoardReadService,
+  IssuesController,
+  IssuesEditService,
+  IssuesReadService,
+  IssuesService,
+} from '@/features/issues/index.ts';
+import type { LinearController, LinearJobs, LinearService } from '@/features/linear/index.ts';
+import type { MentionsViewService } from '@/features/mentions/index.ts';
 import type { PeopleApi } from '@/features/people/index.ts';
 import type {
   archived,
@@ -31,22 +45,18 @@ import type {
 } from '@/features/runs/index.ts';
 import type { addNotice, followers, tellClosed } from '@/features/inbox/index.ts';
 import type { DocketBase } from './base.ts';
+import type { Sync } from './legacy/run.ts';
 
 // What a feature calls in one above it (a run's rules, a notice, a thread): handed over here so that no feature imports
 // one above it. Each is the function it stands for.
 export interface Above {
   addNotice: typeof addNotice;
-  askCompanion: typeof askCompanion;
   archived: typeof archived;
   assigned: typeof assigned;
   closed: typeof closed;
-  commentsOf: typeof commentsOf;
   followers: typeof followers;
   isRunning: typeof isRunning;
-  keepKeys: typeof keepKeys;
-  mentionsOf: typeof mentionsOf;
   moved: typeof moved;
-  moveOrphaned: typeof moveOrphaned;
   pickUp: typeof pickUp;
   pushLinear: typeof pushLinear;
   resumeOf: typeof resumeOf;
@@ -62,15 +72,43 @@ export interface Above {
   waitsOn: typeof waitsOn;
 }
 
+// The converted features' services, as the Effects they are.
+export interface Services {
+  boards: BoardsService['Service'];
+  boardsAccess: BoardsAccessService['Service'];
+  boardsEdit: BoardsEditService['Service'];
+  issues: IssuesService['Service'];
+  issueEdit: IssuesEditService['Service'];
+  issueRead: IssuesReadService['Service'];
+  boardRead: IssuesBoardReadService['Service'];
+  comments: CommentsService['Service'];
+  commentsEdit: CommentsEditService['Service'];
+  files: FilesService['Service'];
+  linear: LinearService['Service'];
+  linearJobs: LinearJobs['Service'];
+  mentionViews: MentionsViewService['Service'];
+  // the routes each feature serves
+  boardsController: BoardsController['Service'];
+  issuesController: IssuesController['Service'];
+  boardReadController: IssuesBoardReadController['Service'];
+  commentsController: CommentsController['Service'];
+  filesController: FilesController['Service'];
+  linearController: LinearController['Service'];
+}
+
+// What the parts that are not on Effect yet work with: the base, their own sides and, for each converted feature that
+// reads at once, its reads as plain calls (`boards`, `access`, `issues`, `comments`) beside the services themselves.
 export interface Ctx extends DocketBase {
   above: Above;
   people: PeopleApi;
   companions: CompanionViewApi;
-  boards: BoardsApi;
-  issues: IssuesApi;
-  comments: CommentsApi;
   runs: RunViewsApi;
-  mentions: MentionViewStore;
+  services: Services;
+  boards: Sync<BoardsService['Service']>;
+  access: Sync<BoardsAccessService['Service']>;
+  issues: Sync<IssuesService['Service']>;
+  comments: Sync<CommentsService['Service']>;
+  mentions: Sync<MentionsViewService['Service']>;
 }
 
 // The Ctx as a service, for the features that work with every part of the service (files, the board and issue reads).

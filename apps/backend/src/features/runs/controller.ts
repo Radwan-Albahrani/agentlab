@@ -3,11 +3,12 @@ import { docket, type Acted } from '@agentlab/core/docket';
 import { serve } from '@agentlab/platform/rpc/fastify';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { guarded, type Ctx } from '@/entry/docket/ctx.ts';
-import { need, type BoardRow, type PersonWho } from '@/features/boards/index.ts';
+import { need } from '@/entry/docket/legacy/boards.ts';
+import type { BoardRow, PersonWho } from '@/features/boards/index.ts';
 import type { IssueRow } from '@/features/issues/index.ts';
 import { decide, dismissResume, resume, start, stop, undo } from './utils/owner-asks.ts';
 
-export type Answer = (who: PersonWho, message: string, issue: IssueRow | null) => Acted;
+export type Answer = (who: PersonWho, message: string, issue: IssueRow | null) => Promise<Acted>;
 // the issue a person named, as far as they may see it
 export type IssueFor = (
   ctx: Ctx,

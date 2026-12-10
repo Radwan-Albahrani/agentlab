@@ -3,18 +3,25 @@
 import { describe, expect, test } from 'bun:test';
 import type { Stage } from '@agentlab/core/docket-model';
 import { eq } from 'drizzle-orm';
-import { setPipeline } from '#backend/src/features/boards/index.ts';
-import { createIssue, history, historyOf, moveIssue } from '#backend/src/features/issues/index.ts';
-import { pull, repair } from '#backend/src/features/linear/utils/pull.ts';
-import { push } from '#backend/src/features/linear/utils/push.ts';
+import { setPipeline } from '#backend/src/entry/docket/legacy/boards.ts';
+import { createIssue, historyOf, moveIssue } from '#backend/src/entry/docket/legacy/issues.ts';
+import { history } from '#backend/src/features/issues/index.ts';
 import { decide, report, runOf } from '#backend/src/features/runs/index.ts';
 import { OMAR, SARA, person } from '#tests/backend/support/docket/helpers.ts';
-import { OMAR_L, boardOf, changeInLinear, connected } from '#tests/backend/support/docket/linear-fake.ts';
+import {
+  OMAR_L,
+  boardOf,
+  changeInLinear,
+  connected,
+  pull,
+  push,
+  repair,
+} from '#tests/backend/support/docket/linear-fake.ts';
 
 async function running() {
   const s = await connected('');
   const { w, deps, linear, board } = s;
-  setPipeline(w.ctx, person(SARA), board, { repo: 'acme/app' });
+  await setPipeline(w.ctx, person(SARA), board, { repo: 'acme/app' });
   const role = (r: string) => w.ctx.boards.statuses(board).find((st) => st.role === r)?.id ?? '';
   const made = await createIssue(w.ctx, person(OMAR), boardOf(w, board), {
     title: 'Fix login',

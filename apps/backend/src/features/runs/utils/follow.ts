@@ -3,7 +3,8 @@ import { ROLE_OF_STAGE, type Stage, type StatusRole } from '@agentlab/core/docke
 import { eq } from 'drizzle-orm';
 import { DocketError, type Ctx } from '@/entry/docket/ctx.ts';
 import type { BoardRow } from '@/features/boards/index.ts';
-import { issues, log, markPending, positionBefore, type IssueRow, type PendingStart } from '@/features/issues/index.ts';
+import { log, markPending, positionBefore } from '@/entry/docket/legacy/issues.ts';
+import { issues, type IssueRow, type PendingStart } from '@/features/issues/index.ts';
 
 export function fresh(ctx: Ctx, id: string): IssueRow {
   const row = ctx.issues.byId(id);
@@ -24,7 +25,7 @@ export function setStart(ctx: Ctx, issue: IssueRow, start: PendingStart | null):
 // A synced board's issue changed here: it goes to Linear as its own job.
 export async function pushLinear(ctx: Ctx, board: BoardRow, issue: IssueRow): Promise<void> {
   if (!board.linear.on || !board.linear.team) return;
-  markPending(ctx.db, issue.id);
+  markPending(ctx, issue.id);
   await ctx.jobs.linearPush(board.id, issue.id);
 }
 

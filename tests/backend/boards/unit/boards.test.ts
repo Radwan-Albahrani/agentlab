@@ -7,7 +7,6 @@ import {
   answerInvite,
   archiveBoard,
   boardFor,
-  checkStatuses,
   createBoard,
   deleteView,
   editBoard,
@@ -21,10 +20,20 @@ import {
   setPipeline,
   setProjects,
   setStatuses,
-} from '#backend/src/features/boards/index.ts';
-import { boardView, createIssue, dropAgentsOf, history } from '#backend/src/features/issues/index.ts';
+} from '#backend/src/entry/docket/legacy/boards.ts';
+import { boardView, createIssue, dropAgentsOf } from '#backend/src/entry/docket/legacy/issues.ts';
+import { statusProblem, tidyStatuses, type StatusInput } from '#backend/src/features/boards/index.ts';
+import { history } from '#backend/src/features/issues/index.ts';
 import { ADA, OMAR, SARA, agentWho, person, refused, teamBoard, world } from '#tests/backend/support/docket/helpers.ts';
 import { clusterOf } from '#tests/backend/support/docket/memory.ts';
+
+// The statuses as a person's change would have them: tidied, or refused with what is wrong.
+function checkStatuses(rows: StatusInput[]): StatusInput[] {
+  const checked = tidyStatuses(rows);
+  const problem = statusProblem(checked);
+  if (problem) throw new Error(problem);
+  return checked;
+}
 
 describe('team boards and their members', () => {
   test('its maker owns it; an owner adds members, a member cannot, and a key is taken once', async () => {
@@ -50,11 +59,9 @@ describe('team boards and their members', () => {
     await setMember(w.ctx, person(SARA), board.id, OMAR, 'viewer');
     expect(w.jobs.notified).toHaveLength(1);
     await refused(setMember(w.ctx, person(SARA), board.id, SARA, 'member'), 'at least one owner');
-    expect(() => {
-      removeMember(w.ctx, person(SARA), board.id, SARA);
-    }).toThrow('The last owner can’t leave');
+    await refused(removeMember(w.ctx, person(SARA), board.id, SARA), 'The last owner can’t leave');
     await setMember(w.ctx, person(SARA), board.id, OMAR, 'owner');
-    removeMember(w.ctx, person(SARA), board.id, SARA);
+    await removeMember(w.ctx, person(SARA), board.id, SARA);
     expect(() => boardFor(w.ctx, person(SARA), board.id, 'viewer')).toThrow('No such board.');
   });
 
@@ -62,10 +69,8 @@ describe('team boards and their members', () => {
     const w = world();
     const board = await teamBoard(w);
     await setMember(w.ctx, person(SARA), board.id, ADA, 'viewer');
-    expect(() => {
-      removeMember(w.ctx, person(OMAR), board.id, ADA);
-    }).toThrow('Only the board’s owners');
-    removeMember(w.ctx, person(ADA), board.id, ADA);
+    await refused(removeMember(w.ctx, person(OMAR), board.id, ADA), 'Only the board’s owners');
+    await removeMember(w.ctx, person(ADA), board.id, ADA);
     expect(() => boardFor(w.ctx, person(ADA), board.id, 'viewer')).toThrow('No such board.');
   });
 
@@ -149,21 +154,21 @@ describe('agent grants', () => {
   test('a person gives only their own agent a board, never above their own role', async () => {
     const w = world();
     const board = await teamBoard(w);
-    expect(() => setGrant(w.ctx, person(SARA), board.id, 'omar', 'read')).toThrow('only to your own agents');
-    expect(setGrant(w.ctx, person(OMAR), board.id, 'omar', 'work')).toBe('omar works on ENG.');
+    await refused(setGrant(w.ctx, person(SARA), board.id, 'omar', 'read'), 'only to your own agents');
+    expect(await setGrant(w.ctx, person(OMAR), board.id, 'omar', 'work')).toBe('omar works on ENG.');
     expect(w.ctx.boards.agentLevel(board, 'omar')).toBe('work');
     await setMember(w.ctx, person(SARA), board.id, OMAR, 'viewer');
     expect(w.ctx.boards.agentLevel(board, 'omar')).toBe('read'); // capped by the owner's role now
-    expect(() => setGrant(w.ctx, person(OMAR), board.id, 'omar', 'work')).toThrow('at most read it');
-    expect(setGrant(w.ctx, person(OMAR), board.id, 'omar', 'none')).toBe('omar no longer sees ENG.');
+    await refused(setGrant(w.ctx, person(OMAR), board.id, 'omar', 'work'), 'at most read it');
+    expect(await setGrant(w.ctx, person(OMAR), board.id, 'omar', 'none')).toBe('omar no longer sees ENG.');
     expect(w.ctx.boards.agentLevel(board, 'omar')).toBeUndefined();
   });
 
   test('a member who leaves takes their agents’ grants with them', async () => {
     const w = world();
     const board = await teamBoard(w);
-    setGrant(w.ctx, person(OMAR), board.id, 'omar', 'work');
-    removeMember(w.ctx, person(OMAR), board.id, OMAR);
+    await setGrant(w.ctx, person(OMAR), board.id, 'omar', 'work');
+    await removeMember(w.ctx, person(OMAR), board.id, OMAR);
     expect(w.ctx.boards.agentLevel(board, 'omar')).toBeUndefined();
   });
 
@@ -178,7 +183,7 @@ describe('agent grants', () => {
     expect(issueLevel(w.ctx, agentWho('omar', OMAR), issue, board)).toBe('work');
     expect(issueLevel(w.ctx, agentWho('omar', OMAR), other, board)).toBeUndefined();
     expect(issueLevel(w.ctx, agentWho('sara', SARA), other, board)).toBeUndefined(); // sara gave her agent nothing
-    setGrant(w.ctx, person(OMAR), board.id, 'omar', 'read');
+    await setGrant(w.ctx, person(OMAR), board.id, 'omar', 'read');
     expect(issueLevel(w.ctx, agentWho('omar', OMAR), issue, board)).toBe('work'); // a read grant takes nothing away
     expect(issueLevel(w.ctx, agentWho('omar', OMAR), other, board)).toBe('read');
   });
@@ -190,7 +195,7 @@ describe('agent grants', () => {
       title: 'Fix it',
       assignee: { kind: 'agent', agent: 'omar' },
     });
-    await dropAgentsOf(w.ctx, person(OMAR), removeMember(w.ctx, person(OMAR), board.id, OMAR), OMAR);
+    await dropAgentsOf(w.ctx, person(OMAR), await removeMember(w.ctx, person(OMAR), board.id, OMAR), OMAR);
     expect(w.ctx.issues.get(issue.id).assignee).toBeNull();
     expect(issueLevel(w.ctx, agentWho('omar', OMAR), w.ctx.issues.get(issue.id), board)).toBeUndefined();
   });
@@ -283,7 +288,9 @@ describe('labels, projects, views and settings', () => {
     };
     saveView(w.ctx, person(OMAR), board.id, view);
     saveView(w.ctx, person(OMAR), board.id, { ...view, name: 'Team', shared: true });
-    expect(() => saveView(w.ctx, person(ADA), board.id, { ...view, shared: true })).toThrow('Viewers keep');
+    expect(() => {
+      saveView(w.ctx, person(ADA), board.id, { ...view, shared: true });
+    }).toThrow('Viewers keep');
     expect(w.ctx.boards.views(board.id, SARA).map((v) => v.name)).toEqual(['Team']);
     expect(w.ctx.boards.views(board.id, OMAR).map((v) => v.name)).toEqual(['Mine', 'Team']);
     const mine = w.ctx.boards.views(board.id, OMAR).find((v) => v.name === 'Mine');
@@ -292,13 +299,13 @@ describe('labels, projects, views and settings', () => {
     }).toThrow('No such view.');
     const team = w.ctx.boards.views(board.id, OMAR).find((v) => v.name === 'Team');
     // a viewer changes no shared view; a member changes it but only its maker or an owner stops sharing it
-    expect(() => saveView(w.ctx, person(ADA), board.id, { ...view, id: team?.id, name: 'Hidden' })).toThrow(
-      'not change its shared views',
-    );
+    expect(() => {
+      saveView(w.ctx, person(ADA), board.id, { ...view, id: team?.id, name: 'Hidden' });
+    }).toThrow('not change its shared views');
     await setMember(w.ctx, person(SARA), board.id, ADA, 'member');
-    expect(() => saveView(w.ctx, person(ADA), board.id, { ...view, id: team?.id, name: 'Hidden' })).toThrow(
-      'Only its maker or a board owner',
-    );
+    expect(() => {
+      saveView(w.ctx, person(ADA), board.id, { ...view, id: team?.id, name: 'Hidden' });
+    }).toThrow('Only its maker or a board owner');
     saveView(w.ctx, person(ADA), board.id, { ...view, id: team?.id, name: 'Team', shared: true, sort: 'updated' });
     expect(w.ctx.boards.views(board.id, SARA).map((v) => [v.name, v.sort])).toEqual([['Team', 'updated']]);
     deleteView(w.ctx, person(SARA), board.id, team?.id ?? ''); // a board owner removes a shared one
@@ -313,9 +320,9 @@ describe('labels, projects, views and settings', () => {
   test('pipeline settings keep what was not given and only owners change them', async () => {
     const w = world();
     const board = await teamBoard(w);
-    const set = setPipeline(w.ctx, person(SARA), board.id, { merge: 'never', wip: 2, plans: undefined });
+    const set = await setPipeline(w.ctx, person(SARA), board.id, { merge: 'never', wip: 2, plans: undefined });
     expect(set).toMatchObject({ on: true, start: 'auto', plans: 'risky', merge: 'never', wip: 2, rounds: 3 });
-    expect(() => setPipeline(w.ctx, person(OMAR), board.id, { on: false })).toThrow('Only the board’s owners');
+    await refused(setPipeline(w.ctx, person(OMAR), board.id, { on: false }), 'Only the board’s owners');
   });
 });
 
@@ -356,7 +363,7 @@ describe('a board as its viewer sees it', () => {
       { agent: 'sara', folder: 'web', github: 'acme/web' },
     ]);
     expect(shown.repoFolder).toBe('');
-    setPipeline(w.ctx, person(SARA), board.id, { repo: 'Acme/Web' });
+    await setPipeline(w.ctx, person(SARA), board.id, { repo: 'Acme/Web' });
     expect((await boardView(w.ctx, person(SARA), board.id)).repoFolder).toBe('web');
     expect((await boardView(w.ctx, person(OMAR), board.id)).repos).toEqual([]); // a member sets no repository
   });

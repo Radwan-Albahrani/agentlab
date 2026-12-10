@@ -4,8 +4,8 @@ import { canHalt, canMove, RESUME_TO_OF, RUNNING, type Stage } from '@agentlab/c
 import type { toDocket } from '@agentlab/core/docket-link';
 import type { z } from 'zod';
 import { DocketError, type Ctx } from '@/entry/docket/ctx.ts';
-import { ownerOf } from '@/features/boards/index.ts';
-import { log } from '@/features/issues/index.ts';
+import { ownerOf } from '@/entry/docket/legacy/boards.ts';
+import { log } from '@/entry/docket/legacy/issues.ts';
 import type { RunHalt } from '@/features/runs/view.schema.ts';
 import { runOf } from './current.ts';
 import { boardRow, follow, fresh } from './follow.ts';

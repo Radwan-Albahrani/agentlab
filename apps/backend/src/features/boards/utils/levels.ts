@@ -1,6 +1,6 @@
 // What a board role lets someone do with its issues, and what two limits together allow.
 import { roleAtLeast, type BoardRole } from '@agentlab/core/docket-model';
-import type { Level } from '@/features/boards/types.ts';
+import type { Level } from './types.ts';
 
 // What a role may do: a member works, anyone else reads.
 export function cap(role: BoardRole | undefined): Level | undefined {
