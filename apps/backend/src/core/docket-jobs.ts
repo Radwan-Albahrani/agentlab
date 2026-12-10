@@ -69,7 +69,15 @@ export class DocketJobs extends Context.Service<DocketJobs, DocketJobsApi>()('ag
         return answer;
       });
     return {
-      ...api,
+      linearImport: (board, person) => api.linearImport(board, person),
+      linearRepair: (board) => api.linearRepair(board),
+      ofIssue: (issue) => api.ofIssue(issue),
+      list: (state) => api.list(state),
+      find: (id) => api.find(id),
+      retry: (id) => api.retry(id),
+      dismiss: (id) => api.dismiss(id),
+      failedFor: (agents) => api.failedFor(agents),
+      cancelFor: (board, issues, by) => api.cancelFor(board, issues, by),
       dispatch: (d) => later(api.dispatch(d), undefined),
       notify: (d) => later(api.notify(d), undefined),
       mergeOk: (runId, by, delayMs) => later(api.mergeOk(runId, by, delayMs), undefined),

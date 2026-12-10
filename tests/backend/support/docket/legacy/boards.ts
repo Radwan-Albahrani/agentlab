@@ -1,8 +1,15 @@
 // The boards feature's old functions as the parts that are not on Effect yet (and the tests) call them.
 import type { BoardKind, BoardRole } from '@agentlab/core/docket-model';
-import type { Ctx } from '@/entry/docket/ctx.ts';
-import type { BoardRow, Level, PersonWho, PipelineSettings, StatusInput, Who } from '@/features/boards/index.ts';
-import type { IssueRow } from '@/features/issues/index.ts';
+import type {
+  BoardRow,
+  Level,
+  PersonWho,
+  PipelineSettings,
+  StatusInput,
+  Who,
+} from '#backend/src/features/boards/index.ts';
+import type { IssueRow } from '#backend/src/features/issues/index.ts';
+import type { Ctx } from '#tests/backend/support/docket/ctx.ts';
 import { go, goAsync } from './run.ts';
 
 export const ownerOf = (ctx: Ctx, agent: string) => go(ctx.services.boardsAccess.ownerOf(agent));

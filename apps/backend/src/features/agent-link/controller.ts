@@ -8,8 +8,8 @@ import { BoardsAccessService } from '@/features/boards/index.ts';
 import { CompanionsViewService } from '@/features/companions/index.ts';
 import { DocketMcpService } from '@/features/docket-mcp/index.ts';
 import { IssuesEditService } from '@/features/issues/index.ts';
-import { MentionsViewService } from '@/features/mentions/index.ts';
-import { AgentLinkRunsService } from './runs.service.ts';
+import { MentionsReportService } from '@/features/mentions/index.ts';
+import { RunsReportService } from '@/features/runs/index.ts';
 import { callErrorOf } from './utils/refusal.ts';
 
 export class AgentLinkController extends Context.Service<
@@ -21,8 +21,8 @@ export class AgentLinkController extends Context.Service<
     const companions = yield* CompanionsViewService;
     const edit = yield* IssuesEditService;
     const mcp = yield* DocketMcpService;
-    const mentions = yield* MentionsViewService;
-    const runs = yield* AgentLinkRunsService;
+    const mentions = yield* MentionsReportService;
+    const runs = yield* RunsReportService;
     // a refusal as the status the agent's call fails with, any other failure as it came
     const refusing = <A>(work: Effect.Effect<A, unknown>): Promise<A> =>
       Effect.runPromise(Effect.mapError(work, callErrorOf));
@@ -82,5 +82,5 @@ export class AgentLinkController extends Context.Service<
     };
   }),
 }) {
-  static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(AgentLinkRunsService.layer));
+  static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(RunsReportService.layer));
 }

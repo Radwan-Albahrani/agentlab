@@ -9,8 +9,8 @@ import {
   setLabels,
   setPipeline,
   setProjects,
-} from '#backend/src/entry/docket/legacy/boards.ts';
-import { comment } from '#backend/src/entry/docket/legacy/comments.ts';
+} from '#tests/backend/support/docket/legacy/boards.ts';
+import { comment } from '#tests/backend/support/docket/legacy/comments.ts';
 import {
   createIssue,
   historyOf,
@@ -18,7 +18,7 @@ import {
   moveIssue,
   moveIssues,
   saveLink,
-} from '#backend/src/entry/docket/legacy/issues.ts';
+} from '#tests/backend/support/docket/legacy/issues.ts';
 import { OMAR, SARA, person, refused, teamBoard } from '#tests/backend/support/docket/helpers.ts';
 import { boardOf, push, setKey, setup } from '#tests/backend/support/docket/linear-fake.ts';
 

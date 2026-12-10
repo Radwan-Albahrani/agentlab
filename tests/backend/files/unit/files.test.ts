@@ -9,9 +9,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { Database } from '#backend/src/core/database.ts';
-import { buildApp } from '#backend/src/entry/docket.ts';
-import { createBoard, setMember } from '#backend/src/entry/docket/legacy/boards.ts';
-import { createIssue, linksOf, saveLink } from '#backend/src/entry/docket/legacy/issues.ts';
+import { createBoard, setMember } from '#tests/backend/support/docket/legacy/boards.ts';
+import { createIssue, linksOf, saveLink } from '#tests/backend/support/docket/legacy/issues.ts';
 import {
   CACHE_MAX,
   FilesConfig,
@@ -87,7 +86,7 @@ class FakeHost {
 }
 
 function app(w: World): FastifyInstance {
-  return buildApp(w.ctx, { trust: () => ({ key: KEY, publishedOwner: '', allowNone: false }) });
+  return w.app({ trust: () => ({ key: KEY, publishedOwner: '', allowNone: false }) });
 }
 
 async function send(a: FastifyInstance, email: string, query: string, bytes: Uint8Array, type = 'image/png') {

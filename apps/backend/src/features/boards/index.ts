@@ -20,6 +20,7 @@ export { BoardsEditService, type ViewInput } from './edit.service.ts';
 export { BoardForbidden, BoardNotFound, BoardRefused, StatusMissing } from './errors.ts';
 export { BoardsGoneService } from './gone.service.ts';
 export { BoardsIssuesService } from './issues.service.ts';
+export { BoardsMentionsService } from './mentions.service.ts';
 export { BoardsNoticesService } from './notices.service.ts';
 export { BoardsPeopleService } from './people.service.ts';
 export { BoardsRunsService } from './runs.service.ts';

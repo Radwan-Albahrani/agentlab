@@ -11,14 +11,13 @@ import type { FastifyInstance } from 'fastify';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildApp, readEnv, trustOf } from '#backend/src/entry/docket.ts';
-import { createBoard, setGrant, setPipeline } from '#backend/src/entry/docket/legacy/boards.ts';
-import { createIssue, moveIssue, saveLink } from '#backend/src/entry/docket/legacy/issues.ts';
+import { readEnv, trustOf } from '#backend/src/entry/docket.ts';
+import { createBoard, setGrant, setPipeline } from '#tests/backend/support/docket/legacy/boards.ts';
+import { createIssue, moveIssue, saveLink } from '#tests/backend/support/docket/legacy/issues.ts';
 import { FilesConfig } from '#backend/src/features/files/index.ts';
 import { issues } from '#backend/src/features/issues/index.ts';
 import { LinearClient, LinearKeysService, type LinearApi } from '#backend/src/features/linear/index.ts';
-import { runOf } from '#backend/src/features/runs/index.ts';
-import { report } from '#tests/backend/support/docket/runs.ts';
+import { report, runOf } from '#tests/backend/support/docket/runs.ts';
 import { down } from '#tests/backend/support/docket/linear-fake.ts';
 import { ADA, OMAR, SARA, person, teamBoard, world, type World } from '#tests/backend/support/docket/helpers.ts';
 import { clusterOf } from '#tests/backend/support/docket/memory.ts';
@@ -31,7 +30,7 @@ afterAll(() => {
 });
 
 function app(w: World): FastifyInstance {
-  return buildApp(w.ctx, { trust: () => ({ key: KEY, publishedOwner: '', allowNone: false }) });
+  return w.app({ trust: () => ({ key: KEY, publishedOwner: '', allowNone: false }) });
 }
 
 function as(email: string): Record<string, string> {
@@ -65,8 +64,7 @@ describe('who is asking', () => {
   test("a published port's person, with no sign-in, only on the listener for it: never on the one agents reach", async () => {
     const w = world();
     const env = { ...readEnv({ DOCKET_PUBLISHED_OWNER: SARA }), allowNone: false };
-    const listener = (published: boolean): FastifyInstance =>
-      buildApp(w.ctx, { trust: () => trustOf(env, KEY, published) });
+    const listener = (published: boolean): FastifyInstance => w.app({ trust: () => trustOf(env, KEY, published) });
     // a companion on an agent's network, with no headers
     expect((await get(listener(false), '/api/docket/boards', {})).status).toBe(401);
     const create = { board: 'ENG', title: 'As the owner' };

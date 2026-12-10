@@ -20,8 +20,8 @@ import {
   setPipeline,
   setProjects,
   setStatuses,
-} from '#backend/src/entry/docket/legacy/boards.ts';
-import { boardView, createIssue, dropAgentsOf } from '#backend/src/entry/docket/legacy/issues.ts';
+} from '#tests/backend/support/docket/legacy/boards.ts';
+import { boardView, createIssue, dropAgentsOf } from '#tests/backend/support/docket/legacy/issues.ts';
 import { statusProblem, tidyStatuses, type StatusInput } from '#backend/src/features/boards/index.ts';
 import { history } from '#backend/src/features/issues/index.ts';
 import { ADA, OMAR, SARA, agentWho, person, refused, teamBoard, world } from '#tests/backend/support/docket/helpers.ts';

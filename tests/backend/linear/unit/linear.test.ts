@@ -7,7 +7,7 @@ import { eq } from 'drizzle-orm';
 import { Effect } from 'effect';
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
-import { setGrant } from '#backend/src/entry/docket/legacy/boards.ts';
+import { setGrant } from '#tests/backend/support/docket/legacy/boards.ts';
 import type { StatusRow } from '#backend/src/features/boards/index.ts';
 import {
   comment,
@@ -16,8 +16,8 @@ import {
   editComment,
   resolveThread,
   shareComment,
-} from '#backend/src/entry/docket/legacy/comments.ts';
-import { createIssue, editIssue, historyOf, saveLink } from '#backend/src/entry/docket/legacy/issues.ts';
+} from '#tests/backend/support/docket/legacy/comments.ts';
+import { createIssue, editIssue, historyOf, saveLink } from '#tests/backend/support/docket/legacy/issues.ts';
 import { issues } from '#backend/src/features/issues/index.ts';
 import { LinearUnreachable } from '#backend/src/features/linear/index.ts';
 import type { LinearCommentRow } from '#backend/src/features/linear/utils/types.ts';

@@ -1,8 +1,8 @@
 // The comments feature's old functions as the parts that are not on Effect yet (and the tests) call them.
-import type { Ctx } from '@/entry/docket/ctx.ts';
-import type { BoardRow, PersonWho, Who } from '@/features/boards/index.ts';
-import type { CommentAuthor, CommentOptions, CommentRow } from '@/features/comments/index.ts';
-import type { IssueRow } from '@/features/issues/index.ts';
+import type { BoardRow, PersonWho, Who } from '#backend/src/features/boards/index.ts';
+import type { CommentAuthor, CommentOptions, CommentRow } from '#backend/src/features/comments/index.ts';
+import type { IssueRow } from '#backend/src/features/issues/index.ts';
+import type { Ctx } from '#tests/backend/support/docket/ctx.ts';
 import { go, goAsync } from './run.ts';
 
 export const comment = (ctx: Ctx, who: Who, ref: string, body: string, parent = '', id?: string) =>

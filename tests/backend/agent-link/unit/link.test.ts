@@ -18,7 +18,6 @@ import {
   linkMachine,
   type LinksApi,
 } from '#backend/src/features/agent-link/index.ts';
-import { callAgent } from '#backend/src/entry/docket.ts';
 import type { DispatchData } from '#backend/src/core/utils/docket-jobs.ts';
 import { world } from '#tests/backend/support/docket/helpers.ts';
 
@@ -182,7 +181,9 @@ describe('the link', () => {
     expect(await Effect.runPromise(Effect.flip(links.clientOf('sara')))).toBeInstanceOf(AgentUnreachable);
     // a job's call to it fails with status 0, which its job tries again
     const call = { call: 'stopRun', agent: 'sara', input: { runId: 'r1', by: 'person:sara@example.com' } };
-    const error: unknown = await callAgent(w.ctx, links, call as unknown as DispatchData).catch((e: unknown) => e);
+    const error: unknown = await Effect.runPromise(
+      Effect.flip(w.ctx.services.agentLinkCalls.send(call as unknown as DispatchData)),
+    );
     expect(error).toBeInstanceOf(CallError);
     expect((error as CallError).status).toBe(0);
   });

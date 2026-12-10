@@ -41,9 +41,8 @@ import {
   type NotifyData,
 } from './utils/docket-jobs.ts';
 
-// The queue as the parts of the service that are not on Effect yet see it (a recorder in tests): DocketJobs is the
-// Effect form every converted part works with. It goes with the last part that works through the Ctx.
-export interface Jobs {
+// The queue's own calls to BullMQ; DocketJobs is what the service's features work with.
+interface Jobs {
   dispatch(data: DispatchData): Promise<void>;
   notify(data: NotifyData): Promise<void>;
   mergeOk(runId: string, by: string, delayMs: number): Promise<void>;
@@ -64,7 +63,7 @@ export interface Jobs {
 }
 
 // The queue's jobs as Effects that fail with a QueueError: each call to BullMQ is made inside Effect.tryPromise.
-export function effectJobs(jobs: Jobs, queue = DOCKET): DocketJobsApi {
+function effectJobs(jobs: Jobs, queue = DOCKET): DocketJobsApi {
   const attempt = <A>(call: () => Promise<A>): Effect.Effect<A, QueueError> =>
     Effect.tryPromise({ try: call, catch: (cause) => new QueueError({ queue, cause }) });
   return {
@@ -273,7 +272,7 @@ function bullJobs(queue: Queue, now: () => number): Jobs {
 export interface Workers {
   call: (d: DispatchData) => Promise<void>; // over the agent's live link
   unreached: (d: DispatchData, reason: string) => Promise<void>; // its last try failed
-  missed: (d: DispatchData, why: string) => void; // a try failed, and it is tried again
+  missed: (d: DispatchData, why: string) => Promise<void>; // a try failed, and it is tried again
   mergeOk: (runId: string, by: string) => Promise<void>;
   notify: (d: NotifyData) => Promise<void>;
   linearSync: (board: string) => Promise<void>;
@@ -285,7 +284,7 @@ export interface Workers {
   ) => Promise<void>;
   linearRepair: (board: string, progress: (done: number, total: number) => Promise<void>) => Promise<void>;
   linearResync: (board: string) => Promise<void>;
-  runStuck: (runId: string) => void;
+  runStuck: (runId: string) => Promise<void>;
 }
 
 // A call the agent refused for a reason no retry changes (it doesn't know the run, the input broke the contract).
@@ -319,7 +318,7 @@ function startWorker(connection: ConnectionOptions, ctx: { log: Logger; db: Db }
               ctx.log.error(`showing the failed ${data.call} on its issue failed:`, e);
             });
           } else {
-            w.missed(data, why);
+            await w.missed(data, why);
           }
           throw out;
         }
@@ -340,10 +339,7 @@ function startWorker(connection: ConnectionOptions, ctx: { log: Logger; db: Db }
         w.linearRepair(data.board, (done, total) => job.updateProgress({ done, total })),
       ),
       handle(linearResync, async (data) => w.linearResync(data.board)),
-      handle(runStuck, (data) => {
-        w.runStuck(data.runId);
-        return Promise.resolve();
-      }),
+      handle(runStuck, async (data) => w.runStuck(data.runId)),
     ],
     connection,
     { concurrency: 8 },
@@ -377,8 +373,6 @@ async function promoteFor(queue: Queue, agent: string): Promise<void> {
 export interface DocketQueueApi {
   readonly queue: Queue;
   readonly jobs: DocketJobsApi;
-  // the same jobs as plain calls, for the parts that are not on Effect yet
-  readonly promised: Jobs;
   // an agent's link is live again: its calls waiting for their next try go now
   readonly promote: (agent: string) => Effect.Effect<void, QueueError>;
   // the jobs a restart stopped, back in line (their ids)
@@ -398,11 +392,9 @@ export class DocketQueue extends Context.Service<DocketQueue, DocketQueueApi>()(
       const db = yield* Database;
       const queue = yield* Effect.acquireRelease(openQueue(DOCKET, connection), (q) => Effect.promise(() => q.close()));
       const failing = (cause: unknown) => new QueueError({ queue: DOCKET, cause });
-      const promised = bullJobs(queue, now);
       return {
         queue,
-        jobs: effectJobs(promised),
-        promised,
+        jobs: effectJobs(bullJobs(queue, now)),
         promote: (agent) => Effect.tryPromise({ try: () => promoteFor(queue, agent), catch: failing }),
         recover: Effect.tryPromise({ try: () => recoverStalled(queue), catch: failing }),
         work: (workers) =>

@@ -2,8 +2,7 @@
 import type { Actor, Assignee, MoveCause } from '@agentlab/core/docket-model';
 import type { toDocket } from '@agentlab/core/docket-link';
 import type { z } from 'zod';
-import type { Ctx } from '@/entry/docket/ctx.ts';
-import type { BoardRow, PersonWho, StatusRow, Who } from '@/features/boards/index.ts';
+import type { BoardRow, PersonWho, StatusRow, Who } from '#backend/src/features/boards/index.ts';
 import type {
   BulkValues,
   Fields,
@@ -14,7 +13,8 @@ import type {
   NewIssue,
   Push,
   ToolEntry,
-} from '@/features/issues/index.ts';
+} from '#backend/src/features/issues/index.ts';
+import type { Ctx } from '#tests/backend/support/docket/ctx.ts';
 import { go, goAsync } from './run.ts';
 
 type Split = z.output<(typeof toDocket)['split']['input']>;

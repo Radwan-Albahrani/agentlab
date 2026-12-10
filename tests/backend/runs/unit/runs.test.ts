@@ -5,8 +5,8 @@ import { QUEUED_STUCK_MS, type Halt, type Stage } from '@agentlab/core/docket-mo
 import { toDocket } from '@agentlab/core/docket-link';
 import { Effect } from 'effect';
 import { docketInbox as inbox, docketNeeds as needs } from '#tests/backend/support/docket/inbox.ts';
-import { setGrant, setPipeline, setProjects } from '#backend/src/entry/docket/legacy/boards.ts';
-import { comment } from '#backend/src/entry/docket/legacy/comments.ts';
+import { setGrant, setPipeline, setProjects } from '#tests/backend/support/docket/legacy/boards.ts';
+import { comment } from '#tests/backend/support/docket/legacy/comments.ts';
 import {
   addLink,
   archiveIssue,
@@ -15,9 +15,8 @@ import {
   editIssue,
   historyOf,
   moveIssue,
-} from '#backend/src/entry/docket/legacy/issues.ts';
+} from '#tests/backend/support/docket/legacy/issues.ts';
 import { sameWords } from '#backend/src/features/issues/index.ts';
-import { resumesOf, runOf } from '#backend/src/features/runs/index.ts';
 import {
   callMissed,
   decide,
@@ -25,6 +24,8 @@ import {
   mergeOkRan,
   report,
   resume,
+  resumesOf,
+  runOf,
   scheduleStuck,
   start,
   stop,

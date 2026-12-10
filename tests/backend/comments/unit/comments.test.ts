@@ -10,8 +10,8 @@ import {
   markNotice,
   readInbox,
 } from '#tests/backend/support/docket/inbox.ts';
-import { DocketError } from '#backend/src/entry/docket/ctx.ts';
-import { setGrant, setMember } from '#backend/src/entry/docket/legacy/boards.ts';
+import { DocketError } from '#tests/backend/support/docket/legacy/run.ts';
+import { setGrant, setMember } from '#tests/backend/support/docket/legacy/boards.ts';
 import {
   comment,
   commentsOf,
@@ -19,9 +19,9 @@ import {
   editComment,
   react,
   resolveThread,
-} from '#backend/src/entry/docket/legacy/comments.ts';
-import { createIssue, moveIssue } from '#backend/src/entry/docket/legacy/issues.ts';
-import { mentionReport, mentionsOf } from '#backend/src/entry/docket/legacy/mentions.ts';
+} from '#tests/backend/support/docket/legacy/comments.ts';
+import { createIssue, moveIssue } from '#tests/backend/support/docket/legacy/issues.ts';
+import { mentionReport, mentionsOf } from '#tests/backend/support/docket/legacy/mentions.ts';
 import { retrying, unreached } from '#tests/backend/support/docket/calls.ts';
 import { ADA, OMAR, SARA, agentWho, person, refused, teamBoard, world } from '#tests/backend/support/docket/helpers.ts';
 

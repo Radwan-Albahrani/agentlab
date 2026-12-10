@@ -11,8 +11,14 @@ import {
   catalogue,
   type DocketMcpApi,
 } from '#backend/src/features/docket-mcp/index.ts';
-import { setGrant, setLabels, setMember, setPipeline, setProjects } from '#backend/src/entry/docket/legacy/boards.ts';
-import { comment, react } from '#backend/src/entry/docket/legacy/comments.ts';
+import {
+  setGrant,
+  setLabels,
+  setMember,
+  setPipeline,
+  setProjects,
+} from '#tests/backend/support/docket/legacy/boards.ts';
+import { comment, react } from '#tests/backend/support/docket/legacy/comments.ts';
 import {
   addLink,
   createIssue,
@@ -20,9 +26,9 @@ import {
   historyOf,
   moveIssue,
   relate,
-} from '#backend/src/entry/docket/legacy/issues.ts';
+} from '#tests/backend/support/docket/legacy/issues.ts';
 import type { BoardRow } from '#backend/src/features/boards/index.ts';
-import { runOf } from '#backend/src/features/runs/index.ts';
+import { runOf } from '#tests/backend/support/docket/runs.ts';
 import { connected, boardOf } from '#tests/backend/support/docket/linear-fake.ts';
 import { OMAR, SARA, agentWho, person, teamBoard, world, type World } from '#tests/backend/support/docket/helpers.ts';
 

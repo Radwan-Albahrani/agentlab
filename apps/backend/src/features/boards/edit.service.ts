@@ -14,6 +14,7 @@ import { oneLine } from '@agentlab/core/text-rules';
 import { BoardsAccessService } from './access.service.ts';
 import { BoardForbidden, BoardNotFound, BoardRefused } from './errors.ts';
 import { BoardsGoneService } from './gone.service.ts';
+import { BoardsMentionsService } from './mentions.service.ts';
 import { BoardsIssuesService } from './issues.service.ts';
 import { BoardsNoticesService } from './notices.service.ts';
 import { BoardsPeopleService } from './people.service.ts';
@@ -109,6 +110,7 @@ export class BoardsEditService extends Context.Service<
     const issuesAbove = yield* BoardsIssuesService;
     const runsAbove = yield* BoardsRunsService;
     const noticesAbove = yield* BoardsNoticesService;
+    const mentionsAbove = yield* BoardsMentionsService;
     const goneAbove = yield* BoardsGoneService;
     const tx = yield* Transaction;
     const repo = yield* BoardsRepository;
@@ -212,7 +214,7 @@ export class BoardsEditService extends Context.Service<
           yield* tx.atomic(
             Effect.gen(function* drop() {
               // mention runs and relations have no foreign key yet; everything else goes with the board by cascade
-              yield* goneAbove.dropMentions(board.id);
+              yield* mentionsAbove.dropOfBoard(board.id);
               yield* issuesAbove.dropRelations(board.id);
               yield* repo.remove(board.id);
             }),

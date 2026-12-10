@@ -3,9 +3,10 @@
 import { expect } from 'bun:test';
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import { logger } from '@agentlab/platform/log';
-import { DocketCtx, type Ctx } from '#backend/src/entry/docket/ctx.ts';
-import type { Docket, Edge } from '#backend/src/entry/docket.ts';
-import { createBoard, setMember } from '#backend/src/entry/docket/legacy/boards.ts';
+import { buildApp, type Docket, type Edge } from '#backend/src/entry/docket.ts';
+import type { FastifyInstance } from 'fastify';
+import { ctxOf, type Ctx } from './ctx.ts';
+import { createBoard, setMember } from './legacy/boards.ts';
 import { AgentLinkController, type LinkOptions } from '#backend/src/features/agent-link/index.ts';
 import {
   DEFAULT_PIPELINE,
@@ -28,6 +29,8 @@ export interface World {
   services: Context.Context<Docket>;
   // runs an Effect over the services this world holds
   run: <A, E>(work: Effect.Effect<A, E, Docket>) => Promise<A>;
+  // the service's HTTP app over these services
+  app: (...args: Parameters<typeof buildApp>) => FastifyInstance;
   jobs: RecordedJobs;
   clock: { now: number };
   tick: (ms?: number) => number;
@@ -40,21 +43,18 @@ export function world(cluster: ClusterJson = clusterOf(), edge?: Layer.Layer<Edg
   const clock = { now: 1_780_000_000_000 };
   const jobs = new RecordedJobs();
   const holder = { value: cluster };
-  const services = servicesFor(
-    {
-      db: openDb(''),
-      now: () => clock.now,
-      cluster: () => holder.value,
-      jobs,
-      log: logger('docket-test'),
-    },
-    edge,
-    link,
-  );
+  const base = {
+    db: openDb(''),
+    now: () => clock.now,
+    cluster: () => holder.value,
+    log: logger('docket-test'),
+  };
+  const services = servicesFor(base, jobs, edge, link);
   return {
-    ctx: Context.get(services, DocketCtx),
+    ctx: ctxOf(base, services),
     services,
     run: (work) => Effect.runPromise(Effect.provideContext(work, services)),
+    app: (...args) => Effect.runSync(Effect.provideContext(buildApp(...args), services)),
     jobs,
     clock,
     cluster: holder,

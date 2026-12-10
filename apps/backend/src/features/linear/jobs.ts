@@ -13,6 +13,8 @@ export interface LinearJobsApi {
   readonly import: (board: string, last: boolean, progress: Progress) => Effect.Effect<void, LinearFailure>;
   readonly repair: (board: string, progress: Progress) => Effect.Effect<void, LinearFailure>;
   readonly resync: (board: string) => Effect.Effect<void>;
+  // after a start: every board with sync on is scheduled again, and each board not repaired yet is
+  readonly start: Effect.Effect<void>;
 }
 
 export class LinearJobs extends Context.Service<LinearJobs, LinearJobsApi>()('agentlab/linear/LinearJobs') {
@@ -29,6 +31,10 @@ export class LinearJobs extends Context.Service<LinearJobs, LinearJobsApi>()('ag
           // its sync may have been turned off meanwhile
           if ((yield* linear.syncedBoards()).includes(board)) yield* Effect.orDie(jobs.linearRepair(board));
         }),
+      start: Effect.gen(function* start() {
+        for (const board of yield* linear.syncedBoards()) yield* Effect.orDie(jobs.linearSchedule(board, true));
+        for (const board of yield* linear.unrepairedBoards()) yield* Effect.orDie(jobs.linearRepair(board));
+      }),
     } satisfies LinearJobs['Service'];
   });
 

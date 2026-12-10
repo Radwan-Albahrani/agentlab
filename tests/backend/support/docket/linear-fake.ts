@@ -8,9 +8,6 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DocketBase } from '#backend/src/core/docket-base.ts';
-import type { Ctx } from '#backend/src/entry/docket/ctx.ts';
-import { goAsync } from '#backend/src/entry/docket/legacy/run.ts';
-import { Outside } from '#backend/src/entry/docket/outside.ts';
 import {
   BoardsAccessService,
   BoardsEditService,
@@ -37,7 +34,9 @@ import {
 import { LinearLedgerService } from '#backend/src/features/linear/ledger.service.ts';
 import { linearTrouble } from '#backend/src/features/linear/utils/linear-parse.ts';
 import type { Progress } from '#backend/src/features/linear/utils/types.ts';
+import type { Ctx } from './ctx.ts';
 import { SARA, person, teamBoard, world, type World } from './helpers.ts';
+import { goAsync } from './legacy/run.ts';
 
 export const TEAM: LinearTeam = { id: 'team-1', key: 'LIN', name: 'Linear team' };
 export const STATES: LinearStateRow[] = [
@@ -305,7 +304,6 @@ function promised<S extends object>(service: S): Promised<S> {
 const worldServices = (ctx: Ctx) =>
   Layer.mergeAll(
     Layer.succeed(DocketBase, ctx),
-    Outside.layer(() => ctx),
     Layer.succeed(BoardsService, ctx.services.boards),
     Layer.succeed(BoardsAccessService, ctx.services.boardsAccess),
     Layer.succeed(BoardsEditService, ctx.services.boardsEdit),

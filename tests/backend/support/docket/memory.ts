@@ -1,17 +1,17 @@
 // What a Docket outside its deployment runs on, for the tests and the browser suite's throwaway service: a cluster of
 // people and their agents, and a queue that records what would be queued.
 import type { ClusterJson } from '@agentlab/platform/cluster';
+import type { QueueError } from '@agentlab/platform/io/errors';
 import type { JobView } from '@agentlab/core/jobs';
-import { Context, Effect, Layer } from 'effect';
+import { Effect, Layer } from 'effect';
 import type { LinkOptions } from '#backend/src/features/agent-link/index.ts';
-import type { JobInfo } from '#backend/src/core/docket-jobs.ts';
-import type { Jobs } from '#backend/src/core/docket-queue.ts';
+import type { Base } from '#backend/src/core/base.ts';
+import type { DocketJobsApi, JobInfo } from '#backend/src/core/docket-jobs.ts';
 import type { DispatchData, NotifyData } from '#backend/src/core/utils/docket-jobs.ts';
 import { docketOf, type Edge } from '#backend/src/entry/docket.ts';
-import type { DocketBaseApi } from '#backend/src/core/docket-base.ts';
-import { DocketCtx, type Ctx } from '#backend/src/entry/docket/ctx.ts';
 import { FilesConfig } from '#backend/src/features/files/index.ts';
 import { LinearClient, LinearKeysService, type LinearApi } from '#backend/src/features/linear/index.ts';
+import { ctxOf, type Ctx } from './ctx.ts';
 
 // A Linear nobody set up: any call to it is a test's mistake.
 const unplugged = new Proxy({} as LinearApi, {
@@ -28,13 +28,14 @@ export const bareEdge = (files = FilesConfig.layer('/nonexistent/docket-files'))
   );
 
 // Everything the service's layer holds over `base`, built as main builds it; `link`: how its links dial.
-export function servicesFor(base: DocketBaseApi, edge: Layer.Layer<Edge> = bareEdge(), link?: LinkOptions) {
-  return Effect.runSync(Effect.scoped(Layer.build(docketOf(base, edge, link))));
+export function servicesFor(base: Base, jobs: DocketJobsApi, edge: Layer.Layer<Edge> = bareEdge(), link?: LinkOptions) {
+  const settings = { link: link ?? { secrets: '' }, hub: 'http://hub.example.com:8081' };
+  return Effect.runSync(Effect.scoped(Layer.build(docketOf(base, jobs, edge, settings))));
 }
 
 // The service's Ctx over `base`.
-export function contextFor(base: DocketBaseApi, edge: Layer.Layer<Edge> = bareEdge()): Ctx {
-  return Context.get(servicesFor(base, edge), DocketCtx);
+export function contextFor(base: Base, jobs: DocketJobsApi, edge: Layer.Layer<Edge> = bareEdge()): Ctx {
+  return ctxOf(base, servicesFor(base, jobs, edge));
 }
 
 function agent(id: string, owner: string): ClusterJson['agents'][number] {
@@ -119,8 +120,10 @@ export function clusterOf(
   };
 }
 
+type Queued<A> = Effect.Effect<A, QueueError>;
+
 // What the service queued, in order; mergeOk jobs wait in `merges` until `runMerges` or an undo.
-export class RecordedJobs implements Jobs {
+export class RecordedJobs implements DocketJobsApi {
   readonly dispatched: DispatchData[] = [];
   readonly notified: NotifyData[] = [];
   readonly merges = new Map<string, { by: string; delayMs: number }>();
@@ -133,66 +136,82 @@ export class RecordedJobs implements Jobs {
   readonly retried: string[] = [];
   readonly cancelled: { board: string; issues: string[]; by: string }[] = [];
 
-  dispatch(data: DispatchData): Promise<void> {
-    this.dispatched.push(data);
-    return Promise.resolve();
+  dispatch(data: DispatchData): Queued<void> {
+    return Effect.sync(() => {
+      this.dispatched.push(data);
+    });
   }
-  notify(data: NotifyData): Promise<void> {
-    this.notified.push(data);
-    return Promise.resolve();
+  notify(data: NotifyData): Queued<void> {
+    return Effect.sync(() => {
+      this.notified.push(data);
+    });
   }
-  mergeOk(runId: string, by: string, delayMs: number): Promise<void> {
-    this.merges.set(runId, { by, delayMs });
-    return Promise.resolve();
+  mergeOk(runId: string, by: string, delayMs: number): Queued<void> {
+    return Effect.sync(() => {
+      this.merges.set(runId, { by, delayMs });
+    });
   }
-  undoMerge(runId: string): Promise<boolean> {
-    return Promise.resolve(this.merges.delete(runId));
+  undoMerge(runId: string): Queued<boolean> {
+    return Effect.sync(() => this.merges.delete(runId));
   }
-  linearPush(board: string, issue: string): Promise<void> {
-    this.pushed.push({ board, issue });
-    return Promise.resolve();
+  linearPush(board: string, issue: string): Queued<void> {
+    return Effect.sync(() => {
+      this.pushed.push({ board, issue });
+    });
   }
-  linearSchedule(board: string, on: boolean): Promise<void> {
-    this.scheduled.set(board, on);
-    return Promise.resolve();
+  linearSchedule(board: string, on: boolean): Queued<void> {
+    return Effect.sync(() => {
+      this.scheduled.set(board, on);
+    });
   }
-  linearImport(board: string, person: string): Promise<string> {
-    this.imports.push({ board, person });
-    return Promise.resolve(`import-${board}`);
+  linearImport(board: string, person: string): Queued<string> {
+    return Effect.sync(() => {
+      this.imports.push({ board, person });
+      return `import-${board}`;
+    });
   }
-  linearRepair(board: string): Promise<string> {
-    this.repairs.push(board);
-    return Promise.resolve(`repair-${board}`);
+  linearRepair(board: string): Queued<string> {
+    return Effect.sync(() => {
+      this.repairs.push(board);
+      return `repair-${board}`;
+    });
   }
-  runStuck(runId: string, atMs: number): Promise<void> {
-    this.stuckChecks.push({ runId, atMs });
-    return Promise.resolve();
+  runStuck(runId: string, atMs: number): Queued<void> {
+    return Effect.sync(() => {
+      this.stuckChecks.push({ runId, atMs });
+    });
   }
-  ofIssue(issue: string): Promise<JobView[]> {
-    return Promise.resolve(this.failed.filter((j) => j.issue === issue).map((j) => j.view));
+  ofIssue(issue: string): Queued<JobView[]> {
+    return Effect.sync(() => this.failed.filter((j) => j.issue === issue).map((j) => j.view));
   }
-  list(state?: JobInfo['view']['state']): Promise<JobInfo[]> {
-    return Promise.resolve(this.failed.filter((j) => !state || j.view.state === state));
+  list(state?: JobInfo['view']['state']): Queued<JobInfo[]> {
+    return Effect.sync(() => this.failed.filter((j) => !state || j.view.state === state));
   }
-  find(id: string): Promise<JobInfo | undefined> {
-    return Promise.resolve(this.failed.find((j) => j.view.id === id));
+  find(id: string): Queued<JobInfo | undefined> {
+    return Effect.sync(() => this.failed.find((j) => j.view.id === id));
   }
-  retry(id: string): Promise<boolean> {
-    const known = this.failed.some((j) => j.view.id === id);
-    if (known) this.retried.push(id);
-    return Promise.resolve(known);
+  retry(id: string): Queued<boolean> {
+    return Effect.sync(() => {
+      const known = this.failed.some((j) => j.view.id === id);
+      if (known) this.retried.push(id);
+      return known;
+    });
   }
-  dismiss(id: string): Promise<boolean> {
-    const at = this.failed.findIndex((j) => j.view.id === id);
-    if (at >= 0) this.failed.splice(at, 1);
-    return Promise.resolve(at >= 0);
+  dismiss(id: string): Queued<boolean> {
+    return Effect.sync(() => {
+      const at = this.failed.findIndex((j) => j.view.id === id);
+      if (at >= 0) this.failed.splice(at, 1);
+      return at >= 0;
+    });
   }
-  failedFor(agents: string[]): Promise<JobInfo[]> {
-    return Promise.resolve(this.failed.filter((j) => agents.includes(j.agent)));
+  failedFor(agents: string[]): Queued<JobInfo[]> {
+    return Effect.sync(() => this.failed.filter((j) => agents.includes(j.agent)));
   }
-  cancelFor(board: string, issues: string[], by: string): Promise<number> {
-    this.cancelled.push({ board, issues: [...issues].sort(), by });
-    return Promise.resolve(0);
+  cancelFor(board: string, issues: string[], by: string): Queued<number> {
+    return Effect.sync(() => {
+      this.cancelled.push({ board, issues: [...issues].sort(), by });
+      return 0;
+    });
   }
 
   calls(call: DispatchData['call']): DispatchData[] {

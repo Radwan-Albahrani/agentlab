@@ -1,11 +1,11 @@
 // The runs' rules as the tests call them: each is the service's method on the world's context, run at once (a refusal
 // thrown as the DocketError it is on the wire).
-import type { Ctx } from '#backend/src/entry/docket/ctx.ts';
-import { go, goAsync } from '#backend/src/entry/docket/legacy/run.ts';
+import type { DispatchData } from '#backend/src/core/utils/docket-jobs.ts';
 import type { BoardRow, PersonWho } from '#backend/src/features/boards/index.ts';
 import type { IssueRow } from '#backend/src/features/issues/index.ts';
 import type { Report } from '#backend/src/features/runs/index.ts';
-import type { DispatchData } from '#backend/src/core/utils/docket-jobs.ts';
+import type { Ctx } from './ctx.ts';
+import { go, goAsync } from './legacy/run.ts';
 
 export type { Report };
 
@@ -42,3 +42,7 @@ export const scheduleStuck = (ctx: Ctx, runId: string) => ctx.services.runsRules
 export const stuckRan = (ctx: Ctx, runId: string): void => {
   go(ctx.services.runsRules.stuck.ran(runId));
 };
+
+export const runOf = (ctx: Ctx, issue: IssueRow) => go(ctx.services.runsRules.current.runOf(issue));
+
+export const resumesOf = (ctx: Ctx, agents: string[]) => go(ctx.services.runsRules.ask.resumesOf(agents));

@@ -5,8 +5,8 @@ import { NOTICES_SHOWN, NOTICES_SHOWN_DAYS, type docket } from '@agentlab/core/d
 import type { Output } from '@agentlab/core';
 import { isClosedType, RUNNING, stuckQueued, type Actor } from '@agentlab/core/docket-model';
 import { Context, Effect, Layer } from 'effect';
-import type { Jobs } from '@/core/docket-queue.ts';
 import { DocketBase } from '@/core/docket-base.ts';
+import { DocketJobs } from '@/core/docket-jobs.ts';
 import { BoardsAccessService, BoardsService, type BoardRow } from '@/features/boards/index.ts';
 import { identifier, IssuesService, keyOf, type IssueRow } from '@/features/issues/index.ts';
 import { RunsViewService } from '@/features/runs/index.ts';
@@ -32,9 +32,9 @@ export class InboxNoticesService extends Context.Service<
   {
     // their notices that count: an ask counts while its ask is open (answering it anywhere clears it)
     readonly unreadOf: (email: string) => Effect.Effect<number>;
-    // a notice for `person`, unless they did it themselves; the hub hears of it through a notify job, queued through
-    // `through` when a change in a transaction holds its jobs until the commit
-    readonly addNotice: (n: NewNoticeInput, through?: Jobs) => Effect.Effect<void>;
+    // a notice for `person`, unless they did it themselves; the hub hears of it through a notify job (held until the
+    // commit when a change in a transaction adds it)
+    readonly addNotice: (n: NewNoticeInput) => Effect.Effect<void>;
     readonly followers: (issue: string) => Effect.Effect<string[]>;
     // an issue moved into a done or canceled status (not from another of the same type): a status notice for each
     // follower who can still read it, never whoever moved it
@@ -44,7 +44,6 @@ export class InboxNoticesService extends Context.Service<
       from: { type: string } | undefined,
       to: { type: string },
       by: string,
-      through?: Jobs,
     ) => Effect.Effect<void>;
     readonly docketInbox: (email: string, limit?: number) => Effect.Effect<Output<typeof docket.inbox>>;
     // one of the person's notices read or unread again; false when it isn't theirs
@@ -58,7 +57,8 @@ export class InboxNoticesService extends Context.Service<
   }
 >()('agentlab/inbox/InboxNoticesService') {
   static readonly make = Effect.gen(function* make() {
-    const { now, jobs } = yield* DocketBase;
+    const { now } = yield* DocketBase;
+    const jobs = yield* DocketJobs;
     const repo = yield* InboxNoticesRepository;
     const access = yield* BoardsAccessService;
     const boards = yield* BoardsService;
@@ -77,7 +77,7 @@ export class InboxNoticesService extends Context.Service<
         for (const issue of asks) if (issue !== null && (yield* stillAsks(issue))) open++;
         return (yield* repo.unreadOthers(email)) + open;
       });
-    const addNotice = (n: NewNoticeInput, through: Jobs = jobs) =>
+    const addNotice = (n: NewNoticeInput) =>
       Effect.gen(function* adding() {
         const by = keyOf(n.by);
         if (by === `person:${n.person}`) return;
@@ -91,8 +91,8 @@ export class InboxNoticesService extends Context.Service<
           by,
           at: now(),
         });
-        yield* Effect.promise(() =>
-          through.notify({
+        yield* Effect.orDie(
+          jobs.notify({
             person: n.person,
             kind: n.kind,
             issue: n.issue ? identifier(n.board, n.issue) : '',
@@ -144,16 +144,13 @@ export class InboxNoticesService extends Context.Service<
       unreadOf,
       addNotice,
       followers,
-      tellClosed: (issue, board, from, to, by, through) =>
+      tellClosed: (issue, board, from, to, by) =>
         Effect.gen(function* closed() {
           if (!isClosedType(to.type) || from?.type === to.type) return;
           for (const email of yield* followers(issue.id)) {
             const reads = yield* Effect.orDie(access.canRead({ kind: 'person', email, admin: false }, issue));
             if (!reads) continue;
-            yield* addNotice(
-              { person: email, board, issue, kind: 'status', by, canceled: to.type === 'canceled' },
-              through,
-            );
+            yield* addNotice({ person: email, board, issue, kind: 'status', by, canceled: to.type === 'canceled' });
           }
         }),
       docketInbox: (email, limit = 100) =>
@@ -169,7 +166,7 @@ export class InboxNoticesService extends Context.Service<
           const mine = yield* access.agentsOf(email);
           const since = now() - NOTICES_SHOWN_DAYS * DAY_MS;
           const shown = yield* repo.shown(email, since, NOTICES_SHOWN);
-          const failed = mine.length ? yield* Effect.promise(() => jobs.failedFor(mine)) : [];
+          const failed = mine.length ? yield* Effect.orDie(jobs.failedFor(mine)) : [];
           const asks = yield* asksOf(mine);
           const unread = yield* unreadOf(email);
           const notices = yield* viewsOf(shown);

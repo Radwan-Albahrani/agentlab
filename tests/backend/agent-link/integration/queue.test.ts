@@ -9,12 +9,27 @@ import { cancelledJob, connection, obliterateAll } from '@agentlab/platform/queu
 import type { ConnectionOptions, Queue } from 'bullmq';
 import { Effect, Exit, Scope } from 'effect';
 import { Database } from '#backend/src/core/database.ts';
-import { DocketQueue, type DocketQueueApi, type Jobs, type Workers } from '#backend/src/core/docket-queue.ts';
+import type { DocketJobsApi } from '#backend/src/core/docket-jobs.ts';
+import { DocketQueue, type DocketQueueApi, type Workers } from '#backend/src/core/docket-queue.ts';
 import { Log } from '#backend/src/core/log.ts';
 import type { DispatchData } from '#backend/src/core/utils/docket-jobs.ts';
 import { openDb } from '#tests/backend/support/docket/database.ts';
 
 const socket = process.env['AGENTLAB_TEST_QUEUE'];
+
+// The queue's jobs with every call run to a promise.
+type Jobs = {
+  [K in keyof DocketJobsApi]: (
+    ...args: Parameters<DocketJobsApi[K]>
+  ) => Promise<Effect.Success<ReturnType<DocketJobsApi[K]>>>;
+};
+const promised = (api: DocketJobsApi): Jobs =>
+  new Proxy(api, {
+    get:
+      (target, name: keyof DocketJobsApi) =>
+      (...args: never[]) =>
+        Effect.runPromise((target[name] as (...a: never[]) => Effect.Effect<unknown, unknown>)(...args)),
+  }) as unknown as Jobs;
 
 async function until<T>(read: () => Promise<T>, ok: (value: T) => boolean, ms = 15_000): Promise<T> {
   const end = Date.now() + ms;
@@ -66,7 +81,7 @@ describe.skipIf(!socket)('on a real queue', () => {
       ),
     );
     queue = docket.queue;
-    jobs = docket.promised;
+    jobs = promised(docket.jobs);
   });
 
   // each test starts on an empty queue, a worker of its own and nothing recorded
@@ -90,6 +105,7 @@ describe.skipIf(!socket)('on a real queue', () => {
       },
       missed: (d) => {
         missed.push(idOf(d));
+        return Promise.resolve();
       },
       mergeOk: (runId) => {
         merged.push(runId);
@@ -113,6 +129,7 @@ describe.skipIf(!socket)('on a real queue', () => {
       },
       runStuck: (runId) => {
         stuckLooks.push(runId);
+        return Promise.resolve();
       },
     };
     await Effect.runPromise(docket.work(handlers).pipe(Effect.provideService(Scope.Scope, workerScope)));

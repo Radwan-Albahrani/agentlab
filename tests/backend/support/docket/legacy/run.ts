@@ -1,10 +1,22 @@
-// Running a converted feature's Effect for the parts of the Docket service (and its tests) that are not on Effect yet:
-// its value, or its refusal thrown as the DocketError it always was. A refusal is a tagged error whose tag ends in
-// NotFound (404), Forbidden (403), Refused (400), Conflict (409), TooLarge (413), Unsupported (415) or Unreachable
-// (502). It goes away with the last caller that works through the Ctx.
+// Running a feature's Effect as a test calls it: its value, or its refusal thrown as the DocketError it is on the wire. A
+// refusal is a tagged error whose tag ends in NotFound (404), Forbidden (403), Refused (400), Conflict (409), TooLarge
+// (413), Unsupported (415) or Unreachable (502).
 import type { GrantOffer } from '@agentlab/core/docket';
 import { Cause, Effect, Exit } from 'effect';
-import { DocketError } from '@/entry/docket/ctx.ts';
+
+// A change Docket refuses, with what to tell the person and, when one tap clears it, what to offer them; the status is
+// the one its route answers with (404 also hides whether the thing exists).
+export class DocketError extends Error {
+  readonly status: number;
+  readonly offer: GrantOffer | undefined;
+
+  constructor(message: string, status = 400, offer?: GrantOffer) {
+    super(message);
+    this.name = 'DocketError';
+    this.status = status;
+    this.offer = offer;
+  }
+}
 
 const STATUS: [string, number][] = [
   ['NotFound', 404],

@@ -1,9 +1,14 @@
 // What the Docket MCP tools ask of the runs: an issue's current run and whether it is closed or running, what blocks it
-// and why its start waits. The one place the tools reach the runs' rules, which are not on Effect yet.
+// and why its start waits.
 import { Context, Effect, Layer } from 'effect';
-import { Outside } from '@/entry/docket/outside.ts';
 import type { IssueRow, PendingStart } from '@/features/issues/index.ts';
-import { closed, isRunning, runOf, startWhy, waitingOn, type RunRow } from '@/features/runs/index.ts';
+import {
+  isRunning,
+  RunsApprovalService,
+  RunsBlockersService,
+  RunsCurrentService,
+  type RunRow,
+} from '@/features/runs/index.ts';
 
 export class DocketMcpRunsService extends Context.Service<
   DocketMcpRunsService,
@@ -21,15 +26,19 @@ export class DocketMcpRunsService extends Context.Service<
   }
 >()('agentlab/docket-mcp/DocketMcpRunsService', {
   make: Effect.gen(function* make() {
-    const outside = yield* Outside;
+    const current = yield* RunsCurrentService;
+    const blockers = yield* RunsBlockersService;
+    const approval = yield* RunsApprovalService;
     return {
-      closed: (issue) => outside.sync((ctx) => closed(ctx, issue)),
-      current: (issue) => outside.sync((ctx) => runOf(ctx, issue)),
-      running: (issue) => outside.sync((ctx) => isRunning(runOf(ctx, issue))),
-      waitingOn: (issue) => outside.sync((ctx) => waitingOn(ctx, issue)),
-      startWhy: (about) => outside.sync((ctx) => startWhy(ctx, about)),
+      closed: (issue) => blockers.closed(issue),
+      current: current.runOf,
+      running: (issue) => Effect.map(current.runOf(issue), isRunning),
+      waitingOn: blockers.waitingOn,
+      startWhy: approval.startWhy,
     };
   }),
 }) {
-  static readonly layer = Layer.effect(this, this.make);
+  static readonly layer = Layer.effect(this, this.make).pipe(
+    Layer.provide(Layer.mergeAll(RunsCurrentService.layer, RunsBlockersService.layer, RunsApprovalService.layer)),
+  );
 }

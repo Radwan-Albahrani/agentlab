@@ -1,6 +1,7 @@
 // The issues feature: issues made, edited, moved, related, linked, archived and followed, singly and in bulk, and what
 // people see of them and of the boards that hold them.
-import { Layer } from 'effect';
+import { Effect, Layer } from 'effect';
+import { BoardsIssuesService } from '@/features/boards/index.ts';
 import { IssuesBoardReadController } from './board-read.controller.ts';
 import { IssuesBoardReadService } from './board-read.service.ts';
 import { IssuesController } from './controller.ts';
@@ -18,6 +19,22 @@ export const IssuesLayer = Layer.mergeAll(
   IssuesController.layer,
   IssuesBoardReadController.layer,
 );
+
+// The port the boards declare, as the issues fill it.
+export const IssuesPortsLayer = Layer.effect(
+  BoardsIssuesService,
+  Effect.gen(function* boardsIssues() {
+    const issues = yield* IssuesService;
+    const edit = yield* IssuesEditService;
+    return BoardsIssuesService.make({
+      keepKeys: issues.keepKeys,
+      moveOrphaned: issues.moveOrphaned,
+      dropAgentsOf: edit.dropAgentsOf,
+      ofBoard: issues.ofBoard,
+      dropRelations: issues.dropRelations,
+    });
+  }),
+).pipe(Layer.provide(Layer.mergeAll(IssuesService.layer, IssuesEditService.layer)));
 
 export { IssuesBoardReadController } from './board-read.controller.ts';
 export { IssuesBoardReadService, type ToolEntry } from './board-read.service.ts';

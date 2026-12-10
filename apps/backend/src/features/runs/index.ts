@@ -117,18 +117,6 @@ export { RunsReportService } from './report.service.ts';
 export { RunsRequestsService } from './requests.service.ts';
 export { RunsStuckService } from './stuck.service.ts';
 export { isRunning, resumeOf } from '@/core/utils/docket-runs.ts';
-export {
-  closed,
-  report,
-  resumesOf,
-  retrying,
-  runOf,
-  startWhy,
-  unreached,
-  waitingOn,
-  type RunsCtx,
-  type RunsServices,
-} from './utils/legacy.ts';
 export type { RunRow } from './utils/rows.ts';
 export type { Report } from './utils/report.ts';
 export type { RunCall } from './utils/unreached.ts';

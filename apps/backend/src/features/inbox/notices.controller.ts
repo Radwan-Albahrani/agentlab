@@ -6,9 +6,9 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { answeredWith } from '@/core/answer.ts';
 import { BoardsAccessService, type PersonWho } from '@/features/boards/index.ts';
 import { IssuesService } from '@/features/issues/index.ts';
+import { RunsAskService } from '@/features/runs/index.ts';
 import { NoticeNotFound } from './errors.ts';
 import { InboxNoticesService } from './notices.service.ts';
-import { InboxRunsService } from './runs.service.ts';
 
 const REFUSED = { NoticeNotFound: 404 } as const;
 
@@ -22,7 +22,7 @@ export class InboxNoticesController extends Context.Service<
     const access = yield* BoardsAccessService;
     const issues = yield* IssuesService;
     const notices = yield* InboxNoticesService;
-    const runs = yield* InboxRunsService;
+    const runs = yield* RunsAskService;
     return {
       routes: (app, viewer) => {
         serve(app, docket.inbox, (_i, req) =>
@@ -67,6 +67,6 @@ export class InboxNoticesController extends Context.Service<
   }),
 }) {
   static readonly layer = Layer.effect(this, this.make).pipe(
-    Layer.provide(Layer.mergeAll(InboxNoticesService.layer, InboxRunsService.layer)),
+    Layer.provide(Layer.mergeAll(InboxNoticesService.layer, RunsAskService.layer)),
   );
 }

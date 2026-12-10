@@ -3,8 +3,8 @@
 import { describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import { followers } from '#tests/backend/support/docket/inbox.ts';
-import { setMember } from '#backend/src/entry/docket/legacy/boards.ts';
-import { comment, deleteComment } from '#backend/src/entry/docket/legacy/comments.ts';
+import { setMember } from '#tests/backend/support/docket/legacy/boards.ts';
+import { comment, deleteComment } from '#tests/backend/support/docket/legacy/comments.ts';
 import {
   archivedOf,
   archiveIssue,
@@ -22,7 +22,7 @@ import {
   setSubscribed,
   unarchiveIssue,
   unrelate,
-} from '#backend/src/entry/docket/legacy/issues.ts';
+} from '#tests/backend/support/docket/legacy/issues.ts';
 import { issues } from '#backend/src/features/issues/index.ts';
 import { ADA, OMAR, SARA, agentWho, person, refused, teamBoard, world } from '#tests/backend/support/docket/helpers.ts';
 
