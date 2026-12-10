@@ -1,6 +1,6 @@
 // Which of our images an update builds: only those whose files or build arguments changed, so a release that changes
 // one app rebuilds that app's image alone.
-import { afterAll, afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -14,16 +14,29 @@ import {
 } from '#agentctl/src/features/stacks/index.ts';
 import { PLAIN } from '#agentctl/src/core/utils/look.ts';
 import * as reload from '#agentctl/src/features/updates/utils/reload.ts';
-import { Steps } from '#agentctl/src/core/steps.ts';
+import { Steps, type StepsApi } from '#agentctl/src/core/steps.ts';
 import { Treehash } from '#agentctl/src/core/treehash.ts';
-import * as util from '#agentctl/src/core/util.ts';
-import { Plan } from '#agentctl/src/core/util.ts';
-import { edge } from '#agentctl/src/core/utils/edge.ts';
+import { Failed, OUT, Plan, type UtilApi } from '#agentctl/src/core/util.ts';
 import { BASE, quiet, resolve } from '#tests/agentctl/support/helpers.ts';
-import { utilWith } from '#tests/agentctl/support/layers.ts';
-import { updatesWith } from '#tests/agentctl/support/updates.ts';
+import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
+import { updatesWith } from '#tests/agentctl/support/update-parts.ts';
 
 const { needed } = images;
+
+// the images service over `util`, its pins and builder as the stacks make them
+function imagesOver(util: UtilApi, steps: StepsApi = Steps.make(false)) {
+  const pinning = StacksPinsService.make(util);
+  const service = StacksImagesService.make(util, steps, Treehash.make(), pinning, StacksBuilderService.make(util));
+  return { service, pins: pinning };
+}
+
+const PINNED = Effect.runSync(StacksPinsService.make(utilWith()).versions());
+
+// the keys and file lists an image is built from, read from the repo's files
+const fromRepo = imagesOver(utilWith()).service;
+const sourceKey = (name: images.ImageName, args: readonly string[], repo?: string): string =>
+  Effect.runSync(fromRepo.sourceKey(name, args, repo));
+const inputs = (name: images.ImageName, repo?: string): string[] => Effect.runSync(fromRepo.inputs(name, repo));
 
 describe('needed', () => {
   test("a companion gets the channels image built: it talks through its person's channels service", () => {
@@ -41,12 +54,9 @@ describe('build when stale', () => {
   beforeEach(() => {
     quiet();
   });
-  afterEach(() => {
-    mock.restore();
-  });
 
   // docker as the host has it: images labelled with what they were built from; every build recorded
-  function docker(labels: Map<string, string>): string[][] {
+  function docker(labels: Map<string, string>) {
     const builds: string[][] = [];
     const fake = (cmd: string[]): [number, string] => {
       if (cmd[1] === 'image' && cmd[2] === 'inspect') {
@@ -64,34 +74,35 @@ describe('build when stale', () => {
       }
       if (cmd[1] === 'build') builds.push(cmd);
       if (cmd[1] === 'run' && cmd.includes(images.CODE_INDEX_IN_IMAGE)) {
-        return [0, `codebase-memory-mcp ${pins.codeIndexVersion(pins.versions().builds)}`];
+        return [0, `codebase-memory-mcp ${pins.codeIndexVersion(PINNED.builds)}`];
       }
       return [0, ''];
     };
-    spyOn(util, 'run').mockImplementation(fake);
-    spyOn(util, 'runAsync').mockImplementation((cmd) => Promise.resolve(fake(cmd)));
-    return builds;
+    const util = utilWith({ run: fakeRun(fake), runAsync: fakeRun(fake) });
+    return { builds, util, ...imagesOver(util) };
   }
 
   test('an agent image without the pinned codebase-memory-mcp fails its build, and its tag goes back to the image before', async () => {
     const cfg = resolve(BASE);
     const calls: string[][] = [];
     const fake = (cmd: string[]): [number, string] => {
-      calls.push(cmd);
       if (cmd[1] === 'image' && cmd[2] === 'inspect') return cmd[4] === '{{.Id}}' ? [0, 'sha256:before\n'] : [0, ''];
       if (cmd[1] === 'run') return [0, 'codebase-memory-mcp 0.1.0'];
       return [0, ''];
     };
-    spyOn(util, 'run').mockImplementation(fake);
-    spyOn(util, 'runAsync').mockImplementation((cmd) => Promise.resolve(fake(cmd)));
+    const { service, pins: pinning } = imagesOver(
+      utilWith({ run: fakeRun(fake, calls), runAsync: fakeRun(fake, calls) }),
+    );
     const image = images.ref(cfg, 'agent');
     let error = '';
     try {
-      await images.build(cfg, new Plan(false), ['agent'], true);
+      await Effect.runPromise(service.build(cfg, new Plan(false), ['agent'], true));
     } catch (e) {
-      error = e instanceof util.Failed ? e.message : String(e);
+      error = e instanceof Failed ? e.message : String(e);
     }
-    expect(error).toContain(`${image} does not run codebase-memory-mcp ${pins.codeIndexVersion(pins.builds(cfg))}`);
+    expect(error).toContain(
+      `${image} does not run codebase-memory-mcp ${pins.codeIndexVersion(Effect.runSync(pinning.builds(cfg)))}`,
+    );
     expect(error).toContain('codebase-memory-mcp 0.1.0');
     const verify = calls.find((c) => c[1] === 'run');
     expect(verify).toEqual([
@@ -110,47 +121,43 @@ describe('build when stale', () => {
 
   test('an agent image with the pinned codebase-memory-mcp builds; a missing one fails too', async () => {
     const cfg = resolve(BASE);
-    docker(new Map());
-    expect(await images.build(cfg, new Plan(false), ['agent'], true)).toEqual(['agent']);
-    mock.restore();
+    const built = docker(new Map());
+    expect(await Effect.runPromise(built.service.build(cfg, new Plan(false), ['agent'], true))).toEqual(['agent']);
     const fake = (cmd: string[]): [number, string] => (cmd[1] === 'run' ? [125, 'no such file'] : [0, '']);
-    spyOn(util, 'run').mockImplementation(fake);
-    spyOn(util, 'runAsync').mockImplementation((cmd) => Promise.resolve(fake(cmd)));
-    const error = await images.build(cfg, new Plan(false), ['agent'], true).catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(util.Failed);
+    const { service } = imagesOver(utilWith({ run: fakeRun(fake), runAsync: fakeRun(fake) }));
+    const error = await Effect.runPromise(service.build(cfg, new Plan(false), ['agent'], true)).catch(
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(Failed);
     expect((error as Error).message).toContain('missing or failed');
   });
 
   test('an image built from the same files and arguments is not built again', async () => {
     const cfg = resolve(BASE);
     const labels = new Map<string, string>();
-    let builds = docker(labels);
-    const built = await images.build(cfg, new Plan(false), undefined, 'stale');
+    const first = docker(labels);
+    const built = await Effect.runPromise(first.service.build(cfg, new Plan(false), undefined, 'stale'));
     expect(built).toEqual(images.needed(cfg));
     // each build carries its label: the next update finds them current
-    for (const b of builds) {
+    for (const b of first.builds) {
       const image = b[b.indexOf('-t') + 1] ?? '';
       const label = b.find((a) => a.startsWith(`${images.SOURCE_LABEL}=`)) ?? '';
       labels.set(image, label.slice(images.SOURCE_LABEL.length + 1));
     }
-    mock.restore();
-    builds = docker(labels);
-    expect(await images.build(cfg, new Plan(false), undefined, 'stale')).toEqual([]);
-    expect(builds).toEqual([]);
-    expect(images.stale(cfg)).toEqual([]);
+    const again = docker(labels);
+    expect(await Effect.runPromise(again.service.build(cfg, new Plan(false), undefined, 'stale'))).toEqual([]);
+    expect(again.builds).toEqual([]);
+    expect(Effect.runSync(again.service.stale(cfg))).toEqual([]);
   });
 
   test('which images are stale or missing is asked of Docker in one call each, however many there are', () => {
     const cfg = resolve(`${BASE}\n[[companions]]\nname = "leafy"\nagent = "sara"\n`);
     const calls: string[][] = [];
-    spyOn(util, 'run').mockImplementation((cmd) => {
-      calls.push(cmd);
-      return [1, 'no such image'];
-    });
-    expect(images.stale(cfg)).toEqual(images.needed(cfg));
+    const { service } = imagesOver(utilWith({ run: fakeRun(() => [1, 'no such image'], calls) }));
+    expect(Effect.runSync(service.stale(cfg))).toEqual(images.needed(cfg));
     expect(calls.filter((c) => c[2] === 'inspect')).toHaveLength(1);
-    expect(images.absent(cfg)).toEqual(images.needed(cfg));
-    expect(images.ids(cfg)).toEqual(images.needed(cfg).map(() => ''));
+    expect(Effect.runSync(service.absent(cfg))).toEqual(images.needed(cfg));
+    expect(Effect.runSync(service.ids(cfg))).toEqual(images.needed(cfg).map(() => ''));
     expect(calls.filter((c) => c[2] === 'inspect')).toHaveLength(3);
   });
 
@@ -165,20 +172,27 @@ describe('build when stale', () => {
     const cfg = resolve(BASE);
     let running = 0;
     let most = 0;
-    spyOn(util, 'run').mockImplementation((cmd) => {
-      if (cmd[1] === 'image' && cmd[2] === 'inspect') return [1, 'no such image'];
-      if (cmd[1] === 'run') return [0, `codebase-memory-mcp ${pins.codeIndexVersion(pins.versions().builds)}`];
-      return [0, ''];
-    });
-    spyOn(util, 'runAsync').mockImplementation(async (cmd) => {
-      running++;
-      most = Math.max(most, running);
-      await Bun.sleep(5);
-      running--;
-      if (cmd.includes('agentlab/hub:runtime')) throw new util.Failed('hub did not build');
-      return [0, ''];
-    });
-    const error = await images.build(cfg, new Plan(false), undefined, true).catch((e: unknown) => e);
+    const { service } = imagesOver(
+      utilWith({
+        run: fakeRun((cmd) => {
+          if (cmd[1] === 'image' && cmd[2] === 'inspect') return [1, 'no such image'];
+          if (cmd[1] === 'run') return [0, `codebase-memory-mcp ${pins.codeIndexVersion(PINNED.builds)}`];
+          return [0, ''];
+        }),
+        runAsync: (cmd) =>
+          Effect.gen(function* building() {
+            running++;
+            most = Math.max(most, running);
+            yield* Effect.promise(() => Bun.sleep(5));
+            running--;
+            if (cmd.includes('agentlab/hub:runtime')) return yield* new Failed('hub did not build');
+            return [0, ''] as [number, string];
+          }),
+      }),
+    );
+    const error = await Effect.runPromise(service.build(cfg, new Plan(false), undefined, true)).catch(
+      (e: unknown) => e,
+    );
     expect(most).toBe(images.BUILDS_AT_ONCE);
     expect(running).toBe(0);
     expect((error as Error).message).toBe('hub did not build');
@@ -187,8 +201,8 @@ describe('build when stale', () => {
   test('a build tells the running step which image it is on, of those it builds', async () => {
     const cfg = resolve(BASE);
     const names = images.needed(cfg);
-    docker(new Map());
-    util.OUT.json = false;
+    const host = docker(new Map());
+    OUT.json = false;
     const drawn = Steps.make(true, { tty: true, write: () => undefined, columns: () => 80, style: PLAIN });
     const seen: string[] = [];
     const steps = {
@@ -198,49 +212,36 @@ describe('build when stale', () => {
           seen.push(`${p.done}/${p.total} ${p.item ?? ''}`);
         }),
     };
-    const bridged = utilWith({
-      run: (cmd, opts) =>
-        Effect.try({ try: () => util.run(cmd, opts), catch: (e) => e as util.Failed | util.TimeoutExpired }),
-      runAsync: (cmd, opts) =>
-        Effect.tryPromise({
-          try: () => util.runAsync(cmd, opts),
-          catch: (e) => e as util.Failed | util.TimeoutExpired,
-        }),
-    });
-    const pinning = StacksPinsService.make(bridged);
-    const building = StacksImagesService.make(
-      bridged,
-      steps,
-      Treehash.make(),
-      pinning,
-      StacksBuilderService.make(bridged),
+    const { service: building } = imagesOver(host.util, steps);
+    await Effect.runPromise(
+      steps.run('build images', building.build(cfg, new Plan(false), undefined, 'stale'), () => ''),
     );
-    await edge.promise(steps.run('build images', building.build(cfg, new Plan(false), undefined, 'stale'), () => ''));
-    await edge.promise(steps.done(''));
+    await Effect.runPromise(steps.done(''));
     expect(seen[0]).toBe(`0/${names.length} ${names[0]}`);
     expect(seen.at(-1)).toStartWith(`${names.length}/${names.length} `);
   });
 
   test('the key changes with any build argument, so new build pins or Bun rebuild', () => {
-    const one = images.sourceKey('agent', ['--build-arg', 'GIT_VERSION=2.50.1']);
-    expect(images.sourceKey('agent', ['--build-arg', 'GIT_VERSION=2.50.1'])).toBe(one);
-    expect(images.sourceKey('agent', ['--build-arg', 'GIT_VERSION=2.56.1'])).not.toBe(one);
-    expect(images.sourceKey('hub', ['--build-arg', 'GIT_VERSION=2.50.1'])).not.toBe(one);
-    expect(images.sourceKey('hub', ['--build-arg', 'BUN_VERSION=1.4.6'])).not.toBe(images.sourceKey('hub', []));
+    const one = sourceKey('agent', ['--build-arg', 'GIT_VERSION=2.50.1']);
+    expect(sourceKey('agent', ['--build-arg', 'GIT_VERSION=2.50.1'])).toBe(one);
+    expect(sourceKey('agent', ['--build-arg', 'GIT_VERSION=2.56.1'])).not.toBe(one);
+    expect(sourceKey('hub', ['--build-arg', 'GIT_VERSION=2.50.1'])).not.toBe(one);
+    expect(sourceKey('hub', ['--build-arg', 'BUN_VERSION=1.4.6'])).not.toBe(sourceKey('hub', []));
   });
 });
 
 describe('an image that holds only its runtime', () => {
   test('its key moves with its Dockerfile and build arguments, never with the app code a release carries', () => {
     for (const name of ['gate', 'hub', 'docket', 'channels'] as const) {
-      expect(images.inputs(name)).toEqual([images.DOCKERFILES[name], '.dockerignore'].sort());
+      expect(inputs(name)).toEqual([images.DOCKERFILES[name], '.dockerignore'].sort());
       expect(images.ref(resolve(BASE), name)).toBe(`agentlab/${name}:runtime`);
     }
     // the agent image: its own files, and the names of the commands it links to the release's bundles
-    expect(images.inputs('agent')).toEqual(['.dockerignore', 'image', 'image/Dockerfile']);
+    expect(inputs('agent')).toEqual(['.dockerignore', 'image', 'image/Dockerfile']);
     expect(images.ref(resolve(BASE), 'agent')).toBe('agentlab/agent:runtime');
-    expect(images.agentCommands()).toContain('agent-worker');
-    expect(images.agentCommands().every((c) => !c.endsWith('.test'))).toBe(true);
+    const commands = Effect.runSync(fromRepo.agentCommands());
+    expect(commands).toContain('agent-worker');
+    expect(commands.every((c) => !c.endsWith('.test'))).toBe(true);
   });
 
   test("the companion image's key moves with its install (manifests and lock), not with the template's code", () => {
@@ -258,7 +259,7 @@ describe('an image that holds only its runtime', () => {
       put('dist/companion-template/src/main.ts', 'code');
       put('dist/companion-template/packages/log/package.json', '{}');
       put('dist/companion-template/packages/log/src/index.ts', 'log');
-      const key = (): string => images.sourceKey('companion', [], repo);
+      const key = (): string => sourceKey('companion', [], repo);
       const first = key();
       put('dist/companion-template/src/main.ts', 'code 2');
       put('dist/companion-template/packages/log/src/index.ts', 'log 2');
@@ -310,7 +311,7 @@ describe('the code key of a service in a release', () => {
   const { codekey } = updatesWith();
   const keys = (): Record<string, string> =>
     Object.fromEntries(
-      reload.units(resolve(BASE)).map((unit) => [unit.id, edge.sync(codekey.codeKey(repo, unit))] as const),
+      reload.units(resolve(BASE)).map((unit) => [unit.id, Effect.runSync(codekey.codeKey(repo, unit))] as const),
     );
 
   test('a change to one entry restarts its service alone', () => {
@@ -372,7 +373,11 @@ describe('the code key of a service in a release', () => {
 
   test("an image's members: those it runs and what they depend on", () => {
     workspace();
-    expect(images.memberDirs(repo, ['apps/backend'])).toEqual(['apps/backend', 'packages/docket', 'packages/log']);
+    expect(Effect.runSync(fromRepo.memberDirs(repo, ['apps/backend']))).toEqual([
+      'apps/backend',
+      'packages/docket',
+      'packages/log',
+    ]);
   });
 });
 
@@ -399,12 +404,8 @@ describe('pull', () => {
 
   test('without the Docker socket the pull goes through the CLI', async () => {
     const calls: string[][] = [];
-    spyOn(util, 'run').mockImplementation((cmd) => {
-      calls.push(cmd);
-      return [0, ''];
-    });
-    await images.pullOne('example/agent:1', 'agent', '/nonexistent/docker.sock');
+    const { service } = imagesOver(utilWith({ run: fakeRun(() => [0, ''], calls) }));
+    await Effect.runPromise(service.pullOne('example/agent:1', 'agent', '/nonexistent/docker.sock'));
     expect(calls).toEqual([['docker', 'pull', '-q', 'example/agent:1']]);
-    mock.restore();
   });
 });

@@ -12,11 +12,10 @@ import {
   ownUnit,
   SETTLE_S,
 } from '#agentctl/src/features/updates/utils/safeupdate.ts';
-import { Failed, LOCK_HOLDER_ENV, Util, type UtilApi } from '#agentctl/src/core/util.ts';
-import { edge } from '#agentctl/src/core/utils/edge.ts';
+import { Failed, LOCK_HOLDER_ENV, type UtilApi } from '#agentctl/src/core/util.ts';
 import { quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
-import { fakeRun } from '#tests/agentctl/support/layers.ts';
-import { stacksOver, updatesWith } from '#tests/agentctl/support/updates.ts';
+import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
+import { stacksOver, updatesWith } from '#tests/agentctl/support/update-parts.ts';
 
 let done: () => void = () => undefined;
 let dir = '';
@@ -52,9 +51,7 @@ function probeOf(h: Heavy = {}): Probe {
 
 // the safe-update service over the folder of this test, with the host it is given
 function safeOver(h: Heavy = {}, util: Partial<UtilApi> = {}) {
-  const base = Util.make();
-  const parts = { ...base, ...util };
-  return updatesWith({ releases: dir, probe: probeOf(h), util, layout: stacksOver(parts).layout }).safe;
+  return updatesWith({ releases: dir, probe: probeOf(h), util, layout: stacksOver(utilWith(util)).layout }).safe;
 }
 
 function release(name: string): void {
@@ -67,9 +64,9 @@ const fresh = (): Progress => new Progress(0, Effect.succeed(0));
 describe('Machine', () => {
   test('a healthy update: checking, deploying, verifying, done', async () => {
     const p = fresh();
-    expect(await edge.promise(p.send({ type: 'clear' }))).toBe('deploying');
-    expect(await edge.promise(p.send({ type: 'deployed' }))).toBe('verifying');
-    expect(await edge.promise(p.send({ type: 'healthy' }))).toBe('done');
+    expect(await Effect.runPromise(p.send({ type: 'clear' }))).toBe('deploying');
+    expect(await Effect.runPromise(p.send({ type: 'deployed' }))).toBe('verifying');
+    expect(await Effect.runPromise(p.send({ type: 'healthy' }))).toBe('done');
     expect(p.steps.map((s) => s.state)).toEqual(['checking', 'deploying', 'verifying', 'done']);
   });
 
@@ -86,8 +83,8 @@ describe('Machine', () => {
   test('every move is saved with its reason', async () => {
     const saved: string[] = [];
     const p = new Progress(0, Effect.succeed(0), (x) => Effect.sync(() => void saved.push(x.state)));
-    await edge.promise(p.send({ type: 'heavy' }, 'a check runs'));
-    await edge.promise(p.send({ type: 'gaveUp' }, 'still'));
+    await Effect.runPromise(p.send({ type: 'heavy' }, 'a check runs'));
+    await Effect.runPromise(p.send({ type: 'gaveUp' }, 'still'));
     expect(saved).toEqual(['waiting', 'postponed']);
     expect(p.steps.at(-1)).toMatchObject({ state: 'postponed', why: 'still' });
   });
@@ -100,7 +97,7 @@ describe('HeavyWork', () => {
       self: 'agentlab-job-9-1.service',
       meminfo: 'MemTotal: 1000 kB\nMemAvailable: 50 kB\n',
     });
-    expect(await edge.promise(safe.heavyWork)).toEqual([
+    expect(await Effect.runPromise(safe.heavyWork)).toEqual([
       'agentlab jobs run-u42.service',
       'only 5% of memory available (under 10%)',
     ]);
@@ -108,7 +105,7 @@ describe('HeavyWork', () => {
 
   test('a quiet host has none; memory pressure alone is heavy', async () => {
     const safe = safeOver({ units: ['agentlab-host-agent.service', 'docker-abc.scope'] });
-    expect(await edge.promise(safe.heavyWork)).toEqual([]);
+    expect(await Effect.runPromise(safe.heavyWork)).toEqual([]);
     expect(memoryShort('some avg10=31.20 avg60=4\nfull avg10=1\n', IDLE.meminfo)).toBe(
       'memory pressure 31.2% (over 20%)',
     );
@@ -124,8 +121,8 @@ describe('HeavyWork', () => {
 describe('Guard', () => {
   test('by hand, heavy work refuses; --force deploys anyway', async () => {
     const safe = safeOver({ units: ['agentlab-convert-pool.service'] });
-    expect(await edge.promise(safe.guard(fresh(), { scheduled: false, force: false }))).toBe('refused');
-    expect(await edge.promise(safe.guard(fresh(), { scheduled: false, force: true }))).toBe('deploying');
+    expect(await Effect.runPromise(safe.guard(fresh(), { scheduled: false, force: false }))).toBe('refused');
+    expect(await Effect.runPromise(safe.guard(fresh(), { scheduled: false, force: true }))).toBe('deploying');
   });
 
   test('a running storage scan neither refuses nor holds an update; the deploy stops it', async () => {
@@ -137,12 +134,12 @@ describe('Guard', () => {
         sleep: () => Effect.die(new Error('must not wait')),
       },
     );
-    expect(await edge.promise(safe.heavyWork)).toEqual([]);
+    expect(await Effect.runPromise(safe.heavyWork)).toEqual([]);
     const by = fresh();
-    expect(await edge.promise(safe.guard(by, { scheduled: false, force: false }))).toBe('deploying');
+    expect(await Effect.runPromise(safe.guard(by, { scheduled: false, force: false }))).toBe('deploying');
     expect(by.steps.map((s) => s.state)).toEqual(['checking', 'deploying']);
     const timed = fresh();
-    expect(await edge.promise(safe.guard(timed, { scheduled: true, force: false }))).toBe('deploying');
+    expect(await Effect.runPromise(safe.guard(timed, { scheduled: true, force: false }))).toBe('deploying');
     expect(timed.steps.map((s) => s.state)).toEqual(['checking', 'deploying']);
     expect(stopped).toEqual([
       ['systemctl', 'stop', 'agentlab-watch-scan'],
@@ -153,7 +150,7 @@ describe('Guard', () => {
   test('no scan running: nothing is stopped', async () => {
     const ran: string[][] = [];
     const safe = safeOver({}, { run: fakeRun(() => undefined, ran) });
-    expect(await edge.promise(safe.guard(fresh(), { scheduled: false, force: false }))).toBe('deploying');
+    expect(await Effect.runPromise(safe.guard(fresh(), { scheduled: false, force: false }))).toBe('deploying');
     expect(ran).toEqual([]);
   });
 
@@ -163,7 +160,7 @@ describe('Guard', () => {
       { units: ['agentlab-watch-scan.service', 'agentlab-convert-pool.service'] },
       { run: fakeRun(() => undefined, ran) },
     );
-    expect(await edge.promise(safe.guard(fresh(), { scheduled: false, force: false }))).toBe('refused');
+    expect(await Effect.runPromise(safe.guard(fresh(), { scheduled: false, force: false }))).toBe('refused');
     expect(ran).toEqual([]);
   });
 
@@ -178,7 +175,7 @@ describe('Guard', () => {
       },
     );
     const p = fresh();
-    expect(await edge.promise(safe.guard(p, { scheduled: true, force: false }))).toBe('deploying');
+    expect(await Effect.runPromise(safe.guard(p, { scheduled: true, force: false }))).toBe('deploying');
     expect(slept).toEqual([HEAVY_EVERY_S, HEAVY_EVERY_S]);
     expect(p.steps.map((s) => s.state)).toEqual(['checking', 'waiting', 'deploying']);
   });
@@ -192,7 +189,7 @@ describe('Guard', () => {
         now: Effect.sync(() => t),
       },
     );
-    expect(await edge.promise(safe.guard(fresh(), { scheduled: true, force: false }))).toBe('postponed');
+    expect(await Effect.runPromise(safe.guard(fresh(), { scheduled: true, force: false }))).toBe('postponed');
     expect(t).toBeGreaterThanOrEqual(HEAVY_WAIT_S);
   });
 });
@@ -203,10 +200,10 @@ describe('Releases', () => {
     release('a-none');
     symlinkSync('a-none', join(dir, 'current'));
     writeFileSync(join(dir, 'held'), 'b-none\n');
-    expect(await edge.promise(safe.goodRelease)).toBeNull();
-    expect(await edge.promise(safe.markGood)).toBe('a-none');
+    expect(await Effect.runPromise(safe.goodRelease)).toBeNull();
+    expect(await Effect.runPromise(safe.markGood)).toBe('a-none');
     expect(readlinkSync(join(dir, 'good'))).toBe('a-none');
-    expect(await edge.promise(safe.goodRelease)).toBe('a-none');
+    expect(await Effect.runPromise(safe.goodRelease)).toBe('a-none');
     expect(existsSync(join(dir, 'held'))).toBe(false);
   });
 
@@ -216,11 +213,11 @@ describe('Releases', () => {
     release('from-none');
     release('bad-none');
     symlinkSync('bad-none', join(dir, 'current'));
-    expect(await edge.promise(safe.rollbackTarget())).toBeNull();
-    expect(await edge.promise(safe.rollbackTarget('from-none'))).toBe('from-none');
-    expect(await edge.promise(safe.rollbackTarget('bad-none'))).toBeNull();
+    expect(await Effect.runPromise(safe.rollbackTarget())).toBeNull();
+    expect(await Effect.runPromise(safe.rollbackTarget('from-none'))).toBe('from-none');
+    expect(await Effect.runPromise(safe.rollbackTarget('bad-none'))).toBeNull();
     symlinkSync('good-none', join(dir, 'good'));
-    expect(await edge.promise(safe.rollbackTarget('from-none'))).toBe('good-none');
+    expect(await Effect.runPromise(safe.rollbackTarget('from-none'))).toBe('good-none');
   });
 
   test('rollBack re-links current, holds the failed release and applies the good one', async () => {
@@ -234,10 +231,13 @@ describe('Releases', () => {
       applied.push(`${name} ${config}`);
       return Effect.succeed([0, '']);
     };
-    expect(await edge.promise(safe.rollBack('/etc/agentlab/cluster.toml'))).toEqual({ to: 'good-none', error: '' });
+    expect(await Effect.runPromise(safe.rollBack('/etc/agentlab/cluster.toml'))).toEqual({
+      to: 'good-none',
+      error: '',
+    });
     expect(readlinkSync(join(dir, 'current'))).toBe('good-none');
     expect(readFileSync(join(dir, 'held'), 'utf8')).toBe('bad-none\n');
-    expect(await edge.promise(safe.heldRelease)).toBe('bad-none');
+    expect(await Effect.runPromise(safe.heldRelease)).toBe('bad-none');
     expect(applied).toEqual(['good-none /etc/agentlab/cluster.toml']);
   });
 
@@ -245,7 +245,7 @@ describe('Releases', () => {
     const safe = safeOver();
     release('only-none');
     symlinkSync('only-none', join(dir, 'current'));
-    expect(await edge.promise(safe.rollBack('/c.toml'))).toEqual({
+    expect(await Effect.runPromise(safe.rollBack('/c.toml'))).toEqual({
       to: '',
       error: 'no earlier healthy release to go back to',
     });
@@ -267,13 +267,13 @@ describe('Releases', () => {
       ran.push(`reload ${name}`);
       return Effect.succeed([0, '']);
     };
-    expect((await edge.promise(safe.rollBack('/c.toml'))).to).toBe('good-none');
+    expect((await Effect.runPromise(safe.rollBack('/c.toml'))).to).toBe('good-none');
     expect(ran).toEqual(['apply good-none']); // built before mounts: no .layout
     rmSync(join(dir, 'current'));
     symlinkSync('bad-none', join(dir, 'current'));
     writeFileSync(join(dir, 'good-none', '.layout'), '2\n');
     ran.length = 0;
-    expect(await edge.promise(safe.rollBack('/c.toml'))).toEqual({ to: 'good-none', error: '' });
+    expect(await Effect.runPromise(safe.rollBack('/c.toml'))).toEqual({ to: 'good-none', error: '' });
     expect(ran).toEqual(['reload good-none', 'apply good-none']);
   });
 
@@ -289,9 +289,9 @@ describe('Releases', () => {
         },
       },
     );
-    await edge.promise(safe.rollbackRun.command('good-none', 'reload', '/c.toml'));
-    await edge.promise(safe.rollbackRun.apply('good-none', '/c.toml'));
-    const holder = String((await edge.promise(Util.make().lockPid())) || process.pid);
+    await Effect.runPromise(safe.rollbackRun.command('good-none', 'reload', '/c.toml'));
+    await Effect.runPromise(safe.rollbackRun.apply('good-none', '/c.toml'));
+    const holder = String((await Effect.runPromise(utilWith().lockPid())) || process.pid);
     expect(seen).toEqual([holder, holder]);
   });
 
@@ -302,7 +302,7 @@ describe('Releases', () => {
     symlinkSync('bad-none', join(dir, 'current'));
     symlinkSync('good-none', join(dir, 'good'));
     safe.rollbackRun.apply = () => Effect.succeed([3, '']);
-    expect(await edge.promise(safe.rollBack('/c.toml'))).toEqual({
+    expect(await Effect.runPromise(safe.rollBack('/c.toml'))).toEqual({
       to: 'good-none',
       error: 'apply of good-none failed (exit 3)',
     });
@@ -331,7 +331,7 @@ describe('Services', () => {
       now: Effect.succeed(now),
       sleep: (s) => Effect.sync(() => void waits.push(s)),
     };
-    const stacks = stacksOver({ ...Util.make(), ...util });
+    const stacks = stacksOver(utilWith(util));
     const safe = updatesWith({
       releases: dir,
       util,
@@ -345,22 +345,22 @@ describe('Services', () => {
   test('a service restarted 4 s ago is waited for until it has been up 10 s; long-running ones are not', async () => {
     const cfg = resolve();
     const recent = up(1000, 1004);
-    expect(await edge.promise(recent.safe.servicesDown(cfg))).toBe('');
+    expect(await Effect.runPromise(recent.safe.servicesDown(cfg))).toBe('');
     expect(recent.waits).toEqual([SETTLE_S - 4]);
     const old = up(1000, 5000);
-    expect(await edge.promise(old.safe.servicesDown(cfg))).toBe('');
+    expect(await Effect.runPromise(old.safe.servicesDown(cfg))).toBe('');
     expect(old.waits).toEqual([]);
   });
 
   test('a container an in-place restart already saw stay up is not waited for', async () => {
     const { safe, waits } = up(1000, 1004);
-    expect(await edge.promise(safe.servicesDown(resolve(), ['c-agentlab-core', 'c-agentlab-docket']))).toBe('');
+    expect(await Effect.runPromise(safe.servicesDown(resolve(), ['c-agentlab-core', 'c-agentlab-docket']))).toBe('');
     expect(waits).toEqual([SETTLE_S - 4]); // the host units started at the same moment: they are still waited for
   });
 
   test('when no start time can be read, the whole wait, as before', async () => {
     const { safe, waits } = up(null, 5000);
-    expect(await edge.promise(safe.servicesDown(resolve()))).toBe('');
+    expect(await Effect.runPromise(safe.servicesDown(resolve()))).toBe('');
     expect(waits).toEqual([SETTLE_S]);
   });
 });

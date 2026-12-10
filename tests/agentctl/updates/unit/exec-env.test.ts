@@ -3,22 +3,19 @@
 import { expect, test } from 'bun:test';
 import { join, resolve } from 'node:path';
 
-const PRIVILEGES = join(
-  resolve(import.meta.dir, '..', '..', '..', '..'),
-  'apps',
-  'agentctl',
-  'src',
-  'features',
-  'privileges',
-  'index.ts',
-);
+const SRC = join(resolve(import.meta.dir, '..', '..', '..', '..'), 'apps', 'agentctl', 'src');
 
 test('a variable set (or removed) after start reaches the command it hands over to', () => {
   const script = `
-    import { privileges } from ${JSON.stringify(PRIVILEGES)};
+    import { Effect } from 'effect';
+    import { Config } from ${JSON.stringify(join(SRC, 'core', 'config.ts'))};
+    import { Util } from ${JSON.stringify(join(SRC, 'core', 'util.ts'))};
+    import { PrivilegesService } from ${JSON.stringify(join(SRC, 'features', 'privileges', 'index.ts'))};
+    const util = Util.make();
+    const privileges = PrivilegesService.make(util, Config.make(util), Effect.succeed(false));
     process.env['EXEC_ENV_SET'] = 'later';
     delete process.env['EXEC_ENV_GONE'];
-    privileges.exec(['sh', '-c', 'echo set=$EXEC_ENV_SET gone=[$EXEC_ENV_GONE]']);
+    Effect.runSync(privileges.exec(['sh', '-c', 'echo set=$EXEC_ENV_SET gone=[$EXEC_ENV_GONE]']));
   `;
   const p = Bun.spawnSync([process.execPath, '-e', script], {
     env: { ...process.env, EXEC_ENV_GONE: 'before' },

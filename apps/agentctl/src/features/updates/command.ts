@@ -1,27 +1,24 @@
 // `agentctl update`: fast-forward pull, host packages added since the install, images, apply, then wait for busy
 // agents ([updates] on_busy). Effects only; what it says and shows that needs no machine is utils/update.ts.
 import { join } from 'node:path';
-import { client } from '@agentlab/core';
-import { host } from '@agentlab/core/host';
 import { runtime } from '@agentlab/core/runtime';
 import { importedFiles } from '@agentlab/platform/imports';
 import { Cause, Context, Effect, Layer } from 'effect';
-import { hostSocket, type AgentCfg, type Cluster } from '@/core/config.ts';
+import type { AgentCfg, Cluster } from '@/core/config.ts';
 import { Steps, type StepsApi } from '@/core/steps.ts';
 import { Treehash, type TreehashApi } from '@/core/treehash.ts';
 import { CHECKOUT, errorText, Failed, g, LAUNCHER, OUT, Plan, stamp, Util, type UtilApi } from '@/core/util.ts';
-import { legacy } from '@/core/utils/calling.ts';
 import type { NextStep, Tone } from '@/core/utils/look.ts';
 import { moveTo, stateOf } from '@/core/utils/machine.ts';
 import { Verified, type VerifiedApi } from '@/core/verified.ts';
 import { ApplyCommand, type Apply } from '@/features/apply/command.ts';
-import { codeindex } from '@/features/code-index/index.ts';
-import { template } from '@/features/companions/index.ts';
-import { deps } from '@/features/deps/index.ts';
-import { hostagent } from '@/features/host-agent/index.ts';
-import { privileges } from '@/features/privileges/index.ts';
-import { storagegc } from '@/features/safeguards/index.ts';
-import { install } from '@/features/setup/index.ts';
+import { CodeIndexService, codeindex, type CodeIndex } from '@/features/code-index/index.ts';
+import { CompanionsTemplateService, type CompanionsTemplate } from '@/features/companions/index.ts';
+import { deps, DepsService, type Deps } from '@/features/deps/index.ts';
+import { HostAgentStateService, type HostAgentState } from '@/features/host-agent/index.ts';
+import { PrivilegesService, type Privileges } from '@/features/privileges/index.ts';
+import { SafeguardsStoragegcService, type SafeguardsStoragegc } from '@/features/safeguards/index.ts';
+import { SetupInstallService, type SetupInstall } from '@/features/setup/index.ts';
 import {
   deploy as stackFiles,
   images as imageNames,
@@ -38,8 +35,10 @@ import {
   type StacksPins,
   type StacksRender,
 } from '@/features/stacks/index.ts';
+import { UpdatesHostService, type UpdatesHost } from './host.service.ts';
 import { Progress, type UpdateEvent } from './machine.ts';
 import { UpdatesOverlayService, type UpdatesOverlay } from './overlay.service.ts';
+import { UpdatesRecordsService, type UpdatesRecords } from './record.service.ts';
 import { UpdatesReloadService, type UpdatesReload } from './reload.service.ts';
 import { UpdatesRolloutService, type UpdatesRollout } from './rollout.service.ts';
 import { UpdatesSafeupdateService, type UpdatesSafeupdate } from './safeupdate.service.ts';
@@ -76,18 +75,6 @@ import {
   type Waited,
 } from './utils/update.ts';
 
-// The code that is not on Effect yet, which the update calls (a test hands its own).
-export interface UpdatesLegacy {
-  codeindex: Pick<typeof codeindex, 'survey' | 'report'>;
-  deps: Pick<typeof deps, 'dir' | 'read' | 'line'>;
-  hostagent: Pick<typeof hostagent, 'signedIn' | 'codexOff'>;
-  install: Pick<typeof install, 'basePackages'>;
-  storagegc: Pick<typeof storagegc, 'guard' | 'growth' | 'clean'>;
-  template: Pick<typeof template, 'updateAll'>;
-  exec: (argv: string[]) => never; // replaces this process with the command
-  runNow: (cfg: Cluster) => Promise<unknown>; // asks the host to run the dependency upgrade now
-}
-
 // What the update is built over.
 export interface UpdatesWiring {
   util: UtilApi;
@@ -104,8 +91,16 @@ export interface UpdatesWiring {
   reload: UpdatesReload;
   rollout: UpdatesRollout;
   overlay: UpdatesOverlay;
+  records: UpdatesRecords;
+  host: UpdatesHost;
+  index: CodeIndex;
+  depsSvc: Deps;
+  hostAgent: HostAgentState;
+  install: SetupInstall;
+  storagegc: SafeguardsStoragegc;
+  template: CompanionsTemplate;
+  privileges: Privileges;
   makeSteps: (quiet: boolean) => StepsApi; // the steps one run draws
-  legacy: UpdatesLegacy;
   shown: WeakSet<object>; // errors the failure panel already showed in full: the command's own error line leaves them out
 }
 
@@ -175,17 +170,10 @@ export class UpdatesCommand extends Context.Service<UpdatesCommand, UpdatesComma
   static make(w: UpdatesWiring): UpdatesCommandApi {
     const { util, verified, treehash, apply, deploy, health, images, pins, renderSvc, safe, reload, rollout, overlay } =
       w;
-    const { shown } = w;
-    const outside = w.legacy;
+    const { shown, records, host, index, depsSvc, hostAgent, install, storagegc, template, privileges } = w;
 
-    const last = (cfg: Cluster): Effect.Effect<UpdateRecord> => util.loadObject(statePath(cfg));
-
-    const record = (cfg: Cluster, result: UpdateRecord): Effect.Effect<UpdateRecord> =>
-      Effect.gen(function* recording() {
-        const out = { ...result, at: stamp() };
-        yield* util.writeJson(statePath(cfg), out, 2);
-        return out;
-      });
+    const last = (cfg: Cluster): Effect.Effect<UpdateRecord> => records.last(cfg);
+    const record = (cfg: Cluster, result: UpdateRecord): Effect.Effect<UpdateRecord> => records.record(cfg, result);
 
     const git = (args: string[], check = true): Effect.Effect<[number, string], Fails> =>
       util.run(['git', '-C', CHECKOUT, ...args], { check });
@@ -345,7 +333,7 @@ export class UpdatesCommand extends Context.Service<UpdatesCommand, UpdatesComma
       before: string = join(safe.releasesDir, 'current'),
     ): Effect.Effect<{ deps: string[]; guard: string[] }, Fails> =>
       Effect.gen(function* previewing() {
-        const dir = join(outside.deps.dir(cfg), 'overlay');
+        const dir = join(deps.dir(cfg), 'overlay');
         let lines = (yield* overlay.plan(dir, before)).lines;
         if (!lines.length) lines = ["deps: none change: this install's versions stay as they are"];
         yield* util.say(`  dry run: the release for ${yield* head} would take (nothing pulled, built or deployed)`);
@@ -360,13 +348,13 @@ export class UpdatesCommand extends Context.Service<UpdatesCommand, UpdatesComma
       release: string = join(safe.releasesDir, 'current'),
     ): Effect.Effect<void, unknown> =>
       Effect.gen(function* again() {
-        const dir = join(outside.deps.dir(cfg), 'overlay');
+        const dir = join(deps.dir(cfg), 'overlay');
         const skipped = Object.keys(yield* overlay.skippedIn(release, dir));
         if (!skipped.length) return;
         const key = yield* overlay.staleKeyIn(release, dir);
         // asked for this very state already: the deploys after it don't restart the job again
         if (key && (yield* overlay.said(dir, key, 'asked'))) return;
-        yield* legacy(() => outside.runNow(cfg)).pipe(
+        yield* host.runDepsUpgrade(cfg).pipe(
           Effect.flatMap(() => (key ? overlay.say(dir, key, 'asked') : Effect.void)),
           Effect.flatMap(() =>
             util.say(`  deps: ${skipped.join(', ')} left out of this release: the dependency upgrade runs again now`),
@@ -381,7 +369,7 @@ export class UpdatesCommand extends Context.Service<UpdatesCommand, UpdatesComma
       });
 
     const rerun = (argv: string[], checked = true): Effect.Effect<never> =>
-      Effect.sync(() => outside.exec([LAUNCHER, ...argv, ...(checked ? ['--pulled'] : [])]));
+      privileges.exec([LAUNCHER, ...argv, ...(checked ? ['--pulled'] : [])]);
 
     const startedAt = Effect.gen(function* starting() {
       return Number(process.env[STARTED_ENV]) || Number(process.env[LAUNCHED_ENV]) || (yield* util.now);
@@ -406,20 +394,20 @@ export class UpdatesCommand extends Context.Service<UpdatesCommand, UpdatesComma
         const missing: string[] = [];
         if (signInsMatter(cfg, r)) {
           const home = cfg.host_agent.home;
-          const signedIn = yield* legacy(() => outside.hostagent.signedIn(home));
-          const codexOff = yield* legacy(() => outside.hostagent.codexOff(home));
+          const signedIn = yield* hostAgent.signedIn(home);
+          const codexOff = yield* hostAgent.codexOff(home);
           for (const [name, ok] of Object.entries(signedIn))
             if (!ok && !(name === 'codex' && codexOff)) missing.push(name);
         }
-        const held = (yield* legacy(() => outside.deps.read(cfg))).held;
+        const held = (yield* depsSvc.read(cfg)).held;
         return nextStepsOf(cfg, r, missing, held.length);
       });
 
     const codeIndex = (cfg: Cluster, steps: StepsApi): Effect.Effect<codeindex.Report | null, unknown> =>
       Effect.gen(function* indexing() {
-        const places = yield* legacy(() => outside.codeindex.survey(cfg, { tries: 3 }));
+        const places = yield* index.survey(cfg, { tries: 3 });
         if (!places.length) return null;
-        const r = outside.codeindex.report(places);
+        const r = codeindex.report(places);
         yield* util.say(`  code index: ${r.result}`);
         for (const n of r.notes) yield* util.say(`    ${n}`);
         if (r.tone === 'bad') yield* steps.failedCheck('code index', r.result, r.notes);
@@ -565,19 +553,11 @@ export class UpdatesCommand extends Context.Service<UpdatesCommand, UpdatesComma
           built = yield* steps.run(
             'build images',
             Effect.gen(function* building() {
-              yield* legacy(() => outside.install.basePackages(plan)); // first: a failing image build leaves apply out
+              yield* install.basePackages(plan); // first: a failing image build leaves apply out
               yield* pins.pruneRolledBack(cfg);
               const stale = yield* images.stale(cfg);
               // an update that builds nothing has nothing to clean or to make room for: it is only refused at the block level
-              yield* legacy(() =>
-                outside.storagegc.guard(
-                  cfg,
-                  plan,
-                  'The update',
-                  outside.storagegc.growth(cfg, stale),
-                  stale.length > 0,
-                ),
-              );
+              yield* storagegc.guard(cfg, plan, 'The update', yield* storagegc.growth(cfg, stale), stale.length > 0);
               // the agent image a rollback goes back to, kept only when a new one is about to replace it
               if (stale.includes('agent')) previous = yield* images.keepPrevious(cfg);
               return yield* rollout.build(cfg, plan, previous);
@@ -589,9 +569,9 @@ export class UpdatesCommand extends Context.Service<UpdatesCommand, UpdatesComma
           yield* steps.run(
             'pull images',
             Effect.gen(function* pulling() {
-              yield* legacy(() => outside.install.basePackages(plan));
+              yield* install.basePackages(plan);
               yield* pins.pruneRolledBack(cfg);
-              yield* legacy(() => outside.storagegc.guard(cfg, plan, 'The update'));
+              yield* storagegc.guard(cfg, plan, 'The update');
               yield* images.pull(cfg, plan);
             }),
             () => `${names.length}/${names.length}`,
@@ -637,14 +617,14 @@ export class UpdatesCommand extends Context.Service<UpdatesCommand, UpdatesComma
           },
         );
         // apply cleans after a deploy only
-        if (built.length && !stackFiles.DEPLOYED.size) yield* legacy(() => outside.storagegc.clean(cfg, plan));
+        if (built.length && !stackFiles.DEPLOYED.size) yield* storagegc.clean(cfg, plan);
         // the services whose code the new release changed restart where they are, side by side, each on its own health gate
         const reloaded: Reloaded = yield* steps.run('reload', reload.reload(cfg, plan), (r) => {
           const moved = [...r.restarted, ...r.host.map((u) => u.replace(/^agentlab-|\.service$/g, ''))];
           return moved.length ? `${moved.join(', ')} restarted in place` : 'no service needed a restart';
         });
         // the companions come after the services they reach (the channels service, the hub), so none starts while one restarts
-        const templates = yield* legacy(() => outside.template.updateAll(cfg, plan));
+        const templates = yield* template.updateAll(cfg, plan);
         const line = templatesLine(templates);
         const notes = Object.entries(templates)
           .filter(([, r]) => r.asked_agent || r.result === 'conflict')
@@ -722,8 +702,8 @@ export class UpdatesCommand extends Context.Service<UpdatesCommand, UpdatesComma
         if (error) yield* util.warn(error);
         const index = yield* codeIndex(cfg, steps);
         yield* depsAgain(cfg);
-        const dependencies = yield* legacy(() => outside.deps.read(cfg));
-        yield* steps.mark('dependencies', outside.deps.line(dependencies), !dependencies.held.length);
+        const dependencies = yield* depsSvc.read(cfg);
+        yield* steps.mark('dependencies', deps.line(dependencies), !dependencies.held.length);
         const rolledOut =
           built.length > 0 ||
           stackFiles.DEPLOYED.size > 0 ||
@@ -814,20 +794,16 @@ export class UpdatesCommand extends Context.Service<UpdatesCommand, UpdatesComma
         reload: yield* UpdatesReloadService,
         rollout: yield* UpdatesRolloutService,
         overlay: yield* UpdatesOverlayService,
+        records: yield* UpdatesRecordsService,
+        host: yield* UpdatesHostService,
+        index: yield* CodeIndexService,
+        depsSvc: yield* DepsService,
+        hostAgent: yield* HostAgentStateService,
+        install: yield* SetupInstallService,
+        storagegc: yield* SafeguardsStoragegcService,
+        template: yield* CompanionsTemplateService,
+        privileges: yield* PrivilegesService,
         makeSteps: (quiet) => Steps.make(quiet),
-        legacy: {
-          codeindex,
-          deps,
-          hostagent,
-          install,
-          storagegc,
-          template,
-          exec: privileges.exec,
-          runNow: (cfg) =>
-            client({ runNow: host.runNow }, { base: 'http://host', unix: hostSocket(cfg), timeoutMs: 10_000 }).runNow({
-              name: 'deps-upgrade',
-            }),
-        },
         shown: new WeakSet<object>(),
       });
     }),

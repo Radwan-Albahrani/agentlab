@@ -5,19 +5,19 @@ import { Effect } from 'effect';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Cluster } from '#agentctl/src/core/config.ts';
-import { Failed, OUT, Plan, TimeoutExpired, Util, type UtilApi } from '#agentctl/src/core/util.ts';
-import { edge } from '#agentctl/src/core/utils/edge.ts';
-import { deps } from '#agentctl/src/features/deps/index.ts';
+import { Failed, OUT, Plan, TimeoutExpired, type UtilApi } from '#agentctl/src/core/util.ts';
+import { deps, DepsService } from '#agentctl/src/features/deps/index.ts';
 import {
   deploy as stackFiles,
   images as imageNames,
   pins as pinNames,
   render as renderNames,
+  StacksPinsService,
 } from '#agentctl/src/features/stacks/index.ts';
 import { SNAPSHOT, composeImages } from '#agentctl/src/features/updates/utils/rollout.ts';
 import { BASE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 import { fakeRun, utilWith, type Answer } from '#tests/agentctl/support/layers.ts';
-import { stacksOver, updatesWith, type UpdatesParts } from '#tests/agentctl/support/updates.ts';
+import { stacksOver, updatesWith, type UpdatesParts } from '#tests/agentctl/support/update-parts.ts';
 
 let dir = '';
 let done: () => void = () => undefined;
@@ -32,9 +32,10 @@ afterEach(() => {
   done();
 });
 
-const realUtil = Util.make();
-const realRun: UtilApi['run'] = (cmd, opts) => realUtil.run(cmd, opts);
-const FILES = pinNames.versions().images.filebrowser;
+const realRun: UtilApi['run'] = (cmd, opts) => utilWith().run(cmd, opts);
+const pinsOf = StacksPinsService.make(utilWith());
+const VERSIONS = Effect.runSync(pinsOf.versions());
+const FILES = VERSIONS.images.filebrowser;
 const OLDER = 'gtstef/filebrowser:2.0.1-stable';
 
 interface Host {
@@ -65,22 +66,27 @@ function host(docker: (cmd: string[]) => Answer = () => undefined, parts: Update
   return { ran, util, plan: new Plan(false, util), rollout, pins: real.pins };
 }
 
-const builds = (h: Host) => edge.sync(h.pins.builds(cfg));
-const held = (h: Host) => edge.sync(h.pins.rolledBack(cfg));
+const builds = (h: Host) => Effect.runSync(h.pins.builds(cfg));
+const held = (h: Host) => Effect.runSync(h.pins.rolledBack(cfg));
 const OLD_NODE = 'node:26.12.0-bookworm';
 
 describe('pins', () => {
   test('a held version runs its previous one, only while the pin still names it', () => {
     const { pins } = host();
-    expect(edge.sync(pins.image(cfg, 'filebrowser'))).toBe(FILES);
-    edge.sync(pins.holdBack(cfg, 'image:filebrowser', FILES, OLDER, 'deploy', 'it crashed'));
-    expect(edge.sync(pins.image(cfg, 'filebrowser'))).toBe(OLDER);
-    expect(deps.line(deps.read(cfg))).toBe(`held: filebrowser@${deps.shortVersion(FILES)} (deploy)`);
-    edge.sync(pins.holdBack(cfg, 'image:filebrowser', 'gtstef/filebrowser:1.9.0-stable', OLDER, 'deploy', 'old news'));
-    expect(edge.sync(pins.image(cfg, 'filebrowser'))).toBe(FILES); // the pin moved past what was held
-    expect(deps.read(cfg).held).toEqual([]);
-    edge.sync(pins.pruneRolledBack(cfg));
-    expect(edge.sync(pins.rolledBack(cfg))).toEqual({});
+    expect(Effect.runSync(pins.image(cfg, 'filebrowser'))).toBe(FILES);
+    Effect.runSync(pins.holdBack(cfg, 'image:filebrowser', FILES, OLDER, 'deploy', 'it crashed'));
+    expect(Effect.runSync(pins.image(cfg, 'filebrowser'))).toBe(OLDER);
+    const dependencies = DepsService.make(utilWith(), pins);
+    expect(deps.line(Effect.runSync(dependencies.read(cfg)))).toBe(
+      `held: filebrowser@${deps.shortVersion(FILES)} (deploy)`,
+    );
+    Effect.runSync(
+      pins.holdBack(cfg, 'image:filebrowser', 'gtstef/filebrowser:1.9.0-stable', OLDER, 'deploy', 'old news'),
+    );
+    expect(Effect.runSync(pins.image(cfg, 'filebrowser'))).toBe(FILES); // the pin moved past what was held
+    expect(Effect.runSync(dependencies.read(cfg)).held).toEqual([]);
+    Effect.runSync(pins.pruneRolledBack(cfg));
+    expect(Effect.runSync(pins.rolledBack(cfg))).toEqual({});
   });
 
   test('build pins as the Dockerfile takes them; a held one builds on the version before', () => {
@@ -101,11 +107,11 @@ describe('pins', () => {
     expect(args['CBM_SHA256']).toMatch(/^[0-9a-f]{64}$/);
     expect(args['RTK_SHA256']).toMatch(/^[0-9a-f]{64}$/);
     const before = { ...builds(h), node: OLD_NODE };
-    expect(edge.sync(h.rollout.holdBuilds(cfg, before, 'build', 'apt failed'))).toEqual([
-      `node ${pinNames.versions().builds.node}`,
+    expect(Effect.runSync(h.rollout.holdBuilds(cfg, before, 'build', 'apt failed'))).toEqual([
+      `node ${VERSIONS.builds.node}`,
     ]);
     expect(builds(h).node).toBe(OLD_NODE);
-    expect(builds(h).git).toBe(pinNames.versions().builds.git);
+    expect(builds(h).git).toBe(VERSIONS.builds.git);
   });
 
   test('an agent image build stopped for time holds no build pins: it is rethrown, not built again', async () => {
@@ -119,10 +125,10 @@ describe('pins', () => {
       },
     });
     const before = { ...builds(h), node: OLD_NODE };
-    const error = await edge.promise(h.rollout.build(cfg, h.plan, before)).catch((e: unknown) => e);
+    const error = await Effect.runPromise(h.rollout.build(cfg, h.plan, before)).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(TimeoutExpired);
     expect(calls).toBe(1);
-    expect(builds(h).node).toBe(pinNames.versions().builds.node);
+    expect(builds(h).node).toBe(VERSIONS.builds.node);
     expect(held(h)).toEqual({});
   });
 
@@ -162,9 +168,9 @@ describe('pins', () => {
     const b = building(cancelled, ['agent']);
     const h = host(undefined, b.parts);
     const before = { ...builds(h), node: OLD_NODE };
-    expect(await edge.promise(h.rollout.build(cfg, h.plan, before))).toEqual(['agent']);
+    expect(await Effect.runPromise(h.rollout.build(cfg, h.plan, before))).toEqual(['agent']);
     expect(b.calls()).toBe(2);
-    expect(builds(h).node).toBe(pinNames.versions().builds.node);
+    expect(builds(h).node).toBe(VERSIONS.builds.node);
     expect(held(h)).toEqual({});
   });
 
@@ -172,7 +178,7 @@ describe('pins', () => {
     const b = building(cancelled);
     const h = host(undefined, b.parts);
     const before = { ...builds(h), node: OLD_NODE };
-    expect(await edge.promise(h.rollout.build(cfg, h.plan, before)).catch((e: unknown) => e)).toBe(cancelled);
+    expect(await Effect.runPromise(h.rollout.build(cfg, h.plan, before)).catch((e: unknown) => e)).toBe(cancelled);
     expect(b.calls()).toBe(2);
     expect(held(h)).toEqual({});
   });
@@ -181,21 +187,21 @@ describe('pins', () => {
     const b = building(step, ['agent']);
     const h = host(undefined, b.parts);
     const before = { ...builds(h), node: OLD_NODE };
-    expect(await edge.promise(h.rollout.build(cfg, h.plan, before))).toEqual(['agent']);
+    expect(await Effect.runPromise(h.rollout.build(cfg, h.plan, before))).toEqual(['agent']);
     expect(b.calls()).toBe(2);
     expect(builds(h).node).toBe(OLD_NODE);
   });
 
   test('a hold an earlier update made by a cancelled export is released, one a failing step made stays', () => {
     const { pins } = host();
-    const git = pinNames.versions().builds.git;
-    edge.sync(pins.holdBack(cfg, 'build:git', git, '2.0.0', 'build', cancelled.message));
-    expect(edge.sync(pins.builds(cfg)).git).toBe('2.0.0');
-    edge.sync(pins.pruneRolledBack(cfg));
-    expect(edge.sync(pins.builds(cfg)).git).toBe(git);
-    edge.sync(pins.holdBack(cfg, 'build:git', git, '2.0.0', 'build', step.message));
-    edge.sync(pins.pruneRolledBack(cfg));
-    expect(edge.sync(pins.builds(cfg)).git).toBe('2.0.0');
+    const git = VERSIONS.builds.git;
+    Effect.runSync(pins.holdBack(cfg, 'build:git', git, '2.0.0', 'build', cancelled.message));
+    expect(Effect.runSync(pins.builds(cfg)).git).toBe('2.0.0');
+    Effect.runSync(pins.pruneRolledBack(cfg));
+    expect(Effect.runSync(pins.builds(cfg)).git).toBe(git);
+    Effect.runSync(pins.holdBack(cfg, 'build:git', git, '2.0.0', 'build', step.message));
+    Effect.runSync(pins.pruneRolledBack(cfg));
+    expect(Effect.runSync(pins.builds(cfg)).git).toBe('2.0.0');
   });
 
   test("a failed update takes the agent image back, but holds its build pins only when agents weren't healthy", async () => {
@@ -212,21 +218,21 @@ describe('pins', () => {
     });
     const before = { ...builds(h), node: OLD_NODE };
     // a companion failed to come up: the agents are fine, nothing is held
-    expect(await edge.promise(h.rollout.rollBackAgentImage(cfg, h.plan, before, 'companion failed'))).toEqual([]);
+    expect(await Effect.runPromise(h.rollout.rollBackAgentImage(cfg, h.plan, before, 'companion failed'))).toEqual([]);
     expect(h.ran.filter((c) => c[1] === 'tag')).toHaveLength(1);
     expect(deployed).toEqual([]);
-    expect(builds(h).node).toBe(pinNames.versions().builds.node);
+    expect(builds(h).node).toBe(VERSIONS.builds.node);
     // an agent that isn't healthy blames the image: held, and the agent deployed again on the one before
     state = ['unhealthy', 'exited'];
-    expect(await edge.promise(h.rollout.rollBackAgentImage(cfg, h.plan, before, 'agents down'))).toEqual([
-      `node ${pinNames.versions().builds.node}`,
+    expect(await Effect.runPromise(h.rollout.rollBackAgentImage(cfg, h.plan, before, 'agents down'))).toEqual([
+      `node ${VERSIONS.builds.node}`,
     ]);
     expect(deployed).toHaveLength(cfg.agents.filter((a) => !a.image).length);
   });
 
   test('which pin an image belongs to, by registry and repository', () => {
     const { pins } = host();
-    const of = (ref: string) => edge.sync(pins.pinOf(ref));
+    const of = (ref: string) => Effect.runSync(pins.pinOf(ref));
     expect(of('gtstef/filebrowser:9.9.9-stable')).toBe('filebrowser');
     expect(of('docker.io/library/traefik:v9.0.0')).toBeUndefined(); // written another way: not ours to judge
     expect(of('traefik:v9.0.0')).toBe('traefik');
@@ -282,7 +288,7 @@ describe('a Files app update that breaks', () => {
                 new Map([
                   [
                     `compose/${stack}/docker-compose.yml`,
-                    `services:\n  agent:\n    image: "agentlab/agent:latest"\n  files:\n    image: "${pinNames.image(cfg, 'filebrowser')}"\n`,
+                    `services:\n  agent:\n    image: "agentlab/agent:latest"\n  files:\n    image: "${Effect.runSync(pinsOf.image(cfg, 'filebrowser'))}"\n`,
                   ],
                 ]),
             ),
@@ -309,7 +315,7 @@ describe('a Files app update that breaks', () => {
 
   test('is rolled back: the version before runs on its data as it was, and the new one is held', async () => {
     const h = broken();
-    expect(await edge.promise(h.rollout.deployStack(cfg, stack, 'agent', 'sara', h.plan))).toBe(true);
+    expect(await Effect.runPromise(h.rollout.deployStack(cfg, stack, 'agent', 'sara', h.plan))).toBe(true);
     expect(deployed).toEqual([stack, stack]);
     expect(held(h)['image:filebrowser']).toMatchObject({ version: FILES, previous: OLDER, check: 'deploy' });
     expect(held(h)['image:filebrowser']?.log).toContain('panic: config: unknown key');
@@ -323,7 +329,7 @@ describe('a Files app update that breaks', () => {
     state = ['running', ''];
     restarts = '0';
     const h = broken();
-    await edge.promise(h.rollout.deployStack(cfg, stack, 'agent', 'sara', h.plan));
+    await Effect.runPromise(h.rollout.deployStack(cfg, stack, 'agent', 'sara', h.plan));
     expect(deployed).toEqual([stack]);
     expect(held(h)).toEqual({});
     expect(existsSync(`${data()}${SNAPSHOT}`)).toBe(false);

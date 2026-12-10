@@ -4,8 +4,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { Effect } from 'effect';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { CHECKOUT, Failed, OUT, Plan, TimeoutExpired, Util, type UtilApi } from '#agentctl/src/core/util.ts';
-import { edge } from '#agentctl/src/core/utils/edge.ts';
+import { CHECKOUT, Failed, OUT, Plan, TimeoutExpired, type UtilApi } from '#agentctl/src/core/util.ts';
 import * as machine from '#agentctl/src/core/utils/machine.ts';
 import { IllegalStateError } from '#agentctl/src/core/utils/machine.ts';
 import type { AgentCfg } from '#agentctl/src/core/config.ts';
@@ -20,8 +19,8 @@ import {
 } from '#agentctl/src/features/updates/utils/update.ts';
 import { quiet, tempDir } from '#tests/agentctl/support/helpers.ts';
 import { fakeRun, utilWith, type Answer } from '#tests/agentctl/support/layers.ts';
-import { cluster, failure, failureOf, Stack } from '#tests/agentctl/support/stack.ts';
-import { stacksOver, updatesWith } from '#tests/agentctl/support/updates.ts';
+import { cluster, failure, failureOf, Stack } from '#tests/agentctl/support/update-stack.ts';
+import { stacksOver, updatesWith } from '#tests/agentctl/support/update-parts.ts';
 
 afterEach(() => {
   stackFiles.DEPLOYED.clear();
@@ -53,8 +52,8 @@ describe('AskT3', () => {
           : answered(cmd, runOpts),
     });
     const { command } = updatesWith({ util, deploy: stacksOver(util).deploy });
-    const busy = await edge.promise(stacksOver(util).deploy.agentBusy(cfg, sara));
-    return [busy, await edge.promise(command.inflight(cfg, sara))];
+    const busy = await Effect.runPromise(stacksOver(util).deploy.agentBusy(cfg, sara));
+    return [busy, await Effect.runPromise(command.inflight(cfg, sara))];
   }
 
   test('asks the running container as the agent, of its Accounts app on loopback', async () => {
@@ -119,7 +118,7 @@ describe('Pull', () => {
 
   test('fast-forwards', async () => {
     const { calls, command } = fakeGit({}, ['aaa', 'bbb']);
-    expect(await edge.promise(pulling(command))).toEqual(['aaa', 'bbb']);
+    expect(await Effect.runPromise(pulling(command))).toEqual(['aaa', 'bbb']);
     expect(calls.at(-2)).toBe('merge');
   });
 
@@ -143,9 +142,9 @@ describe('Pull', () => {
     writeFileSync(`${origin}/render.ts`, 'fixed\n');
     git(origin, 'commit', '-qam', 'the fix');
     writeFileSync(`${clone}/render.ts`, localChange);
-    const live: UtilApi = Util.make();
+    const host: UtilApi = utilWith();
     const run: UtilApi['run'] = (cmd, opts) =>
-      live.run(
+      host.run(
         cmd.map((part, i) => (i === 2 && part === CHECKOUT ? clone : part)),
         opts,
       );
@@ -156,7 +155,7 @@ describe('Pull', () => {
     const [command, clone, done] = checkout('fixed\n');
     try {
       quiet();
-      const [before, after] = await edge.promise(pulling(command));
+      const [before, after] = await Effect.runPromise(pulling(command));
       expect(before).not.toBe(after);
       expect(OUT.messages.join('\n')).toContain('dropped local changes origin/main already has: render.ts');
       expect(readFileSync(`${clone}/render.ts`, 'utf8')).toBe('fixed\n');
@@ -235,7 +234,7 @@ describe('Waiting', () => {
   // The wait loop; `tick(n)` runs at each 5-minute check.
   function wait(onBusy: OnBusy, tick: (n: number) => void = () => undefined, hours = 4): Promise<Waited> {
     ticks = tick;
-    return edge.promise(command().waitForAgents(s.cfg, new Plan(false, s.util), hours, onBusy));
+    return Effect.runPromise(command().waitForAgents(s.cfg, new Plan(false, s.util), hours, onBusy));
   }
 
   test('idle agents go at once, and busy ones as soon as they are idle', async () => {
@@ -351,8 +350,8 @@ describe('Record', () => {
     try {
       const cfg = cluster(d);
       const { command } = updatesWith();
-      await edge.promise(command.record(cfg, { scheduled: true, result: 'deferred', agents_deferred: ['omar'] }));
-      const last = await edge.promise(command.last(cfg));
+      await Effect.runPromise(command.record(cfg, { scheduled: true, result: 'deferred', agents_deferred: ['omar'] }));
+      const last = await Effect.runPromise(command.last(cfg));
       expect([last.result, last.agents_deferred]).toEqual(['deferred', ['omar']]);
       const raw = readFileSync(statePath(cfg), 'utf8');
       expect(raw).toBe(JSON.stringify(JSON.parse(raw), null, 2));
@@ -397,16 +396,14 @@ describe('Update', () => {
         pins: { pruneRolledBack: () => Effect.void },
         rollout: { build: () => Effect.succeed([]) },
         safe: { rollbackTarget: () => Effect.succeed(null) },
-        legacy: {
-          install: { basePackages: () => Promise.resolve() },
-          storagegc: {
-            guard: () => Promise.resolve(),
-            growth: () => 0,
-            clean: () => Promise.resolve({ images: [], volumes: [], build_cache: 0, freed: 0 }),
-          },
+        install: { basePackages: () => Effect.void },
+        storagegc: {
+          guard: () => Effect.void,
+          growth: () => Effect.succeed(0),
+          clean: () => Effect.succeed({ images: [], volumes: [], build_cache: 0, freed: 0 }),
         },
       });
-      await edge.promise(command.runUpdate(cfg, '/dev/null', { pulled: true })).catch(() => undefined);
+      await Effect.runPromise(command.runUpdate(cfg, '/dev/null', { pulled: true })).catch(() => undefined);
       expect(applies).toEqual([false]);
       expect(reloads).toBe(1);
     } finally {
