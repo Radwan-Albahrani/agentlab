@@ -2,12 +2,8 @@
 // key (the same owner routes the hub uses). A watch started here posts to no chat app. Allowing a watch's plan (the
 // connectors its checks read, a release call that isn't read-only), a merge or an undo is the owner's, signed by the hub
 // or their chat app, so never from here.
-import { readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
-import { KEY_HEADER, PORT } from '@agentlab/core/accounts';
-import { CallError, client, type Client } from '@agentlab/core';
-import { watchOver, watchOwner, type Verdict, type WatchView } from '@agentlab/core/watch';
+import { CallError, type Client } from '@agentlab/core';
+import { watchOver, type ActInput, type watchOwner, type Verdict, type WatchView } from '@agentlab/core/watch';
 import { prRef } from '@agentlab/core/pull-rules';
 
 export type WatchCalls = Pick<Client<typeof watchOwner>, 'list' | 'start' | 'act'>;
@@ -18,22 +14,6 @@ watch stop|check|retry <watch>            stop it, check now, retry after an err
 watch extend <watch> <hours>              watch longer (until 24 h after release at most)
 watch answer <watch> <how you check production>
 <watch> is a watch's id, its PR link, or owner/repo#N.`;
-
-function accountsKey(home: string): string {
-  try {
-    return readFileSync(join(home, '.config', 'agent', 'accounts-key'), 'utf8').trim();
-  } catch {
-    return '';
-  }
-}
-
-export function accountsWatch(home = process.env['HOME'] ?? homedir()): WatchCalls {
-  return client(watchOwner, {
-    base: `http://127.0.0.1:${PORT}`,
-    timeoutMs: 30_000,
-    headers: { [KEY_HEADER]: accountsKey(home) },
-  });
-}
 
 export function hoursOf(word: string | undefined): number | undefined {
   if (word === undefined) return undefined;
@@ -86,4 +66,32 @@ export function failure(error: unknown): string {
   if (error instanceof CallError && error.status === 0)
     return `the Accounts app does not answer (${error.message}); its log is ~/logs/accounts.log`;
   return error instanceof Error ? error.message : String(error);
+}
+
+// What `watch <args>` prints; throws with what went wrong.
+export async function watchOf(api: WatchCalls, args: string[], now: number): Promise<string> {
+  const [verb = '', target = '', ...rest] = args;
+  if (!verb || verb === 'help' || verb === '--help') return USAGE;
+  if (verb === 'list') {
+    const { watches } = await api.list({});
+    return watches.length ? watches.map((w) => line(w, now)).join('\n') : 'No watches yet.';
+  }
+  if (verb === 'confirm')
+    throw new Error('a watch’s plan is allowed by the owner, on the hub or with its button in chat');
+  const simple = ['stop', 'check', 'retry'] as const;
+  if ((simple as readonly string[]).includes(verb) || verb === 'extend' || verb === 'answer') {
+    if (!target) throw new Error(`watch ${verb} needs a watch\n${USAGE}`);
+    const { id } = pick((await api.list({})).watches, target);
+    let input: ActInput;
+    if (verb === 'extend') input = { id, action: 'extend', hours: hoursOf(rest[0]) ?? 1, by: BY };
+    else if (verb === 'answer') {
+      if (!rest.length) throw new Error('watch answer needs how you check production');
+      input = { id, action: 'answer', text: rest.join(' '), by: BY };
+    } else input = { id, action: verb as (typeof simple)[number], by: BY };
+    return (await api.act(input)).message;
+  }
+  const hours = hoursOf(target || undefined);
+  const r = await api.start({ pr: verb, by: BY, ...(hours !== undefined && { hours }) });
+  if (r.again) return `Already watching ${r.repo}#${r.number} (${r.id}).`;
+  return `Watching ${r.repo}#${r.number} to production, then ${r.hours} h of checks that it does what it says: ${r.id}. Reading its claims now; watch list or the hub's agent page shows it.`;
 }

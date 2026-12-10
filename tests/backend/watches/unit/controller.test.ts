@@ -12,9 +12,9 @@ import { buttonOf, signApproval, type Signer } from '@agentlab/platform/auth/app
 import { watchOwner } from '@agentlab/core/watch';
 import { useContracts } from '@agentlab/platform/rpc/fastify';
 import { watches, watchHits } from '#tests/support/accounts/tables.ts';
-import { MIGRATIONS, openDatabase } from '#backend/src/core/database.ts';
+import { MIGRATIONS, openDatabase, type Db } from '#backend/src/core/database.ts';
 import { testCtx } from '#tests/support/accounts/agent.ts';
-import { watchesOf } from '#backend/src/entry/accounts/layers.ts';
+import { watchesOf, watchPartsOf } from '#backend/src/entry/accounts/layers.ts';
 import type { WatchDeps } from '#backend/src/features/watches/utils/engine.ts';
 import { freshFix, moveFix, type FixContext, type FixEvent } from '#backend/src/features/watches/fix.machine.ts';
 import { planSeen } from '#backend/src/features/watches/utils/spec.ts';
@@ -22,7 +22,7 @@ import * as store from '#backend/src/features/watches/utils/store.ts';
 import { freshWatch, moveWatch, restoreWatch } from '#backend/src/features/watches/watch.machine.ts';
 
 let app: FastifyInstance;
-let d: WatchDeps;
+let d: WatchDeps & { db: Db };
 let close: () => void;
 let dir: string;
 
@@ -62,6 +62,7 @@ beforeEach(async () => {
   d = {
     ctx,
     db: opened.db,
+    ...watchPartsOf(opened.db, () => undefined),
     chats: {} as WatchDeps['chats'],
     t3: {} as WatchDeps['t3'],
     mcp: { tools: () => Promise.resolve([]), call: () => Promise.resolve({}), close: () => Promise.resolve() },
@@ -101,7 +102,7 @@ beforeEach(async () => {
   }
   app = Fastify();
   useContracts(app);
-  const { controller } = watchesOf(d);
+  const { controller } = watchesOf(d.db, d);
   app.register((scope, _o, done) => {
     controller.bridge(scope, (req) => String(req.headers['x-caller'] ?? ''));
     done();

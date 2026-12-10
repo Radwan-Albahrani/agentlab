@@ -26,7 +26,16 @@ import { ModelsController, ModelsFiles, ModelsNotes, ModelsService } from '@/fea
 import { ReviewsService, ReviewsRunService } from '@/features/reviews/index.ts';
 import { liveLayer, runStagesLayer, RunsService, type PipelineDeps } from '@/features/runs/index.ts';
 import { WaitsController, WaitsJobs, WaitsService } from '@/features/waits/index.ts';
-import { WatchesController, WatchesService, WatchHost, type WatchDeps } from '@/features/watches/index.ts';
+import {
+  WatchesController,
+  WatchesFolderService,
+  WatchesMcpClient,
+  WatchesRepository,
+  WatchesService,
+  WatchHost,
+  type Spec,
+  type WatchDeps,
+} from '@/features/watches/index.ts';
 import { WorkspaceHost, WorkspaceService } from '@/features/workspace/index.ts';
 import type { ShellRunner } from '@/core/shell.ts';
 import { AgentCardLive } from '@/entry/accounts/card.ts';
@@ -185,8 +194,25 @@ export function runsOf(d: PipelineDeps): RunsShape {
   return Effect.runSync(runs.pipe(Effect.provide(RunsService.layer.pipe(Layer.provide(d.layer ?? liveLayer(d))))));
 }
 
+// What the watches read and write outside the process: runs.db's rows, the agent's files, the connectors' MCP pool.
+export function watchPartsOf(db: Db, specFor: (server: string) => Spec | 'not_signed_in' | undefined) {
+  const parts = Effect.gen(function* parts() {
+    const repository = yield* WatchesRepository;
+    const folders = yield* WatchesFolderService;
+    const mcp = yield* WatchesMcpClient;
+    return { repo: repository.store, files: folders.files, mcp: mcp.pool(specFor) };
+  });
+  const layer = Layer.mergeAll(WatchesRepository.layer, WatchesFolderService.layer, WatchesMcpClient.layer).pipe(
+    Layer.provide(Database.layer(db)),
+  );
+  return Effect.runSync(parts.pipe(Effect.provide(layer)));
+}
+
 // The watches' service and routes, on what the agent runs them with (its context, runs.db, chats, T3, queue).
-export function watchesOf(d: WatchDeps): {
+export function watchesOf(
+  db: Db,
+  d: WatchDeps,
+): {
   service: Context.Service.Shape<typeof WatchesService>;
   controller: Context.Service.Shape<typeof WatchesController>;
 } {
@@ -194,7 +220,7 @@ export function watchesOf(d: WatchDeps): {
     return { service: yield* WatchesService, controller: yield* WatchesController };
   });
   const layer = Layer.mergeAll(WatchesService.layer, WatchesController.layer).pipe(
-    Layer.provide(Layer.succeed(WatchHost, d)),
+    Layer.provide(Layer.mergeAll(Layer.succeed(WatchHost, d), Database.layer(db))),
   );
   return Effect.runSync(watches.pipe(Effect.provide(layer)));
 }

@@ -37,6 +37,7 @@ import {
   mentionsOf,
   runsOf,
   watchesOf,
+  watchPartsOf,
   workspaceOf,
   type AppFeatures,
   type Features,
@@ -45,7 +46,7 @@ import {
 } from './layers.ts';
 import { shQuote } from '@/core/shell.ts';
 import type { SignIns } from '@/features/sign-ins/index.ts';
-import { bullJobs, LOOK, watchWorkers, WATCH, McpPool, specOf } from '@/features/watches/index.ts';
+import { bullJobs, LOOK, watchWorkers, WATCH, specOf } from '@/features/watches/index.ts';
 import type { watchEngine } from '@/features/watches/index.ts';
 import { realWatchChats } from '@/entry/accounts/watch-chats.ts';
 
@@ -184,12 +185,14 @@ export function agentOf(ctx: Ctx, db: Db, connection: ConnectionOptions, chats: 
     retryMs: HALT_RETRY_S * 1000,
     stopped: stopping.signal,
   };
+  const { repo, files, mcp } = watchPartsOf(db, (server) => specOf(ctx, server));
   const watch: watchEngine.WatchDeps = {
     ctx,
-    db,
+    repo,
+    files,
     chats,
     t3: realWatchChats(ctx),
-    mcp: new McpPool((server) => specOf(ctx, server)),
+    mcp,
     gh: (args) => pipe.gh(args),
     jobs: bullJobs({ [WATCH]: watchQueue, [LOOK]: lookQueue }),
     workspace,
@@ -211,7 +214,7 @@ export function agentOf(ctx: Ctx, db: Db, connection: ConnectionOptions, chats: 
     watchQueue,
     lookQueue,
     watch,
-    watches: watchesOf(watch),
+    watches: watchesOf(db, watch),
     pipeline: pipe,
     runs,
     mentions: mentionsOf(db, ment),

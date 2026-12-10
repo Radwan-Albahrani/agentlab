@@ -18,13 +18,14 @@ import {
   watchTools,
 } from '#tests/support/accounts/tables.ts';
 import type { Chats } from '#backend/src/features/chats/index.ts';
-import { MIGRATIONS, openDatabase } from '#backend/src/core/database.ts';
+import { MIGRATIONS, openDatabase, type Db } from '#backend/src/core/database.ts';
 import { testCtx, within, type TestCtx } from '#tests/support/accounts/agent.ts';
 import { APPROVAL_REQUIRED, checksRoot } from '@agentlab/t3';
 import type { Pending, WatchChats } from '#backend/src/features/watches/utils/chats.ts';
 import * as engine from '#backend/src/features/watches/utils/engine.ts';
 import * as jobs from '#backend/src/features/watches/utils/watch-jobs.ts';
 import type { FixContext } from '#backend/src/features/watches/fix.machine.ts';
+import { watchPartsOf } from '#backend/src/entry/accounts/layers.ts';
 import { isReadTool, McpError, readTools, type Mcp, type Tool } from '#backend/src/features/watches/utils/mcp-pool.ts';
 import * as prompts from '#backend/src/features/watches/utils/prompts.ts';
 import { askKey, checkSchema, planSeen } from '#backend/src/features/watches/utils/spec.ts';
@@ -127,7 +128,7 @@ interface FakeT3 {
 
 interface Rig {
   ctx: TestCtx & { clock: number };
-  d: engine.WatchDeps;
+  d: engine.WatchDeps & { db: Db };
   jobs: {
     added: { name: string; data: Record<string, unknown>; id: string; delayMs: number; fresh: boolean }[];
     cancelled: string[];
@@ -290,9 +291,12 @@ function setup(): Rig {
   };
   const gh: Record<string, string> = {};
   const stopping = new AbortController();
-  const d: engine.WatchDeps = {
+  const { repo, files } = watchPartsOf(db, () => undefined);
+  const d: engine.WatchDeps & { db: Db } = {
     ctx,
     db,
+    repo,
+    files,
     chats,
     t3: fake.chats,
     mcp: connector.mcp,

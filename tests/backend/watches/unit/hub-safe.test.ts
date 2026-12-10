@@ -5,6 +5,6 @@ import { loadsNothing } from '#tests/backend/support/hub-safe.ts';
 
 test('loading the watches opens nothing of a companion', async () => {
   expect(
-    await loadsNothing('watches', 'typeof f.WatchesService + " " + typeof f.Command + " " + typeof f.watchChat'),
+    await loadsNothing('watches', 'typeof f.WatchesService + " " + typeof f.WatchesCli + " " + typeof f.watchChat'),
   ).toContain('function function object');
 });

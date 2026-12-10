@@ -5,7 +5,17 @@ import { PassThrough } from 'node:stream';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { McpPool, TIMES, type McpError, type Opener, type Spec } from '#backend/src/features/watches/utils/mcp-pool.ts';
+import { Effect } from 'effect';
+import { WatchesMcpClient } from '#backend/src/features/watches/mcp.client.ts';
+import {
+  TIMES,
+  type Mcp,
+  type McpError,
+  type Opener,
+  type Spec,
+} from '#backend/src/features/watches/utils/mcp-pool.ts';
+
+const client = Effect.runSync(Effect.service(WatchesMcpClient).pipe(Effect.provide(WatchesMcpClient.layer)));
 
 const SPEC: Spec = { command: ['unused'], env: {} };
 
@@ -43,11 +53,11 @@ function connector(fake: Fake): Opener {
 
 const fresh = (): Fake => ({ opened: 0, servers: [], stderr: '', silent: false, hangsUp: false });
 
-const pools: McpPool[] = [];
+const pools: Mcp[] = [];
 const connectMs = TIMES.connectMs;
 
-function poolOf(fake: Fake, specFor: (server: string) => Spec | 'not_signed_in' | undefined = () => SPEC): McpPool {
-  const pool = new McpPool(specFor, connector(fake));
+function poolOf(fake: Fake, specFor: (server: string) => Spec | 'not_signed_in' | undefined = () => SPEC): Mcp {
+  const pool = client.pool(specFor, connector(fake));
   pools.push(pool);
   return pool;
 }

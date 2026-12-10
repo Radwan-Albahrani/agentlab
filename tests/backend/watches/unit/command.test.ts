@@ -1,11 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 import type { WatchView } from '@agentlab/core/watch';
-import { Command } from '#backend/src/features/watches/cli.ts';
+import { Effect } from 'effect';
+import { WatchesCli } from '#backend/src/features/watches/cli.ts';
 import type { WatchCalls } from '#backend/src/features/watches/utils/command.ts';
 
-const watch = (args: string[], api: WatchCalls, now?: number) => new Command(api).watch(args, now);
+const cli = Effect.runSync(Effect.service(WatchesCli).pipe(Effect.provide(WatchesCli.layer)));
+const watch = (args: string[], api: WatchCalls, now?: number) => Effect.runPromise(cli.watch(args, now, api));
 const main = (args: string[], api: WatchCalls, out: (t: string) => void, err: (t: string) => void) =>
-  new Command(api).run(args, out, err);
+  Effect.runPromise(cli.run(args, out, err, api));
 
 const view = (id: string, state: WatchView['state'], number = 7): WatchView =>
   ({

@@ -27,7 +27,7 @@ export class WatchesController extends Context.Service<
         serve(app, watchOwner.start, (input) =>
           run(watches.start({ ...input, by: input.by || 'the owner on the hub' })),
         );
-        serve(app, watchOwner.act, async (input) => ({ message: await run(watches.act(input)) }));
+        serve(app, watchOwner.act, (input) => run(Effect.map(watches.act(input), (message) => ({ message }))));
       },
       bridge: (scope, caller) => {
         serve(scope, watchBridge.start, (input, req) => {
@@ -35,28 +35,38 @@ export class WatchesController extends Context.Service<
             throw refuse(403, 'a companion starts watches as itself');
           return run(watches.start({ ...input, by: input.by || 'the owner' }));
         });
-        serve(scope, watchBridge.notices, async (_input, req) => {
-          const items = (await run(watches.noticesFor(caller(req)))).map((n) => ({
-            id: n.id,
-            watch: n.watchId,
-            kind: n.kind,
-            text: n.text,
-            called: n.called,
-            buttons: n.buttons,
-          }));
-          return { items };
-        });
-        serve(scope, watchBridge.taken, async (input, req) => {
-          if (!(await run(watches.taken(input.id, caller(req))))) throw refuse(403, 'not a notice of this companion');
-          return { ok: true as const };
-        });
-        serve(scope, watchBridge.act, async (input, req) => {
+        serve(scope, watchBridge.notices, (_input, req) =>
+          run(
+            Effect.map(watches.noticesFor(caller(req)), (all) => ({
+              items: all.map((n) => ({
+                id: n.id,
+                watch: n.watchId,
+                kind: n.kind,
+                text: n.text,
+                called: n.called,
+                buttons: n.buttons,
+              })),
+            })),
+          ),
+        );
+        serve(scope, watchBridge.taken, (input, req) =>
+          run(
+            Effect.flatMap(watches.taken(input.id, caller(req)), (took) =>
+              took ? Effect.succeed({ ok: true as const }) : Effect.fail(refuse(403, 'not a notice of this companion')),
+            ),
+          ),
+        );
+        serve(scope, watchBridge.act, (input, req) => {
           if (!(BUTTON_ACTIONS as readonly string[]).includes(input.action))
             throw refuse(403, 'a companion relays buttons only');
-          const w = await run(watches.companionOf(input.id));
-          if (!w || w.over) throw refuse(409, 'That watch is over.');
-          if (w.companion !== caller(req)) throw refuse(403, 'not a watch of this companion');
-          return { message: await run(watches.act(input)) };
+          return run(
+            Effect.gen(function* act() {
+              const w = yield* watches.companionOf(input.id);
+              if (!w || w.over) return yield* Effect.fail(refuse(409, 'That watch is over.'));
+              if (w.companion !== caller(req)) return yield* Effect.fail(refuse(403, 'not a watch of this companion'));
+              return { message: yield* watches.act(input) };
+            }),
+          );
         });
       },
     };

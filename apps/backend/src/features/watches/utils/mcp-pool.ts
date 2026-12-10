@@ -123,14 +123,19 @@ const stdio: Opener = (spec) => {
   return new StdioClientTransport({ command, args, env, stderr: 'pipe' });
 };
 
+// Runs `run` every `ms` until the returned function is called (the pool's sweep of idle connectors).
+export type Ticker = (run: () => void, ms: number) => () => void;
+
 export class McpPool implements Mcp {
   private readonly open = new Map<string, Promise<Open>>();
-  private timer: ReturnType<typeof setInterval> | undefined;
+  private stopTicks: (() => void) | undefined;
   private readonly specFor: (server: string) => Spec | 'not_signed_in' | undefined;
+  private readonly ticks: Ticker;
   private readonly opener: Opener;
 
-  constructor(specFor: (server: string) => Spec | 'not_signed_in' | undefined, opener: Opener = stdio) {
+  constructor(specFor: (server: string) => Spec | 'not_signed_in' | undefined, every: Ticker, opener: Opener = stdio) {
     this.specFor = specFor;
+    this.ticks = every;
     this.opener = opener;
   }
 
@@ -209,19 +214,18 @@ export class McpPool implements Mcp {
 
   // Connectors unused for idleMs are closed.
   private sweep(): void {
-    this.timer ??= setInterval(() => {
+    this.stopTicks ??= this.ticks(() => {
       for (const [server, got] of this.open) {
         void got
           .then((o) => (Date.now() - o.used > TIMES.idleMs ? this.drop(server) : undefined))
           .catch(() => undefined);
       }
     }, TIMES.idleMs);
-    this.timer.unref();
   }
 
   async close(): Promise<void> {
-    clearInterval(this.timer);
-    this.timer = undefined;
+    this.stopTicks?.();
+    this.stopTicks = undefined;
     await Promise.all([...this.open.keys()].map((s) => this.drop(s)));
   }
 }
