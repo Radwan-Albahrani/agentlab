@@ -8,14 +8,20 @@ export const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
 export const BOARD_KEY_MAX = 10;
 export const BOARD_KEY = new RegExp(`^[A-Z][A-Z0-9]{0,${BOARD_KEY_MAX - 1}}$`);
 
-/** What a text leaves of a handle: lowercase, spaces as '-', only [a-z0-9_-], at most 30 characters. */
+/** What a text leaves of a handle: lowercase, spaces as '-', only [a-z0-9_-], starting with a letter, at most 30 characters. */
 export function deriveHandle(text: string): string {
   return text
     .trim()
     .toLowerCase()
     .replace(/\s+/g, '-')
     .replace(/[^a-z0-9_-]/g, '')
+    .replace(/^[^a-z]+/, '')
     .slice(0, 30);
+}
+
+/** A handle as typed: trimmed, without the leading '@', lowercase (not checked against HANDLE). */
+export function handleOf(text: string): string {
+  return text.trim().replace(/^@+/, '').toLowerCase();
 }
 
 /** An address's name before the @, lowercase and cleaned to handle characters (maybe empty). */
@@ -35,6 +41,45 @@ export function roleAtLeast(role: BoardRole | undefined, needed: BoardRole): boo
 // A status's type, as Linear's workflow states have them; a role sits on a status of its type.
 export const STATUS_TYPES = ['backlog', 'unstarted', 'started', 'completed', 'canceled'] as const;
 export type StatusType = (typeof STATUS_TYPES)[number];
+
+// Every status of a board plays one of these roles; the pipeline moves issues by role, never by a status's name.
+export const STATUS_ROLES = ['backlog', 'ready', 'working', 'review', 'done', 'canceled'] as const;
+export type StatusRole = (typeof STATUS_ROLES)[number];
+
+// The type of status each role sits on.
+export const ROLE_TYPE: Record<StatusRole, StatusType> = {
+  backlog: 'backlog',
+  ready: 'unstarted',
+  working: 'started',
+  review: 'started',
+  done: 'completed',
+  canceled: 'canceled',
+};
+
+export type StatusProblem =
+  | { kind: 'unnamed' }
+  | { kind: 'color'; name: string }
+  | { kind: 'role-type'; name: string; type: StatusType; role: StatusRole }
+  | { kind: 'duplicate'; name: string }
+  | { kind: 'role-count'; role: StatusRole };
+
+/** The first thing wrong with a board's statuses: each named and coloured, a role only on a status of its type, names
+ * unique ignoring case, each role exactly once. */
+export function statusListProblem(
+  rows: { name: string; type: StatusType; color: string; role?: StatusRole | null | undefined }[],
+): StatusProblem | undefined {
+  for (const r of rows) {
+    const name = r.name.trim();
+    if (!name) return { kind: 'unnamed' };
+    if (!HEX_COLOR.test(r.color)) return { kind: 'color', name };
+    if (r.role && ROLE_TYPE[r.role] !== r.type) return { kind: 'role-type', name, type: r.type, role: r.role };
+  }
+  const names = rows.map((r) => r.name.trim().toLowerCase());
+  const twice = rows.find((r, i) => names.indexOf(r.name.trim().toLowerCase()) !== i);
+  if (twice) return { kind: 'duplicate', name: twice.name.trim() };
+  const role = STATUS_ROLES.find((role) => rows.filter((r) => r.role === role).length !== 1);
+  return role ? { kind: 'role-count', role } : undefined;
+}
 
 // Statuses as Linear shows them: by type, then position within it, then name.
 export function compareStatuses(

@@ -1,6 +1,13 @@
 // The agents and companions cluster.json lists, and who owns them: one reader for the hub's pages, the host and the
 // agents' cards.
+import { emailKey } from '@agentlab/core/person-rules';
 import type { Agent, ClusterJson } from './schema.ts';
+
+// The ids of the agents an owner has, by their address in any case.
+export function agentsOf(c: Pick<ClusterJson, 'agents'>, email: string): string[] {
+  const owner = emailKey(email);
+  return c.agents.filter((a) => emailKey(a.owner) === owner).map((a) => a.id);
+}
 
 export function agents(c: Pick<ClusterJson, 'agents'>): Map<string, Agent> {
   return new Map(c.agents.filter((a) => a.id).map((a) => [a.id, a]));

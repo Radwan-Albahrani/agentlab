@@ -1,5 +1,5 @@
 // A board as the service works with it: its row with its pipeline and Linear settings, and the rows of a new one.
-import { oneLine } from '@/core/utils/text.ts';
+import { oneLine } from '@agentlab/core/text-rules';
 import type { BoardKind, EstimateScale } from '@agentlab/core/docket-model';
 import type { LinearSettings, PipelineSettings } from '@/features/boards/schema.ts';
 import { LINEAR_OFF } from './linear.ts';

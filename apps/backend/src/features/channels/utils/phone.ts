@@ -1,4 +1,5 @@
 // A phone number as WhatsApp takes it: for a person's id, or the owner's pairing code.
+import { personJid } from '@agentlab/platform/chat/whatsapp/transport';
 import { Refusal } from '@/core/answer.ts';
 
 const PHONE = /^\+?\d{7,15}$/; // international, digits only once spaces and dashes are gone
@@ -10,7 +11,7 @@ export function whatsappPerson(phone: string): string {
   if (!PHONE.test(digits) || digits.replace(/^\+/, '').startsWith('0')) {
     throw new Refusal('Type their number with its country code, e.g. +49 170 1234567.');
   }
-  return `${digits.replace(/^\+/, '')}@s.whatsapp.net`;
+  return personJid(digits.replace(/^\+/, ''));
 }
 
 // The owner's number for a pairing code, in international digits ('' for a QR code).

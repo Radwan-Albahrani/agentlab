@@ -7,7 +7,8 @@ import { Docket } from '@/entry/docket/base.ts';
 import type { IssueRow } from '@/features/issues/index.ts';
 import { BoardForbidden, BoardNotFound } from './errors.ts';
 import { BoardsService } from './service.ts';
-import { actorOf, agentsIn, ownerIn, whoKey } from './utils/access.ts';
+import { agentsOf } from '@agentlab/platform/cluster';
+import { actorOf, ownerIn, whoKey } from './utils/access.ts';
 import { cap } from './utils/levels.ts';
 import type { BoardRow, Level, PersonWho, Who } from './utils/types.ts';
 
@@ -63,7 +64,7 @@ export class BoardsAccessService extends Context.Service<
       actorOf,
       whoKey,
       ownerOf: (agent) => Effect.sync(() => ownerIn(cluster(), agent)),
-      agentsOf: (email) => Effect.sync(() => agentsIn(cluster(), email)),
+      agentsOf: (email) => Effect.sync(() => agentsOf(cluster(), email)),
       issueLevel,
       boardFor: (who, ref, needed) =>
         Effect.gen(function* boardFor() {

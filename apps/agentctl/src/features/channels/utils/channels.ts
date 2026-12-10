@@ -3,6 +3,7 @@
 import { adapter as registered, isChatApp, sharable } from '@agentlab/core/chat-apps';
 import type { ChannelAttach, ClusterChannel } from '@agentlab/platform/cluster';
 import { ChannelId, collision, triggerProblem } from '@agentlab/core/channels';
+import { labelTaken } from '@agentlab/core/channel-rules';
 import { ChannelLabel } from '@agentlab/core/host';
 import { COMPANION_PORT } from '@agentlab/core/hub-companion';
 import { person, type Cluster } from '@/core/config.ts';
@@ -127,9 +128,7 @@ export function moved(
 // A channel's new name, when no other channel of its person has it.
 export function renamed(cfg: Cluster, c: ClusterChannel, id: string, label: string): string {
   const name = labelOf(label);
-  const taken = cfg.channels.find(
-    (x) => x.owner === c.owner && x.id !== id && x.label.toLowerCase() === name.toLowerCase(),
-  );
+  const taken = labelTaken(cfg.channels, c.owner, id, name);
   if (taken) throw new Failed(`${c.owner} has a channel named ${name} already (${taken.id})`);
   return name;
 }

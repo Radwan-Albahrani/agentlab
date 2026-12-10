@@ -1,6 +1,7 @@
 // The board tools: the boards an agent works on and what each holds (statuses, labels, projects, cycles, members), read
 // through the boards and issues services.
 import { ESTIMATES, isClosedType } from '@agentlab/core/docket-model';
+import { agentsOf } from '@agentlab/platform/cluster';
 import { Context, Effect, Layer } from 'effect';
 import { z } from 'zod';
 import { actorName, countsOf } from '@/entry/docket/legacy/issues.ts';
@@ -135,15 +136,15 @@ const boardTools: Record<string, Def> = {
             handle: `@${p?.handle ?? ''}`,
             role: ctx.boards.roleOn(b, email),
           });
-          for (const agent of ctx.cluster().agents.filter((a) => a.owner.toLowerCase() === email)) {
-            const theirs = ctx.companions.companionsOf([agent.id]).map((c) => `@${c.handle} (${c.name})`);
+          for (const agent of agentsOf(ctx.cluster(), email)) {
+            const theirs = ctx.companions.companionsOf([agent]).map((c) => `@${c.handle} (${c.name})`);
             out.push(
               tidy({
                 kind: 'agent',
-                agent: agent.id,
+                agent,
                 owner: p?.name ?? 'someone',
                 companions: theirs,
-                you: agent.id === who.agent || undefined,
+                you: agent === who.agent || undefined,
               }),
             );
           }

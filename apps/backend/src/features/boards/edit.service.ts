@@ -2,13 +2,14 @@
 // labels, projects, views and pipeline. Each is for who may make it (access.service.ts) and leaves what it touched
 // consistent: a change that reaches the board's issues, runs or jobs is one transaction with them.
 import { namesBoard } from '@agentlab/core/docket-rules';
+import { emailKey } from '@agentlab/core/person-rules';
 import { roleAtLeast, type BoardKind, type BoardRole, type EstimateScale } from '@agentlab/core/docket-model';
 import { Context, Effect, Layer } from 'effect';
 import { Docket } from '@/entry/docket/base.ts';
 import { Outside } from '@/entry/docket/outside.ts';
 import { Transaction } from '@/core/transaction.ts';
 import { newId } from '@/core/utils/ids.ts';
-import { oneLine } from '@/core/utils/text.ts';
+import { oneLine } from '@agentlab/core/text-rules';
 import { BoardsAccessService } from './access.service.ts';
 import { BoardForbidden, BoardNotFound, BoardRefused } from './errors.ts';
 import { BoardsRepository, type NewStatus } from './repository.ts';
@@ -115,7 +116,7 @@ export class BoardsEditService extends Context.Service<
       Effect.gen(function* setMember() {
         const board = yield* access.boardFor(who, ref, 'owner');
         yield* teamBoard(board);
-        const them = email.trim().toLowerCase();
+        const them = emailKey(email);
         if (!(yield* outside.sync((c) => c.people.inCluster(them)))) {
           return yield* refuse(`${them} is not one of this cluster’s people.`);
         }
@@ -216,7 +217,7 @@ export class BoardsEditService extends Context.Service<
       setMember,
       removeMember: (who, ref, email) =>
         Effect.gen(function* removeMember() {
-          const them = email.trim().toLowerCase();
+          const them = emailKey(email);
           const board = yield* access.boardFor(who, ref, them === who.email ? 'viewer' : 'owner');
           yield* teamBoard(board);
           const role = yield* boards.roleOn(board, them);
@@ -240,7 +241,7 @@ export class BoardsEditService extends Context.Service<
       answerInvite: (who, ref, email, accept, role) =>
         Effect.gen(function* answerInvite() {
           const board = yield* access.boardFor(who, ref, 'owner');
-          const them = email.trim().toLowerCase();
+          const them = emailKey(email);
           if (!(yield* boards.invites(board.id)).some((i) => i.email === them))
             return yield* refuse('Nobody asked for that.');
           if (!accept) {

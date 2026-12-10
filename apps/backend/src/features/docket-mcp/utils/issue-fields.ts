@@ -1,5 +1,5 @@
 // What an agent's words about an issue become: who it is for, the fields of a change and a new issue.
-import type { Assignee } from '@agentlab/core/docket-model';
+import { handleOf, type Assignee } from '@agentlab/core/docket-model';
 import { DocketError, type Ctx } from '@/entry/docket/ctx.ts';
 import { boardOf, ownerOf } from '@/entry/docket/legacy/boards.ts';
 import type { AgentWho, BoardRow } from '@/features/boards/index.ts';
@@ -11,7 +11,7 @@ import { brief } from './view.ts';
 
 export function assigneeOf(ctx: Ctx, who: AgentWho, value: unknown): Assignee | null | undefined {
   if (value === undefined) return undefined;
-  const ref = (typeof value === 'string' ? value : '').trim().replace(/^@/, '').toLowerCase();
+  const ref = handleOf(typeof value === 'string' ? value : '');
   if (!ref || ref === 'none') return null;
   if (ref === 'me' || ref === who.agent) {
     return who.companion

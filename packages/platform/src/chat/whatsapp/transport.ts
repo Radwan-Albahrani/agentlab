@@ -34,6 +34,7 @@ import { ListenError } from '../../io/errors.ts';
 import { after, every, pause, type Timer } from '../../io/time.ts';
 import { CALL_STATUS, STATUS_DUE, type CallStatusState, type StatusDueState } from './machines.ts';
 import * as background from '../later.ts';
+import { OUTBOX_FILE_MAX, OUTBOX_FILE_MAX_MB } from '../limits.ts';
 import { EMOJI } from '../text.ts';
 import { asRecord as rec, asRecords as arr, asScalarString as str } from '../../utils/json.ts';
 import { say } from '../when.ts';
@@ -77,7 +78,6 @@ export const LINK_POLL = 2; // ...checked this often
 export const PER_CHAT_GAP = 1.5; // pacing: seconds between messages in one chat
 export const PER_MINUTE = 20; // ...messages a minute in all
 export const MAX_BODY = 1 << 20;
-export const MAX_FILE = 50 * 1024 * 1024;
 export const LOG_PER_CHAT = 500;
 export const LOG_CHATS = 200;
 export const LOG_TEXT = 4096;
@@ -94,8 +94,15 @@ export const MEDIA: Readonly<Record<string, readonly [string, string]>> = {
   sticker: ['.webp', 'sticker'],
 };
 const NO_MEDIA = 'does not contain downloadable media'; // GOWA's answer to a download of a message without media
+const PERSON_JID = '@s.whatsapp.net';
+const GROUP_JID = '@g.us';
 // a person (by number or hidden id) or a group: never status, broadcast lists or channels
-export const CHATS = ['@s.whatsapp.net', '@lid', '@g.us'];
+export const CHATS = [PERSON_JID, '@lid', GROUP_JID];
+
+// A 1:1 chat's id: a phone number's JID or a hidden id (@lid).
+export const isPersonJid = (jid: string): boolean => jid.endsWith(PERSON_JID) || jid.endsWith('@lid');
+// A phone number's JID, from its digits.
+export const personJid = (digits: string): string => `${digits}${PERSON_JID}`;
 export const UNLINKED = 'unlinked@s.whatsapp.net'; // the owner's chat before they linked: a chat maySend never allows
 export const HUB_LINE = 'Decide on the hub: its Approvals list has this.'; // what buttons become in the self chat
 // the owner's, after the trigger word: "/leafy /allow"
@@ -897,7 +904,7 @@ export class WhatsappTransport implements WebhookTransport {
 
   // A 1:1 chat with someone else: not the self chat, not a group.
   personChat(chat: string): boolean {
-    return (chat.endsWith('@s.whatsapp.net') || chat.endsWith('@lid')) && !this.selfChats().has(chat);
+    return isPersonJid(chat) && !this.selfChats().has(chat);
   }
 
   // Someone else's message is a call only in their 1:1 chat with the owner, from them, while they have access, and
@@ -1228,7 +1235,7 @@ export class WhatsappTransport implements WebhookTransport {
 
   // A group's subject ('' for a person's chat, or when unknown); the list is re-read hourly in the background.
   channelName(channel: string): string {
-    if (!String(channel).endsWith('@g.us')) return '';
+    if (!String(channel).endsWith(GROUP_JID)) return '';
     if (now() - this.groups.at > 3600) {
       this.groups.at = now();
       background.later(this.log, 'whatsapp groups', () => this.refreshGroups());
@@ -1693,8 +1700,8 @@ export class WhatsappTransport implements WebhookTransport {
     const field = kind === 'document' ? 'file' : kind;
     let data: Uint8Array;
     try {
-      if (statSync(path).size > MAX_FILE) {
-        this.log.warn('whatsapp: file too big to send (50 MB):', basename(path));
+      if (statSync(path).size > OUTBOX_FILE_MAX) {
+        this.log.warn(`whatsapp: file too big to send (${OUTBOX_FILE_MAX_MB} MB):`, basename(path));
         return null;
       }
       data = new Uint8Array(readFileSync(path));
@@ -1763,7 +1770,8 @@ export class WhatsappTransport implements WebhookTransport {
     const had = this.saved.get(key);
     if (had && existsSync(had)) return [had, ''];
     const size = Number(file['size'] || 0);
-    if (size > MAX_FILE) return ['', `it is ${Math.ceil(size / 1024 / 1024)} MB, over the 50 MB it downloads`];
+    if (size > OUTBOX_FILE_MAX)
+      return ['', `it is ${Math.ceil(size / 1024 / 1024)} MB, over the ${OUTBOX_FILE_MAX_MB} MB it downloads`];
     let data: Uint8Array;
     let served: string;
     try {

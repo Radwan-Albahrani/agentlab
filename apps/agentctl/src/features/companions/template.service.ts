@@ -14,7 +14,8 @@ import { CompanionsRunService, type CompanionsRun } from './run.service.ts';
 import { CompanionsStateService, type CompanionsState } from './state.service.ts';
 import type { Checkout } from './utils/checkout.ts';
 import type { Fails } from '@/core/utils/calling.ts';
-import { BRANCH, short, took, type Result } from './utils/template.ts';
+import { shortSha } from '@agentlab/platform/utils/text';
+import { BRANCH, took, type Result } from './utils/template.ts';
 
 type TemplateFailure = Fails | CompanionsNotPlain | CompanionsNoCheckout;
 
@@ -99,11 +100,11 @@ export class CompanionsTemplateService extends Context.Service<CompanionsTemplat
           'commit',
           '--no-edit',
           '-m',
-          `chore: agentlab template ${short(frm)}..${short(tip)}, in TypeScript`,
+          `chore: agentlab template ${shortSha(frm)}..${shortSha(tip)}, in TypeScript`,
         ]);
-        const moved = `moved to TypeScript as ${short(yield* co.rev('HEAD'))}`;
+        const moved = `moved to TypeScript as ${shortSha(yield* co.rev('HEAD'))}`;
         yield* util.say(`  ${comp.name}: ${moved}`);
-        const port = own.length ? { files: own.join(', '), python_changes: `${short(frm)}..${short(pre)}` } : {};
+        const port = own.length ? { files: own.join(', '), python_changes: `${shortSha(frm)}..${shortSha(pre)}` } : {};
         const left = own.length ? `; its own Python changes (${own.join(', ')}) are its agent's to port` : '';
         const since = yield* util.now;
         if (!(yield* running.restart(cfg, comp)))
@@ -140,7 +141,7 @@ export class CompanionsTemplateService extends Context.Service<CompanionsTemplat
           const behind = (yield* co.rev(`${tip}^{tree}`)) !== tree || !(yield* contains(co, tip));
           return {
             ...out,
-            template_from: short(tip),
+            template_from: shortSha(tip),
             result: behind ? 'would-update' : 'up-to-date',
             detail: behind ? 'template changes to merge' : '',
           };
@@ -153,10 +154,10 @@ export class CompanionsTemplateService extends Context.Service<CompanionsTemplat
           const version = yield* build.version();
           const [old, made] = yield* co.commitSnapshot(tree, version);
           tip = made;
-          yield* util.say(`  ${name}: template snapshot ${short(old)} -> ${short(tip)}`);
+          yield* util.say(`  ${name}: template snapshot ${shortSha(old)} -> ${shortSha(tip)}`);
         }
         const frm = (yield* co.git(['merge-base', 'HEAD', BRANCH], false))[1].trim() || tip;
-        const result: Result = { ...out, template_from: short(frm), template_to: short(tip) };
+        const result: Result = { ...out, template_from: shortSha(frm), template_to: shortSha(tip) };
         if (yield* contains(co, tip)) return { ...result, result: 'up-to-date' };
         if (yield* co.merging()) return { ...result, detail: 'a merge is in progress in the checkout' };
         if (!(yield* co.clean())) {
@@ -174,7 +175,7 @@ export class CompanionsTemplateService extends Context.Service<CompanionsTemplat
             '--no-ff',
             '--no-edit',
             '-m',
-            `chore: merge agentlab template ${short(frm)}..${short(tip)}`,
+            `chore: merge agentlab template ${shortSha(frm)}..${shortSha(tip)}`,
             BRANCH,
           ],
           false,
@@ -198,7 +199,7 @@ export class CompanionsTemplateService extends Context.Service<CompanionsTemplat
           yield* co.git(['merge', '--abort'], false);
           if ((yield* co.rev('HEAD')) !== pre || !(yield* co.clean())) {
             yield* util.warn(
-              `${name}: the checkout is not back at ${short(pre)} after aborting the merge; look at ${path}`,
+              `${name}: the checkout is not back at ${shortSha(pre)} after aborting the merge; look at ${path}`,
             );
           }
           const files = conflicts.join(', ') || text.slice(-200);
@@ -218,7 +219,11 @@ export class CompanionsTemplateService extends Context.Service<CompanionsTemplat
         const since = yield* util.now;
         const merging = (yield* util.monotonic) - began;
         if (!(yield* running.restart(cfg, comp))) {
-          return { ...result, result: 'merged', detail: `merged as ${short(merged)}; not running, nothing to restart` };
+          return {
+            ...result,
+            result: 'merged',
+            detail: `merged as ${shortSha(merged)}; not running, nothing to restart`,
+          };
         }
         const restarted = yield* util.monotonic;
         const why = yield* running.cameUp(cfg, comp, since);
@@ -226,7 +231,8 @@ export class CompanionsTemplateService extends Context.Service<CompanionsTemplat
         yield* util.say(
           `  ${name}: template merge took ${took(upAt - began)} (git ${took(merging)}, restart ${took(restarted - began - merging)}, up ${took(upAt - restarted)})`,
         );
-        if (!why) return { ...result, result: 'merged', detail: `merged as ${short(merged)}; restarted and running` };
+        if (!why)
+          return { ...result, result: 'merged', detail: `merged as ${shortSha(merged)}; restarted and running` };
         // Undo exactly the merge made above, never anything the agent committed since.
         if ((yield* co.rev('HEAD')) === merged && (yield* co.rev(`${merged}^1`)) === pre) {
           yield* co.git(['reset', '--hard', pre]);
@@ -241,7 +247,7 @@ export class CompanionsTemplateService extends Context.Service<CompanionsTemplat
         return {
           ...result,
           result: 'merged',
-          detail: `merged as ${short(merged)} but the companion failed to start: ${why}`,
+          detail: `merged as ${shortSha(merged)} but the companion failed to start: ${why}`,
         };
       });
 

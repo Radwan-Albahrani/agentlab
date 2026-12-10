@@ -3,6 +3,7 @@
 // answers the toast text, and a Refusal carries the reason for the person.
 import { LABEL } from '@agentlab/core/name-rules';
 import { EMAIL, ID, RESERVED } from '@agentlab/core/names';
+import { emailKey } from '@agentlab/core/person-rules';
 import { agents, companions } from '@agentlab/platform/cluster';
 import { fixedOwner } from '@/features/agents/index.ts';
 import type { Ctx } from '@/features/display/index.ts';
@@ -47,7 +48,7 @@ export async function manage(h: Hub, ctx: Ctx, what: string, b: Json): Promise<s
   const known = agents(ctx.cluster);
   const aid = str(b['id']).trim().toLowerCase();
   if (what === 'add') {
-    let email = str(b['email']).trim().toLowerCase();
+    let email = emailKey(str(b['email']));
     const fixed = fixedOwner(ctx.cluster);
     if (fixed && email && email !== fixed) {
       throw new Refusal(`This setup is for one person (${fixed}): its agents are published straight on the network.`);
