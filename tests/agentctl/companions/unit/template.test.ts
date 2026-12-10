@@ -682,7 +682,9 @@ describe('Seed', () => {
       mkdirSync(`${tmp}/outside`);
       symlinkSync(`${tmp}/outside`, `${sara.path}/workspace/companions`);
       const calls: string[][] = [];
-      const seeding = Effect.runPromise(applying(fakeRun(() => undefined, calls)).seedCompanion(cfg, companion('helper')));
+      const seeding = Effect.runPromise(
+        applying(fakeRun(() => undefined, calls)).seedCompanion(cfg, companion('helper')),
+      );
       const failed = await seeding.then(
         () => null,
         (error: unknown) => error,

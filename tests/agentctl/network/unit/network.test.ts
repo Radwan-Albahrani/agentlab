@@ -8,7 +8,7 @@ import { ApiError, cloudflare, HttpsNotReady } from '#agentctl/src/features/netw
 import { idpStatePath } from '#agentctl/src/features/network/utils/names.ts';
 import { REAUTH } from '#agentctl/src/features/network/utils/reauth.ts';
 import type { Fact } from '#agentctl/src/features/network/utils/types.ts';
-import * as config from '#agentctl/src/core/config.ts';
+import * as config from '#tests/agentctl/support/config.ts';
 import type { Cluster } from '#agentctl/src/core/config.ts';
 import { Checks, render } from '#agentctl/src/features/stacks/index.ts';
 import * as install from '#agentctl/src/features/setup/utils/install.ts';
@@ -24,10 +24,12 @@ import { FakeCloudflare } from '#tests/agentctl/support/fake-cloudflare.ts';
 import { at, BASE, problems, PUBLIC, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
 import { networkWith, type Network } from '#tests/agentctl/support/network.ts';
+import { stacksOver } from '#tests/agentctl/support/stacks.ts';
 
 type Json = Record<string, unknown>;
 
 const run = Effect.runPromise;
+const rendering = stacksOver(utilWith()).render;
 
 let tmp: string;
 let done: () => void;
@@ -392,7 +394,7 @@ describe('PrivateNetwork', () => {
 
   test('the tunnel runs next to the edge, with no host port 80', () => {
     const cfg = config.load(configPath);
-    const edge = render.edgeService(cfg);
+    const edge = Effect.runSync(rendering.edgeService(cfg));
     expect((edge['ports'] as string[]).map((p) => p.split(':').at(-2))).not.toContain('80');
     expect(edge['command']).toContain('--entrypoints.ingress.address=:80');
     expect(at(edge, 'networks', 'agentlab-edge', 'ipv4_address')).toBe(render.EDGE_IP);
@@ -401,7 +403,7 @@ describe('PrivateNetwork', () => {
       'agents.example.com',
       'agents-hub.example.com',
     ]);
-    const tunnel = render.core(cfg).services['cloudflared'] ?? {};
+    const tunnel = Effect.runSync(rendering.core(cfg)).services['cloudflared'] ?? {};
     expect(tunnel['extra_hosts']).toEqual([
       `agents.example.com:${render.EDGE_IP}`,
       `agents-hub.example.com:${render.EDGE_IP}`,
@@ -414,17 +416,18 @@ describe('PrivateNetwork', () => {
   test('the token never appears in the compose text', () => {
     const cfg = config.load(configPath);
     writeFileSync(`${cfg.data}/secrets/cloudflare-tunnel.token`, 'eyJ-secret-tunnel-token');
-    const compose = render.allFiles(cfg).get('compose/agentlab-core/docker-compose.yml') ?? '';
+    const compose = Effect.runSync(rendering.allFiles(cfg)).get('compose/agentlab-core/docker-compose.yml') ?? '';
     expect(compose).not.toContain('eyJ-secret-tunnel-token');
     expect(compose).not.toContain('TUNNEL_TOKEN');
   });
 
   test('public keeps the host tunnel and loopback ingress', () => {
     const pub = resolve(PUBLIC);
-    expect(render.core(pub).services).not.toHaveProperty('cloudflared');
-    expect(at(render.edgeService(pub), 'networks', 'agentlab-edge', 'aliases')).toEqual(['edge']);
-    expect(render.edgeService(pub)['ports']).toContain('127.0.0.1:8088:8088');
-    expect(render.edgeService(pub)['command']).toContain('--entrypoints.ingress.address=:8088');
+    const edge = Effect.runSync(rendering.edgeService(pub));
+    expect(Effect.runSync(rendering.core(pub)).services).not.toHaveProperty('cloudflared');
+    expect(at(edge, 'networks', 'agentlab-edge', 'aliases')).toEqual(['edge']);
+    expect(edge['ports']).toContain('127.0.0.1:8088:8088');
+    expect(edge['command']).toContain('--entrypoints.ingress.address=:8088');
   });
 
   test('the tunnel container gets its own copy of the token', async () => {
@@ -601,12 +604,13 @@ describe('HostTunnelCheck', () => {
 
   test('the tunnel runs the configured protocol, http2 by default', () => {
     expect(resolve().cloudflare.protocol).toBe('http2');
-    expect((render.cloudflaredService(resolve())['command'] as string[]).slice(0, 3)).toEqual([
+    expect((Effect.runSync(rendering.cloudflaredService(resolve()))['command'] as string[]).slice(0, 3)).toEqual([
       'tunnel',
       '--protocol',
       'http2',
     ]);
-    const q = render.cloudflaredService(resolve(undefined, { cloudflare__protocol: 'quic' }))['command'] as string[];
+    const quic = Effect.runSync(rendering.cloudflaredService(resolve(undefined, { cloudflare__protocol: 'quic' })));
+    const q = quic['command'] as string[];
     expect(q.slice(0, 3)).toEqual(['tunnel', '--protocol', 'quic']);
     expect(problems(undefined, { cloudflare__protocol: 'udp' })).toContain('[cloudflare] protocol must be');
     expect(install.stepEnv(resolve(), '/etc/agentlab/cluster.toml')['AGENTLAB_TUNNEL_PROTOCOL']).toBe('http2');
@@ -856,7 +860,7 @@ describe('PrivateHttps', () => {
 
   test('render serves 443 with a DNS-challenge certificate, and no token in compose', () => {
     const cfg = resolve(HTTPS);
-    const edge = render.edgeService(cfg);
+    const edge = Effect.runSync(rendering.edgeService(cfg));
     const command = edge['command'] as string[];
     expect(command).toContain('--entrypoints.websecure.address=:443');
     expect(command).toContain('--certificatesresolvers.le.acme.dnschallenge.provider=cloudflare');
@@ -873,7 +877,7 @@ describe('PrivateHttps', () => {
     expect(routers['pair-sara']?.['middlewares']).not.toContain('gate');
     const forward = at(render.edge(cfg), 'http', 'middlewares', 'gate', 'forwardAuth') as Json;
     expect(forward['authResponseHeaders']).toContain('X-Agentlab-Proof');
-    const core = render.core(cfg).services;
+    const core = Effect.runSync(rendering.core(cfg)).services;
     expect(core['gate']?.['volumes']).toContain(`/srv/agentlab/secrets/gate:${render.GATE_SECRETS}:ro`);
     expect(at(core, 'gate', 'environment', 'GATE_SECRETS')).toBe(render.GATE_SECRETS);
     expect(core['cloudflared']?.['extra_hosts']).toContain('sara-t3.example.com:10.207.0.2');
@@ -881,7 +885,7 @@ describe('PrivateHttps', () => {
 
   test('plain private renders as before', () => {
     const cfg = resolve(BASE);
-    const edge = render.edgeService(cfg);
+    const edge = Effect.runSync(rendering.edgeService(cfg));
     expect(edge['command']).not.toContain('--entrypoints.websecure.address=:443');
     expect(edge).not.toHaveProperty('environment');
     expect(at(render.edge(cfg), 'http', 'routers', 'in-agent')).not.toHaveProperty('tls');
@@ -889,11 +893,13 @@ describe('PrivateHttps', () => {
 
   test('every signed-in mode gives the gate its session key', async () => {
     // the gate signs X-Agentlab-Proof with it, and the hub trusts nothing else
-    const gate = render.core(resolve(BASE)).services['gate'] ?? {};
+    const gate = Effect.runSync(rendering.core(resolve(BASE))).services['gate'] ?? {};
     expect(at(gate, 'environment', 'GATE_SECRETS')).toBe(render.GATE_SECRETS);
     expect(gate['volumes']).toContain(`/srv/agentlab/secrets/gate:${render.GATE_SECRETS}:ro`);
     const local = resolve(BASE.replace('mode = "cloudflare-access"', 'mode = "none"'));
-    expect(at(render.core(local).services, 'gate', 'environment')).not.toHaveProperty('GATE_SECRETS');
+    expect(at(Effect.runSync(rendering.core(local)).services, 'gate', 'environment')).not.toHaveProperty(
+      'GATE_SECRETS',
+    );
     const createsTheKey = async (cfg: Cluster): Promise<boolean> => {
       OUT.changes = [];
       await run(applyWith().files.coreFiles(cfg, new Plan(true)));

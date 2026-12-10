@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { SERVICE_QUEUE_USER } from '@agentlab/core/channels';
-import * as config from '#agentctl/src/core/config.ts';
+import * as config from '#tests/agentctl/support/config.ts';
 import { Effect } from 'effect';
 import { BackupsCopyService } from '#agentctl/src/features/backups/index.ts';
 import {

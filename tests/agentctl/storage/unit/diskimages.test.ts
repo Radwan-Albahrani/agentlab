@@ -12,7 +12,6 @@ import {
   readFileSync,
   writeSync,
 } from 'node:fs';
-import { edge } from '#agentctl/src/core/utils/edge.ts';
 import type { Cluster } from '#agentctl/src/core/config.ts';
 import {
   StorageDiskimagesService,
@@ -79,7 +78,7 @@ async function remove(
     unmount: (mnt: string) => Effect.sync(() => void calls.push(`unmount ${mnt}`)),
   } as unknown as StorageDisks;
   const service = StorageDiskimagesService.make(util, disks, StorageEventsService.make());
-  await edge.promise(service.remove(cfg, name, yes, dry, archive));
+  await Effect.runPromise(service.remove(cfg, name, yes, dry, archive));
   return calls;
 }
 

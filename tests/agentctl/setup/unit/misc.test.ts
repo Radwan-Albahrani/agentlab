@@ -9,8 +9,7 @@ import { NetworkHostsService } from '#agentctl/src/features/network/index.ts';
 import { BEGIN } from '#agentctl/src/features/network/utils/hostsfile.ts';
 import { SetupInitService } from '#agentctl/src/features/setup/init.service.ts';
 import type { EditResult, Group, InitResult } from '#agentctl/src/features/setup/utils/init.ts';
-import * as util from '#agentctl/src/core/util.ts';
-import { LAUNCHER, Needs, OUT, Plan, type Failed } from '#agentctl/src/core/util.ts';
+import { LAUNCHER, Needs, OUT, Plan, type Failed, type TimeoutExpired } from '#agentctl/src/core/util.ts';
 import { BASE, EXAMPLE, quiet, tempDir } from '#tests/agentctl/support/helpers.ts';
 import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
 
@@ -123,7 +122,7 @@ describe('ConfigEdit', () => {
   });
 
   // The editor writes `text` into the file it was given.
-  const edit = (text: string): Effect.Effect<EditResult, Failed | util.TimeoutExpired> =>
+  const edit = (text: string): Effect.Effect<EditResult, Failed | TimeoutExpired> =>
     initWith().edit(path, {
       editor: 'nano',
       isatty: true,
@@ -180,8 +179,8 @@ describe('ConfigKeeping', () => {
       writeFileSync(path, '[cluster]\n');
       chmodSync(path, 0o640);
       const before = statSync(path);
-      expect(util.editKeeping(path, '[cluster]\nname = "x"\n')).toBe(true);
-      expect(util.editKeeping(path, '[cluster]\nname = "x"\n')).toBe(false);
+      expect(Effect.runSync(utilWith().editKeeping(path, '[cluster]\nname = "x"\n'))).toBe(true);
+      expect(Effect.runSync(utilWith().editKeeping(path, '[cluster]\nname = "x"\n'))).toBe(false);
       const after = statSync(path);
       expect([after.mode & 0o7777, after.uid, after.gid]).toEqual([0o640, before.uid, before.gid]);
       expect(after.ino).not.toBe(before.ino); // written atomically, never in place

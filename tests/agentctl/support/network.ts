@@ -2,7 +2,6 @@
 // as the host does; Cloudflare itself is whatever the test makes fetch answer).
 import { Effect } from 'effect';
 import { Failed, type UtilApi } from '#agentctl/src/core/util.ts';
-import { edge } from '#agentctl/src/core/utils/edge.ts';
 import {
   ApiError,
   NetworkAccessService,
@@ -51,9 +50,9 @@ export function networkWith(parts: NetworkParts = {}) {
 
 export type Network = ReturnType<typeof networkWith>;
 
-// An Effect of the services run as the code that is not on Effect yet runs it: a refused call is a Failed.
+// An Effect of the services run to a promise: a refused call is a Failed, as the command shows it.
 export function run<A, E>(effect: Effect.Effect<A, E>): Promise<A> {
-  return edge.promise(
+  return Effect.runPromise(
     Effect.mapError(effect, (error) => (error instanceof ApiError ? new Failed(error.message) : error)),
   );
 }

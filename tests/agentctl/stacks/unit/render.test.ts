@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { companionList } from '#agentctl/src/features/apply/utils/applied.ts';
 import { Effect } from 'effect';
 import { privateHosts } from '#agentctl/src/features/network/utils/names.ts';
-import * as config from '#agentctl/src/core/config.ts';
+import * as config from '#tests/agentctl/support/config.ts';
 import {
   channels,
   coolify,

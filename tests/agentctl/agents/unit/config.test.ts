@@ -1,16 +1,27 @@
 // Ported from cli/tests/test_cli.py: Config, and Migration's cases about what cluster.toml resolves to.
-import { afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { PRIVATE, previousSubnets, publicCluster } from '@agentlab/platform/cluster';
 import { Effect } from 'effect';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { nextPorts } from '#agentctl/src/features/agents/index.ts';
-import * as config from '#agentctl/src/core/config.ts';
+import * as config from '#tests/agentctl/support/config.ts';
 import { deploy, StacksPinsService, StacksRenderService } from '#agentctl/src/features/stacks/index.ts';
 import { type Unit, unitsOf } from '#agentctl/src/features/storage/utils/disks.ts';
 import * as install from '#agentctl/src/features/setup/utils/install.ts';
 import * as tomledit from '#agentctl/src/core/utils/tomledit.ts';
-import { at, BASE, EXAMPLE, ONE, PUBLIC, problems, quiet, REPO, resolve } from '#tests/agentctl/support/helpers.ts';
+import {
+  at,
+  BASE,
+  configOn,
+  EXAMPLE,
+  ONE,
+  problems,
+  PUBLIC,
+  quiet,
+  REPO,
+  resolve,
+} from '#tests/agentctl/support/helpers.ts';
 import { utilWith } from '#tests/agentctl/support/layers.ts';
 
 const util = utilWith();
@@ -57,30 +68,29 @@ describe('Config', () => {
 
   test('auto memory is the RAM left after the reserve, and agents may use all of it', () => {
     const sara = BASE.replace('owner = "sara@example.com"', 'owner = "sara@example.com"\nmemory = "8g"');
-    const ram = spyOn(config.host, 'ramBytes').mockReturnValue(32 * 2 ** 30);
-    try {
-      const cfg = resolve(sara, {
-        limits__total_memory: 'auto',
-        limits__host_reserve: '4g',
-        defaults__memory: 'auto',
-      });
-      expect(cfg.limits.total_memory).toBe('28672m');
-      expect(Object.fromEntries(cfg.agents.map((a) => [a.id, a.memory]))).toEqual({ sara: '8g', omar: '28672m' });
-      // the default keeps 15% of RAM, at least 8 GiB: 8 GiB of 32
-      expect(resolve(BASE, { limits__total_memory: 'auto' }).limits.total_memory).toBe('24576m');
-      expect(resolve(BASE, { limits__total_memory: 'auto' }).limits.host_reserve).toBe('auto');
-      expect(resolve(BASE, { limits__total_memory: 'auto', limits__host_reserve: 'Auto' }).limits.total_memory).toBe(
-        '24576m',
-      );
-      expect(resolve(BASE, { limits__total_memory: 'auto', limits__host_reserve: '15%' }).limits.total_memory).toBe(
-        '27852m',
-      );
-      ram.mockReturnValue(128 * 2 ** 30); // past 8 GiB 15% keeps more: 19.2 GiB of 128
-      expect(resolve(BASE, { limits__total_memory: 'auto' }).limits.total_memory).toBe('111411m');
-      expect(problems(BASE, { limits__total_memory: 'auto', limits__host_reserve: '200g' })).toContain('under 1 GiB');
-    } finally {
-      ram.mockRestore();
-    }
+    const on32 = configOn({ ramBytes: () => 32 * 2 ** 30 });
+    const cfg = on32.resolve(sara, {
+      limits__total_memory: 'auto',
+      limits__host_reserve: '4g',
+      defaults__memory: 'auto',
+    });
+    expect(cfg.limits.total_memory).toBe('28672m');
+    expect(Object.fromEntries(cfg.agents.map((a) => [a.id, a.memory]))).toEqual({ sara: '8g', omar: '28672m' });
+    // the default keeps 15% of RAM, at least 8 GiB: 8 GiB of 32
+    expect(on32.resolve(BASE, { limits__total_memory: 'auto' }).limits.total_memory).toBe('24576m');
+    expect(on32.resolve(BASE, { limits__total_memory: 'auto' }).limits.host_reserve).toBe('auto');
+    expect(on32.resolve(BASE, { limits__total_memory: 'auto', limits__host_reserve: 'Auto' }).limits.total_memory).toBe(
+      '24576m',
+    );
+    expect(on32.resolve(BASE, { limits__total_memory: 'auto', limits__host_reserve: '15%' }).limits.total_memory).toBe(
+      '27852m',
+    );
+    // past 8 GiB 15% keeps more: 19.2 GiB of 128
+    const on128 = configOn({ ramBytes: () => 128 * 2 ** 30 });
+    expect(on128.resolve(BASE, { limits__total_memory: 'auto' }).limits.total_memory).toBe('111411m');
+    expect(on128.problems(BASE, { limits__total_memory: 'auto', limits__host_reserve: '200g' })).toContain(
+      'under 1 GiB',
+    );
     expect(config.reserved('auto', 32 * 2 ** 30)).toBe(8 * 2 ** 30);
     expect(config.reserved('auto', 64 * 2 ** 30)).toBe(Math.floor((64 * 2 ** 30 * 15) / 100));
     expect(problems(BASE, { limits__host_reserve: '120%' })).toContain('0% to 99%');
@@ -104,21 +114,19 @@ describe('Config', () => {
       .replace('domain = "agents.example.com"', 'domain = "box.tail1234.ts.net"')
       .replace('hub_domain = "agents-hub.example.com"\n', '');
     const looked: string[] = [];
-    const found = spyOn(config.host, 'tailnetShort').mockImplementation((domain) => {
-      looked.push(domain);
-      return 'box';
+    const found = configOn({
+      tailnetShort: (domain) => {
+        looked.push(domain);
+        return 'box';
+      },
     });
-    try {
-      expect([resolve(tailnet).short_host, resolve(tailnet).short_host_set]).toEqual(['box', false]);
-      expect(looked[0]).toBe('box.tail1234.ts.net');
-      const set = resolve(tailnet, { cluster__short_host: 'Jelly' });
-      expect([set.short_host, set.short_host_set]).toEqual(['jelly', true]);
-      expect(json(set)['short_host']).toBe('jelly');
-    } finally {
-      found.mockRestore();
-    }
+    expect([found.resolve(tailnet).short_host, found.resolve(tailnet).short_host_set]).toEqual(['box', false]);
+    expect(looked[0]).toBe('box.tail1234.ts.net');
+    const set = found.resolve(tailnet, { cluster__short_host: 'Jelly' });
+    expect([set.short_host, set.short_host_set]).toEqual(['jelly', true]);
+    expect(json(set)['short_host']).toBe('jelly');
     expect(problems(tailnet, { cluster__short_host: 'box.tail1234' })).toContain('one name with no dots');
-    expect(config.tailnetShort('agents.example.com')).toBe(''); // not a MagicDNS name: nothing is looked up
+    expect(config.liveHost(util).tailnetShort('agents.example.com')).toBe(''); // not a MagicDNS name: nothing is looked up
   });
 
   test("the access guide's examples resolve", () => {

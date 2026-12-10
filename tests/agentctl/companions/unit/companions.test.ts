@@ -1,35 +1,22 @@
 // Ported from cli/tests/test_cli.py: AgentCompanions, AgentNative, Revive and StatusOfCompanions.
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { Effect } from 'effect';
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
-import * as apply from '#agentctl/src/features/apply/index.ts';
+import { AgentsFolderService } from '#agentctl/src/features/agents/index.ts';
 import type { Apply } from '#agentctl/src/features/apply/command.ts';
+import { CompanionsStateService } from '#agentctl/src/features/companions/index.ts';
 import { CompanionsArchiveService } from '#agentctl/src/features/companions/archive.service.ts';
 import { CompanionsCommand } from '#agentctl/src/features/companions/command.ts';
-import * as config from '#agentctl/src/core/config.ts';
-import { Effect } from 'effect';
-import {
-  deploy,
-  images,
-  StacksBuilderService,
-  StacksCoolifyService,
-  StacksDeployService,
-  StacksImagesService,
-  StacksPinsService,
-  type StacksDeploy,
-} from '#agentctl/src/features/stacks/index.ts';
-import { Steps } from '#agentctl/src/core/steps.ts';
-import { Treehash } from '#agentctl/src/core/treehash.ts';
-import { edge } from '#agentctl/src/core/utils/edge.ts';
-import { disks } from '#agentctl/src/features/storage/index.ts';
-import * as lock from '#agentctl/src/core/lock.ts';
+import { deploy, type StacksDeploy } from '#agentctl/src/features/stacks/index.ts';
+import { StorageConvertService, StorageEventsService } from '#agentctl/src/features/storage/index.ts';
 import { main } from '#agentctl/src/main.ts';
-import { privileges } from '#agentctl/src/features/privileges/index.ts';
-import { storagegc, wslhost } from '#agentctl/src/features/safeguards/index.ts';
-import * as util from '#agentctl/src/core/util.ts';
-import { FAILED, Needs, NEEDS, Plan } from '#agentctl/src/core/util.ts';
+import { FAILED, Needs, NEEDS, OUT, Plan, type UtilApi } from '#agentctl/src/core/util.ts';
+import * as config from '#tests/agentctl/support/config.ts';
 import { BASE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
-import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
-import { statusWith } from '#tests/agentctl/support/status.ts';
+import { fakeLock, fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
+import { stacksOver } from '#tests/agentctl/support/stacks.ts';
+import { statusWith } from '#tests/agentctl/support/status-parts.ts';
+import { disksWith } from '#tests/agentctl/support/storage.ts';
 
 // What an Effect fails with.
 const failing = <A, E extends Error>(effect: Effect.Effect<A, E>): Promise<E> => Effect.runPromise(Effect.flip(effect));
@@ -39,7 +26,6 @@ let done: () => void;
 
 beforeEach(() => {
   [tmp, done] = tempDir();
-  spyOn(wslhost, 'isWsl').mockReturnValue(false);
   quiet();
 });
 
@@ -146,34 +132,41 @@ describe('AgentNative', () => {
   beforeEach(() => {
     path = `${tmp}/cluster.toml`;
     writeFileSync(path, BASE.replace('data = "/srv/agentlab"', `data = "${tmp}"`));
-    spyOn(privileges, 'elevate').mockImplementation(() => undefined);
-    spyOn(lock, 'openLock').mockReturnValue(undefined); // never the host's real change lock
   });
 
-  async function runCli(...argv: string[]): Promise<[number, string]> {
+  // A bare machine, root, not WSL, with no Docker and none of the disks' tools (every command answers 1) except that
+  // the images are there; `answer` and `extra` change what it says.
+  function machine(answer: (cmd: string[]) => [number, string] = () => [1, ''], extra: Partial<UtilApi> = {}): UtilApi {
+    const real = utilWith();
+    return utilWith({
+      isRoot: Effect.succeed(true),
+      run: (cmd) => Effect.succeed(cmd.slice(0, 3).join(' ') === 'docker image inspect' ? [0, ''] : answer(cmd)),
+      readText: (file) => (file === '/proc/version' ? Effect.succeed('Linux') : real.readText(file)),
+      ...extra,
+    });
+  }
+
+  async function runCli(host: UtilApi, ...argv: string[]): Promise<[number, string]> {
     let out = '';
     spyOn(process.stdout, 'write').mockImplementation((chunk) => {
       out += String(chunk);
       return true;
     });
     spyOn(process.stderr, 'write').mockImplementation(() => true);
-    const code = await main(argv);
+    const code = await main(argv, { util: host, lock: fakeLock() });
     mock.restore();
-    spyOn(wslhost, 'isWsl').mockReturnValue(false);
-    spyOn(privileges, 'elevate').mockImplementation(() => undefined);
-    spyOn(lock, 'openLock').mockReturnValue(undefined);
     return [code, out];
   }
 
   interface Report {
     ok: boolean;
     error: string;
-    result: { agents: { id: string }[] };
+    result: { agents: { id: string }[]; slow?: string[] };
     changes: { change: string; done: boolean }[];
   }
 
   test('--json output', async () => {
-    const [code, out] = await runCli('--config', path, '--json', 'agent', 'list');
+    const [code, out] = await runCli(machine(), '--config', path, '--json', 'agent', 'list');
     expect(code).toBe(0);
     const data = JSON.parse(out) as Report;
     expect(data.ok).toBe(true);
@@ -181,13 +174,13 @@ describe('AgentNative', () => {
   });
 
   test('global options may come last', async () => {
-    const [code, out] = await runCli('agent', 'list', '--json', '--config', path);
+    const [code, out] = await runCli(machine(), 'agent', 'list', '--json', '--config', path);
     expect(code).toBe(0);
     expect((JSON.parse(out) as Report).result.agents.map((a) => a.id)).toEqual(['sara', 'omar']);
   });
 
   test('a destructive change needs --yes and says so', async () => {
-    const [code, out] = await runCli('--config', path, '--json', 'agent', 'remove', 'omar');
+    const [code, out] = await runCli(machine(), '--config', path, '--json', 'agent', 'remove', 'omar');
     expect(code).toBe(NEEDS);
     expect((JSON.parse(out) as Report).error).toContain('--yes');
     expect(readFileSync(path, 'utf8')).toContain('id = "omar"');
@@ -195,20 +188,13 @@ describe('AgentNative', () => {
 
   test('a bad config fails with exit 1', async () => {
     appendFileSync(path, '\n[mystery]\n');
-    const [code, out] = await runCli('--config', path, '--json', 'config');
+    const [code, out] = await runCli(machine(), '--config', path, '--json', 'config');
     expect(code).toBe(FAILED);
     expect((JSON.parse(out) as Report).error).toContain('unknown section [mystery]');
   });
 
-  function noHost(): void {
-    spyOn(util, 'run').mockReturnValue([1, '']); // no Docker, no disks' tools: a bare machine
-    spyOn(images, 'present').mockReturnValue(true);
-    spyOn(storagegc.host, 'df').mockReturnValue(null); // a docker on the machine running the tests takes seconds to answer
-  }
-
   test('a dry-run apply lists its changes and touches nothing', async () => {
-    noHost();
-    const [code, out] = await runCli('--config', path, '--json', 'apply', '--dry-run');
+    const [code, out] = await runCli(machine(), '--config', path, '--json', 'apply', '--dry-run');
     const data = JSON.parse(out) as Report;
     expect(data.error).toBe('');
     expect(code).toBe(0);
@@ -220,26 +206,33 @@ describe('AgentNative', () => {
   });
 
   test('an apply names its phases that took a second or more', async () => {
-    noHost();
     let now = 0;
-    spyOn(util.clock, 'monotonic').mockImplementation(() => {
-      now += 1.2; // a phase reads the clock at its start and its end: 1.2 s
+    // a phase reads the clock at its start and its end: 1.2 s
+    const clock = Effect.sync(() => {
+      now += 1.2;
       return now;
     });
-    const slow = await apply.apply(config.load(path), path, true);
-    expect(slow.slow?.length).toBeGreaterThan(10);
-    expect(slow.slow).toContain('base packages 1.2s');
-    expect(slow.slow?.every((l) => /^[a-z ]+ \d+\.\ds$/.test(l))).toBe(true);
+    const [, out] = await runCli(
+      machine(undefined, { monotonic: clock }),
+      '--config',
+      path,
+      '--json',
+      'apply',
+      '--dry-run',
+    );
+    const slow = (JSON.parse(out) as Report).result.slow;
+    expect(slow?.length).toBeGreaterThan(10);
+    expect(slow).toContain('base packages 1.2s');
+    expect(slow?.every((l) => /^[a-z ]+ \d+\.\ds$/.test(l))).toBe(true);
   });
 
   test("a dry-run apply lists an ext4 disk's conversion once, after mounting it", async () => {
-    noHost();
     appendFileSync(path, '\n[storage]\nmode = "per-person"\nperson_size = "1g"\n');
     mkdirSync(`${tmp}/disks`);
     writeFileSync(`${tmp}/disks/sara-example-com.img`, '');
     // blkid finds ext4 on it; every other command is for a bare machine
-    spyOn(util, 'run').mockImplementation((cmd) => (cmd[0] === 'blkid' ? [0, 'ext4\n'] : [1, '']));
-    const [code, out] = await runCli('--config', path, '--json', 'apply', '--dry-run');
+    const host = machine((cmd) => (cmd[0] === 'blkid' ? [0, 'ext4\n'] : [1, '']));
+    const [code, out] = await runCli(host, '--config', path, '--json', 'apply', '--dry-run');
     const data = JSON.parse(out) as Report;
     expect(data.error).toBe('');
     expect(code).toBe(0);
@@ -253,23 +246,17 @@ describe('AgentNative', () => {
 });
 
 describe('Revive', () => {
-  test('without Docker a stack has no containers', () => {
-    // a dry run on a machine without Docker (or with its daemon down) plans the deploy instead of waiting on
-    // "containers" made of the error's words
-    spyOn(util, 'run').mockReturnValue([127, 'docker: not installed']);
-    expect(deploy.containers(resolve(), 'agentlab-core', 'edge')).toEqual([]);
-  });
-
   // the deploy service over a util whose `run` answers by `answer`, and a clock that doesn't wait
   function deployWith(answer: (cmd: string[]) => [number, string] | undefined): StacksDeploy {
-    const fake = utilWith({ run: fakeRun((cmd) => answer(cmd)), sleep: () => Effect.void });
-    const pinning = StacksPinsService.make(fake);
-    return StacksDeployService.make(
-      fake,
-      StacksCoolifyService.make(fake),
-      StacksImagesService.make(fake, Steps.make(false), Treehash.make(), pinning, StacksBuilderService.make(fake)),
-    );
+    return stacksOver(utilWith({ run: fakeRun((cmd) => answer(cmd)), sleep: () => Effect.void })).deploy;
   }
+
+  test('without Docker a stack has no containers', async () => {
+    // a dry run on a machine without Docker (or with its daemon down) plans the deploy instead of waiting on
+    // "containers" made of the error's words
+    const service = deployWith(() => [127, 'docker: not installed']);
+    expect(await Effect.runPromise(service.containers(resolve(), 'agentlab-core', 'edge'))).toEqual([]);
+  });
 
   test('stopped services start again and one-off containers stay down', async () => {
     const cfg = resolve();
@@ -282,9 +269,9 @@ describe('Revive', () => {
       const [name, policy] = states[cmd.at(-1) ?? ''] ?? ['', ''];
       return [0, `/${name} ${policy}`];
     });
-    util.OUT.changes.length = 0;
-    await edge.promise(service.revive(cfg, new Plan(true)));
-    expect(util.OUT.changes.map((c) => [c.change, c.command])).toEqual([
+    OUT.changes.length = 0;
+    await Effect.runPromise(service.revive(cfg, new Plan(true)));
+    expect(OUT.changes.map((c) => [c.change, c.command])).toEqual([
       ['start hub-x (it was stopped)', ['docker', 'start', 'hub1']],
     ]);
   });
@@ -297,9 +284,9 @@ describe('Revive', () => {
         return [0, cmd.includes('label=com.docker.compose.service=hub') ? (listed.shift() ?? '') : ''];
       return cmd.at(-1) === 'old-hub' ? [1, 'Error: no such object: old-hub'] : [0, '{}'];
     });
-    util.OUT.changes.length = 0;
-    await edge.promise(service.connect(cfg, new Plan(true)));
-    const hub = util.OUT.changes.filter((c) => c.change.startsWith('connect hub')).map((c) => c.command ?? []);
+    OUT.changes.length = 0;
+    await Effect.runPromise(service.connect(cfg, new Plan(true)));
+    const hub = OUT.changes.filter((c) => c.change.startsWith('connect hub')).map((c) => c.command ?? []);
     expect(hub.length).toBeGreaterThan(0);
     expect(hub.every((cmd) => cmd.at(-1) === 'new-hub')).toBe(true); // never the one that went
   });
@@ -309,9 +296,9 @@ describe('Revive', () => {
     const service = deployWith(() => {
       throw new Error('looked at a stack being deployed');
     });
-    util.OUT.changes.length = 0;
-    await edge.promise(service.revive(resolve(), new Plan(true), new Set(['agentlab-core'])));
-    expect(util.OUT.changes).toEqual([]);
+    OUT.changes.length = 0;
+    await Effect.runPromise(service.revive(resolve(), new Plan(true), new Set(['agentlab-core'])));
+    expect(OUT.changes).toEqual([]);
   });
 });
 
@@ -328,10 +315,14 @@ describe('StatusOfCompanions', () => {
     writeFileSync(`${own}/helper/status.json`, JSON.stringify({ state: 'failed', error: 'bad token', updated: 1 }));
     writeFileSync(`${tmp}/elsewhere.json`, JSON.stringify({ state: 'running' }));
     symlinkSync(`${tmp}/elsewhere.json`, `${own}/linked/status.json`); // an agent's link: never followed
-    spyOn(disks, 'usage').mockReturnValue(null);
+    const util = utilWith({ run: fakeRun(() => undefined) });
+    const disks = { ...disksWith(util), usage: () => Effect.succeed(null) };
     const { collect } = statusWith({
-      util: { run: fakeRun(() => undefined) },
+      util,
       deploy: { containers: () => Effect.succeed([]) },
+      disks,
+      convert: StorageConvertService.make(util, disks, StorageEventsService.make()),
+      companionState: CompanionsStateService.make(util, AgentsFolderService.make(util)),
     });
     const absent = { state: 'absent', health: '', container: '' };
     expect((await Effect.runPromise(collect.collect(cfg))).companions).toEqual([

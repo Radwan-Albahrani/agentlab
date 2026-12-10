@@ -1,7 +1,7 @@
 // One agent stack deployed from `text`, with Docker and each agent's T3 faked: the stacks' real services answer from it.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { Effect } from 'effect';
-import * as config from '#agentctl/src/core/config.ts';
+import * as config from '#tests/agentctl/support/config.ts';
 import { Failed, type UtilApi } from '#agentctl/src/core/util.ts';
 import { IllegalStateError } from '#agentctl/src/core/utils/machine.ts';
 import { deploy as stackFiles } from '#agentctl/src/features/stacks/index.ts';

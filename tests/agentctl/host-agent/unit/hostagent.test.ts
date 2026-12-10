@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { accounts } from '@agentlab/core/accounts';
 import * as config from '#agentctl/src/core/config.ts';
-import { Failed, OUT, Plan, REPO, writeIfChanged, type RunOptions, type UtilApi } from '#agentctl/src/core/util.ts';
+import { Failed, OUT, Plan, REPO, type RunOptions, type UtilApi } from '#agentctl/src/core/util.ts';
 import { hostagent } from '#agentctl/src/features/host-agent/index.ts';
 import { Checks, pins as pinned, render } from '#agentctl/src/features/stacks/index.ts';
 import { BASE, ONE, problems, quiet, resolve, type Sections, tempDir } from '#tests/agentctl/support/helpers.ts';
@@ -68,6 +68,7 @@ afterEach(() => {
 const run = <A, E>(effect: Effect.Effect<A, E>): Promise<A> => Effect.runPromise(effect);
 const failure = <A, E>(effect: Effect.Effect<A, E>): Promise<E> => Effect.runPromise(Effect.flip(effect));
 const plan = (dry: boolean): Plan => new Plan(dry, ha.util);
+const writeIfChanged = (path: string, text: string): boolean => Effect.runSync(ha.util.writeIfChanged(path, text));
 
 const POOLED = `/agentlab.slice/${hostagent.UNIT}`;
 

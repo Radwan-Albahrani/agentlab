@@ -5,7 +5,6 @@ import { Effect } from 'effect';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import type { Cluster } from '#agentctl/src/core/config.ts';
 import { Failed, OUT, Plan } from '#agentctl/src/core/util.ts';
-import { edge } from '#agentctl/src/core/utils/edge.ts';
 import {
   StorageConvertService,
   StorageEnsureService,
@@ -82,7 +81,7 @@ describe('DiskSizes: sizes', () => {
         return [0, ''];
       }),
     });
-    await edge.promise(disksWith(util).create(`${temp()}/new.img`, MIB, 'sara', 'btrfs'));
+    await Effect.runPromise(disksWith(util).create(`${temp()}/new.img`, MIB, 'sara', 'btrfs'));
     expect(calls).toEqual(['mkfs.btrfs']); // a new image: nothing to check before formatting
     expect(resolve().storage.filesystem).toBe('btrfs');
     expect(problems(undefined, { storage__filesystem: 'zfs' })).toContain('[storage] filesystem');
@@ -114,7 +113,7 @@ describe('DiskSizes: planning a shrink', () => {
     const deploy = deployWith({ agentBusy: () => Effect.succeed(busy) });
     OUT.changes = [];
     OUT.warnings = [];
-    await edge.promise(
+    await Effect.runPromise(
       StorageShrinkService.make(util, disks, deploy).shrink(cfg, u, haveGib * GIB, wantGib * GIB, dryPlan(util)),
     );
     return [planned(), [...OUT.warnings]];
@@ -212,7 +211,7 @@ describe('DiskSizes: an offline shrink', () => {
     });
     const disks = disksWith(util, deploy, `${tmp}/proc`);
     OUT.warnings = [];
-    await edge.promise(StorageShrinkService.make(util, disks, deploy).shrinkOffline(perPerson(), u, 4 * MIB));
+    await Effect.runPromise(StorageShrinkService.make(util, disks, deploy).shrinkOffline(perPerson(), u, 4 * MIB));
     const left = existsSync(undoFile(img));
     const size = statSync(img).size;
     return { calls, size, mounted, left, warned: [...OUT.warnings] };
@@ -257,7 +256,7 @@ describe('DiskSizes: an offline shrink', () => {
 
   test('a holder that is this agentctl says so', async () => {
     const disks = disksWith(utilWith());
-    expect(await edge.promise(disks.processOf(process.pid))).toBe(`${process.pid} (this agentctl)`);
+    expect(await Effect.runPromise(disks.processOf(process.pid))).toBe(`${process.pid} (this agentctl)`);
   });
 
   test('a busy disk says what holds it', async () => {
@@ -308,7 +307,7 @@ describe('DiskSizes: an offline shrink', () => {
     for (const path of [img, undoFile(img)]) writeFileSync(path, '');
     const u: Unit = { name: 'sara', image: img, mount: `${tmp}/mnt`, size: '1g', stacks: [] };
     const { util, ensure } = ensuring('', false);
-    await edge.promise(ensure.ensureUnit(perPerson(), u, dryPlan(util)));
+    await Effect.runPromise(ensure.ensureUnit(perPerson(), u, dryPlan(util)));
     expect(planned()).toEqual([
       'roll back the interrupted shrink of the sara disk',
       `mount the sara disk at ${tmp}/mnt`,
@@ -321,7 +320,7 @@ describe('DiskSizes: an offline shrink', () => {
     blank(img, 8 * MIB);
     const u: Unit = { name: 'pool', image: img, mount: `${tmp}/mnt`, size: '4m', stacks: [] };
     const { util, ensure } = ensuring('btrfs', true);
-    await edge.promise(ensure.ensureUnit(perPerson(), u, dryPlan(util)));
+    await Effect.runPromise(ensure.ensureUnit(perPerson(), u, dryPlan(util)));
     expect(planned()).toEqual([]);
     expect(statSync(img).size).toBe(8 * MIB);
   });
@@ -341,9 +340,9 @@ describe('DiskSizes: an offline shrink', () => {
     });
     const deploy = deployWith();
     const u: Unit = { name: 'sara', image: img, mount: `${tmp}/mnt`, size: '4m', stacks: ['agentlab-agent-sara'] };
-    return edge
-      .promise(StorageShrinkService.make(util, disksWith(util, deploy), deploy).shrinkLive(u, 4 * MIB))
-      .then(() => [calls, statSync(img).size]);
+    return Effect.runPromise(
+      StorageShrinkService.make(util, disksWith(util, deploy), deploy).shrinkLive(u, 4 * MIB),
+    ).then(() => [calls, statSync(img).size]);
   }
 
   test('a live shrink cuts the image only after btrfs moved the data', async () => {
@@ -374,7 +373,7 @@ describe('DiskSizes: starting a conversion', () => {
     const convert = StorageConvertService.make(util, disks, { event: () => Effect.void });
     const plan = dryPlan(util);
     OUT.changes = [];
-    await edge.promise(
+    await Effect.runPromise(
       Effect.gen(function* applying() {
         if (yield* ensureService.ensureUnit(cfg, u, plan)) yield* convert.start(cfg, u, plan); // as apply does
       }),
@@ -401,8 +400,8 @@ describe('DiskSizes: starting a conversion', () => {
     const util = utilWith({ run: fakeRun(() => [3, 'inactive'], calls), sleep: () => Effect.void });
     const convert = StorageConvertService.make(util, {} as StorageDisks, { event: () => Effect.void });
     const u: Unit = { name: 'sara', image: '', mount: '', size: '', stacks: [] };
-    await edge.promise(convert.start(cfg, u, new Plan(false, util), '/etc/agentlab/cluster.toml'));
-    expect((await edge.promise(convert.progress(cfg, 'sara')))?.state).toBe('paused'); // the job takes it from there
+    await Effect.runPromise(convert.start(cfg, u, new Plan(false, util), '/etc/agentlab/cluster.toml'));
+    expect((await Effect.runPromise(convert.progress(cfg, 'sara')))?.state).toBe('paused'); // the job takes it from there
     const launch = calls.find((c) => c[0] === 'systemd-run') ?? [];
     expect(launch.slice(0, 3)).toEqual(['systemd-run', '--unit', 'agentlab-convert-sara']);
     expect(launch).toContain('IOSchedulingClass=idle');
@@ -432,7 +431,7 @@ describe('DiskSizes: unmounting and the filesystem', () => {
       '30': ['mnt:[9]', ['1 0 7:0 / /opt/agents rw', '2 1 7:0 /people/x /opt/agents/people/x rw']], // resolved's
       '41': ['mnt:[5]', ['1 0 8:1 / / rw']], // another disk only
     });
-    expect(await edge.promise(disksWith(utilWith()).mountedElsewhere('7:0', dir))).toEqual([
+    expect(await Effect.runPromise(disksWith(utilWith()).mountedElsewhere('7:0', dir))).toEqual([
       ['1', '/opt/agents'],
       ['30', '/opt/agents/people/x'],
       ['30', '/opt/agents'],
@@ -454,7 +453,7 @@ describe('DiskSizes: unmounting and the filesystem', () => {
       }),
       sleep: () => Effect.void,
     });
-    await edge.promise(disksWith(util, deployWith(), dir).unmount(mnt, '/opt/pool.img'));
+    await Effect.runPromise(disksWith(util, deployWith(), dir).unmount(mnt, '/opt/pool.img'));
     return calls.map((c) => c.replace(mnt, '<mnt>'));
   }
 
@@ -483,13 +482,13 @@ describe('DiskSizes: unmounting and the filesystem', () => {
     const { calls, disks } = nocowWorld(() => fs);
     const agent = `${tmp}/agent`;
     mkdirSync(agent);
-    expect(edge.sync(disks.wantsNocow(agent, 'home/.t3/userdata'))).toBe(true); // missing: made with the flag
-    edge.sync(disks.nocow(agent, 'home/.t3/userdata'));
+    expect(Effect.runSync(disks.wantsNocow(agent, 'home/.t3/userdata'))).toBe(true); // missing: made with the flag
+    Effect.runSync(disks.nocow(agent, 'home/.t3/userdata'));
     expect(statSync(`${agent}/home/.t3/userdata`).isDirectory()).toBe(true);
     expect(calls.map((c) => c.cmd)).toContain('chattr +C .'); // run inside the folder opened without following links
-    expect(edge.sync(disks.wantsNocow(agent, 'home/.t3/userdata'))).toBe(true); // lsattr (faked) shows no C yet
+    expect(Effect.runSync(disks.wantsNocow(agent, 'home/.t3/userdata'))).toBe(true); // lsattr (faked) shows no C yet
     fs = 'ext4';
-    expect(edge.sync(disks.wantsNocow(agent, 'home/.t3/userdata'))).toBe(false); // ext4 has no copy-on-write to turn off
+    expect(Effect.runSync(disks.wantsNocow(agent, 'home/.t3/userdata'))).toBe(false); // ext4 has no copy-on-write to turn off
   });
 
   test.each(NOCOW)('a link the agent put in %s is never followed: the place it points at is untouched', (sub) => {
@@ -501,9 +500,9 @@ describe('DiskSizes: unmounting and the filesystem', () => {
     mkdirSync(outside);
     const first = sub.split('/').slice(0, 2).join('/'); // ~/.t3 or ~/.local
     symlinkSync(outside, `${agent}/${first}`);
-    expect(() => edge.sync(disks.wantsNocow(agent, sub))).toThrow(`${agent}/${first} is a symlink`);
+    expect(() => Effect.runSync(disks.wantsNocow(agent, sub))).toThrow(`${agent}/${first} is a symlink`);
     expect(() => {
-      edge.sync(disks.nocow(agent, sub));
+      Effect.runSync(disks.nocow(agent, sub));
     }).toThrow(/remove or rename .* then run agentctl apply again/);
     expect(readdirSync(outside)).toEqual([]);
     expect(statSync(outside).uid).toBe(process.getuid?.() ?? 0); // never handed to the agent
@@ -517,7 +516,7 @@ describe('DiskSizes: unmounting and the filesystem', () => {
       '# /opt/homelab/agents-pool.img x ext4\nUUID=1 / ext4 defaults 0 1\n' +
         '/opt/homelab/agents-pool.img  /opt/homelab/agents  ext4  loop,noatime,nofail  0  2\n',
     );
-    edge.sync(disksWith(utilWith()).fstabBtrfs('/opt/homelab/agents-pool.img', `${tmp}/fstab`));
+    Effect.runSync(disksWith(utilWith()).fstabBtrfs('/opt/homelab/agents-pool.img', `${tmp}/fstab`));
     const lines = readFileSync(`${tmp}/fstab`, 'utf8').split('\n');
     expect(lines.slice(0, 2)).toEqual(['# /opt/homelab/agents-pool.img x ext4', 'UUID=1 / ext4 defaults 0 1']); // untouched
     expect(lines[2]).toBe(

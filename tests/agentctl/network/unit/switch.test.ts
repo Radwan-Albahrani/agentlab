@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { Effect } from 'effect';
 import { ApiError } from '#agentctl/src/features/network/errors.ts';
 import { refused } from '#agentctl/src/features/network/utils/permissions.ts';
-import * as config from '#agentctl/src/core/config.ts';
+import * as config from '#tests/agentctl/support/config.ts';
 import { Needs, Plan } from '#agentctl/src/core/util.ts';
 import { FakeCloudflare } from '#tests/agentctl/support/fake-cloudflare.ts';
 import { BASE, quiet, tempDir } from '#tests/agentctl/support/helpers.ts';

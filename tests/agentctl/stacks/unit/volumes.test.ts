@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test
 import { Effect } from 'effect';
 import { mkdirSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { applyWith } from '#tests/agentctl/support/applysteps.ts';
-import * as config from '#agentctl/src/core/config.ts';
+import * as config from '#tests/agentctl/support/config.ts';
 import { hostagent } from '#agentctl/src/features/host-agent/index.ts';
 import { OUT, Plan } from '#agentctl/src/core/util.ts';
 import { BASE, problems, quiet, raw, tempDir } from '#tests/agentctl/support/helpers.ts';
@@ -173,9 +173,8 @@ describe('Volumes: rendering and apply', () => {
     const writable = Effect.runSync(rendering.writableMounts(cfg));
     expect(writable).toContain('/srv/agentlab/volumes/notes');
     expect(writable).not.toContain('/mnt/nas/skills');
-    expect(hostagent.insideWritable('/srv/agentlab/volumes/notes/CONTEXT.md', writable)).toBe(
-      '/srv/agentlab/volumes/notes',
-    );
+    const inside = hostagent.insideWritable('/srv/agentlab/volumes/notes/CONTEXT.md', writable, (path) => path);
+    expect(inside).toBe('/srv/agentlab/volumes/notes');
   });
 
   test('apply makes agentlab-owned sources and mount points in the home, never a source the admin named', async () => {

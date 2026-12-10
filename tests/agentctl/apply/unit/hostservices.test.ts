@@ -5,10 +5,10 @@ import { Effect } from 'effect';
 import { lstatSync, mkdirSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { Config } from '#agentctl/src/core/config.ts';
 import { Steps } from '#agentctl/src/core/steps.ts';
-import { OUT, Plan } from '#agentctl/src/core/util.ts';
+import { Failed, OUT, Plan } from '#agentctl/src/core/util.ts';
 import { ApplyCommand } from '#agentctl/src/features/apply/command.ts';
 import type { CompanionsTemplate } from '#agentctl/src/features/companions/index.ts';
-import type { NetworkHosts, NetworkSetup } from '#agentctl/src/features/network/index.ts';
+import { HttpsNotReady, type NetworkHosts, type NetworkSetup } from '#agentctl/src/features/network/index.ts';
 import type {
   SafeguardsEarlyoom,
   SafeguardsStoragegc,
@@ -25,7 +25,7 @@ import type { StorageConvert, StorageEnsure, StoragePoolfolders } from '#agentct
 import type { HostAgentEnsure } from '#agentctl/src/features/host-agent/index.ts';
 import { applyWith } from '#tests/agentctl/support/applysteps.ts';
 import { CLUSTER } from '#tests/agentctl/support/update-stack.ts';
-import { quiet, tempDir } from '#tests/agentctl/support/helpers.ts';
+import { ONE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
 import { stacksOver, updatesWith } from '#tests/agentctl/support/update-parts.ts';
 
@@ -179,5 +179,25 @@ describe('HostServices', () => {
 
   test("an update's apply leaves the host units to the reload the update runs, whatever it has", async () => {
     expect(await dryApply(false, null, false)).toEqual([]);
+  });
+});
+
+describe('HTTPS', () => {
+  test('apply warns about HTTPS that is not ready, and rethrows any other error from finishing it', async () => {
+    const cfg = resolve(ONE);
+    const finishing = (failure: Failed | HttpsNotReady) =>
+      applyWith(utilWith(), { setup: { finishHttps: () => Effect.fail(failure) } }).host.finishHttps(
+        cfg,
+        new Plan(false),
+      );
+    OUT.warnings = [];
+    await Effect.runPromise(finishing(new HttpsNotReady({ message: 'the sign-in app is missing' })));
+    expect(OUT.warnings).toEqual(['HTTPS is not ready: the sign-in app is missing']);
+    OUT.warnings = [];
+    const refusal = await Effect.runPromise(Effect.flip(finishing(new Failed('cloudflare answered 500'))));
+    expect(refusal).toBeInstanceOf(Failed);
+    expect(refusal).not.toBeInstanceOf(HttpsNotReady);
+    expect(refusal.message).toBe('cloudflare answered 500');
+    expect(OUT.warnings).toEqual([]);
   });
 });

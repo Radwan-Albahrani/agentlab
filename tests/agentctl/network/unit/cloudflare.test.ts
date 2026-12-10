@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:
 import { Effect } from 'effect';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { PERMISSIONS } from '#agentctl/src/features/network/utils/permissions.ts';
-import * as config from '#agentctl/src/core/config.ts';
+import * as config from '#tests/agentctl/support/config.ts';
 import { Checks } from '#agentctl/src/features/stacks/utils/health.ts';
 import * as tomledit from '#agentctl/src/core/utils/tomledit.ts';
 import { Failed, OUT, Plan } from '#agentctl/src/core/util.ts';

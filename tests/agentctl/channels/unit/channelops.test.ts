@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { Effect } from 'effect';
 import { writeFileSync } from 'node:fs';
-import * as config from '#agentctl/src/core/config.ts';
+import * as config from '#tests/agentctl/support/config.ts';
 import { Util } from '#agentctl/src/core/util.ts';
 import type { Apply } from '#agentctl/src/features/apply/command.ts';
 import { ChannelsCommand } from '#agentctl/src/features/channels/command.ts';

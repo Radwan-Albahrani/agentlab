@@ -92,7 +92,12 @@ export function doctorWith(parts: DoctorParts = {}) {
   const pins = (parts.pins ?? {}) as typeof StacksPinsService.Service;
   const health = (parts.health ?? {}) as typeof StacksHealthService.Service;
   const wslhost: SafeguardsWslhost = {
-    ...SafeguardsWslhostService.make(util, Verified.make(util), { ...bareWsl, ...parts.wslHost }),
+    ...SafeguardsWslhostService.make(
+      util,
+      Verified.make(util),
+      { ...bareWsl, ...parts.wslHost },
+      { diff: () => Effect.succeed('') }, // doctor never shows a dry run's diff
+    ),
     ...parts.wslhost,
   };
   const disks: StorageDisks = { ...StorageDisksService.make(util, deploy), ...parts.disks };

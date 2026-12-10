@@ -7,7 +7,6 @@ import type { Cluster } from '#agentctl/src/core/config.ts';
 import type { LockApi } from '#agentctl/src/core/lock.ts';
 import { Lock } from '#agentctl/src/core/lock.ts';
 import { OUT, Util } from '#agentctl/src/core/util.ts';
-import { edge } from '#agentctl/src/core/utils/edge.ts';
 import { IllegalStateError } from '#agentctl/src/core/utils/machine.ts';
 import {
   StorageConvertService,
@@ -97,7 +96,7 @@ describe('DiskSizes: launching the conversion', () => {
     const convert = StorageConvertService.make(fake, {} as StorageDisks, StorageEventsService.make());
     let got: Launch;
     try {
-      got = await edge.promise(convert.launch(cfg, 'sara', '/etc/agentlab/cluster.toml'));
+      got = await Effect.runPromise(convert.launch(cfg, 'sara', '/etc/agentlab/cluster.toml'));
     } finally {
       await stopHost();
     }
@@ -112,7 +111,7 @@ describe('DiskSizes: launching the conversion', () => {
     }
     const said = OUT.messages.join('\n');
     quiet();
-    return { got, p: await edge.promise(convert.progress(cfg, 'sara')), seen, said };
+    return { got, p: await Effect.runPromise(convert.progress(cfg, 'sara')), seen, said };
   }
 
   test('apply says whether each conversion came up', async () => {
@@ -180,7 +179,7 @@ describe('DiskSizes: launching the conversion', () => {
     const launched: string[][] = [];
     const fake = utilWith({ run: fakeRun(() => [0, 'inactive'], launched), sleep: () => Effect.void });
     const convert = StorageConvertService.make(fake, {} as StorageDisks, noEvents);
-    await edge.promise(convert.launch(cfg, 'sara-example-com', path));
+    await Effect.runPromise(convert.launch(cfg, 'sara-example-com', path));
     const unit = launched.find((c) => c[0] === 'systemd-run') ?? [];
     const command = unit.slice(unit.indexOf(process.execPath)); // what follows the unit's properties
     expect(command[0]).toBe(process.execPath);
@@ -197,7 +196,7 @@ describe('DiskSizes: launching the conversion', () => {
     expect(done.stderr.toString()).not.toContain('error:');
     expect(done.exitCode).toBe(0);
     // no images or mounts here: it waits for btrfs-progs, or pauses for want of the disk, but never sits silent
-    const after = await edge.promise(convert.progress(cfg, 'sara-example-com'));
+    const after = await Effect.runPromise(convert.progress(cfg, 'sara-example-com'));
     expect(['blocked', 'paused']).toContain(after?.state ?? '');
   });
 });
@@ -265,7 +264,7 @@ describe('DiskSizes: lines of a conversion', () => {
       '/dev/loop1 /p/omar ext4 rw 0 0\n/dev/loop2 /p/omar btrfs rw,compress=zstd:1 0 0\n/dev/loop3 /p/sara ext4 rw 0 0\n',
     );
     const disks = disksWith(utilWith());
-    const fs = (path: string): Promise<string> => edge.promise(disks.mountFs(path, `${tmp}/mounts`));
+    const fs = (path: string): Promise<string> => Effect.runPromise(disks.mountFs(path, `${tmp}/mounts`));
     expect([await fs('/p/omar'), await fs('/p/sara'), await fs('/p/x')]).toEqual(['btrfs', 'ext4', '']);
   });
 
@@ -277,7 +276,7 @@ describe('DiskSizes: lines of a conversion', () => {
     saveProgress(cfg, 'omar-example-com', { ...p, state: 'paused', why: 'the copy ran too long' });
     const fake = utilWith({ run: fakeRun(() => [0, 'active']) });
     const convert = StorageConvertService.make(fake, disksWith(fake), noEvents);
-    expect(await edge.promise(convert.lines(cfg))).toEqual(
+    expect(await Effect.runPromise(convert.lines(cfg))).toEqual(
       new Map<string, [boolean, string]>([
         ['sara-example-com', [true, 'ext4 → btrfs · Copying 40% · 11 of 27 GB · ~6 min left']],
         ['omar-example-com', [false, 'ext4 → btrfs · Paused: the copy ran too long · sudo agentctl apply retries']],
@@ -295,16 +294,16 @@ describe('DiskSizes: lines of a conversion', () => {
       { agent: 'sara', path: 'home', bytes: 2 * GIB },
     ];
     writeFileSync(`${tmp}/hub/watch/usage.json`, JSON.stringify({ scan: { at: 5, items } }));
-    expect(await edge.promise(disks.stored(cfg))).toEqual([new Map<string, number>(), 0]); // an older scan measured file sizes
+    expect(await Effect.runPromise(disks.stored(cfg))).toEqual([new Map<string, number>(), 0]); // an older scan measured file sizes
     writeFileSync(`${tmp}/hub/watch/usage.json`, JSON.stringify({ scan: { at: 5, items, stored: true } }));
-    expect(await edge.promise(disks.stored(cfg))).toEqual([new Map([['sara', 3 * GIB]]), 5]);
+    expect(await Effect.runPromise(disks.stored(cfg))).toEqual([new Map([['sara', 3 * GIB]]), 5]);
   });
 
   test('the conversion moves only along its machine', async () => {
     const cfg = perPerson({}, temp());
     const convert = StorageConvertService.make(utilWith(), {} as StorageDisks, noEvents);
     const p: Progress = { state: 'done', at: 0, why: '', data: 0, started: 0 };
-    const refused = await edge.promise(convert.move(cfg, 'sara', p, 'copying')).then(
+    const refused = await Effect.runPromise(convert.move(cfg, 'sara', p, 'copying')).then(
       () => undefined,
       (error: unknown) => error,
     );
@@ -488,7 +487,7 @@ async function job({
   );
   OUT.warnings = [];
   try {
-    await edge.promise(running.job(cfg, 'sara'));
+    await Effect.runPromise(running.job(cfg, 'sara'));
   } finally {
     await stopHost();
   }
@@ -508,7 +507,7 @@ async function job({
     fs: readFileSync(img, 'utf8'),
     staged: existsSync(`${img}.btrfs`),
     warned,
-    state: (await edge.promise(convert.progress(cfg, 'sara')))?.state ?? '',
+    state: (await Effect.runPromise(convert.progress(cfg, 'sara')))?.state ?? '',
     feed,
     tmp,
     saves,
@@ -615,10 +614,10 @@ describe('DiskSizes: the conversion job', () => {
       isMount: () => Effect.sync(() => mountedNow),
     });
     const staged = StorageStagedService.make(fake, disksWith(fake), { copy: () => Effect.die('never copies') });
-    await edge.promise(staged.discardUnmade(s)); // mounted: in use, left alone
+    await Effect.runPromise(staged.discardUnmade(s)); // mounted: in use, left alone
     expect(existsSync(s.image)).toBe(true);
     mountedNow = false;
-    await edge.promise(staged.discardUnmade(s));
+    await Effect.runPromise(staged.discardUnmade(s));
     expect([existsSync(s.image), existsSync(s.old)]).toEqual([false, true]);
   });
 });

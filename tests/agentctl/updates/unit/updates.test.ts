@@ -8,7 +8,6 @@ import { CHECKOUT, Failed, OUT, Plan, TimeoutExpired, type UtilApi } from '#agen
 import * as machine from '#agentctl/src/core/utils/machine.ts';
 import { IllegalStateError } from '#agentctl/src/core/utils/machine.ts';
 import type { AgentCfg } from '#agentctl/src/core/config.ts';
-import { ApplyKeysService } from '#agentctl/src/features/apply/keys.service.ts';
 import { deploy as stackFiles } from '#agentctl/src/features/stacks/index.ts';
 import {
   CHECK_EVERY_S,
@@ -17,6 +16,7 @@ import {
   type OnBusy,
   type Waited,
 } from '#agentctl/src/features/updates/utils/update.ts';
+import { applyWith } from '#tests/agentctl/support/applysteps.ts';
 import { quiet, tempDir } from '#tests/agentctl/support/helpers.ts';
 import { fakeRun, utilWith, type Answer } from '#tests/agentctl/support/layers.ts';
 import { cluster, failure, failureOf, Stack } from '#tests/agentctl/support/update-stack.ts';
@@ -228,7 +228,7 @@ describe('Waiting', () => {
           }),
         isolate: () => Effect.void,
       },
-      apply: { bridgedSeeds: ApplyKeysService.make(s.util).bridgedSeeds },
+      apply: { bridgedSeeds: applyWith(s.util).keys.bridgedSeeds },
     }).command;
 
   // The wait loop; `tick(n)` runs at each 5-minute check.
