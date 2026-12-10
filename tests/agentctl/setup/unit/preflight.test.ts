@@ -1,5 +1,5 @@
 // Ported from cli/tests/test_preflight.py: the host checks before install, and the host's base packages.
-import { afterEach, describe, expect, mock, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import { Effect } from 'effect';
 import * as config from '#agentctl/src/core/config.ts';
 import { Needs, OUT, Plan } from '#agentctl/src/core/util.ts';
@@ -46,6 +46,10 @@ function apt(missing: Iterable<string> = []): (cmd: string[]) => Answer {
     return [0, ''];
   };
 }
+
+beforeEach(() => {
+  quiet();
+});
 
 afterEach(() => {
   mock.restore();
