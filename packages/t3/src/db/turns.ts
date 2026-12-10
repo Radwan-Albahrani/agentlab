@@ -1,7 +1,8 @@
 // A chat's turn as T3's database shows it: its runs going, its newest run and what it said, the chats it started.
 // How the newest run ended (finished, a restart's cut, its owner's stop) is @agentlab/t3's reading of these facts.
 import { and, desc, eq, gte, inArray, notInArray, sql } from 'drizzle-orm';
-import { epoch, field, parentOf, SETTLED, stamp, typedInT3, type T3 } from './index.ts';
+import { Effect } from 'effect';
+import { dbError, epoch, field, parentOf, query, SETTLED, stamp, typedInT3, type T3, type T3DbError } from './index.ts';
 import { limitStops } from './stopped.ts';
 import { Message, Run, Thread } from './schema.ts';
 
@@ -20,123 +21,146 @@ export interface TurnRead {
 }
 
 // The chat's turn now.
-export function readTurn(db: T3, thread: string): TurnRead {
-  const chat = db
-    .select({
-      deleted: Thread.deletedAt,
-      archived: field(Thread.payload, 'archivedAt'),
-      gone: field(Thread.payload, 'deletedAt'),
-    })
-    .from(Thread)
-    .where(eq(Thread.threadId, thread))
-    .get();
-  const kids = db
-    .select({ id: Thread.threadId })
-    .from(Thread)
-    .where(eq(parentOf(Thread.payload), thread))
-    .all()
-    .map((t) => t.id);
-  const threads = [thread, ...kids];
-  const going = db
-    .select({ thread: Run.threadId, status: Run.status })
-    .from(Run)
-    .where(and(inArray(Run.threadId, threads), notInArray(Run.status, SETTLED)))
-    .all()
-    .map((r) => ({ thread: r.thread, status: r.status ?? '' }));
-  const newest = db
-    .select({
-      run: Run.runId,
-      status: Run.status,
-      requested: Run.requestedAt,
-      ended: Run.completedAt,
-      continuation: field(Run.payload, 'restartContinuationOfRunId'),
-      message: field(Run.payload, 'userMessageId'),
-    })
-    .from(Run)
-    .where(eq(Run.threadId, thread))
-    // the run that ended last (or started last while it goes): a queued message cancelled early never hides a cut
-    .orderBy(desc(sql`coalesce(${Run.completedAt}, ${Run.requestedAt})`), desc(Run.requestedAt))
-    .limit(1)
-    .get();
-  const byOwner = newest?.message
-    ? db
-        .select({ id: Message.messageId })
-        .from(Message)
-        .where(and(eq(Message.messageId, newest.message), typedInT3()))
-        .get() !== undefined
-    : false;
-  const gone: TurnRead['gone'] = chat?.deleted || chat?.gone ? 'deleted' : chat?.archived ? 'archived' : '';
-  const status = newest?.status ?? '';
-  // a usage limit is read only off a settled newest run that finished or failed
-  const settled = newest && !going.length && (status === 'completed' || status === 'failed');
-  const ended = newest && { run: newest.run, thread, status: newest.status, done: newest.ended };
-  const limit = settled && ended ? (limitStops(db, [ended]).get(newest.run)?.[0] ?? false) : false;
-  return {
-    ran: newest !== undefined,
-    run: newest?.run ?? '',
-    status,
-    requested: epoch(newest?.requested),
-    ended: epoch(newest?.ended),
-    limit,
-    continuation: Boolean(newest?.continuation),
-    byOwner,
-    going,
-    activity: activityOf(db, threads),
-    gone,
-  };
+export function readTurn(db: T3, thread: string): Effect.Effect<TurnRead, T3DbError> {
+  return Effect.gen(function* readTurn() {
+    const chat = yield* query(() =>
+      db
+        .select({
+          deleted: Thread.deletedAt,
+          archived: field(Thread.payload, 'archivedAt'),
+          gone: field(Thread.payload, 'deletedAt'),
+        })
+        .from(Thread)
+        .where(eq(Thread.threadId, thread))
+        .get(),
+    );
+    const kids = (yield* query(() =>
+      db
+        .select({ id: Thread.threadId })
+        .from(Thread)
+        .where(eq(parentOf(Thread.payload), thread))
+        .all(),
+    )).map((t) => t.id);
+    const threads = [thread, ...kids];
+    const going = (yield* query(() =>
+      db
+        .select({ thread: Run.threadId, status: Run.status })
+        .from(Run)
+        .where(and(inArray(Run.threadId, threads), notInArray(Run.status, SETTLED)))
+        .all(),
+    )).map((r) => ({ thread: r.thread, status: r.status ?? '' }));
+    const newest = yield* query(() =>
+      db
+        .select({
+          run: Run.runId,
+          status: Run.status,
+          requested: Run.requestedAt,
+          ended: Run.completedAt,
+          continuation: field(Run.payload, 'restartContinuationOfRunId'),
+          message: field(Run.payload, 'userMessageId'),
+        })
+        .from(Run)
+        .where(eq(Run.threadId, thread))
+        // the run that ended last (or started last while it goes): a queued message cancelled early never hides a cut
+        .orderBy(desc(sql`coalesce(${Run.completedAt}, ${Run.requestedAt})`), desc(Run.requestedAt))
+        .limit(1)
+        .get(),
+    );
+    const message = newest?.message;
+    const byOwner = message
+      ? (yield* query(() =>
+          db
+            .select({ id: Message.messageId })
+            .from(Message)
+            .where(and(eq(Message.messageId, message), typedInT3()))
+            .get(),
+        )) !== undefined
+      : false;
+    const gone: TurnRead['gone'] = chat?.deleted || chat?.gone ? 'deleted' : chat?.archived ? 'archived' : '';
+    const status = newest?.status ?? '';
+    // a usage limit is read only off a settled newest run that finished or failed
+    const settled = newest && !going.length && (status === 'completed' || status === 'failed');
+    const ended = newest && { run: newest.run, thread, status: newest.status, done: newest.ended };
+    const limit = settled && ended ? ((yield* limitStops(db, [ended])).get(newest.run)?.[0] ?? false) : false;
+    return {
+      ran: newest !== undefined,
+      run: newest?.run ?? '',
+      status,
+      requested: epoch(newest?.requested),
+      ended: epoch(newest?.ended),
+      limit,
+      continuation: Boolean(newest?.continuation),
+      byOwner,
+      going,
+      activity: yield* activityOf(db, threads),
+      gone,
+    };
+  });
 }
 
-function activityOf(db: T3, threads: string[]): number {
-  const changed = db
-    .select({ at: Thread.updatedAt })
-    .from(Thread)
-    .where(inArray(Thread.threadId, threads))
-    .orderBy(desc(Thread.updatedAt))
-    .limit(1)
-    .get();
-  const asked = db
-    .select({ at: Run.requestedAt, ended: Run.completedAt })
-    .from(Run)
-    .where(inArray(Run.threadId, threads))
-    .orderBy(desc(Run.requestedAt))
-    .limit(1)
-    .get();
-  const said = db
-    .select({ at: Message.createdAt })
-    .from(Message)
-    .where(inArray(Message.threadId, threads))
-    .orderBy(desc(Message.createdAt))
-    .limit(1)
-    .get();
-  return Math.max(epoch(changed?.at), epoch(asked?.at), epoch(asked?.ended), epoch(said?.at));
-}
+const activityOf = (db: T3, threads: string[]): Effect.Effect<number, T3DbError> =>
+  Effect.try({
+    try: () => {
+      const changed = db
+        .select({ at: Thread.updatedAt })
+        .from(Thread)
+        .where(inArray(Thread.threadId, threads))
+        .orderBy(desc(Thread.updatedAt))
+        .limit(1)
+        .get();
+      const asked = db
+        .select({ at: Run.requestedAt, ended: Run.completedAt })
+        .from(Run)
+        .where(inArray(Run.threadId, threads))
+        .orderBy(desc(Run.requestedAt))
+        .limit(1)
+        .get();
+      const said = db
+        .select({ at: Message.createdAt })
+        .from(Message)
+        .where(inArray(Message.threadId, threads))
+        .orderBy(desc(Message.createdAt))
+        .limit(1)
+        .get();
+      return Math.max(epoch(changed?.at), epoch(asked?.at), epoch(asked?.ended), epoch(said?.at));
+    },
+    catch: dbError,
+  });
 
 // Which of these message ids T3 has: a message sent with an id of ours shows here once it landed.
-export function landed(db: T3, ids: readonly string[]): Set<string> {
-  if (!ids.length) return new Set();
-  const rows = db
-    .select({ id: Message.messageId })
-    .from(Message)
-    .where(inArray(Message.messageId, [...ids]))
-    .all();
-  return new Set(rows.map((r) => r.id));
-}
+export const landed = (db: T3, ids: readonly string[]): Effect.Effect<Set<string>, T3DbError> =>
+  Effect.try({
+    try: () => {
+      if (!ids.length) return new Set<string>();
+      const rows = db
+        .select({ id: Message.messageId })
+        .from(Message)
+        .where(inArray(Message.messageId, [...ids]))
+        .all();
+      return new Set(rows.map((r) => r.id));
+    },
+    catch: dbError,
+  });
 
 // The chat a start carrying `key` in its first message made, if T3 has one: titled `title`, made since `since` (epoch
 // s). How a start that was cut off (a timeout, a restart) is found instead of started again.
-export function startedWith(db: T3, title: string, since: number, key: string): string {
-  const chats = db
-    .select({ id: Thread.threadId })
-    .from(Thread)
-    .where(and(eq(Thread.title, title), gte(Thread.createdAt, stamp(since))))
-    .all()
-    .map((t) => t.id);
-  if (!chats.length) return '';
-  const first = db
-    .select({ thread: Message.threadId, text: field(Message.payload, 'text') })
-    .from(Message)
-    .where(inArray(Message.threadId, chats))
-    .orderBy(Message.createdAt)
-    .all();
-  return first.find((m) => (m.text ?? '').includes(key))?.thread ?? '';
-}
+export const startedWith = (db: T3, title: string, since: number, key: string): Effect.Effect<string, T3DbError> =>
+  Effect.try({
+    try: () => {
+      const chats = db
+        .select({ id: Thread.threadId })
+        .from(Thread)
+        .where(and(eq(Thread.title, title), gte(Thread.createdAt, stamp(since))))
+        .all()
+        .map((t) => t.id);
+      if (!chats.length) return '';
+      const first = db
+        .select({ thread: Message.threadId, text: field(Message.payload, 'text') })
+        .from(Message)
+        .where(inArray(Message.threadId, chats))
+        .orderBy(Message.createdAt)
+        .all();
+      return first.find((m) => (m.text ?? '').includes(key))?.thread ?? '';
+    },
+    catch: dbError,
+  });

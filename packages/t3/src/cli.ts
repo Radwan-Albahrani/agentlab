@@ -4,7 +4,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { Effect } from 'effect';
-import { failure, T3Unreachable } from './errors.ts';
+import { failure, T3Unreachable, type T3Refused } from './errors.ts';
 import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
 import { binary, type Json } from './runtime.ts';
 
@@ -116,12 +116,19 @@ export function threadFailure(r: Threaded, fallback: string): string {
 }
 
 // Runs work on a 5-minute T3 bearer token (reading and operating chats only), revoked straight after. T3 takes an
-// `mcp-client` token only on /mcp, and any other only off it.
-async function withToken<T>(r: Reach, label: string, subject: string, work: (token: string) => Promise<T>): Promise<T> {
+// `mcp-client` token only on /mcp, and any other only off it. `what` is the operation a failure names.
+function withToken<A, E>(
+  r: Reach,
+  label: string,
+  subject: string,
+  what: string,
+  work: (token: string) => Effect.Effect<A, E>,
+): Effect.Effect<A, E | T3Unreachable | T3Refused> {
   const c = inAgent(r);
-  const issued = await t3(
-    c,
-    [
+  const run = (args: string[]) =>
+    Effect.tryPromise({ try: () => t3(c, args, { timeoutMs: 30_000 }), catch: (e) => failure(what, e) });
+  const issue = Effect.flatMap(
+    run([
       'auth',
       'session',
       'issue',
@@ -136,23 +143,25 @@ async function withToken<T>(r: Reach, label: string, subject: string, work: (tok
       'orchestration:read',
       '--scope',
       'orchestration:operate',
-    ],
-    { timeoutMs: 30_000 },
+    ]),
+    (issued) =>
+      Effect.try({
+        try: (): unknown => JSON.parse(issued.stdout),
+        catch: () => failure(what, new Error(`token: ${(issued.stderr || issued.stdout).slice(-300)}`)),
+      }),
   );
-  let got: unknown;
-  try {
-    got = JSON.parse(issued.stdout);
-  } catch {
-    throw new Error(`token: ${(issued.stderr || issued.stdout).slice(-300)}`);
-  }
-  const t = isRecord(got) ? got : {};
-  const token = str(t['token']) || str(t['accessToken']) || str(t['bearerToken']);
-  const session = str(t['sessionId']) || str(t['id']);
-  try {
-    return await work(token);
-  } finally {
-    if (session) await t3(c, ['auth', 'session', 'revoke', session], { timeoutMs: 30_000 });
-  }
+  return Effect.acquireUseRelease(
+    issue,
+    (got) => {
+      const t = isRecord(got) ? got : {};
+      return work(str(t['token']) || str(t['accessToken']) || str(t['bearerToken']));
+    },
+    (got) => {
+      const t = isRecord(got) ? got : {};
+      const session = str(t['sessionId']) || str(t['id']);
+      return session ? Effect.asVoid(run(['auth', 'session', 'revoke', session])) : Effect.void;
+    },
+  );
 }
 
 // T3's own MCP tools, for what `t3 thread` can't do.
@@ -162,32 +171,42 @@ export interface Tools {
 
 // Runs work with T3's tools. They only read here: an MCP token is held to approval-required mode, and T3 refuses it
 // any change to a chat that runs above that (every chat here runs in auto), so changes go through orchestrate.
-export function withTools<T>(r: Reach, label: string, work: (t3: Tools) => Promise<T>): Promise<T> {
-  return withToken(r, label, 'mcp-client', async (token) => {
-    const client = new Client({ name: 'companion-bridge', version: '1' });
-    try {
-      const transport = new StreamableHTTPClientTransport(new URL(r.mcp), {
-        requestInit: { headers: { Authorization: `Bearer ${token}` } },
-      });
-      await client.connect(transport, { timeout: 60_000 });
-      return await work({
-        call: async (name, args) => {
-          const res = await client.callTool({ name, arguments: args }, undefined, { timeout: 60_000 });
-          const content = Array.isArray(res['content']) ? (res['content'] as unknown[]) : [];
-          const text = content.map((c) => (isRecord(c) ? str(c['text']) : '')).join('');
-          if (res['isError']) throw new Error(text.slice(0, 400));
-          if (res['structuredContent'] !== undefined) return res['structuredContent'];
-          try {
-            return JSON.parse(text) as unknown;
-          } catch {
-            return text;
-          }
-        },
-      });
-    } finally {
-      await client.close().catch(() => undefined);
-    }
-  });
+export function withTools<A>(
+  r: Reach,
+  label: string,
+  what: string,
+  work: (t3: Tools) => Promise<A>,
+): Effect.Effect<A, T3Unreachable | T3Refused> {
+  return withToken(r, label, 'mcp-client', what, (token) =>
+    Effect.tryPromise({
+      try: async () => {
+        const client = new Client({ name: 'companion-bridge', version: '1' });
+        try {
+          const transport = new StreamableHTTPClientTransport(new URL(r.mcp), {
+            requestInit: { headers: { Authorization: `Bearer ${token}` } },
+          });
+          await client.connect(transport, { timeout: 60_000 });
+          return await work({
+            call: async (name, args) => {
+              const res = await client.callTool({ name, arguments: args }, undefined, { timeout: 60_000 });
+              const content = Array.isArray(res['content']) ? (res['content'] as unknown[]) : [];
+              const text = content.map((c) => (isRecord(c) ? str(c['text']) : '')).join('');
+              if (res['isError']) throw new Error(text.slice(0, 400));
+              if (res['structuredContent'] !== undefined) return res['structuredContent'];
+              try {
+                return JSON.parse(text) as unknown;
+              } catch {
+                return text;
+              }
+            },
+          });
+        } finally {
+          await client.close().catch(() => undefined);
+        }
+      },
+      catch: (e) => failure(what, e),
+    }),
+  );
 }
 
 // T3's WebSocket RPC, as its own app speaks it.
@@ -206,21 +225,14 @@ function causeText(cause: unknown): string {
 }
 
 // Sends one orchestration command over T3's WebSocket RPC; its result, or why T3 refused it.
-export function dispatchCommand(url: string, token: string, command: Json, timeoutMs = 30_000): Promise<unknown> {
-  return new Promise((resolve, reject) => {
+export function dispatchCommand(
+  url: string,
+  token: string,
+  command: Json,
+  timeoutMs = 30_000,
+): Effect.Effect<unknown, Error> {
+  const socket = Effect.callback<unknown, Error>((resume) => {
     const ws = new WebSocket(url, { headers: { Authorization: `Bearer ${token}` } });
-    let settled = false;
-    const end = (error: Error | undefined, value?: unknown) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      ws.close();
-      if (error) reject(error);
-      else resolve(value);
-    };
-    const timer = setTimeout(() => {
-      end(new Error('T3 did not answer in time'));
-    }, timeoutMs);
     ws.addEventListener('open', () => {
       const request = { _tag: 'Request', id: '1', tag: 'orchestration.dispatchCommand', payload: command, headers: [] };
       ws.send(JSON.stringify(request));
@@ -234,21 +246,31 @@ export function dispatchCommand(url: string, token: string, command: Json, timeo
       }
       if (!isRecord(msg) || msg['_tag'] !== 'Exit' || msg['requestId'] !== '1') return;
       const exit = isRecord(msg['exit']) ? msg['exit'] : {};
-      if (exit['_tag'] === 'Success') end(undefined, exit['value']);
-      else end(new Error(causeText(exit['cause'])));
+      resume(
+        exit['_tag'] === 'Success' ? Effect.succeed(exit['value']) : Effect.fail(new Error(causeText(exit['cause']))),
+      );
     });
     ws.addEventListener('close', (e: CloseEvent) => {
-      end(new Error(`T3 closed the connection (${e.reason || e.code})`));
+      resume(Effect.fail(new Error(`T3 closed the connection (${e.reason || e.code})`)));
     });
+    return Effect.sync(() => {
+      ws.close();
+    });
+  });
+  return Effect.timeoutOrElse(socket, {
+    duration: timeoutMs,
+    orElse: () => Effect.fail(new Error('T3 did not answer in time')),
   });
 }
 
 // One command on a token of its own, as `subject`: a fresh command id unless the command carries one (a keyed message).
-export async function orchestrate(r: Reach, label: string, command: Json): Promise<unknown> {
-  const commandId = str(command['commandId']) || `agentlab:${crypto.randomUUID()}`;
-  return withToken(r, label, 'agentlab-accounts', (token) =>
-    dispatchCommand(socketOf(r.mcp), token, { ...command, commandId }),
-  );
+export function orchestrate(r: Reach, label: string, command: Json): Effect.Effect<unknown, T3Unreachable | T3Refused> {
+  return Effect.suspend(() => {
+    const commandId = str(command['commandId']) || `agentlab:${crypto.randomUUID()}`;
+    return withToken(r, label, 'agentlab-accounts', label, (token) =>
+      Effect.mapError(dispatchCommand(socketOf(r.mcp), token, { ...command, commandId }), (e) => failure(label, e)),
+    );
+  });
 }
 
 // `message.dispatch` for T3's orchestration socket: a message into a chat under ids derived from `key`, so T3's

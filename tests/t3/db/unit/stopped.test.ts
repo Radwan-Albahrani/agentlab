@@ -4,7 +4,8 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readT3, stamp } from '#packages/t3/src/db/index.ts';
+import { stamp } from '#packages/t3/src/db/index.ts';
+import { readSync } from '#tests/support/t3/read.ts';
 import { settled, SETTLED_BY } from '#packages/t3/src/db/stopped.ts';
 
 const DDL = `
@@ -78,7 +79,7 @@ test('a stopped chat is settled when archived, deleted, marked settled, written 
     'queued',
     'earlier',
   ].map((c) => `s-${c}`);
-  expect(readT3(path, (db) => settled(db, [...runs, 'gone']))).toEqual({
+  expect(readSync(path, (db) => settled(db, [...runs, 'gone']))).toEqual({
     's-archived': SETTLED_BY.archived,
     's-deleted': SETTLED_BY.deleted,
     's-deleted-in-payload': SETTLED_BY.deleted,
@@ -91,5 +92,5 @@ test('a stopped chat is settled when archived, deleted, marked settled, written 
 });
 
 test('no runs asked, nothing settled', () => {
-  expect(readT3(path, (db) => settled(db, []))).toEqual({});
+  expect(readSync(path, (db) => settled(db, []))).toEqual({});
 });

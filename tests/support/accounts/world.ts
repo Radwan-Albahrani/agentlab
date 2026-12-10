@@ -22,7 +22,7 @@ import {
   type Tree,
   type Turn,
 } from '@agentlab/t3';
-import { stubClient } from '@agentlab/t3/testing';
+import { stubClient } from '#tests/support/t3/testing.ts';
 import { effects, runs } from '#tests/support/accounts/tables.ts';
 import { MIGRATIONS, openDatabase } from '#backend/src/core/database.ts';
 import { testCtx, type TestCtx } from './agent.ts';

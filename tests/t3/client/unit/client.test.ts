@@ -1,16 +1,16 @@
-// The T3 client against a fake T3: its database (db/fake.ts), its CLI through a fake exec, its RPC through a
+// The T3 client against a fake T3: its database (tests/support/t3/fake-db.ts), its CLI through a fake exec, its RPC through a
 // fake server. Each operation does what T3's own app does, and says why when T3 can't or won't.
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stamp } from '#packages/t3/src/db/index.ts';
-import { FakeT3Db } from '#packages/t3/src/db/fake.ts';
+import { FakeT3Db } from '#tests/support/t3/fake-db.ts';
 import { Effect } from 'effect';
 import type { Exec, ExecOptions } from '#packages/t3/src/cli.ts';
 import { client, type Config, type T3Client } from '#packages/t3/src/client.ts';
 import { RESTART_CUT_S } from '#packages/t3/src/ended.ts';
-import { fakeT3Mcp, type FakeMcp } from '#packages/t3/src/testing.ts';
+import { fakeT3Mcp, type FakeMcp } from '#tests/support/t3/testing.ts';
 import { resetTiers } from '#packages/t3/src/tiers.ts';
 import { CLAUDE, listing, manifestFile } from '#tests/support/t3-models.ts';
 

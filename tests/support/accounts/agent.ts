@@ -134,7 +134,7 @@ export async function until<T>(read: () => Promise<T> | T, ok: (value: T) => boo
   }
 }
 
-export { fakeT3Mcp, type FakeMcp } from '@agentlab/t3/testing';
+export { fakeT3Mcp, type FakeMcp } from '#tests/support/t3/testing.ts';
 
 // What is at path in parsed JSON or TOML, or undefined.
 export function dig(value: unknown, ...path: (string | number)[]): unknown {

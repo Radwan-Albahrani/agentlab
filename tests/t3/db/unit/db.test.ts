@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { and, eq } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/sqlite-core';
+import { Effect } from 'effect';
 import {
   answeredByMessage,
   epoch,
@@ -17,6 +18,7 @@ import {
   Message,
   newestOwnerChat,
   parentOf,
+  query,
   readT3,
   Request,
   Run,
@@ -24,6 +26,7 @@ import {
   textOf,
   Thread,
 } from '#packages/t3/src/db/index.ts';
+import { readSync } from '#tests/support/t3/read.ts';
 
 // T3's own DDL for the tables agentlab reads (the columns T3 declares, more than these readers use)
 const DDL = `
@@ -101,14 +104,16 @@ afterAll(() => {
 describe('the named reads', () => {
   test('a run is open without an end time, in progress without a finished status, active only when named', () => {
     const ids = (where: ReturnType<typeof isOpen>) =>
-      readT3(path, (db) =>
-        db
-          .select({ id: Run.runId })
-          .from(Run)
-          .where(where)
-          .all()
-          .map((r) => r.id)
-          .sort(),
+      readSync(path, (db) =>
+        query(() =>
+          db
+            .select({ id: Run.runId })
+            .from(Run)
+            .where(where)
+            .all()
+            .map((r) => r.id)
+            .sort(),
+        ),
       );
     expect(ids(isOpen())).toEqual(['r1', 'r3', 'r4']);
     expect(ids(inProgress())).toEqual(['r1', 'r4']);
@@ -116,48 +121,59 @@ describe('the named reads', () => {
   });
 
   test('workers come from the API, subagents are part of their lead, and the lead is found either way', () => {
-    readT3(path, (db) => {
-      const workers = db.select({ id: Thread.threadId }).from(Thread).where(isWorker()).all();
-      expect(workers.map((t) => t.id).sort()).toEqual(['old', 'w1']);
-      expect(db.select({ id: Thread.threadId }).from(Thread).where(isSubagent()).all()).toEqual([{ id: 'sub' }]);
-      const lead = alias(Thread, 'lead');
-      const rows = db
-        .select({ id: Thread.threadId, lead: lead.title })
-        .from(Thread)
-        .innerJoin(lead, eq(lead.threadId, parentOf(Thread.payload)))
-        .all();
-      expect(rows.map((r) => `${r.id}<${r.lead ?? ''}`).sort()).toEqual(['old<Lead', 'sub<Lead', 'w1<Lead']);
-    });
+    readSync(path, (db) =>
+      query(() => {
+        const workers = db.select({ id: Thread.threadId }).from(Thread).where(isWorker()).all();
+        expect(workers.map((t) => t.id).sort()).toEqual(['old', 'w1']);
+        expect(db.select({ id: Thread.threadId }).from(Thread).where(isSubagent()).all()).toEqual([{ id: 'sub' }]);
+        const lead = alias(Thread, 'lead');
+        const rows = db
+          .select({ id: Thread.threadId, lead: lead.title })
+          .from(Thread)
+          .innerJoin(lead, eq(lead.threadId, parentOf(Thread.payload)))
+          .all();
+        expect(rows.map((r) => `${r.id}<${r.lead ?? ''}`).sort()).toEqual(['old<Lead', 'sub<Lead', 'w1<Lead']);
+      }),
+    );
   });
 
   test('asks are typed in T3 or sent through its API; T3 notes are not', () => {
-    readT3(path, (db) => {
-      const asks = db
-        .select({ text: textOf(Message.payload) })
-        .from(Message)
-        .where(isAsk())
-        .all();
-      expect(new Set(asks.map((m) => m.text))).toEqual(new Set(['hi', 'task']));
-    });
+    readSync(path, (db) =>
+      query(() => {
+        const asks = db
+          .select({ text: textOf(Message.payload) })
+          .from(Message)
+          .where(isAsk())
+          .all();
+        expect(new Set(asks.map((m) => m.text))).toEqual(new Set(['hi', 'task']));
+      }),
+    );
   });
 
   test('a question answered by any message is told apart from one that blocks', () => {
-    readT3(path, (db) => {
-      const rows = db
-        .select({ id: Request.runtimeRequestId })
-        .from(Request)
-        .where(and(eq(Request.threadId, 'lead'), eq(answeredByMessage(), true)))
-        .all();
-      expect(rows).toEqual([{ id: 'q1' }]);
-    });
+    readSync(path, (db) =>
+      query(() => {
+        const rows = db
+          .select({ id: Request.runtimeRequestId })
+          .from(Request)
+          .where(and(eq(Request.threadId, 'lead'), eq(answeredByMessage(), true)))
+          .all();
+        expect(rows).toEqual([{ id: 'q1' }]);
+      }),
+    );
   });
 
   test('the database is opened read-only', () => {
-    expect(() => readT3(path, (db) => db.update(Run).set({ status: 'x' }).run())).toThrow();
+    expect(() => readSync(path, (db) => query(() => db.update(Run).set({ status: 'x' }).run()))).toThrow();
+  });
+
+  test('a database that is not there fails as a T3DbError', () => {
+    const missing = Effect.runSync(Effect.flip(readT3(join(dir, 'missing.sqlite'), () => Effect.void)));
+    expect(missing._tag).toBe('T3DbError');
   });
 
   test("the newest chat is the owner's own, never a worker or subagent", () => {
-    expect(readT3(path, newestOwnerChat)).toBe('lead');
+    expect(readSync(path, newestOwnerChat)).toBe('lead');
   });
 });
 

@@ -1,7 +1,7 @@
 // T3 for tests: its MCP endpoint and RPC socket as a fake server, and a client whose operations a test gives (the rest
 // fail loudly if called).
 import { Effect } from 'effect';
-import type { T3Client } from './client.ts';
+import type { T3Client } from '@agentlab/t3';
 
 export interface FakeMcp {
   url: string; // the MCP endpoint, for a config's `mcp`

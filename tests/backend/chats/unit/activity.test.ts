@@ -1,12 +1,13 @@
 // What the hub reads of T3 (hub/tests/test_hub.py T3Reads), on agent lab's own T3 database, which its fake Accounts app
 // reads (it has none of its own otherwise).
-import { epoch, readT3, type Payload } from '@agentlab/t3/db';
+import { epoch, type Payload } from '@agentlab/t3/db';
 import { requestItems, runningChats, workerRuns } from '@agentlab/t3/db/watch';
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect } from 'effect';
 import { addT3, CHECKS, type T3Rows } from '#tests/backend/support/hub/t3db.ts';
+import { readSync } from '#tests/support/t3/read.ts';
 import { T3Activity, requestItem, type Live } from '#backend/src/features/chats/index.ts';
 import { t3Db, testHub, type TestHub } from '#tests/backend/support/hub/harness.ts';
 
@@ -140,7 +141,7 @@ describe('T3 reads', () => {
         { turnItemId: 'x3', threadId: 'running', ordinal: 9, type: 'user_input_request', payload: { requestId: 'q1' } },
       ],
     });
-    const items = readT3(db, (d) => requestItems(d, new Set(['running'])));
+    const items = readSync(db, (d) => requestItems(d, new Set(['running'])));
     expect(items.get('running')).toEqual([{ requestId: 'q1' }]);
     expect(requestItem(items.get('running') ?? [], 'q1')).toEqual({ requestId: 'q1' });
     expect(requestItem(items.get('running') ?? [], 'q2')).toEqual({});
@@ -315,7 +316,9 @@ describe('T3 reads', () => {
 
   test('running chats and worker runs', () => {
     const chats = new Set([...Object.keys(RUNS), ...Object.keys(RUNS).map((c) => `w-${c}`), 'sub', 'gone']);
-    const [running, runs] = readT3(db, (d) => [runningChats(d, chats), workerRuns(d, new Set(['p']), ago(10 * 3600))]);
+    const [running, runs] = readSync(db, (d) =>
+      Effect.all([runningChats(d, chats), workerRuns(d, new Set(['p']), ago(10 * 3600))]),
+    );
     expect(running).toEqual(new Set([...OPEN, ...[...OPEN].map((c) => `w-${c}`), 'sub', 'gone']));
     const going = Object.fromEntries(
       runs.filter((r) => asked.has(r.requestedAt)).map((r) => [asked.get(r.requestedAt) ?? '', r.going]),

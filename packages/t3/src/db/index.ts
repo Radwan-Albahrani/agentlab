@@ -4,10 +4,24 @@ import { Database } from 'bun:sqlite';
 import { and, desc, eq, inArray, isNull, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import { drizzle, type SQLiteBunDatabase } from 'drizzle-orm/bun-sqlite';
 import type { AnySQLiteColumn } from 'drizzle-orm/sqlite-core';
+import { Data, Effect } from 'effect';
 import { join } from 'node:path';
+import { errorText } from '@agentlab/platform/utils/text';
 import { Message, Project, Request, Run, Thread } from './schema.ts';
 
 export * from './schema.ts';
+
+// A statement against T3's database failed (it is locked, missing or unreadable); the client reports T3 unreachable.
+export class T3DbError extends Data.TaggedError('T3DbError')<{ cause: unknown }> {
+  override get message(): string {
+    return errorText(this.cause);
+  }
+}
+
+export const dbError = (cause: unknown): T3DbError => new T3DbError({ cause });
+
+// One statement of a reader that has several, run as an Effect.
+export const query = <A>(run: () => A): Effect.Effect<A, T3DbError> => Effect.try({ try: run, catch: dbError });
 
 // A run in one of these is over; any other status with no end time is in progress.
 export const SETTLED = ['completed', 'cancelled', 'failed', 'interrupted', 'rolled_back'];
@@ -84,35 +98,46 @@ export function isAsk(): SQL {
 // T3's times (ISO 8601 in UTC, ending in Z) and epoch seconds, both ways; compared as strings with T3's.
 export { epoch, stamp } from '@agentlab/platform/utils/time';
 
-// statev2.sqlite read-only (T3 writes it all the time): open for one use, closed after.
-export function openT3(path: string, timeoutMs = 5000): { db: T3; close: () => void } {
-  const client = new Database(path, { readonly: true });
-  client.run(`pragma busy_timeout = ${timeoutMs}`);
-  return {
-    db: drizzle({ client }),
-    close: () => {
-      client.close();
+// statev2.sqlite read-only (T3 writes it all the time).
+const openT3 = (path: string, timeoutMs: number) =>
+  Effect.try({
+    try: () => {
+      const client = new Database(path, { readonly: true });
+      client.run(`pragma busy_timeout = ${timeoutMs}`);
+      return {
+        db: drizzle({ client }),
+        close: () => {
+          client.close();
+        },
+      };
     },
-  };
-}
+    catch: dbError,
+  });
 
 // The owner's most recently active chat (one they started, not deleted), or ''.
-export function newestOwnerChat(db: T3): string {
-  const row = db
-    .select({ id: Thread.threadId })
-    .from(Thread)
-    .where(and(isNull(Thread.deletedAt), eq(field(Thread.payload, 'createdBy'), 'user')))
-    .orderBy(desc(Thread.updatedAt))
-    .limit(1)
-    .get();
-  return row?.id ?? '';
-}
+export const newestOwnerChat = (db: T3): Effect.Effect<string, T3DbError> =>
+  Effect.try({
+    try: () => {
+      const row = db
+        .select({ id: Thread.threadId })
+        .from(Thread)
+        .where(and(isNull(Thread.deletedAt), eq(field(Thread.payload, 'createdBy'), 'user')))
+        .orderBy(desc(Thread.updatedAt))
+        .limit(1)
+        .get();
+      return row?.id ?? '';
+    },
+    catch: dbError,
+  });
 
-export function readT3<T>(path: string, read: (db: T3) => T): T {
-  const { db, close } = openT3(path);
-  try {
-    return read(db);
-  } finally {
-    close();
-  }
-}
+// Runs `read` on the database open for that one use and closed after.
+export const readT3 = <A, E>(
+  path: string,
+  read: (db: T3) => Effect.Effect<A, E>,
+  timeoutMs = 5000,
+): Effect.Effect<A, E | T3DbError> =>
+  Effect.acquireUseRelease(
+    openT3(path, timeoutMs),
+    ({ db }) => read(db),
+    ({ close }) => Effect.sync(close),
+  );

@@ -6,8 +6,9 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readKey, type Snapshot } from '@agentlab/core/bridge';
-import { epoch, readT3, stamp } from '#packages/t3/src/db/index.ts';
+import { epoch, stamp } from '#packages/t3/src/db/index.ts';
 import { chatRecord, readChats, routing } from '#packages/t3/src/db/snapshot.ts';
+import { readSync } from '#tests/support/t3/read.ts';
 
 const LEAD = 'mcp:lead';
 const QA = 'thread:provider:claudeAgent:native-thread:provider-thread%3Apending%253Aordinal%253A1%3Aadd228bb765d441b2';
@@ -86,7 +87,7 @@ function chat(): void {
 
 function read(tids: string[], now = NOW, restart = 0) {
   const chats = tids.map((t): [string, string] => [t, '9999']);
-  return readT3(path, (t3) => readChats(t3, chats, now, restart));
+  return readSync(path, (t3) => readChats(t3, chats, now, restart));
 }
 
 function snap(tid: string, now = NOW, restart = 0): Snapshot {
@@ -95,7 +96,7 @@ function snap(tid: string, now = NOW, restart = 0): Snapshot {
   return got;
 }
 
-const record = (tid: string) => readT3(path, (t3) => chatRecord(t3, tid));
+const record = (tid: string) => readSync(path, (t3) => chatRecord(t3, tid));
 
 function running(now = NOW): Record<string, boolean> {
   return Object.fromEntries(snap(LEAD, now).workers.map(([, title, r]) => [title ?? '', r]));
@@ -306,7 +307,7 @@ test("routing reads the projects and each newest chat's repositories", () => {
   const prs = (...repos: string[]) => JSON.stringify({ pullRequests: repos.map((repository) => ({ repository })) });
   insert.run('t1', 'p2', 'Older', '2026-01-01T00:00:01Z', prs('Example/App', 'example/app', 'Other/Thing'));
   insert.run('t2', 'p1', 'Newer', '2026-01-01T00:00:02Z', '{}');
-  const got = readT3(path, (t3) => routing(t3, 1500));
+  const got = readSync(path, (t3) => routing(t3, 1500));
   expect(got.projects).toEqual([
     { id: 'p1', title: 'Acme App', root: '/workspace/acme-app' },
     { id: 'p2', title: 'node-api', root: '/workspace/acme-app/apps/node-api' },

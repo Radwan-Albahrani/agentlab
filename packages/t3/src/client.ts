@@ -4,7 +4,7 @@
 // makes one: reads need T3's userdata folder and database, actions its CLI, RPC and supervisord.
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { checksRoot, newestOwnerChat, readT3, type T3 as Db } from './db/index.ts';
+import { checksRoot, newestOwnerChat, readT3, type T3 as Db, type T3DbError } from './db/index.ts';
 import {
   childrenOf,
   hasRunGoing,
@@ -99,7 +99,7 @@ export interface T3Reads {
   // the chat and the chats it started show no run going within waitS (read each second): NotSettled when they still do
   settled(thread: string, waitS?: number): Effect.Effect<void, T3Unreachable | NotSettled>;
   // any other read of T3's database, by one of db/'s queries
-  read<A>(what: string, query: (db: Db) => A): Effect.Effect<A, T3Unreachable>;
+  read<A>(what: string, query: (db: Db) => Effect.Effect<A, T3DbError>): Effect.Effect<A, T3Unreachable>;
 }
 
 export interface T3Client extends T3Reads {
@@ -156,7 +156,7 @@ export interface T3Client extends T3Reads {
   notice(text: string): Effect.Effect<string, T3Unreachable | T3Refused>;
   // a companion's pass: its chats' snapshots by [thread, since] and the chats with an open run
   chats(chats: readonly [string, string][]): Effect.Effect<ChatsRead, T3Unreachable>;
-  record(thread: string): Effect.Effect<ReturnType<typeof chatRecord>, T3Unreachable>;
+  record(thread: string): Effect.Effect<Effect.Success<ReturnType<typeof chatRecord>>, T3Unreachable>;
   routing: Effect.Effect<Routing, T3Unreachable>; // its projects and newest chats, for routing a companion's chat
   restartServer: Effect.Effect<void, T3Refused>; // supervisord's restart of T3's server
   up: Effect.Effect<boolean>; // T3's server answers on its port
@@ -170,21 +170,18 @@ export interface T3Client extends T3Reads {
 
 export class T3 extends Context.Service<T3, T3Client>()('agentlab/T3') {}
 
-function reading<A>(where: Where, what: string, query: (db: Db) => A): Effect.Effect<A, T3Unreachable> {
-  return Effect.try({
-    try: () => readT3(where.db, query),
-    catch: (e) => T3Unreachable.of(`read ${what}: ${e instanceof Error ? e.message : String(e)}`.slice(0, 300)),
-  });
+function reading<A>(
+  where: Where,
+  what: string,
+  query: (db: Db) => Effect.Effect<A, T3DbError>,
+): Effect.Effect<A, T3Unreachable> {
+  return Effect.mapError(readT3(where.db, query), (e) => T3Unreachable.of(`read ${what}: ${e.message}`.slice(0, 300)));
 }
 
 // A read for code that can't wait (a companion's pass, a sync scan), by one of db/'s queries: its value
 // now, or T3Unreachable thrown for the caller to log. Wide events are async, so these have none.
-export function readNow<A>(where: Where, what: string, query: (db: Db) => A): A {
-  try {
-    return readT3(where.db, query);
-  } catch (e) {
-    throw T3Unreachable.of(`read ${what}: ${e instanceof Error ? e.message : String(e)}`.slice(0, 300));
-  }
+export function readNow<A>(where: Where, what: string, query: (db: Db) => Effect.Effect<A, T3DbError>): A {
+  return Effect.runSync(reading(where, what, query));
 }
 
 function chatRuns(where: Where, thread: string): Effect.Effect<ChatRuns, T3Unreachable> {
@@ -196,7 +193,7 @@ function chatRuns(where: Where, thread: string): Effect.Effect<ChatRuns, T3Unrea
 
 // The reads, wherever T3's userdata folder and database can be read.
 export function reads(where: Where): T3Reads {
-  const read = <A>(what: string, query: (db: Db) => A) => reading(where, what, query);
+  const read = <A>(what: string, query: (db: Db) => Effect.Effect<A, T3DbError>) => reading(where, what, query);
   const restarted = Effect.sync(() => serverStarted(where.userdata));
   const runs = (thread: string) => chatRuns(where, thread);
   return {
@@ -270,9 +267,9 @@ function settles(
 // T3 in the agent: its reads and its actions.
 export function client(c: Config): T3Client {
   const r = reads(c);
-  const read = <A>(what: string, query: (db: Db) => A) => reading(c, what, query);
+  const read = <A>(what: string, query: (db: Db) => Effect.Effect<A, T3DbError>) => reading(c, what, query);
   // a read of a T3 that has no database yet (it never ran) answers `none`
-  const ifDb = <A>(what: string, query: (db: Db) => A, none: A) =>
+  const ifDb = <A>(what: string, query: (db: Db) => Effect.Effect<A, T3DbError>, none: A) =>
     Effect.suspend(() => (existsSync(c.db) ? read(what, query) : Effect.succeed(none)));
   const call = <A>(label: string, work: () => Promise<A>): Effect.Effect<A, T3Unreachable | T3Refused> =>
     Effect.tryPromise({ try: work, catch: (e) => failure(label, e) });
@@ -281,7 +278,7 @@ export function client(c: Config): T3Client {
       call(label, () => cli.thread(cli.inAgent(c), args, text)),
       (t) => (t.ok ? Effect.succeed(t) : Effect.fail(failure(label, cli.threadFailure(t, fallback)))),
     );
-  const command = (label: string, cmd: Json) => call(label, () => cli.orchestrate(c, label, cmd));
+  const command = (label: string, cmd: Json) => cli.orchestrate(c, label, cmd);
 
   const tiersOf = Effect.suspend(() => tiers(c));
 
@@ -328,22 +325,20 @@ export function client(c: Config): T3Client {
 
   const answer = (thread: string, text: string) =>
     Effect.gen(function* answer() {
-      const replies = yield* call('answer a question', () =>
-        cli.withTools(c, 'companion answer', async (t3) => {
-          const listed = await t3.call('t3_pending_request_list', { threadId: thread });
-          const ids = isRecord(listed) && Array.isArray(listed['requestIds']) ? listed['requestIds'].map(str) : [];
-          const out: { requestId: string; answers: Record<string, string> }[] = [];
-          for (const requestId of ids) {
-            const got = await t3.call('t3_pending_request_read', { threadId: thread, requestId });
-            const questions = isRecord(got) && Array.isArray(got['questions']) ? got['questions'].filter(isRecord) : [];
-            const answers: Record<string, string> = {};
-            for (const q of questions) answers[str(q['id'])] = text;
-            if (!questions.length) answers['0'] = text;
-            out.push({ requestId, answers });
-          }
-          return out;
-        }),
-      );
+      const replies = yield* cli.withTools(c, 'companion answer', 'answer a question', async (t3) => {
+        const listed = await t3.call('t3_pending_request_list', { threadId: thread });
+        const ids = isRecord(listed) && Array.isArray(listed['requestIds']) ? listed['requestIds'].map(str) : [];
+        const out: { requestId: string; answers: Record<string, string> }[] = [];
+        for (const requestId of ids) {
+          const got = await t3.call('t3_pending_request_read', { threadId: thread, requestId });
+          const questions = isRecord(got) && Array.isArray(got['questions']) ? got['questions'].filter(isRecord) : [];
+          const answers: Record<string, string> = {};
+          for (const q of questions) answers[str(q['id'])] = text;
+          if (!questions.length) answers['0'] = text;
+          out.push({ requestId, answers });
+        }
+        return out;
+      });
       for (const reply of replies) {
         yield* command('companion answer', { type: 'runtime-request.respond', threadId: thread, ...reply });
       }
@@ -352,7 +347,11 @@ export function client(c: Config): T3Client {
 
   const release = (thread: string) =>
     Effect.gen(function* release() {
-      const trees = yield* ifDb('its worktrees', (db) => [...chatWorktrees(db, thread).keys()], []);
+      const trees = yield* ifDb(
+        'its worktrees',
+        (db) => Effect.map(chatWorktrees(db, thread), (found) => [...found.keys()]),
+        [],
+      );
       const there = trees.filter((w) => existsSync(w));
       if (!there.length) return 'no worktrees left';
       const done = yield* Effect.promise(() =>
@@ -552,7 +551,7 @@ export function client(c: Config): T3Client {
     worktrees: op(
       'worktrees',
       {},
-      ifDb('its worktrees', (db) => worktrees(db), undefined),
+      ifDb<Map<string, WorktreeUse> | undefined>('its worktrees', (db) => worktrees(db), undefined),
       'onError',
     ),
     projects: op('projects', {}, ifDb('its projects', projectsOf, []), 'onError'),
