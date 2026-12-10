@@ -241,10 +241,11 @@ export function tiers(
   const key = tiersKey(c.userdata, owner);
   const have = kept.get(c.userdata);
   if (have?.key === key && now - have.at < MAX_AGE_MS) return Effect.succeed(have.value);
-  return Effect.promise(async () => {
-    const listing = await cli
-      .withTools(c, 'models', (t3) => t3.call('orchestrator_capabilities', {}))
-      .catch(() => undefined); // T3 not answering: the manifest alone
+  return Effect.gen(function* tiers() {
+    // T3 not answering: the manifest alone
+    const listing = yield* cli
+      .withTools(c, 'models', 'models', (t3) => t3.call('orchestrator_capabilities', {}))
+      .pipe(Effect.orElseSucceed(() => undefined));
     const facts = factsOf(c.userdata, listing, owner);
     const value = facts && chooseTiers(facts);
     kept.set(c.userdata, { key, at: now, value });

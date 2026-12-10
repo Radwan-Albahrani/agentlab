@@ -1,7 +1,7 @@
 // The phone pings (hub/tests/test_hub.py Pings): the loop that reads each agent's T3 database, on agent lab's own T3
 // database, which its fake Accounts app reads (it has none of its own otherwise), and on the host agent's Accounts app.
 import { runtime } from '@agentlab/core/runtime';
-import { readT3, type Payload } from '@agentlab/t3/db';
+import type { Payload } from '@agentlab/t3/db';
 import { watch } from '@agentlab/t3/db/watch';
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { agentIds, ownerOf } from '@agentlab/platform/cluster';
 import { addT3, CHECKS, type T3Rows } from '#tests/backend/support/hub/t3db.ts';
+import { readSync } from '#tests/support/t3/read.ts';
 import { T3Activity, type T3ActivityApi } from '#backend/src/features/chats/index.ts';
 import { Watcher, PushService, SentService, type Ping, type WatcherApi } from '#backend/src/features/push/index.ts';
 import { editCluster, t3Db, testHub, type TestHub } from '#tests/backend/support/hub/harness.ts';
@@ -262,7 +263,7 @@ describe("an agent's T3 through its Accounts app", () => {
       () => Promise.resolve([]),
       (_id, ask) => {
         if (!up) return Promise.reject(new Error('host is not reachable right now'));
-        return Promise.resolve(runtime.watch.output.parse(readT3(host, (db) => watch(db, ask, CHECKS))));
+        return Promise.resolve(runtime.watch.output.parse(readSync(host, (db) => watch(db, ask, CHECKS))));
       },
     );
     addT3(host, {});

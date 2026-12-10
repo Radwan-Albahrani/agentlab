@@ -5,7 +5,8 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readT3, stamp } from '#packages/t3/src/db/index.ts';
+import { stamp } from '#packages/t3/src/db/index.ts';
+import { readSync } from '#tests/support/t3/read.ts';
 import { landed, readTurn } from '#packages/t3/src/db/turns.ts';
 
 const DDL = `
@@ -54,7 +55,7 @@ afterAll(() => {
 });
 
 describe('a chat’s turn', () => {
-  const turn = (thread: string) => readT3(path, (db) => readTurn(db, thread));
+  const turn = (thread: string) => readSync(path, (db) => readTurn(db, thread));
 
   test('its newest run, with when it was asked for and when it ended', () => {
     expect(turn('cut')).toMatchObject({
@@ -79,6 +80,6 @@ describe('a chat’s turn', () => {
   });
 
   test('a message sent with an id of ours shows once it landed', () => {
-    expect(readT3(path, (db) => landed(db, ['docket-k1', 'docket-k2']))).toEqual(new Set(['docket-k1']));
+    expect(readSync(path, (db) => landed(db, ['docket-k1', 'docket-k2']))).toEqual(new Set(['docket-k1']));
   });
 });
