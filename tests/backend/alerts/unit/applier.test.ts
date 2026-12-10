@@ -10,6 +10,7 @@ import { Effect } from 'effect';
 import { AlertsApplierService } from '#backend/src/features/alerts/applier.service.ts';
 import { AlertsFilesService } from '#backend/src/features/alerts/files.service.ts';
 import * as alerts from '#backend/src/features/alerts/utils/alerts.ts';
+import { StacksInventoryService } from '#backend/src/features/stacks/inventory.service.ts';
 import type { Host } from '#backend/src/core/host-context.ts';
 import { fresh, step, type AlertEvent, type AlertState, type Persisted } from '#backend/src/features/alerts/machine.ts';
 import { accountsAnswer, container, fakeHost, type Fake } from '#tests/backend/support/host/helpers.ts';
@@ -17,7 +18,9 @@ import { accountsAnswer, container, fakeHost, type Fake } from '#tests/backend/s
 const NO_MEMORY: alerts.MemoryFiles = { pressure: '/none', meminfo: '/none', cgroup: '/none' };
 // One look of the host's checks, over the memory files given.
 const check = (host: Host, files: alerts.MemoryFiles, at: number): Promise<AlertNotice[]> =>
-  Effect.runPromise(AlertsApplierService.make(host, AlertsFilesService.make(files)).look(at));
+  Effect.runPromise(
+    AlertsApplierService.make(host, AlertsFilesService.make(files), StacksInventoryService.make()).look(at),
+  );
 const load = (host: Host): alerts.AlertsFile => alerts.loadFile(host.store.load('alerts.json'));
 const FILES_ID = 'ab12cd34ef56ab12cd34ef56';
 const MI = 2 ** 20;
@@ -363,7 +366,9 @@ describe('sensors', () => {
     expect(await check(host, NO_MEMORY, t + 40)).toEqual([]);
     const back = await check(host, NO_MEMORY, t + 200);
     expect(back.map((n) => [n.key, n.phase])).toEqual([['autoheal:jellyfin', 'recovered']]);
-    const kept = await Effect.runPromise(AlertsApplierService.make(host, AlertsFilesService.make()).notices);
+    const kept = await Effect.runPromise(
+      AlertsApplierService.make(host, AlertsFilesService.make(), StacksInventoryService.make()).notices,
+    );
     expect(kept.map((n) => n.phase)).toEqual(['alert', 'recovered']);
     expect(host.events.list(['alert']).map((e) => e.title)).toEqual([
       'jellyfin is healthy again',

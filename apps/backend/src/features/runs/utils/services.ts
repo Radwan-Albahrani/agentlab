@@ -155,15 +155,3 @@ export function unit<A, E extends DocketError, R>(
 ): Effect.Effect<A, E, R> {
   return program.pipe(Effect.tapError(failed), withLogger(`docket.${action}`, { fields }));
 }
-
-// The same, run with the live services or the test's; a cancel of `signal` interrupts it. Its failure rejects.
-export function run<A>(
-  d: PipelineDeps,
-  action: string,
-  fields: Fields,
-  program: Effect.Effect<A, DocketError, Services>,
-  signal?: AbortSignal,
-): Promise<A> {
-  const provided = unit(action, fields, program).pipe(Effect.provide(d.layer ?? liveLayer(d)));
-  return Effect.runPromise(provided, signal ? { signal } : undefined);
-}

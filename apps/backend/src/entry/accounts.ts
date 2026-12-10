@@ -142,7 +142,7 @@ const processLayer = (ctx: Ctx, db: Db, queues: Queues) =>
         AgentCtx.layer(ctx),
         AgentBots.layer({ has: () => records.hasBot(ctx) }),
         Database.layer(db),
-        Runner.layer(Effect.runPromise),
+        Runner.layer(Effect),
         Shutdown.layer,
         AgentQueue.layer(queues.agent),
         DocketQueue.layer(queues.docket),
@@ -416,7 +416,7 @@ if (import.meta.main) {
           Effect.runPromise(
             ConnectorsCodeserviceService.use((service) => Effect.scoped(service.serve)).pipe(
               Effect.provide(ConnectorsCodeserviceService.layer),
-              Effect.provide(Layer.mergeAll(AgentCtx.layer(ctx), Runner.layer(Effect.runPromise))),
+              Effect.provide(Layer.mergeAll(AgentCtx.layer(ctx), Runner.layer(Effect))),
             ),
           ),
         ),

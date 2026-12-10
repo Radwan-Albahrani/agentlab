@@ -4,6 +4,7 @@ import type { FastifyInstance } from 'fastify';
 import { Context, Effect, Layer } from 'effect';
 import { accounts } from '@agentlab/core/accounts';
 import { refuse, serve } from '@agentlab/platform/rpc/fastify';
+import { Runner } from '@/core/runner.ts';
 import { WaitsService } from './service.ts';
 
 export class WaitsController extends Context.Service<
@@ -11,24 +12,19 @@ export class WaitsController extends Context.Service<
   { readonly routes: (app: FastifyInstance, nowMs: () => number) => void }
 >()('agentlab/waits/WaitsController', {
   make: Effect.gen(function* make() {
+    const run = (yield* Runner).promise;
     const waits = yield* WaitsService;
     // '': done; else why it could not be, as the 409 the hub shows
     const answered = (why: string) => (why ? Effect.fail(refuse(409, why)) : Effect.succeed({ ok: true as const }));
     return {
       routes: (app, nowMs) => {
-        serve(app, accounts.nudges, () =>
-          Effect.runPromise(Effect.map(waits.listing(nowMs()), (nudges) => ({ nudges }))),
-        );
-        serve(app, accounts.nudgeNow, (input) =>
-          Effect.runPromise(Effect.flatMap(waits.nudgeNow(input.run, nowMs()), answered)),
-        );
-        serve(app, accounts.nudgeAll, () => Effect.runPromise(waits.nudgeAll(nowMs())));
+        serve(app, accounts.nudges, () => run(Effect.map(waits.listing(nowMs()), (nudges) => ({ nudges }))));
+        serve(app, accounts.nudgeNow, (input) => run(Effect.flatMap(waits.nudgeNow(input.run, nowMs()), answered)));
+        serve(app, accounts.nudgeAll, () => run(waits.nudgeAll(nowMs())));
         serve(app, accounts.nudgeCancel, (input) =>
-          Effect.runPromise(Effect.flatMap(waits.cancel(input.run, 'the owner', nowMs()), answered)),
+          run(Effect.flatMap(waits.cancel(input.run, 'the owner', nowMs()), answered)),
         );
-        serve(app, accounts.nudgeRestore, (input) =>
-          Effect.runPromise(Effect.flatMap(waits.restore(input.run, nowMs()), answered)),
-        );
+        serve(app, accounts.nudgeRestore, (input) => run(Effect.flatMap(waits.restore(input.run, nowMs()), answered)));
       },
     };
   }),

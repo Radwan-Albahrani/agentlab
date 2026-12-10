@@ -5,7 +5,7 @@ import * as policy from '@agentlab/core/policy';
 import { displayName } from '@agentlab/platform/cluster';
 import { APPS, apps } from '@/features/agents/index.ts';
 import type { Ctx, Json, View, ViewServices } from '@/features/display/index.ts';
-import { answered, Refusal } from '@/core/answer.ts';
+import { Refusal } from '@/core/answer.ts';
 import { text as str } from '@/core/utils/shapes.ts';
 
 // Each kind's destination, the rules in order (and any the companion leaves out), and the apps and home they can name.
@@ -73,7 +73,7 @@ export async function setNotice(h: ViewServices, ctx: Ctx, name: string, b: Json
   const kind = str(b['kind']);
   const dest = str(b['dest']);
   const set = h.rules.setNotice(h.companions.folder(name), apps(ctx.cluster, name), nice, kind, dest, ctx.viewer.email);
-  await answered('hub.routing.set-notice', set);
+  await h.answered('hub.routing.set-notice', set);
   const where = dest === 'origin' ? 'where the work started' : dest === 'home' ? 'its home' : (APPS[dest] ?? dest);
   return `Saved: ${kind} notices go to ${where}. ${nice} follows it within seconds.`;
 }
@@ -81,17 +81,20 @@ export async function setNotice(h: ViewServices, ctx: Ctx, name: string, b: Json
 export async function saveRule(h: ViewServices, ctx: Ctx, name: string, b: Json): Promise<string> {
   const isNew = !b['id'];
   const save = h.rules.saveRule(h.companions.folder(name), apps(ctx.cluster, name), b, ctx.viewer.email);
-  await answered('hub.routing.save-rule', save);
+  await h.answered('hub.routing.save-rule', save);
   return `Rule ${isNew ? 'added' : 'saved'}. ${displayName(ctx.cluster, name)} follows it within seconds.`;
 }
 
 export async function deleteRule(h: ViewServices, name: string, b: Json): Promise<string> {
-  await answered('hub.routing.delete-rule', h.rules.deleteRule(h.companions.folder(name), str(b['id'])));
+  await h.answered('hub.routing.delete-rule', h.rules.deleteRule(h.companions.folder(name), str(b['id'])));
   return 'Rule deleted.';
 }
 
 export async function moveRule(h: ViewServices, name: string, b: Json): Promise<string> {
-  await answered('hub.routing.move-rule', h.rules.moveRule(h.companions.folder(name), str(b['id']), b['up'] ? -1 : 1));
+  await h.answered(
+    'hub.routing.move-rule',
+    h.rules.moveRule(h.companions.folder(name), str(b['id']), b['up'] ? -1 : 1),
+  );
   return 'Moved.';
 }
 
@@ -105,7 +108,7 @@ export async function setInstructions(h: ViewServices, ctx: Ctx, name: string, b
     str(b['text']),
     ctx.viewer.email,
   );
-  await answered('hub.routing.set-instructions', set);
+  await h.answered('hub.routing.set-instructions', set);
   return `Saved. ${nice} follows them from its next new conversation.`;
 }
 

@@ -8,6 +8,7 @@ import { accounts } from '@agentlab/core/accounts';
 import { DEFAULT_SETTINGS, ModelsView, type ModelSettings, type Resolved } from '@agentlab/core/models';
 import { useContracts } from '@agentlab/platform/rpc/fastify';
 import { T3, type T3Client } from '@agentlab/t3';
+import { Runner } from '#backend/src/core/runner.ts';
 import { ModelsController, ModelsLayer, ModelsService, readSettings } from '#backend/src/features/models/index.ts';
 import { CLAUDE, CODEX, tiersOf } from '#tests/support/t3-models.ts';
 
@@ -35,7 +36,7 @@ function setup() {
   const layer = ModelsLayer(files, () => {
     refreshed.count += 1;
     return Promise.resolve();
-  }).pipe(Layer.provide(Layer.succeed(T3, t3)));
+  }).pipe(Layer.provide(Layer.mergeAll(Layer.succeed(T3, t3), Runner.layer(Effect))));
   const run = <A>(effect: Effect.Effect<A, never, ModelsService | ModelsController>) =>
     Effect.runPromise(effect.pipe(Effect.provide(layer)));
   return { files, now, refreshed, run, layer };

@@ -5,6 +5,7 @@ import { Context, Effect, Layer } from 'effect';
 import type { z } from 'zod';
 import type { Device, accounts } from '@agentlab/core/accounts';
 import { AgentCtx } from '@/core/agent-ctx.ts';
+import { Runner } from '@/core/runner.ts';
 import { browserSession, devices, pair, revoke, type Kind } from './utils/pairing.ts';
 
 export class PairingService extends Context.Service<
@@ -20,21 +21,22 @@ export class PairingService extends Context.Service<
 >()('agentlab/pairing/PairingService', {
   make: Effect.gen(function* make() {
     const ctx = yield* AgentCtx;
+    const run = (yield* Runner).promise;
     return {
-      devices: Effect.promise(() => devices(ctx)),
+      devices: devices(ctx),
       revoke: (sessionId) =>
         Effect.gen(function* revokeDevice() {
-          const why = yield* Effect.promise(() => revoke(ctx, sessionId));
+          const why = yield* revoke(ctx, sessionId);
           yield* set({ pairing: { revoked: why === '' } });
           return why;
         }).pipe(withLogger('pairing.revoke')),
       pair: (kind, label, host) =>
         Effect.gen(function* pairDevice() {
-          const made = yield* Effect.promise(() => pair(ctx, kind, label, host));
+          const made = yield* pair(ctx, kind, label, host);
           yield* set({ pairing: { kind, available: made.available } });
           return made;
         }).pipe(withLogger('pairing.pair')),
-      browserSession: (browser, io) => Effect.promise(() => browserSession(ctx, browser, io)),
+      browserSession: (browser, io) => browserSession(ctx, browser, run, io),
     };
   }),
 }) {

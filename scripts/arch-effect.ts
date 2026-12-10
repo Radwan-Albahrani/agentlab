@@ -273,6 +273,15 @@ function classFile(root: string, f: Feature, file: string, role: string, suffix:
     const chains = scrub(code).match(/\.then\s*\(|\.catch\s*\(|\basync\b|\bawait\b/g) ?? [];
     if (chains.length > 0) effect(`${chains.length} promise chains, async functions or awaits around its services`);
   }
+  if (role === 'service' || role === 'repository') {
+    // an async function belongs inside the Effect that awaits it (Effect.tryPromise), not around the service's methods
+    const plain = scrub(code);
+    const ranges = effectRanges(plain);
+    const loose = [...plain.matchAll(/\.then\s*\(|\basync\b|\bawait\b/g)].filter(
+      (m) => !ranges.some(([from, to]) => m.index > from && m.index < to),
+    );
+    if (loose.length > 0) effect(`${loose.length} async functions, awaits or promise chains outside an Effect`);
+  }
   if (services.length > 1)
     shape(`${services.length} classes (${services.map((m) => m[1]).join(', ')}); a role file holds one`);
   const others = [...code.matchAll(OTHER_CLASS)].filter((m) => !services.some((s) => s[1] === m[1]));

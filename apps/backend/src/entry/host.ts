@@ -20,6 +20,7 @@ import { HostContext, type Enqueue, type Host } from '@/core/host-context.ts';
 import { Http } from '@/core/http.ts';
 import { Log } from '@/core/log.ts';
 import { run } from '@/core/run.ts';
+import { Runner } from '@/core/runner.ts';
 import {
   AGENTCTL,
   CLUSTER_PATH,
@@ -37,7 +38,7 @@ import { CleanupController, CleanupLayer, CleanupService } from '@/features/clea
 import { CompanionsRequestsService, type QueueRequest } from '@/features/companions/index.ts';
 import { DeploysApplierController, DeploysApplierService } from '@/features/deploys/index.ts';
 import { DepsLayer, DepsService, SOURCES } from '@/features/deps/index.ts';
-import { EventsApplierController, EventsLayer, eventSink, type EventsService } from '@/features/events/index.ts';
+import { EventsApplierController, EventsLayer, eventSink, EventsService } from '@/features/events/index.ts';
 import {
   CHORES,
   CONCURRENCY,
@@ -161,12 +162,16 @@ export const hostApp = (
     return server;
   });
 
+// How what takes a Promise or answers at once (a job's handler, the activity log's calls) runs an Effect.
+const runner = Runner.make(Effect);
+
 function hostOf(config: ConfigApi, log: Logger, enqueue: Enqueue): Host {
   const paths = pathsOf(config.cluster().data || dataFallback());
+  const events = Effect.runSync(Effect.service(EventsService).pipe(Effect.provide(EventsLayer(paths.watch))));
   return {
     paths,
     store: watchStore(paths.watch),
-    events: eventSink(paths.watch),
+    events: eventSink(events, runner),
     cluster: () => config.cluster(),
     run,
     log,
@@ -208,7 +213,7 @@ const mainWatch = Effect.gen(function* watching() {
   const ran = yield* migrating.migrate({ hostQueue: queues[HOST], request: enqueue.request });
   if (ran.length) log.info(`carried over from the Python watcher: ${ran.join(', ')}`);
   const services = watchRuntime(host, queues, enqueue.request);
-  const all = handlers(host, {});
+  const all = handlers(host, {}, runner);
   const workers: Worker[] = QUEUES.map((name) =>
     workerOf(
       name,
@@ -263,10 +268,11 @@ const inUnit = <A, E>(
   quiet = false,
 ) => {
   const log = Log.layer(name, { quietInTerminal: quiet });
+  const http = Http.layer;
   const services = Layer.mergeAll(
     log,
-    Http.layer,
-    HostApi.layer.pipe(Layer.provide(Http.layer)),
+    http,
+    HostApi.layer.pipe(Layer.provide(http)),
     Config.layer(CLUSTER_PATH).pipe(Layer.provide(log)),
   );
   return Effect.scoped(work).pipe(Effect.provide(services));

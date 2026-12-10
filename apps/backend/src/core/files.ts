@@ -98,39 +98,40 @@ const modeOf = (path: string): number | undefined => {
   }
 };
 
+const jsonOf = <T>(path: string, fallback: T): T => {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8')) as T;
+  } catch {
+    return fallback;
+  }
+};
+
+const jsonLinesOf = (path: string, limit: number): Json[] => {
+  let lines: string[];
+  try {
+    lines = readFileSync(path, 'utf8').split('\n');
+  } catch {
+    return [];
+  }
+  if (lines.at(-1) === '') lines.pop();
+  const out: Json[] = [];
+  for (const line of lines.slice(-limit)) {
+    try {
+      const value: unknown = JSON.parse(line);
+      if (typeof value === 'object' && value !== null && !Array.isArray(value)) out.push(value as Json);
+    } catch {
+      // a line being written, or a broken one: skipped
+    }
+  }
+  return out.toReversed();
+};
+
 export class Files extends Context.Service<Files, FilesApi>()('agentlab/Files') {
   static make(): FilesApi {
-    const readJson = <T>(path: string, fallback: T): Effect.Effect<T> =>
-      Effect.sync(() => {
-        try {
-          return JSON.parse(readFileSync(path, 'utf8')) as T;
-        } catch {
-          return fallback;
-        }
-      });
     return {
-      readJson,
-      readObject: (path) => Effect.map(readJson<unknown>(path, {}), asRecord),
-      readJsonl: (path, limit) =>
-        Effect.sync(() => {
-          let lines: string[];
-          try {
-            lines = readFileSync(path, 'utf8').split('\n');
-          } catch {
-            return [];
-          }
-          if (lines.at(-1) === '') lines.pop();
-          const out: Json[] = [];
-          for (const line of lines.slice(-limit)) {
-            try {
-              const value: unknown = JSON.parse(line);
-              if (typeof value === 'object' && value !== null && !Array.isArray(value)) out.push(value as Json);
-            } catch {
-              // a line being written, or a broken one: skipped
-            }
-          }
-          return out.toReversed();
-        }),
+      readJson: (path, fallback) => Effect.sync(() => jsonOf(path, fallback)),
+      readObject: (path) => Effect.sync(() => asRecord(jsonOf<unknown>(path, {}))),
+      readJsonl: (path, limit) => Effect.sync(() => jsonLinesOf(path, limit)),
       writeJson: (path, data, indent = 1) =>
         writeFileAtomicEffect(path, pyDumps(data, indent === null ? {} : { indent })),
       writeInPlace: (path, text) =>
@@ -210,20 +211,20 @@ export class Files extends Context.Service<Files, FilesApi>()('agentlab/Files') 
 
 const files = Files.make();
 
-export const readJson = <T>(path: string, fallback: T): T => Effect.runSync(files.readJson(path, fallback));
-export const readObject = (path: string): Json => Effect.runSync(files.readObject(path));
-export const readJsonl = (path: string, limit: number): Json[] => Effect.runSync(files.readJsonl(path, limit));
+export const readJson = jsonOf;
+export const readObject = (path: string): Json => asRecord(jsonOf<unknown>(path, {}));
+export const readJsonl = jsonLinesOf;
 export const writeJson = (path: string, data: unknown, indent: number | null = 1): void => {
   edge.sync(files.writeJson(path, data, indent));
 };
 export const writeInPlace = (path: string, text: string): void => {
   edge.sync(files.writeInPlace(path, text));
 };
-export const versions = (folder: string): string[] => Effect.runSync(files.versions(folder));
+export const versions = versionsOf;
 export const keepVersion = (path: string, folder: string, keep: number): void => {
   edge.sync(files.keepVersion(path, folder, keep));
 };
-export const isFile = (path: string): boolean => Effect.runSync(files.isFile(path));
+export const isFile = fileThere;
 export const writeText = (path: string, text: string, mode?: number): void => {
   edge.sync(files.writeText(path, text, mode));
 };
@@ -232,7 +233,7 @@ export const fileText = (path: string): string => edge.sync(files.readText(path)
 export const folderNames = (folder: string): string[] => edge.sync(files.list(folder));
 export const statOf = (path: string): Stat => edge.sync(files.stat(path));
 export const mtimeNsOf = (path: string): bigint => edge.sync(files.mtimeNs(path));
-export const pathExists = (path: string): boolean => Effect.runSync(files.exists(path));
+export const pathExists = existsSync;
 export const realPathOf = (path: string): string => edge.sync(files.realPath(path));
 export const makeFolder = (path: string, mode?: number): void => {
   edge.sync(files.makeFolder(path, mode));
@@ -247,7 +248,7 @@ export const removeTree = (path: string): void => {
 };
 
 // The Refusal when the version is gone, the error that cut the read short otherwise.
-export const readVersion = (folder: string, version: string): string =>
-  Effect.runSync(
-    Effect.mapError(files.readVersion(folder, version), (error) => (error instanceof Refusal ? error : error.cause)),
-  );
+export const readVersion = (folder: string, version: string): string => {
+  if (!versionsOf(folder).includes(version)) throw new Refusal('That version is gone.');
+  return readFileSync(join(folder, version), 'utf8');
+};

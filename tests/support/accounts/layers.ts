@@ -95,7 +95,7 @@ export function featuresLayer(db: Db, agentQueue: Queue, t3: T3Client, ctx: Ctx,
         Layer.succeed(AgentQueue, agentQueue),
         Layer.succeed(T3, t3),
         AgentCtx.layer(ctx),
-        Runner.layer(Effect.runPromise),
+        Runner.layer(Effect),
       ),
     ),
   );
@@ -151,7 +151,7 @@ export function appFeaturesOf(ctx: Ctx, indexQueue?: Queue): AppFeatures {
   ).pipe(
     Layer.provide(SignInsCardService.asCard),
     Layer.provideMerge(services),
-    Layer.provide(Layer.mergeAll(AgentCtx.layer(ctx), Layer.succeed(IndexQueue, indexQueue))),
+    Layer.provide(Layer.mergeAll(AgentCtx.layer(ctx), Layer.succeed(IndexQueue, indexQueue), Runner.layer(Effect))),
   );
   const built = Effect.gen(function* built() {
     return {
@@ -187,7 +187,11 @@ export function workspaceOf(root: string, sh: ShellRunner): WorkspaceShape {
   });
   return Effect.runSync(
     workspace.pipe(
-      Effect.provide(WorkspaceService.layer.pipe(Layer.provide(Layer.succeed(WorkspaceHost, { root, sh })))),
+      Effect.provide(
+        WorkspaceService.layer.pipe(
+          Layer.provide(Layer.mergeAll(Layer.succeed(WorkspaceHost, { root, sh }), Runner.layer(Effect))),
+        ),
+      ),
     ),
   );
 }
@@ -226,7 +230,7 @@ export function watchesOf(
     return { service: yield* WatchesService, controller: yield* WatchesController };
   });
   const layer = Layer.mergeAll(WatchesService.layer, WatchesController.layer).pipe(
-    Layer.provide(Layer.mergeAll(Layer.succeed(WatchesHostService, d), Database.layer(db))),
+    Layer.provide(Layer.mergeAll(Layer.succeed(WatchesHostService, d), Database.layer(db), Runner.layer(Effect))),
   );
   return Effect.runSync(watches.pipe(Effect.provide(layer)));
 }
@@ -256,6 +260,14 @@ export function chatsRoutesOf(ctx: Ctx, cancelled: Cancelled) {
     ChatsBridgeController.layer,
     ChatsRuntimeController.layer,
     ChatsBridgeService.layer,
-  ).pipe(Layer.provide(Layer.mergeAll(Layer.succeed(AgentCtx, ctx), Layer.succeed(ChatsRuntimeHost, { cancelled }))));
+  ).pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.succeed(AgentCtx, ctx),
+        Layer.succeed(ChatsRuntimeHost, { cancelled }),
+        Runner.layer(Effect),
+      ),
+    ),
+  );
   return Effect.runSync(routes.pipe(Effect.provide(layer)));
 }

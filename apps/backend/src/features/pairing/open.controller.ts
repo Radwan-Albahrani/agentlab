@@ -4,6 +4,7 @@ import type { Logger } from '@agentlab/platform/log';
 import { Cause, Context, Effect, Exit, Layer } from 'effect';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { Http, type Shell } from '@/core/http.ts';
+import { Runner } from '@/core/runner.ts';
 import { DisplayViewerService, HubForbidden, HubNotFound, resolveRoute } from '@/features/display/index.ts';
 import { PairingHubController } from './hub.controller.ts';
 import { openT3 } from './utils/open.ts';
@@ -20,6 +21,7 @@ export class PairingOpenController extends Context.Service<
 >()('agentlab/pairing/PairingOpenController', {
   make: Effect.gen(function* make() {
     const http = yield* Http;
+    const run = yield* Runner;
     const viewer = yield* DisplayViewerService;
     const { open } = yield* PairingHubController;
     return {
@@ -47,7 +49,7 @@ export class PairingOpenController extends Context.Service<
               }),
             );
           });
-          return http.run(
+          return run.promise(
             Effect.map(Effect.exit(opening), (exit): FastifyReply => {
               if (Exit.isFailure(exit)) {
                 const error = Cause.squash(exit.cause);

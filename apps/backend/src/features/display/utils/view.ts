@@ -1,7 +1,8 @@
 // What a screen of the hub reads: who is asking, and the services around it, each made once by the hub's layers.
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import type { Logger } from '@agentlab/platform/log';
-import type { Context } from 'effect';
+import type { Context, Effect } from 'effect';
+import type { EvlogLogger } from 'evlog/effect';
 import type { Env } from '@/core/hub-env.ts';
 import type { Host } from '@/core/host-client.ts';
 import type { AgentsApi } from '@/features/agents/index.ts';
@@ -24,6 +25,11 @@ export interface ViewServices {
   readonly log: Logger;
   cluster(): ClusterJson;
   readonly host: Host;
+  // `work` as the wide event `action`, run for a screen's action: its value, or a Refusal with the failure in words
+  answered<A, E extends { readonly message: string }>(
+    action: string,
+    work: Effect.Effect<A, E, EvlogLogger>,
+  ): Promise<A>;
   readonly agents: AgentsApi;
   readonly changes: ChangesApi; // what changed upstream, for every open tab
   readonly secrets: SecretStore;

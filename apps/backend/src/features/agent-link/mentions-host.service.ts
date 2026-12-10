@@ -30,7 +30,7 @@ export class AgentLinkMentionsHostService extends Context.Service<AgentLinkMenti
       let reports = 0; // a mention's reports, for their job ids
       return {
         ctx,
-        chats: realChats(ctx),
+        chats: realChats(ctx, run),
         owners,
         companions,
         pausedUntil: pause.promise,

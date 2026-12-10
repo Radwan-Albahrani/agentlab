@@ -94,8 +94,6 @@ function targetOf(repo: Repo, file: string, spec: string): Target | undefined {
 // The app's own feature a path is in (apps/<a>/src/features/<f>/), and its layer: app, shared (src/shared and
 // src/core, below every feature) or feature.
 function featureOf(rel: string): { app: string; layer: 'feature' | 'app' | 'shared' | 'other'; feature?: string } {
-  // the first-start migrations read the tables of the features they carry data into, so they sit above them
-  if (rel.startsWith('apps/backend/src/core/migrate/')) return { app: 'backend', layer: 'other' };
   const m = /^apps\/([\w-]+)\/src\/(?:features\/([\w-]+)\/|(app|shared|core)\/)?/.exec(rel);
   if (!m) return { app: '', layer: 'other' };
   if (m[2]) return { app: m[1] ?? '', layer: 'feature', feature: m[2] };
@@ -105,7 +103,7 @@ function featureOf(rel: string): { app: string; layer: 'feature' | 'app' | 'shar
 
 const WEB_PACKAGES = new Set(['packages/ui', 'packages/core']);
 
-// The backend's deploy targets: each has its entry in src/entry/<target>.ts and its own glue in src/entry/<target>/. A
+// The backend's deploy targets: each has its entry in src/entry/<target>.ts and nothing else. A
 // feature is one folder for all of them (a target's folder inside one, src/features/<f>/<target>/, is code still to merge).
 export const BACKEND_TARGETS = new Set([
   'accounts',

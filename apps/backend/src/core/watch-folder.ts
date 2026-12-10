@@ -25,20 +25,21 @@ export interface WatchStore {
   dump(name: string, data: unknown): void;
 }
 
+const loadJson = (file: string): unknown => {
+  try {
+    return JSON.parse(readFileSync(file, 'utf8')) as unknown;
+  } catch {
+    return undefined;
+  }
+};
+
 export class WatchFolder extends Context.Service<WatchFolder, WatchFolderApi>()('agentlab/WatchFolder') {
   static make(dir: string): WatchFolderApi {
     const path = (...parts: string[]): string => join(dir, ...parts);
     return {
       dir,
       path,
-      load: (name) =>
-        Effect.sync(() => {
-          try {
-            return JSON.parse(readFileSync(path(name), 'utf8')) as unknown;
-          } catch {
-            return undefined;
-          }
-        }),
+      load: (name) => Effect.sync(() => loadJson(path(name))),
       dump: (name, data) =>
         Effect.andThen(mkdir(dir, { recursive: true }), writeFileAtomicEffect(path(name), JSON.stringify(data))),
     };
@@ -54,7 +55,7 @@ export function watchStore(dir: string): WatchStore {
   return {
     dir,
     path: (...parts) => folder.path(...parts),
-    load: (name) => Effect.runSync(folder.load(name)),
+    load: (name) => loadJson(folder.path(name)),
     dump: (name, data) => {
       edge.sync(folder.dump(name, data));
     },

@@ -1,4 +1,5 @@
 // Whether the agent's browser view (noVNC) is up.
+import { edge } from '@agentlab/platform/io/edge';
 import { Context, Effect, Layer } from 'effect';
 
 export interface BrowserApi {
@@ -31,4 +32,4 @@ export class Browser extends Context.Service<Browser, BrowserApi>()('agentlab/Br
 
 const browser = Browser.make();
 
-export const browserUp = (port = 6080): Promise<boolean> => Effect.runPromise(browser.up(port));
+export const browserUp = (port = 6080): Promise<boolean> => edge.promise(browser.up(port));

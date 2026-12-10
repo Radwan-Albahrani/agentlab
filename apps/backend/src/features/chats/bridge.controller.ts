@@ -7,6 +7,7 @@ import { toMs } from '@agentlab/platform/utils/time';
 import { Context, Effect, Layer } from 'effect';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { AgentCtx } from '@/core/agent-ctx.ts';
+import { Runner } from '@/core/runner.ts';
 import type { Answer } from '@/features/reviews/index.ts';
 import { ChatsBridgeService } from './bridge.service.ts';
 import { ChatsRuntimeController } from './runtime.controller.ts';
@@ -22,6 +23,7 @@ export class ChatsBridgeController extends Context.Service<
 >()('agentlab/chats/ChatsBridgeController', {
   make: Effect.gen(function* chatsBridgeController() {
     const ctx = yield* AgentCtx;
+    const run = (yield* Runner).promise;
     const rules = yield* ChatsBridgeService;
     const model = yield* ChatsTriageService;
     const runtime = yield* ChatsRuntimeController;
@@ -37,18 +39,21 @@ export class ChatsBridgeController extends Context.Service<
             owns ? Effect.void : Effect.fail(refuse(403, 'not a chat this companion started')),
           );
         app.register((scope, _opts, done) => {
-          scope.addHook('preHandler', (req, reply, next) => {
-            const given = req.headers[KEY_HEADER];
-            const who = Effect.runSync(rules.companionOf(typeof given === 'string' ? given : ''));
-            if (!who) {
-              void reply.code(403).send({ error: 'not a companion of this agent' });
-              return;
-            }
-            callers.set(req, who);
-            next();
-          });
+          // a Promise hook that answers must resolve with the reply
+          scope.addHook('preHandler', (req, reply) =>
+            run(
+              Effect.gen(function* companionKey() {
+                const given = req.headers[KEY_HEADER];
+                const who = yield* rules.companionOf(typeof given === 'string' ? given : '');
+                if (!who)
+                  return yield* Effect.sync(() => reply.code(403).send({ error: 'not a companion of this agent' }));
+                callers.set(req, who);
+                return undefined;
+              }),
+            ),
+          );
           serve(scope, bridge.start, (input, req) =>
-            Effect.runPromise(
+            run(
               Effect.gen(function* startChat() {
                 if (input.companion && input.companion !== caller(req))
                   return yield* Effect.fail(refuse(403, 'a companion starts chats as itself'));
@@ -57,7 +62,7 @@ export class ChatsBridgeController extends Context.Service<
             ),
           );
           serve(scope, bridge.send, (input, req) =>
-            Effect.runPromise(
+            run(
               Effect.gen(function* sendMessage() {
                 yield* mine(req, input.thread);
                 const { delivery } = yield* t3().message(input.thread, input.message).pipe(failing('T3 refused it'));
@@ -66,7 +71,7 @@ export class ChatsBridgeController extends Context.Service<
             ),
           );
           serve(scope, bridge.respond, (input, req) =>
-            Effect.runPromise(
+            run(
               Effect.gen(function* respond() {
                 yield* mine(req, input.thread);
                 const answered = yield* t3().answer(input.thread, input.message).pipe(failing());
@@ -76,7 +81,7 @@ export class ChatsBridgeController extends Context.Service<
             ),
           );
           serve(scope, bridge.stop, (input, req) =>
-            Effect.runPromise(
+            run(
               Effect.gen(function* stop() {
                 yield* mine(req, input.thread);
                 yield* t3().interrupt(input.thread).pipe(failing());
@@ -85,7 +90,7 @@ export class ChatsBridgeController extends Context.Service<
             ),
           );
           serve(scope, bridge.archive, (input, req) =>
-            Effect.runPromise(
+            run(
               Effect.gen(function* archive() {
                 yield* mine(req, input.thread);
                 yield* t3().archive(input.thread).pipe(failing());
@@ -95,7 +100,7 @@ export class ChatsBridgeController extends Context.Service<
             ),
           );
           serve(scope, bridge.release, (input, req) =>
-            Effect.runPromise(
+            run(
               Effect.gen(function* release() {
                 yield* mine(req, input.thread);
                 yield* Effect.promise(() => b.releasing(input.thread));
@@ -104,7 +109,7 @@ export class ChatsBridgeController extends Context.Service<
             ),
           );
           serve(scope, bridge.escalate, (input, req) =>
-            Effect.runPromise(
+            run(
               Effect.gen(function* escalate() {
                 yield* mine(req, input.thread);
                 const client = t3();
@@ -116,7 +121,7 @@ export class ChatsBridgeController extends Context.Service<
             ),
           );
           serve(scope, bridge.triage, (input) =>
-            Effect.runPromise(
+            run(
               Effect.gen(function* triage() {
                 const r = yield* model.triage(input.message, input.model, input.effort);
                 if (!r.ok) return yield* Effect.fail(refuse(502, r.text || 'no answer'));
@@ -124,10 +129,10 @@ export class ChatsBridgeController extends Context.Service<
               }),
             ),
           );
-          serve(scope, bridge.models, () => Effect.runPromise(b.features.models.view));
+          serve(scope, bridge.models, () => run(b.features.models.view));
           serve(scope, bridge.login, () => Promise.resolve({ changedAt: b.changedAt() }));
           serve(scope, bridge.restarts, (input, req) =>
-            Effect.runPromise(
+            run(
               Effect.gen(function* restarts() {
                 yield* mine(req, input.thread);
                 return { cancelled: yield* b.features.waits.cancelledIn(input.thread, toMs(ctx.now())) };
@@ -137,7 +142,7 @@ export class ChatsBridgeController extends Context.Service<
           // its own taken ones too: a companion that lost its job for one queues it again (one taken before takers were
           // kept is anyone's); and its own withdrawn in the last WITHDRAWN_SHOWN_S, whose review chats it stops
           serve(scope, bridge.handovers, (_input, req) =>
-            Effect.runPromise(
+            run(
               Effect.gen(function* handovers() {
                 yield* b.features.runReviews.withdrawStranded(ctx.now());
                 const listed = yield* b.features.reviews.listedFor(caller(req), WITHDRAWN_SHOWN_S, ctx.now());
@@ -153,7 +158,7 @@ export class ChatsBridgeController extends Context.Service<
             ),
           );
           serve(scope, bridge.take, (input, req) =>
-            Effect.runPromise(
+            run(
               Effect.gen(function* take() {
                 const took = yield* b.features.reviews.take(input.id, caller(req), ctx.now());
                 if (took === 'elsewhere') return yield* Effect.fail(refuse(409, 'another companion took it'));
@@ -162,7 +167,7 @@ export class ChatsBridgeController extends Context.Service<
             ),
           );
           serve(scope, bridge.handBack, (input, req) =>
-            Effect.runPromise(
+            run(
               Effect.gen(function* handBack() {
                 const answer: Answer =
                   input.state === 'done'

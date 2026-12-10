@@ -7,6 +7,7 @@ import { BUTTON_ACTIONS, watchBridge, watchOwner } from '@agentlab/core/watch';
 import { refuse, serve } from '@agentlab/platform/rpc/fastify';
 import { Context, Effect, Layer } from 'effect';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { Runner } from '@/core/runner.ts';
 import { WatchesService } from './service.ts';
 
 export class WatchesController extends Context.Service<
@@ -19,7 +20,7 @@ export class WatchesController extends Context.Service<
 >()('agentlab/watches/WatchesController', {
   make: Effect.gen(function* make() {
     const watches = yield* WatchesService;
-    const run = <A>(work: Effect.Effect<A, Error>) => Effect.runPromise(work);
+    const run = (yield* Runner).promise;
     return {
       owner: (app) => {
         serve(app, watchOwner.list, () => run(watches.list));

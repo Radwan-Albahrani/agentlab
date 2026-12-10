@@ -8,14 +8,12 @@ export interface KeyApi {
   matches(file: string, given: string): Effect.Effect<boolean>;
 }
 
+export const keyMatches = (file: string, given: string): boolean => sameKey(given, (readText(file) ?? '').trim());
+
 export class Key extends Context.Service<Key, KeyApi>()('agentlab/Key') {
   static make(): KeyApi {
-    return { matches: (file, given) => Effect.sync(() => sameKey(given, (readText(file) ?? '').trim())) };
+    return { matches: (file, given) => Effect.sync(() => keyMatches(file, given)) };
   }
 
   static layer: Layer.Layer<Key> = Layer.sync(Key, () => Key.make());
 }
-
-const key = Key.make();
-
-export const keyMatches = (file: string, given: string): boolean => Effect.runSync(key.matches(file, given));

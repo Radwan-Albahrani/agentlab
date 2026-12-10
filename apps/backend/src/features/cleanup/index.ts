@@ -2,6 +2,8 @@
 // host's runner (service.ts) tidies every agent, the host's leftovers and the disks and keeps its history in
 // cleanup.json; the agent's runner (orphans.service.ts) stops idle orphan processes inside one agent.
 import { Layer } from 'effect';
+import { StacksInventoryService } from '@/features/stacks/index.ts';
+import { StorageDisksService } from '@/features/storage/index.ts';
 import { CleanupCachesService } from './caches.service.ts';
 import { CleanupDedupeService } from './dedupe.service.ts';
 import { CleanupHostagentService } from './hostagent.service.ts';
@@ -28,7 +30,7 @@ const parts = Layer.mergeAll(
       CleanupLogService.layer,
     ),
   ),
-  Layer.provideMerge(CleanupWalkService.layer),
+  Layer.provideMerge(Layer.mergeAll(CleanupWalkService.layer, StacksInventoryService.layer, StorageDisksService.layer)),
 );
 
 // The host's side, over the Host (HostContext): the cleanup, made of the parts above.

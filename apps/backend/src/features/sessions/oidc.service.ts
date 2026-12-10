@@ -3,7 +3,7 @@
 import type { KeyObject } from 'node:crypto';
 import { cookieFernet, keyBytes, proof, sameKey } from '@agentlab/platform/auth';
 import type { Logger } from '@agentlab/platform/log';
-import { Context, Effect, Layer } from 'effect';
+import { Context, Deferred, Effect, Layer } from 'effect';
 import { attempt } from '@/core/utils/attempt.ts';
 import { getJson, HttpStatus, postForm, type Fetch, type Post } from '@/core/http.ts';
 import { SignInError, TokenError } from './errors.ts';
@@ -87,7 +87,7 @@ export class SessionsOidcService extends Context.Service<SessionsOidcService, Se
     let confFor: string | undefined;
     let keys = new Map<string, KeyObject>();
     let keysAt = Number.NEGATIVE_INFINITY;
-    let loadingKeys: Promise<void> | undefined;
+    let loadingKeys: Deferred.Deferred<undefined> | undefined;
 
     const config = (team: string, clientId: string): Effect.Effect<Discovery, SignInError> =>
       Effect.gen(function* discover() {
@@ -113,26 +113,42 @@ export class SessionsOidcService extends Context.Service<SessionsOidcService, Se
         return parsed.data;
       });
 
-    const loadKeys = async (found: Discovery): Promise<void> => {
-      keysAt = monotonic();
-      try {
-        keys = rsaKeys(Jwks.parse(await getDoc(found.jwks_uri)).keys);
-      } catch (error) {
-        log.warn(`cannot fetch the sign-in keys: ${String(error)}`);
-      }
-    };
+    const loadKeys = (found: Discovery): Effect.Effect<void> =>
+      Effect.gen(function* loading() {
+        keysAt = monotonic();
+        const fetched = yield* Effect.tryPromise(() => getDoc(found.jwks_uri)).pipe(
+          Effect.flatMap((doc) => Effect.try(() => rsaKeys(Jwks.parse(doc).keys))),
+          Effect.catch((error) =>
+            Effect.sync(() => {
+              log.warn(`cannot fetch the sign-in keys: ${String(error.cause)}`);
+            }).pipe(Effect.as(undefined)),
+          ),
+        );
+        if (fetched) keys = fetched;
+      });
+
+    // the first caller fetches the keys and every concurrent one waits for that fetch; the state resets when it ends
+    const loadKeysOnce = (found: Discovery): Effect.Effect<void> =>
+      Effect.gen(function* single() {
+        if (loadingKeys) return yield* Deferred.await(loadingKeys);
+        const shared = yield* Deferred.make<undefined>();
+        loadingKeys = shared;
+        yield* loadKeys(found).pipe(
+          Effect.ensuring(
+            Effect.suspend(() => {
+              loadingKeys = undefined;
+              return Deferred.succeed(shared, undefined);
+            }),
+          ),
+        );
+      });
 
     const keyOf = (found: Discovery, kid: string | undefined): Effect.Effect<KeyObject, SignInError> =>
       Effect.gen(function* keyForKid() {
         // a fetch under way: wait for its keys rather than judge by the old ones, as Python's lock did
-        if (loadingKeys) yield* Effect.promise(() => loadingKeys as Promise<void>);
+        if (loadingKeys) yield* Deferred.await(loadingKeys);
         const age = monotonic() - keysAt;
-        if (age > MAX_AGE || ((kid === undefined || !keys.has(kid)) && age > gap)) {
-          loadingKeys ??= loadKeys(found).finally(() => {
-            loadingKeys = undefined;
-          });
-          yield* Effect.promise(() => loadingKeys as Promise<void>);
-        }
+        if (age > MAX_AGE || ((kid === undefined || !keys.has(kid)) && age > gap)) yield* loadKeysOnce(found);
         const key = kid === undefined ? undefined : keys.get(kid);
         if (!key) return yield* new SignInError({ why: 'unknown signing key' });
         return key;

@@ -1,22 +1,17 @@
-// The events service as the plain calls the host's checks make (`host.events`): it runs its effects at once.
-import { Effect, Layer } from 'effect';
+// The events service as the plain calls the host's checks make (`host.events`): each runs its effect at once, on the
+// entry's runner.
 import type { EventSink } from '@/core/host-context.ts';
-import { EventsLogService } from '@/features/events/log.service.ts';
-import { EventsService } from '@/features/events/service.ts';
+import type { RunApi } from '@/core/runner.ts';
+import type { EventsService } from '@/features/events/service.ts';
 
-export function eventSink(dir: string): EventSink {
-  const service = Effect.runSync(
-    Effect.service(EventsService).pipe(
-      Effect.provide(EventsService.layer.pipe(Layer.provide(EventsLogService.layer(dir)))),
-    ),
-  );
+export function eventSink(service: EventsService['Service'], run: Pick<RunApi, 'sync'>): EventSink {
   return {
     record: (kind, title, detail, ok) => {
-      Effect.runSync(service.record(kind, title, detail, ok));
+      run.sync(service.record(kind, title, detail, ok));
     },
-    list: (kinds, limit) => Effect.runSync(service.list(kinds, limit)),
+    list: (kinds, limit) => run.sync(service.list(kinds, limit)),
     trim: () => {
-      Effect.runSync(service.trim);
+      run.sync(service.trim);
     },
   };
 }

@@ -4,6 +4,7 @@ import { githubName, type WorkspaceRepo } from '@agentlab/core/docket-repo';
 import { Context, Effect, Layer } from 'effect';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { Runner } from '@/core/runner.ts';
 import { WorkspaceHost } from './utils/host.ts';
 import { aboutText, pick, type Clues, type Picked, type Workspace } from './utils/repos.ts';
 
@@ -21,6 +22,7 @@ export class WorkspaceService extends Context.Service<
 >()('agentlab/workspace/WorkspaceService', {
   make: Effect.gen(function* make() {
     const { root, sh } = yield* WorkspaceHost;
+    const run = (yield* Runner).promise;
     // a repository's file list is read once per HEAD
     const listed = new Map<string, { head: string; files: string[] }>();
     const git = (folder: string, args: string[]) =>
@@ -57,32 +59,32 @@ export class WorkspaceService extends Context.Service<
         if (head) listed.set(folder, { head, files: names });
         return names;
       });
-    const about = (folder: string) =>
-      Effect.sync(() => {
-        const dir = join(root, folder);
-        let top: string[];
+    const aboutNow = (folder: string): string => {
+      const dir = join(root, folder);
+      let top: string[];
+      try {
+        top = readdirSync(dir)
+          .filter((n) => !n.startsWith('.'))
+          .sort();
+      } catch {
+        return '';
+      }
+      const readme = top.find((n) => /^readme(\.\w+)?$/i.test(n));
+      let text = '';
+      if (readme) {
         try {
-          top = readdirSync(dir)
-            .filter((n) => !n.startsWith('.'))
-            .sort();
+          text = readFileSync(join(dir, readme), 'utf8').slice(0, 4000);
         } catch {
-          return '';
+          text = '';
         }
-        const readme = top.find((n) => /^readme(\.\w+)?$/i.test(n));
-        let text = '';
-        if (readme) {
-          try {
-            text = readFileSync(join(dir, readme), 'utf8').slice(0, 4000);
-          } catch {
-            text = '';
-          }
-        }
-        return aboutText(top, text);
-      });
+      }
+      return aboutText(top, text);
+    };
+    const about = (folder: string) => Effect.sync(() => aboutNow(folder));
     const plain: Workspace = {
-      repos: () => Effect.runPromise(repos),
-      files: (folder) => Effect.runPromise(files(folder)),
-      about: (folder) => Effect.runSync(about(folder)),
+      repos: () => run(repos),
+      files: (folder) => run(files(folder)),
+      about: aboutNow,
     };
     return {
       repos,

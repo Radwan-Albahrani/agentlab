@@ -12,7 +12,7 @@ import { failing, CheckFailed } from '@/core/errors.ts';
 import { now } from '@/core/utils/clock.ts';
 import { HostContext, type Host, type Tell } from '@/core/host-context.ts';
 import { MEMORY_STALL_MIN, MEMORY_SOME_AVG10, MEMORY_FULL_AVG10 } from '@/core/utils/host-settings.ts';
-import { agentContainer, containersOf } from '@/features/stacks/index.ts';
+import { containersOf, StacksInventoryService } from '@/features/stacks/index.ts';
 import { hostAgentFolder, usageOf } from '@/features/storage/index.ts';
 import { AlertsFilesService, type AlertsFiles } from './files.service.ts';
 import {
@@ -54,7 +54,7 @@ export interface AlertsApplier {
 export class AlertsApplierService extends Context.Service<AlertsApplierService, AlertsApplier>()(
   'agentlab/alerts/AlertsApplierService',
 ) {
-  static make(host: Host, files: AlertsFiles): AlertsApplier {
+  static make(host: Host, files: AlertsFiles, inventory: StacksInventoryService['Service']): AlertsApplier {
     const docker = (cmd: string[]) => Effect.promise(() => host.run(cmd));
     const load = (): AlertsFile => loadFile(host.store.load('alerts.json'));
 
@@ -159,7 +159,7 @@ export class AlertsApplierService extends Context.Service<AlertsApplierService, 
           return ha && hostAgentFolder(host) ? { agentId: ha.id, cid: null } : undefined;
         }
         const agent = host.cluster().agents.find((a) => a.id === id);
-        const cid = agent ? yield* Effect.promise(() => agentContainer(host, id)) : undefined;
+        const cid = agent ? yield* Effect.orDie(inventory.agentContainer(host, id)) : undefined;
         return cid ? { agentId: id, cid } : undefined;
       });
 
@@ -232,12 +232,17 @@ export class AlertsApplierService extends Context.Service<AlertsApplierService, 
     };
   }
 
-  static readonly layer: Layer.Layer<AlertsApplierService, never, HostContext | AlertsFilesService> = Layer.effect(
+  static readonly layer: Layer.Layer<
+    AlertsApplierService,
+    never,
+    HostContext | AlertsFilesService | StacksInventoryService
+  > = Layer.effect(
     AlertsApplierService,
     Effect.gen(function* make() {
       const host = yield* HostContext;
       const files = yield* AlertsFilesService;
-      return AlertsApplierService.of(AlertsApplierService.make(host, files));
+      const inventory = yield* StacksInventoryService;
+      return AlertsApplierService.of(AlertsApplierService.make(host, files, inventory));
     }),
   );
 }

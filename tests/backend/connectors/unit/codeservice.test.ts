@@ -49,7 +49,7 @@ const run = <A>(effect: Effect.Effect<A>): Promise<A> => Effect.runPromise(effec
 const service = await Effect.runPromise(
   ConnectorsCodeserviceService.use((made) => Effect.succeed(made)).pipe(
     Effect.provide(ConnectorsCodeserviceService.layer),
-    Effect.provide(Layer.mergeAll(AgentCtx.layer(testCtx()), Runner.layer(Effect.runPromise))),
+    Effect.provide(Layer.mergeAll(AgentCtx.layer(testCtx()), Runner.layer(Effect))),
   ),
 );
 let scope = Effect.runSync(Scope.make());

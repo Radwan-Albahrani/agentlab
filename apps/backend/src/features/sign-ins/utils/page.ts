@@ -5,7 +5,6 @@ import type { Ctx } from '@/core/agent-ctx.ts';
 import { envfile } from '@/features/agent-settings/index.ts';
 import { status as codeIndexStatus } from '@/features/code-index/index.ts';
 import { codemode, connectors } from '@/features/connectors/index.ts';
-import { pairing } from '@/features/pairing/index.ts';
 import { browserUp } from '@/core/browser.ts';
 import { takeFlash } from './flash.ts';
 import * as onboarding from './onboarding.ts';
@@ -32,7 +31,12 @@ async function connector(ctx: Ctx, key: string, srv: connectors.Server): Promise
   return out;
 }
 
-export async function page(ctx: Ctx, signIns: signin.SignIns, indexQueue?: Queue): Promise<Page> {
+export async function page(
+  ctx: Ctx,
+  signIns: signin.SignIns,
+  devices: Page['devices'],
+  indexQueue?: Queue,
+): Promise<Page> {
   const flow = (f: string) => signin.flowOf(ctx, signIns, f);
   const github = { ...(await flow('github')), mcpReady: 'github' in connectors.load(ctx) };
   return {
@@ -45,7 +49,7 @@ export async function page(ctx: Ctx, signIns: signin.SignIns, indexQueue?: Queue
     tools: await Promise.all(signin.TOOL_FLOWS.map(flow)),
     connectors: await Promise.all(Object.entries(connectors.servers(ctx)).map(([k, s]) => connector(ctx, k, s))),
     pool: await pool.state(ctx),
-    devices: await pairing.devices(ctx),
+    devices,
     onboarding: await onboarding.state(ctx, signIns),
     env: envfile.masked(ctx.paths.envFile),
     browserUp: await browserUp(),

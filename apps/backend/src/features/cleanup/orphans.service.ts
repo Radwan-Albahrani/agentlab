@@ -3,7 +3,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { Context, Effect, Layer } from 'effect';
 import { failing, type CheckFailed } from '@/core/errors.ts';
-import { exec, SUPERVISOR, type Exec } from '@/features/toolbox/index.ts';
+import { SUPERVISOR, ToolboxExecService, type Exec } from '@/features/toolbox/index.ts';
 import { idleSeconds, Janitor, procOf, supervisedOf, type Proc } from './utils/orphans.ts';
 
 export interface CleanupOrphans {
@@ -12,13 +12,13 @@ export interface CleanupOrphans {
   readonly readProc: (pid: string, proc?: string) => Proc | undefined;
   // processes whose parent is init, other than init itself
   readonly orphans: (proc?: string) => Map<number, Proc>;
-  readonly supervised: (run?: Exec) => Effect.Effect<Set<number>, CheckFailed>;
+  readonly supervised: () => Effect.Effect<Set<number>, CheckFailed>;
 }
 
 export class CleanupOrphansService extends Context.Service<CleanupOrphansService, CleanupOrphans>()(
   'agentlab/cleanup/CleanupOrphansService',
 ) {
-  static make(idleS: number = idleSeconds(), kill?: (pid: number) => void): CleanupOrphans {
+  static make(run: Exec, idleS: number = idleSeconds(), kill?: (pid: number) => void): CleanupOrphans {
     const janitor = new Janitor(idleS, kill);
 
     const readProc = (pid: string, proc = '/proc'): Proc | undefined =>
@@ -39,11 +39,11 @@ export class CleanupOrphansService extends Context.Service<CleanupOrphansService
       return out;
     };
 
-    const supervised = (run: Exec = exec): Effect.Effect<Set<number>, CheckFailed> =>
-      Effect.tryPromise({
-        try: async () => supervisedOf((await run([...SUPERVISOR, 'pid', 'all'])).stdout),
-        catch: failing('orphans'),
-      });
+    const supervised = (): Effect.Effect<Set<number>, CheckFailed> =>
+      run([...SUPERVISOR, 'pid', 'all']).pipe(
+        Effect.map((ran) => supervisedOf(ran.stdout)),
+        Effect.mapError(failing('orphans')),
+      );
 
     return {
       look: Effect.gen(function* looking() {
@@ -56,7 +56,11 @@ export class CleanupOrphansService extends Context.Service<CleanupOrphansService
     };
   }
 
-  static readonly layer: Layer.Layer<CleanupOrphansService> = Layer.sync(CleanupOrphansService, () =>
-    CleanupOrphansService.of(CleanupOrphansService.make()),
+  static readonly layer: Layer.Layer<CleanupOrphansService, never, ToolboxExecService> = Layer.effect(
+    CleanupOrphansService,
+    Effect.gen(function* make() {
+      const exec = yield* ToolboxExecService;
+      return CleanupOrphansService.of(CleanupOrphansService.make(exec.run));
+    }),
   );
 }

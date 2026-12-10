@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { connect, createServer, type Server, type Socket } from 'node:net';
 import { chmod, unlink } from '@agentlab/platform/files/fs';
 import { logger } from '@agentlab/platform/log';
-import { Context, Deferred, Effect, Layer, type Scope } from 'effect';
+import { Context, Deferred, Effect, Layer, Queue, type Scope } from 'effect';
 import type { ToolboxFailed } from './errors.ts';
 import { ToolboxExecService } from './exec.service.ts';
 import { defaults, type Options } from './utils/docker.ts';
@@ -130,13 +130,20 @@ export class ToolboxDockerService extends Context.Service<
       const listen = Effect.acquireRelease(
         Effect.gen(function* listening() {
           if (existsSync(o.socket)) yield* unlink(o.socket).pipe(Effect.mapError(failed('docker proxy')));
+          // each client that connects is handed to a fiber of its own, which outlives the one that accepted it
+          const arrived = yield* Queue.unbounded<Socket>();
           const server = yield* Effect.try({
             try: () =>
               createServer({ allowHalfOpen: true, pauseOnConnect: true }, (client) => {
-                Effect.runFork(handle(client));
+                Queue.offerUnsafe(arrived, client);
               }),
             catch: failed('docker proxy'),
           });
+          yield* Queue.take(arrived).pipe(
+            Effect.flatMap((client) => Effect.forkDetach(handle(client))),
+            Effect.forever,
+            Effect.forkScoped,
+          );
           yield* Effect.callback<boolean, ToolboxFailed>((resume) => {
             server.once('error', (error) => {
               resume(Effect.fail(failed('docker proxy')(error)));

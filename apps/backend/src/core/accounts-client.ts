@@ -8,7 +8,6 @@ import { KEY_HEADER, KEYS_DIR, PORT } from '@agentlab/core/accounts';
 import { HOST_AGENT_ADDRESS } from '@agentlab/platform/cluster';
 import { readText } from '@agentlab/platform/files';
 import { failed } from '@agentlab/platform/files/fs';
-import { edge } from '@agentlab/platform/io/edge';
 import type { FsError } from '@agentlab/platform/io/errors';
 import { answer, curl } from '@agentlab/platform/rpc/curl';
 import { Context, Effect, Layer } from 'effect';
@@ -45,49 +44,43 @@ export interface AccountsClientApi {
   ): Effect.Effect<Output<C>, CallError>;
 }
 
+// throws what the system threw when the key file can't be read
+export const accountsAt = (keys: string, agentId: string, upstream: string): Reach => {
+  const key = /^[\w-]+$/.test(agentId) ? readFileSync(join(keys, `${agentId}.key`), 'utf8').trim() : '';
+  return { base: `${upstream.replace(/\/+$/, '')}:${PORT}`, timeoutMs: TIMEOUT_MS, headers: { [KEY_HEADER]: key } };
+};
+
+// throws the CallError the agent's app gave
+export const askAccounts = async <C extends Call>(
+  host: Asking,
+  agentId: string,
+  cid: string | null,
+  spec: C,
+  input: Input<C>,
+): Promise<Output<C>> => {
+  const key = /^[\w-]+$/.test(agentId) ? (readText(join(host.paths.secrets, KEYS_DIR, `${agentId}.key`)) ?? '') : '';
+  const base = cid ? `http://127.0.0.1:${PORT}` : `http://${HOST_AGENT_ADDRESS}:${PORT}`;
+  const asked = curl(spec, input, base, { [KEY_HEADER]: key.trim() }, ASK_S);
+  const argv = cid ? ['docker', 'exec', '-i', '-u', 'agent', cid, ...asked.argv] : asked.argv;
+  const { code, out } = await host.run(argv, { timeoutMs: (ASK_S + 5) * 1000, stdin: asked.stdin });
+  return answer(spec, code, out);
+};
+
 export class AccountsClient extends Context.Service<AccountsClient, AccountsClientApi>()('agentlab/AccountsClient') {
   static make(): AccountsClientApi {
     return {
       at: (keys, agentId, upstream) =>
         Effect.try({
-          try: () => {
-            const key = /^[\w-]+$/.test(agentId) ? readFileSync(join(keys, `${agentId}.key`), 'utf8').trim() : '';
-            return {
-              base: `${upstream.replace(/\/+$/, '')}:${PORT}`,
-              timeoutMs: TIMEOUT_MS,
-              headers: { [KEY_HEADER]: key },
-            };
-          },
+          try: () => accountsAt(keys, agentId, upstream),
           catch: failed('read', join(keys, `${agentId}.key`)),
         }),
       ask: (host, agentId, cid, spec, input) =>
-        Effect.gen(function* asking() {
-          const key = /^[\w-]+$/.test(agentId)
-            ? (readText(join(host.paths.secrets, KEYS_DIR, `${agentId}.key`)) ?? '')
-            : '';
-          const base = cid ? `http://127.0.0.1:${PORT}` : `http://${HOST_AGENT_ADDRESS}:${PORT}`;
-          const asked = curl(spec, input, base, { [KEY_HEADER]: key.trim() }, ASK_S);
-          const argv = cid ? ['docker', 'exec', '-i', '-u', 'agent', cid, ...asked.argv] : asked.argv;
-          const { code, out } = yield* Effect.promise(() =>
-            host.run(argv, { timeoutMs: (ASK_S + 5) * 1000, stdin: asked.stdin }),
-          );
-          return yield* Effect.try({ try: () => answer(spec, code, out), catch: (error) => error as CallError });
+        Effect.tryPromise({
+          try: () => askAccounts(host, agentId, cid, spec, input),
+          catch: (error) => error as CallError,
         }),
     };
   }
 
   static layer: Layer.Layer<AccountsClient> = Layer.sync(AccountsClient, () => AccountsClient.make());
 }
-
-const client = AccountsClient.make();
-
-export const accountsAt = (keys: string, agentId: string, upstream: string): Reach =>
-  edge.sync(client.at(keys, agentId, upstream));
-
-export const askAccounts = <C extends Call>(
-  host: Asking,
-  agentId: string,
-  cid: string | null,
-  spec: C,
-  input: Input<C>,
-): Promise<Output<C>> => Effect.runPromise(client.ask(host, agentId, cid, spec, input));

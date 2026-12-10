@@ -5,6 +5,7 @@ import { headerOf } from '@agentlab/platform/auth';
 import { Context, Effect, Layer } from 'effect';
 import type { FastifyInstance } from 'fastify';
 import { Http, type Shell } from '@/core/http.ts';
+import { Runner } from '@/core/runner.ts';
 import { DisplayViewerService, identityOf } from '@/features/display/index.ts';
 import type { DocketListeners } from './docket.client.ts';
 
@@ -20,6 +21,7 @@ export class InboxDocketController extends Context.Service<
 >()('agentlab/inbox/InboxDocketController', {
   make: Effect.gen(function* make() {
     const http = yield* Http;
+    const run = yield* Runner;
     const viewer = yield* DisplayViewerService;
     return {
       mount: (app, { published, shell, docket }) => {
@@ -31,7 +33,7 @@ export class InboxDocketController extends Context.Service<
           if (req.method !== 'GET' && req.method !== 'HEAD' && !http.sameOrigin(req))
             return http.json(shell, req, reply, { ok: false, error: 'cross-site request refused' }, 403);
           const body = Buffer.isBuffer(req.body) && req.body.length ? new Uint8Array(req.body) : undefined;
-          return http.run(
+          return run.promise(
             Effect.map(
               Effect.promise(() =>
                 listener.forward(

@@ -9,6 +9,7 @@ import {
   cancelledJob,
   defineJob,
   handle,
+  idle,
   jobsApi,
   queueOf,
   retryFailed,
@@ -19,10 +20,10 @@ import {
 } from '@agentlab/platform/queue';
 import type { ConnectionOptions, Queue, Worker } from 'bullmq';
 import { sha256Hex } from '@agentlab/platform/utils/hash';
-import { Effect } from 'effect';
 import { z } from 'zod';
 import { HubAsk, type AskBox } from '@/features/companions/index.ts';
 import { ASKS } from '@/core/queue.ts';
+import type { RunApi } from '@/core/runner.ts';
 import {
   barkJob,
   PUSH,
@@ -143,7 +144,7 @@ export class Queues implements Background {
     const end = Date.now() + STOP_WAIT_MS;
     do {
       if (job && (await job.getState()) === 'completed') return true;
-      await Effect.runPromise(Effect.sleep(200));
+      await idle(200);
     } while (Date.now() < end);
     return false;
   }
@@ -194,9 +195,9 @@ export interface Senders extends PushSenders {
   askBox: AskBox;
 }
 
-export function workers(connection: ConnectionOptions, s: Senders): Worker[] {
+export function workers(connection: ConnectionOptions, s: Senders, run: Pick<RunApi, 'sync'>): Worker[] {
   return [
-    Effect.runSync(PushJobs.make(s).worker(connection)),
+    run.sync(PushJobs.make(s).worker(connection)),
     workerOf(
       ASKS,
       [

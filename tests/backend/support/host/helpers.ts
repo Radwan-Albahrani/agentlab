@@ -7,14 +7,29 @@ import type { ClusterJson } from '@agentlab/platform/cluster';
 import { exampleCluster } from '@agentlab/platform/cluster/testing';
 import { logger } from '@agentlab/platform/log';
 import type { Job } from 'bullmq';
-import { eventSink } from '#backend/src/features/events/index.ts';
-import type { Enqueue, Host, JobRef } from '#backend/src/core/host-context.ts';
+import { Effect } from 'effect';
+import { EventsLayer, eventSink, EventsService } from '#backend/src/features/events/index.ts';
+import { handlers as workerHandlers, type WorkerEnv } from '#backend/src/features/jobs/utils/worker.ts';
+import type { Enqueue, EventSink, Host, JobRef } from '#backend/src/core/host-context.ts';
 import { pathsOf } from '#backend/src/core/utils/host-settings.ts';
 import type { Ran, Runner, RunOptions } from '#backend/src/core/run.ts';
+import { Runner as EffectRunner, type RunApi } from '#backend/src/core/runner.ts';
 import { watchStore } from '#backend/src/core/watch-folder.ts';
 
 export const FIXTURES = join(import.meta.dir, 'fixtures');
 export const me = process.getuid?.() ?? 0;
+
+// What the entry gives the code that takes a Promise: the plain runs of Effect.
+export const testRun: RunApi = EffectRunner.make(Effect);
+
+// The host queue's handlers over a host, on the plain runs of Effect.
+export const handlers = (host: Host, env: WorkerEnv = {}) => workerHandlers(host, env, testRun);
+
+// The activity log in `dir` as the host's plain calls.
+export function eventSinkAt(dir: string): EventSink {
+  const service = Effect.runSync(Effect.service(EventsService).pipe(Effect.provide(EventsLayer(dir))));
+  return eventSink(service, testRun);
+}
 
 export interface Call {
   cmd: string[];
@@ -84,7 +99,7 @@ export function fakeHost(opts: { data?: string; cluster?: Partial<ClusterJson> }
   fake.host = {
     paths,
     store: watchStore(paths.watch),
-    events: eventSink(paths.watch),
+    events: eventSinkAt(paths.watch),
     cluster: () => fake.cfg,
     run,
     log: logger('host-test', () => undefined),

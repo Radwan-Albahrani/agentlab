@@ -38,13 +38,29 @@ import {
   GitHub,
   Jobs,
   Link,
-  run,
+  liveLayer,
   storageLayer,
   T3,
+  unit,
   type DocketLink,
   type Services,
 } from '#backend/src/features/runs/utils/services.ts';
+import type { DocketError } from '#backend/src/features/runs/errors.ts';
+import type { Fields } from '#backend/src/features/runs/utils/log.ts';
 import { loadedOf } from '#backend/src/features/runs/utils/moves.ts';
+
+// A unit of the core run with the world's services (or the live ones); a cancel of `signal` interrupts it. Its failure
+// rejects.
+export function run<A>(
+  d: PipelineDeps,
+  action: string,
+  fields: Fields,
+  program: Effect.Effect<A, DocketError, Services>,
+  signal?: AbortSignal,
+): Promise<A> {
+  const provided = unit(action, fields, program).pipe(Effect.provide(d.layer ?? liveLayer(d)));
+  return Effect.runPromise(provided, signal ? { signal } : undefined);
+}
 
 export const START_MS = Date.UTC(2026, 11, 7, 9); // the TestClock's start: a real date, so every epoch is past 0
 

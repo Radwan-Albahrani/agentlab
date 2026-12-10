@@ -20,6 +20,7 @@ import { Host } from '@/core/host-client.ts';
 import { readEnv, type Env } from '@/core/hub-env.ts';
 import { buildId, Http, type Shell } from '@/core/http.ts';
 import { Log } from '@/core/log.ts';
+import { Runner } from '@/core/runner.ts';
 import { AlertsHubLayer, AlertsService, ALERTS_POLL } from '@/features/alerts/index.ts';
 import {
   accountsKey,
@@ -125,6 +126,9 @@ export interface Hub {
 }
 
 const run = Effect.runSync;
+
+// How what takes a Promise or answers at once (the companions' database reads, the push worker's start) runs an Effect.
+const runnerLayer = Runner.layer(Effect);
 
 // A refusal throws as the Refusal the hub answers 400 with; anything else as it came.
 function plain<A>(work: Effect.Effect<A, SecretRefused>): A {
@@ -270,9 +274,16 @@ export const assemble = (env: Env, parts: Parts): Effect.Effect<Hub, unknown, Sc
           opened.close();
         }),
     );
-    yield* importHubFiles({ db: store.db, data: env.data, people: () => peopleOf(cluster()), log });
+    yield* importHubFiles({
+      db: store.db,
+      data: env.data,
+      people: () => peopleOf(cluster()),
+      log,
+      run: { sync: Effect.runSync },
+    });
     const base: Base = { db: store.db, now: Date.now, cluster, log };
-    const needs = Layer.mergeAll(HubBase.layer(base), Database.layer(store.db), Http.layer, Answer.layer);
+    const runner = Runner.layer(Effect);
+    const needs = Layer.mergeAll(HubBase.layer(base), Database.layer(store.db), runner, Http.layer, Answer.layer);
 
     // the services over hub.db and the files, made once; the rest of the layers are built over these
     const core = Layer.mergeAll(
@@ -336,7 +347,7 @@ export const assemble = (env: Env, parts: Parts): Effect.Effect<Hub, unknown, Sc
         secrets,
         channelSettings: settings,
         rendered: env.rendered,
-      }).pipe(Layer.provide(CompanionsReaderRepository.layer)),
+      }).pipe(Layer.provide(CompanionsReaderRepository.layer.pipe(Layer.provide(runnerLayer)))),
       ChatsActivityService.layer.pipe(
         Layer.provide(
           Layer.succeed(ChatsActivityHost, {
@@ -376,11 +387,17 @@ export const assemble = (env: Env, parts: Parts): Effect.Effect<Hub, unknown, Sc
       };
     }).pipe(Effect.provide(Layer.succeedContext(rest)));
 
+    const answer = Answer.make();
+    const runApi = Runner.make(Effect);
     const services: ViewServices = {
       env,
       log,
       cluster,
-      host: new Host({ base: 'http://host', unix: env.hostSocket, ...(parts.fetch ? { fetch: parts.fetch } : {}) }),
+      host: new Host(
+        { base: 'http://host', unix: env.hostSocket, ...(parts.fetch ? { fetch: parts.fetch } : {}) },
+        Runner.make(Effect),
+      ),
+      answered: (action, work) => runApi.promise(answer.answered(action, work)),
       agents,
       changes: r.changes,
       secrets,
@@ -493,7 +510,7 @@ const program = Effect.gen(function* hubProgram() {
     askBox: services.companionApi,
   };
 
-  const running = workers(queueConnection, senders);
+  const running = workers(queueConnection, senders, { sync: Effect.runSync });
   // a job cut short goes back in line, not left to stall
   yield* Effect.addFinalizer(() => Effect.promise(() => stopWorkers(running)));
   for (const w of running) {

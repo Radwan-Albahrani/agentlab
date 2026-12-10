@@ -9,6 +9,7 @@ import { Context, Effect, Layer } from 'effect';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { Database } from '@/core/database.ts';
+import { Runner } from '@/core/runner.ts';
 import { pollsTable as polls } from '@/features/posts/index.ts';
 import { pulls } from '@/features/reviews/index.ts';
 import { schema, TasksReaderRepository } from '@/features/tasks/index.ts';
@@ -71,6 +72,7 @@ export class CompanionsReaderRepository extends Context.Service<
 >()('agentlab/companions/CompanionsReaderRepository', {
   make: Effect.gen(function* make() {
     const ledgers = yield* TasksReaderRepository;
+    const run = yield* Runner;
 
     // The newest cards (those `where` picks, after the newest `offset`); with `ledger`, each with its ledger items and
     // its case's conversation (one query each for all of them).
@@ -126,7 +128,7 @@ export class CompanionsReaderRepository extends Context.Service<
       try {
         client = new Sqlite(path, { readonly: true });
         client.run('pragma busy_timeout = 3000');
-        return Effect.runSync(Effect.provideService(program, Database, drizzle({ client })));
+        return run.sync(Effect.provideService(program, Database, drizzle({ client })));
       } catch {
         return fallback;
       } finally {

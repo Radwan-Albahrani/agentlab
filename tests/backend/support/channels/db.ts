@@ -16,6 +16,7 @@ import {
   type Runtime,
 } from '#backend/src/features/channels/index.ts';
 import { Database, MIGRATIONS, type Db } from '#backend/src/core/database.ts';
+import { Runner } from '#backend/src/core/runner.ts';
 
 export interface Memory {
   db: Db;
@@ -68,7 +69,7 @@ export function featuresOf(db: Db, runtime: Runtime): Features {
     return { service: yield* ChannelsService, controller: yield* ChannelsController };
   });
   const layer = Layer.mergeAll(ChannelsService.layer, ChannelsController.layer).pipe(
-    Layer.provide(Layer.mergeAll(Database.layer(db), ChannelsRuntimeService.layer(runtime))),
+    Layer.provide(Layer.mergeAll(Database.layer(db), ChannelsRuntimeService.layer(runtime), Runner.layer(Effect))),
   );
   return Effect.runSync(services.pipe(Effect.provide(layer)));
 }

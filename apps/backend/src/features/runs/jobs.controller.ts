@@ -5,7 +5,8 @@ import { jobs } from '@agentlab/core/jobs';
 import { serve } from '@agentlab/platform/rpc/fastify';
 import { Context, Effect, Layer } from 'effect';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { answeredWith } from '@/core/answer.ts';
+import { Answer } from '@/core/answer.ts';
+import { Runner } from '@/core/runner.ts';
 import type { PersonWho } from '@/features/boards/index.ts';
 import { IssuesReadService, IssuesService } from '@/features/issues/index.ts';
 import { RunsJobsService } from './jobs.service.ts';
@@ -28,6 +29,8 @@ export class RunsJobsController extends Context.Service<
     const issues = yield* IssuesService;
     const reads = yield* IssuesReadService;
     const service = yield* RunsJobsService;
+    const answer = yield* Answer;
+    const run = yield* Runner;
     return {
       routes: (app, viewer) => {
         serve(app, docket.retryJob, (i, req) => {
@@ -37,24 +40,30 @@ export class RunsJobsController extends Context.Service<
             const again = yield* service.retryOnIssue(who, issue, i.job);
             return yield* reads.acted(who, 'Trying it again.', again);
           });
-          return answeredWith('docket.jobs.retry-on-issue', work, REFUSED);
+          return run.promise(answer.answeredWith('docket.jobs.retry-on-issue', work, REFUSED));
         });
         serve(app, jobs.list, (i, req) => {
           const who = viewer(req);
           const work = Effect.map(service.list(who, i.state, i.queue), (list) => ({ jobs: list }));
-          return answeredWith('jobs.list', work, REFUSED);
+          return run.promise(answer.answeredWith('jobs.list', work, REFUSED));
         });
         serve(app, jobs.retry, (i, req) => {
           const who = viewer(req);
-          return answeredWith('jobs.retry', Effect.as(service.retry(who, i.id), { ok: true as const }), REFUSED);
+          return run.promise(
+            answer.answeredWith('jobs.retry', Effect.as(service.retry(who, i.id), { ok: true as const }), REFUSED),
+          );
         });
         serve(app, jobs.dismiss, (i, req) => {
           const who = viewer(req);
-          return answeredWith('jobs.dismiss', Effect.as(service.dismiss(who, i.id), { ok: true as const }), REFUSED);
+          return run.promise(
+            answer.answeredWith('jobs.dismiss', Effect.as(service.dismiss(who, i.id), { ok: true as const }), REFUSED),
+          );
         });
       },
     } satisfies RunsJobsController['Service'];
   });
 
-  static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(RunsJobsService.layer));
+  static readonly layer = Layer.effect(this, this.make).pipe(
+    Layer.provide(Layer.mergeAll(RunsJobsService.layer, Answer.layer)),
+  );
 }

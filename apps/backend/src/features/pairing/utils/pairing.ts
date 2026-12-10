@@ -6,9 +6,8 @@ import type { z } from 'zod';
 import type { Device, accounts } from '@agentlab/core/accounts';
 import { isHostName } from '@agentlab/core/names';
 import type { Ctx } from '@/core/agent-ctx.ts';
+import type { RunApi } from '@/core/runner.ts';
 import { published } from '@/features/agent-settings/index.ts';
-
-const t3 = <A, E>(work: Effect.Effect<A, E>): Promise<A> => Effect.runPromise(work);
 
 const TTL = { browser: '5m', app: '10m' } as const;
 export type Kind = keyof typeof TTL;
@@ -46,43 +45,48 @@ function hostFor(ctx: Ctx, kind: keyof typeof TTL): { host: string; reason: stri
 }
 
 // host: the host the hub page was opened with (used only when T3 is published on a port).
-export async function pair(ctx: Ctx, kind: keyof typeof TTL, label: string, host = ''): Promise<Paired> {
-  let base = publishedBase(ctx, host);
-  if (!base) {
-    const found = hostFor(ctx, kind);
-    if (!found.host) return { available: false, reason: found.reason };
-    base = `https://${found.host}`;
-  }
-  const name = label.replace(/[^\w .@-]/g, '').slice(0, 40) || kind;
-  const ask = { ttl: TTL[kind], label: name, baseUrl: base };
-  return t3(
-    ctx.t3.auth.pair(ctx.t3.cli(), ask).pipe(
+export function pair(ctx: Ctx, kind: keyof typeof TTL, label: string, host = ''): Effect.Effect<Paired> {
+  return Effect.suspend(() => {
+    let base = publishedBase(ctx, host);
+    if (!base) {
+      const found = hostFor(ctx, kind);
+      if (!found.host) return Effect.succeed<Paired>({ available: false, reason: found.reason });
+      base = `https://${found.host}`;
+    }
+    const name = label.replace(/[^\w .@-]/g, '').slice(0, 40) || kind;
+    const ask = { ttl: TTL[kind], label: name, baseUrl: base };
+    return ctx.t3.auth.pair(ctx.t3.cli(), ask).pipe(
       Effect.map((made): Paired => ({ available: true, kind, ...made })),
       Effect.catch((e) => Effect.succeed<Paired>({ available: false, reason: e.why })),
-    ),
-  );
+    );
+  });
 }
 
 // A browser's T3 sign-in done here, beside T3: [] when it is signed in already or T3 can't be asked (its wide event
-// has why). `io` is for tests: a fake T3.
-export function browserSession(ctx: Ctx, browser: auth.Browser, io: auth.Io = {}): Promise<string[]> {
-  const base = ctx.env.t3Mcp.replace(/\/mcp$/, '');
-  const ask = { ttl: TTL.browser, label: 'Browser', baseUrl: base };
-  const mint = (): Promise<string> => t3(ctx.t3.auth.pair(ctx.t3.cli(), ask).pipe(Effect.map((made) => made.token)));
-  return t3(ctx.t3.auth.signIn(base, browser, mint, io).pipe(Effect.catch(() => Effect.succeed([] as string[]))));
+// has why). `run` runs the credential's Effect for T3's Promise callback; `io` is for tests: a fake T3.
+export function browserSession(
+  ctx: Ctx,
+  browser: auth.Browser,
+  run: RunApi['promise'],
+  io: auth.Io = {},
+): Effect.Effect<string[]> {
+  return Effect.suspend(() => {
+    const base = ctx.env.t3Mcp.replace(/\/mcp$/, '');
+    const ask = { ttl: TTL.browser, label: 'Browser', baseUrl: base };
+    const mint = (): Promise<string> => run(ctx.t3.auth.pair(ctx.t3.cli(), ask).pipe(Effect.map((made) => made.token)));
+    return ctx.t3.auth.signIn(base, browser, mint, io).pipe(Effect.catch(() => Effect.succeed([] as string[])));
+  });
 }
 
 // [] when T3 can't say (its wide event has why).
-export function devices(ctx: Ctx): Promise<z.infer<typeof Device>[]> {
-  return t3(ctx.t3.auth.devices(ctx.t3.cli()).pipe(Effect.catch(() => Effect.succeed([]))));
+export function devices(ctx: Ctx): Effect.Effect<z.infer<typeof Device>[]> {
+  return Effect.suspend(() => ctx.t3.auth.devices(ctx.t3.cli())).pipe(Effect.catch(() => Effect.succeed([])));
 }
 
 // '' or why not; only paired devices, never other T3 sessions.
-export function revoke(ctx: Ctx, sessionId: string): Promise<string> {
-  return t3(
-    ctx.t3.auth.revoke(ctx.t3.cli(), sessionId).pipe(
-      Effect.as(''),
-      Effect.catch((e) => Effect.succeed(e._tag === 'NoDevice' ? NO_DEVICE : e.why)),
-    ),
+export function revoke(ctx: Ctx, sessionId: string): Effect.Effect<string> {
+  return Effect.suspend(() => ctx.t3.auth.revoke(ctx.t3.cli(), sessionId)).pipe(
+    Effect.as(''),
+    Effect.catch((e) => Effect.succeed(e._tag === 'NoDevice' ? NO_DEVICE : e.why)),
   );
 }

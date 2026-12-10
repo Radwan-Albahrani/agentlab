@@ -1,6 +1,11 @@
 // Commands the Accounts app runs: the CLIs it signs in and configures (claude, codex, gh, t3, tmux, supervisorctl).
 // `Shell` is the service; `realShell` is its promise form, which the app's context (and the tests' fakes) hold.
-import { runProgramEffect } from '@agentlab/platform/utils/process';
+import {
+  runProgram,
+  runProgramEffect,
+  type Ran as ProgramRan,
+  type RunOptions as ProgramOptions,
+} from '@agentlab/platform/utils/process';
 import { Context, Effect, Layer } from 'effect';
 
 export interface Ran {
@@ -34,38 +39,35 @@ export interface ShellRunner {
   exec(argv: string[], opts?: ExecOptions): Promise<Exec>;
 }
 
-const spawned = (argv: string[], opts: ExecOptions): Effect.Effect<Exec> =>
-  Effect.map(
-    runProgramEffect(argv, {
-      group: true, // its own process group, so a timeout kills what it started too
-      timeoutMs: opts.timeoutMs ?? 20_000,
-      ...(opts.input === undefined ? {} : { stdin: opts.input }),
-      ...(opts.cwd ? { cwd: opts.cwd } : {}),
-      ...(opts.env ? { env: opts.env } : {}),
-    }),
-    (got) => ({ code: got.code, stdout: got.stdout, stderr: got.stderr }),
-  );
+const programOptions = (opts: ExecOptions): ProgramOptions => ({
+  group: true, // its own process group, so a timeout kills what it started too
+  timeoutMs: opts.timeoutMs ?? 20_000,
+  ...(opts.input === undefined ? {} : { stdin: opts.input }),
+  ...(opts.cwd ? { cwd: opts.cwd } : {}),
+  ...(opts.env ? { env: opts.env } : {}),
+});
+
+const execOf = (got: ProgramRan): Exec => ({ code: got.code, stdout: got.stdout, stderr: got.stderr });
+
+const lineOf = (cmd: string): string[] => ['bash', '-lc', `exec 2>&1\n${cmd}`];
+
+const ranOf = (done: Exec): Ran => ({ code: done.code, out: done.code === 124 ? '' : done.stdout.trim() });
 
 export class Shell extends Context.Service<Shell, ShellApi>()('agentlab/Shell') {
   static make(): ShellApi {
     return {
       run: (cmd, timeoutMs = 20_000) =>
-        Effect.map(spawned(['bash', '-lc', `exec 2>&1\n${cmd}`], { timeoutMs }), (done) => ({
-          code: done.code,
-          out: done.code === 124 ? '' : done.stdout.trim(),
-        })),
-      exec: (argv, opts = {}) => spawned(argv, opts),
+        Effect.map(runProgramEffect(lineOf(cmd), programOptions({ timeoutMs })), (got) => ranOf(execOf(got))),
+      exec: (argv, opts = {}) => Effect.map(runProgramEffect(argv, programOptions(opts)), execOf),
     };
   }
 
   static layer: Layer.Layer<Shell> = Layer.sync(Shell, () => Shell.make());
 }
 
-const shell = Shell.make();
-
 export const realShell: ShellRunner = {
-  run: (cmd, timeoutMs) => Effect.runPromise(shell.run(cmd, timeoutMs)),
-  exec: (argv, opts) => Effect.runPromise(shell.exec(argv, opts)),
+  run: async (cmd, timeoutMs = 20_000) => ranOf(execOf(await runProgram(lineOf(cmd), programOptions({ timeoutMs })))),
+  exec: async (argv, opts = {}) => execOf(await runProgram(argv, programOptions(opts))),
 };
 
 export function shQuote(s: string): string {

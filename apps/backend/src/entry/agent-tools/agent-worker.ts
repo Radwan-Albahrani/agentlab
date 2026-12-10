@@ -6,7 +6,7 @@ import { connection, stopWorkers } from '@agentlab/platform/queue';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import { Log } from '@/core/log.ts';
 import { CHECK_EVERY_MS, CleanupAgentJobs, CleanupOrphansService, JANITOR_EVERY_MS } from '@/features/cleanup/index.ts';
-import { ToolboxLayer, ToolboxMigrateService, ToolboxService } from '@/features/toolbox/index.ts';
+import { ToolboxExecService, ToolboxLayer, ToolboxMigrateService, ToolboxService } from '@/features/toolbox/index.ts';
 
 const program = Effect.gen(function* working() {
   const log = yield* Log;
@@ -14,7 +14,11 @@ const program = Effect.gen(function* working() {
   const jobs = yield* CleanupAgentJobs;
   yield* migrating.migrate(homedir());
   const services = yield* Effect.acquireRelease(
-    Effect.sync(() => ManagedRuntime.make(Layer.mergeAll(ToolboxLayer, CleanupOrphansService.layer))),
+    Effect.sync(() =>
+      ManagedRuntime.make(
+        Layer.mergeAll(ToolboxLayer, CleanupOrphansService.layer.pipe(Layer.provide(ToolboxExecService.layer))),
+      ),
+    ),
     (runtime) => Effect.promise(() => runtime.dispose()),
   );
   const { queue, worker } = yield* jobs.start(connection(), {

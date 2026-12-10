@@ -13,16 +13,23 @@ export interface SupervisorApi {
   supervise(program: string, on: boolean): Effect.Effect<void>;
 }
 
+const statusOf = (conf: string, program: string): string[] => ['supervisorctl', '-c', conf, 'status', program];
+
+// the command that makes `program` run exactly when `on`, given its status; none when it already does
+const changeOf = (conf: string, program: string, status: string, on: boolean): string[] | undefined => {
+  const running = status.includes('RUNNING') || status.includes('STARTING');
+  return on === running ? undefined : ['supervisorctl', '-c', conf, on ? 'start' : 'stop', program];
+};
+
 export class Supervisor extends Context.Service<Supervisor, SupervisorApi>()('agentlab/Supervisor') {
   // `conf`: the supervisord config the agent's supervisorctl reads
   static make(shell: Executing, conf: string): SupervisorApi {
-    const supervisor = ['supervisorctl', '-c', conf];
     return {
       supervise: (program, on) =>
         Effect.gen(function* supervising() {
-          const status = (yield* shell.exec([...supervisor, 'status', program])).stdout;
-          const running = status.includes('RUNNING') || status.includes('STARTING');
-          if (on !== running) yield* shell.exec([...supervisor, on ? 'start' : 'stop', program]);
+          const status = (yield* shell.exec(statusOf(conf, program))).stdout;
+          const change = changeOf(conf, program, status, on);
+          if (change) yield* shell.exec(change);
         }),
     };
   }
@@ -36,14 +43,12 @@ export class Supervisor extends Context.Service<Supervisor, SupervisorApi>()('ag
 }
 
 // Starts or stops program so it runs exactly when `on`, through the shell `sh` of the Accounts app's context.
-export const supervise = (
+export const supervise = async (
   ctx: { sh: { exec(argv: string[]): Promise<Exec> }; env: { supervisorConf: string } },
   program: string,
   on: boolean,
-): Promise<void> =>
-  Effect.runPromise(
-    Supervisor.make({ exec: (argv) => Effect.promise(() => ctx.sh.exec(argv)) }, ctx.env.supervisorConf).supervise(
-      program,
-      on,
-    ),
-  );
+): Promise<void> => {
+  const conf = ctx.env.supervisorConf;
+  const change = changeOf(conf, program, (await ctx.sh.exec(statusOf(conf, program))).stdout, on);
+  if (change) await ctx.sh.exec(change);
+};

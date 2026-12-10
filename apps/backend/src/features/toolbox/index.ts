@@ -1,7 +1,7 @@
 // The agent's toolbox: its tools kept current, T3 moved onto new versions only while no chat runs, the browser MCP
 // server started on first use, Docker on demand, cloned worktrees and the throttle's shim links. One service
 // (service.ts); each program is a command of its own that dispatches to it.
-import { Effect, Layer } from 'effect';
+import { Layer } from 'effect';
 import { ToolboxBrowserService } from './browser.service.ts';
 import { ToolboxDockerService } from './docker.service.ts';
 import { ToolboxExecService } from './exec.service.ts';
@@ -10,7 +10,6 @@ import { ToolboxShimsService } from './shims.service.ts';
 import { ToolboxT3Client } from './t3.client.ts';
 import { ToolboxToolsService } from './tools.service.ts';
 import { ToolboxUpdaterService } from './updater.service.ts';
-import type { Exec } from './utils/exec.ts';
 import { settingsFrom } from './utils/updater.ts';
 import { ToolboxWaiterService } from './waiter.service.ts';
 import { ToolboxWorktreeService } from './worktree.service.ts';
@@ -37,12 +36,7 @@ export const ToolboxLayer = ToolboxService.layer.pipe(
   ),
 );
 
-// A program run as a promise, for the parts of the agent that are not on Effect yet.
-export const exec: Exec = (cmd) =>
-  Effect.runPromise(
-    Effect.flatMap(Effect.service(ToolboxExecService), (e) => e.run(cmd)).pipe(Effect.provide(running)),
-  );
-
+export { ToolboxExecService } from './exec.service.ts';
 export { ToolboxMigrateService } from './migrate.service.ts';
 export { ToolboxService } from './service.ts';
 export { SUPERVISOR, type Exec } from './utils/exec.ts';

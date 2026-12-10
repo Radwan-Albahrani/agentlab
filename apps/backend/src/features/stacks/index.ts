@@ -2,13 +2,12 @@
 // once by the watcher and read through containersOf) and joins the networks a recreation lost; the hub's side lists the
 // rendered compose files and shows each stack's containers and compose file (their grouping by agent is
 // src/core/utils/stacks.ts, which the other screens read the same way).
-import { Effect, Layer } from 'effect';
-import type { Host } from '@/core/host-context.ts';
+import { Layer } from 'effect';
 import { StacksController } from './controller.ts';
 import { StacksInventoryService } from './inventory.service.ts';
 import { StacksRenderedService } from './rendered.service.ts';
 import { StacksService } from './service.ts';
-import type { NetworkFix, Stack as ComposeStack } from './utils/inventory.ts';
+import type { Stack as ComposeStack } from './utils/inventory.ts';
 import type { Stack } from './utils/rendered.ts';
 
 // What the hub's side needs, over the compose files rendered under `rendered`.
@@ -27,10 +26,6 @@ export interface StacksApi {
 const inventory = StacksInventoryService.make();
 
 export const stacks = (root: string): ComposeStack[] => inventory.stacks(root);
-export const agentContainer = (host: Host, agentId: string): Promise<string | undefined> =>
-  Effect.runPromise(inventory.agentContainer(host, agentId));
-export const applyFix = (host: Host, fix: NetworkFix): Promise<void> =>
-  Effect.runPromise(inventory.applyFix(host, fix));
 
 export { StacksApplierController } from './applier.controller.ts';
 export { StacksApplierService } from './applier.service.ts';

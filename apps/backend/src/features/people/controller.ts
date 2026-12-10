@@ -5,6 +5,7 @@ import { Context, Effect, Layer } from 'effect';
 import { useLogger } from 'evlog/effect';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Answer } from '@/core/answer.ts';
+import { Runner } from '@/core/runner.ts';
 import { PeopleService } from './service.ts';
 
 const REFUSED = { NotInCluster: 403, BadHandle: 400, HandleTaken: 400 } as const;
@@ -18,6 +19,7 @@ export class PeopleController extends Context.Service<
   make: Effect.gen(function* make() {
     const people = yield* PeopleService;
     const answer = yield* Answer;
+    const run = (yield* Runner).promise;
     return {
       routes: (app, viewer) => {
         serve(app, docket.setHandle, (i, req) => {
@@ -28,7 +30,7 @@ export class PeopleController extends Context.Service<
             const me = yield* people.setHandle(who.email, i.handle, i.name);
             return { message: `You are @${me.handle}.`, issue: null };
           });
-          return Effect.runPromise(answer.answeredWith('docket.people.set-handle', work, REFUSED));
+          return run(answer.answeredWith('docket.people.set-handle', work, REFUSED));
         });
       },
     };

@@ -15,6 +15,7 @@ import {
 import { jobs, type JobView } from '@agentlab/core/jobs';
 import { Context, Effect, Layer } from 'effect';
 import { Refusal } from './answer.ts';
+import type { RunApi } from './runner.ts';
 
 export const SNAPSHOT_MS = 1500;
 export const NO_WATCHER = 'This machine’s watcher (agentlab-watch) is not running, so nothing can change right now.';
@@ -128,36 +129,39 @@ export class Host {
   readonly api: Client<HostCalls>;
   private readonly service: HostClientApi;
 
-  constructor(opts: ClientOptions) {
+  private readonly runner: RunApi;
+
+  constructor(opts: ClientOptions, runner: RunApi) {
     this.service = HostClient.make(opts);
     this.api = this.service.api;
+    this.runner = runner;
   }
 
   snapshot(): Promise<Snapshot> {
-    return Effect.runPromise(this.service.snapshot);
+    return this.runner.promise(this.service.snapshot);
   }
 
   forget(): void {
-    Effect.runSync(this.service.forget);
+    this.runner.sync(this.service.forget);
   }
 
   alive(): Promise<boolean> {
-    return Effect.runPromise(this.service.alive);
+    return this.runner.promise(this.service.alive);
   }
 
   needWatcher(): Promise<void> {
-    return Effect.runPromise(this.service.needWatcher);
+    return this.runner.promise(this.service.needWatcher);
   }
 
   manage(by: string, job: Manage): Promise<string> {
-    return Effect.runPromise(this.service.manage(by, job));
+    return this.runner.promise(this.service.manage(by, job));
   }
 
   restart(container: string): Promise<string> {
-    return Effect.runPromise(this.service.restart(container));
+    return this.runner.promise(this.service.restart(container));
   }
 
   call<T>(make: () => Promise<T>): Promise<T> {
-    return Effect.runPromise(this.service.call(make));
+    return this.runner.promise(this.service.call(make));
   }
 }

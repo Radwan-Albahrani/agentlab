@@ -3,6 +3,7 @@ import { logger, type Logger } from '@agentlab/platform/log';
 import { runMain } from '@agentlab/platform/io/main';
 import { Http } from '@/core/http.ts';
 import { Log } from '@/core/log.ts';
+import { Runner } from '@/core/runner.ts';
 import { Effect, Layer } from 'effect';
 import type { FastifyInstance } from 'fastify';
 import { PairingClient, type BrowserSession } from '@/features/pairing/index.ts';
@@ -76,6 +77,7 @@ export function layerOf(parts: Parts): Layer.Layer<SessionsController> {
     SessionsOidcService.layer(parts.oidc),
     SessionsOnboardingClient.layer(parts.onboarding),
     PairingClient.layer(parts.pairing),
+    Runner.layer(Effect),
   );
   return SessionsLayer.pipe(Layer.provide(around));
 }

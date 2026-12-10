@@ -10,6 +10,7 @@ import { errorText } from '@agentlab/platform/utils/text';
 import { AgentCtx, type Ctx } from '@/core/agent-ctx.ts';
 import { removeTree } from '@/core/files.ts';
 import { IndexQueue } from '@/core/queue.ts';
+import { Runner as EffectRunner, type RunApi } from '@/core/runner.ts';
 import { every } from '@/core/utils/loop.ts';
 import { followInstalled, serverEnv } from './utils/codeindex.ts';
 import { codeIndex, codeIndexNightly } from './utils/defs.ts';
@@ -54,11 +55,11 @@ interface Runs extends Runners {
 }
 
 export class CodeIndexJobs extends Context.Service<CodeIndexJobs, Runs>()('agentlab/code-index/CodeIndexJobs') {
-  static make(): Runners {
+  static make(execute: RunApi['promise']): Runners {
     const spawnRunner: Runs['spawnRunner'] =
       (command, limits, env = {}) =>
       (argv, cancelled) =>
-        Effect.runPromise(
+        execute(
           Effect.promise(async () => {
             const { limitMs, memoryMb, watchMs = WATCH_MS } = limits();
             const run = randomUUID();
@@ -133,7 +134,7 @@ export class CodeIndexJobs extends Context.Service<CodeIndexJobs, Runs>()('agent
     Effect.gen(function* layer() {
       const ctx = yield* AgentCtx;
       const queue = yield* IndexQueue;
-      const runners = CodeIndexJobs.make();
+      const runners = CodeIndexJobs.make((yield* EffectRunner).promise);
       const followInstall = followInstalled(ctx);
       return {
         ...runners,

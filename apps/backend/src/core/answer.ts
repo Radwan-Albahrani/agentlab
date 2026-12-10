@@ -1,5 +1,5 @@
 // How a route answers: a feature's operation as one wide event with its refusals told to the person, and a refusal's
-// own class. `Answer` is the service; `settled`, `answered` and `answeredWith` are the promise forms the routes call.
+// own class. `Answer` is the service; a route runs what it returns with the entry's `Runner`.
 import type { CallError } from '@agentlab/core';
 import { errorText } from '@agentlab/core/text-rules';
 import { refuse } from '@agentlab/platform/rpc/fastify';
@@ -66,17 +66,3 @@ export class Answer extends Context.Service<Answer, AnswerApi>()('agentlab/Answe
 
   static layer: Layer.Layer<Answer> = Layer.sync(Answer, () => Answer.make());
 }
-
-const answer = Answer.make();
-
-export const settled = <A, E>(action: string, work: Effect.Effect<A, E, EvlogLogger>): Promise<Settled<A, E>> =>
-  Effect.runPromise(answer.settled(action, work));
-
-export const answered = <A, E extends Refused>(action: string, work: Effect.Effect<A, E, EvlogLogger>): Promise<A> =>
-  Effect.runPromise(answer.answered(action, work));
-
-export const answeredWith = <A, E extends Tagged>(
-  action: string,
-  work: Effect.Effect<A, E, EvlogLogger>,
-  statuses: Readonly<Record<E['_tag'], number>>,
-): Promise<A> => Effect.runPromise(answer.answeredWith(action, work, statuses));

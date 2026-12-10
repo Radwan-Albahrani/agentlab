@@ -8,6 +8,7 @@ import { Context, Effect, Layer } from 'effect';
 import { AgentCtx } from '@/core/agent-ctx.ts';
 import { COMPANION_NAME } from '@agentlab/core/names';
 import { keyMatches } from '@/core/key.ts';
+import { Runner } from '@/core/runner.ts';
 import type { ChatsService } from './service.ts';
 import { bridgeError } from './utils/answer.ts';
 import { modelOf, type StartInput } from './utils/bridge.ts';
@@ -28,6 +29,7 @@ export class ChatsBridgeService extends Context.Service<
 >()('agentlab/chats/ChatsBridgeService', {
   make: Effect.gen(function* chatsBridge() {
     const ctx = yield* AgentCtx;
+    const run = (yield* Runner).promise;
     const inFlight = new Map<string, Promise<string>>();
 
     const startNew = (chats: Chats, companion: string, request: string, input: StartInput) => {
@@ -79,8 +81,7 @@ export class ChatsBridgeService extends Context.Service<
           if (kept) return kept;
           const running = inFlight.get(request);
           const work =
-            running ??
-            Effect.runPromise(startNew(chats, companion, request, input)).finally(() => inFlight.delete(request));
+            running ?? run(startNew(chats, companion, request, input)).finally(() => inFlight.delete(request));
           if (!running) inFlight.set(request, work);
           return yield* Effect.tryPromise({ try: () => work, catch: (error) => error });
         }),

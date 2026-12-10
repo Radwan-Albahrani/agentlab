@@ -4,6 +4,7 @@ import type { Tier } from '@agentlab/core/models';
 import type { ChatRuns, Model, Tree, Turn } from '@agentlab/t3';
 import { Effect } from 'effect';
 import type { Ctx } from '@/core/agent-ctx.ts';
+import type { RunApi } from '@/core/runner.ts';
 
 export type { ChatRuns, Tree, Turn };
 export type Sent = { ok: true } | { ok: false; why: string };
@@ -21,11 +22,11 @@ function modelOf(tier: Tier | undefined): { model?: Model } {
   return tier ? { model: { kind: 'tier', tier } } : {};
 }
 
-export function realChats(ctx: Ctx): Chats {
+export function realChats(ctx: Ctx, run: RunApi['promise']): Chats {
   const t3 = () => ctx.t3.client();
   return {
     start: (project, title, message, tier) =>
-      Effect.runPromise(
+      run(
         t3()
           .start({ project, title, prompt: message, ...modelOf(tier) })
           .pipe(
@@ -34,7 +35,7 @@ export function realChats(ctx: Ctx): Chats {
           ),
       ),
     send: (thread, message) =>
-      Effect.runPromise(
+      run(
         t3()
           .message(thread, message)
           .pipe(
@@ -42,8 +43,8 @@ export function realChats(ctx: Ctx): Chats {
             Effect.catch((e) => Effect.succeed<Sent>({ ok: false, why: e.why })),
           ),
       ),
-    running: (thread) => Effect.runPromise(t3().running(thread)),
-    runs: (thread) => Effect.runPromise(t3().runs(thread)),
-    stop: (thread) => Effect.runPromise(t3().interrupt(thread)),
+    running: (thread) => run(t3().running(thread)),
+    runs: (thread) => run(t3().runs(thread)),
+    stop: (thread) => run(t3().interrupt(thread)),
   };
 }

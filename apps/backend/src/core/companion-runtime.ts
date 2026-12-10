@@ -6,6 +6,7 @@
 import type { Field } from '@agentlab/platform/companion';
 import { Context, Effect, Layer, ManagedRuntime } from 'effect';
 import { Database, type Db } from '@/core/database.ts';
+import { Runner } from '@/core/runner.ts';
 
 export interface RuntimeOptions {
   db: Db; // companion.db, opened and migrated
@@ -54,7 +55,7 @@ export class CompanionRuntime extends Context.Service<CompanionRuntime, Companio
         if (!options) throw new Error("the companion's services were used before config.ts provided companion.db");
         runtime ??= ManagedRuntime.make(appLayer(options));
         const run = Effect.flatMap(Effect.service(tag), use) as Effect.Effect<A, E>; // the layers made above provide the tag
-        return runtime.runSync(run);
+        return Runner.make(runtime).sync(run); // the companion's own runtime, run through the one runner
       },
     };
   }

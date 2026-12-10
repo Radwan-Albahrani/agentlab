@@ -258,7 +258,7 @@ describe('connectors', () => {
     const ctx = withServer(home(), () => status);
     await connectors.addCustom(ctx, 'laptop', 'https://laptop.example.com/mcp', 's3cret-token');
     const shown = async () => {
-      const p = await page(ctx, new SignIns(ctx));
+      const p = await page(ctx, new SignIns(ctx), []);
       expect(JSON.stringify(p)).not.toContain('s3cret-token');
       return p.connectors.find((c) => c.key === 'laptop');
     };

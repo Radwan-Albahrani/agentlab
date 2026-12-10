@@ -5,13 +5,18 @@ import { Effect, Layer } from 'effect';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Runner } from '#backend/src/core/runner.ts';
 import { realShell } from '#backend/src/core/shell.ts';
 import { WorkspaceHost, WorkspaceService } from '#backend/src/features/workspace/index.ts';
 
 const serviceAt = (root: string) =>
   Effect.runSync(
     Effect.service(WorkspaceService).pipe(
-      Effect.provide(WorkspaceService.layer.pipe(Layer.provide(Layer.succeed(WorkspaceHost, { root, sh: realShell })))),
+      Effect.provide(
+        WorkspaceService.layer.pipe(
+          Layer.provide(Layer.mergeAll(Layer.succeed(WorkspaceHost, { root, sh: realShell }), Runner.layer(Effect))),
+        ),
+      ),
     ),
   );
 const workspaceAt = (root: string) => serviceAt(root).plain;

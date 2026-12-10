@@ -26,6 +26,8 @@ import { CleanupProcsService } from '#backend/src/features/cleanup/procs.service
 import { CleanupScanService } from '#backend/src/features/cleanup/scan.service.ts';
 import { CleanupService } from '#backend/src/features/cleanup/service.ts';
 import { CleanupTidyService } from '#backend/src/features/cleanup/tidy.service.ts';
+import { StacksInventoryService } from '#backend/src/features/stacks/inventory.service.ts';
+import { StorageDisksService } from '#backend/src/features/storage/disks.service.ts';
 import {
   DOCKER_PRUNE,
   SCRATCH_DAYS,
@@ -52,6 +54,8 @@ function parts(host: Host, over: { walk?: Walk; dedupe?: CleanupDedupe } = {}) {
     CleanupCachesService.make(walk),
     dedupe,
     log,
+    StacksInventoryService.make(),
+    StorageDisksService.make(),
   );
   return { scan, tidy, log, dedupe };
 }
@@ -240,7 +244,9 @@ test('each mounted disk is trimmed once', async () => {
   const base = fake.cfg.agents[0];
   if (!base) throw new Error('no agent');
   const agents = ['/p/sara', '/p/sara', '/p/omar', ''].map((u, i) => ({ ...base, id: `a${i}`, storage_unit: u }));
-  const trimmed = await Effect.runPromise(parts(fake.host).tidy.trim({ agents }, false, (p) => p === '/p/sara'));
+  const trimmed = await Effect.runPromise(
+    parts(fake.host).tidy.trim({ agents }, false, (p) => Effect.succeed(p === '/p/sara')),
+  );
   expect(trimmed).toEqual(['/p/sara: 3 GiB trimmed']);
   expect(fake.calls.map((c) => c.cmd)).toEqual([['fstrim', '-v', '/p/sara']]);
 });

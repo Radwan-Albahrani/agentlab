@@ -4,7 +4,8 @@ import { docket } from '@agentlab/core/docket';
 import { serve } from '@agentlab/platform/rpc/fastify';
 import { Context, Effect, Layer } from 'effect';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { answeredWith } from '@/core/answer.ts';
+import { Answer } from '@/core/answer.ts';
+import { Runner } from '@/core/runner.ts';
 import { BoardsEditService } from './edit.service.ts';
 import type { PersonWho } from './utils/types.ts';
 
@@ -16,6 +17,8 @@ export class BoardsController extends Context.Service<
 >()('agentlab/boards/BoardsController') {
   static readonly make = Effect.gen(function* make() {
     const edit = yield* BoardsEditService;
+    const answer = yield* Answer;
+    const run = yield* Runner;
     return {
       routes: (app, viewer) => {
         serve(app, docket.createBoard, (i, req) => {
@@ -24,17 +27,17 @@ export class BoardsController extends Context.Service<
             message: `Made ${board.key}.`,
             issue: null,
           }));
-          return answeredWith('docket.boards.create', work, REFUSED);
+          return run.promise(answer.answeredWith('docket.boards.create', work, REFUSED));
         });
         serve(app, docket.editBoard, (i, req) => {
           const who = viewer(req);
           const work = Effect.map(edit.editBoard(who, i.board, i), () => ({ message: 'Saved.', issue: null }));
-          return answeredWith('docket.boards.edit', work, REFUSED);
+          return run.promise(answer.answeredWith('docket.boards.edit', work, REFUSED));
         });
         serve(app, docket.archiveBoard, (i, req) => {
           const who = viewer(req);
           const work = Effect.map(edit.archiveBoard(who, i.board), () => ({ message: 'Board archived.', issue: null }));
-          return answeredWith('docket.boards.archive', work, REFUSED);
+          return run.promise(answer.answeredWith('docket.boards.archive', work, REFUSED));
         });
         serve(app, docket.restoreBoard, (i, req) => {
           const who = viewer(req);
@@ -42,7 +45,7 @@ export class BoardsController extends Context.Service<
             message: `${board.name} is back.`,
             issue: null,
           }));
-          return answeredWith('docket.boards.restore', work, REFUSED);
+          return run.promise(answer.answeredWith('docket.boards.restore', work, REFUSED));
         });
         serve(app, docket.deleteBoard, (i, req) => {
           const who = viewer(req);
@@ -50,7 +53,7 @@ export class BoardsController extends Context.Service<
             message: `Deleted ${board.name}.`,
             issue: null,
           }));
-          return answeredWith('docket.boards.delete', work, REFUSED);
+          return run.promise(answer.answeredWith('docket.boards.delete', work, REFUSED));
         });
         serve(app, docket.setMember, (i, req) => {
           const who = viewer(req);
@@ -58,7 +61,7 @@ export class BoardsController extends Context.Service<
             message: 'Saved.',
             issue: null,
           }));
-          return answeredWith('docket.boards.set-member', work, REFUSED);
+          return run.promise(answer.answeredWith('docket.boards.set-member', work, REFUSED));
         });
         serve(app, docket.removeMember, (i, req) => {
           const who = viewer(req);
@@ -66,7 +69,7 @@ export class BoardsController extends Context.Service<
             message: 'Removed.',
             issue: null,
           }));
-          return answeredWith('docket.boards.remove-member', work, REFUSED);
+          return run.promise(answer.answeredWith('docket.boards.remove-member', work, REFUSED));
         });
         serve(app, docket.answerInvite, (i, req) => {
           const who = viewer(req);
@@ -74,7 +77,7 @@ export class BoardsController extends Context.Service<
             message,
             issue: null,
           }));
-          return answeredWith('docket.boards.answer-invite', work, REFUSED);
+          return run.promise(answer.answeredWith('docket.boards.answer-invite', work, REFUSED));
         });
         serve(app, docket.setGrant, (i, req) => {
           const who = viewer(req);
@@ -82,7 +85,7 @@ export class BoardsController extends Context.Service<
             message,
             issue: null,
           }));
-          return answeredWith('docket.boards.set-grant', work, REFUSED);
+          return run.promise(answer.answeredWith('docket.boards.set-grant', work, REFUSED));
         });
         serve(app, docket.setStatuses, (i, req) => {
           const who = viewer(req);
@@ -90,7 +93,7 @@ export class BoardsController extends Context.Service<
             message: 'Statuses saved.',
             issue: null,
           }));
-          return answeredWith('docket.boards.set-statuses', work, REFUSED);
+          return run.promise(answer.answeredWith('docket.boards.set-statuses', work, REFUSED));
         });
         serve(app, docket.setLabels, (i, req) => {
           const who = viewer(req);
@@ -98,7 +101,7 @@ export class BoardsController extends Context.Service<
             message: 'Labels saved.',
             issue: null,
           }));
-          return answeredWith('docket.boards.set-labels', work, REFUSED);
+          return run.promise(answer.answeredWith('docket.boards.set-labels', work, REFUSED));
         });
         serve(app, docket.setProjects, (i, req) => {
           const who = viewer(req);
@@ -106,7 +109,7 @@ export class BoardsController extends Context.Service<
             message: 'Projects saved.',
             issue: null,
           }));
-          return answeredWith('docket.boards.set-projects', work, REFUSED);
+          return run.promise(answer.answeredWith('docket.boards.set-projects', work, REFUSED));
         });
         serve(app, docket.saveView, (i, req) => {
           const who = viewer(req);
@@ -114,7 +117,7 @@ export class BoardsController extends Context.Service<
             message: `Saved the view ${name}.`,
             issue: null,
           }));
-          return answeredWith('docket.boards.save-view', work, REFUSED);
+          return run.promise(answer.answeredWith('docket.boards.save-view', work, REFUSED));
         });
         serve(app, docket.deleteView, (i, req) => {
           const who = viewer(req);
@@ -122,7 +125,7 @@ export class BoardsController extends Context.Service<
             message: 'View removed.',
             issue: null,
           }));
-          return answeredWith('docket.boards.delete-view', work, REFUSED);
+          return run.promise(answer.answeredWith('docket.boards.delete-view', work, REFUSED));
         });
         serve(app, docket.setPipeline, (i, req) => {
           const who = viewer(req);
@@ -130,11 +133,13 @@ export class BoardsController extends Context.Service<
             message: 'Saved.',
             issue: null,
           }));
-          return answeredWith('docket.boards.set-pipeline', work, REFUSED);
+          return run.promise(answer.answeredWith('docket.boards.set-pipeline', work, REFUSED));
         });
       },
     } satisfies BoardsController['Service'];
   });
 
-  static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(BoardsEditService.layer));
+  static readonly layer = Layer.effect(this, this.make).pipe(
+    Layer.provide(Layer.mergeAll(BoardsEditService.layer, Answer.layer)),
+  );
 }

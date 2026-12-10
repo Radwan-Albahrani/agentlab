@@ -39,7 +39,7 @@ beforeEach(async () => {
   if (!conn || !queues) return;
   for (const w of running) await w.close();
   for (const q of queues.all) await q.obliterate({ force: true });
-  running = workers(conn, senders(answering(201)));
+  running = workers(conn, senders(answering(201)), { sync: Effect.runSync });
 });
 
 // A push service that answers every push with `status`.
@@ -171,7 +171,7 @@ describe.skipIf(!conn)('the hub queue', () => {
     } as Subscription;
     Effect.runSync(t.hub.push.subscribe('admin@example.com', sub));
     for (const w of running) await w.close();
-    running = workers(conn as ConnectionOptions, senders(answering(410)));
+    running = workers(conn as ConnectionOptions, senders(answering(410)), { sync: Effect.runSync });
     const job = added(
       await add(queues.push, webPushJob, {
         person: 'admin@example.com',
