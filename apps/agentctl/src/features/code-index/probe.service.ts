@@ -3,7 +3,12 @@ import { Context, Effect, Layer } from 'effect';
 import type { Fails } from '@/core/utils/calling.ts';
 import { HOST_AGENT_ADDRESS, type Cluster } from '@/core/config.ts';
 import { Util, type UtilApi } from '@/core/util.ts';
-import { hostagent } from '@/features/host-agent/index.ts';
+import {
+  HostAgentEnvironmentService,
+  HostAgentProbeService,
+  type HostAgentEnvironment,
+  type HostAgentProbe,
+} from '@/features/host-agent/index.ts';
 import {
   StacksDeployService,
   StacksImagesService,
@@ -30,7 +35,13 @@ export interface CodeIndexProbe {
 export class CodeIndexProbeService extends Context.Service<CodeIndexProbeService, CodeIndexProbe>()(
   'agentlab/code-index/CodeIndexProbeService',
 ) {
-  static make(util: UtilApi, deploy: StacksDeploy, images: StacksImages): CodeIndexProbe {
+  static make(
+    util: UtilApi,
+    deploy: StacksDeploy,
+    images: StacksImages,
+    hostProbe: HostAgentProbe,
+    hostEnvironment: HostAgentEnvironment,
+  ): CodeIndexProbe {
     // a command that ran out of time answered nothing (exit 124)
     const quietly = (cmd: string[], input?: string): Effect.Effect<[number, string], Fails> =>
       util
@@ -51,8 +62,9 @@ export class CodeIndexProbeService extends Context.Service<CodeIndexProbeService
     return {
       image: (image) => images.codeIndexVersionAsync(image),
       container: (id) => version(['docker', 'exec', '-u', 'agent', id, PROGRAM, '--version']),
-      host: (bin) => Effect.sync(() => hostagent.host.codeIndexVersion(bin)),
-      hostCache: (cfg, bin) => Effect.sync(() => hostagent.host.codeIndexCacheRefused(bin, hostagent.environment(cfg))),
+      host: (bin) => hostProbe.host.codeIndexVersion(bin),
+      hostCache: (cfg, bin) =>
+        Effect.flatMap(hostEnvironment.environment(cfg), (env) => hostProbe.host.codeIndexCacheRefused(bin, env)),
       containerSummary: (id, key) =>
         summary(
           [
@@ -80,13 +92,22 @@ export class CodeIndexProbeService extends Context.Service<CodeIndexProbeService
     };
   }
 
-  static layer: Layer.Layer<CodeIndexProbeService, never, Util | StacksDeployService | StacksImagesService> =
-    Layer.effect(
-      CodeIndexProbeService,
-      Effect.gen(function* made() {
-        return CodeIndexProbeService.of(
-          CodeIndexProbeService.make(yield* Util, yield* StacksDeployService, yield* StacksImagesService),
-        );
-      }),
-    );
+  static layer: Layer.Layer<
+    CodeIndexProbeService,
+    never,
+    Util | StacksDeployService | StacksImagesService | HostAgentProbeService | HostAgentEnvironmentService
+  > = Layer.effect(
+    CodeIndexProbeService,
+    Effect.gen(function* made() {
+      return CodeIndexProbeService.of(
+        CodeIndexProbeService.make(
+          yield* Util,
+          yield* StacksDeployService,
+          yield* StacksImagesService,
+          yield* HostAgentProbeService,
+          yield* HostAgentEnvironmentService,
+        ),
+      );
+    }),
+  );
 }

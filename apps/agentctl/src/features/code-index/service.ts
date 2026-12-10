@@ -22,7 +22,6 @@ import type { CodeIndexHealth } from '@agentlab/core/accounts';
 export interface SurveyOptions {
   docker?: boolean; // false: Docker does not answer, so only the host agent
   tries?: number; // asks of each Accounts app
-  sleep?: (seconds: number) => Effect.Effect<void>;
 }
 
 export interface CodeIndex {
@@ -41,13 +40,12 @@ export class CodeIndexService extends Context.Service<CodeIndexService, CodeInde
     const ask = (
       once: Effect.Effect<unknown, Fails>,
       tries: number,
-      sleep: (seconds: number) => Effect.Effect<void>,
     ): Effect.Effect<CodeIndexHealth | null | undefined, Fails> =>
       Effect.gen(function* asking() {
         for (let i = 1; ; i++) {
           const got = indexOf(yield* once);
           if (got !== undefined || i >= tries) return got;
-          yield* sleep(RETRY_S);
+          yield* util.sleep(RETRY_S);
         }
       });
 
@@ -82,7 +80,6 @@ export class CodeIndexService extends Context.Service<CodeIndexService, CodeInde
         const pin = codeIndexVersion(yield* pins.builds(cfg));
         const hub = hubUrls(cfg).url;
         const tries = opts.tries ?? 1;
-        const sleep = opts.sleep ?? ((seconds: number) => util.sleep(seconds));
         const places: Effect.Effect<Place, Fails>[] = [];
         if (opts.docker !== false) {
           if (images.needed(cfg).includes('agent')) {
@@ -99,7 +96,7 @@ export class CodeIndexService extends Context.Service<CodeIndexService, CodeInde
               Effect.gen(function* agent() {
                 const { container, ...seen } = yield* agentSeen(cfg, a, pin);
                 const key = yield* probe.key(cfg, a.id);
-                const index = container ? yield* ask(probe.containerSummary(container, key), tries, sleep) : undefined;
+                const index = container ? yield* ask(probe.containerSummary(container, key), tries) : undefined;
                 return judge({ ...seen, index }, pin, hub);
               }),
             );
@@ -117,7 +114,7 @@ export class CodeIndexService extends Context.Service<CodeIndexService, CodeInde
                 projects: true,
                 version: yield* probe.host(bin),
                 ...(refused ? { refused } : {}),
-                index: yield* ask(probe.hostSummary(cfg, key), tries, sleep),
+                index: yield* ask(probe.hostSummary(cfg, key), tries),
                 fixBinary: 'agentctl host-agent setup', // it installs the pinned program again
               };
               return judge(seen, pin, hub);

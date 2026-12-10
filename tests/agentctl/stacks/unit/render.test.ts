@@ -1,5 +1,5 @@
 // Ported from cli/tests/test_cli.py: Rendering, Yaml, TomlEdits, and Migration's rendering cases (bark, hub mounts).
-import { afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { companionList } from '#agentctl/src/features/apply/utils/applied.ts';
 import { Effect } from 'effect';
@@ -9,15 +9,12 @@ import {
   channels,
   coolify,
   deploy,
-  pins,
   render,
   StacksPinsService,
   StacksRenderService,
 } from '#agentctl/src/features/stacks/index.ts';
 import * as tomledit from '#agentctl/src/core/utils/tomledit.ts';
-import * as util from '#agentctl/src/core/util.ts';
 import { OUT, Plan } from '#agentctl/src/core/util.ts';
-import { wslhost } from '#agentctl/src/features/safeguards/index.ts';
 import * as yaml from '#agentctl/src/core/utils/yaml.ts';
 import {
   at,
@@ -31,10 +28,10 @@ import {
   resolve,
   tempDir,
 } from '#tests/agentctl/support/helpers.ts';
-import { utilWith } from '#tests/agentctl/support/layers.ts';
+import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
+import { stacksOver } from '#tests/agentctl/support/stacks.ts';
 
 beforeAll(() => {
-  spyOn(wslhost, 'isWsl').mockReturnValue(false);
   quiet();
 });
 
@@ -46,16 +43,26 @@ type Rec = Record<string, unknown>;
 const rec = (v: unknown): Rec => (typeof v === 'object' && v !== null ? (v as Rec) : {});
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : []);
 
+// the stacks' services over the real files, and what they answer about a cluster
+const stacks = stacksOver(utilWith());
+const pinned = Effect.runSync(stacks.pins.versions());
+const rendering = stacks.render;
+const coreOf = (cfg: config.Cluster) => Effect.runSync(rendering.core(cfg));
+const edgeServiceOf = (cfg: config.Cluster) => Effect.runSync(rendering.edgeService(cfg));
+const docketOf = (cfg: config.Cluster) => Effect.runSync(rendering.docket(cfg));
+const barkOf = (cfg: config.Cluster) => Effect.runSync(rendering.bark(cfg));
+const allFilesOf = (cfg: config.Cluster) => Effect.runSync(rendering.allFiles(cfg));
+
 function agentDoc(cfg: config.Cluster, i: number): Rec {
   const a = cfg.agents[i];
   if (!a) throw new Error(`no agent ${i}`);
-  return render.agent(cfg, a);
+  return Effect.runSync(rendering.agent(cfg, a));
 }
 
 function companionDoc(cfg: config.Cluster, i: number): Rec {
   const c = cfg.companions[i];
   if (!c) throw new Error(`no companion ${i}`);
-  return render.companion(cfg, c);
+  return Effect.runSync(rendering.companion(cfg, c));
 }
 
 describe('Rendering', () => {
@@ -87,7 +94,7 @@ describe('Rendering', () => {
 
   test('webhooks have no route until hooks_domain is set', () => {
     expect(Object.keys(routers).filter((name) => name.includes('hook'))).toEqual([]);
-    expect(at(render.edgeService(cfg), 'networks')).not.toHaveProperty('agentlab-docket');
+    expect(at(edgeServiceOf(cfg), 'networks')).not.toHaveProperty('agentlab-docket');
   });
 
   test('a webhook host is stamped hook, rate limited and named by the gate, then goes to Docket', () => {
@@ -107,7 +114,7 @@ describe('Rendering', () => {
     expect(at(dynamic, 'routers', 'hook-linear', 'service')).toBe('docket-hooks');
     expect(at(dynamic, 'services', 'docket-hooks', 'loadBalancer', 'servers')).toEqual([{ url: 'http://docket:8080' }]);
     expect(at(dynamic, 'middlewares', 'hooks-path', 'replacePathRegex', 'replacement')).toBe('/hooks/$1');
-    expect(at(render.edgeService(on), 'networks')).toHaveProperty('agentlab-docket');
+    expect(at(edgeServiceOf(on), 'networks')).toHaveProperty('agentlab-docket');
   });
 
   test('agentlab-local’s relay shares the webhook host and reaches only the hub’s /local paths', () => {
@@ -149,7 +156,7 @@ describe('Rendering', () => {
   });
 
   test('pass two is only reachable inside the edge', () => {
-    expect(at(render.edgeService(cfg), 'command')).toContain('--entrypoints.routed.address=127.0.0.1:8089');
+    expect(at(edgeServiceOf(cfg), 'command')).toContain('--entrypoints.routed.address=127.0.0.1:8089');
     for (const [name, r] of Object.entries(routers)) {
       if (at(r, 'service') !== 'pass2' && !name.startsWith('pair-')) expect(at(r, 'entryPoints')).toEqual(['routed']);
     }
@@ -169,16 +176,16 @@ describe('Rendering', () => {
   });
 
   test('the edge listens on loopback only', () => {
-    expect(at(render.edgeService(cfg), 'ports')).toEqual(['127.0.0.1:8088:8088']);
+    expect(at(edgeServiceOf(cfg), 'ports')).toEqual(['127.0.0.1:8088:8088']);
   });
 
   test("the edge's health check pings it on loopback with the flags it runs with", () => {
-    const edge = render.edgeService(cfg);
+    const edge = edgeServiceOf(cfg);
     const check = strings(at(edge, 'healthcheck', 'test'));
     expect(check.slice(0, 3)).toEqual(['CMD', 'traefik', 'healthcheck']);
     expect(check).toContain('--entrypoints.ping.address=127.0.0.1:8082');
     for (const flag of check.slice(3)) expect(at(edge, 'command')).toContain(flag);
-    expect(rec(render.core(cfg).services['edge'])).toHaveProperty('healthcheck');
+    expect(rec(coreOf(cfg).services['edge'])).toHaveProperty('healthcheck');
   });
 
   test('agents publish nothing and have a fixed address', () => {
@@ -209,7 +216,7 @@ describe('Rendering', () => {
 
   test('the file manager sidecar', () => {
     const files = rec(at(agentDoc(cfg, 0), 'services', 'files'));
-    expect(files['image']).toBe(pins.versions().images.filebrowser);
+    expect(files['image']).toBe(pinned.images.filebrowser);
     expect(files['user']).toBe('1000:1000');
     expect(Object.keys(rec(files['networks']))).toEqual(['agentlab-sara']);
     expect(strings(files['volumes'])).toContain('/srv/agentlab/agents/sara/home:/home-agent:ro');
@@ -242,16 +249,17 @@ describe('Rendering', () => {
     try {
       const c = resolve(BASE, { cluster__data: d });
       const stack = 'agentlab-agent-sara';
-      const text = render.allFiles(c).get(`compose/${stack}/docker-compose.yml`) ?? '';
+      const text = allFilesOf(c).get(`compose/${stack}/docker-compose.yml`) ?? '';
       expect(text).toContain(`AGENTLAB_CONFIG_HASH: "${hash}"`);
       mkdirSync(deploy.stackFolder(c, stack), { recursive: true });
       // deployed with an older config: the new hash changes the stack
-      deploy.markDeployed(c, stack, text.replace(hash, render.filesConfigHash('old config')));
-      expect(deploy.changedSinceDeploy(c, stack, text)).toBe(true);
+      const deploying = stacks.deploy;
+      Effect.runSync(deploying.markDeployed(c, stack, text.replace(hash, render.filesConfigHash('old config'))));
+      expect(Effect.runSync(deploying.changedSinceDeploy(c, stack, text))).toBe(true);
       // deployed with this config: rendering again leaves it alone
-      deploy.markDeployed(c, stack, text);
-      expect(render.allFiles(c).get(`compose/${stack}/docker-compose.yml`)).toBe(text);
-      expect(deploy.changedSinceDeploy(c, stack, text)).toBe(false);
+      Effect.runSync(deploying.markDeployed(c, stack, text));
+      expect(allFilesOf(c).get(`compose/${stack}/docker-compose.yml`)).toBe(text);
+      expect(Effect.runSync(deploying.changedSinceDeploy(c, stack, text))).toBe(false);
     } finally {
       done();
     }
@@ -290,12 +298,12 @@ google_client_secret_file = "/s/secret"
       'Remote-Email',
     );
     expect(at(e, 'http', 'routers', 'in-agent', 'tls')).toEqual({ certResolver: 'le' });
-    const core = render.core(c).services;
-    expect(String(at(core, 'tinyauth', 'image'))).toBe(pins.versions().images.tinyauth);
+    const core = coreOf(c).services;
+    expect(String(at(core, 'tinyauth', 'image'))).toBe(pinned.images.tinyauth);
     expect(String(at(core, 'tinyauth', 'environment', 'OAUTH_WHITELIST'))).toContain('boss@example.com');
     expect(strings(at(core, 'edge', 'ports'))).toContain('80:80');
     c.auth.allow_domains = ['example.com'];
-    const whitelist = String(at(render.core(c).services, 'tinyauth', 'environment', 'OAUTH_WHITELIST')).split(',');
+    const whitelist = String(at(coreOf(c).services, 'tinyauth', 'environment', 'OAUTH_WHITELIST')).split(',');
     expect(whitelist).toContain('boss@example.com');
     expect(whitelist).toContain('/^[^@]+@example\\.com$/');
   });
@@ -311,7 +319,7 @@ google_client_secret_file = "/s/secret"
     const r = rec(at(render.edge(c), 'http', 'routers'));
     expect(at(r, 'in-hub', 'entryPoints')).toEqual(['hubingress']);
     expect(at(r, 'in-agent', 'entryPoints')).toEqual(['ingress']);
-    expect(strings(at(render.edgeService(c), 'ports'))).toContain('127.0.0.1:8090:8090');
+    expect(strings(at(edgeServiceOf(c), 'ports'))).toContain('127.0.0.1:8090:8090');
   });
 
   test('published ports render', () => {
@@ -323,7 +331,7 @@ google_client_secret_file = "/s/secret"
     const services = at(agentDoc(c, 1), 'services');
     expect(at(services, 'agent', 'ports')).toEqual(['0.0.0.0:7101:3773', '0.0.0.0:7104:7681']);
     expect(at(services, 'files', 'ports')).toEqual(['0.0.0.0:7105:80']);
-    expect(at(render.core(c).services, 'hub', 'ports')).toEqual(['0.0.0.0:7190:8082']); // its published listener
+    expect(at(coreOf(c).services, 'hub', 'ports')).toEqual(['0.0.0.0:7190:8082']); // its published listener
   });
 
   test('the firewall names every agent', () => {
@@ -338,9 +346,9 @@ google_client_secret_file = "/s/secret"
   test('every service of every stack comes back after Docker restarts, its log rotated', () => {
     const c = resolve(`${BASE}\n[[companions]]\nname = "both"\nagent = "sara"\n`);
     const docs: [string, Rec][] = [
-      ['core', render.core(c)],
-      ['docket', render.docket(c)],
-      ['bark', render.bark(c)],
+      ['core', coreOf(c)],
+      ['docket', docketOf(c)],
+      ['bark', barkOf(c)],
       ...c.agents.map((a, i): [string, Rec] => [`agent ${a.id}`, agentDoc(c, i)]),
       ['companion', companionDoc(c, 0)],
     ];
@@ -350,7 +358,7 @@ google_client_secret_file = "/s/secret"
     expect(policies.map(([name]) => name)).toContain('companion/queue');
     expect(policies.filter(([, restart]) => restart !== 'unless-stopped')).toEqual([]);
     // and keeps at most 30 MB of log, in every compose file written
-    const composed = [...render.allFiles(c)].filter(([rel]) => rel.endsWith('docker-compose.yml'));
+    const composed = [...allFilesOf(c)].filter(([rel]) => rel.endsWith('docker-compose.yml'));
     const logging = composed.flatMap(([rel, text]) =>
       Object.entries(rec(rec(Bun.YAML.parse(text))['services'])).map(([name, svc]) => [
         `${rel}/${name}`,
@@ -377,7 +385,7 @@ google_client_secret_file = "/s/secret"
     const example = Bun.TOML.parse(readFileSync(EXAMPLE, 'utf8')) as Rec;
     example['companions'] = [{ name: 'helper', agent: 'admin' }];
     const c = config.resolve(example, {}, { companions: [], seeded: [] });
-    const core = render.core(c).services;
+    const core = coreOf(c).services;
     expect(Object.keys(rec(at(core, 'gate', 'environment'))).sort()).toEqual([
       'AGENTLAB_CLUSTER',
       'GATE_ACCOUNTS_KEYS',
@@ -469,7 +477,7 @@ google_client_secret_file = "/s/secret"
   });
 
   test('every file renders', () => {
-    const files = render.allFiles(cfg);
+    const files = allFilesOf(cfg);
     expect(files.has('compose/agentlab-core/docker-compose.yml')).toBe(true);
     expect(files.has('compose/agentlab-agent-omar/docker-compose.yml')).toBe(true);
     expect(files.has('compose/agentlab-docket/docker-compose.yml')).toBe(true);
@@ -483,7 +491,7 @@ describe('Rendering: queues and Docket', () => {
   test('every stack has its own queue: persistent, on no network, reached by its socket', () => {
     const names = render.queues(cfg).map((q) => q.name);
     for (const n of ['hub', 'docket', 'companion-leafy']) expect(names).toContain(n);
-    for (const doc of [render.core(cfg).services['queue'], at(companionDoc(cfg, 0), 'services', 'queue')]) {
+    for (const doc of [coreOf(cfg).services['queue'], at(companionDoc(cfg, 0), 'services', 'queue')]) {
       expect(at(doc, 'network_mode')).toBe('none');
       expect(JSON.stringify(at(doc, 'command'))).toContain('appendonly');
     }
@@ -495,8 +503,8 @@ describe('Rendering: queues and Docket', () => {
   test("every queue's Valkey keeps an append-only file synced each second, so a crash loses at most a second of jobs", () => {
     const durable = (text: string): boolean => /--appendonly"?,? ?"?yes.*--appendfsync"?,? ?"?everysec/.test(text);
     const docs = [
-      render.core(cfg).services['queue'],
-      at(render.docket(cfg), 'services', 'queue'),
+      coreOf(cfg).services['queue'],
+      at(docketOf(cfg), 'services', 'queue'),
       at(companionDoc(cfg, 0), 'services', 'queue'),
     ];
     for (const doc of docs) expect(durable(JSON.stringify(at(doc, 'command')))).toBe(true);
@@ -511,21 +519,19 @@ describe('Rendering: queues and Docket', () => {
   });
 
   test('the Docket stack shares a network with the hub and joins every agent', async () => {
-    const doc = render.docket(cfg);
+    const doc = docketOf(cfg);
     expect(Object.keys(rec(at(doc, 'services', 'docket', 'networks')))).toEqual(['agentlab-docket']);
-    expect(Object.keys(rec(at(render.core(cfg).services, 'hub', 'networks')))).toContain('agentlab-docket');
+    expect(Object.keys(rec(at(coreOf(cfg).services, 'hub', 'networks')))).toContain('agentlab-docket');
     expect(at(doc, 'services', 'queue', 'network_mode')).toBe('none');
     expect([...render.stacks(cfg).keys()]).toContain(render.DOCKET_STACK);
     // the agents' networks are joined after each deploy, as the edge, gate and hub do
-    const run = spyOn(util, 'run').mockImplementation((cmd) => {
-      if (cmd[1] === 'ps') return [0, String(cmd).includes('service=docket') ? 'd1' : ''];
-      return [0, `running ${JSON.stringify({ 'agentlab-docket': {}, 'agentlab-sara': {} })}`];
+    const joined = utilWith({
+      run: fakeRun((cmd) => {
+        if (cmd[1] === 'ps') return [0, String(cmd).includes('service=docket') ? 'd1' : ''];
+        return [0, `running ${JSON.stringify({ 'agentlab-docket': {}, 'agentlab-sara': {} })}`];
+      }),
     });
-    try {
-      await deploy.connect(cfg, new Plan(true));
-    } finally {
-      run.mockRestore();
-    }
+    await Effect.runPromise(stacksOver(joined).deploy.connect(cfg, new Plan(true, joined)));
     expect(OUT.changes.map((c) => c.command)).toEqual([
       ['docker', 'network', 'connect', '--alias', 'docket', 'agentlab-omar', 'd1'],
     ]);
@@ -537,9 +543,9 @@ describe('Rendering: code from the release', () => {
   const mount = '/opt/agentlab/releases:/opt/agentlab/releases:ro';
 
   test('the gate, hub and Docket start their program from the release mounted into them, not from the image', () => {
-    const gate = rec(render.core(cfg).services['gate']);
-    const hub = rec(render.core(cfg).services['hub']);
-    const docket = rec(at(render.docket(cfg), 'services', 'docket'));
+    const gate = rec(coreOf(cfg).services['gate']);
+    const hub = rec(coreOf(cfg).services['hub']);
+    const docket = rec(at(docketOf(cfg), 'services', 'docket'));
     for (const [service, entry] of [
       [gate, 'gate'],
       [hub, 'hub'],
@@ -559,7 +565,9 @@ describe('Rendering: code from the release', () => {
   });
 
   test("a person's channels service starts from the release too, and keeps its umask", () => {
-    const service = rec(at(channels.stack(cfg, 'sara-example-com'), 'services', 'channels'));
+    const service = rec(
+      at(channels.stack(cfg, Effect.runSync(rendering.reads(cfg)), 'sara-example-com'), 'services', 'channels'),
+    );
     expect(strings(service['volumes'])).toContain(mount);
     expect(service['working_dir']).toBe('/opt/agentlab/releases/current');
     expect(strings(service['entrypoint']).at(-1)).toBe(
@@ -570,21 +578,21 @@ describe('Rendering: code from the release', () => {
 
 describe('Migration (rendering)', () => {
   test('the services stop on SIGTERM', () => {
-    const services = render.core(resolve(ONE)).services;
+    const services = coreOf(resolve(ONE)).services;
     expect(at(services, 'hub', 'init')).toBe(true);
     expect(at(services, 'gate', 'init')).toBe(true);
   });
 
   test('phone pushes and hub state on the host', () => {
-    const hub = render.core(resolve(ONE)).services['hub'];
+    const hub = coreOf(resolve(ONE)).services['hub'];
     expect(rec(at(hub, 'environment'))).not.toHaveProperty('BARK_URL');
     expect(strings(at(hub, 'volumes'))).toContain('/srv/agentlab/hub/data:/data');
-    expect(render.core(resolve(ONE))).not.toHaveProperty('volumes');
+    expect(coreOf(resolve(ONE))).not.toHaveProperty('volumes');
     const cfg = resolve(ONE, {
       hub__bark_url: 'http://host.docker.internal:7192/',
       hub__bark_public: 'http://phone:7192',
     });
-    const h = render.core(cfg).services['hub'];
+    const h = coreOf(cfg).services['hub'];
     expect(at(h, 'environment', 'BARK_URL')).toBe('http://host.docker.internal:7192');
     expect(at(h, 'environment', 'BARK_PUBLIC')).toBe('http://phone:7192');
     expect(strings(at(h, 'extra_hosts'))).toContain('host.docker.internal:host-gateway');
@@ -597,12 +605,12 @@ describe('Migration (rendering)', () => {
     const cfg = resolve(ONE, { hub__bark_port: 7192, hub__bark_public: 'http://phone:7192' });
     expect([...render.stacks(cfg).keys()].slice(0, 2)).toEqual(['agentlab-core', 'agentlab-bark']);
     expect(coolify.environmentOf('bark', null, cfg)).toBe('core');
-    const bark = rec(at(render.bark(cfg), 'services', 'bark'));
+    const bark = rec(at(barkOf(cfg), 'services', 'bark'));
     expect(bark['ports']).toEqual(['7192:8080']); // every interface: the phone registers with it directly
     expect(strings(bark['volumes'])).toContain('/srv/agentlab/bark:/data');
     expect(bark).not.toHaveProperty('entrypoint');
-    expect(at(render.core(cfg).services, 'hub', 'environment', 'BARK_URL')).toBe('http://host.docker.internal:7192');
-    expect(render.allFiles(cfg).has('compose/agentlab-bark/docker-compose.yml')).toBe(true);
+    expect(at(coreOf(cfg).services, 'hub', 'environment', 'BARK_URL')).toBe('http://host.docker.internal:7192');
+    expect(allFilesOf(cfg).has('compose/agentlab-bark/docker-compose.yml')).toBe(true);
     expect(problems(ONE, { hub__bark_port: 70000 })).toContain('[hub] bark_port: 70000 is not a port number');
   });
 
@@ -614,10 +622,10 @@ describe('Migration (rendering)', () => {
     expect(render.privateNames(cfg)).toContain('bark.example.com');
     expect(privateHosts(cfg)).not.toContain('bark.example.com');
     expect(render.publicHosts(cfg)).not.toContain('bark.example.com');
-    expect(strings(at(render.core(cfg).services, 'cloudflared', 'extra_hosts'))).toContain(
+    expect(strings(at(coreOf(cfg).services, 'cloudflared', 'extra_hosts'))).toContain(
       `bark.example.com:${render.EDGE_IP}`,
     );
-    const bark = render.bark(cfg);
+    const bark = barkOf(cfg);
     expect(at(bark, 'services', 'bark', 'ports')).toEqual(['127.0.0.1:7192:8080']);
     expect(at(bark, 'services', 'bark', 'networks')).toEqual({ 'agentlab-edge': { aliases: ['bark'] } });
     expect(at(bark, 'networks')).toEqual({ 'agentlab-edge': { external: true, name: 'agentlab-edge' } });
@@ -643,14 +651,14 @@ describe('Migration (rendering)', () => {
   });
 
   test("the hub mounts each agent's companion folder read-only, and nothing else of the agent", () => {
-    const hub = render.core(resolve(ONE)).services['hub'];
+    const hub = coreOf(resolve(ONE)).services['hub'];
     const mounts = strings(at(hub, 'volumes')).filter((v) => v.includes('/srv/agentlab/agents'));
     expect(mounts).toEqual([
       '/srv/agentlab/agents/sara/workspace/.companion:/srv/agentlab/agents/sara/workspace/.companion:ro',
       '/srv/agentlab/agents/omar/workspace/.companion:/srv/agentlab/agents/omar/workspace/.companion:ro',
     ]); // its T3 is its Accounts app's: never its home, the host agent's home or the backups the pool holds
     expect(at(hub, 'tmpfs')).toBeUndefined();
-    const pp = render.core(resolve(ONE, { storage__mode: 'per-person' })).services['hub'];
+    const pp = coreOf(resolve(ONE, { storage__mode: 'per-person' })).services['hub'];
     expect(strings(at(pp, 'volumes')).filter((v) => v.includes('/srv/agentlab/people'))).toEqual([
       '/srv/agentlab/people/sara-example-com/sara/workspace/.companion:/srv/agentlab/people/sara-example-com/sara/workspace/.companion:ro',
       '/srv/agentlab/people/sara-example-com/omar/workspace/.companion:/srv/agentlab/people/sara-example-com/omar/workspace/.companion:ro',
