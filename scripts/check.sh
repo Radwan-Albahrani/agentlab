@@ -163,6 +163,9 @@ part_tests() {
   targets=$(test_targets | tr '\n' ' ')
   # shellcheck disable=SC2064  # the name is fixed now; each part runs in a subshell of its own, so this trap is its own
   trap "docker rm -f '$run' >/dev/null 2>&1; docker volume rm '$run' >/dev/null 2>&1" EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
   docker volume create --label agentlab.check=1 "$run" >/dev/null
   docker run ${POOL[@]+"${POOL[@]}"} -d --rm --name "$run" --label agentlab.check=1 --network none -v "$run:/data" "$VALKEY_IMAGE" \
     valkey-server --port 0 --unixsocket /data/valkey.sock --unixsocketperm 777 --save '' --appendonly no >/dev/null

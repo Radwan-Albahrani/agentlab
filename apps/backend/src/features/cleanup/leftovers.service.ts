@@ -94,11 +94,18 @@ export class CleanupLeftoversService extends Context.Service<CleanupLeftoversSer
           .filter((c) => c.id && (CHECK in c.labels || RENDERED in c.labels));
         const ended = listed.filter((c) => FINISHED.has(c.state));
         if (!ended.length && !listed.some((c) => CHECK in c.labels)) return [];
-        // when each stopped (or, never started, was made)
+        const runningChecks = listed.filter((c) => CHECK in c.labels && c.state === 'running');
+        // when each stopped (or, never started or still running, was made)
         const times = new Map<string, number>();
-        if (ended.length) {
+        if (ended.length || runningChecks.length) {
           const fmt = '{{.Id}} {{.State.FinishedAt}} {{.Created}}';
-          const inspected = yield* run(['docker', 'inspect', '-f', fmt, ...ended.map((c) => c.id)]);
+          const inspected = yield* run([
+            'docker',
+            'inspect',
+            '-f',
+            fmt,
+            ...[...ended, ...runningChecks].map((c) => c.id),
+          ]);
           for (const line of inspected.out.split('\n')) {
             const [id, finished, created] = line.trim().split(' ');
             if (id) times.set(id, epoch(finished) || epoch(created));
@@ -146,8 +153,20 @@ export class CleanupLeftoversService extends Context.Service<CleanupLeftoversSer
             );
           }
         }
-        for (const c of listed.filter((x) => CHECK in x.labels && x.state === 'running')) {
-          out.push(item('container', c.name, 'skipped', "a check's, still running: only finished ones go"));
+        // a run that outlived CHECK_HOURS was killed before its trap ran; its named volume goes with the volumes rule
+        for (const c of runningChecks) {
+          const at = times.get(c.id);
+          if (at === undefined) continue; // gone meanwhile
+          const age = now - at;
+          out.push(
+            age < CHECK_HOURS * 3600
+              ? item('container', c.name, 'skipped', `a check's, running; made ${ageText(age)} ago`)
+              : yield* remove(
+                  dry,
+                  ['docker', 'rm', '-f', '-v', c.id],
+                  item('container', c.name, 'cleaned', `a check's, still running ${ageText(age)} after it was made`),
+                ),
+          );
         }
         return out;
       });
