@@ -10,7 +10,8 @@ import { HelpShown, ParseError, parse, type Args, type Command } from '@/core/ut
 import { backup } from './features/backups/index.ts';
 import { NetworkCommand, type NetworkAddress } from './features/network/command.ts';
 import { cloudflare } from './features/network/index.ts';
-import { channelops } from './features/channels/index.ts';
+import { ChannelsCommand, type ChannelOps } from './features/channels/command.ts';
+import { ChannelsLayer } from './features/channels/index.ts';
 import { CompanionsCommand, type CompanionsCommandApi } from './features/companions/command.ts';
 import { CompanionsLayer } from './features/companions/index.ts';
 import * as config from '@/core/config.ts';
@@ -24,7 +25,12 @@ import { init, install, REACH, SetupLayer, type Flags } from './features/setup/i
 import * as lock from '@/core/lock.ts';
 import { privileges } from './features/privileges/index.ts';
 import { UpdatesCommand, type UpdatesCommandApi } from './features/updates/command.ts';
-import { reload, UpdatesLayer, type UpdateOptions } from './features/updates/index.ts';
+import {
+  UpdatesLayer,
+  UpdatesReloadService,
+  type UpdateOptions,
+  type UpdatesReload,
+} from './features/updates/index.ts';
 import { secret } from './features/secrets/index.ts';
 import { StatusCommand, type StatusRun } from './features/status/command.ts';
 import { StatusLayer } from './features/status/index.ts';
@@ -76,8 +82,33 @@ const agenting = AgentsCommand.layer.pipe(
   Layer.provideMerge(core),
 );
 
+const channeling = ChannelsLayer.pipe(
+  Layer.provideMerge(ApplyLayer),
+  Layer.provideMerge(UpdatesLayer),
+  Layer.provideMerge(StacksLayer),
+  Layer.provideMerge(core),
+);
+
 let command: UpdatesCommandApi | undefined;
 let agentsCommand: Agents | undefined;
+let channelsCommand: ChannelOps | undefined;
+let reloading: UpdatesReload | undefined;
+
+// The channels command over the live core, made on first use.
+const channelOps = (): ChannelOps =>
+  (channelsCommand ??= edge.sync(
+    Effect.gen(function* making() {
+      return yield* ChannelsCommand;
+    }).pipe(Effect.provide(channeling)),
+  ));
+
+// The reload over the live core, made on first use.
+const reloads = (): UpdatesReload =>
+  (reloading ??= edge.sync(
+    Effect.gen(function* making() {
+      return yield* UpdatesReloadService;
+    }).pipe(Effect.provide(updating)),
+  ));
 
 // The agents command over the live core, made on first use.
 const agentOps = (): Agents =>
@@ -659,28 +690,40 @@ export async function dispatch(args: Args, argv: string[]): Promise<Result | und
   if (cmd === 'companion' && action === 'create') {
     return commands.createCompanion(path, need(args, 'agent'), need(args, 'name'), args.value('display_name') ?? '');
   }
-  if (cmd === 'channel' && action === 'add')
-    return channelops.add(path, need(args, 'id'), need(args, 'app'), need(args, 'owner'), args.value('label') ?? '');
-  if (cmd === 'channel' && action === 'remove') return channelops.remove(path, need(args, 'id'));
-  if (cmd === 'channel' && action === 'list') return channelops.list(path);
+  if (cmd === 'channel' && action === 'add') {
+    const added = channelOps().add(
+      path,
+      need(args, 'id'),
+      need(args, 'app'),
+      need(args, 'owner'),
+      args.value('label') ?? '',
+    );
+    return edge.promise(added);
+  }
+  if (cmd === 'channel' && action === 'remove') return edge.promise(channelOps().remove(path, need(args, 'id')));
+  if (cmd === 'channel' && action === 'list') return edge.sync(channelOps().list(path));
   if (cmd === 'channel' && action === 'attach') {
-    return channelops.attach(path, need(args, 'id'), need(args, 'companion'), {
+    const attached = channelOps().attach(path, need(args, 'id'), need(args, 'companion'), {
       name: args.value('name') ?? '',
       default: args.flag('default'),
       triggers: args.list('trigger'),
       access: args.list('access'),
     });
+    return edge.promise(attached);
   }
-  if (cmd === 'channel' && action === 'detach')
-    return channelops.detach(path, need(args, 'id'), need(args, 'companion'));
-  if (cmd === 'channel' && action === 'move') return channelops.move(path, need(args, 'id'), need(args, 'companion'));
-  if (cmd === 'channel' && action === 'rename') return channelops.rename(path, need(args, 'id'), need(args, 'label'));
-  if (cmd === 'channel' && (action === 'pause' || action === 'resume' || action === 'restart'))
-    return channelops.control(
-      path,
-      need(args, 'id'),
-      action === 'pause' ? 'PAUSE' : action === 'resume' ? 'RESUME' : 'RESTART',
-    );
+  if (cmd === 'channel' && action === 'detach') {
+    return edge.promise(channelOps().detach(path, need(args, 'id'), need(args, 'companion')));
+  }
+  if (cmd === 'channel' && action === 'move') {
+    return edge.promise(channelOps().move(path, need(args, 'id'), need(args, 'companion')));
+  }
+  if (cmd === 'channel' && action === 'rename') {
+    return edge.promise(channelOps().rename(path, need(args, 'id'), need(args, 'label')));
+  }
+  if (cmd === 'channel' && (action === 'pause' || action === 'resume' || action === 'restart')) {
+    const event = action === 'pause' ? 'PAUSE' : action === 'resume' ? 'RESUME' : 'RESTART';
+    return edge.promise(channelOps().control(path, need(args, 'id'), event));
+  }
   if (cmd === 'companion') {
     const name = need(args, 'name');
     const agent = need(args, 'agent');
@@ -739,7 +782,7 @@ export async function dispatch(args: Args, argv: string[]): Promise<Result | und
       ...(await apply.apply(cfg, path, dry, args.value('stack'), args.flag('build'), null, args.flag('force'))),
     };
   }
-  if (cmd === 'reload') return { ...(await reload.reload(cfg, new Plan(dry))) };
+  if (cmd === 'reload') return { ...(await edge.promise(reloads().reload(cfg, new Plan(dry)))) };
   if (cmd === 'secret' && action === 'set') return secret.setSecret(cfg, need(args, 'name'));
   if (cmd === 'secret') {
     const rows = secret.listing(cfg);

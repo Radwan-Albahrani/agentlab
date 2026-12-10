@@ -1,20 +1,15 @@
 // `agentctl update` and the reload of the services onto a new release. The update command (command.ts) runs the parts
 // the services here do; main.ts imports it by path (apply imports this index, so the index cannot import the command).
-import { Effect, Layer } from 'effect';
-import { Config, type Cluster } from '@/core/config.ts';
-import { Steps } from '@/core/steps.ts';
-import { Treehash } from '@/core/treehash.ts';
-import { Util, type Plan } from '@/core/util.ts';
+import { Layer } from 'effect';
+import type { Cluster } from '@/core/config.ts';
+import { Util } from '@/core/util.ts';
 import { edge } from '@/core/utils/edge.ts';
-import { Verified } from '@/core/verified.ts';
-import { StacksLayer } from '@/features/stacks/index.ts';
 import { UpdatesAgentreloadService } from './agentreload.service.ts';
 import { UpdatesCodekeyService } from './codekey.service.ts';
 import { UpdatesOverlayService } from './overlay.service.ts';
-import { UpdatesReloadService, type UpdatesReload } from './reload.service.ts';
+import { UpdatesReloadService } from './reload.service.ts';
 import { UpdatesRolloutService } from './rollout.service.ts';
 import { UpdatesSafeupdateService } from './safeupdate.service.ts';
-import type { Reloaded } from './utils/reload.ts';
 import { statePath, type UpdateRecord } from './utils/update.ts';
 
 // The services of the update; needs the core and the stacks.
@@ -37,32 +32,7 @@ export type { Change } from './utils/rollout.ts';
 export type { AgentStep, OnBusy, Outcome, UpdateOptions, UpdateRecord, Waited } from './utils/update.ts';
 
 // for the code that is not on Effect yet (deleted with its last caller)
-const live = UpdatesLayer.pipe(
-  Layer.provideMerge(StacksLayer),
-  Layer.provideMerge(
-    Layer.mergeAll(Steps.layer, Verified.layer, Treehash.layer, Config.layer).pipe(Layer.provideMerge(Util.layer)),
-  ),
-);
-
-let built: UpdatesReload | undefined;
-
-// The reload over the live core, made on first use.
-const reloading = (): UpdatesReload => {
-  built ??= edge.sync(
-    Effect.gen(function* making() {
-      return yield* UpdatesReloadService;
-    }).pipe(Effect.provide(live)),
-  );
-  return built;
-};
-
 const util = Util.make();
-
-export const reload = {
-  reload: (cfg: Cluster, plan: Plan): Promise<Reloaded> => edge.promise(reloading().reload(cfg, plan)),
-  currentRelease: (link?: string): Promise<{ dir: string; name: string } | null> =>
-    edge.promise(reloading().currentRelease(link)),
-};
 
 export const update = {
   // state/update.json: the last update's outcome
