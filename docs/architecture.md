@@ -406,7 +406,7 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   agent's user with a shell). The agent's other connectors are direct tools in every chat, which T3 can't hide per
   chat, so a companion's `connectors` are said in its prompt only.
 - **A companion fetches a file it found, never one it was not called for.** An outbox item `{"type": "fetch", "file":
-  "<id or link>"}` (`features/outbox/utils/fetch.ts`) saves a file the agent saw in a search or history result into
+"<id or link>"}` (`features/outbox/utils/fetch.ts`) saves a file the agent saw in a search or history result into
   its own outbox folder and answers in `fetched.json` (fetched with its name, or refused with the reason). Only a task the
   owner started may fetch; the chat app reads it with the owner's own token (Slack `files:read` user scope, `fetchRef`)
   and only when the owner is in a conversation it was shared in, under 50 MB; the other apps refuse in words. Nothing
@@ -746,7 +746,10 @@ apps/
              docs/. A target's glue (its server, wiring and layers) is in src/entry/<target>/; the first-start
              migrations of the Python era are in src/core/migrate/. scripts/arch-check.ts fails on any violation
   agentctl  local   the two CLIs: src/features/<f>/ (a command is the feature's command.ts, which only main.ts and other
-                    commands import), src/core (and src/core/utils), main.ts
+                    commands import; every service is `make(util, ...)` over the core's Util, so a test hands it a fake
+                    one), src/core (the Util, Lock, Config, Steps, Verified and Treehash services; no plain function
+                    wraps one) and src/core/utils, main.ts (runs the command as an Effect over the services; its seam
+                    takes a fake Util, Lock and services)
 tests/
   <app or package>/<feature>/{unit,integration,e2e,fixtures}, backend/support/<target>, support (the harness), arch (the scripts')
 ```
@@ -772,7 +775,7 @@ tests/
   `apps/` and `packages/`, with no exception list: `scripts/lint/known-breaks.json` stays empty and `boundaries` fails on an entry.
   `scripts/arch-check.ts` measures the move to the target layout (apps `web`, `backend`, `agentctl` and `local`; every
   backend feature once, on Effect services, with one entry per deploy target): it prints every violation by app and
-  feature and fails when the total is above `scripts/arch-check.count`, which only goes down. Besides the layout, the
+  feature and fails on any violation (there is no count file and no allowance). Besides the layout, the
   imports and `console`, it counts four rules for "Effect everywhere" (`scripts/arch-effect.ts`): `effect-io` (I/O
   outside an Effect: sqlite, fs writes, fetch, spawn, BullMQ, sockets, timers; pure functions are fine),
   `effect-feature` (a service in every feature, each role file one `Context.Service` class with a static layer, a

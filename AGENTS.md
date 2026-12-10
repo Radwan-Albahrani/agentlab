@@ -11,6 +11,14 @@ The web app has its own notes in `apps/web/AGENTS.md`. How to contribute, the ch
   `#backend/src/...` (and `#agentctl`, `#local`), `#tests/...`, `#packages/...`, `#scripts/...`; the web tests use
   `@/` for the web app. `scripts/arch-check.ts` fails a `../` import (`relative-import`).
 
+## Where things go
+
+- A service takes what it needs as arguments (`Service.make(util, other)`); the app's Util, Lock and Config are never
+  reached through a plain function or a module-level instance. A test builds the service over a fake Util
+  (`tests/agentctl/support`) or runs `main(argv, { util, lock, services })`.
+- `tests/support/guard.ts` fails a test file that runs a host program (systemctl, systemd-run, journalctl, docker, wsl,
+  powershell.exe) or reads the real `/etc/agentlab/cluster.toml`: fake them.
+
 ## Checks
 
 - `git push` runs the `pre-push` hook of `lefthook.yml`, which checks format, lint and types over what the push changes

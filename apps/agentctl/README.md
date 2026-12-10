@@ -64,7 +64,9 @@ features, and no index exports them), which use the features in `src/features/<f
 `agents`, `backups`, `deps`, `secrets`,
 `network`, `setup`, `host-agent`, `companions`, `safeguards`, `code-index`). A feature's modules are in its `utils/`, and
 another feature is reached only through its `index.ts`; the features' graph has no cycles (stacks is the lowest).
-What every feature uses is in `src/core` (`config`, `util`, `steps`, `lock`, ...) and its pure helpers in
+What every feature uses is in `src/core`: `Util` (`util.ts`: running commands, files, the clock), `Lock`, `Config`,
+`Steps`, `Verified` and `Treehash` are services, built with `make(util)` and handed to the features, never called as
+plain functions (a test builds them over a fake Util, as `tests/agentctl/support` does). Its pure helpers are in
 `src/core/utils` (`look`, `args`, `tomledit`, `yaml`, ...). The modules
 below keep their names.
 
