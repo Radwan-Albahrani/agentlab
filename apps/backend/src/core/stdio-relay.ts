@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { CHANNELS_RELAY_URL, KEY_FILE, RELAY_URL, THREAD_HEADER, UNREACHABLE } from '@agentlab/core/mcp';
+import { writeOut } from '@agentlab/platform/io/stdio';
 import { errorText } from '@agentlab/platform/utils/text';
 import { Context, Effect, Layer } from 'effect';
 
@@ -85,7 +86,7 @@ export class StdioRelay extends Context.Service<StdioRelay, StdioRelayApi>()('ag
       main: (to = DOCKET, wiring = {}) =>
         Effect.promise(async () => {
           const input = wiring.input ?? Bun.stdin.stream();
-          const write = wiring.write ?? ((l: string) => process.stdout.write(l));
+          const write = wiring.write ?? writeOut;
           const thread = wiring.thread ?? (process.env['T3CODE_THREAD_ID'] ?? '').trim();
           const send = wiring.send ?? ((line: string, id: string) => Effect.runPromise(relay(line, id, to)));
           const decoder = new TextDecoder();

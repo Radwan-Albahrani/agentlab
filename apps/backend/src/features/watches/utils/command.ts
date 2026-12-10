@@ -5,6 +5,7 @@
 import { CallError, type Client } from '@agentlab/core';
 import { watchOver, type ActInput, type watchOwner, type Verdict, type WatchView } from '@agentlab/core/watch';
 import { prRef } from '@agentlab/core/pull-rules';
+import { minutesAgo } from '@agentlab/core/text-rules';
 
 export type WatchCalls = Pick<Client<typeof watchOwner>, 'list' | 'start' | 'act'>;
 
@@ -24,7 +25,7 @@ export function hoursOf(word: string | undefined): number | undefined {
 
 const VERDICT: Record<Verdict, string> = { verified: 'verified', partly: 'partly verified', failed: 'didn’t work' };
 
-const ago = (s: number, now: number) => `${Math.max(0, Math.round((now - s) / 60))} min ago`;
+const ago = (s: number, now: number) => minutesAgo(now - s);
 
 export function line(w: WatchView, now: number): string {
   const need = w.need ? ` (${w.need.kind.replace('_', ' ')}${w.need.server ? `: ${w.need.server}` : ''})` : '';

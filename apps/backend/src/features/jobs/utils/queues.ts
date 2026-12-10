@@ -18,7 +18,7 @@ import {
   type JobsApi,
 } from '@agentlab/platform/queue';
 import type { ConnectionOptions, Queue, Worker } from 'bullmq';
-import { createHash } from 'node:crypto';
+import { sha256Hex } from '@agentlab/platform/utils/hash';
 import { Effect } from 'effect';
 import { z } from 'zod';
 import { HubAsk, type AskBox } from '@/features/companions/index.ts';
@@ -97,7 +97,7 @@ export function whoseData(queue: string, data: unknown): Whose {
 }
 
 export function holdId(companion: string, decision: string): string {
-  return `hold-${companion}-${createHash('sha256').update(decision).digest('hex').slice(0, 24)}`;
+  return `hold-${companion}-${sha256Hex(decision, 24)}`;
 }
 
 export class Queues implements Background {

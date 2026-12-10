@@ -7,6 +7,7 @@
 import { lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { rm } from '@agentlab/platform/files/fs';
+import { writeErr } from '@agentlab/platform/io/stdio';
 import { Context, Effect, Layer } from 'effect';
 import { ToolboxFailed } from './errors.ts';
 import { SKIP, worktreePaths, type Done, type Options } from './utils/worktree.ts';
@@ -15,7 +16,7 @@ const defaults = (): Options => ({
   git: process.env['AGENT_REAL_GIT'] || '/usr/local/bin/git',
   clone: ['cp', '-a', '--reflink=always'],
   cwd: process.cwd(),
-  err: (t) => process.stderr.write(t),
+  err: writeErr,
 });
 
 export class ToolboxWorktreeService extends Context.Service<

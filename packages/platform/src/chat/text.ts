@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { extname } from 'node:path';
 import { EMOJI } from '@agentlab/core/emoji';
 
@@ -143,6 +144,32 @@ export function cap(m: Map<string, unknown>, limit: number): void {
     if (m.size <= limit) break;
     m.delete(k);
   }
+}
+
+// A button's data: 'action|value' when `fits` accepts it, else '#id' for the (action, value) kept in `values` (the
+// oldest dropped past `max`, `dirty` told so the store saves them).
+export function buttonData(
+  values: Map<string, [string, string]>,
+  dirty: Set<string>,
+  max: number,
+  action: string,
+  value: string,
+  fits: (raw: string) => boolean,
+): string {
+  const raw = `${action}|${value}`;
+  if (fits(raw) && !raw.startsWith('#')) return raw;
+  const key = `#${createHash('sha256').update(raw).digest('base64url').slice(0, 11)}`;
+  values.delete(key);
+  values.set(key, [action, value]);
+  cap(values, max);
+  dirty.add('values');
+  return key;
+}
+
+// `kept` (the head of a longer text) cut at its last line break, at or after `from`, and `tail` put after it.
+export function cutAtLine(kept: string, from: number, tail: string): string {
+  const cut = kept.lastIndexOf('\n');
+  return `${cut >= from ? kept.slice(0, cut) : kept}${tail}`;
 }
 
 // fname, or fname_2, fname_3... when this name is taken (files must not overwrite each other); the name is then taken.

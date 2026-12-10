@@ -2,7 +2,7 @@
 // One promise, whatever the account's own rules say: agentlab's people reach agentlab's names, an Allow ahead of every
 // other rule (Gateway stops at the first match). agentlab never changes the account's rules, it only moves them down
 // when there's no room ahead of them. This module plans the rules; cloudflare.ts reads and writes them.
-import { createHash } from 'node:crypto';
+import { sha256Hex } from '@agentlab/platform/utils/hash';
 import { privateNetwork, type Cluster } from '@/core/config.ts';
 import { render } from '@/features/stacks/index.ts';
 import type { Json } from '@/core/util.ts';
@@ -75,7 +75,7 @@ function pyString(v: unknown): string {
 
 // The rule spec's hash, stamped into its description: a rule whose stamp differs is updated.
 export function stamp(spec: RuleSpec): string {
-  return createHash('sha256').update(sortedJson(spec)).digest('hex').slice(0, 12);
+  return sha256Hex(sortedJson(spec), 12);
 }
 
 export { sortedJson };

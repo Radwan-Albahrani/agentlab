@@ -4,6 +4,7 @@ import { CallError, type Call, type Input, type Output } from '@agentlab/core';
 import { KEY_HEADER } from '@agentlab/core/accounts';
 import { runtime } from '@agentlab/core/runtime';
 import { answer, curl } from '@agentlab/platform/rpc/curl';
+import { sha256Hex } from '@agentlab/platform/utils/hash';
 import { Context, Effect, Layer } from 'effect';
 import type { Fails } from '@/core/utils/calling.ts';
 import { readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -22,7 +23,6 @@ import {
   composeImages,
   DEPLOYED,
   deployedThisRun,
-  digest,
   GONE,
   isUp,
   LABEL,
@@ -168,7 +168,7 @@ export class StacksDeployService extends Context.Service<StacksDeployService, St
 
     const markDeployed = (cfg: Cluster, stack: string, text: string): Effect.Effect<void> =>
       Effect.sync(() => {
-        writeFileSync(marker(cfg, stack), digest(text));
+        writeFileSync(marker(cfg, stack), sha256Hex(text));
       });
 
     const ensureNetworks = (cfg: Cluster, plan: Plan): Effect.Effect<void, Fails> =>

@@ -3,6 +3,7 @@ import { hubAddress } from '@agentlab/platform/cluster';
 import { KEYS_DIR as ACCOUNTS_KEYS } from '@agentlab/core/accounts';
 import { RELAY_PATH_PATTERN } from '@agentlab/core/local-rules';
 import { createHash } from 'node:crypto';
+import { sha256Hex } from '@agentlab/platform/utils/hash';
 import {
   agentIp,
   HOST_AGENT_ADDRESS,
@@ -599,7 +600,7 @@ export function files(cfg: Cluster, reads: Reads, a: AgentCfg): Doc {
 
 // File Browser reads config.yaml only at start, so its hash goes on the service: a changed config redeploys it.
 export function filesConfigHash(text: string): string {
-  return createHash('sha256').update(text).digest('hex').slice(0, 16);
+  return sha256Hex(text, 16);
 }
 
 // config.yaml for every agent's File Browser. The home is browsable but never indexed: it holds the agent's nested
@@ -1015,7 +1016,7 @@ export const RENDERED_LABEL = 'agentlab.rendered';
 
 // Label every service with the stack's render digest, so a deploy can tell its own containers.
 export function stamped(doc: Doc): Doc {
-  const digest = createHash('sha256').update(dump(doc, '')).digest('hex').slice(0, 16);
+  const digest = sha256Hex(dump(doc, ''), 16);
   const services = doc['services'];
   if (typeof services === 'object' && services !== null) {
     for (const svc of Object.values(services as Record<string, Doc>)) {
