@@ -116,12 +116,15 @@ const styles = stylex.create({
   // take no room, so what the row shows sits flush against its menu
   offer: {
     display: 'flex',
-    overflow: {
-      default: 'hidden',
-      ':focus-within': 'visible',
-      [stylex.when.ancestor(':hover')]: 'visible',
-      [stylex.when.ancestor(':focus-within')]: 'visible',
-      [media.coarse]: 'visible',
+    // the unseen button grows leftward, never past the row's edge
+    justifyContent: 'flex-end',
+    // clipped, not overflow:hidden, so the unseen button stays a real control for the keys
+    clipPath: {
+      default: 'inset(0 100% 0 0)',
+      ':focus-within': 'none',
+      [stylex.when.ancestor(':hover')]: 'none',
+      [stylex.when.ancestor(':focus-within')]: 'none',
+      [media.coarse]: 'none',
     },
     maxWidth: {
       default: 0,
