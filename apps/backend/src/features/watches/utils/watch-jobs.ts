@@ -5,7 +5,7 @@ import type { ConnectionOptions, Job, Queue, Worker } from 'bullmq';
 import { DelayedError } from 'bullmq';
 import { add, defineJob, handle, workerOf, type JobDef } from '@agentlab/platform/queue';
 import { z } from 'zod';
-import type { Ctx } from '../../../entry/accounts/ctx.ts';
+import type { Ctx } from '@/core/agent-ctx.ts';
 import * as engine from './engine.ts';
 
 export const WATCH = engine.WATCH;

@@ -2,7 +2,7 @@
 // it does not allow throws), is saved with its context, and what a person did is logged on the watch with who.
 import { partsOf } from '@agentlab/platform/auth/approval';
 import type { NoticeButton, NoticeKind } from '@agentlab/core/watch';
-import type { Ctx } from '../../../entry/accounts/ctx.ts';
+import type { Ctx } from '@/core/agent-ctx.ts';
 import type { WatchFiles } from '@/features/watches/folder.service.ts';
 import type { CheckRow, ClaimRow, HitRow, WatchRow, WatchStore } from '@/features/watches/repository.ts';
 import { signedApproval } from './approval.ts';

@@ -10,3 +10,8 @@ export class WatchStepFailed extends Schema.TaggedError<WatchStepFailed>()('Watc
 export class WatchCommandFailed extends Schema.TaggedError<WatchCommandFailed>()('WatchCommandFailed', {
   message: Schema.String,
 }) {}
+
+// T3 reports no model to put a watch's chat on.
+export class WatchModelMissing extends Schema.TaggedError<WatchModelMissing>()('WatchModelMissing', {
+  message: Schema.String,
+}) {}

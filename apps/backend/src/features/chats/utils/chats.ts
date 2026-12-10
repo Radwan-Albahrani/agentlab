@@ -3,7 +3,7 @@
 import type { Tier } from '@agentlab/core/models';
 import type { ChatRuns, Model, Tree, Turn } from '@agentlab/t3';
 import { Effect } from 'effect';
-import type { Ctx } from '@/entry/accounts/ctx.ts';
+import type { Ctx } from '@/core/agent-ctx.ts';
 
 export type { ChatRuns, Tree, Turn };
 export type Sent = { ok: true } | { ok: false; why: string };

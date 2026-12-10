@@ -42,6 +42,7 @@ export { ChatsRuntimeController };
 export { ChatsBridgeController };
 export { ChatsBridgeService };
 export { ChatsTriageService };
+export { ChatsJobs } from './jobs.ts';
 export { cancelledRuns } from './utils/activity.ts';
 export {
   ChatsActivityHost,
@@ -54,6 +55,7 @@ export {
 export { type BridgeDeps } from './utils/bridge.ts';
 export { useCompanions } from './utils/companions.ts';
 export { answerOf } from './utils/answer.ts';
+export { release } from './utils/defs.ts';
 export { HEADLESS } from './utils/triage.ts';
 export * as bridgeClient from './utils/bridge-client.ts';
 export { realChats, type Chats, type ChatRuns, type Sent, type Tree, type Turn } from './utils/chats.ts';

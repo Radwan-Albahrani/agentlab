@@ -9,7 +9,7 @@ import { deriveHandle, HANDLE, HANDLE_RULE, HEX_COLOR, localHandle, TOOLS, Tool 
 import { COMPANION_NAME } from '@agentlab/core/names';
 import { CompanionInvalid } from '@/features/companions/errors.ts';
 import { MODELS, type Companion, type CompanionInput } from '@agentlab/core/accounts';
-import type { Ctx } from '@/entry/accounts/ctx.ts';
+import type { Ctx } from '@/core/agent-ctx.ts';
 import { readSettings, writeSetting } from '@/features/agent-settings/index.ts';
 import { NAME as CONNECTOR } from '@/features/connectors/index.ts';
 import { readJsonLoose } from '@agentlab/platform/files';

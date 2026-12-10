@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import * as codeindex from '#backend/src/features/code-index/utils/codeindex.ts';
 import * as codemode from '#backend/src/features/connectors/utils/codemode.ts';
-import { agentEnv } from '#backend/src/entry/accounts/env.ts';
+import { agentEnv } from '#backend/src/core/utils/agent-env.ts';
 import { act } from '#backend/src/features/sign-ins/utils/actions.ts';
 import { page } from '#backend/src/features/sign-ins/utils/page.ts';
 import { SignIns } from '#backend/src/features/sign-ins/utils/signin.ts';

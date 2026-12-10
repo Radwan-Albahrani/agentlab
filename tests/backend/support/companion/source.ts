@@ -61,8 +61,11 @@ const CHATS_OTHER = [
 // The watches feature's files for the agent's Accounts and its `watch` command: the companion only has the `watch <PR>`
 // chat command (utils/chat-command.ts).
 const WATCHES_OTHER = [
+  'chats.client.ts',
   'cli.ts',
   'folder.service.ts',
+  'host.service.ts',
+  'jobs.ts',
   'mcp.client.ts',
   'owner.client.ts',
   'controller.ts',
@@ -79,7 +82,6 @@ const WATCHES_OTHER = [
   'utils/claims.ts',
   'utils/command.ts',
   'utils/engine.ts',
-  'utils/host.ts',
   'utils/mcp-pool.ts',
   'utils/prompts.ts',
   'utils/read.ts',

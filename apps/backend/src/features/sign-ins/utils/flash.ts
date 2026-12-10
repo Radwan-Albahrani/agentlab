@@ -1,5 +1,5 @@
 // The one-shot message shown atop the Accounts page (set by a background step, taken by the next page load).
-import type { Ctx } from '@/entry/accounts/ctx.ts';
+import type { Ctx } from '@/core/agent-ctx.ts';
 import { fileText, removeTree, writeText } from '@/core/files.ts';
 
 export function flash(ctx: Ctx, message: string): void {

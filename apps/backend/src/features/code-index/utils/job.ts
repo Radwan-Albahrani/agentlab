@@ -18,7 +18,7 @@ import { epoch } from '@agentlab/t3/db';
 import { projectsEnded } from '@agentlab/t3/db/chats';
 import { z } from 'zod';
 import { cacheDir, configure, on, problem, PROGRAM, projectName, version } from './codeindex.ts';
-import type { Ctx } from '@/entry/accounts/ctx.ts';
+import type { Ctx } from '@/core/agent-ctx.ts';
 import { readJsonLoose } from '@agentlab/platform/files';
 import { fileText, folderNames, pathExists, removeTree, writeText } from '@/core/files.ts';
 import { codeIndex, codeIndexNightly } from './defs.ts';

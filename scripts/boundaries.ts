@@ -222,7 +222,7 @@ function t3Problems(root: string, list: Member[]): string[] {
   const graph = importGraph(root);
   const problems: string[] = [];
   for (const f of readdirSync(entries, { recursive: true, encoding: 'utf8' })) {
-    if (!f.endsWith('.ts') || f === 'accounts.ts' || f.startsWith('accounts/')) continue; // the accounts entry's own files
+    if (!f.endsWith('.ts') || f === 'accounts.ts') continue; // the accounts entry's own file
     const entry = `apps/backend/src/entry/${f}`;
     const reached = graph.reach([entry]).find((r) => r.startsWith(`${t3.dir}/`));
     if (reached) problems.push(`${entry}: reaches ${reached}; only the accounts entry reaches @agentlab/t3`);

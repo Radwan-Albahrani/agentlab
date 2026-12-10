@@ -52,6 +52,12 @@ export function loadedOf(row: RunRecord): Loaded {
   return { dispatch: row.dispatch as Dispatch, snapshot: restore(saved), facts };
 }
 
+// The run's issue, for people reading its jobs ('' for a run that is not there).
+export function cardOf(row: RunRecord | undefined): { card: string; cardUrl: string } {
+  const issue = row && loadedOf(row).dispatch.issue;
+  return { card: issue?.identifier ?? '', cardUrl: issue?.url ?? '' };
+}
+
 // The run as runs.db has it now (undefined: no such run).
 export function load(runId: string): Effect.Effect<Loaded | undefined, never, RunsRepository> {
   return Effect.gen(function* load() {

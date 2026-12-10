@@ -5,7 +5,7 @@ import { Effect } from 'effect';
 import type { z } from 'zod';
 import type { Device, accounts } from '@agentlab/core/accounts';
 import { isHostName } from '@agentlab/core/names';
-import type { Ctx } from '@/entry/accounts/ctx.ts';
+import type { Ctx } from '@/core/agent-ctx.ts';
 import { published } from '@/features/agent-settings/index.ts';
 
 const t3 = <A, E>(work: Effect.Effect<A, E>): Promise<A> => Effect.runPromise(work);

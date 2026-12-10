@@ -6,7 +6,7 @@ import { Context, Effect, Layer } from 'effect';
 import { WatchStepFailed } from './errors.ts';
 import { WatchesRepository, type WaitingNotice } from './repository.ts';
 import { act, asksOf, connectorList, start, startMany, type StartIn, type StartManyIn } from './utils/engine.ts';
-import { WatchHost } from './utils/host.ts';
+import { WatchesHostService } from './host.service.ts';
 import { groupOf, shownView } from './utils/view.ts';
 import { watchOver } from './watch.machine.ts';
 
@@ -37,7 +37,7 @@ export class WatchesService extends Context.Service<
   }
 >()('agentlab/watches/WatchesService', {
   make: Effect.gen(function* make() {
-    const d = yield* WatchHost;
+    const d = yield* WatchesHostService;
     const repo = yield* WatchesRepository;
     return {
       list: Effect.gen(function* list() {

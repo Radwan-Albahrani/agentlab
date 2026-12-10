@@ -14,7 +14,7 @@ import { useContracts } from '@agentlab/platform/rpc/fastify';
 import { watches, watchHits } from '#tests/support/accounts/tables.ts';
 import { MIGRATIONS, openDatabase, type Db } from '#backend/src/core/database.ts';
 import { testCtx } from '#tests/support/accounts/agent.ts';
-import { watchesOf, watchPartsOf } from '#backend/src/entry/accounts/layers.ts';
+import { watchesOf, watchPartsOf } from '#tests/support/accounts/layers.ts';
 import type { WatchDeps } from '#backend/src/features/watches/utils/engine.ts';
 import { freshFix, moveFix, type FixContext, type FixEvent } from '#backend/src/features/watches/fix.machine.ts';
 import { planSeen } from '#backend/src/features/watches/utils/spec.ts';

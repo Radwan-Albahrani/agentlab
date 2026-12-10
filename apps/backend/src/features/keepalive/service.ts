@@ -2,6 +2,8 @@
 import type { Queue } from 'bullmq';
 import { Context, Effect, Layer } from 'effect';
 import type { KeepaliveView } from '@agentlab/core/keepalive';
+import { AgentQueue } from '@/core/queue.ts';
+import { KeepaliveDepsService } from './deps.service.ts';
 import { reconcile, view, type Deps } from './utils/keepalive.ts';
 
 export class KeepaliveService extends Context.Service<
@@ -31,7 +33,10 @@ export class KeepaliveService extends Context.Service<
     };
   }
 
-  static layer(deps: Deps, queue: Queue): Layer.Layer<KeepaliveService> {
-    return Layer.succeed(this, this.make(deps, queue));
-  }
+  static readonly layer = Layer.effect(
+    this,
+    Effect.gen(function* layer() {
+      return KeepaliveService.make(yield* KeepaliveDepsService, yield* AgentQueue);
+    }),
+  ).pipe(Layer.provide(KeepaliveDepsService.layer));
 }

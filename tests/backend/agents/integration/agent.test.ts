@@ -6,10 +6,13 @@ import { accounts } from '@agentlab/core/accounts';
 import { bridge, health } from '@agentlab/core/bridge';
 import { jobs } from '@agentlab/core/jobs';
 import { connection } from '@agentlab/platform/queue';
-import { agentOf, docketHandlers, type Agent } from '#backend/src/entry/accounts/agent.ts';
-import { server } from '#backend/src/entry/accounts/server.ts';
+import { Effect, Exit, Layer, Scope } from 'effect';
 import { MIGRATIONS, openDatabase } from '#backend/src/core/database.ts';
-import { testCtx } from '#tests/support/accounts/agent.ts';
+import { Shutdown } from '#backend/src/core/stopping.ts';
+import { accountsApp, accountsLayer, queuesOf } from '#backend/src/entry/accounts.ts';
+import { AgentLinkAgentClient } from '#backend/src/features/agent-link/index.ts';
+import { WatchesJobs } from '#backend/src/features/watches/index.ts';
+import { testCtx, type TestCtx } from '#tests/support/accounts/agent.ts';
 
 const socket = process.env['AGENTLAB_TEST_QUEUE'];
 const closers: (() => Promise<void> | void)[] = [];
@@ -18,39 +21,52 @@ afterAll(async () => {
   for (const close of closers.toReversed()) await close();
 });
 
-function agent(): Agent {
-  const ctx = testCtx(); // owned by sara@example.com
+// The Accounts app's services on a real Valkey, with the routes they serve and the Docket link's handlers.
+async function agent(ctx: TestCtx = testCtx()) {
+  // owned by sara@example.com
   const { db, close } = openDatabase(join(ctx.paths.state, 'runs.db'), MIGRATIONS.accounts);
-  const a = agentOf(ctx, db, connection(socket));
+  const queues = queuesOf(connection(socket));
+  const scope = Scope.makeUnsafe();
+  const services = await Effect.runPromise(Layer.buildWithScope(accountsLayer(ctx, db, queues), scope));
+  const built = Effect.gen(function* built() {
+    return {
+      app: yield* accountsApp(queues),
+      link: (yield* AgentLinkAgentClient).link,
+      shutdown: yield* Shutdown,
+      watches: yield* WatchesJobs,
+    };
+  });
+  const { app, link, shutdown, watches } = await Effect.runPromise(built.pipe(Effect.provideContext(services)));
   closers.push(
     close,
-    () => a.agentQueue.close(),
-    () => a.docketQueue.close(),
-    () => a.indexQueue.close(),
-    () => a.watchQueue.close(),
-    () => a.lookQueue.close(),
-    () => a.watch.mcp.close(),
+    () => queues.agent.close(),
+    () => queues.docket.close(),
+    () => queues.index.close(),
+    () => queues.watch.close(),
+    () => queues.look.close(),
+    () => Effect.runPromise(watches.closing),
     () => {
-      a.stop();
+      shutdown.stop();
     },
+    () => Effect.runPromise(Scope.close(scope, Exit.void)),
+    () => app.close(),
   );
-  return a;
+  return { ctx, app, link, queues };
 }
 
 // The hub's and the gate's key, which no companion has.
 const OWNER = { 'x-accounts-key': 'hub-key' };
 
-function keyed(a: Agent): Agent {
-  mkdirSync(a.ctx.paths.bridgeKeys, { recursive: true });
-  writeFileSync(a.ctx.paths.accountsKey, 'hub-key\n');
-  writeFileSync(join(a.ctx.paths.bridgeKeys, 'leafy.key'), 'leafy-key\n');
-  return a;
+function keyed(ctx: TestCtx): TestCtx {
+  mkdirSync(ctx.paths.bridgeKeys, { recursive: true });
+  writeFileSync(ctx.paths.accountsKey, 'hub-key\n');
+  writeFileSync(join(ctx.paths.bridgeKeys, 'leafy.key'), 'leafy-key\n');
+  return ctx;
 }
 
 describe.skipIf(!socket)('the Accounts app', () => {
   test('a sign-in or connector named like an object property is no sign-in', async () => {
-    const app = await server(keyed(agent()));
-    closers.push(() => app.close());
+    const { app } = await agent(keyed(testCtx()));
     for (const p of ['toString', 'constructor', 'mcp-constructor', 'mcp-__proto__']) {
       const res = await app.inject({ method: 'GET', url: `/api/state?p=${p}`, headers: OWNER });
       expect(res.statusCode).toBe(404);
@@ -68,8 +84,7 @@ describe.skipIf(!socket)('the Accounts app', () => {
   });
 
   test("every owner route needs the hub's key, pairing and sessions too; a companion's key opens none", async () => {
-    const app = await server(keyed(agent()));
-    closers.push(() => app.close());
+    const { app } = await agent(keyed(testCtx()));
     const remoteAddress = '10.207.1.7'; // a companion on the agent's network
     const leafy = { 'x-agent-key': 'leafy-key' };
     const wrong = [{}, { 'x-accounts-key': 'leafy-key' }, { 'x-accounts-key': '' }, { 'x-agent-key': 'hub-key' }];
@@ -103,8 +118,8 @@ describe.skipIf(!socket)('the Accounts app', () => {
   });
 
   test("a mention someone other than the agent's owner wrote never starts its companions", async () => {
-    const a = agent();
-    const handlers = docketHandlers(a);
+    const { link, queues } = await agent();
+    const handlers = link.handlers;
     const input = {
       mentionId: 'm1',
       companion: 'maya',
@@ -124,7 +139,7 @@ describe.skipIf(!socket)('the Accounts app', () => {
         byName: 'Omar',
       },
     };
-    expect(handlers.runMention(input)).rejects.toMatchObject({ status: 403 });
-    expect(await a.docketQueue.getJob('mention-m1')).toBeUndefined();
+    expect(handlers?.runMention(input)).rejects.toMatchObject({ status: 403 });
+    expect(await queues.docket.getJob('mention-m1')).toBeUndefined();
   });
 });

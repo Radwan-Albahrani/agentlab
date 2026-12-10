@@ -17,7 +17,7 @@ import type { Queue } from 'bullmq';
 import { connection, handle, obliterateAll, queueOf, workerOf } from '@agentlab/platform/queue';
 import * as codeindex from '#backend/src/features/code-index/utils/codeindex.ts';
 import * as job from '#backend/src/features/code-index/utils/job.ts';
-import type { Ctx } from '#backend/src/entry/accounts/ctx.ts';
+import type { Ctx } from '#backend/src/core/agent-ctx.ts';
 import { CODE_INDEX, codeIndex, CodeIndexJobs } from '#backend/src/features/code-index/jobs.ts';
 import { realShell } from '#backend/src/core/shell.ts';
 import { testCtx, until } from '#tests/support/accounts/agent.ts';

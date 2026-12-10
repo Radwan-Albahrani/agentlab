@@ -34,7 +34,7 @@ import type { ModelSettings } from '@agentlab/core/models';
 import { capitalize, slugify } from '@agentlab/core/text-rules';
 import type { Models } from '@agentlab/platform/review/brief';
 import type { Plan, Ask as Rung } from '@agentlab/platform/review/triage';
-import type { Ctx } from '@/entry/accounts/ctx.ts';
+import type { Ctx } from '@/core/agent-ctx.ts';
 import type { Db } from '@/core/database.ts';
 import type { Services } from '@/features/runs/utils/services.ts';
 import type { ToDocket } from '@/features/agent-link/index.ts';

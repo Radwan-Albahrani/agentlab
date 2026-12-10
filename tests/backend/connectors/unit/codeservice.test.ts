@@ -1,10 +1,14 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Effect, Exit, Layer, Scope } from 'effect';
+import { AgentCtx } from '#backend/src/core/agent-ctx.ts';
+import { Runner } from '#backend/src/core/runner.ts';
 import * as codeservice from '#backend/src/features/connectors/utils/codeservice.ts';
+import type { Spec } from '#backend/src/features/connectors/utils/codeservice.ts';
 import {
   ConnectorsCodeserviceService,
   type CodeConnector,
@@ -41,23 +45,36 @@ for await (const chunk of Bun.stdin.stream()) {
 }
 `;
 
-const service = ConnectorsCodeserviceService.make();
-const started: CodeConnector[] = [];
+const run = <A>(effect: Effect.Effect<A>): Promise<A> => Effect.runPromise(effect);
+const service = await Effect.runPromise(
+  ConnectorsCodeserviceService.use((made) => Effect.succeed(made)).pipe(
+    Effect.provide(ConnectorsCodeserviceService.layer),
+    Effect.provide(Layer.mergeAll(AgentCtx.layer(testCtx()), Runner.layer(Effect.runPromise))),
+  ),
+);
+let scope = Effect.runSync(Scope.make());
+const dirs: string[] = [];
 afterEach(async () => {
-  for (const c of started.splice(0)) await c.stop();
+  await Effect.runPromise(Scope.close(scope, Exit.void)); // stops every connector the test made
+  scope = Effect.runSync(Scope.make());
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
 function folder(): string {
-  return mkdtempSync(join(tmpdir(), 'cm-')); // unix socket paths are short
+  const dir = mkdtempSync(join(tmpdir(), 'cm-')); // unix socket paths are short
+  dirs.push(dir);
+  return dir;
 }
 
-function fake(): CodeConnector {
+function connectorOf(dir: string, key: string, spec: Spec): Promise<CodeConnector> {
+  return run(service.connector(dir, key, spec).pipe(Scope.provide(scope)));
+}
+
+function fake(): Promise<CodeConnector> {
   const dir = folder();
   const script = join(dir, 'fake.ts');
   writeFileSync(script, FAKE);
-  const c = service.connector(dir, 'fake', { command: [process.execPath, script], env: {} });
-  started.push(c);
-  return c;
+  return connectorOf(dir, 'fake', { command: [process.execPath, script], env: {} });
 }
 
 // Each message over the connector's socket, as pctx's nc sends it; the answers to those with an id.
@@ -138,11 +155,12 @@ describe('code mode service', () => {
   });
 
   test("pctx gets every tool but those that need the owner's OK", async () => {
-    const c = fake();
+    const c = await fake();
     const offered = ['list_issues', 'update_issue', 'get_comment', 'searchDocs'];
-    expect(await c.start()).toBe(true);
-    expect(c.up).toBe(true);
-    expect(c.tools.map((t) => t.name)).toEqual(offered);
+    expect(await run(c.start())).toBe(true);
+    const now = await run(c.state);
+    expect(now.up).toBe(true);
+    expect(now.tools.map((t) => t.name)).toEqual(offered);
     const [init, listed, read, change, merge] = await ask(
       c.socket,
       { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } },
@@ -161,9 +179,9 @@ describe('code mode service', () => {
   });
 
   test('one copy serves every session', async () => {
-    const c = fake();
-    await c.start();
-    const pid = c.pid;
+    const c = await fake();
+    await run(c.start());
+    const { pid } = await run(c.state);
     for (const id of [1, 2]) {
       const [answer] = await ask(c.socket, {
         jsonrpc: '2.0',
@@ -173,31 +191,31 @@ describe('code mode service', () => {
       });
       expect(dig(answer, 'result', 'content', 0, 'text')).toBe('called list_issues');
     }
-    expect(c.pid).toBe(pid);
+    expect((await run(c.state)).pid).toBe(pid);
   });
 
   test('a connector that fails or hangs is left out, with why', async () => {
-    const broken = service.connector(folder(), 'broken', {
+    const broken = await connectorOf(folder(), 'broken', {
       command: [process.execPath, '-e', 'process.exit(1)'],
       env: {},
     });
-    started.push(broken);
-    expect(await broken.start(5000)).toBe(false);
-    expect(broken.up).toBe(false);
-    expect(broken.error).not.toBe('');
-    const hung = service.connector(folder(), 'hung', {
+    expect(await run(broken.start(5000))).toBe(false);
+    const failed = await run(broken.state);
+    expect(failed.up).toBe(false);
+    expect(failed.error).not.toBe('');
+    const hung = await connectorOf(folder(), 'hung', {
       command: [process.execPath, '-e', 'await Bun.sleep(30000)'],
       env: {},
     });
-    started.push(hung);
-    expect(await hung.start(500)).toBe(false);
-    expect(hung.error).toContain('no answer to initialize');
-    expect(hung.pid).toBeUndefined();
+    expect(await run(hung.start(500))).toBe(false);
+    const waited = await run(hung.state);
+    expect(waited.error).toContain('no answer to initialize');
+    expect(waited.pid).toBeUndefined();
   });
 
   test('pctx offers the connectors that answered and names the rest', async () => {
-    const c = fake();
-    await c.start();
+    const c = await fake();
+    await run(c.start());
     const config = codeservice.pctxConfig([c], ['sentry', 'broken']);
     expect(config.servers).toEqual([{ name: 'fake', command: 'nc', args: ['-NU', c.socket] }]);
     expect(config.description.endsWith('Not available right now (use their direct tools): broken, sentry.')).toBe(true);

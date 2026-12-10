@@ -6,7 +6,7 @@ import { refuse, serve } from '@agentlab/platform/rpc/fastify';
 import { toMs } from '@agentlab/platform/utils/time';
 import { Context, Effect, Layer } from 'effect';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { AgentCtx } from '@/entry/accounts/ctx.ts';
+import { AgentCtx } from '@/core/agent-ctx.ts';
 import type { Answer } from '@/features/reviews/index.ts';
 import { ChatsBridgeService } from './bridge.service.ts';
 import { ChatsRuntimeController } from './runtime.controller.ts';

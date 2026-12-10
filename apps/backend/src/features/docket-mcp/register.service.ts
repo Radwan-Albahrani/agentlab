@@ -6,7 +6,7 @@ import { dirname } from 'node:path';
 import { readText, writeSecret } from '@agentlab/platform/files';
 import { errorText } from '@agentlab/platform/utils/text';
 import { Context, Effect, Layer } from 'effect';
-import { AgentCtx } from '@/entry/accounts/ctx.ts';
+import { AgentCtx } from '@/core/agent-ctx.ts';
 import { writeText } from '@/core/files.ts';
 import { shQuote } from '@/core/shell.ts';
 import { CodexConfigRefused } from './errors.ts';

@@ -4,7 +4,7 @@ import { Context, Effect, Layer } from 'effect';
 import type { FastifyInstance } from 'fastify';
 import { KEY_HEADER, LINK_PATH, REFUSED } from '@agentlab/core/docket-link';
 import type { Channel } from '@agentlab/platform/rpc/link';
-import { AgentCtx } from '@/entry/accounts/ctx.ts';
+import { AgentCtx } from '@/core/agent-ctx.ts';
 import { keyMatches } from '@/core/key.ts';
 import type { DocketLink } from './agent.client.ts';
 

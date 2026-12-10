@@ -1,7 +1,7 @@
 // The hub's Accounts page buttons: each action names a sign-in, a connector, code mode, the code index or a pool account.
 import { codeindex } from '@/features/code-index/index.ts';
 import { codemode, connectors } from '@/features/connectors/index.ts';
-import type { Ctx } from '@/entry/accounts/ctx.ts';
+import type { Ctx } from '@/core/agent-ctx.ts';
 import { UnknownAction } from '@/features/sign-ins/errors.ts';
 import { openCallback } from './callback.ts';
 import * as pool from './pool.ts';

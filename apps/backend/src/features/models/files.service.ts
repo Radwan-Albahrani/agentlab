@@ -5,6 +5,7 @@
 import { ModelsView, type ModelSettings } from '@agentlab/core/models';
 import { readJson, writeJsonAtomic } from '@agentlab/platform/files';
 import { Context, Effect, Layer } from 'effect';
+import { AgentCtx } from '@/core/agent-ctx.ts';
 import { writeSetting } from '@/features/agent-settings/index.ts';
 import { readSettings, type SettingsFiles } from './utils/settings.ts';
 
@@ -39,4 +40,12 @@ export class ModelsFilesService extends Context.Service<
   static layer(files: ModelsPaths): Layer.Layer<ModelsFilesService> {
     return Layer.succeed(ModelsFilesService, ModelsFilesService.make(files));
   }
+
+  // the agent's: its model settings, its settings.json and the tiers its instructions were written from
+  static readonly live = Layer.effect(
+    this,
+    Effect.map(AgentCtx, ({ paths }) =>
+      ModelsFilesService.make({ models: paths.modelSettings, agent: paths.settings, notes: paths.modelTiers }),
+    ),
+  );
 }

@@ -6,7 +6,7 @@ import type { DocketError, NotWaiting, T3Unreachable } from './errors.ts';
 import { unit, type Services } from './utils/services.ts';
 import { RunsRepository } from './repository.ts';
 import { drain, pendingRuns } from './utils/effects.ts';
-import { loadedOf } from './utils/moves.ts';
+import { cardOf } from './utils/moves.ts';
 import { decide, fail, reportResumables, startRun, steer, stopRun } from './utils/owner-events.ts';
 import type { Lane } from './utils/owed.ts';
 import type { Decision, Dispatch } from './utils/pipeline.ts';
@@ -56,11 +56,7 @@ export class RunsService extends Context.Service<
       reportResumables: given('resumables', {}, reportResumables()),
       pending: Effect.provideContext(pendingRuns(), services),
       going: repo.going(),
-      card: (runId) =>
-        Effect.map(repo.row(runId), (row) => {
-          const issue = row && loadedOf(row).dispatch.issue;
-          return { card: issue?.identifier ?? '', cardUrl: issue?.url ?? '' };
-        }),
+      card: (runId) => Effect.map(repo.row(runId), cardOf),
     };
   }),
 }) {

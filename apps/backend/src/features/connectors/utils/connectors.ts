@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import type { LoginState } from '@agentlab/core/accounts';
 import { CONNECTOR_NAME } from '@agentlab/core/local-rules';
-import type { Ctx } from '@/entry/accounts/ctx.ts';
+import type { Ctx } from '@/core/agent-ctx.ts';
 import { readJsonLoose, readText } from '@agentlab/platform/files';
 import { isRecord } from '@agentlab/platform/utils/json';
 import { isPrivateAddress } from '@agentlab/platform/utils/address';

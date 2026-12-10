@@ -8,17 +8,18 @@
 // one that didn't is left out, named in the server's instructions, and tried again every RETRY_SECONDS, so it never
 // stops the others.
 import { mkdirSync, rmSync } from 'node:fs';
-import { createServer, type Server } from 'node:net';
+import { createServer } from 'node:net';
 import { join } from 'node:path';
-import { withTimeout } from '@agentlab/platform/utils/timeout';
+import { errorText } from '@agentlab/core/text-rules';
+import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import type { Tool as McpTool } from '@modelcontextprotocol/sdk/types.js';
-import { Context, Effect, Layer } from 'effect';
-import type { Ctx } from '@/entry/accounts/ctx.ts';
-import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
+import { Context, Effect, Exit, Layer, Ref, Scope } from 'effect';
+import { AgentCtx } from '@/core/agent-ctx.ts';
 import { writeText } from '@/core/files.ts';
-import { errorText } from '@agentlab/core/text-rules';
+import { Runner } from '@/core/runner.ts';
+import { ConnectorCallFailed, ConnectorProbeFailed } from './errors.ts';
 import {
   needsOwner,
   noAnswer,
@@ -33,267 +34,353 @@ import {
   type Spec,
 } from './utils/codeservice.ts';
 
+// What a connector is at the moment: its tools (all but those that need the owner's OK), why it is left out, when it
+// was last tried (epoch ms), its process and whether it answers.
+export interface ConnectorState {
+  readonly tools: McpTool[];
+  readonly error: string;
+  readonly tried: number;
+  readonly pid: number | undefined;
+  readonly up: boolean;
+}
+
 // One connector's process, its handshake and tools, and the socket pctx reaches it on.
 export interface CodeConnector {
   readonly key: string;
   readonly spec: Spec;
   readonly socket: string;
-  readonly tools: McpTool[]; // all but those that need the owner's OK
-  readonly error: string;
-  readonly tried: number; // epoch ms
-  readonly pid: number | undefined;
-  readonly up: boolean;
-  // starts it and asks its handshake and tool list; false (and `error` says why) when it did not answer in time
-  start(probeMs?: number): Promise<boolean>;
-  stop(): Promise<void>;
+  readonly state: Effect.Effect<ConnectorState>;
+  // starts it and asks its handshake and tool list; false (and `state.error` says why) when it did not answer in time
+  readonly start: (probeMs?: number) => Effect.Effect<boolean>;
+  readonly stop: Effect.Effect<void>;
   // pctx's request -> our answer (undefined for a notification): the handshake and tool list as cached, a call of a
   // tool it offers passed on, anything else refused
-  answer(msg: Message): Promise<Message | undefined>;
-  call(params: Record<string, unknown>): Promise<unknown>;
+  readonly answer: (msg: Message) => Effect.Effect<Message | undefined>;
+  readonly call: (params: Record<string, unknown>) => Effect.Effect<unknown>;
 }
 
-interface Code {
-  readonly connector: (folder: string, key: string, spec: Spec) => CodeConnector;
-  // keeps the connectors and pctx in line with what is set up: new connectors and sign-ins are tried on the next tick,
-  // ones left out every retryMs, a stopped one at once; pctx restarts when what it offers changes
-  readonly serve: (ctx: Ctx) => Effect.Effect<never>;
+// What a started connector holds open until it is stopped: its client (the process), its socket's server, and the scope
+// that closes them.
+interface Live {
+  readonly client: Client;
+  readonly scope: Scope.Closeable;
 }
 
-export class ConnectorsCodeserviceService extends Context.Service<ConnectorsCodeserviceService, Code>()(
-  'agentlab/connectors/ConnectorsCodeserviceService',
-) {
-  static make(): Code {
-    const connector = (folder: string, key: string, spec: Spec): CodeConnector => {
-      const socket = join(folder, `${key}.sock`);
-      let tools: McpTool[] = [];
-      let error = '';
-      let tried = 0;
-      let client: Client | undefined;
-      let server: Server | undefined;
-      let serverInfo: Record<string, unknown> = {};
-      let alive = false;
-      let pid: number | undefined;
+interface Held extends ConnectorState {
+  readonly alive: boolean;
+  readonly serverInfo: Record<string, unknown>;
+}
 
-      const call = async (params: Record<string, unknown>): Promise<unknown> => {
-        const name = str(params['name']);
-        if (!tools.some((t) => t.name === name)) {
-          return refused(
-            `${name} needs your owner's OK: ask your owner first, then call it directly (not from a script).`,
-          );
-        }
-        const open = client;
-        if (!open) return refused(`${key} did not answer: it is not running`);
-        try {
-          const args = isRecord(params['arguments']) ? params['arguments'] : {};
-          return await open.callTool({ name, arguments: args }, undefined, { timeout: TIMES.callMs });
-        } catch (failure) {
-          return refused(`${key} did not answer: ${errorText(failure)}`);
-        }
-      };
+const NOT_STARTED: Held = { tools: [], error: '', tried: 0, pid: undefined, up: false, alive: false, serverInfo: {} };
 
-      const answer = async (msg: Message): Promise<Message | undefined> => {
-        const id = msg['id'];
-        if (id === undefined || id === null) return undefined;
-        const method = str(msg['method']);
-        const params = isRecord(msg['params']) ? msg['params'] : {};
-        let result: unknown;
-        if (method === 'initialize') {
-          result = {
-            protocolVersion: str(params['protocolVersion']) || '2025-06-18',
-            capabilities: { tools: {} },
-            // name and version are both required: pctx refuses a handshake without either
-            serverInfo: { name: key, version: '1', ...serverInfo },
-          };
-        } else if (method === 'ping') result = {};
-        else if (method === 'tools/list') result = { tools };
-        else if (method === 'tools/call') result = await call(params);
-        else return { jsonrpc: '2.0', id, error: { code: -32601, message: `${method} is not offered` } };
-        return { jsonrpc: '2.0', id, result };
-      };
+const stateOf = (held: Held): ConnectorState => ({
+  tools: held.tools,
+  error: held.error,
+  tried: held.tried,
+  pid: held.pid,
+  up: !held.error && held.alive,
+});
 
-      const stop = async (): Promise<void> => {
-        const closing = server;
-        server = undefined;
-        if (closing) {
-          await new Promise<void>((resolve) => {
-            closing.close(() => {
-              resolve();
-            });
-          });
-        }
-        const open = client;
-        client = undefined;
-        alive = false;
-        pid = undefined;
-        await open?.close().catch(() => undefined);
-      };
+export class ConnectorsCodeserviceService extends Context.Service<
+  ConnectorsCodeserviceService,
+  {
+    // a connector in `folder` under `key`; stopped when the scope it is made in ends
+    readonly connector: (folder: string, key: string, spec: Spec) => Effect.Effect<CodeConnector, never, Scope.Scope>;
+    // keeps the connectors and pctx in line with what is set up: new connectors and sign-ins are tried on the next tick,
+    // ones left out every retryMs, a stopped one at once; pctx restarts when what it offers changes
+    readonly serve: Effect.Effect<never, never, Scope.Scope>;
+  }
+>()('agentlab/connectors/ConnectorsCodeserviceService', {
+  make: Effect.gen(function* make() {
+    const ctx = yield* AgentCtx;
+    const run = (yield* Runner).promise;
 
-      const listen = Effect.promise(async (): Promise<void> => {
-        rmSync(socket, { force: true });
-        // pctx's nc closes its side once it sent everything: answers still go back on the open half
-        const made = createServer({ allowHalfOpen: true }, (sock) => {
-          let buffered = '';
-          const calls: Promise<void>[] = [];
-          let order = Promise.resolve();
-          const reply = async (msg: Message) => {
-            const out = await answer(msg);
-            if (out !== undefined && sock.writable) sock.write(`${JSON.stringify(out)}\n`);
-          };
-          sock.setEncoding('utf8');
-          sock.on('data', (chunk: string) => {
-            buffered += chunk;
-            let nl;
-            while ((nl = buffered.indexOf('\n')) !== -1) {
-              const line = buffered.slice(0, nl);
-              buffered = buffered.slice(nl + 1);
-              let msg: unknown;
-              try {
-                msg = JSON.parse(line);
-              } catch {
-                continue;
-              }
-              if (!isRecord(msg)) continue;
-              // calls run side by side (a script's Promise.all), the rest in order
-              if (msg['method'] === 'tools/call') calls.push(reply(msg));
-              else order = order.then(() => reply(msg));
+    const connector = (folder: string, key: string, spec: Spec) =>
+      Effect.gen(function* connectorOf() {
+        const socket = join(folder, `${key}.sock`);
+        const held = yield* Ref.make<Held>(NOT_STARTED);
+        const live = yield* Ref.make<Live | undefined>(undefined);
+
+        const call = (params: Record<string, unknown>) =>
+          Effect.gen(function* callTool() {
+            const name = str(params['name']);
+            if (!(yield* Ref.get(held)).tools.some((t) => t.name === name)) {
+              return refused(
+                `${name} needs your owner's OK: ask your owner first, then call it directly (not from a script).`,
+              );
             }
+            const open = (yield* Ref.get(live))?.client;
+            if (!open) return refused(`${key} did not answer: it is not running`);
+            const args = isRecord(params['arguments']) ? params['arguments'] : {};
+            return yield* Effect.tryPromise({
+              try: () => open.callTool({ name, arguments: args }, undefined, { timeout: TIMES.callMs }),
+              catch: (failure) => new ConnectorCallFailed({ message: errorText(failure) }),
+            }).pipe(Effect.catch((failure) => Effect.succeed(refused(`${key} did not answer: ${failure.message}`))));
           });
-          sock.on('end', () => {
-            void Promise.all([order, ...calls]).finally(() => sock.end()); // every call answered before it closes
+
+        const answer = (msg: Message) =>
+          Effect.gen(function* answerRequest() {
+            const id = msg['id'];
+            if (id === undefined || id === null) return undefined;
+            const method = str(msg['method']);
+            const params = isRecord(msg['params']) ? msg['params'] : {};
+            const { tools, serverInfo } = yield* Ref.get(held);
+            let result: unknown;
+            if (method === 'initialize') {
+              result = {
+                protocolVersion: str(params['protocolVersion']) || '2025-06-18',
+                capabilities: { tools: {} },
+                // name and version are both required: pctx refuses a handshake without either
+                serverInfo: { name: key, version: '1', ...serverInfo },
+              };
+            } else if (method === 'ping') result = {};
+            else if (method === 'tools/list') result = { tools };
+            else if (method === 'tools/call') result = yield* call(params);
+            else return { jsonrpc: '2.0', id, error: { code: -32601, message: `${method} is not offered` } };
+            return { jsonrpc: '2.0', id, result };
           });
-          sock.on('error', () => undefined); // pctx may have gone
+
+        const stop = Effect.gen(function* stopConnector() {
+          const open = yield* Ref.getAndSet(live, undefined);
+          yield* Ref.update(held, (h) => ({ ...h, alive: false, pid: undefined }));
+          if (open) yield* Scope.close(open.scope, Exit.void); // its socket's server closes first, then the process
         });
-        await new Promise<void>((resolve) => made.listen(socket, resolve));
-        server = made;
+
+        // the socket pctx's nc relays to: each request answered, the calls side by side and the rest in order
+        const listen = (scope: Scope.Scope) =>
+          Effect.gen(function* listening() {
+            yield* Effect.sync(() => {
+              rmSync(socket, { force: true });
+            });
+            // pctx's nc closes its side once it sent everything: answers still go back on the open half
+            const served = yield* Effect.acquireRelease(
+              Effect.sync(() =>
+                createServer({ allowHalfOpen: true }, (sock) => {
+                  let buffered = '';
+                  const calls: Promise<void>[] = [];
+                  let order = Promise.resolve();
+                  const reply = async (msg: Message) => {
+                    const out = await run(answer(msg));
+                    if (out !== undefined && sock.writable) sock.write(`${JSON.stringify(out)}\n`);
+                  };
+                  sock.setEncoding('utf8');
+                  sock.on('data', (chunk: string) => {
+                    buffered += chunk;
+                    let nl;
+                    while ((nl = buffered.indexOf('\n')) !== -1) {
+                      const line = buffered.slice(0, nl);
+                      buffered = buffered.slice(nl + 1);
+                      let msg: unknown;
+                      try {
+                        msg = JSON.parse(line);
+                      } catch {
+                        continue;
+                      }
+                      if (!isRecord(msg)) continue;
+                      // calls run side by side (a script's Promise.all), the rest in order
+                      if (msg['method'] === 'tools/call') calls.push(reply(msg));
+                      else order = order.then(() => reply(msg));
+                    }
+                  });
+                  sock.on('end', () => {
+                    void Promise.all([order, ...calls]).then(() => sock.end()); // every call answered before it closes
+                  });
+                  sock.on('error', () => undefined); // pctx may have gone
+                }),
+              ),
+              (closing) =>
+                Effect.callback((resume) => {
+                  closing.close(() => {
+                    resume(Effect.void);
+                  });
+                }),
+            );
+            yield* Effect.callback((resume) => {
+              served.listen(socket, () => {
+                resume(Effect.void);
+              });
+            });
+          }).pipe(Scope.provide(scope));
+
+        // the process, its handshake and its tool list, each within probeMs
+        const probe = (made: Client, transport: StdioClientTransport, probeMs: number) =>
+          Effect.gen(function* probing() {
+            const asked = <A>(what: string, work: () => Promise<A>) =>
+              Effect.tryPromise({
+                try: work,
+                catch: (failure) => new ConnectorProbeFailed({ message: errorText(failure) }),
+              }).pipe(
+                Effect.timeoutOrElse({
+                  duration: probeMs,
+                  orElse: () => Effect.fail(new ConnectorProbeFailed({ message: noAnswer(what, probeMs) })),
+                }),
+              );
+            yield* asked('initialize', () => made.connect(transport, { timeout: probeMs }));
+            yield* Ref.update(held, (h) => ({ ...h, alive: true, pid: transport.pid ?? undefined }));
+            const found: McpTool[] = [];
+            let cursor: string | undefined;
+            do {
+              const next: string | undefined = cursor;
+              const page = yield* asked('tools/list', () =>
+                made.listTools(next ? { cursor: next } : {}, { timeout: probeMs }),
+              );
+              found.push(...page.tools);
+              cursor = page.nextCursor;
+            } while (cursor);
+            return found.filter((t) => !needsOwner(t));
+          });
+
+        const start = (probeMs: number = TIMES.probeMs) =>
+          Effect.gen(function* startConnector() {
+            yield* stop;
+            yield* Ref.update(held, (h) => ({ ...h, tried: Date.now(), error: '' }));
+            const [command = '', ...args] = spec.command;
+            const env: Record<string, string> = {};
+            for (const [k, v] of Object.entries({ ...process.env, ...spec.env })) if (v !== undefined) env[k] = v;
+            const transport = new StdioClientTransport({ command, args, env, stderr: 'inherit' });
+            const scope = yield* Scope.make();
+            const made = yield* Effect.acquireRelease(
+              Effect.sync(() => {
+                const client = new Client({ name: 'agentlab-code-mode', version: '1' });
+                client.onclose = () => {
+                  void run(Ref.update(held, (h) => ({ ...h, alive: false })));
+                };
+                return client;
+              }),
+              (client) => Effect.tryPromise(() => client.close()).pipe(Effect.ignore),
+            ).pipe(Scope.provide(scope));
+            yield* Ref.set(live, { client: made, scope });
+            const probed = yield* probe(made, transport, probeMs).pipe(
+              Effect.flatMap((tools) =>
+                Effect.gen(function* answered() {
+                  yield* Ref.update(held, (h) => ({ ...h, tools, serverInfo: { ...made.getServerVersion() } }));
+                  yield* listen(scope);
+                }),
+              ),
+              Effect.as(true),
+              Effect.catch((failure) =>
+                Effect.gen(function* failed() {
+                  yield* stop;
+                  yield* Ref.update(held, (h) => ({ ...h, error: failure.message }));
+                  return false;
+                }),
+              ),
+            );
+            return probed;
+          });
+
+        yield* Effect.addFinalizer(() => stop);
+        return {
+          key,
+          spec,
+          socket,
+          state: Effect.map(Ref.get(held), stateOf),
+          start,
+          stop,
+          answer,
+          call,
+        } satisfies CodeConnector;
       });
 
-      const start = async (probeMs = TIMES.probeMs): Promise<boolean> => {
-        await stop();
-        tried = Date.now();
-        error = '';
-        const [command = '', ...args] = spec.command;
-        const env: Record<string, string> = {};
-        for (const [k, v] of Object.entries({ ...process.env, ...spec.env })) if (v !== undefined) env[k] = v;
-        const transport = new StdioClientTransport({ command, args, env, stderr: 'inherit' });
-        const made = new Client({ name: 'agentlab-code-mode', version: '1' });
-        made.onclose = () => {
-          alive = false;
-        };
-        client = made;
-        try {
-          await withTimeout(made.connect(transport, { timeout: probeMs }), probeMs, () =>
-            noAnswer('initialize', probeMs),
-          );
-          alive = true;
-          pid = transport.pid ?? undefined;
-          const found: McpTool[] = [];
-          let cursor: string | undefined;
-          do {
-            const page = await withTimeout(
-              made.listTools(cursor ? { cursor } : {}, { timeout: probeMs }),
-              probeMs,
-              () => noAnswer('tools/list', probeMs),
-            );
-            found.push(...page.tools);
-            cursor = page.nextCursor;
-          } while (cursor);
-          tools = found.filter((t) => !needsOwner(t));
-        } catch (failure) {
-          await stop();
-          error = errorText(failure);
-          return false;
-        }
-        serverInfo = { ...made.getServerVersion() };
-        await Effect.runPromise(listen);
-        return true;
-      };
-
-      return {
-        key,
-        spec,
-        socket,
-        get tools() {
-          return tools;
-        },
-        get error() {
-          return error;
-        },
-        get tried() {
-          return tried;
-        },
-        get pid() {
-          return pid;
-        },
-        get up() {
-          return !error && alive;
-        },
-        start,
-        stop,
-        answer,
-        call,
-      };
-    };
-
-    const serve = (ctx: Ctx): Effect.Effect<never> =>
-      Effect.promise(async (): Promise<never> => {
+    // pctx and the connectors it offers, kept in line with what is set up
+    const serve = Effect.gen(function* serving() {
+      const scope = yield* Scope.Scope;
+      yield* Effect.sync(() => {
         mkdirSync(ctx.paths.codeMode, { recursive: true, mode: 0o700 });
-        const running = new Map<string, CodeConnector>();
-        let pctx: ReturnType<typeof Bun.spawn> | undefined;
-        let offered = '';
-        for (;;) {
-          const wanted = specs(ctx);
-          for (const [key, c] of running) {
-            if (!(key in wanted)) {
-              await c.stop();
-              running.delete(key);
-            }
-          }
-          const due: CodeConnector[] = [];
-          for (const [key, spec] of Object.entries(wanted)) {
-            let c = running.get(key);
-            if (!c || !Bun.deepEquals(c.spec, spec)) {
-              await c?.stop();
-              c = connector(ctx.paths.codeMode, key, spec);
-              running.set(key, c);
-              due.push(c);
-            } else if (!c.up && (!c.error || Date.now() - c.tried > TIMES.retryMs)) due.push(c);
-          }
-          await Promise.all(due.map((c) => c.start()));
-          for (const c of due)
-            ctx.log.info(c.up ? `${c.key}: offered, ${c.tools.length} tools` : `${c.key}: left out (${c.error})`);
-          const up = [...running.values()].filter((c) => c.up);
-          const config = pctxConfig(
-            up,
-            [...running.values()].filter((c) => !c.up).map((c) => c.key),
-          );
-          const text = JSON.stringify(config, null, 1);
-          if (text !== offered || (pctx !== undefined && pctx.exitCode !== null)) {
-            if (pctx?.exitCode === null) {
-              pctx.kill();
-              await pctx.exited;
-            }
-            pctx = undefined;
-            offered = text;
-            if (up.length) {
-              const path = join(ctx.paths.codeMode, 'pctx.json');
-              writeText(path, text, 0o600);
-              const listen = ['--host', '127.0.0.1', '--port', String(PORT), '--no-banner'];
-              // stateful: a chat's session keeps its connections, instead of new ones for every call
-              pctx = Bun.spawn([PCTX, '--config', path, 'code-mode', 'start', ...listen, '--stateful-http'], {
+      });
+      const running = yield* Ref.make(new Map<string, CodeConnector>());
+      const pctx = yield* Ref.make<{ proc: ReturnType<typeof Bun.spawn>; scope: Scope.Closeable } | undefined>(
+        undefined,
+      );
+      const offered = yield* Ref.make('');
+
+      const spawnPctx = (path: string) =>
+        Effect.gen(function* spawning() {
+          const own = yield* Scope.make();
+          // stateful: a chat's session keeps its connections, instead of new ones for every call
+          const listenOn = ['--host', '127.0.0.1', '--port', String(PORT), '--no-banner'];
+          const proc = yield* Effect.acquireRelease(
+            Effect.sync(() =>
+              Bun.spawn([PCTX, '--config', path, 'code-mode', 'start', ...listenOn, '--stateful-http'], {
                 stdout: 'inherit',
                 stderr: 'inherit',
-              });
-              ctx.log.info(`pctx serves ${up.map((c) => c.key).join(', ')} on ${URL}`);
-            } else ctx.log.info('no connector answers: pctx waits for one');
+              }),
+            ),
+            (started) =>
+              started.exitCode === null
+                ? Effect.promise(async () => {
+                    started.kill();
+                    await started.exited;
+                  })
+                : Effect.void,
+          ).pipe(Scope.provide(own));
+          return { proc, scope: own };
+        });
+
+      const tick = Effect.gen(function* ticking() {
+        const wanted = specs(ctx);
+        const connectors = yield* Ref.get(running);
+        for (const [key, c] of connectors) {
+          if (!(key in wanted)) {
+            yield* c.stop;
+            connectors.delete(key);
           }
-          await Bun.sleep(TIMES.tickMs);
+        }
+        const due: CodeConnector[] = [];
+        for (const [key, spec] of Object.entries(wanted)) {
+          const c = connectors.get(key);
+          if (!c || !Bun.deepEquals(c.spec, spec)) {
+            if (c) yield* c.stop;
+            const made = yield* connector(ctx.paths.codeMode, key, spec).pipe(Scope.provide(scope));
+            connectors.set(key, made);
+            due.push(made);
+          } else {
+            const now = yield* c.state;
+            if (!now.up && (!now.error || Date.now() - now.tried > TIMES.retryMs)) due.push(c);
+          }
+        }
+        yield* Effect.all(
+          due.map((c) => c.start()),
+          { concurrency: 'unbounded' },
+        );
+        for (const c of due) {
+          const now = yield* c.state;
+          ctx.log.info(now.up ? `${c.key}: offered, ${now.tools.length} tools` : `${c.key}: left out (${now.error})`);
+        }
+        const states = yield* Effect.forEach([...connectors.values()], (c) =>
+          Effect.map(c.state, (now) => ({ c, now })),
+        );
+        const up = states.filter(({ now }) => now.up).map(({ c }) => c);
+        const config = pctxConfig(
+          up,
+          states.filter(({ now }) => !now.up).map(({ c }) => c.key),
+        );
+        const text = JSON.stringify(config, null, 1);
+        const current = yield* Ref.get(pctx);
+        if (text !== (yield* Ref.get(offered)) || (current !== undefined && current.proc.exitCode !== null)) {
+          if (current) yield* Scope.close(current.scope, Exit.void); // killed, and waited for
+          yield* Ref.set(pctx, undefined);
+          yield* Ref.set(offered, text);
+          if (up.length) {
+            const path = join(ctx.paths.codeMode, 'pctx.json');
+            writeText(path, text, 0o600);
+            yield* Ref.set(pctx, yield* spawnPctx(path));
+            ctx.log.info(`pctx serves ${up.map((c) => c.key).join(', ')} on ${URL}`);
+          } else ctx.log.info('no connector answers: pctx waits for one');
         }
       });
 
-    return { connector, serve };
-  }
+      yield* Effect.addFinalizer(() =>
+        Effect.gen(function* closing() {
+          const current = yield* Ref.get(pctx);
+          if (current) yield* Scope.close(current.scope, Exit.void);
+        }),
+      );
+      return yield* Effect.forever(Effect.andThen(tick, Effect.sleep(TIMES.tickMs)));
+    });
 
-  static layer: Layer.Layer<ConnectorsCodeserviceService> = Layer.sync(ConnectorsCodeserviceService, () =>
-    ConnectorsCodeserviceService.make(),
-  );
+    return { connector, serve };
+  }),
+}) {
+  static readonly layer = Layer.effect(this, this.make);
 }

@@ -1,6 +1,6 @@
 // What a watch asks of T3 beyond Docket's chats: its read-only check chats (each turn's answer held to a schema, the
 // approvals it waits on, its runtime mode), and the models its own chat's turns run on. The Accounts entry makes the real
-// ones (entry/accounts/watch-chats.ts); tests replace it.
+// ones (chats.client.ts); tests replace it.
 import type { Pending } from '@agentlab/t3';
 
 export type { Pending };

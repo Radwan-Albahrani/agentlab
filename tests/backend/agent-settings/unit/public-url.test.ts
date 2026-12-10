@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { agentEnv } from '#backend/src/entry/accounts/env.ts';
+import { agentEnv } from '#backend/src/core/utils/agent-env.ts';
 import { publicUrl } from '#backend/src/features/agent-settings/utils/public-url.ts';
 
 const cluster = agentEnv({

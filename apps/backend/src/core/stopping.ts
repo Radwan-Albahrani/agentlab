@@ -27,6 +27,27 @@ export class Stopping extends Context.Service<Stopping, StoppingApi>()('agentlab
   static layer: Layer.Layer<Stopping> = Layer.sync(Stopping, () => Stopping.make());
 }
 
+export interface ShutdownApi {
+  readonly signal: AbortSignal; // aborted when the service stops
+  readonly stop: () => void;
+}
+
+// The service stopping, as the signal the loops above are given: pipeline steps, mention runs and watch steps waiting on
+// their chats let go.
+export class Shutdown extends Context.Service<Shutdown, ShutdownApi>()('agentlab/Shutdown') {
+  static make(): ShutdownApi {
+    const stopping = new AbortController();
+    return {
+      signal: stopping.signal,
+      stop: () => {
+        stopping.abort();
+      },
+    };
+  }
+
+  static layer: Layer.Layer<Shutdown> = Layer.sync(Shutdown, () => Shutdown.make());
+}
+
 const stopping = Stopping.make();
 
 export const going = (stopped: AbortSignal): void => {
