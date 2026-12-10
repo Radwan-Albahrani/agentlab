@@ -12,9 +12,9 @@ import { Button, ContextActions, Icon, PersonMark, RowMenu, Status, SwipeRow, Ta
 
 const MARK = 30;
 const INSET = `calc(${space.xl} + ${MARK}px + ${space.lg})`;
-// the widths of the review's and the watch's slots grow with the screen; a longer state is clipped, its title says it whole
-const REVIEW_SLOT = 'clamp(9.5rem, 18vw, 17rem)';
-const WATCH_SLOT = 'clamp(8rem, 14vw, 12.5rem)';
+// a state chip at the row's end stops growing at these widths; a longer state is clipped, its title says it whole
+const REVIEW_CHIP_MAX = 'clamp(9.5rem, 18vw, 17rem)';
+const WATCH_CHIP_MAX = 'clamp(8rem, 14vw, 12.5rem)';
 
 const styles = stylex.create({
   item: { listStyle: 'none', minWidth: 0 },
@@ -107,12 +107,29 @@ const styles = stylex.create({
     color: colors.muted,
   },
   trail: { position: 'relative', zIndex: 1, display: 'flex', alignItems: 'center', gap: space.sm },
-  // a desktop's end of the row: the review's slot, the watch's slot, then the menu, the same width in every row
-  slots: { display: 'grid', gridTemplateColumns: `${REVIEW_SLOT} ${WATCH_SLOT} auto`, gap: space.md },
+  // a desktop's end of the row: the review, the watch and the menu in one tight cluster, flush right; a part with nothing to show takes no room
+  cluster: { justifyContent: 'flex-end', minWidth: 0 },
   slot: { display: 'flex', alignItems: 'center', gap: space.sm, minWidth: 0 },
-  // Review and Watch wait for a hover or focus in the row (a finger has no hover: it sees them always)
+  reviewMax: { maxWidth: REVIEW_CHIP_MAX },
+  watchMax: { maxWidth: WATCH_CHIP_MAX },
+  // Review and Watch wait for a hover or focus in the row (a finger has no hover: it sees them always); until then they
+  // take no room, so what the row shows sits flush against its menu
   offer: {
     display: 'flex',
+    overflow: {
+      default: 'hidden',
+      ':focus-within': 'visible',
+      [stylex.when.ancestor(':hover')]: 'visible',
+      [stylex.when.ancestor(':focus-within')]: 'visible',
+      [media.coarse]: 'visible',
+    },
+    maxWidth: {
+      default: 0,
+      ':focus-within': 240,
+      [stylex.when.ancestor(':hover')]: 240,
+      [stylex.when.ancestor(':focus-within')]: 240,
+      [media.coarse]: 240,
+    },
     opacity: {
       default: 0,
       ':focus-within': 1,
@@ -294,9 +311,9 @@ export function PullRow(row: PullRowProps) {
           </span>
         )}
       </span>
-      <span {...stylex.props(styles.trail, wide && styles.slots)}>
-        {wide && (
-          <span {...stylex.props(styles.slot)}>
+      <span {...stylex.props(styles.trail, wide && styles.cluster)}>
+        {wide && (review !== null || reviewLabel !== null) && (
+          <span {...stylex.props(styles.slot, styles.reviewMax)}>
             {review && <StateChip s={review} title={`#${p.number}: the review`} onPress={onOpen} />}
             {reviewLabel && (
               <Offer>
@@ -316,8 +333,8 @@ export function PullRow(row: PullRowProps) {
             )}
           </span>
         )}
-        {wide && (
-          <span {...stylex.props(styles.slot)}>
+        {wide && (watch !== null || canWatch) && (
+          <span {...stylex.props(styles.slot, styles.watchMax)}>
             {watch && <StateChip s={watch} title={`#${p.number}: the watch`} to={watchTo} />}
             {!watch && canWatch && (
               <Offer>
