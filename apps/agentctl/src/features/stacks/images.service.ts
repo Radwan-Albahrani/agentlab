@@ -240,7 +240,7 @@ export class StacksImagesService extends Context.Service<StacksImagesService, St
         if (yield* util.isDir(join(REPO, TEMPLATE))) return;
         yield* plan.change('build the companion template (dist/companion-template)', [
           process.execPath,
-          join(REPO, 'apps', 'agentctl', 'src', 'features', 'companions', 'utils', 'prebuild.ts'),
+          join(REPO, 'apps', 'agentctl', 'src', 'features', 'companions', 'prebuild.cli.ts'),
         ]);
       });
 

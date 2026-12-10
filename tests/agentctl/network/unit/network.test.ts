@@ -14,7 +14,8 @@ import { Checks, render } from '#agentctl/src/features/stacks/index.ts';
 import * as install from '#agentctl/src/features/setup/utils/install.ts';
 import * as machine from '#agentctl/src/core/utils/machine.ts';
 import { IllegalStateError } from '#agentctl/src/core/utils/machine.ts';
-import * as setup from '#agentctl/src/features/setup/command.ts';
+import type { Answers } from '#agentctl/src/features/setup/utils/setup.ts';
+import { tomlText } from '#agentctl/src/features/setup/utils/toml.ts';
 import * as util from '#agentctl/src/core/util.ts';
 import { OUT, Plan } from '#agentctl/src/core/util.ts';
 import { edge } from '#agentctl/src/core/utils/edge.ts';
@@ -918,8 +919,8 @@ describe('PrivateHttps', () => {
       isolation: 'sysbox',
       name: 'test',
       tailscale: false,
-    } as unknown as setup.Answers;
-    const cfg = config.resolve(Bun.TOML.parse(setup.tomlText(answers)) as Json);
+    } as unknown as Answers;
+    const cfg = config.resolve(Bun.TOML.parse(tomlText(answers)) as Json);
     expect(config.privateHttps(cfg)).toBe(true);
     expect(cfg.agents[0]?.pair_host).toBe('boss-t3.example.com');
   });

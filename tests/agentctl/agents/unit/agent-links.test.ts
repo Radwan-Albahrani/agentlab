@@ -5,7 +5,7 @@ import { mkdirSync, readdirSync, readFileSync, statSync, symlinkSync } from 'nod
 import { apply } from '#tests/agentctl/support/apply.ts';
 import type { AgentCfg, Cluster, CompanionCfg } from '#agentctl/src/core/config.ts';
 import { render } from '#agentctl/src/features/stacks/index.ts';
-import * as template from '#agentctl/src/features/companions/utils/template.ts';
+import { template } from '#agentctl/src/features/companions/index.ts';
 import * as util from '#agentctl/src/core/util.ts';
 import { OUT, Plan } from '#agentctl/src/core/util.ts';
 import { BASE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';

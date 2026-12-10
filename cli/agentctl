@@ -203,7 +203,7 @@ if [ "$(readlink "$RELEASES/current" 2>/dev/null || true)" != "$name" ] || [ ! -
     prebuild_args=
     [ -f "$RELEASES/current/.built" ] && prebuild_args="--previous $(readlink -f "$RELEASES/current")"
     # shellcheck disable=SC2086 # the paths are agentlab's own, without spaces
-    template=$(cd "$RELEASES/$name.tmp" && "$BUN_ROOT/current/bun" apps/agentctl/src/features/companions/utils/prebuild.ts $prebuild_args) ||
+    template=$(cd "$RELEASES/$name.tmp" && "$BUN_ROOT/current/bun" apps/agentctl/src/features/companions/prebuild.cli.ts $prebuild_args) ||
       die "the companion template could not be built in $RELEASES/$name.tmp"
     t_prebuilt=$(date +%s)
     # the web app (the previous release's bundle when nothing it is built from changed) and the marker that says

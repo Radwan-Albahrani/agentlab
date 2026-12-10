@@ -25,7 +25,7 @@ export const OTHER_STEPS = [
   'apps/agentctl/src/features/updates/agentreload.service.ts',
   'apps/agentctl/src/features/updates/utils/reload.ts',
   'apps/agentctl/src/features/updates/utils/agentreload.ts',
-  'apps/agentctl/src/features/companions/utils/template.ts',
+  'apps/agentctl/src/features/companions/index.ts',
 ];
 export const APPLY_ENTRY = 'apps/agentctl/src/features/apply/command.ts';
 export const WORKSPACE_FILES = ['package.json', 'bun.lock', 'bunfig.toml'];
