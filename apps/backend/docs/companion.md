@@ -74,13 +74,14 @@ What it does:
   reviews instead, under Token efficiency mode in the hub). A tier is a position among the models T3 reports for the
   agent's provider, never a model name: deep is the strongest, quick the weakest (or T3's text-generation model) and
   standard the one between, and the hub shows what each runs now. The quick tier (lowest effort) reads only the PR's
-  facts and answers its size (trivial, small, medium, large), a risk flag, a guard flag (security or auth, secrets,
-  data loss or migrations, concurrency in shared state), whether it is runnable and removes behaviour, and whether it
-  is sure; the changed files can only raise that. When it is sure, that is the plan. When it is unsure, fails, is too
-  slow or answers garbage, the standard tier (default effort) reads the diff (capped at 60 000 characters, 90 s) and
-  sizes it again, and says whether it can lead the review or the PR needs the deep tier. When the standard tier fails
-  (or the diff is over the cap, which skips it) the deep tier (default effort, 100 s) sizes it the same way, and when
-  it fails too the deep tier leads the review with every lane. No review runs un-sized; an agent that reports no
+  facts and answers its size (trivial, small, medium, large), a risk flag, a guard flag (a concrete signal: security,
+  auth or permissions, payments or money, data migrations or data loss, concurrency or locking, crypto or secrets, or a
+  very large change to core paths) with the reason in a few words, whether it is runnable and removes behaviour, and
+  whether it is sure; the changed files can only raise that. When it is sure, that is the plan. When it is unsure, fails,
+  is too slow or answers garbage, the standard tier (default effort) reads the diff (capped at 60 000 characters, 90 s;
+  over the cap it sizes from the facts) and sizes it again, and says whether the PR needs the deep tier. When the standard
+  tier fails too, every lane runs on the standard tier with no deep lane: sizing never runs on the deep tier. No review
+  runs un-sized; an agent that reports no
   models gets the plain brief on its default model. From the sizing come the lead's tier and effort, the finding
   lanes (none for a trivial PR, which the lead reviews in one pass; no QA for docs-only; the traced lane only from
   medium up or when risky) and a tier and effort per child (`@agentlab/platform/review`, shared with Docket's review
@@ -90,11 +91,17 @@ What it does:
   the context and the rules lane (the context of a large PR: standard). The deep tier is an advisor: when the lead or a
   lane meets a candidate it cannot judge, or one hard call, the lead asks one fresh deep-tier child (default effort)
   one narrow question with just the hunks it turns on, through `delegate_task` with the exact model and options its
-  brief names. The guard keeps quality where an advisor would only see what the lead noticed: a PR the path rules or
-  either model's call mark as guarded gets the deep tier on the correctness lanes and the verify directly, still led
-  by the standard tier (a trivial one is reviewed by the deep tier in one pass), and a PR the standard tier says it
-  cannot lead runs on the deep tier. The plan is kept on the review (the hub shows "Standard sized it · Standard
-  lead · Deep advised 2×") and the GitHub review ends with a "Models" line. Reviews asked
+  brief names. The deep tier is the exception, not the default: the lead, every lane and the verify run on the standard
+  tier (the quick tier where it is today) unless the PR has a concrete signal. A PR the path rules (auth, security,
+  secrets, crypto, migrations, SQL, env files) or either model's guard call mark, or that the standard tier says needs
+  the deep tier, gets exactly one deep lane, b (the traced correctness lane); the lead and the verify stay standard,
+  except a candidate that lane reports as severe, which the lead has verified by a deep-tier child. A trivial PR stays
+  one pass on the standard tier with the advisor. The plan says why ("deep: touches auth" on the review card, in the
+  log and in the GitHub review's "Models" line). The owner can still force a tier for every review under Token
+  efficiency mode in the hub (every pick on it; forcing deep puts everything on the deep tier). The plan is kept on the
+  review (the hub shows "Standard sized it · Standard lead · Deep advised 2×") and the GitHub review ends with a "Models"
+  line, for example "Quick sized it · Standard lead · lead default · Quick/lowest context · lanes Standard/default a d,
+  Deep/default b (deep: touches auth), Quick/lowest c · Standard/default verify". Reviews asked
   for while others are still going form a batch with one Slack card (in your DM for the hub, in the asking thread for
   Slack), edited as each PR moves from queued to reviewing to its outcome; each finished PR is a reply in the card's
   thread, and the batch ends with one "All N reviews done" message. A review's questions come in that thread too:

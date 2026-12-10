@@ -246,7 +246,16 @@ describe("the agent's own review chat on the ladder", () => {
     expect(details.some((x) => x.includes('Quick sized it · Standard lead · Deep advised 2×'))).toBe(true);
   });
 
-  test('a guarded PR gets the deep tier on its correctness lanes, with the standard tier still the lead', async () => {
+  test('a PR with no signal has no deep lane', async () => {
+    const w = await world(false);
+    w.rungs = { quick: SURE };
+    const chat = await review(w);
+    expect(chat.message).not.toContain('- lane b: target.model "claude-fable-5-2"');
+    expect(chat.message).not.toContain('(deep:');
+    expect(w.facts()?.reviewPlan?.deepWhy).toBeUndefined();
+  });
+
+  test('a guarded PR gets the deep tier on one lane, with the standard tier the lead and the verifier', async () => {
     const w = await world(false);
     w.rungs = { quick: SURE };
     w.github.prFiles = [
@@ -254,19 +263,22 @@ describe("the agent's own review chat on the ladder", () => {
     ];
     const chat = await review(w);
     expect(typeof chat.model === 'object' && chat.model.model).toBe('standard');
-    expect(w.facts()?.reviewPlan?.guard).toBe(true);
-    expect(chat.message).toContain('run on the deep tier (claude-fable-5-2)\ndirectly');
-    expect(chat.message).toContain('- lane a: target.model "claude-fable-5-2", target.options {"effort": "medium"}');
-    expect(chat.message).toContain('- lane b: target.model "claude-fable-5-2"');
+    expect(w.facts()?.reviewPlan).toMatchObject({ guard: true, deepWhy: 'touches auth' });
+    expect(chat.message).toContain('runs on the deep tier (claude-fable-5-2) (deep: touches auth)');
+    expect(chat.message).toContain('- lane a: target.model "claude-sonnet-5-5"');
+    expect(chat.message).toContain('- lane b: target.model "claude-fable-5-2", target.options {"effort": "medium"}');
+    expect(chat.message).toContain('- the verify children: target.model "claude-sonnet-5-5"');
   });
 
-  test('when every rung fails, the deep tier leads with every lane', async () => {
+  test('when every rung fails, the standard tier leads with every lane and no deep lane', async () => {
     const w = await world(false);
     const chat = await review(w);
-    expect(w.asks).toEqual(['quick', 'standard', 'deep']);
-    expect(chat.model).toEqual({ model: 'deep', effort: 'default' });
+    expect(w.asks).toEqual(['quick', 'standard']);
+    expect(chat.model).toEqual({ model: 'standard', effort: 'default' });
     expect(chat.message).toContain('no model could size it');
-    expect(w.facts()?.reviewPlan?.sized).toBe('none');
+    expect(chat.message).not.toContain('- lane b: target.model "claude-fable-5-2"');
+    expect(w.facts()?.reviewPlan).toMatchObject({ sized: 'none' });
+    expect(w.facts()?.reviewPlan?.deepWhy).toBeUndefined();
   });
 
   test('an agent whose T3 reports no models gets the plain brief on its default model', async () => {
