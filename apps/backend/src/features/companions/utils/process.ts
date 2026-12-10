@@ -1,8 +1,9 @@
 // What the companion process tells the features it runs: the settings service it reads its settings through, the GitHub
 // App's, the bridge client and routing of the agent's chats, and the chat apps (channels' chat), each on what its config
 // says. Once, when the companion starts, after its config is made.
-import { Layer } from 'effect';
+import { Effect, Layer } from 'effect';
 import { useService, serve } from '@/core/companion-runtime.ts';
+import { Runner } from '@/core/runner.ts';
 import type { CompanionConfigApi, CompanionConfigOptions } from '@/core/companion-config.ts';
 import { chat } from '@/features/channels/index.ts';
 import { bridgeClient, projects } from '@/features/chats/index.ts';
@@ -24,7 +25,12 @@ export function attach(config: CompanionConfigApi): void {
       Layer.provide(CompanionsSettingsRepository.layer),
     ),
   );
-  serve((opts) => GithubService.layer.pipe(Layer.provide(Layer.succeed(GithubSecrets, opts.github))));
+  serve((opts) =>
+    GithubService.layer.pipe(
+      Layer.provide(Layer.succeed(GithubSecrets, opts.github)),
+      Layer.provide(Runner.layer(Effect.runPromise)),
+    ),
+  );
   bridgeClient.configure({
     base: config.BRIDGE,
     id: config.ID,

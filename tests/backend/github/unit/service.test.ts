@@ -1,9 +1,12 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { Effect, Exit, Fiber, Layer, ManagedRuntime } from 'effect';
 import { TestClock } from 'effect/testing';
+import { Runner } from '#backend/src/core/runner.ts';
 import { GitHubError, GithubAppClient, GithubSecrets, GithubService } from '#backend/src/features/github/index.ts';
 
 const KEY = 'not a real key: the client only signs when it calls GitHub';
+const run = Runner.layer(Effect.runPromise);
+const client = GithubAppClient.layer.pipe(Layer.provide(run));
 const runtimes: ManagedRuntime.ManagedRuntime<GithubService, never>[] = [];
 
 afterEach(async () => {
@@ -14,6 +17,7 @@ afterEach(async () => {
 function serve(secrets: { id: string; key: string }) {
   const layer = GithubService.layer.pipe(
     Layer.provide(Layer.succeed(GithubSecrets, { appId: () => secrets.id, appKey: () => secrets.key })),
+    Layer.provide(run),
   );
   const runtime = ManagedRuntime.make(layer);
   runtimes.push(runtime);
@@ -53,7 +57,7 @@ test('a call answers with its JSON, and GitHub refusing it is a GitHubError with
     const app = Effect.runSync(
       GithubAppClient.pipe(
         Effect.map((client) => client.connect(' 123 ', KEY)),
-        Effect.provide(GithubAppClient.layer),
+        Effect.provide(client),
       ),
     );
     const at = (path: string) => `http://127.0.0.1:${server.port}${path}`;
@@ -73,7 +77,7 @@ test('a key that cannot sign fails the call with the error that caused it, not a
   const app = Effect.runSync(
     GithubAppClient.pipe(
       Effect.map((client) => client.connect('123', KEY)),
-      Effect.provide(GithubAppClient.layer),
+      Effect.provide(client),
     ),
   );
   const error = await app.plain.slug().catch((e: unknown) => e);
@@ -90,7 +94,7 @@ test('a read cut short is asked again but a write never twice', async () => {
   const app = Effect.runSync(
     GithubAppClient.pipe(
       Effect.map((client) => client.connect('1', KEY)),
-      Effect.provide(GithubAppClient.layer),
+      Effect.provide(client),
     ),
   );
   const patiently = <A, E>(call: Effect.Effect<A, E>) =>

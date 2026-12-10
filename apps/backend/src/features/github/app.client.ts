@@ -5,6 +5,7 @@
 import type { GithubUser } from '@agentlab/platform/companion';
 import { Clock, Context, Effect, Layer } from 'effect';
 import { createSign } from 'node:crypto';
+import { Runner } from '@/core/runner.ts';
 import { GitHubError, GitHubCallFailed } from './errors.ts';
 
 export const API = 'https://api.github.com';
@@ -82,16 +83,17 @@ interface Answer {
   text: string;
 }
 
-// A promise's rejection as the plain form's: a GitHubCallFailed is the error that caused it.
-const unwrapped = <A>(work: Effect.Effect<A, Fault>): Promise<A> =>
-  Effect.runPromise(Effect.mapError(work, (error) => (error._tag === 'GitHubCallFailed' ? error.cause : error)));
-
 // Builds the App's client from its id and key.
 export class GithubAppClient extends Context.Service<
   GithubAppClient,
   { readonly connect: (appId: string | number, key: string) => GithubApp }
 >()('agentlab/github/GithubAppClient', {
-  make: Effect.sync(() => {
+  make: Effect.gen(function* make() {
+    const run = (yield* Runner).promise;
+    // a promise's rejection as the plain form's: a GitHubCallFailed is the error that caused it
+    const unwrapped = <A>(work: Effect.Effect<A, Fault>): Promise<A> =>
+      run(Effect.mapError(work, (error) => (error._tag === 'GitHubCallFailed' ? error.cause : error)));
+
     function connect(appIdIn: string | number, key: string): GithubApp {
       const appId = String(appIdIn).trim();
       const tokens = new Map<number, [string, number]>(); // installation id -> [token, expires epoch]
