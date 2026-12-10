@@ -1,9 +1,8 @@
-// How far the code is from the target layout (owner decision "One backend"): apps/web, apps/backend, apps/agentctl and
-// apps/local, every backend feature once in apps/backend/src/features, shared code in src/core and one thin entry per
-// deploy target in src/entry. It prints every violation by app and feature and fails only when the total is above the
-// count recorded in scripts/arch-check.count; a later step records 0, and from then any violation fails.
-// Usage: bun scripts/arch-check.ts [root] [--record]   (--record writes the current total as the new count)
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+// The target layout (owner decision "One backend"): apps/web, apps/backend, apps/agentctl and apps/local, every backend
+// feature once in apps/backend/src/features, shared code in src/core and one thin entry per deploy target in src/entry.
+// It prints every violation by app and feature and fails on any.
+// Usage: bun scripts/arch-check.ts [root]
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, normalize, relative, resolve, sep } from 'node:path';
 import { aliasesOf, aliasTarget } from '../packages/platform/src/imports.ts';
 import { effectRules } from './arch-effect.ts';
@@ -29,8 +28,6 @@ export interface Violation {
   file: string;
   why: string;
 }
-
-export const COUNT_FILE = 'scripts/arch-check.count';
 
 const CLI_APPS = ['agentctl', 'local'];
 const TARGET_APPS = ['web', 'backend', ...CLI_APPS];
@@ -256,27 +253,10 @@ export function report(found: Violation[]): string {
   return lines.join('\n');
 }
 
-export function recorded(root: string): number {
-  const file = join(root, COUNT_FILE);
-  return existsSync(file) ? Number(readFileSync(file, 'utf8').trim()) : 0;
-}
-
 if (import.meta.main) {
-  const args = process.argv.slice(2);
-  const root = resolve(args.find((a) => !a.startsWith('--')) ?? join(import.meta.dir, '..'));
+  const root = resolve(process.argv[2] ?? join(import.meta.dir, '..'));
   const found = check(root);
-  const total = found.length;
   process.stdout.write(`${report(found)}\n`);
-  if (args.includes('--record')) {
-    writeFileSync(join(root, COUNT_FILE), `${total}\n`);
-    process.stdout.write(`arch-check: recorded ${total}\n`);
-    process.exit(0);
-  }
-  const was = recorded(root);
-  if (total > was) {
-    process.stderr.write(`arch-check: ${total} violation(s), ${total - was} more than the recorded ${was}\n`);
-    process.exit(1);
-  }
-  const lower = total < was ? `; ${was - total} fewer than recorded: bun scripts/arch-check.ts --record` : '';
-  process.stdout.write(`arch-check: ${total} violation(s), recorded ${was}${lower}\n`);
+  process.stdout.write(`arch-check: ${found.length} violation(s)\n`);
+  if (found.length) process.exit(1);
 }
