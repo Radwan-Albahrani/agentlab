@@ -1,11 +1,11 @@
 // What the service runs against besides its database: where inbound events go, the hooks' client, the folders, the
 // signing key and the clocks of its actors. main.ts makes the real ones; tests give fakes.
-import { Context } from 'effect';
+import { Context, Layer } from 'effect';
 import type { ChannelContext, Transport } from '@agentlab/platform/chat';
 import type { Inbound } from '@agentlab/core/channels';
 import type { Logger } from '@agentlab/platform/log';
 import type { Worker } from 'bullmq';
-import type { ChannelActor } from './actor.service.ts';
+import type { ChannelActor } from './utils/channel-actor.ts';
 import type { Paths } from './utils/context.ts';
 import type { Hooks } from './utils/hooks.ts';
 
@@ -31,4 +31,15 @@ export interface Runtime {
   worker?: (actor: ChannelActor, companion: string) => Worker;
 }
 
-export class ChannelsRuntime extends Context.Service<ChannelsRuntime, Runtime>()('agentlab/channels/ChannelsRuntime') {}
+export class ChannelsRuntimeService extends Context.Service<ChannelsRuntimeService, Runtime>()(
+  'agentlab/channels/ChannelsRuntimeService',
+) {
+  static make(runtime: Runtime): Runtime {
+    return runtime;
+  }
+
+  // The runtime the process made.
+  static layer(runtime: Runtime): Layer.Layer<ChannelsRuntimeService> {
+    return Layer.succeed(ChannelsRuntimeService, ChannelsRuntimeService.make(runtime));
+  }
+}

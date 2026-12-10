@@ -1,89 +1,69 @@
-// The service's queues on the person's Valkey: inbound events into `channel-in.<companion>` (job id
-// `<channel>.<conversation>.<app event id>`, so a replay or a re-delivery never queues twice; the companion's one worker
-// keeps the order), and each companion's sends to a channel from `channel-out.<channel>.<companion>` (job id the
-// companion's key, so a retry never sends twice). Only that companion's Valkey user may write there, so the queue a send
-// came from is who sent it.
-import {
-  INBOUND_JOB,
-  inboundQueue,
-  Inbound,
-  Outbound,
-  OUTBOUND_JOB,
-  OUTBOUND_TRIES,
-  outboundQueue,
-  type Inbound as InboundData,
-  type Sent,
-} from '@agentlab/core/channels';
-import { add, defineJob, handle, queueOf, workerOf, type JobDef } from '@agentlab/platform/queue';
+// The service's queues on the person's Valkey (utils/channel-jobs.ts has the jobs): the sink that delivers inbound
+// events to the attached companions' queues, and a companion's send worker on a channel.
+import { Context, Effect, Layer } from 'effect';
+import { outboundQueue, type Inbound as InboundData, type Outbound, type Sent } from '@agentlab/core/channels';
+import { add, handle, queueOf, workerOf } from '@agentlab/platform/queue';
 import { UnrecoverableError, type ConnectionOptions, type Queue, type Worker } from 'bullmq';
+import { errorText } from '@agentlab/platform/utils/text';
 import { NotLive } from './errors.ts';
 import type { Sink } from './runtime.service.ts';
-import { errorText } from '@agentlab/platform/utils/text';
+import { inboundJob, outboundJob } from './utils/channel-jobs.ts';
 
-export function inboundJob(companion: string): JobDef<typeof Inbound> {
-  return defineJob({
-    queue: inboundQueue(companion),
-    name: INBOUND_JOB,
-    schema: Inbound,
-    title: (d) => `${d.kind} on ${d.channel}`,
-  });
+export interface QueueSink extends Sink {
+  close(): Promise<void>;
 }
 
-export function outboundJob(channel: string, companion: string): JobDef<typeof Outbound> {
-  return defineJob({
-    queue: outboundQueue(channel, companion),
-    name: OUTBOUND_JOB,
-    schema: Outbound,
-    title: (d) => `${d.send.op} by ${companion}`,
-    options: { ...OUTBOUND_TRIES, backoff: { ...OUTBOUND_TRIES.backoff } },
-  });
-}
-
-export class QueueSink implements Sink {
-  private readonly queues = new Map<string, Queue>();
-  private readonly connection: ConnectionOptions;
-
-  constructor(connection: ConnectionOptions) {
-    this.connection = connection;
+export class ChannelsJobs extends Context.Service<
+  ChannelsJobs,
+  {
+    // inbound events into each companion's queue on `connection`, one job per id
+    readonly sink: (connection: ConnectionOptions) => QueueSink;
+    // A companion's send worker on a channel: each job's send goes through `send`; a channel not live yet makes the job
+    // try again.
+    readonly sendWorker: (
+      channel: string,
+      companion: string,
+      connection: ConnectionOptions,
+      send: (data: Outbound) => Promise<Sent>,
+    ) => Worker;
   }
-
-  async deliver(companion: string, inbound: InboundData, jobId: string): Promise<void> {
-    const def = inboundJob(companion);
-    let q = this.queues.get(companion);
-    if (!q) {
-      q = queueOf(def.queue, this.connection);
-      this.queues.set(companion, q);
-    }
-    await add(q, def, inbound, { jobId });
-  }
-
-  async close(): Promise<void> {
-    await Promise.all([...this.queues.values()].map((q) => q.close()));
-    this.queues.clear();
-  }
-}
-
-// A companion's send worker on a channel: each job's send goes through `send`; a channel not live yet makes the job
-// try again.
-export function sendWorker(
-  channel: string,
-  companion: string,
-  connection: ConnectionOptions,
-  send: (data: Outbound) => Promise<Sent>,
-): Worker {
-  return workerOf(
-    outboundQueue(channel, companion),
-    [
-      handle(outboundJob(channel, companion), async (data) => {
-        try {
-          return await send(data);
-        } catch (error) {
-          if (error instanceof NotLive) throw error;
-          throw new UnrecoverableError(errorText(error));
-        }
-      }),
-    ],
-    connection,
-    { concurrency: 1 },
-  );
+>()('agentlab/channels/ChannelsJobs', {
+  make: Effect.succeed({
+    sink: (connection) => {
+      const queues = new Map<string, Queue>();
+      return {
+        deliver: async (companion: string, inbound: InboundData, jobId: string): Promise<void> => {
+          const def = inboundJob(companion);
+          let q = queues.get(companion);
+          if (!q) {
+            q = queueOf(def.queue, connection);
+            queues.set(companion, q);
+          }
+          await add(q, def, inbound, { jobId });
+        },
+        close: async (): Promise<void> => {
+          await Promise.all([...queues.values()].map((q) => q.close()));
+          queues.clear();
+        },
+      };
+    },
+    sendWorker: (channel, companion, connection, send) =>
+      workerOf(
+        outboundQueue(channel, companion),
+        [
+          handle(outboundJob(channel, companion), async (data) => {
+            try {
+              return await send(data);
+            } catch (error) {
+              if (error instanceof NotLive) throw error;
+              throw new UnrecoverableError(errorText(error));
+            }
+          }),
+        ],
+        connection,
+        { concurrency: 1 },
+      ),
+  }),
+}) {
+  static readonly layer = Layer.effect(this, this.make);
 }

@@ -6,8 +6,13 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { accountsKey, accountsUrl, Agents } from '@/features/agents/index.ts';
-import { ChannelsApi, ChannelSettings } from '@/features/channels/index.ts';
-import { CompanionApi, CompanionReader, HubCompanions, type HubCompanionsApi } from '@/features/companions/index.ts';
+import { ChannelsClient, ChannelsSettingsClient } from '@/features/channels/index.ts';
+import {
+  CompanionsAsksClient,
+  CompanionsHubService,
+  CompanionsReaderRepository,
+  type HubCompanionsApi,
+} from '@/features/companions/index.ts';
 import { RoutingRulesRepository, RoutingRulesService, type RoutingRulesApi } from '@/features/routing-rules/index.ts';
 import type { Env } from './env.ts';
 import type { DisplayApi } from '@/features/display/index.ts';
@@ -23,7 +28,7 @@ import { ComputersRepository, ComputersService, type ComputersApi } from '@/feat
 import { StacksRepository, StacksService, type StacksApi } from '@/features/stacks/index.ts';
 import { ChangesService, type ChangesApi } from '@/features/overview/index.ts';
 import { Docket } from '@/entry/hub/docket.ts';
-import { Effect, Layer } from 'effect';
+import { Effect, Layer, type Context } from 'effect';
 import { Host } from '@/core/host-client.ts';
 import { MIGRATIONS, openDatabase } from '@/core/database.ts';
 
@@ -50,9 +55,9 @@ export interface Hub {
   readonly webpush: WebPush;
   readonly t3: T3ActivityApi;
   readonly background: Background;
-  readonly companionApi: CompanionApi;
-  readonly channels: ChannelsApi;
-  readonly settings: ChannelSettings; // what the owner set for each companion on its channels (the channels service's)
+  readonly companionApi: Context.Service.Shape<typeof CompanionsAsksClient>;
+  readonly channels: Context.Service.Shape<typeof ChannelsClient>;
+  readonly settings: Context.Service.Shape<typeof ChannelsSettingsClient>; // what the owner set for each companion on its channels (the channels service's)
   close(): void; // hub.db
   build: string; // the web app's build, sent on every reply
   watcher: WatcherApi | null; // the phone-ping loop, when Bark is set up
@@ -102,24 +107,26 @@ export function makeHub(env: Env, parts: Parts): Hub {
     (id) => accountsKey(env.secrets, id),
     parts.fetch,
   );
-  const channels = new ChannelsApi(env.secrets, parts.fetch);
+  const channels = ChannelsClient.make(env.secrets, parts.fetch);
   const rules = Effect.runSync(
     Effect.service(RoutingRulesService).pipe(
       Effect.provide(RoutingRulesService.layer.pipe(Layer.provide(RoutingRulesRepository.layer))),
     ),
   );
-  const settings = new ChannelSettings(channels, cluster, rules, (name) => join(env.companions, name), log);
+  const settings = ChannelsSettingsClient.make(channels, cluster, rules, (name) => join(env.companions, name), log);
   const companions = Effect.runSync(
-    Effect.service(HubCompanions).pipe(
+    Effect.service(CompanionsHubService).pipe(
       Effect.provide(
-        HubCompanions.layer({
+        CompanionsHubService.layer({
           root: env.companions,
           cluster,
           agentsDir: env.agents,
           secrets: features.secrets,
           channelSettings: settings,
           rendered: env.rendered,
-        }).pipe(Layer.provide(Layer.mergeAll(Layer.succeed(RoutingRulesService, rules), CompanionReader.layer))),
+        }).pipe(
+          Layer.provide(Layer.mergeAll(Layer.succeed(RoutingRulesService, rules), CompanionsReaderRepository.layer)),
+        ),
       ),
     ),
   );
@@ -168,7 +175,7 @@ export function makeHub(env: Env, parts: Parts): Hub {
       ),
     ),
     background: parts.background,
-    companionApi: new CompanionApi(
+    companionApi: CompanionsAsksClient.make(
       (name) => env.companionUrl.replaceAll('{name}', name),
       (name) => companionKey(env.secrets, name),
       parts.fetch,

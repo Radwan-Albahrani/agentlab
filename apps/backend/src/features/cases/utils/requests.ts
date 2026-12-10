@@ -18,6 +18,7 @@ import {
 } from '@/features/tasks/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { firstSentence, quote } from '@agentlab/platform/chat/text';
+import { pause } from '@agentlab/platform/io/time';
 import { asString as str } from '@agentlab/platform/utils/json';
 import { errorText } from '@agentlab/platform/utils/text';
 
@@ -60,7 +61,7 @@ export async function ownDm(ch: string): Promise<boolean> {
       }
       log.warn('DM check failed:', ch, why, `(try ${attempt} of ${DM_CHECK_TRIES})`);
       if (attempt >= DM_CHECK_TRIES) return false;
-      await Bun.sleep(DM_CHECK_WAIT_MS * attempt); // a Slack hiccup or a dropped lookup passes in seconds
+      await pause(DM_CHECK_WAIT_MS * attempt); // a Slack hiccup or a dropped lookup passes in seconds
     }
   }
 }
@@ -143,7 +144,7 @@ async function postFrom(dm: string, where: string, asked: string): Promise<strin
     });
     if (head) return head;
     if (attempt >= HEAD_TRIES) break;
-    await Bun.sleep(HEAD_WAIT_MS * attempt);
+    await pause(HEAD_WAIT_MS * attempt);
   }
   const why = s.lastError() || 'no reason given';
   log.error(`a tag in your ${where} was not taken up: ${why}`);

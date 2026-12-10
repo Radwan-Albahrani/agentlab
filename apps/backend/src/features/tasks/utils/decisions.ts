@@ -9,7 +9,6 @@
 // raises a new decision.
 //
 // Ids name where the decision lives: item|<task key>|<item id>, ask|<ask key>, draft|<draft key>.
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DecisionKind, DecisionState } from '@agentlab/core/companion-model';
 import { firstSentence } from '@agentlab/platform/chat/text';
@@ -18,6 +17,7 @@ import type { DecisionRow } from '@agentlab/platform/companion';
 import { pyStr as str } from '@agentlab/platform/utils/json';
 import { errorText } from '@agentlab/platform/utils/text';
 import { useService } from '@/core/companion-runtime.ts';
+import { fileText } from '@/core/files.ts';
 import { chat } from '@/features/channels/index.ts';
 import { ASK, DECISION, DRAFT } from '@/features/tasks/machine.ts';
 import { TasksService } from '@/features/tasks/service.ts';
@@ -131,7 +131,7 @@ function draftRow(key: string, st: Draft): DecisionRow {
   let meta: Json;
   let text: string;
   try {
-    meta = JSON.parse(readFileSync(join(d, 'ready.json'), 'utf8')) as Json;
+    meta = JSON.parse(fileText(join(d, 'ready.json'))) as Json;
     text = drafts.textOf(d);
   } catch {
     meta = {};

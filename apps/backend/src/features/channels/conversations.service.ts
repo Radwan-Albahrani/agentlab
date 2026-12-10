@@ -2,7 +2,7 @@
 // it), when someone last wrote in one (the safety floor), and the watch buttons it posted itself (it signs the person's
 // press of one of those only).
 import { Context, Effect, Layer } from 'effect';
-import { ConversationsRepository } from './conversations.repository.ts';
+import { ChannelsConversationsRepository } from './conversations.repository.ts';
 
 export const BUTTON_KEPT_MS = 30 * 86_400_000; // a watch button older than this is not signed (a watch runs a week at most)
 
@@ -14,8 +14,8 @@ export interface PostedButton {
 const hashOf = (b: PostedButton): string =>
   new Bun.CryptoHasher('sha256').update(`${b.action}\n${b.value}`).digest('hex');
 
-export class ConversationsService extends Context.Service<
-  ConversationsService,
+export class ChannelsConversationsService extends Context.Service<
+  ChannelsConversationsService,
   {
     readonly ownerOf: (channel: string, conversation: string, thread: string) => string | null;
     readonly own: (channel: string, conversation: string, thread: string, companion: string) => void;
@@ -27,9 +27,9 @@ export class ConversationsService extends Context.Service<
     // whether the service posted this exact button on that message
     readonly postedHere: (channel: string, conversation: string, ts: string, button: PostedButton) => boolean;
   }
->()('agentlab/channels/ConversationsService', {
+>()('agentlab/channels/ChannelsConversationsService', {
   make: Effect.gen(function* make() {
-    const repo = yield* ConversationsRepository;
+    const repo = yield* ChannelsConversationsRepository;
     return {
       ownerOf: (channel, conversation, thread) => repo.threadOwner(channel, conversation, thread),
       own: (channel, conversation, thread, companion) => {
@@ -51,5 +51,5 @@ export class ConversationsService extends Context.Service<
     };
   }),
 }) {
-  static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(ConversationsRepository.layer));
+  static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(ChannelsConversationsRepository.layer));
 }

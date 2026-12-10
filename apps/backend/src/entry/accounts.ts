@@ -100,7 +100,7 @@ const accounts = (ctx: Ctx) =>
     const tools = new ChannelTools(fileAsk(ctx.env.home), undefined, undefined, (name) => {
       records.botMade(ctx, name);
     });
-    const channels = new ChannelsMcp(tools);
+    const channels = ChannelsMcp.make(tools);
     const relay = Fastify();
     yield* agent.app.docketMcpController.register(relay, agent.features.chats, agent.link, channels);
     yield* http.serve(relay, { host: '127.0.0.1', port: RELAY_PORT });

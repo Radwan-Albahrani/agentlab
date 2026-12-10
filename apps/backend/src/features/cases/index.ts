@@ -2,6 +2,11 @@
 // copy kept of a thread elsewhere (utils/mirror.ts, and for Slack utils/slack-mirror.ts), the summary and title written
 // for a long case (utils/summary.ts), the owner's errands (utils/errands.ts), the requests others make of the companion
 // (utils/requests.ts) and the inbox the owner is told of (utils/inbox.ts).
+import { CasesService } from './service.ts';
+
+// What the cases need from the process: nothing, a case reads only what the tasks hold.
+export const CasesLayer = CasesService.layer;
+
 export { CasesService } from './service.ts';
 export * as cases from './utils/cases.ts';
 export * as errands from './utils/errands.ts';

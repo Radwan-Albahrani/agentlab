@@ -1,7 +1,6 @@
 // Agents' companion and channel requests, from ~/.agentlab/requests on each agent's own disk (read through SafeFolder: an agent's
 // symlink never sends root elsewhere). Each file is taken at once; a secret is written here and now, so its value never
 // reaches a job, a result, an event or a log; everything else becomes a `request` job, answered in ~/.agentlab/results.
-import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { adapter, isChatApp } from '@agentlab/core/chat-apps';
 import { COMPANION_NAME } from '@agentlab/core/names';
@@ -21,6 +20,7 @@ import {
   subjectOf,
   type ChannelRequest,
 } from '@agentlab/platform/requests';
+import { makeFolder, pathExists } from '@/core/files.ts';
 import type { Host } from '@/entry/host/context.ts';
 import { dockerReach, reads, type Reach } from '@/features/channels/index.ts';
 import { companionKeys, readMap } from '@/features/secrets/index.ts';
@@ -128,7 +128,7 @@ export function saveChannelSecret(host: Host, id: string, app: string, key: stri
     return [false, `unknown secret '${key.slice(0, 60)}' for a ${app} channel; known: ${known.join(', ') || 'none'}`];
   if (!value.trim()) return [false, 'the secret value must be a non-empty string'];
   const base = join(host.paths.secrets, 'channels');
-  mkdirSync(base, { recursive: true, mode: 0o700 });
+  makeFolder(base, 0o700);
   using folder = new SafeFolder(base, id, { create: true, uid: CHANNELS_UID });
   folder.write(key, `${value.trim()}\n`, { mode: 0o600, uid: CHANNELS_UID });
   return [true, `${key} saved for ${id}; \`channel restart ${id}\` reconnects it with it`];
@@ -142,7 +142,7 @@ export function saveSecret(host: Host, name: string, key: string, value: string)
   }
   if (!value.trim()) return [false, 'the secret value must be a non-empty string'];
   const base = join(host.paths.secrets, 'companions');
-  mkdirSync(base, { recursive: true, mode: 0o700 });
+  makeFolder(base, 0o700);
   using folder = new SafeFolder(base, name, { create: true });
   folder.write(key, `${value.trim()}\n`, { mode: 0o600 });
   return [true, `${key} saved for ${name}; it restarts within a minute to pick it up`];
@@ -158,7 +158,7 @@ export function saveSettings(
 ): Answer {
   const first = apps[0] ?? 'slack';
   const homeApp = isChatApp(first) ? adapter(first).name : first; // 'whatsapp' -> 'WhatsApp', as the hub names it
-  mkdirSync(host.paths.companions, { recursive: true });
+  makeFolder(host.paths.companions);
   using folder = new SafeFolder(host.paths.companions, name, { create: true });
   const schema = folder.readJson('settings-schema.json');
   const fields = Array.isArray(schema)
@@ -352,7 +352,7 @@ export async function intake(
 ): Promise<void> {
   for (const a of host.cluster().agents) {
     const home = join(a.path, 'home');
-    if (!a.path || !existsSync(home)) continue;
+    if (!a.path || !pathExists(home)) continue;
     let folder: SafeFolder;
     try {
       folder = new SafeFolder(home, REQUESTS_DIR);

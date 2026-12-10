@@ -9,10 +9,10 @@
 //   credential   a first-login password to DM to someone
 //   poll_change  a change to an open poll
 //   review       pull requests the agent hands to the review queue
-import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ItemKind, ItemState } from '@agentlab/core/companion-model';
 import { writeFileAtomic } from '@agentlab/platform/files';
+import { makeFolder } from '@/core/files.ts';
 import { config, log } from './host.ts';
 import { ITEM, IllegalStateError, STATES } from '@/features/tasks/machine.ts';
 import * as attachments from './attachments.ts';
@@ -52,7 +52,7 @@ export type Listener = (task: Task, it: Item, old: ItemState | null) => Promise<
 const listeners: Listener[] = []; // the case's private thread renders from here (cases.ts)
 let mute = false;
 
-export function listen(fn: Listener): void {
+export function onChange(fn: Listener): void {
   listeners.push(fn);
 }
 
@@ -174,7 +174,7 @@ export function receipts(task: Task): void {
       files: (i.attachments ?? []).map((a) => ({ name: a.name, state: a.state, why: a.note })),
     }));
   try {
-    mkdirSync(box, { recursive: true });
+    makeFolder(box);
     writeFileAtomic(join(box, 'receipts.json'), JSON.stringify(rows, null, 1));
   } catch (error) {
     log.warn('receipts not written:', error);

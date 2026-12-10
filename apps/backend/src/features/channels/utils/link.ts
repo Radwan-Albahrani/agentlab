@@ -2,7 +2,6 @@
 // companion's key, sends as jobs on its own outbound queue of each channel whose result it waits for, and the lookups a
 // RemoteTransport must answer at once through a worker thread it waits on.
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
   channels as api,
@@ -15,11 +14,13 @@ import {
   type Send,
 } from '@agentlab/core/channels';
 import { invoke } from '@agentlab/core';
+import { startThread } from '@agentlab/platform/io/thread';
 import type { Logger } from '@agentlab/platform/log';
 import { add, eventsOf, queueOf, type JobDef } from '@agentlab/platform/queue';
 import type { ConnectionOptions, Job, Queue, QueueEvents } from 'bullmq';
 import type { ChannelLink } from '@agentlab/platform/chat/remote';
-import { outboundJob } from '@/features/channels/jobs.ts';
+import { fileText, pathExists } from '@/core/files.ts';
+import { outboundJob } from '@/features/channels/utils/channel-jobs.ts';
 import { Connecting } from './away.ts';
 
 export const SEND_WAIT_MS = 30_000; // a send the channel hasn't taken by then is "not sent", as a dropped connection's
@@ -44,7 +45,7 @@ export class Service {
   }
 
   key(): string {
-    return readFileSync(this.keyFile, 'utf8').trim();
+    return fileText(this.keyFile).trim();
   }
 
   headers(): Record<string, string> {
@@ -75,11 +76,11 @@ export class SyncLookups {
   }
 
   private start(): Worker | null {
-    if (!existsSync(fileURLToPath(this.workerUrl))) {
+    if (!pathExists(fileURLToPath(this.workerUrl))) {
       this.fail(`${this.workerUrl} is missing`);
       return null;
     }
-    const worker = new Worker(new URL(this.workerUrl, import.meta.url));
+    const worker = startThread(new URL(this.workerUrl, import.meta.url).href);
     worker.addEventListener('error', (event) => {
       if (this.worker === worker) this.fail(event.message);
     });

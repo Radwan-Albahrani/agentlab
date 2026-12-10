@@ -2,36 +2,44 @@
 // attached to it and what the owner set for them, what is heard and routed, what is sent, and the API and the webhook; and
 // the typed clients of that API: the hub's, the host's reads, the Accounts MCP server and the `channel` command, and the
 // companion's chat, which reaches its channels through the same contract.
+import { Layer } from 'effect';
+import { ChannelsConfigService } from './config.service.ts';
+import { ChannelsController } from './controller.ts';
+import { ChannelsService } from './service.ts';
+
 export * from './schema.ts';
 export { ChannelsRepository } from './repository.ts';
-export { ConversationsRepository } from './conversations.repository.ts';
-export { PoliciesRepository } from './policies.repository.ts';
-export { StoreRepository } from './store.repository.ts';
-export { ConversationsService } from './conversations.service.ts';
-export { SettingsService } from './settings.service.ts';
-export { ChannelsRuntime, type Opener, type Runtime, type Sink } from './runtime.service.ts';
+export { ChannelsConversationsRepository } from './conversations.repository.ts';
+export { ChannelsPoliciesRepository } from './policies.repository.ts';
+export { ChannelsStoreRepository } from './store.repository.ts';
+export { ChannelsConversationsService } from './conversations.service.ts';
+export { ChannelsSettingsService } from './settings.service.ts';
+export { ChannelsSpoolService, type SpoolApi, type SpoolFolder } from './spool.service.ts';
+export { ChannelsRuntimeService, type Opener, type Runtime, type Sink } from './runtime.service.ts';
 export { ChannelsService } from './service.ts';
 export { ChannelsController } from './controller.ts';
-export { ConfigFile, ConfigService, CHECK_EVERY_MS, ChannelsFile } from './config.service.ts';
+export { ChannelsConfigService, CHECK_EVERY_MS, ChannelsFile } from './config.service.ts';
+export { ChannelsActorService } from './actor.service.ts';
 export {
   ChannelActor,
-  ChannelActors,
   openAdapter,
   type ActorDeps,
   CONNECT_MS,
   DIRECTORY_EVERY,
   WATCH_MS,
-} from './actor.service.ts';
-export { NotLive, Refused } from './errors.ts';
-export { inboundJob, outboundJob, QueueSink, sendWorker } from './jobs.ts';
+} from './utils/channel-actor.ts';
+export { ChannelRefused, NotLive } from './errors.ts';
+export { ChannelsJobs, type QueueSink } from './jobs.ts';
+export { inboundJob, outboundJob } from './utils/channel-jobs.ts';
 export { backoffMs, channelMachine, Lifecycle, MAX_BACKOFF_MS, RETRY_CAP, type ChannelEvent } from './machine.ts';
-export { ChannelsApi, NO_SERVICE } from './client.ts';
-export { ChannelSettings, type Settings } from './settings.client.ts';
-export { ChannelsMcp, ChannelTools, fileAsk } from './mcp.ts';
-export { ChannelCommand } from './cli.ts';
-export { run as runChannelCommand } from './utils/command.ts';
+export { ChannelsClient, NO_SERVICE, type ChannelsClientApi } from './client.ts';
+export { ChannelsSettingsClient, type ChannelsSettingsClientApi, type Settings } from './settings.client.ts';
+export { ChannelsMcp } from './mcp.ts';
+export { ChannelTools, fileAsk, type Ask } from './utils/channel-tools.ts';
+export { ChannelsCli } from './cli.ts';
+export { ChannelCommand, run as runChannelCommand } from './utils/command.ts';
 export { keyApprover, NO_APPROVAL_KEY, fatalReason } from './utils/actor.ts';
-export { clearStaging, STAGING_KEPT_MS } from './utils/spool.ts';
+export { STAGING_KEPT_MS } from './utils/spool.ts';
 export { HttpHooks, type Hooks } from './utils/hooks.ts';
 export { linkPhone, whatsappPerson } from './utils/phone.ts';
 export { channelAct, channelAdd, channelsPage, listensOn } from './utils/screens.ts';
@@ -43,3 +51,7 @@ export * as chat from './utils/chat.ts';
 export * as remotes from './utils/remotes.ts';
 export { ChannelAway, Connecting, CHANNEL_CONNECT_S } from './utils/away.ts';
 export { slack, slackOrNull, useSlack } from './utils/slack-ref.ts';
+
+// What the service is made of besides its runtime and database; `config` is the rendered channels file it applies.
+export const ChannelsLayer = (config: string) =>
+  Layer.mergeAll(ChannelsService.layer, ChannelsController.layer, ChannelsConfigService.layer(config));

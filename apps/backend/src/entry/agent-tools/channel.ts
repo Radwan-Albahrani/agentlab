@@ -1,10 +1,13 @@
-import { accountsRecords, Command, defaults } from '@/features/companions/index.ts';
-import { ChannelCommand, runChannelCommand } from '@/features/channels/index.ts';
+import { Effect } from 'effect';
+import { Command, CompanionsRecordsClient, defaults } from '@/features/companions/index.ts';
+import { ChannelsCli } from '@/features/channels/index.ts';
 
-const deps = defaults(accountsRecords());
+const deps = defaults(CompanionsRecordsClient.make());
 
 process.exit(
-  await runChannelCommand(new ChannelCommand(deps, new Command(deps)), process.argv.slice(2), (t) =>
-    process.stderr.write(t),
+  await Effect.runPromise(
+    Effect.flatMap(ChannelsCli.make, (cli) =>
+      cli.run(deps, new Command(deps), process.argv.slice(2), (t) => process.stderr.write(t)),
+    ),
   ),
 );

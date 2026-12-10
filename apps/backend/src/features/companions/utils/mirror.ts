@@ -1,9 +1,9 @@
 // settings.json, the copy of the companion's settings the hub and the host read (and, until they send their changes
 // to the companion, write).
-import { readFileSync, statSync } from 'node:fs';
 import { dumps } from '@agentlab/platform/companion/settings-rule';
 import { writeFileAtomic } from '@agentlab/platform/files';
 import { isRecord } from '@agentlab/platform/utils/json';
+import { fileText, statOf } from '@/core/files.ts';
 
 export interface Seen {
   mtimeMs: number;
@@ -12,7 +12,7 @@ export interface Seen {
 
 export function mtimeOf(path: string): number | null {
   try {
-    return statSync(path).mtimeMs;
+    return statOf(path).mtimeMs;
   } catch {
     return null;
   }
@@ -21,8 +21,8 @@ export function mtimeOf(path: string): number | null {
 // The file as it is now, and its values; null when it is missing or no JSON object.
 export function readMirror(path: string): [Seen, Record<string, unknown>] | null {
   try {
-    const mtimeMs = statSync(path).mtimeMs;
-    const text = readFileSync(path, 'utf8');
+    const mtimeMs = statOf(path).mtimeMs;
+    const text = fileText(path);
     const values = JSON.parse(text) as unknown;
     return isRecord(values) ? [{ mtimeMs, text }, values] : null;
   } catch {

@@ -5,7 +5,8 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path';
 import { THREAD_HEADER } from '@agentlab/core/mcp';
 import { REQUESTS_DIR, RESULTS_DIR, type ChannelRequest, type Result } from '@agentlab/platform/requests';
-import { ChannelsMcp, ChannelTools, fileAsk, type Ask } from '#backend/src/features/channels/mcp.ts';
+import { ChannelsMcp } from '#backend/src/features/channels/mcp.ts';
+import { ChannelTools, fileAsk, type Ask } from '#backend/src/features/channels/utils/channel-tools.ts';
 import { botMade } from '#backend/src/features/companions/utils/records.ts';
 import { newChannelId } from '#backend/src/features/channels/utils/setup.ts';
 import * as companions from '#backend/src/features/companions/utils/records.ts';
@@ -233,7 +234,7 @@ test('people filters the directory by name', async () => {
 });
 
 test('no tool takes a person, an owner or an agent: the host decides whose channels from where the request comes', async () => {
-  const mcp = new ChannelsMcp(new ChannelTools(new FakeHost().ask, noSleep));
+  const mcp = ChannelsMcp.make(new ChannelTools(new FakeHost().ask, noSleep));
   await mcp.handle('t1', {
     jsonrpc: '2.0',
     id: 0,
@@ -357,7 +358,7 @@ test("only the agent's own chats get the channels tools, with this agent's key",
         app,
         owners,
         agentLinkOf(ctx, () => Promise.resolve()),
-        new ChannelsMcp(new ChannelTools(host.ask)),
+        ChannelsMcp.make(new ChannelTools(host.ask)),
       );
       return made;
     }).pipe(

@@ -19,12 +19,13 @@
 //   {"type": "review", "prs": ["<pull request or stack links>"]}  hands them to the review queue (reviews.fromTask)
 //   {"type": "escalate", "why": "..."}                      a chat on the standard model hands on (tasks.escalate)
 // review.json is a PR review's own hand-over (features/reviews).
-import { existsSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { handle } from '@agentlab/platform/queue';
 import { isRecord, pyStr as str } from '@agentlab/platform/utils/json';
 import type { Job } from 'bullmq';
+import { Effect } from 'effect';
 import { useService } from '@/core/companion-runtime.ts';
+import { pathExists } from '@/core/files.ts';
 import { chat } from '@/features/channels/index.ts';
 import { reviewing as reviews } from '@/features/reviews/index.ts';
 import {
@@ -39,10 +40,13 @@ import {
   type Json,
   type Task,
 } from '@/features/tasks/index.ts';
-import { OUTBOX_QUEUE, deliverId, deliverJob, type DeliverData } from '@/features/outbox/jobs.ts';
+import { OutboxJobs } from '@/features/outbox/jobs.ts';
 import { OutboxService } from '@/features/outbox/service.ts';
+import type { DeliverData } from './deliver.ts';
 import * as gate from './gate.ts';
 import { cases, config, errands, log, owner, polls, posts } from './host.ts';
+
+const deliver = () => useService(OutboxJobs, (j) => Effect.succeed(j));
 
 // The folder of the agent's outboxes, one per task.
 export const outboxFolder = (): string => join(config.FILES, 'outbox');
@@ -177,7 +181,8 @@ function record(task: Task, box: string, kind: string, raw: Record<string, unkno
 
 async function enqueue(task: Task, it: Item): Promise<void> {
   const k = store.keyOf(task);
-  await jobs.enqueue(deliverJob, { task: k, item: it.id }, { jobId: deliverId(k, it.id) });
+  const { job, idOf } = deliver();
+  await jobs.enqueue(job, { task: k, item: it.id }, { jobId: idOf(k, it.id) });
 }
 
 const serial = new Map<string, Promise<unknown>>();
@@ -215,9 +220,10 @@ async function runDeliver(d: DeliverData, job: Job): Promise<void> {
 export async function delivering(task: Task): Promise<boolean> {
   if (!jobs.queues().length) return false; // inline: delivered already
   const k = store.keyOf(task);
+  const { queue, idOf } = deliver();
   for (const it of ledger.items(task)) {
     if (!DELIVERED.has(it.kind) || it.state !== 'received') continue;
-    const st = await jobs.queue(OUTBOX_QUEUE).getJobState(deliverId(k, it.id));
+    const st = await jobs.queue(queue).getJobState(idOf(k, it.id));
     if (st !== 'completed' && st !== 'failed' && st !== 'unknown') return true;
   }
   return false;
@@ -226,7 +232,7 @@ export async function delivering(task: Task): Promise<boolean> {
 // What the outbox adds to the companion when it starts: the deliver job's worker, and the hold that keeps a turn's last
 // words behind the items the agent wrote before them.
 export function register(): void {
-  jobs.register(handle(deliverJob, (d, job) => inOrder(d.task, () => runDeliver(d, job))));
+  jobs.register(handle(deliver().job, (d, job) => inOrder(d.task, () => runDeliver(d, job))));
   tasks.holdTurnEnd(delivering);
 }
 
@@ -287,10 +293,10 @@ export async function migrateUnsent(): Promise<string[]> {
     for (const it of ledger.items(task)) {
       if (DELIVERED.has(it.kind) && it.state === 'received' && !it.after) {
         await enqueue(task, it);
-        queued.push(deliverId(store.keyOf(task), it.id));
+        queued.push(deliver().idOf(store.keyOf(task), it.id));
       }
     }
-    if (existsSync(join(box, 'send.json'))) await tick(task);
+    if (pathExists(join(box, 'send.json'))) await tick(task);
   }
   return queued;
 }

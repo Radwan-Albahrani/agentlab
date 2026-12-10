@@ -15,11 +15,14 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { clearStaging, Spool, STAGING, STAGING_KEPT_MS } from '#backend/src/features/channels/utils/spool.ts';
+import { Effect } from 'effect';
+import { ChannelsSpoolService, type SpoolFolder } from '#backend/src/features/channels/spool.service.ts';
+import { STAGING, STAGING_KEPT_MS } from '#backend/src/features/channels/utils/spool.ts';
 
+const files = Effect.runSync(ChannelsSpoolService.make);
 const base = mkdtempSync(join(tmpdir(), 'spool-'));
 let dir = '';
-let spool: Spool;
+let spool: SpoolFolder;
 let secret = '';
 
 beforeEach(() => {
@@ -29,7 +32,7 @@ beforeEach(() => {
   writeFileSync(secret, 'the service key');
   mkdirSync(join(dir, 'leafy', 'notes'), { recursive: true });
   writeFileSync(join(dir, 'leafy', 'notes', 'a.txt'), 'mine');
-  spool = new Spool(join(dir, 'leafy'));
+  spool = files.open(join(dir, 'leafy'));
 });
 
 afterAll(() => {
@@ -96,10 +99,10 @@ describe('staging copies left over', () => {
     }
     const hourAgo = (Date.now() - STAGING_KEPT_MS - 1000) / 1000;
     utimesSync(join(staging, 'old-1'), hourAgo, hourAgo);
-    expect(clearStaging(spool, STAGING_KEPT_MS)).toEqual(['old-1']);
+    expect(files.clearStaging(spool, STAGING_KEPT_MS)).toEqual(['old-1']);
     expect(readdirSync(staging)).toEqual(['new-1']);
-    expect(clearStaging(spool, 0)).toEqual(['new-1']);
+    expect(files.clearStaging(spool, 0)).toEqual(['new-1']);
     expect(readdirSync(staging)).toEqual([]);
-    expect(clearStaging(join(dir, 'none'), 0)).toEqual([]); // no staging folder yet
+    expect(files.clearStaging(join(dir, 'none'), 0)).toEqual([]); // no staging folder yet
   });
 });

@@ -15,6 +15,7 @@ import { person } from '@agentlab/platform/cluster';
 import * as hc from '@agentlab/core/hub-companions';
 import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
+import { Effect } from 'effect';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as actions from '#backend/src/entry/hub/actions.ts';
@@ -585,11 +586,13 @@ describe('chat apps', () => {
     expect(c.settings('helper').map(([f]) => f.key)).toEqual(['access', 'review_requests', 'github_people']);
     const asks = c.settings('helper')[1]?.[0];
     expect([asks?.options?.map((o) => o.value), asks?.default]).toEqual([['access', 'off'], 'access']);
-    expect(() => c.setSetting('helper', 'review_requests', 'team')).toThrow('Not one of the options');
-    expect(() => c.setSetting('helper', 'mode', 'team')).toThrow('Unknown setting');
-    c.setSetting('helper', 'access', ['123456789']);
-    expect(c.setSetting('helper', 'github_people', [{ github: 'octo', slack: '123456789' }]).key).toBe('github_people');
-    expect(() => c.setSetting('helper', 'github_people', [{ github: 'octo', slack: '12 34' }])).toThrow(
+    expect(() => Effect.runSync(c.setSetting('helper', 'review_requests', 'team'))).toThrow('Not one of the options');
+    expect(() => Effect.runSync(c.setSetting('helper', 'mode', 'team'))).toThrow('Unknown setting');
+    Effect.runSync(c.setSetting('helper', 'access', ['123456789']));
+    expect(Effect.runSync(c.setSetting('helper', 'github_people', [{ github: 'octo', slack: '123456789' }])).key).toBe(
+      'github_people',
+    );
+    expect(() => Effect.runSync(c.setSetting('helper', 'github_people', [{ github: 'octo', slack: '12 34' }]))).toThrow(
       'a Telegram person',
     );
     modes.push({ value: 'auto', label: 'Send on its own' });
@@ -601,10 +604,10 @@ describe('chat apps', () => {
     const field = (page('scout')['settings'] as Json[]).find((f) => f['key'] === 'access') ?? {};
     expect((field['options'] as unknown[])[0]).toEqual({ value: 'U0ALI', label: 'Ali', avatar: '' });
     expect(field['when']).toEqual({ mode: ['review'] });
-    t.hub.companions.setSetting('scout', 'access', ['U0ALI', 'U0ALI']);
+    Effect.runSync(t.hub.companions.setSetting('scout', 'access', ['U0ALI', 'U0ALI']));
     const saved = new Map(t.hub.companions.settings('scout').map(([f, v]) => [f.key, v]));
     expect(saved.get('access')).toEqual(['U0ALI']); // the same person twice is kept once
-    expect(() => t.hub.companions.setSetting('scout', 'access', 'U0ALI')).toThrow();
+    expect(() => Effect.runSync(t.hub.companions.setSetting('scout', 'access', 'U0ALI'))).toThrow();
   });
 
   test('the settings rule table: any refused entry refuses the value', () => {
@@ -620,7 +623,7 @@ describe('chat apps', () => {
     writeFileSync(join(folder(COMPANION), 'settings-schema.json'), JSON.stringify(SETTINGS_TABLE.fields));
     rmSync(join(folder(COMPANION), 'settings.json'), { force: true });
     for (const [key, value] of Object.entries(SETTINGS_TABLE.file.values)) {
-      t.hub.companions.setSetting(COMPANION, key, value);
+      Effect.runSync(t.hub.companions.setSetting(COMPANION, key, value));
     }
     expect(readFileSync(join(folder(COMPANION), 'settings.json'), 'utf8')).toBe(SETTINGS_TABLE.file.text);
   });

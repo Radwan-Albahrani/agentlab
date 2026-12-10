@@ -1,7 +1,6 @@
 // The companion's channels on the person's channels service: a RemoteTransport per attached channel,
 // keyed as the companion's keyFor says, the one inbound worker that hands each channel its events in order, and the companion's
 // policy (who may give it work, dry run, its features per channel) told to each channel whenever it changes.
-import { readFileSync } from 'node:fs';
 import { channels as api, companionQueueUser, inboundQueue, type Inbound, type Policy } from '@agentlab/core/channels';
 import { invoke } from '@agentlab/core';
 import { connection, handle, stopWorkers, workerOf } from '@agentlab/platform/queue';
@@ -10,7 +9,8 @@ import { normalise, type Field } from '@agentlab/platform/companion';
 import type { ChatApp } from '@agentlab/core/chat-apps';
 import type { SlackTransport } from '@agentlab/platform/chat/slack/transport';
 import { RemoteTransport, SEPARATOR, type ChannelLink } from '@agentlab/platform/chat/remote';
-import { inboundJob } from '@/features/channels/jobs.ts';
+import { fileText } from '@/core/files.ts';
+import { inboundJob } from '@/features/channels/utils/channel-jobs.ts';
 import * as chat from './chat.ts';
 import { companion as side } from './companion.ts';
 import { channelContext } from './companion-context.ts';
@@ -29,7 +29,7 @@ const told = new Map<string, string>(); // the policy last told each channel
 // The person's channels queue as the companion's own Valkey user, which reaches only the companion's own queues there.
 function channelsQueue(): ConnectionOptions {
   const config = side();
-  const password = readFileSync(config.CHANNELS_QUEUE_KEY, 'utf8').trim();
+  const password = fileText(config.CHANNELS_QUEUE_KEY).trim();
   return connection(QUEUE, { username: companionQueueUser(config.ID), password });
 }
 

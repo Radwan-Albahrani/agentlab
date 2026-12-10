@@ -33,11 +33,12 @@ test('near names the day only when it is more than a day away', () => {
   expect(when.say(later, 'near')).toBe(when.say(later, 'day'));
 });
 
-// Only ISO stamps (for T3 and the agent to compute with) and the log may read the hour; anything else goes via when.
+// Only ISO stamps (for T3 and the agent to compute with), the log and a copy's file name (core/files.ts) may read the
+// hour; anything else goes via when.
 test('no time for people is written on a 24 hour clock', () => {
   const offenders: string[] = [];
   for (const name of companionFiles()) {
-    if (name === 'when.ts') continue;
+    if (name === 'when.ts' || name === 'core/files.ts') continue;
     companionSource(name)
       .split('\n')
       .forEach((line, i) => {

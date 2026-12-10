@@ -4,7 +4,7 @@ import type { FastifyRequest } from 'fastify';
 import { sameKey } from '@agentlab/platform/auth';
 import { refuse } from '@agentlab/platform/rpc/fastify';
 import type { Keys } from '@/entry/channels/env.ts';
-import { NotLive, Refused } from '@/features/channels/errors.ts';
+import { ChannelRefused, NotLive } from '@/features/channels/errors.ts';
 
 export type Caller = { control: true } | { control: false; companion: string };
 
@@ -22,7 +22,7 @@ export function controlOnly(caller: Caller): void {
 
 // What the service refused as the HTTP refusal it is; anything else as it is.
 export function refusal(error: unknown): unknown {
-  if (error instanceof Refused) return refuse(409, error.message);
+  if (error instanceof ChannelRefused) return refuse(409, error.message);
   if (error instanceof NotLive) return refuse(503, error.message);
   return error;
 }

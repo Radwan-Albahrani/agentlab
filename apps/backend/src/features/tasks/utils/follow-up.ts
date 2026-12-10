@@ -5,9 +5,9 @@ import { pyStr as str } from '@agentlab/platform/utils/json';
 import { epoch } from '@agentlab/platform/utils/time';
 import { chat } from '@/features/channels/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
-import { turnId, turnJob } from '@/features/tasks/jobs.ts';
 import * as attachments from './attachments.ts';
 import { now } from './clock.ts';
+import { queued } from './queued.ts';
 import { cases, config, isOwner, polls, posts } from './host.ts';
 import * as ledger from './ledger.ts';
 import * as machine from './lifecycle.ts';
@@ -160,8 +160,9 @@ export async function followUp(
   if (openPolls && POLL_WORDS.test(msg)) msg += `\n\n---${prompts.pollChanges(owner, openPolls)}`;
   await chat.react(ch, ts, 'eyes');
   const k = keyOf(task);
+  const { turn, turnId } = queued();
   await jobs.enqueue(
-    turnJob,
+    turn,
     { kind: 'send', task: k, ts, text: msg, place, by: who, other, decision, private: priv },
     { jobId: turnId(k, decision ? `${ts}-decision` : ts) },
   );

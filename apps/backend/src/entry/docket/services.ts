@@ -15,7 +15,7 @@ import {
   BoardsService,
 } from '@/features/boards/index.ts';
 import { CommentsController, CommentsEditService, CommentsLayer, CommentsService } from '@/features/comments/index.ts';
-import { CompanionViewService } from '@/features/companions/index.ts';
+import { CompanionsViewService } from '@/features/companions/index.ts';
 import { DocketMcpService, type DocketMcpApi } from '@/features/docket-mcp/index.ts';
 import { FilesConfig, FilesController, FilesLayer, FilesService } from '@/features/files/index.ts';
 import {
@@ -94,7 +94,7 @@ export const edgeOf = (files: string, secrets: string): Layer.Layer<Edge> =>
 type Needs =
   | Docket
   | People
-  | CompanionViewService
+  | CompanionsViewService
   | RunsViewService
   | RunsController
   | BoardsService
@@ -128,7 +128,7 @@ const contextOf: Effect.Effect<Ctx, never, Needs> = Effect.gen(function* context
     ...base,
     above,
     people: yield* People,
-    companions: yield* CompanionViewService,
+    companions: yield* CompanionsViewService,
     runs: yield* RunsViewService,
     services: {
       boards,
@@ -174,7 +174,7 @@ export const docketOf = (base: DocketBase, edge: Layer.Layer<Edge>): Layer.Layer
   // each feature is built over the ones below it: files, mentions and Linear over comments, over issues, over boards
   const features = Layer.mergeAll(
     People.layer,
-    CompanionViewService.layer,
+    CompanionsViewService.layer,
     RunsViewService.layer,
     RunsController.layer,
     FilesLayer,

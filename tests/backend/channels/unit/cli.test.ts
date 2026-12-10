@@ -15,8 +15,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SECRETS } from '@agentlab/platform/cluster';
 import { REQUESTS_DIR, RESULTS_DIR } from '@agentlab/platform/requests';
-import { ChannelCommand } from '#backend/src/features/channels/cli.ts';
-import { run, USAGE } from '#backend/src/features/channels/utils/command.ts';
+import { ChannelCommand, run, USAGE } from '#backend/src/features/channels/utils/command.ts';
 import { Command, type Deps } from '#backend/src/features/companions/index.ts';
 import type { Apis } from '#backend/src/features/channels/utils/tokens.ts';
 

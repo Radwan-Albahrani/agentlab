@@ -1,8 +1,8 @@
 // What the agent may hand over in its outbox: the item types and "to" words outbox.ts accepts (prompts.ts describes the
 // same values to the agent), and which files may leave: only files in its outbox folder, of an allowed type, under the
 // size cap.
-import { existsSync, realpathSync, statSync } from 'node:fs';
 import { basename, extname, join, sep } from 'node:path';
+import { pathExists, realPathOf, statOf } from '@/core/files.ts';
 
 export const ITEM_TYPES = [
   'message',
@@ -76,11 +76,11 @@ export const MAX = 50 * 1024 * 1024; // bytes per file
 // [path, ''] for a file the agent put in `box` that may leave, else ['', why not].
 export function one(box: string, name: string): [string, string] {
   const candidate = join(box, basename(String(name)));
-  if (!existsSync(candidate) || !existsSync(box)) return ['', 'missing'];
-  const p = realpathSync(candidate);
-  if (!p.startsWith(realpathSync(box) + sep) || !statSync(p).isFile()) return ['', 'missing'];
+  if (!pathExists(candidate) || !pathExists(box)) return ['', 'missing'];
+  const p = realPathOf(candidate);
+  if (!p.startsWith(realPathOf(box) + sep) || !statOf(p).file) return ['', 'missing'];
   if (!TYPES.has(extname(p).toLowerCase())) return ['', 'file type not allowed'];
-  if (statSync(p).size > MAX) return ['', 'over 50 MB'];
+  if (statOf(p).size > MAX) return ['', 'over 50 MB'];
   return [p, ''];
 }
 

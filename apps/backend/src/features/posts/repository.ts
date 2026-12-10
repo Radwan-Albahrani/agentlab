@@ -13,40 +13,39 @@ export class PostsRepository extends Context.Service<
     // each poll, written when it differs from what was written last
     readonly polls: (rows: readonly PollRow[]) => Effect.Effect<void>;
   }
->()('agentlab/companion/posts/PostsRepository') {
-  static readonly layer = Layer.effect(
-    PostsRepository,
-    Effect.gen(function* make() {
-      const db = yield* Database;
-      const written = new Map<string, string>(); // poll id -> its JSON last written
+>()('agentlab/posts/PostsRepository', {
+  make: Effect.gen(function* make() {
+    const db = yield* Database;
+    const written = new Map<string, string>(); // poll id -> its JSON last written
 
-      const write = (rows: readonly PollRow[]) =>
-        Effect.sync(() => {
-          const changed = rows.filter((p) => written.get(p.id) !== JSON.stringify(p));
-          if (!changed.length) return;
-          const at = Date.now() / 1000;
-          db.insert(polls)
-            .values(changed.map((p) => pollInsert(p, at)))
-            .onConflictDoUpdate({
-              target: polls.id,
-              set: {
-                task: sql`excluded.task`,
-                open: sql`excluded.open`,
-                closes: sql`excluded.closes`,
-                updated: sql`excluded.updated`,
-                closed: sql`excluded.closed`,
-                question: sql`excluded.question`,
-                channel: sql`excluded.channel`,
-                link: sql`excluded.link`,
-                multiple: sql`excluded.multiple`,
-                options: sql`excluded.options`,
-              },
-            })
-            .run();
-          for (const p of changed) written.set(p.id, JSON.stringify(p));
-        });
+    const write = (rows: readonly PollRow[]) =>
+      Effect.sync(() => {
+        const changed = rows.filter((p) => written.get(p.id) !== JSON.stringify(p));
+        if (!changed.length) return;
+        const at = Date.now() / 1000;
+        db.insert(polls)
+          .values(changed.map((p) => pollInsert(p, at)))
+          .onConflictDoUpdate({
+            target: polls.id,
+            set: {
+              task: sql`excluded.task`,
+              open: sql`excluded.open`,
+              closes: sql`excluded.closes`,
+              updated: sql`excluded.updated`,
+              closed: sql`excluded.closed`,
+              question: sql`excluded.question`,
+              channel: sql`excluded.channel`,
+              link: sql`excluded.link`,
+              multiple: sql`excluded.multiple`,
+              options: sql`excluded.options`,
+            },
+          })
+          .run();
+        for (const p of changed) written.set(p.id, JSON.stringify(p));
+      });
 
-      return PostsRepository.of({ polls: write });
-    }),
-  );
+    return { polls: write };
+  }),
+}) {
+  static readonly layer = Layer.effect(this, this.make);
 }

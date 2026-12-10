@@ -5,8 +5,8 @@ import { Context, Effect, Layer } from 'effect';
 import { Database } from '@/core/database.ts';
 import { buttons, contacts, threads } from './schema.ts';
 
-export class ConversationsRepository extends Context.Service<
-  ConversationsRepository,
+export class ChannelsConversationsRepository extends Context.Service<
+  ChannelsConversationsRepository,
   {
     readonly threadOwner: (channel: string, conversation: string, thread: string) => string | null;
     readonly ownThread: (
@@ -22,7 +22,7 @@ export class ConversationsRepository extends Context.Service<
     readonly buttonAt: (channel: string, conversation: string, ts: string, hash: string) => number | undefined;
     readonly dropButtonsBefore: (atMs: number) => void;
   }
->()('agentlab/channels/ConversationsRepository', {
+>()('agentlab/channels/ChannelsConversationsRepository', {
   make: Effect.gen(function* make() {
     const db = yield* Database;
     return {

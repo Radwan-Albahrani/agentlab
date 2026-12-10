@@ -3,7 +3,7 @@
 import { Context, Effect, Layer } from 'effect';
 import { join } from 'node:path';
 import { serve } from '@/core/companion-runtime.ts';
-import { OutboxRepository } from './repository.ts';
+import { OutboxFolderService } from './folder.service.ts';
 
 export class OutboxService extends Context.Service<
   OutboxService,
@@ -18,19 +18,22 @@ export class OutboxService extends Context.Service<
   }
 >()('agentlab/outbox/OutboxService', {
   make: Effect.gen(function* make() {
-    const repo = yield* OutboxRepository;
+    const folders = yield* OutboxFolderService;
     return {
-      box: repo.box,
+      box: folders.box,
       items: (box) =>
-        Effect.map(repo.take(box, 'send.json'), (taken) =>
+        Effect.map(folders.take(box, 'send.json'), (taken) =>
           taken === null ? [] : Array.isArray(taken) ? taken.map((one: unknown) => one) : [taken],
         ),
-      putBack: repo.putBack,
-      review: (box) => repo.take(box, 'review.json'),
+      putBack: folders.putBack,
+      review: (box) => folders.take(box, 'review.json'),
     };
   }),
 }) {
-  static readonly layer = Layer.effect(OutboxService, OutboxService.make);
+  // over the outbox folders under `root`
+  static layer(root: string): Layer.Layer<OutboxService> {
+    return Layer.effect(this, this.make).pipe(Layer.provide(OutboxFolderService.layer(root)));
+  }
 }
 
-serve((opts) => OutboxService.layer.pipe(Layer.provide(OutboxRepository.layer(join(opts.files, 'outbox')))));
+serve((opts) => OutboxService.layer(join(opts.files, 'outbox')));

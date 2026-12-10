@@ -3,7 +3,7 @@
 import { ADAPTERS } from '@agentlab/core/chat-apps';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import type { ChannelTools } from '@/features/channels/mcp.ts';
+import type { ChannelTools } from '@/features/channels/utils/channel-tools.ts';
 import { WAIT_LIVE_MAX_S } from './setup.ts';
 
 export const INSTRUCTIONS = [

@@ -8,11 +8,12 @@ import { set, withLogger } from 'evlog/effect';
 import { jobKey, type Channel, type ChannelSetting, type ChannelStatus } from '@agentlab/core/channels';
 import type { ChatApp } from '@agentlab/core/chat-apps';
 import type { Worker } from 'bullmq';
-import { ChannelActors, type ChannelActor } from './actor.service.ts';
-import { Refused } from './errors.ts';
+import { ChannelsActorService } from './actor.service.ts';
+import { ChannelRefused } from './errors.ts';
 import { ChannelsRepository } from './repository.ts';
-import { ChannelsRuntime } from './runtime.service.ts';
-import { SettingsService } from './settings.service.ts';
+import { ChannelsRuntimeService } from './runtime.service.ts';
+import { ChannelsSettingsService } from './settings.service.ts';
+import type { ChannelActor } from './utils/channel-actor.ts';
 import { invalid } from './utils/invalid.ts';
 import type { SettingChange } from '@agentlab/core/channel-settings';
 
@@ -21,10 +22,10 @@ export class ChannelsService extends Context.Service<
   {
     readonly actors: ReadonlyMap<string, ChannelActor>;
     // the channels last applied (channels.db), started
-    readonly start: () => Effect.Effect<void, Refused>;
+    readonly start: () => Effect.Effect<void, ChannelRefused>;
     // the person's channels as the cluster now has them: refused whole when invalid, else applied
-    readonly apply: (list: readonly Channel[]) => Effect.Effect<void, Refused>;
-    readonly get: (id: string) => Effect.Effect<ChannelActor, Refused>;
+    readonly apply: (list: readonly Channel[]) => Effect.Effect<void, ChannelRefused>;
+    readonly get: (id: string) => Effect.Effect<ChannelActor, ChannelRefused>;
     // every channel's state, or only those `companion` is attached to
     readonly list: (companion?: string) => ChannelStatus[];
     readonly settings: (companion?: string) => ChannelSetting[];
@@ -34,79 +35,87 @@ export class ChannelsService extends Context.Service<
       app: ChatApp,
       change: SettingChange,
       by: string,
-    ) => Effect.Effect<void, Refused>;
+    ) => Effect.Effect<void, ChannelRefused>;
     readonly stop: () => Effect.Effect<void>;
   }
 >()('agentlab/channels/ChannelsService', {
   make: Effect.gen(function* make() {
-    const runtime = yield* ChannelsRuntime;
+    const runtime = yield* ChannelsRuntimeService;
     const channels = yield* ChannelsRepository;
-    const settings = yield* SettingsService;
-    const opener = yield* ChannelActors;
+    const settings = yield* ChannelsSettingsService;
+    const opener = yield* ChannelsActorService;
     const actors = new Map<string, ChannelActor>();
     const workers = new Map<string, Map<string, Worker>>(); // channel -> companion -> its send worker
 
+    // what went wrong in an actor or a worker, as the refusal the caller sees
+    const refusal = (error: unknown): ChannelRefused =>
+      error instanceof ChannelRefused ? error : ChannelRefused.of(String(error));
+    const awaited = <T>(run: () => Promise<T>): Effect.Effect<T, ChannelRefused> =>
+      Effect.tryPromise({ try: run, catch: refusal });
+
     // a send worker for each companion attached to the channel now, and none for one detached
-    const sendWorkers = async (actor: ChannelActor): Promise<void> => {
-      const make = runtime.worker;
-      if (!make) return;
-      const id = actor.channel.id;
-      const mine = workers.get(id) ?? new Map<string, Worker>();
-      workers.set(id, mine);
-      const attached = new Set(actor.channel.attach.map((a) => a.companion));
-      for (const [companion, w] of mine) {
-        if (attached.has(companion)) continue;
-        await w.close();
-        mine.delete(companion);
-      }
-      for (const companion of attached) if (!mine.has(companion)) mine.set(companion, make(actor, companion));
-    };
-
-    const drop = async (id: string): Promise<void> => {
-      for (const w of workers.get(id)?.values() ?? []) await w.close();
-      workers.delete(id);
-      await actors.get(id)?.stop();
-      actors.delete(id);
-    };
-
-    const applied = async (list: readonly Channel[]): Promise<void> => {
-      const why = invalid(list);
-      if (why) throw Refused.of(why);
-      for (const c of list) {
-        const had = actors.get(c.id);
-        if (had && had.channel.app !== c.app) throw Refused.of(`${c.id} is a ${had.channel.app} channel, not ${c.app}`);
-      }
-      const wanted = new Set(list.map((c) => c.id));
-      for (const [id, actor] of actors) {
-        if (wanted.has(id)) continue;
-        if (actor.life.can({ type: 'REMOVE' })) await actor.control('REMOVE');
-        await drop(id);
-      }
-      // a channel no actor ran (left in channels.db by an older service) goes with all its rows
-      for (const id of channels.sync(list, Date.now()))
-        runtime.log.warn(`${id} is no longer a channel: its rows are deleted`);
-      for (const c of list) {
-        const had = actors.get(c.id);
-        if (had) {
-          const attachedBefore = JSON.stringify(had.channel.attach);
-          had.channel = c; // routing, policy and identity read it at each event
-          await sendWorkers(had);
-          if (JSON.stringify(c.attach) !== attachedBefore) void had.tellDirectory(true); // a new companion learns it
-          continue;
+    const sendWorkers = (actor: ChannelActor): Effect.Effect<void, ChannelRefused> =>
+      Effect.gen(function* syncing() {
+        const make = runtime.worker;
+        if (!make) return;
+        const id = actor.channel.id;
+        const mine = workers.get(id) ?? new Map<string, Worker>();
+        workers.set(id, mine);
+        const attached = new Set(actor.channel.attach.map((a) => a.companion));
+        for (const [companion, w] of mine) {
+          if (attached.has(companion)) continue;
+          yield* awaited(() => w.close());
+          mine.delete(companion);
         }
-        const actor = opener.open(c);
-        actors.set(c.id, actor);
-        await sendWorkers(actor);
-        await actor.start();
-      }
-      await Effect.runPromise(settings.seed());
-    };
+        for (const companion of attached) if (!mine.has(companion)) mine.set(companion, make(actor, companion));
+      });
 
-    const apply = (list: readonly Channel[]) =>
-      Effect.tryPromise({
-        try: () => applied(list),
-        catch: (error) => (error instanceof Refused ? error : Refused.of(String(error))),
-      }).pipe(
+    const drop = (id: string): Effect.Effect<void, ChannelRefused> =>
+      Effect.gen(function* dropping() {
+        for (const w of workers.get(id)?.values() ?? []) yield* awaited(() => w.close());
+        workers.delete(id);
+        yield* awaited(async () => actors.get(id)?.stop());
+        actors.delete(id);
+      });
+
+    const applied = (list: readonly Channel[]): Effect.Effect<void, ChannelRefused> =>
+      Effect.gen(function* applying() {
+        const why = invalid(list);
+        if (why) return yield* Effect.fail(ChannelRefused.of(why));
+        for (const c of list) {
+          const had = actors.get(c.id);
+          if (had && had.channel.app !== c.app)
+            return yield* Effect.fail(ChannelRefused.of(`${c.id} is a ${had.channel.app} channel, not ${c.app}`));
+        }
+        const wanted = new Set(list.map((c) => c.id));
+        for (const [id, actor] of actors) {
+          if (wanted.has(id)) continue;
+          if (actor.life.can({ type: 'REMOVE' })) yield* awaited(() => actor.control('REMOVE'));
+          yield* drop(id);
+        }
+        // a channel no actor ran (left in channels.db by an older service) goes with all its rows
+        for (const id of channels.sync(list, Date.now()))
+          runtime.log.warn(`${id} is no longer a channel: its rows are deleted`);
+        for (const c of list) {
+          const had = actors.get(c.id);
+          if (had) {
+            const attachedBefore = JSON.stringify(had.channel.attach);
+            had.channel = c; // routing, policy and identity read it at each event
+            yield* sendWorkers(had);
+            if (JSON.stringify(c.attach) !== attachedBefore) void had.tellDirectory(true); // a new companion learns it
+            continue;
+          }
+          const actor = opener.open(c);
+          actors.set(c.id, actor);
+          yield* sendWorkers(actor);
+          yield* awaited(() => actor.start());
+        }
+        yield* settings.seed();
+      });
+
+    const apply = (list: readonly Channel[]): Effect.Effect<void, ChannelRefused> =>
+      applied(list).pipe(
+        Effect.catchDefect((defect) => Effect.fail(refusal(defect))),
         Effect.tap(() => set({ channels: { count: list.length } })),
         withLogger('channels.apply'),
       );
@@ -129,7 +138,7 @@ export class ChannelsService extends Context.Service<
       apply,
       get: (id) => {
         const actor = actors.get(id);
-        return actor ? Effect.succeed(actor) : Effect.fail(Refused.of(`no channel ${id}`));
+        return actor ? Effect.succeed(actor) : Effect.fail(ChannelRefused.of(`no channel ${id}`));
       },
       list: (companion) =>
         [...actors.values()]
@@ -138,14 +147,11 @@ export class ChannelsService extends Context.Service<
       settings: (companion) => settings.list(companion),
       setting: (companion, app, change, by) =>
         settings.change(companion, app, change, by).pipe(Effect.flatMap(() => Effect.promise(() => told(companion)))),
-      stop: () =>
-        Effect.promise(async () => {
-          for (const id of actors.keys()) await drop(id);
-        }),
+      stop: () => Effect.forEach([...actors.keys()], drop, { discard: true }).pipe(Effect.orDie),
     };
   }),
 }) {
   static readonly layer = Layer.effect(this, this.make).pipe(
-    Layer.provide(Layer.mergeAll(ChannelsRepository.layer, SettingsService.layer, ChannelActors.layer)),
+    Layer.provide(Layer.mergeAll(ChannelsRepository.layer, ChannelsSettingsService.layer, ChannelsActorService.layer)),
   );
 }

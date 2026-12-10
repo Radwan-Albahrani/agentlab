@@ -7,7 +7,7 @@ import type { Request } from '@agentlab/platform/requests';
 import type { Queue } from 'bullmq';
 import { Effect, type ManagedRuntime } from 'effect';
 import { AlertsApplier } from '@/features/alerts/index.ts';
-import { RequestsService } from '@/features/companions/index.ts';
+import { CompanionsRequestsService } from '@/features/companions/index.ts';
 import { SecretsApplier, type SecretsState } from '@/features/secrets/index.ts';
 import { StacksApplier } from '@/features/stacks/index.ts';
 import { StorageApplier, type StorageState } from '@/features/storage/index.ts';
@@ -119,7 +119,7 @@ export async function watch(
           guarded(
             host,
             'agent requests',
-            Effect.flatMap(Effect.service(RequestsService), (c) => c.intake(queueRequest)),
+            Effect.flatMap(Effect.service(CompanionsRequestsService), (c) => c.intake(queueRequest)),
           ),
         ),
       stop,

@@ -1,7 +1,9 @@
 // The one writer of each companion's config.db (@agentlab/platform/companion's config tables): what its owner sets on the
 // hub. The companion reads it; companion.db stays the companion's alone. Reads and writes, no rules; a companion is its
-// data folder (<data>/companions/<name>).
+// data folder (<data>/companions/<name>). A config.db is brought to the current schema when first written, a copy of the
+// Python hub's file kept before.
 import {
+  CONFIG_MIGRATIONS,
   channelFeatures,
   instructions as instructionsTable,
   noticePrefs,
@@ -9,10 +11,11 @@ import {
 } from '@agentlab/platform/companion';
 import { asc, eq, sql } from 'drizzle-orm';
 import { Database } from 'bun:sqlite';
-import { Context, Layer } from 'effect';
-import { existsSync } from 'node:fs';
+import { drizzle, type SQLiteBunDatabase } from 'drizzle-orm/bun-sqlite';
+import { migrate } from 'drizzle-orm/bun-sqlite/migrator';
+import { Context, Effect, Layer } from 'effect';
+import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { keepCopy, reading, renumber, tablesOf, upgraded, writing } from './utils/config-db.ts';
 
 export type Json = Record<string, unknown>;
 
@@ -65,139 +68,208 @@ const pathOf = (dir: string): string => join(dir, 'config.db');
 
 export class RoutingRulesRepository extends Context.Service<RoutingRulesRepository, RoutingRulesStore>()(
   'agentlab/routing-rules/RoutingRulesRepository',
-) {
-  static readonly layer = Layer.succeed(
-    RoutingRulesRepository,
-    RoutingRulesRepository.of({
-      notices: (dir) =>
-        reading<Record<string, string>>(pathOf(dir), {}, (db, tables) =>
-          tables.has('notice_prefs')
-            ? Object.fromEntries(
-                db
-                  .select()
-                  .from(noticePrefs)
-                  .all()
-                  .map((p) => [p.kind, p.dest]),
-              )
-            : {},
-        ),
-      rules: (dir) =>
-        reading<RuleRow[]>(pathOf(dir), [], (db, tables) =>
-          tables.has('routing_rules') ? db.select().from(routingRules).orderBy(asc(routingRules.position)).all() : [],
-        ),
-      instructions: (dir) =>
-        reading<Record<string, string>>(pathOf(dir), {}, (db, tables) =>
-          tables.has('instructions')
-            ? Object.fromEntries(
-                db
-                  .select()
-                  .from(instructionsTable)
-                  .all()
-                  .map((i) => [i.scope, i.text]),
-              )
-            : {},
-        ),
-      features: (dir) =>
-        reading<Record<string, Record<string, unknown>>>(pathOf(dir), {}, (db, tables) => {
-          const out: Record<string, Record<string, unknown>> = {};
-          if (!tables.has('channel_features')) return out;
-          for (const f of db.select().from(channelFeatures).all()) (out[f.app] ??= {})[f.feature] = f.value;
-          return out;
-        }),
-      addRule: (dir, row, by) => {
-        writing(dir, (db) =>
-          db
-            .insert(routingRules)
-            .values({ ...row, updated: now(), by })
-            .run(),
-        );
-      },
-      replaceRule: (dir, row, by) => {
-        writing(dir, (db) =>
-          db
-            .update(routingRules)
-            .set({ ...row, updated: now(), by })
-            .where(eq(routingRules.id, row.id))
-            .run(),
-        );
-      },
-      deleteRule: (dir, id) => {
-        writing(dir, (db) => {
-          db.delete(routingRules).where(eq(routingRules.id, id)).run();
-          renumber(
-            db,
-            db
-              .select()
-              .from(routingRules)
-              .orderBy(asc(routingRules.position))
-              .all()
-              .map((r) => r.id),
-          );
+  {
+    make: Effect.sync((): RoutingRulesStore => {
+      // The tables the stored config has (a Python hub made them one by one, as it needed each).
+      const tablesOf = (client: Database): Set<string> => {
+        const rows = client.query("select name from sqlite_master where type = 'table'").all() as { name: string }[];
+        return new Set(rows.map((r) => r.name));
+      };
+
+      // positions stay 0..n-1
+      const renumber = (db: SQLiteBunDatabase, ids: string[]): void => {
+        ids.forEach((id, n) => {
+          db.update(routingRules).set({ position: n }).where(eq(routingRules.id, id)).run();
         });
-      },
-      order: (dir, ids) => {
-        writing(dir, (db) => {
-          renumber(db, [...ids]);
-        });
-      },
-      setNotice: (dir, kind, dest, by) => {
-        writing(dir, (db) =>
-          db
-            .insert(noticePrefs)
-            .values({ kind, dest, updated: now(), by })
-            .onConflictDoUpdate({ target: noticePrefs.kind, set: { dest, updated: now(), by } })
-            .run(),
-        );
-      },
-      setInstructions: (dir, scope, text, by) => {
-        writing(dir, (db) =>
-          db
-            .insert(instructionsTable)
-            .values({ scope, text, updated: now(), by })
-            .onConflictDoUpdate({ target: instructionsTable.scope, set: { text, updated: now(), by } })
-            .run(),
-        );
-      },
-      setFeature: (dir, app, feature, value, by) => {
-        writing(dir, (db) =>
-          db
-            .insert(channelFeatures)
-            .values({ app, feature, value, updated: now(), by })
-            .onConflictDoUpdate({
-              target: [channelFeatures.app, channelFeatures.feature],
-              set: { value, updated: now(), by },
-            })
-            .run(),
-        );
-      },
-      legacySettings: (dir) =>
-        reading<LegacySetting[] | null>(pathOf(dir), null, (db, tables) =>
-          tables.has('channel_settings')
-            ? db.all<LegacySetting>(sql`select app, home, paused, by from channel_settings order by app`)
-            : null,
-        ),
-      dropLegacySettings: (dir) => {
-        if (!existsSync(pathOf(dir))) return;
-        const client = new Database(pathOf(dir));
+      };
+
+      // config.db read-only; `fallback` when it isn't there yet (nothing set) or can't be read now. Kept in SQLite's
+      // rollback journal (not WAL): a WAL file made by the hub (root) can't be opened read-only by the companion.
+      const reading = <T>(path: string, fallback: T, read: (db: SQLiteBunDatabase, tables: Set<string>) => T): T => {
+        if (!existsSync(path)) return fallback;
+        let client: Database | undefined;
         try {
+          client = new Database(path, { readonly: true });
           client.run('pragma busy_timeout = 3000');
-          if (!tablesOf(client).has('channel_settings')) return;
-          keepCopy(client, join(dir, '.pre-channels-v2'));
-          client.run('drop table channel_settings');
+          return read(drizzle({ client }), tablesOf(client));
+        } catch {
+          return fallback;
         } finally {
-          client.close();
+          client?.close();
         }
-      },
-      upgrade: (dir) => {
-        if (!existsSync(pathOf(dir))) return false;
-        const client = new Database(pathOf(dir));
+      };
+
+      // A copy of config.db as it is, kept at <folder>/config.db (never replaced once there).
+      const keepCopy = (client: Database, folder: string): void => {
+        const target = join(folder, 'config.db');
+        if (existsSync(target)) return;
+        mkdirSync(folder, { recursive: true, mode: 0o700 });
+        client.run(`vacuum into '${target.replaceAll("'", "''")}'`);
+      };
+
+      // A copy of the Python hub's config.db before the TypeScript hub first changes it:
+      // <dir>/.pre-ts-hub/<step>/config.db. Not the companion's own .pre-ts: a folder the hub (root) made there would
+      // keep the companion from adding to it.
+      const backup = (client: Database, dir: string): void => {
+        keepCopy(client, join(dir, '.pre-ts-hub', CONFIG_MIGRATIONS[0]?.name ?? 'baseline'));
+      };
+
+      // A config.db brought to the current schema, a Python hub's file copied first.
+      const upgraded = (client: Database, existed: boolean, dir: string): SQLiteBunDatabase => {
+        client.run('pragma busy_timeout = 3000');
+        client.run('pragma journal_mode = delete');
+        if (existed && !tablesOf(client).has('__drizzle_migrations')) backup(client, dir);
+        const db = drizzle({ client });
+        migrate(db, CONFIG_MIGRATIONS);
+        return db;
+      };
+
+      // config.db for writing: made (or brought to the current schema), the write one transaction.
+      const writing = <T>(dir: string, write: (db: SQLiteBunDatabase) => T): T => {
+        mkdirSync(dir, { recursive: true });
+        const path = pathOf(dir);
+        const existed = existsSync(path);
+        const client = new Database(path, { create: true });
         try {
-          upgraded(client, true, dir);
-          return true;
+          return upgraded(client, existed, dir).transaction((tx) => ({ value: write(tx) })).value;
         } finally {
           client.close();
         }
-      },
+      };
+
+      return {
+        notices: (dir) =>
+          reading<Record<string, string>>(pathOf(dir), {}, (db, tables) =>
+            tables.has('notice_prefs')
+              ? Object.fromEntries(
+                  db
+                    .select()
+                    .from(noticePrefs)
+                    .all()
+                    .map((p) => [p.kind, p.dest]),
+                )
+              : {},
+          ),
+        rules: (dir) =>
+          reading<RuleRow[]>(pathOf(dir), [], (db, tables) =>
+            tables.has('routing_rules') ? db.select().from(routingRules).orderBy(asc(routingRules.position)).all() : [],
+          ),
+        instructions: (dir) =>
+          reading<Record<string, string>>(pathOf(dir), {}, (db, tables) =>
+            tables.has('instructions')
+              ? Object.fromEntries(
+                  db
+                    .select()
+                    .from(instructionsTable)
+                    .all()
+                    .map((i) => [i.scope, i.text]),
+                )
+              : {},
+          ),
+        features: (dir) =>
+          reading<Record<string, Record<string, unknown>>>(pathOf(dir), {}, (db, tables) => {
+            const out: Record<string, Record<string, unknown>> = {};
+            if (!tables.has('channel_features')) return out;
+            for (const f of db.select().from(channelFeatures).all()) (out[f.app] ??= {})[f.feature] = f.value;
+            return out;
+          }),
+        addRule: (dir, row, by) => {
+          writing(dir, (db) =>
+            db
+              .insert(routingRules)
+              .values({ ...row, updated: now(), by })
+              .run(),
+          );
+        },
+        replaceRule: (dir, row, by) => {
+          writing(dir, (db) =>
+            db
+              .update(routingRules)
+              .set({ ...row, updated: now(), by })
+              .where(eq(routingRules.id, row.id))
+              .run(),
+          );
+        },
+        deleteRule: (dir, id) => {
+          writing(dir, (db) => {
+            db.delete(routingRules).where(eq(routingRules.id, id)).run();
+            renumber(
+              db,
+              db
+                .select()
+                .from(routingRules)
+                .orderBy(asc(routingRules.position))
+                .all()
+                .map((r) => r.id),
+            );
+          });
+        },
+        order: (dir, ids) => {
+          writing(dir, (db) => {
+            renumber(db, [...ids]);
+          });
+        },
+        setNotice: (dir, kind, dest, by) => {
+          writing(dir, (db) =>
+            db
+              .insert(noticePrefs)
+              .values({ kind, dest, updated: now(), by })
+              .onConflictDoUpdate({ target: noticePrefs.kind, set: { dest, updated: now(), by } })
+              .run(),
+          );
+        },
+        setInstructions: (dir, scope, text, by) => {
+          writing(dir, (db) =>
+            db
+              .insert(instructionsTable)
+              .values({ scope, text, updated: now(), by })
+              .onConflictDoUpdate({ target: instructionsTable.scope, set: { text, updated: now(), by } })
+              .run(),
+          );
+        },
+        setFeature: (dir, app, feature, value, by) => {
+          writing(dir, (db) =>
+            db
+              .insert(channelFeatures)
+              .values({ app, feature, value, updated: now(), by })
+              .onConflictDoUpdate({
+                target: [channelFeatures.app, channelFeatures.feature],
+                set: { value, updated: now(), by },
+              })
+              .run(),
+          );
+        },
+        legacySettings: (dir) =>
+          reading<LegacySetting[] | null>(pathOf(dir), null, (db, tables) =>
+            tables.has('channel_settings')
+              ? db.all<LegacySetting>(sql`select app, home, paused, by from channel_settings order by app`)
+              : null,
+          ),
+        dropLegacySettings: (dir) => {
+          if (!existsSync(pathOf(dir))) return;
+          const client = new Database(pathOf(dir));
+          try {
+            client.run('pragma busy_timeout = 3000');
+            if (!tablesOf(client).has('channel_settings')) return;
+            keepCopy(client, join(dir, '.pre-channels-v2'));
+            client.run('drop table channel_settings');
+          } finally {
+            client.close();
+          }
+        },
+        upgrade: (dir) => {
+          if (!existsSync(pathOf(dir))) return false;
+          const client = new Database(pathOf(dir));
+          try {
+            upgraded(client, true, dir);
+            return true;
+          } finally {
+            client.close();
+          }
+        },
+      };
     }),
-  );
+  },
+) {
+  static readonly layer = Layer.effect(this, this.make);
 }

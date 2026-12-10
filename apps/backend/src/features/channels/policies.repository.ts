@@ -1,23 +1,38 @@
 // What each attached companion pushed as its policy for a channel (policies and policy_access): reads and writes only.
-import { and, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
 import type { Policy } from '@agentlab/core/channels';
 import { Database } from '@/core/database.ts';
 import { policies, policyAccess } from './schema.ts';
-import { loadPolicy } from './utils/rows.ts';
+import { policyOf } from './utils/rows.ts';
 
-export class PoliciesRepository extends Context.Service<
-  PoliciesRepository,
+export class ChannelsPoliciesRepository extends Context.Service<
+  ChannelsPoliciesRepository,
   {
     // null when the companion never pushed one for the channel
     readonly of: (channel: string, companion: string) => Policy | null;
     readonly set: (channel: string, companion: string, policy: Policy, atMs: number) => void;
   }
->()('agentlab/channels/PoliciesRepository', {
+>()('agentlab/channels/ChannelsPoliciesRepository', {
   make: Effect.gen(function* make() {
     const db = yield* Database;
     return {
-      of: (channel, companion) => loadPolicy(db, channel, companion),
+      of: (channel, companion) => {
+        const row = db
+          .select()
+          .from(policies)
+          .where(and(eq(policies.channelId, channel), eq(policies.companionId, companion)))
+          .get();
+        if (!row) return null;
+        const access = db
+          .select({ user: policyAccess.userId })
+          .from(policyAccess)
+          .where(and(eq(policyAccess.channelId, channel), eq(policyAccess.companionId, companion)))
+          .orderBy(asc(policyAccess.userId))
+          .all()
+          .map((r) => r.user);
+        return policyOf(row.features, row.dryRun, access);
+      },
       set: (channelId, companionId, policy, atMs) => {
         db.transaction((tx) => {
           const row = { dryRun: policy.dryRun, features: policy.features, updatedMs: atMs };

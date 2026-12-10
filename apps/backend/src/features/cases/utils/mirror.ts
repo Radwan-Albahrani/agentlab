@@ -5,6 +5,7 @@
 // of live threads for anything those missed. On Slack a copy shows the message's own blocks (slack-mirror.ts);
 // elsewhere its words as Markdown under a head line.
 import { createHash } from 'node:crypto';
+import { pause } from '@agentlab/platform/io/time';
 import { pyDumps } from '@agentlab/platform/utils/json';
 import type { LineData, LineKind, LineRow, LineSide, LineState } from '@agentlab/platform/companion';
 import { chat } from '@/features/channels/index.ts';
@@ -186,7 +187,7 @@ export async function backfill(): Promise<void> {
       const there = whereOf(t);
       summary.maybe(t, await publish(t, msgs, there), there);
     }
-    await Bun.sleep(1000);
+    await pause(1000);
   }
   log.info('case conversations published for the hub');
 }

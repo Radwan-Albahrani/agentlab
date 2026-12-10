@@ -42,12 +42,10 @@ const refuse = (message: string): Effect.Effect<never, Refused> => Effect.fail(n
 
 export class RoutingRulesService extends Context.Service<RoutingRulesService, RoutingRulesApi>()(
   'agentlab/routing-rules/RoutingRulesService',
-) {
-  static readonly layer = Layer.effect(
-    RoutingRulesService,
-    Effect.gen(function* make() {
+  {
+    make: Effect.gen(function* make() {
       const repo = yield* RoutingRulesRepository;
-      return RoutingRulesService.of({
+      return {
         routing: (dir, apps) => routingOf(repo.notices(dir), repo.rules(dir), apps),
         saveRule: (dir, apps, raw, by) =>
           Effect.suspend(() => {
@@ -95,7 +93,9 @@ export class RoutingRulesService extends Context.Service<RoutingRulesService, Ro
         legacySettings: repo.legacySettings,
         dropLegacySettings: repo.dropLegacySettings,
         upgrade: repo.upgrade,
-      });
+      };
     }),
-  ).pipe(Layer.provide(RoutingRulesRepository.layer));
+  },
+) {
+  static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(RoutingRulesRepository.layer));
 }

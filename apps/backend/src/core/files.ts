@@ -6,11 +6,29 @@ import { edge } from '@agentlab/platform/io/edge';
 import type { FsError } from '@agentlab/platform/io/errors';
 import { asRecord, pyDumps } from '@agentlab/platform/utils/json';
 import { Context, Effect, Layer } from 'effect';
-import { closeSync, openSync, readdirSync, readFileSync, statSync, writeSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  fstatSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+  realpathSync,
+  statSync,
+  writeSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 import { Refusal } from './answer.ts';
 
 export type Json = Record<string, unknown>;
+
+// What is at a path: a regular file or not, its size, and when it changed (ms, as the system gives it).
+export interface Stat {
+  readonly file: boolean;
+  readonly size: number;
+  readonly mtimeMs: number;
+}
 
 export interface FilesApi {
   readJson<T>(path: string, fallback: T): Effect.Effect<T>;
@@ -30,6 +48,25 @@ export interface FilesApi {
   // the tools' own files whole, keeping the mode a file already has; mode: 0o600 for anything private (it is that from
   // the file's creation); the folder is made when missing
   writeText(path: string, text: string, mode?: number): Effect.Effect<void, FsError>;
+  // a file's text; fails as the read did (a missing file: ENOENT)
+  readText(path: string): Effect.Effect<string, FsError>;
+  // the names in a folder, as the system lists them
+  list(folder: string): Effect.Effect<string[], FsError>;
+  stat(path: string): Effect.Effect<Stat, FsError>;
+  // a file's modification time in nanoseconds
+  mtimeNs(path: string): Effect.Effect<bigint, FsError>;
+  // whether a file or folder is there (a link to nothing is not)
+  exists(path: string): Effect.Effect<boolean>;
+  // a path with its links resolved
+  realPath(path: string): Effect.Effect<string, FsError>;
+  // a folder and its parents (private to the person with a mode)
+  makeFolder(path: string, mode?: number): Effect.Effect<void, FsError>;
+  // the last `bytes` of a file as text, and when it changed (ms)
+  tail(path: string, bytes: number): Effect.Effect<{ text: string; mtimeMs: number }, FsError>;
+  // a file's bytes copied to another path
+  copy(from: string, to: string): Effect.Effect<void, FsError>;
+  // a file or folder with all in it, gone; nothing there is no failure
+  removeTree(path: string): Effect.Effect<void, FsError>;
 }
 
 function stampNow(at = new Date()): string {
@@ -131,6 +168,39 @@ export class Files extends Context.Service<Files, FilesApi>()('agentlab/Files') 
           const kept = mode ?? modeOf(path);
           yield* writeFileAtomicEffect(path, text, kept === undefined ? {} : { mode: kept });
         }),
+      readText: (path) => Effect.try({ try: () => readFileSync(path, 'utf8'), catch: failed('read', path) }),
+      list: (folder) => Effect.try({ try: () => readdirSync(folder), catch: failed('list', folder) }),
+      stat: (path) =>
+        Effect.try({
+          try: () => {
+            const s = statSync(path);
+            return { file: s.isFile(), size: s.size, mtimeMs: s.mtimeMs };
+          },
+          catch: failed('stat', path),
+        }),
+      mtimeNs: (path) =>
+        Effect.try({ try: () => statSync(path, { bigint: true }).mtimeNs, catch: failed('stat', path) }),
+      exists: (path) => Effect.sync(() => existsSync(path)),
+      realPath: (path) => Effect.try({ try: () => realpathSync(path), catch: failed('resolve', path) }),
+      makeFolder: (path, mode) => mkdir(path, { recursive: true, ...(mode === undefined ? {} : { mode }) }),
+      tail: (path, bytes) =>
+        Effect.try({
+          try: () => {
+            const fd = openSync(path, 'r');
+            try {
+              const size = fstatSync(fd).size;
+              const start = Math.max(0, size - bytes);
+              const buf = Buffer.alloc(size - start);
+              readSync(fd, buf, 0, buf.length, start);
+              return { text: buf.toString('utf8'), mtimeMs: statSync(path).mtimeMs };
+            } finally {
+              closeSync(fd);
+            }
+          },
+          catch: failed('read', path),
+        }),
+      copy: (from, to) => copyFile(from, to),
+      removeTree: (path) => rm(path, { recursive: true, force: true }),
     };
   }
 
@@ -155,6 +225,24 @@ export const keepVersion = (path: string, folder: string, keep: number): void =>
 export const isFile = (path: string): boolean => Effect.runSync(files.isFile(path));
 export const writeText = (path: string, text: string, mode?: number): void => {
   edge.sync(files.writeText(path, text, mode));
+};
+// These throw what the system threw (a missing file: ENOENT), as the plain calls they stand for did.
+export const fileText = (path: string): string => edge.sync(files.readText(path));
+export const folderNames = (folder: string): string[] => edge.sync(files.list(folder));
+export const statOf = (path: string): Stat => edge.sync(files.stat(path));
+export const mtimeNsOf = (path: string): bigint => edge.sync(files.mtimeNs(path));
+export const pathExists = (path: string): boolean => Effect.runSync(files.exists(path));
+export const realPathOf = (path: string): string => edge.sync(files.realPath(path));
+export const makeFolder = (path: string, mode?: number): void => {
+  edge.sync(files.makeFolder(path, mode));
+};
+export const fileTail = (path: string, bytes: number): { text: string; mtimeMs: number } =>
+  edge.sync(files.tail(path, bytes));
+export const copyFileTo = (from: string, to: string): void => {
+  edge.sync(files.copy(from, to));
+};
+export const removeTree = (path: string): void => {
+  edge.sync(files.removeTree(path));
 };
 
 // The Refusal when the version is gone, the error that cut the read short otherwise.

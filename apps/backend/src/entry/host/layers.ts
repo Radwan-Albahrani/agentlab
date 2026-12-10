@@ -4,7 +4,7 @@
 import { Layer, ManagedRuntime } from 'effect';
 import { AlertsApplier } from '@/features/alerts/index.ts';
 import { CleanupService } from '@/features/cleanup/index.ts';
-import { RequestsService } from '@/features/companions/index.ts';
+import { CompanionsRequestsService } from '@/features/companions/index.ts';
 import { DepsService } from '@/features/deps/index.ts';
 import { DeploysApplier } from '@/features/deploys/index.ts';
 import { EventsRepository, EventsService } from '@/features/events/index.ts';
@@ -19,7 +19,7 @@ export type HostServices =
   | AlertsApplier
   | CleanupService
   | DeploysApplier
-  | RequestsService
+  | CompanionsRequestsService
   | DepsService
   | EventsService
   | SecretsApplier
@@ -34,7 +34,7 @@ function hostLayer(host: Host): Layer.Layer<HostServices> {
     AlertsApplier.layer,
     CleanupService.layer,
     DeploysApplier.layer,
-    RequestsService.layer,
+    CompanionsRequestsService.layer,
     DepsService.layer,
     SecretsApplier.layer,
     StacksApplier.layer,

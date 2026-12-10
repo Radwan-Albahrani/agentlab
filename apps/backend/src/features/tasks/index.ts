@@ -2,12 +2,21 @@
 // ledger (every message in and out and what waits on the owner), the decisions the owner is asked for and the lines of a
 // case's thread are companion.db's rows (schema.ts, TasksRepository); a task's turn moves through its machines
 // (machine.ts, utils/lifecycle.ts) and its messages to T3 are jobs on the turns queue (jobs.ts, utils/turns.ts).
+import { Layer } from 'effect';
+import { TasksJobs } from './jobs.ts';
+import { TasksReaderRepository } from './reader.repository.ts';
+import { TasksService } from './service.ts';
+
+// What the tasks need from the companion: its database.
+export const TasksLayer = Layer.mergeAll(TasksService.layer, TasksJobs.layer, TasksReaderRepository.layer);
+
 export * from './machine.ts';
-export { TURNS_QUEUE, TurnData, turnId, turnJob, waitingId, waitingJob } from './jobs.ts';
+export { TURNS_QUEUE, TurnData, turnId, turnJob, waitingId, waitingJob } from './utils/turn-data.ts';
+export { TasksJobs } from './jobs.ts';
+export { LINES_SHOWN, TasksReaderRepository } from './reader.repository.ts';
 export { TasksService } from './service.ts';
 export { TasksRepository, type LinesWhole, type StoredTask, type TaskWrite, type TasksBatch } from './repository.ts';
 export * as schema from './schema.ts';
-export { LINES_SHOWN, itemsOf, linesOf } from './utils/reads.ts';
 export type { CardRow, TaskKind } from './schema.ts';
 export * from './utils/shapes.ts';
 export { useHost as useTasksHost, type Host as TasksHost } from './utils/host.ts';
