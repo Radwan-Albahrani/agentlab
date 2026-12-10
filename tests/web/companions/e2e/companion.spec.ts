@@ -287,17 +287,87 @@ test('pull requests: mine first, searchable, and Review sends the agent (interce
   // a stale list refreshes itself
   await expect.poll(() => refreshed.length).toBeGreaterThan(0);
   const main = page.getByRole('main');
-  await expect(group(page, /^Authored/)).toContainText('test(api): remove duplicate cases');
+  // what waits on your review comes first (a review of older commits does), then your own
+  await expect(group(page, /^Needs your review/)).toContainText('read HealthKit');
+  await expect(group(page, /^Yours/)).toContainText('test(api): remove duplicate cases');
   const theirs = main.getByRole('listitem').filter({ hasText: 'read HealthKit' });
-  await expect(theirs).toContainText('1 blocking');
-  await expect(theirs).toContainText('QA ✗');
-  await expect(theirs).toContainText('new commits');
+  await expect(theirs).toContainText('Reviewed · changes asked · new commits');
   await main.getByRole('searchbox', { name: 'Search pull requests' }).fill('label:green');
   await expect(main.getByRole('listitem').filter({ hasText: 'read HealthKit' })).toHaveCount(0);
   await main.getByRole('button', { name: '#5922: actions' }).click();
   await menuItem(page, /^Review/).click();
   await expect.poll(() => asked).toEqual([{ pr: 'example/app#5922' }]);
   await page.unrouteAll({ behavior: 'ignoreErrors' }); // the page keeps polling while it starts
+});
+
+test('pull requests: Review and Watch are one click or key from a row, and the lenses narrow the list @one-theme', async ({
+  page,
+}) => {
+  await guard(page);
+  const asked = await capture(page, 'scout', 'review');
+  const watched: unknown[] = [];
+  await page.route(/\/api\/agents\/admin\/watches\/start$/, async (route) => {
+    watched.push(route.request().postDataJSON());
+    await route.fulfill({ json: { ok: true, message: 'Watching it.' } });
+  });
+  await withPulls(
+    page,
+    { ready: true, bot: 'scout-example', accounts: ['example'], at: Date.now() / 1000, error: '' },
+    [
+      {
+        ...PULL,
+        id: 'example/app#1',
+        number: 1,
+        title: 'feat: one',
+        author: 'example-dev',
+        updated: '2026-11-02T10:00:00Z',
+        labels: [],
+      },
+      {
+        ...PULL,
+        id: 'example/app#2',
+        number: 2,
+        url: 'https://github.com/example/app/pull/2',
+        title: 'feat: two',
+        author: 'example-dev',
+        updated: '2026-11-01T10:00:00Z',
+        labels: [],
+      },
+      {
+        ...PULL,
+        id: 'example/app#3',
+        number: 3,
+        title: 'feat: mine',
+        author: 'example-admin',
+        updated: '2026-10-31T10:00:00Z',
+        labels: [],
+      },
+    ],
+  );
+  await page.goto('/companions/scout/pulls');
+  await settled(page);
+  const main = page.getByRole('main');
+  // the buttons wait for a hover
+  await main.getByRole('listitem').filter({ hasText: 'feat: one' }).hover();
+  await main.getByRole('button', { name: '#1: Review', exact: true }).click();
+  await expect.poll(() => asked).toEqual([{ pr: 'example/app#1' }]);
+  // W watches the row the keys are in; J and K move between rows
+  await page.locator('[data-pull-open="example/app#2"]').focus();
+  await page.keyboard.press('w');
+  await expect.poll(() => watched).toEqual([{ pr: 'https://github.com/example/app/pull/2' }]);
+  await page.keyboard.press('k');
+  await expect(page.locator('[data-pull-open="example/app#1"]')).toBeFocused();
+  await page.keyboard.press('j');
+  await page.keyboard.press('j');
+  await expect(page.locator('[data-pull-open="example/app#3"]')).toBeFocused();
+  // / goes to the search
+  await page.keyboard.press('/');
+  await expect(main.getByRole('searchbox', { name: 'Search pull requests' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await main.getByRole('button', { name: /^Mine/ }).click();
+  await expect(main.getByRole('listitem').filter({ hasText: 'feat: mine' })).toBeVisible();
+  await expect(main.getByRole('listitem').filter({ hasText: 'feat: one' })).toHaveCount(0);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
 test('pull requests: without a GitHub App the page says how to connect one @one-theme', async ({ page }) => {

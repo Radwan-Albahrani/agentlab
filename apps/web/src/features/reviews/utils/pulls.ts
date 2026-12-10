@@ -1,8 +1,20 @@
+import type { AgentWatch as Watch } from '@agentlab/core/hub-agents';
 import type { Pull, PullOutcome, ReviewPlan } from '@agentlab/core/hub-companions';
-import { capitalize, plural } from '@/shared/utils/format';
+import type { Tone } from '@agentlab/core/hub-parts';
+import { resumesLabel, SIGNIN_LABEL } from '@/shared/utils/companion';
+import { ago, capitalize, plural, thousands } from '@/shared/utils/format';
+import { watchOver, watchPill } from '@/shared/utils/watch';
 
 export type PullSort = 'updated' | 'created' | 'smallest' | 'largest';
 export type PullFilter = 'all' | PullOutcome;
+export type PullLens = 'all' | 'needs' | 'watching' | 'mine';
+
+export const LENSES: { value: PullLens; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'needs', label: 'Needs review' },
+  { value: 'watching', label: 'Watching' },
+  { value: 'mine', label: 'Mine' },
+];
 
 export const SORTS: { value: PullSort; label: string }[] = [
   { value: 'updated', label: 'Recently updated' },
@@ -52,13 +64,184 @@ export function arrange(items: Pull[], query: string, sort: PullSort, filter: Pu
   return [...kept].toSorted(by[sort]);
 }
 
-export function grouped(items: Pull[], me: string): { mine: Pull[]; others: Pull[] } {
-  const own = (p: Pull) => !!me && p.author.toLowerCase() === me.toLowerCase();
-  return { mine: items.filter(own), others: items.filter((p) => !own(p)) };
-}
+export const isMine = (p: Pull, me: string) => !!me && p.author.toLowerCase() === me.toLowerCase();
 
 /** The review is of an older commit than the PR's head. */
 export const outdated = (p: Pull) => !!p.review?.head && p.review.head !== p.head && p.review.status === 'done';
+
+/** A review is queued, running, waiting on someone or paused: starting another would double it. */
+export const reviewGoing = (p: Pull) => {
+  const s = p.review?.status;
+  return s === 'queued' || s === 'working' || s === 'waiting' || s === 'paused';
+};
+
+/** Someone else's PR, ready for eyes, with no review under way and none that still holds (none, older commits, failed). */
+export const needsReview = (p: Pull, me: string) =>
+  !isMine(p, me) &&
+  !p.draft &&
+  !reviewGoing(p) &&
+  (!p.review || outdated(p) || p.review.status === 'failed' || p.review.status === 'stopped');
+
+/** A PR's key in the watches' words: its repo and number. */
+export const pullKey = (p: Pick<Pull, 'repo' | 'number'>) => `${p.repo}#${p.number}`.toLowerCase();
+
+/** The watch each PR has to show, by `pullKey`: the one running, else the last that ended with a verdict. */
+export function watchesByPull(watches: readonly Watch[]): Map<string, Watch> {
+  const by = new Map<string, Watch>();
+  for (const w of watches.toSorted((a, b) => a.created - b.created)) {
+    const key = pullKey(w);
+    const had = by.get(key);
+    if (!watchOver(w)) by.set(key, w);
+    else if (w.state === 'done' && (!had || watchOver(had))) by.set(key, w);
+  }
+  return by;
+}
+
+export function inLens(p: Pull, lens: PullLens, me: string, watches: ReadonlyMap<string, Watch>): boolean {
+  if (lens === 'needs') return needsReview(p, me);
+  if (lens === 'mine') return isMine(p, me);
+  if (lens === 'watching') {
+    const w = watches.get(pullKey(p));
+    return !!w && !watchOver(w);
+  }
+  return true;
+}
+
+export interface PullSection {
+  key: 'needs' | 'yours' | 'others';
+  title: string;
+  items: Pull[];
+}
+
+/** What to read first: the PRs waiting on your review, then your own, then the rest; a section with none is left out. */
+export function sectionsOf(items: Pull[], me: string): PullSection[] {
+  const rest = items.filter((p) => !isMine(p, me));
+  const sections: PullSection[] = [
+    { key: 'needs', title: 'Needs your review', items: rest.filter((p) => needsReview(p, me)) },
+    { key: 'yours', title: 'Yours', items: items.filter((p) => isMine(p, me)) },
+    { key: 'others', title: 'Others', items: rest.filter((p) => !needsReview(p, me)) },
+  ];
+  return sections.filter((s) => s.items.length > 0);
+}
+
+/** A word and its tone, for one of a row's states: a check, a review or a watch. */
+export interface StateWord {
+  word: string;
+  /** After the word: "changes asked", "2 of 3". */
+  detail?: string;
+  tone: Exclude<Tone, ''>;
+  live?: boolean;
+  toned?: boolean;
+}
+
+/** Where its checks stand; a draft says so unless its checks failed. */
+export function ciWord(p: Pull): StateWord | null {
+  if (p.ci === 'failing') return { word: 'Checks fail', tone: 'bad' };
+  if (p.draft) return { word: 'Draft', tone: 'idle' };
+  if (p.ci === 'running') return { word: 'Checks running', tone: 'info', live: true };
+  if (p.ci === 'passing') return { word: 'Checks pass', tone: 'ok' };
+  return null;
+}
+
+const OUTCOME_TONE: Partial<Record<PullOutcome, Exclude<Tone, ''>>> = {
+  blocking: 'bad',
+  findings: 'warn',
+  clean: 'ok',
+};
+
+/** Where its review stands, in the words of the row's chip; `starting`: asked for here, not yet answered. */
+export function reviewState(p: Pull, starting: boolean): StateWord | null {
+  const r = p.review;
+  if (starting) return { word: 'Starting…', tone: 'info', live: true };
+  if (!r) return null;
+  const place = r.run && !r.run.done ? `${r.run.n} of ${r.run.of}` : undefined;
+  if (r.status === 'queued') return { word: 'Queued', detail: place, tone: 'idle' };
+  if (r.status === 'paused' && r.signin) return { word: capitalize(SIGNIN_LABEL), tone: 'warn', toned: true };
+  if (r.status === 'paused') return { word: 'Paused', detail: resumesLabel(r.resumes_at), tone: 'warn' };
+  if (r.status === 'waiting') return { word: 'Needs you', detail: place, tone: 'warn', toned: true };
+  if (r.status === 'working') return { word: 'Reviewing…', detail: place, tone: 'info', live: true };
+  if (r.status === 'failed') return { word: 'Review failed', tone: 'bad' };
+  if (r.status !== 'done') return { word: 'Review stopped', tone: 'bad' };
+  const c = r.counts;
+  const found = (c?.findings ?? 0) || (c?.open ?? 0);
+  const says =
+    p.outcome === 'blocking'
+      ? 'changes asked'
+      : p.outcome === 'findings'
+        ? found
+          ? plural(found, 'finding')
+          : 'findings'
+        : p.outcome === 'clean'
+          ? 'clean'
+          : '';
+  return {
+    word: 'Reviewed',
+    detail: [says, outdated(p) && 'new commits'].filter(Boolean).join(' · ') || undefined,
+    tone: OUTCOME_TONE[p.outcome] ?? 'idle',
+  };
+}
+
+/** The time a watch has left: "2 h" or "40 min". */
+function left(seconds: number): string {
+  const min = Math.max(1, Math.round(seconds / 60));
+  return min >= 90 ? `${Math.round(min / 60)} h` : `${min} min`;
+}
+
+/** Where its watch stands, in the words of the row's chip: "Watching · 2 h left", "Watch needs you". */
+export function watchState(w: Watch, now = Date.now() / 1000): StateWord {
+  switch (w.state) {
+    case 'mapping':
+    case 'validating':
+      return { word: 'Watching', detail: 'getting ready', tone: 'info', live: true };
+    case 'armed':
+      return { word: 'Watching', detail: 'until it merges', tone: 'idle' };
+    case 'waiting_release':
+      return { word: 'Watching', detail: 'merged, waiting for production', tone: 'info' };
+    case 'watching':
+      return {
+        word: 'Watching',
+        detail: w.endsAt > now ? `${left(w.endsAt - now)} left` : undefined,
+        tone: 'ok',
+        live: true,
+      };
+    case 'hit':
+      return { word: 'Watching', detail: 'new issue', tone: 'bad', live: true };
+    case 'fixing':
+      return { word: 'Watching', detail: 'fixing', tone: 'warn' };
+    case 'paused_rollback':
+      return { word: 'Watching', detail: 'rolled back', tone: 'warn' };
+    case 'needs_you':
+      return { word: 'Watch needs you', tone: 'warn', toned: true };
+    default:
+      return { word: 'Watched', detail: watchPill(w).label.toLowerCase(), tone: watchPill(w).tone };
+  }
+}
+
+/** What the review button says, or null while one is going. */
+export function reviewLabel(p: Pull): string | null {
+  if (reviewGoing(p)) return null;
+  if (!p.review) return 'Review';
+  return outdated(p) ? 'Review the new commits' : 'Review again';
+}
+
+/** The meta line under a title: where it lives, who changed how much, and when it last changed. */
+export function metaLine(p: Pull): string {
+  return [p.repo.split('/').pop(), `#${p.number}`, p.author, ago(Date.parse(p.updated) / 1000), changeSize(p)]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+/** A phone's meta line, short: its size goes under it. */
+export const metaShort = (p: Pull) => [`#${p.number}`, p.author, ago(Date.parse(p.updated) / 1000)].join(' · ');
+
+/** How much changed: "+910 −245". */
+export const changeSize = (p: Pull) => `+${thousands(p.additions)} −${thousands(p.deletions)}`;
+
+/** The labels worth a chip: the first few, as GitHub names them, never one that only says what the status already does. */
+export function chipLabels(p: Pull, max = 3): { shown: string[]; more: number } {
+  const names = p.labels.map((l) => l.name).filter((n) => n.toLowerCase() !== 'draft');
+  return { shown: names.slice(0, max), more: Math.max(0, names.length - max) };
+}
 
 /** The ladder a review climbed: "Standard sized it · Standard lead · Deep advised 2×". */
 export function planLine(plan: ReviewPlan): string {
