@@ -10,7 +10,7 @@ import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import type { ReviewEntry } from './shapes.ts';
 import { batchJob, reviewJob, ReviewData, type BatchData } from '@/features/reviews/jobs.ts';
 import { REVIEW } from '@/features/reviews/review.machine.ts';
-import { batch, keepEnded, run, verdictOf } from './batch.ts';
+import { barredEntry, batch, keepEnded, run, verdictOf } from './batch.ts';
 import { finished } from './card.ts';
 import { finish, wrapUp } from './finish.ts';
 import { config, COMP, log, save, state } from './host.ts';
@@ -59,7 +59,7 @@ async function declined(e: ReviewEntry): Promise<string> {
 export async function declineQueued(): Promise<void> {
   if (config.reviewsOn()) return;
   for (const e of run()) {
-    if (!REVIEW.is(e.state, 'queued') || e.task) continue;
+    if (!REVIEW.is(e.state, 'queued') || e.task || !barredEntry(e)) continue;
     if (onQueue() && e.job) {
       const job = await reviewsQueue().getJob(e.job);
       if (job && (await job.isActive())) continue;
@@ -78,7 +78,7 @@ export async function runReview(data: z.output<typeof ReviewData>, job: Job, can
   if (!data.task) {
     let e = entryOf(id);
     if (!e || verdictOf(e)) e = await joinBatch(item, id); // retried after it failed, or its batch ended
-    if (!config.reviewsOn()) return declined(e);
+    if (barredEntry(e)) return declined(e);
     if (!(await t3.agentUp())) await later_(job, AGENT_WAIT, 'the agent is restarting');
     // a slot of the queue is not enough: reviews working (or held, and first in line) fill "Reviews at a time" too
     if (onQueue() && working().length + held().length >= config.reviewSlots())

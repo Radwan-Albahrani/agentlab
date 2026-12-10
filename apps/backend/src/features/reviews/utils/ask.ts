@@ -8,9 +8,9 @@ import { GitHubError } from '@/features/github/index.ts';
 import type { Task } from '@/features/tasks/index.ts';
 import type { Origin, ReviewStack } from './shapes.ts';
 import { STACK } from '@/features/reviews/review.machine.ts';
-import { going, queuedEntry, run, stackLabel, stacksNow, verdictOf } from './batch.ts';
+import { barred, going, queuedEntry, run, stackLabel, stacksNow, verdictOf } from './batch.ts';
 import { show } from './card.ts';
-import { config, keyOf, log, machine, save, state } from './host.ts';
+import { keyOf, log, machine, save, state } from './host.ts';
 import { follow, joinBatch } from './join.ts';
 import { app, latest, noApp, OFF } from './lookup.ts';
 import { enqueue } from './queue.ts';
@@ -19,7 +19,7 @@ import { links, read, rest, short, stackLinks, type Pr } from './read.ts';
 
 // Queue a review of repo#number (origin: the chat message that asked); returns a problem or ''.
 export async function request(repo: string, number: number, origin: Origin | null = null): Promise<string> {
-  if (!config.reviewsOn()) return OFF;
+  if (barred(origin?.by, origin?.approved_by)) return OFF;
   const a = app();
   if (!a) return noApp();
   try {
@@ -73,7 +73,7 @@ export async function fromSlack(
   const wanted = r.kind === 'review' && Boolean(prs.length || stacks.length);
   log.info(`${channel} ${triggerTs}:`, wanted ? 'review' : 'task', '-', r.why);
   if (!wanted) return false;
-  if (!config.reviewsOn()) {
+  if (barred(by, opts.approvedBy)) {
     await chat.post(channel, threadTs, OFF);
     return true;
   }
@@ -136,7 +136,7 @@ export async function fromTask(task: Task, given: unknown): Promise<[string[], s
 // the stack's turn. Returns [label, problem or ''] per stack and PR asked for.
 async function askAll(prs: Pr[], stacks: Pr[], origin: Origin, by: string | null): Promise<[string, string][]> {
   const out: [string, string][] = [];
-  if (!config.reviewsOn()) {
+  if (barred(origin.by, origin.approved_by)) {
     for (const [repo, n] of stacks) out.push([stackLabel(repo, n), OFF]);
     for (const [repo, n] of prs) out.push([short(`${repo}#${n}`), OFF]);
     return out;
@@ -213,7 +213,7 @@ export async function askStack(repo: string, number: number, origin: Origin): Pr
 // Take the stack's next PR: the lowest open one not taken yet. One under review already (asked for on its own) is
 // waited for, not run again; one reviewed since the stack started is skipped. None left: done.
 async function advance(s: ReviewStack, given: pulls.StackPull[] | null = null): Promise<void> {
-  if (!config.reviewsOn()) {
+  if (barred(s.origin?.by, s.origin?.approved_by)) {
     s.state = STACK.to(s.state, 'stopped'); // the review running now finishes; no next one starts
     return;
   }
@@ -282,9 +282,9 @@ export async function stacksTick(): Promise<void> {
 async function endStack(s: ReviewStack): Promise<void> {
   state.review_stacks = stacksNow().filter((x) => x.id !== s.id);
   const label = stackLabel(s.repo, s.number);
-  const stopped = config.reviewsOn()
-    ? `stopped at ${short(s.current ?? '')}; the PRs above it were left.`
-    : `${OFF} The pull requests not reviewed yet were left.`;
+  const stopped = barred(s.origin?.by, s.origin?.approved_by)
+    ? `${OFF} The pull requests not reviewed yet were left.`
+    : `stopped at ${short(s.current ?? '')}; the PRs above it were left.`;
   const md = STACK.is(s.state, 'stopped')
     ? `:black_square_for_stop: ${label}: ${stopped}`
     : `:checkered_flag: ${label}: every open pull request reviewed.`;

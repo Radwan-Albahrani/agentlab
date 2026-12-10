@@ -117,6 +117,19 @@ describe('settings', () => {
     expect(() => s.value('nope')).toThrow('nope');
   });
 
+  test('a switch turned off and on again (the Reviews one) is read on the very next call, with no restart', () => {
+    const dir = folder();
+    const s = start(dir);
+    expect(s.value('auto_retry')).toBe(true);
+    hubWrites(dir, { auto_retry: false });
+    expect(s.value('auto_retry')).toBe(false);
+    hubWrites(dir, { auto_retry: true }, 1001);
+    expect(s.value('auto_retry')).toBe(true);
+    hubWrites(dir, { auto_retry: false }, 1002);
+    hubWrites(dir, { auto_retry: true }, 1003); // two writes between two reads: the last one wins
+    expect(s.value('auto_retry')).toBe(true);
+  });
+
   test('a half-written file is read again later, and a restart keeps what the table holds', async () => {
     const dir = folder();
     const s = start(dir);

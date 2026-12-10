@@ -4,7 +4,7 @@
 import { chat } from '@/features/channels/index.ts';
 import type { Asker, ReviewBatch, ReviewEntry, ReviewStack } from './shapes.ts';
 import { REVIEW, REVIEW_ENDS } from '@/features/reviews/review.machine.ts';
-import { state } from './host.ts';
+import { config, state } from './host.ts';
 import { now } from './lookup.ts';
 import { short } from './read.ts';
 
@@ -26,6 +26,17 @@ export function queued(prId: string): boolean {
 // The colleagues following this review.
 export function askers(e: ReviewEntry): Asker[] {
   return e.for ?? [];
+}
+
+// The Reviews switch is off and a colleague asked (`by`, the owner's approval aside): only reviews for others are
+// turned down, the owner's own run.
+export function barred(by: string | null | undefined, approvedBy?: string | null): boolean {
+  return Boolean(by) && !approvedBy && !config.reviewsOn();
+}
+
+// A review the switch turns down while off: colleagues follow it and the owner neither asked for nor approved it.
+export function barredEntry(e: ReviewEntry): boolean {
+  return !config.reviewsOn() && askers(e).length > 0 && !e.by_owner;
 }
 
 // Their name as the chat knows it now (it learns names after the first look), else as it was when they asked.

@@ -81,9 +81,9 @@ function askTitle(ask: HubAsk): string {
   }
 }
 
-// The job id of the hub's ask `id` (BullMQ refuses ':').
+// The job id of the hub's ask `id` (BullMQ refuses ':' and an id that is a whole number, which the hub's own job ids are).
 export function jobId(id: string): string {
-  return id.replaceAll(':', '-');
+  return `ask-${id.replaceAll(':', '-')}`;
 }
 
 // Take the hub's ask: queued once per id, answered at once (the API's handler).

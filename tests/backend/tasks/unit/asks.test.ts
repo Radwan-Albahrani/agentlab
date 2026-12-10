@@ -110,7 +110,7 @@ const HUB_WRITES: Json[] = [
   { type: 'remirror', task: 'D1:1.0', at: 1 },
 ];
 
-test('every ask the Python hub left is queued once, as the hub asks now', async () => {
+test('every ask the Python hub left is queued once, under the ask- job id the hub asks get now', async () => {
   const queued: [string, unknown][] = [];
   spyOn(jobs, 'enqueue').mockImplementation((_def, data, opts) => {
     queued.push([opts?.jobId ?? '', data]);
@@ -122,7 +122,7 @@ test('every ask the Python hub left is queued once, as the hub asks now', async 
   });
   pythonAsk('1764699.json.tmp', '{"type": "pu', dir); // half written: not an ask yet
   expect(await asks.migrateAsks(dir)).toBe(HUB_WRITES.length);
-  expect(queued.map(([id]) => id)).toEqual(HUB_WRITES.map((_, i) => `python-17646${i}`));
+  expect(queued.map(([id]) => id)).toEqual(HUB_WRITES.map((_, i) => `ask-python-17646${i}`));
   expect(queued.map(([, d]) => (d as { ask: HubAsk }).ask)).toEqual([
     { type: 'task', text: 'Announce the freeze', channel: 'C_TECH', review: true },
     { type: 'decide', decision: 'd1', approve: true },
@@ -153,11 +153,21 @@ test('an ask it cannot read is removed and logged', async () => {
   expect(failed).toHaveLength(2);
 });
 
-test("the hub's id is the job id, so an ask sent again is taken once", async () => {
+test("the hub's id behind an ask- prefix is the job id, so an ask sent again is taken once", async () => {
   await asks.take('hub:ask:same', { type: 'task', text: 'Announce the freeze', channel: 'C_TECH', review: true });
   await asks.take('hub:ask:same', { type: 'task', text: 'Announce the freeze', channel: 'C_TECH', review: true });
   await settled();
-  expect(jobs.inlineRuns().map((r) => r.id)).toEqual(['hub-ask-same']);
+  expect(jobs.inlineRuns().map((r) => r.id)).toEqual(['ask-hub-ask-same']);
+  expect(Object.keys(state.tasks)).toHaveLength(1);
+});
+
+test('a whole-number hub id (BullMQ refuses it bare) is queued as ask-3, and taken once when sent again', async () => {
+  expect(asks.jobId('3')).toBe('ask-3');
+  const ask: HubAsk = { type: 'task', text: 'Announce the freeze', channel: 'C_TECH', review: true };
+  await asks.take('3', ask);
+  await asks.take('3', ask);
+  await settled();
+  expect(jobs.inlineRuns().map((r) => r.id)).toEqual(['ask-3']);
   expect(Object.keys(state.tasks)).toHaveLength(1);
 });
 

@@ -88,6 +88,7 @@ export async function joinBatch(item: Queued, jobId: string | null = null): Prom
     state: REVIEW.first('queued'),
     job: jobId ?? jobIdFor(item),
   };
+  if (!by || origin?.approved_by) e.by_owner = true;
   origins.set(e.job ?? '', origin);
   if (origin && !by) e.asked = { channel: origin.channel, ts: origin.trigger_ts }; // a colleague's 👀 goes with their follow
   (b.prs ??= []).push(e);

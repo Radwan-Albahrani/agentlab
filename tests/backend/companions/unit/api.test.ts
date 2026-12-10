@@ -53,3 +53,13 @@ test('without a key nothing gets in, not even an empty one', () => {
   expect(fromHub('Bearer ')).toBe(false);
   expect(fromHub('')).toBe(false);
 });
+
+test("a hub ask's job id is one BullMQ takes: the hub's own ids are whole numbers, which it refuses", () => {
+  for (const id of ['7', '1796893877192', 'a:b', 'hold:omar:decision']) {
+    const job = asks.jobId(id);
+    expect(job).not.toMatch(/^\d+$/);
+    expect(job).not.toContain(':');
+  }
+  expect(asks.jobId('7')).toBe(asks.jobId('7')); // the same ask sent again is the same job
+  expect(asks.jobId('7')).not.toBe(asks.jobId('8'));
+});
