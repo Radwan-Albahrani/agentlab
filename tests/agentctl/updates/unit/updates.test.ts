@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { Effect } from 'effect';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { CHECKOUT, Failed, OUT, Plan, TimeoutExpired, Util, type UtilApi } from '#agentctl/src/core/util.ts';
 import { edge } from '#agentctl/src/core/utils/edge.ts';
 import * as machine from '#agentctl/src/core/utils/machine.ts';
@@ -373,7 +374,9 @@ describe('Update', () => {
         needRoot: () => Effect.void,
         run: fakeRun((cmd): Answer => (cmd[1] === 'rev-parse' ? [0, 'abc'] : undefined)),
       });
+      mkdirSync(join(d, 'releases', 'current'), { recursive: true }); // the release the apply key reads the code of
       const { command } = host.updates({
+        releases: join(d, 'releases'),
         apply: {
           apply: (_cfg, _path, _dry, _stack, _build, _only, _force, inPlace) =>
             Effect.sync(() => {
