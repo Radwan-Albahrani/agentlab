@@ -234,7 +234,8 @@ export async function people(
 
 async function installed(app: GitHub, repo: string): Promise<number> {
   const inst = await app.installationFor(repo);
-  if (inst === null) throw new GitHubError(404, `the App is not installed on ${repo.split('/')[0]}`);
+  if (inst === null)
+    throw new GitHubError({ status: 404, detail: `the App is not installed on ${repo.split('/')[0]}` });
   return inst;
 }
 
@@ -450,7 +451,7 @@ export async function uploadImages(
   folder: string,
 ): Promise<Record<string, string>> {
   const inst = await app.installationFor(evidence);
-  if (inst === null) throw new GitHubError(404, `the App is not installed on ${evidence}`);
+  if (inst === null) throw new GitHubError({ status: 404, detail: `the App is not installed on ${evidence}` });
   const on = { installation: inst };
   const head = await evidenceHead(app, evidence, inst);
   const tree: Entry[] = [];
@@ -481,7 +482,7 @@ function runTime(path: string): number {
 // Rewrite the evidence branch as one parentless commit without runs older than KEEP_DAYS; returns files dropped.
 export async function pruneEvidence(app: GitHub, evidence: string, now: number): Promise<number> {
   const inst = await app.installationFor(evidence);
-  if (inst === null) throw new GitHubError(404, `the App is not installed on ${evidence}`);
+  if (inst === null) throw new GitHubError({ status: 404, detail: `the App is not installed on ${evidence}` });
   const on = { installation: inst };
   const head = await evidenceHead(app, evidence, inst);
   const base = await treeOf(app, evidence, head, inst);

@@ -11,8 +11,10 @@ import { KEY_HEADER, LINK_PATH, REFUSED, toAgent, toDocket } from '@agentlab/cor
 import { peer, type Channel, type Handlers } from '@agentlab/platform/rpc/link';
 import type { Server, ServerWebSocket } from 'bun';
 import { createActor } from 'xstate';
-import { AgentLinks, backoffMs, linkMachine, type LinksApi } from '#backend/src/features/agent-link/index.ts';
-import { mcpOf } from '#backend/src/entry/docket/services.ts';
+import { AgentUnreachable, backoffMs, linkMachine, type LinksApi } from '#backend/src/features/agent-link/index.ts';
+import { callAgent } from '#backend/src/entry/docket/app.ts';
+import type { DispatchData } from '#backend/src/entry/docket/defs.ts';
+import { linksOf, mcpOf } from '#backend/src/entry/docket/services.ts';
 import { world } from '#tests/backend/support/docket/helpers.ts';
 
 interface Socket {
@@ -106,19 +108,20 @@ async function until(ok: () => boolean, ms = 5000): Promise<void> {
   }
 }
 
+const clientOf = (links: LinksApi, agent: string) => Effect.runPromise(links.clientOf(agent));
+
 function linked(keys: Record<string, string>, agents: Record<string, FakeAgent>) {
   const w = world();
   const secrets = mkdtempSync(join(tmpdir(), 'docket-links-'));
   mkdirSync(join(secrets, 'links'));
   for (const [agent, key] of Object.entries(keys)) writeFileSync(join(secrets, 'links', `${agent}.key`), `${key}\n`);
   const live: string[] = [];
-  const layer = AgentLinks.layer(w.ctx, mcpOf(w.ctx), {
+  const links = linksOf(w.ctx, mcpOf(w.ctx), {
     secrets,
     url: (a) => agents[a.id]?.url ?? 'ws://127.0.0.1:9/none',
     onLive: (agent) => live.push(agent),
     timeoutMs: 5000,
   });
-  const links = Effect.runSync(Effect.service(AgentLinks).pipe(Effect.provide(layer)));
   open.links.push(links);
   open.agents.push(...Object.values(agents));
   links.sync(w.ctx.cluster());
@@ -132,7 +135,7 @@ describe('the link', () => {
     const { w, links, live } = linked({ sara: 'k-sara', omar: 'k-omar' }, { sara, omar });
     await until(() => links.states()['sara'] === 'live' && links.states()['omar'] === 'live');
     expect(live.sort()).toEqual(['omar', 'sara']);
-    await links.clientOf('sara').stopRun({ runId: 'r1', by: 'person:sara@example.com' });
+    await (await clientOf(links, 'sara')).stopRun({ runId: 'r1', by: 'person:sara@example.com' });
     expect(sara.asked).toEqual([{ path: 'stop-run', input: { runId: 'r1', by: 'person:sara@example.com' } }]);
     expect(omar.asked).toEqual([]);
     await omar.service?.companions({
@@ -153,7 +156,10 @@ describe('the link', () => {
     const omar = new FakeAgent('k-omar', 'sara'); // answers as sara
     const { links } = linked({ sara: 'wrong', omar: 'k-omar' }, { sara, omar });
     await until(() => links.states()['sara'] === 'refused' && links.states()['omar'] === 'refused');
-    expect(() => links.clientOf('omar')).toThrow('omar is not reachable');
+    expect(await Effect.runPromise(Effect.flip(links.clientOf('omar')))).toMatchObject({
+      _tag: 'AgentUnreachable',
+      message: 'omar is not reachable',
+    });
   });
 
   test('an agent without a key yet is refused until agentctl writes one', async () => {
@@ -164,16 +170,14 @@ describe('the link', () => {
 
   test('a lost link backs off, its calls fail as unreachable, and it comes back live', async () => {
     const sara = new FakeAgent('k-sara', 'sara');
-    const { links } = linked({ sara: 'k-sara' }, { sara });
+    const { w, links } = linked({ sara: 'k-sara' }, { sara });
     await until(() => links.states()['sara'] === 'live');
     sara.stop();
     await until(() => links.states()['sara'] !== 'live');
-    let error: unknown;
-    try {
-      links.clientOf('sara');
-    } catch (e) {
-      error = e;
-    }
+    expect(await Effect.runPromise(Effect.flip(links.clientOf('sara')))).toBeInstanceOf(AgentUnreachable);
+    // a job's call to it fails with status 0, which its job tries again
+    const call = { call: 'stopRun', agent: 'sara', input: { runId: 'r1', by: 'person:sara@example.com' } };
+    const error: unknown = await callAgent(w.ctx, links, call as unknown as DispatchData).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(CallError);
     expect((error as CallError).status).toBe(0);
   });

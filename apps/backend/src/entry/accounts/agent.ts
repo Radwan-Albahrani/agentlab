@@ -14,7 +14,7 @@ import { realChats, releaseWorktrees, triage, type Chats } from '@/features/chat
 import { records as companions } from '@/features/companions/index.ts';
 import type { Ctx } from '@/entry/accounts/ctx.ts';
 import type { Db } from '@/core/database.ts';
-import { DocketLink, type SERVED, type ToDocket } from '@/features/agent-link/index.ts';
+import type { DocketLink, SERVED, ToDocket } from '@/features/agent-link/index.ts';
 import { HALT_RETRY_S, NotWaiting, PICKUP_S, type PipelineDeps } from '@/features/runs/index.ts';
 import type { Mention, MentionHostApi } from '@/features/mentions/index.ts';
 import type { Workspace } from '@/features/workspace/index.ts';
@@ -31,6 +31,7 @@ import {
 import { AGENT, DOCKET } from '@/core/queue.ts';
 import { postpone, resume, SCAN_MS } from '@/features/waits/index.ts';
 import {
+  agentLinkOf,
   appFeaturesOf,
   featuresOf,
   mentionsOf,
@@ -99,7 +100,7 @@ export function agentOf(ctx: Ctx, db: Db, connection: ConnectionOptions, chats: 
     },
   });
   const workspace = workspaceOf(ctx.env.workspace, ctx.sh).plain;
-  const link = new DocketLink(ctx, async (client) => {
+  const link = agentLinkOf(ctx, async (client) => {
     await tellCompanions(ctx, client, workspace);
     // reports held while it was down
     for (const p of await Effect.runPromise(runs.pending)) if (p.lane === 'link') await pipe.drain(p.runId, 'link');
@@ -305,7 +306,7 @@ export function workers(a: Agent, connection: ConnectionOptions): Worker[] {
     AGENT,
     [
       handle(resume, (data, job) =>
-        Effect.runPromise(a.features.waits.run(data, () => postpone(job), toMs(ctx.now()))),
+        Effect.runPromise(a.features.waitsJobs.resume(data, () => postpone(job), toMs(ctx.now()))),
       ),
       handle(release, (data) => releaseWorktrees(ctx, data.thread)),
     ],

@@ -108,7 +108,7 @@ export async function server(a: Agent): Promise<FastifyInstance> {
     },
     run,
   });
-  await a.app.linkEndpoint.routes(app, a.link);
+  await Effect.runPromise(a.app.linkEndpoint.routes(app, a.link));
   return app;
 }
 

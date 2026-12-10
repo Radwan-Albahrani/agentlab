@@ -3,10 +3,12 @@
 import { expect } from 'bun:test';
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import { logger } from '@agentlab/platform/log';
-import type { Ctx } from '#backend/src/entry/docket/ctx.ts';
+import { DocketCtx, type Ctx } from '#backend/src/entry/docket/ctx.ts';
 import { openDb } from '#backend/src/entry/docket/db.ts';
 import { createBoard, setMember } from '#backend/src/entry/docket/legacy/boards.ts';
-import type { Edge } from '#backend/src/entry/docket/services.ts';
+import { mcpOf, type Edge } from '#backend/src/entry/docket/services.ts';
+import { AgentLinkController } from '#backend/src/features/agent-link/index.ts';
+import { DocketMcpService } from '#backend/src/features/docket-mcp/index.ts';
 import {
   DEFAULT_PIPELINE,
   LINEAR_OFF,
@@ -15,7 +17,7 @@ import {
   type PipelineSettings,
 } from '#backend/src/features/boards/index.ts';
 import type { Db } from '#backend/src/core/database.ts';
-import type { Layer } from 'effect';
+import { Effect, Layer } from 'effect';
 import { clusterOf, contextFor, RecordedJobs } from './memory.ts';
 
 export const SARA = 'sara@example.com';
@@ -62,6 +64,19 @@ export async function refused(work: Promise<unknown>, said: string): Promise<voi
   );
   expect(error).toBeInstanceOf(Error);
   expect(error instanceof Error ? error.message : '').toContain(said);
+}
+
+// What the service serves `agent` over its link, on this world.
+export function linkHandlers(ctx: Ctx, agent: string) {
+  const served = Effect.service(AgentLinkController).pipe(
+    Effect.map((controller) => controller.handlers(agent)),
+    Effect.provide(
+      AgentLinkController.layer.pipe(
+        Layer.provide(Layer.mergeAll(Layer.succeed(DocketCtx, ctx), Layer.succeed(DocketMcpService, mcpOf(ctx)))),
+      ),
+    ),
+  );
+  return Effect.runSync(served);
 }
 
 export function person(email: string, admin = false): PersonWho {

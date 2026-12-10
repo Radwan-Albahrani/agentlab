@@ -13,7 +13,7 @@ import { Effect } from 'effect';
 import Fastify from 'fastify';
 import { chats } from '#tests/support/accounts/tables.ts';
 import { ChatsService } from '#backend/src/features/chats/index.ts';
-import { DocketLink } from '#backend/src/features/agent-link/agent.client.ts';
+import { agentLinkOf } from '#backend/src/entry/accounts/layers.ts';
 import { ensureKey, RelayController } from '#backend/src/features/docket-mcp/index.ts';
 import { Database, MIGRATIONS, openDatabase } from '#backend/src/core/database.ts';
 import { testCtx, type TestCtx } from '#tests/support/accounts/agent.ts';
@@ -351,7 +351,7 @@ test("only the agent's own chats get the channels tools, with this agent's key",
   new RelayController(
     ctx,
     owners,
-    new DocketLink(ctx, () => Promise.resolve()),
+    agentLinkOf(ctx, () => Promise.resolve()),
     new ChannelsMcp(new ChannelTools(host.ask)),
   ).register(app);
   const call = (thread: string, auth = key) =>

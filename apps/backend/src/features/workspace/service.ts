@@ -1,14 +1,11 @@
-// The agent's workspace: the repositories cloned in it, and the one a Docket run works in (utils/repos.ts says how it is
-// picked).
+// The agent's workspace: the repositories cloned in it, what git tracks in each and what the model is shown of one, and
+// the repository a Docket run works in (utils/repos.ts holds the rules of the pick).
+import { githubName, type WorkspaceRepo } from '@agentlab/core/docket-repo';
 import { Context, Effect, Layer } from 'effect';
-import type { WorkspaceRepo } from '@agentlab/core/docket-repo';
-import type { ShellRunner } from '@/core/shell.ts';
-import { pick, realWorkspace, type Clues, type Picked, type Workspace } from './utils/repos.ts';
-
-// Where the workspace is, and the shell that reads its repositories.
-export class WorkspaceHost extends Context.Service<WorkspaceHost, { root: string; sh: ShellRunner }>()(
-  'agentlab/workspace/WorkspaceHost',
-) {}
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { WorkspaceHost } from './utils/host.ts';
+import { aboutText, pick, type Clues, type Picked, type Workspace } from './utils/repos.ts';
 
 export class WorkspaceService extends Context.Service<
   WorkspaceService,
@@ -23,12 +20,74 @@ export class WorkspaceService extends Context.Service<
   }
 >()('agentlab/workspace/WorkspaceService', {
   make: Effect.gen(function* make() {
-    const host = yield* WorkspaceHost;
-    const plain = realWorkspace(host.root, host.sh);
+    const { root, sh } = yield* WorkspaceHost;
+    // a repository's file list is read once per HEAD
+    const listed = new Map<string, { head: string; files: string[] }>();
+    const git = (folder: string, args: string[]) =>
+      Effect.promise(async () => {
+        const r = await sh.exec(['git', '-C', join(root, folder), ...args], { timeoutMs: 30_000 });
+        return r.code === 0 ? r.stdout : '';
+      });
+    const repos = Effect.gen(function* repos() {
+      const names = yield* Effect.sync(() => {
+        try {
+          return readdirSync(root)
+            .sort()
+            .filter((n) => !n.startsWith('.') && existsSync(join(root, n, '.git')));
+        } catch {
+          return [];
+        }
+      });
+      return yield* Effect.forEach(
+        names,
+        (folder) =>
+          Effect.map(git(folder, ['remote', 'get-url', 'origin']), (origin) => ({
+            folder,
+            github: githubName(origin),
+          })),
+        { concurrency: 'unbounded' },
+      );
+    });
+    const files = (folder: string) =>
+      Effect.gen(function* files() {
+        const head = (yield* git(folder, ['rev-parse', 'HEAD'])).trim();
+        const kept = listed.get(folder);
+        if (head && kept?.head === head) return kept.files;
+        const names = (yield* git(folder, ['ls-files'])).split('\n').filter(Boolean);
+        if (head) listed.set(folder, { head, files: names });
+        return names;
+      });
+    const about = (folder: string) =>
+      Effect.sync(() => {
+        const dir = join(root, folder);
+        let top: string[];
+        try {
+          top = readdirSync(dir)
+            .filter((n) => !n.startsWith('.'))
+            .sort();
+        } catch {
+          return '';
+        }
+        const readme = top.find((n) => /^readme(\.\w+)?$/i.test(n));
+        let text = '';
+        if (readme) {
+          try {
+            text = readFileSync(join(dir, readme), 'utf8').slice(0, 4000);
+          } catch {
+            text = '';
+          }
+        }
+        return aboutText(top, text);
+      });
+    const plain: Workspace = {
+      repos: () => Effect.runPromise(repos),
+      files: (folder) => Effect.runPromise(files(folder)),
+      about: (folder) => Effect.runSync(about(folder)),
+    };
     return {
-      repos: Effect.promise(() => plain.repos()),
-      files: (folder) => Effect.promise(() => plain.files(folder)),
-      about: (folder) => Effect.sync(() => plain.about(folder)),
+      repos,
+      files,
+      about,
       pick: (ask, clues) => Effect.promise(() => pick(plain, ask, clues)),
       plain,
     };

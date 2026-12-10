@@ -15,9 +15,8 @@ import { openDb } from './docket/db.ts';
 import { orphans } from '@/core/database.ts';
 import { readEnv, trustOf } from './docket/env.ts';
 import { bullJobs, docketQueue, promoteFor, startWorker } from './docket/queue.ts';
-import { AgentLinks } from '@/features/agent-link/index.ts';
 import { DocketCtx } from '@/entry/docket/ctx.ts';
-import { docketOf, edgeOf, mcpOf } from '@/entry/docket/services.ts';
+import { docketOf, edgeOf, linksOf, mcpOf } from '@/entry/docket/services.ts';
 import { followRuns, scheduleQueued } from '@/features/runs/index.ts';
 
 const CLUSTER_CHECK_MS = 5000; // a new or removed agent is dialled or dropped this soon
@@ -50,7 +49,7 @@ const program = Effect.gen(function* docketProgram() {
   const feed = yield* Effect.promise(() => runtime.runPromise(Effect.service(ChangesFeed)));
   const ctx = yield* Effect.promise(() => runtime.runPromise(Effect.service(DocketCtx)));
   const mcp = mcpOf(ctx);
-  const linkLayer = AgentLinks.layer(ctx, mcp, {
+  const links = linksOf(ctx, mcp, {
     secrets: env.secrets,
     onLive: (agent) => {
       void promoteFor(queue, agent).catch((error: unknown) => {
@@ -58,7 +57,6 @@ const program = Effect.gen(function* docketProgram() {
       });
     },
   });
-  const links = Effect.runSync(Effect.service(AgentLinks).pipe(Effect.provide(linkLayer)));
   const worker = startWorker(conn, ctx, workers(ctx, links, env.hub));
   const recovered = yield* Effect.promise(() => recoverStalled(queue));
   if (recovered.length) log.info(`stopped by a restart, back in line: ${recovered.join(', ')}`);

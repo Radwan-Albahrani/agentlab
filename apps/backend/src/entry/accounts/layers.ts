@@ -4,7 +4,7 @@
 import type { Queue } from 'bullmq';
 import { Effect, Layer, type Context } from 'effect';
 import { T3, type T3Client } from '@agentlab/t3';
-import { LinkEndpoint } from '@/features/agent-link/index.ts';
+import { AgentLinkAgentClient, AgentLinkEndpointController, type ToDocket } from '@/features/agent-link/index.ts';
 import { AgentsController } from '@/features/agents/index.ts';
 import { SettingsController } from '@/features/agent-settings/index.ts';
 import { ChatsService } from '@/features/chats/index.ts';
@@ -16,7 +16,7 @@ import { MentionHost, MentionsService, type MentionHostApi } from '@/features/me
 import { ModelsController, ModelsFiles, ModelsNotes, ModelsService } from '@/features/models/index.ts';
 import { ReviewsService, RunReviews } from '@/features/reviews/index.ts';
 import { liveLayer, runStagesLayer, RunsService, type PipelineDeps } from '@/features/runs/index.ts';
-import { WaitsController, WaitsService } from '@/features/waits/index.ts';
+import { WaitsController, WaitsJobs, WaitsService } from '@/features/waits/index.ts';
 import { WatchesController, WatchesService, WatchHost, type WatchDeps } from '@/features/watches/index.ts';
 import { WorkspaceHost, WorkspaceService } from '@/features/workspace/index.ts';
 import type { ShellRunner } from '@/core/shell.ts';
@@ -36,6 +36,7 @@ export interface Features {
   chats: ChatsShape;
   waits: WaitsShape;
   waitsController: Context.Service.Shape<typeof WaitsController>;
+  waitsJobs: Context.Service.Shape<typeof WaitsJobs>;
   models: ModelsShape;
   modelsController: Context.Service.Shape<typeof ModelsController>;
   reviews: Context.Service.Shape<typeof ReviewsService>;
@@ -68,6 +69,7 @@ export function featuresLayer(db: Db, agentQueue: Queue, t3: T3Client, models: M
     ChatsService.layer,
     WaitsService.layer,
     WaitsController.layer,
+    WaitsJobs.layer,
     ReviewsService.layer,
     RunReviews.layer.pipe(Layer.provide(runStagesLayer)),
     modelsLayer,
@@ -84,6 +86,7 @@ export function featuresOf(db: Db, agentQueue: Queue, t3: T3Client, models?: Mod
       chats: yield* ChatsService,
       waits: yield* WaitsService,
       waitsController: yield* WaitsController,
+      waitsJobs: yield* WaitsJobs,
       models: yield* ModelsService,
       modelsController: yield* ModelsController,
       reviews: yield* ReviewsService,
@@ -103,7 +106,7 @@ export interface AppFeatures {
   connectors: Context.Service.Shape<typeof ConnectorsService>;
   codeIndex: Context.Service.Shape<typeof CodeIndexService>;
   agentsController: Context.Service.Shape<typeof AgentsController>;
-  linkEndpoint: Context.Service.Shape<typeof LinkEndpoint>;
+  linkEndpoint: Context.Service.Shape<typeof AgentLinkEndpointController>;
 }
 
 export function appFeaturesOf(ctx: Ctx, indexQueue?: Queue): AppFeatures {
@@ -113,7 +116,7 @@ export function appFeaturesOf(ctx: Ctx, indexQueue?: Queue): AppFeatures {
     PairingController.layer,
     SignInsController.layer,
     AgentsController.layer,
-    LinkEndpoint.layer,
+    AgentLinkEndpointController.layer,
   ).pipe(
     Layer.provide(AgentCardLive),
     Layer.provideMerge(services),
@@ -128,10 +131,16 @@ export function appFeaturesOf(ctx: Ctx, indexQueue?: Queue): AppFeatures {
       connectors: yield* ConnectorsService,
       codeIndex: yield* CodeIndexService,
       agentsController: yield* AgentsController,
-      linkEndpoint: yield* LinkEndpoint,
+      linkEndpoint: yield* AgentLinkEndpointController,
     };
   });
   return Effect.runSync(built.pipe(Effect.provide(layer)));
+}
+
+// The agent's end of the Docket link; `onConnect` runs each time the service dials in.
+export function agentLinkOf(ctx: Ctx, onConnect: (client: ToDocket) => Promise<void>) {
+  const link = Effect.map(Effect.service(AgentLinkAgentClient), (client) => client.open(ctx, onConnect));
+  return Effect.runSync(link.pipe(Effect.provide(AgentLinkAgentClient.layer)));
 }
 
 // The agent's workspace: the folder its repositories are cloned in, read through the shell.

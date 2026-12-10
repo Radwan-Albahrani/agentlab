@@ -74,10 +74,14 @@ export async function size(f: pulls.Facts): Promise<triage.Plan | null> {
 // The lead chat of a review, with its brief, PR facts and a short-lived token in its outbox folder; -> the task key.
 export async function openChat(item: Queued, e: ReviewEntry, requestId: string): Promise<string> {
   const a = app();
-  if (!a) throw new GitHubError(0, 'the GitHub App is not set up');
+  if (!a) throw new GitHubError({ status: 0, detail: 'the GitHub App is not set up' });
   const f = await pulls.facts(a, item.repo, item.number);
-  if (f.state !== 'open') throw new GitHubError(0, `the PR is ${f.state}`);
-  if (f.fork) throw new GitHubError(0, 'it comes from a fork; only branches of the repository itself are run here');
+  if (f.state !== 'open') throw new GitHubError({ status: 0, detail: `the PR is ${f.state}` });
+  if (f.fork)
+    throw new GitHubError({
+      status: 0,
+      detail: 'it comes from a fork; only branches of the repository itself are run here',
+    });
   const b = batch();
   const card = b?.card;
   if (!b || !card) throw new Error(`${chat.APP()} refused the batch's message`);
