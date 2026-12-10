@@ -3,14 +3,13 @@
 import { Effect } from 'effect';
 import * as config from '@/entry/companion/config.ts';
 import { chat, slackOrNull } from '@/features/channels/index.ts';
-import * as drafts from './drafts.ts';
-import * as errands from './errands.ts';
-import * as inbox from './inbox.ts';
-import { cases, mirror } from '@/features/cases/index.ts';
+import { cases, errands, inbox, loadSlackMirror, mirror } from '@/features/cases/index.ts';
 import { GithubService } from '@/features/github/index.ts';
 import { gate, notices, outbox, useOutboxHost } from '@/features/outbox/index.ts';
-import { polls, posts } from '@/features/posts/index.ts';
+import { drafts, polls, posts } from '@/features/posts/index.ts';
 import { startReviews } from '@/features/reviews/index.ts';
+import { watchChat as watches } from '@/features/watches/index.ts';
+import { useCompanionConfig } from '@/utils/companion-config.ts';
 import {
   jobs,
   laters as later,
@@ -22,7 +21,6 @@ import {
 } from '@/features/tasks/index.ts';
 import * as routing from '@/entry/companion/routing.ts';
 import { useService } from './runtime.ts';
-import * as watches from './watches.ts';
 
 // The reviews get what they need of the companion (and register their jobs); once, before anything asks for a review.
 export function useReviews(): void {
@@ -46,8 +44,9 @@ export function useReviews(): void {
 
 // The tasks and the outbox get what they need of the companion; before anything asks for either.
 export function useHosts(): void {
+  useCompanionConfig(config);
   useTasksHost({ config, cases, drafts, errands, gate, inbox, notices, polls, posts });
-  useOutboxHost({ config, errands, polls, posts });
+  useOutboxHost({ config, cases, errands, polls, posts });
 }
 
 let done = false;
@@ -60,7 +59,7 @@ export async function wire(): Promise<void> {
   outbox.register();
   const slack = slackOrNull();
   if (slack) {
-    const slackMirror = await import('./chat/slack-mirror.ts'); // Slack only: it needs the Slack transport
+    const slackMirror = await loadSlackMirror();
     mirror.useSlackCopies(slackMirror.copies);
     polls.useSlackPolls(slack); // a poll's voters with their pictures
   }

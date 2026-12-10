@@ -2,16 +2,24 @@ import { COMPANION_DIR, ROUTE, fresh, setSettings } from '#tests/backend/support
 import { readFileSync, statSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
-import { ITEM_FIELDS, TASK_FIELDS, fromColumns, store } from '@agentlab/platform/companion';
+import { ITEM_FIELDS, POLL_FIELDS, TASK_FIELDS, fromColumns, store } from '@agentlab/platform/companion';
 import { eq, gt, like } from 'drizzle-orm';
 import { chat } from '#backend/src/features/channels/index.ts';
 import * as config from '#backend/src/entry/companion/config.ts';
 import { COMP, FILES } from '#backend/src/entry/companion/config.ts';
 import { projects } from '#backend/src/features/chats/index.ts';
+import { pollsTable } from '#backend/src/features/posts/index.ts';
+import { pulls } from '#backend/src/features/reviews/index.ts';
 import * as publish from '#backend/src/entry/companion/publish.ts';
 import { ledger, machine, prompts, schema, store as state, type Task } from '#backend/src/features/tasks/index.ts';
 
 const { decisions: decisionsTable, ledgerItems, tasks: taskTable } = schema;
+
+interface PollShown {
+  id: string;
+  open: boolean;
+  options: { label: string }[];
+}
 
 beforeEach(async () => {
   await fresh();
@@ -259,12 +267,6 @@ test('the rows a publish writes', async () => {
     closes: Date.now() / 1000 + 3600,
     multiple: false,
   };
-  const got: Record<string, unknown[]> = {};
-  for (const table of ['polls', 'pulls'] as const) {
-    spyOn(COMP, table).mockImplementation((rows: readonly unknown[]) => {
-      got[table] = [...rows];
-    });
-  }
   t.title = 'Merge it now'; // a change the beat writes to the card
   await publish.now();
   const c = row('C1:10.1');
@@ -281,13 +283,17 @@ test('the rows a publish writes', async () => {
   expect(items.map((r) => [r.id, r.kind, r.state, r.action])).toEqual([
     ['C1:10.1#1', 'approval', 'awaiting_owner', 'Merge'],
   ]);
-  const polls = got['polls'] as { id: string; open: boolean; options: { label: string }[] }[];
+  const polls = COMP.db
+    .select()
+    .from(pollsTable)
+    .all()
+    .map((p) => ({ id: p.id, open: p.open, ...fromColumns(POLL_FIELDS, p) }) as PollShown);
   expect(polls.map((p) => [p.id, p.open, p.options.map((o) => o.label)])).toEqual([['p1', true, ['Pizza', 'Soup']]]);
   const decisions = COMP.db.select().from(decisionsTable).all();
   expect(decisions.map((d) => [d.id, d.kind, d.state, d.title, d.yes, d.taskId])).toEqual([
     ['item|C1:10.1|1', 'approval', 'waiting', 'Merge', 'Approve', 'C1:10.1'],
   ]);
-  expect(got['pulls']).toEqual([]);
+  expect(COMP.db.select().from(pulls).all()).toEqual([]);
 });
 
 test("the heartbeat is refreshed even when a card can't be built", async () => {

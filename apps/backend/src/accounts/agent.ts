@@ -34,6 +34,7 @@ import {
   featuresOf,
   mentionsOf,
   runsOf,
+  watchesOf,
   workspaceOf,
   type AppFeatures,
   type Features,
@@ -42,16 +43,9 @@ import {
 } from './layers.ts';
 import { shQuote } from '@/utils/shell.ts';
 import type { SignIns } from '@/features/sign-ins/index.ts';
-import {
-  realWatchChats,
-  bullJobs,
-  LOOK,
-  watchWorkers,
-  WATCH,
-  McpPool,
-  specOf,
-} from '@/features/watches/accounts/index.ts';
-import type { watchEngine } from '@/features/watches/accounts/index.ts';
+import { bullJobs, LOOK, watchWorkers, WATCH, McpPool, specOf } from '@/features/watches/index.ts';
+import type { watchEngine } from '@/features/watches/index.ts';
+import { realWatchChats } from '@/entry/accounts/watch-chats.ts';
 
 export interface Agent {
   ctx: Ctx;
@@ -66,6 +60,7 @@ export interface Agent {
   watchQueue: Queue;
   lookQueue: Queue; // the watch's looks into claims, on their own lane
   watch: watchEngine.WatchDeps;
+  watches: ReturnType<typeof watchesOf>; // the watches' service and routes (src/features/watches)
   pipeline: PipelineDeps;
   runs: RunsShape; // what the agent does for a Docket run (src/features/runs)
   mentions: MentionsShape; // a companion's @mention runs (src/features/mentions)
@@ -213,6 +208,7 @@ export function agentOf(ctx: Ctx, db: Db, connection: ConnectionOptions, chats: 
     watchQueue,
     lookQueue,
     watch,
+    watches: watchesOf(watch),
     pipeline: pipe,
     runs,
     mentions: mentionsOf(db, ment),

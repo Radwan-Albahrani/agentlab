@@ -1,7 +1,7 @@
 import { OWNER, bot, fresh, receive, setSettings, slack, user } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { useSlack } from '#backend/src/features/channels/index.ts';
-import * as requests from '#backend/src/companion/requests.ts';
+import * as requests from '#backend/src/features/cases/utils/requests.ts';
 import * as routing from '#backend/src/entry/companion/routing.ts';
 import {
   state,

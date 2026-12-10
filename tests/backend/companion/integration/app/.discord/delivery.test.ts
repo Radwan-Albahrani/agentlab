@@ -22,7 +22,7 @@ import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as asks from '#backend/src/entry/companion/asks.ts';
-import * as drafts from '#backend/src/companion/drafts.ts';
+import * as drafts from '#backend/src/features/posts/utils/drafts.ts';
 import * as polls from '#backend/src/features/posts/utils/polls.ts';
 import { keyOf, ledger, state, type Item, type Json, type Poll, type Task } from '#backend/src/features/tasks/index.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
@@ -305,7 +305,7 @@ const KEY = '2026-11-01';
 
 function draft(): string {
   agent();
-  const d = join(drafts.DRAFTS, KEY);
+  const d = join(drafts.draftsFolder(), KEY);
   rmSync(d, { recursive: true, force: true });
   mkdirSync(d, { recursive: true });
   drafts.refused.clear();

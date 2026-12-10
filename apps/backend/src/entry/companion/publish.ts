@@ -20,8 +20,8 @@ import {
   type Task,
 } from '@/features/tasks/index.ts';
 import { mirror } from '@/features/cases/index.ts';
-import { polls } from '@/features/posts/index.ts';
-import { reviewing as reviews } from '@/features/reviews/index.ts';
+import { PostsService, polls } from '@/features/posts/index.ts';
+import { PullsService, reviewing as reviews } from '@/features/reviews/index.ts';
 import { useService } from '@/companion/runtime.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 
@@ -156,13 +156,13 @@ async function publish(): Promise<void> {
   COMP.channels(channels(Date.now() / 1000));
   const [cards, pollCards, decisionRows, pulls] = gather();
   writeCards(cards);
-  COMP.polls(pollCards);
+  useService(PostsService, (s) => s.polls(pollCards));
   const decided = JSON.stringify(decisionRows);
   if (decided !== lastDecisions) {
     useService(TasksService, (r) => r.decisions(decisionRows));
     lastDecisions = decided;
   }
-  COMP.pulls(pulls);
+  useService(PullsService, (s) => s.replace(pulls));
 }
 
 async function heartbeat(): Promise<void> {

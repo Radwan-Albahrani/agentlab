@@ -1,4 +1,4 @@
-// The case thread's copy of a colleague's thread (mirror.ts, with chat/slack-mirror.ts on Slack): every message,
+// The case thread's copy of a colleague's thread (mirror.ts, with slack-mirror.ts on Slack): every message,
 // anyone's, exactly as it is there, with who wrote it, where and when; edits and deletions follow; each copy in an
 // explicit state.
 import {
@@ -19,7 +19,7 @@ import { LINE_FIELDS, fromColumns, type LineData } from '@agentlab/platform/comp
 import { eq } from 'drizzle-orm';
 import * as cases from '#backend/src/features/cases/utils/cases.ts';
 import { useSlack } from '#backend/src/features/channels/index.ts';
-import * as slackMirror from '#backend/src/companion/chat/slack-mirror.ts';
+import * as slackMirror from '#backend/src/features/cases/utils/slack-mirror.ts';
 import { COMP } from '#backend/src/entry/companion/config.ts';
 import * as mirror from '#backend/src/features/cases/utils/mirror.ts';
 import * as publish from '#backend/src/entry/companion/publish.ts';

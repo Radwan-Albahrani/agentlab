@@ -3,7 +3,7 @@
 // title from its opening (rewritten with each summary). Both show on the hub's case and on the case head.
 import type { LineRow } from '@agentlab/platform/companion';
 import { chat } from '@/features/channels/index.ts';
-import { NAME, log } from '@/entry/companion/config.ts';
+import { config, log } from '@/utils/companion-config.ts';
 import { keyOf, later, machine, prompts, save, type Task } from '@/features/tasks/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { say } from '@agentlab/platform/chat/when';
@@ -75,7 +75,7 @@ async function askQuick(prompt: string): Promise<string> {
 async function write(task: Task, lines: string[], count: number, where: string, summaryDue: boolean): Promise<void> {
   let changed = false;
   if (summaryDue) {
-    const text = await askQuick(prompts.caseSummary(chat.name(chat.owner(task.channel)), NAME, where, lines));
+    const text = await askQuick(prompts.caseSummary(chat.name(chat.owner(task.channel)), config.NAME, where, lines));
     if (text) {
       task.summary = { text: text.slice(0, 2000), count, at: Date.now() / 1000 };
       changed = true;

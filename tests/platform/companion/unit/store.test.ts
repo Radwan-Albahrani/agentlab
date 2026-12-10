@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { CONFIG_SQL } from '#packages/platform/src/companion/migrations.ts';
 import { dumps, normalise } from '#packages/platform/src/companion/settings-rule.ts';
 import { CompanionStore, noConfig } from '#packages/platform/src/companion/store.ts';
-import type { Field, PullRow } from '#packages/platform/src/companion/tables.ts';
+import type { Field } from '../../../../packages/platform/src/companion/tables.ts';
 
 interface Table {
   fields: Field[];
@@ -61,18 +61,6 @@ describe('companion.db', () => {
       t: 200,
       ok: 0,
     });
-    comp.close();
-  });
-
-  test('a nested change in place is published', () => {
-    const dir = folder();
-    const comp = open(dir);
-    const pull = { id: 'o/r#1', repo: 'o/r', number: 1, updated: 'u', review: { counts: { findings: 1 } } };
-    comp.pulls([pull as unknown as PullRow]);
-    pull.review.counts.findings = 3;
-    comp.pulls([pull as unknown as PullRow]);
-    const data = JSON.parse(String(one(dir, "select data d from pulls where id = 'o/r#1'").d)) as typeof pull;
-    expect(data.review.counts.findings).toBe(3);
     comp.close();
   });
 

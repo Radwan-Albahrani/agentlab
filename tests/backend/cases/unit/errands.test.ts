@@ -5,7 +5,7 @@ import { basename, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { chat } from '#backend/src/features/channels/index.ts';
 import { COMP } from '#backend/src/entry/companion/config.ts';
-import * as errands from '#backend/src/companion/errands.ts';
+import * as errands from '#backend/src/features/cases/utils/errands.ts';
 import * as publish from '#backend/src/entry/companion/publish.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { gate } from '#backend/src/features/outbox/index.ts';

@@ -14,13 +14,14 @@ import {
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { events, polls as pollsTable } from '@agentlab/platform/companion';
+import { POLL_FIELDS, events, fromColumns } from '@agentlab/platform/companion';
 import type { HubAsk } from '@agentlab/core/hub-companion';
 import { eq } from 'drizzle-orm';
 import * as asks from '#backend/src/entry/companion/asks.ts';
 import { useSlack } from '#backend/src/features/channels/index.ts';
 import { COMP } from '#backend/src/entry/companion/config.ts';
 import { outbox } from '#backend/src/features/outbox/index.ts';
+import { pollsTable } from '#backend/src/features/posts/index.ts';
 import * as polls from '#backend/src/features/posts/utils/polls.ts';
 import * as posts from '#backend/src/features/posts/utils/posts.ts';
 import { bridgeClient as t3, projects } from '#backend/src/features/chats/index.ts';
@@ -511,9 +512,10 @@ test('polls are published for the page with their voters', async () => {
   publish.reset();
   await publish.now();
   const row = COMP.db.select().from(pollsTable).where(eq(pollsTable.id, p.id)).get();
+  const data = fromColumns(POLL_FIELDS, row ?? {});
   expect(row?.open).toBe(true);
-  expect(row?.data['question']).toBe('Where?');
-  expect((row?.data['options'] as Json[] | undefined)?.[2]).toEqual({
+  expect(data['question']).toBe('Where?');
+  expect((data['options'] as Json[] | undefined)?.[2]).toEqual({
     label: 'Sushi',
     votes: 1,
     voters: [{ name: 'Alex', avatar: 'https://img/U_ALEX.png' }],

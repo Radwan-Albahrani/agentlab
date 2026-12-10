@@ -2,13 +2,13 @@
 // exactly what was said there, by whom, where and when. A copy is never a summary. The chat app is the source of
 // truth: sync() reads the whole thread and brings the copies in line with it (new messages copied in order, edits
 // applied, deletions shown), so running it again changes nothing. It runs whenever the thread changes and in a sweep
-// of live threads for anything those missed. On Slack a copy shows the message's own blocks (chat/slack-mirror.ts);
+// of live threads for anything those missed. On Slack a copy shows the message's own blocks (slack-mirror.ts);
 // elsewhere its words as Markdown under a head line.
 import { createHash } from 'node:crypto';
 import { pyDumps } from '@agentlab/platform/utils/json';
 import type { LineData, LineKind, LineRow, LineSide, LineState } from '@agentlab/platform/companion';
 import { chat } from '@/features/channels/index.ts';
-import { NAME, isOwner, log } from '@/entry/companion/config.ts';
+import { config, isOwner, log } from '@/utils/companion-config.ts';
 import {
   ATTACHMENT,
   COPY,
@@ -39,7 +39,7 @@ export const EDIT_SETTLE = 20; // a copy follows an edit once it has held this l
 export const RUNAWAY_POSTS = 150; // at most this many new copies per case in RUNAWAY_WINDOW seconds
 export const RUNAWAY_WINDOW = 600;
 
-// The Slack layout of copies (chat/slack-mirror.ts), set while Slack runs.
+// The Slack layout of copies (slack-mirror.ts), set while Slack runs.
 export interface SlackCopies {
   skipped(msg: Json): boolean;
   sig(msg: Json): string;
@@ -252,7 +252,7 @@ async function publish(task: Task, msgs: readonly ThreadMessage[], there: string
   const priv = privateThread(task);
   const talk = priv ? ((await chat.replies(priv[0], priv[1])) ?? []).filter((x) => x.ts !== priv[1]) : [];
   const ownLines = priv
-    ? talk.filter((x) => !skipped(x, priv[0])).map((x) => line(task, priv[0], `You ↔ ${NAME}`, x, 'private'))
+    ? talk.filter((x) => !skipped(x, priv[0])).map((x) => line(task, priv[0], `You ↔ ${config.NAME}`, x, 'private'))
     : [];
   // an app that gives a thread's whole history makes these the case's whole conversation, so rows that no longer
   // belong go; Telegram's log is capped, so its older rows stay
@@ -334,7 +334,7 @@ function place(task: Task): [string, string] {
 
 function whereOf(task: Task): string {
   const name = chat.channelName(task.channel);
-  return name ? `#${name}` : chat.isDm(task.channel) ? `DM with ${NAME}` : 'a private conversation';
+  return name ? `#${name}` : chat.isDm(task.channel) ? `DM with ${config.NAME}` : 'a private conversation';
 }
 
 // The app's notices (someone joined or left): nobody's words, never copied.
@@ -361,7 +361,7 @@ function sig(msg: ThreadMessage, where: string): string {
 function whoWrote(msg: ThreadMessage, where: string): string {
   const sm = slackFor(where);
   if (sm) return sm.who(native(msg))[0];
-  return msg.me ? NAME : msg.name || 'An app';
+  return msg.me ? config.NAME : msg.name || 'An app';
 }
 
 // A copy as Markdown: who, where (a link to the message), when, an edit mark; then the words.

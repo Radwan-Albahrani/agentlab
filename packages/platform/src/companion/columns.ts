@@ -1,21 +1,24 @@
-// The JSON the companion kept in companion.db (a task's record, a ledger item's data, a thread line's data) as columns of
-// their own, and the one-time step that moves the rows over (recorded in meta as COLUMNS_STEP). A field the row has no value
-// for is NULL; a nested value is JSON text in its column.
+// The JSON the companion kept in companion.db (a task's record, a ledger item's data, a thread line's data, a poll's and an
+// open pull request's data) as columns of their own, and the one-time steps that move the rows over (recorded in meta as
+// COLUMNS_STEP and POLLS_PULLS_STEP). A field the row has no value for is NULL; a nested value is JSON text in its column.
 import type { Database } from 'bun:sqlite';
 import { isRecord } from '../utils/json.ts';
 
 export const COLUMNS_STEP = 'v3-columns';
+export const POLLS_PULLS_STEP = 'v4-polls-pulls';
 
 export type ColumnKind = 'text' | 'real' | 'int' | 'bool' | 'json';
 export interface ColumnField {
   key: string; // the field's name in the record
   col: string; // its column
   kind: ColumnKind;
+  nullable?: boolean; // the record holds null for it (NULL in its column), not only no value
 }
 export type Cell = string | number | null;
 type Row = Record<string, unknown>;
 
 const f = (key: string, kind: ColumnKind, col = key): ColumnField => ({ key, col, kind });
+const nullable = (key: string, kind: ColumnKind): ColumnField => ({ key, col: key, kind, nullable: true });
 
 // A task's record but its ledger (ledger_items) and review (reviews). Names the card columns use too get an own_ prefix.
 export const TASK_FIELDS: ColumnField[] = [
@@ -122,6 +125,32 @@ export const LINE_FIELDS: ColumnField[] = [
   f('markup', 'text'),
 ];
 
+// A poll but its id, task, open and closes (the row's other columns): when it closed, what it asks, where it was posted.
+export const POLL_FIELDS: ColumnField[] = [
+  nullable('closed', 'real'),
+  f('question', 'text'),
+  f('channel', 'text'),
+  f('link', 'text'),
+  f('multiple', 'bool'),
+  f('options', 'json'),
+];
+
+// An open pull request but its id, repo, number and updated (the row's other columns), with its latest review.
+export const PULL_FIELDS: ColumnField[] = [
+  f('title', 'text'),
+  f('url', 'text'),
+  f('draft', 'bool'),
+  f('author', 'text'),
+  f('avatar', 'text'),
+  f('labels', 'json'),
+  f('additions', 'int'),
+  f('deletions', 'int'),
+  f('created', 'text'),
+  f('head', 'text'),
+  f('ci', 'text'),
+  f('review', 'json'),
+];
+
 export const SQL_TYPE: Record<ColumnKind, string> = {
   text: 'TEXT',
   real: 'REAL',
@@ -134,6 +163,7 @@ function encode(field: ColumnField, value: unknown): Cell {
   const bad = (): never => {
     throw new Error(`companion.db: "${field.key}" is ${JSON.stringify(value)}, not a ${field.kind}`);
   };
+  if (value === null && field.nullable) return null;
   switch (field.kind) {
     case 'text':
       return typeof value === 'string' ? value : bad();
@@ -165,6 +195,7 @@ export function fromColumns(fields: readonly ColumnField[], row: Row): Row {
   for (const x of fields) {
     const cell = row[x.col];
     if (cell !== null && cell !== undefined) out[x.key] = decode(x, cell);
+    else if (cell === null && x.nullable) out[x.key] = null;
   }
   return out;
 }
@@ -211,7 +242,9 @@ function move(client: Database, { table, old, fields, where, fixed = {}, retired
     client.query(`update ${table} set ${sets} where id = ?`).run(...(values as never[]));
     const back = client.query(`select * from ${table} where id = ?`).get(id) as Row;
     const want = Object.fromEntries(Object.entries(record).filter(([k]) => known.has(k)));
-    if (canon(fromColumns(fields, back)) !== canon(want))
+    // a null value and no value are one thing for a nullable field
+    const nonNull = (row: Row): Row => Object.fromEntries(Object.entries(row).filter(([, v]) => v !== null));
+    if (canon(nonNull(fromColumns(fields, back))) !== canon(nonNull(want)))
       throw new Error(`companion.db: ${table} ${id} does not read back as it was`);
   }
   client.run(`alter table ${table} drop column "${old}"`);
@@ -243,6 +276,26 @@ export function moveToColumns(client: Database, now = Date.now()): Moved | null 
     client
       .query('insert into meta (key, value, at) values (?, ?, ?)')
       .run(COLUMNS_STEP, JSON.stringify(moved), now / 1000);
+    return moved;
+  });
+  return run();
+}
+
+export interface MovedPollsPulls {
+  polls: number;
+  pulls: number;
+}
+
+// The same for the polls' and the pull requests' data, once; null when it was done before.
+export function movePollsPulls(client: Database, now = Date.now()): MovedPollsPulls | null {
+  if (client.query('select 1 from meta where key = ?').get(POLLS_PULLS_STEP)) return null;
+  const run = client.transaction((): MovedPollsPulls => {
+    const polls = move(client, { table: 'polls', old: 'data', fields: POLL_FIELDS, where: '1' });
+    const pulls = move(client, { table: 'pulls', old: 'data', fields: PULL_FIELDS, where: '1' });
+    const moved = { polls, pulls };
+    client
+      .query('insert into meta (key, value, at) values (?, ?, ?)')
+      .run(POLLS_PULLS_STEP, JSON.stringify(moved), now / 1000);
     return moved;
   });
   return run();

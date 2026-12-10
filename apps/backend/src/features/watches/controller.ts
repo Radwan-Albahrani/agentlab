@@ -1,0 +1,66 @@
+// The watch's routes: the owner's (the hub and the agent's `watch` command, with the Accounts key) and a companion's (the
+// bridge, its own key). A companion starts watches as itself, relays only the owner's button presses (merge, undo,
+// decline, confirm, stop) and takes the notices of the watches it was called for. A confirm, merge or undo needs the
+// owner's signed approval (utils/approval.ts, checked in utils/engine.ts act) on either route: the agent's own chats share
+// its key, so a key proves nothing.
+import { BUTTON_ACTIONS, watchBridge, watchOwner } from '@agentlab/core/watch';
+import { refuse, serve } from '@agentlab/platform/rpc/fastify';
+import { Context, Effect, Layer } from 'effect';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { WatchesService } from './service.ts';
+
+export class WatchesController extends Context.Service<
+  WatchesController,
+  {
+    readonly owner: (app: FastifyInstance) => void;
+    // `caller` is the companion whose bridge key the request carries
+    readonly bridge: (scope: FastifyInstance, caller: (req: FastifyRequest) => string) => void;
+  }
+>()('agentlab/watches/WatchesController', {
+  make: Effect.gen(function* make() {
+    const watches = yield* WatchesService;
+    const run = <A>(work: Effect.Effect<A, Error>) => Effect.runPromise(work);
+    return {
+      owner: (app) => {
+        serve(app, watchOwner.list, () => run(watches.list));
+        serve(app, watchOwner.needs, () => run(watches.needs));
+        serve(app, watchOwner.start, (input) =>
+          run(watches.start({ ...input, by: input.by || 'the owner on the hub' })),
+        );
+        serve(app, watchOwner.act, async (input) => ({ message: await run(watches.act(input)) }));
+      },
+      bridge: (scope, caller) => {
+        serve(scope, watchBridge.start, (input, req) => {
+          if (input.called && input.called.companion !== caller(req))
+            throw refuse(403, 'a companion starts watches as itself');
+          return run(watches.start({ ...input, by: input.by || 'the owner' }));
+        });
+        serve(scope, watchBridge.notices, async (_input, req) => {
+          const items = (await run(watches.noticesFor(caller(req)))).map((n) => ({
+            id: n.id,
+            watch: n.watchId,
+            kind: n.kind,
+            text: n.text,
+            called: n.called,
+            buttons: n.buttons,
+          }));
+          return { items };
+        });
+        serve(scope, watchBridge.taken, async (input, req) => {
+          if (!(await run(watches.taken(input.id, caller(req))))) throw refuse(403, 'not a notice of this companion');
+          return { ok: true as const };
+        });
+        serve(scope, watchBridge.act, async (input, req) => {
+          if (!(BUTTON_ACTIONS as readonly string[]).includes(input.action))
+            throw refuse(403, 'a companion relays buttons only');
+          const w = await run(watches.companionOf(input.id));
+          if (!w || w.over) throw refuse(409, 'That watch is over.');
+          if (w.companion !== caller(req)) throw refuse(403, 'not a watch of this companion');
+          return { message: await run(watches.act(input)) };
+        });
+      },
+    };
+  }),
+}) {
+  static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(WatchesService.layer));
+}

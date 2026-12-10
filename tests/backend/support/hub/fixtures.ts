@@ -9,8 +9,8 @@ import {
   LINE_FIELDS,
   channels,
   events,
-  polls,
-  pulls,
+  POLL_FIELDS,
+  PULL_FIELDS,
   toColumns,
   type LineData,
   type LineKind,
@@ -18,6 +18,8 @@ import {
 } from '@agentlab/platform/companion';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { pollsTable } from '#backend/src/features/posts/index.ts';
+import { pulls } from '#backend/src/features/reviews/index.ts';
 import { schema } from '#backend/src/features/tasks/index.ts';
 import { emptyCompanionDb } from './companion-db.ts';
 import { writeChats, type Chat as T3Chat } from './t3db.ts';
@@ -539,13 +541,13 @@ function companionDb(path: string): void {
       ];
       Object.assign(p, { additions: 3684, deletions: 67853, head: 'new5678' });
     }
-    p['updated'] = iso(NOW - hours * 3600);
+    const { updated: _updated, ...fields } = p;
     pullRows.push({
       id: `example/app#${number}`,
       repo: 'example/app',
       number,
       updated: iso(NOW - hours * 3600),
-      data: p,
+      ...toColumns(PULL_FIELDS, fields),
     });
   }
   const { db, close } = emptyCompanionDb(path);
@@ -555,8 +557,8 @@ function companionDb(path: string): void {
   db.insert(events)
     .values(ev.map(([at, kind, title, task, to, detail, ok]) => ({ at, kind, title, task, to, detail, ok })))
     .run();
-  db.insert(polls)
-    .values({ id: 'p1', task: 't1', open: true, closes: NOW + 86400, data: poll, updated: NOW })
+  db.insert(pollsTable)
+    .values({ id: 'p1', task: 't1', open: true, closes: NOW + 86400, updated: NOW, ...toColumns(POLL_FIELDS, poll) })
     .run();
   db.insert(pulls).values(pullRows).run();
   db.insert(decisionsTable).values(decisions()).run();

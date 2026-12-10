@@ -25,7 +25,6 @@ import { handle } from '@agentlab/platform/queue';
 import { isRecord, pyStr as str } from '@agentlab/platform/utils/json';
 import type { Job } from 'bullmq';
 import { useService } from '@/companion/runtime.ts';
-import { cases } from '@/features/cases/index.ts';
 import { chat } from '@/features/channels/index.ts';
 import { reviewing as reviews } from '@/features/reviews/index.ts';
 import {
@@ -43,7 +42,7 @@ import {
 import { OUTBOX_QUEUE, deliverId, deliverJob, type DeliverData } from '@/features/outbox/jobs.ts';
 import { OutboxService } from '@/features/outbox/service.ts';
 import * as gate from './gate.ts';
-import { config, errands, log, owner, polls, posts } from './host.ts';
+import { cases, config, errands, log, owner, polls, posts } from './host.ts';
 
 // The folder of the agent's outboxes, one per task.
 export const outboxFolder = (): string => join(config.FILES, 'outbox');

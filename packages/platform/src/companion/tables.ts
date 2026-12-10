@@ -36,25 +36,6 @@ export const channels = sqliteTable('channels', {
   features: text('features', { mode: 'json' }).$type<Field[]>(),
 });
 
-// A poll the companion runs.
-export const polls = sqliteTable('polls', {
-  id: text('id').primaryKey(),
-  task: text('task').notNull(),
-  open: integer('open', { mode: 'boolean' }).notNull(),
-  closes: real('closes'),
-  data: text('data', { mode: 'json' }).$type<Json>().notNull(),
-  updated: real('updated'),
-});
-
-// An open pull request the companion can review: the list is replaced on each re-read.
-export const pulls = sqliteTable('pulls', {
-  id: text('id').primaryKey(),
-  repo: text('repo').notNull(),
-  number: integer('number').notNull(),
-  updated: text('updated').notNull(),
-  data: text('data', { mode: 'json' }).$type<Json>().notNull(),
-});
-
 // The companion's own state, one JSON document per key; the hub ignores it.
 export const store = sqliteTable('store', {
   key: text('key').primaryKey(),

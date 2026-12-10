@@ -3,10 +3,11 @@
 // right now reads as empty: the screens show the companion without its work rather than fail.
 import { Database } from 'bun:sqlite';
 import {
+  POLL_FIELDS,
+  PULL_FIELDS,
   channels,
   events,
-  polls,
-  pulls,
+  fromColumns,
   type ChannelData,
   type DecisionRow,
   type TaskStatus,
@@ -16,6 +17,8 @@ import { TaskKindFilter, TaskOutcome as TaskOutcomes } from '@agentlab/core/hub-
 import { and, asc, count, desc, eq, inArray, or, sql, type SQL } from 'drizzle-orm';
 import { drizzle, type SQLiteBunDatabase } from 'drizzle-orm/bun-sqlite';
 import { existsSync } from 'node:fs';
+import { pollsTable as polls } from '@/features/posts/index.ts';
+import { pulls } from '@/features/reviews/index.ts';
 import { LINES_SHOWN, itemsOf, linesOf, schema } from '@/features/tasks/index.ts';
 
 export { LINES_SHOWN };
@@ -459,7 +462,7 @@ function readPolls(db: Db): Json[] {
     .orderBy(desc(polls.open), desc(polls.closes))
     .limit(POLLS_SHOWN)
     .all()
-    .map((p) => ({ ...p.data, id: p.id, task: p.task, open: Boolean(p.open), closes: p.closes }));
+    .map((p) => ({ ...fromColumns(POLL_FIELDS, p), id: p.id, task: p.task, open: Boolean(p.open), closes: p.closes }));
 }
 
 // Open pull requests, newest activity first.
@@ -468,7 +471,7 @@ function readPulls(db: Db): Json[] {
 }
 
 function pullRecord(p: typeof pulls.$inferSelect): Json {
-  return { ...p.data, id: p.id, repo: p.repo, number: p.number, updated: p.updated };
+  return { ...fromColumns(PULL_FIELDS, p), id: p.id, repo: p.repo, number: p.number, updated: p.updated };
 }
 
 function readChannels(db: Db): Map<string, ChannelData> {

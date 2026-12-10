@@ -2,13 +2,10 @@
 // process that runs them (its settings, folders and database): the companion registers them when it starts (wire), so
 // loading this feature in another service (the hub reads the tasks' tables) never opens the companion's files or database.
 // Each one is a handle that reads the registered module when it is used, so a module's spy or reload is seen at once.
-import type * as Config from '@/entry/companion/config.ts';
-import type * as Drafts from '@/companion/drafts.ts';
-import type * as Errands from '@/companion/errands.ts';
-import type * as Inbox from '@/companion/inbox.ts';
-import type { cases as Cases } from '@/features/cases/index.ts';
-import type { gate as Gate, notices as Notices } from '@/features/outbox/index.ts';
-import type { polls as Polls, posts as Posts } from '@/features/posts/index.ts';
+import type * as Config from '../../../entry/companion/config.ts';
+import type { cases as Cases, errands as Errands, inbox as Inbox } from '../../cases/index.ts';
+import type { gate as Gate, notices as Notices } from '../../outbox/index.ts';
+import type { drafts as Drafts, polls as Polls, posts as Posts } from '../../posts/index.ts';
 
 export interface Host {
   readonly config: typeof Config;

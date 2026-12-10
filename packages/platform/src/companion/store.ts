@@ -1,7 +1,6 @@
 // The companion's side of the companion <-> hub contract: opens companion.db (migrated, v1 folded into v2), writes its
-// events, conversations, polls, channels and pull requests and heartbeat.json, reads config.db (the hub's), keeps
-// whatsapp-link.json while the owner links their phone. Tasks and settings have repositories of their own in the
-// companion.
+// events, channels and heartbeat.json, reads config.db (the hub's), keeps whatsapp-link.json while the owner links their
+// phone. The features that own tables of it (tasks, posts' polls, reviews' pulls, settings) have repositories of their own.
 import { Database } from 'bun:sqlite';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -10,7 +9,7 @@ import { eq, getTableColumns, getTableName, inArray, sql, type SQL } from 'drizz
 import { drizzle, type SQLiteBunDatabase } from 'drizzle-orm/bun-sqlite';
 import { migrate } from 'drizzle-orm/bun-sqlite/migrator';
 import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
-import { moveToColumns } from './columns.ts';
+import { movePollsPulls, moveToColumns } from './columns.ts';
 import { fold } from './fold.ts';
 import { COMPANION_MIGRATIONS } from './migrations.ts';
 import {
@@ -21,8 +20,6 @@ import {
   instructions,
   meta,
   noticePrefs,
-  polls,
-  pulls,
   routingRules,
   store,
   type ChannelData,
@@ -30,8 +27,6 @@ import {
   type Field,
   type Heartbeat,
   type Json,
-  type PollRow,
-  type PullRow,
   type WhatsappLink,
 } from './tables.ts';
 
@@ -82,6 +77,7 @@ export function openCompanionDb(path: string): { db: SQLiteBunDatabase & { $clie
     migrate(db, COMPANION_MIGRATIONS);
     fold(client, dirname(path));
     moveToColumns(client);
+    movePollsPulls(client);
     return { db, client };
   } catch (error) {
     client.close();
@@ -123,7 +119,7 @@ function addLateColumns(client: Database): void {
 
 type Writer = SQLiteBunDatabase | Parameters<Parameters<SQLiteBunDatabase['transaction']>[0]>[0];
 
-const COMPANION_TABLES: SQLiteTable[] = [events, channels, polls, pulls, store, meta];
+const COMPANION_TABLES: SQLiteTable[] = [events, channels, store, meta];
 
 function upsert(db: Writer, table: SQLiteTable, key: string[], rows: Json[]): void {
   if (!rows.length) return;
@@ -206,51 +202,11 @@ export class CompanionStore {
     writeFileAtomic(path, JSON.stringify({ ...link, at: now() }), { mode: 0o600 });
   }
 
-  private changed<R extends { id: string }>(prefix: string, rows: readonly R[]): [R, string][] {
-    const out: [R, string][] = [];
-    for (const r of rows) {
-      const text = JSON.stringify(r);
-      if (this.written.get(prefix + r.id) !== text) out.push([structuredClone(r), text]);
-    }
-    return out;
-  }
-
-  private remember(prefix: string, rows: [{ id: string }, string][]): void {
-    for (const [r, text] of rows) this.written.set(prefix + r.id, text);
-  }
-
   private replaced(key: string, rows: unknown): boolean {
     const text = JSON.stringify(rows);
     if (this.written.get(key) === text) return false;
     this.written.set(key, text);
     return true;
-  }
-
-  polls(rows: readonly PollRow[]): void {
-    const changed = this.changed('poll:', rows);
-    if (!changed.length) return;
-    const at = now();
-    upsert(
-      this.db,
-      polls,
-      ['id'],
-      changed.map(([p]) => ({
-        id: p.id,
-        task: p.task,
-        open: p.open,
-        closes: p.closes,
-        data: {
-          closed: p.closed,
-          question: p.question,
-          channel: p.channel,
-          link: p.link,
-          multiple: p.multiple,
-          options: p.options,
-        },
-        updated: at,
-      })),
-    );
-    this.remember('poll:', changed);
   }
 
   // Replace each chat app's connection if anything changed.
@@ -263,27 +219,6 @@ export class CompanionStore {
         tx.insert(channels)
           .values(rows.map((r) => ({ ...r, updated: at })))
           .run();
-    });
-  }
-
-  // Replace the pull request list if anything changed.
-  pulls(rows: readonly PullRow[]): void {
-    if (!this.replaced('pulls', rows)) return;
-    this.db.transaction((tx) => {
-      tx.delete(pulls).run();
-      if (rows.length) {
-        tx.insert(pulls)
-          .values(
-            rows.map(({ id, repo, number, updated, ...data }) => ({
-              id,
-              repo,
-              number,
-              updated,
-              data: data as unknown as Json,
-            })),
-          )
-          .run();
-      }
     });
   }
 

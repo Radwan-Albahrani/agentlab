@@ -25,11 +25,11 @@ import * as asks from '#backend/src/entry/companion/asks.ts';
 import * as cases from '#backend/src/features/cases/utils/cases.ts';
 import { chat } from '#backend/src/features/channels/index.ts';
 import * as config from '#backend/src/entry/companion/config.ts';
-import * as drafts from '#backend/src/companion/drafts.ts';
-import * as inbox from '#backend/src/companion/inbox.ts';
+import * as drafts from '#backend/src/features/posts/utils/drafts.ts';
+import * as inbox from '#backend/src/features/cases/utils/inbox.ts';
 import { notices } from '#backend/src/features/outbox/index.ts';
 import * as publish from '#backend/src/entry/companion/publish.ts';
-import * as requests from '#backend/src/companion/requests.ts';
+import * as requests from '#backend/src/features/cases/utils/requests.ts';
 import {
   key,
   keyOf,
