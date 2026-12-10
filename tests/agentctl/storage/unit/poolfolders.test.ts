@@ -1,26 +1,42 @@
 // The folders kept in the agents' pool (the host agent's, the backups, the queues, the releases and Bun, the build
 // cache, the Docker volumes): the plan apply makes, what agentlab-disks mounts at boot, the move with every command
 // faked, the copy check with a real rsync, and doctor.
-import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
+import { Effect } from 'effect';
 import { mkdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type * as config from '#agentctl/src/core/config.ts';
-import * as disks from '#agentctl/src/features/storage/utils/disks.ts';
-import { Checks } from '#agentctl/src/features/stacks/utils/health.ts';
+import { Failed, OUT, Plan, type UtilApi } from '#agentctl/src/core/util.ts';
+import { edge } from '#agentctl/src/core/utils/edge.ts';
 import * as hostagent from '#agentctl/src/features/host-agent/utils/hostagent.ts';
-import * as pf from '#agentctl/src/features/storage/utils/poolfolders.ts';
-import * as util from '#agentctl/src/core/util.ts';
-import { OUT, Plan } from '#agentctl/src/core/util.ts';
+import { Checks } from '#agentctl/src/features/stacks/utils/health.ts';
+import {
+  StorageDisksService,
+  StorageEventsService,
+  StoragePoolfoldersService,
+  StoragePoolmoveService,
+  type StorageDisks,
+  type StoragePoolfolders,
+  type StoragePoolmove,
+} from '#agentctl/src/features/storage/index.ts';
+import type { Deploy } from '#agentctl/src/features/storage/utils/calls.ts';
+import {
+  beforePool,
+  COPY,
+  dropInPath,
+  dropInText,
+  foldersOf,
+  moveJob,
+  QUEUE_UNIT,
+  ROOTS,
+  type PoolFolder,
+} from '#agentctl/src/features/storage/utils/poolfolders.ts';
 import { hostEvents, ONE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
+import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
 
 const GIB = 2 ** 30;
-const SYSTEMD = pf.io.systemd;
-const ROOTS = pf.io.roots;
 
 afterEach(() => {
-  mock.restore();
-  pf.io.systemd = SYSTEMD;
-  pf.io.roots = ROOTS;
   quiet();
 });
 
@@ -46,33 +62,101 @@ function holding(d: string): config.Cluster {
   return cfg;
 }
 
-const hostAgentOf = (cfg: config.Cluster): pf.PoolFolder => pf.folders(cfg)[0] as pf.PoolFolder;
+const folders = (cfg: config.Cluster): PoolFolder[] => foldersOf(cfg, ROOTS);
+const hostAgentOf = (cfg: config.Cluster): PoolFolder => folders(cfg)[0] as PoolFolder;
 
-// a mounted btrfs pool with room, the tools, nothing in the way; `bytes` in each folder; units under `d`
-function roomy(d: string, bytes: number): void {
-  quiet();
-  pf.io.systemd = `${d}/systemd`;
-  pf.io.roots = { releases: `${d}/opt/releases`, bun: `${d}/opt/bun` };
-  spyOn(disks.io, 'isMount').mockImplementation((p) => p === `${d}/agents`);
-  spyOn(pf.io, 'poolFs').mockReturnValue('btrfs');
-  spyOn(util, 'which').mockReturnValue('/usr/bin/tool');
-  spyOn(pf.io, 'mountsInside').mockReturnValue([]);
-  spyOn(pf.io, 'holders').mockReturnValue([]);
-  spyOn(pf.io, 'jobActive').mockReturnValue(false);
-  spyOn(pf.io, 'unitActive').mockReturnValue(true);
-  spyOn(pf.io, 'bytes').mockReturnValue(bytes);
-  spyOn(disks.io, 'usage').mockReturnValue({ size: 100 * GIB, used: 46 * GIB, avail: 53 * GIB });
+// why a call failed, or '' when it went through
+const failure = (call: Effect.Effect<unknown, unknown>): Promise<string> =>
+  edge.promise(call).then(
+    () => '',
+    (e: unknown) => (e instanceof Failed ? e.message : 'not Failed'),
+  );
+
+// What the host answers: a mounted btrfs pool with room, the tools, nothing in the way. A test changes these between calls.
+interface Host {
+  bytes: number;
+  fs: string;
+  mounted: (path: string) => boolean;
+  holders: string[];
+  inside: string[];
+  jobActive: boolean;
+  // the command line a command fails from (starts with it), and what the check's rsync still finds
+  fail: string;
+  changed: string;
 }
+
+interface Pool {
+  host: Host;
+  ran: string[][];
+  util: UtilApi;
+  disks: StorageDisks;
+  pools: StoragePoolfolders;
+  move: StoragePoolmove;
+}
+
+// The services over a fake host under `d`: every command is answered here (and kept in `ran`) but mv and rmdir, which
+// run for real in the throwaway folder, and the units are `d`'s own.
+function poolAt(d: string, bytes = 0): Pool {
+  quiet();
+  const host: Host = {
+    bytes,
+    fs: 'btrfs',
+    mounted: (p) => p === `${d}/agents`,
+    holders: [],
+    inside: [],
+    jobActive: false,
+    fail: '',
+    changed: '',
+  };
+  const ran: string[][] = [];
+  const answer = (cmd: string[]): [number, string] => {
+    const line = cmd.join(' ');
+    if (host.fail && line.startsWith(host.fail)) return [1, 'no'];
+    if (cmd[0] === 'mv' || cmd[0] === 'rmdir') return [Bun.spawnSync(cmd).exitCode, ''];
+    if (cmd[0] === 'btrfs') mkdirSync(cmd.at(-1) ?? '', { recursive: true });
+    if (cmd[0] === 'findmnt') return [0, host.inside.join('\n')];
+    if (cmd[0] === 'systemctl' && cmd[1] === 'is-active') {
+      if (cmd.includes('-q')) return [0, '']; // a unit that is running
+      return host.jobActive ? [0, 'active'] : [3, 'inactive'];
+    }
+    if (host.changed && cmd.includes('--itemize-changes')) return [0, host.changed];
+    return [0, ''];
+  };
+  const util = utilWith({
+    run: fakeRun(answer, ran),
+    which: () => Effect.succeed('/usr/bin/tool'),
+    isMount: (p) => Effect.succeed(host.mounted(p)),
+    isRoot: Effect.succeed(true),
+    needRoot: () => Effect.void,
+  });
+  const disks: StorageDisks = {
+    ...StorageDisksService.make(util, {} as Deploy),
+    mountFs: () => Effect.succeed(host.fs),
+    holders: () => Effect.succeed(host.holders),
+    usage: () => Effect.succeed({ size: 100 * GIB, used: 46 * GIB, avail: 53 * GIB }),
+  };
+  const pools = StoragePoolfoldersService.make(util, disks, {
+    systemd: `${d}/systemd`,
+    roots: { releases: `${d}/opt/releases`, bun: `${d}/opt/bun` },
+    bytes: () => host.bytes,
+  });
+  const move = StoragePoolmoveService.make(util, disks, pools, StorageEventsService.make());
+  return { host, ran, util, disks, pools, move };
+}
+
+// the commands that change something: what was only read is left out
+const changes = (ran: string[][]): string[][] =>
+  ran.filter((c) => c[0] !== 'findmnt' && !(c[0] === 'systemctl' && c[1] === 'is-active'));
 
 describe('Which folders, and where', () => {
   test('everything agentlab writes that can live in the pool, each a subvolume there, and what stops for a move', () => {
     const cfg = pooled('/d');
     const ha = hostAgentOf(cfg);
     const run = ['agentlab-watch.service', 'agentlab-throttle.service'];
-    expect(pf.folders(cfg).map((f) => [f.name, f.path, f.sub, f.stop, f.containers, f.units])).toEqual([
+    expect(folders(cfg).map((f) => [f.name, f.path, f.sub, f.stop, f.containers, f.units])).toEqual([
       ['host-agent', '/d/hostagent', '/d/agents/.agentlab/host-agent', [hostagent.UNIT], false, [hostagent.UNIT]],
       ['backups', '/d/backups', '/d/agents/.agentlab/backups', [], false, []],
-      ['queues', '/d/queues', '/d/agents/.agentlab/queues', [pf.QUEUE_UNIT], true, [pf.QUEUE_UNIT]],
+      ['queues', '/d/queues', '/d/agents/.agentlab/queues', [QUEUE_UNIT], true, [QUEUE_UNIT]],
       ['releases', '/opt/agentlab/releases', '/d/agents/.agentlab/releases', [], false, run],
       ['bun', '/opt/agentlab/bun', '/d/agents/.agentlab/bun', [], false, run],
       ['build-cache', '', '/d/agents/.agentlab/build-cache', [], false, []],
@@ -81,43 +165,52 @@ describe('Which folders, and where', () => {
     expect(ha.keys).toContain('home/.claude/.credentials.json');
     expect(ha.keys).toContain(`home/${hostagent.T3_DB}`);
     expect(ha.keys).toContain('home/.ssh');
-    expect(pf.beforePool(ha)).toBe('/d/hostagent.before-pool');
-    expect(pf.folders(pooled('/d', { host_agent__enabled: false })).map((f) => f.name)).not.toContain('host-agent');
+    expect(beforePool(ha)).toBe('/d/hostagent.before-pool');
+    expect(folders(pooled('/d', { host_agent__enabled: false })).map((f) => f.name)).not.toContain('host-agent');
   });
 
-  test('agentlab-disks mounts the pool, then binds each folder that has a place outside it', () => {
-    const cfg = pooled('/d', { storage__pool_image: '/d/pool.img' });
-    expect(pf.mountsList(cfg).split('\n')).toEqual([
-      'image\t/d/pool.img\t/d/agents',
-      'bind\t/d/agents/.agentlab/host-agent\t/d/hostagent',
-      'bind\t/d/agents/.agentlab/backups\t/d/backups',
-      'bind\t/d/agents/.agentlab/queues\t/d/queues',
-      'bind\t/d/agents/.agentlab/releases\t/opt/agentlab/releases',
-      'bind\t/d/agents/.agentlab/bun\t/opt/agentlab/bun',
-      '',
-    ]);
-    expect(pf.mountsList(pooled('/d', { storage__pool_size: '' }))).toBe('');
-  });
-
-  test('only on a shared pool image, mounted and btrfs', () => {
+  test('agentlab-disks mounts the pool, then binds each folder that has a place outside it', async () => {
     const [d, done] = tempDir();
     try {
-      roomy(d, 0);
-      expect(pf.notInPool(pooled(d))).toBe('');
-      expect(pf.notInPool(pooled(d, { storage__pool_size: '' }))).toBe(
+      const { pools } = poolAt(d);
+      const list = (cfg: config.Cluster): Promise<string> => edge.promise(pools.mountsList(cfg));
+      const cfg = pooled('/d', { storage__pool_image: '/d/pool.img' });
+      expect((await list(cfg)).split('\n')).toEqual([
+        'image\t/d/pool.img\t/d/agents',
+        'bind\t/d/agents/.agentlab/host-agent\t/d/hostagent',
+        'bind\t/d/agents/.agentlab/backups\t/d/backups',
+        'bind\t/d/agents/.agentlab/queues\t/d/queues',
+        // a test's roots are its own
+        `bind\t/d/agents/.agentlab/releases\t${d}/opt/releases`,
+        `bind\t/d/agents/.agentlab/bun\t${d}/opt/bun`,
+        '',
+      ]);
+      expect(await list(pooled('/d', { storage__pool_size: '' }))).toBe('');
+    } finally {
+      done();
+    }
+  });
+
+  test('only on a shared pool image, mounted and btrfs', async () => {
+    const [d, done] = tempDir();
+    try {
+      const { pools, host } = poolAt(d);
+      const why = (cfg: config.Cluster): Promise<string> => edge.promise(pools.notInPool(cfg));
+      expect(await why(pooled(d))).toBe('');
+      expect(await why(pooled(d, { storage__pool_size: '' }))).toBe(
         "the agents' storage is not a shared pool image ([storage] pool_size)",
       );
-      spyOn(pf.io, 'poolFs').mockReturnValue('ext4');
-      expect(pf.notInPool(pooled(d))).toBe('the pool is ext4, not btrfs');
-      spyOn(disks.io, 'isMount').mockReturnValue(false);
-      expect(pf.notInPool(pooled(d))).toBe(`the pool is not mounted at ${d}/agents`);
+      host.fs = 'ext4';
+      expect(await why(pooled(d))).toBe('the pool is ext4, not btrfs');
+      host.mounted = () => false;
+      expect(await why(pooled(d))).toBe(`the pool is not mounted at ${d}/agents`);
     } finally {
       done();
     }
   });
 
   test('the move runs in a capped unit of its own in the pool slice, outside the host agent', () => {
-    const cmd = pf.moveJob('cluster.toml', 'host-agent');
+    const cmd = moveJob('cluster.toml', 'host-agent');
     expect(cmd.slice(0, 4)).toEqual(['systemd-run', '--unit', 'agentlab-pool-host-agent', '--collect']);
     for (const p of ['Slice=agentlab.slice', 'MemoryMax=3G', 'MemorySwapMax=0']) expect(cmd).toContain(p);
     expect(cmd.slice(-5)).toEqual([
@@ -131,24 +224,25 @@ describe('Which folders, and where', () => {
 });
 
 describe('A move refused', () => {
-  test('says why: no room in the pool, containers on it, mounts inside, a leftover', () => {
+  test('says why: no room in the pool, containers on it, mounts inside, a leftover', async () => {
     const [d, done] = tempDir();
     try {
       const cfg = holding(d);
       const f = hostAgentOf(cfg);
-      roomy(d, 0);
-      expect(pf.refused(cfg, f, 13e9)).toBe('');
-      expect(pf.refused(cfg, f, 50 * GIB)).toBe(
+      const { pools, host } = poolAt(d);
+      const why = (x: PoolFolder, size: number): Promise<string> => edge.promise(pools.refused(cfg, x, size));
+      expect(await why(f, 13e9)).toBe('');
+      expect(await why(f, 50 * GIB)).toBe(
         'the pool has 57 GB free and the copy needs 59 GB: free some of the pool, or raise [storage] budget',
       );
-      spyOn(pf.io, 'holders').mockReturnValue(['abc123']);
-      expect(pf.refused(cfg, f, GIB)).toBe('running containers use it (abc123): stop them first');
+      host.holders = ['abc123'];
+      expect(await why(f, GIB)).toBe('running containers use it (abc123): stop them first');
       // the queues' containers are the move's to stop
-      expect(pf.refused(cfg, pf.folders(cfg).find((x) => x.name === 'queues') as pf.PoolFolder, GIB)).toBe('');
-      spyOn(pf.io, 'mountsInside').mockReturnValue([`${d}/hostagent/workspace/x`]);
-      expect(pf.refused(cfg, f, GIB)).toStartWith(`${d}/hostagent/workspace/x mounted inside it`);
-      mkdirSync(pf.beforePool(f));
-      expect(pf.refused(cfg, f, GIB)).toBe(
+      expect(await why(folders(cfg).find((x) => x.name === 'queues') as PoolFolder, GIB)).toBe('');
+      host.inside = [`${d}/hostagent/workspace/x`];
+      expect(await why(f, GIB)).toStartWith(`${d}/hostagent/workspace/x mounted inside it`);
+      mkdirSync(beforePool(f));
+      expect(await why(f, GIB)).toBe(
         `${d}/hostagent.before-pool is left from an earlier move: look in it and remove it first`,
       );
     } finally {
@@ -158,33 +252,35 @@ describe('A move refused', () => {
 });
 
 describe('Apply', () => {
+  const ensure = (pool: Pool, cfg: config.Cluster, plan: Plan, config = 'cluster.toml'): Promise<string[]> =>
+    edge.promise(Effect.map(pool.pools.ensure(cfg, plan, config), (moving) => [...moving]));
+
   test('a folder that holds files is handed to its job; an empty one is made in the pool at once', async () => {
     const [d, done] = tempDir();
     try {
       const cfg = holding(d);
-      roomy(d, 13e9);
+      const pool = poolAt(d, 13e9);
       mkdirSync(`${d}/queues/hub`, { recursive: true });
-      const moving = await pf.ensure(cfg, new Plan(true), 'cluster.toml');
-      expect([...moving]).toEqual(['host-agent', 'queues']);
-      const pool = `${d}/agents/.agentlab`;
+      expect(await ensure(pool, cfg, new Plan(true, pool.util))).toEqual(['host-agent', 'queues']);
+      const at = `${d}/agents/.agentlab`;
       expect(OUT.changes.map((c) => c.change)).toEqual([
         `move ${d}/hostagent (13 GB) into the agents' pool once this agentctl is done: agentlab-pool-host-agent ` +
           `copies it, stops ${hostagent.UNIT} for the last changes, checks the copy and binds it in place; the ` +
           `folder stays as ${d}/hostagent.before-pool (journalctl -u agentlab-pool-host-agent)`,
-        `make ${d}/backups a folder in the agents' pool (${pool}/backups)`,
+        `make ${d}/backups a folder in the agents' pool (${at}/backups)`,
         `move ${d}/queues (13 GB) into the agents' pool once this agentctl is done: agentlab-pool-queues copies it, ` +
-          `stops ${pf.QUEUE_UNIT} and the containers that use it for the last changes, checks the copy and binds it ` +
+          `stops ${QUEUE_UNIT} and the containers that use it for the last changes, checks the copy and binds it ` +
           `in place; the folder stays as ${d}/queues.before-pool (journalctl -u agentlab-pool-queues)`,
-        `make ${d}/opt/releases a folder in the agents' pool (${pool}/releases)`,
-        `make ${d}/opt/bun a folder in the agents' pool (${pool}/bun)`,
-        `make the build-cache folder in the agents' pool (${pool}/build-cache)`,
-        `make the volumes folder in the agents' pool (${pool}/volumes)`,
+        `make ${d}/opt/releases a folder in the agents' pool (${at}/releases)`,
+        `make ${d}/opt/bun a folder in the agents' pool (${at}/bun)`,
+        `make the build-cache folder in the agents' pool (${at}/build-cache)`,
+        `make the volumes folder in the agents' pool (${at}/volumes)`,
       ]);
-      expect(OUT.messages.join('\n')).toContain(pf.moveJob('cluster.toml', 'host-agent').join(' '));
+      expect(OUT.messages.join('\n')).toContain(moveJob('cluster.toml', 'host-agent').join(' '));
       // already under way: nothing new, still the job's to restart
-      spyOn(pf.io, 'jobActive').mockReturnValue(true);
+      pool.host.jobActive = true;
       quiet();
-      expect([...(await pf.ensure(cfg, new Plan(true), 'cluster.toml'))]).toEqual(['host-agent', 'queues']);
+      expect(await ensure(pool, cfg, new Plan(true, pool.util))).toEqual(['host-agent', 'queues']);
       expect(OUT.changes.map((c) => c.change).filter((c) => c.startsWith('move'))).toEqual([]);
     } finally {
       done();
@@ -195,8 +291,8 @@ describe('Apply', () => {
     const [d, done] = tempDir();
     try {
       const cfg = holding(d);
-      roomy(d, 60 * GIB);
-      expect([...(await pf.ensure(cfg, new Plan(true), 'cluster.toml'))]).toEqual([]);
+      const pool = poolAt(d, 60 * GIB);
+      expect(await ensure(pool, cfg, new Plan(true, pool.util))).toEqual([]);
       expect(OUT.warnings.join('\n')).toContain(
         `${d}/hostagent stays outside the agents' pool: the pool has 57 GB free`,
       );
@@ -210,43 +306,44 @@ describe('Apply', () => {
     try {
       const cfg = pooled(d);
       const f = hostAgentOf(cfg);
-      roomy(d, 0);
-      const releases = pf.folders(cfg).find((x) => x.name === 'releases') as pf.PoolFolder;
-      for (const x of pf.folders(cfg).filter((y) => y.name !== 'host-agent')) mkdirSync(x.sub, { recursive: true });
+      const pool = poolAt(d);
+      const systemd = `${d}/systemd`;
+      // `ROOTS` are the real ones: this host's folders are under `d`
+      const here = foldersOf(cfg, { releases: `${d}/opt/releases`, bun: `${d}/opt/bun` });
+      for (const x of here.filter((y) => y.name !== 'host-agent')) mkdirSync(x.sub, { recursive: true });
       mkdirSync(f.sub, { recursive: true });
       // the drop-in from before each folder had its own goes
-      const legacy = `${d}/systemd/${hostagent.UNIT}.d/20-pool-folder.conf`;
-      mkdirSync(`${d}/systemd/${hostagent.UNIT}.d`, { recursive: true });
-      writeFileSync(legacy, pf.dropInText(f));
-      expect([...(await pf.ensure(cfg, new Plan(true), 'cluster.toml'))]).toEqual([]);
-      const changes = OUT.changes.map((c) => c.change);
-      expect(changes.slice(0, 3)).toEqual([
+      const legacy = `${systemd}/${hostagent.UNIT}.d/20-pool-folder.conf`;
+      mkdirSync(`${systemd}/${hostagent.UNIT}.d`, { recursive: true });
+      writeFileSync(legacy, dropInText(f));
+      expect(await ensure(pool, cfg, new Plan(true, pool.util))).toEqual([]);
+      const got = OUT.changes.map((c) => c.change);
+      expect(got.slice(0, 3)).toEqual([
         `bind ${f.sub} at ${d}/hostagent`,
         `remove ${legacy}`,
-        `write ${pf.dropInPath(hostagent.UNIT, f)} (${hostagent.UNIT} waits for ${d}/hostagent at boot)`,
+        `write ${dropInPath(systemd, hostagent.UNIT, f)} (${hostagent.UNIT} waits for ${d}/hostagent at boot)`,
       ]);
-      for (const unit of releases.units)
-        expect(changes).toContain(
-          `write ${pf.dropInPath(unit, releases)} (${unit} waits for ${releases.path} at boot)`,
-        );
-      expect(pf.dropInPath('agentlab-watch.service', releases)).toBe(
+      const mine = here.find((x) => x.name === 'releases') as PoolFolder;
+      for (const unit of mine.units)
+        expect(got).toContain(`write ${dropInPath(systemd, unit, mine)} (${unit} waits for ${mine.path} at boot)`);
+      expect(dropInPath(systemd, 'agentlab-watch.service', mine)).toBe(
         `${d}/systemd/agentlab-watch.service.d/20-pool-releases.conf`,
       );
-      expect(pf.dropInText(f)).toBe(
+      expect(dropInText(f)).toBe(
         "# agentlab: a folder it uses lives in the agents' pool, bound at boot by agentlab-disks; written by agentctl apply.\n" +
           `[Unit]\nAfter=agentlab-disks.service\nRequiresMountsFor=${d}/hostagent\n\n` +
           `[Service]\nExecStartPre=/usr/bin/mountpoint -q ${d}/hostagent\n`,
       );
       // settled: bound, their drop-ins written
-      spyOn(disks.io, 'isMount').mockReturnValue(true);
-      for (const x of pf.folders(cfg))
+      pool.host.mounted = () => true;
+      for (const x of here)
         for (const unit of x.units) {
-          mkdirSync(`${d}/systemd/${unit}.d`, { recursive: true });
-          writeFileSync(pf.dropInPath(unit, x), pf.dropInText(x));
+          mkdirSync(`${systemd}/${unit}.d`, { recursive: true });
+          writeFileSync(dropInPath(systemd, unit, x), dropInText(x));
         }
       rmSync(legacy);
       quiet();
-      await pf.ensure(cfg, new Plan(true), 'cluster.toml');
+      await ensure(pool, cfg, new Plan(true, pool.util));
       expect(OUT.changes).toEqual([]);
     } finally {
       done();
@@ -257,8 +354,8 @@ describe('Apply', () => {
     const [d, done] = tempDir();
     try {
       holding(d);
-      roomy(d, 0);
-      expect([...(await pf.ensure(pooled(d, { storage__pool_size: '' }), new Plan(true), 'x'))]).toEqual([]);
+      const pool = poolAt(d);
+      expect(await ensure(pool, pooled(d, { storage__pool_size: '' }), new Plan(true, pool.util), 'x')).toEqual([]);
       expect(OUT.changes).toEqual([]);
     } finally {
       done();
@@ -267,24 +364,12 @@ describe('Apply', () => {
 });
 
 describe('The move', () => {
-  // Every command faked but mv and rmdir, which run for real in the throwaway folder; `fail` starts the command that
-  // fails, `changed` is what the check's rsync still finds.
-  function fakeHost(d: string, bytes: number, fail = '', changed = ''): string[][] {
-    roomy(d, bytes);
-    spyOn(util, 'isRoot').mockReturnValue(true);
-    const ran: string[][] = [];
-    spyOn(util, 'run').mockImplementation((cmd, opts) => {
-      ran.push(cmd);
-      if (fail && cmd.join(' ').startsWith(fail)) {
-        if (opts?.check !== false) throw new util.Failed(`${cmd.join(' ')} failed (1): no`);
-        return [1, 'no'];
-      }
-      if (cmd[0] === 'mv' || cmd[0] === 'rmdir') return [Bun.spawnSync(cmd).exitCode, ''];
-      if (cmd[0] === 'btrfs') mkdirSync(cmd.at(-1) ?? '', { recursive: true });
-      if (changed && cmd.includes('--itemize-changes')) return [0, changed];
-      return [0, ''];
-    });
-    return ran;
+  // `fail` starts the command that fails, `changed` is what the check's rsync still finds.
+  function fakeHost(d: string, bytes: number, fail = '', changed = ''): Pool {
+    const pool = poolAt(d, bytes);
+    pool.host.fail = fail;
+    pool.host.changed = changed;
+    return pool;
   }
 
   test('copies live, stops the host agent, checks the copy, sets the folder aside, binds the copy, starts it', async () => {
@@ -292,17 +377,17 @@ describe('The move', () => {
     const stopHost = hostEvents(d);
     try {
       const cfg = holding(d);
-      const ran = fakeHost(d, 13e9);
-      await pf.job(cfg, 'host-agent');
+      const { ran, move } = fakeHost(d, 13e9);
+      await edge.promise(move.job(cfg, 'host-agent'));
       const dir = `${d}/hostagent`;
       const sub = `${d}/agents/.agentlab/host-agent`;
-      const copy = [...pf.COPY, `${dir}/`, `${sub}.new/`];
-      expect(ran).toEqual([
+      const copy = [...COPY, `${dir}/`, `${sub}.new/`];
+      expect(changes(ran)).toEqual([
         ['btrfs', 'subvolume', 'create', `${sub}.new`],
         copy,
         ['systemctl', 'stop', hostagent.UNIT],
         copy,
-        [...pf.COPY, '--dry-run', '--itemize-changes', `${dir}/`, `${sub}.new/`],
+        [...COPY, '--dry-run', '--itemize-changes', `${dir}/`, `${sub}.new/`],
         ['find', dir, '-xdev', '-printf', '%y %s\\n'],
         ['find', `${sub}.new`, '-xdev', '-printf', '%y %s\\n'],
         ['cmp', '-s', `${dir}/home/.claude/.credentials.json`, `${sub}.new/home/.claude/.credentials.json`],
@@ -314,7 +399,7 @@ describe('The move', () => {
         ['systemctl', 'start', hostagent.UNIT],
       ]);
       expect(readFileSync(`${dir}.before-pool/home/.ssh/id_ed25519`, 'utf8')).toBe('key'); // kept, not deleted
-      expect(readFileSync(pf.dropInPath(hostagent.UNIT, hostAgentOf(cfg)), 'utf8')).toContain(
+      expect(readFileSync(dropInPath(`${d}/systemd`, hostagent.UNIT, hostAgentOf(cfg)), 'utf8')).toContain(
         `RequiresMountsFor=${dir}`,
       );
       expect(readFileSync(`${d}/hub/watch/events.jsonl`, 'utf8')).toContain("moved into the agents' pool");
@@ -331,21 +416,17 @@ describe('The move', () => {
       const cfg = holding(d);
       const dir = `${d}/hostagent`;
       const sub = `${d}/agents/.agentlab/host-agent`;
-      const ran = fakeHost(d, GIB, 'mount --bind');
-      const failed = await pf.job(cfg, 'host-agent').then(
-        () => '',
-        (e: unknown) => (e instanceof util.Failed ? e.message : 'not Failed'),
-      );
-      expect(failed).toStartWith('mount --bind');
-      expect(ran.slice(-4)).toEqual([
+      const { ran, move, util } = fakeHost(d, GIB, 'mount --bind');
+      expect(await failure(move.job(cfg, 'host-agent'))).toStartWith('mount --bind');
+      expect(changes(ran).slice(-4)).toEqual([
         ['rmdir', dir],
         ['mv', '-T', sub, `${sub}.new`],
         ['mv', '-T', `${dir}.before-pool`, dir],
         ['systemctl', 'start', hostagent.UNIT],
       ]);
       expect(readFileSync(`${dir}/home/.ssh/id_ed25519`, 'utf8')).toBe('key');
-      expect(util.exists(`${dir}.before-pool`)).toBe(false);
-      expect(util.isDir(`${sub}.new`)).toBe(true); // the copy stays for the next try
+      expect(await Effect.runPromise(util.exists(`${dir}.before-pool`))).toBe(false);
+      expect(await Effect.runPromise(util.isDir(`${sub}.new`))).toBe(true); // the copy stays for the next try
       expect(readFileSync(`${d}/hub/watch/events.jsonl`, 'utf8')).toContain('"ok":false');
     } finally {
       await stopHost();
@@ -357,12 +438,10 @@ describe('The move', () => {
     const [d, done] = tempDir();
     try {
       const cfg = holding(d);
-      const ran = fakeHost(d, GIB, '', '>f+++++++++ home/new-file');
-      const failed = await pf.job(cfg, 'host-agent').then(
-        () => '',
-        (e: unknown) => (e instanceof util.Failed ? e.message : 'not Failed'),
+      const { ran, move } = fakeHost(d, GIB, '', '>f+++++++++ home/new-file');
+      expect(await failure(move.job(cfg, 'host-agent'))).toBe(
+        'the copy does not match the folder: rsync still finds changes: >f+++++++++ home/new-file',
       );
-      expect(failed).toBe('the copy does not match the folder: rsync still finds changes: >f+++++++++ home/new-file');
       expect(ran.some((c) => c[0] === 'mv')).toBe(false);
       expect(ran.at(-1)).toEqual(['systemctl', 'start', hostagent.UNIT]);
     } finally {
@@ -375,9 +454,9 @@ describe('The move', () => {
     try {
       const cfg = pooled(d);
       mkdirSync(`${d}/backups/2026-12-01`, { recursive: true });
-      const ran = fakeHost(d, GIB);
-      await pf.job(cfg, 'backups');
-      expect(ran.some((c) => c[0] === 'systemctl')).toBe(false);
+      const { ran, move } = fakeHost(d, GIB);
+      await edge.promise(move.job(cfg, 'backups'));
+      expect(ran.some((c) => c[0] === 'systemctl' && c[1] !== 'daemon-reload' && c[1] !== 'is-active')).toBe(false);
       expect(ran.at(-1)).toEqual(['mount', '--bind', `${d}/agents/.agentlab/backups`, `${d}/backups`]);
     } finally {
       done();
@@ -391,17 +470,17 @@ describe('The move', () => {
       mkdirSync(`${d}/queues/hub/appendonlydir`, { recursive: true });
       writeFileSync(`${d}/queues/hub/appendonlydir/appendonly.aof.1.incr.aof`, 'SET a 1');
       writeFileSync(`${d}/queues/hub/dump.rdb`, 'REDIS0011');
-      const ran = fakeHost(d, GIB);
-      spyOn(pf.io, 'holders').mockReturnValue(['hub0123', 'docket456']);
-      await pf.job(cfg, 'queues');
+      const { ran, move, host } = fakeHost(d, GIB);
+      host.holders = ['hub0123', 'docket456'];
+      await edge.promise(move.job(cfg, 'queues'));
       const dir = `${d}/queues`;
       const sub = `${d}/agents/.agentlab/queues`;
-      const copy = [...pf.COPY, `${dir}/`, `${sub}.new/`];
-      const order = ran.filter((c) => c[0] !== 'find' && c[0] !== 'cmp' && !c.includes('--itemize-changes'));
+      const copy = [...COPY, `${dir}/`, `${sub}.new/`];
+      const order = changes(ran).filter((c) => c[0] !== 'find' && c[0] !== 'cmp' && !c.includes('--itemize-changes'));
       expect(order).toEqual([
         ['btrfs', 'subvolume', 'create', `${sub}.new`],
         copy,
-        ['systemctl', 'stop', pf.QUEUE_UNIT],
+        ['systemctl', 'stop', QUEUE_UNIT],
         ['docker', 'stop', 'hub0123', 'docket456'],
         copy,
         ['mv', '-T', dir, `${dir}.before-pool`],
@@ -409,11 +488,11 @@ describe('The move', () => {
         ['mount', '--bind', sub, dir],
         ['systemctl', 'daemon-reload'],
         ['docker', 'start', 'hub0123', 'docket456'],
-        ['systemctl', 'start', pf.QUEUE_UNIT],
+        ['systemctl', 'start', QUEUE_UNIT],
       ]);
       // the files as they were stay beside it, byte for byte
       expect(readFileSync(`${dir}.before-pool/hub/appendonlydir/appendonly.aof.1.incr.aof`, 'utf8')).toBe('SET a 1');
-      expect(readFileSync(pf.dropInPath(pf.QUEUE_UNIT, pf.folders(cfg)[2] as pf.PoolFolder), 'utf8')).toContain(
+      expect(readFileSync(dropInPath(`${d}/systemd`, QUEUE_UNIT, folders(cfg)[2] as PoolFolder), 'utf8')).toContain(
         `ExecStartPre=/usr/bin/mountpoint -q ${dir}`,
       );
     } finally {
@@ -426,17 +505,13 @@ describe('The move', () => {
     try {
       const cfg = pooled(d);
       mkdirSync(`${d}/queues/hub`, { recursive: true });
-      const ran = fakeHost(d, GIB, '', '>f+++++++++ hub/dump.rdb');
-      spyOn(pf.io, 'holders').mockReturnValue(['hub0123']);
-      const failed = await pf.job(cfg, 'queues').then(
-        () => '',
-        (e: unknown) => (e instanceof util.Failed ? e.message : 'not Failed'),
-      );
-      expect(failed).toStartWith('the copy does not match the folder');
+      const { ran, move, host } = fakeHost(d, GIB, '', '>f+++++++++ hub/dump.rdb');
+      host.holders = ['hub0123'];
+      expect(await failure(move.job(cfg, 'queues'))).toStartWith('the copy does not match the folder');
       expect(ran.some((c) => c[0] === 'mv')).toBe(false);
       expect(ran.slice(-2)).toEqual([
         ['docker', 'start', 'hub0123'],
-        ['systemctl', 'start', pf.QUEUE_UNIT],
+        ['systemctl', 'start', QUEUE_UNIT],
       ]);
     } finally {
       done();
@@ -447,14 +522,14 @@ describe('The move', () => {
     const [d, done] = tempDir();
     try {
       const cfg = pooled(d);
-      const ran = fakeHost(d, GIB);
+      const { ran, move, util } = fakeHost(d, GIB);
       mkdirSync(`${d}/opt/releases/abc-partial`, { recursive: true });
       symlinkSync('abc-partial', `${d}/opt/releases/current`);
-      await pf.job(cfg, 'releases');
-      expect(ran.some((c) => c[0] === 'systemctl' && c[1] !== 'daemon-reload')).toBe(false);
+      await edge.promise(move.job(cfg, 'releases'));
+      expect(ran.some((c) => c[0] === 'systemctl' && c[1] !== 'daemon-reload' && c[1] !== 'is-active')).toBe(false);
       expect(ran.some((c) => c[0] === 'docker')).toBe(false);
       expect(ran).toContainEqual(['mount', '--bind', `${d}/agents/.agentlab/releases`, `${d}/opt/releases`]);
-      expect(util.exists(`${d}/opt/releases.before-pool/current`)).toBe(true);
+      expect(await Effect.runPromise(util.exists(`${d}/opt/releases.before-pool/current`))).toBe(true);
     } finally {
       done();
     }
@@ -464,12 +539,8 @@ describe('The move', () => {
     const [d, done] = tempDir();
     try {
       const cfg = pooled(d);
-      fakeHost(d, GIB);
-      const failed = await pf.job(cfg, 'build-cache').then(
-        () => '',
-        (e: unknown) => (e instanceof util.Failed ? e.message : 'not Failed'),
-      );
-      expect(failed).toStartWith('no folder build-cache to move into the pool');
+      const { move } = fakeHost(d, GIB);
+      expect(await failure(move.job(cfg, 'build-cache'))).toStartWith('no folder build-cache to move into the pool');
     } finally {
       done();
     }
@@ -479,33 +550,39 @@ describe('The move', () => {
     const [d, done] = tempDir();
     try {
       const cfg = holding(d);
-      const ran = fakeHost(d, 60 * GIB);
-      const failed = await pf.job(cfg, 'host-agent').then(
-        () => '',
-        (e: unknown) => (e instanceof util.Failed ? e.message : 'not Failed'),
+      const { ran, move } = fakeHost(d, 60 * GIB);
+      expect(await failure(move.job(cfg, 'host-agent'))).toStartWith(
+        `${d}/hostagent stays outside the agents' pool: the pool has 57 GB free`,
       );
-      expect(failed).toStartWith(`${d}/hostagent stays outside the agents' pool: the pool has 57 GB free`);
-      expect(ran).toEqual([]);
+      expect(changes(ran)).toEqual([]);
     } finally {
       done();
     }
   });
 
-  test.skipIf(!Bun.which('rsync'))('the check finds a key file changed in place and a file too many', () => {
+  test.skipIf(!Bun.which('rsync'))('the check finds a key file changed in place and a file too many', async () => {
     const [d, done] = tempDir();
     try {
       const cfg = holding(d);
       const f = hostAgentOf(cfg);
       const to = `${d}/copy`;
-      util.run(['cp', '-a', `${f.path}/.`, `${to}/`]);
-      expect(pf.copyDiffers(f, f.path, to)).toBe('');
+      // the real commands: only the units and the pool are the host's own
+      const move = StoragePoolmoveService.make(
+        utilWith(),
+        {} as StorageDisks,
+        {} as StoragePoolfolders,
+        StorageEventsService.make(),
+      );
+      const differs = (): Promise<string> => edge.promise(move.copyDiffers(f, f.path, to));
+      Bun.spawnSync(['cp', '-a', `${f.path}/.`, `${to}/`]);
+      expect(await differs()).toBe('');
       const key = `${to}/home/.ssh/id_ed25519`;
       const was = statSync(key);
       writeFileSync(key, 'kez'); // same size, same time: only the bytes tell
       utimesSync(key, was.atime, was.mtime);
-      expect(pf.copyDiffers(f, f.path, to)).toBe('home/.ssh/id_ed25519 differ');
+      expect(await differs()).toBe('home/.ssh/id_ed25519 differ');
       writeFileSync(`${to}/home/extra`, '');
-      expect(pf.copyDiffers(f, f.path, to)).toStartWith('rsync still finds changes: *deleting');
+      expect(await differs()).toStartWith('rsync still finds changes: *deleting');
     } finally {
       done();
     }
@@ -513,42 +590,41 @@ describe('The move', () => {
 });
 
 describe('Doctor', () => {
-  test('each folder in the pool and bound, its size against its share, and what a move left', () => {
+  test('each folder in the pool and bound, its size against its share, and what a move left', async () => {
     const [d, done] = tempDir();
     try {
       const cfg = pooled(d);
-      roomy(d, 13e9);
-      spyOn(util, 'isRoot').mockReturnValue(true);
-      const by = (): Map<string, { ok: boolean; severity: string; message: string; fix: string }> => {
+      const { pools, host } = poolAt(d, 13e9);
+      const by = async (): Promise<Map<string, { ok: boolean; severity: string; message: string; fix: string }>> => {
         const c = new Checks();
-        pf.checks(cfg, c);
+        await edge.promise(pools.checks(cfg, c));
         return new Map(c.items.map((x) => [x.id, x]));
       };
-      expect(by().get('pool-host-agent')).toMatchObject({
+      expect((await by()).get('pool-host-agent')).toMatchObject({
         severity: 'warning',
         message: `${d}/hostagent (13 GB) is not in the agents' pool yet, so the pool's cap does not hold it`,
       });
-      const [ha, backups] = pf.folders(cfg) as [pf.PoolFolder, pf.PoolFolder];
+      const [ha, backups] = folders(cfg) as [PoolFolder, PoolFolder];
       mkdirSync(ha.sub, { recursive: true });
       mkdirSync(backups.sub, { recursive: true });
-      expect(by().get('pool-host-agent')?.severity).toBe('error'); // not bound: it does not start
-      spyOn(disks.io, 'isMount').mockReturnValue(true);
-      expect(by().get('pool-host-agent')).toMatchObject({
+      expect((await by()).get('pool-host-agent')?.severity).toBe('error'); // not bound: it does not start
+      host.mounted = () => true;
+      expect((await by()).get('pool-host-agent')).toMatchObject({
         ok: false,
         severity: 'warning',
         message: `${d}/hostagent: 13 GB in the agents' pool, past its 13 GB share of it`,
       });
-      spyOn(pf.io, 'bytes').mockReturnValue(GIB);
-      expect(by().get('pool-backups')).toMatchObject({ ok: true });
-      expect(by().has('pool-host-agent-before')).toBe(false);
-      mkdirSync(pf.beforePool(ha));
-      expect(by().get('pool-host-agent-before')).toMatchObject({
+      host.bytes = GIB;
+      expect((await by()).get('pool-backups')).toMatchObject({ ok: true });
+      expect((await by()).has('pool-host-agent-before')).toBe(false);
+      mkdirSync(beforePool(ha));
+      expect((await by()).get('pool-host-agent-before')).toMatchObject({
         severity: 'warning',
         message: `${d}/hostagent.before-pool (1.1 GB) is ${d}/hostagent from before the pool, kept for you`,
         fix: `once it works from the pool, and with the owner's OK: sudo rm -rf ${d}/hostagent.before-pool`,
       });
-      spyOn(pf.io, 'poolFs').mockReturnValue('ext4');
-      expect([...by().keys()]).toEqual(['pool-folders']);
+      host.fs = 'ext4';
+      expect([...(await by()).keys()]).toEqual(['pool-folders']);
     } finally {
       done();
     }

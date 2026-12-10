@@ -5,11 +5,13 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { SERVICE_QUEUE_USER } from '@agentlab/core/channels';
-import * as backup from '#agentctl/src/features/backups/utils/backup.ts';
-import * as channels from '#agentctl/src/features/stacks/utils/channels.ts';
 import * as config from '#agentctl/src/core/config.ts';
-import { queues } from '#agentctl/src/features/stacks/index.ts';
+import { edge } from '#agentctl/src/core/utils/edge.ts';
+import { BackupsCopyService } from '#agentctl/src/features/backups/index.ts';
+import { queues, type StacksDeploy, type StacksQueues } from '#agentctl/src/features/stacks/index.ts';
+import * as channels from '#agentctl/src/features/stacks/utils/channels.ts';
 import { BASE, raw, tempDir } from '#tests/agentctl/support/helpers.ts';
+import { utilWith } from '#tests/agentctl/support/layers.ts';
 
 const socket = process.env['AGENTLAB_TEST_QUEUE'];
 const PING_ONLY = 'snapshot-test-ping-only';
@@ -18,6 +20,9 @@ const password = (user: string): string => `test-password-of-${user}`;
 const as = (user: string): queues.Auth => ({ user, password: password(user) });
 // why a call was refused, or '' when it went through
 const refusal = async (call: Promise<unknown>): Promise<string> => call.then(() => '', String);
+
+// the copy service over the real files: the password's key is all it reads here
+const copy = BackupsCopyService.make(utilWith(), {} as StacksDeploy, {} as StacksQueues);
 
 describe("who a queue's snapshot runs as", () => {
   test("a person's channels queue: the service's user with its password; any other queue: the default user", () => {
@@ -29,12 +34,13 @@ describe("who a queue's snapshot runs as", () => {
       const who = channels.people(cfg)[0] ?? '';
       const key = channels.queueKey(cfg, who, SERVICE_QUEUE_USER);
       const name = channels.queueName(who);
-      expect(() => backup.queueAuth(cfg, name)).toThrow('password');
+      const auth = (queue: string): queues.Auth | undefined => edge.sync(copy.queueAuth(cfg, queue));
+      expect(() => auth(name)).toThrow('password');
       mkdirSync(dirname(key), { recursive: true });
       writeFileSync(key, 'the-service-password\n');
-      expect(backup.queueAuth(cfg, name)).toEqual({ user: SERVICE_QUEUE_USER, password: 'the-service-password' });
-      expect(backup.queueAuth(cfg, 'hub')).toBeUndefined();
-      expect(backup.queueAuth(cfg, 'companion-leafy')).toBeUndefined();
+      expect(auth(name)).toEqual({ user: SERVICE_QUEUE_USER, password: 'the-service-password' });
+      expect(auth('hub')).toBeUndefined();
+      expect(auth('companion-leafy')).toBeUndefined();
     } finally {
       done();
     }

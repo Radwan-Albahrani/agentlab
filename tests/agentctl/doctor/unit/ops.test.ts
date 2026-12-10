@@ -15,17 +15,18 @@ import { dirname, join } from 'node:path';
 import { Effect } from 'effect';
 import { ApplyFilesService } from '#agentctl/src/features/apply/files.service.ts';
 import { ApplyKeysService } from '#agentctl/src/features/apply/keys.service.ts';
-import * as backup from '#agentctl/src/features/backups/utils/backup.ts';
-import { columnValues, holdLock, makeDatabase, walWriter } from '#agentctl/src/features/backups/utils/sqlite.ts';
+import { backup, BackupsCopyService } from '#agentctl/src/features/backups/index.ts';
 import * as lock from '#agentctl/src/core/lock.ts';
 import { oneAtATime, parseArgs } from '#agentctl/src/main.ts';
 import * as util from '#agentctl/src/core/util.ts';
 import { Failed, OUT, Plan } from '#agentctl/src/core/util.ts';
 import { edge } from '#agentctl/src/core/utils/edge.ts';
 import * as wslhost from '#agentctl/src/features/safeguards/utils/wslhost.ts';
+import type { StacksDeploy, StacksQueues } from '#agentctl/src/features/stacks/index.ts';
 import type { Fetch } from '#agentctl/src/features/stacks/utils/coolify.ts';
 import { BASE, ONE, quiet, REPO, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
+import { columnValues, holdLock, makeDatabase, walWriter } from '#tests/agentctl/support/sqlite.ts';
 import { stacksOver } from '#tests/agentctl/support/updates.ts';
 
 beforeAll(() => {
@@ -317,21 +318,23 @@ describe('Migration (operations)', () => {
 
   test('a copy that hangs (a FIFO swapped in) is stopped and fails only that database', () => {
     const [d, done] = tempDir();
-    const run = spyOn(util, 'run').mockImplementation((cmd) => {
-      if (cmd.some((c) => c.endsWith('vacuum.ts'))) {
+    const calls: { cmd: string[]; timeout?: number }[] = [];
+    const fake = utilWith({
+      run: (cmd, opts) => {
+        calls.push({ cmd, ...(opts?.timeout === undefined ? {} : { timeout: opts.timeout }) });
         writeFileSync(`${d}/out/a.db.tmp`, 'half');
-        throw new util.TimeoutExpired(`${cmd.join(' ')} timed out`);
-      }
-      return [0, ''];
+        return Effect.fail(new util.TimeoutExpired(`${cmd.join(' ')} timed out`));
+      },
     });
     try {
+      mkdirSync(`${d}/out`);
+      const copy = BackupsCopyService.make(fake, {} as StacksDeploy, {} as StacksQueues);
       expect(() => {
-        backup.copyDb(d, 'a.db', `${d}/out/a.db`, 1);
+        edge.sync(copy.copyDb(d, 'a.db', `${d}/out/a.db`, 1));
       }).toThrow(`its copy hung (stopped after ${1 + backup.HANG_S} s)`);
-      expect(run.mock.calls[0]?.[1]).toMatchObject({ timeout: 1 + backup.HANG_S });
+      expect(calls[0]?.timeout).toBe(1 + backup.HANG_S);
       expect(readdirSync(`${d}/out`)).toEqual([]);
     } finally {
-      run.mockRestore();
       done();
     }
   });

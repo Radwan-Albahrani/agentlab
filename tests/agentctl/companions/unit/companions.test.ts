@@ -18,7 +18,7 @@ import {
 import { Steps } from '#agentctl/src/core/steps.ts';
 import { Treehash } from '#agentctl/src/core/treehash.ts';
 import { edge } from '#agentctl/src/core/utils/edge.ts';
-import * as disks from '#agentctl/src/features/storage/utils/disks.ts';
+import { disks } from '#agentctl/src/features/storage/index.ts';
 import * as lock from '#agentctl/src/core/lock.ts';
 import { main } from '#agentctl/src/main.ts';
 import * as privileges from '#agentctl/src/features/privileges/command.ts';
@@ -212,19 +212,21 @@ describe('AgentNative', () => {
 
   test("a dry-run apply lists an ext4 disk's conversion once, after mounting it", async () => {
     noHost();
-    const img = `${tmp}/sara.img`;
-    writeFileSync(img, '');
-    const u: disks.Unit = { name: 'sara', image: img, mount: `${tmp}/mnt`, size: '1g', stacks: [] };
-    spyOn(disks, 'units').mockReturnValue([u]);
-    spyOn(disks, 'fsType').mockReturnValue('ext4');
+    appendFileSync(path, '\n[storage]\nmode = "per-person"\nperson_size = "1g"\n');
+    mkdirSync(`${tmp}/disks`);
+    writeFileSync(`${tmp}/disks/sara-example-com.img`, '');
+    // blkid finds ext4 on it; every other command is for a bare machine
+    spyOn(util, 'run').mockImplementation((cmd) => (cmd[0] === 'blkid' ? [0, 'ext4\n'] : [1, '']));
     const [code, out] = await runCli('--config', path, '--json', 'apply', '--dry-run');
     const data = JSON.parse(out) as Report;
     expect(data.error).toBe('');
     expect(code).toBe(0);
     const changes = data.changes.map((c) => c.change);
-    const converts = changes.flatMap((c, i) => (c.startsWith('convert the sara disk to btrfs') ? [i] : []));
+    const converts = changes.flatMap((c, i) => (c.startsWith('convert the sara-example-com disk to btrfs') ? [i] : []));
     expect(converts.length).toBe(1);
-    expect(changes.indexOf(`mount the sara disk at ${tmp}/mnt`)).toBeLessThan(converts[0] ?? -1);
+    expect(changes.indexOf(`mount the sara-example-com disk at ${tmp}/people/sara-example-com`)).toBeLessThan(
+      converts[0] ?? -1,
+    );
   });
 });
 
