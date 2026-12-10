@@ -2,12 +2,9 @@
 // features' services is never called).
 import type { UtilApi } from '#agentctl/src/core/util.ts';
 import { Verified, type VerifiedApi } from '#agentctl/src/core/verified.ts';
+import type { NetworkSetup } from '#agentctl/src/features/network/index.ts';
 import type { StacksImages } from '#agentctl/src/features/stacks/index.ts';
-import {
-  SetupInstallService,
-  type InstallLegacy,
-  type SetupInstall,
-} from '#agentctl/src/features/setup/install.service.ts';
+import { SetupInstallService, type SetupInstall } from '#agentctl/src/features/setup/install.service.ts';
 import { SetupPreflightService, type SetupPreflight } from '#agentctl/src/features/setup/preflight.service.ts';
 import { TARGET, type InstallTarget } from '#agentctl/src/features/setup/utils/install.ts';
 import type { PreflightHost } from '#agentctl/src/features/setup/utils/preflight.ts';
@@ -19,7 +16,7 @@ export interface SetupParts {
   preflight?: Partial<SetupPreflight>;
   verified?: Partial<VerifiedApi>;
   images?: Partial<StacksImages>;
-  outside?: Partial<InstallLegacy>;
+  network?: Partial<NetworkSetup>;
   target?: Partial<InstallTarget>;
 }
 
@@ -31,13 +28,10 @@ export function setupWith(parts: SetupParts = {}) {
   };
   const verified: VerifiedApi = { ...Verified.make(util), ...parts.verified };
   const images = (parts.images ?? {}) as StacksImages;
-  const install: SetupInstall = SetupInstallService.make(
-    util,
-    verified,
-    preflight,
-    images,
-    { cloudflareSetup: () => Promise.resolve(undefined), ...parts.outside },
-    { ...TARGET, ...parts.target },
-  );
+  const network = (parts.network ?? {}) as NetworkSetup;
+  const install: SetupInstall = SetupInstallService.make(util, verified, preflight, images, network, {
+    ...TARGET,
+    ...parts.target,
+  });
   return { util, preflight, verified, install };
 }
