@@ -109,6 +109,20 @@ jobs:
           echo "started the type-aware lint once: $((($(date +%s%N) - s) / 1000000)) ms"
           scripts/ci/budget.sh 5 "lint (workspace $SHARD)" -- \
             bun ./node_modules/.bin/oxlint -c .oxlintrc.ci.json --disable-nested-config --type-aware --deny-warnings "${mine[@]}"
+          # each unit alone again, on its own runner with the other shards (the timings job merges them), after the
+          # lint's own result is in
+          if [ "$MEASURE" = true ]; then
+            # shellcheck disable=SC2086
+            mapfile -t units < <(bun scripts/ci/deal.ts ${{ matrix.of }} ${{ matrix.shard }} --split 20 --times .lint-timings.json --units $LINT)
+            bun scripts/ci/deal.ts measure --config .oxlintrc.ci.json --units "${units[@]}" >.lint-measured.json
+          fi
+      - if: env.MEASURE == 'true' && matrix.part == 'workspace' && steps.setup.outputs.needed == 'true' && hashFiles('.lint-measured.json') != ''
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: lint-timings-${{ matrix.shard }}
+          path: .lint-measured.json
+          include-hidden-files: true # a dotfile, which upload-artifact leaves out otherwise
+          retention-days: 1
       - if: matrix.part == 'web' && steps.setup.outputs.needed == 'true'
         env:
           SHARD: ${{ matrix.shard }}/${{ matrix.of }}
@@ -240,19 +254,20 @@ jobs:
           retention-days: 1
 
   # The measured times the next runs deal their shards by: the test files' (from the test shards), the browser tests'
-  # (from the browser shards' reports) and each workspace member's lint alone (measured here, oxlint's own time). What
+  # (from the browser shards' reports) and each workspace member's lint alone (oxlint's own time, measured by the lint
+  # shards, each its own units, in parallel: this job only merges, it lints nothing). What
   # this run measured is merged over the last times kept, so a shard that failed, was cancelled or ran nothing leaves
   # its tests' last times as they were; a part with no times at all keeps none.
   timings:
     if: always() && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
-    needs: [tests, browser]
+    needs: [lint, tests, browser]
     runs-on: ${{ vars.RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7.0.1
         with: { filter: 'blob:none' }
       - uses: ./.github/actions/setup
-        with: { modules: root, start: node_modules/.bin/oxlint }
+        with: { modules: root }
       - uses: actions/cache/restore@v6.1.0
         with:
           path: .test-timings.json
@@ -263,8 +278,15 @@ jobs:
           path: .e2e-timings.json
           key: e2e-timings-${{ github.sha }}
           restore-keys: e2e-timings-
+      - uses: actions/cache/restore@v6.1.0
+        with:
+          path: .lint-timings.json
+          key: lint-timings-${{ github.sha }}
+          restore-keys: lint-timings-
       - uses: actions/download-artifact@v8.0.2
         with: { pattern: test-timings-*, path: timings }
+      - uses: actions/download-artifact@v8.0.2
+        with: { pattern: lint-timings-*, path: lint }
       - uses: actions/download-artifact@v8.0.2
         with: { pattern: e2e-report-*, path: reports }
       - name: merge
@@ -282,9 +304,14 @@ jobs:
             [ -f .e2e-timings.json ] || echo '{}' > .e2e-timings.json
             jq -s add .e2e-timings.json /tmp/e2e-new.json > /tmp/e2e.json && mv /tmp/e2e.json .e2e-timings.json
           fi
-          # shellcheck disable=SC2046  # the members' folders are words
-          bun scripts/ci/deal.ts measure --split 20 $(printf '%s\n' apps/*/ packages/*/ tests/*/ scripts/ | grep -vxE 'apps/web/|packages/ui/|tests/(web|ui)/') > .lint-timings.json
-          jq -c . .lint-timings.json
+          lints=(lint/*/.lint-measured.json)
+          echo "measured here: ${#lints[@]} lint shard(s)"
+          was=() && [ -f .lint-timings.json ] && was=(.lint-timings.json)
+          if [ $((${#was[@]} + ${#lints[@]})) -gt 0 ]; then
+            jq -s '{version: 1, ms: (map(.ms) | add)}' "${was[@]}" "${lints[@]}" > /tmp/lint.json
+            mv /tmp/lint.json .lint-timings.json
+            jq -c . .lint-timings.json
+          fi
       - if: hashFiles('.test-timings.json') != ''
         uses: actions/cache/save@v6.1.0
         with:
@@ -295,7 +322,8 @@ jobs:
         with:
           path: .e2e-timings.json
           key: e2e-timings-${{ github.sha }}
-      - uses: actions/cache/save@v6.1.0
+      - if: hashFiles('.lint-timings.json') != ''
+        uses: actions/cache/save@v6.1.0
         with:
           path: .lint-timings.json
           key: lint-timings-${{ github.sha }}
