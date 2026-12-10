@@ -1,7 +1,8 @@
 // Pulling from Linear: every change of a board's team taken as Linear has it, the import of a whole team, and the
 // re-sync of every linked issue.
 import { Context, Effect, Exit, Layer } from 'effect';
-import { Docket } from '@/entry/docket/base.ts';
+import { DocketBase } from '@/core/docket-base.ts';
+import { DocketJobs } from '@/core/docket-jobs.ts';
 import { BoardsService, type LinearRepair } from '@/features/boards/index.ts';
 import { IssuesService } from '@/features/issues/index.ts';
 import { LinearBoardService } from './board.service.ts';
@@ -35,7 +36,8 @@ export class LinearSyncService extends Context.Service<LinearSyncService, Linear
   'agentlab/linear/LinearSyncService',
 ) {
   static readonly make = Effect.gen(function* make() {
-    const { now, jobs } = yield* Docket;
+    const { now } = yield* DocketBase;
+    const jobs = yield* DocketJobs;
     const boards = yield* BoardsService;
     const issues = yield* IssuesService;
     const linear = yield* LinearBoardService;
@@ -84,7 +86,7 @@ export class LinearSyncService extends Context.Service<LinearSyncService, Linear
         // a synced board has every issue in Linear: the ones it lacks (made before this was so, or never pushed) go now
         for (const id of yield* issues.unlinked(board.id)) {
           yield* issues.markPending(id);
-          yield* Effect.promise(() => jobs.linearPush(board.id, id));
+          yield* Effect.orDie(jobs.linearPush(board.id, id));
         }
         const total = ids.length;
         const state = { state: 'running' as const, done: 0, total, changed: 0, at: now(), note: '' };
@@ -148,7 +150,7 @@ export class LinearSyncService extends Context.Service<LinearSyncService, Linear
             Effect.gen(function* schedule() {
               const board = yield* linear.fresh(boardId);
               if ((Exit.isSuccess(exit) || last) && board.linear.on) {
-                yield* Effect.promise(() => jobs.linearSchedule(boardId, true));
+                yield* Effect.orDie(jobs.linearSchedule(boardId, true));
               }
             }),
         ),

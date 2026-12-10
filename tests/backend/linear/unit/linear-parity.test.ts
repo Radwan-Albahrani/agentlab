@@ -4,7 +4,7 @@
 // history; Linear's identifier as the key; and the re-sync of every linked issue, which changes nothing twice.
 import { describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
-import { commentsOf, reactionsOf } from '#backend/src/entry/docket/legacy/comments.ts';
+import { commentsOf, reactionsOf } from '#tests/backend/support/docket/legacy/comments.ts';
 import {
   addLink,
   editIssue,
@@ -13,7 +13,7 @@ import {
   relate,
   saveLink,
   unrelate,
-} from '#backend/src/entry/docket/legacy/issues.ts';
+} from '#tests/backend/support/docket/legacy/issues.ts';
 import { history, issueLinear, issues, relations } from '#backend/src/features/issues/index.ts';
 import { REPAIR_VERSION } from '#backend/src/features/linear/index.ts';
 import { OMAR, SARA, person } from '#tests/backend/support/docket/helpers.ts';

@@ -8,7 +8,7 @@ import type { FastifyInstance } from 'fastify';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildApp } from '#backend/src/entry/docket/app.ts';
+import { edgeOf } from '#backend/src/entry/docket.ts';
 import {
   boardFor,
   createBoard,
@@ -16,10 +16,9 @@ import {
   setGrant,
   setMember,
   setPipeline,
-} from '#backend/src/entry/docket/legacy/boards.ts';
-import { comment, react } from '#backend/src/entry/docket/legacy/comments.ts';
-import { createIssue, moveIssue, moveIssues, relate } from '#backend/src/entry/docket/legacy/issues.ts';
-import { edgeOf } from '#backend/src/entry/docket/services.ts';
+} from '#tests/backend/support/docket/legacy/boards.ts';
+import { comment, react } from '#tests/backend/support/docket/legacy/comments.ts';
+import { createIssue, moveIssue, moveIssues, relate } from '#tests/backend/support/docket/legacy/issues.ts';
 import {
   boards,
   grants,
@@ -67,7 +66,7 @@ async function setup(): Promise<Setup> {
   const files = temp();
   const secrets = temp();
   const w = world(clusterOf(), edgeOf(files, secrets));
-  const a = buildApp(w.ctx, { trust: () => ({ key: KEY, publishedOwner: '', allowNone: false }) });
+  const a = w.app({ trust: () => ({ key: KEY, publishedOwner: '', allowNone: false }) });
   const board = await teamBoard(w);
   await setMember(w.ctx, person(SARA), board.id, ADA, 'viewer');
   return { w, a, files, secrets, board };

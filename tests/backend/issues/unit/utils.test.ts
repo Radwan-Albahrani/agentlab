@@ -3,8 +3,7 @@
 import { describe, expect, test } from 'bun:test';
 import { SQLiteDialect } from 'drizzle-orm/sqlite-core';
 import { Effect } from 'effect';
-import { HeldJobs, heldJobs } from '#backend/src/features/issues/utils/held-jobs.ts';
-import type { Jobs } from '#backend/src/entry/docket/base.ts';
+import { DocketJobs, HeldJobs, heldJobs, type DocketJobsApi } from '#backend/src/core/docket-jobs.ts';
 import type { IssueRow } from '#backend/src/features/issues/utils/types.ts';
 import {
   CLOSED_DAYS,
@@ -177,51 +176,61 @@ describe('held jobs', () => {
   function recorded() {
     const calls: string[] = [];
     const real = {
-      dispatch: () => Promise.resolve(void calls.push('dispatch')),
-      notify: () => Promise.resolve(void calls.push('notify')),
-      linearPush: () => Promise.resolve(void calls.push('push')),
-      linearImport: () => Promise.resolve(void calls.push('import')),
-      ofIssue: () => {
-        calls.push('read');
-        return Promise.resolve([]);
-      },
-      undoMerge: () => {
-        calls.push('undo');
-        return Promise.resolve(true);
-      },
-    } as unknown as Jobs;
-    return { calls, real };
+      dispatch: () => Effect.sync(() => void calls.push('dispatch')),
+      notify: () => Effect.sync(() => void calls.push('notify')),
+      linearPush: () => Effect.sync(() => void calls.push('push')),
+      linearImport: () =>
+        Effect.sync(() => {
+          calls.push('import');
+          return 'import-b';
+        }),
+      ofIssue: () =>
+        Effect.sync(() => {
+          calls.push('read');
+          return [];
+        }),
+      undoMerge: () =>
+        Effect.sync(() => {
+          calls.push('undo');
+          return true;
+        }),
+    } as unknown as DocketJobsApi;
+    return { calls, jobs: DocketJobs.make(real) };
   }
 
   test('what changes something waits for `send`, and what reads or imports goes at once', async () => {
-    const { calls, real } = recorded();
-    const held = heldJobs(real);
-    await held.jobs.dispatch({} as Parameters<Jobs['dispatch']>[0]);
-    await held.jobs.linearPush('b', 'i');
-    await held.jobs.linearImport('b', 'p');
-    await held.jobs.ofIssue('i');
+    const { calls, jobs } = recorded();
+    const held = heldJobs();
+    await Effect.runPromise(
+      Effect.gen(function* queued() {
+        yield* jobs.dispatch({} as Parameters<DocketJobsApi['dispatch']>[0]);
+        yield* jobs.linearPush('b', 'i');
+        yield* jobs.linearImport('b', 'p');
+        yield* jobs.ofIssue('i');
+      }).pipe(Effect.provideService(HeldJobs, held.held)),
+    );
     expect(calls).toEqual(['import', 'read']);
-    await held.send();
+    await Effect.runPromise(held.send);
     expect(calls).toEqual(['import', 'read', 'dispatch', 'push']);
   });
 
   test('an undo answers at once, as done', async () => {
-    const { calls, real } = recorded();
-    const held = heldJobs(real);
-    expect(await held.jobs.undoMerge('r')).toBe(true);
+    const { calls, jobs } = recorded();
+    const held = heldJobs();
+    const undone = await Effect.runPromise(jobs.undoMerge('r').pipe(Effect.provideService(HeldJobs, held.held)));
+    expect(undone).toBe(true);
     expect(calls).toEqual([]);
-    await held.send();
+    await Effect.runPromise(held.send);
     expect(calls).toEqual(['undo']);
   });
 
   test('a fiber holds none until it is given some', async () => {
-    const { real } = recorded();
-    const held = heldJobs(real);
+    const held = heldJobs();
     const current = Effect.gen(function* current() {
       return yield* HeldJobs;
     });
     expect(await Effect.runPromise(current)).toBeUndefined();
-    expect(await Effect.runPromise(Effect.provideService(current, HeldJobs, held.jobs))).toBe(held.jobs);
+    expect(await Effect.runPromise(Effect.provideService(current, HeldJobs, held.held))).toBe(held.held);
   });
 });
 

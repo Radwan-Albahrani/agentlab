@@ -3,7 +3,7 @@
 import { randomBytes } from 'node:crypto';
 import { UPLOAD_MAX, linearUpload, type Uploaded } from '@agentlab/core/docket';
 import { Context, Effect, Layer } from 'effect';
-import { Docket } from '@/entry/docket/base.ts';
+import { DocketBase } from '@/core/docket-base.ts';
 import {
   BoardsAccessService,
   BoardsService,
@@ -67,7 +67,7 @@ export class FilesService extends Context.Service<
   }
 >()('agentlab/files/FilesService') {
   static readonly make = Effect.gen(function* make() {
-    const { now } = yield* Docket;
+    const { now } = yield* DocketBase;
     const repo = yield* FilesRepository;
     const client = yield* FilesLinearClient;
     const boards = yield* BoardsService;

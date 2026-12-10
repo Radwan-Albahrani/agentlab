@@ -1,8 +1,12 @@
 // Every failure the Docket core names, as a tagged error (what the code branches on, with catchTag) carrying an evlog
 // structured error (what the log says: why it happened and how to fix it). One catalog, one class per failure; T3's
 // failures are @agentlab/t3's (named here as types: only the accounts entry imports that package).
+import { errorText } from '@agentlab/platform/utils/text';
 import type { ChatGone, T3Refused, T3Unreachable } from '@agentlab/t3';
-import { Data } from 'effect';
+import type { BoardNotFound, StatusMissing } from '@/features/boards/index.ts';
+import type { IssueNotFound } from '@/features/issues/index.ts';
+/* oxlint-disable unicorn/throw-new-error -- Schema.TaggedError<Self>() makes a class, it throws nothing */
+import { Data, Schema } from 'effect';
 import { defineErrorCatalog, type EvlogError } from 'evlog';
 
 export type { ChatGone, T3Refused, T3Unreachable };
@@ -100,6 +104,33 @@ export class NotWaiting extends Data.TaggedError('NotWaiting')<{ why: string; ca
     return new NotWaiting({ why, cause: explained('NOT_WAITING', why) });
   }
 }
+
+// What Docket refuses the people and agents who ask something of a run or a job, in words for them: the routes answer
+// 404, 403, 400 and 409 (a tag ends in what it answers) and a 404 also hides whether the thing exists.
+export class RunNotFound extends Schema.TaggedError<RunNotFound>()('RunNotFound', { message: Schema.String }) {}
+
+export class RunForbidden extends Schema.TaggedError<RunForbidden>()('RunForbidden', { message: Schema.String }) {}
+
+export class RunRefused extends Schema.TaggedError<RunRefused>()('RunRefused', { message: Schema.String }) {}
+
+export class RunConflict extends Schema.TaggedError<RunConflict>()('RunConflict', { message: Schema.String }) {}
+
+export class JobNotFound extends Schema.TaggedError<JobNotFound>()('JobNotFound', { message: Schema.String }) {}
+
+export class JobForbidden extends Schema.TaggedError<JobForbidden>()('JobForbidden', { message: Schema.String }) {}
+
+export class JobConflict extends Schema.TaggedError<JobConflict>()('JobConflict', { message: Schema.String }) {}
+
+// A run-stuck job that could not be queued: the next change of its run tries again.
+export class QueueUnreachable extends Data.TaggedError('QueueUnreachable')<{ why: string; message: string }> {
+  static of(error: unknown) {
+    const why = `the run-stuck job was not queued: ${errorText(error)}`;
+    return new QueueUnreachable({ why, message: why });
+  }
+}
+
+// What the card pipeline's steps fail with: its own refusal, or the issue, board or status they read gone.
+export type CardFailure = RunRefused | IssueNotFound | BoardNotFound | StatusMissing;
 
 export type DocketError =
   | T3Unreachable

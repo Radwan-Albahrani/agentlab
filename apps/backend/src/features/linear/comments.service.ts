@@ -1,7 +1,7 @@
 // An issue's comments between Docket and Linear: Linear's taken in (their reactions and resolved threads too), and the
 // ones Linear lacks sent.
 import { Context, Effect, Layer } from 'effect';
-import { Docket } from '@/entry/docket/base.ts';
+import { DocketBase } from '@/core/docket-base.ts';
 import type { BoardRow, LinearPerson } from '@/features/boards/index.ts';
 import { CommentsEditService, CommentsService, type CommentRow } from '@/features/comments/index.ts';
 import { IssuesService, type IssueRow } from '@/features/issues/index.ts';
@@ -29,7 +29,7 @@ export class LinearCommentsService extends Context.Service<LinearCommentsService
   'agentlab/linear/LinearCommentsService',
 ) {
   static readonly make = Effect.gen(function* make() {
-    const { now } = yield* Docket;
+    const { now } = yield* DocketBase;
     const comments = yield* CommentsService;
     const edit = yield* CommentsEditService;
     const issues = yield* IssuesService;

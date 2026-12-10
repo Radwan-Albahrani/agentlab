@@ -2,9 +2,8 @@
 // hub shows); each MCP tool says which grants list it, and none does more than its grant did. Merging, archiving,
 // deleting, stopping a run and the owner's decisions are never tools.
 import { READ_TOOLS, TOOLS, type Tool } from '@agentlab/core/docket-model';
-import { Effect } from 'effect';
+import type { Effect } from 'effect';
 import type { z } from 'zod';
-import type { Ctx } from '@/entry/docket/ctx.ts';
 import type { AgentWho } from '@/features/boards/index.ts';
 import type { Args } from './args.ts';
 
@@ -13,16 +12,9 @@ export interface Def {
   description: string;
   needs: readonly Tool[]; // listed for a chat with any of these grants
   input: z.ZodObject;
-  // its answer, or an Effect or a promise of it; a refusal is a DocketError it throws or fails with
-  run: (ctx: Ctx, who: AgentWho, args: Args, grants: ReadonlySet<Tool>) => unknown;
+  // its answer; a refusal is a tagged error it fails with (utils/refusal.ts)
+  run: (who: AgentWho, args: Args, grants: ReadonlySet<Tool>) => Effect.Effect<unknown, unknown>;
 }
-
-// What a part not yet on Effect does, as an Effect that fails with what it threw.
-export const attempt = <A>(run: () => Promise<A>) => Effect.tryPromise({ try: run, catch: (error) => error });
-
-// A tool's answer once it is done, whether it came as a value, a promise or an Effect.
-export const finished = (answer: unknown): Promise<unknown> =>
-  Effect.isEffect(answer) ? Effect.runPromise(answer as Effect.Effect<unknown>) : Promise.resolve(answer);
 
 // What each grant turns on, for the person choosing on the hub.
 const GRANTS: Record<Tool, { title: string; description: string }> = {

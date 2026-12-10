@@ -4,38 +4,34 @@ import { CallError } from '@agentlab/core';
 import type { toDocket } from '@agentlab/core/docket-link';
 import type { Handlers } from '@agentlab/platform/rpc/link';
 import { Context, Effect, Layer } from 'effect';
-import { DocketCtx, DocketError } from '@/entry/docket/ctx.ts';
-import { ownerOf } from '@/entry/docket/legacy/boards.ts';
-import { split } from '@/entry/docket/legacy/issues.ts';
-import { mentionReport } from '@/entry/docket/legacy/mentions.ts';
+import { BoardsAccessService } from '@/features/boards/index.ts';
+import { CompanionsViewService } from '@/features/companions/index.ts';
 import { DocketMcpService } from '@/features/docket-mcp/index.ts';
-import { report } from '@/features/runs/index.ts';
+import { IssuesEditService } from '@/features/issues/index.ts';
+import { MentionsReportService } from '@/features/mentions/index.ts';
+import { RunsReportService } from '@/features/runs/index.ts';
+import { callErrorOf } from './utils/refusal.ts';
 
 export class AgentLinkController extends Context.Service<
   AgentLinkController,
   { readonly handlers: (agent: string) => Handlers<typeof toDocket> }
 >()('agentlab/agent-link/AgentLinkController', {
   make: Effect.gen(function* make() {
-    const ctx = yield* DocketCtx;
+    const access = yield* BoardsAccessService;
+    const companions = yield* CompanionsViewService;
+    const edit = yield* IssuesEditService;
     const mcp = yield* DocketMcpService;
-    // a Docket refusal as the status the agent's call fails with, any other failure as it came
+    const mentions = yield* MentionsReportService;
+    const runs = yield* RunsReportService;
+    // a refusal as the status the agent's call fails with, any other failure as it came
     const refusing = <A>(work: Effect.Effect<A, unknown>): Promise<A> =>
-      Effect.runPromise(
-        Effect.mapError(work, (error) =>
-          error instanceof DocketError ? new CallError(error.status, error.message, '') : error,
-        ),
-      );
-    // what the not yet converted parts do, as an Effect that fails with what they threw
-    const attempt = <A>(run: () => Promise<A> | A) =>
-      Effect.tryPromise({ try: () => Promise.resolve(run()), catch: (error) => error });
+      Effect.runPromise(Effect.mapError(work, callErrorOf));
     return {
       handlers: (agent) => {
-        const owner = Effect.flatMap(
-          attempt(() => ownerOf(ctx, agent)),
-          (found) =>
-            found
-              ? Effect.succeed(found)
-              : Effect.fail(new CallError(403, `${agent} is not an agent of this cluster`, '')),
+        const owner = Effect.flatMap(access.ownerOf(agent), (found) =>
+          found
+            ? Effect.succeed(found)
+            : Effect.fail(new CallError(403, `${agent} is not an agent of this cluster`, '')),
         );
         return {
           mcp: (input) =>
@@ -47,16 +43,14 @@ export class AgentLinkController extends Context.Service<
                   owner: yield* owner,
                   ...(input.companion ? { companion: input.companion } : {}),
                 };
-                return { message: yield* attempt(() => mcp.handle(who, input.thread, input.message)) };
+                return { message: yield* mcp.handle(who, input.thread, input.message) };
               }),
             ),
           companions: (input) =>
             refusing(
               Effect.gen(function* companionsCall() {
                 yield* owner;
-                yield* attempt(() => {
-                  ctx.companions.setCompanions(agent, input.own, input.companions, input.repos);
-                });
+                companions.setCompanions(agent, input.own, input.companions, input.repos);
                 return { ok: true as const };
               }),
             ),
@@ -64,7 +58,7 @@ export class AgentLinkController extends Context.Service<
             refusing(
               Effect.gen(function* reportCall() {
                 yield* owner;
-                yield* attempt(() => report(ctx, agent, input));
+                yield* runs.report(agent, input);
                 return { ok: true as const };
               }),
             ),
@@ -72,14 +66,14 @@ export class AgentLinkController extends Context.Service<
             refusing(
               Effect.gen(function* splitCall() {
                 yield* owner;
-                return yield* attempt(() => split(ctx, agent, input));
+                return yield* edit.split(agent, input);
               }),
             ),
           mention: (input) =>
             refusing(
               Effect.gen(function* mentionCall() {
                 yield* owner;
-                yield* attempt(() => mentionReport(ctx, agent, input));
+                yield* mentions.report(agent, input);
                 return { ok: true as const };
               }),
             ),
@@ -88,5 +82,5 @@ export class AgentLinkController extends Context.Service<
     };
   }),
 }) {
-  static readonly layer = Layer.effect(this, this.make);
+  static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(RunsReportService.layer));
 }

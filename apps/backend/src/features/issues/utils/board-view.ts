@@ -3,7 +3,7 @@
 import type { Counts } from '@agentlab/core/docket';
 import { RUNNING, isClosedType } from '@agentlab/core/docket-model';
 import type { StatusRow } from '@/features/boards/index.ts';
-import type { RunRow } from '@/features/runs/index.ts';
+import type { RunRow } from '@/core/utils/docket-runs.ts';
 import type { IssueRow } from './types.ts';
 
 export const CLOSED_DAYS = 14; // a board shows the issues closed in these last days; older ones are paged

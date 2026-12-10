@@ -13,10 +13,8 @@ import { eq } from 'drizzle-orm';
 import { Effect, Layer } from 'effect';
 import type { FastifyInstance } from 'fastify';
 import { createServer } from 'node:http';
-import { buildApp } from '#backend/src/entry/docket/app.ts';
-import type { Ctx } from '#backend/src/entry/docket/ctx.ts';
-import type { JobInfo } from '#backend/src/entry/docket/base.ts';
-import { openDb } from '#backend/src/entry/docket/db.ts';
+import { buildApp } from '#backend/src/entry/docket.ts';
+import type { JobInfo } from '#backend/src/core/docket-jobs.ts';
 import { FilesConfig } from '#backend/src/features/files/index.ts';
 import { issues } from '#backend/src/features/issues/index.ts';
 import {
@@ -25,9 +23,12 @@ import {
   type LinearApi,
   type LinearTeam,
 } from '#backend/src/features/linear/index.ts';
-import { report, runView } from '#backend/src/features/runs/index.ts';
+import { runView } from '#backend/src/features/runs/index.ts';
+import { report } from './runs.ts';
+import { openDb } from './database.ts';
 import { down, unreachable } from './linear-fake.ts';
-import { clusterOf, contextFor, RecordedJobs } from './memory.ts';
+import { ctxOf } from './ctx.ts';
+import { clusterOf, RecordedJobs, servicesFor } from './memory.ts';
 
 const ADMIN = 'admin@example.com';
 const SARA = 'sara@example.com';
@@ -37,33 +38,42 @@ const DAY = 86_400_000;
 class Jobs extends RecordedJobs {
   importView: JobView | null = null;
 
-  override async retry(id: string): Promise<boolean> {
-    const known = await super.retry(id);
-    if (known) await this.dismiss(id);
-    return known;
+  override retry(id: string) {
+    return super.retry(id).pipe(Effect.tap((known) => (known ? this.dismiss(id) : Effect.void)));
   }
-  override async linearImport(board: string, person: string): Promise<string> {
-    const id = await super.linearImport(board, person);
-    this.importView = {
-      queue: 'docket',
-      id,
-      name: 'linear-import',
-      title: 'Import a board from Linear',
-      state: 'waiting',
-      attempt: 0,
-      attempts: 3,
-      nextTryAt: null,
-      failedReason: null,
-      progress: null,
-      createdAt: Date.now(),
-      finishedAt: null,
-    };
-    return id;
+  override linearImport(board: string, person: string) {
+    return super.linearImport(board, person).pipe(
+      Effect.tap((id) =>
+        Effect.sync(() => {
+          this.importView = {
+            queue: 'docket',
+            id,
+            name: 'linear-import',
+            title: 'Import a board from Linear',
+            state: 'waiting',
+            attempt: 0,
+            attempts: 3,
+            nextTryAt: null,
+            failedReason: null,
+            progress: null,
+            createdAt: Date.now(),
+            finishedAt: null,
+          };
+        }),
+      ),
+    );
   }
-  override async find(id: string): Promise<JobInfo | undefined> {
+  override find(id: string) {
     const view = this.importView;
     if (view?.id !== id) return super.find(id);
-    return { view, issue: '', agent: '', person: this.imports.at(-1)?.person ?? '', data: undefined };
+    const found: JobInfo = {
+      view,
+      issue: '',
+      agent: '',
+      person: this.imports.at(-1)?.person ?? '',
+      data: undefined,
+    };
+    return Effect.succeed<JobInfo | undefined>(found);
   }
 }
 
@@ -162,16 +172,20 @@ const cluster = clusterOf(
 // The service as one reset leaves it: its features' services hold the database, so a reset builds a new service
 // and its app; the server below hands every request to the current one.
 const serviceOf = (jobs: Jobs) => {
-  const made: Ctx = contextFor(
-    { db: openDb(''), now: Date.now, cluster: () => cluster, jobs, log: logger('docket') },
-    edge,
-  );
+  const base = { db: openDb(''), now: Date.now, cluster: () => cluster, log: logger('docket') };
+  const services = servicesFor(base, jobs, edge);
   return {
-    ctx: made,
-    app: buildApp(made, { trust: () => ({ key: undefined, publishedOwner: ADMIN, allowNone: true }) }),
+    jobs,
+    ctx: ctxOf(base, services),
+    app: Effect.runSync(
+      Effect.provideContext(
+        buildApp({ trust: () => ({ key: undefined, publishedOwner: ADMIN, allowNone: true }) }),
+        services,
+      ),
+    ),
   };
 };
-let { ctx, app } = serviceOf(new Jobs());
+let { jobs: current, ctx, app } = serviceOf(new Jobs());
 
 interface Made {
   message: string;
@@ -369,7 +383,7 @@ async function seed(jobs: Jobs): Promise<void> {
 // a fresh service: its database and queue new, then seeded unless asked for none (the old app, a throwaway's, is left)
 async function reset(empty: boolean): Promise<void> {
   const jobs = new Jobs();
-  ({ ctx, app } = serviceOf(jobs));
+  ({ jobs: current, ctx, app } = serviceOf(jobs));
   mount(app);
   await app.ready();
   if (!empty) await seed(jobs);
@@ -521,7 +535,7 @@ function mount(app: FastifyInstance): void {
 
   // The import as its job would go: { state, done, total, reason }; completed pulls the fake team's issues for real.
   app.post('/test/import', async (req) => {
-    const jobs = ctx.jobs as Jobs;
+    const jobs = current;
     const board = jobs.imports.at(-1)?.board;
     const b = req.body as { state: JobView['state']; done?: number; total?: number; reason?: string };
     if (!jobs.importView || !board) return { ok: false };

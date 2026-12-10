@@ -14,9 +14,9 @@ import { Context, Effect, Layer } from 'effect';
 import type { z } from 'zod';
 import { Transaction } from '@/core/transaction.ts';
 import { newId } from '@/core/utils/ids.ts';
-import { Docket } from '@/entry/docket/base.ts';
-import type { Ctx } from '@/entry/docket/ctx.ts';
-import { Outside } from '@/entry/docket/outside.ts';
+import { DocketBase } from '@/core/docket-base.ts';
+import { DocketJobs, HeldJobs, heldJobs } from '@/core/docket-jobs.ts';
+import { isRunning } from '@/core/utils/docket-runs.ts';
 import {
   BoardNotFound,
   BoardsAccessService,
@@ -31,16 +31,20 @@ import {
   type PersonWho,
   type Who,
 } from '@/features/boards/index.ts';
+import { IssuesCompanionsService } from './companions.service.ts';
+import { PeopleService } from '@/features/people/index.ts';
 import { IssueForbidden, IssueNotFound, IssueRefused } from './errors.ts';
 import { IssuesRepository } from './repository.ts';
+import { IssuesNoticesService } from './notices.service.ts';
+import { IssuesRunsService } from './runs.service.ts';
 import { IssuesService } from './service.ts';
 import { checkedPlain, FIELDS, isIssueId, said } from './utils/fields.ts';
-import { HeldJobs, heldJobs } from './utils/held-jobs.ts';
 import { identifier } from './utils/identifier.ts';
 import { NO_LINK } from './utils/linear.ts';
 import { NEW_LABEL_COLOR, statusIn } from './utils/move.ts';
 import { prOf } from './utils/pr.ts';
 import { INVERSE, type RelationKind } from './utils/relations.ts';
+import { textOf } from './utils/text.ts';
 import type { BulkValues, Field, Fields, IssueRow, IssueValues, MoveOutcome, NewIssue } from './utils/types.ts';
 
 type Split = z.output<(typeof toDocket)['split']['input']>;
@@ -115,10 +119,13 @@ export class IssuesEditService extends Context.Service<
     readonly moveIssues: (who: Who, refs: string[], targetRef: string) => Effect.Effect<MoveOutcome[], Refusal>;
   }
 >()('agentlab/issues/IssuesEditService') {
-  // not in the base expression: the Ctx the services reach each other through names this class
   static readonly make = Effect.gen(function* make() {
-    const { now, jobs } = yield* Docket;
-    const outside = yield* Outside;
+    const { now } = yield* DocketBase;
+    const jobs = yield* DocketJobs;
+    const people = yield* PeopleService;
+    const companions = yield* IssuesCompanionsService;
+    const runsAbove = yield* IssuesRunsService;
+    const noticesAbove = yield* IssuesNoticesService;
     const tx = yield* Transaction;
     const repo = yield* IssuesRepository;
     const issues = yield* IssuesService;
@@ -126,13 +133,6 @@ export class IssuesEditService extends Context.Service<
     const access = yield* BoardsAccessService;
 
     const refuse = (message: string) => new IssueRefused({ message });
-
-    // What the parts above issues do (runs, notices, Linear), through the held jobs when a bulk change is open.
-    const above = <A>(use: (c: Ctx) => Promise<A>): Effect.Effect<A> =>
-      Effect.gen(function* above() {
-        const held = yield* HeldJobs;
-        return yield* outside.promise((c) => use(held ? { ...c, jobs: held } : c));
-      });
 
     const checkAssignee = (board: BoardRow, value: Assignee | null) =>
       Effect.gen(function* checkAssignee() {
@@ -145,9 +145,7 @@ export class IssuesEditService extends Context.Service<
         if (!owner) return yield* refuse(`No agent ${value.agent}.`);
         if (!(yield* boards.roleOn(board, owner))) return yield* refuse(`${value.agent}’s owner is not on this board.`);
         if (value.companion) {
-          const known = yield* outside.sync((c) =>
-            c.companions.companionsOf([value.agent]).some((h) => h.handle === value.companion),
-          );
+          const known = companions.companionsOf([value.agent]).some((h) => h.handle === value.companion);
           if (!known) return yield* refuse(`${value.agent} has no companion @${value.companion}.`);
         }
         return value;
@@ -274,7 +272,7 @@ export class IssuesEditService extends Context.Service<
         };
         // a person's own words; Linear's may be anyone's
         if (creator.kind === 'person' && !opts.linearId) {
-          row.approved = { by: creator.email, text: yield* outside.sync((c) => c.above.textOf(row)) };
+          row.approved = { by: creator.email, text: textOf(row) };
         }
         yield* issues.insert(row);
         yield* issues.log(row.id, 'created', actorKey(creator), '', status.name, row.title);
@@ -285,11 +283,11 @@ export class IssuesEditService extends Context.Service<
           row.assignee &&
           !(row.assignee.kind === 'person' && creator.kind === 'person' && row.assignee.email === creator.email)
         ) {
-          yield* above((c) => c.above.assigned(c, { ...row, assignee: null }, row, board, who));
+          yield* runsAbove.assigned({ ...row, assignee: null }, row, board, who);
         } else if (status.role === 'ready') {
-          yield* above((c) => c.above.moved(c, row, board, 'ready', who));
+          yield* runsAbove.moved(row, board, 'ready', who);
         }
-        if (!opts.linearId) yield* above((c) => c.above.pushLinear(c, board, row));
+        if (!opts.linearId) yield* issues.pushLinear(board, row);
         return yield* issues.get(row.id);
       });
 
@@ -305,16 +303,16 @@ export class IssuesEditService extends Context.Service<
         }
         if (!Object.keys(set).length) return issue;
         if (('title' in set || 'body' in set) && who.kind === 'person' && !fromLinear) {
-          set.approved = { by: who.email, text: yield* outside.sync((c) => c.above.textOf({ ...issue, ...set })) };
+          set.approved = { by: who.email, text: textOf({ ...issue, ...set }) };
         }
         yield* issues.save(issue.id, { ...set, updated: now() });
         const after = yield* issues.get(issue.id);
         if ('assignee' in set) {
           const follows = yield* follower(after.assignee);
           if (follows) yield* issues.subscribe(issue.id, follows);
-          yield* above((c) => c.above.assigned(c, issue, after, board, who));
+          yield* runsAbove.assigned(issue, after, board, who);
         }
-        if (!fromLinear) yield* above((c) => c.above.pushLinear(c, board, after));
+        if (!fromLinear) yield* issues.pushLinear(board, after);
         return yield* issues.get(issue.id);
       });
 
@@ -343,9 +341,9 @@ export class IssuesEditService extends Context.Service<
         yield* issues.save(issue.id, { status: to.id, position, entered: at, updated: at });
         yield* issues.log(issue.id, 'moved', by, from?.name ?? '', to.name, '', { cause });
         const after = yield* issues.get(issue.id);
-        yield* above((c) => c.above.tellClosed(c, after, board, from, to, by));
-        yield* above((c) => c.above.moved(c, after, board, to.role, who, cause));
-        if (!fromLinear) yield* above((c) => c.above.pushLinear(c, board, after));
+        yield* noticesAbove.tellClosed(after, board, from, to, by);
+        yield* runsAbove.moved(after, board, to.role, who, cause);
+        if (!fromLinear) yield* issues.pushLinear(board, after);
         return yield* issues.get(issue.id);
       });
 
@@ -354,7 +352,7 @@ export class IssuesEditService extends Context.Service<
         const { issue } = yield* issues.issueFor(who, ref, 'work');
         yield* issues.save(issue.id, { archived: true, updated: now() });
         yield* issues.log(issue.id, 'archived', whoKey(who));
-        yield* above((c) => c.above.archived(c, issue, who));
+        yield* runsAbove.archived(issue, who);
         return yield* issues.get(issue.id);
       });
 
@@ -524,7 +522,7 @@ export class IssuesEditService extends Context.Service<
       moveIssue: (who, ref, statusId, before) =>
         Effect.gen(function* moveIssue() {
           const { issue, board } = yield* issues.issueFor(who, ref, 'work');
-          if (who.kind === 'agent' && (yield* outside.sync((c) => c.above.isRunning(c.above.runOf(c, issue))))) {
+          if (who.kind === 'agent' && isRunning(yield* runsAbove.runOf(issue))) {
             return yield* refuse('The agent is working on it: only its owner moves it now.');
           }
           return yield* applyMove(who, issue, board, statusId, before, whoKey(who));
@@ -544,7 +542,7 @@ export class IssuesEditService extends Context.Service<
           yield* issues.log(issue.id, 'unarchived', whoKey(who));
           const after = yield* issues.get(issue.id);
           const role = (yield* boards.status(board.id, after.status))?.role ?? null;
-          if (role === 'ready') yield* above((c) => c.above.moved(c, after, board, role, who));
+          if (role === 'ready') yield* runsAbove.moved(after, board, role, who);
           return yield* issues.get(issue.id);
         }),
       dropAgentsOf: (who, board, email) =>
@@ -553,7 +551,7 @@ export class IssuesEditService extends Context.Service<
           if (!theirs.length) return;
           const by = whoKey(who);
           for (const issue of yield* repo.assignedTo(board.id, theirs)) {
-            yield* above((c) => c.above.stopRun(c, issue, by, `its owner left ${board.name}`));
+            yield* runsAbove.stopRun(issue, by, `its owner left ${board.name}`);
             yield* applyEdit(who, yield* issues.get(issue.id), board, { assignee: null }, by);
           }
         }).pipe(Effect.orDie),
@@ -571,7 +569,7 @@ export class IssuesEditService extends Context.Service<
             yield* issues.log(src, 'related', whoKey(who), type, identifier(board, yield* issues.get(to)));
             yield* issues.log(to, 'related', whoKey(who), INVERSE[type], identifier(board, yield* issues.get(src)));
             const first = yield* issues.get(src);
-            yield* above((c) => c.above.pushLinear(c, board, first));
+            yield* issues.pushLinear(board, first);
           }
           return yield* issues.get(issue.id);
         }),
@@ -601,10 +599,10 @@ export class IssuesEditService extends Context.Service<
           );
           if (gone.linearId) {
             const first = yield* issues.get(gone.issue);
-            yield* above((c) => c.above.pushLinear(c, board, first));
+            yield* issues.pushLinear(board, first);
           }
           const target = gone.to;
-          if (gone.type === 'blocks') yield* above((c) => c.above.unblocked(c, target));
+          if (gone.type === 'blocks') yield* runsAbove.unblocked(target);
           return yield* issues.get(issue.id);
         }),
       addLink: (who, ref, url, title) =>
@@ -618,7 +616,7 @@ export class IssuesEditService extends Context.Service<
           const name = title.trim() || (pr ? `${pr.repo}#${pr.number}` : url);
           yield* repo.addLinkEntry({ id: newId(), issue: issue.id, url, title: name, pr, by: whoKey(who), at: now() });
           yield* issues.log(issue.id, 'linked', whoKey(who), '', name, url);
-          yield* above((c) => c.above.pushLinear(c, board, issue));
+          yield* issues.pushLinear(board, issue);
           return yield* issues.get(issue.id);
         }),
       removeLink: (who, ref, linkId) =>
@@ -629,7 +627,7 @@ export class IssuesEditService extends Context.Service<
           if (link.linearId) yield* repo.saveLinkEntry(link.id, { gone: true });
           else yield* repo.dropLinkEntry(link.id);
           yield* issues.log(issue.id, 'unlinked', whoKey(who), link.title, '', link.url);
-          if (link.linearId) yield* above((c) => c.above.pushLinear(c, board, issue));
+          if (link.linearId) yield* issues.pushLinear(board, issue);
           return yield* issues.get(issue.id);
         }),
       bulk: (who, refs, values) =>
@@ -645,12 +643,10 @@ export class IssuesEditService extends Context.Service<
             }
           }
           // the cluster's new people in first: a rollback must not take the rows it remembers adding
-          yield* outside.sync((c) => {
-            c.people.syncPeople();
-          });
-          const held = heldJobs(jobs);
-          const out = yield* Effect.provideService(tx.atomic(bulkChange(who, picked, values)), HeldJobs, held.jobs);
-          yield* Effect.promise(() => held.send());
+          yield* people.syncPeople();
+          const queued = heldJobs();
+          const out = yield* Effect.provideService(tx.atomic(bulkChange(who, picked, values)), HeldJobs, queued.held);
+          yield* Effect.orDie(queued.send);
           return out;
         }),
       setSubscribed: (who, ref, on) =>
@@ -662,7 +658,7 @@ export class IssuesEditService extends Context.Service<
         }),
       split: (agent, input) =>
         Effect.gen(function* split() {
-          const run = yield* outside.sync((c) => c.runs.reported(input.runId));
+          const run = yield* runsAbove.reported(input.runId);
           const owner = yield* access.ownerOf(agent);
           if (!run || run.agent !== agent || !owner) {
             return yield* new IssueNotFound({ message: `No run ${input.runId} of ${agent}.` });
@@ -710,7 +706,7 @@ export class IssuesEditService extends Context.Service<
             const outcome: MoveOutcome = { issue: identifier(from, issue), moved: false, to: '', why: '' };
             out.push(outcome);
             if (from.id === target.id) outcome.why = `It is on ${target.key} already.`;
-            else if (yield* outside.sync((c) => c.above.isRunning(c.above.runOf(c, issue)))) {
+            else if (isRunning(yield* runsAbove.runOf(issue))) {
               outcome.why = 'Its agent is working on it: stop the run first.';
             } else if (issue.linearId && target.linear.on && (yield* issues.ofLinear(target.id, issue.linearId))) {
               outcome.why = `${target.key} has it already, from Linear.`;
@@ -727,11 +723,11 @@ export class IssuesEditService extends Context.Service<
             if (!outcome.moved) continue;
             const after = yield* issues.byId(issue.id);
             if (!after) continue;
-            if (after.linearSync.state === 'pending') yield* Effect.promise(() => jobs.linearPush(target.id, after.id));
+            if (after.linearSync.state === 'pending') yield* Effect.orDie(jobs.linearPush(target.id, after.id));
             const role = (yield* boards.status(target.id, after.status))?.role ?? null;
-            yield* above((c) => c.above.moved(c, after, target, role, who));
+            yield* runsAbove.moved(after, target, role, who);
           }
-          if (going.length) yield* above((c) => c.above.pickUp(c, target.id));
+          if (going.length) yield* runsAbove.pickUp(target.id);
           return out;
         }),
     } satisfies IssuesEditService['Service'];

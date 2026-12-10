@@ -3,8 +3,8 @@
 // edits and deletes of one's own, reactions, resolved threads and sharing with Linear.
 import { REACTIONS, handlesIn, type Actor } from '@agentlab/core/docket-model';
 import { Context, Effect, Layer } from 'effect';
-import { Docket } from '@/entry/docket/base.ts';
-import { Outside } from '@/entry/docket/outside.ts';
+import { DocketBase } from '@/core/docket-base.ts';
+import { DocketJobs } from '@/core/docket-jobs.ts';
 import { Transaction } from '@/core/transaction.ts';
 import { newId } from '@/core/utils/ids.ts';
 import {
@@ -22,11 +22,16 @@ import {
   IssuesService,
   type IssueForbidden,
   type IssueNotFound,
+  IssuesCompanionsService,
   type IssueRefused,
   type IssueRow,
 } from '@/features/issues/index.ts';
+import { PeopleService } from '@/features/people/index.ts';
 import { CommentForbidden, CommentNotFound, CommentRefused } from './errors.ts';
+import { CommentsMentionsService } from './mentions.service.ts';
+import { CommentsNoticesService } from './notices.service.ts';
 import { CommentsRepository } from './repository.ts';
+import { CommentsRunsService } from './runs.service.ts';
 import type { CommentAuthor } from './schema.ts';
 import { authorKey } from './utils/author.ts';
 import { MAX_ASKED, STEERABLE, grantRefusal, resolveHandle } from './utils/mentions.ts';
@@ -93,8 +98,13 @@ export class CommentsEditService extends Context.Service<
   }
 >()('agentlab/comments/CommentsEditService') {
   static readonly make = Effect.gen(function* make() {
-    const { now, jobs } = yield* Docket;
-    const outside = yield* Outside;
+    const { now } = yield* DocketBase;
+    const jobs = yield* DocketJobs;
+    const people = yield* PeopleService;
+    const companions = yield* IssuesCompanionsService;
+    const runsAbove = yield* CommentsRunsService;
+    const noticesAbove = yield* CommentsNoticesService;
+    const mentionsAbove = yield* CommentsMentionsService;
     const tx = yield* Transaction;
     const repo = yield* CommentsRepository;
     const boards = yield* BoardsService;
@@ -113,9 +123,9 @@ export class CommentsEditService extends Context.Service<
     const resolve = (writer: string, handle: string) =>
       Effect.gen(function* resolve() {
         const mine = yield* access.agentsOf(writer);
-        const companions = mine.length ? yield* outside.sync((c) => c.companions.companionsOf(mine)) : [];
-        const someone = yield* outside.sync((c) => c.people.byHandle(handle));
-        return resolveHandle(handle, { mine, companions, person: someone?.email });
+        const known = mine.length ? companions.companionsOf(mine) : [];
+        const someone = yield* people.byHandle(handle);
+        return resolveHandle(handle, { mine, companions: known, person: someone?.email });
       });
 
     const rootOf = (issue: string, parent: string) =>
@@ -164,19 +174,17 @@ export class CommentsEditService extends Context.Service<
 
     const tellFollowers = (issue: IssueRow, board: BoardRow, row: CommentRow, skip: ReadonlySet<string>) =>
       Effect.gen(function* tellFollowers() {
-        for (const email of yield* outside.sync((c) => c.above.followers(c, issue.id))) {
+        for (const email of yield* noticesAbove.followers(issue.id)) {
           if (skip.has(email) || (row.author.kind === 'person' && row.author.email === email)) continue;
           if (!(yield* access.canRead(readerOf(email), issue))) continue;
-          yield* outside.promise((c) =>
-            c.above.addNotice(c, {
-              person: email,
-              board,
-              issue,
-              kind: 'reply',
-              by: authorKey(row.author),
-              comment: row.id,
-            }),
-          );
+          yield* noticesAbove.tell({
+            person: email,
+            board,
+            issue,
+            kind: 'reply',
+            by: authorKey(row.author),
+            comment: row.id,
+          });
         }
       });
 
@@ -185,22 +193,20 @@ export class CommentsEditService extends Context.Service<
       Effect.gen(function* pushComment() {
         const goes = row.author.kind === 'person' || row.shared;
         if (!goes || !goesToLinear(board, issue)) return;
-        yield* Effect.promise(() => jobs.linearPush(board.id, issue.id));
+        yield* Effect.orDie(jobs.linearPush(board.id, issue.id));
       });
 
     // The agent's owner's plain comment on an issue whose run has a chat at work reaches that chat, like a message in it.
     const steer = (email: string, issue: IssueRow, row: CommentRow) =>
       Effect.gen(function* steer() {
-        const run = yield* outside.sync((c) => c.above.runOf(c, issue));
+        const run = yield* runsAbove.runOf(issue);
         if (!run || !STEERABLE.has(run.stage) || (yield* access.ownerOf(run.agent)) !== email) return;
         const by = `person:${email}`;
-        const request = yield* outside.sync((c) =>
-          c.runs.ask({ run: run.id, kind: 'steer', cause: 'person', by, payload: { comment: row.id } }),
-        );
-        yield* Effect.promise(() =>
+        const request = yield* runsAbove.steer(run.id, by, row.id);
+        yield* Effect.orDie(
           jobs.dispatch({
             call: 'steer',
-            request: request.id,
+            request,
             agent: run.agent,
             issue: issue.id,
             comment: row.id,
@@ -230,15 +236,15 @@ export class CommentsEditService extends Context.Service<
             return { comment: sent, asked: [] };
           }
           const asked: Asked[] = [];
-          const people: string[] = [];
+          const mentioned: string[] = [];
           for (const handle of handlesIn(body)) {
             if (who.kind === 'person') {
               const found = yield* resolve(who.email, handle);
               if (found.asked && asked.length < MAX_ASKED) asked.push(found.asked);
-              if (found.person) people.push(found.person);
+              if (found.person) mentioned.push(found.person);
             } else {
-              const someone = yield* outside.sync((c) => c.people.byHandle(handle));
-              if (someone) people.push(someone.email);
+              const someone = yield* people.byHandle(handle);
+              if (someone) mentioned.push(someone.email);
             }
           }
           for (const a of asked) {
@@ -250,13 +256,11 @@ export class CommentsEditService extends Context.Service<
           const row = yield* insertComment(issue, author, body, parent ?? '', { id });
           const root = row.parent || row.id;
           const told = new Set<string>();
-          for (const email of new Set(people)) {
+          for (const email of new Set(mentioned)) {
             if (who.kind === 'person' && email === who.email) continue;
             if (yield* access.canRead(readerOf(email), issue)) {
               yield* issues.subscribe(issue.id, email);
-              yield* outside.promise((c) =>
-                c.above.addNotice(c, { person: email, board, issue, kind: 'mention', by: author, comment: row.id }),
-              );
+              yield* noticesAbove.tell({ person: email, board, issue, kind: 'mention', by: author, comment: row.id });
               told.add(email);
             } else if (who.kind === 'person' && board.kind === 'team' && !(yield* boards.roleOn(board, email))) {
               yield* boardsEdit.invite(board, email, who.email);
@@ -264,13 +268,13 @@ export class CommentsEditService extends Context.Service<
           }
           if (who.kind === 'person') {
             if (!asked.length && row.parent) {
-              const last = yield* outside.sync((c) => c.mentions.lastAsked(issue.id, root, who.email));
+              const last = yield* mentionsAbove.lastAsked(issue.id, root, who.email);
               if (last && (yield* access.issueLevel(yield* agentWho(last.agent), issue, board))) {
                 asked.push({ agent: last.agent, companion: last.companion, name: last.companion || last.agent });
               }
             }
             for (const a of asked) {
-              yield* outside.services().mentionViews.ask({
+              yield* mentionsAbove.ask({
                 issue,
                 board,
                 comment: row,
@@ -320,7 +324,7 @@ export class CommentsEditService extends Context.Service<
               resolved ? { resolved: now(), resolvedBy: access.whoKey(who) } : { resolved: 0, resolvedBy: '' },
             );
             if (root.linearId && goesToLinear(board, issue)) {
-              yield* Effect.promise(() => jobs.linearPush(board.id, issue.id));
+              yield* Effect.orDie(jobs.linearPush(board.id, issue.id));
             }
           }
           return { row: root, issue };

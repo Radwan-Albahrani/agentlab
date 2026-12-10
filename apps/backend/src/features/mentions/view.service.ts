@@ -1,16 +1,14 @@
-// A companion asked by @mention on an issue, as Docket knows it: the ask that starts it, the agent's reports of how it
-// went (a failed one is told in the thread) and the runs an issue shows. The agent's side of it is service.ts.
+// A companion asked by @mention on an issue, as Docket knows it: the ask that starts it and the runs an issue shows. The
+// agent's reports of how it went are report.service.ts; the agent's side of it is service.ts.
 import { Context, Effect, Layer } from 'effect';
 import { newId } from '@/core/utils/ids.ts';
-import { Docket } from '@/entry/docket/base.ts';
-import { Outside } from '@/entry/docket/outside.ts';
-import { BoardsService, type BoardRow } from '@/features/boards/index.ts';
-import { CommentsEditService, CommentsService, type CommentRow } from '@/features/comments/index.ts';
-import { issueBrief } from '@/entry/docket/legacy/issues.ts';
+import { DocketBase } from '@/core/docket-base.ts';
+import { DocketJobs } from '@/core/docket-jobs.ts';
+import type { BoardRow } from '@/features/boards/index.ts';
+import type { CommentRow } from '@/features/comments/index.ts';
 import { IssuesService, type IssueRow } from '@/features/issues/index.ts';
-import { MentionNotFound } from './errors.ts';
-import type { MentionCall, MentionReport, MentionSummary, MentionViewRow } from './utils/types.ts';
-import { actorOfRun, queuedRun, replyTo, summaryOf } from './utils/view.ts';
+import type { MentionCall, MentionSummary, MentionViewRow } from './utils/types.ts';
+import { queuedRun, summaryOf } from './utils/view.ts';
 import { MentionsViewRepository } from './view.repository.ts';
 
 export class MentionsViewService extends Context.Service<
@@ -26,11 +24,7 @@ export class MentionsViewService extends Context.Service<
       companion: string;
       by: string;
     }) => Effect.Effect<MentionViewRow>;
-    // the agent's report of a mention run it was dispatched
-    readonly report: (agent: string, input: MentionReport) => Effect.Effect<void, MentionNotFound>;
     readonly mentionsOf: (issue: string) => Effect.Effect<MentionSummary[]>;
-    // a mention's call gave up: the run failed, and its asker is told in the thread
-    readonly unreached: (d: MentionCall, why: string) => Effect.Effect<void, MentionNotFound>;
     // the hub tried a failed mention again: it goes back in line
     readonly retrying: (d: MentionCall) => Effect.Effect<void>;
     // the last run a person asked in a thread
@@ -40,55 +34,10 @@ export class MentionsViewService extends Context.Service<
   }
 >()('agentlab/mentions/MentionsViewService') {
   static readonly make = Effect.gen(function* make() {
-    const { now, jobs } = yield* Docket;
-    const outside = yield* Outside;
+    const { now } = yield* DocketBase;
+    const jobs = yield* DocketJobs;
     const repo = yield* MentionsViewRepository;
     const issues = yield* IssuesService;
-    const boards = yield* BoardsService;
-    const comments = yield* CommentsService;
-    const commentsEdit = yield* CommentsEditService;
-    const report = (agent: string, input: MentionReport) =>
-      Effect.gen(function* report() {
-        const run = yield* repo.get(input.mentionId);
-        if (!run || run.agent !== agent) {
-          return yield* new MentionNotFound({ message: `No mention run ${input.mentionId} of ${agent}.` });
-        }
-        if (run.state === 'answered' || run.state === 'failed') return; // a report sent again
-        const issue = yield* issues.byId(run.issue);
-        const board = issue ? yield* boards.byId(issue.board) : undefined;
-        const actor = actorOfRun(agent, run.companion);
-        if (input.state === 'started') {
-          yield* repo.save(run.id, { state: 'started', thread: input.thread ?? '' });
-          return;
-        }
-        const ended = now();
-        if (input.state === 'answered') {
-          const reply = replyTo(run, yield* comments.ofIssue(run.issue));
-          yield* repo.save(run.id, {
-            state: 'answered',
-            ended,
-            reply: reply ?? '',
-            ...(input.thread ? { thread: input.thread } : {}),
-          });
-          if (issue && board) {
-            yield* outside.promise((c) =>
-              c.above.addNotice(c, { person: run.by, board, issue, kind: 'reply', by: actor, comment: reply ?? '' }),
-            );
-          }
-          return;
-        }
-        const why = (input.reason ?? 'the chat ended without an answer').slice(0, 300);
-        yield* repo.save(run.id, { state: 'failed', ended, reason: why });
-        if (issue && board && !issue.archived) {
-          // its text is never empty and it gives no id, so the comment is never refused
-          const said = yield* Effect.orDie(
-            commentsEdit.insertComment(issue, actor, `_I could not answer: ${why}._`, run.root),
-          );
-          yield* outside.promise((c) =>
-            c.above.addNotice(c, { person: run.by, board, issue, kind: 'reply', by: actor, comment: said.id }),
-          );
-        }
-      });
     return {
       ask: (a) =>
         Effect.gen(function* ask() {
@@ -106,9 +55,9 @@ export class MentionsViewService extends Context.Service<
           );
           yield* repo.insert(row);
           yield* issues.log(a.issue.id, 'asked_companion', `person:${a.by}`, '', '', a.companion || a.agent);
-          const brief = yield* outside.sync((c) => issueBrief(c, a.issue, a.board));
+          const brief = yield* issues.brief(a.issue, a.board);
           const byName = yield* issues.actorName({ kind: 'person', email: a.by });
-          yield* Effect.promise(() =>
+          yield* Effect.orDie(
             jobs.dispatch({
               call: 'runMention',
               agent: a.agent,
@@ -124,9 +73,7 @@ export class MentionsViewService extends Context.Service<
           );
           return row;
         }),
-      report,
       mentionsOf: (issue) => Effect.map(repo.ofIssue(issue), (rows) => rows.map(summaryOf)),
-      unreached: (d, why) => report(d.agent, { mentionId: d.input.mentionId, state: 'failed', reason: why }),
       retrying: (d) =>
         Effect.gen(function* retrying() {
           const row = yield* repo.get(d.input.mentionId);

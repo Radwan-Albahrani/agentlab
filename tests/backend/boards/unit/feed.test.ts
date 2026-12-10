@@ -7,10 +7,9 @@ import { Effect } from 'effect';
 import { cpSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildApp } from '#backend/src/entry/docket/app.ts';
-import { openDb } from '#backend/src/entry/docket/db.ts';
-import { comment } from '#backend/src/entry/docket/legacy/comments.ts';
-import { createIssue, saveLink } from '#backend/src/entry/docket/legacy/issues.ts';
+import { openDb } from '#tests/backend/support/docket/database.ts';
+import { comment } from '#tests/backend/support/docket/legacy/comments.ts';
+import { createIssue, saveLink } from '#tests/backend/support/docket/legacy/issues.ts';
 import { issueLinear } from '#backend/src/features/issues/index.ts';
 import { MIGRATIONS } from '#backend/src/core/database.ts';
 import { OMAR, oldBoard, person, teamBoard, world } from '#tests/backend/support/docket/helpers.ts';
@@ -76,14 +75,10 @@ describe("Docket's changes feed", () => {
     const w = world();
     const feed = openFeed(w.ctx.db.$client);
     try {
-      const deps = {
-        trust: () => ({ key: undefined, publishedOwner: '', allowNone: false }),
-        linear: { secrets: '', api: () => ({}) as never },
-        files: {} as never, // no file is read
-      };
-      const hub = buildApp(w.ctx, deps, undefined, { api: feed, allowed: () => true });
-      const someone = buildApp(w.ctx, deps, undefined, { api: feed, allowed: () => false });
-      const published = buildApp(w.ctx, deps);
+      const deps = { trust: () => ({ key: undefined, publishedOwner: '', allowNone: false }) };
+      const hub = w.app(deps, undefined, { api: feed, allowed: () => true });
+      const someone = w.app(deps, undefined, { api: feed, allowed: () => false });
+      const published = w.app(deps);
       await teamBoard(w);
       const read = await hub.inject({ method: 'GET', url: `${CHANGES_PATH}?after=0` });
       expect(read.statusCode).toBe(200);

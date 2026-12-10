@@ -5,7 +5,7 @@ import { Effect } from 'effect';
 import { cpSync, existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openDb } from '#backend/src/entry/docket/db.ts';
+import { openDb } from '#tests/backend/support/docket/database.ts';
 import { DEFAULT_PIPELINE, BoardsRepository, boards, labels } from '#backend/src/features/boards/index.ts';
 import { comments } from '#backend/src/features/comments/index.ts';
 import { notices } from '#backend/src/features/inbox/index.ts';

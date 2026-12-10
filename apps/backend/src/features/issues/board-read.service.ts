@@ -4,8 +4,8 @@ import type { Board, Counts, IssueCard } from '@agentlab/core/docket';
 import { ESTIMATES, REACTIONS, type Tool } from '@agentlab/core/docket-model';
 import { repoFolder } from '@agentlab/core/docket-repo';
 import { Context, Effect, Layer } from 'effect';
-import { Docket } from '@/entry/docket/base.ts';
-import { Outside } from '@/entry/docket/outside.ts';
+import { DocketBase } from '@/core/docket-base.ts';
+import { DocketJobs } from '@/core/docket-jobs.ts';
 import {
   BoardsAccessService,
   BoardsService,
@@ -15,7 +15,10 @@ import {
   type PersonWho,
 } from '@/features/boards/index.ts';
 import type { CompanionViewApi } from '@/features/companions/index.ts';
+import { IssuesCompanionsService } from './companions.service.ts';
+import { PeopleService } from '@/features/people/index.ts';
 import { IssuesReadService } from './read.service.ts';
+import { IssuesRunsService } from './runs.service.ts';
 import { IssuesService } from './service.ts';
 import {
   CLOSED_DAYS,
@@ -77,10 +80,12 @@ export class IssuesBoardReadService extends Context.Service<
     }>;
   }
 >()('agentlab/issues/IssuesBoardReadService') {
-  // not in the base expression: the Ctx the services reach each other through names this class
   static readonly make = Effect.gen(function* make() {
-    const { now, jobs } = yield* Docket;
-    const outside = yield* Outside;
+    const { now } = yield* DocketBase;
+    const jobs = yield* DocketJobs;
+    const people = yield* PeopleService;
+    const companions = yield* IssuesCompanionsService;
+    const runsAbove = yield* IssuesRunsService;
     const issues = yield* IssuesService;
     const reads = yield* IssuesReadService;
     const boards = yield* BoardsService;
@@ -89,7 +94,7 @@ export class IssuesBoardReadService extends Context.Service<
     const counts = (board: BoardRow) =>
       Effect.gen(function* counts() {
         const live = yield* issues.live(board.id);
-        const runs = yield* outside.sync((c) => c.above.runsOf(c, live));
+        const runs = yield* runsAbove.runsOf(live);
         return countsOf(yield* boards.statuses(board.id), live, runs);
       });
 
@@ -97,19 +102,18 @@ export class IssuesBoardReadService extends Context.Service<
       Effect.gen(function* memberList() {
         const rows =
           board.kind === 'private' ? [{ email: board.owner, role: 'owner' as const }] : yield* boards.members(board.id);
-        const people = yield* outside.sync((c) =>
-          rows.map((m) => {
-            const p = c.people.person(m.email);
-            return { email: m.email, handle: p?.handle ?? '', name: p?.name ?? m.email, role: m.role };
-          }),
-        );
-        return people.sort((a, b) => a.name.localeCompare(b.name));
+        const team = [];
+        for (const m of rows) {
+          const p = yield* people.person(m.email);
+          team.push({ email: m.email, handle: p?.handle ?? '', name: p?.name ?? m.email, role: m.role });
+        }
+        return team.sort((a, b) => a.name.localeCompare(b.name));
       });
 
     // The calls about these issues that wait on another try or ran out of them, newest first.
     const troubles = (ids: Set<string>) =>
-      Effect.promise(async (): Promise<Board['jobs']> => {
-        const found = [...(await jobs.list('retrying')), ...(await jobs.list('failed'))];
+      Effect.gen(function* troubles(): Effect.fn.Return<Board['jobs']> {
+        const found = [...(yield* Effect.orDie(jobs.list('retrying'))), ...(yield* Effect.orDie(jobs.list('failed')))];
         return found
           .filter((j) => ids.has(j.issue))
           .sort((a, b) => b.view.createdAt - a.view.createdAt)
@@ -123,7 +127,7 @@ export class IssuesBoardReadService extends Context.Service<
           out.push({ assignee: { kind: 'person', email: m.email }, name: m.name, handle: m.handle, owner: m.email });
           for (const agent of yield* access.agentsOf(m.email)) {
             out.push({ assignee: { kind: 'agent', agent }, name: agent, handle: agent, owner: m.email });
-            for (const c of yield* outside.sync((o) => o.companions.companionsOf([agent]))) {
+            for (const c of companions.companionsOf([agent])) {
               out.push({
                 assignee: { kind: 'agent', agent, companion: c.handle },
                 name: `${c.name} (${agent})`,
@@ -136,11 +140,27 @@ export class IssuesBoardReadService extends Context.Service<
         return out;
       });
 
+    // the cluster's people who are not yet on the team
+    const others = (team: { email: string }[]) =>
+      Effect.gen(function* others() {
+        const out = [];
+        for (const email of (yield* people.emailsOf()).filter((e) => !team.some((m) => m.email === e))) {
+          const p = yield* people.person(email);
+          out.push({ email, handle: p?.handle ?? '', name: p?.name ?? email });
+        }
+        return out;
+      });
+
+    const invited = (invites: { email: string; by: string; at: number }[]) =>
+      Effect.gen(function* invited() {
+        const out = [];
+        for (const i of invites) out.push({ email: i.email, by: yield* people.displayName(i.by), at: i.at });
+        return out;
+      });
+
     const board = (who: PersonWho, ref: string) =>
       Effect.gen(function* board() {
-        yield* outside.sync((c) => {
-          c.people.syncPeople();
-        });
+        yield* people.syncPeople();
         const found = yield* access.boardFor(who, ref, 'viewer');
         const role = (yield* boards.roleOn(found, who.email)) ?? 'viewer';
         const all = yield* boards.statuses(found.id);
@@ -152,11 +172,11 @@ export class IssuesBoardReadService extends Context.Service<
         const got = yield* reads.lookups(list);
         const team = yield* memberList(found);
         const mine = yield* access.agentsOf(who.email);
-        const me = yield* outside.sync((c) => c.people.person(who.email));
+        const me = yield* people.person(who.email);
         const visibleGrants = (yield* boards.grants(found.id))
           .filter((g) => role === 'owner' || g.by === who.email)
           .map((g) => ({ agent: g.agent, owner: g.by, level: g.level }));
-        const repos = role === 'owner' ? yield* outside.sync((c) => c.companions.reposOf(mine)) : []; // for its Repository setting
+        const repos = role === 'owner' ? companions.reposOf(mine) : []; // for its Repository setting
         const invites = role === 'owner' ? yield* boards.invites(found.id) : [];
         const cards: IssueCard[] = [];
         for (const i of list) cards.push(yield* reads.card(i, found, who.email, got));
@@ -199,24 +219,11 @@ export class IssuesBoardReadService extends Context.Service<
             layout: v.layout,
           })),
           members: team,
-          people:
-            role === 'owner' && found.kind === 'team'
-              ? yield* outside.sync((c) =>
-                  c.people
-                    .emailsOf()
-                    .filter((email) => !team.some((m) => m.email === email))
-                    .map((email) => {
-                      const p = c.people.person(email);
-                      return { email, handle: p?.handle ?? '', name: p?.name ?? email };
-                    }),
-                )
-              : [],
-          invites: yield* outside.sync((c) =>
-            invites.map((i) => ({ email: i.email, by: c.people.displayName(i.by), at: i.at })),
-          ),
+          people: role === 'owner' && found.kind === 'team' ? yield* others(team) : [],
+          invites: yield* invited(invites),
           grants: visibleGrants,
           assignable: yield* assignable(team),
-          companions: yield* outside.sync((c) => c.companions.companionsOf(mine)),
+          companions: companions.companionsOf(mine),
           issues: cards,
           closed: { since, older, next: older ? `${since}:` : '' },
           jobs: yield* troubles(new Set(list.map((i) => i.id))),
@@ -233,10 +240,8 @@ export class IssuesBoardReadService extends Context.Service<
     return {
       boards: (who) =>
         Effect.gen(function* boardsOf() {
-          yield* outside.sync((c) => {
-            c.people.syncPeople();
-          });
-          const me = yield* outside.sync((c) => c.people.person(who.email));
+          yield* people.syncPeople();
+          const me = yield* people.person(who.email);
           const lines: BoardLine[] = [];
           for (const { board: b, role } of yield* boards.boardsOf(who.email)) {
             lines.push({
@@ -257,9 +262,7 @@ export class IssuesBoardReadService extends Context.Service<
               id: b.id,
               kind: b.kind,
               label:
-                b.kind === 'private'
-                  ? `${yield* outside.sync((c) => c.people.displayName(b.owner))}’s private board`
-                  : `${b.key} ${b.name}`,
+                b.kind === 'private' ? `${yield* people.displayName(b.owner)}’s private board` : `${b.key} ${b.name}`,
               counts: yield* counts(b),
             });
           }
@@ -302,11 +305,7 @@ export class IssuesBoardReadService extends Context.Service<
       tools: (who, catalogue) =>
         Effect.gen(function* tools() {
           const mine = yield* access.agentsOf(who.email);
-          return yield* outside.sync((c) => ({
-            tools: catalogue,
-            agents: c.companions.agentSets(mine),
-            companions: c.companions.companionsOf(mine),
-          }));
+          return { tools: catalogue, agents: companions.agentSets(mine), companions: companions.companionsOf(mine) };
         }),
     } satisfies IssuesBoardReadService['Service'];
   });

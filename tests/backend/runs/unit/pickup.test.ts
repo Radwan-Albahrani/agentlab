@@ -1,7 +1,7 @@
 // Agents never start a closed issue or one an open issue blocks (it waits, "Waiting on ENG-2", and goes on when the
 // blocker closes); and a board's auto pickup hands its Ready issues that nobody else has to its default agent.
 import { describe, expect, test } from 'bun:test';
-import { setPipeline } from '#backend/src/entry/docket/legacy/boards.ts';
+import { setPipeline } from '#tests/backend/support/docket/legacy/boards.ts';
 import {
   card,
   createIssue,
@@ -10,8 +10,8 @@ import {
   moveIssue,
   relate,
   saveLink,
-} from '#backend/src/entry/docket/legacy/issues.ts';
-import { pickUp, report, runOf, start, stop } from '#backend/src/features/runs/index.ts';
+} from '#tests/backend/support/docket/legacy/issues.ts';
+import { pickUp, report, runOf, start, stop } from '#tests/backend/support/docket/runs.ts';
 import { OMAR, SARA, person, refused, teamBoard, world } from '#tests/backend/support/docket/helpers.ts';
 
 const SARAS = { kind: 'agent', agent: 'sara' } as const;

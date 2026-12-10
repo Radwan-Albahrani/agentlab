@@ -1,8 +1,8 @@
 // A board as the Linear sync works with it: read afresh, its settings kept, the key's Linear user and the Linear
 // people that are on the board.
 import { Context, Effect, Layer } from 'effect';
-import { Outside } from '@/entry/docket/outside.ts';
 import { BoardsService, type BoardRow, type LinearPerson } from '@/features/boards/index.ts';
+import { PeopleService } from '@/features/people/index.ts';
 import { LinearNotFound, LinearRefused, type LinearUnreachable } from './errors.ts';
 import { LinearClient } from './linear.client.ts';
 import { LinearKeysService } from './keys.service.ts';
@@ -36,7 +36,7 @@ export class LinearBoardService extends Context.Service<LinearBoardService, Line
     const boards = yield* BoardsService;
     const keys = yield* LinearKeysService;
     const client = yield* LinearClient;
-    const outside = yield* Outside;
+    const people = yield* PeopleService;
     const fresh = (id: string) =>
       Effect.flatMap(boards.byId(id), (board) =>
         board ? Effect.succeed(board) : Effect.fail(new LinearNotFound({ message: 'No such board.' })),
@@ -67,7 +67,7 @@ export class LinearBoardService extends Context.Service<LinearBoardService, Line
       authorOf: (board, me, name, email) =>
         Effect.gen(function* linearAuthor() {
           const member = yield* memberOf(board, me, '', email);
-          const someone = member ?? (email ? yield* outside.sync((c) => c.people.person(email)?.email) : undefined);
+          const someone = member ?? (email ? (yield* people.person(email))?.email : undefined);
           return authorFrom(someone, name, email);
         }),
     } satisfies LinearBoardService['Service'];

@@ -2,7 +2,7 @@
 // Docket pushed, which echo detection reads.
 import { describe, expect, test } from 'bun:test';
 import { moveSync } from '#backend/src/features/linear/machine.ts';
-import { goAsync } from '#backend/src/entry/docket/legacy/run.ts';
+import { goAsync } from '#tests/backend/support/docket/legacy/run.ts';
 import { linearPushes } from '#backend/src/features/issues/index.ts';
 import { SARA, person, teamBoard, world } from '#tests/backend/support/docket/helpers.ts';
 import { storeOf } from '#tests/backend/support/docket/linear-fake.ts';

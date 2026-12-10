@@ -3,8 +3,8 @@
 import type { Assignee } from '@agentlab/core/docket-model';
 import { Context, Effect, Layer } from 'effect';
 import { newId } from '@/core/utils/ids.ts';
-import { Docket } from '@/entry/docket/base.ts';
-import { Outside } from '@/entry/docket/outside.ts';
+import { DocketBase } from '@/core/docket-base.ts';
+import { isRunning } from '@/core/utils/docket-runs.ts';
 import {
   BoardsAccessService,
   BoardsService,
@@ -12,7 +12,7 @@ import {
   type LinearPerson,
   type PersonWho,
 } from '@/features/boards/index.ts';
-import { IssuesEditService, IssuesService, type IssueRow } from '@/features/issues/index.ts';
+import { IssuesEditService, IssuesRunsService, IssuesService, type IssueRow } from '@/features/issues/index.ts';
 import { LinearBoardService } from './board.service.ts';
 import { LinearCommentsService } from './comments.service.ts';
 import { LinearLedgerService } from './ledger.service.ts';
@@ -39,8 +39,8 @@ export class LinearTakeService extends Context.Service<LinearTakeService, Linear
   'agentlab/linear/LinearTakeService',
 ) {
   static readonly make = Effect.gen(function* make() {
-    const { now } = yield* Docket;
-    const outside = yield* Outside;
+    const { now } = yield* DocketBase;
+    const runs = yield* IssuesRunsService;
     const boards = yield* BoardsService;
     const access = yield* BoardsAccessService;
     const issues = yield* IssuesService;
@@ -49,7 +49,7 @@ export class LinearTakeService extends Context.Service<LinearTakeService, Linear
     const linear = yield* LinearBoardService;
     const comments = yield* LinearCommentsService;
 
-    const running = (issue: IssueRow) => outside.sync((c) => c.above.isRunning(c.above.runOf(c, issue)));
+    const running = (issue: IssueRow) => Effect.map(runs.runOf(issue), isRunning);
 
     // The board's project for Linear's: the one that follows it, else one of its name (it follows it from now), else new.
     const projectFor = (board: BoardRow, remote: { id: string; name: string } | null) =>
@@ -90,7 +90,7 @@ export class LinearTakeService extends Context.Service<LinearTakeService, Linear
             ours,
             'Linear moved it on its own while its run works; it stays',
           );
-          yield* outside.promise((c) => c.above.pushLinear(c, board, issue));
+          yield* issues.pushLinear(board, issue);
           return (yield* issues.byId(issue.id)) ?? issue;
         }
         const who: PersonWho = { kind: 'person', email: email ?? board.owner, admin: false };
@@ -130,7 +130,7 @@ export class LinearTakeService extends Context.Service<LinearTakeService, Linear
         if ((yield* running(issue)) || issue.start) {
           const after = yield* issues.byId(issue.id);
           const by: PersonWho = { kind: 'person', email: keyOwner(board), admin: false };
-          if (after) yield* outside.promise((c) => c.above.assigned(c, issue, after, board, by, 'linear'));
+          if (after) yield* runs.assigned(issue, after, board, by, 'linear');
         }
       });
 
@@ -221,7 +221,7 @@ export class LinearTakeService extends Context.Service<LinearTakeService, Linear
             yield* issues.save(issue.id, { archived: true });
             yield* issues.log(issue.id, 'archived', 'linear');
             const archivedIssue = issue;
-            yield* outside.promise((c) => c.above.archived(c, archivedIssue, who));
+            yield* runs.archived(archivedIssue, who);
             issue = { ...issue, archived: true };
           }
         }
@@ -277,10 +277,9 @@ export class LinearTakeService extends Context.Service<LinearTakeService, Linear
           for (const a of add) yield* issues.addRelation({ id: newId(), ...a });
           for (const x of drop) {
             yield* issues.dropRelation(x.id);
-            if (x.type === 'blocks' && x.to) yield* outside.promise((c) => c.above.unblocked(c, x.to));
+            if (x.type === 'blocks' && x.to) yield* runs.unblocked(x.to);
           }
-          if (rows.some((x) => x.type === 'blocks' && x.to === issue.id))
-            yield* outside.promise((c) => c.above.unblocked(c, issue.id));
+          if (rows.some((x) => x.type === 'blocks' && x.to === issue.id)) yield* runs.unblocked(issue.id);
         }),
     } satisfies LinearTakeService['Service'];
   });

@@ -1,11 +1,10 @@
 // The notices service as the tests call it: each call run at once, over the Ctx a test world made.
 import { Effect } from 'effect';
-import type { Ctx } from '#backend/src/entry/docket/ctx.ts';
+import type { Ctx } from './ctx.ts';
 
 export const docketInbox = (ctx: Ctx, email: string, limit?: number) =>
-  Effect.runSync(ctx.services.inboxNotices.docketInbox(ctx, email, limit));
-export const docketNeeds = (ctx: Ctx, email: string) =>
-  Effect.runPromise(ctx.services.inboxNotices.docketNeeds(ctx, email));
+  Effect.runSync(ctx.services.inboxNotices.docketInbox(email, limit));
+export const docketNeeds = (ctx: Ctx, email: string) => Effect.runPromise(ctx.services.inboxNotices.docketNeeds(email));
 export const markNotice = (ctx: Ctx, email: string, id: number, read: boolean) =>
   Effect.runSync(ctx.services.inboxNotices.markNotice(email, id, read));
 export const dismissNotice = (ctx: Ctx, email: string, id: number) =>

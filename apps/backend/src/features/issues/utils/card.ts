@@ -3,7 +3,7 @@
 import type { IssueCard } from '@agentlab/core/docket';
 import { RUNNING, actorKey } from '@agentlab/core/docket-model';
 import type { BoardRow, StatusOf } from '@/features/boards/index.ts';
-import type { RunRow } from '@/features/runs/index.ts';
+import type { RunRow } from '@/core/utils/docket-runs.ts';
 import { identifier } from './identifier.ts';
 import type { IssueRow, LinkRow } from './types.ts';
 

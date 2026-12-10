@@ -2,7 +2,7 @@
 // dialled, then both sides call each other over the one socket; a wrong key or a wrong agent is refused, a lost link
 // backs off, and a call with no live link fails as unreachable (status 0), so its job tries again.
 import { afterEach, describe, expect, test } from 'bun:test';
-import { Effect } from 'effect';
+import { Context, Effect } from 'effect';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,10 +11,14 @@ import { KEY_HEADER, LINK_PATH, REFUSED, toAgent, toDocket } from '@agentlab/cor
 import { peer, type Channel, type Handlers } from '@agentlab/platform/rpc/link';
 import type { Server, ServerWebSocket } from 'bun';
 import { createActor } from 'xstate';
-import { AgentUnreachable, backoffMs, linkMachine, type LinksApi } from '#backend/src/features/agent-link/index.ts';
-import { callAgent } from '#backend/src/entry/docket/app.ts';
-import type { DispatchData } from '#backend/src/entry/docket/defs.ts';
-import { linksOf, mcpOf } from '#backend/src/entry/docket/services.ts';
+import {
+  AgentLinkService,
+  AgentUnreachable,
+  backoffMs,
+  linkMachine,
+  type LinksApi,
+} from '#backend/src/features/agent-link/index.ts';
+import type { DispatchData } from '#backend/src/core/utils/docket-jobs.ts';
 import { world } from '#tests/backend/support/docket/helpers.ts';
 
 interface Socket {
@@ -111,17 +115,17 @@ async function until(ok: () => boolean, ms = 5000): Promise<void> {
 const clientOf = (links: LinksApi, agent: string) => Effect.runPromise(links.clientOf(agent));
 
 function linked(keys: Record<string, string>, agents: Record<string, FakeAgent>) {
-  const w = world();
   const secrets = mkdtempSync(join(tmpdir(), 'docket-links-'));
   mkdirSync(join(secrets, 'links'));
   for (const [agent, key] of Object.entries(keys)) writeFileSync(join(secrets, 'links', `${agent}.key`), `${key}\n`);
   const live: string[] = [];
-  const links = linksOf(w.ctx, mcpOf(w.ctx), {
+  const w = world(undefined, undefined, {
     secrets,
     url: (a) => agents[a.id]?.url ?? 'ws://127.0.0.1:9/none',
     onLive: (agent) => live.push(agent),
     timeoutMs: 5000,
   });
+  const links = Context.get(w.services, AgentLinkService);
   open.links.push(links);
   open.agents.push(...Object.values(agents));
   links.sync(w.ctx.cluster());
@@ -177,7 +181,9 @@ describe('the link', () => {
     expect(await Effect.runPromise(Effect.flip(links.clientOf('sara')))).toBeInstanceOf(AgentUnreachable);
     // a job's call to it fails with status 0, which its job tries again
     const call = { call: 'stopRun', agent: 'sara', input: { runId: 'r1', by: 'person:sara@example.com' } };
-    const error: unknown = await callAgent(w.ctx, links, call as unknown as DispatchData).catch((e: unknown) => e);
+    const error: unknown = await Effect.runPromise(
+      Effect.flip(w.ctx.services.agentLinkCalls.send(call as unknown as DispatchData)),
+    );
     expect(error).toBeInstanceOf(CallError);
     expect((error as CallError).status).toBe(0);
   });

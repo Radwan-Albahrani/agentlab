@@ -1,12 +1,12 @@
 // The issues as the rest of the service reads them: one by its id or identifier, what it holds (links, relations,
 // followers, history), how it is named and numbered and where it sits in its status, and what Linear's sync keeps of
 // it. Who may do what with it is the board's (boards' access service); its changes are edit.service.ts.
-import { actorKey, identifierOf, type Actor, type MoveCause } from '@agentlab/core/docket-model';
+import { actorKey, identifierOf, isClosedType, type Actor, type MoveCause } from '@agentlab/core/docket-model';
 import { hubUrls } from '@agentlab/platform/cluster';
 import type { SQL } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
-import { Docket } from '@/entry/docket/base.ts';
-import { Outside } from '@/entry/docket/outside.ts';
+import { DocketBase } from '@/core/docket-base.ts';
+import { DocketJobs } from '@/core/docket-jobs.ts';
 import {
   BoardsAccessService,
   BoardsService,
@@ -16,6 +16,8 @@ import {
   type StatusRow,
   type Who,
 } from '@/features/boards/index.ts';
+import { IssuesCompanionsService } from './companions.service.ts';
+import { PeopleService } from '@/features/people/index.ts';
 import type { LinearRef } from './schema.ts';
 import { IssueNotFound } from './errors.ts';
 import {
@@ -150,6 +152,8 @@ export class IssuesService extends Context.Service<
     readonly saveLink: (issue: string, patch: Partial<IssueLink>) => Effect.Effect<void>;
     // something changed here that Linear lacks: the issue is pending, and the push that reads it settles it
     readonly markPending: (issue: string) => Effect.Effect<void>;
+    // a synced board's issue changed here: it goes to Linear as its own job
+    readonly pushLinear: (board: BoardRow, issue: IssueRow) => Effect.Effect<void>;
     readonly revisionOf: (issue: string) => Effect.Effect<number>;
     readonly recordPush: (issue: string, field: string, push: Push) => Effect.Effect<void>;
     readonly lastPush: (issue: string, field: string) => Effect.Effect<Push | undefined>;
@@ -159,10 +163,11 @@ export class IssuesService extends Context.Service<
     readonly brief: (issue: IssueRow, board: BoardRow) => Effect.Effect<Brief>;
   }
 >()('agentlab/issues/IssuesService') {
-  // not in the base expression: the Ctx the services reach each other through names this class
   static readonly make = Effect.gen(function* make() {
-    const { now, cluster } = yield* Docket;
-    const outside = yield* Outside;
+    const { now, cluster } = yield* DocketBase;
+    const jobs = yield* DocketJobs;
+    const people = yield* PeopleService;
+    const companions = yield* IssuesCompanionsService;
     const repo = yield* IssuesRepository;
     const boards = yield* BoardsService;
     const access = yield* BoardsAccessService;
@@ -186,13 +191,11 @@ export class IssuesService extends Context.Service<
     const nameOf = (key: string) =>
       Effect.gen(function* nameOf() {
         const { kind, rest } = splitKey(key);
-        if (kind === 'person') return yield* outside.sync((c) => c.people.person(rest)?.name ?? rest);
+        if (kind === 'person') return (yield* people.person(rest))?.name ?? rest;
         if (kind === 'agent') {
           const [agent = '', companion] = rest.split('/');
           if (!companion) return agent;
-          return yield* outside.sync(
-            (c) => c.companions.companionsOf([agent]).find((h) => h.handle === companion)?.name ?? companion,
-          );
+          return companions.companionsOf([agent]).find((h) => h.handle === companion)?.name ?? companion;
         }
         if (kind === 'linear') return rest; // someone in Linear, by name (or email)
         return key === 'linear' ? 'Linear' : key;
@@ -203,12 +206,13 @@ export class IssuesService extends Context.Service<
         const other = id ? yield* repo.byId(id) : undefined;
         if (other) {
           const board = yield* boards.byId(other.board);
+          const status = yield* boards.status(other.board, other.status);
           return {
             issue: other.id,
             identifier: board ? identifier(board, other) : other.id,
             title: other.title,
-            state: (yield* boards.status(other.board, other.status))?.name ?? '',
-            closed: yield* outside.sync((c) => c.above.closed(c, other)),
+            state: status?.name ?? '',
+            closed: isClosedType(status?.type),
             url: other.linearUrl,
           };
         }
@@ -221,6 +225,8 @@ export class IssuesService extends Context.Service<
           url: ref?.url ?? '',
         };
       });
+
+    const markPending = (issue: string) => repo.saveLink(issue, { linearSync: { state: 'pending', note: '' } });
 
     const duplicatesOf = (ids: string[]) =>
       Effect.gen(function* duplicatesOf() {
@@ -417,7 +423,13 @@ export class IssuesService extends Context.Service<
       linkedIds: repo.linkedIds,
       unlinked: repo.unlinked,
       saveLink: repo.saveLink,
-      markPending: (issue) => repo.saveLink(issue, { linearSync: { state: 'pending', note: '' } }),
+      markPending,
+      pushLinear: (board, issue) =>
+        Effect.gen(function* pushLinear() {
+          if (!board.linear.on || !board.linear.team) return;
+          yield* markPending(issue.id);
+          yield* Effect.orDie(jobs.linearPush(board.id, issue.id));
+        }),
       revisionOf: repo.revisionOf,
       recordPush: repo.recordPush,
       lastPush: repo.lastPush,

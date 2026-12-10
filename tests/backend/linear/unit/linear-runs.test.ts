@@ -3,10 +3,10 @@
 import { describe, expect, test } from 'bun:test';
 import type { Stage } from '@agentlab/core/docket-model';
 import { eq } from 'drizzle-orm';
-import { setPipeline } from '#backend/src/entry/docket/legacy/boards.ts';
-import { createIssue, historyOf, moveIssue } from '#backend/src/entry/docket/legacy/issues.ts';
+import { setPipeline } from '#tests/backend/support/docket/legacy/boards.ts';
+import { createIssue, historyOf, moveIssue } from '#tests/backend/support/docket/legacy/issues.ts';
 import { history } from '#backend/src/features/issues/index.ts';
-import { decide, report, runOf } from '#backend/src/features/runs/index.ts';
+import { decide, report, runOf } from '#tests/backend/support/docket/runs.ts';
 import { OMAR, SARA, person } from '#tests/backend/support/docket/helpers.ts';
 import {
   OMAR_L,

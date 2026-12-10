@@ -1,5 +1,4 @@
-// What the features' services are built on: the database, the clock (ms), the cluster and the log. A target adds what
-// only it has (Docket: its queue's jobs).
+// What the features' services are built on: the database, the clock (ms), the cluster and the log.
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import type { Logger } from '@agentlab/platform/log';
 import { Context, Layer } from 'effect';

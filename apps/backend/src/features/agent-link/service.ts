@@ -2,7 +2,7 @@
 // live link's client; with none, they fail as unreachable and their job tries again.
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import { Context, Effect, Layer } from 'effect';
-import { DocketCtx } from '@/entry/docket/ctx.ts';
+import { DocketBase } from '@/core/docket-base.ts';
 import { AgentLinkController } from './controller.ts';
 import { AgentUnreachable } from './errors.ts';
 import { AgentLinkDialClient, type AgentClient, type Dial, type LinkDeps } from './link.client.ts';
@@ -21,12 +21,12 @@ export class AgentLinkService extends Context.Service<AgentLinkService, LinksApi
   'agentlab/agent-link/AgentLinkService',
   {
     make: Effect.gen(function* make() {
-      const ctx = yield* DocketCtx;
+      const { log } = yield* DocketBase;
       const opts = yield* AgentLinkOptions;
       const dialing = yield* AgentLinkDialClient;
       const controller = yield* AgentLinkController;
       const dialers = new Map<string, Dial>();
-      const deps: LinkDeps = { ctx, opts, serve: controller.handlers };
+      const deps: LinkDeps = { log, opts, serve: controller.handlers };
       return {
         sync: (cluster) => {
           const want = new Map(cluster.agents.map((a) => [a.id, a]));
