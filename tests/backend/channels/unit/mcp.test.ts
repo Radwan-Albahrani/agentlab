@@ -9,12 +9,13 @@ import { ChannelsMcp, ChannelTools, fileAsk, type Ask } from '#backend/src/featu
 import { botMade } from '#backend/src/features/companions/utils/records.ts';
 import { newChannelId } from '#backend/src/features/channels/utils/setup.ts';
 import * as companions from '#backend/src/features/companions/utils/records.ts';
-import { Effect } from 'effect';
+import { Effect, Layer } from 'effect';
+import { AgentCtx } from '#backend/src/entry/accounts/ctx.ts';
 import Fastify from 'fastify';
 import { chats } from '#tests/support/accounts/tables.ts';
 import { ChatsService } from '#backend/src/features/chats/index.ts';
 import { agentLinkOf } from '#backend/src/entry/accounts/layers.ts';
-import { ensureKey, RelayController } from '#backend/src/features/docket-mcp/index.ts';
+import { DocketMcpController, DocketMcpRegisterService } from '#backend/src/features/docket-mcp/index.ts';
 import { Database, MIGRATIONS, openDatabase } from '#backend/src/core/database.ts';
 import { testCtx, type TestCtx } from '#tests/support/accounts/agent.ts';
 
@@ -345,15 +346,28 @@ test("only the agent's own chats get the channels tools, with this agent's key",
   const owners = Effect.runSync(
     ChatsService.pipe(Effect.provide(ChatsService.layer), Effect.provide(Database.layer(runs.db))),
   );
-  const key = ensureKey(ctx);
   const host = new FakeHost();
   const app = Fastify();
-  new RelayController(
-    ctx,
-    owners,
-    agentLinkOf(ctx, () => Promise.resolve()),
-    new ChannelsMcp(new ChannelTools(host.ask)),
-  ).register(app);
+  const key = Effect.runSync(
+    Effect.gen(function* setupRelay() {
+      const registered = yield* DocketMcpRegisterService;
+      const controller = yield* DocketMcpController;
+      const made = yield* registered.ensureKey;
+      yield* controller.register(
+        app,
+        owners,
+        agentLinkOf(ctx, () => Promise.resolve()),
+        new ChannelsMcp(new ChannelTools(host.ask)),
+      );
+      return made;
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(DocketMcpRegisterService.layer, DocketMcpController.layer).pipe(
+          Layer.provide(Layer.succeed(AgentCtx, ctx)),
+        ),
+      ),
+    ),
+  );
   const call = (thread: string, auth = key) =>
     app.inject({
       method: 'POST',

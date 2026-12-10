@@ -5,9 +5,8 @@ import { McpServer, type RegisteredTool } from '@modelcontextprotocol/sdk/server
 import { DocketError, type Ctx } from '@/entry/docket/ctx.ts';
 import { SessionTransport } from '@/core/mcp-transport.ts';
 import type { AgentWho } from '@/features/boards/index.ts';
-import { DEFS } from '@/features/docket-mcp/mcp.ts';
 import { INSTRUCTIONS } from './instructions.ts';
-import { granted, writes } from './tool.ts';
+import { finished, granted, writes, type Def } from './tool.ts';
 
 export interface Session {
   transport: SessionTransport;
@@ -22,10 +21,10 @@ const unanswered = (): never => {
   throw new DocketError('Docket did not answer in time.', 504);
 };
 
-export async function openSession(ctx: Ctx, who: AgentWho): Promise<Session> {
+export async function openSession(ctx: Ctx, who: AgentWho, defs: Record<string, Def>): Promise<Session> {
   const server = new McpServer({ name: 'docket', version: '2' }, { instructions: INSTRUCTIONS });
   const tools = new Map<string, RegisteredTool>();
-  for (const [name, def] of Object.entries(DEFS)) {
+  for (const [name, def] of Object.entries(defs)) {
     const registered = server.registerTool(
       name,
       {
@@ -49,7 +48,7 @@ export async function openSession(ctx: Ctx, who: AgentWho): Promise<Session> {
           };
         }
         try {
-          return { content: [{ type: 'text' as const, text: text(await def.run(ctx, who, args, grants)) }] };
+          return { content: [{ type: 'text' as const, text: text(await finished(def.run(ctx, who, args, grants))) }] };
         } catch (error) {
           if (!(error instanceof DocketError)) ctx.log.error(`docket tool ${name} failed:`, error);
           const message = error instanceof DocketError ? error.message : 'That did not work.';
@@ -65,9 +64,9 @@ export async function openSession(ctx: Ctx, who: AgentWho): Promise<Session> {
 }
 
 // The session's tools as the chat's grants list them now.
-export function listFor(session: Session, grants: ReadonlySet<Tool>): void {
+export function listFor(session: Session, grants: ReadonlySet<Tool>, defs: Record<string, Def>): void {
   for (const [name, tool] of session.tools) {
-    const on = DEFS[name] !== undefined && granted(DEFS[name], grants);
+    const on = defs[name] !== undefined && granted(defs[name], grants);
     if (on && !tool.enabled) tool.enable();
     if (!on && tool.enabled) tool.disable();
   }

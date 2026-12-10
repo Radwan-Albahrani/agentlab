@@ -2,20 +2,12 @@
 // (counts only), and its failed and paused chats for its owner alone. An answer is kept and asked again behind the
 // kept one, so a request never waits on an agent.
 import type { Activity, PausedChat, RunningChat, SinceFailing, WatchAsk, Watched } from '@agentlab/core/runtime';
-import { Context, Layer } from 'effect';
+import { Context, Effect, Layer } from 'effect';
 import { short, plain } from '@/core/utils/text.ts';
+import { ChatsActivityHost } from './utils/hosts.ts';
 import { describeApproval, describeQuestion, requestItem } from './utils/pending.ts';
 
 export type { PausedChat, RunningChat, SinceFailing };
-
-// How busy an agent's chats are, from its Accounts app.
-export type ActivityOf = (profile: string) => Promise<Activity>;
-
-// The runs whose restart (the resumer's nudge) the agent's owner cancelled, from its Accounts app.
-export type CancelledOf = (profile: string) => Promise<string[]>;
-
-// What one ping poll reads of the agent's T3, from its Accounts app.
-export type WatchOf = (profile: string, ask: WatchAsk) => Promise<Watched>;
 
 export const LIVE_FRESH = 2_000; // ms
 export const NEWEST_TTL = 10; // s
@@ -54,10 +46,6 @@ const NO_LIVE: Live = {
   resumesAt: null,
 };
 
-// The runs of these nudges whose restart the owner cancelled.
-export const cancelledRuns = (nudges: readonly { run: string; state: string }[]): string[] =>
-  nudges.filter((n) => n.state === 'cancelled').map((n) => n.run);
-
 export interface T3ActivityApi {
   // What one ping poll reads of the agent's T3.
   readonly watch: (profile: string, ask: WatchAsk) => Promise<Watched>;
@@ -89,9 +77,11 @@ export interface T3ActivityApi {
   readonly failed: (profile: string) => FailedChat[];
 }
 
-export class T3Activity extends Context.Service<T3Activity, T3ActivityApi>()('agentlab/chats/T3Activity') {
-  static layer(activityOf: ActivityOf, cancelledOf: CancelledOf, watchOf: WatchOf): Layer.Layer<T3Activity> {
-    return Layer.sync(T3Activity, () => {
+export class ChatsActivityService extends Context.Service<ChatsActivityService, T3ActivityApi>()(
+  'agentlab/chats/ChatsActivityService',
+  {
+    make: Effect.gen(function* chatsActivity() {
+      const { activityOf, cancelledOf, watchOf } = yield* ChatsActivityHost;
       const kept = new Map<string, [number, Activity]>(); // agent -> (when answered, its activity)
       const asking = new Map<string, Promise<Activity | undefined>>();
       const cancels = new Map<string, [number, ReadonlySet<string>]>(); // agent -> (when asked, cancelled runs)
@@ -143,7 +133,7 @@ export class T3Activity extends Context.Service<T3Activity, T3ActivityApi>()('ag
       const paused = (profile: string, owner: ReadonlySet<string> = cancelled(profile)): PausedChat[] =>
         (activity(profile)?.paused ?? []).filter((c) => !owner.has(c.run));
 
-      return T3Activity.of({
+      const service: T3ActivityApi = {
         watch: (profile, ask) => watchOf(profile, ask),
         describe: (items, rqid, kind) => {
           const item = requestItem(items, rqid);
@@ -177,7 +167,10 @@ export class T3Activity extends Context.Service<T3Activity, T3ActivityApi>()('ag
             ...c,
             reason: short(plain(error), 200) || short(plain(said), 200) || 'It stopped with an error.',
           })),
-      });
-    });
-  }
+      };
+      return service;
+    }),
+  },
+) {
+  static readonly layer = Layer.effect(this, this.make);
 }

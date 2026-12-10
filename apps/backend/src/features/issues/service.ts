@@ -52,6 +52,8 @@ export class IssuesService extends Context.Service<
     // the board's issues that are not archived, in the order they were made; those in these statuses
     readonly live: (board: string) => Effect.Effect<IssueRow[]>;
     readonly liveIn: (board: string, statuses: string[]) => Effect.Effect<IssueRow[]>;
+    // all the board's issues, archived or not, in the order they were made
+    readonly inBoard: (board: string) => Effect.Effect<IssueRow[]>;
     // the ids of all the board's issues, archived or not
     readonly ofBoard: (board: string) => Effect.Effect<string[]>;
     // the relations of the board's issues, gone with the board
@@ -282,6 +284,7 @@ export class IssuesService extends Context.Service<
       ofLinear: repo.ofLinear,
       byPart: repo.byPart,
       live: repo.live,
+      inBoard: repo.inBoard,
       liveIn: repo.liveIn,
       ofBoard: repo.ofBoard,
       dropRelations: repo.dropRelations,

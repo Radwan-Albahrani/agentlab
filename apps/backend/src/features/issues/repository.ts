@@ -49,6 +49,8 @@ export class IssuesRepository extends Context.Service<
     // the board's issues that are not archived, in the order they were made; those in these statuses
     readonly live: (board: string) => Effect.Effect<IssueRow[]>;
     readonly liveIn: (board: string, statuses: string[]) => Effect.Effect<IssueRow[]>;
+    // all the board's issues, archived or not, in the order they were made
+    readonly inBoard: (board: string) => Effect.Effect<IssueRow[]>;
     // the board's issues these agents are assigned (archived or not)
     readonly assignedTo: (board: string, agents: string[]) => Effect.Effect<IssueRow[]>;
     // the ids of all the board's issues, archived or not
@@ -237,6 +239,7 @@ export class IssuesRepository extends Context.Service<
         Effect.sync(() => issuesWhere(and(eq(issues.board, board), eq(issues.number, number)))[0]),
       byPart: (part) => Effect.sync(() => issuesWhere(eq(issues.part, part))[0]),
       live: (board) => Effect.sync(() => issuesWhere(and(eq(issues.board, board), eq(issues.archived, false)))),
+      inBoard: (board) => Effect.sync(() => issuesWhere(eq(issues.board, board))),
       liveIn: (board, statuses) =>
         Effect.sync(() =>
           issuesWhere(and(eq(issues.board, board), eq(issues.archived, false), inArray(issues.status, statuses))),

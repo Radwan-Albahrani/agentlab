@@ -10,7 +10,14 @@ import { Effect, Layer } from 'effect';
 import { agentIds, ownerOf } from '@agentlab/platform/cluster';
 import { addT3, CHECKS, type T3Rows } from '#tests/backend/support/hub/t3db.ts';
 import { readSync } from '#tests/support/t3/read.ts';
-import { T3Activity, type T3ActivityApi } from '#backend/src/features/chats/index.ts';
+import {
+  ChatsActivityHost,
+  ChatsActivityService,
+  type ActivityOf,
+  type CancelledOf,
+  type T3ActivityApi,
+  type WatchOf,
+} from '#backend/src/features/chats/index.ts';
 import { Watcher, PushService, SentService, type Ping, type WatcherApi } from '#backend/src/features/push/index.ts';
 import { editCluster, t3Db, testHub, type TestHub } from '#tests/backend/support/hub/harness.ts';
 
@@ -25,8 +32,18 @@ function ago(seconds: number): string {
 }
 
 // The hub's T3 activity, on the closures that stand for its agents' Accounts apps
-const activityOf = (...args: Parameters<typeof T3Activity.layer>) =>
-  Effect.runSync(Effect.service(T3Activity).pipe(Effect.provide(T3Activity.layer(...args))));
+const activityOf = (activity: ActivityOf, cancelled: CancelledOf, watch: WatchOf) =>
+  Effect.runSync(
+    Effect.service(ChatsActivityService).pipe(
+      Effect.provide(
+        ChatsActivityService.layer.pipe(
+          Layer.provide(
+            Layer.succeed(ChatsActivityHost, { activityOf: activity, cancelledOf: cancelled, watchOf: watch }),
+          ),
+        ),
+      ),
+    ),
+  );
 
 let t: TestHub;
 let db: string;

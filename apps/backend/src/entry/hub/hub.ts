@@ -11,7 +11,7 @@ import { CompanionApi, CompanionReader, HubCompanions, type HubCompanionsApi } f
 import { RoutingRulesRepository, RoutingRulesService, type RoutingRulesApi } from '@/features/routing-rules/index.ts';
 import type { Env } from './env.ts';
 import type { DisplayApi } from '@/features/display/index.ts';
-import { cancelledRuns, T3Activity, type T3ActivityApi } from '@/features/chats/index.ts';
+import { cancelledRuns, ChatsActivityHost, ChatsActivityService, type T3ActivityApi } from '@/features/chats/index.ts';
 import type { InboxApi } from '@/features/inbox/index.ts';
 import type { Background } from '@/features/jobs/index.ts';
 import { Bark, WebPush, type PushApi, type SentApi, type WatcherApi } from '@/features/push/index.ts';
@@ -153,12 +153,16 @@ export function makeHub(env: Env, parts: Parts): Hub {
     bark: new Bark(env.barkUrl, parts.fetch),
     webpush: new WebPush(env.data),
     t3: Effect.runSync(
-      Effect.service(T3Activity).pipe(
+      Effect.service(ChatsActivityService).pipe(
         Effect.provide(
-          T3Activity.layer(
-            (id) => agents.t3Activity(id),
-            async (id) => cancelledRuns((await agents.get(id, 'nudges', {})).nudges),
-            (id, ask) => agents.t3Watch(id, ask),
+          ChatsActivityService.layer.pipe(
+            Layer.provide(
+              Layer.succeed(ChatsActivityHost, {
+                activityOf: (id) => agents.t3Activity(id),
+                cancelledOf: async (id) => cancelledRuns((await agents.get(id, 'nudges', {})).nudges),
+                watchOf: (id, ask) => agents.t3Watch(id, ask),
+              }),
+            ),
           ),
         ),
       ),

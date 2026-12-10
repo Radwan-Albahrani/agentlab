@@ -10,7 +10,7 @@ import { HALT_CHECK_MS, STALL_S } from '@agentlab/core/docket-model';
 import { add, delayUntil, handle, type JobDef, queueOf, workerOf } from '@agentlab/platform/queue';
 import type { z } from 'zod';
 import { askRung } from '@agentlab/platform/review/triage';
-import { realChats, releaseWorktrees, triage, type Chats } from '@/features/chats/index.ts';
+import { realChats, type Chats } from '@/features/chats/index.ts';
 import { records as companions } from '@/features/companions/index.ts';
 import type { Ctx } from '@/entry/accounts/ctx.ts';
 import type { Db } from '@/core/database.ts';
@@ -148,10 +148,11 @@ export function agentOf(ctx: Ctx, db: Db, connection: ConnectionOptions, chats: 
     pausedUntil,
     workspace,
     ask: async (prompt) => {
-      const r = await triage(ctx, prompt);
+      const r = await Effect.runPromise(app.chatsTriage.triage(prompt));
       return r.ok ? r.text : '';
     },
-    rung: (prompt, rung) => askRung((p, tier, effort) => triage(ctx, p, tier, effort), prompt, rung),
+    rung: (prompt, rung) =>
+      askRung((p, tier, effort) => Effect.runPromise(app.chatsTriage.triage(p, tier, effort)), prompt, rung),
     modelSettings: () => ctx.t3.modelSettings(),
     pollMs: 5000,
     pickupS: PICKUP_S,
@@ -308,7 +309,7 @@ export function workers(a: Agent, connection: ConnectionOptions): Worker[] {
       handle(resume, (data, job) =>
         Effect.runPromise(a.features.waitsJobs.resume(data, () => postpone(job), toMs(ctx.now()))),
       ),
-      handle(release, (data) => releaseWorktrees(ctx, data.thread)),
+      handle(release, (data) => Effect.runPromise(a.app.chatsTriage.release(data.thread))),
     ],
     connection,
     { concurrency: 4 },

@@ -6,9 +6,9 @@
 import { THREAD_HEADER } from '@agentlab/core/mcp';
 import { isRecord } from '@agentlab/platform/utils/json';
 import { errorText } from '@agentlab/platform/utils/text';
-import { Effect, type Context } from 'effect';
+import { Context, Effect, Layer } from 'effect';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import type { Ctx } from '@/entry/accounts/ctx.ts';
+import { AgentCtx } from '@/entry/accounts/ctx.ts';
 import { keyMatches } from '@/core/key.ts';
 import type { Message } from '@/core/mcp-transport.ts';
 import type { DocketLink } from '@/features/agent-link/index.ts';
@@ -24,77 +24,94 @@ export interface ChannelsRelay {
   handle(thread: string, message: Message): Promise<Message | null | undefined>;
 }
 
-export class RelayController {
-  private readonly ctx: Ctx;
-  private readonly owners: Owners;
-  private readonly link: DocketLink;
-  private readonly channels: ChannelsRelay | undefined;
+type Answer = Message | null | undefined;
 
-  constructor(ctx: Ctx, owners: Owners, link: DocketLink, channels?: ChannelsRelay) {
-    this.ctx = ctx;
-    this.owners = owners;
-    this.link = link;
-    this.channels = channels;
+export class DocketMcpController extends Context.Service<
+  DocketMcpController,
+  {
+    readonly register: (
+      app: FastifyInstance,
+      owners: Owners,
+      link: DocketLink,
+      channels?: ChannelsRelay,
+    ) => Effect.Effect<void>;
   }
+>()('agentlab/docket-mcp/DocketMcpController', {
+  make: Effect.gen(function* docketMcpController() {
+    const ctx = yield* AgentCtx;
 
-  // Who chat `thread` speaks for, as its companion's handle (undefined: the agent itself); null when the chat may not
-  // be served (its companion was removed, has no record, or its grant is still being made).
-  async speaker(thread: string): Promise<string | undefined | null> {
-    const granted = await Effect.runPromise(this.owners.speaksFor(thread));
-    if (granted === undefined) return null;
-    if (granted === '') return (await Effect.runPromise(this.owners.bridged(thread))) ? null : undefined;
-    return companions.find(this.ctx, granted)?.handle ?? null;
-  }
+    // Who chat `thread` speaks for, as its companion's handle (undefined: the agent itself); null when the chat may not
+    // be served (its companion was removed, has no record, or its grant is still being made).
+    const speaker = (owners: Owners, thread: string) =>
+      Effect.gen(function* speakerOf() {
+        const granted = yield* owners.speaksFor(thread);
+        if (granted === undefined) return null;
+        if (granted === '') return (yield* owners.bridged(thread)) ? null : undefined;
+        return companions.find(ctx, granted)?.handle ?? null;
+      });
 
-  // This agent's key and one message, or why not (answered already).
-  private authed(req: FastifyRequest, reply: FastifyReply): { msg: Message; thread: string } | undefined {
-    const auth = req.headers.authorization ?? '';
-    if (!auth.startsWith('Bearer ') || !keyMatches(this.ctx.paths.docketMcpKey, auth.slice(7))) {
-      void reply.code(401).send({ error: "not this agent's key" });
-      return undefined;
-    }
-    const msg: unknown = req.body;
-    if (!isRecord(msg)) {
-      void reply.code(400).send({ error: 'one message at a time' });
-      return undefined;
-    }
-    const header = req.headers[THREAD_HEADER];
-    return { msg, thread: (typeof header === 'string' ? header : '').trim() };
-  }
+    // This agent's key and one message, or why not (answered already).
+    const authed = (req: FastifyRequest, reply: FastifyReply): { msg: Message; thread: string } | undefined => {
+      const auth = req.headers.authorization ?? '';
+      if (!auth.startsWith('Bearer ') || !keyMatches(ctx.paths.docketMcpKey, auth.slice(7))) {
+        void reply.code(401).send({ error: "not this agent's key" });
+        return undefined;
+      }
+      const msg: unknown = req.body;
+      if (!isRecord(msg)) {
+        void reply.code(400).send({ error: 'one message at a time' });
+        return undefined;
+      }
+      const header = req.headers[THREAD_HEADER];
+      return { msg, thread: (typeof header === 'string' ? header : '').trim() };
+    };
 
-  private answer(reply: FastifyReply, out: Message | null | undefined): FastifyReply {
-    if (out === null || out === undefined) return reply.code(202).send();
-    return reply.code(200).send(out);
-  }
+    const answer = (reply: FastifyReply, out: Answer): FastifyReply =>
+      out === null || out === undefined ? reply.code(202).send() : reply.code(200).send(out);
 
-  // The channels tools are the agent's own chats' only: a companion never changes its owner's channels.
-  private async channelsOut(msg: Message, thread: string): Promise<Message | null | undefined> {
-    if ((await this.speaker(thread)) !== undefined)
-      return rpcError(msg, "Channels are set up from your owner's own chats, not a companion's.");
-    if (!this.channels) return rpcError(msg, 'The channels tools are not running here.');
-    return this.channels.handle(thread, msg);
-  }
+    // The channels tools are the agent's own chats' only: a companion never changes its owner's channels.
+    const channelsOut = (owners: Owners, channels: ChannelsRelay | undefined, msg: Message, thread: string) =>
+      Effect.gen(function* channelsCall() {
+        if ((yield* speaker(owners, thread)) !== undefined)
+          return rpcError(msg, "Channels are set up from your owner's own chats, not a companion's.");
+        if (!channels) return rpcError(msg, 'The channels tools are not running here.');
+        return yield* Effect.tryPromise({ try: () => channels.handle(thread, msg), catch: (error) => error });
+      });
 
-  private async docketOut(msg: Message, thread: string): Promise<Message | null | undefined> {
-    const who = await this.speaker(thread);
-    const client = this.link.client;
-    if (who === null) return rpcError(msg, "This chat's companion is gone or still starting: it has no Docket tools.");
-    if (!client) return rpcError(msg, 'Docket is unreachable right now: try again in a minute.');
-    try {
-      return (await client.mcp({ thread, ...(who ? { companion: who } : {}), message: msg })).message;
-    } catch (error) {
-      return rpcError(msg, `Docket is unreachable: ${errorText(error)}`);
-    }
-  }
+    const docketOut = (owners: Owners, link: DocketLink, msg: Message, thread: string) =>
+      Effect.gen(function* docketCall() {
+        const who = yield* speaker(owners, thread);
+        const client = link.client;
+        if (who === null)
+          return rpcError(msg, "This chat's companion is gone or still starting: it has no Docket tools.");
+        if (!client) return rpcError(msg, 'Docket is unreachable right now: try again in a minute.');
+        const sent = yield* Effect.tryPromise({
+          try: () => client.mcp({ thread, ...(who ? { companion: who } : {}), message: msg }),
+          catch: (error) => error,
+        }).pipe(Effect.result);
+        return sent._tag === 'Success'
+          ? sent.success.message
+          : rpcError(msg, `Docket is unreachable: ${errorText(sent.failure)}`);
+      });
 
-  register(app: FastifyInstance): void {
-    app.post('/mcp/channels', async (req, reply) => {
-      const got = this.authed(req, reply);
-      return got ? this.answer(reply, await this.channelsOut(got.msg, got.thread)) : reply;
-    });
-    app.post('/mcp', async (req, reply) => {
-      const got = this.authed(req, reply);
-      return got ? this.answer(reply, await this.docketOut(got.msg, got.thread)) : reply;
-    });
-  }
+    const serve = (
+      reply: FastifyReply,
+      got: { msg: Message; thread: string } | undefined,
+      out: (g: { msg: Message; thread: string }) => Effect.Effect<Answer, unknown>,
+    ) => (got ? Effect.runPromise(Effect.map(out(got), (done) => answer(reply, done))) : Promise.resolve(reply));
+
+    return {
+      register: (app, owners, link, channels) =>
+        Effect.sync(() => {
+          app.post('/mcp/channels', (req, reply) =>
+            serve(reply, authed(req, reply), (got) => channelsOut(owners, channels, got.msg, got.thread)),
+          );
+          app.post('/mcp', (req, reply) =>
+            serve(reply, authed(req, reply), (got) => docketOut(owners, link, got.msg, got.thread)),
+          );
+        }),
+    };
+  }),
+}) {
+  static readonly layer = Layer.effect(this, this.make);
 }

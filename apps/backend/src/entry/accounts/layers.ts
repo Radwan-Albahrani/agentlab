@@ -7,9 +7,18 @@ import { T3, type T3Client } from '@agentlab/t3';
 import { AgentLinkAgentClient, AgentLinkEndpointController, type ToDocket } from '@/features/agent-link/index.ts';
 import { AgentsController } from '@/features/agents/index.ts';
 import { SettingsController } from '@/features/agent-settings/index.ts';
-import { ChatsService } from '@/features/chats/index.ts';
+import {
+  ChatsBridgeController,
+  ChatsBridgeService,
+  ChatsRuntimeController,
+  ChatsRuntimeHost,
+  ChatsService,
+  ChatsTriageService,
+  type Cancelled,
+} from '@/features/chats/index.ts';
 import { CodeIndexService } from '@/features/code-index/index.ts';
 import { ConnectorsService } from '@/features/connectors/index.ts';
+import { DocketMcpController, DocketMcpRegisterService } from '@/features/docket-mcp/index.ts';
 import { PairingController } from '@/features/pairing/index.ts';
 import { SignInsController, SignInsService } from '@/features/sign-ins/index.ts';
 import { MentionHost, MentionsService, type MentionHostApi } from '@/features/mentions/index.ts';
@@ -107,16 +116,26 @@ export interface AppFeatures {
   codeIndex: Context.Service.Shape<typeof CodeIndexService>;
   agentsController: Context.Service.Shape<typeof AgentsController>;
   linkEndpoint: Context.Service.Shape<typeof AgentLinkEndpointController>;
+  docketMcp: Context.Service.Shape<typeof DocketMcpRegisterService>;
+  docketMcpController: Context.Service.Shape<typeof DocketMcpController>;
+  chatsTriage: Context.Service.Shape<typeof ChatsTriageService>;
 }
 
 export function appFeaturesOf(ctx: Ctx, indexQueue?: Queue): AppFeatures {
-  const services = Layer.mergeAll(SignInsService.layer, ConnectorsService.layer, CodeIndexService.layer);
+  const services = Layer.mergeAll(
+    SignInsService.layer,
+    ConnectorsService.layer,
+    CodeIndexService.layer,
+    ChatsTriageService.layer,
+  );
   const layer = Layer.mergeAll(
     SettingsController.layer,
     PairingController.layer,
     SignInsController.layer,
     AgentsController.layer,
     AgentLinkEndpointController.layer,
+    DocketMcpController.layer,
+    DocketMcpRegisterService.layer,
   ).pipe(
     Layer.provide(AgentCardLive),
     Layer.provideMerge(services),
@@ -132,6 +151,9 @@ export function appFeaturesOf(ctx: Ctx, indexQueue?: Queue): AppFeatures {
       codeIndex: yield* CodeIndexService,
       agentsController: yield* AgentsController,
       linkEndpoint: yield* AgentLinkEndpointController,
+      docketMcp: yield* DocketMcpRegisterService,
+      docketMcpController: yield* DocketMcpController,
+      chatsTriage: yield* ChatsTriageService,
     };
   });
   return Effect.runSync(built.pipe(Effect.provide(layer)));
@@ -186,4 +208,22 @@ export function mentionsOf(db: Db, host: MentionHostApi): MentionsShape {
     Layer.provide(Layer.mergeAll(Layer.succeed(Database, db), Layer.succeed(MentionHost, host))),
   );
   return Effect.runSync(mentions.pipe(Effect.provide(layer)));
+}
+
+// The agent's HTTP side into its chats: its T3 for the owner's and a companion's key, and the companion bridge.
+// `cancelled` says which runs of a chat the owner cancelled the restart of.
+export function chatsRoutesOf(ctx: Ctx, cancelled: Cancelled) {
+  const routes = Effect.gen(function* routes() {
+    return {
+      bridge: yield* ChatsBridgeController,
+      runtime: yield* ChatsRuntimeController,
+      rules: yield* ChatsBridgeService,
+    };
+  });
+  const layer = Layer.mergeAll(
+    ChatsBridgeController.layer,
+    ChatsRuntimeController.layer,
+    ChatsBridgeService.layer,
+  ).pipe(Layer.provide(Layer.mergeAll(Layer.succeed(AgentCtx, ctx), Layer.succeed(ChatsRuntimeHost, { cancelled }))));
+  return Effect.runSync(routes.pipe(Effect.provide(layer)));
 }

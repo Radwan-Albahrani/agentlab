@@ -5,14 +5,14 @@ import type { Queue } from 'bullmq';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { useContracts } from '@agentlab/platform/rpc/fastify';
 import { add } from '@agentlab/platform/queue';
-import { BridgeController, companionOf, releaseWorktrees, useCompanions } from '#backend/src/features/chats/index.ts';
+import { useCompanions } from '#backend/src/features/chats/index.ts';
 import { release } from '#backend/src/entry/accounts/queue.ts';
 import { loginChangedAt } from '#backend/src/features/sign-ins/index.ts';
 import * as companions from '#backend/src/features/companions/utils/records.ts';
 import { eq } from 'drizzle-orm';
 import { Effect } from 'effect';
 import { chats, handovers, runs } from '#tests/support/accounts/tables.ts';
-import { featuresOf } from '#backend/src/entry/accounts/layers.ts';
+import { appFeaturesOf, chatsRoutesOf, featuresOf } from '#backend/src/entry/accounts/layers.ts';
 import { MIGRATIONS, openDatabase } from '#backend/src/core/database.ts';
 import { fakeT3Mcp, t3Sessions, testCtx, type FakeMcp, type TestCtx } from '#tests/support/accounts/agent.ts';
 import { writeProjects, writeRuns, writeThreads } from '#tests/support/accounts/t3-fixture.ts';
@@ -28,6 +28,9 @@ afterEach(() => {
   resetTiers();
   for (const stop of stops.splice(0)) stop();
 });
+
+const companionOf = (ctx: TestCtx, key: string) =>
+  Effect.runSync(chatsRoutesOf(ctx, () => Promise.resolve([])).rules.companionOf(key));
 
 const KEY = { 'x-agent-key': 's3cret' }; // leafy's
 const SAGE = { 'x-agent-key': 'sage-key' };
@@ -54,8 +57,7 @@ async function bridged(ctx: TestCtx, mcp?: FakeMcp) {
   const features = featuresOf(db, agentQueue, ctx.t3.client());
   const app: FastifyInstance = Fastify();
   useContracts(app);
-  BridgeController.serve(app, {
-    ctx,
+  chatsRoutesOf(ctx, () => Promise.resolve([])).bridge.routes(app, {
     features,
     releasing: async (thread) => {
       await add(agentQueue, release, { thread }, { jobId: `release-${thread.replaceAll(':', '_')}` });
@@ -254,7 +256,7 @@ describe('the bridge', () => {
       expect(opts.env?.['DISCARD']).toBe('1');
       return { code: 0, stdout: 'removed 1 worktrees: review\n', stderr: '' };
     };
-    expect(await releaseWorktrees(ctx, 'lead')).toBe('removed 1 worktrees: review');
+    expect(await Effect.runPromise(appFeaturesOf(ctx).chatsTriage.release('lead'))).toBe('removed 1 worktrees: review');
     expect(ctx.sh.execs.at(-1)?.opts.input).toBe(`${review}\n`);
   });
 

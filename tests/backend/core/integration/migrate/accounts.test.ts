@@ -6,9 +6,9 @@ import type { Queue } from 'bullmq';
 import { connection, obliterateAll, queueOf } from '@agentlab/platform/queue';
 import { Effect } from 'effect';
 import * as companions from '#backend/src/features/companions/utils/records.ts';
-import { owns, useCompanions } from '#backend/src/features/chats/index.ts';
+import { useCompanions } from '#backend/src/features/chats/index.ts';
 import { chats, waits } from '#tests/support/accounts/tables.ts';
-import { featuresOf } from '#backend/src/entry/accounts/layers.ts';
+import { chatsRoutesOf, featuresOf } from '#backend/src/entry/accounts/layers.ts';
 import * as steps from '#backend/src/core/migrate/accounts.ts';
 import { MIGRATIONS, openDatabase, type Db } from '#backend/src/core/database.ts';
 import { AGENT } from '#backend/src/core/queue.ts';
@@ -263,13 +263,11 @@ describe('the chats companion bots started before the bridge kept them', () => {
       ['mcp:old', 'leafy', null, NOW * 1000],
       ['mcp:sages', null, sage.id, 1],
     ]);
-    const b = { ctx, features: featuresOf(db, {} as Queue, ctx.t3.client()) };
-    expect([owns(b, 'leafy', 'mcp:old'), owns(b, 'sage', 'mcp:old'), owns(b, 'leafy', 'mcp:x')]).toEqual([
-      true,
-      false,
-      false,
-    ]);
-    expect([owns(b, 'leafy', 'mcp:sages'), owns(b, 'sage', 'mcp:sages')]).toEqual([false, true]);
+    const { rules } = chatsRoutesOf(ctx, () => Promise.resolve([]));
+    const { chats: owners } = featuresOf(db, {} as Queue, ctx.t3.client());
+    const owns = (companion: string, thread: string) => Effect.runSync(rules.owns(owners, companion, thread));
+    expect([owns('leafy', 'mcp:old'), owns('sage', 'mcp:old'), owns('leafy', 'mcp:x')]).toEqual([true, false, false]);
+    expect([owns('leafy', 'mcp:sages'), owns('sage', 'mcp:sages')]).toEqual([false, true]);
     expect(migrate.bridgedFromHost(testCtx(), db)).toBe(0); // no list
   });
 
