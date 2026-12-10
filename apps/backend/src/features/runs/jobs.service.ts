@@ -47,8 +47,8 @@ export class RunsJobsService extends Context.Service<
     const calls = yield* RunsCallService;
     const mentions = yield* RunsMentionsService;
 
-    const sees = (who: PersonWho, job: JobInfo) =>
-      Effect.gen(function* sees() {
+    const readable = (who: PersonWho, job: JobInfo) =>
+      Effect.gen(function* readable() {
         if (job.person === who.email || (yield* access.agentsOf(who.email)).includes(job.agent)) return true;
         const issue = job.issue ? yield* issues.find(job.issue) : undefined;
         return issue !== undefined && (yield* access.canRead(who, issue));
@@ -90,7 +90,7 @@ export class RunsJobsService extends Context.Service<
     const seen = (who: PersonWho, id: string) =>
       Effect.gen(function* seen() {
         const job = yield* Effect.orDie(jobs.find(id));
-        if (!job || !(yield* sees(who, job))) return yield* new JobNotFound({ message: `No job ${id}.` });
+        if (!job || !(yield* readable(who, job))) return yield* new JobNotFound({ message: `No job ${id}.` });
         return job;
       });
 
@@ -99,7 +99,7 @@ export class RunsJobsService extends Context.Service<
         Effect.gen(function* list() {
           const out: JobView[] = [];
           for (const j of yield* Effect.orDie(jobs.list(state))) {
-            if ((yield* sees(who, j)) && (!queue || j.view.queue === queue)) out.push(j.view);
+            if ((yield* readable(who, j)) && (!queue || j.view.queue === queue)) out.push(j.view);
           }
           return out;
         }),
