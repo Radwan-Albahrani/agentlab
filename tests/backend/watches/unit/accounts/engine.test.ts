@@ -1510,26 +1510,62 @@ describe('one wake triages every issue waiting', () => {
     expect(rig.sent.at(-1)).toContain(`Issue "${hitFor(id, 'Webhook retries').id.slice(id.length + 1)}"`); // the fourth wake asked the model
   });
 
-  test('a second issue that is ours opens its own fix once the first fix is over', async () => {
+  test('a hit that arrives while a fix waits on the owner is triaged and gets a second fix; the first fix is unaffected', async () => {
     const id = await released();
     await checked(id, { broke: [ISSUES[0]] });
     const first = hitFor(id, 'Card declines').id;
     triage(id, [first, 'ours', 'The cart total rounds.']);
     await engine.wake(rig.d, { watchId: id }, noop);
     await fixOpened(id, first);
+    const waiting = store.hitRow(rig.d, first);
+    expect([state(id), waiting?.fixState]).toEqual(['fixing', 'waiting_owner']);
     await checked(id, { broke: [ISSUES[0], ISSUES[1]] }); // while the first fix waits for the owner
     const second = hitFor(id, 'Timeouts in checkout').id;
-    expect([state(id), store.hitRow(rig.d, second)?.fixState]).toEqual(['fixing', null]);
-    await engine.act(rig.d, { id, action: 'decline', hit: first, by: 'the owner' });
-    expect([state(id), store.hitRow(rig.d, second)?.fixState]).toEqual(['hit', 'triage']);
+    expect([state(id), store.hitRow(rig.d, second)?.fixState, row(id).context.wakes]).toEqual(['hit', 'triage', 2]);
     triage(id, [second, 'ours', 'The retry drops the key.']);
     await engine.wake(rig.d, { watchId: id }, noop);
     const own = store.hitRow(rig.d, second);
     expect([state(id), own?.fixState, own?.fixContext?.coveredBy]).toEqual(['fixing', 'drafting', '']);
     expect(rig.jobs.added.filter((j) => j.name === 'watch-fix').map((j) => j.data['hitId'])).toEqual([first, second]);
+    // the first fix still waits for the owner, as it was
+    expect(store.hitRow(rig.d, first)?.fixState).toBe('waiting_owner');
+    expect(store.hitRow(rig.d, first)?.fixContext).toEqual(waiting?.fixContext);
+    expect(rig.sent.at(-1)).not.toContain('The cart total rounds.'); // the second fix is about its own issue
+    // the first one ends: the watch is still fixing while the second is in flight, and ends it only with the last
+    await engine.act(rig.d, { id, action: 'decline', hit: first, by: 'the owner' });
+    expect([state(id), store.hitRow(rig.d, second)?.fixState]).toEqual(['fixing', 'drafting']);
+    await fixOpened(id, second);
+    expect([state(id), store.hitRow(rig.d, second)?.fixState]).toEqual(['fixing', 'waiting_owner']);
+    await engine.act(rig.d, { id, action: 'decline', hit: second, by: 'the owner' });
+    expect(state(id)).toBe('watching');
   });
 
-  test('issues that are ours lead to one fix PR that covers them together; one that came meanwhile waits for the wake after it', async () => {
+  test('a wake and a fix never hold a watch’s chat together: the second waits a minute and tries again', async () => {
+    const { id, hit } = await triagedOurs();
+    const chat = row(id).thread;
+    const before = rig.sent.length;
+    rig.d.chats.running = (thread) => Promise.resolve(thread === chat && rig.sent.length > before); // its turn goes on
+    const drafting = engine.fix(rig.d, { watchId: id, hitId: hit }, noop).then(
+      () => 'ended',
+      (e: unknown) => (e instanceof ReleasedError ? 'let go' : String(e)),
+    );
+    await Bun.sleep(30);
+    await checked(id, { broke: [ISSUES[0]] }); // a new issue wakes the watch while its fix is drafted
+    expect(state(id)).toBe('hit');
+    const sent = rig.sent.length;
+    const got = await engine.wake(rig.d, { watchId: id }, noop).catch((e: unknown) => e);
+    expect([got instanceof engine.Later && got.untilMs, rig.sent.length]).toEqual([
+      (rig.ctx.clock + engine.BUSY_WAIT_S) * 1000,
+      sent,
+    ]);
+    rig.stopping.abort();
+    expect(await within(drafting, 500)).toBe('let go');
+    rig.d.chats.running = () => Promise.resolve(false);
+    const again = await engine.wake(rig.d, { watchId: id }, noop).catch((e: unknown) => e);
+    expect(again instanceof engine.Later).toBe(false); // the fix gave the chat back
+  });
+
+  test('issues that are ours lead to one fix PR that covers them together; one that came meanwhile is triaged by the next wake', async () => {
     const id = await released();
     await checked(id, { broke: ISSUES.slice(0, 3) });
     const [declines, timeouts, receipts] = ISSUES.slice(0, 3).map((i) => hitFor(id, i.title).id) as [
@@ -1551,13 +1587,13 @@ describe('one wake triages every issue waiting', () => {
     ]);
     expect(store.hitRow(rig.d, declines)?.fixContext?.coveredBy).toBe(timeouts);
     expect(rig.jobs.added.filter((j) => j.name === 'watch-fix').map((j) => j.data['hitId'])).toEqual([timeouts]);
-    // a hit during the fix waits
+    // a hit during the fix is triaged by a wake of its own, the fix going on
     await checked(id, { broke: [ISSUES[3]] });
     const meanwhile = hitFor(id, 'Webhook retries');
     expect([state(id), meanwhile.fixState, rig.jobs.added.filter((j) => j.name === 'watch-wake').length]).toEqual([
-      'fixing',
-      null,
-      1,
+      'hit',
+      'triage',
+      2,
     ]);
     await fixOpened(id, timeouts);
     expect(rig.sent.at(-1)).toContain('The retry drops the key.');
@@ -1566,9 +1602,12 @@ describe('one wake triages every issue waiting', () => {
     const view = await viewOf(rig.d, row(id));
     const [lead, covered] = [timeouts, declines].map((h) => view.hits.find((x) => x.id === h)?.fix);
     expect([covered?.state, covered?.pr, covered?.summary]).toEqual([lead?.state, lead?.pr, 'The cart total rounds.']);
-    // the owner leaves it unmerged: the fix is over and the wake for the one that came meanwhile starts
+    // the owner leaves it unmerged while that wake runs: its triage ends the watch's fixing
     await engine.act(rig.d, { id, action: 'decline', hit: timeouts, by: 'the owner' });
     expect([state(id), hitFor(id, 'Webhook retries').fixState, row(id).context.wakes]).toEqual(['hit', 'triage', 2]);
+    triage(id, [meanwhile.id, 'noise', 'A retry storm.']);
+    await engine.wake(rig.d, { watchId: id }, noop);
+    expect(state(id)).toBe('watching');
   });
 });
 
@@ -1725,7 +1764,7 @@ describe('the fix', () => {
     expect([state(id), store.hitRow(rig.d, hit.id)?.fixState]).toEqual(['watching', 'failed']);
     // a held fix: the window ends, checks stop, only GitHub is followed
     expect(store.move(rig.d, id, { type: 'hit' })).toBe('hit');
-    store.move(rig.d, id, { type: 'triaged', verdict: 'ours' });
+    store.move(rig.d, id, { type: 'triaged', open: true });
     atTheCap(id);
     rig.ctx.clock += 1;
     await engine.end(rig.d, { watchId: id });

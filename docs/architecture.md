@@ -515,7 +515,8 @@ scheduled checks then judge them, each a turn of the watch's read-only check cha
   hourly to 24 h, then every 6 h), wake, fix, merge, end, and a sign-in check ahead of each OAuth token's expiry. At most
   5 watches run at once. The looks into claims run on their own queue `watch-look`, one at a time, so they never hold a
   check, a release poll or a merge; a step never sends to the watch's chat while it runs (it waits a minute and tries
-  again).
+  again), and a watch's chat takes one wake or fix at a time (the second waits a minute and tries again; other watches
+  are not held).
 - **A check is one turn of the watch's check chat**: one T3 chat per watch, reused turn after turn, on T3's quick model
   at low effort, primed with fixed words only. Each turn names the window since the last check, each claim with how to
   see it and what the last check said, and what to watch for; T3 holds its answer to a schema (`spec.ts CheckOut`): per
@@ -567,8 +568,11 @@ scheduled checks then judge them, each a turn of the watch's read-only check cha
   from the oldest deploy whose commit contains the PR's merge commit. It is not polled while the plan waits for the
   owner. A newer deploy without it is a rollback and pauses the watch; GitHub not answering the compare is no rollback.
 - **Triage starts only on a hit**, in the watch's own T3 thread: one wake looks at every issue waiting (one turn, one
-  verdict per issue) from evidence quoted as data; an issue that comes while a triage or fix runs waits for the next
-  wake, so every issue is triaged (there is no cap on wakes). A check names an issue once: the same error tracker issue
+  verdict per issue) from evidence quoted as data; an issue that comes while a triage runs waits for the next wake, so
+  every issue is triaged (there is no cap on wakes). A fix in flight does not stop that: each fix keeps its own state on
+  its hit's row, the watch stays in `fixing` while any of them is open and takes a new hit like `watching` does, so a
+  new issue is triaged (and fixed when it is ours) while an earlier fix waits on the owner. Held, rolled back, needs
+  you and ended still block it. A check names an issue once: the same error tracker issue
   (a Sentry id in the title, or an issue link in the evidence) under a new title updates its hit. "Ours" issues of one
   wake share one draft fix PR, and a later wake's "ours" issue gets its own, started through the normal flow, reviewed
   by a companion's GitHub App when there is one (the `handovers` review flow). It must be in the watched repository, authored by the owner's login, opened after the fix

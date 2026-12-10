@@ -34,8 +34,8 @@ const EVENTS: WatchEvent[] = [
   { type: 'closed' },
   { type: 'aged' },
   { type: 'hit' },
-  { type: 'triaged', verdict: 'noise' },
-  { type: 'fix_over' },
+  { type: 'triaged', open: false },
+  { type: 'fix_over', open: false },
   { type: 'rolled_back', at: T0 + 60 },
   { type: 'redeployed' },
   { type: 'window_over', at: ENDS },
@@ -99,6 +99,7 @@ const MATRIX: [WatchState, Partial<WatchContext>, Partial<Record<WatchEvent['typ
     RELEASED,
     {
       fix_over: 'watching',
+      hit: 'hit',
       window_over: 'fixing',
       extend: 'fixing',
       rolled_back: 'fixing',
@@ -212,10 +213,10 @@ describe('the watch machine', () => {
     const hit = moveWatch(at('watching', RELEASED), { type: 'hit' });
     const noted = moveWatch(hit, { type: 'rolled_back', at: T0 + 600 });
     expect([watchState(noted), noted.context.rollbackAt]).toEqual(['hit', T0 + 600]);
-    const paused = moveWatch(noted, { type: 'triaged', verdict: 'noise' });
+    const paused = moveWatch(noted, { type: 'triaged', open: false });
     expect(watchState(paused)).toBe('paused_rollback');
     expect(watchState(moveWatch(paused, { type: 'redeployed' }))).toBe('watching');
-    const back = run([{ type: 'redeployed' }, { type: 'triaged', verdict: 'noise' }], noted);
+    const back = run([{ type: 'redeployed' }, { type: 'triaged', open: false }], noted);
     expect([watchState(back), back.context.rollbackAt]).toEqual(['watching', 0]);
   });
 
@@ -259,7 +260,7 @@ describe('the watch machine', () => {
     for (let i = 0; i < 5; i++) {
       s = moveWatch(s, { type: 'hit' });
       expect(watchState(s)).toBe('hit');
-      s = moveWatch(s, { type: 'triaged', verdict: 'noise' });
+      s = moveWatch(s, { type: 'triaged', open: false });
     }
     expect([watchState(s), s.context.wakes]).toEqual(['watching', 5]);
   });
@@ -267,11 +268,33 @@ describe('the watch machine', () => {
   test('every hit of ours opens its own fix, however many came before', () => {
     let s = at('watching', RELEASED);
     for (let i = 0; i < 3; i++) {
-      s = run([{ type: 'hit' }, { type: 'triaged', verdict: 'ours' }], s);
+      s = run([{ type: 'hit' }, { type: 'triaged', open: true }], s);
       expect(watchState(s)).toBe('fixing');
-      s = moveWatch(s, { type: 'fix_over' });
+      s = moveWatch(s, { type: 'fix_over', open: false });
     }
-    expect(watchState(run([{ type: 'hit' }, { type: 'triaged', verdict: 'not_ours' }], s))).toBe('watching');
+    expect(watchState(run([{ type: 'hit' }, { type: 'triaged', open: false }], s))).toBe('watching');
+  });
+
+  test('a new hit is triaged while a fix is in flight, and the watch goes back to fixing while one is still open', () => {
+    const fixing = run([{ type: 'hit' }, { type: 'triaged', open: true }], at('watching', RELEASED));
+    const woken = moveWatch(fixing, { type: 'hit' });
+    expect([watchState(woken), woken.context.wakes]).toEqual(['hit', 2]);
+    expect(watchState(moveWatch(woken, { type: 'triaged', open: true }))).toBe('fixing');
+    expect(watchState(moveWatch(woken, { type: 'triaged', open: false }))).toBe('watching'); // the fix ended meanwhile
+  });
+
+  test('a fix that ends while another is still open leaves the watch in fixing', () => {
+    const fixing = run([{ type: 'hit' }, { type: 'triaged', open: true }], at('watching', RELEASED));
+    expect(() => moveWatch(fixing, { type: 'fix_over', open: true })).toThrow('cannot take fix_over');
+    expect(fixing.can({ type: 'fix_over', open: true })).toBe(false);
+    expect(watchState(moveWatch(fixing, { type: 'fix_over', open: false }))).toBe('watching');
+  });
+
+  test('production running a deploy without the PR holds a new hit in its row: no wake while fixing', () => {
+    const fixing = run([{ type: 'hit' }, { type: 'triaged', open: true }], at('watching', RELEASED));
+    const rolled = moveWatch(fixing, { type: 'rolled_back', at: T0 + 600 });
+    expect(rolled.can({ type: 'hit' })).toBe(false);
+    expect(moveWatch(rolled, { type: 'redeployed' }).can({ type: 'hit' })).toBe(true);
   });
 
   test('one repair round for what a check couldn’t follow', () => {
@@ -285,19 +308,22 @@ describe('the watch machine', () => {
     expect(moveWatch(watching, { type: 'extend', endsAt: T0 + MAX_HOURS * 3600 }).context.endsAt).toBe(T0 + 24 * 3600);
     expect(() => moveWatch(watching, { type: 'extend', endsAt: T0 + MAX_HOURS * 3600 + 1 })).toThrow();
     expect(() => moveWatch(watching, { type: 'extend', endsAt: ENDS - 60 })).toThrow(); // shorter is not an extension
-    const fixing = run(
-      [{ type: 'hit' }, { type: 'triaged', verdict: 'ours' }, { type: 'window_over', at: ENDS }],
-      watching,
-    );
+    const fixing = run([{ type: 'hit' }, { type: 'triaged', open: true }, { type: 'window_over', at: ENDS }], watching);
     expect([watchState(fixing), fixing.context.windowOver]).toEqual(['fixing', true]);
-    expect(watchState(moveWatch(fixing, { type: 'fix_over' }))).toBe('done');
-    const extended = run([{ type: 'extend', endsAt: ENDS + 3600 }, { type: 'fix_over' }], fixing);
+    expect(watchState(moveWatch(fixing, { type: 'fix_over', open: false }))).toBe('done');
+    const extended = run(
+      [
+        { type: 'extend', endsAt: ENDS + 3600 },
+        { type: 'fix_over', open: false },
+      ],
+      fixing,
+    );
     expect(watchState(extended)).toBe('watching');
   });
 
   test('a fix nobody answers holds the watch a day past the window at most: then it is done', () => {
     const fixing = run(
-      [{ type: 'hit' }, { type: 'triaged', verdict: 'ours' }, { type: 'window_over', at: ENDS }],
+      [{ type: 'hit' }, { type: 'triaged', open: true }, { type: 'window_over', at: ENDS }],
       at('watching', RELEASED),
     );
     expect(watchState(moveWatch(fixing, { type: 'window_over', at: ENDS + FIX_WAIT_S - 1 }))).toBe('fixing');
@@ -325,9 +351,9 @@ describe('the watch machine', () => {
     ['armed', {}, null],
     ['waiting_release', { merged: true }, null],
     ['watching', RELEASED, null],
-    ['hit', RELEASED, { type: 'triaged', verdict: 'ours' }],
-    ['hit', RELEASED, { type: 'triaged', verdict: 'noise' }],
-    ['fixing', RELEASED, { type: 'fix_over' }],
+    ['hit', RELEASED, { type: 'triaged', open: true }],
+    ['hit', RELEASED, { type: 'triaged', open: false }],
+    ['fixing', RELEASED, { type: 'fix_over', open: false }],
     ['paused_rollback', { ...RELEASED, rollbackAt: T0 + 60 }, null],
   ];
   const HELD: WatchEvent[] = [
@@ -341,8 +367,8 @@ describe('the watch machine', () => {
     { type: 'validated', confirm: false },
     { type: 'merged', sha: 'abc' },
     { type: 'released', at: T0 },
-    { type: 'triaged', verdict: 'noise' },
-    { type: 'fix_over' },
+    { type: 'triaged', open: false },
+    { type: 'fix_over', open: false },
     { type: 'redeployed' },
     { type: 'window_over', at: ENDS },
   ];
@@ -361,9 +387,18 @@ describe('the watch machine', () => {
 
   test('a triage of ours that ended while held goes on to the fix once the hold is resolved', () => {
     let s = moveWatch(at('hit', RELEASED), { type: 'signin_lost', server: 'logs', detail: '' });
-    s = moveWatch(s, { type: 'triaged', verdict: 'ours' });
+    s = moveWatch(s, { type: 'triaged', open: true });
     expect(s.context.resumeTo).toBe('fixing');
     expect(watchState(moveWatch(s, { type: 'signed_in' }))).toBe('fixing');
+  });
+
+  test('a triage held on the owner while an earlier fix is open goes back to fixing, and one that ended meanwhile does not', () => {
+    const held = moveWatch(at('hit', RELEASED), { type: 'signin_lost', server: 'logs', detail: '' });
+    expect(moveWatch(held, { type: 'triaged', open: true }).context.resumeTo).toBe('fixing');
+    expect(moveWatch(held, { type: 'triaged', open: false }).context.resumeTo).toBe('watching');
+    const heldFix = moveWatch(at('fixing', RELEASED), { type: 'signin_lost', server: 'logs', detail: '' });
+    expect(heldFix.can({ type: 'fix_over', open: true })).toBe(false); // another fix is open: it is still fixing after
+    expect(moveWatch(heldFix, { type: 'fix_over', open: false }).context.resumeTo).toBe('watching');
   });
 
   test('a snapshot saved as state and context comes back the same', () => {

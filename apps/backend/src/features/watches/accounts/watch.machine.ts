@@ -5,11 +5,13 @@
 //
 //   mapping (the exploration writes the PR's claims and what to watch for) -> validating (code checks a check can follow
 //   them) -> armed (PR open) -> waiting_release (merged) -> watching (in production, checks running) -> hit (a claim
-//   not working or something new broke: one wake triages everything waiting) -> fixing (the fix PR) -> watching ...
-//   -> done when the window is over. A hit that comes while the watch is not watching waits in its row; the next
-//   `hit` (sent once it is watching again) wakes for all of them: every hit is triaged, there is no cap on wakes or
-//   fixes. needs_you holds it on the owner (allow its plan, sign in, connect, nothing can see production, an
-//   error) and goes back where it was; paused_rollback while production runs a deploy without the PR (noted in hit and
+//   not working or something new broke: one wake triages everything waiting) -> fixing (a fix PR in flight) -> watching
+//   ... -> done when the window is over. fixing lasts while any fix is open (each fix keeps its own state on its hit's
+//   row) and takes a new `hit` like watching does, so a new issue is triaged, and fixed when it is ours, while earlier
+//   fixes wait on the owner; the wake goes back to fixing when one is still open. A hit that comes while the watch is
+//   held, rolled back or already waking waits in its row; the next `hit` wakes for all of them: every hit is triaged,
+//   there is no cap on wakes or fixes. needs_you holds it on the owner (allow its plan, sign in, connect, nothing can
+//   see production, an error) and goes back where it was; paused_rollback while production runs a deploy without the PR (noted in hit and
 //   fixing, which pause their checks and go there once over). Ends: done, stopped (the owner), expired (closed unmerged, or never released in
 //   7 days). Every state that isn't over takes stop, and the window's end and the 7 days reach every state they apply to.
 import { MAX_HOURS, type NeedKind, type WatchState } from '@agentlab/core/watch';
@@ -63,8 +65,8 @@ export type WatchEvent =
   | { type: 'closed' } // closed without merging
   | { type: 'aged' } // never released in 7 days
   | { type: 'hit' }
-  | { type: 'triaged'; verdict: 'ours' | 'not_ours' | 'noise' }
-  | { type: 'fix_over' }
+  | { type: 'triaged'; open: boolean } // open: a fix (this wake's or an earlier one) is still in flight
+  | { type: 'fix_over'; open: boolean } // a fix ended; open: another is still in flight, so the watch stays in fixing
   | { type: 'rolled_back'; at: number }
   | { type: 'redeployed' }
   | { type: 'window_over'; at: number }
@@ -116,7 +118,9 @@ export const watchMachine = setup({
     merged: ({ context }) => context.merged,
     notMerged: ({ context }) => !context.merged,
     repairsLeft: ({ context }) => context.repairs < LIMITS.repairs,
-    ours: ({ event }) => event.type === 'triaged' && event.verdict === 'ours',
+    fixesOpen: ({ event }) => (event.type === 'triaged' || event.type === 'fix_over') && event.open,
+    fixesDone: ({ event }) => event.type === 'fix_over' && !event.open,
+    notRolledBack: ({ context }) => context.rollbackAt === 0,
     windowEnded: ({ context, event }) =>
       event.type === 'window_over' && context.endsAt > 0 && event.at >= context.endsAt,
     fixWaitOver: ({ context, event }) =>
@@ -230,7 +234,7 @@ export const watchMachine = setup({
     },
     hit: {
       on: {
-        triaged: [{ guard: 'ours', target: 'fixing' }, { target: 'watching' }],
+        triaged: [{ guard: 'fixesOpen', target: 'fixing' }, { target: 'watching' }],
         window_over: { guard: 'windowEnded', actions: 'windowOver' },
         extend: { guard: 'inWindow', actions: 'extend' },
         rolled_back: { actions: 'rolledBack' }, // its checks pause; it goes to paused_rollback once triaged
@@ -240,7 +244,9 @@ export const watchMachine = setup({
     },
     fixing: {
       on: {
-        fix_over: { target: 'watching' },
+        fix_over: { guard: 'fixesDone', target: 'watching' },
+        // a new issue is triaged while a fix is in flight, unless production runs a deploy without the PR
+        hit: { guard: 'notRolledBack', target: 'hit', actions: 'woke' },
         window_over: [
           {
             guard: 'fixWaitOver',
@@ -276,10 +282,13 @@ export const watchMachine = setup({
         retry: resume(['error']),
         // a triage or fix that was running when it was held ends meanwhile: it goes back to where that one leads
         triaged: [
-          { guard: and([resumeIs('hit'), 'ours']), actions: { type: 'resumeTo', params: { to: 'fixing' } } },
+          { guard: and([resumeIs('hit'), 'fixesOpen']), actions: { type: 'resumeTo', params: { to: 'fixing' } } },
           { guard: resumeIs('hit'), actions: { type: 'resumeTo', params: { to: 'watching' } } },
         ],
-        fix_over: { guard: resumeIs('fixing'), actions: { type: 'resumeTo', params: { to: 'watching' } } },
+        fix_over: {
+          guard: and([resumeIs('fixing'), 'fixesDone']),
+          actions: { type: 'resumeTo', params: { to: 'watching' } },
+        },
         // what happens meanwhile is kept for when it goes on
         merged: { actions: 'merged' },
         released: { actions: 'released' },
