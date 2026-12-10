@@ -86,7 +86,7 @@ const WATCHES_OTHER = [
 // The host's features (alerts, stacks, storage, deploys, jobs): the companion only has the `jobs` chat commands
 // (features/jobs/utils/commands.ts); their other files serve the host and the hub.
 const HOST_FEATURES = ['alerts', 'deploys', 'jobs', 'stacks', 'storage'];
-const HOST_KEPT = [`${SRC}/features/jobs/index.ts`, `${SRC}/features/jobs/utils/commands.ts`];
+const HOST_KEPT = new Set([`${SRC}/features/jobs/index.ts`, `${SRC}/features/jobs/utils/commands.ts`]);
 const HOST_OTHER = HOST_FEATURES.flatMap((f) =>
   readdirSync(join(REPO, SRC, 'features', f), { recursive: true, withFileTypes: true })
     .filter((e) => e.isFile() && e.name.endsWith('.ts'))
@@ -95,7 +95,7 @@ const HOST_OTHER = HOST_FEATURES.flatMap((f) =>
         .slice(REPO.length + 1)
         .replaceAll('\\', '/'),
     ),
-).filter((f) => !HOST_KEPT.includes(f));
+).filter((f) => !HOST_KEPT.has(f));
 
 // The names of the companion's source files, sorted.
 export function companionFiles(): string[] {
