@@ -3,8 +3,8 @@
 import type { Board, Counts } from '@agentlab/core/docket';
 import type { Tool } from '@agentlab/core/docket-model';
 import { Context, Effect, Layer } from 'effect';
-import { DocketCtx } from '../../entry/docket/ctx.ts';
-import type { BoardRow, PersonWho } from '../boards/index.ts';
+import { DocketCtx } from '@/entry/docket/ctx.ts';
+import type { BoardRow, PersonWho } from '@/features/boards/index.ts';
 import { boardsView, boardView, closedPage, countsOf, toolsView } from './utils/board-view.ts';
 
 type Catalogue = { name: Tool; title: string; description: string; writes: boolean }[];

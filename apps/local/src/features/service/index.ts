@@ -7,9 +7,9 @@ import { existsSync, mkdirSync, openSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { Context, Data, Effect, Layer } from 'effect';
-import { configDir, logFile, system } from '../../utils/paths.ts';
-import { run } from '../../utils/proc.ts';
-import { alive, clearRunning, current, readRunning, type Running } from '../../utils/running.ts';
+import { configDir, logFile, system } from '@/utils/paths.ts';
+import { run } from '@/utils/proc.ts';
+import { alive, clearRunning, current, readRunning, type Running } from '@/utils/running.ts';
 import { LABEL, launchdPlist, systemdUnit, TASK, windowsTask } from './utils/units.ts';
 import { errorText } from '@agentlab/platform/utils/text';
 

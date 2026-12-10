@@ -24,7 +24,7 @@ import type {
   RepoConfig,
   Shown,
   WatchContext,
-} from '../../features/watches/accounts/index.ts';
+} from '@/features/watches/accounts/index.ts';
 
 // A PR watch: the PR and its way to production so far, where it was asked from (its notices go there; null: nowhere,
 // the hub and its T3 chat show it), its machine's state and context (watch/watch-machine.ts), its T3 chat, the release

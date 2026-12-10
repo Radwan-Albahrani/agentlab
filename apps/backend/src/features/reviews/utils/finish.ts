@@ -5,12 +5,12 @@ import { prUrl } from '@agentlab/core/pull-rules';
 import { firstSentence, noEmoji } from '@agentlab/platform/chat/text';
 import { say } from '@agentlab/platform/chat/when';
 import { stamp } from '@agentlab/platform/utils/time';
-import { chat } from '../../channels/index.ts';
-import { bridgeClient as t3 } from '../../chats/index.ts';
-import type { Outcome, Task } from '../../tasks/index.ts';
+import { chat } from '@/features/channels/index.ts';
+import { bridgeClient as t3 } from '@/features/chats/index.ts';
+import type { Outcome, Task } from '@/features/tasks/index.ts';
 import type { Asker, ReviewBatch, ReviewEntry } from './shapes.ts';
-import { batchJob } from '../jobs.ts';
-import { REVIEW, type ReviewState } from '../review.machine.ts';
+import { batchJob } from '@/features/reviews/jobs.ts';
+import { REVIEW, type ReviewState } from '@/features/reviews/review.machine.ts';
 import {
   askerName,
   askers,

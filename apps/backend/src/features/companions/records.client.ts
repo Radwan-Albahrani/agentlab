@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { accounts, KEY_HEADER, PORT } from '@agentlab/core/accounts';
 import { CallError, client } from '@agentlab/core';
-import { Exit } from '../../utils/exit.ts';
+import { Exit } from '@/utils/exit.ts';
 import type { Records } from './utils/command.ts';
 
 export const ACCOUNTS = `http://127.0.0.1:${PORT}`;

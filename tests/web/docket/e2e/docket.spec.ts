@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext, type Browser, type Page } from '@playwright/test';
-import { fakeKeyboard, isPhone, keyboard, menuItem, sheetsSettled, shots, toast } from '../../support/e2e';
+import { fakeKeyboard, isPhone, keyboard, menuItem, sheetsSettled, shots, toast } from '#tests/web/support/e2e.ts';
 
 // Docket over each hub's own real Docket service (tests/docket/support/instance.ts), seeded with: Engineering (ENG), the
 // admin's team board with sara a member and agent admin working two issues (a plan and a merge wait on the admin, a

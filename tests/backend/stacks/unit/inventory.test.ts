@@ -2,7 +2,7 @@
 import { expect, test } from 'bun:test';
 import { tag, extraNetworks, networkFixes, applyFix, stacks } from '#backend/src/features/stacks/utils/inventory.ts';
 import { knownContainer } from '#backend/src/features/stacks/utils/known.ts';
-import { fakeHost, rejection, write } from '../../support/host/helpers.ts';
+import { fakeHost, rejection, write } from '#tests/backend/support/host/helpers.ts';
 import { join } from 'node:path';
 
 const line = (o: object): string => JSON.stringify(o);

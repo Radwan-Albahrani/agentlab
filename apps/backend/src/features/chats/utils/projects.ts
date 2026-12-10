@@ -8,7 +8,7 @@ import type { RouteBy } from '@agentlab/core/companion-model';
 import { ROUTE_BY } from '@agentlab/core/companion-model';
 import { namesWord } from '@agentlab/platform/utils/text';
 import { basename, relative } from 'node:path';
-import type { Route } from '../../tasks/index.ts';
+import type { Route } from '@/features/tasks/index.ts';
 import * as t3 from './bridge-client.ts';
 
 // What the companion process tells the routing when it starts (its entry/companion/config.ts).

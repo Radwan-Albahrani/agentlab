@@ -23,8 +23,8 @@ import {
   slackPlain,
   taskAge,
   taskWho,
-} from '../../../../../apps/web/src/shared/utils/companion';
-import { timeOfDay } from '../../../../../apps/web/src/shared/utils/format';
+} from '@/shared/utils/companion';
+import { timeOfDay } from '@/shared/utils/format';
 
 const now = 1_800_000_000;
 const task = (over: Partial<Task>): Task => ({

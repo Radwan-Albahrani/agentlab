@@ -2,7 +2,7 @@
 // plan in, while T3 still has it. A run goes back to it, never to a new chat that must plan again.
 import { Effect } from 'effect';
 import type { Resumable } from '@agentlab/core/docket-model';
-import { RunsRepository } from '../repository.ts';
+import { RunsRepository } from '@/features/runs/repository.ts';
 import {
   approvedIn,
   branchOf,
@@ -13,8 +13,8 @@ import {
   type Earlier,
   type Facts,
 } from './pipeline.ts';
-import type { T3Unreachable } from '../errors.ts';
-import { T3 } from '../layer.ts';
+import type { T3Unreachable } from '@/features/runs/errors.ts';
+import { T3 } from '@/features/runs/layer.ts';
 
 export function earlier(
   runId: string,

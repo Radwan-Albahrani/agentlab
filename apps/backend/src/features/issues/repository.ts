@@ -2,7 +2,7 @@
 // history, and where it sits in its status. Writes are one row's; the rules that decide a change are in utils/.
 import { and, count, desc, eq, inArray, or, type SQL } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
-import { Docket } from '../../entry/docket/base.ts';
+import { Docket } from '@/entry/docket/base.ts';
 import { history, issueLinear, issues, links, redirects, relations, subscribers } from './schema.ts';
 import type { IssueRow, IssueValues, LinkRow } from './types.ts';
 import { issuesWhere, insertIssue, saveIssue } from './utils/rows.ts';

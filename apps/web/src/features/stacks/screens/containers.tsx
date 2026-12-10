@@ -1,12 +1,12 @@
 import type { ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import type { Container, Stack } from '@agentlab/core/hub-parts';
-import { capitalize, containerLabel } from '../../../shared/utils/format';
-import { healthWord, isCompanionStack, readStatus, useContainerRestart } from '../utils/stacks';
-import { useCanSee } from '../../../shared/hooks/useCanSee';
+import { capitalize, containerLabel } from '@/shared/utils/format';
+import { healthWord, isCompanionStack, readStatus, useContainerRestart } from '@/features/stacks/utils/stacks';
+import { useCanSee } from '@/shared/hooks/useCanSee';
 import { Row, Status, AgentMark, GlyphTile, RowMenu } from '@agentlab/ui';
-import { useLogs } from '../hooks/logs';
-import { useAct } from '../../../shared/hooks/act';
+import { useLogs } from '@/features/stacks/hooks/logs';
+import { useAct } from '@/shared/hooks/act';
 
 /** A stack's name for people: the agent, its companion's role, or the stack's own label. */
 export const stackTitle = (s: Stack) =>

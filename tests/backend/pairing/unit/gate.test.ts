@@ -1,7 +1,7 @@
 // /_agentlab/t3/<id>: the view switch that lands the agent's owner on T3 signed in, paired on the way only when T3
 // doesn't know the browser; never an admin into someone else's agent, never anywhere off the site.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { Harness } from '../../support/gate/harness.ts';
+import { Harness } from '#tests/backend/support/gate/harness.ts';
 
 let g: Harness;
 beforeEach(() => {

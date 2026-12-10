@@ -15,7 +15,7 @@ import * as setup from '#agentctl/src/commands/setup.ts';
 import * as update from '#agentctl/src/commands/update.ts';
 import * as util from '#agentctl/src/utils/util.ts';
 import { AGENT_UID, Failed, NEEDS, Needs, OUT, Plan, writeAtomic } from '#agentctl/src/utils/util.ts';
-import { at, quiet, tempDir } from '../../support/helpers.ts';
+import { at, quiet, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 const MACHINE: setup.Facts = { name: 'box', tailnet: '', kvm: false, wsl: false };
 

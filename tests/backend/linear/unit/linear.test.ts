@@ -21,7 +21,7 @@ import { pull, repair } from '#backend/src/features/linear/utils/pull.ts';
 import { push } from '#backend/src/features/linear/utils/push.ts';
 import { importBoard, runImport, setKey, setSettings, teamsFor } from '#backend/src/features/linear/utils/settings.ts';
 import { linearStateOf } from '#backend/src/features/linear/utils/states.ts';
-import { OMAR, SARA, agentWho, person, refused } from '../../support/docket/helpers.ts';
+import { OMAR, SARA, agentWho, person, refused } from '#tests/backend/support/docket/helpers.ts';
 import {
   ME,
   STATES,
@@ -31,7 +31,7 @@ import {
   connected,
   findLinear,
   setup,
-} from '../../support/docket/linear-fake.ts';
+} from '#tests/backend/support/docket/linear-fake.ts';
 
 describe('connecting', () => {
   test('the owner’s key is checked, kept 0600 in the service’s secrets, and removed on request', async () => {

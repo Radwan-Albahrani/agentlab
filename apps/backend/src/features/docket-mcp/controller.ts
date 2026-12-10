@@ -8,12 +8,12 @@ import { isRecord } from '@agentlab/platform/utils/json';
 import { errorText } from '@agentlab/platform/utils/text';
 import { Effect, type Context } from 'effect';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import type { Ctx } from '../../entry/accounts/ctx.ts';
-import { keyMatches } from '../../utils/key.ts';
-import type { Message } from '../../utils/mcp-transport.ts';
-import type { DocketLink } from '../agent-link/index.ts';
-import type { ChatsService } from '../chats/index.ts';
-import { records as companions } from '../companions/index.ts';
+import type { Ctx } from '@/entry/accounts/ctx.ts';
+import { keyMatches } from '@/utils/key.ts';
+import type { Message } from '@/utils/mcp-transport.ts';
+import type { DocketLink } from '@/features/agent-link/index.ts';
+import type { ChatsService } from '@/features/chats/index.ts';
+import { records as companions } from '@/features/companions/index.ts';
 import { rpcError } from './utils/rpc-error.ts';
 
 // What the relay asks of the chats: whom a thread speaks for.

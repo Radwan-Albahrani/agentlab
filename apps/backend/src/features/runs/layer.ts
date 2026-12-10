@@ -7,11 +7,11 @@ import { Clock, Context, Duration, Effect, Layer, Schedule, Semaphore } from 'ef
 import { withLogger } from 'evlog/effect';
 import type { T3Client } from '@agentlab/t3';
 import type { Facts, PipelineDeps } from './utils/pipeline.ts';
-import type { ToDocket } from '../agent-link/index.ts';
+import type { ToDocket } from '@/features/agent-link/index.ts';
 import type { Lane } from './utils/owed.ts';
-import { Database, type Db } from '../../utils/database.ts';
-import { pullState, type PullState } from '../github/index.ts';
-import { ReviewsService } from '../reviews/index.ts';
+import { Database, type Db } from '@/utils/database.ts';
+import { pullState, type PullState } from '@/features/github/index.ts';
+import { ReviewsService } from '@/features/reviews/index.ts';
 import { RunsRepository } from './repository.ts';
 import { DocketRefused, GitHubFailed, LinkDown, type DocketError, type T3Unreachable } from './errors.ts';
 import { failed, type Fields } from './utils/log.ts';

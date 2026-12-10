@@ -1,14 +1,14 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { CHANGES_PATH, CHANGES_STREAM_PATH, type ChangeEvent } from '@agentlab/core/changes';
-import { useContracts } from '../../../../packages/platform/src/rpc/fastify.ts';
+import { useContracts } from '#packages/platform/src/rpc/fastify.ts';
 import { Effect, Fiber, Schedule } from 'effect';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { initLogger } from 'evlog';
 import { clearMemoryLogs, createMemoryDrain, readMemoryLogs } from 'evlog/memory';
-import { openFeed, record, watch, type FeedApi } from '../../../../packages/platform/src/changes/table.ts';
-import { follow, frames } from '../../../../packages/platform/src/changes/subscribe.ts';
-import { serveFeed } from '../../../../packages/platform/src/changes/serve.ts';
+import { openFeed, record, watch, type FeedApi } from '#packages/platform/src/changes/table.ts';
+import { follow, frames } from '#packages/platform/src/changes/subscribe.ts';
+import { serveFeed } from '#packages/platform/src/changes/serve.ts';
 
 interface Served {
   db: Database;

@@ -1,10 +1,10 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
-import { ApiProvider } from '../../../../apps/web/src/shared/api/provider';
+import { ApiProvider } from '@/shared/api/provider';
 import type { Companion, Task } from '@agentlab/core/hub-companions';
 import { AskProvider } from '@agentlab/ui';
-import { Toasts } from '../../../../packages/ui/src/chrome';
-import { WorkingRows } from '../../../../apps/web/src/features/tasks/screens/companionWork';
+import { Toasts } from '#packages/ui/src/chrome.tsx';
+import { WorkingRows } from '@/features/tasks/screens/companionWork';
 
 const task = (over: Partial<Task>): Task =>
   ({

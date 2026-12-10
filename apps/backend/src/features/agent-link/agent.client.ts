@@ -5,7 +5,7 @@ import { peer, type Channel, type Handlers } from '@agentlab/platform/rpc/link';
 import type { Client } from '@agentlab/core';
 import { toAgent, toDocket } from '@agentlab/core/docket-link';
 import { toAgentSteer } from '@agentlab/core/docket-steer';
-import type { Ctx } from '../../entry/accounts/ctx.ts';
+import type { Ctx } from '@/entry/accounts/ctx.ts';
 
 export type ToDocket = Client<typeof toDocket>;
 // What the service may ask of this agent.

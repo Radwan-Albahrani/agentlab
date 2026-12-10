@@ -1,4 +1,4 @@
-import { agentName, hostNames, peopleOnline } from '../../../../../apps/web/src/shared/utils/hostAgent';
+import { agentName, hostNames, peopleOnline } from '@/shared/utils/hostAgent';
 
 describe('the host agent', () => {
   it('is named by its role, every other agent by its name', () => {

@@ -15,7 +15,7 @@ import * as queues from '#agentctl/src/features/stacks/utils/queues.ts';
 import * as status from '#agentctl/src/commands/status.ts';
 import * as util from '#agentctl/src/utils/util.ts';
 import { OUT } from '#agentctl/src/utils/util.ts';
-import { byId, quiet, resolve, tempDir } from '../../support/helpers.ts';
+import { byId, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 const DAY = 86_400_000;
 const NOW = Date.UTC(2026, 11, 3, 12);

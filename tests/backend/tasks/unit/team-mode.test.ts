@@ -1,11 +1,11 @@
-import { OWNER, bot, fresh, receive, setSettings } from '../../support/companion/harness.ts';
+import { OWNER, bot, fresh, receive, setSettings } from '#tests/backend/support/companion/harness.ts';
 import { beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import * as errands from '#backend/src/companion/errands.ts';
 import * as requests from '#backend/src/companion/requests.ts';
 import * as routing from '#backend/src/entry/companion/routing.ts';
 import { settled, state } from '#backend/src/features/tasks/index.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
-import '../../support/companion/helpers-decisions.ts';
+import '#tests/backend/support/companion/helpers-decisions.ts';
 
 let started: (string | undefined)[] = [];
 

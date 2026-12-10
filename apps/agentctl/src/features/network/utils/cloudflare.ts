@@ -2,11 +2,11 @@
 import { chmodSync, mkdirSync, readFileSync, unlinkSync } from 'node:fs';
 import { connect as tcpConnect } from 'node:net';
 import { connect as tlsConnect } from 'node:tls';
-import { parseToml, privateHttps, privateNetwork, type Cluster } from '../../../utils/config.ts';
+import { parseToml, privateHttps, privateNetwork, type Cluster } from '@/utils/config.ts';
 import * as gateway from './gateway.ts';
-import { machine, moveTo } from '../../../utils/machine.ts';
-import { render } from '../../stacks/index.ts';
-import * as tomledit from '../../../utils/tomledit.ts';
+import { machine, moveTo } from '@/utils/machine.ts';
+import { render } from '@/features/stacks/index.ts';
+import * as tomledit from '@/utils/tomledit.ts';
 import {
   chown,
   clock,
@@ -25,7 +25,7 @@ import {
   writeIfChanged,
   type Json,
   type Sleep,
-} from '../../../utils/util.ts';
+} from '@/utils/util.ts';
 
 export const API = 'https://api.cloudflare.com/client/v4';
 

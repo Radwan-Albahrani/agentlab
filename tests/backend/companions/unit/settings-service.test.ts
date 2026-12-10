@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FROM_FILE, SettingsRepository, SettingsService } from '#backend/src/features/companions/index.ts';
 import { Database } from '#backend/src/utils/database.ts';
-import { REPO } from '../../../support/repo.ts';
+import { REPO } from '#tests/support/repo.ts';
 
 interface Table {
   fields: Field[];

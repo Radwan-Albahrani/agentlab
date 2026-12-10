@@ -13,7 +13,7 @@ import {
   still,
   toast,
   withHostAgent,
-} from '../../support/e2e';
+} from '#tests/web/support/e2e.ts';
 
 // a handler passing a request through to the hub may still run as the test ends: let it finish before the page goes
 test.afterEach(({ page }) => page.unrouteAll({ behavior: 'wait' }));

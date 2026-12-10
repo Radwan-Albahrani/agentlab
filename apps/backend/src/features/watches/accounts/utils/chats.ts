@@ -3,7 +3,7 @@
 // it.
 import { APPROVAL_REQUIRED, checksRoot, type Pending } from '@agentlab/t3';
 import { Effect } from 'effect';
-import type { Ctx } from '../../../../entry/accounts/ctx.ts';
+import type { Ctx } from '@/entry/accounts/ctx.ts';
 
 const t3 = <A, E>(work: Effect.Effect<A, E>): Promise<A> => Effect.runPromise(work);
 

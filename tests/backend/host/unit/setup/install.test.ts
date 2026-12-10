@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { ClusterJson } from '@agentlab/platform/cluster';
 import { pathsOf } from '#backend/src/entry/host/settings.ts';
-import { REPO } from '../../../../support/repo.ts';
+import { REPO } from '#tests/support/repo.ts';
 
 const INSTALL = join(REPO, 'host', 'install');
 const hasInstall = existsSync(INSTALL); // the check's copy of the workspace has no host/ folder

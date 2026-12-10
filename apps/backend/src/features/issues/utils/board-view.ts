@@ -3,9 +3,16 @@
 import { REACTIONS, ESTIMATES, RUNNING, isClosedType, type Tool } from '@agentlab/core/docket-model';
 import { repoFolder } from '@agentlab/core/docket-repo';
 import type { Board, Counts } from '@agentlab/core/docket';
-import type { Ctx } from '../../../entry/docket/ctx.ts';
-import { agentsOf, archivedBoards, boardFor, otherBoards, type BoardRow, type PersonWho } from '../../boards/index.ts';
-import type { IssueRow } from '../types.ts';
+import type { Ctx } from '@/entry/docket/ctx.ts';
+import {
+  agentsOf,
+  archivedBoards,
+  boardFor,
+  otherBoards,
+  type BoardRow,
+  type PersonWho,
+} from '@/features/boards/index.ts';
+import type { IssueRow } from '@/features/issues/types.ts';
 import { card, lookups } from './view.ts';
 
 export function countsOf(ctx: Ctx, board: BoardRow): Counts {

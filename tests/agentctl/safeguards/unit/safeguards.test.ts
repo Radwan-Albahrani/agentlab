@@ -12,7 +12,7 @@ import * as guards from '#agentctl/src/features/safeguards/utils/safeguards.ts';
 import * as util from '#agentctl/src/utils/util.ts';
 import { OUT, Plan } from '#agentctl/src/utils/util.ts';
 import * as wslhost from '#agentctl/src/features/safeguards/utils/wslhost.ts';
-import { BASE, quiet, resolve, tempDir } from '../../support/helpers.ts';
+import { BASE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 let done: () => void = () => undefined;
 let dir = '';

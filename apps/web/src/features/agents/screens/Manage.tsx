@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
-import { useJobLog, useManage } from '../../../shared/api/queries';
+import { useJobLog, useManage } from '@/shared/api/queries';
 import type { Addresses, Manage as Data, ManagedAgent, ManageJob as Job, PersonDisk } from '@agentlab/core/hub-system';
-import { ago, dockerSize, duration, gb, pct, plural, toneFor } from '../../../shared/utils/format';
+import { ago, dockerSize, duration, gb, pct, plural, toneFor } from '@/shared/utils/format';
 import {
   useNow,
   AgentMark,
@@ -22,7 +22,7 @@ import {
   Status,
   SwitchRow,
 } from '@agentlab/ui';
-import { copyText, useAct } from '../../../shared/hooks/act';
+import { copyText, useAct } from '@/shared/hooks/act';
 
 const back = { label: 'System', to: '/system' };
 

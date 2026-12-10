@@ -1,6 +1,6 @@
 // The turns and outbox queues on a real Valkey (AGENTLAB_TEST_QUEUE): a start that fails while T3 is down retries and
 // starts one chat, a re-run continues the checkpointed chat, an item is delivered once and before the turn's last words.
-import { bot, fresh, got, ROUTE, t3Quiet } from '../../support/companion/harness.ts';
+import { bot, fresh, got, ROUTE, t3Quiet } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -19,7 +19,7 @@ import {
   tasking as tasks,
   type Task,
 } from '#backend/src/features/tasks/index.ts';
-import { aTask, agentSends, snapshot } from '../../support/companion/helpers-tasks.ts';
+import { aTask, agentSends, snapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
 
 const SOCKET = process.env['AGENTLAB_TEST_QUEUE'];
 const FAST = { attempts: 3, backoff: { type: 'fixed', delay: 50 } }; // the default backoff waits 15 s and more

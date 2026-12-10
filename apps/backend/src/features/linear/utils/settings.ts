@@ -3,7 +3,7 @@ import { writeSecret } from '@agentlab/platform/files';
 import { ROLE_TYPE, STATUS_ROLES, type BoardKind, type StatusRole } from '@agentlab/core/docket-model';
 import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { DocketError, type Ctx } from '../../../entry/docket/ctx.ts';
+import { DocketError, type Ctx } from '@/entry/docket/ctx.ts';
 import {
   LINEAR_OFF,
   boardFor,
@@ -13,9 +13,9 @@ import {
   type BoardRow,
   type LinearPerson,
   type PersonWho,
-} from '../../boards/index.ts';
-import type { LinearTeam } from '../linear.client.ts';
-import { REPAIR_VERSION } from '../repository.ts';
+} from '@/features/boards/index.ts';
+import type { LinearTeam } from '@/features/linear/linear.client.ts';
+import { REPAIR_VERSION } from '@/features/linear/repository.ts';
 import { linearTrouble } from './linear-parse.ts';
 import { pull } from './pull.ts';
 import { apiFor, fresh, keyOf, keyPath, type LinearDeps, type LinearEnv } from './deps.ts';

@@ -1,5 +1,5 @@
 // The first start after the Python companion: what its outbox and turns left pending goes on as jobs, once.
-import { bot, fresh, OWNER, storedTasks, t3Quiet, taskAt } from '../../support/companion/harness.ts';
+import { bot, fresh, OWNER, storedTasks, t3Quiet, taskAt } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

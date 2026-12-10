@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { carried, renames } from '../../../../scripts/ci/timings-moved.ts';
+import { carried, renames } from '#scripts/ci/timings-moved.ts';
 
 test("git's renames read as old and new paths; other changes are left out", () => {
   const diff = [

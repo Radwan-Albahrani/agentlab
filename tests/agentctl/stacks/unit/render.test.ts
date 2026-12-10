@@ -14,7 +14,18 @@ import * as util from '#agentctl/src/utils/util.ts';
 import { OUT, Plan } from '#agentctl/src/utils/util.ts';
 import * as wslhost from '#agentctl/src/features/safeguards/utils/wslhost.ts';
 import * as yaml from '#agentctl/src/utils/yaml.ts';
-import { at, BASE, EXAMPLE, HTTPS, ONE, PUBLIC, problems, quiet, resolve, tempDir } from '../../support/helpers.ts';
+import {
+  at,
+  BASE,
+  EXAMPLE,
+  HTTPS,
+  ONE,
+  PUBLIC,
+  problems,
+  quiet,
+  resolve,
+  tempDir,
+} from '#tests/agentctl/support/helpers.ts';
 
 beforeAll(() => {
   spyOn(wslhost, 'isWsl').mockReturnValue(false);

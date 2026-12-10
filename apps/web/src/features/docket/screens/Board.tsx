@@ -1,6 +1,6 @@
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router';
-import { ApiError } from '../../../shared/api/client';
+import { ApiError } from '@/shared/api/client';
 import {
   useDocketAct,
   useDocketBoard,
@@ -9,7 +9,7 @@ import {
   useDocketInbox,
   useDocketSearch,
   usePrefetchBoard,
-} from '../api/docket';
+} from '@/features/docket/api/docket';
 import type {
   Actor as DocketActor,
   Board as DocketBoard,
@@ -46,11 +46,11 @@ import {
   withOlder,
   type BulkValues,
   type Filters,
-} from '../utils/docket';
-import { keepBoard, lastBoard, useDisplay, usePref } from '../utils/docketPrefs';
-import { useFeedback } from '../../../shared/hooks/feedback';
-import { plural } from '../../../shared/utils/format';
-import { agentRunning, handOff, handOffAll, todoSections } from '../utils/todo';
+} from '@/features/docket/utils/docket';
+import { keepBoard, lastBoard, useDisplay, usePref } from '@/features/docket/utils/docketPrefs';
+import { useFeedback } from '@/shared/hooks/feedback';
+import { plural } from '@/shared/utils/format';
+import { agentRunning, handOff, handOffAll, todoSections } from '@/features/docket/utils/todo';
 import {
   useEvent,
   useWide,
@@ -77,10 +77,10 @@ import {
   SkeletonRows,
   Status,
 } from '@agentlab/ui';
-import { DeskBoard, PhoneBoard, type BoardProps } from '../components/IssueBoard';
-import { IssueList } from '../components/IssueList';
-import { TodoList } from '../components/TodoList';
-import { useShell, type IssuePreset } from '../../../shared/hooks/shell';
+import { DeskBoard, PhoneBoard, type BoardProps } from '@/features/docket/components/IssueBoard';
+import { IssueList } from '@/features/docket/components/IssueList';
+import { TodoList } from '@/features/docket/components/TodoList';
+import { useShell, type IssuePreset } from '@/shared/hooks/shell';
 import IssuePage, { Decision } from './Issue';
 import { ImportLinear } from './ImportLinear';
 import { MoveIssues, moveTargets, PropSheet, useStopFirst, type PickKind } from './picks';

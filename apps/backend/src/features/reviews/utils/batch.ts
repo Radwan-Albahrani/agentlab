@@ -1,9 +1,9 @@
 // The batch: every review asked for while others are queued or running. It lives in the companion's state with its card
 // message, its entries (one per pull request) and the batches that ended, which are kept for reviews continued in T3; and the
 // stacks under review. What the rest of the review code reads of them, with nothing of the card, the queue or GitHub.
-import { chat } from '../../channels/index.ts';
+import { chat } from '@/features/channels/index.ts';
 import type { Asker, ReviewBatch, ReviewEntry, ReviewStack } from './shapes.ts';
-import { REVIEW, REVIEW_ENDS } from '../review.machine.ts';
+import { REVIEW, REVIEW_ENDS } from '@/features/reviews/review.machine.ts';
 import { state } from './host.ts';
 import { now } from './lookup.ts';
 import { short } from './read.ts';

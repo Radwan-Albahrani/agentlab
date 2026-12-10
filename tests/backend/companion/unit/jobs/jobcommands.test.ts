@@ -1,6 +1,6 @@
 // The owner's job commands: read by code (no model, no T3), the owner's only, numbered by the chat's last listing, and
 // a cancel of everything only after a yes.
-import { OWNER, bot, fresh, receive, slack } from '../../../support/companion/harness.ts';
+import { OWNER, bot, fresh, receive, slack } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import type { JobView } from '@agentlab/core/jobs';
 import { useSlack } from '#backend/src/features/channels/index.ts';
@@ -8,7 +8,7 @@ import * as jobCommands from '#backend/src/companion/jobcommands.ts';
 import * as routing from '#backend/src/entry/companion/routing.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { tasking as tasks, type Json } from '#backend/src/features/tasks/index.ts';
-import { knowPeople } from '../../../support/companion/helpers-routing.ts';
+import { knowPeople } from '#tests/backend/support/companion/helpers-routing.ts';
 
 interface Act {
   label: string;

@@ -4,7 +4,7 @@
 // Slack is faked at its client (platform's chat/slack/fake.ts), Telegram at its Bot API (telegram/fake.ts), WhatsApp at its GOWA
 // bridge (whatsapp/fake.ts, the owner's phone linked), T3 at its calls.
 import './apps.ts';
-import { bot, fresh, receive, setSettings, t3Quiet } from '../../../../support/companion/harness.ts';
+import { bot, fresh, receive, setSettings, t3Quiet } from '#tests/backend/support/companion/harness.ts';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,13 +16,19 @@ import * as config from '#backend/src/entry/companion/config.ts';
 import * as routing from '#backend/src/entry/companion/routing.ts';
 import { settled, type Json } from '#backend/src/features/tasks/index.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
-import { ROOT } from '../../../../support/companion/env.ts';
+import { ROOT } from '#tests/backend/support/companion/env.ts';
 import { FakeGOWA, SECRET, event, payload } from '@agentlab/platform/chat/whatsapp/fake';
 import { FakeStore, FakeTelegram, OWNER_ID, user } from '@agentlab/platform/chat/telegram/fake';
 import { channelContext } from '#backend/src/features/channels/utils/companion-context.ts';
 
-export { COMPANION_DIR, OWNER as SLACK_OWNER, bot, setSettings, slack } from '../../../../support/companion/harness.ts';
-export { agentSends } from '../../../../support/companion/helpers-decisions.ts';
+export {
+  COMPANION_DIR,
+  OWNER as SLACK_OWNER,
+  bot,
+  setSettings,
+  slack,
+} from '#tests/backend/support/companion/harness.ts';
+export { agentSends } from '#tests/backend/support/companion/helpers-decisions.ts';
 export const TG_OWNER = String(OWNER_ID);
 
 writeFileSync(

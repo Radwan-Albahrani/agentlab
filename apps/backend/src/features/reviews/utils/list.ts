@@ -3,9 +3,9 @@
 import type { Detail, GithubBeat, PullReview, PullRow, RunPos } from '@agentlab/platform/companion';
 import * as triage from '@agentlab/platform/review/triage';
 import { errorText } from '@agentlab/platform/utils/text';
-import { GitHubError, type GitHub } from '../../github/index.ts';
-import type { CardRow, Task } from '../../tasks/index.ts';
-import { REVIEW } from '../review.machine.ts';
+import { GitHubError, type GitHub } from '@/features/github/index.ts';
+import type { CardRow, Task } from '@/features/tasks/index.ts';
+import { REVIEW } from '@/features/reviews/review.machine.ts';
 import { run, verdictOf } from './batch.ts';
 import { config, COMP, github, log, machine, reviewOf, save, state } from './host.ts';
 import { app, now } from './lookup.ts';

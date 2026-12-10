@@ -5,8 +5,8 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import * as cloudflare from '#agentctl/src/features/network/utils/cloudflare.ts';
 import * as config from '#agentctl/src/utils/config.ts';
 import { Needs, Plan } from '#agentctl/src/utils/util.ts';
-import { FakeCloudflare } from '../../support/fake-cloudflare.ts';
-import { BASE, quiet, tempDir } from '../../support/helpers.ts';
+import { FakeCloudflare } from '#tests/agentctl/support/fake-cloudflare.ts';
+import { BASE, quiet, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 type Json = Record<string, unknown>;
 

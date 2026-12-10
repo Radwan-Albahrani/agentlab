@@ -1,5 +1,5 @@
 import type { Pull, PullOutcome, ReviewPlan } from '@agentlab/core/hub-companions';
-import { capitalize, plural } from '../../../shared/utils/format';
+import { capitalize, plural } from '@/shared/utils/format';
 
 export type PullSort = 'updated' | 'created' | 'smallest' | 'largest';
 export type PullFilter = 'all' | PullOutcome;

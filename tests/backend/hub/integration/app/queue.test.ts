@@ -8,7 +8,7 @@ import { createECDH } from 'node:crypto';
 import { HOLD_MS, Queues, askJob, holdId, type Senders, workers } from '#backend/src/features/jobs/hub/index.ts';
 import { b64, webPushJob, type Subscription } from '#backend/src/features/push/index.ts';
 import type { HubAsk } from '#backend/src/features/companions/asks.client.ts';
-import { testHub, type TestHub } from '../../../support/hub/harness.ts';
+import { testHub, type TestHub } from '#tests/backend/support/hub/harness.ts';
 
 const socket = process.env['AGENTLAB_TEST_QUEUE'];
 // a database of its own on the shared test server, so the hub's fixed queue names meet no other app's jobs

@@ -1,9 +1,9 @@
-import { useOpenT3 } from '../../../shared/api/t3';
+import { useOpenT3 } from '@/shared/api/t3';
 import type { NowAgent } from '@agentlab/core/hub';
 import type { AgentCard } from '@agentlab/core/hub-agents';
-import { AGENT_STATES, agentState, chatsLine, ONLINE, pageOf } from '../../../shared/utils/agentState';
-import { HOST_AGENT, HOST_AGENT_LINE } from '../../../shared/utils/hostAgent';
-import { HostCard } from '../components/HostCard';
+import { AGENT_STATES, agentState, chatsLine, ONLINE, pageOf } from '@/shared/utils/agentState';
+import { HOST_AGENT, HOST_AGENT_LINE } from '@/shared/utils/hostAgent';
+import { HostCard } from '@/features/host-agent/components/HostCard';
 import { Status } from '@agentlab/ui';
 
 /** The host agent at the top of Agents and System: up or down (or what it's busy with), its page and its chat. */

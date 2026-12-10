@@ -7,7 +7,7 @@ import { agentEnv } from '#backend/src/entry/accounts/env.ts';
 import { act } from '#backend/src/features/sign-ins/utils/actions.ts';
 import { page } from '#backend/src/features/sign-ins/utils/page.ts';
 import { SignIns } from '#backend/src/features/sign-ins/utils/signin.ts';
-import { dig, testCtx, type TestCtx } from '../../../support/accounts/agent.ts';
+import { dig, testCtx, type TestCtx } from '#tests/support/accounts/agent.ts';
 
 afterEach(() => {
   codeindex.forgetVersions();

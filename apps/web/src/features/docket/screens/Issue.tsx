@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useParams } from 'react-router';
-import { ApiError } from '../../../shared/api/client';
+import { ApiError } from '@/shared/api/client';
 import {
   useDocketAct,
   useDocketBoard,
@@ -9,7 +9,7 @@ import {
   useDocketIssue,
   useDocketUpload,
   type DocketAct,
-} from '../api/docket';
+} from '@/features/docket/api/docket';
 import type {
   AskView as DocketAsk,
   Board as DocketBoard,
@@ -38,12 +38,12 @@ import {
   stepOf,
   type BulkValues,
   estimateLabel,
-} from '../utils/docket';
-import { isUploading, toggleTask } from '../utils/editing';
-import { useFeedback } from '../../../shared/hooks/feedback';
-import { foldRuns } from '../../../shared/utils/fold';
-import { ago, dayMonth, plural } from '../../../shared/utils/format';
-import { couldNot } from '../../../shared/utils/jobs';
+} from '@/features/docket/utils/docket';
+import { isUploading, toggleTask } from '@/features/docket/utils/editing';
+import { useFeedback } from '@/shared/hooks/feedback';
+import { foldRuns } from '@/shared/utils/fold';
+import { ago, dayMonth, plural } from '@/shared/utils/format';
+import { couldNot } from '@/shared/utils/jobs';
 import {
   useWide,
   useNow,
@@ -93,14 +93,14 @@ import {
   IssueTitle,
   RailGroup,
   RailRow,
-} from '../components/IssuePage';
-import { DecisionCard } from '../../../shared/components/DecisionCard';
-import { Editor, FORMAT_KEYS, Prose, type EditorHandle, type Upload } from '../components/Editor';
-import { LabelDot, LabelPill, PriorityIcon, StatusMark } from '../components/IssueMarks';
-import { Markdown } from '../../../shared/components/Markdown';
-import { RunLine, RunSteps, Waits } from '../components/IssueCard';
-import { useShell, type IssuePreset } from '../../../shared/hooks/shell';
-import { useBack } from '../../../shared/hooks/history';
+} from '@/features/docket/components/IssuePage';
+import { DecisionCard } from '@/shared/components/DecisionCard';
+import { Editor, FORMAT_KEYS, Prose, type EditorHandle, type Upload } from '@/features/docket/components/Editor';
+import { LabelDot, LabelPill, PriorityIcon, StatusMark } from '@/features/docket/components/IssueMarks';
+import { Markdown } from '@/shared/components/Markdown';
+import { RunLine, RunSteps, Waits } from '@/features/docket/components/IssueCard';
+import { useShell, type IssuePreset } from '@/shared/hooks/shell';
+import { useBack } from '@/shared/hooks/history';
 import { actorMark, IssuePick, MoveIssues, moveTargets, PropSheet, useStopFirst, type PickKind } from './picks';
 
 // One issue whole, as Linear's app lays it out: its key small in the bar and its title as the heading, its properties

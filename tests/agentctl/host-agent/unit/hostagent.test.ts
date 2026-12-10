@@ -23,7 +23,7 @@ import { codeIndexVersion, versions } from '#agentctl/src/features/stacks/utils/
 import * as render from '#agentctl/src/features/stacks/utils/render.ts';
 import * as util from '#agentctl/src/utils/util.ts';
 import { OUT, Plan, REPO, writeIfChanged } from '#agentctl/src/utils/util.ts';
-import { BASE, ONE, problems, quiet, resolve, type Sections, tempDir } from '../../support/helpers.ts';
+import { BASE, ONE, problems, quiet, resolve, type Sections, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 // its code index's cache in a throwaway folder, never /var/cache; codebase-memory-mcp takes it
 let cacheRoot = '';

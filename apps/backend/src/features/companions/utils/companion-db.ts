@@ -16,7 +16,7 @@ import { TaskKindFilter, TaskOutcome as TaskOutcomes } from '@agentlab/core/hub-
 import { and, asc, count, desc, eq, inArray, or, sql, type SQL } from 'drizzle-orm';
 import { drizzle, type SQLiteBunDatabase } from 'drizzle-orm/bun-sqlite';
 import { existsSync } from 'node:fs';
-import { LINES_SHOWN, itemsOf, linesOf, schema } from '../../tasks/index.ts';
+import { LINES_SHOWN, itemsOf, linesOf, schema } from '@/features/tasks/index.ts';
 
 export { LINES_SHOWN };
 export const TASKS_SHOWN = 300;

@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BROKER_FRESH_S, SPOOL_DIR } from '@agentlab/platform/requests/spool';
 import { logger } from '@agentlab/platform/log';
-import { REPO } from '../../../../support/repo.ts';
+import { REPO } from '#tests/support/repo.ts';
 import { Broker, type Facts } from '#backend/src/features/throttle/host/utils/broker.ts';
 import { Peaks } from '#backend/src/features/throttle/host/utils/peaks.ts';
 import { toAdmit, type MemoryUse, type ThrottleJob } from '#backend/src/features/throttle/host/utils/scheduler.ts';
@@ -30,7 +30,7 @@ import {
   PEAK_MARGIN,
 } from '#backend/src/features/throttle/host/utils/settings.ts';
 import * as spool from '#backend/src/features/throttle/host/utils/spool.ts';
-import { clusterIn } from '../../../support/host/helpers.ts';
+import { clusterIn } from '#tests/backend/support/host/helpers.ts';
 
 const GB = 1024;
 const POOL: MemoryUse = [2 * GB, 15 * GB];

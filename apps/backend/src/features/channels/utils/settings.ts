@@ -1,7 +1,7 @@
 // A companion's settings across its attachments, as the hub's screens read them.
 import type { ChannelSetting } from '@agentlab/core/channels';
 import type { ClusterJson } from '@agentlab/platform/cluster';
-import type { Settings } from '../settings.client.ts';
+import type { Settings } from '@/features/channels/settings.client.ts';
 
 // The person whose channels service a companion is attached to ('' when it is attached to none).
 export function ownerOfChannels(c: ClusterJson, companion: string): string {

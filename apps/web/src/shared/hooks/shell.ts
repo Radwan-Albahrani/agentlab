@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react';
 import type { Priority } from '@agentlab/core/docket';
-import type { Decisions } from '../api/actions';
+import type { Decisions } from '@/shared/api/actions';
 
 /** What a new issue starts with: the column it was added from, its parent, a title typed in a quick add. */
 export interface IssuePreset {

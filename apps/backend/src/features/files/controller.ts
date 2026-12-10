@@ -3,8 +3,8 @@ import { docketFiles, UPLOAD_MAX } from '@agentlab/core/docket';
 import { refuse } from '@agentlab/platform/rpc/fastify';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { guarded } from '../../entry/docket/ctx.ts';
-import type { PersonWho } from '../boards/index.ts';
+import { guarded } from '@/entry/docket/ctx.ts';
+import type { PersonWho } from '@/features/boards/index.ts';
 import type { FilesApi } from './service.ts';
 import { fileHeaders, type Served } from './utils/serve.ts';
 

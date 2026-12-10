@@ -1,6 +1,6 @@
 // The JSON API the web app calls: one table, each route with the display keys it needs ('{0}' is the first path group)
 // and its handler. The display feature decides which of them a request may use.
-import type { View } from '../features/agents/index.ts';
+import type { View } from '@/features/agents/index.ts';
 
 export type Method = 'GET' | 'POST';
 export type Json = Record<string, unknown>;

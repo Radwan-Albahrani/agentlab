@@ -2,9 +2,9 @@
 // chat on the review ladder; and the merge, always the owner's.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { decide, startRun, stopRun } from '#backend/src/features/runs/utils/owner-events.ts';
-import { CLAUDE, tiersOf } from '../../../support/t3-models.ts';
-import { companion, handed, toReview } from '../../../support/accounts/flows.ts';
-import { dispatch, loudLog, quietLog, World } from '../../../support/accounts/world.ts';
+import { CLAUDE, tiersOf } from '#tests/support/t3-models.ts';
+import { companion, handed, toReview } from '#tests/support/accounts/flows.ts';
+import { dispatch, loudLog, quietLog, World } from '#tests/support/accounts/world.ts';
 
 const worlds: World[] = [];
 beforeAll(quietLog);

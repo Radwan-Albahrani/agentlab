@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { useParams } from 'react-router';
-import { useChannelFeature, useCompanionAction } from '../../../shared/api/actions';
-import { useCompanion } from '../../../shared/api/queries';
+import { useChannelFeature, useCompanionAction } from '@/shared/api/actions';
+import { useCompanion } from '@/shared/api/queries';
 import type { ChannelFeature } from '@agentlab/core/hub-companions';
-import { CHANNEL_STATE, chatApp } from '../../../shared/utils/companion';
-import { useRestart } from '../../../shared/utils/restarting';
-import { ago } from '../../../shared/utils/format';
-import { AppTile } from '../../../shared/components/AppTile';
+import { CHANNEL_STATE, chatApp } from '@/shared/utils/companion';
+import { useRestart } from '@/shared/utils/restarting';
+import { ago } from '@/shared/utils/format';
+import { AppTile } from '@/shared/components/AppTile';
 import {
   ConfirmDialog,
   EmptyState,
@@ -29,7 +29,7 @@ import {
   say,
   sayError,
 } from '@agentlab/ui';
-import { useAct } from '../../../shared/hooks/act';
+import { useAct } from '@/shared/hooks/act';
 
 interface Ask {
   what: string;

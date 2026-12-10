@@ -11,7 +11,7 @@ import {
   slack,
   t3Quiet,
   taskAt,
-} from '../../support/companion/harness.ts';
+} from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -34,8 +34,8 @@ import {
   type Json,
   type Task,
 } from '#backend/src/features/tasks/index.ts';
-import { agentSends } from '../../support/companion/helpers-decisions.ts';
-import { knowPeople } from '../../support/companion/helpers-routing.ts';
+import { agentSends } from '#tests/backend/support/companion/helpers-decisions.ts';
+import { knowPeople } from '#tests/backend/support/companion/helpers-routing.ts';
 import { slackError } from '@agentlab/platform/chat/slack/fake';
 
 const ALEX_DM = 'D_U_ALEX';

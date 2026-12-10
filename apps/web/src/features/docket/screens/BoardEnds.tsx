@@ -3,15 +3,15 @@
 
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
-import { useDocketAct } from '../api/docket';
+import { useDocketAct } from '@/features/docket/api/docket';
 import type {
   ArchivedBoard as DocketArchivedBoard,
   Board as DocketBoard,
   BoardKind as DocketBoardKind,
 } from '@agentlab/core/docket';
-import { deleteLines, namesBoard } from '../utils/docket';
-import { useFeedback } from '../../../shared/hooks/feedback';
-import { plural } from '../../../shared/utils/format';
+import { deleteLines, namesBoard } from '@/features/docket/utils/docket';
+import { useFeedback } from '@/shared/hooks/feedback';
+import { plural } from '@/shared/utils/format';
 import { EmptyState, Group, Icon, Row, GlyphTile, PageSheet, RowMenu, TypedConfirm } from '@agentlab/ui';
 
 /** The board a delete asks about; `issues` when known. */

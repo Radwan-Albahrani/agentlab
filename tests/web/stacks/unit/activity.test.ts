@@ -1,5 +1,5 @@
 import type { Event } from '@agentlab/core/hub-parts';
-import { notable } from '../../../../apps/web/src/features/stacks/utils/activity';
+import { notable } from '@/features/stacks/utils/activity';
 
 const ev = (at: number, kind: string, ok: boolean, group?: Event['group']): Event => ({
   at,

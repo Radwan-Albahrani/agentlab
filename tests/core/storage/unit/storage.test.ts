@@ -10,7 +10,7 @@ import {
   SHARES,
   summarize,
   WARN_FREE,
-} from '../../../../packages/core/src/storage.ts';
+} from '#packages/core/src/storage.ts';
 
 const G = 2 ** 30;
 
@@ -68,7 +68,7 @@ describe('the WSL disk', () => {
   });
 
   test('a budget measured before the WSL disk was parses with none', async () => {
-    const { Budget } = await import('../../../../packages/core/src/storage.ts');
+    const { Budget } = await import('#packages/core/src/storage.ts');
     const old = { at: 1, budget: 1, used: 0, pct: 0, pool: 'ok', level: 'ok', parts: [] };
     expect(Budget.parse(old).wsl).toBeNull();
   });

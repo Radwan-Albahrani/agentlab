@@ -8,7 +8,7 @@ import {
   redacted,
   writeRequest,
   type Request,
-} from '../../../../packages/platform/src/requests/index.ts';
+} from '#packages/platform/src/requests/index.ts';
 
 const home = mkdtempSync(join(tmpdir(), 'home-'));
 afterAll(() => {

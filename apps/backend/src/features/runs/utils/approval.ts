@@ -1,9 +1,9 @@
 // The agent's owner OKs an issue's text before a run when someone else wrote it or changed it since they did.
 import { actorKey } from '@agentlab/core/docket-model';
 import { eq } from 'drizzle-orm';
-import type { Ctx } from '../../../entry/docket/ctx.ts';
-import type { BoardRow } from '../../boards/index.ts';
-import { issues, log, nameOf, type IssueRow, type PendingStart } from '../../issues/index.ts';
+import type { Ctx } from '@/entry/docket/ctx.ts';
+import type { BoardRow } from '@/features/boards/index.ts';
+import { issues, log, nameOf, type IssueRow, type PendingStart } from '@/features/issues/index.ts';
 import { setStart } from './follow.ts';
 
 export function textOf(issue: Pick<IssueRow, 'title' | 'body'>): string {

@@ -8,8 +8,8 @@ import * as doctor from '#agentctl/src/commands/doctor.ts';
 import { Checks } from '#agentctl/src/features/stacks/utils/health.ts';
 import * as tomledit from '#agentctl/src/utils/tomledit.ts';
 import { Failed, OUT, Plan } from '#agentctl/src/utils/util.ts';
-import { FakeCloudflare } from '../../support/fake-cloudflare.ts';
-import { PUBLIC, quiet, tempDir } from '../../support/helpers.ts';
+import { FakeCloudflare } from '#tests/agentctl/support/fake-cloudflare.ts';
+import { PUBLIC, quiet, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 let tmp: string;
 let done: () => void;

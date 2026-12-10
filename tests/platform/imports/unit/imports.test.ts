@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { importedFiles } from '../../../../packages/platform/src/imports.ts';
+import { importedFiles } from '#packages/platform/src/imports.ts';
 
 const REPO = join(import.meta.dir, '..', '..', '..', '..');
 let dir = '';
@@ -37,6 +37,23 @@ test('relative imports are followed, in every form, once each, and a cycle ends'
     'apps/a/src/c.ts',
     'apps/a/src/d.ts',
     'apps/a/src/main.ts',
+  ]);
+});
+
+test("an app's @/ imports are its own src, and a `#` import is what the root's package.json maps it to", () => {
+  const root = tree({
+    'package.json': '{"workspaces":["apps/*","packages/*"],"imports":{"#a/*":"./apps/a/*"}}',
+    'apps/a/src/main.ts': `import { b } from '@/utils/b.ts';\nimport '#a/src/utils/c.ts';\nconsole.log(b);`,
+    'apps/a/src/utils/b.ts': `import '@/utils/d.ts';\nexport const b = 1;`,
+    'apps/a/src/utils/c.ts': 'export const c = 1;',
+    'apps/a/src/utils/d.ts': 'export const d = 1;',
+    'apps/other/src/utils/d.ts': 'export const d = 2;',
+  });
+  expect(importedFiles(root, ['apps/a/src/main.ts'])).toEqual([
+    'apps/a/src/main.ts',
+    'apps/a/src/utils/b.ts',
+    'apps/a/src/utils/c.ts',
+    'apps/a/src/utils/d.ts',
   ]);
 });
 

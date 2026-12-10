@@ -2,13 +2,13 @@
 // exactly, its own blocks (rich text keeps every bit of formatting), attachments and files, under a head line with the
 // author's picture, where it was said (a link to it) and when. Everything here reads the Slack message itself
 // (ThreadMessage.native).
-import { NAME, log } from '../../entry/companion/config.ts';
-import { mirror } from '../../features/cases/index.ts';
-import { ATTACHMENT, type Attachment, type Json, type Task } from '../../features/tasks/index.ts';
+import { NAME, log } from '@/entry/companion/config.ts';
+import { mirror } from '@/features/cases/index.ts';
+import { ATTACHMENT, type Attachment, type Json, type Task } from '@/features/tasks/index.ts';
 import { firstSentence } from '@agentlab/platform/chat/text';
 import { say } from '@agentlab/platform/chat/when';
 import { asRecord as rec, asRecords as arr, asString as str } from '@agentlab/platform/utils/json';
-import { chat, slack } from '../../features/channels/index.ts';
+import { chat, slack } from '@/features/channels/index.ts';
 
 export const SKIPPED = ['channel_join', 'channel_leave', 'group_join', 'group_leave']; // Slack's notices, not words
 export const ACTING = ['actions', 'input']; // buttons and inputs belong to the original: a copy can't act for it

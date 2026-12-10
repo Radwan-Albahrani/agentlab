@@ -2,8 +2,8 @@
 // asked of it shown over it (utils/view.ts), and the requests Docket makes. The rules of the pipeline are in utils/.
 import type { Stage } from '@agentlab/core/docket-model';
 import { Effect, Context, Layer } from 'effect';
-import { Docket } from '../../entry/docket/base.ts';
-import { newId } from '../../utils/ids.ts';
+import { Docket } from '@/entry/docket/base.ts';
+import { newId } from '@/utils/ids.ts';
 import type { RequestPayload, REQUEST_CAUSES, REQUEST_KINDS } from './view.schema.ts';
 import { RunViewRepository, type RequestPatch, type RequestRow } from './view.repository.ts';
 import type { RunRow } from './utils/rows.ts';

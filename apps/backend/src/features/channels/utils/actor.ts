@@ -4,7 +4,7 @@ import type { Button, PostOptions } from '@agentlab/platform/chat';
 import { signApproval } from '@agentlab/platform/auth/approval';
 import type { FailReason, Send } from '@agentlab/core/channels';
 import type { Logger } from '@agentlab/platform/log';
-import type { Runtime } from '../runtime.service.ts';
+import type { Runtime } from '@/features/channels/runtime.service.ts';
 import { errorText } from '@agentlab/platform/utils/text';
 
 export const NO_APPROVAL_KEY = 'approval key not installed: run agentctl update';

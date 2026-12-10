@@ -15,13 +15,13 @@ import {
   type PipelineEvent,
   type PipelineSnapshot,
   type SavedRun,
-} from '../machine.ts';
-import { restoreTurn, saveTurn, turnStep } from '../turn.machine.ts';
+} from '@/features/runs/machine.ts';
+import { restoreTurn, saveTurn, turnStep } from '@/features/runs/turn.machine.ts';
 import { CHAT_STAGES, type Hold, type Stage } from '@agentlab/core/docket-model';
 import { toMs } from '@agentlab/platform/utils/time';
 import { resumeToOf, stopOf } from './over.ts';
-import { ReviewsService } from '../../reviews/index.ts';
-import { RunsRepository, type NewEffect, type RunRecord } from '../repository.ts';
+import { ReviewsService } from '@/features/reviews/index.ts';
+import { RunsRepository, type NewEffect, type RunRecord } from '@/features/runs/repository.ts';
 import { laneOf, type Lane, type Owed, type ReportInput } from './owed.ts';
 import {
   chatOf,
@@ -34,10 +34,10 @@ import {
   type PipelineDeps,
   type Report,
 } from './pipeline.ts';
-import { RunMissing, type T3Unreachable } from '../errors.ts';
+import { RunMissing, type T3Unreachable } from '@/features/runs/errors.ts';
 import { set } from './log.ts';
 import { resumableOf } from './resume.ts';
-import { Deps, Jobs, locked, nowS, type Services } from '../layer.ts';
+import { Deps, Jobs, locked, nowS, type Services } from '@/features/runs/layer.ts';
 
 const OWNER_NOTES = new Set(['the owner stopped the chat', 'the owner stopped the companion review']);
 

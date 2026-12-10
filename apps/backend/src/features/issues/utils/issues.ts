@@ -11,9 +11,9 @@ import {
   type Priority,
 } from '@agentlab/core/docket-model';
 import { and, desc, eq, inArray, or } from 'drizzle-orm';
-import { DocketError, type Ctx } from '../../../entry/docket/ctx.ts';
-import type { Jobs } from '../../../entry/docket/base.ts';
-import { newId } from '../../../utils/ids.ts';
+import { DocketError, type Ctx } from '@/entry/docket/ctx.ts';
+import type { Jobs } from '@/entry/docket/base.ts';
+import { newId } from '@/utils/ids.ts';
 import {
   actorOf,
   agentsOf,
@@ -26,9 +26,17 @@ import {
   type Level,
   type PersonWho,
   type Who,
-} from '../../boards/index.ts';
-import { history, issueLinear, issues, links, relations, subscribers, type LinearRef } from '../schema.ts';
-import type { IssueRow, IssueValues } from '../types.ts';
+} from '@/features/boards/index.ts';
+import {
+  history,
+  issueLinear,
+  issues,
+  links,
+  relations,
+  subscribers,
+  type LinearRef,
+} from '@/features/issues/schema.ts';
+import type { IssueRow, IssueValues } from '@/features/issues/types.ts';
 import { NO_LINK } from './linear.ts';
 import { log, nameOf } from './history.ts';
 import { identifier } from './identifier.ts';

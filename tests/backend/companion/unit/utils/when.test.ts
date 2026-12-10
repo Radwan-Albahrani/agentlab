@@ -1,6 +1,6 @@
 // Times for people: one module, named forms, a 12-hour clock with AM/PM everywhere.
-import { fresh } from '../../../support/companion/harness.ts';
-import { companionFiles, companionSource } from '../../../support/companion/source.ts';
+import { fresh } from '#tests/backend/support/companion/harness.ts';
+import { companionFiles, companionSource } from '#tests/backend/support/companion/source.ts';
 import { beforeEach, expect, test } from 'bun:test';
 import { prompts } from '#backend/src/features/tasks/index.ts';
 import * as when from '@agentlab/platform/chat/when';

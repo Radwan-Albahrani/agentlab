@@ -10,7 +10,7 @@ import {
   slack,
   t3Quiet,
   taskAt,
-} from '../../support/companion/harness.ts';
+} from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -37,9 +37,9 @@ import {
   type Task,
 } from '#backend/src/features/tasks/index.ts';
 import { say } from '@agentlab/platform/chat/when';
-import { agentSends, receipts } from '../../support/companion/helpers-decisions.ts';
-import { knowPeople, pythonAsk } from '../../support/companion/helpers-routing.ts';
-import { aSnapshot } from '../../support/companion/helpers-tasks.ts';
+import { agentSends, receipts } from '#tests/backend/support/companion/helpers-decisions.ts';
+import { knowPeople, pythonAsk } from '#tests/backend/support/companion/helpers-routing.ts';
+import { aSnapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
 
 const IN_AN_HOUR = new Date(Date.now() + 3600_000).toISOString();
 let told: string[] = [];

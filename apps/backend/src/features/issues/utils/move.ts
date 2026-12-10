@@ -4,11 +4,19 @@
 // target's team there); otherwise the Linear issue stays a link on it and the sync of it stops.
 import { eq } from 'drizzle-orm';
 import { errorText } from '@agentlab/platform/utils/text';
-import { DocketError, type Ctx } from '../../../entry/docket/ctx.ts';
-import { newId } from '../../../utils/ids.ts';
-import { NEW_LABEL_COLOR, boardFor, labels, ownerOf, whoKey, type BoardRow, type Who } from '../../boards/index.ts';
-import { issues, links, redirects } from '../schema.ts';
-import type { IssueRow } from '../types.ts';
+import { DocketError, type Ctx } from '@/entry/docket/ctx.ts';
+import { newId } from '@/utils/ids.ts';
+import {
+  NEW_LABEL_COLOR,
+  boardFor,
+  labels,
+  ownerOf,
+  whoKey,
+  type BoardRow,
+  type Who,
+} from '@/features/boards/index.ts';
+import { issues, links, redirects } from '@/features/issues/schema.ts';
+import type { IssueRow } from '@/features/issues/types.ts';
 import { log } from './history.ts';
 import { identifier } from './identifier.ts';
 import { issueFor } from './issues.ts';

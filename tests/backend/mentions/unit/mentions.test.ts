@@ -16,7 +16,7 @@ import { MentionsRepository } from '#backend/src/features/mentions/index.ts';
 import { Database, MIGRATIONS, openDatabase, type Db } from '#backend/src/utils/database.ts';
 import { Effect } from 'effect';
 import * as mentions from '#backend/src/features/mentions/utils/run.ts';
-import { stopAll, testCtx, until, within, type TestCtx } from '../../../support/accounts/agent.ts';
+import { stopAll, testCtx, until, within, type TestCtx } from '#tests/support/accounts/agent.ts';
 
 const closers: (() => Promise<void> | void)[] = [];
 afterEach(async () => {

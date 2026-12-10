@@ -1,7 +1,7 @@
 // Failure handling, one owner per meaning: a refused send (chat.must), a message that is gone (chat.gone), background
 // work (guarded, later) and lookups that failed (asked again, never cached).
-import { bot, fresh, slack } from '../../../support/companion/harness.ts';
-import { companionFiles, companionSource } from '../../../support/companion/source.ts';
+import { bot, fresh, slack } from '#tests/backend/support/companion/harness.ts';
+import { companionFiles, companionSource } from '#tests/backend/support/companion/source.ts';
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

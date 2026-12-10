@@ -33,8 +33,8 @@ import {
 } from '#backend/src/features/deps/utils/upgrade.ts';
 import { CHECKS, pinned, type DepsHold as Held } from '@agentlab/platform/releases/held';
 import { depsRun, heldUpdates } from '#backend/src/features/deps/utils/held.ts';
-import { fakeHost, rejection, type Fake } from '../../support/host/helpers.ts';
-import { REPO } from '../../../support/repo.ts';
+import { fakeHost, rejection, type Fake } from '#tests/backend/support/host/helpers.ts';
+import { REPO } from '#tests/support/repo.ts';
 
 const COMMIT = '0123456789abcdef0123456789abcdef01234567';
 const NOW = Date.parse('2026-12-03T00:00:00Z');

@@ -2,8 +2,8 @@
 import { docket } from '@agentlab/core/docket';
 import { serve } from '@agentlab/platform/rpc/fastify';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { guarded, type Ctx } from '../../entry/docket/ctx.ts';
-import { boardFor, type PersonWho } from '../boards/index.ts';
+import { guarded, type Ctx } from '@/entry/docket/ctx.ts';
+import { boardFor, type PersonWho } from '@/features/boards/index.ts';
 import type { IssueReadsApi } from './read.service.ts';
 import { acted } from './utils/acted.ts';
 import {

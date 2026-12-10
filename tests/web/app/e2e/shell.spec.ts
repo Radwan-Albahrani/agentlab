@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { group, guard, menuItem, openSearch, settled, shots, withHostAgent } from '../../support/e2e';
+import { group, guard, menuItem, openSearch, settled, shots, withHostAgent } from '#tests/web/support/e2e.ts';
 
 // The shell around every screen: installing, live updates and new builds, search, the phone's tab bar, the theme,
 // losing the hub, and taps while a sheet or a question closes.

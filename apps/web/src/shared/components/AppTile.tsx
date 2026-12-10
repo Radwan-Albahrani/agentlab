@@ -1,5 +1,5 @@
 import { ChatAppTile } from '@agentlab/ui';
-import { chatApp } from '../utils/companion';
+import { chatApp } from '@/shared/utils/companion';
 
 /** A chat app's tile, in the app's own colour, by the app's name or id. */
 export function AppTile({ app }: { app: string }) {

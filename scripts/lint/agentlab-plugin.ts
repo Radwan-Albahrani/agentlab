@@ -3,6 +3,7 @@
 // A break listed in scripts/lint/known-breaks.json is not reported; that list stays empty (scripts/boundaries.ts).
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
+import { aliasesOf, aliasTarget } from '../../packages/platform/src/imports.ts';
 import { workspaceMembers } from '../../packages/platform/src/workspace.ts';
 
 interface Node {
@@ -24,6 +25,7 @@ interface Repo {
   root: string;
   members: Map<string, string>; // @agentlab/<x> -> its folder, e.g. apps/hub
   breaks: Map<string, Set<string>>; // rule -> the files it may still break
+  aliases: [string, string][]; // the root's package.json `imports`, e.g. ['#backend/', 'apps/backend/']
 }
 
 export const KNOWN_BREAKS = 'scripts/lint/known-breaks.json';
@@ -41,7 +43,7 @@ function repoOf(dir: string): Repo | null {
       ? (JSON.parse(readFileSync(join(dir, KNOWN_BREAKS), 'utf8')) as Record<string, string[]>)
       : {};
     const breaks = new Map(Object.entries(listed).map(([rule, files]) => [rule, new Set(files)]));
-    found = { root: dir, members, breaks };
+    found = { root: dir, members, breaks, aliases: aliasesOf(dir) };
   } else if (dirname(dir) !== dir) found = repoOf(dirname(dir));
   repos.set(dir, found);
   return found;
@@ -82,8 +84,8 @@ interface Target {
 function targetOf(repo: Repo, file: string, spec: string): Target | undefined {
   if (spec.startsWith('.'))
     return { rel: fileOf(repo.root, posix(relative(repo.root, resolve(dirname(file), spec)))), spec };
-  const alias = /^#([\w-]+)\/(.*)$/.exec(spec);
-  if (alias) return { rel: fileOf(repo.root, `apps/${alias[1]}/${alias[2]}`), spec };
+  const aliased = aliasTarget(repo.aliases, posix(relative(repo.root, file)), spec);
+  if (aliased !== undefined) return { rel: fileOf(repo.root, aliased), spec };
   const name = /^@agentlab\/[\w-]+/.exec(spec)?.[0];
   if (name) return { member: repo.members.get(name) ?? name, spec };
   return undefined;

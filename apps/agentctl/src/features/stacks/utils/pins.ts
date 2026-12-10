@@ -4,8 +4,8 @@
 import { Holds, parseImage, tail, type Hold } from '@agentlab/platform/releases';
 import { join } from 'node:path';
 import { z } from 'zod';
-import type { Cluster } from '../../../utils/config.ts';
-import { loadJson, readText, REPO, writeJson } from '../../../utils/util.ts';
+import type { Cluster } from '@/utils/config.ts';
+import { loadJson, readText, REPO, writeJson } from '@/utils/util.ts';
 
 export const IMAGES = ['bark', 'cloudflared', 'filebrowser', 'gowa', 'tinyauth', 'traefik', 'valkey'] as const;
 export type PinnedImage = (typeof IMAGES)[number];

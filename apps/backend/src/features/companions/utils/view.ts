@@ -3,8 +3,8 @@
 import { ADAPTERS } from '@agentlab/core/chat-apps';
 import { normalise, type DecisionRow, type Field, type Heartbeat } from '@agentlab/platform/companion';
 import type { ChannelState } from '@agentlab/core/companion-model';
-import { Refusal } from '../../../utils/answer.ts';
-import { now, text } from '../../../utils/shapes.ts';
+import { Refusal } from '@/utils/answer.ts';
+import { now, text } from '@/utils/shapes.ts';
 import type { EventRow, Json, Task } from './companion-db.ts';
 
 export const LOG_TAIL = 200_000; // bytes

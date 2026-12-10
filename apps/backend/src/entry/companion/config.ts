@@ -14,11 +14,11 @@ import { adapter, isChatApp } from '@agentlab/core/chat-apps';
 import { logger } from '@agentlab/platform/log';
 import { Layer } from 'effect';
 import { z } from 'zod';
-import { chat } from '../../features/channels/index.ts';
-import { bridgeClient, projects } from '../../features/chats/index.ts';
-import { SettingsRepository, SettingsService } from '../../features/companions/index.ts';
-import { GithubSecrets, GithubService } from '../../features/github/index.ts';
-import { provide, serve, useService } from '../../companion/runtime.ts';
+import { chat } from '@/features/channels/index.ts';
+import { bridgeClient, projects } from '@/features/chats/index.ts';
+import { SettingsRepository, SettingsService } from '@/features/companions/index.ts';
+import { GithubSecrets, GithubService } from '@/features/github/index.ts';
+import { provide, serve, useService } from '@/companion/runtime.ts';
 
 const env = process.env;
 

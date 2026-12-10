@@ -1,8 +1,8 @@
 // What people see of an issue: its card on a board, and the issue whole with its comments, history, relations and links.
 import type { Issue, IssueCard } from '@agentlab/core/docket';
 import { Context, Effect, Layer } from 'effect';
-import { DocketCtx } from '../../entry/docket/ctx.ts';
-import type { BoardRow, PersonWho } from '../boards/index.ts';
+import { DocketCtx } from '@/entry/docket/ctx.ts';
+import type { BoardRow, PersonWho } from '@/features/boards/index.ts';
 import type { IssueRow } from './types.ts';
 import { card, issueView } from './utils/view.ts';
 

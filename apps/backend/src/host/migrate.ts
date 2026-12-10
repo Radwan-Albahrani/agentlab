@@ -11,11 +11,11 @@ import { writeJsonAtomic } from '@agentlab/platform/files';
 import { SafeFolder } from '@agentlab/platform/files/safe';
 import { MAX_REQUEST_BYTES, REQUESTS_DIR, type Request } from '@agentlab/platform/requests';
 import type { Queue } from 'bullmq';
-import { OLD_REQUEST, takeOld } from '../features/companions/index.ts';
-import { logPath, manageJob, type UnitRun } from '../features/jobs/host/index.ts';
-import { knownContainer } from '../features/stacks/index.ts';
-import { startScan } from '../features/storage/index.ts';
-import type { Host, JobRef } from '../entry/host/context.ts';
+import { OLD_REQUEST, takeOld } from '@/features/companions/index.ts';
+import { logPath, manageJob, type UnitRun } from '@/features/jobs/host/index.ts';
+import { knownContainer } from '@/features/stacks/index.ts';
+import { startScan } from '@/features/storage/index.ts';
+import type { Host, JobRef } from '@/entry/host/context.ts';
 
 const OLD_JOB = /^\d{10}-[0-9a-f]{8}$/;
 

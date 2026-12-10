@@ -1,6 +1,6 @@
 // A person's snoozed Needs-you rows: out of their inbox until `until_ms`, still waiting (the counts keep them).
 import { index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
-import { rowOwners } from '../people/index.ts';
+import { rowOwners } from '@/features/people/index.ts';
 
 export const snoozes = sqliteTable(
   'snoozes',

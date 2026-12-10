@@ -1,11 +1,11 @@
 // A turn whose T3 run failed because the agent's model login expired waits for sign-in instead of failing, and goes on
 // once the login is written again or the owner continues the chat in T3.
-import { bot, fresh, t3Quiet } from '../../support/companion/harness.ts';
+import { bot, fresh, t3Quiet } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import * as publish from '#backend/src/entry/companion/publish.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { machine, tasking as tasks } from '#backend/src/features/tasks/index.ts';
-import { aTask, snapshot } from '../../support/companion/helpers-tasks.ts';
+import { aTask, snapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
 
 beforeEach(fresh);
 afterEach(() => {

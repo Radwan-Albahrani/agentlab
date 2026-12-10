@@ -1,8 +1,8 @@
 // Pulling from Linear: every change of a board's team taken as Linear has it, and the re-sync of every linked issue.
 import { ESTIMATES, type Assignee } from '@agentlab/core/docket-model';
 import { and, eq, or } from 'drizzle-orm';
-import type { Ctx } from '../../../entry/docket/ctx.ts';
-import { newId } from '../../../utils/ids.ts';
+import type { Ctx } from '@/entry/docket/ctx.ts';
+import { newId } from '@/utils/ids.ts';
 import {
   ownerOf,
   projects,
@@ -12,8 +12,15 @@ import {
   type LinearRepair,
   type LinearSettings,
   type PersonWho,
-} from '../../boards/index.ts';
-import { authorKey, comments, insertComment, reactions, tellFollowers, type CommentRow } from '../../comments/index.ts';
+} from '@/features/boards/index.ts';
+import {
+  authorKey,
+  comments,
+  insertComment,
+  reactions,
+  tellFollowers,
+  type CommentRow,
+} from '@/features/comments/index.ts';
 import {
   actorName,
   applyEdit,
@@ -28,10 +35,10 @@ import {
   relations,
   subscribe,
   type IssueRow,
-} from '../../issues/index.ts';
-import { archived, assigned, isRunning, pushLinear, runOf, unblocked } from '../../runs/index.ts';
-import type { LinearCommentRow, LinearIssue } from '../linear.client.ts';
-import { REPAIR_VERSION } from '../repository.ts';
+} from '@/features/issues/index.ts';
+import { archived, assigned, isRunning, pushLinear, runOf, unblocked } from '@/features/runs/index.ts';
+import type { LinearCommentRow, LinearIssue } from '@/features/linear/linear.client.ts';
+import { REPAIR_VERSION } from '@/features/linear/repository.ts';
 import { apiFor, fresh, type LinearEnv } from './deps.ts';
 import { linearTrouble } from './linear-parse.ts';
 import { keyOwner, linearAuthor, memberOf, meOf, type Author } from './people.ts';

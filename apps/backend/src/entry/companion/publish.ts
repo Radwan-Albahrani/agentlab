@@ -3,7 +3,7 @@
 // decisions, open pull requests. (A case's thread lines are the mirror's, written as they change.)
 import type { ChannelData, DecisionRow, PollRow, PullRow, TaskStatus } from '@agentlab/platform/companion';
 import type { ChannelState, Phase } from '@agentlab/core/companion-model';
-import { chat } from '../../features/channels/index.ts';
+import { chat } from '@/features/channels/index.ts';
 import { ALL_MODES, COMP, isOwner, mode } from './config.ts';
 import {
   CHANNEL,
@@ -18,12 +18,12 @@ import {
   writeCards,
   type CardRow,
   type Task,
-} from '../../features/tasks/index.ts';
-import { mirror } from '../../features/cases/index.ts';
-import { polls } from '../../features/posts/index.ts';
-import { reviewing as reviews } from '../../features/reviews/index.ts';
-import { useService } from '../../companion/runtime.ts';
-import { bridgeClient as t3 } from '../../features/chats/index.ts';
+} from '@/features/tasks/index.ts';
+import { mirror } from '@/features/cases/index.ts';
+import { polls } from '@/features/posts/index.ts';
+import { reviewing as reviews } from '@/features/reviews/index.ts';
+import { useService } from '@/companion/runtime.ts';
+import { bridgeClient as t3 } from '@/features/chats/index.ts';
 
 export const DOWN_AFTER = 60; // seconds an app may take to connect before it counts as down
 

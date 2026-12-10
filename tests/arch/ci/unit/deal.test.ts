@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { byWeight, finishedIn, inheritedWeight, lintWeights, pathsOf, unitsOf } from '../../../../scripts/ci/deal.ts';
+import { byWeight, finishedIn, inheritedWeight, lintWeights, pathsOf, unitsOf } from '#scripts/ci/deal.ts';
 
 const times = {
   version: 1 as const,

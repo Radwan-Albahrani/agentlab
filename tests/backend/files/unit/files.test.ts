@@ -12,8 +12,8 @@ import { createBoard, setMember } from '#backend/src/features/boards/index.ts';
 import { FileStore, safeName, sniff } from '#backend/src/features/files/index.ts';
 import { createIssue, issues, linksOf, saveLink } from '#backend/src/features/issues/index.ts';
 import type { LinearDeps } from '#backend/src/features/linear/utils/deps.ts';
-import { ADA, OMAR, SARA, person, teamBoard, world, type World } from '../../support/docket/helpers.ts';
-import { boardOf, connected } from '../../support/docket/linear-fake.ts';
+import { ADA, OMAR, SARA, person, teamBoard, world, type World } from '#tests/backend/support/docket/helpers.ts';
+import { boardOf, connected } from '#tests/backend/support/docket/linear-fake.ts';
 
 const KEY = new Uint8Array(32).fill(7);
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);

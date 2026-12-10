@@ -9,7 +9,7 @@ import type { FastifyInstance } from 'fastify';
 import { app, listen } from '#backend/src/host/api.ts';
 import type { Queues } from '#backend/src/features/jobs/host/utils/enqueue.ts';
 import { watchRuntime } from '#backend/src/host/layers.ts';
-import { fakeHost, me, write, type Fake } from '../../../support/host/helpers.ts';
+import { fakeHost, me, write, type Fake } from '#tests/backend/support/host/helpers.ts';
 
 const noQueues = { host: {}, 'host-requests': {}, 'host-chores': {}, 'host-network': {} } as unknown as Queues;
 const runtimes: ReturnType<typeof watchRuntime>[] = [];

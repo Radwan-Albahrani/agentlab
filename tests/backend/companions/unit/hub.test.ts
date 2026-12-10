@@ -18,7 +18,7 @@ import { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as actions from '#backend/src/hub/actions.ts';
-import { addBusyTasks, olderCompanionDb, rowsOf } from '../../support/hub/companion-db.ts';
+import { addBusyTasks, olderCompanionDb, rowsOf } from '#tests/backend/support/hub/companion-db.ts';
 import { TASK_KINDS, TASK_OUTCOMES, TASKS_SHOWN } from '#backend/src/features/companions/utils/companion-db.ts';
 import { agent, agents, apps } from '#backend/src/features/agents/index.ts';
 import {
@@ -41,8 +41,16 @@ import {
   OUTCOMES,
 } from '#backend/src/features/companions/utils/screens.ts';
 import { checked, type Companion } from '#backend/src/features/companions/utils/view.ts';
-import { channelsOf, COMPANION, iso, NOW, OMAR, PYTHON } from '../../support/hub/fixtures.ts';
-import { editCluster, get, proved, refusal, testHub, viewAs, type TestHub } from '../../support/hub/harness.ts';
+import { channelsOf, COMPANION, iso, NOW, OMAR, PYTHON } from '#tests/backend/support/hub/fixtures.ts';
+import {
+  editCluster,
+  get,
+  proved,
+  refusal,
+  testHub,
+  viewAs,
+  type TestHub,
+} from '#tests/backend/support/hub/harness.ts';
 
 type Json = Record<string, unknown>;
 const ADMIN = proved('admin@example.com');

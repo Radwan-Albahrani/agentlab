@@ -7,7 +7,7 @@ import { KEY_HEADER, KEYS_DIR, PORT } from '@agentlab/core/accounts';
 import { HOST_AGENT_ADDRESS } from '@agentlab/platform/cluster';
 import { readText } from '@agentlab/platform/files';
 import { answer, curl } from '@agentlab/platform/rpc/curl';
-import type { Host } from '../entry/host/context.ts';
+import type { Host } from '@/entry/host/context.ts';
 
 export const TIMEOUT_MS = 2_000;
 export const ASK_S = 60;

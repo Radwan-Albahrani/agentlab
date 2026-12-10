@@ -9,7 +9,7 @@ import * as safe from '#agentctl/src/features/updates/utils/safeupdate.ts';
 import * as update from '#agentctl/src/commands/update.ts';
 import * as util from '#agentctl/src/utils/util.ts';
 import * as verified from '#agentctl/src/utils/verified.ts';
-import { BASE, quiet, resolve, tempDir } from '../../support/helpers.ts';
+import { BASE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 // each test has a data folder of its own: what an apply recorded must not reach the next test
 let tmp = '';

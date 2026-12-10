@@ -21,9 +21,9 @@ import {
   subjectOf,
   type ChannelRequest,
 } from '@agentlab/platform/requests';
-import type { Host } from '../../../entry/host/context.ts';
-import { dockerReach, reads, type Reach } from '../../channels/index.ts';
-import { companionKeys, readMap } from '../../secrets/index.ts';
+import type { Host } from '@/entry/host/context.ts';
+import { dockerReach, reads, type Reach } from '@/features/channels/index.ts';
+import { companionKeys, readMap } from '@/features/secrets/index.ts';
 import { dumps, normalise, type FieldRule } from '@agentlab/platform/companion/settings-rule';
 
 export type Answer = [ok: boolean, message: string, data?: unknown];

@@ -10,7 +10,7 @@ import {
   setSettings,
   slack,
   taskAt,
-} from '../../support/companion/harness.ts';
+} from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -43,11 +43,11 @@ import {
   type Task,
 } from '#backend/src/features/tasks/index.ts';
 import { say } from '@agentlab/platform/chat/when';
-import { FakeGitHub, PATCH, REPO } from '../../support/companion/fakes/github.ts';
-import { claudeView } from '../../../support/t3-models.ts';
-import { agentSends } from '../../support/companion/helpers-decisions.ts';
-import { holdReviews, type ReviewQueue } from '../../support/companion/helpers-reviews.ts';
-import { aSnapshot } from '../../support/companion/helpers-tasks.ts';
+import { FakeGitHub, PATCH, REPO } from '#tests/backend/support/companion/fakes/github.ts';
+import { claudeView } from '#tests/support/t3-models.ts';
+import { agentSends } from '#tests/backend/support/companion/helpers-decisions.ts';
+import { holdReviews, type ReviewQueue } from '#tests/backend/support/companion/helpers-reviews.ts';
+import { aSnapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
 
 type Told = [project: string, title: string, message: string];
 let gh: FakeGitHub;

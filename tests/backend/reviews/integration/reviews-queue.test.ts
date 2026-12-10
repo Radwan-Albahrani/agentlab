@@ -1,7 +1,7 @@
 // The reviews queue on a real Valkey (AGENTLAB_TEST_QUEUE): a start T3 refuses retries and ends failed with its reason,
 // "Reviews at a time" holds across the queue, a batch's job runs after its reviews, and a review run again after its
 // worker died continues the chat it opened, a restart never fails its job, and a usage-limit pause keeps its slot.
-import { bot, ended, fresh, got, setSettings, slack, t3Quiet } from '../../support/companion/harness.ts';
+import { bot, ended, fresh, got, setSettings, slack, t3Quiet } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { connection, stopWorkers } from '@agentlab/platform/queue';
 import { Job, type Worker } from 'bullmq';
@@ -9,7 +9,7 @@ import { bridgeClient as t3, projects } from '#backend/src/features/chats/index.
 import { reviewJob, reviewing as reviews, type ReviewEntry } from '#backend/src/features/reviews/index.ts';
 import { SLOT_NUDGE } from '#backend/src/features/reviews/utils/prompts.ts';
 import { jobs, machine, reviewOf, state, type Task } from '#backend/src/features/tasks/index.ts';
-import { FakeGitHub, REPO } from '../../support/companion/fakes/github.ts';
+import { FakeGitHub, REPO } from '#tests/backend/support/companion/fakes/github.ts';
 
 const SOCKET = process.env['AGENTLAB_TEST_QUEUE'];
 const FAST = { attempts: 3, backoff: { type: 'fixed', delay: 50 } }; // the default backoff waits 15 s and more

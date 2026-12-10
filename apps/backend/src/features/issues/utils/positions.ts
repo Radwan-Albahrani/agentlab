@@ -1,6 +1,6 @@
 // Where an issue sits in its status: floats like Linear's sortOrder, so a move writes one number; a gap too small to
 // split renumbers the status.
-import type { Ctx } from '../../../entry/docket/ctx.ts';
+import type { Ctx } from '@/entry/docket/ctx.ts';
 
 function peers(ctx: Ctx, board: string, status: string, skip: string) {
   return ctx.issues

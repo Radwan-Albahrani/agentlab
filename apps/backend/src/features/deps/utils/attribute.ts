@@ -2,7 +2,7 @@
 // (the same release, the same overlay). Only a test red on the candidate again while the base is not red holds the
 // upgrade back; red on the base too fails on this machine without the upgrade, green on the rerun is a flake. Either
 // is still recorded as a bug to fix.
-import { redJobs, type Failure, type Flake, type Verdict } from '../machine.ts';
+import { redJobs, type Failure, type Flake, type Verdict } from '@/features/deps/machine.ts';
 
 export function attribute(first: Failure, rerun: Failure, control: Failure): Verdict {
   const upgrade: string[] = [];

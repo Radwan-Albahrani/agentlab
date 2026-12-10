@@ -14,7 +14,7 @@ import {
   type Approval,
   type Signer,
 } from '@agentlab/platform/auth/approval';
-import { watchApprovals } from '../../../../accounts/db/index.ts';
+import { watchApprovals } from '@/accounts/db/index.ts';
 import type { Store } from './store.ts';
 
 // The refusal of an approval for a button that showed something else than what the act would do now.

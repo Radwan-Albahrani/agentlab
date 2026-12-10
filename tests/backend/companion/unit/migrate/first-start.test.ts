@@ -1,9 +1,9 @@
 // The first start of the TS companion on what the Python companion left (fixtures/python, written by its own code:
 // companion.db with a turn under way, an ended turn with the owner's next message waiting, a review queued while T3 was
 // down, the transports' rows; an untaken send.json; an untaken hub ask).
-import { COMPANION_DIR, fresh, storedTasks, t3Quiet } from '../../../support/companion/harness.ts';
-import { REPO } from '../../../../support/repo.ts';
-import { pythonStoreRows } from '../../../support/companion/db-fixtures.ts';
+import { COMPANION_DIR, fresh, storedTasks, t3Quiet } from '#tests/backend/support/companion/harness.ts';
+import { REPO } from '#tests/support/repo.ts';
+import { pythonStoreRows } from '#tests/backend/support/companion/db-fixtures.ts';
 import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

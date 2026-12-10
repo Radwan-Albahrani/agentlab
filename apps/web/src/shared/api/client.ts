@@ -1,5 +1,5 @@
-import { seenBuild } from '../utils/newVersion';
-import type { T3Agent } from '../utils/t3';
+import { seenBuild } from '@/shared/utils/newVersion';
+import type { T3Agent } from '@/shared/utils/t3';
 import type { AgentCompanions, Device, PairLink } from '@agentlab/core/accounts';
 import type {
   Reply as DocketReply,

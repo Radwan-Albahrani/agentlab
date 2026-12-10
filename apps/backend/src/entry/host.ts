@@ -7,10 +7,10 @@ import { initWideEvents, logger, type Logger } from '@agentlab/platform/log';
 import { connection, queueOf, recoverStalled, stopWorkers, workerOf } from '@agentlab/platform/queue';
 import type { Worker } from 'bullmq';
 import { Effect } from 'effect';
-import { app, listen } from '../host/api.ts';
-import { CleanupService } from '../features/cleanup/host/index.ts';
-import { DepsService, SOURCES } from '../features/deps/index.ts';
-import { eventSink } from '../features/events/index.ts';
+import { app, listen } from '@/host/api.ts';
+import { CleanupService } from '@/features/cleanup/host/index.ts';
+import { DepsService, SOURCES } from '@/features/deps/index.ts';
+import { eventSink } from '@/features/events/index.ts';
 import {
   CHORES,
   CONCURRENCY,
@@ -25,14 +25,14 @@ import {
   RESULT,
   STEP,
   type Queues,
-} from '../features/jobs/host/index.ts';
-import { StorageService } from '../features/storage/index.ts';
-import { ThrottleService } from '../features/throttle/host/index.ts';
-import { hostRuntime, watchRuntime } from '../host/layers.ts';
-import { watch } from '../host/loop.ts';
-import { migrate } from '../host/migrate.ts';
+} from '@/features/jobs/host/index.ts';
+import { StorageService } from '@/features/storage/index.ts';
+import { ThrottleService } from '@/features/throttle/host/index.ts';
+import { hostRuntime, watchRuntime } from '@/host/layers.ts';
+import { watch } from '@/host/loop.ts';
+import { migrate } from '@/host/migrate.ts';
 import type { Enqueue, Host } from './host/context.ts';
-import { run } from '../utils/run.ts';
+import { run } from '@/utils/run.ts';
 import {
   AGENTCTL,
   CLUSTER_PATH,
@@ -43,7 +43,7 @@ import {
   QUEUE_SOCKET,
   SECRETS_MAP,
 } from './host/settings.ts';
-import { WatchFolder } from '../utils/watch-folder.ts';
+import { WatchFolder } from '@/utils/watch-folder.ts';
 import { join } from 'node:path';
 import { errorText } from '@agentlab/platform/utils/text';
 

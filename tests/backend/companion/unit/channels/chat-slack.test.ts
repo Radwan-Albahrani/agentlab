@@ -9,8 +9,8 @@ import {
   slack,
   t3Quiet,
   user,
-} from '../../../support/companion/harness.ts';
-import { companionFiles, companionSource } from '../../../support/companion/source.ts';
+} from '#tests/backend/support/companion/harness.ts';
+import { companionFiles, companionSource } from '#tests/backend/support/companion/source.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -38,7 +38,7 @@ import {
   type Message,
   type Task,
 } from '#backend/src/features/tasks/index.ts';
-import { knowPeople } from '../../../support/companion/helpers-routing.ts';
+import { knowPeople } from '#tests/backend/support/companion/helpers-routing.ts';
 
 // main.ts, chat/adapters.ts: the start, where each app's transport is made
 const SLACK_ONLY = new Set([

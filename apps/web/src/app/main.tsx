@@ -1,7 +1,7 @@
 import { QueryClient } from '@tanstack/react-query';
-import { ApiError } from '../shared/api/client';
-import { every, startLive } from '../shared/api/live';
-import { registerWorker } from '../features/push';
+import { ApiError } from '@/shared/api/client';
+import { every, startLive } from '@/shared/api/live';
+import { registerWorker } from '@/features/push';
 import { boot } from './boot';
 
 const queryClient = new QueryClient({

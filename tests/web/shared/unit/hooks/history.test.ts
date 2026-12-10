@@ -1,4 +1,4 @@
-import { guardSheets } from '../../../../../apps/web/src/shared/hooks/history';
+import { guardSheets } from '@/shared/hooks/history';
 
 const tick = (ms = 30) =>
   new Promise((resolve) => {

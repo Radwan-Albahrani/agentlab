@@ -5,7 +5,7 @@ import { add, connection, queueOf, stopWorkers, workerOf } from '@agentlab/platf
 import type { Queue, Worker } from 'bullmq';
 import { depsJob } from '#backend/src/features/jobs/host/utils/defs.ts';
 import { handlers } from '#backend/src/features/jobs/host/utils/worker.ts';
-import { fakeHost } from '../../support/host/helpers.ts';
+import { fakeHost } from '#tests/backend/support/host/helpers.ts';
 
 const socket = process.env['AGENTLAB_TEST_QUEUE'];
 const open: (Queue | Worker)[] = [];

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { guard, menuItem, settled, shots, toast } from '../../support/e2e';
+import { guard, menuItem, settled, shots, toast } from '#tests/web/support/e2e.ts';
 
 // a handler passing a request through to the hub may still run as the test ends: let it finish before the page goes
 test.afterEach(({ page }) => page.unrouteAll({ behavior: 'wait' }));

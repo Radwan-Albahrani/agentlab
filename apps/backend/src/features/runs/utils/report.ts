@@ -3,10 +3,10 @@
 import { canHalt, canMove, RESUME_TO_OF, RUNNING, type Stage } from '@agentlab/core/docket-model';
 import type { toDocket } from '@agentlab/core/docket-link';
 import type { z } from 'zod';
-import { DocketError, type Ctx } from '../../../entry/docket/ctx.ts';
-import { ownerOf } from '../../boards/index.ts';
-import { log } from '../../issues/index.ts';
-import type { RunHalt } from '../view.schema.ts';
+import { DocketError, type Ctx } from '@/entry/docket/ctx.ts';
+import { ownerOf } from '@/features/boards/index.ts';
+import { log } from '@/features/issues/index.ts';
+import type { RunHalt } from '@/features/runs/view.schema.ts';
 import { runOf } from './current.ts';
 import { boardRow, follow, fresh } from './follow.ts';
 import { nextWaiting, pickUp, released } from './card-pipeline.ts';

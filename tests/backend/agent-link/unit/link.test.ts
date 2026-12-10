@@ -13,7 +13,7 @@ import type { Server, ServerWebSocket } from 'bun';
 import { createActor } from 'xstate';
 import { AgentLinks, backoffMs, linkMachine, type LinksApi } from '#backend/src/features/agent-link/index.ts';
 import { mcpOf } from '#backend/src/docket/services.ts';
-import { world } from '../../support/docket/helpers.ts';
+import { world } from '#tests/backend/support/docket/helpers.ts';
 
 interface Socket {
   messages: ((text: string) => void)[];

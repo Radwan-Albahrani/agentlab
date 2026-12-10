@@ -9,7 +9,7 @@ import type { ChannelStatus, Directory } from '@agentlab/core/channels';
 import { newRequestId } from '@agentlab/platform/requests';
 import { intake } from '#backend/src/features/companions/utils/requests.ts';
 import type { Reach } from '#backend/src/features/channels/utils/reads.ts';
-import { fakeHost, type Fake } from '../../support/host/helpers.ts';
+import { fakeHost, type Fake } from '#tests/backend/support/host/helpers.ts';
 
 const PEOPLE = ['sara-example-com', 'omar-example-com'] as const;
 type Who = (typeof PEOPLE)[number];

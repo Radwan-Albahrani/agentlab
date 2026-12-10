@@ -1,7 +1,8 @@
 // The files a program reaches through its imports and its `new URL('./file', import.meta.url)` references (a worker it
 // starts): what a bundle is made of, what `apply` can run, and what a service's
-// code key and the companion template are made from. Relative imports, the root's `#` imports and workspace packages
-// (where Bun resolves them, else the whole member) are followed; third-party packages are not, the lock stands for them.
+// code key and the companion template are made from. Relative imports, an app's `@/` imports, the root's `#` imports
+// and workspace packages (where Bun resolves them, else the whole member) are followed; third-party packages are not,
+// the lock stands for them.
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { builtinModules } from 'node:module';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -27,7 +28,7 @@ function filesUnder(root: string, dir: string): string[] {
 
 // The name of the third-party package an import names (`@scope/name` or `name`), or null for anything else.
 function packageOf(path: string): string | null {
-  if (/^(\.|#|node:|bun:|@agentlab\/)/.test(path)) return null;
+  if (/^(\.|#|@\/|node:|bun:|@agentlab\/)/.test(path)) return null;
   const [first = '', second] = path.split('/');
   const name = first.startsWith('@') && second ? `${first}/${second}` : first;
   return BUILTIN.has(name) ? null : name;
@@ -41,7 +42,7 @@ export interface ImportGraph {
 }
 
 // What the root's package.json `imports` ('#backend/*': './apps/backend/*') map a `#` import to, repo-relative.
-function aliasesOf(top: string): [string, string][] {
+export function aliasesOf(top: string): [string, string][] {
   try {
     const manifest = JSON.parse(readFileSync(join(top, 'package.json'), 'utf8')) as {
       imports?: Record<string, string>;
@@ -52,6 +53,17 @@ function aliasesOf(top: string): [string, string][] {
   } catch {
     return [];
   }
+}
+
+// The repo-relative path an alias import names, or undefined for any other import: `@/x` is src/x of the app the
+// importing file is in (each app's tsconfig.json has it), `#<name>/x` is what `aliases` (aliasesOf) map it to.
+export function aliasTarget(aliases: readonly [string, string][], file: string, spec: string): string | undefined {
+  if (spec.startsWith('@/')) {
+    const app = /^apps\/[\w-]+/.exec(file)?.[0];
+    return app ? `${app}/src/${spec.slice(2)}` : undefined;
+  }
+  const alias = aliases.find(([prefix]) => spec.startsWith(prefix));
+  return alias ? `${alias[1]}${spec.slice(alias[0].length)}` : undefined;
 }
 
 // The imports of the files under `root`, read once per file: a graph answers many questions over one tree.
@@ -83,9 +95,8 @@ export function importGraph(root: string): ImportGraph {
         continue;
       }
       if (path.startsWith('node:') || path.startsWith('bun:')) continue;
-      const alias = aliases.find(([prefix]) => path.startsWith(prefix));
-      if (alias) {
-        const target = `${alias[1]}${path.slice(alias[0].length)}`;
+      const target = aliasTarget(aliases, file, path);
+      if (target !== undefined) {
         if (isFile(target)) out.files.push(target);
         continue;
       }

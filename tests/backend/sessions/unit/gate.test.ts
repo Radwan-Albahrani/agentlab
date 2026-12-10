@@ -26,8 +26,8 @@ import {
   KEY2,
   quiet,
   token,
-} from '../../support/gate/harness.ts';
-import { REPO } from '../../../support/repo.ts';
+} from '#tests/backend/support/gate/harness.ts';
+import { REPO } from '#tests/support/repo.ts';
 
 let g: Harness;
 let open: Harness | undefined; // the harness this test made, if it made one

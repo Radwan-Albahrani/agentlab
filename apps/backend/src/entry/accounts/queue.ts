@@ -4,9 +4,9 @@ import type { JobLink } from '@agentlab/core/jobs';
 import { defineJob } from '@agentlab/platform/queue';
 import { toAgent } from '@agentlab/core/docket-link';
 import { z } from 'zod';
-import { codeIndex, codeIndexNightly } from '../../features/code-index/index.ts';
-import { resume } from '../../features/waits/index.ts';
-import { AGENT, DOCKET } from '../../utils/queue.ts';
+import { codeIndex, codeIndexNightly } from '@/features/code-index/index.ts';
+import { resume } from '@/features/waits/index.ts';
+import { AGENT, DOCKET } from '@/utils/queue.ts';
 
 // A job's T3 chat as its link (the hub makes it a link into this agent's T3); none before the chat started.
 function chat(thread: string): JobLink | undefined {

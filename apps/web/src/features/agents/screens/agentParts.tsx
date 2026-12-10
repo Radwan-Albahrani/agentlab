@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { api } from '../../../shared/api/client';
+import { api } from '@/shared/api/client';
 import {
   useDevices,
   useFailedChats,
@@ -7,11 +7,11 @@ import {
   useNudges,
   usePausedChats,
   useRestoreNudge,
-} from '../../../shared/api/queries';
-import { useOpenT3 } from '../../../shared/api/t3';
+} from '@/shared/api/queries';
+import { useOpenT3 } from '@/shared/api/t3';
 import type { Device, NudgeState, PairLink } from '@agentlab/core/accounts';
 import type { AgentNudge as Nudge, FailedChat, PausedChat } from '@agentlab/core/hub-agents';
-import { ago, capitalize, clock, plural } from '../../../shared/utils/format';
+import { ago, capitalize, clock, plural } from '@/shared/utils/format';
 import {
   useNow,
   FormSheet,
@@ -37,7 +37,7 @@ import {
   Status,
   type Tone,
 } from '@agentlab/ui';
-import { copyText, useAct } from '../../../shared/hooks/act';
+import { copyText, useAct } from '@/shared/hooks/act';
 
 // An agent's own parts that open from its page: the devices signed in to its chat, the chats a usage limit stopped,
 // and the chats that failed.

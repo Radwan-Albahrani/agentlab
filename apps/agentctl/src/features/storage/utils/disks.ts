@@ -19,9 +19,9 @@ import { SafeFolder } from '@agentlab/platform/files/safe';
 import { gigabytes, GIB } from '@agentlab/core/size-rules';
 import { Budget } from '@agentlab/core/storage';
 import { basename, dirname, join } from 'node:path';
-import { agentDir, notAFolder, refused } from '../../agents/index.ts';
-import { person, type AgentCfg, type Cluster } from '../../../utils/config.ts';
-import { deploy } from '../../stacks/index.ts';
+import { agentDir, notAFolder, refused } from '@/features/agents/index.ts';
+import { person, type AgentCfg, type Cluster } from '@/utils/config.ts';
+import { deploy } from '@/features/stacks/index.ts';
 import {
   clock,
   exists,
@@ -38,7 +38,7 @@ import {
   which,
   writeAtomic,
   type Sleep,
-} from '../../../utils/util.ts';
+} from '@/utils/util.ts';
 
 export const SUBDIRS = ['home', 'workspace', 'linuxbrew'];
 export const HEADROOM = 1.1; // a disk shrinks only to where its data leaves this much room

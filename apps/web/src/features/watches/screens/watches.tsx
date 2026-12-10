@@ -1,11 +1,11 @@
 import { useState } from 'react';
-import { usePost } from '../../../shared/api/actions';
-import { useWatches } from '../../../shared/api/queries';
-import { useOpenT3 } from '../../../shared/api/t3';
+import { usePost } from '@/shared/api/actions';
+import { useWatches } from '@/shared/api/queries';
+import { useOpenT3 } from '@/shared/api/t3';
 import type { AgentWatch as Watch } from '@agentlab/core/hub-agents';
 import type { ClaimView as WatchClaim, HitView as WatchHit } from '@agentlab/core/watch';
-import { useFeedback } from '../../../shared/hooks/feedback';
-import { capitalize, exact, ago, timeOfDay } from '../../../shared/utils/format';
+import { useFeedback } from '@/shared/hooks/feedback';
+import { capitalize, exact, ago, timeOfDay } from '@/shared/utils/format';
 import {
   activityOf,
   checksLine,
@@ -23,7 +23,7 @@ import {
   watchOver,
   watchPill,
   type Entry,
-} from '../../../shared/utils/watch';
+} from '@/shared/utils/watch';
 import {
   EmptyState,
   Group,
@@ -47,8 +47,8 @@ import {
   TextField,
   Wraps,
 } from '@agentlab/ui';
-import { StageTrack } from '../components/StageTrack';
-import { useAct } from '../../../shared/hooks/act';
+import { StageTrack } from '@/features/watches/components/StageTrack';
+import { useAct } from '@/shared/hooks/act';
 
 // The agent's PR watches, its owner's: a card per running watch, titled by its PR (its way to production as a track,
 // one line on how it is going and what needs the owner, each claim and each new issue as a row with its status, then

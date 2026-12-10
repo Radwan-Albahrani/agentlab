@@ -14,11 +14,11 @@ import { gb, caps, PART_OF, poolFolders, BUN_ROOT, RELEASES, type PoolFolderName
 import * as measure from '@agentlab/platform/storage/measure';
 import { lstatSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
-import type { Cluster } from '../../../utils/config.ts';
+import type { Cluster } from '@/utils/config.ts';
 import { event } from './convert.ts';
 import * as disks from './disks.ts';
-import type { Checks } from '../../stacks/index.ts';
-import { hostagent } from '../../host-agent/index.ts';
+import type { Checks } from '@/features/stacks/index.ts';
+import { hostagent } from '@/features/host-agent/index.ts';
 import {
   CHECKOUT,
   differs,
@@ -36,7 +36,7 @@ import {
   warn,
   which,
   writeAtomic,
-} from '../../../utils/util.ts';
+} from '@/utils/util.ts';
 import { errorText } from '@agentlab/platform/utils/text';
 
 export interface PoolFolder {

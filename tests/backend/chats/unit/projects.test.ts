@@ -1,5 +1,5 @@
 // Where a new chat starts: work projects only, every route saying why (projects.ts).
-import { fresh, setSettings } from '../../support/companion/harness.ts';
+import { fresh, setSettings } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import type { Routing } from '@agentlab/core/bridge';
 import { bridgeClient as t3, projects } from '#backend/src/features/chats/index.ts';

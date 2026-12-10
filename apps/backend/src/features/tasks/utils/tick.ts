@@ -3,8 +3,8 @@
 import { mins } from '@agentlab/platform/chat/text';
 import { pyStr as str } from '@agentlab/platform/utils/json';
 import { epoch, stamp } from '@agentlab/platform/utils/time';
-import { chat } from '../../channels/index.ts';
-import { bridgeClient as t3 } from '../../chats/index.ts';
+import { chat } from '@/features/channels/index.ts';
+import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { now } from './clock.ts';
 import { where } from './follow-up.ts';
 import { finishTurn, held } from './finish.ts';

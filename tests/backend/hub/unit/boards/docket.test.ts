@@ -7,8 +7,8 @@ import { createECDH } from 'node:crypto';
 import { overview } from '#backend/src/features/overview/index.ts';
 import { b64 } from '#backend/src/features/push/index.ts';
 import { buildInternal, buildServer } from '#backend/src/hub/server.ts';
-import { DOCKET_PUBLISHED_HOST } from '../../../support/hub/fake.ts';
-import { get, proved, testHub, useMode, viewAs, type TestHub } from '../../../support/hub/harness.ts';
+import { DOCKET_PUBLISHED_HOST } from '#tests/backend/support/hub/fake.ts';
+import { get, proved, testHub, useMode, viewAs, type TestHub } from '#tests/backend/support/hub/harness.ts';
 
 type Json = Record<string, unknown>;
 

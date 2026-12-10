@@ -1,6 +1,6 @@
 import { AxeBuilder } from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { guard, SCREENS, settled, shotName, shots } from '../../support/e2e';
+import { guard, SCREENS, settled, shotName, shots } from '#tests/web/support/e2e.ts';
 
 // What holds on every screen: it loads, it never links to itself, nothing is clipped or scrolls sideways, and axe
 // finds nothing serious. Older addresses (bookmarks, pushes, links the hub sends) land on the page each became.

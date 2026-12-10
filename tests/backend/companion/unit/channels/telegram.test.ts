@@ -1,5 +1,5 @@
-import { fresh, got } from '../../../support/companion/harness.ts';
-import { companionFiles, companionSource } from '../../../support/companion/source.ts';
+import { fresh, got } from '#tests/backend/support/companion/harness.ts';
+import { companionFiles, companionSource } from '#tests/backend/support/companion/source.ts';
 import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

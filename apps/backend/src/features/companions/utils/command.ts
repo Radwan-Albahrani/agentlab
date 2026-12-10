@@ -5,8 +5,8 @@ import { SECRETS, type SecretsMap } from '@agentlab/platform/cluster';
 import type { Companion, Companions, CompanionInput } from '@agentlab/core/accounts';
 import type { z } from 'zod';
 import SLACK_TEMPLATE from '@agentlab/platform/chat/slack/manifest.yml' with { type: 'text' };
-import type { Command } from '../cli.ts';
-import { Exit } from '../../../utils/exit.ts';
+import type { Command } from '@/features/companions/cli.ts';
+import { Exit } from '@/utils/exit.ts';
 import { LIVE } from './live.ts';
 
 export const USAGE = `companion: create, change and look after your companions. Each is one record on this agent (its name,

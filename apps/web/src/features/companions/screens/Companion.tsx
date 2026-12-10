@@ -1,11 +1,11 @@
 import { useState, type ReactNode } from 'react';
 import { Navigate, useLocation, useNavigate, useParams } from 'react-router';
-import { useCompanion } from '../../../shared/api/queries';
+import { useCompanion } from '@/shared/api/queries';
 import type { Companion as Data } from '@agentlab/core/hub-companions';
-import { CHANNEL_STATE, chatApp, statePill } from '../../../shared/utils/companion';
-import { attachLine } from '../../../shared/utils/channels';
-import { ago, plural } from '../../../shared/utils/format';
-import { useRestart } from '../../../shared/utils/restarting';
+import { CHANNEL_STATE, chatApp, statePill } from '@/shared/utils/companion';
+import { attachLine } from '@/shared/utils/channels';
+import { ago, plural } from '@/shared/utils/format';
+import { useRestart } from '@/shared/utils/restarting';
 import {
   useNow,
   GlyphTile,
@@ -23,9 +23,9 @@ import {
   SkeletonRows,
   Status,
 } from '@agentlab/ui';
-import { AppTile } from '../../../shared/components/AppTile';
-import { useAct } from '../../../shared/hooks/act';
-import { CaseList, CaseView } from '../../cases';
+import { AppTile } from '@/shared/components/AppTile';
+import { useAct } from '@/shared/hooks/act';
+import { CaseList, CaseView } from '@/features/cases';
 import {
   FieldPage,
   Health,
@@ -36,10 +36,10 @@ import {
   SettingsList,
   settingsTitle,
 } from './companionSettings';
-import { reviewsField, reviewsOff } from '../utils/settings';
-import { historyKinds, Polls, Sent, TaskHistory, Work, WorkingRows } from '../../tasks';
-import { PullRequests } from '../../reviews';
-import { RoutingPage } from '../../routing-rules';
+import { reviewsField, reviewsOff } from '@/features/companions/utils/settings';
+import { historyKinds, Polls, Sent, TaskHistory, Work, WorkingRows } from '@/features/tasks';
+import { PullRequests } from '@/features/reviews';
+import { RoutingPage } from '@/features/routing-rules';
 
 // hashes and tabs older links carry, and where each now lives, so links and bookmarks still land
 const MOVED: Record<string, string> = {

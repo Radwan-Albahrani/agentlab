@@ -1,5 +1,5 @@
 import { useMemo, type ReactNode } from 'react';
-import { FeedbackContext, type Feedback } from '../../shared/hooks/feedback';
+import { FeedbackContext, type Feedback } from '@/shared/hooks/feedback';
 import { say, sayError, useAsk } from '@agentlab/ui';
 
 /** "Archive this issue? It leaves the board." as a question's title and what follows it. */

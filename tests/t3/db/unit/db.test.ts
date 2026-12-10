@@ -23,7 +23,7 @@ import {
   stamp,
   textOf,
   Thread,
-} from '../../../../packages/t3/src/db/index.ts';
+} from '#packages/t3/src/db/index.ts';
 
 // T3's own DDL for the tables agentlab reads (the columns T3 declares, more than these readers use)
 const DDL = `

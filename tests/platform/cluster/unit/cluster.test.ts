@@ -9,9 +9,9 @@ import {
   hubUrls,
   readCluster,
   shortened,
-} from '../../../../packages/platform/src/cluster/index.ts';
+} from '#packages/platform/src/cluster/index.ts';
 import { isAgentId, isCompanionName } from '@agentlab/core/names';
-import { exampleCluster } from '../../../../packages/platform/src/cluster/testing.ts';
+import { exampleCluster } from '#packages/platform/src/cluster/testing.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'cluster-'));
 afterAll(() => {

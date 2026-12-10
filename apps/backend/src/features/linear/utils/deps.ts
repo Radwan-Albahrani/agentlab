@@ -2,10 +2,10 @@
 import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { Context } from 'effect';
-import { DocketError, type Ctx } from '../../../entry/docket/ctx.ts';
-import type { BoardRow } from '../../boards/index.ts';
-import type { LinearApi } from '../linear.client.ts';
-import type { LinearStore } from '../repository.ts';
+import { DocketError, type Ctx } from '@/entry/docket/ctx.ts';
+import type { BoardRow } from '@/features/boards/index.ts';
+import type { LinearApi } from '@/features/linear/linear.client.ts';
+import type { LinearStore } from '@/features/linear/repository.ts';
 
 export interface LinearDeps {
   secrets: string; // the service's secrets folder: linear/<board>.key

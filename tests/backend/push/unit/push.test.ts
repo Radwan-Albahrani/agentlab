@@ -17,7 +17,16 @@ import {
   unb64,
 } from '#backend/src/features/push/index.ts';
 import { UnrecoverableError } from 'bullmq';
-import { get, post, proved, refusal, testHub, viewAs, type Answer, type TestHub } from '../../support/hub/harness.ts';
+import {
+  get,
+  post,
+  proved,
+  refusal,
+  testHub,
+  viewAs,
+  type Answer,
+  type TestHub,
+} from '#tests/backend/support/hub/harness.ts';
 
 const SARA = proved('sara@example.com');
 

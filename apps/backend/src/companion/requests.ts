@@ -2,10 +2,10 @@
 //
 // Slack-only (chat.actsAsOwner): its callers in shared code reach it only on Slack; it reads the Slack transport
 // through slack-ref.ts, so it imports, unused, on other apps.
-import { chat, slack } from '../features/channels/index.ts';
-import { COMP, REQ_SETTLE, dryRun, log, mode, ownerIn } from '../entry/companion/config.ts';
+import { chat, slack } from '@/features/channels/index.ts';
+import { COMP, REQ_SETTLE, dryRun, log, mode, ownerIn } from '@/entry/companion/config.ts';
 import * as errands from './errands.ts';
-import { reviewing as reviews } from '../features/reviews/index.ts';
+import { reviewing as reviews } from '@/features/reviews/index.ts';
 import {
   later,
   prompts,
@@ -15,8 +15,8 @@ import {
   type Json,
   type Request,
   type ThreadMessage,
-} from '../features/tasks/index.ts';
-import { bridgeClient as t3 } from '../features/chats/index.ts';
+} from '@/features/tasks/index.ts';
+import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { firstSentence, quote } from '@agentlab/platform/chat/text';
 import { asString as str } from '@agentlab/platform/utils/json';
 import { errorText } from '@agentlab/platform/utils/text';

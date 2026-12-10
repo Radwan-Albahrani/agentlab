@@ -23,8 +23,8 @@ import {
   setStatuses,
 } from '#backend/src/features/boards/index.ts';
 import { boardView, createIssue, dropAgentsOf, history } from '#backend/src/features/issues/index.ts';
-import { ADA, OMAR, SARA, agentWho, person, refused, teamBoard, world } from '../../support/docket/helpers.ts';
-import { clusterOf } from '../../support/docket/memory.ts';
+import { ADA, OMAR, SARA, agentWho, person, refused, teamBoard, world } from '#tests/backend/support/docket/helpers.ts';
+import { clusterOf } from '#tests/backend/support/docket/memory.ts';
 
 describe('team boards and their members', () => {
   test('its maker owns it; an owner adds members, a member cannot, and a key is taken once', async () => {

@@ -3,7 +3,7 @@
 import { join } from 'node:path';
 import { readJsonLoose } from '@agentlab/platform/files';
 import { isRecord } from '@agentlab/platform/utils/json';
-import { writeText } from '../../../utils/files.ts';
+import { writeText } from '@/utils/files.ts';
 
 export const SETTINGS = join('.config', 'agent', 'settings.json'); // in the home
 

@@ -11,8 +11,8 @@ import { featuresOf } from '#backend/src/accounts/layers.ts';
 import * as migrate from '#backend/src/accounts/migrate.ts';
 import { MIGRATIONS, openDatabase, type Db } from '#backend/src/utils/database.ts';
 import { AGENT } from '#backend/src/utils/queue.ts';
-import { dig, testCtx, type TestCtx } from '../../../../support/accounts/agent.ts';
-import { pythonDocketDb } from '../../../../support/accounts/python-fixtures.ts';
+import { dig, testCtx, type TestCtx } from '#tests/support/accounts/agent.ts';
+import { pythonDocketDb } from '#tests/support/accounts/python-fixtures.ts';
 
 const socket = process.env['AGENTLAB_TEST_QUEUE'];
 const NOW = 1_800_000_000;

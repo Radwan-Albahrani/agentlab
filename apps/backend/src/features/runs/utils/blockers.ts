@@ -1,9 +1,9 @@
 // Whether an issue is closed, and which open issues block it.
 import { isClosedType } from '@agentlab/core/docket-model';
 import { and, eq, inArray } from 'drizzle-orm';
-import type { Ctx } from '../../../entry/docket/ctx.ts';
-import { boards, type StatusOf } from '../../boards/index.ts';
-import { identifier, issueLinear, issues, relations, type IssueRow } from '../../issues/index.ts';
+import type { Ctx } from '@/entry/docket/ctx.ts';
+import { boards, type StatusOf } from '@/features/boards/index.ts';
+import { identifier, issueLinear, issues, relations, type IssueRow } from '@/features/issues/index.ts';
 
 const LINEAR_CLOSED = new Set(['completed', 'canceled', 'duplicate']);
 

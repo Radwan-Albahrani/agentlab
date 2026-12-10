@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import type { Boards as DocketBoards } from '@agentlab/core/docket';
-import { plural } from '../../../shared/utils/format';
+import { plural } from '@/shared/utils/format';
 import { Button, EmptyState, Group, Icon, Row, GlyphTile, Inline, Screen } from '@agentlab/ui';
 import { ArchivedBoards } from './BoardEnds';
 import { NewBoard, type Kind } from './sheets';

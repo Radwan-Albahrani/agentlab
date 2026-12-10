@@ -1,5 +1,5 @@
 // Stacks grouped by agent: its own stack (agentlab-agent-<id>) plus its companions' (agentlab-companion-<name>).
-import { agentKey, shown, type Ctx } from '../features/display/index.ts';
+import { agentKey, shown, type Ctx } from '@/features/display/index.ts';
 import {
   AGENT_STACK,
   agentIds,

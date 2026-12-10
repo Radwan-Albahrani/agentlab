@@ -6,7 +6,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { bridge, KEY_HEADER } from '@agentlab/core/bridge';
 import { refuse, serve } from '@agentlab/platform/rpc/fastify';
 import { toMs } from '@agentlab/platform/utils/time';
-import type { Answer } from '../reviews/index.ts';
+import type { Answer } from '@/features/reviews/index.ts';
 import { RuntimeController } from './runtime.controller.ts';
 import { bridgeFailure } from './utils/answer.ts';
 import { companionOf, owns, start, type BridgeDeps } from './utils/bridge.ts';

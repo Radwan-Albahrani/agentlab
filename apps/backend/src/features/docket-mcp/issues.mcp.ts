@@ -2,8 +2,8 @@
 // a thin wrapper over the issues service's functions people's routes use, scoped to the calling agent.
 import type { Assignee } from '@agentlab/core/docket-model';
 import { z } from 'zod';
-import { DocketError } from '../../entry/docket/ctx.ts';
-import { boardOf, whoKey } from '../boards/index.ts';
+import { DocketError } from '@/entry/docket/ctx.ts';
+import { boardOf, whoKey } from '@/features/boards/index.ts';
 import {
   addLink,
   applyEdit,
@@ -15,8 +15,8 @@ import {
   relationsOf,
   removeLink,
   unrelate,
-} from '../issues/index.ts';
-import { closed, isRunning, runOf } from '../runs/index.ts';
+} from '@/features/issues/index.ts';
+import { closed, isRunning, runOf } from '@/features/runs/index.ts';
 import { FIELDS, FILTERS, ISSUE, num, str } from './utils/args.ts';
 import { fieldsOf, newIssue } from './utils/issue-fields.ts';
 import { listIssues } from './utils/issue-list.ts';

@@ -1,5 +1,5 @@
 import { UNREACHABLE } from '@agentlab/core/mcp';
-import type { Message } from '../../../utils/mcp-transport.ts';
+import type { Message } from '@/utils/mcp-transport.ts';
 
 // The JSON-RPC error answering `msg` (undefined for a notification, which takes no answer).
 export function rpcError(msg: Message, message: string): Message | undefined {

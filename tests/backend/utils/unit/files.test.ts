@@ -7,7 +7,7 @@ import * as connectors from '#backend/src/features/connectors/utils/connectors.t
 import * as envfile from '#backend/src/features/agent-settings/utils/envfile.ts';
 import { writeText } from '#backend/src/utils/files.ts';
 import * as pool from '#backend/src/features/sign-ins/utils/pool.ts';
-import { testCtx } from '../../../support/accounts/agent.ts';
+import { testCtx } from '#tests/support/accounts/agent.ts';
 
 describe('files', () => {
   test('connectors are kept private and indented as before', () => {

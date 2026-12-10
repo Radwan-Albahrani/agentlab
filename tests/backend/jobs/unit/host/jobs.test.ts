@@ -21,7 +21,7 @@ import {
 import { failure, handlers } from '#backend/src/features/jobs/host/utils/worker.ts';
 import { run } from '#backend/src/utils/run.ts';
 import { now } from '#backend/src/utils/watch-folder.ts';
-import { fakeHost, fakeJob, rejection, type Fake } from '../../../support/host/helpers.ts';
+import { fakeHost, fakeJob, rejection, type Fake } from '#tests/backend/support/host/helpers.ts';
 
 const argv = (raw: unknown): string[] => command(Manage.parse(raw))[0];
 const live = new AbortController().signal; // a run nobody cancels

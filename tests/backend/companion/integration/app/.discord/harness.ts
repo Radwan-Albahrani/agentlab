@@ -3,7 +3,7 @@
 // (platform's chat/discord/fake.ts: gateway and REST), T3 and GitHub are faked, and every REST call is recorded. After every test, no
 // Slack markup (or a shortcode, or an unconverted Markdown heading deeper than Discord's) may have reached Discord.
 import './env.ts';
-import { fresh as freshCompanion, setSettings, t3Quiet } from '../../../../support/companion/harness.ts';
+import { fresh as freshCompanion, setSettings, t3Quiet } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, expect, spyOn } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -24,12 +24,12 @@ import {
   txt,
   type Person,
 } from '@agentlab/platform/chat/discord/fake';
-import { ROOT } from '../../../../support/companion/env.ts';
-import { claudeView } from '../../../../../support/t3-models.ts';
+import { ROOT } from '#tests/backend/support/companion/env.ts';
+import { claudeView } from '#tests/support/t3-models.ts';
 import { channelContext } from '#backend/src/features/channels/utils/companion-context.ts';
 
-export { COMPANION_DIR, ROOT, ROUTE, got, setSettings, t3Quiet } from '../../../../support/companion/harness.ts';
-export { snapshot } from '../../../../support/companion/helpers-tasks.ts';
+export { COMPANION_DIR, ROOT, ROUTE, got, setSettings, t3Quiet } from '#tests/backend/support/companion/harness.ts';
+export { snapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
 
 if (chat.KEYS.join(',') !== 'discord' || chat.actsAsOwnerAnywhere())
   throw new Error('the Discord suite needs COMPANION_TEST_APPS=discord');

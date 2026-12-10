@@ -4,8 +4,8 @@ import { person } from '@agentlab/platform/cluster';
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { channelsOf } from '../../support/hub/fixtures.ts';
-import { editCluster, post, proved, testHub, type Answer, type TestHub } from '../../support/hub/harness.ts';
+import { channelsOf } from '#tests/backend/support/hub/fixtures.ts';
+import { editCluster, post, proved, testHub, type Answer, type TestHub } from '#tests/backend/support/hub/harness.ts';
 
 const FRIEND = '491701234567@s.whatsapp.net';
 const ADMIN = proved('admin@example.com');

@@ -4,7 +4,7 @@
 import type { BoardRole } from '@agentlab/core/docket-model';
 import { and, eq, inArray } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
-import { Docket } from '../../entry/docket/base.ts';
+import { Docket } from '@/entry/docket/base.ts';
 import { boards, grants, invites, labels, members, projects, statuses, views } from './schema.ts';
 import type { BoardRow, Level, StatusRow } from './types.ts';
 import { boardsWhere } from './utils/rows.ts';

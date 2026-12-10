@@ -3,7 +3,7 @@
 // kept one, so a request never waits on an agent.
 import type { Activity, PausedChat, RunningChat, SinceFailing, WatchAsk, Watched } from '@agentlab/core/runtime';
 import { Context, Layer } from 'effect';
-import { short, plain } from '../../hub/utils/text.ts';
+import { short, plain } from '@/hub/utils/text.ts';
 import { describeApproval, describeQuestion, requestItem } from './utils/pending.ts';
 
 export type { PausedChat, RunningChat, SinceFailing };

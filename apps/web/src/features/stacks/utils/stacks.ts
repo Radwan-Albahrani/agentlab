@@ -1,6 +1,6 @@
 import type { Container } from '@agentlab/core/hub-parts';
-import { capitalize } from '../../../shared/utils/format';
-import { useRestart } from '../../../shared/utils/restarting';
+import { capitalize } from '@/shared/utils/format';
+import { useRestart } from '@/shared/utils/restarting';
 
 // What a Docker container's status line says, read for people.
 

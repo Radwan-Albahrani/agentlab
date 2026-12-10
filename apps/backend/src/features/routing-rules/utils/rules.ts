@@ -3,12 +3,12 @@
 // decides with the same policy (@agentlab/core/policy); what is written here only says what the owner chose.
 import * as policy from '@agentlab/core/policy';
 import { displayName } from '@agentlab/platform/cluster';
-import { APPS, apps, type View } from '../../agents/index.ts';
-import type { Ctx } from '../../display/index.ts';
-import type { Hub } from '../../../entry/hub/hub.ts';
-import { answered, Refusal } from '../../../utils/answer.ts';
-import { text as str } from '../../../utils/shapes.ts';
-import type { Json } from '../../../hub/routes.ts';
+import { APPS, apps, type View } from '@/features/agents/index.ts';
+import type { Ctx } from '@/features/display/index.ts';
+import type { Hub } from '@/entry/hub/hub.ts';
+import { answered, Refusal } from '@/utils/answer.ts';
+import { text as str } from '@/utils/shapes.ts';
+import type { Json } from '@/hub/routes.ts';
 
 // Each kind's destination, the rules in order (and any the companion leaves out), and the apps and home they can name.
 export function companionRouting(v: View, name: string): Json {

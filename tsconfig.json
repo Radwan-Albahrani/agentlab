@@ -21,15 +21,13 @@
   },
   "include": [
     "packages/*/src",
-    "apps/*/src",
-    "apps/backend/docker",
-    "apps/backend/drizzle/*.ts",
     "scripts/*.ts",
     "scripts/ci/*.ts",
     "scripts/lint/*.ts",
-    "tests",
-    "tests/*/*/*/.*/*.ts",
-    "tests/*/*/*/*/.*/*.ts"
+    "tests/arch",
+    "tests/core",
+    "tests/platform",
+    "tests/t3"
   ],
-  "exclude": ["apps/web", "packages/ui", "tests/web", "tests/ui"]
+  "exclude": ["packages/ui"]
 }

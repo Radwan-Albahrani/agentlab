@@ -48,6 +48,8 @@ const glisseCss: Plugin = {
 };
 
 export default defineConfig({
+  // `@/` is src/ (the same in tsconfig.json)
+  resolve: { alias: { '@': fileURLToPath(new URL('src', import.meta.url)) } },
   // genie: the dev server's React inspector for agents (genie-react.com); it never reaches a build
   plugins: [genie(), stylexPlugin, react(), buildId, glisseCss],
   // Vite's default target rewrites light-dark() into a fallback that ignores the theme toggle.

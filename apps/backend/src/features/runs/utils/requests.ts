@@ -1,9 +1,9 @@
 // What happens to a request after it is made: its dispatch job's tries (sent, missed, refused for good), and what the
 // agent's reports show of it (done).
 import { RUNNING } from '@agentlab/core/docket-model';
-import type { Ctx } from '../../../entry/docket/ctx.ts';
-import type { DispatchData } from '../../../docket/jobs/defs.ts';
-import type { RequestRow } from '../view.repository.ts';
+import type { Ctx } from '@/entry/docket/ctx.ts';
+import type { DispatchData } from '@/docket/jobs/defs.ts';
+import type { RequestRow } from '@/features/runs/view.repository.ts';
 import type { RunRow } from './rows.ts';
 
 // Who asked, as the request names it: a person, or the board's own rules (a slot freed, a move, an archive).

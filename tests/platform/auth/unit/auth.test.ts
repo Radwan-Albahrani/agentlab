@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { exampleCluster } from '../../../../packages/platform/src/cluster/testing.ts';
+import { exampleCluster } from '#packages/platform/src/cluster/testing.ts';
 import {
   bearerIs,
   check,
@@ -16,7 +16,7 @@ import {
   seesAgent,
   viewerOf,
   type Trust,
-} from '../../../../packages/platform/src/auth/index.ts';
+} from '#packages/platform/src/auth/index.ts';
 
 const HEX_KEY = keyBytes('00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff');
 const NOW = 1_800_000_000;

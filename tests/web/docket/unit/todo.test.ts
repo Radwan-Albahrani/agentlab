@@ -1,5 +1,5 @@
 import type { IssueCard as DocketCard, Status as DocketStatus } from '@agentlab/core/docket';
-import { addDays, ymd } from '../../../../apps/web/src/features/docket/utils/docket';
+import { addDays, ymd } from '@/features/docket/utils/docket';
 import {
   canHandOff,
   dueHint,
@@ -9,8 +9,8 @@ import {
   todoLine,
   todoSection,
   todoSections,
-} from '../../../../apps/web/src/features/docket/utils/todo';
-import { timeOfDay } from '../../../../apps/web/src/shared/utils/format';
+} from '@/features/docket/utils/todo';
+import { timeOfDay } from '@/shared/utils/format';
 
 const ME = { email: 'me@example.com', agents: ['mine'] };
 const me = { kind: 'person' as const, email: ME.email };

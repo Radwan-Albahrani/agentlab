@@ -10,8 +10,8 @@ import { writeFileAtomic } from '@agentlab/platform/files';
 import { mkdirSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Layer } from 'effect';
-import { RoutingRulesRepository, RoutingRulesService } from '../features/routing-rules/index.ts';
-import { readObject } from '../utils/files.ts';
+import { RoutingRulesRepository, RoutingRulesService } from '@/features/routing-rules/index.ts';
+import { readObject } from '@/utils/files.ts';
 
 export const CONFIG_STEP = 'config-db-drizzle';
 

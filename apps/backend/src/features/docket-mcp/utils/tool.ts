@@ -3,8 +3,8 @@
 // deleting, stopping a run and the owner's decisions are never tools.
 import { READ_TOOLS, TOOLS, type Tool } from '@agentlab/core/docket-model';
 import type { z } from 'zod';
-import type { Ctx } from '../../../entry/docket/ctx.ts';
-import type { AgentWho } from '../../boards/index.ts';
+import type { Ctx } from '@/entry/docket/ctx.ts';
+import type { AgentWho } from '@/features/boards/index.ts';
 import type { Args } from './args.ts';
 
 export interface Def {

@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, test } from 'bun:test';
 import type { AlertNotice } from '@agentlab/core/host';
 import { Alerts, BACKLOG_S } from '#backend/src/features/alerts/hub/index.ts';
 import type { Ping } from '#backend/src/features/push/index.ts';
-import { get, post, proved, testHub, type Answer, type TestHub } from '../../../support/hub/harness.ts';
+import { get, post, proved, testHub, type Answer, type TestHub } from '#tests/backend/support/hub/harness.ts';
 
 const ADMIN = proved('admin@example.com');
 const SARA = proved('sara@example.com');

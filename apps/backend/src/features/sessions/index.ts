@@ -4,7 +4,7 @@ export { REQUEST_TIMEOUT_MS, MAX_HEADER_BYTES, SessionsController } from './cont
 export { ConfigService, GateConfig } from './config.service.ts';
 export { SignInError, TokenError } from './errors.ts';
 export { CALLBACK, OidcService, PENDING, Provider, SESSION, SESSION_TTL, SignIn } from './oidc.service.ts';
-export type { Post } from '../../utils/http.ts';
+export type { Post } from '@/utils/http.ts';
 export { askDone, Onboarding, OnboardingClient } from './onboarding.client.ts';
 export { SecretsService } from './secrets.service.ts';
 export { SessionsService } from './service.ts';

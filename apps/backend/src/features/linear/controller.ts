@@ -2,8 +2,8 @@
 import { docket } from '@agentlab/core/docket';
 import { serve } from '@agentlab/platform/rpc/fastify';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { guarded } from '../../entry/docket/ctx.ts';
-import type { PersonWho } from '../boards/index.ts';
+import { guarded } from '@/entry/docket/ctx.ts';
+import type { PersonWho } from '@/features/boards/index.ts';
 import type { LinearOps } from './service.ts';
 
 export class LinearController {

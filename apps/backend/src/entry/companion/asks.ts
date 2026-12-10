@@ -7,14 +7,14 @@ import { HubAsk } from '@agentlab/core/hub-companion';
 import { defineJob, handle } from '@agentlab/platform/queue';
 import type { Job } from 'bullmq';
 import { z } from 'zod';
-import { cases } from '../../features/cases/index.ts';
-import { chat } from '../../features/channels/index.ts';
+import { cases } from '@/features/cases/index.ts';
+import { chat } from '@/features/channels/index.ts';
 import { COMP, log } from './config.ts';
-import { notices } from '../../features/outbox/index.ts';
-import { polls } from '../../features/posts/index.ts';
-import { bridgeClient as t3, projects } from '../../features/chats/index.ts';
+import { notices } from '@/features/outbox/index.ts';
+import { polls } from '@/features/posts/index.ts';
+import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
 import * as publish from './publish.ts';
-import { reviewing as reviews } from '../../features/reviews/index.ts';
+import { reviewing as reviews } from '@/features/reviews/index.ts';
 import {
   decisions,
   jobs,
@@ -26,7 +26,7 @@ import {
   taskChat,
   taskName,
   tasking as tasks,
-} from '../../features/tasks/index.ts';
+} from '@/features/tasks/index.ts';
 import { firstSentence, quote } from '@agentlab/platform/chat/text';
 
 type TaskAsk = Extract<HubAsk, { type: 'task' }>;

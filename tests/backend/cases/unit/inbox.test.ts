@@ -8,7 +8,7 @@ import {
   receive,
   setSettings,
   slack,
-} from '../../support/companion/harness.ts';
+} from '#tests/backend/support/companion/harness.ts';
 import { beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { NAME } from '#backend/src/entry/companion/config.ts';
 import * as inbox from '#backend/src/companion/inbox.ts';
@@ -25,7 +25,7 @@ import {
   type Json,
   type Task,
 } from '#backend/src/features/tasks/index.ts';
-import { agentSends, knowName } from '../../support/companion/helpers-decisions.ts';
+import { agentSends, knowName } from '#tests/backend/support/companion/helpers-decisions.ts';
 
 const ALEX = { kind: 'colleague', user: 'U_ALEX' } as const;
 const K = key('C_REQ', '90.1');

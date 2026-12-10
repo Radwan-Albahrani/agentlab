@@ -1,7 +1,7 @@
 // Fixtures of what T3 reports about models: its live listing (`orchestrator_capabilities`) and its model manifest, for
 // a Claude, a Codex and a Gemini-like provider, and the tiers derived from each. Model names live here only.
 import { DEFAULT_SETTINGS, type ModelsView, type Resolved } from '@agentlab/core/models';
-import { chooseTiers, type InstanceFacts, type ModelFacts, type OptionFacts } from '../../packages/t3/src/tiers.ts';
+import { chooseTiers, type InstanceFacts, type ModelFacts, type OptionFacts } from '#packages/t3/src/tiers.ts';
 
 export const option = (id: string, values: unknown[], def?: unknown): OptionFacts => ({
   id,

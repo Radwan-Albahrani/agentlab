@@ -4,7 +4,7 @@ import { colors, font, media, radius, space, type } from 'liquid-glass-ui-sdk/to
 import type { ComponentProps, ReactElement, ReactNode } from 'react';
 import type { NeedActor, NeedBadge } from '@agentlab/core/inbox';
 import { Hidden, Wraps, AgentMark, GlyphTile, PersonMark } from '@agentlab/ui';
-import { AppTile } from '../../../shared/components/AppTile';
+import { AppTile } from '@/shared/components/AppTile';
 // One thing in an inbox, as Linear's: who did it with what happened on their corner, the issue's title over one line
 // saying what, the time and an unread dot at the end.
 

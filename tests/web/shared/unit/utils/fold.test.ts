@@ -1,4 +1,4 @@
-import { foldRuns } from '../../../../../apps/web/src/shared/utils/fold';
+import { foldRuns } from '@/shared/utils/fold';
 
 const log = (n: number) => ({ key: `log-${n}`, log: true });
 const comment = (n: number) => ({ key: `c-${n}`, log: false });

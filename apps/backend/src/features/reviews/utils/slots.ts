@@ -1,7 +1,7 @@
 // "Reviews at a time": the reviews queue's concurrency, and the review chats held over it until a slot is free.
 import type { Queue } from 'bullmq';
-import { bridgeClient as t3 } from '../../chats/index.ts';
-import type { Task } from '../../tasks/index.ts';
+import { bridgeClient as t3 } from '@/features/chats/index.ts';
+import type { Task } from '@/features/tasks/index.ts';
 import { config, COMP, keyOf, log, machine, reviewOf, save, state } from './host.ts';
 import { onQueue, reviewsQueue } from './queue.ts';
 import { SLOT_NUDGE } from './prompts.ts';

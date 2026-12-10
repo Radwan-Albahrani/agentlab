@@ -19,10 +19,10 @@ import {
   stageTone,
   WAITS_LABEL,
   ymd,
-} from '../utils/docket';
-import { DEFAULT_DISPLAY, type CardProp, type Display } from '../utils/docketPrefs';
-import { ago, dayMonth } from '../../../shared/utils/format';
-import { couldNot } from '../../../shared/utils/jobs';
+} from '@/features/docket/utils/docket';
+import { DEFAULT_DISPLAY, type CardProp, type Display } from '@/features/docket/utils/docketPrefs';
+import { ago, dayMonth } from '@/shared/utils/format';
+import { couldNot } from '@/shared/utils/jobs';
 import { useNowFor, AgentMark, PersonMark, LiveLine } from '@agentlab/ui';
 import { LabelPill, PriorityIcon, StatusMark, TaskRing } from './IssueMarks';
 import type { RowAction } from '@agentlab/ui';

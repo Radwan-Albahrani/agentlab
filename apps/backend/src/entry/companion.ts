@@ -7,7 +7,7 @@ import { initWideEvents } from '@agentlab/platform/log';
 import { connection, defineJob, handle, recoverStalled, stopWorkers } from '@agentlab/platform/queue';
 import type { Worker } from 'bullmq';
 import { z } from 'zod';
-import { chat, remotes as channels } from '../features/channels/index.ts';
+import { chat, remotes as channels } from '@/features/channels/index.ts';
 import {
   AGENT,
   API_PORT,
@@ -23,27 +23,18 @@ import {
   mode,
   owner,
 } from './companion/config.ts';
-import * as drafts from '../companion/drafts.ts';
-import { migrate } from '../companion/migrate.ts';
-import { mirror } from '../features/cases/index.ts';
-import { outbox } from '../features/outbox/index.ts';
-import { polls } from '../features/posts/index.ts';
+import * as drafts from '@/companion/drafts.ts';
+import { migrate } from '@/companion/migrate.ts';
+import { mirror } from '@/features/cases/index.ts';
+import { outbox } from '@/features/outbox/index.ts';
+import { polls } from '@/features/posts/index.ts';
 import * as publish from './companion/publish.ts';
-import * as requests from '../companion/requests.ts';
-import { handing as handovers, reviewing as reviews } from '../features/reviews/index.ts';
-import { bridgeClient as t3 } from '../features/chats/index.ts';
-import {
-  decisions,
-  guarded,
-  jobs,
-  machine,
-  save,
-  state,
-  tasking as tasks,
-  writeWith,
-} from '../features/tasks/index.ts';
-import * as watches from '../companion/watches.ts';
-import { useHosts, useReviews, wire } from '../companion/wiring.ts';
+import * as requests from '@/companion/requests.ts';
+import { handing as handovers, reviewing as reviews } from '@/features/reviews/index.ts';
+import { bridgeClient as t3 } from '@/features/chats/index.ts';
+import { decisions, guarded, jobs, machine, save, state, tasking as tasks, writeWith } from '@/features/tasks/index.ts';
+import * as watches from '@/companion/watches.ts';
+import { useHosts, useReviews, wire } from '@/companion/wiring.ts';
 
 // One pass's clock: seconds per step (the tasks' steps summed) and the slowest task, so a slow pass says where its
 // time went.

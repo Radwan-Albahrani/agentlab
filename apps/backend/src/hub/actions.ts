@@ -2,16 +2,16 @@
 import { EMAIL, ID, LABEL, RESERVED } from '@agentlab/core/names';
 import type { ChatApp } from '@agentlab/core/chat-apps';
 import { agents, companions, displayName } from '@agentlab/platform/cluster';
-import { APPS, apps, fixedOwner } from '../features/agents/index.ts';
-import { mineCompanion, type Ctx } from '../features/display/index.ts';
+import { APPS, apps, fixedOwner } from '@/features/agents/index.ts';
+import { mineCompanion, type Ctx } from '@/features/display/index.ts';
 import { containerNames } from './domains.ts';
-import { HOLD_MS } from '../features/jobs/hub/index.ts';
-import type { Hub } from '../entry/hub/hub.ts';
-import { Refusal } from '../utils/answer.ts';
-import { whatsappPerson } from '../features/channels/index.ts';
-import { checked, DMS, type HubAsk } from '../features/companions/index.ts';
-import { NO_WATCHER } from '../utils/host-client.ts';
-import { text } from '../utils/shapes.ts';
+import { HOLD_MS } from '@/features/jobs/hub/index.ts';
+import type { Hub } from '@/entry/hub/hub.ts';
+import { Refusal } from '@/utils/answer.ts';
+import { whatsappPerson } from '@/features/channels/index.ts';
+import { checked, DMS, type HubAsk } from '@/features/companions/index.ts';
+import { NO_WATCHER } from '@/utils/host-client.ts';
+import { text } from '@/utils/shapes.ts';
 
 type Json = Record<string, unknown>;
 

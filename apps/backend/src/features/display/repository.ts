@@ -1,7 +1,7 @@
 // The display table: each changed item's mode, and whether the hub is presenting.
 import { eq } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
-import { HubBase } from '../../utils/base.ts';
+import { HubBase } from '@/utils/base.ts';
 import type { Mode } from './utils/items.ts';
 import { display, displayState } from './schema.ts';
 

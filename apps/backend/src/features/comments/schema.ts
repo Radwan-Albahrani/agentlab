@@ -2,7 +2,7 @@
 import type { Actor } from '@agentlab/core/docket-model';
 import { sql } from 'drizzle-orm';
 import { index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
-import { issues } from '../issues/index.ts';
+import { issues } from '@/features/issues/index.ts';
 
 export type CommentAuthor = Actor | { kind: 'linear'; id: string; name: string };
 

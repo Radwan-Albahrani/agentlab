@@ -2,9 +2,9 @@
 // rows are the boards' and the issues' (their schemas); the machine decides what a push or a pull does to the state.
 import { and, eq, isNull, lt } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
-import { Docket } from '../../entry/docket/base.ts';
-import { boardLinear, boards } from '../boards/index.ts';
-import { issueLinear, issues } from '../issues/index.ts';
+import { Docket } from '@/entry/docket/base.ts';
+import { boardLinear, boards } from '@/features/boards/index.ts';
+import { issueLinear, issues } from '@/features/issues/index.ts';
 import { moveSync, type SyncEvent } from './machine.ts';
 
 export const REPAIR_VERSION = 3; // a board whose last full re-sync is older gets one when the service starts

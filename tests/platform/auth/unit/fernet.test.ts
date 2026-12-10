@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { cookieFernet, Fernet } from '../../../../packages/platform/src/auth/fernet.ts';
+import { cookieFernet, Fernet } from '#packages/platform/src/auth/fernet.ts';
 
 const IV = Uint8Array.from({ length: 16 }, (_, i) => i);
 

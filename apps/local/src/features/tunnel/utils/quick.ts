@@ -3,7 +3,7 @@
 // connection.
 import { QUICK_TUNNEL } from '@agentlab/core/local-rules';
 import { openChild } from './child.ts';
-import type { Opened } from '../types.ts';
+import type { Opened } from '@/features/tunnel/types.ts';
 
 const ADDRESS = /https:\/\/[a-z0-9-]+\.trycloudflare\.com(?![\w.-])/;
 

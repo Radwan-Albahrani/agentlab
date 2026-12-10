@@ -1,10 +1,10 @@
 // The viewer's agents' companions on a board: each agent's list, the tools its own agent may call, and one companion's page.
 
 import { useState } from 'react';
-import { useAgentCompanions, useCompanionAct, useDocketTools, type CompanionAct } from '../api/docket';
+import { useAgentCompanions, useCompanionAct, useDocketTools, type CompanionAct } from '@/features/docket/api/docket';
 import type { AgentCompanion, AgentCompanions } from '@agentlab/core/accounts';
 import type { Board as DocketBoard } from '@agentlab/core/docket';
-import { chatApp } from '../../../shared/utils/companion';
+import { chatApp } from '@/shared/utils/companion';
 import {
   blankPersona,
   deriveHandle,
@@ -17,9 +17,9 @@ import {
   toolSummary,
   type McpGroup,
   type PersonaDraft,
-} from '../utils/docketSettings';
-import { useFeedback } from '../../../shared/hooks/feedback';
-import { capitalize } from '../../../shared/utils/format';
+} from '@/features/docket/utils/docketSettings';
+import { useFeedback } from '@/shared/hooks/feedback';
+import { capitalize } from '@/shared/utils/format';
 import {
   Button,
   EmptyState,
@@ -42,7 +42,7 @@ import {
   Text,
   TextField,
 } from '@agentlab/ui';
-import { useBack } from '../../../shared/hooks/history';
+import { useBack } from '@/shared/hooks/history';
 
 /** The viewer's agents' companions (a picker when they have more than one): each agent keeps its own, and an @mention
  * of one runs on the writer's own agent. */

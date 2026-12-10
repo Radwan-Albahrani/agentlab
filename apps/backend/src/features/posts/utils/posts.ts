@@ -1,10 +1,10 @@
 // Ledger messages for a channel or people (with a poll, maybe) and edits of messages sent before: previewed for the
 // owner unless they go to the task's own channel or review is off. Each preview card belongs to one ledger item.
 import { isRecord } from '@agentlab/core/json';
-import { cases } from '../../cases/index.ts';
-import { chat } from '../../channels/index.ts';
-import { COMP, NAME, log } from '../../../entry/companion/config.ts';
-import { gate, notices } from '../../outbox/index.ts';
+import { cases } from '@/features/cases/index.ts';
+import { chat } from '@/features/channels/index.ts';
+import { COMP, NAME, log } from '@/entry/companion/config.ts';
+import { gate, notices } from '@/features/outbox/index.ts';
 import * as polls from './polls.ts';
 import {
   attachments,
@@ -17,7 +17,7 @@ import {
   type PollSpec,
   type Post,
   type Task,
-} from '../../tasks/index.ts';
+} from '@/features/tasks/index.ts';
 import { firstSentence, quote } from '@agentlab/platform/chat/text';
 import { pyStr as str } from '@agentlab/platform/utils/json';
 import { say } from '@agentlab/platform/chat/when';

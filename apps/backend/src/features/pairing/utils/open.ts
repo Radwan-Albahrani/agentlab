@@ -3,8 +3,8 @@ import type { Input } from '@agentlab/core';
 import type { accounts } from '@agentlab/core/accounts';
 import { urlQuote } from '@agentlab/platform/utils/quote';
 import { agents, isHostAgent } from '@agentlab/platform/cluster';
-import { link, type View } from '../../agents/index.ts';
-import { mine } from '../../display/index.ts';
+import { link, type View } from '@/features/agents/index.ts';
+import { mine } from '@/features/display/index.ts';
 
 const PATH = /^\/(?![/\\])[\w\-.~%/!$&'()*+,;=:@?]*$/; // a path on T3, never another host
 

@@ -12,7 +12,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { MAX_DEPTH, SafeFolder } from '../../../../packages/platform/src/files/safe.ts';
+import { MAX_DEPTH, SafeFolder } from '#packages/platform/src/files/safe.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'safe-'));
 const me = process.getuid?.() ?? 0;

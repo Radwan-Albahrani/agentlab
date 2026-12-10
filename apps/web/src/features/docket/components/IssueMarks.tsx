@@ -1,7 +1,7 @@
 import * as stylex from '@stylexjs/stylex';
 import { colors, media, radius, space, text } from 'liquid-glass-ui-sdk/tokens.stylex';
 import type { Status as DocketStatus } from '@agentlab/core/docket';
-import { statusMark } from '../utils/docket';
+import { statusMark } from '@/features/docket/utils/docket';
 
 const spin = stylex.keyframes({ to: { transform: 'rotate(360deg)' } });
 

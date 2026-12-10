@@ -1,10 +1,19 @@
-import { useDocketBoard, useDocketBoards, isRunning, runHeld, runLabel, runNote, STEPS, stepOf } from '../../docket';
-import { useNav, useNowBoard } from '../../../shared/api/queries';
-import { agentName, hostNames } from '../../../shared/utils/hostAgent';
+import {
+  useDocketBoard,
+  useDocketBoards,
+  isRunning,
+  runHeld,
+  runLabel,
+  runNote,
+  STEPS,
+  stepOf,
+} from '@/features/docket';
+import { useNav, useNowBoard } from '@/shared/api/queries';
+import { agentName, hostNames } from '@/shared/utils/hostAgent';
 import type { IssueCard as DocketCard } from '@agentlab/core/docket';
 import type { NowAgent, RunningChat } from '@agentlab/core/hub';
-import { agentState, chatSince, chatTitle } from '../../../shared/utils/agentState';
-import { plural, span } from '../../../shared/utils/format';
+import { agentState, chatSince, chatTitle } from '@/shared/utils/agentState';
+import { plural, span } from '@/shared/utils/format';
 import { useNow } from '@agentlab/ui';
 
 /** One live process for a LiveCard: an issue's run on a board, or an agent busy with chats. */

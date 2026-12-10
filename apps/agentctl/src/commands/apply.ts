@@ -16,9 +16,9 @@ import {
   unlinkSync,
 } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
-import { agentDir, NotAFolder, refused, withAgentFolder } from '../features/agents/index.ts';
-import { builder, channels, deploy, health, images, queueFolders, render } from '../features/stacks/index.ts';
-import { cloudflare, hostsfile } from '../features/network/index.ts';
+import { agentDir, NotAFolder, refused, withAgentFolder } from '@/features/agents/index.ts';
+import { builder, channels, deploy, health, images, queueFolders, render } from '@/features/stacks/index.ts';
+import { cloudflare, hostsfile } from '@/features/network/index.ts';
 import {
   HOST_AGENT_ID,
   person,
@@ -28,14 +28,14 @@ import {
   type AgentCfg,
   type Cluster,
   type CompanionCfg,
-} from '../utils/config.ts';
-import { convert, disks, poolfolders } from '../features/storage/index.ts';
-import { earlyoom, safeguards, storagegc, wslhost } from '../features/safeguards/index.ts';
-import { hostagent } from '../features/host-agent/index.ts';
-import { install } from '../features/setup/index.ts';
-import { reload, rollout } from '../features/updates/index.ts';
-import { progress } from '../utils/steps.ts';
-import { template } from '../features/companions/index.ts';
+} from '@/utils/config.ts';
+import { convert, disks, poolfolders } from '@/features/storage/index.ts';
+import { earlyoom, safeguards, storagegc, wslhost } from '@/features/safeguards/index.ts';
+import { hostagent } from '@/features/host-agent/index.ts';
+import { install } from '@/features/setup/index.ts';
+import { reload, rollout } from '@/features/updates/index.ts';
+import { progress } from '@/utils/steps.ts';
+import { template } from '@/features/companions/index.ts';
 import {
   AGENT_UID,
   chown,
@@ -53,7 +53,7 @@ import {
   warn,
   writeAtomic,
   writeIfChanged,
-} from '../utils/util.ts';
+} from '@/utils/util.ts';
 
 export const FIREWALL_UNIT = 'agentlab-firewall.service';
 

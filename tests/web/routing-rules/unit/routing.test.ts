@@ -16,7 +16,7 @@ import {
   wordsOf,
   workLabel,
   type RuleDraft,
-} from '../../../../apps/web/src/features/routing-rules/utils/routing';
+} from '@/features/routing-rules/utils/routing';
 
 const where = (over: Partial<Where> = {}): Where => ({ to: 'slack', origin: true, why: 'kind approval', ...over });
 const tried = (first: Partial<RoutingTry['first']>, w: Where = where()): RoutingTry => ({

@@ -3,8 +3,8 @@
 import { identifierOf } from '@agentlab/core/docket-model';
 import type { SQL } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
-import { DocketError } from '../../entry/docket/ctx.ts';
-import { BoardsService } from '../boards/index.ts';
+import { DocketError } from '@/entry/docket/ctx.ts';
+import { BoardsService } from '@/features/boards/index.ts';
 import { IssuesRepository, type HistoryRow, type NewHistory } from './repository.ts';
 import type { IssueRow, IssueValues, LinkRow } from './types.ts';
 

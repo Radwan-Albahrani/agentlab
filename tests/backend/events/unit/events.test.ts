@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { eventSink } from '#backend/src/features/events/index.ts';
-import { REPO } from '../../../support/repo.ts';
+import { REPO } from '#tests/support/repo.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'events-test-'));
 afterAll(() => {

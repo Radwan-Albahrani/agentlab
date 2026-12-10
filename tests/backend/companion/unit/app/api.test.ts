@@ -1,5 +1,5 @@
 // The companion's API answers the hub alone: its calls carry the key agentctl wrote into the companion's secrets.
-import '../../../support/companion/env.ts';
+import '#tests/backend/support/companion/env.ts';
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

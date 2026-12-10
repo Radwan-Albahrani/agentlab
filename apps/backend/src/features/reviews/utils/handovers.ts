@@ -6,8 +6,8 @@
 import { handle } from '@agentlab/platform/queue';
 import { stamp } from '@agentlab/platform/utils/time';
 import { DelayedError, type Job } from 'bullmq';
-import { bridgeClient as t3 } from '../../chats/index.ts';
-import { HANDOVERS_QUEUE, handoverJob, type HandoverData } from '../jobs.ts';
+import { bridgeClient as t3 } from '@/features/chats/index.ts';
+import { HANDOVERS_QUEUE, handoverJob, type HandoverData } from '@/features/reviews/jobs.ts';
 import { request } from './ask.ts';
 import { queued } from './batch.ts';
 import { jobs, log, machine, reviewOf, tasks } from './host.ts';

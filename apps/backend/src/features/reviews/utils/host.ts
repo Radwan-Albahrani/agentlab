@@ -3,9 +3,9 @@
 // Accounts keeps the hand-overs) never opens the companion's files or database. Each is a handle that reads the registered
 // module when it is used, so a module's spy or reload is seen at once.
 import type { GithubStatus } from '@agentlab/platform/companion';
-import type * as Config from '../../../entry/companion/config.ts';
-import type { GitHub } from '../../github/index.ts';
-import type { notices as Notices } from '../../outbox/index.ts';
+import type * as Config from '@/entry/companion/config.ts';
+import type { GitHub } from '@/features/github/index.ts';
+import type { notices as Notices } from '@/features/outbox/index.ts';
 import type {
   jobs as Jobs,
   laters as Later,
@@ -13,7 +13,7 @@ import type {
   prompts as Prompts,
   store as Store,
   tasking as Tasks,
-} from '../../tasks/index.ts';
+} from '@/features/tasks/index.ts';
 
 export interface Companion {
   readonly config: typeof Config;

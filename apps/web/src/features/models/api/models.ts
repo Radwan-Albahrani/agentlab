@@ -1,8 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
-import { get, postFor } from '../../../shared/api/client';
-import { every } from '../../../shared/api/live';
-import { useFeedback } from '../../../shared/hooks/feedback';
+import { get, postFor } from '@/shared/api/client';
+import { every } from '@/shared/api/live';
+import { useFeedback } from '@/shared/hooks/feedback';
 import type { ModelSettings, ModelsView } from '@agentlab/core/models';
 
 const key = (agent: string) => ['models', agent];

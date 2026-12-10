@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test';
-import { backoffMs } from '../../../../packages/platform/src/utils/backoff.ts';
-import { errorText, escapeRegExp, namesWord } from '../../../../packages/platform/src/utils/text.ts';
-import { pyDumps } from '../../../../packages/platform/src/utils/json.ts';
-import { fromIso, stamp } from '../../../../packages/platform/src/utils/time.ts';
-import { withTimeout } from '../../../../packages/platform/src/utils/timeout.ts';
+import { backoffMs } from '#packages/platform/src/utils/backoff.ts';
+import { errorText, escapeRegExp, namesWord } from '#packages/platform/src/utils/text.ts';
+import { pyDumps } from '#packages/platform/src/utils/json.ts';
+import { fromIso, stamp } from '#packages/platform/src/utils/time.ts';
+import { withTimeout } from '#packages/platform/src/utils/timeout.ts';
 
 test('errorText reads an error, a plain value and an object', () => {
   const cycle: Record<string, unknown> = {};

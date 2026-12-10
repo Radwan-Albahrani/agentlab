@@ -138,6 +138,11 @@ jobs:
       - id: setup
         uses: ./.github/actions/setup
       - run: scripts/ci/budget.sh 5 'typecheck (workspace)' -- bun check --no-script
+      # each app is its own program: its @/ alias is its own src (tsconfig.json), its tests in it
+      - run: |
+          for app in backend agentctl local; do
+            scripts/ci/budget.sh 5 "typecheck ($app)" -- bun check --no-script -p "apps/$app"
+          done
       - working-directory: packages/ui
         run: ../../scripts/ci/budget.sh 3 'typecheck (ui)' -- bun check --no-script
       - working-directory: apps/web

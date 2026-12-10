@@ -27,8 +27,8 @@ import {
 import { dropKey } from '#backend/src/features/linear/index.ts';
 import { push } from '#backend/src/features/linear/utils/push.ts';
 import { setKey } from '#backend/src/features/linear/utils/settings.ts';
-import { OMAR, SARA, person, refused, teamBoard } from '../../support/docket/helpers.ts';
-import { boardOf, setup } from '../../support/docket/linear-fake.ts';
+import { OMAR, SARA, person, refused, teamBoard } from '#tests/backend/support/docket/helpers.ts';
+import { boardOf, setup } from '#tests/backend/support/docket/linear-fake.ts';
 
 async function boards() {
   const s = await setup();

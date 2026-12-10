@@ -19,7 +19,7 @@ import {
 } from '#backend/src/accounts/db/index.ts';
 import type { Chats } from '#backend/src/features/chats/index.ts';
 import { MIGRATIONS, openDatabase } from '#backend/src/utils/database.ts';
-import { testCtx, within, type TestCtx } from '../../../../support/accounts/agent.ts';
+import { testCtx, within, type TestCtx } from '#tests/support/accounts/agent.ts';
 import {
   APPROVAL_REQUIRED,
   type Pending,

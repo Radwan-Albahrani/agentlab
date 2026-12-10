@@ -1,7 +1,7 @@
 // A person's Docket inbox: the notices Docket keeps for them (mentions, replies, assignments, asks, invitations).
 import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
-import { boards } from '../boards/index.ts';
-import { issues } from '../issues/index.ts';
+import { boards } from '@/features/boards/index.ts';
+import { issues } from '@/features/issues/index.ts';
 
 export const notices = sqliteTable(
   'notices',

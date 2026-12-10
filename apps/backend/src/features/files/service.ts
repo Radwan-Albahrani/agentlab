@@ -3,10 +3,10 @@
 import { randomBytes } from 'node:crypto';
 import { UPLOAD_MAX, linearUpload, type FileType, type Uploaded } from '@agentlab/core/docket';
 import { Context, Effect, Layer } from 'effect';
-import { DocketCtx, DocketError } from '../../entry/docket/ctx.ts';
-import { boardFor, issueLevel, type PersonWho } from '../boards/index.ts';
-import { addLink, issueFor } from '../issues/index.ts';
-import { keyOf, type LinearDeps } from '../linear/index.ts';
+import { DocketCtx, DocketError } from '@/entry/docket/ctx.ts';
+import { boardFor, issueLevel, type PersonWho } from '@/features/boards/index.ts';
+import { addLink, issueFor } from '@/features/issues/index.ts';
+import { keyOf, type LinearDeps } from '@/features/linear/index.ts';
 import { FilesRepository } from './repository.ts';
 import { fetchLinear, nameFromUrl, toLinear } from './utils/linear.ts';
 import { served, type Served } from './utils/serve.ts';

@@ -2,12 +2,12 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { randomBytes } from 'node:crypto';
 import { jobs } from '@agentlab/core/jobs';
-import { useContracts } from '../../../../packages/platform/src/rpc/fastify.ts';
+import { useContracts } from '#packages/platform/src/rpc/fastify.ts';
 import { client } from '@agentlab/core';
 import type { Job, Queue, Worker } from 'bullmq';
 import Fastify from 'fastify';
 import { z } from 'zod';
-import { serveJobs } from '../../../../packages/platform/src/queue/fastify.ts';
+import { serveJobs } from '#packages/platform/src/queue/fastify.ts';
 import {
   add,
   auditOf,
@@ -36,7 +36,7 @@ import {
   viewOf,
   waitOutUsageLimit,
   workerOf,
-} from '../../../../packages/platform/src/queue/index.ts';
+} from '#packages/platform/src/queue/index.ts';
 
 const socket = process.env['AGENTLAB_TEST_QUEUE'];
 const open: (Queue | Worker)[] = [];

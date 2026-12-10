@@ -16,10 +16,10 @@ import {
   type SystemDf,
 } from '@agentlab/platform/storage/docker';
 import { buildCache, dockerDf, measure, placesOf } from '@agentlab/platform/storage/measure';
-import type { Cluster } from '../../../utils/config.ts';
-import { disks } from '../../storage/index.ts';
-import { images } from '../../stacks/index.ts';
-import { clock, Failed, type Plan, run, say, sizeBytes, warn } from '../../../utils/util.ts';
+import type { Cluster } from '@/utils/config.ts';
+import { disks } from '@/features/storage/index.ts';
+import { images } from '@/features/stacks/index.ts';
+import { clock, Failed, type Plan, run, say, sizeBytes, warn } from '@/utils/util.ts';
 import * as wslhost from './wslhost.ts';
 
 // What the GC reads from the host; tests replace these.

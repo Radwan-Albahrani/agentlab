@@ -16,14 +16,14 @@ import { PREFIX } from '@agentlab/platform/queue';
 import { createHash, randomBytes } from 'node:crypto';
 import { SafeFolder } from '@agentlab/platform/files/safe';
 import { basename, dirname, isAbsolute, relative } from 'node:path';
-import { person, type Cluster, type CompanionCfg } from '../../../utils/config.ts';
+import { person, type Cluster, type CompanionCfg } from '@/utils/config.ts';
 import type { ClusterChannel } from '@agentlab/platform/cluster';
 import * as images from './images.ts';
 import * as pins from './pins.ts';
 import * as compose from './compose.ts';
 import * as release from './layout.ts';
-import { exists, isDir, readText, writeAtomic, type Plan } from '../../../utils/util.ts';
-import type { Doc } from '../../../utils/yaml.ts';
+import { exists, isDir, readText, writeAtomic, type Plan } from '@/utils/util.ts';
+import type { Doc } from '@/utils/yaml.ts';
 
 export { CHANNELS_UID };
 export const COMPANION_GID = 1000; // companions run as 1000:1000; the service shares their group for the spool and queue

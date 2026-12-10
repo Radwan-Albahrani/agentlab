@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { Connector, Flow, Pool as AccountPool, PoolAccount } from '@agentlab/core/accounts';
 import type { AccountsPage } from '@agentlab/core/hub-agents';
-import { span } from '../../../shared/utils/format';
+import { span } from '@/shared/utils/format';
 import {
   useNow,
   BrandTile,
@@ -31,7 +31,7 @@ import {
   Spinner,
   Status,
 } from '@agentlab/ui';
-import { copyText, useAct } from '../../../shared/hooks/act';
+import { copyText, useAct } from '@/shared/hooks/act';
 
 // An agent's sign-ins: the AI accounts, GitHub and tools, the account pool and the connectors, each a row whose
 // sign-in opens in a sheet that follows the agent's terminal step by step.

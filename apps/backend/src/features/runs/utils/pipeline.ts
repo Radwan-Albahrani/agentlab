@@ -27,22 +27,22 @@ import {
   type RunWait,
   type Stage,
 } from '@agentlab/core/docket-model';
-import { stageOf, type Effect as Owes, type PipelineSnapshot } from '../machine.ts';
+import { stageOf, type Effect as Owes, type PipelineSnapshot } from '@/features/runs/machine.ts';
 import type { Finding, Part } from './handoff.ts';
-import type { SavedTurn } from '../turn.machine.ts';
+import type { SavedTurn } from '@/features/runs/turn.machine.ts';
 import type { ModelSettings } from '@agentlab/core/models';
 import type { Models } from '@agentlab/platform/review/brief';
 import type { Plan, Ask as Rung } from '@agentlab/platform/review/triage';
-import type { Ctx } from '../../../entry/accounts/ctx.ts';
-import type { Db } from '../../../utils/database.ts';
-import type { Services } from '../layer.ts';
-import type { ToDocket } from '../../agent-link/index.ts';
+import type { Ctx } from '@/entry/accounts/ctx.ts';
+import type { Db } from '@/utils/database.ts';
+import type { Services } from '@/features/runs/layer.ts';
+import type { ToDocket } from '@/features/agent-link/index.ts';
 import type { Lane } from './owed.ts';
 import { OVER_STAGES } from './over.ts';
-import type { Chats } from '../../chats/index.ts';
-import type { PullState } from '../../github/index.ts';
-import type { Workspace } from '../../workspace/index.ts';
-import { reviewBrief } from '../../reviews/index.ts';
+import type { Chats } from '@/features/chats/index.ts';
+import type { PullState } from '@/features/github/index.ts';
+import type { Workspace } from '@/features/workspace/index.ts';
+import { reviewBrief } from '@/features/reviews/index.ts';
 
 export type Dispatch = z.output<typeof toAgent.startRun.input>;
 export type Decision = z.output<typeof toAgent.decide.input>;

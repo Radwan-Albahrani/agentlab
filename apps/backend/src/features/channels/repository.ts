@@ -4,7 +4,7 @@ import { and, eq } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
 import type { WhatsappLink, Channel, ChannelSetting } from '@agentlab/core/channels';
 import type { ChatApp } from '@agentlab/core/chat-apps';
-import { Database } from '../../utils/database.ts';
+import { Database } from '@/utils/database.ts';
 import { attachments, channels, whatsappLinks } from './schema.ts';
 import { attachmentsOf, linkOf, linkRow, loadChannels, loadSettings } from './utils/rows.ts';
 import { syncChannels } from './utils/sync.ts';

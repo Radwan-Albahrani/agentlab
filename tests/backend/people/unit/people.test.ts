@@ -5,8 +5,8 @@ import { useContracts } from '@agentlab/platform/rpc/fastify';
 import { Effect } from 'effect';
 import Fastify from 'fastify';
 import { PeopleController } from '#backend/src/features/people/index.ts';
-import { ADA, OMAR, SARA, world, type World } from '../../support/docket/helpers.ts';
-import { connected, ME } from '../../support/docket/linear-fake.ts';
+import { ADA, OMAR, SARA, world, type World } from '#tests/backend/support/docket/helpers.ts';
+import { connected, ME } from '#tests/backend/support/docket/linear-fake.ts';
 
 const handle = (w: World, email: string, wanted: string, name?: string) =>
   Effect.runSync(w.ctx.people.setHandle(email, wanted, name));

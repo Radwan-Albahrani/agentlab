@@ -6,9 +6,9 @@ import { logger } from '@agentlab/platform/log';
 import { connection, defineJob, handle, queueOf, stopWorkers, workerOf } from '@agentlab/platform/queue';
 import type { ConnectionOptions, Queue, Worker } from 'bullmq';
 import { z } from 'zod';
-import { idleSeconds, Janitor, orphans, supervised } from '../features/cleanup/agent-tools/index.ts';
+import { idleSeconds, Janitor, orphans, supervised } from '@/features/cleanup/agent-tools/index.ts';
 import { migrate } from './migrate.ts';
-import { check, settingsFrom, Waiter } from '../features/toolbox/index.ts';
+import { check, settingsFrom, Waiter } from '@/features/toolbox/index.ts';
 
 // Its own queue in the agent's Valkey: the Accounts app's worker runs the queue `agent`, and a worker fails any job
 // it has no handler for.

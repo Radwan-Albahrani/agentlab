@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { useSearchParams } from 'react-router';
-import { useSecrets, useSecretValue, useSecretVersions } from '../../../shared/api/queries';
+import { useSecrets, useSecretValue, useSecretVersions } from '@/shared/api/queries';
 import type { Secret, SecretKind } from '@agentlab/core/hub-system';
-import { ago, plural, versionLabel } from '../../../shared/utils/format';
+import { ago, plural, versionLabel } from '@/shared/utils/format';
 import {
   filterSecrets,
   isKind,
@@ -11,7 +11,7 @@ import {
   users,
   type KindFilter,
   type SecretFilter,
-} from '../utils/secretFilter';
+} from '@/features/secrets/utils/secretFilter';
 import {
   Button,
   EmptyState,
@@ -35,8 +35,8 @@ import {
   Stack,
   TextField,
 } from '@agentlab/ui';
-import { copyText, useAct } from '../../../shared/hooks/act';
-import { EventGroup } from '../../../shared/components/events';
+import { copyText, useAct } from '@/shared/hooks/act';
+import { EventGroup } from '@/shared/components/events';
 
 const back = { label: 'System', to: '/system' };
 

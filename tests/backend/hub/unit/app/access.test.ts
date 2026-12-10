@@ -20,7 +20,7 @@ import {
   useMode,
   viewAs,
   type TestHub,
-} from '../../../support/hub/harness.ts';
+} from '#tests/backend/support/hub/harness.ts';
 
 // the gate's X-Agentlab-Proof for sara (admin '0', agent 'sara') under GATE_KEY, made at 1_700_000_000;
 // gate/tests/test_oidc.py pins the same literal

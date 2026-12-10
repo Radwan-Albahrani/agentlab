@@ -2,13 +2,13 @@
 // asked, a comment for its chat. Each holds the run's lock; an answer nothing waits on is refused (NotWaiting).
 import { Effect } from 'effect';
 import { toMs } from '@agentlab/platform/utils/time';
-import { begin, restore, save, stageOf, step, stuckOf, type PipelineEvent } from '../machine.ts';
+import { begin, restore, save, stageOf, step, stuckOf, type PipelineEvent } from '@/features/runs/machine.ts';
 import { CHAT_STAGES, type Stage } from '@agentlab/core/docket-model';
-import { RunsRepository } from '../repository.ts';
+import { RunsRepository } from '@/features/runs/repository.ts';
 import { approvedIn, freshFacts, type Decision, type Dispatch } from './pipeline.ts';
-import { NotWaiting, type T3Unreachable } from '../errors.ts';
+import { NotWaiting, type T3Unreachable } from '@/features/runs/errors.ts';
 import { set } from './log.ts';
-import { locked, nowS, T3, type Services } from '../layer.ts';
+import { locked, nowS, T3, type Services } from '@/features/runs/layer.ts';
 import { resumableOf } from './resume.ts';
 import { applyUnlocked, columnsOf, load, note, noteUnlocked } from './moves.ts';
 

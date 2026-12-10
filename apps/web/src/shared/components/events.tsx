@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { Event, Tone } from '@agentlab/core/hub-parts';
-import { ago, capitalize } from '../utils/format';
+import { ago, capitalize } from '@/shared/utils/format';
 import { Group, Row, GlyphTile, press } from '@agentlab/ui';
 
 interface Kind {

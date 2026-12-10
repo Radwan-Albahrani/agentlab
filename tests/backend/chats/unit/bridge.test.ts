@@ -14,10 +14,10 @@ import { Effect } from 'effect';
 import { chats, handovers, runs } from '#backend/src/accounts/db/index.ts';
 import { featuresOf } from '#backend/src/accounts/layers.ts';
 import { MIGRATIONS, openDatabase } from '#backend/src/utils/database.ts';
-import { fakeT3Mcp, t3Sessions, testCtx, type FakeMcp, type TestCtx } from '../../../support/accounts/agent.ts';
-import { writeProjects, writeRuns, writeThreads } from '../../../support/accounts/t3-fixture.ts';
-import { resetTiers } from '../../../../packages/t3/src/tiers.ts';
-import { CLAUDE, CODEX, listing, manifestFile, tiersOf } from '../../../support/t3-models.ts';
+import { fakeT3Mcp, t3Sessions, testCtx, type FakeMcp, type TestCtx } from '#tests/support/accounts/agent.ts';
+import { writeProjects, writeRuns, writeThreads } from '#tests/support/accounts/t3-fixture.ts';
+import { resetTiers } from '#packages/t3/src/tiers.ts';
+import { CLAUDE, CODEX, listing, manifestFile, tiersOf } from '#tests/support/t3-models.ts';
 
 const stops: (() => void)[] = [];
 beforeEach(() => {

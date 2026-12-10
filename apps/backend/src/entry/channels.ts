@@ -21,8 +21,8 @@ import {
   QueueSink,
   sendWorker,
   STAGING_KEPT_MS,
-} from '../features/channels/index.ts';
-import { Database } from '../utils/database.ts';
+} from '@/features/channels/index.ts';
+import { Database } from '@/utils/database.ts';
 import { openChannels } from './channels/db.ts';
 import { readEnv, readKeys } from './channels/env.ts';
 

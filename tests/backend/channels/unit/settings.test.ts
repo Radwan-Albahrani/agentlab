@@ -11,7 +11,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import type { Attachment, Channel, ChannelSetting, Inbound } from '@agentlab/core/channels';
 import { logger } from '@agentlab/platform/log';
 import { NO_HOOKS } from '#backend/src/features/channels/utils/hooks.ts';
-import { depsOf, featuresOf, openMemory, type Features, type Memory } from '../../support/channels/db.ts';
+import { depsOf, featuresOf, openMemory, type Features, type Memory } from '#tests/backend/support/channels/db.ts';
 
 const KEYS = {
   control: 'c'.repeat(32),

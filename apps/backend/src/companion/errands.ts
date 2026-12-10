@@ -3,11 +3,11 @@
 // Errands themselves are Slack-only (chat.actsAsOwner: the owner's user token finds them; start, closeHead and
 // sendToRequester use the Slack transport, slack-ref.ts). The owner's cards here (approvals, replies, credentials)
 // serve every task with a colleague, on any chat app, through chat.
-import { cases } from '../features/cases/index.ts';
-import { chat, slack } from '../features/channels/index.ts';
-import { COMP, NAME, dryRun, log, ownerIn } from '../entry/companion/config.ts';
-import { gate, notices } from '../features/outbox/index.ts';
-import { bridgeClient as t3, projects } from '../features/chats/index.ts';
+import { cases } from '@/features/cases/index.ts';
+import { chat, slack } from '@/features/channels/index.ts';
+import { COMP, NAME, dryRun, log, ownerIn } from '@/entry/companion/config.ts';
+import { gate, notices } from '@/features/outbox/index.ts';
+import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
 import {
   attachments,
   buttons,
@@ -27,7 +27,7 @@ import {
   type Request,
   type Route,
   type Task,
-} from '../features/tasks/index.ts';
+} from '@/features/tasks/index.ts';
 import { firstSentence, quote } from '@agentlab/platform/chat/text';
 import { pyStr as str } from '@agentlab/platform/utils/json';
 import { say } from '@agentlab/platform/chat/when';

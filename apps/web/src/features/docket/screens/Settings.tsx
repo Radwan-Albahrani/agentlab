@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router';
-import { useDocketAct, useDocketArchived, useDocketBoard, type DocketAct } from '../api/docket';
+import { useDocketAct, useDocketArchived, useDocketBoard, type DocketAct } from '@/features/docket/api/docket';
 import type {
   Board as DocketBoard,
   BoardRole as DocketBoardRole,
@@ -8,7 +8,7 @@ import type {
   Pipeline as DocketPipeline,
   Project as DocketProject,
 } from '@agentlab/core/docket';
-import { BOARD_KEY, resyncLine, ROLE_HELP, ROLE_LABEL } from '../utils/docket';
+import { BOARD_KEY, resyncLine, ROLE_HELP, ROLE_LABEL } from '@/features/docket/utils/docket';
 import {
   addStatus,
   colorName,
@@ -33,9 +33,9 @@ import {
   TYPE_NAME,
   TYPES,
   type StatusRow,
-} from '../utils/docketSettings';
-import { useFeedback } from '../../../shared/hooks/feedback';
-import { ago, plural } from '../../../shared/utils/format';
+} from '@/features/docket/utils/docketSettings';
+import { useFeedback } from '@/shared/hooks/feedback';
+import { ago, plural } from '@/shared/utils/format';
 import {
   Button,
   EmptyState,
@@ -65,7 +65,7 @@ import {
   Text,
   TextField,
 } from '@agentlab/ui';
-import { LabelDot } from '../components/IssueMarks';
+import { LabelDot } from '@/features/docket/components/IssueMarks';
 import { DeleteBoard, doomedOf, useArchiveBoard } from './BoardEnds';
 import { Companions, PersonaPage } from './Companions';
 

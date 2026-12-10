@@ -2,7 +2,7 @@
 // reaches them through a sandbox.
 import { set, withLogger } from 'evlog/effect';
 import { Context, Effect, Layer } from 'effect';
-import { AgentCtx } from '../../entry/accounts/ctx.ts';
+import { AgentCtx } from '@/entry/accounts/ctx.ts';
 import { follow, on, turn } from './utils/codemode.ts';
 import { load, migrate, servers } from './utils/connectors.ts';
 

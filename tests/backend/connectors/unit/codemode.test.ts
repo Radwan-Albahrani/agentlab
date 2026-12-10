@@ -6,7 +6,7 @@ import * as codeservice from '#backend/src/features/connectors/utils/codeservice
 import * as connectors from '#backend/src/features/connectors/utils/connectors.ts';
 import { act } from '#backend/src/features/sign-ins/utils/actions.ts';
 import { SignIns } from '#backend/src/features/sign-ins/utils/signin.ts';
-import { dig, testCtx, type TestCtx } from '../../../support/accounts/agent.ts';
+import { dig, testCtx, type TestCtx } from '#tests/support/accounts/agent.ts';
 
 // supervisorctl as the tests see it: whether code-mode runs, and what was asked of it.
 function home(): { ctx: TestCtx; asked: string[]; state: { running: boolean } } {

@@ -1,4 +1,4 @@
-import { get, post } from '../../../shared/api/client';
+import { get, post } from '@/shared/api/client';
 
 /** This browser can take web push (an iPhone only once the hub is opened from the Home Screen). */
 export const canPush = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;

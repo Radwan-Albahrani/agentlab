@@ -1,16 +1,16 @@
 // The features' services over the service's base, and the Ctx the rest of the service works with.
 import { Effect, Layer } from 'effect';
-import { DocketCtx, type Above, type Ctx } from '../entry/docket/ctx.ts';
-import { Docket, type DocketBase } from '../entry/docket/base.ts';
-import { BoardsService } from '../features/boards/index.ts';
-import { CommentsService, commentsOf } from '../features/comments/index.ts';
-import { CompanionViewService } from '../features/companions/index.ts';
-import { DocketMcpService, type DocketMcpApi } from '../features/docket-mcp/index.ts';
-import { FilesRepository, FilesService, type FileStore } from '../features/files/index.ts';
-import { BoardReadService, IssueReadService, IssuesService, keepKeys, moveOrphaned } from '../features/issues/index.ts';
-import { LinearAccess, LinearService, type LinearDeps } from '../features/linear/index.ts';
-import { MentionViewRepository, askCompanion, mentionsOf } from '../features/mentions/index.ts';
-import { People } from '../features/people/index.ts';
+import { DocketCtx, type Above, type Ctx } from '@/entry/docket/ctx.ts';
+import { Docket, type DocketBase } from '@/entry/docket/base.ts';
+import { BoardsService } from '@/features/boards/index.ts';
+import { CommentsService, commentsOf } from '@/features/comments/index.ts';
+import { CompanionViewService } from '@/features/companions/index.ts';
+import { DocketMcpService, type DocketMcpApi } from '@/features/docket-mcp/index.ts';
+import { FilesRepository, FilesService, type FileStore } from '@/features/files/index.ts';
+import { BoardReadService, IssueReadService, IssuesService, keepKeys, moveOrphaned } from '@/features/issues/index.ts';
+import { LinearAccess, LinearService, type LinearDeps } from '@/features/linear/index.ts';
+import { MentionViewRepository, askCompanion, mentionsOf } from '@/features/mentions/index.ts';
+import { People } from '@/features/people/index.ts';
 import {
   RunViews,
   archived,
@@ -30,7 +30,7 @@ import {
   unblocked,
   waitingOnAll,
   waitsOn,
-} from '../features/runs/index.ts';
+} from '@/features/runs/index.ts';
 import { addNotice, followers, tellClosed } from './inbox.ts';
 
 const above: Above = {

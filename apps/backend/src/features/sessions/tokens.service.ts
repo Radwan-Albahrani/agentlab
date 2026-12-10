@@ -2,9 +2,9 @@
 import type { KeyObject } from 'node:crypto';
 import type { Logger } from '@agentlab/platform/log';
 import { Context, type Effect, Layer } from 'effect';
-import { attempt } from '../../utils/attempt.ts';
+import { attempt } from '@/utils/attempt.ts';
 import { TokenError } from './errors.ts';
-import { fetchKeys, type FetchKeys } from '../../utils/http.ts';
+import { fetchKeys, type FetchKeys } from '@/utils/http.ts';
 import { claims, emailClaim, rs256Kid, rsaKeys } from './utils/jwt.ts';
 
 // Cached signing keys; an unknown kid refetches at most once per `gap` s, so junk tokens can't hammer Cloudflare.

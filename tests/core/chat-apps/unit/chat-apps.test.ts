@@ -10,7 +10,7 @@ import {
   qualify,
   rawId,
   sharable,
-} from '../../../../packages/core/src/chat-apps.ts';
+} from '#packages/core/src/chat-apps.ts';
 
 describe('chat app registry', () => {
   it('lists every adapter once, in CHAT_APPS order', () => {

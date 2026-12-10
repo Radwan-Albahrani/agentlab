@@ -2,7 +2,7 @@
 // companion's, the hub's own), with the controls on them. People see and control their own; an admin also sees the
 // status of everyone else's (what kind of job, its state and times: never its title, reason or log, which can carry
 // chat content) and controls the host's. Every control goes to the stack that owns the job, in the viewer's name.
-import { agentKey, mine, mineCompanion, shown, shownCompanion } from '../../../display/index.ts';
+import { agentKey, mine, mineCompanion, shown, shownCompanion } from '@/features/display/index.ts';
 import { CallError, type Client } from '@agentlab/core';
 import type { HubJob, JobSourceKind, JobsPage } from '@agentlab/core/hub-system';
 import type { JobAction, JobLink, JobRef, jobs, JobView } from '@agentlab/core/jobs';
@@ -10,8 +10,8 @@ import { JOB_ACTIONS } from '@agentlab/core/jobs';
 import { kindLabel } from '@agentlab/core/jobs-rules';
 import { agentIds, companions, displayName, isHostAgent } from '@agentlab/platform/cluster';
 import type { Whose } from './queues.ts';
-import { Refusal } from '../../../../utils/answer.ts';
-import { ownT3Ready, type View } from '../../../agents/index.ts';
+import { Refusal } from '@/utils/answer.ts';
+import { ownT3Ready, type View } from '@/features/agents/index.ts';
 
 type JobsApi = Client<typeof jobs>;
 

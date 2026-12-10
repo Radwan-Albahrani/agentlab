@@ -15,7 +15,7 @@ import type {
   Waits as DocketWaits,
 } from '@agentlab/core/docket';
 import { actorKey as keyOf, compareStatuses, isClosedType, priorityRank } from '@agentlab/core/docket-rules';
-import { ago, plural, span, thousands, upcoming } from '../../../shared/utils/format';
+import { ago, plural, span, thousands, upcoming } from '@/shared/utils/format';
 
 // Docket's rules, as core has them for the backends too.
 export {

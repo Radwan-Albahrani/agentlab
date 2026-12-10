@@ -1,6 +1,6 @@
 // The Jobs page's routes: every job the viewer may see, and the controls on them.
 import { asString as str } from '@agentlab/platform/utils/json';
-import { route, type Route } from '../../../hub/routes.ts';
+import { route, type Route } from '@/hub/routes.ts';
 import { jobAct, jobBulk, jobDetail, jobsPage, queueAct, scheduleAct } from './utils/screens.ts';
 
 export const JOBS_ROUTES: readonly Route[] = [

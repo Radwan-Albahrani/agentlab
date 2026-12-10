@@ -1,16 +1,16 @@
 // Every chat app listener and button handler, registered once the transports are in (main.ts at start; the tests'
 // harness once per process): a handler registered before chat.use() would reach no app.
 import { Effect } from 'effect';
-import * as config from '../entry/companion/config.ts';
-import { chat, slackOrNull } from '../features/channels/index.ts';
+import * as config from '@/entry/companion/config.ts';
+import { chat, slackOrNull } from '@/features/channels/index.ts';
 import * as drafts from './drafts.ts';
 import * as errands from './errands.ts';
 import * as inbox from './inbox.ts';
-import { cases, mirror } from '../features/cases/index.ts';
-import { GithubService } from '../features/github/index.ts';
-import { gate, notices, outbox, useOutboxHost } from '../features/outbox/index.ts';
-import { polls, posts } from '../features/posts/index.ts';
-import { startReviews } from '../features/reviews/index.ts';
+import { cases, mirror } from '@/features/cases/index.ts';
+import { GithubService } from '@/features/github/index.ts';
+import { gate, notices, outbox, useOutboxHost } from '@/features/outbox/index.ts';
+import { polls, posts } from '@/features/posts/index.ts';
+import { startReviews } from '@/features/reviews/index.ts';
 import {
   jobs,
   laters as later,
@@ -19,8 +19,8 @@ import {
   store,
   tasking as tasks,
   useTasksHost,
-} from '../features/tasks/index.ts';
-import * as routing from '../entry/companion/routing.ts';
+} from '@/features/tasks/index.ts';
+import * as routing from '@/entry/companion/routing.ts';
 import { useService } from './runtime.ts';
 import * as watches from './watches.ts';
 

@@ -14,17 +14,17 @@ import { eq } from 'drizzle-orm';
 import { Effect } from 'effect';
 import { z } from 'zod';
 import { READ_TOOLS, TOOLS } from '@agentlab/core/docket-model';
-import { readSettings, writeSetting } from '../features/agent-settings/index.ts';
-import { records as companions } from '../features/companions/index.ts';
-import type { Ctx } from '../entry/accounts/ctx.ts';
+import { readSettings, writeSetting } from '@/features/agent-settings/index.ts';
+import { records as companions } from '@/features/companions/index.ts';
+import type { Ctx } from '@/entry/accounts/ctx.ts';
 import { chats } from './db/index.ts';
-import type { Db } from '../utils/database.ts';
+import type { Db } from '@/utils/database.ts';
 import { oldGrants } from './db/old-docket.ts';
 import { readJsonLoose } from '@agentlab/platform/files';
 import { isRecord } from '@agentlab/platform/utils/json';
 import { toMs } from '@agentlab/platform/utils/time';
-import { writeText } from '../utils/files.ts';
-import { jobId, MAX_TRIES } from '../features/waits/index.ts';
+import { writeText } from '@/utils/files.ts';
+import { jobId, MAX_TRIES } from '@/features/waits/index.ts';
 import type { WaitsShape } from './layers.ts';
 
 function record(ctx: Ctx): Record<string, string> {

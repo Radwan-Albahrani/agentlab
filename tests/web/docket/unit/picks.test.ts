@@ -4,8 +4,8 @@ import type {
   LinearState as DocketLinear,
   Status as DocketStatus,
 } from '@agentlab/core/docket';
-import { moveQuestion, moveTargets } from '../../../../apps/web/src/features/docket/screens/picks';
-import { scopeOf } from '../../../../apps/web/src/features/docket/screens/sheets';
+import { moveQuestion, moveTargets } from '@/features/docket/screens/picks';
+import { scopeOf } from '@/features/docket/screens/sheets';
 
 const status = (id: string, type: DocketStatus['type']): DocketStatus => ({
   id,

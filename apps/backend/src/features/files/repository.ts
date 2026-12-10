@@ -2,9 +2,9 @@
 // comments and links show.
 import { and, eq, sql } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
-import { Docket } from '../../entry/docket/base.ts';
-import { comments } from '../comments/index.ts';
-import { issues, links } from '../issues/index.ts';
+import { Docket } from '@/entry/docket/base.ts';
+import { comments } from '@/features/comments/index.ts';
+import { issues, links } from '@/features/issues/index.ts';
 import type { Cached, FileStore, Upload } from './utils/store.ts';
 
 export interface FilesStorage {

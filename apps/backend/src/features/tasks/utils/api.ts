@@ -1,7 +1,7 @@
 // A task's life in the companion, one module per part, read as one: `tasking`.
 import './turns.ts'; // the turn job's worker registers itself as it loads
 
-export { turnId, turnJob, waitingId, waitingJob } from '../jobs.ts';
+export { turnId, turnJob, waitingId, waitingJob } from '@/features/tasks/jobs.ts';
 export * from './finish.ts';
 export * from './follow-up.ts';
 export * from './history.ts';

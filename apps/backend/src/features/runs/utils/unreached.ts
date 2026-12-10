@@ -1,9 +1,9 @@
 // A call to an agent that gave up (every try failed, or the agent refused it for good): what it meant shows on its run,
 // so nothing waits on it unseen; a retry from the hub puts it back as it was before.
-import { DocketError, type Ctx } from '../../../entry/docket/ctx.ts';
-import { ownerOf } from '../../boards/index.ts';
-import { log } from '../../issues/index.ts';
-import type { DispatchData } from '../../../docket/jobs/defs.ts';
+import { DocketError, type Ctx } from '@/entry/docket/ctx.ts';
+import { ownerOf } from '@/features/boards/index.ts';
+import { log } from '@/features/issues/index.ts';
+import type { DispatchData } from '@/docket/jobs/defs.ts';
 import { isRunning } from './current.ts';
 import { boardRow } from './follow.ts';
 import { requestRefused, requestRetried } from './requests.ts';

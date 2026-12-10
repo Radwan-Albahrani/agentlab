@@ -1,4 +1,4 @@
-import { editing, nextStep, type Seen } from '../../../../../apps/web/src/shared/utils/newVersion';
+import { editing, nextStep, type Seen } from '@/shared/utils/newVersion';
 
 const seen = (over: Partial<Seen> = {}): Seen => ({
   mine: 'a1',

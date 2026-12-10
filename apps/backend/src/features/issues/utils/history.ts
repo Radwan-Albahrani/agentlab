@@ -1,7 +1,7 @@
 // An issue's history, append-only: every change with who made it (an actor key: person:<email>, agent:<id>[/<companion>],
 // or a word such as linear or pipeline).
 import { actorKey, type Actor, type MoveCause } from '@agentlab/core/docket-model';
-import type { Ctx } from '../../../entry/docket/ctx.ts';
+import type { Ctx } from '@/entry/docket/ctx.ts';
 
 export function keyOf(by: Actor | string): string {
   return typeof by === 'string' ? by : actorKey(by);

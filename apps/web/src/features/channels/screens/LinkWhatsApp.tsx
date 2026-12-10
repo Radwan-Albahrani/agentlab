@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { WhatsappLink } from '@agentlab/core/hub-companions';
 import type { MyChannel } from '@agentlab/core/hub-system';
 import { useNow, FieldRow, GlyphTile, Inline, press, Qr, Text, Group, Row } from '@agentlab/ui';
-import { useAct } from '../../../shared/hooks/act';
+import { useAct } from '@/shared/hooks/act';
 
 const LINKED_DEVICES = 'WhatsApp → Settings → Linked devices → Link a device';
 

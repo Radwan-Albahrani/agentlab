@@ -20,7 +20,7 @@ import * as doctor from '#agentctl/src/commands/doctor.ts';
 import { Checks } from '#agentctl/src/features/stacks/utils/health.ts';
 import * as util from '#agentctl/src/utils/util.ts';
 import { Needs } from '#agentctl/src/utils/util.ts';
-import { hostEvents, quiet, resolve, tempDir } from '../../support/helpers.ts';
+import { hostEvents, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 let tmp: string;
 let done: () => void;

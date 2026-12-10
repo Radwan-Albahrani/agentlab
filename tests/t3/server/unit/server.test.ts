@@ -1,8 +1,8 @@
 // T3's server as its supervisord runs it: restarted, and whether it answers on its port.
 import { describe, expect, test } from 'bun:test';
 import { Effect } from 'effect';
-import type { Exec, ExecOptions } from '../../../../packages/t3/src/cli.ts';
-import { restart, up } from '../../../../packages/t3/src/server.ts';
+import type { Exec, ExecOptions } from '#packages/t3/src/cli.ts';
+import { restart, up } from '#packages/t3/src/server.ts';
 
 describe('the restart', () => {
   test("supervisord restarts T3's program with the agent's conf", async () => {

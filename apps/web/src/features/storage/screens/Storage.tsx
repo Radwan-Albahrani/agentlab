@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { useStorage } from '../../../shared/api/queries';
+import { useStorage } from '@/shared/api/queries';
 import type { Convert, Pool } from '@agentlab/core/hub-parts';
 import { person } from '@agentlab/core/person-rules';
 import type { DiskImage, DiskScan, PersonDisk, Storage as Data } from '@agentlab/core/hub-system';
-import { CONVERTING, convertLine, fsLine } from '../../../shared/utils/convert';
-import { ago, dateLabel, gb, pct, plural, toneFor } from '../../../shared/utils/format';
+import { CONVERTING, convertLine, fsLine } from '@/shared/utils/convert';
+import { ago, dateLabel, gb, pct, plural, toneFor } from '@/shared/utils/format';
 import {
   Button,
   EmptyState,
@@ -23,8 +23,8 @@ import {
   TextField,
   UsageBars,
 } from '@agentlab/ui';
-import { useAct } from '../../../shared/hooks/act';
-import { EventGroup } from '../../../shared/components/events';
+import { useAct } from '@/shared/hooks/act';
+import { EventGroup } from '@/shared/components/events';
 
 const back = { label: 'System', to: '/system' };
 const ALERT_AT = 80; // the Needs you alert's line

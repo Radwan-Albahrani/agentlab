@@ -1,5 +1,5 @@
 // The owner's agent hands a Docket card's PR to the companion and gets its verdict back (tests/test_docket_reviews.py).
-import { fresh } from '../../support/companion/harness.ts';
+import { fresh } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { Handover } from '@agentlab/core/bridge';
 import { titleOf } from '@agentlab/platform/queue';

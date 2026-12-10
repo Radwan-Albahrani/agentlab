@@ -10,7 +10,7 @@ import { page } from '#backend/src/features/sign-ins/utils/page.ts';
 import { SignIns } from '#backend/src/features/sign-ins/utils/signin.ts';
 import { health } from '#backend/src/features/code-index/utils/job.ts';
 import { summary as summaryOf } from '#backend/src/features/agents/utils/summary.ts';
-import { testCtx, type TestCtx } from '../../../support/accounts/agent.ts';
+import { testCtx, type TestCtx } from '#tests/support/accounts/agent.ts';
 
 function home(): TestCtx {
   const ctx = testCtx();

@@ -12,8 +12,8 @@ import {
   toggleTask,
   uploadMark,
   wrap,
-} from '../../../../apps/web/src/features/docket/utils/editing';
-import { taskIndexAt } from '../../../../apps/web/src/shared/utils/markdown';
+} from '@/features/docket/utils/editing';
+import { taskIndexAt } from '@/shared/utils/markdown';
 
 // a caret written as | in the text
 const at = (s: string) => ({ value: s.replace('|', ''), start: s.indexOf('|'), end: s.indexOf('|') });

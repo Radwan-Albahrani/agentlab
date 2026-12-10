@@ -3,7 +3,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { Effect } from 'effect';
 import { displayKey } from '#backend/src/hub/import.ts';
-import { testHub, type TestHub } from '../../support/hub/harness.ts';
+import { testHub, type TestHub } from '#tests/backend/support/hub/harness.ts';
 
 let t: TestHub;
 beforeEach(() => {

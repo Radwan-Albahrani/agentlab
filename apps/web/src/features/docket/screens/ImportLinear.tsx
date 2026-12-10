@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { api } from '../../../shared/api/client';
-import { useDocketImport } from '../api/docket';
+import { api } from '@/shared/api/client';
+import { useDocketImport } from '@/features/docket/api/docket';
 import type { BoardKind as DocketBoardKind, LinearTeam as DocketLinearTeam } from '@agentlab/core/docket';
 import type { JobView } from '@agentlab/core/jobs';
-import { thousands } from '../../../shared/utils/format';
+import { thousands } from '@/shared/utils/format';
 import {
   Button,
   Group,

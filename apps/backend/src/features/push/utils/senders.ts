@@ -2,9 +2,9 @@
 import type { Job } from 'bullmq';
 import { UnrecoverableError } from 'bullmq';
 import type { z } from 'zod';
-import type { Ping } from '../bark.client.ts';
+import type { Ping } from '@/features/push/bark.client.ts';
 import { refused } from './bark.ts';
-import type { PushSenders, webPushJob } from '../jobs.ts';
+import type { PushSenders, webPushJob } from '@/features/push/jobs.ts';
 
 // One web push: a subscription the push service calls gone (404, 410) is removed and the job ends there.
 export async function sendWebPush(s: PushSenders, d: z.output<typeof webPushJob.schema>): Promise<string> {

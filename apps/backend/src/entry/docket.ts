@@ -7,16 +7,16 @@ import { initWideEvents, logger } from '@agentlab/platform/log';
 import { fromHost, keyBytes } from '@agentlab/platform/auth';
 import { Effect, Fiber, Layer, ManagedRuntime } from 'effect';
 import { readFileSync } from 'node:fs';
-import { buildApp, workers } from '../docket/app.ts';
+import { buildApp, workers } from '@/docket/app.ts';
 import { openDb } from './docket/db.ts';
-import { orphans } from '../utils/database.ts';
+import { orphans } from '@/utils/database.ts';
 import { readEnv, trustOf } from './docket/env.ts';
-import { FileStore } from '../features/files/index.ts';
+import { FileStore } from '@/features/files/index.ts';
 import { bullJobs, docketQueue, promoteFor, startWorker } from './docket/queue.ts';
-import { AgentLinks } from '../features/agent-link/index.ts';
-import { sdkLinear } from '../features/linear/index.ts';
-import { contextOf, featuresOf, mcpOf, viewsOf } from '../docket/services.ts';
-import { followRuns, scheduleQueued } from '../features/runs/index.ts';
+import { AgentLinks } from '@/features/agent-link/index.ts';
+import { sdkLinear } from '@/features/linear/index.ts';
+import { contextOf, featuresOf, mcpOf, viewsOf } from '@/docket/services.ts';
+import { followRuns, scheduleQueued } from '@/features/runs/index.ts';
 
 const CLUSTER_CHECK_MS = 5000; // a new or removed agent is dialled or dropped this soon
 

@@ -5,36 +5,27 @@ import { logger, type Logger } from '@agentlab/platform/log';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { accountsKey, accountsUrl, Agents } from '../../features/agents/index.ts';
-import { ChannelsApi, ChannelSettings } from '../../features/channels/index.ts';
-import {
-  CompanionApi,
-  CompanionReader,
-  HubCompanions,
-  type HubCompanionsApi,
-} from '../../features/companions/index.ts';
-import {
-  RoutingRulesRepository,
-  RoutingRulesService,
-  type RoutingRulesApi,
-} from '../../features/routing-rules/index.ts';
+import { accountsKey, accountsUrl, Agents } from '@/features/agents/index.ts';
+import { ChannelsApi, ChannelSettings } from '@/features/channels/index.ts';
+import { CompanionApi, CompanionReader, HubCompanions, type HubCompanionsApi } from '@/features/companions/index.ts';
+import { RoutingRulesRepository, RoutingRulesService, type RoutingRulesApi } from '@/features/routing-rules/index.ts';
 import type { Env } from './env.ts';
-import type { DisplayApi } from '../../features/display/index.ts';
-import { cancelledRuns, T3Activity, type T3ActivityApi } from '../../features/chats/index.ts';
-import type { InboxApi } from '../../features/inbox/index.ts';
-import type { Background } from '../../features/jobs/hub/index.ts';
-import { Bark, WebPush, type PushApi, type SentApi, type Watcher } from '../../features/push/index.ts';
-import { peopleOf } from '../../features/people/index.ts';
-import type { MapEntry, SecretStore } from '../../features/secrets/index.ts';
-import { importHubFiles } from '../../hub/import.ts';
-import { featuresOf } from '../../hub/layers.ts';
-import { Computers } from '../../hub/store/computers.ts';
-import { Stacks } from '../../hub/store/stacks.ts';
-import { Changes } from '../../hub/upstream/changes.ts';
-import { Docket } from '../../hub/upstream/docket.ts';
+import type { DisplayApi } from '@/features/display/index.ts';
+import { cancelledRuns, T3Activity, type T3ActivityApi } from '@/features/chats/index.ts';
+import type { InboxApi } from '@/features/inbox/index.ts';
+import type { Background } from '@/features/jobs/hub/index.ts';
+import { Bark, WebPush, type PushApi, type SentApi, type Watcher } from '@/features/push/index.ts';
+import { peopleOf } from '@/features/people/index.ts';
+import type { MapEntry, SecretStore } from '@/features/secrets/index.ts';
+import { importHubFiles } from '@/hub/import.ts';
+import { featuresOf } from '@/hub/layers.ts';
+import { Computers } from '@/hub/store/computers.ts';
+import { Stacks } from '@/hub/store/stacks.ts';
+import { Changes } from '@/hub/upstream/changes.ts';
+import { Docket } from '@/hub/upstream/docket.ts';
 import { Effect, Layer } from 'effect';
-import { Host } from '../../utils/host-client.ts';
-import { MIGRATIONS, openDatabase } from '../../utils/database.ts';
+import { Host } from '@/utils/host-client.ts';
+import { MIGRATIONS, openDatabase } from '@/utils/database.ts';
 
 export interface Hub {
   readonly env: Env;

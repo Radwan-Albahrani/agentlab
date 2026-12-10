@@ -8,7 +8,7 @@ import type { Nudge } from '@agentlab/core/accounts';
 import { readApproval } from '@agentlab/platform/auth/approval';
 import type { Payload } from '@agentlab/t3/db';
 import * as actions from '#backend/src/hub/actions.ts';
-import { addT3 } from '../../../support/hub/t3db.ts';
+import { addT3 } from '#tests/backend/support/hub/t3db.ts';
 import { overview } from '#backend/src/features/overview/index.ts';
 import { accessSetup } from '#backend/src/hub/screens/system.ts';
 import {
@@ -22,7 +22,7 @@ import {
   viewAs,
   type Answer,
   type TestHub,
-} from '../../../support/hub/harness.ts';
+} from '#tests/backend/support/hub/harness.ts';
 
 type Json = Record<string, unknown>;
 // thread payloads as T3 writes them: started by the owner, or by a tool (a companion's)

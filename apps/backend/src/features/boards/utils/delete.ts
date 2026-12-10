@@ -3,9 +3,9 @@
 // which `forget` removes). Nothing in Linear changes.
 import { namesBoard } from '@agentlab/core/docket-rules';
 import { eq } from 'drizzle-orm';
-import { DocketError, type Ctx } from '../../../entry/docket/ctx.ts';
-import { boards } from '../schema.ts';
-import type { BoardRow, PersonWho } from '../types.ts';
+import { DocketError, type Ctx } from '@/entry/docket/ctx.ts';
+import { boards } from '@/features/boards/schema.ts';
+import type { BoardRow, PersonWho } from '@/features/boards/types.ts';
 import { ownedBoard } from './access.ts';
 
 export async function deleteBoard(

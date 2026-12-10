@@ -5,9 +5,9 @@
 // give them; the case's copy of the message then carries them to the owner: sent or failed.
 import { basename } from 'node:path';
 import { pyStr as str } from '@agentlab/platform/utils/json';
-import { chat } from '../../channels/index.ts';
+import { chat } from '@/features/channels/index.ts';
 import { gate, log } from './host.ts';
-import { ATTACHMENT } from '../machine.ts';
+import { ATTACHMENT } from '@/features/tasks/machine.ts';
 import type { Attachment, Item, Json } from './shapes.ts';
 
 // Files someone sent (a message's files), downloaded into <folder>: ready to pass on, or held with why.

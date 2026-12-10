@@ -18,16 +18,16 @@ import {
   RuntimeController,
   useCompanions,
   type Run,
-} from '../features/chats/index.ts';
-import { CompanionInvalid, records as companions } from '../features/companions/index.ts';
-import { publicUrl } from '../features/agent-settings/index.ts';
-import { browserUp } from '../utils/browser.ts';
-import { keyMatches } from '../utils/key.ts';
-import { DEFS, release } from '../entry/accounts/queue.ts';
+} from '@/features/chats/index.ts';
+import { CompanionInvalid, records as companions } from '@/features/companions/index.ts';
+import { publicUrl } from '@/features/agent-settings/index.ts';
+import { browserUp } from '@/utils/browser.ts';
+import { keyMatches } from '@/utils/key.ts';
+import { DEFS, release } from '@/entry/accounts/queue.ts';
 import { add } from '@agentlab/platform/queue';
 import { toMs } from '@agentlab/platform/utils/time';
-import { loginChangedAt } from '../features/sign-ins/index.ts';
-import { WATCH_DEFS, serveWatchBridge, serveWatchOwner } from '../features/watches/accounts/index.ts';
+import { loginChangedAt } from '@/features/sign-ins/index.ts';
+import { WATCH_DEFS, serveWatchBridge, serveWatchOwner } from '@/features/watches/accounts/index.ts';
 
 const NO_BROWSER =
   '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +

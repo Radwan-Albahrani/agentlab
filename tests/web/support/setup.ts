@@ -1,5 +1,5 @@
 import { cleanup } from '@testing-library/react';
-import { clearToasts } from '../../../packages/ui/src/feedback';
+import { clearToasts } from '#packages/ui/src/feedback.ts';
 import { readFileSync } from 'node:fs';
 import { afterAll, afterEach, expect, vi } from 'vitest';
 

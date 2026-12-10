@@ -1,7 +1,7 @@
 // Every message the companion writes for the agent or the triage model.
 import { RULE, say } from '@agentlab/platform/chat/when';
 import type { Channel } from '@agentlab/platform/companion';
-import { chat } from '../../channels/index.ts';
+import { chat } from '@/features/channels/index.ts';
 import { config, gate, org, workTools } from './host.ts';
 
 type Channels = readonly Channel[];

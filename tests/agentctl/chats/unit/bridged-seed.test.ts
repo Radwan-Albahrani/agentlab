@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import * as apply from '#agentctl/src/commands/apply.ts';
 import type { Cluster } from '#agentctl/src/utils/config.ts';
 import { AGENT_UID, Plan } from '#agentctl/src/utils/util.ts';
-import { BASE, quiet, resolve, tempDir } from '../../support/helpers.ts';
+import { BASE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 let tmp: string;
 let done: () => void;

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useParams } from 'react-router';
-import { useNav } from '../../../shared/api/queries';
-import { agentName } from '../../../shared/utils/hostAgent';
+import { useNav } from '@/shared/api/queries';
+import { agentName } from '@/shared/utils/hostAgent';
 import { TIERS, USES, type Tier, type Use } from '@agentlab/core/model-rules';
 import type { Chosen, ModelSettings, Resolved } from '@agentlab/core/models';
 import {
@@ -20,8 +20,8 @@ import {
   Wraps,
   SwitchRow,
 } from '@agentlab/ui';
-import { useModels, useSaveModels } from '../api/models';
-import { effortOptions, pinned, runLine, TIER_WORDS, USE_WORDS } from '../utils/tiers';
+import { useModels, useSaveModels } from '@/features/models/api/models';
+import { effortOptions, pinned, runLine, TIER_WORDS, USE_WORDS } from '@/features/models/utils/tiers';
 
 const USE_ICONS: Record<Use, string> = {
   helpers: 'branch',

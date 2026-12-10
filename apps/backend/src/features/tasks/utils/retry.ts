@@ -1,5 +1,5 @@
 // A task's retry record: the automatic "continue" a failed run may get (waits.ts), reset by every new turn.
-import { RETRY } from '../machine.ts';
+import { RETRY } from '@/features/tasks/machine.ts';
 import type { Retry, Task } from './shapes.ts';
 
 // The task's retry record (fsm RETRY).

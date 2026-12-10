@@ -3,7 +3,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { Effect } from 'effect';
 import { MAX_DAYS } from '#backend/src/features/inbox/index.ts';
-import { testHub, type TestHub } from '../../support/hub/harness.ts';
+import { testHub, type TestHub } from '#tests/backend/support/hub/harness.ts';
 
 const DAY = 86_400_000;
 

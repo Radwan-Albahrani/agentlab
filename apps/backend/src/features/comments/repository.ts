@@ -1,7 +1,7 @@
 // The comments' rows: an issue's comments, their threads and the reactions on them.
 import { and, asc, count, eq, inArray, sql } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
-import { Docket } from '../../entry/docket/base.ts';
+import { Docket } from '@/entry/docket/base.ts';
 import { comments, reactions } from './schema.ts';
 
 export type CommentRow = typeof comments.$inferSelect;

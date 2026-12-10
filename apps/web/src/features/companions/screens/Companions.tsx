@@ -1,7 +1,7 @@
-import { useNav } from '../../../shared/api/queries';
-import { chatApp } from '../../../shared/utils/companion';
-import { plural } from '../../../shared/utils/format';
-import { AppTile } from '../../../shared/components/AppTile';
+import { useNav } from '@/shared/api/queries';
+import { chatApp } from '@/shared/utils/companion';
+import { plural } from '@/shared/utils/format';
+import { AppTile } from '@/shared/components/AppTile';
 import { Count, EmptyState, Group, Icon, Row, SkeletonRows, Status, page, Screen } from '@agentlab/ui';
 import { CompanionsOrChannels, useCompanionList } from './kinds';
 

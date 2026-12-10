@@ -19,7 +19,7 @@ import type { Logger } from '@agentlab/platform/log';
 import { add, eventsOf, queueOf, type JobDef } from '@agentlab/platform/queue';
 import type { ConnectionOptions, Job, Queue, QueueEvents } from 'bullmq';
 import type { ChannelLink } from '@agentlab/platform/chat/remote';
-import { outboundJob } from '../jobs.ts';
+import { outboundJob } from '@/features/channels/jobs.ts';
 import { Connecting } from './away.ts';
 
 export const SEND_WAIT_MS = 30_000; // a send the channel hasn't taken by then is "not sent", as a dropped connection's

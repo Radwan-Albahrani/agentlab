@@ -1,13 +1,13 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
-import { ApiProvider } from '../../../../apps/web/src/shared/api/provider';
-import { go } from '../../../../apps/web/src/shared/api/t3';
+import { ApiProvider } from '@/shared/api/provider';
+import { go } from '@/shared/api/t3';
 import type { Nav } from '@agentlab/core/hub';
 import type { AgentPage } from '@agentlab/core/hub-agents';
 import { AskProvider } from '@agentlab/ui';
-import Agent from '../../../../apps/web/src/features/agents/screens/Agent';
-import Agents from '../../../../apps/web/src/features/agents/screens/Agents';
-import System from '../../../../apps/web/src/features/stacks/screens/System';
+import Agent from '@/features/agents/screens/Agent';
+import Agents from '@/features/agents/screens/Agents';
+import System from '@/features/stacks/screens/System';
 
 const nav: Nav = {
   attention: 0,

@@ -8,7 +8,7 @@ import { secretsIn } from '@agentlab/platform/chat/secret';
 import { adapter as registered, qualify } from '@agentlab/core/chat-apps';
 import type { WhatsappLink } from '@agentlab/platform/companion';
 import { GOWA_PORT, gowaHost, triggersOf, type Attachment, type Channel, type Policy } from '@agentlab/core/channels';
-import type { ActorDeps } from '../actor.service.ts';
+import type { ActorDeps } from '@/features/channels/actor.service.ts';
 
 export const GUEST_HOLD = 8;
 

@@ -16,7 +16,7 @@ pre-push:
     workspace-types:
       glob: '{apps,packages,tests,scripts}/**/*.{ts,tsx,json}'
       exclude: ['apps/web/**', 'packages/ui/**', 'tests/web/**', 'tests/ui/**']
-      run: bun check --no-script
+      run: bun run typecheck
     web-format:
       glob: '{apps/web,packages/ui,tests/web,tests/ui}/**/*.{ts,tsx,json}'
       run: bun fmt --no-script --check {push_files}

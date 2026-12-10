@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as secrets from '#backend/src/features/secrets/utils/apply.ts';
-import { container, fakeHost, FIXTURES, write } from '../../support/host/helpers.ts';
+import { container, fakeHost, FIXTURES, write } from '#tests/backend/support/host/helpers.ts';
 
 const map = secrets.readMap(join(FIXTURES, 'secrets-map.json'));
 

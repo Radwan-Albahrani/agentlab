@@ -1,9 +1,9 @@
 // Joining the batch: a requested review is added to it and its colleague kept posted on it; a queued review nobody asked for
 // that is no longer wanted leaves it.
 import { prUrl } from '@agentlab/core/pull-rules';
-import { chat } from '../../channels/index.ts';
+import { chat } from '@/features/channels/index.ts';
 import type { Asker, Origin, ReviewEntry } from './shapes.ts';
-import { REVIEW } from '../review.machine.ts';
+import { REVIEW } from '@/features/reviews/review.machine.ts';
 import { askers, batch, queuedEntry } from './batch.ts';
 import { progress, show } from './card.ts';
 import { finish } from './finish.ts';

@@ -7,8 +7,8 @@
 // colleague's thread is public and answered there. An errand has no copy: its thread is the owner's.
 import { basename } from 'node:path';
 import { stamp } from '@agentlab/platform/utils/time';
-import { chat } from '../../channels/index.ts';
-import { COMP, NAME, log } from '../../../entry/companion/config.ts';
+import { chat } from '@/features/channels/index.ts';
+import { COMP, NAME, log } from '@/entry/companion/config.ts';
 import * as mirror from './mirror.ts';
 import {
   ATTACHMENT,
@@ -27,8 +27,8 @@ import {
   type Queued,
   type Task,
   type ThreadMessage,
-} from '../../tasks/index.ts';
-import { bridgeClient as t3 } from '../../chats/index.ts';
+} from '@/features/tasks/index.ts';
+import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { firstSentence, noEmoji, quote } from '@agentlab/platform/chat/text';
 import { pyStr as str } from '@agentlab/platform/utils/json';
 import { say } from '@agentlab/platform/chat/when';

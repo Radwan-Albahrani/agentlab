@@ -12,9 +12,9 @@ import {
   type StatusRole,
 } from '@agentlab/core/docket-model';
 import { eq, inArray } from 'drizzle-orm';
-import { DocketError, type Ctx } from '../../../entry/docket/ctx.ts';
-import { boards, ownerOf, whoKey, type BoardRow, type PersonWho, type Who } from '../../boards/index.ts';
-import { identifier, issues, log, type IssueRow } from '../../issues/index.ts';
+import { DocketError, type Ctx } from '@/entry/docket/ctx.ts';
+import { boards, ownerOf, whoKey, type BoardRow, type PersonWho, type Who } from '@/features/boards/index.ts';
+import { identifier, issues, log, type IssueRow } from '@/features/issues/index.ts';
 import { approve } from './approval.ts';
 import { closed } from './blockers.ts';
 import { isRunning, runOf, runsOf } from './current.ts';

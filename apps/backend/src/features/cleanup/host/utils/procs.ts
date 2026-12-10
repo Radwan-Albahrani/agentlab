@@ -7,8 +7,8 @@ import { readdirSync, readFileSync, readlinkSync } from 'node:fs';
 import { basename } from 'node:path';
 import type { CleanupItem } from '@agentlab/core/host';
 import { runtime } from '@agentlab/core/runtime';
-import { askAccounts } from '../../../../utils/accounts-client.ts';
-import type { Host } from '../../../../entry/host/context.ts';
+import { askAccounts } from '@/utils/accounts-client.ts';
+import type { Host } from '@/entry/host/context.ts';
 import { hours } from './age.ts';
 
 export const ORPHAN_HOURS = 2;

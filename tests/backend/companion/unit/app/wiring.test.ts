@@ -1,5 +1,5 @@
-import { fresh, slack } from '../../../support/companion/harness.ts';
-import { companionFiles, companionSource } from '../../../support/companion/source.ts';
+import { fresh, slack } from '#tests/backend/support/companion/harness.ts';
+import { companionFiles, companionSource } from '#tests/backend/support/companion/source.ts';
 import { beforeAll, expect, test } from 'bun:test';
 import '#backend/src/entry/companion.ts'; // imports every module, as the running companion does
 

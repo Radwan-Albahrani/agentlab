@@ -12,10 +12,10 @@ import { gigabytes, GIB } from '@agentlab/core/size-rules';
 import type { AlertKind, AlertNotice, Container, Containers, Usage } from '@agentlab/core/host';
 import { runtime } from '@agentlab/core/runtime';
 import * as disk from '@agentlab/core/storage';
-import { askAccounts } from '../../../../utils/accounts-client.ts';
-import type { Host, Tell } from '../../../../entry/host/context.ts';
-import { fresh, KINDS, step, type AlertEvent, type Persisted } from '../machine.ts';
-import { agentContainer, containersOf } from '../../../stacks/index.ts';
+import { askAccounts } from '@/utils/accounts-client.ts';
+import type { Host, Tell } from '@/entry/host/context.ts';
+import { fresh, KINDS, step, type AlertEvent, type Persisted } from '@/features/alerts/host/machine.ts';
+import { agentContainer, containersOf } from '@/features/stacks/index.ts';
 import {
   ALERT_BACKLOG_S,
   MEMORY_AVAILABLE_MIN,
@@ -26,9 +26,9 @@ import {
   MEMORY_STALL_MIN,
   NOTICES_KEPT,
   REARM_BELOW,
-} from '../../../../entry/host/settings.ts';
-import { now } from '../../../../utils/watch-folder.ts';
-import { hostAgentFolder, sharesOf, usageOf, type Share } from '../../../storage/index.ts';
+} from '@/entry/host/settings.ts';
+import { now } from '@/utils/watch-folder.ts';
+import { hostAgentFolder, sharesOf, usageOf, type Share } from '@/features/storage/index.ts';
 import { errorText } from '@agentlab/platform/utils/text';
 
 export interface Text {

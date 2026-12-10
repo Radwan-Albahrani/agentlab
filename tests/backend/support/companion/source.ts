@@ -2,7 +2,7 @@
 // when the companion was an app of its own (companion/chat/slack.ts is chat/slack.ts, entry/companion.ts is main.ts).
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { importGraph } from '../../../../packages/platform/src/imports.ts';
+import { importGraph } from '#packages/platform/src/imports.ts';
 
 const REPO = join(import.meta.dir, '..', '..', '..', '..');
 const SRC = 'apps/backend/src';

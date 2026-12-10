@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { prLinks, prRef, prUrl } from '../../../../packages/core/src/pull-rules.ts';
+import { prLinks, prRef, prUrl } from '#packages/core/src/pull-rules.ts';
 
 test('a PR as a link or owner/repo#N', () => {
   expect(prRef('see https://github.com/acme/api/pull/12')).toEqual({ repo: 'acme/api', number: 12 });

@@ -2,8 +2,8 @@
 // sandbox, accepted into the next release when the checks pass, held back with why when they do not.
 import { wide } from '@agentlab/platform/log/wide';
 import { Context, Effect, Layer } from 'effect';
-import { HostContext } from '../../entry/host/context.ts';
-import { failing, type CheckFailed } from '../../utils/errors.ts';
+import { HostContext } from '@/entry/host/context.ts';
+import { failing, type CheckFailed } from '@/utils/errors.ts';
 import { depsUpgrade, type Advanced, type DepsEnv } from './utils/upgrade.ts';
 
 export class DepsService extends Context.Service<

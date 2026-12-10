@@ -4,7 +4,7 @@
 import { client, CallError, type Client, type ClientOptions } from '@agentlab/core';
 import { hubCompanion, type HubAsk } from '@agentlab/core/hub-companion';
 import { jobs, type JobState, type JobView } from '@agentlab/core/jobs';
-import { Refusal } from '../../utils/answer.ts';
+import { Refusal } from '@/utils/answer.ts';
 
 export { HubAsk } from '@agentlab/core/hub-companion';
 

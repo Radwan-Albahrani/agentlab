@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CHECKS, liveHolds, pinsAt, reached } from '../../../../packages/platform/src/releases/held.ts';
+import { CHECKS, liveHolds, pinsAt, reached } from '#packages/platform/src/releases/held.ts';
 
 const dirs: string[] = [];
 afterAll(() => {

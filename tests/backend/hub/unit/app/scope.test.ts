@@ -5,8 +5,8 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { companionPage, companionSecrets } from '#backend/src/features/companions/utils/screens.ts';
-import { COMPANION, OTHER } from '../../../support/hub/fixtures.ts';
-import { get, post, proved, testHub, viewAs, type Answer, type TestHub } from '../../../support/hub/harness.ts';
+import { COMPANION, OTHER } from '#tests/backend/support/hub/fixtures.ts';
+import { get, post, proved, testHub, viewAs, type Answer, type TestHub } from '#tests/backend/support/hub/harness.ts';
 
 const ADMIN = proved('admin@example.com');
 const SARA = proved('sara@example.com');

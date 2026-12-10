@@ -1,8 +1,8 @@
 import { useParams } from 'react-router';
-import { useConfigFile, useConfigs } from '../../../shared/api/queries';
+import { useConfigFile, useConfigs } from '@/shared/api/queries';
 import type { ConfigRow } from '@agentlab/core/hub-system';
-import { ago, capitalize, plural } from '../../../shared/utils/format';
-import { isCompanionStack } from '../utils/stacks';
+import { ago, capitalize, plural } from '@/shared/utils/format';
+import { isCompanionStack } from '@/features/stacks/utils/stacks';
 import {
   EmptyState,
   Group,
@@ -18,8 +18,8 @@ import {
   press,
   Screen,
 } from '@agentlab/ui';
-import { copyText, useAct } from '../../../shared/hooks/act';
-import { EventGroup } from '../../../shared/components/events';
+import { copyText, useAct } from '@/shared/hooks/act';
+import { EventGroup } from '@/shared/components/events';
 
 const composePath = (id: string) => `rendered/compose/${id}/docker-compose.yml`;
 

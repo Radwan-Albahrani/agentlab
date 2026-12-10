@@ -2,8 +2,8 @@
 // the budget's measure, each run in a unit of its own by the watcher.
 import { wide } from '@agentlab/platform/log/wide';
 import { Context, Effect, Layer } from 'effect';
-import { HostContext } from '../../entry/host/context.ts';
-import { failing, type CheckFailed } from '../../utils/errors.ts';
+import { HostContext } from '@/entry/host/context.ts';
+import { failing, type CheckFailed } from '@/utils/errors.ts';
 import { check, measureBudget, scan, startScan, type StorageState } from './utils/storage.ts';
 
 export class StorageService extends Context.Service<

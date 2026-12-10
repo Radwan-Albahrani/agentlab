@@ -1,9 +1,9 @@
 import { useState } from 'react';
-import { useCompanion } from '../../../shared/api/queries';
+import { useCompanion } from '@/shared/api/queries';
 import type { ChannelApp, ChannelAttach, ChannelSecret, ChannelsPage, MyChannel } from '@agentlab/core/hub-system';
 import { MAX_TRIGGERS, triggerProblem } from '@agentlab/core/channel-rules';
-import { accessOf, accountOf, peopleOn, personId, triggersOf } from '../../../shared/utils/channels';
-import { AppTile } from '../../../shared/components/AppTile';
+import { accessOf, accountOf, peopleOn, personId, triggersOf } from '@/shared/utils/channels';
+import { AppTile } from '@/shared/components/AppTile';
 import {
   Group,
   Icon,
@@ -16,7 +16,7 @@ import {
   press,
   TextField,
 } from '@agentlab/ui';
-import { useAct } from '../../../shared/hooks/act';
+import { useAct } from '@/shared/hooks/act';
 
 /** What having a channel of an app means: a bot of its own, or your own account shared by several. */
 export const accountLine = (app: ChannelApp | undefined) =>

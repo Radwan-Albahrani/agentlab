@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import * as builder from '#agentctl/src/features/stacks/utils/builder.ts';
 import * as util from '#agentctl/src/utils/util.ts';
 import { OUT, Plan } from '#agentctl/src/utils/util.ts';
-import { ONE, quiet, resolve, tempDir } from '../../support/helpers.ts';
+import { ONE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 afterEach(() => {
   mock.restore();

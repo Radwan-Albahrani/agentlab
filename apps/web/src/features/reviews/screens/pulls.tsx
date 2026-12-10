@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { useSearchParams } from 'react-router';
-import { useCompanionPoll, usePullsRefresh } from '../../../shared/api/queries';
+import { useCompanionPoll, usePullsRefresh } from '@/shared/api/queries';
 import type { Companion, Pull, PullReview, ReviewDetail } from '@agentlab/core/hub-companions';
-import { resumesLabel, SIGNIN_LABEL } from '../../../shared/utils/companion';
-import { ago, capitalize, plural, thousands } from '../../../shared/utils/format';
+import { resumesLabel, SIGNIN_LABEL } from '@/shared/utils/companion';
+import { ago, capitalize, plural, thousands } from '@/shared/utils/format';
 import {
   arrange,
   FILTERS,
@@ -14,7 +14,7 @@ import {
   sizeLine,
   type PullFilter,
   type PullSort,
-} from '../utils/pulls';
+} from '@/features/reviews/utils/pulls';
 import {
   EmptyState,
   Group,
@@ -38,9 +38,9 @@ import {
   Stack,
   Text,
 } from '@agentlab/ui';
-import { Markdown } from '../../../shared/components/Markdown';
-import { useAct } from '../../../shared/hooks/act';
-import { stopLabel, useStopTask } from '../../tasks';
+import { Markdown } from '@/shared/components/Markdown';
+import { useAct } from '@/shared/hooks/act';
+import { stopLabel, useStopTask } from '@/features/tasks';
 
 const PAGE = 10;
 

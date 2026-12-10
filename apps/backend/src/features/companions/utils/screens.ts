@@ -4,8 +4,8 @@ import { PullOutcome } from '@agentlab/core/hub-companions';
 import type { Heartbeat } from '@agentlab/platform/companion';
 import { DAY } from '@agentlab/platform/utils/time';
 import { companions } from '@agentlab/platform/cluster';
-import type { View } from '../../agents/index.ts';
-import { mineCompanion, shown, type Ctx } from '../../display/index.ts';
+import type { View } from '@/features/agents/index.ts';
+import { mineCompanion, shown, type Ctx } from '@/features/display/index.ts';
 import {
   TASK_KINDS,
   TASK_OUTCOMES,
@@ -14,11 +14,11 @@ import {
   type TaskKind,
   type TaskOutcome,
 } from './companion-db.ts';
-import type { Hub } from '../../../entry/hub/hub.ts';
-import { waiting } from '../../inbox/index.ts';
-import { epoch, now, text } from '../../../utils/shapes.ts';
+import type { Hub } from '@/entry/hub/hub.ts';
+import { waiting } from '@/features/inbox/index.ts';
+import { epoch, now, text } from '@/utils/shapes.ts';
 import type { AppLink, Companion } from './view.ts';
-import { listensOn } from '../../channels/index.ts';
+import { listensOn } from '@/features/channels/index.ts';
 
 type Json = Record<string, unknown>;
 

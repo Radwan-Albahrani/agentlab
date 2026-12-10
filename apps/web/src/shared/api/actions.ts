@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { DECISION, DECLINE_WAIT, HOLD, type DecisionState } from '../utils/decision';
+import { DECISION, DECLINE_WAIT, HOLD, type DecisionState } from '@/shared/utils/decision';
 import { api, post } from './client';
 import type { Companion, Decision } from '@agentlab/core/hub-companions';
 import type { Overview } from '@agentlab/core/hub';

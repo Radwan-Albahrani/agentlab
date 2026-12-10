@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { useChannels } from '../../../shared/api/queries';
+import { useChannels } from '@/shared/api/queries';
 import type { ChannelsPage } from '@agentlab/core/hub-system';
-import { byApp, channelDetail, lifePill } from '../../../shared/utils/channels';
+import { byApp, channelDetail, lifePill } from '@/shared/utils/channels';
 import {
   useFolded,
   GlyphTile,
@@ -17,9 +17,9 @@ import {
   SkeletonRows,
   Status,
 } from '@agentlab/ui';
-import { AppTile } from '../../../shared/components/AppTile';
+import { AppTile } from '@/shared/components/AppTile';
 import { AddChannelSheet } from './channelSheets';
-import { CompanionsOrChannels } from '../../companions';
+import { CompanionsOrChannels } from '@/features/companions';
 
 /** Your channels by app, each app a group you can fold; Add a channel right under them. */
 function Mine({ page, onAdd }: { page: ChannelsPage; onAdd: () => void }) {

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import * as install from '#agentctl/src/features/setup/utils/install.ts';
 import * as util from '#agentctl/src/utils/util.ts';
 import { Plan } from '#agentctl/src/utils/util.ts';
-import { BASE, quiet, resolve, tempDir } from '../../support/helpers.ts';
+import { BASE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 let tmp = '';
 let cleanup: () => void = () => undefined;

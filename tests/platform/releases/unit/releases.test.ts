@@ -9,7 +9,7 @@ import {
   versionIn,
   withTag,
   type Published,
-} from '../../../../packages/platform/src/releases/index.ts';
+} from '#packages/platform/src/releases/index.ts';
 
 const NOW = Date.parse('2026-12-03T00:00:00Z');
 const p = (version: string, ageMs: number): Published => ({ version, at: NOW - ageMs, tag: version });

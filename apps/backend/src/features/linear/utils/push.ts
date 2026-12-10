@@ -1,8 +1,8 @@
 // Pushing to Linear: an issue as it is here, made in Linear when it is not there yet, then its links and comments.
 import { and, eq, or } from 'drizzle-orm';
-import type { Ctx } from '../../../entry/docket/ctx.ts';
-import { ownerOf, projects, type BoardRow, type LinearPerson } from '../../boards/index.ts';
-import { comments } from '../../comments/index.ts';
+import type { Ctx } from '@/entry/docket/ctx.ts';
+import { ownerOf, projects, type BoardRow, type LinearPerson } from '@/features/boards/index.ts';
+import { comments } from '@/features/comments/index.ts';
 import {
   actorName,
   links,
@@ -12,9 +12,9 @@ import {
   revisionOf,
   saveLink,
   type IssueRow,
-} from '../../issues/index.ts';
-import type { IssueInput, LinearApi, LinearStateRow } from '../linear.client.ts';
-import type { LinearStore } from '../repository.ts';
+} from '@/features/issues/index.ts';
+import type { IssueInput, LinearApi, LinearStateRow } from '@/features/linear/linear.client.ts';
+import type { LinearStore } from '@/features/linear/repository.ts';
 import { apiFor, fresh, type LinearEnv } from './deps.ts';
 import { keyOwner, meOf } from './people.ts';
 import { linearStateOf } from './states.ts';

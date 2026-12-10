@@ -1,7 +1,7 @@
 // runs.db's mentions rows: reads and writes only.
 import { and, desc, eq, inArray, ne } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
-import { Database } from '../../utils/database.ts';
+import { Database } from '@/utils/database.ts';
 import { mentions, type MentionRow } from './schema.ts';
 
 export type NewMention = typeof mentions.$inferInsert;
