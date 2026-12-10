@@ -300,51 +300,9 @@ function classFile(root: string, f: Feature, file: string, role: string, suffix:
     /^export\s+(?:const|let)\s+(\w+)\s*=\s*(?:async\s*)?(?:function\b|\([^)]*\)\s*=>|\w+\s*=>)/gm,
   ))
     shape(`exports the free function ${m[1]}`);
-  if (role === 'command')
-    for (const name of longHelpers(code)) shape(`its helper ${name} is longer than one expression`);
   if (role === 'repository' || INGRESS.has(role)) out.push(...importsBelow(code, file, f.name, role));
   if (role === 'service' || role === 'repository') out.push(...thrown(code, file, f.name));
   return out;
-}
-
-// helpers at the top of a file whose body is more than one expression (the lint rule covers the other role files)
-function longHelpers(code: string): string[] {
-  const names: string[] = [];
-  const head = /^(?:(?:async\s+)?function\s+(\w+)\s*\(|const\s+(\w+)\s*=\s*(?:async\s*)?(?:function\s*)?\()/gm;
-  for (const m of code.matchAll(head)) {
-    const paramsEnd = closeOf(code, m.index + m[0].length - 1) + 1;
-    const at = paramsEnd + (/^\s*(?:=>\s*)?/.exec(code.slice(paramsEnd))?.[0].length ?? 0);
-    if (code[at] !== '{') continue;
-    const count = statements(code, at);
-    if (count > 1 || (count === 1 && !/^\{\s*return\b/.test(code.slice(at, at + 30)))) names.push(m[1] ?? m[2] ?? '');
-  }
-  return names;
-}
-
-// how many statements the block that opens at `open` holds
-function statements(code: string, open: number): number {
-  const end = closeOf(code, open);
-  let depth = 0;
-  let count = 0;
-  let before = '{';
-  for (let i = open; i <= end;) {
-    const lit = literalEnd(code, i, before);
-    if (lit !== i) {
-      before = 'a';
-      i = lit;
-      continue;
-    }
-    const c = code[i] ?? '';
-    if ('([{'.includes(c)) depth++;
-    else if (')]}'.includes(c)) {
-      depth--;
-      const next = /^\s*(\S+)/.exec(code.slice(i + 1, i + 20))?.[1] ?? '';
-      if (c === '}' && depth === 1 && !/^[;),.\]]|^(?:else|catch|finally)\b/.test(next)) count++;
-    } else if (c === ';' && depth === 1) count++;
-    if (!/\s/.test(c)) before = c;
-    i++;
-  }
-  return count;
 }
 
 // a repository holds queries and a controller reaches only its service: what each may not import

@@ -56,7 +56,7 @@ and its new address reported; nothing to do on either end. After each report it 
 hub: an MCP `initialize` with the token must answer, and one without it must get 401; again every 10 minutes.
 
 cloudflared is fetched into the program's own folder (`bin/` in the setup folder): a pinned release, each download
-checked against the SHA-256 pinned in `src/features/tunnel/cloudflared.ts`.
+checked against the SHA-256 pinned in `src/features/tunnel/utils/cloudflared.ts`.
 
 ## Running in the background
 

@@ -1,30 +1,45 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { Effect, Exit, Layer, Scope } from 'effect';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { startBridge, type Bridge } from '#local/src/features/server/utils/bridge.ts';
-import { checkAddress } from '#local/src/features/tunnel/utils/check.ts';
+import { ServerBridgeService, type Bridge } from '#local/src/features/server/index.ts';
+import { TunnelCheckService } from '#local/src/features/tunnel/index.ts';
 
 const TOKEN = 'f'.repeat(64);
 const ECHO = join(import.meta.dir, '..', '..', 'support', 'echo-server.ts');
+const services = Layer.mergeAll(ServerBridgeService.layer, TunnelCheckService.layer);
 
 let bridge: Bridge;
+let listening: Scope.Closeable;
 let address = '';
 const said: string[] = [];
 
+const checkAddress = (target: string, token: string, options: { tries: number }) =>
+  Effect.runPromise(
+    Effect.gen(function* checking() {
+      return yield* (yield* TunnelCheckService).check(target, token, options);
+    }).pipe(Effect.provide(services)),
+  );
+
 beforeAll(async () => {
-  bridge = await startBridge({
-    host: '127.0.0.1',
-    port: 0,
-    token: TOKEN,
-    server: { command: process.execPath, args: [ECHO], env: { PATH: process.env['PATH'] ?? '' } },
-    said: (line) => said.push(line),
-  });
+  listening = await Effect.runPromise(Scope.make());
+  bridge = await Effect.runPromise(
+    Effect.gen(function* starting() {
+      return yield* (yield* ServerBridgeService).start({
+        host: '127.0.0.1',
+        port: 0,
+        token: TOKEN,
+        server: { command: process.execPath, args: [ECHO], env: { PATH: process.env['PATH'] ?? '' } },
+        said: (line) => said.push(line),
+      });
+    }).pipe(Effect.provide(services), Scope.provide(listening)),
+  );
   address = `http://127.0.0.1:${bridge.port}/mcp`;
 });
 
 afterAll(async () => {
-  await bridge.stop();
+  await Effect.runPromise(Scope.close(listening, Exit.succeed(undefined)));
 });
 
 async function connect(token: string): Promise<Client> {

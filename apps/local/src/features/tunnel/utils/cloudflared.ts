@@ -1,11 +1,8 @@
 // cloudflared, fetched into this program's own folder so nothing has to be installed by hand: a pinned release, each
 // download checked against the SHA-256 pinned here (from the release's own asset digests) before it is kept.
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { writeFileAtomic } from '@agentlab/platform/files';
 import { binDir } from '@/core/utils/paths.ts';
-import { run } from '@/core/proc.ts';
 
 export const CLOUDFLARED_VERSION = '2026.12.0';
 
@@ -41,51 +38,15 @@ export const assetFor = (platform = process.platform, arch = process.arch): Asse
   ASSETS[`${platform}-${arch}`];
 
 // where the release's files are (a test points it at a server of its own)
-const base = (env = process.env) =>
+export const releaseBase = (env = process.env): string =>
   env['AGENTLAB_LOCAL_CLOUDFLARED_BASE'] ??
   `https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}`;
 
 export const cloudflaredPath = (dir = binDir(), platform = process.platform): string =>
   join(dir, `cloudflared-${CLOUDFLARED_VERSION}${platform === 'win32' ? '.exe' : ''}`);
 
-const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+export const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 
-// The program's path, downloaded first when it is not there (or is not this version).
-export async function ensureCloudflared(
-  said: (line: string) => void,
-  dir = binDir(),
-  platform = process.platform,
-  arch = process.arch,
-): Promise<string> {
-  const target = cloudflaredPath(dir, platform);
-  if (existsSync(target)) return target;
-  const asset = assetFor(platform, arch);
-  if (!asset) throw new Error(`there is no cloudflared build for ${platform} on ${arch}`);
-  said(`Getting cloudflared ${CLOUDFLARED_VERSION} (about 40 MB, once)`);
-  const res = await fetch(`${base()}/${asset.file}`, { redirect: 'follow', signal: AbortSignal.timeout(600_000) });
-  if (!res.ok) throw new Error(`could not download cloudflared: ${asset.file} answered ${res.status}`);
-  const bytes = new Uint8Array(await res.arrayBuffer());
-  if (sha256(bytes) !== asset.sha256) {
-    throw new Error("the cloudflared download's checksum doesn't match the pinned one: not using it");
-  }
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  let program = bytes;
-  if (asset.file.endsWith('.tgz')) {
-    const work = mkdtempSync(join(dir, 'get-'));
-    try {
-      writeFileSync(join(work, asset.file), bytes);
-      const r = await run('tar', ['-xzf', join(work, asset.file), '-C', work, 'cloudflared'], { timeoutMs: 120_000 });
-      if (r.code !== 0) throw new Error(`could not unpack cloudflared: ${r.out.slice(0, 200)}`);
-      program = readFileSync(join(work, 'cloudflared'));
-    } finally {
-      rmSync(work, { recursive: true, force: true });
-    }
-  }
-  // whole or not at all, runnable from the start
-  writeFileAtomic(target, program, { mode: 0o755 });
-  // an older version's file is no use any more
-  for (const name of readdirSync(dir)) {
-    if (name.startsWith('cloudflared-') && join(dir, name) !== target) rmSync(join(dir, name), { force: true });
-  }
-  return target;
-}
+// the files in the folder an older version left: of no use once the pinned one is in
+export const outdated = (names: string[], dir: string, target: string): string[] =>
+  names.filter((name) => name.startsWith('cloudflared-') && join(dir, name) !== target).map((name) => join(dir, name));

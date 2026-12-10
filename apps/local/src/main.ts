@@ -1,19 +1,19 @@
 // agentlab-local: lets an agentlab agent use this computer. The hub's command pairs it, fetches cloudflared, runs an
 // MCP server here behind a token in the background, opens a quick tunnel, tells the hub where it is and checks the
 // connector address end to end. No prompts: everything it needs is in the command.
-import { Effect, Layer } from 'effect';
-import { initWideEvents } from '@agentlab/platform/log';
+import { Cause, Effect, Layer } from 'effect';
 import { LOCAL_BIN } from '@agentlab/core/local-rules';
-import { runInstance } from './features/instance/index.ts';
-import { ServerLive } from './features/server/index.ts';
-import { ServiceLive, type Service } from './features/service/index.ts';
-import { connect, type Connect } from './features/setup/index.ts';
-import { notSetUp, rotate, show, status, stop, uninstall } from './features/status/index.ts';
-import { TunnelLive } from './features/tunnel/index.ts';
-import { loadConfig } from '@/core/config.ts';
-import { log } from '@/core/running.ts';
-import { failed } from '@/core/say.ts';
 import { errorText } from '@agentlab/platform/utils/text';
+import { InstanceCommand } from './features/instance/command.ts';
+import { InstanceLayer } from './features/instance/index.ts';
+import { SetupCommand } from './features/setup/command.ts';
+import { SetupLayer, type Connect } from './features/setup/index.ts';
+import { StatusCommand } from './features/status/command.ts';
+import { StatusLayer } from './features/status/index.ts';
+import { ConfigStore } from '@/core/config.ts';
+import { Programs } from '@/core/programs.ts';
+import { RunningStore } from '@/core/running.ts';
+import { Say } from '@/core/say.ts';
 import pkg from '@/package.json' with { type: 'json' };
 
 const HELP = `${LOCAL_BIN} ${pkg.version}: let your agentlab agent use this computer
@@ -38,42 +38,32 @@ type Command = (typeof COMMANDS)[number] | 'start';
 const VALUE_FLAGS = new Set(['--hub', '--agent', '--code', '--folder', '--name']);
 const SWITCHES = new Set(['--terminal', '--foreground', '--help', '-h', '--version']);
 
-const instance = Layer.mergeAll(ServerLive, TunnelLive);
+// what every feature stands on
+export const CoreLayer = Layer.mergeAll(ConfigStore.layer, RunningStore.layer, Say.layer, Programs.layer);
+const features = Layer.mergeAll(SetupLayer, StatusLayer, InstanceLayer);
+const commands = Layer.mergeAll(SetupCommand.layer, StatusCommand.layer, InstanceCommand.layer).pipe(
+  Layer.provide(features),
+  Layer.provide(CoreLayer),
+);
 
-function foreground(): Effect.Effect<void, Error> {
-  initWideEvents('agentlab-local', { quietInTerminal: true });
-  const c = loadConfig();
-  if (!c) return Effect.sync(notSetUp);
-  const said = (line: string) => {
-    log(line);
-    if (process.stdout.isTTY) process.stdout.write(`${line}\n`);
-  };
-  return runInstance(c, said).pipe(
-    Effect.tapError((e) =>
-      Effect.sync(() => {
-        said(`could not start: ${e.message}`);
-      }),
-    ),
-    Effect.provide(instance),
-  );
-}
-
-function program(command: Command, args: Connect): Effect.Effect<unknown, Error, Service> {
-  switch (command) {
-    case 'start':
-      return connect(args);
-    case 'status':
-      return status;
-    case 'show':
-      return show;
-    case 'stop':
-      return stop;
-    case 'rotate':
-      return rotate;
-    case 'uninstall':
-      return uninstall;
-  }
-}
+const program = (command: Command, args: Connect, foreground: boolean) =>
+  Effect.gen(function* running() {
+    if (foreground) return yield* (yield* InstanceCommand).foreground();
+    switch (command) {
+      case 'start':
+        return yield* (yield* SetupCommand).connect(args);
+      case 'status':
+        return yield* (yield* StatusCommand).status();
+      case 'show':
+        return yield* (yield* StatusCommand).show();
+      case 'stop':
+        return yield* (yield* StatusCommand).stop();
+      case 'rotate':
+        return yield* (yield* StatusCommand).rotate();
+      case 'uninstall':
+        return yield* (yield* StatusCommand).uninstall();
+    }
+  });
 
 export interface Parsed {
   command: Command;
@@ -133,12 +123,18 @@ async function main(argv: string[]): Promise<void> {
     process.exitCode = 2;
     return;
   }
-  try {
-    if (p.foreground) await Effect.runPromise(foreground());
-    else await Effect.runPromise(program(p.command, p.args).pipe(Effect.provide(ServiceLive)));
-  } catch (e) {
-    failed(errorText(e));
-  }
+  await Effect.runPromise(
+    program(p.command, p.args, p.foreground).pipe(
+      Effect.catchCause((cause) =>
+        Effect.gen(function* failing() {
+          yield* (yield* Say).fail(errorText(Cause.squash(cause)));
+        }),
+      ),
+      Effect.provide(Layer.mergeAll(commands, Say.layer)),
+    ),
+  );
+  // the instance ends here when a stop signal came: whatever else is still open does not keep it
+  if (p.foreground) process.exit(process.exitCode ?? 0);
 }
 
 if (import.meta.main) await main(process.argv.slice(2));

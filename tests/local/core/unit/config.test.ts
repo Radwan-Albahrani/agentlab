@@ -1,8 +1,10 @@
 import { afterAll, describe, expect, test } from 'bun:test';
+import { Effect } from 'effect';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { forgetConfig, loadConfig, newToken, paired, saveConfig, type Config } from '#local/src/core/config.ts';
+import { ConfigStore } from '#local/src/core/config.ts';
+import { newToken, paired, type Config } from '#local/src/core/utils/config.ts';
 import { configDir } from '#local/src/core/utils/paths.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'local-config-'));
@@ -22,21 +24,36 @@ const config = (over: Partial<Config> = {}): Config => ({
   ...over,
 });
 
+const store = <A, E>(use: (s: typeof ConfigStore.Service) => Effect.Effect<A, E>) =>
+  Effect.runPromise(
+    Effect.gen(function* using() {
+      return yield* use(yield* ConfigStore);
+    }).pipe(Effect.provide(ConfigStore.layer)),
+  );
+const load = (dir: string) => store((s) => s.load(dir));
+const save = (c: Config, dir: string) => store((s) => s.save(c, dir));
+// what a call failed with
+const failure = (call: Promise<unknown>) =>
+  call.then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+
 describe('the saved setup', () => {
-  test('comes back exactly as saved, so the address and token stay the same across restarts', () => {
+  test('comes back exactly as saved, so the address and token stay the same across restarts', async () => {
     const dir = join(root, 'same');
     const saved = config();
-    saveConfig(saved, dir);
-    expect(loadConfig(dir)).toEqual(saved);
+    await save(saved, dir);
+    expect(await load(dir)).toEqual(saved);
   });
 
-  test('is readable by its owner only: the folder 0700 and the file 0600', () => {
+  test('is readable by its owner only: the folder 0700 and the file 0600', async () => {
     if (process.platform === 'win32') return;
     const dir = join(root, 'private');
-    saveConfig(config(), dir);
+    await save(config(), dir);
     expect(statSync(dir).mode & 0o777).toBe(0o700);
     expect(statSync(join(dir, 'config.json')).mode & 0o777).toBe(0o600);
-    saveConfig(config({ port: 8001 }), dir);
+    await save(config({ port: 8001 }), dir);
     expect(statSync(join(dir, 'config.json')).mode & 0o777).toBe(0o600);
   });
 
@@ -46,21 +63,19 @@ describe('the saved setup', () => {
     expect(newToken()).not.toBe(a);
   });
 
-  test('nothing saved reads as no setup; a broken file is an error, not a silent new setup', () => {
+  test('nothing saved reads as no setup; a broken file is an error, not a silent new setup', async () => {
     const dir = join(root, 'broken');
-    expect(loadConfig(dir)).toBeUndefined();
-    saveConfig(config(), dir);
+    expect(await load(dir)).toBeUndefined();
+    await save(config(), dir);
     writeFileSync(join(dir, 'config.json'), JSON.stringify({ ...config(), token: 'short' }));
-    expect(() => loadConfig(dir)).toThrow();
+    expect(await failure(load(dir))).toBeDefined();
   });
 
-  test('refuses to save what it could not read back', () => {
-    expect(() => {
-      saveConfig(config({ name: 'Not A Name' }), join(root, 'bad'));
-    }).toThrow();
+  test('refuses to save what it could not read back', async () => {
+    expect(await failure(save(config({ name: 'Not A Name' }), join(root, 'bad')))).toBeDefined();
   });
 
-  test('an install from before the relay moves to version 2 with its token, folders and name, and no hub yet', () => {
+  test('an install from before the relay moves to version 2 with its token, folders and name, and no hub yet', async () => {
     const dir = join(root, 'moved');
     mkdirSync(dir, { recursive: true });
     const token = newToken();
@@ -79,7 +94,7 @@ describe('the saved setup', () => {
         ngrok: { authtoken: 'ngrok-secret' },
       }),
     );
-    const moved = loadConfig(dir);
+    const moved = await load(dir);
     expect(moved).toEqual({
       version: 2,
       name: 'desk',
@@ -93,14 +108,14 @@ describe('the saved setup', () => {
     expect(paired(moved as Config)).toBe(false);
     // saved as version 2: the old tunnel's secrets are gone from the file
     expect(readFileSync(join(dir, 'config.json'), 'utf8')).not.toContain('ngrok');
-    expect(loadConfig(dir)).toEqual(moved);
+    expect(await load(dir)).toEqual(moved);
     expect(paired(config())).toBe(true);
   });
 
-  test('forgetting removes the folder and everything in it', () => {
+  test('forgetting removes the folder and everything in it', async () => {
     const dir = join(root, 'forget');
-    saveConfig(config(), dir);
-    forgetConfig(dir);
+    await save(config(), dir);
+    await store((s) => s.forget(dir));
     expect(() => readFileSync(join(dir, 'config.json'))).toThrow();
   });
 

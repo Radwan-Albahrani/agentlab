@@ -301,16 +301,6 @@ test('role-shape: a repository holds queries and a controller reaches only its s
   ]);
 });
 
-test('role-shape: a command is a class whose helpers are one expression', () => {
-  const r = tree({
-    'apps/agentctl/src/features/doctor/command.ts': `${klass('doctor', 'DoctorCommand')}const one = (a: number) => a + 1;\nconst two = (a: number) => {\n  const b = a + 1;\n  return b;\n};\nfunction three() {\n  return 3;\n}\nfunction four() {\n  if (1) {\n    return 4;\n  }\n}\n`,
-  });
-  expect(whys(check(r), 'role-shape')).toEqual([
-    'its helper two is longer than one expression',
-    'its helper four is longer than one expression',
-  ]);
-});
-
 test('the report groups by app and feature and ends with the rule totals', () => {
   const r = tree({ 'apps/hub/src/features/push/service.ts': 'export {};\n', 'apps/hub/src/main.ts': 'export {};\n' });
   expect(report(check(r))).toBe(

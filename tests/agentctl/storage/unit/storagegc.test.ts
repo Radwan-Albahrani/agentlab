@@ -49,6 +49,7 @@ beforeEach(() => {
 
 afterEach(() => {
   mock.restore();
+  quiet();
 });
 
 const removals = (): string[][] => calls.filter((c) => c[1] !== 'images');

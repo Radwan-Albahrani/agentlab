@@ -2,8 +2,6 @@
 // which the hub's relay hides from the agent. It is ready once cloudflared has said the address and registered a
 // connection.
 import { QUICK_TUNNEL } from '@agentlab/core/local-rules';
-import { openChild } from './child.ts';
-import type { Opened } from '@/features/tunnel/types.ts';
 
 const ADDRESS = /https:\/\/[a-z0-9-]+\.trycloudflare\.com(?![\w.-])/;
 
@@ -21,16 +19,5 @@ export function quickLine(
   return /\bERR\b/.test(line) ? { error: line.replace(/^.*?\bERR\b\s*/, '').trim() } : {};
 }
 
-export function openQuick(program: string, port: number, said?: (line: string) => void): Promise<Opened> {
-  const state = { address: '', registered: false };
-  return openChild(
-    program,
-    ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${port}`],
-    {},
-    {
-      ready: (line) => quickLine(state, line).ready,
-      error: (line) => quickLine(state, line).error,
-      ...(said ? { said } : {}),
-    },
-  );
-}
+// what cloudflared is run with
+export const quickArgs = (port: number): string[] => ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${port}`];

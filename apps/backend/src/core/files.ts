@@ -182,7 +182,8 @@ export class Files extends Context.Service<Files, FilesApi>()('agentlab/Files') 
         Effect.try({ try: () => statSync(path, { bigint: true }).mtimeNs, catch: failed('stat', path) }),
       exists: (path) => Effect.sync(() => existsSync(path)),
       realPath: (path) => Effect.try({ try: () => realpathSync(path), catch: failed('resolve', path) }),
-      makeFolder: (path, mode) => mkdir(path, { recursive: true, ...(mode === undefined ? {} : { mode }) }),
+      makeFolder: (path, mode) =>
+        Effect.suspend(() => mkdir(path, { recursive: true, ...(mode === undefined ? {} : { mode }) })),
       tail: (path, bytes) =>
         Effect.try({
           try: () => {
@@ -199,7 +200,7 @@ export class Files extends Context.Service<Files, FilesApi>()('agentlab/Files') 
           },
           catch: failed('read', path),
         }),
-      copy: (from, to) => copyFile(from, to),
+      copy: (from, to) => Effect.suspend(() => copyFile(from, to)),
       removeTree: (path) => rm(path, { recursive: true, force: true }),
     };
   }

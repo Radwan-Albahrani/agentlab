@@ -1,39 +1,20 @@
 // The tunnel feature: a quick tunnel to the server (its program fetched when missing), and the end-to-end check of the
 // address the agent will use.
-import { Context, Data, Effect, Layer } from 'effect';
-import type { Config } from '@/core/config.ts';
-import { checkAddress, type Checked } from './utils/check.ts';
-import { ensureCloudflared } from './utils/cloudflared.ts';
-import { openQuick } from './utils/quick.ts';
-import type { Opened } from './types.ts';
-import { errorText } from '@agentlab/platform/utils/text';
+import { Layer } from 'effect';
+import { TunnelCheckService } from './check.service.ts';
+import { TunnelCloudflaredService } from './cloudflared.service.ts';
+import { TunnelService } from './service.ts';
 
-export type { Checked, Opened };
-export { checkAddress };
-export { CLOUDFLARED_VERSION, ensureCloudflared } from './utils/cloudflared.ts';
+// The tunnel services; they need the core's programs.
+export const TunnelLayer = Layer.mergeAll(
+  TunnelService.layer,
+  TunnelCheckService.layer,
+  TunnelCloudflaredService.layer,
+);
 
-export class TunnelFailed extends Data.TaggedError('TunnelFailed')<{ message: string }> {
-  static of(message: string) {
-    return new TunnelFailed({ message });
-  }
-}
-
-export interface Tunnels {
-  open(c: Config, said: (line: string) => void): Effect.Effect<Opened, TunnelFailed>;
-  check(address: string, token: string): Effect.Effect<Checked>;
-}
-
-export class Tunnel extends Context.Service<Tunnel, Tunnels>()('local/Tunnel') {}
-
-async function open(c: Config, said: (line: string) => void): Promise<Opened> {
-  return openQuick(await ensureCloudflared(said), c.port, said);
-}
-
-export const TunnelLive = Layer.succeed(Tunnel, {
-  open: (c, said) =>
-    Effect.tryPromise({
-      try: () => open(c, said),
-      catch: (e) => TunnelFailed.of(errorText(e)),
-    }),
-  check: (address, token) => Effect.promise(() => checkAddress(address, token)),
-});
+export { TunnelCheckService } from './check.service.ts';
+export { TunnelCloudflaredService } from './cloudflared.service.ts';
+export { TunnelFailed } from './errors.ts';
+export { TunnelService } from './service.ts';
+export { CLOUDFLARED_VERSION } from './utils/cloudflared.ts';
+export type { Checked, Opened } from './utils/types.ts';
