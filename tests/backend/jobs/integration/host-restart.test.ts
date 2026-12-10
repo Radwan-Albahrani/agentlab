@@ -3,8 +3,8 @@
 import { afterAll, expect, test } from 'bun:test';
 import { add, connection, queueOf, stopWorkers, workerOf } from '@agentlab/platform/queue';
 import type { Queue, Worker } from 'bullmq';
-import { depsJob } from '#backend/src/features/jobs/host/utils/defs.ts';
-import { handlers } from '#backend/src/features/jobs/host/utils/worker.ts';
+import { depsJob } from '#backend/src/features/jobs/utils/defs.ts';
+import { handlers } from '#backend/src/features/jobs/utils/worker.ts';
 import { fakeHost } from '#tests/backend/support/host/helpers.ts';
 
 const socket = process.env['AGENTLAB_TEST_QUEUE'];

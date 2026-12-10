@@ -18,8 +18,17 @@ import {
   withState,
   type View,
 } from '@/features/agents/index.ts';
-import { as, mine, mineCompanion, person, shown, shownCompanion, shownProfiles } from '@/features/display/index.ts';
-import { AGENT_STACK, byDomain, byStack, healthy, stackRow } from '@/hub/domains.ts';
+import {
+  agentKey,
+  as,
+  mine,
+  mineCompanion,
+  person,
+  shown,
+  shownCompanion,
+  shownProfiles,
+} from '@/features/display/index.ts';
+import { AGENT_STACK, byDomain, byStack, healthy, stackRow } from '@/utils/stacks.ts';
 import { count, needs, snoozedSeconds, waiting } from '@/features/inbox/index.ts';
 import { now as nowSeconds, text as asText } from '@/utils/shapes.ts';
 import type { Companion } from '@/features/companions/index.ts';
@@ -152,7 +161,7 @@ export async function overview(v: View): Promise<Json> {
     const groups = byStack(v.ctx.cluster, snapshot.containers.items);
     out['stacks'] = {
       at: snapshot.containers.at,
-      rows: byDomain(v.ctx, [...groups.keys()]).flatMap(([, sids]) =>
+      rows: byDomain(v.ctx.cluster, (a) => shown(v.ctx, agentKey(a)), [...groups.keys()]).flatMap(([, sids]) =>
         sids.map((sid) => withState(stackRow(v.ctx.cluster, sid, groups.get(sid) ?? []), states)),
       ),
     };

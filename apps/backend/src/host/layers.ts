@@ -2,40 +2,43 @@
 // runtime from these and the controller and the loops run their effects on it. The watcher adds the schedules, which
 // need its queues.
 import { Layer, ManagedRuntime } from 'effect';
-import { AlertsService } from '@/features/alerts/host/index.ts';
+import { AlertsApplier } from '@/features/alerts/index.ts';
 import { CleanupService } from '@/features/cleanup/host/index.ts';
 import { RequestsService } from '@/features/companions/index.ts';
 import { DepsService } from '@/features/deps/index.ts';
+import { DeploysApplier } from '@/features/deploys/index.ts';
 import { EventsRepository, EventsService } from '@/features/events/index.ts';
-import { JobsService, type Queues } from '@/features/jobs/host/index.ts';
+import { JobsApplier, type HostQueues } from '@/features/jobs/index.ts';
 import { SecretsApplier } from '@/features/secrets/index.ts';
-import { StacksService } from '@/features/stacks/index.ts';
-import { StorageService } from '@/features/storage/index.ts';
+import { StacksApplier } from '@/features/stacks/index.ts';
+import { StorageApplier } from '@/features/storage/index.ts';
 import { ThrottleService } from '@/features/throttle/host/index.ts';
 import { HostContext, type Host } from '@/entry/host/context.ts';
 
 export type HostServices =
-  | AlertsService
+  | AlertsApplier
   | CleanupService
+  | DeploysApplier
   | RequestsService
   | DepsService
   | EventsService
   | SecretsApplier
-  | StacksService
-  | StorageService
+  | StacksApplier
+  | StorageApplier
   | ThrottleService;
 
-export type WatchServices = HostServices | JobsService;
+export type WatchServices = HostServices | JobsApplier;
 
 function hostLayer(host: Host): Layer.Layer<HostServices> {
   return Layer.mergeAll(
-    AlertsService.layer,
+    AlertsApplier.layer,
     CleanupService.layer,
+    DeploysApplier.layer,
     RequestsService.layer,
     DepsService.layer,
     SecretsApplier.layer,
-    StacksService.layer,
-    StorageService.layer,
+    StacksApplier.layer,
+    StorageApplier.layer,
     ThrottleService.layer,
     EventsService.layer.pipe(Layer.provide(EventsRepository.layer(host.paths.watch))),
   ).pipe(Layer.provide(Layer.succeed(HostContext, host)));
@@ -45,7 +48,7 @@ export function hostRuntime(host: Host): ManagedRuntime.ManagedRuntime<HostServi
   return ManagedRuntime.make(hostLayer(host));
 }
 
-export function watchRuntime(host: Host, queues: Queues): ManagedRuntime.ManagedRuntime<WatchServices, never> {
-  const jobs = JobsService.layer(queues).pipe(Layer.provide(Layer.succeed(HostContext, host)));
+export function watchRuntime(host: Host, queues: HostQueues): ManagedRuntime.ManagedRuntime<WatchServices, never> {
+  const jobs = JobsApplier.layer(queues).pipe(Layer.provide(Layer.succeed(HostContext, host)));
   return ManagedRuntime.make(Layer.mergeAll(hostLayer(host), jobs));
 }

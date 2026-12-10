@@ -3,7 +3,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { Effect } from 'effect';
 import { createDecipheriv, createECDH, createPublicKey, hkdfSync, verify } from 'node:crypto';
-import type { Senders } from '#backend/src/features/jobs/hub/index.ts';
+import type { Senders } from '#backend/src/features/jobs/index.ts';
 import { overview, waitingCases } from '#backend/src/features/overview/index.ts';
 import {
   Pusher,

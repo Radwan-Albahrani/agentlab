@@ -1,23 +1,27 @@
-// The stacks and containers the hub shows: each round the snapshot is saved, and the network fixes a Compose or
-// Coolify recreation made necessary become jobs.
-import { wide } from '@agentlab/platform/log/wide';
+// The hub's side: the stacks agentctl rendered, read-only (a stack's compose file is changed in cluster.toml, then
+// deployed). The host's side, the containers it sees and the network fixes, is applier.service.ts.
 import { Context, Effect, Layer } from 'effect';
-import { HostContext } from '@/entry/host/context.ts';
-import { failing, type CheckFailed } from '@/utils/errors.ts';
-import { joinNetworks } from './utils/inventory.ts';
+import { Refusal } from '@/utils/answer.ts';
+import { StacksRepository } from './repository.ts';
+import type { Stack } from './utils/rendered.ts';
 
-export class StacksService extends Context.Service<
-  StacksService,
-  { readonly check: Effect.Effect<void, CheckFailed> }
->()('agentlab/host/stacks/StacksService') {
-  static readonly layer: Layer.Layer<StacksService, never, HostContext> = Layer.effect(
+export interface StacksApi {
+  list(): Stack[];
+  // the stack's compose file; a Refusal for a stack there is none of
+  read(sid: string): string;
+}
+
+export class StacksService extends Context.Service<StacksService, StacksApi>()('agentlab/stacks/StacksService') {
+  static readonly layer: Layer.Layer<StacksService, never, StacksRepository> = Layer.effect(
     StacksService,
     Effect.gen(function* make() {
-      const host = yield* HostContext;
+      const repo = yield* StacksRepository;
       return StacksService.of({
-        check: Effect.tryPromise({ try: () => joinNetworks(host), catch: failing('containers') }).pipe(
-          wide('host.stacks.check'),
-        ),
+        list: repo.list,
+        read: (sid) => {
+          if (!repo.list().some((s) => s.id === sid)) throw new Refusal('Unknown stack.');
+          return repo.compose(sid);
+        },
       });
     }),
   );

@@ -10,8 +10,8 @@ import { as } from '@/features/display/index.ts';
 import { readEnv } from './hub/env.ts';
 import { makeHub } from './hub/hub.ts';
 import { migrate } from '@/hub/migrate.ts';
-import { Alerts, ALERTS_POLL } from '@/features/alerts/hub/index.ts';
-import { Queues, workers } from '@/features/jobs/hub/index.ts';
+import { AlertsService, ALERTS_POLL } from '@/features/alerts/index.ts';
+import { Queues, workers } from '@/features/jobs/index.ts';
 import { waitingCases } from '@/features/overview/index.ts';
 import { PING_POLL, Pusher, SWEEP, Watcher } from '@/features/push/index.ts';
 import { buildInternal, buildServer } from '@/hub/server.ts';
@@ -68,15 +68,21 @@ if (env.barkUrl) {
   );
   hub.watcher = watcher;
   void loop('phone pings', PING_POLL * 1000, () => watcher.round(agentIds(hub.cluster())));
-  const alerts = new Alerts({
-    settings: hub.push,
-    sent: hub.sent,
-    notices: async () => (await hub.host.api.alerts({})).notices,
-    admins: () => hub.cluster().auth.admins,
-    deliver: (p) => queues.bark(p),
-  });
+  const alerts = Effect.runSync(
+    Effect.service(AlertsService).pipe(
+      Effect.provide(
+        AlertsService.layer({
+          settings: hub.push,
+          sent: hub.sent,
+          notices: async () => (await hub.host.api.alerts({})).notices,
+          admins: () => hub.cluster().auth.admins,
+          deliver: (p) => queues.bark(p),
+        }),
+      ),
+    ),
+  );
   void loop('homelab alerts', ALERTS_POLL * 1000, async () => {
-    await alerts.round();
+    await Effect.runPromise(alerts.round());
   });
 }
 

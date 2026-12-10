@@ -18,18 +18,18 @@ import {
   FAILED,
   handlers,
   HOST,
-  JobsService,
+  JobsApplier,
   NETWORK,
   QUEUES,
   REQUESTS,
   RESULT,
   STEP,
-  type Queues,
-} from '@/features/jobs/host/index.ts';
-import { StorageService } from '@/features/storage/index.ts';
+  watch,
+  type HostQueues as Queues,
+} from '@/features/jobs/index.ts';
+import { StorageApplier } from '@/features/storage/index.ts';
 import { ThrottleService } from '@/features/throttle/host/index.ts';
 import { hostRuntime, watchRuntime } from '@/host/layers.ts';
-import { watch } from '@/host/loop.ts';
 import { migrate } from '@/host/migrate.ts';
 import type { Enqueue, Host } from './host/context.ts';
 import { run } from '@/utils/run.ts';
@@ -124,7 +124,7 @@ async function mainWatch(log: Logger): Promise<void> {
   const onCheck = async (): Promise<void> => {
     const key = scheduleKey(host.cluster());
     if (key === scheduled) return;
-    await services.runPromise(Effect.flatMap(Effect.service(JobsService), (j) => j.sync));
+    await services.runPromise(Effect.flatMap(Effect.service(JobsApplier), (j) => j.sync));
     scheduled = key;
   };
   const server = app(host, queues, services);
@@ -174,14 +174,14 @@ async function main(argv: string[]): Promise<number> {
       initWideEvents('host-scan', { quietInTerminal: true });
       const log = logger('host-scan');
       const services = hostRuntime(hostOf(await clusterOf(log), log, NO_QUEUE));
-      await services.runPromise(Effect.flatMap(Effect.service(StorageService), (s) => s.scan));
+      await services.runPromise(Effect.flatMap(Effect.service(StorageApplier), (s) => s.scan));
       return 0;
     }
     case 'budget': {
       initWideEvents('host-budget', { quietInTerminal: true });
       const log = logger('host-budget');
       const services = hostRuntime(hostOf(await clusterOf(log), log, NO_QUEUE));
-      await services.runPromise(Effect.flatMap(Effect.service(StorageService), (s) => s.budget));
+      await services.runPromise(Effect.flatMap(Effect.service(StorageApplier), (s) => s.budget));
       return 0;
     }
     case 'janitor': {

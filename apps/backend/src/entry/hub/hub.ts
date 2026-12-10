@@ -13,14 +13,14 @@ import type { Env } from './env.ts';
 import type { DisplayApi } from '@/features/display/index.ts';
 import { cancelledRuns, T3Activity, type T3ActivityApi } from '@/features/chats/index.ts';
 import type { InboxApi } from '@/features/inbox/index.ts';
-import type { Background } from '@/features/jobs/hub/index.ts';
+import type { Background } from '@/features/jobs/index.ts';
 import { Bark, WebPush, type PushApi, type SentApi, type Watcher } from '@/features/push/index.ts';
 import { peopleOf } from '@/features/people/index.ts';
 import type { MapEntry, SecretStore } from '@/features/secrets/index.ts';
 import { importHubFiles } from '@/hub/import.ts';
 import { featuresOf } from '@/hub/layers.ts';
 import { Computers } from '@/hub/store/computers.ts';
-import { Stacks } from '@/hub/store/stacks.ts';
+import { StacksRepository, StacksService, type StacksApi } from '@/features/stacks/index.ts';
 import { Changes } from '@/hub/upstream/changes.ts';
 import { Docket } from '@/hub/upstream/docket.ts';
 import { Effect, Layer } from 'effect';
@@ -41,7 +41,7 @@ export interface Hub {
   readonly companions: HubCompanionsApi;
   readonly rules: RoutingRulesApi; // what the owner set for each companion's notices, routing and instructions: config.db
   readonly computers: Computers; // the computers agents use through agentlab-local, and the relay's view of them
-  readonly stacks: Stacks;
+  readonly stacks: StacksApi; // the compose files agentctl rendered
   readonly display: DisplayApi;
   readonly inbox: InboxApi;
   readonly push: PushApi; // push subscriptions, Bark settings, snoozes' log: hub.db
@@ -134,7 +134,11 @@ export function makeHub(env: Env, parts: Parts): Hub {
     companions,
     rules,
     computers: new Computers(env.data),
-    stacks: new Stacks(env.rendered),
+    stacks: Effect.runSync(
+      Effect.service(StacksService).pipe(
+        Effect.provide(StacksService.layer.pipe(Layer.provide(StacksRepository.layer(env.rendered)))),
+      ),
+    ),
     ...features,
     bark: new Bark(env.barkUrl, parts.fetch),
     webpush: new WebPush(env.data),

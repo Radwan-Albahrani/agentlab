@@ -4,7 +4,7 @@ import { cases, inbox, requests } from '@/features/cases/index.ts';
 import { chat } from '@/features/channels/index.ts';
 import { dryRun, feature, isOwner, requestsChannel, setting } from './config.ts';
 import { drafts } from '@/features/posts/index.ts';
-import * as jobCommands from '@/companion/jobcommands.ts';
+import { commands as jobCommands } from '@/features/jobs/index.ts';
 import { reviewing as reviews } from '@/features/reviews/index.ts';
 import { key, later, machine, save, state, taskIn, tasking as tasks, type Message } from '@/features/tasks/index.ts';
 import { watchChat as watches } from '@/features/watches/index.ts';

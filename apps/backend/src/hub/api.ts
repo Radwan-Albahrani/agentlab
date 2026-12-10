@@ -11,14 +11,17 @@ import type { ComputerPage } from '@agentlab/core/hub-computer';
 import { companions, displayName } from '@agentlab/platform/cluster';
 import { accountsPage, AGENTS_ROUTES, apps, chatApps, type View } from '@/features/agents/index.ts';
 import { cancelledRuns } from '@/features/chats/index.ts';
+import { DEPLOYS_ROUTES } from '@/features/deploys/index.ts';
 import { DISPLAY_ROUTES } from '@/features/display/index.ts';
 import { INBOX_ROUTES, watchAsks } from '@/features/inbox/index.ts';
-import { JOBS_ROUTES } from '@/features/jobs/hub/index.ts';
+import { JOBS_ROUTES } from '@/features/jobs/index.ts';
 import { OVERVIEW_ROUTES } from '@/features/overview/index.ts';
 import { PAIRING_ROUTES } from '@/features/pairing/index.ts';
 import { PUSH_ROUTES } from '@/features/push/index.ts';
 import { ROUTING_ROUTES } from '@/features/routing-rules/index.ts';
 import { SECRETS_ROUTES } from '@/features/secrets/index.ts';
+import { STACKS_ROUTES } from '@/features/stacks/index.ts';
+import { STORAGE_ROUTES } from '@/features/storage/index.ts';
 import { Refusal } from '@/utils/answer.ts';
 import { COMPANION_OWN, OWN, route, NotFound, type Json, type Route } from './routes.ts';
 import {
@@ -29,7 +32,7 @@ import {
   companionTask,
   companionTasks,
 } from '@/features/companions/index.ts';
-import { cleanup, config, configs, manage, services, storage } from './screens/system.ts';
+import { cleanup } from './screens/system.ts';
 import { asString as str } from '@agentlab/platform/utils/json';
 import { channelAct, channelAdd, channelsPage } from '@/features/channels/index.ts';
 import { int } from '@/utils/query.ts';
@@ -194,25 +197,6 @@ const GETS: readonly Route[] = [
   })),
   // the viewer's chat-app channels (others' app and state for an admin); channels.ts scopes each
   route('GET', '/api/channels', 'page.channels', (v) => channelsPage(v)),
-  route('GET', '/api/manage', 'page.manage', (v) => manage(v)),
-  route('GET', '/api/manage/jobs/([A-Za-z0-9-]+)/log', 'page.manage', async (v, m) =>
-    v.hub.host.call(() => v.hub.host.api.jobLog({ id: m[0] ?? '' })),
-  ),
-  route('GET', '/api/host/schedules', 'page.manage', (v) => v.hub.host.call(() => v.hub.host.api.schedules({}))),
-  route('GET', '/api/services', 'page.services', (v) => services(v)),
-  route('GET', '/api/logs', 'page.services', async (v, _m, q) => {
-    const name = str(q['name']);
-    const known = (await v.hub.host.snapshot()).containers.items.some((r) => r.name === name);
-    if (!known) return { text: '', at: 0 };
-    return v.hub.host.call(() => v.hub.host.api.logs({ container: name }));
-  }),
-  route('GET', '/api/configs', 'page.config', (v) => configs(v)),
-  route('GET', '/api/config', 'page.config', async (v, _m, q) => {
-    const found = await config(v, str(q['id']));
-    if (!found) throw new NotFound();
-    return found;
-  }),
-  route('GET', '/api/storage', 'page.storage', (v) => storage(v)),
   route('GET', '/api/cleanup', 'page.cleanup', (v) => cleanup(v)),
 ];
 
@@ -379,36 +363,7 @@ const POSTS: readonly Route[] = [
     'page.channels',
     (v, m, b) => channelAct(v, m[0] ?? '', m[1] ?? '', b),
   ),
-  route('POST', '/api/manage/(add|resize|remove)', 'page.manage', (v, m, b) =>
-    actions.manage(v.hub, v.ctx, m[0] ?? '', b),
-  ),
-  route('POST', '/api/manage/disks', 'page.manage', (v, _m, b) => actions.diskSizes(v.hub, v.ctx, b)),
-  route('POST', '/api/manage/address', 'page.manage', (v, _m, b) => actions.shortHost(v.hub, v.ctx, b)),
-  route('POST', '/api/host/jobs/(retry|dismiss)', 'page.manage', async (v, m, b) => {
-    const ref = { queue: str(b['queue']), id: str(b['id']) };
-    await v.hub.host.call(() => (m[0] === 'retry' ? v.hub.host.api.retry(ref) : v.hub.host.api.dismiss(ref)));
-    return m[0] === 'retry' ? 'Trying it again.' : 'Dismissed.';
-  }),
-  route('POST', '/api/host/schedules/run', 'page.manage', async (v, _m, b) => {
-    const name = str(b['name']);
-    if (!['janitor', 'backup', 'update', 'deps-upgrade'].includes(name)) throw new Refusal('Unknown schedule.');
-    await v.hub.host.call(() => v.hub.host.api.runNow({ name: name as 'janitor' }));
-    return 'Started; it shows below.';
-  }),
-  route('POST', '/api/services/(restart|logs)', 'page.services', (v, m, b) =>
-    actions.service(v.hub, v.ctx, m[0] ?? '', b),
-  ),
-  route('POST', '/api/config/deploy', 'page.config', (v, _m, b) => actions.configDeploy(v.hub, v.ctx, b)),
-  route('POST', '/api/storage/(rescan|cleanup)', ['page.storage', 'storage.manage'], (v, m) =>
-    actions.storage(v.hub, m[0] ?? ''),
-  ),
   route('POST', '/api/cleanup/(run|preview)', 'page.cleanup', (v, m) => actions.cleanup(v.hub, m[0] ?? '')),
-  route('POST', '/api/storage/convert/([a-z0-9-]+)/retry', ['page.storage', 'storage.manage'], (v, m) =>
-    actions.convertRetry(v.hub, v.ctx, m[0] ?? ''),
-  ),
-  route('POST', '/api/storage/disk/([a-z0-9-]+)/(peek|delete|archive)', ['page.storage', 'storage.manage'], (v, m) =>
-    actions.diskImage(v.hub, v.ctx, m[0] ?? '', (m[1] ?? 'peek') as 'peek'),
-  ),
 ];
 
 // Every route, each feature's own beside the ones not moved into a feature yet.
@@ -417,6 +372,9 @@ const ROUTES: readonly Route[] = [
   ...AGENTS_ROUTES,
   ...INBOX_ROUTES,
   ...JOBS_ROUTES,
+  ...DEPLOYS_ROUTES,
+  ...STACKS_ROUTES,
+  ...STORAGE_ROUTES,
   ...SECRETS_ROUTES,
   ...PUSH_ROUTES,
   ...DISPLAY_ROUTES,
