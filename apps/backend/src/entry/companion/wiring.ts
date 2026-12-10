@@ -7,7 +7,7 @@ import { cases, errands, inbox, loadSlackMirror, mirror } from '@/features/cases
 import { GithubService } from '@/features/github/index.ts';
 import { gate, notices, outbox, useOutboxHost } from '@/features/outbox/index.ts';
 import { drafts, polls, posts } from '@/features/posts/index.ts';
-import { startReviews } from '@/features/reviews/index.ts';
+import { ReviewsBoxService, startReviews } from '@/features/reviews/index.ts';
 import { watchChat as watches } from '@/features/watches/index.ts';
 import { useCompanionConfig } from '@/core/companion-config.ts';
 import {
@@ -26,6 +26,7 @@ import { useService } from '@/core/companion-runtime.ts';
 export function useReviews(): void {
   startReviews({
     config,
+    box: Effect.runSync(Effect.service(ReviewsBoxService).pipe(Effect.provide(ReviewsBoxService.layer))).plain,
     jobs,
     later,
     machine,

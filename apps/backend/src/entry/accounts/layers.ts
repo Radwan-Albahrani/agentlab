@@ -23,7 +23,7 @@ import { PairingController } from '@/features/pairing/index.ts';
 import { SignInsController, SignInsService } from '@/features/sign-ins/index.ts';
 import { MentionHost, MentionsService, type MentionHostApi } from '@/features/mentions/index.ts';
 import { ModelsController, ModelsFiles, ModelsNotes, ModelsService } from '@/features/models/index.ts';
-import { ReviewsService, RunReviews } from '@/features/reviews/index.ts';
+import { ReviewsService, ReviewsRunService } from '@/features/reviews/index.ts';
 import { liveLayer, runStagesLayer, RunsService, type PipelineDeps } from '@/features/runs/index.ts';
 import { WaitsController, WaitsJobs, WaitsService } from '@/features/waits/index.ts';
 import { WatchesController, WatchesService, WatchHost, type WatchDeps } from '@/features/watches/index.ts';
@@ -49,7 +49,7 @@ export interface Features {
   models: ModelsShape;
   modelsController: Context.Service.Shape<typeof ModelsController>;
   reviews: Context.Service.Shape<typeof ReviewsService>;
-  runReviews: Context.Service.Shape<typeof RunReviews>;
+  runReviews: Context.Service.Shape<typeof ReviewsRunService>;
 }
 
 // What the models feature reads and writes, and how the agent's notes are rewritten; none: it touches no file.
@@ -80,7 +80,7 @@ export function featuresLayer(db: Db, agentQueue: Queue, t3: T3Client, models: M
     WaitsController.layer,
     WaitsJobs.layer,
     ReviewsService.layer,
-    RunReviews.layer.pipe(Layer.provide(runStagesLayer)),
+    ReviewsRunService.layer.pipe(Layer.provide(runStagesLayer)),
     modelsLayer,
   ).pipe(
     Layer.provide(
@@ -99,7 +99,7 @@ export function featuresOf(db: Db, agentQueue: Queue, t3: T3Client, models?: Mod
       models: yield* ModelsService,
       modelsController: yield* ModelsController,
       reviews: yield* ReviewsService,
-      runReviews: yield* RunReviews,
+      runReviews: yield* ReviewsRunService,
     };
   });
   return Effect.runSync(services.pipe(Effect.provide(featuresLayer(db, agentQueue, t3, models))));

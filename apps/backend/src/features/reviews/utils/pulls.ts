@@ -1,8 +1,8 @@
 // Pull requests via the App: the open list, a review's starting facts, and publishing the result.
-import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import type { Ci, GithubUser, OpenPull } from '@agentlab/platform/companion';
 import { GitHubError, type GitHub } from '@/features/github/index.ts';
+import { boxes } from './host.ts';
 import type { Inline } from './report.ts';
 
 const LIST = `query($q: String!) { search(query: $q, type: ISSUE, first: 100) { nodes { ... on PullRequest {
@@ -456,7 +456,7 @@ export async function uploadImages(
   const head = await evidenceHead(app, evidence, inst);
   const tree: Entry[] = [];
   for (const p of paths) {
-    const content = readFileSync(p).toString('base64');
+    const content = boxes.base64(p);
     const blob = await app.call<Sha>('POST', `/repos/${evidence}/git/blobs`, { content, encoding: 'base64' }, on);
     tree.push({ path: `${folder}/${basename(p)}`, mode: '100644', type: 'blob', sha: blob.sha });
   }

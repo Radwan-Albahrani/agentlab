@@ -4,6 +4,7 @@
 // module when it is used, so a module's spy or reload is seen at once.
 import type { GithubStatus } from '@agentlab/platform/companion';
 import type * as Config from '@/entry/companion/config.ts';
+import type { BoxPlain } from '../box.service.ts';
 import type { GitHub } from '@/features/github/index.ts';
 import type { notices as Notices } from '@/features/outbox/index.ts';
 import type {
@@ -17,6 +18,7 @@ import type {
 
 export interface Companion {
   readonly config: typeof Config;
+  readonly box: BoxPlain; // the files of a review outbox
   readonly jobs: typeof Jobs;
   readonly later: typeof Later;
   readonly machine: typeof Machine;
@@ -55,6 +57,7 @@ function lazy<T extends object>(get: () => T): T {
 }
 
 export const config = lazy(() => use().config);
+export const boxes = lazy(() => use().box);
 export const jobs = lazy(() => use().jobs);
 export const later = (...args: Parameters<typeof Later.later>): void => {
   use().later.later(...args);

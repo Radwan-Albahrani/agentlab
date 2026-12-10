@@ -1,8 +1,8 @@
-// A hand-over whose run is over since is withdrawn, the others stay: RunReviews with the runs' answer stood in by RunStages.
+// A hand-over whose run is over since is withdrawn, the others stay: ReviewsRunService with the runs' answer stood in by RunStages.
 import { afterEach, expect, test } from 'bun:test';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import { handovers } from '#tests/support/accounts/tables.ts';
-import { RunReviews, RunStages } from '#backend/src/features/reviews/index.ts';
+import { ReviewsRunService, RunStages } from '#backend/src/features/reviews/index.ts';
 import { Database, MIGRATIONS, openDatabase } from '#backend/src/core/database.ts';
 
 const closers: (() => void)[] = [];
@@ -14,7 +14,7 @@ function handedOver(over: ReadonlySet<string>) {
   const { db, close } = openDatabase(':memory:', MIGRATIONS.accounts);
   closers.push(close);
   const stages = Layer.succeed(RunStages, { over: (runId) => Effect.succeed(over.has(runId)) });
-  const layer = RunReviews.layer.pipe(Layer.provide(stages), Layer.provide(Layer.succeed(Database, db)));
+  const layer = ReviewsRunService.layer.pipe(Layer.provide(stages), Layer.provide(Layer.succeed(Database, db)));
   const runtime = ManagedRuntime.make(layer);
   closers.push(() => void runtime.dispose());
   const add = (id: string, runId: string, state: 'open' | 'taken' | 'done') =>
@@ -27,7 +27,7 @@ test('the hand-overs of a run that is over are withdrawn, those of a run going o
   add('a', 'ended', 'open');
   add('b', 'ended', 'taken');
   add('c', 'going', 'open');
-  await runtime.runPromise(Effect.flatMap(Effect.service(RunReviews), (r) => r.withdrawStranded(2000)));
+  await runtime.runPromise(Effect.flatMap(Effect.service(ReviewsRunService), (r) => r.withdrawStranded(2000)));
   const states = Object.fromEntries(
     db
       .select()
@@ -41,6 +41,6 @@ test('the hand-overs of a run that is over are withdrawn, those of a run going o
 test('an answered hand-over is left as it is', async () => {
   const { db, runtime, add } = handedOver(new Set(['ended']));
   add('d', 'ended', 'done');
-  await runtime.runPromise(Effect.flatMap(Effect.service(RunReviews), (r) => r.withdrawStranded(2000)));
+  await runtime.runPromise(Effect.flatMap(Effect.service(ReviewsRunService), (r) => r.withdrawStranded(2000)));
   expect(db.select().from(handovers).get()?.state).toBe('done');
 });

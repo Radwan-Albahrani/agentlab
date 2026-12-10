@@ -5,6 +5,6 @@ import { loadsNothing } from '#tests/backend/support/hub-safe.ts';
 
 test('loading the reviews opens nothing of a companion', async () => {
   expect(
-    await loadsNothing('reviews', 'Object.keys(f.pulls).includes("review") + " " + typeof f.PullsService'),
+    await loadsNothing('reviews', 'Object.keys(f.pulls).includes("review") + " " + typeof f.ReviewsPullsService'),
   ).toContain('true function');
 });

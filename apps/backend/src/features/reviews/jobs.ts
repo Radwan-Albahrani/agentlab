@@ -3,6 +3,7 @@
 // Docket card's pull request handed over by the agent (`handover`). The handlers that run them are in utils/.
 import { prUrl } from '@agentlab/core/pull-rules';
 import { defineJob } from '@agentlab/platform/queue';
+import { Context, Effect, Layer } from 'effect';
 import { z } from 'zod';
 import { Origin } from './utils/shapes.ts';
 import { taskChat } from './utils/host.ts';
@@ -52,3 +53,13 @@ export const handoverJob = defineJob({
   title: (d) => `Review ${d.repo}#${d.number} for Docket`,
   link: (d) => ({ label: `${d.repo}#${d.number}`, href: prUrl(d) }),
 });
+
+// The jobs the reviews queue and run.
+export class ReviewsJobs extends Context.Service<
+  ReviewsJobs,
+  { readonly defs: readonly [typeof reviewJob, typeof batchJob, typeof handoverJob] }
+>()('agentlab/reviews/ReviewsJobs', {
+  make: Effect.succeed({ defs: [reviewJob, batchJob, handoverJob] as const }),
+}) {
+  static readonly layer = Layer.effect(this, this.make);
+}

@@ -21,7 +21,7 @@ import {
 } from '@/features/tasks/index.ts';
 import { mirror } from '@/features/cases/index.ts';
 import { PostsService, polls } from '@/features/posts/index.ts';
-import { PullsService, reviewing as reviews } from '@/features/reviews/index.ts';
+import { ReviewsPullsService, reviewing as reviews } from '@/features/reviews/index.ts';
 import { useService } from '@/core/companion-runtime.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 
@@ -162,7 +162,7 @@ async function publish(): Promise<void> {
     useService(TasksService, (r) => r.decisions(decisionRows));
     lastDecisions = decided;
   }
-  useService(PullsService, (s) => s.replace(pulls));
+  useService(ReviewsPullsService, (s) => s.replace(pulls));
 }
 
 async function heartbeat(): Promise<void> {
