@@ -11,6 +11,7 @@ import { beforeEach, expect, spyOn, test } from 'bun:test';
 import { CompanionStore } from '@agentlab/platform/companion';
 import { eq } from 'drizzle-orm';
 import * as cases from '#backend/src/features/cases/utils/cases.ts';
+import * as asks from '#backend/src/entry/companion/asks.ts';
 import * as config from '#backend/src/entry/companion/config.ts';
 import { COMP } from '#backend/src/entry/companion/config.ts';
 import { STEPS, backupDir, migrate } from '#backend/src/core/migrate/companion.ts';
@@ -99,7 +100,8 @@ test('the first start carries everything in flight into jobs, once, and the comp
     const ids = jobs.inlineRuns().map((r) => r.id);
     expect(ids).toContain('review-example-app-12-python');
     expect(ids).toContain('deliver-C_TECH-300.1-1');
-    expect(ids).toContain('python-1764699000');
+    expect(ids).toContain(asks.jobId('python-1764699000'));
+    expect(ids).toContain('ask-python-1764699000');
     expect(asked).toEqual(['send it now']); // the owner's message to the case, after the colleague's turn
     expect(state.state.tasks['D_OWNER:50.1']?.queue ?? []).toEqual([]);
     expect('review_queue' in COMP.storeAll()).toBe(false);
@@ -111,6 +113,9 @@ test('the first start carries everything in flight into jobs, once, and the comp
     }
     const before = jobs.inlineRuns().length;
     expect(await migrate(STEPS)).toEqual([]); // the next start: nothing again
+    expect(jobs.inlineRuns()).toHaveLength(before);
+    await asks.take('python-1764699000', { type: 'pulls' }); // a resend of the migrated ask is taken once
+    await settled();
     expect(jobs.inlineRuns()).toHaveLength(before);
     const kept = COMP.storeAll();
     expect(kept['tg:meta']).toEqual({ offset: 7 });
