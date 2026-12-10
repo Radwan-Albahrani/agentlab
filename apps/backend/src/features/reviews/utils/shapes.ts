@@ -87,6 +87,7 @@ export const ReviewEntry = z.strictObject({
   state: ReviewStateZ.optional(),
   asked: Spot.optional(),
   for: z.array(Asker).optional(),
+  by_owner: z.boolean().optional(), // the owner asked for it or approved it: the Reviews switch never turns it down
   task: z.string().optional(),
   rereview: z.string().optional(),
   began: z.number().optional(),

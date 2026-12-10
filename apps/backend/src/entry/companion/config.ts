@@ -158,10 +158,10 @@ export const SCHEMA: Field[] = [
   },
   {
     key: 'reviews',
-    label: 'Reviews',
+    label: 'Reviews for others',
     type: 'bool',
     default: true,
-    help: `Off: ${NAME} starts no review for anyone and answers that reviews are turned off. Reviews already running finish.`,
+    help: `Off: ${NAME} turns down review requests from other people and answers that reviews are turned off. You can still start reviews yourself, and reviews already running finish.`,
     group: 'reviews',
   },
   {
@@ -469,7 +469,7 @@ export function evidenceRepo(): string {
   return text('qa_evidence_repo');
 }
 
-// The Reviews switch (hub setting, applies live): off, no review is started.
+// The Reviews switch (hub setting, applies live): off, a review someone else asks for is turned down; the owner's own run.
 export function reviewsOn(): boolean {
   return setting('reviews') !== false;
 }

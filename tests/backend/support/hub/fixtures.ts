@@ -643,10 +643,10 @@ function companion(root: string): void {
     { key: 'access', label: 'People', type: 'people', when: { mode: ['review'] }, default: [], group: 'who' },
     {
       key: 'reviews',
-      label: 'Reviews',
+      label: 'Reviews for others',
       type: 'bool',
       default: true,
-      help: 'Off: Scout starts no review for anyone and answers that reviews are turned off. Reviews already running finish.',
+      help: 'Off: Scout turns down review requests from other people and answers that reviews are turned off. You can still start reviews yourself, and reviews already running finish.',
       group: 'reviews',
     },
     {

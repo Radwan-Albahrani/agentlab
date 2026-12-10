@@ -10,7 +10,7 @@ import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
 import { GitHubError } from '@/features/github/index.ts';
 import type { Review, ReviewEntry } from './shapes.ts';
 import { REVIEW } from '@/features/reviews/review.machine.ts';
-import { askers, batch, threadOf } from './batch.ts';
+import { askers, barredEntry, batch, threadOf } from './batch.ts';
 import { show } from './card.ts';
 import { config, key, log, machine, newTask, prompts, reviewOf, save, state, tasks, COMP } from './host.ts';
 import { app, latest, now, OFF } from './lookup.ts';
@@ -95,7 +95,7 @@ export async function openChat(item: Queued, e: ReviewEntry, requestId: string):
   const inProject = whereTo.by === 'repo';
   const agentBox = prompts.outbox(folder);
   const plan = await size(f);
-  if (!config.reviewsOn()) throw new ReviewsOffError();
+  if (barredEntry(e)) throw new ReviewsOffError();
   const message = brief.lead(f, {
     owner: chat.name(config.owner()),
     box: agentBox,

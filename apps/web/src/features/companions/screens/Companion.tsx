@@ -130,7 +130,7 @@ function StateLine({ d, restarting }: { d: Data; restarting: 'restarting' | 'dow
       ? d.seen
         ? `last seen ${ago(d.seen, now)}`
         : ''
-      : `${working} working${d.needsYou ? ` · ${d.needsYou} ${d.needsYou === 1 ? 'needs' : 'need'} you` : ''}${d.mine && reviewsOff(d) ? ' · Reviews off' : ''}`;
+      : `${working} working${d.needsYou ? ` · ${d.needsYou} ${d.needsYou === 1 ? 'needs' : 'need'} you` : ''}${d.mine && reviewsOff(d) ? ' · Reviews for others off' : ''}`;
   return (
     <>
       <Status tone={tone} live={d.state === 'live'}>
@@ -141,7 +141,7 @@ function StateLine({ d, restarting }: { d: Data; restarting: 'restarting' | 'dow
   );
 }
 
-/** The Reviews switch, saved at once: off, it starts no review for anyone and says reviews are turned off. */
+/** The Reviews switch, saved at once: off, it turns down reviews other people ask for; the owner can still start their own. */
 function ReviewsSwitch({ d }: { d: Data }) {
   const act = useAct();
   const field = reviewsField(d);
@@ -152,8 +152,8 @@ function ReviewsSwitch({ d }: { d: Data }) {
   return (
     <Group header="Reviews" footer={field.help}>
       <SwitchRow
-        title="Reviews"
-        detail={on ? 'Taking review requests' : 'Off: reviews are turned off right now'}
+        title="Reviews for others"
+        detail={on ? 'Taking review requests' : 'Off for others, not for you'}
         checked={on}
         onCheckedChange={(next) => {
           setAsked({ was: saved, on: next });
