@@ -4,17 +4,11 @@ import { hostname } from 'node:os';
 import type { Cluster } from '@/core/config.ts';
 import { Needs } from '@/core/errors.ts';
 import { Util, type UtilApi } from '@/core/util.ts';
-import { calling, type Fails } from '@/core/utils/calling.ts';
+import type { Fails } from '@/core/utils/calling.ts';
+import { DoctorProbeService, type DoctorProbe } from '@/features/doctor/index.ts';
+import { neededPermissions, PERMISSIONS } from '@/features/network/index.ts';
+import { known, SecretsService, type Secrets } from '@/features/secrets/index.ts';
 import { tailnetOf, type Asker, type Facts } from './utils/setup.ts';
-
-// The code that is not on Effect yet, which setup calls (a test hands its own).
-export interface SetupConfigLegacy {
-  tailscaleCli: () => string | null;
-  isWsl: () => boolean;
-  neededPermissions: (cfg: Cluster) => string[]; // what the Cloudflare API token needs, one line each
-  known: (cfg: Cluster) => Map<string, [string, string]>; // secret name -> [what it is, where it is kept]
-  setSecret: (cfg: Cluster, name: string) => unknown;
-}
 
 export interface SetupConfig {
   // the machine's name, its tailnet name, whether it has KVM and whether it is WSL
@@ -29,10 +23,10 @@ export interface SetupConfig {
 export class SetupConfigService extends Context.Service<SetupConfigService, SetupConfig>()(
   'agentlab/setup/SetupConfigService',
 ) {
-  static make(util: UtilApi, outside: SetupConfigLegacy): SetupConfig {
+  static make(util: UtilApi, probe: DoctorProbe, secrets: Secrets): SetupConfig {
     const tailnetName = (): Effect.Effect<string, Fails> =>
       Effect.gen(function* naming() {
-        const cli = outside.tailscaleCli();
+        const cli = yield* probe.tailscaleCli;
         if (!cli) return '';
         const [rc, out] = yield* util.run([cli, 'status', '--json'], { check: false });
         if (rc) return '';
@@ -46,14 +40,16 @@ export class SetupConfigService extends Context.Service<SetupConfigService, Setu
           out.push([
             'cloudflare-api',
             'a Cloudflare API token (My Profile → API Tokens → Create Token → Custom) with ' +
-              outside.neededPermissions(cfg).join('; '),
+              neededPermissions(cfg)
+                .map((key) => PERMISSIONS[key])
+                .join('; '),
           ]);
         }
         if (cfg.auth.mode === 'tinyauth') {
           const why = `a Google OAuth client (redirect https://${cfg.tinyauth.domain}/api/oauth/callback/google)`;
           out.push(['tinyauth-google-id', `the client id of ${why}`], ['tinyauth-google-secret', 'its client secret']);
         }
-        const files = outside.known(cfg);
+        const files = known(cfg);
         const missing: [string, string][] = [];
         for (const [name, why] of out) if (!(yield* util.isFile(files.get(name)?.[1] ?? ''))) missing.push([name, why]);
         return missing;
@@ -66,7 +62,7 @@ export class SetupConfigService extends Context.Service<SetupConfigService, Setu
             name: (hostname().split('.')[0] ?? '').toLowerCase(),
             tailnet: yield* tailnetName(),
             kvm: yield* util.exists('/dev/kvm'),
-            wsl: outside.isWsl(),
+            wsl: yield* probe.isWsl,
           };
         }),
       writeConfig: (path, text, asker, force) =>
@@ -100,18 +96,19 @@ export class SetupConfigService extends Context.Service<SetupConfigService, Setu
               );
             }
             yield* util.say(`agentlab needs ${why}.`);
-            yield* calling(() => outside.setSecret(cfg, name));
+            yield* secrets.setSecret(cfg, name);
           }
         }),
     };
   }
 
-  // Given the legacy code by the setup command (doctor and safeguards import setup, so this file cannot import them).
-  static layer = (outside: SetupConfigLegacy): Layer.Layer<SetupConfigService, never, Util> =>
-    Layer.effect(
-      SetupConfigService,
-      Effect.gen(function* made() {
-        return SetupConfigService.of(SetupConfigService.make(yield* Util, outside));
-      }),
-    );
+  // The doctor imports this feature's index, so the index leaves this service out: the setup command imports it by path.
+  static layer: Layer.Layer<SetupConfigService, never, Util | DoctorProbeService | SecretsService> = Layer.effect(
+    SetupConfigService,
+    Effect.gen(function* made() {
+      return SetupConfigService.of(
+        SetupConfigService.make(yield* Util, yield* DoctorProbeService, yield* SecretsService),
+      );
+    }),
+  );
 }

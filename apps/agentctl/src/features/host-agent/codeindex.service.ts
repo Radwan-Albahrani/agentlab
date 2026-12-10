@@ -8,7 +8,7 @@ import { readdirSync, readlinkSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Cluster } from '@/core/config.ts';
 import { Util, type Failed, type Plan, type TimeoutExpired, type UtilApi } from '@/core/util.ts';
-import { codeIndexVersion, names, StacksPinsService, type StacksPins } from '@/features/stacks/index.ts';
+import { pins as pinned, StacksPinsService, type StacksPins } from '@/features/stacks/index.ts';
 import { HostAgentEnvironmentService, type HostAgentEnvironment } from './environment.service.ts';
 import { HostAgentProbeService, type HostAgentProbe } from './probe.service.ts';
 import { codeIndexDir, codeIndexLink, oldCodeIndex } from './utils/hostagent.ts';
@@ -31,11 +31,11 @@ export class HostAgentCodeIndexService extends Context.Service<HostAgentCodeInde
     const { host } = probe;
     const ensure = (cfg: Cluster, plan: Plan): Effect.Effect<void, Failure> =>
       Effect.gen(function* indexing() {
-        const version = codeIndexVersion(yield* pins.builds(cfg));
+        const version = pinned.codeIndexVersion(yield* pins.builds(cfg));
         const dir = codeIndexDir(cfg, version);
         const bin = `${dir}/codebase-memory-mcp`;
         const link = codeIndexLink(cfg);
-        if (!names(yield* host.codeIndexVersion(bin), version)) {
+        if (!pinned.names(yield* host.codeIndexVersion(bin), version)) {
           const again = (yield* util.exists(bin)) ? ' again (it did not run as that version)' : '';
           const why = yield* plan.change(
             `install codebase-memory-mcp ${version} for the host agent's code index${again}`,
@@ -48,7 +48,7 @@ export class HostAgentCodeIndexService extends Context.Service<HostAgentCodeInde
             );
             return;
           }
-          if (!plan.dry && !names(yield* host.codeIndexVersion(bin), version)) {
+          if (!plan.dry && !pinned.names(yield* host.codeIndexVersion(bin), version)) {
             yield* util.warn(
               `the host agent's code index waits: codebase-memory-mcp ${version} installed but does not run as that version`,
             );

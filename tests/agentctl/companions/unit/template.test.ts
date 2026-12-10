@@ -1,5 +1,5 @@
 // Ported from cli/tests/test_template.py: merging the companion template into an agent's checkout.
-import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import { Effect, Exit } from 'effect';
 import {
   cpSync,
@@ -547,11 +547,12 @@ describe('Reachable', () => {
   });
 
   test('the update runs git in the view, as the checkout owner', async () => {
-    const co = `${tmp}/co`;
+    const cfg = resolve(undefined, { cluster__data: tmp });
+    for (const a of cfg.agents) a.path = tmp; // the checkout is below its agent's folder
+    const co = render.companionCheckout(cfg, companion('digest'));
     const view = `${tmp}/view`;
     for (const p of [co, view]) mkdirSync(`${p}/.git`, { recursive: true });
     const seen: [string, number][] = [];
-    spyOn(render, 'companionCheckout').mockReturnValue(co);
     const gits: string[][] = [];
     const { template } = fake(true, {
       run: { inside: () => Effect.succeed(null) },
@@ -568,8 +569,6 @@ describe('Reachable', () => {
         },
       },
     });
-    const cfg = resolve(undefined, { cluster__data: tmp });
-    for (const a of cfg.agents) a.path = tmp; // the checkout is below its agent's folder
     expect((await failing(template.updateOne(cfg, companion('digest')))).message).toContain('stop here');
     expect(seen).toEqual([[co, lstatSync(co).uid]]);
     expect(gits.length).toBeGreaterThan(0);

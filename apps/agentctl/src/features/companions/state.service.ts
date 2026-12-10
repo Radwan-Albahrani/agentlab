@@ -5,14 +5,9 @@ import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Cluster, CompanionCfg } from '@/core/config.ts';
 import { isObject, Util, type Json, type UtilApi } from '@/core/util.ts';
-import { withAgentFolder } from '@/features/agents/index.ts';
+import { AgentsFolderService, type AgentsFolder } from '@/features/agents/index.ts';
 import { render } from '@/features/stacks/index.ts';
 import { oldStatePath, statePath, summaryOf, type Result } from './utils/template.ts';
-
-// The code that is not on Effect yet, which the records read through (a test hands its own).
-export interface CompanionsStateLegacy {
-  withAgentFolder: typeof withAgentFolder;
-}
 
 export interface CompanionsState {
   // every companion's last template update, as the state file has it
@@ -30,7 +25,7 @@ export interface CompanionsState {
 export class CompanionsStateService extends Context.Service<CompanionsStateService, CompanionsState>()(
   'agentlab/companions/CompanionsStateService',
 ) {
-  static make(util: UtilApi, outside: CompanionsStateLegacy): CompanionsState {
+  static make(util: UtilApi, folders: AgentsFolder): CompanionsState {
     const records = (cfg: Cluster): Effect.Effect<Json> => util.loadObject(statePath(cfg));
 
     return {
@@ -47,38 +42,29 @@ export class CompanionsStateService extends Context.Service<CompanionsStateServi
           const companions = join(cfg.data, 'companions');
           for (const comp of cfg.companions) {
             if (!(yield* util.isDir(join(companions, comp.name)))) continue;
-            yield* Effect.sync(() => {
-              try {
-                outside.withAgentFolder(companions, comp.name, false, (f) => {
-                  f.remove('template.json');
-                });
-              } catch {
-                // its folder went away or is not a plain folder: nothing of ours to remove
-              }
-            });
+            // its folder went away or is not a plain folder: nothing of ours to remove
+            yield* folders
+              .within(companions, comp.name, false, (f) => f.remove('template.json'))
+              .pipe(Effect.catchDefect(() => Effect.void));
           }
         }),
       save: (cfg, results) => util.writeJson(statePath(cfg), results, 2),
       summary: (cfg) => Effect.map(records(cfg), summaryOf),
       status: (cfg, comp) =>
-        Effect.sync(() => {
+        Effect.gen(function* reading() {
           const agent = render.agentOf(cfg, comp);
-          try {
-            const got = outside.withAgentFolder(`${agent.path}/workspace`, `.companion/${comp.name}`, false, (f) =>
-              f.readJson('status.json'),
-            );
-            return isObject(got) ? got : null;
-          } catch {
-            return null;
-          }
+          const got = yield* folders
+            .within(`${agent.path}/workspace`, `.companion/${comp.name}`, false, (f) => f.readJson('status.json'))
+            .pipe(Effect.catchDefect(() => Effect.succeed(null)));
+          return isObject(got) ? got : null;
         }),
     };
   }
 
-  static layer: Layer.Layer<CompanionsStateService, never, Util> = Layer.effect(
+  static layer: Layer.Layer<CompanionsStateService, never, Util | AgentsFolderService> = Layer.effect(
     CompanionsStateService,
     Effect.gen(function* made() {
-      return CompanionsStateService.of(CompanionsStateService.make(yield* Util, { withAgentFolder }));
+      return CompanionsStateService.of(CompanionsStateService.make(yield* Util, yield* AgentsFolderService));
     }),
   );
 }
