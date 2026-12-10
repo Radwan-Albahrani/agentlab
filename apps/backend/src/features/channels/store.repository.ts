@@ -4,14 +4,14 @@ import { Context, Effect, Layer } from 'effect';
 import { Database } from '@/core/database.ts';
 import { store } from './schema.ts';
 
-export class StoreRepository extends Context.Service<
-  StoreRepository,
+export class ChannelsStoreRepository extends Context.Service<
+  ChannelsStoreRepository,
   {
     readonly all: (channel: string) => Record<string, unknown>;
     readonly put: (channel: string, values: Readonly<Record<string, unknown>>) => void;
     readonly remove: (channel: string, keys: readonly string[]) => void;
   }
->()('agentlab/channels/StoreRepository', {
+>()('agentlab/channels/ChannelsStoreRepository', {
   make: Effect.gen(function* make() {
     const db = yield* Database;
     return {

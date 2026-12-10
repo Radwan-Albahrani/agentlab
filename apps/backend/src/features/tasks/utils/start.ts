@@ -6,8 +6,9 @@ import { stamp } from '@agentlab/platform/utils/time';
 import type { z } from 'zod';
 import { chat } from '@/features/channels/index.ts';
 import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
-import { turnId, turnJob, type Opening } from '@/features/tasks/jobs.ts';
 import { now } from './clock.ts';
+import { queued } from './queued.ts';
+import type { Opening } from './turn-data.ts';
 import { historyWith } from './history.ts';
 import { COMP, config, log, notices, polls } from './host.ts';
 import * as machine from './lifecycle.ts';
@@ -121,8 +122,9 @@ export async function start(
     };
   }
   save();
+  const { turn, turnId } = queued();
   await jobs.enqueue(
-    turnJob,
+    turn,
     {
       kind: 'start',
       task: k,

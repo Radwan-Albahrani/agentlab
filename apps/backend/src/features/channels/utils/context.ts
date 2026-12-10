@@ -8,7 +8,7 @@ import { secretsIn } from '@agentlab/platform/chat/secret';
 import { adapter as registered, qualify } from '@agentlab/core/chat-apps';
 import type { WhatsappLink } from '@agentlab/platform/companion';
 import { GOWA_PORT, gowaHost, triggersOf, type Attachment, type Channel, type Policy } from '@agentlab/core/channels';
-import type { ActorDeps } from '@/features/channels/actor.service.ts';
+import type { ActorDeps } from '@/features/channels/utils/channel-actor.ts';
 
 export const GUEST_HOLD = 8;
 
@@ -133,7 +133,7 @@ export function channelContext(
     name: sole?.name ?? (channel.label || channel.id),
     log: deps.log,
     secret,
-    files: deps.paths.spool, // a read names the companion's folder in it (actor.service.ts spoolFolder)
+    files: deps.paths.spool, // a read names the companion's folder in it (channel-actor.ts)
     agentFiles: deps.paths.spool,
     store: new DbStore(deps, channel.id),
     policy: channelPolicy(deps, current, secret, granted),

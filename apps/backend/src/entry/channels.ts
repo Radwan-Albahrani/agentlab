@@ -12,15 +12,15 @@ import { every } from '@agentlab/platform/io/time';
 import { connection, stopWorkers } from '@agentlab/platform/queue';
 import type { Worker } from 'bullmq';
 import {
-  clearStaging,
+  ChannelsConfigService,
   ChannelsController,
-  ChannelsRuntime,
+  ChannelsJobs,
+  ChannelsLayer,
+  ChannelsRuntimeService,
   ChannelsService,
-  ConfigService,
+  ChannelsSpoolService,
   HttpHooks,
   keyApprover,
-  QueueSink,
-  sendWorker,
   STAGING_KEPT_MS,
 } from '@/features/channels/index.ts';
 import { Database } from '@/core/database.ts';
@@ -39,16 +39,18 @@ const program = Effect.gen(function* channelsProgram() {
     username: SERVICE_QUEUE_USER,
     password: readFileSync(env.queueKey, 'utf8').trim(),
   });
-  const sink = new QueueSink(conn);
+  const jobs = yield* ChannelsJobs.make;
+  const sink = jobs.sink(conn);
   const workers: Worker[] = [];
   // copies left by sends and reads a crash or a stop cut short: all of them now, then any an hour old
   const spool = join(env.data, 'spool');
+  const staging = yield* ChannelsSpoolService.make;
   const cleared = (names: string[]): void => {
     if (names.length) log.info(`cleared ${names.length} staging copies left over`);
   };
-  cleared(clearStaging(spool, 0));
+  cleared(staging.clearStaging(spool, 0));
   const clearing = every(STAGING_KEPT_MS / 6, () => {
-    cleared(clearStaging(spool, STAGING_KEPT_MS));
+    cleared(staging.clearStaging(spool, STAGING_KEPT_MS));
   });
   // a companion's hooks know the service by that companion's own key
   const hookHeaders = (base: string): Record<string, string> => {
@@ -58,25 +60,25 @@ const program = Effect.gen(function* channelsProgram() {
     const key = companion ? readKeys(env.keys).companions.get(companion) : undefined;
     return key ? { authorization: `Bearer ${key}` } : {};
   };
-  const runtime = Layer.succeed(ChannelsRuntime, {
+  const runtime = ChannelsRuntimeService.layer({
     log,
     sink,
     approve: keyApprover(env.approvalKey, log),
     hooks: new HttpHooks(log, { headers: hookHeaders }),
     paths: { secrets: env.secrets, spool },
     worker: (actor, companion) => {
-      const w = sendWorker(actor.channel.id, companion, conn, async (job) => actor.sendQueued(companion, job.send));
+      const w = jobs.sendWorker(actor.channel.id, companion, conn, async (job) =>
+        actor.sendQueued(companion, job.send),
+      );
       workers.push(w);
       return w;
     },
   });
-  const layer = Layer.mergeAll(ChannelsService.layer, ChannelsController.layer, ConfigService.layer(env.config)).pipe(
-    Layer.provide(Layer.mergeAll(Database.layer(db), runtime)),
-  );
+  const layer = ChannelsLayer(env.config).pipe(Layer.provide(Layer.mergeAll(Database.layer(db), runtime)));
   const { service, controller, config } = yield* Effect.all({
     service: ChannelsService,
     controller: ChannelsController,
-    config: ConfigService,
+    config: ChannelsConfigService,
   }).pipe(Effect.provide(layer));
   yield* service.start();
   yield* config.check();

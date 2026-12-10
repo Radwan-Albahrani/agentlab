@@ -25,7 +25,7 @@ export class TasksService extends Context.Service<
     return { ...repo };
   }),
 }) {
-  static readonly layer = Layer.effect(TasksService, TasksService.make);
+  static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(TasksRepository.layer));
 }
 
-serve(() => TasksService.layer.pipe(Layer.provide(TasksRepository.layer)));
+serve(() => TasksService.layer);

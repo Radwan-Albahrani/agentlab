@@ -2,7 +2,6 @@
 // channels service: a Slack transport of the companion's own whose Web API clients send each call to the companion's
 // Slack channel there (contracts/channels SLACK_READS as queries, SLACK_WRITES as sends the floor checks). Nothing here
 // holds a token or opens a connection; what Slack answers comes back as Slack's own answer.
-import { copyFileSync, mkdirSync, rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { SlackTransport } from '@agentlab/platform/chat/slack/transport';
@@ -11,6 +10,7 @@ import { SLACK_READS, SLACK_WRITES, type Send } from '@agentlab/core/channels';
 import { App, type Receiver } from '@slack/bolt';
 import { WebClient, type FilesUploadV2Arguments } from '@slack/web-api';
 import type { ChannelLink } from '@agentlab/platform/chat/remote';
+import { copyFileTo, makeFolder, removeTree } from '@/core/files.ts';
 
 const BASE = 'http://channel.invalid/api/';
 type Read = (typeof SLACK_READS)[number];
@@ -101,20 +101,20 @@ class RemoteWebClient extends WebClient {
   override async filesUploadV2(options: FilesUploadV2Arguments): ReturnType<WebClient['filesUploadV2']> {
     const batch = join('out', randomUUID());
     const dir = join(this.o.spool, batch);
-    mkdirSync(dir, { recursive: true });
+    makeFolder(dir);
     try {
       const raw = options as unknown as Json;
       const uploads = (Array.isArray(raw['file_uploads']) ? raw['file_uploads'] : []) as Json[];
       const file_uploads = uploads.map((u, i) => {
         const name = `${i}-${basename(String(u['file']))}`;
-        copyFileSync(String(u['file']), join(dir, name));
+        copyFileTo(String(u['file']), join(dir, name));
         return { ...u, file: join(batch, name) };
       });
       const got = await call(this.o, 'files.uploadV2', { ...raw, file_uploads }, false);
       if (got['ok'] === false) throw new Error(String(got['error']));
       return got as unknown as Awaited<ReturnType<WebClient['filesUploadV2']>>;
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeTree(dir);
     }
   }
 }

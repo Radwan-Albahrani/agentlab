@@ -2,8 +2,8 @@
 // companions: the Docket service's view of what the agent keeps.
 import { and, eq, inArray } from 'drizzle-orm';
 import { Effect, Context, Layer } from 'effect';
+import { Database } from '@/core/database.ts';
 import { agents, companions } from './view.schema.ts';
-import { Docket } from '@/entry/docket/base.ts';
 
 export type AgentRow = typeof agents.$inferSelect;
 export type CompanionRow = typeof companions.$inferSelect;
@@ -17,29 +17,32 @@ export interface CompanionViewStore {
   companionsOf(agents: string[]): CompanionRow[];
 }
 
-export class CompanionViewRepository extends Context.Service<CompanionViewRepository, CompanionViewStore>()(
-  'agentlab/companions/CompanionViewRepository',
+export class CompanionsViewRepository extends Context.Service<CompanionsViewRepository, CompanionViewStore>()(
+  'agentlab/companions/CompanionsViewRepository',
+  {
+    make: Effect.gen(function* make() {
+      const db = yield* Database;
+      return {
+        replace: (agent, list) => {
+          db.transaction((tx) => {
+            tx.insert(agents).values(agent).onConflictDoUpdate({ target: agents.id, set: agent }).run();
+            tx.delete(companions).where(eq(companions.agent, agent.id)).run();
+            for (const c of list) tx.insert(companions).values(c).onConflictDoNothing().run();
+          });
+        },
+        agent: (id) => db.select().from(agents).where(eq(agents.id, id)).get(),
+        agents: (ids) => (ids.length ? db.select().from(agents).where(inArray(agents.id, ids)).all() : []),
+        companion: (agent, handle) =>
+          db
+            .select()
+            .from(companions)
+            .where(and(eq(companions.agent, agent), eq(companions.handle, handle)))
+            .get(),
+        companionsOf: (ids) =>
+          ids.length ? db.select().from(companions).where(inArray(companions.agent, ids)).all() : [],
+      };
+    }),
+  },
 ) {
-  static readonly layer = Layer.effect(
-    CompanionViewRepository,
-    Effect.map(Docket, ({ db }) => ({
-      replace: (agent, list) => {
-        db.transaction((tx) => {
-          tx.insert(agents).values(agent).onConflictDoUpdate({ target: agents.id, set: agent }).run();
-          tx.delete(companions).where(eq(companions.agent, agent.id)).run();
-          for (const c of list) tx.insert(companions).values(c).onConflictDoNothing().run();
-        });
-      },
-      agent: (id) => db.select().from(agents).where(eq(agents.id, id)).get(),
-      agents: (ids) => (ids.length ? db.select().from(agents).where(inArray(agents.id, ids)).all() : []),
-      companion: (agent, handle) =>
-        db
-          .select()
-          .from(companions)
-          .where(and(eq(companions.agent, agent), eq(companions.handle, handle)))
-          .get(),
-      companionsOf: (ids) =>
-        ids.length ? db.select().from(companions).where(inArray(companions.agent, ids)).all() : [],
-    })),
-  );
+  static readonly layer = Layer.effect(this, this.make);
 }

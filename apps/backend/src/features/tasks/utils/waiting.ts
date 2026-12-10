@@ -1,11 +1,11 @@
 // Runs the waiting job, and carries over what the Python companion left waiting.
 import { handle } from '@agentlab/platform/queue';
-import { waitingId, waitingJob } from '@/features/tasks/jobs.ts';
 import { followUp } from './follow-up.ts';
 import { cases, isOwner } from './host.ts';
 import * as machine from './lifecycle.ts';
 import * as jobs from './runner.ts';
 import { save, state } from './state.ts';
+import { waitingId, waitingJob } from './turn-data.ts';
 
 jobs.register(
   handle(waitingJob, async ({ task: k, waiting }) => {

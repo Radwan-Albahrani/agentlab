@@ -1,9 +1,9 @@
 // What a channel's actor works out from a send, a connect error or the signing key, apart from the actor's own state.
-import { readFileSync } from 'node:fs';
 import type { Button, PostOptions } from '@agentlab/platform/chat';
 import { signApproval } from '@agentlab/platform/auth/approval';
 import type { FailReason, Send } from '@agentlab/core/channels';
 import type { Logger } from '@agentlab/platform/log';
+import { fileText } from '@/core/files.ts';
 import type { Runtime } from '@/features/channels/runtime.service.ts';
 import { errorText } from '@agentlab/platform/utils/text';
 
@@ -15,7 +15,7 @@ export function keyApprover(path: string, log: Logger): NonNullable<Runtime['app
   return (button) => {
     let pem: string;
     try {
-      pem = readFileSync(path, 'utf8');
+      pem = fileText(path);
     } catch (error) {
       log.error(`${NO_APPROVAL_KEY} (${path}: ${errorText(error)})`);
       return { unsigned: NO_APPROVAL_KEY };

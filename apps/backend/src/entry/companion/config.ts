@@ -16,7 +16,7 @@ import { Layer } from 'effect';
 import { z } from 'zod';
 import { chat } from '@/features/channels/index.ts';
 import { bridgeClient, projects } from '@/features/chats/index.ts';
-import { SettingsRepository, SettingsService } from '@/features/companions/index.ts';
+import { CompanionsSettingsRepository, CompanionsSettingsService } from '@/features/companions/index.ts';
 import { GithubSecrets, GithubService } from '@/features/github/index.ts';
 import { provide, serve, useService } from '@/core/companion-runtime.ts';
 
@@ -248,7 +248,9 @@ export const COMP = new CompanionStore({ name: ID, agent: AGENT, dir: DATA, sche
 const github = { appId: () => optionalSecret('github-app-id.txt'), appKey: () => optionalSecret('github-app-key.pem') };
 provide({ db: COMP.db, dir: DATA, files: FILES, schema: SCHEMA, github });
 serve((opts) =>
-  SettingsService.layer({ dir: opts.dir, schema: opts.schema }).pipe(Layer.provide(SettingsRepository.layer)),
+  CompanionsSettingsService.layer({ dir: opts.dir, schema: opts.schema }).pipe(
+    Layer.provide(CompanionsSettingsRepository.layer),
+  ),
 );
 serve((opts) => GithubService.layer.pipe(Layer.provide(Layer.succeed(GithubSecrets, opts.github))));
 export const log = logger(`companion-${ID}`);
@@ -257,12 +259,12 @@ projects.configure({ name: NAME, defaultProject: () => defaultProject() });
 
 // A setting's value as the settings rule reads it (else its default).
 export function setting(key: string): unknown {
-  return useService(SettingsService, (s) => s.value(key));
+  return useService(CompanionsSettingsService, (s) => s.value(key));
 }
 
 // The companion's own change of its settings (the owner's /allow in a chat, a group's new id).
 export function setSettings(values: Record<string, unknown>): void {
-  useService(SettingsService, (s) => s.set(values, 'companion'));
+  useService(CompanionsSettingsService, (s) => s.set(values, 'companion'));
 }
 
 function text(key: string): string {

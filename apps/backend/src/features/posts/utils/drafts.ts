@@ -1,8 +1,9 @@
 // Product-update drafts (product-updates/<id>/: update.md, images or a video, ready.json written last), previewed to
 // the owner.
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import { pause } from '@agentlab/platform/io/time';
 import { errorText } from '@agentlab/platform/utils/text';
+import { fileText, folderNames, mtimeNsOf, pathExists, statOf } from '@/core/files.ts';
 import { chat } from '@/features/channels/index.ts';
 import { COMP, config, log, owner, publishChannel } from '@/core/companion-config.ts';
 import { notices } from '@/features/outbox/index.ts';
@@ -30,7 +31,7 @@ function endsWith(name: string, exts: readonly string[]): boolean {
 
 function isFile(p: string): boolean {
   try {
-    return statSync(p).isFile();
+    return statOf(p).file;
   } catch {
     return false;
   }
@@ -39,19 +40,19 @@ function isFile(p: string): boolean {
 // A file's mtime as Python's os.path.getmtime reads it (seconds, from the nanoseconds), so a draft Python previewed
 // isn't previewed again.
 function mtimeOf(p: string): number {
-  const ns = statSync(p, { bigint: true }).mtimeNs;
+  const ns = mtimeNsOf(p);
   return Number(ns / 1_000_000_000n) + Number(ns % 1_000_000_000n) * 1e-9;
 }
 
 function readMeta(d: string): Json {
-  const meta: unknown = JSON.parse(readFileSync(join(d, 'ready.json'), 'utf8'));
+  const meta: unknown = JSON.parse(fileText(join(d, 'ready.json')));
   if (typeof meta !== 'object' || meta === null || Array.isArray(meta)) throw new Error('ready.json is not an object');
   return meta as Json;
 }
 
 // The draft folder `d`'s update.md without its image lines.
 export function textOf(d: string): string {
-  const text = readFileSync(join(d, 'update.md'), 'utf8');
+  const text = fileText(join(d, 'update.md'));
   return text
     .replace(IMAGE_REF, '')
     .replace(/\n{3,}/g, '\n\n')
@@ -60,7 +61,7 @@ export function textOf(d: string): string {
 
 // textOf(d), and the attachments: ready.json's "images" as given, else any videos then images.
 function files(d: string, meta: Json): [string, string[]] {
-  const names = readdirSync(d);
+  const names = folderNames(d);
   const videos = names.filter((f) => endsWith(f, VIDEOS)).sort();
   const listed = Array.isArray(meta['images']) ? (meta['images'] as unknown[]).map(String) : [];
   const imgs = listed.length ? listed : [...videos, ...names.filter((f) => endsWith(f, IMAGES)).sort()];
@@ -75,7 +76,7 @@ export function hasVideo(paths: Iterable<string>): boolean {
 // Why these can't be uploaded, or ''.
 function tooBig(paths: Iterable<string>): string {
   for (const p of paths) {
-    const mb = statSync(p).size / 2 ** 20;
+    const mb = statOf(p).size / 2 ** 20;
     if (mb > limits.maxMb) {
       return `${basename(p)} is ${mb.toFixed(0)} MB, over the ${limits.maxMb} MB upload cap. Make it smaller, then rewrite ready.json.`;
     }
@@ -109,7 +110,7 @@ async function findUpload(channel: string, since: number, tries = 5): Promise<st
   for (let i = 0; i < tries; i++) {
     const ts = await chat.findUpload(channel, since);
     if (ts) return ts;
-    if (i < tries - 1) await Bun.sleep(1000); // the message appears shortly after the upload returns
+    if (i < tries - 1) await pause(1000); // the message appears shortly after the upload returns
   }
   return null;
 }
@@ -170,8 +171,8 @@ function serial<T>(fn: () => Promise<T>): Promise<T> {
 // Preview every draft whose ready.json is new since its last preview.
 export function tick(): Promise<void> {
   return serial(async () => {
-    if (!existsSync(draftsFolder())) return;
-    for (const key of readdirSync(draftsFolder()).sort()) await preview(key);
+    if (!pathExists(draftsFolder())) return;
+    for (const key of folderNames(draftsFolder()).sort()) await preview(key);
   });
 }
 

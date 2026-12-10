@@ -9,8 +9,8 @@ export interface StoredSettings {
   version: number; // the newest change's; 0 before any
 }
 
-export class SettingsRepository extends Context.Service<
-  SettingsRepository,
+export class CompanionsSettingsRepository extends Context.Service<
+  CompanionsSettingsRepository,
   {
     readonly all: Effect.Effect<StoredSettings>;
     // writes these values and removes these keys as one new version; -> that version
@@ -20,48 +20,47 @@ export class SettingsRepository extends Context.Service<
       removed?: readonly string[],
     ) => Effect.Effect<number>;
   }
->()('agentlab/companions/SettingsRepository') {
-  static readonly layer = Layer.effect(
-    SettingsRepository,
-    Effect.gen(function* make() {
-      const db = yield* Database;
-      const newest = () =>
+>()('agentlab/companions/CompanionsSettingsRepository', {
+  make: Effect.gen(function* make() {
+    const db = yield* Database;
+    const newest = () =>
+      db
+        .select({ v: sql`coalesce(max(${settings.version}), 0)`.mapWith(Number) })
+        .from(settings)
+        .get()?.v ?? 0;
+
+    const all = Effect.sync((): StoredSettings => ({
+      values: Object.fromEntries(
         db
-          .select({ v: sql`coalesce(max(${settings.version}), 0)`.mapWith(Number) })
+          .select()
           .from(settings)
-          .get()?.v ?? 0;
+          .all()
+          .map((r) => [r.key, r.value]),
+      ),
+      version: newest(),
+    }));
 
-      const all = Effect.sync((): StoredSettings => ({
-        values: Object.fromEntries(
-          db
-            .select()
-            .from(settings)
-            .all()
-            .map((r) => [r.key, r.value]),
-        ),
-        version: newest(),
-      }));
+    const patch = (values: Readonly<Record<string, unknown>>, by: string, removed: readonly string[] = []) =>
+      Effect.sync(() =>
+        db.transaction((tx) => {
+          const version = newest() + 1;
+          const updatedMs = Date.now();
+          if (removed.length)
+            tx.delete(settings)
+              .where(inArray(settings.key, [...removed]))
+              .run();
+          for (const [key, value] of Object.entries(values)) {
+            tx.insert(settings)
+              .values({ key, value, version, updatedMs, by })
+              .onConflictDoUpdate({ target: settings.key, set: { value, version, updatedMs, by } })
+              .run();
+          }
+          return version;
+        }),
+      );
 
-      const patch = (values: Readonly<Record<string, unknown>>, by: string, removed: readonly string[] = []) =>
-        Effect.sync(() =>
-          db.transaction((tx) => {
-            const version = newest() + 1;
-            const updatedMs = Date.now();
-            if (removed.length)
-              tx.delete(settings)
-                .where(inArray(settings.key, [...removed]))
-                .run();
-            for (const [key, value] of Object.entries(values)) {
-              tx.insert(settings)
-                .values({ key, value, version, updatedMs, by })
-                .onConflictDoUpdate({ target: settings.key, set: { value, version, updatedMs, by } })
-                .run();
-            }
-            return version;
-          }),
-        );
-
-      return SettingsRepository.of({ all, patch });
-    }),
-  );
+    return { all, patch };
+  }),
+}) {
+  static readonly layer = Layer.effect(this, this.make);
 }

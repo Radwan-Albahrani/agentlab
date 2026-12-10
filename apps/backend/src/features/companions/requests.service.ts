@@ -8,17 +8,16 @@ import { intake } from './utils/requests.ts';
 
 export type QueueRequest = (agent: string, request: Request, legacy?: string) => Promise<unknown>;
 
-export class RequestsService extends Context.Service<
-  RequestsService,
+export class CompanionsRequestsService extends Context.Service<
+  CompanionsRequestsService,
   { readonly intake: (queue: QueueRequest) => Effect.Effect<void, CheckFailed> }
->()('agentlab/companions/RequestsService') {
-  static readonly layer: Layer.Layer<RequestsService, never, HostContext> = Layer.effect(
-    RequestsService,
-    Effect.gen(function* make() {
-      const host = yield* HostContext;
-      return RequestsService.of({
-        intake: (queue) => Effect.tryPromise({ try: () => intake(host, queue), catch: failing('agent requests') }),
-      });
-    }),
-  );
+>()('agentlab/companions/CompanionsRequestsService', {
+  make: Effect.gen(function* make() {
+    const host = yield* HostContext;
+    return {
+      intake: (queue) => Effect.tryPromise({ try: () => intake(host, queue), catch: failing('agent requests') }),
+    };
+  }),
+}) {
+  static readonly layer: Layer.Layer<CompanionsRequestsService, never, HostContext> = Layer.effect(this, this.make);
 }

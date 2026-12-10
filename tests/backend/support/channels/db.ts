@@ -4,12 +4,13 @@ import { Effect, Layer, type Context } from 'effect';
 import type { Channel } from '@agentlab/core/channels';
 import {
   ChannelsController,
+  ChannelsConversationsService,
+  ChannelsPoliciesRepository,
   ChannelsRepository,
-  ChannelsRuntime,
+  ChannelsRuntimeService,
   ChannelsService,
-  ConversationsService,
-  PoliciesRepository,
-  StoreRepository,
+  ChannelsSpoolService,
+  ChannelsStoreRepository,
   type ActorDeps,
   type Runtime,
 } from '#backend/src/features/channels/index.ts';
@@ -32,24 +33,24 @@ type Repos = Pick<ActorDeps, 'channels' | 'conversations' | 'policies' | 'store'
 export function reposOf(db: Db): Repos {
   const layer = Layer.mergeAll(
     ChannelsRepository.layer,
-    ConversationsService.layer,
-    PoliciesRepository.layer,
-    StoreRepository.layer,
+    ChannelsConversationsService.layer,
+    ChannelsPoliciesRepository.layer,
+    ChannelsStoreRepository.layer,
   ).pipe(Layer.provide(Database.layer(db)));
   return Effect.runSync(
     Effect.gen(function* repos() {
       return {
         channels: yield* ChannelsRepository,
-        conversations: yield* ConversationsService,
-        policies: yield* PoliciesRepository,
-        store: yield* StoreRepository,
+        conversations: yield* ChannelsConversationsService,
+        policies: yield* ChannelsPoliciesRepository,
+        store: yield* ChannelsStoreRepository,
       } satisfies Repos;
     }).pipe(Effect.provide(layer)),
   );
 }
 
 export function depsOf(db: Db, runtime: Runtime): ActorDeps {
-  return { ...runtime, ...reposOf(db) };
+  return { ...runtime, ...reposOf(db), spool: Effect.runSync(ChannelsSpoolService.make) };
 }
 
 export interface Features {
@@ -63,7 +64,7 @@ export function featuresOf(db: Db, runtime: Runtime): Features {
     return { service: yield* ChannelsService, controller: yield* ChannelsController };
   });
   const layer = Layer.mergeAll(ChannelsService.layer, ChannelsController.layer).pipe(
-    Layer.provide(Layer.mergeAll(Database.layer(db), Layer.succeed(ChannelsRuntime, runtime))),
+    Layer.provide(Layer.mergeAll(Database.layer(db), ChannelsRuntimeService.layer(runtime))),
   );
   return Effect.runSync(services.pipe(Effect.provide(layer)));
 }

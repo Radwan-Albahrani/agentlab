@@ -5,7 +5,7 @@ import { TOOLS, type Tool } from '@agentlab/core/docket-model';
 import type { WorkspaceRepo } from '@agentlab/core/docket-repo';
 import { Effect, Context, Layer } from 'effect';
 import { Docket } from '@/entry/docket/base.ts';
-import { CompanionViewRepository } from './view.repository.ts';
+import { CompanionsViewRepository } from './view.repository.ts';
 
 export interface CompanionInput {
   handle: string;
@@ -34,14 +34,12 @@ export interface CompanionViewApi {
 const ordered = (tools: readonly Tool[]): Tool[] => TOOLS.filter((t) => tools.includes(t));
 const READ_ONLY: Tool[] = ['search_issues', 'get_issue', 'board_info'];
 
-export class CompanionViewService extends Context.Service<CompanionViewService, CompanionViewApi>()(
-  'agentlab/companions/CompanionViewService',
-) {
-  static readonly layer = Layer.effect(
-    CompanionViewService,
-    Effect.gen(function* view() {
+export class CompanionsViewService extends Context.Service<CompanionsViewService, CompanionViewApi>()(
+  'agentlab/companions/CompanionsViewService',
+  {
+    make: Effect.gen(function* view() {
       const { now } = yield* Docket;
-      const repo = yield* CompanionViewRepository;
+      const repo = yield* CompanionsViewRepository;
       return {
         setCompanions: (agent, own, list, repos = []) => {
           const rows = list.map((c) => ({
@@ -72,5 +70,7 @@ export class CompanionViewService extends Context.Service<CompanionViewService, 
           }),
       };
     }),
-  ).pipe(Layer.provide(CompanionViewRepository.layer));
+  },
+) {
+  static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(CompanionsViewRepository.layer));
 }

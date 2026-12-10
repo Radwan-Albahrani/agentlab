@@ -52,149 +52,148 @@ export class TasksRepository extends Context.Service<
     readonly answered: Effect.Effect<DecisionRow[]>;
     readonly lines: (rows: readonly LineRow[], whole?: LinesWhole) => Effect.Effect<string[]>;
   }
->()('agentlab/companion/tasks/TasksRepository') {
-  static readonly layer = Layer.effect(
-    TasksRepository,
-    Effect.gen(function* make() {
-      const db = yield* Database;
-      const now = () => Date.now();
+>()('agentlab/tasks/TasksRepository', {
+  make: Effect.gen(function* make() {
+    const db = yield* Database;
+    const now = () => Date.now();
 
-      const followed = Effect.sync((): StoredTask[] => {
-        const rows = db.select().from(tasks).where(eq(tasks.followed, true)).all();
-        const items = Map.groupBy(
-          db.select().from(ledgerItems).orderBy(asc(ledgerItems.taskId), asc(ledgerItems.seq)).all(),
-          (i) => i.taskId,
-        );
-        const shown = new Map(
-          db
-            .select()
-            .from(reviews)
-            .all()
-            .map((r) => [r.taskId, r]),
-        );
-        return rows.map((r) => ({
-          id: r.id,
-          record: recordOf(r),
-          items: items.get(r.id) ?? [],
-          review: shown.get(r.id) ?? null,
-        }));
-      });
-
-      const save = (batch: TasksBatch) =>
-        Effect.sync(() => {
-          const at = now();
-          db.transaction((tx) => {
-            for (const t of batch.tasks) {
-              const card = t.card ? cardColumns(t.card) : {};
-              const record = recordColumns(t.record);
-              tx.insert(tasks)
-                .values({ createdMs: t.createdMs, ...card, ...record, id: t.id, followed: true, updatedMs: at })
-                .onConflictDoUpdate({ target: tasks.id, set: { ...card, ...record, followed: true, updatedMs: at } })
-                .run();
-            }
-            if (batch.gone.length) tx.delete(tasks).where(inArray(tasks.id, batch.gone)).run();
-            for (const i of batch.items) {
-              const { id: _id, ...rest } = i;
-              tx.insert(ledgerItems).values(i).onConflictDoUpdate({ target: ledgerItems.id, set: rest }).run();
-            }
-            if (batch.goneItems.length) tx.delete(ledgerItems).where(inArray(ledgerItems.id, batch.goneItems)).run();
-            for (const r of batch.reviews) {
-              const { taskId: _taskId, ...rest } = r;
-              tx.insert(reviews).values(r).onConflictDoUpdate({ target: reviews.taskId, set: rest }).run();
-            }
-            if (batch.goneReviews.length) tx.delete(reviews).where(inArray(reviews.taskId, batch.goneReviews)).run();
-          });
-        });
-
-      const cards = (rows: readonly CardRow[]) =>
-        Effect.sync(() => {
-          const at = now();
-          db.transaction((tx) => {
-            for (const c of rows)
-              tx.update(tasks)
-                .set({ ...cardColumns(c), updatedMs: at })
-                .where(eq(tasks.id, c.id))
-                .run();
-          });
-        });
-
-      // The decisions now: these rows (a task's only while its row is there), every other one gone.
-      const writeDecisions = (rows: readonly DecisionRow[]) =>
-        Effect.sync(() => {
-          db.transaction((tx) => {
-            const ids = rows.map((r) => r.id);
-            if (ids.length) tx.delete(decisions).where(notInArray(decisions.id, ids)).run();
-            else tx.delete(decisions).run();
-            for (const r of rows) {
-              const row = {
-                taskId: sql<string | null>`(select ${tasks.id} from ${tasks} where ${tasks.id} = ${r.task})`,
-                kind: r.kind,
-                state: r.state,
-                atMs: Math.round(r.at * 1000),
-                title: r.title,
-                body: r.body,
-                who: r.who,
-                yes: r.yes,
-                no: r.no,
-                result: r.result,
-                change: r.change,
-              };
-              tx.insert(decisions)
-                .values({ id: r.id, ...row })
-                .onConflictDoUpdate({ target: decisions.id, set: row })
-                .run();
-            }
-          });
-        });
-
-      const answered = Effect.sync(() =>
+    const followed = Effect.sync((): StoredTask[] => {
+      const rows = db.select().from(tasks).where(eq(tasks.followed, true)).all();
+      const items = Map.groupBy(
+        db.select().from(ledgerItems).orderBy(asc(ledgerItems.taskId), asc(ledgerItems.seq)).all(),
+        (i) => i.taskId,
+      );
+      const shown = new Map(
         db
           .select()
-          .from(decisions)
-          .where(ne(decisions.state, 'waiting'))
-          .orderBy(asc(decisions.atMs))
+          .from(reviews)
           .all()
-          .map((r): DecisionRow => ({
-            id: r.id,
-            kind: r.kind,
-            state: r.state,
-            at: r.atMs / 1000,
-            title: r.title,
-            body: r.body,
-            who: r.who,
-            task: r.taskId ?? '',
-            yes: r.yes,
-            no: r.no,
-            result: r.result,
-            change: r.change,
-          })),
+          .map((r) => [r.taskId, r]),
       );
+      return rows.map((r) => ({
+        id: r.id,
+        record: recordOf(r),
+        items: items.get(r.id) ?? [],
+        review: shown.get(r.id) ?? null,
+      }));
+    });
 
-      // Upsert thread messages of the cases; with `whole`, the rows of that task but those in `whole.keep` are removed
-      // (the ids removed come back).
-      const lines = (rows: readonly LineRow[], whole?: LinesWhole) =>
-        Effect.sync((): string[] => {
-          const at = now() / 1000;
-          return db.transaction((tx) => {
-            for (const r of rows) {
-              const { id: _id, ...rest } = lineInsert(r, at);
-              tx.insert(thread).values(lineInsert(r, at)).onConflictDoUpdate({ target: thread.id, set: rest }).run();
-            }
-            if (!whole) return [];
-            const keep = new Set(whole.keep);
-            const stale = tx
-              .select({ id: thread.id })
-              .from(thread)
-              .where(eq(thread.task, whole.task))
-              .all()
-              .map((r) => r.id)
-              .filter((id) => !keep.has(id));
-            if (stale.length) tx.delete(thread).where(inArray(thread.id, stale)).run();
-            return stale;
-          });
+    const save = (batch: TasksBatch) =>
+      Effect.sync(() => {
+        const at = now();
+        db.transaction((tx) => {
+          for (const t of batch.tasks) {
+            const card = t.card ? cardColumns(t.card) : {};
+            const record = recordColumns(t.record);
+            tx.insert(tasks)
+              .values({ createdMs: t.createdMs, ...card, ...record, id: t.id, followed: true, updatedMs: at })
+              .onConflictDoUpdate({ target: tasks.id, set: { ...card, ...record, followed: true, updatedMs: at } })
+              .run();
+          }
+          if (batch.gone.length) tx.delete(tasks).where(inArray(tasks.id, batch.gone)).run();
+          for (const i of batch.items) {
+            const { id: _id, ...rest } = i;
+            tx.insert(ledgerItems).values(i).onConflictDoUpdate({ target: ledgerItems.id, set: rest }).run();
+          }
+          if (batch.goneItems.length) tx.delete(ledgerItems).where(inArray(ledgerItems.id, batch.goneItems)).run();
+          for (const r of batch.reviews) {
+            const { taskId: _taskId, ...rest } = r;
+            tx.insert(reviews).values(r).onConflictDoUpdate({ target: reviews.taskId, set: rest }).run();
+          }
+          if (batch.goneReviews.length) tx.delete(reviews).where(inArray(reviews.taskId, batch.goneReviews)).run();
         });
+      });
 
-      return TasksRepository.of({ followed, save, cards, decisions: writeDecisions, answered, lines });
-    }),
-  );
+    const cards = (rows: readonly CardRow[]) =>
+      Effect.sync(() => {
+        const at = now();
+        db.transaction((tx) => {
+          for (const c of rows)
+            tx.update(tasks)
+              .set({ ...cardColumns(c), updatedMs: at })
+              .where(eq(tasks.id, c.id))
+              .run();
+        });
+      });
+
+    // The decisions now: these rows (a task's only while its row is there), every other one gone.
+    const writeDecisions = (rows: readonly DecisionRow[]) =>
+      Effect.sync(() => {
+        db.transaction((tx) => {
+          const ids = rows.map((r) => r.id);
+          if (ids.length) tx.delete(decisions).where(notInArray(decisions.id, ids)).run();
+          else tx.delete(decisions).run();
+          for (const r of rows) {
+            const row = {
+              taskId: sql<string | null>`(select ${tasks.id} from ${tasks} where ${tasks.id} = ${r.task})`,
+              kind: r.kind,
+              state: r.state,
+              atMs: Math.round(r.at * 1000),
+              title: r.title,
+              body: r.body,
+              who: r.who,
+              yes: r.yes,
+              no: r.no,
+              result: r.result,
+              change: r.change,
+            };
+            tx.insert(decisions)
+              .values({ id: r.id, ...row })
+              .onConflictDoUpdate({ target: decisions.id, set: row })
+              .run();
+          }
+        });
+      });
+
+    const answered = Effect.sync(() =>
+      db
+        .select()
+        .from(decisions)
+        .where(ne(decisions.state, 'waiting'))
+        .orderBy(asc(decisions.atMs))
+        .all()
+        .map((r): DecisionRow => ({
+          id: r.id,
+          kind: r.kind,
+          state: r.state,
+          at: r.atMs / 1000,
+          title: r.title,
+          body: r.body,
+          who: r.who,
+          task: r.taskId ?? '',
+          yes: r.yes,
+          no: r.no,
+          result: r.result,
+          change: r.change,
+        })),
+    );
+
+    // Upsert thread messages of the cases; with `whole`, the rows of that task but those in `whole.keep` are removed
+    // (the ids removed come back).
+    const lines = (rows: readonly LineRow[], whole?: LinesWhole) =>
+      Effect.sync((): string[] => {
+        const at = now() / 1000;
+        return db.transaction((tx) => {
+          for (const r of rows) {
+            const { id: _id, ...rest } = lineInsert(r, at);
+            tx.insert(thread).values(lineInsert(r, at)).onConflictDoUpdate({ target: thread.id, set: rest }).run();
+          }
+          if (!whole) return [];
+          const keep = new Set(whole.keep);
+          const stale = tx
+            .select({ id: thread.id })
+            .from(thread)
+            .where(eq(thread.task, whole.task))
+            .all()
+            .map((r) => r.id)
+            .filter((id) => !keep.has(id));
+          if (stale.length) tx.delete(thread).where(inArray(thread.id, stale)).run();
+          return stale;
+        });
+      });
+
+    return { followed, save, cards, decisions: writeDecisions, answered, lines };
+  }),
+}) {
+  static readonly layer = Layer.effect(this, this.make);
 }

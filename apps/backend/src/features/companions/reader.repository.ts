@@ -1,14 +1,350 @@
-// A companion's companion.db, read-only for the hub (the companion writes it all the time): one reader per companion.
-import { Context, Layer } from 'effect';
+// A companion's companion.db, read-only for the hub (the companion writes it all the time; its schema is
+// @agentlab/platform/companion's): each read opens it, reads, and closes it. A database that is missing or can't be read
+// right now reads as empty: the screens show the companion without its work rather than fail.
+import { Database as Sqlite } from 'bun:sqlite';
+import { channels, events } from '@agentlab/platform/companion';
+import { and, asc, count, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/bun-sqlite';
+import { Context, Effect, Layer } from 'effect';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { CompanionDb } from './utils/companion-db.ts';
+import { Database } from '@/core/database.ts';
+import { pollsTable as polls } from '@/features/posts/index.ts';
+import { pulls } from '@/features/reviews/index.ts';
+import { schema, TasksReaderRepository } from '@/features/tasks/index.ts';
+import {
+  caseless,
+  caseWhere,
+  CARD,
+  cardOf,
+  channelData,
+  decisionRow,
+  EMPTY,
+  escapeLike,
+  eventRow,
+  EVENTS_SHOWN,
+  OUTCOME,
+  POLLS_SHOWN,
+  pollRecord,
+  pullRecord,
+  TASKS_SHOWN,
+  type Board,
+  type CasePage,
+  type CaseShow,
+  type Json,
+  type Task,
+  type TaskCounts,
+  type TaskKind,
+  type TaskOutcome,
+  type TaskPage,
+} from './utils/companion-db.ts';
 
-export class CompanionReader extends Context.Service<
-  CompanionReader,
-  { readonly open: (folder: string) => CompanionDb } // a companion's data folder
->()('agentlab/companions/CompanionReader') {
-  static readonly layer = Layer.succeed(
-    CompanionReader,
-    CompanionReader.of({ open: (folder) => new CompanionDb(join(folder, 'companion.db')) }),
-  );
+const { decisions, tasks, thread } = schema;
+
+// What the hub reads of one companion's database, each read on a connection of its own.
+export interface CompanionReads {
+  readonly path: string;
+  // everything list screens need (with `detail`, each task's ledger and conversation too)
+  board(detail: boolean): Board;
+  // what waits for the owner's yes or no (and how the hub's answers turned out), oldest first
+  decisions(): ReturnType<typeof decisionRow>[];
+  // the newest tasks whose title or asker holds every word (any case), without their ledger: the hub's search
+  find(words: string, limit: number): Task[];
+  // a page of cases and every filter's count, read with COUNT queries (never every task)
+  cases(show: CaseShow, limit: number): CasePage;
+  // one task with its ledger and conversation, and the polls the companion page reads; undefined when there is none
+  task(id: string): [Task, Json[]] | undefined;
+  // a page of tasks (of a kind, by how it went, asked by `who`: '' is the owner, undefined anyone) and every filter's
+  // count over all of them, read with grouped COUNT queries
+  tasks(kind: TaskKind, outcome: TaskOutcome, who: string | undefined, page: number, limit: number): TaskPage;
+  pull(id: string): Json | undefined;
+  pollOpen(id: string): boolean;
+  // the case's thread was saved: there is something to copy again
+  hasThread(task: string): boolean;
+  // which of these T3 chats are this companion's tasks'
+  t3Chats(chats: readonly string[]): Set<string>;
+}
+
+export class CompanionsReaderRepository extends Context.Service<
+  CompanionsReaderRepository,
+  { readonly open: (folder: string) => CompanionReads } // a companion's data folder
+>()('agentlab/companions/CompanionsReaderRepository', {
+  make: Effect.gen(function* make() {
+    const ledgers = yield* TasksReaderRepository;
+
+    // The newest cards (those `where` picks, after the newest `offset`); with `ledger`, each with its ledger items and
+    // its case's conversation (one query each for all of them).
+    const readTasks = (ledger: boolean, where: SQL | undefined, limit: number, offset: number) =>
+      Effect.gen(function* readingTasks() {
+        const db = yield* Database;
+        const q = db.select(CARD).from(tasks).$dynamic();
+        const filtered = where ? q.where(where) : q;
+        const rows = filtered.orderBy(desc(tasks.createdMs), desc(tasks.id)).limit(limit).offset(offset).all();
+        const ids = rows.map((r) => r.id);
+        const items = ledger ? yield* ledgers.itemsOf(ids) : new Map<string, Json[]>();
+        const lines = ledger ? yield* ledgers.linesOf(ids) : new Map<string, Json[]>();
+        return rows.map((r): Task => ({
+          ...cardOf(r),
+          items: items.get(r.id) ?? [],
+          conversation: lines.get(r.id) ?? [],
+        }));
+      });
+
+    const readEvents = Effect.gen(function* readingEvents() {
+      const db = yield* Database;
+      return db.select().from(events).orderBy(desc(events.at), desc(events.id)).limit(EVENTS_SHOWN).all().map(eventRow);
+    });
+
+    // Open polls first, then the latest closed ones.
+    const readPolls = Effect.gen(function* readingPolls() {
+      const db = yield* Database;
+      return db
+        .select()
+        .from(polls)
+        .orderBy(desc(polls.open), desc(polls.closes))
+        .limit(POLLS_SHOWN)
+        .all()
+        .map(pollRecord);
+    });
+
+    // Open pull requests, newest activity first.
+    const readPulls = Effect.gen(function* readingPulls() {
+      const db = yield* Database;
+      return db.select().from(pulls).orderBy(desc(pulls.updated)).all().map(pullRecord);
+    });
+
+    const readChannels = Effect.gen(function* readingChannels() {
+      const db = yield* Database;
+      return new Map(db.select().from(channels).all().map(channelData));
+    });
+
+    // One read of the database at `path`; `fallback` when there is none or it can't be read now (the companion holds a
+    // lock past the timeout, or it was made by a companion older than the hub).
+    const read = <T>(path: string, fallback: T, program: Effect.Effect<T, never, Database>): T => {
+      if (!existsSync(path)) return fallback;
+      let client: Sqlite | undefined;
+      try {
+        client = new Sqlite(path, { readonly: true });
+        client.run('pragma busy_timeout = 3000');
+        return Effect.runSync(Effect.provideService(program, Database, drizzle({ client })));
+      } catch {
+        return fallback;
+      } finally {
+        client?.close();
+      }
+    };
+
+    const open = (folder: string): CompanionReads => {
+      const path = join(folder, 'companion.db');
+      return {
+        path,
+        board: (detail) =>
+          read(
+            path,
+            EMPTY,
+            Effect.gen(function* boarding() {
+              const db = yield* Database;
+              return {
+                tasks: yield* readTasks(detail, undefined, TASKS_SHOWN, 0),
+                events: yield* readEvents,
+                polls: yield* readPolls,
+                pulls: yield* readPulls,
+                channels: yield* readChannels,
+                decisions: db
+                  .select()
+                  .from(decisions)
+                  .where(inArray(decisions.state, ['waiting', 'deciding']))
+                  .orderBy(asc(decisions.atMs))
+                  .all()
+                  .map(decisionRow),
+                taskCount: db.select({ n: count() }).from(tasks).get()?.n ?? 0,
+              };
+            }),
+          ),
+        decisions: () =>
+          read(
+            path,
+            [],
+            Effect.gen(function* deciding() {
+              const db = yield* Database;
+              return db.select().from(decisions).orderBy(asc(decisions.atMs)).all().map(decisionRow);
+            }),
+          ),
+        find: (words, limit) => {
+          const text = sql`lower(${tasks.title} || ' ' || coalesce(${tasks.requester}, ''))`;
+          const parts = words.split(/\s+/).filter(Boolean);
+          const match = and(...parts.map((w) => sql`${text} like ${`%${escapeLike(w.toLowerCase())}%`} escape '\\'`));
+          return read(path, [], readTasks(false, match, limit, 0));
+        },
+        cases: (show, limit) => {
+          const none: CasePage = { counts: { you: 0, open: 0, all: 0 }, cases: [], total: 0 };
+          return read(
+            path,
+            none,
+            Effect.gen(function* casing() {
+              const db = yield* Database;
+              const counts = { you: 0, open: 0, all: 0 };
+              for (const f of ['you', 'open', 'all'] as const) {
+                counts[f] = db.select({ n: count() }).from(tasks).where(caseWhere(f)).get()?.n ?? 0;
+              }
+              const page = limit > 0 ? yield* readTasks(true, caseWhere(show), Math.min(limit, 500), 0) : [];
+              // each case's open and needs-you, by the filters' own SQL
+              const flags = new Map(
+                db
+                  .select({
+                    id: tasks.id,
+                    open: sql<number>`${caseWhere('open')}`,
+                    you: sql<number>`${caseWhere('you')}`,
+                  })
+                  .from(tasks)
+                  .where(
+                    inArray(
+                      tasks.id,
+                      page.map((t) => t.id),
+                    ),
+                  )
+                  .all()
+                  .map((r) => [r.id, [Boolean(r.open), Boolean(r.you)]] as const),
+              );
+              const out = page.map((t) => ({
+                ...t,
+                open: flags.get(t.id)?.[0] ?? false,
+                needs_you: flags.get(t.id)?.[1] ?? false,
+              }));
+              return { counts, cases: out, total: counts[show] };
+            }),
+          );
+        },
+        task: (id) =>
+          read(
+            path,
+            undefined,
+            Effect.gen(function* oneTask() {
+              const [found] = yield* readTasks(true, eq(tasks.id, id), 1, 0);
+              return found ? ([found, yield* readPolls] as [Task, Json[]]) : undefined;
+            }),
+          ),
+        tasks: (kind, outcome, who, page, limit) => {
+          const none: TaskPage = {
+            counts: {
+              kind: { all: 0, task: 0, review: 0, errand: 0 },
+              outcome: { any: 0, done: 0, failed: 0, working: 0 },
+              who: [],
+            },
+            tasks: [],
+            total: 0,
+            page: 0,
+          };
+          return read(
+            path,
+            none,
+            Effect.gen(function* paging() {
+              const db = yield* Database;
+              const asker = sql<string>`coalesce(${tasks.requester}, '')`;
+              const byKind = kind === 'all' ? [] : [eq(tasks.kind, kind)];
+              const byOutcome = outcome === 'any' ? [] : [inArray(tasks.status, OUTCOME[outcome])];
+              const byWho = who === undefined ? [] : [sql`${asker} = ${who}`];
+              const countBy = (column: SQL | typeof tasks.kind, where: SQL[]): Map<string, number> =>
+                new Map(
+                  db
+                    .select({ k: sql<string | null>`${column}`, n: count() })
+                    .from(tasks)
+                    .where(and(...where))
+                    .groupBy(column)
+                    .all()
+                    .map((r) => [String(r.k ?? ''), r.n]),
+                );
+              const kinds = countBy(tasks.kind, [...byOutcome, ...byWho]);
+              const statuses = countBy(sql`${tasks.status}`, [...byKind, ...byWho]);
+              const asked = countBy(asker, []);
+              const sum = (m: Map<string, number>): number => [...m.values()].reduce((a, b) => a + b, 0);
+              const counts: TaskCounts = {
+                kind: {
+                  all: sum(kinds),
+                  task: kinds.get('task') ?? 0,
+                  review: kinds.get('review') ?? 0,
+                  errand: kinds.get('errand') ?? 0,
+                },
+                outcome: {
+                  any: sum(statuses),
+                  done: OUTCOME.done.reduce((a, s) => a + (statuses.get(s) ?? 0), 0),
+                  failed: OUTCOME.failed.reduce((a, s) => a + (statuses.get(s) ?? 0), 0),
+                  working: OUTCOME.working.reduce((a, s) => a + (statuses.get(s) ?? 0), 0),
+                },
+                who: [...asked.keys()]
+                  .sort((a, b) => Number(a !== '') - Number(b !== '') || caseless(a, b))
+                  .map((name) => ({ name, count: asked.get(name) ?? 0 })),
+              };
+              const total = counts.kind[kind];
+              const at = limit > 0 ? Math.max(0, Math.min(page, Math.floor((total - 1) / limit))) : 0;
+              const filters = [...byKind, ...byOutcome, ...byWho];
+              const found =
+                limit > 0
+                  ? yield* readTasks(false, filters.length ? and(...filters) : undefined, limit, at * limit)
+                  : [];
+              return { counts, tasks: found, total, page: at };
+            }),
+          );
+        },
+        pull: (id) =>
+          read(
+            path,
+            undefined,
+            Effect.gen(function* onePull() {
+              const db = yield* Database;
+              const p = db.select().from(pulls).where(eq(pulls.id, id)).get();
+              return p ? pullRecord(p) : undefined;
+            }),
+          ),
+        pollOpen: (id) =>
+          read(
+            path,
+            false,
+            Effect.gen(function* open() {
+              const db = yield* Database;
+              return (
+                db
+                  .select({ id: polls.id })
+                  .from(polls)
+                  .where(and(eq(polls.id, id), eq(polls.open, true)))
+                  .get() !== undefined
+              );
+            }),
+          ),
+        hasThread: (task) =>
+          read(
+            path,
+            false,
+            Effect.gen(function* threaded() {
+              const db = yield* Database;
+              return (
+                db.select({ id: thread.id }).from(thread).where(eq(thread.task, task)).limit(1).get() !== undefined
+              );
+            }),
+          ),
+        t3Chats: (chats) => {
+          if (!chats.length) return new Set();
+          return read(
+            path,
+            new Set<string>(),
+            Effect.gen(function* chatting() {
+              const db = yield* Database;
+              return new Set(
+                db
+                  .select({ chat: tasks.threadId })
+                  .from(tasks)
+                  .where(inArray(tasks.threadId, [...chats]))
+                  .all()
+                  .map((r) => r.chat),
+              );
+            }),
+          );
+        },
+      };
+    };
+
+    return { open };
+  }),
+}) {
+  static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(TasksReaderRepository.layer));
 }

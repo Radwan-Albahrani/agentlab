@@ -316,7 +316,7 @@ export function heard(
 }
 
 // Warnings into the case's private thread: what was said is in the copy, so this adds only what it can't show.
-ledger.listen(async (task, it) => {
+ledger.onChange(async (task, it) => {
   const { kind, state: st } = it;
   const why = it.note || 'no reason given';
   if (st === 'refused' && kind !== 'in' && kind !== 'final') {

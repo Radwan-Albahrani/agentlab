@@ -5,7 +5,7 @@ import { APPS, apps } from '@/features/agents/index.ts';
 import { mineCompanion, type Ctx } from '@/features/display/index.ts';
 import { HOLD_MS } from '@/features/jobs/index.ts';
 import type { Hub } from '@/entry/hub/hub.ts';
-import { Refusal } from '@/core/answer.ts';
+import { answered, Refusal } from '@/core/answer.ts';
 import { whatsappPerson } from '@/features/channels/index.ts';
 import { checked, DMS, type HubAsk } from '@/features/companions/index.ts';
 import { text } from '@/core/utils/shapes.ts';
@@ -59,7 +59,7 @@ export async function companion(h: Hub, ctx: Ctx, name: string, what: string, b:
     case 'whatsapp-deny': {
       const on = what === 'whatsapp-allow';
       const who = on ? whatsappPerson(str(b['phone'])) : str(b['person']);
-      h.companions.setWhatsappAccess(name, who, on);
+      await answered('companion.whatsapp-access', h.companions.setWhatsappAccess(name, who, on));
       return on
         ? `+${who.split('@')[0] ?? ''} can call ${nice} in your WhatsApp chat with them.`
         : `Taken back: they can no longer call ${nice}.`;
@@ -127,7 +127,10 @@ export async function companion(h: Hub, ctx: Ctx, name: string, what: string, b:
       return `Reviewing #${str(pr['number'])}. ${nice} posts the result on the pull request.`;
     }
     case 'secret': {
-      const changed = h.companions.saveSecret(name, str(b['file']), str(b['value']));
+      const changed = await answered(
+        'companion.secret',
+        h.companions.saveSecret(name, str(b['file']), str(b['value'])),
+      );
       return changed ? `Saved; ${nice} restarts with it.` : 'No change.';
     }
     case 'decide':
@@ -155,9 +158,12 @@ export async function companion(h: Hub, ctx: Ctx, name: string, what: string, b:
       return `Sent. ${nice} is on it; follow along in your ${DMS[app ?? ''] ?? DMS['slack'] ?? ''}.`;
     }
     case 'settings': {
-      const f = b['person']
-        ? h.companions.setPerson(name, str(b['key']), str(b['person']), b['on'] === true)
-        : h.companions.setSetting(name, str(b['key']), b['value']);
+      const f = await answered(
+        'companion.setting',
+        b['person']
+          ? h.companions.setPerson(name, str(b['key']), str(b['person']), b['on'] === true)
+          : h.companions.setSetting(name, str(b['key']), b['value']),
+      );
       return `${f.label} saved. ${nice} picks it up within seconds.`;
     }
     default:

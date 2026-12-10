@@ -17,7 +17,7 @@ export class PostsService extends Context.Service<
     return { polls: repo.polls };
   }),
 }) {
-  static readonly layer = Layer.effect(PostsService, PostsService.make);
+  static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(PostsRepository.layer));
 }
 
-serve(() => PostsService.layer.pipe(Layer.provide(PostsRepository.layer)));
+serve(() => PostsService.layer);

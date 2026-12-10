@@ -16,8 +16,8 @@ import type { Companion } from '@agentlab/core/accounts';
 import { READ_TOOLS, TOOLS } from '@agentlab/core/docket-model';
 import { REQUESTS_DIR, RESULTS_DIR } from '@agentlab/platform/requests';
 import {
-  accountsRecords,
   Command,
+  CompanionsRecordsClient,
   options,
   run,
   SLACK_MANIFEST,
@@ -25,8 +25,7 @@ import {
   type Deps,
   type Records,
 } from '#backend/src/features/companions/index.ts';
-import { ChannelCommand } from '#backend/src/features/channels/cli.ts';
-import { run as runChannel } from '#backend/src/features/channels/utils/command.ts';
+import { ChannelCommand, run as runChannel } from '#backend/src/features/channels/utils/command.ts';
 import { Exit } from '#backend/src/core/utils/exit.ts';
 
 let home = '';
@@ -443,15 +442,15 @@ test('the records come from the Accounts app with the agent key; its refusal and
   });
   const url = `http://127.0.0.1:${server.port}`;
   try {
-    expect(await failure(accountsRecords(url, join(home, 'elsewhere')).list())).toBe('companion: no key');
-    const records = accountsRecords(url, home);
+    expect(await failure(CompanionsRecordsClient.make(url, join(home, 'elsewhere')).list())).toBe('companion: no key');
+    const records = CompanionsRecordsClient.make(url, home);
     expect((await records.list()).own).toEqual([...READ_TOOLS]);
     expect(await failure(records.save({ handle: 'taken' }))).toBe('companion: @taken is taken.');
   } finally {
     await server.stop(true);
   }
   // the same port, now closed: a refused connection (a fixed port may hang rather than refuse on WSL's network)
-  expect(await failure(accountsRecords(url).list())).toContain('the Accounts app does not answer');
+  expect(await failure(CompanionsRecordsClient.make(url).list())).toContain('the Accounts app does not answer');
 });
 
 // The message an Exit carries, from a call that must fail.

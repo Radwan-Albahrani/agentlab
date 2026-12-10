@@ -2,10 +2,11 @@
 // (its records, files, stdin and the clock).
 import { homedir } from 'node:os';
 import { SECRETS, type SecretsMap } from '@agentlab/platform/cluster';
+import { readStdin, spawnInherit, stdinIsTTY, writeErr, writeOut } from '@agentlab/platform/io/stdio';
 import type { Companion, Companions, CompanionInput } from '@agentlab/core/accounts';
 import type { z } from 'zod';
 import SLACK_TEMPLATE from '@agentlab/platform/chat/slack/manifest.yml' with { type: 'text' };
-import type { Command } from '@/features/companions/cli.ts';
+import type { Command } from './companion-command.ts';
 import { Exit } from '@/core/utils/exit.ts';
 import { LIVE } from './live.ts';
 
@@ -96,11 +97,11 @@ export function defaults(records: Records): Deps {
     secrets: SECRETS,
     waitS: 60,
     createWaitS: 300,
-    readStdin: () => new Response(Bun.stdin.stream()).text(),
-    stdinIsTTY: process.stdin.isTTY,
-    out: (t) => process.stdout.write(t),
-    err: (t) => process.stderr.write(t),
-    spawn: (cmd, cwd) => Bun.spawn(cmd, { ...(cwd ? { cwd } : {}), stdio: ['inherit', 'inherit', 'inherit'] }).exited,
+    readStdin,
+    stdinIsTTY: stdinIsTTY(),
+    out: writeOut,
+    err: writeErr,
+    spawn: spawnInherit,
     now: () => Date.now() / 1000,
   };
 }

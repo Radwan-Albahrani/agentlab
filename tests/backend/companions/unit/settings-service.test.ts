@@ -6,7 +6,11 @@ import { Effect, Layer, ManagedRuntime } from 'effect';
 import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { FROM_FILE, SettingsRepository, SettingsService } from '#backend/src/features/companions/index.ts';
+import {
+  FROM_FILE,
+  CompanionsSettingsRepository,
+  CompanionsSettingsService,
+} from '#backend/src/features/companions/index.ts';
 import { Database } from '#backend/src/core/database.ts';
 import { REPO } from '#tests/support/repo.ts';
 
@@ -44,8 +48,8 @@ interface Opened {
 // The service over a companion.db in `dir`, as the companion starts it.
 function start(dir: string): Opened {
   const { db, client } = openCompanionDb(join(dir, 'companion.db'));
-  const layer = SettingsService.layer({ dir, schema: TABLE.fields }).pipe(
-    Layer.provide(SettingsRepository.layer),
+  const layer = CompanionsSettingsService.layer({ dir, schema: TABLE.fields }).pipe(
+    Layer.provide(CompanionsSettingsRepository.layer),
     Layer.provide(Database.layer(Object.assign(db, { $client: client }))),
   );
   const runtime = ManagedRuntime.make(layer);
@@ -57,8 +61,8 @@ function start(dir: string): Opened {
       client.close();
     },
   );
-  const run = <A, E>(use: (s: SettingsService['Service']) => Effect.Effect<A, E>): A =>
-    runtime.runSync(Effect.flatMap(Effect.service(SettingsService), use));
+  const run = <A, E>(use: (s: CompanionsSettingsService['Service']) => Effect.Effect<A, E>): A =>
+    runtime.runSync(Effect.flatMap(Effect.service(CompanionsSettingsService), use));
   return {
     value: (key) => run((s) => s.value(key)),
     set: (values, by = 'companion') => {

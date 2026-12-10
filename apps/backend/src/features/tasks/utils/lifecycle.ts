@@ -249,7 +249,7 @@ export function shown(task: Task): void {
   for (const fn of phaseListeners) later('phase listener', () => fn(task));
 }
 
-ledger.listen((task, it, old) => {
+ledger.onChange((task, it, old) => {
   if (it.state === 'awaiting_owner' || old === 'awaiting_owner') settle(task);
 });
 

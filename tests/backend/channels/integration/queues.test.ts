@@ -5,10 +5,13 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { inboundQueue, outboundQueue, type Inbound, type Outbound, type Sent } from '@agentlab/core/channels';
 import { add, connection, queueOf } from '@agentlab/platform/queue';
 import type { ConnectionOptions, Queue, Worker } from 'bullmq';
+import { Effect } from 'effect';
 import { NotLive } from '#backend/src/features/channels/errors.ts';
-import { outboundJob, QueueSink, sendWorker } from '#backend/src/features/channels/jobs.ts';
+import { ChannelsJobs, type QueueSink } from '#backend/src/features/channels/jobs.ts';
+import { outboundJob } from '#backend/src/features/channels/utils/channel-jobs.ts';
 
 const socket = process.env['AGENTLAB_TEST_QUEUE'];
+const channelJobs = Effect.runSync(ChannelsJobs.make);
 
 async function until<T>(read: () => Promise<T>, ok: (value: T) => boolean, ms = 15_000): Promise<T> {
   const end = Date.now() + ms;
@@ -51,7 +54,7 @@ describe.skipIf(!socket)('on a real queue', () => {
       await q.obliterate({ force: true });
       queues.push(q);
     }
-    sink = new QueueSink(conn);
+    sink = channelJobs.sink(conn);
   });
 
   afterAll(async () => {
@@ -78,7 +81,7 @@ describe.skipIf(!socket)('on a real queue', () => {
     const ran: Outbound[] = [];
     let live = false;
     workers.push(
-      sendWorker('home-slack', 'leafy', conn, (data): Promise<Sent> => {
+      channelJobs.sendWorker('home-slack', 'leafy', conn, (data): Promise<Sent> => {
         if (!live) return Promise.reject(new NotLive({ state: 'connecting' }));
         ran.push(data);
         return Promise.resolve({ ts: `${ran.length}.0`, thread: null, refused: null });

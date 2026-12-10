@@ -2,7 +2,6 @@
 // the host calls the owner's own channels service on its network, with the owner's control key, or for a read through a
 // channel, the key of a companion attached to it. The person is always the asking agent's owner, never anything the
 // request names, so an agent sees and links only its owner's channels.
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { adapter, isChatApp } from '@agentlab/core/chat-apps';
 import { person, type ClusterChannel, type ClusterJson } from '@agentlab/platform/cluster';
@@ -10,6 +9,7 @@ import { client, type Client } from '@agentlab/core';
 import { channels, CHANNELS_PORT, Person, type ChannelStatus } from '@agentlab/core/channels';
 import { z } from 'zod';
 import type { ChannelRequest } from '@agentlab/platform/requests';
+import { fileText } from '@/core/files.ts';
 import type { Host } from '@/entry/host/context.ts';
 import { readMap } from '@/features/secrets/index.ts';
 
@@ -54,7 +54,7 @@ export const dockerReach: Reach = {
 
 function keyAt(path: string): string {
   try {
-    return readFileSync(path, 'utf8').trim();
+    return fileText(path).trim();
   } catch {
     return '';
   }

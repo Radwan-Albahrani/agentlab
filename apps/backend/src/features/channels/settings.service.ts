@@ -4,12 +4,12 @@ import { Context, Effect, Layer } from 'effect';
 import { withLogger, set } from 'evlog/effect';
 import type { ChannelSetting } from '@agentlab/core/channels';
 import type { ChatApp } from '@agentlab/core/chat-apps';
-import { Refused } from './errors.ts';
+import { ChannelRefused } from './errors.ts';
 import { ChannelsRepository } from './repository.ts';
 import { refusalOf, type SettingChange } from '@agentlab/core/channel-settings';
 
-export class SettingsService extends Context.Service<
-  SettingsService,
+export class ChannelsSettingsService extends Context.Service<
+  ChannelsSettingsService,
   {
     readonly list: (companion?: string) => ChannelSetting[];
     // the companion's settings after the change, or why it is refused
@@ -18,11 +18,11 @@ export class SettingsService extends Context.Service<
       app: ChatApp,
       change: SettingChange,
       by: string,
-    ) => Effect.Effect<ChannelSetting[], Refused>;
+    ) => Effect.Effect<ChannelSetting[], ChannelRefused>;
     // a companion with attachments and no home gets its first channel's app (the default channel's, else by id)
     readonly seed: () => Effect.Effect<void>;
   }
->()('agentlab/channels/SettingsService', {
+>()('agentlab/channels/ChannelsSettingsService', {
   make: Effect.gen(function* make() {
     const repo = yield* ChannelsRepository;
     return {
@@ -31,7 +31,7 @@ export class SettingsService extends Context.Service<
         Effect.gen(function* changing() {
           yield* set({ setting: { companion, app, change: change.set, by } });
           const why = refusalOf(repo.settings(companion), app, change);
-          if (why) return yield* Effect.fail(Refused.of(why));
+          if (why) return yield* Effect.fail(ChannelRefused.of(why));
           if (change.set === 'home') repo.makeHome(companion, app, by, Date.now());
           else repo.setPaused(companion, app, change.paused, by, Date.now());
           return repo.settings(companion);
