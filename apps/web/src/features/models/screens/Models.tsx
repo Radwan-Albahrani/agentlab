@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useParams } from 'react-router';
 import { useNav } from '@/shared/api/queries';
 import { agentName } from '@/shared/utils/hostAgent';
-import { TIERS, USES, type Tier, type Use } from '@agentlab/core/model-rules';
+import { LADDER_NOTE, TIERS, USES, type Tier, type Use } from '@agentlab/core/model-rules';
 import type { Chosen, ModelSettings, Resolved } from '@agentlab/core/models';
 import {
   ChipMenu,
@@ -21,7 +21,16 @@ import {
   SwitchRow,
 } from '@agentlab/ui';
 import { useModels, useSaveModels } from '@/features/models/api/models';
-import { effortOptions, pinned, runLine, TIER_WORDS, USE_WORDS } from '@/features/models/utils/tiers';
+import {
+  effortOptions,
+  nameOf,
+  pinned,
+  runLine,
+  TIER_WORDS,
+  tierWhy,
+  topNote,
+  USE_WORDS,
+} from '@/features/models/utils/tiers';
 
 const USE_ICONS: Record<Use, string> = {
   helpers: 'branch',
@@ -106,16 +115,19 @@ function Tiers({ tiers, settings, save }: { tiers: Resolved; settings: ModelSett
   const use = (key: Use, value: string) => void save({ ...settings, uses: { ...settings.uses, [key]: value } });
   return (
     <>
-      <Group
-        header="Tiers"
-        footer={`Auto follows the models T3 lists for ${tiers.driver}. Pin one to keep it, or set it back to auto.`}
-      >
+      <Group header="Tiers" footer={`${LADDER_NOTE} A pin overrides all of it.`}>
         {TIERS.map((t) => (
           <Row
             key={t}
             icon={<GlyphTile icon="bolt" />}
             title={TIER_WORDS[t].title}
-            detail={<Wraps>{runLine(tiers.tiers[t])}</Wraps>}
+            detail={
+              <Wraps>
+                {runLine(tiers.tiers[t])}
+                <br />
+                {tierWhy(tiers, t)}
+              </Wraps>
+            }
             wrap
             trailing={tiers.auto[t] ? <Status>Auto</Status> : <Status tone="info">Pinned</Status>}
             chevron
@@ -125,6 +137,17 @@ function Tiers({ tiers, settings, save }: { tiers: Resolved; settings: ModelSett
           />
         ))}
       </Group>
+      {tiers.top && (
+        <Group header="Top model" footer={topNote(nameOf(tiers.models, tiers.top.model))}>
+          <Row
+            icon={<GlyphTile icon="sparkle" />}
+            title={nameOf(tiers.models, tiers.top.model)}
+            detail={<Wraps>{runLine(tiers.top)}</Wraps>}
+            wrap
+            trailing={<Status>Advice only</Status>}
+          />
+        </Group>
+      )}
       <Group header="Used for">
         {USES.map((u) => (
           <Row
@@ -199,9 +222,9 @@ function TierSheet({
       }}
     >
       <Group
-        footer={
+        footer={`${
           tiers.auto[tier] ? 'Auto picks this from what T3 lists.' : 'Pinned: it stays until you set it back to auto.'
-        }
+        }${tiers.models.find((m) => m.model === model)?.role === 'top' ? ` ${topNote(nameOf(tiers.models, model))}` : ''}`}
       >
         <Row
           title="Model"
@@ -210,7 +233,10 @@ function TierSheet({
             <ChipMenu
               label="Model"
               value={model}
-              options={tiers.models.map((m) => ({ value: m.model, label: m.model }))}
+              options={tiers.models.map((m) => ({
+                value: m.model,
+                label: m.role === 'top' ? `${m.model} (own limit)` : m.model,
+              }))}
               onChange={(m) => {
                 setModel(m);
                 setEffort('');

@@ -4,7 +4,7 @@
 import { z } from 'zod';
 import { TIERS, type Effort, type Tier } from './model-rules.ts';
 
-export { EFFORTS, TIERS, USES, type Effort, type Tier, type Use } from './model-rules.ts';
+export { EFFORTS, LADDER_NOTE, TIERS, USES, type Effort, type Tier, type Use } from './model-rules.ts';
 
 // A model's effort levels, weakest first, with the option that sets them and the level it runs at unasked.
 export const EffortScale = z.object({ option: z.string(), levels: z.array(z.string()).min(1), default: z.string() });
@@ -14,16 +14,30 @@ export type EffortScale = z.infer<typeof EffortScale>;
 export const Chosen = z.object({ model: z.string(), effort: EffortScale.nullable(), level: z.string().nullable() });
 export type Chosen = z.infer<typeof Chosen>;
 
-// What one provider instance runs for each tier, and its own default model. auto: nothing is pinned; the tiers are
-// derived from T3's manifest order; every one is the default model while Token efficiency mode is off.
+// A model's place: the tier whose family it belongs to, 'top' for the family above the deep tier, null for a family
+// no tier names (never picked up unless the owner pins it).
+export const Role = z.enum([...TIERS, 'top']);
+export type Role = z.infer<typeof Role>;
+
+// What one provider instance runs for each tier, and its own default model. auto: nothing is pinned; each tier is the
+// newest model of its family T3 reports; every one is the default model while Token efficiency mode is off. top: the
+// newest model above the deep tier, which only a pin or the deep tier's request for advice puts to work.
 export const Resolved = z.object({
   instance: z.string(),
   driver: z.string(),
   default: Chosen.nullable(),
   tiers: z.object({ quick: Chosen, standard: Chosen, deep: Chosen }),
   auto: z.object({ quick: z.boolean(), standard: z.boolean(), deep: z.boolean() }),
+  top: Chosen.nullable().default(null),
   // every model the provider offers now, strongest first, with its effort levels: what a pin picks from
-  models: z.array(z.object({ model: z.string(), effort: EffortScale.nullable() })),
+  models: z.array(
+    z.object({
+      model: z.string(),
+      effort: EffortScale.nullable(),
+      role: Role.nullable().default(null),
+      family: z.string().default(''), // the family's name ("opus"), '' when no tier names it
+    }),
+  ),
 });
 export type Resolved = z.infer<typeof Resolved>;
 

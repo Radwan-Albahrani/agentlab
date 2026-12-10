@@ -252,9 +252,12 @@ export function planLine(plan: ReviewPlan): string {
       : plan.sized === 'fixed'
         ? 'Fixed tier'
         : `${capitalize(plan.sized)} sized it`;
-  return [sized, `${capitalize(plan.reviewer)} lead`, ...(plan.advised ? [`Deep advised ${plan.advised}×`] : [])].join(
-    ' · ',
-  );
+  return [
+    sized,
+    `${capitalize(plan.reviewer)} lead`,
+    ...(plan.advised ? [`Deep advised ${plan.advised}×`] : []),
+    ...(plan.escalations ?? []),
+  ].join(' · ');
 }
 
 /** What it was sized as, under the ladder: "small · guarded · 2 lanes". */

@@ -221,12 +221,14 @@ describe('with a companion', () => {
 describe("the agent's own review chat on the ladder", () => {
   const SURE = '{"complexity":"small","risk":false,"guard":false,"runnable":true,"removes":false,"sure":true}';
 
-  async function review(w: World) {
+  const ESCALATION = { to: 'deep' as const, by: 'lane b', reason: 'a lock order it cannot trace' };
+
+  async function review(w: World, escalations: unknown[] = []) {
     w.t3.tiers = tiersOf(CLAUDE);
     await toReview(w);
     const chat = w.t3.chats[1];
     if (!chat) throw new Error('no review chat');
-    w.hand('t2', 'review.json', { verdict: 'approve', summary: 'good', advised: 2 });
+    w.hand('t2', 'review.json', { verdict: 'approve', summary: 'good', advised: 2, escalations });
     await w.look();
     return chat;
   }
@@ -246,16 +248,21 @@ describe("the agent's own review chat on the ladder", () => {
     expect(details.some((x) => x.includes('Quick sized it · Standard lead · Deep advised 2×'))).toBe(true);
   });
 
-  test('a PR with no signal has no deep lane', async () => {
+  // The top model's id is named in one place only: the instruction for a deep child's request for advice.
+  const topMentions = (message: string) => message.split('claude-fable-5-2').length - 1;
+
+  test('a PR with no signal has no deep lane, and the top model is named only as advice a deep child can ask for', async () => {
     const w = await world(false);
     w.rungs = { quick: SURE };
     const chat = await review(w);
-    expect(chat.message).not.toContain('- lane b: target.model "claude-fable-5-2"');
+    expect(chat.message).not.toContain('- lane b: target.model "claude-opus-5-5"');
     expect(chat.message).not.toContain('(deep:');
     expect(w.facts()?.reviewPlan?.deepWhy).toBeUndefined();
+    expect(topMentions(chat.message)).toBe(1);
+    expect(chat.message).toContain('Only a deep child can ask for the top model');
   });
 
-  test('a guarded PR gets the deep tier on one lane, with the standard tier the lead and the verifier', async () => {
+  test('a guarded PR stays on the standard tier: the lanes, the verify and the lead, no deep lane', async () => {
     const w = await world(false);
     w.rungs = { quick: SURE };
     w.github.prFiles = [
@@ -263,11 +270,24 @@ describe("the agent's own review chat on the ladder", () => {
     ];
     const chat = await review(w);
     expect(typeof chat.model === 'object' && chat.model.model).toBe('standard');
-    expect(w.facts()?.reviewPlan).toMatchObject({ guard: true, deepWhy: 'touches auth' });
-    expect(chat.message).toContain('runs on the deep tier (claude-fable-5-2) (deep: touches auth)');
+    expect(w.facts()?.reviewPlan).toMatchObject({ guard: true });
+    expect(w.facts()?.reviewPlan?.deepWhy).toBeUndefined();
+    expect(chat.message).not.toContain('(deep:');
     expect(chat.message).toContain('- lane a: target.model "claude-sonnet-5-5"');
-    expect(chat.message).toContain('- lane b: target.model "claude-fable-5-2", target.options {"effort": "medium"}');
+    expect(chat.message).toContain('- lane b: target.model "claude-sonnet-5-5"');
     expect(chat.message).toContain('- the verify children: target.model "claude-sonnet-5-5"');
+    expect(topMentions(chat.message)).toBe(1);
+  });
+
+  test('a climb the lead reports is recorded on the plan and shown in the run', async () => {
+    const w = await world(false);
+    w.rungs = { quick: SURE };
+    const top = { to: 'top' as const, by: 'deep lane b', reason: 'a race across three services' };
+    await review(w, [ESCALATION, top]);
+    expect(w.facts()?.reviewPlan?.escalations).toEqual([ESCALATION, top]);
+    const details = w.link.got.map((r) => r.detail);
+    expect(details.some((x) => x.includes('lane b asked Deep: a lock order it cannot trace'))).toBe(true);
+    expect(details.some((x) => x.includes('deep lane b asked the top model: a race across three services'))).toBe(true);
   });
 
   test('when every rung fails, the standard tier leads with every lane and no deep lane', async () => {
@@ -276,7 +296,8 @@ describe("the agent's own review chat on the ladder", () => {
     expect(w.asks).toEqual(['quick', 'standard']);
     expect(chat.model).toEqual({ model: 'standard', effort: 'default' });
     expect(chat.message).toContain('no model could size it');
-    expect(chat.message).not.toContain('- lane b: target.model "claude-fable-5-2"');
+    expect(chat.message).not.toContain('- lane b: target.model "claude-opus-5-5"');
+    expect(topMentions(chat.message)).toBe(1);
     expect(w.facts()?.reviewPlan).toMatchObject({ sized: 'none' });
     expect(w.facts()?.reviewPlan?.deepWhy).toBeUndefined();
   });

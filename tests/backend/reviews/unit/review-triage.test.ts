@@ -6,6 +6,7 @@ import {
   SIZES,
   choose,
   detailLine,
+  escalationsOf,
   everything,
   fixed,
   judge,
@@ -76,7 +77,6 @@ const sized = (complexity: Size, over: Partial<Sized> = {}): Sized => ({
   guard: false,
   runnable: true,
   removes: false,
-  needsDeep: false,
   ...over,
 });
 
@@ -91,7 +91,7 @@ const verdict = (over: Record<string, unknown> = {}): string =>
     guard: false,
     runnable: true,
     removes: false,
-    lead: 'standard',
+    escalate: null,
     ...over,
   });
 
@@ -131,17 +131,21 @@ describe('reading the models', () => {
     expect(parse(text)).toBeNull();
   });
 
-  test("Sonnet's answer says who leads, and is as strict", () => {
+  test("Sonnet's answer may ask for the deep tier with a reason, and is as strict", () => {
     expect(parseVerdict(verdict())).toEqual({
       complexity: 'medium',
       risk: false,
       guard: false,
       runnable: true,
       removes: false,
-      lead: 'standard',
+      escalate: null,
     });
-    expect(parseVerdict(verdict({ lead: 'deep' }))?.lead).toBe('deep');
-    expect(parseVerdict(verdict({ lead: 'quick' }))).toBeNull();
+    expect(parseVerdict(verdict({ escalate: { reason: 'a lock order it cannot trace' } }))?.escalate).toEqual({
+      reason: 'a lock order it cannot trace',
+    });
+    expect(parseVerdict(verdict({ escalate: { reason: '' } }))).toBeNull();
+    expect(parseVerdict(verdict({ escalate: true }))).toBeNull();
+    expect(parseVerdict(verdict({ lead: 'deep' }))).toBeNull();
     expect(parseVerdict(verdict({ sure: true }))).toBeNull();
     expect(parseVerdict(answer)).toBeNull();
     expect(parseVerdict('no idea')).toBeNull();
@@ -158,12 +162,12 @@ describe('reading the models', () => {
     expect(p).not.toContain('Diff:');
   });
 
-  test('the second prompt adds the diff and asks who can lead', () => {
+  test('the second prompt adds the diff and lets the standard tier ask for the deep tier, with a reason', () => {
     const p = sizePrompt(facts(), '--- src/a.ts\n@@ -1 +1 @@\n-old\n+new\n');
     expect(p).toContain('Fix the thing');
     expect(p).toContain('Diff:\n--- src/a.ts');
     expect(p).toContain('+new');
-    expect(p).toContain('"lead": "standard" | "deep"');
+    expect(p).toContain('"escalate": null | {"reason": "..."}');
     expect(p).not.toContain('"sure"');
   });
 });
@@ -267,24 +271,17 @@ describe('the models and lanes for each size', () => {
     });
   });
 
-  test('guarded: Standard leads and verifies, and exactly one lane (b, traced) runs on Opus; a trivial PR stays one pass', () => {
-    expect(table({ risk: true, guard: true, why: 'touches auth' })).toEqual({
-      trivial: 'standard/default | one pass | ctx - | verify -',
-      small:
-        'standard/default | a:standard/default b:deep/default c:quick/lowest d:standard/default e:standard/default | ctx quick/lowest | verify standard/default',
-      medium:
-        'standard/default | a:standard/default b:deep/default c:quick/lowest d:standard/default e:standard/default | ctx quick/lowest | verify standard/default',
-      large:
-        'standard/default | a:standard/default b:deep/default c:quick/lowest d:standard/default e:standard/default | ctx standard/lowest | verify standard/default',
-    });
+  test('guarded: the same plan as a risky one, all on Standard and Haiku; a guard never starts anything on Opus', () => {
+    expect(table({ risk: true, guard: true })).toEqual(table({ risk: true }));
   });
 
-  test('when Sonnet asks for the deep tier, it is the same one lane: the lead stays standard', () => {
-    const plan = choose(sized('small', { needsDeep: true, why: 'too subtle for a standard lead' }));
+  test('when Sonnet asks for the deep tier, with a reason, exactly one lane (b) starts on it: the lead stays standard', () => {
+    const plan = choose(sized('small', { escalate: 'too subtle for a standard lead' }));
     expect(pk(plan.reviewer)).toBe('standard/lowest');
     expect(lanesOf(plan)).toContain('b:deep/default');
     expect(plan.lanes.filter((l) => l.model === 'deep')).toHaveLength(1);
     expect(plan.deepWhy).toBe('too subtle for a standard lead');
+    expect(choose(sized('trivial', { escalate: 'x' })).lanes).toEqual([]);
   });
 
   test('docs, tests and config only run at low effort', () => {
@@ -297,46 +294,51 @@ describe('the models and lanes for each size', () => {
     for (const s of SIZES) expect(pk(choose(sized(s)).advisor)).toBe('deep/default');
   });
 
-  test('guard paths always get one Opus lane with the reason, whoever sized the PR', () => {
-    for (const [path, why] of [
-      ['src/auth/a.ts', 'touches auth'],
-      ['db/migrations/1.sql', 'touches migrations'],
-      ['config/secrets.ts', 'touches secrets'],
-    ] as const) {
+  test('guard paths guard the PR, but it stays on the standard tier: no deep lane without a request', () => {
+    for (const path of ['src/auth/a.ts', 'db/migrations/1.sql', 'config/secrets.ts']) {
       for (const size of ['small', 'medium', 'large'] as const) {
         const p = choose(judge(facts([[path, 1]]), said(size)), 'quick');
         expect(p.guard).toBe(true);
-        expect(p.deepWhy).toBe(why);
+        expect(p.deepWhy).toBeUndefined();
         expect(lanesOf(p)).toContain('a:standard/');
-        expect(lanesOf(p)).toContain('b:deep/default');
-        expect(p.lanes.filter((l) => l.model === 'deep')).toHaveLength(1);
+        expect(lanesOf(p)).toContain('b:standard/');
+        expect(p.lanes.some((l) => l.model === 'deep')).toBe(false);
         expect(pk(p.verify ?? p.advisor)).toBe('standard/default');
       }
     }
   });
 
-  test("the model's own reason names the deep lane when no path does", () => {
-    const p = choose(judge(facts(), said('medium', { guard: true, why: 'moves money between accounts' })));
-    expect(p.deepWhy).toBe('moves money between accounts');
-    expect(choose(judge(facts(), said('medium', { guard: true }))).deepWhy).toBe('a risk the sizing flagged');
+  test('the reason the standard tier gave names the deep lane; an empty one still says who asked', () => {
+    const p = choose(judge(facts(), said('medium'), 'a lock order across three services'));
+    expect(p.deepWhy).toBe('a lock order across three services');
+    expect(choose(judge(facts(), said('medium'), '  ')).deepWhy).toBe('asked by the standard tier');
   });
 
-  test('an ordinary PR gets no deep lane, however large or risky', () => {
+  test('an ordinary or a risky PR gets no deep lane, however large', () => {
     for (const size of SIZES) {
-      const p = choose(judge(facts([['src/features/list.ts', 5]]), said(size, { risk: true })));
-      expect(p.deepWhy).toBeUndefined();
-      expect([p.reviewer, p.verify, ...p.lanes].every((x) => x?.model !== 'deep')).toBe(true);
+      for (const over of [{ risk: true }, { risk: true, guard: true }, {}]) {
+        const p = choose(judge(facts([['src/features/list.ts', 5]]), said(size, over)));
+        expect(p.deepWhy).toBeUndefined();
+        expect([p.reviewer, p.verify, ...p.lanes].every((x) => x?.model !== 'deep')).toBe(true);
+      }
     }
   });
 
-  test('no pick of any combination goes above medium, and Opus runs at most one lane of a guarded PR', () => {
+  test('no pick of any combination goes above medium, and deep runs one lane only when the standard tier asked', () => {
     for (const size of SIZES) {
       for (const risk of [true, false]) {
         for (const guard of [true, false]) {
-          for (const needsDeep of [true, false]) {
+          for (const escalate of [undefined, 'too subtle']) {
             for (const runnable of [true, false]) {
               for (const removes of [true, false]) {
-                const p = choose({ complexity: size, risk: risk || guard, guard, runnable, removes, needsDeep });
+                const p = choose({
+                  complexity: size,
+                  risk: risk || guard,
+                  guard,
+                  runnable,
+                  removes,
+                  ...(escalate ? { escalate } : {}),
+                });
                 const work = [
                   p.reviewer,
                   ...(p.context ? [p.context] : []),
@@ -349,7 +351,7 @@ describe('the models and lanes for each size', () => {
                 expect(picks.every((x) => x.model !== 'deep' || x.effort === 'default')).toBe(true);
                 const deepLanes = p.lanes.filter((l) => l.model === 'deep');
                 expect(work.filter((x) => x.model === 'deep')).toEqual(deepLanes);
-                if (size !== 'trivial' && (guard || needsDeep)) {
+                if (size !== 'trivial' && escalate) {
                   expect(deepLanes.map((l) => l.id)).toEqual(['b']);
                   expect(p.deepWhy).toBeTruthy();
                 } else {
@@ -434,31 +436,45 @@ describe('the ladder', () => {
     }
   });
 
-  test('step 2 puts one lane on Opus, never the lead, when Sonnet says the PR needs the deep tier', async () => {
-    const r = rungs(unsure, verdict({ lead: 'deep', risk: true, why: 'subtle lock ordering' }));
+  test('step 2 puts one lane on Opus, never the lead, only when Sonnet itself asks for the deep tier with a reason', async () => {
+    const r = rungs(unsure, verdict({ escalate: { reason: 'subtle lock ordering' }, risk: true }));
     const plan = await ladder(facts(), r.ask, r.read);
     expect(plan).toMatchObject({ sized: 'standard', reviewer: { model: 'standard', effort: 'default' } });
     expect(plan.deepWhy).toBe('subtle lock ordering');
     expect(lanesOf(plan)).toContain('a:standard/default b:deep/default');
   });
 
-  test("Sonnet's guard call puts Opus on the traced lane only, still led by Sonnet", async () => {
-    const r = rungs(unsure, verdict({ risk: true, guard: true, why: 'touches payments' }));
-    const plan = await ladder(facts(), r.ask, r.read);
+  test("a guard call, Sonnet's or Haiku's, and the path rules guard the PR but never put a lane on Opus", async () => {
+    const sonnet = rungs(unsure, verdict({ risk: true, guard: true }));
+    const plan = await ladder(facts(), sonnet.ask, sonnet.read);
     expect(plan).toMatchObject({ sized: 'standard', guard: true, reviewer: { model: 'standard', effort: 'default' } });
-    expect(lanesOf(plan)).toContain('a:standard/default b:deep/default');
-    expect(plan.deepWhy).toBe('touches payments');
+    expect(lanesOf(plan)).toContain('a:standard/default b:standard/default');
     expect(pk(plan.verify ?? plan.advisor)).toBe('standard/default');
-  });
-
-  test("Haiku's guard call counts when it is sure, and so do the path rules", async () => {
-    const r = rungs(sure.replace('"guard": false', '"guard": true, "why": "concurrency in the queue"'), null);
-    const plan = await ladder(facts(), r.ask, r.read);
-    expect(plan).toMatchObject({ sized: 'quick', guard: true, deepWhy: 'concurrency in the queue' });
-    expect(lanesOf(plan)).toContain('b:deep/default');
+    const haiku = rungs(sure.replace('"guard": false', '"guard": true'), null);
+    expect(await ladder(facts(), haiku.ask, haiku.read)).toMatchObject({ sized: 'quick', guard: true });
     const paths = rungs(sure, null);
     const byPath = await ladder(facts([['src/auth/a.ts', 3]]), paths.ask, paths.read);
-    expect(byPath).toMatchObject({ guard: true, deepWhy: 'touches auth' });
+    expect(byPath).toMatchObject({ guard: true });
+    for (const p of [plan, await ladder(facts(), haiku.ask, haiku.read), byPath]) {
+      expect(p.deepWhy).toBeUndefined();
+      expect([p.reviewer, p.verify, ...p.lanes].every((x) => x?.model !== 'deep')).toBe(true);
+    }
+  });
+
+  test('nothing but the standard tier’s request reaches the deep tier, from any rung or fallback', async () => {
+    const asks = [
+      [sure, null],
+      [null, null],
+      [unsure, verdict()],
+      [unsure, null],
+      ['x', 'y'],
+    ] as const;
+    for (const [haiku, sonnet] of asks) {
+      const r = rungs(haiku, sonnet, diff, verdict({ escalate: { reason: 'would be the deep rung' } }));
+      const plan = await ladder(facts([['src/auth/a.ts', 3]]), r.ask, r.read);
+      expect(r.asked.every((a) => a.rung !== 'deep')).toBe(true);
+      expect([plan.reviewer, plan.context, plan.verify, ...plan.lanes].every((x) => x?.model !== 'deep')).toBe(true);
+    }
   });
 
   test('an ordinary PR is planned with no deep lane', async () => {
@@ -478,7 +494,7 @@ describe('the ladder', () => {
   });
 
   test('step 3: when Sonnet fails, is too slow or garbles its answer, every lane runs on Sonnet and Opus is never asked', async () => {
-    for (const sonnet of [null, 'maybe', verdict({ lead: 'nobody' })]) {
+    for (const sonnet of [null, 'maybe', verdict({ escalate: 'nobody' })]) {
       for (const path of ['docs/a.md', 'src/auth/a.ts']) {
         const r = rungs(unsure, sonnet, diff, verdict({ complexity: 'large' }));
         const plan = await ladder(facts([[path, 3]]), r.ask, r.read);
@@ -537,8 +553,11 @@ describe('what it says about a plan', () => {
       'lead lowest · Quick/lowest context · lanes Standard/lowest a d, Quick/lowest c · Standard/lowest verify',
     );
     expect(detailLine(choose(sized('trivial')))).toBe('lead lowest · one pass');
-    expect(detailLine(choose(sized('medium', { risk: true, guard: true, why: 'touches auth' })))).toBe(
-      'lead default · Quick/lowest context · lanes Standard/default a d, Deep/default b (deep: touches auth), Quick/lowest c · Standard/default verify',
+    expect(detailLine(choose(sized('medium', { risk: true, guard: true })))).toBe(
+      'lead default · Quick/lowest context · lanes Standard/default a b d, Quick/lowest c · Standard/default verify',
+    );
+    expect(detailLine(choose(sized('medium', { risk: true, escalate: 'a lock order it cannot trace' })))).toBe(
+      'lead default · Quick/lowest context · lanes Standard/default a d, Deep/default b (deep: a lock order it cannot trace), Quick/lowest c · Standard/default verify',
     );
     expect(ladderLine(everything())).toBe('Sizing failed · Standard lead');
     expect(modelsLine({ ...small, sized: 'standard', advised: 2 })).toBe(
@@ -570,6 +589,7 @@ describe('the brief', () => {
     expect(text).toContain('\nd. QA, only when the PR changes behaviour that can be run');
     expect(text).not.toContain('\ne. What the PR takes away.');
     expect(text).toContain('Add "advised"');
+    expect(text).toContain('"escalations"');
   });
 
   test('says who sized the PR', () => {
@@ -588,7 +608,7 @@ describe('the brief', () => {
     expect(text).not.toContain('\nb. Correctness, traced.');
   });
 
-  test('names the deep-tier advisor with the exact model and options for delegate_task, and how to ask it', () => {
+  test('names the deep tier with the exact model and options for delegate_task, and how to climb to it', () => {
     for (const s of SIZES) {
       const text = flat(lead(facts(), { ...opts, plan: choose(sized(s)) }));
       if (s !== 'trivial') {
@@ -596,18 +616,21 @@ describe('the brief', () => {
           '- the advisor (step 5), one narrow question per child: target.model "m-opus", target.options {"effort": "medium"}',
         );
       }
-      expect(text).toContain('Advise, never hand over.');
+      expect(text).toContain(
+        'Climbing. Every lane, the verify and you run on the standard tier, however risky the change',
+      );
+      expect(text).toContain('nothing starts on the deep tier');
+      expect(text).toContain('a lane that is out of its depth says so in its report, as escalate {"reason": "..."}');
       expect(text).toContain(
         'start one fresh child thread with delegate_task on target.model "m-opus", target.options {"effort": "medium"}',
       );
       expect(text).toContain(
-        'Ask one narrow question: that one candidate or call, with only the hunks and file:line it turns on',
+        'ask one narrow question: that one candidate or call, with only the hunks and file:line it turns on',
       );
       expect(text).toContain('never the diff, the review so far or another candidate');
-      expect(text).toContain('Do not redo the review or a lane on a bigger model.');
       expect(text).toContain('a possible security issue, a subtle race or ordering bug, a big blast radius');
+      expect(text).toContain('Record every climb, as it happens, in "escalations" in review.json');
       expect(text).toContain('write the number as "advised"');
-      expect(text).not.toContain('Escalate, never redo');
     }
   });
 
@@ -620,38 +643,103 @@ describe('the brief', () => {
     expect(text).not.toContain('run directly');
   });
 
-  test('a guarded PR puts one lane on the deep tier with the reason, led and verified by standard', () => {
-    const text = lead(facts(), {
-      ...opts,
-      plan: choose(sized('medium', { risk: true, guard: true, why: 'touches auth' })),
-    });
+  test('a guarded PR stays on the standard tier: lanes, verify and lead, with no deep lane and no severe exception', () => {
+    const text = lead(facts(), { ...opts, plan: choose(sized('medium', { risk: true, guard: true })) });
     expect(text).toContain('This chat runs on the standard tier (m-sonnet)');
-    expect(flat(text)).toContain(
-      'Lane b, the traced correctness lane, runs on the deep tier (m-opus) (deep: touches auth); it is the only lane on that tier.',
-    );
     expect(text).toContain('- lane a: target.model "m-sonnet", target.options {"effort": "medium"}');
-    expect(text).toContain('- lane b: target.model "m-opus", target.options {"effort": "medium"}');
+    expect(text).toContain('- lane b: target.model "m-sonnet", target.options {"effort": "medium"}');
     expect(text).toContain('- the verify children: target.model "m-sonnet", target.options {"effort": "medium"}');
-    expect(flat(text)).toContain(
-      'The exception: a candidate that lane b (on the deep tier) reports as severe (a security hole, lost money or data, a large blast radius) is verified by a child on target.model "m-opus"',
-    );
+    expect(text).not.toContain('(deep:');
+    expect(text).not.toContain('The exception: a candidate that lane');
   });
 
-  test('a PR the standard tier asks the deep tier for gets the same one lane, never a deep lead', () => {
+  test('a PR the standard tier asked the deep tier for at sizing gets one deep lane, never a deep lead', () => {
     const text = lead(facts(), {
       ...opts,
-      plan: choose(sized('medium', { risk: true, needsDeep: true, why: 'subtle lock ordering' }), 'standard'),
+      plan: choose(sized('medium', { risk: true, escalate: 'subtle lock ordering' }), 'standard'),
     });
     expect(text).toContain('This chat runs on the standard tier (m-sonnet)');
-    expect(flat(text)).toContain('(deep: subtle lock ordering)');
+    expect(flat(text)).toContain(
+      'because the standard tier that sized this PR asked for it (deep: subtle lock ordering)',
+    );
     expect(text).toContain('- lane a: target.model "m-sonnet"');
     expect(text).toContain('- lane b: target.model "m-opus"');
   });
 
-  test('an ordinary PR names no deep lane and no severe-candidate exception', () => {
-    const text = lead(facts(), { ...opts, plan: choose(sized('large', { risk: true })) });
-    expect(text).not.toContain('(deep:');
-    expect(text).not.toContain('The exception: a candidate that lane');
+  describe('the top model', () => {
+    const top = { model: 'm-fable', effort: scale, level: null };
+    const withTop = { ...opts, models: { ...MODELS, top } };
+    const mentions = (text: string): number => text.split('m-fable').length - 1;
+
+    test('is named once, as what a deep child may ask for advice, whatever the plan', () => {
+      const plans = [
+        choose(sized('trivial')),
+        choose(sized('small')),
+        choose(sized('large')),
+        choose(sized('large', { risk: true })),
+        choose(sized('large', { risk: true, guard: true })),
+        choose(sized('medium', { escalate: 'subtle lock ordering' })),
+        everything(),
+        fixed('standard'),
+        fixed('quick'),
+      ];
+      for (const plan of plans) {
+        const text = lead(facts(), { ...withTop, plan });
+        expect(mentions(text)).toBe(1);
+        expect(flat(text)).toContain('Only a deep child can ask for the top model, and only in an absolute extreme');
+        expect(flat(text)).toContain('You never ask for it yourself, and no lane or standard child does.');
+        expect(flat(text)).toContain('The top model only advises: it never runs a lane, verifies a candidate');
+        expect(flat(text)).toContain('at most once in this review');
+        expect(text).not.toContain('target.model "m-fable", target.options');
+        const picks = [plan.reviewer, plan.context, plan.verify, plan.advisor, ...plan.lanes];
+        expect(picks.every((p) => (p?.model as string) !== 'top')).toBe(true);
+      }
+    });
+
+    test('is never in the plan: nothing is picked on it by the ladder, a guard or a fallback', () => {
+      const text = lead(facts([['src/auth/a.ts', 3]]), {
+        ...withTop,
+        plan: choose(sized('large', { guard: true, risk: true })),
+      });
+      const rows = text.split('\n').filter((l) => l.startsWith('- '));
+      expect(rows.some((l) => l.includes('m-fable'))).toBe(false);
+    });
+
+    test('a provider without one declines the request, and the brief names no top model', () => {
+      const text = lead(facts(), { ...opts, plan: choose(sized('large', { risk: true })) });
+      expect(flat(text)).toContain(
+        'This provider has no top model: if a deep child asks for one, tell it none is available',
+      );
+      expect(text).not.toContain('Only a deep child can ask for the top model');
+      expect(lead(facts(), { ...opts, models: { ...MODELS, top: null }, plan: choose(sized('large')) })).toContain(
+        'This provider has no top model',
+      );
+    });
+
+    test('the plain brief (no plan) has no climbing and no top model', () => {
+      const text = lead(facts(), { ...withTop, plan: null });
+      expect(mentions(text)).toBe(0);
+      expect(text).not.toContain('Climbing.');
+    });
+  });
+
+  test('a climb is shown on the ladder line with who asked and why', () => {
+    const plan = {
+      ...choose(sized('medium')),
+      sized: 'standard' as const,
+      advised: 1,
+      escalations: [
+        { to: 'deep' as const, by: 'lane b', reason: 'a lock order it cannot trace' },
+        { to: 'top' as const, by: 'deep lane b', reason: 'a race across three services' },
+      ],
+    };
+    expect(ladderLine(plan)).toBe(
+      'Standard sized it · Standard lead · Deep advised 1× · lane b asked Deep: a lock order it cannot trace · deep lane b asked the top model: a race across three services',
+    );
+    expect(Plan.parse(plan).escalations).toHaveLength(2);
+    expect(
+      escalationsOf([{ to: 'quick', by: 'x', reason: 'y' }, 'junk', { to: 'deep', by: ' b ', reason: ' r ' }]),
+    ).toEqual([{ to: 'deep', by: 'b', reason: 'r' }]);
   });
 
   test('a lane that is not run leaves its QA out of the hand-over', () => {
@@ -677,7 +765,7 @@ describe('the brief', () => {
         const text = flat(lead(facts(), { ...opts, plan: choose(sized(s, { risk: guard, guard })) }));
         expect(text.match(/"effort": "high"/g)).toHaveLength(1);
         expect(text).toContain(
-          'Only when the advisor confirms a serious finding (a security hole, data loss, a large blast radius) and still cannot settle it, ask that one question again on target.model "m-opus", target.options {"effort": "high"}',
+          'Only when the deep tier confirms a serious finding (a security hole, data loss, a large blast radius) and still cannot settle it, ask that one question again on target.model "m-opus", target.options {"effort": "high"}',
         );
         expect(text).not.toContain('"effort": "xhigh"');
       }
@@ -711,7 +799,7 @@ describe('the brief', () => {
     }
     expect(text).toContain('Do the work through T3 child threads');
     expect(text).not.toContain('target.model');
-    expect(text).not.toContain('Advise, never hand over');
+    expect(text).not.toContain('Climbing.');
     expect(text).not.toContain('"advised"');
   });
 });

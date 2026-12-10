@@ -301,6 +301,7 @@ export const ReviewPlan = z.object({
   sized: z.preprocess(tierOfStored, z.enum([...TIERS, 'none', 'fixed'])), // none: no model could size it; fixed: the owner's tier
   reviewer: z.preprocess(tierOfStored, z.enum(['standard', 'deep'])),
   advised: z.number().optional(), // questions the lead put to the deep-tier advisor
+  escalations: z.array(z.string()).optional(), // each climb to deep or the top model: "lane b asked Deep: too subtle"
   lanes: z.number(),
   models: z.string(), // "lead lowest · Quick/lowest context · lanes Quick/lowest c, Standard/lowest a d · Standard/lowest verify"
 });

@@ -249,6 +249,7 @@ export interface ShownPlan {
   sized: string; // the tier that sized it (quick, standard, deep), fixed when the owner fixed one, or none when none could
   reviewer: string;
   advised?: number;
+  escalations?: string[]; // each climb to deep or the top model, with who asked and why
   lanes: number;
   models: string; // "lead low · Haiku/low context · lanes Haiku/low c, Sonnet/low a d · Sonnet/low verify"
 }

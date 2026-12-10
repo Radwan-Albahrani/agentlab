@@ -1,13 +1,25 @@
-// The model tiers: chosen by position among the models T3 reports, never by name. The fixtures are several providers;
-// a new model in the manifest moves the tiers with no code change.
+// The model tiers: positions in a provider's regular line among the models T3 reports, never the model above the line.
+// The fixtures are a Claude, a Codex and an unknown provider; a new version in the manifest moves the tiers with no
+// code change, and a new family never does.
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DEFAULT_SETTINGS, ModelSettings, levelOf } from '@agentlab/core/models';
+import { DEFAULT_SETTINGS, ModelSettings, Resolved, levelOf } from '@agentlab/core/models';
 import { modelArgs, modelId } from '#packages/t3/src/models.ts';
 import { chooseTiers, factsOf, resetTiers, scaleOf, type InstanceFacts } from '#packages/t3/src/tiers.ts';
-import { CLAUDE, CODEX, GEMINI, listing, manifestFile, option, tiersOf } from '#tests/support/t3-models.ts';
+import {
+  CLAUDE,
+  CLAUDE_ORDER,
+  CODEX,
+  CODEX_ORDER,
+  GEMINI,
+  GEMINI_ORDER,
+  listing,
+  manifestFile,
+  option,
+  tiersOf,
+} from '#tests/support/t3-models.ts';
 
 const root = mkdtempSync(join(tmpdir(), 't3-tiers-'));
 let n = 0;
@@ -22,17 +34,73 @@ const modelsOf = (f: InstanceFacts) => {
   return [r.tiers.quick.model, r.tiers.standard.model, r.tiers.deep.model];
 };
 
-describe('the tiers are positions among the current models', () => {
-  test('Claude: the strongest is deep, T3’s text model is quick, the one between is standard', () => {
-    expect(modelsOf(CLAUDE)).toEqual(['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-fable-5-2']);
+describe('the tiers are positions in the provider’s regular line; the model above it is never a tier', () => {
+  test('Claude: the top model is listed first and is not deep; deep is the regular line’s strongest', () => {
+    expect(modelsOf(CLAUDE)).toEqual(['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5']);
+    expect(tiersOf(CLAUDE).top?.model).toBe('claude-fable-5-2');
   });
 
-  test('Codex: no text model, so the weakest is quick; standard is the middle of the rest', () => {
-    expect(modelsOf(CODEX)).toEqual(['gpt-daybreak-red-latest', 'gpt-6-luna', 'gpt-6-astra']);
+  test('Codex: its line is the tiers; a model its line does not name is listed but never a tier', () => {
+    expect(modelsOf(CODEX)).toEqual(['gpt-6-luna', 'gpt-6.1-sol', 'gpt-6-astra']);
+    const r = tiersOf(CODEX);
+    expect(r.top).toBeNull();
+    expect(r.models.filter((m) => m.role === null).map((m) => m.model)).toEqual(CODEX_ORDER.slice(3));
   });
 
-  test('a provider’s fast variants are quick at most, never standard', () => {
+  test('an unknown provider has no line: the strongest is deep, its fast variants are quick at most, never standard', () => {
     expect(modelsOf(GEMINI)).toEqual(['gemini-3.8-flash-low', 'gemini-4-argon', 'gemini-4-carbon']);
+    expect(tiersOf(GEMINI).top).toBeNull();
+  });
+
+  test('a brand-new family at the top of a provider with a line never becomes a tier', () => {
+    for (const base of [CLAUDE, CODEX]) {
+      const fresh = { id: `${base.driver}-zenith-9`, options: [] };
+      const grown = { ...base, models: [fresh, ...base.models], order: [fresh.id, ...base.order] };
+      expect(modelsOf(grown)).toEqual(modelsOf(base));
+      expect(tiersOf(grown).models.find((m) => m.model === fresh.id)?.role).toBeNull();
+    }
+  });
+
+  test('a new version of a family moves its tier; the older one stops being it', () => {
+    const next = { id: 'claude-opus-5-6', options: CLAUDE.models[0]?.options ?? [] };
+    const after = {
+      ...CLAUDE,
+      models: [...CLAUDE.models, next],
+      order: [CLAUDE_ORDER[0] ?? '', next.id, ...CLAUDE_ORDER.slice(1)],
+    };
+    expect(modelsOf(after)[2]).toBe('claude-opus-5-6');
+    expect(tiersOf(after).top?.model).toBe('claude-fable-5-2');
+  });
+
+  test('only the top model reported: every tier is T3’s default, never the top model', () => {
+    const facts = {
+      ...CLAUDE,
+      models: CLAUDE.models.filter((m) => m.id === 'claude-fable-5-2'),
+      order: ['claude-fable-5-2'],
+      textGeneration: '',
+      defaultModel: 'claude-opus-5-5',
+    };
+    expect(modelsOf(facts)).toEqual(['claude-opus-5-5', 'claude-opus-5-5', 'claude-opus-5-5']);
+    expect(tiersOf(facts).top?.model).toBe('claude-fable-5-2');
+  });
+
+  test('the owner’s pin of the top model is the one way it becomes a tier', () => {
+    const pinned = tiersOf({ ...CLAUDE, pins: { deep: { model: 'claude-fable-5-2', effort: 'high' } } });
+    expect(pinned.tiers.deep).toMatchObject({ model: 'claude-fable-5-2', level: 'high' });
+    expect(pinned.auto.deep).toBe(false);
+    expect(pinned.tiers.standard.model).toBe('claude-sonnet-5-5');
+  });
+
+  test('a tier whose family is not reported falls back down, never up', () => {
+    const without = (word: string): InstanceFacts => ({
+      ...CLAUDE,
+      models: CLAUDE.models.filter((m) => !m.id.includes(word)),
+      order: CLAUDE.order.filter((id) => !id.includes(word)),
+      textGeneration: '',
+    });
+    expect(modelsOf(without('opus'))).toEqual(['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-sonnet-5-5']);
+    expect(modelsOf(without('sonnet'))).toEqual(['claude-haiku-5-5', 'claude-haiku-5-5', 'claude-opus-5-5']);
+    expect(modelsOf(without('haiku'))).toEqual(['claude-sonnet-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5']);
   });
 
   test('one model is every tier; none is nothing', () => {
@@ -45,27 +113,16 @@ describe('the tiers are positions among the current models', () => {
     expect(chooseTiers({ ...CLAUDE, models: [], order: [] })).toBeUndefined();
   });
 
-  test('a model T3 offers that the manifest does not list ranks last, as the weakest', () => {
-    const extra = { id: 'claude-new-experimental', options: [] };
-    expect(modelsOf({ ...CLAUDE, models: [...CLAUDE.models, extra], textGeneration: '' })).toEqual([
-      'claude-new-experimental',
-      'claude-sonnet-5-5',
-      'claude-fable-5-2',
+  test('without a line, a model the manifest does not list ranks last, as the weakest; a new top model is deep', () => {
+    const extra = { id: 'gemini-new-experimental', options: [] };
+    expect(modelsOf({ ...GEMINI, models: [...GEMINI.models, extra], textGeneration: '' })).toEqual([
+      'gemini-new-experimental',
+      'gemini-4-argon',
+      'gemini-4-carbon',
     ]);
-  });
-
-  test('a new model in the manifest shifts the tiers with no code change', () => {
-    const next = { id: 'claude-sonnet-5-6', options: CLAUDE.models[1]?.options ?? [] };
-    const order = ['claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-6', 'claude-sonnet-5-5', 'claude-haiku-5-5'];
-    const after = { ...CLAUDE, models: [...CLAUDE.models, next], order };
-    expect(modelsOf(CLAUDE)[1]).toBe('claude-sonnet-5-5');
-    expect(modelsOf(after)[1]).toBe('claude-sonnet-5-6'); // standard moved up with the middle
-    const stronger = {
-      ...after,
-      order: ['claude-opus-6', ...order],
-      models: [...after.models, { id: 'claude-opus-6', options: [] }],
-    };
-    expect(modelsOf(stronger)[2]).toBe('claude-opus-6'); // deep followed the strongest
+    const stronger = { id: 'gemini-5-neon', options: [] };
+    const grown = { ...GEMINI, models: [...GEMINI.models, stronger], order: ['gemini-5-neon', ...GEMINI_ORDER] };
+    expect(modelsOf(grown)[2]).toBe('gemini-5-neon');
   });
 
   test('the owner’s pins hold a tier; unpinned tiers stay derived and say auto', () => {
@@ -90,6 +147,14 @@ describe('the tiers are positions among the current models', () => {
 
   test('every model offered is listed, strongest first, with its effort levels', () => {
     expect(tiersOf(CLAUDE).models.map((m) => m.model)).toEqual(CLAUDE.order);
+  });
+
+  test('tiers an agent stored before the top model existed still read, with none', () => {
+    const { top: _top, ...stored } = tiersOf(CLAUDE);
+    const old = { ...stored, models: stored.models.map(({ model, effort }) => ({ model, effort })) };
+    const read = Resolved.parse(old);
+    expect(read.top).toBeNull();
+    expect(read.models.every((m) => m.role === null && m.family === '')).toBe(true);
   });
 });
 
@@ -150,7 +215,7 @@ describe('what T3 reports, put together', () => {
       manifestFile(CLAUDE, CODEX),
     );
     const facts = factsOf(dir, listing(CLAUDE, CODEX), DEFAULT_SETTINGS);
-    expect(facts && modelsOf(facts)).toEqual(['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-fable-5-2']);
+    expect(facts && modelsOf(facts)).toEqual(['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5']);
   });
 
   test('a Codex default gets Codex’s tiers from the same rule', () => {
@@ -160,7 +225,7 @@ describe('what T3 reports, put together', () => {
     );
     const facts = factsOf(dir, listing(CLAUDE, CODEX), DEFAULT_SETTINGS);
     expect(facts?.instance).toBe('codex');
-    expect(facts && modelsOf(facts)).toEqual(['gpt-daybreak-red-latest', 'gpt-6-luna', 'gpt-6-astra']);
+    expect(facts && modelsOf(facts)).toEqual(['gpt-6-luna', 'gpt-6.1-sol', 'gpt-6-astra']);
     expect(facts && tiersOf(facts).tiers.standard.effort?.option).toBe('reasoningEffort');
   });
 
@@ -172,17 +237,17 @@ describe('what T3 reports, put together', () => {
     expect(resolved?.tiers.standard.effort?.levels).not.toContain('ultrathink');
   });
 
-  test('a model that reaches the manifest and the live list moves the tiers when both are read again', () => {
+  test('a new version that reaches the manifest and the live list moves its tier when both are read again', () => {
     const settings = { defaultModelSelection: { instanceId: 'codex' } };
     const before = factsOf(userdata(settings, manifestFile(CODEX)), listing(CODEX), DEFAULT_SETTINGS);
     const grown: InstanceFacts = {
       ...CODEX,
-      order: ['gpt-7', ...CODEX.order],
-      models: [{ id: 'gpt-7', options: CODEX.models[0]?.options ?? [] }, ...CODEX.models],
+      order: ['gpt-7-astra', ...CODEX.order],
+      models: [{ id: 'gpt-7-astra', options: CODEX.models[0]?.options ?? [] }, ...CODEX.models],
     };
     const after = factsOf(userdata(settings, manifestFile(grown)), listing(grown), DEFAULT_SETTINGS);
-    expect(before && modelsOf(before)).toEqual(['gpt-daybreak-red-latest', 'gpt-6-luna', 'gpt-6-astra']);
-    expect(after && modelsOf(after)).toEqual(['gpt-daybreak-red-latest', 'gpt-6-luna', 'gpt-7']);
+    expect(before && modelsOf(before)).toEqual(['gpt-6-luna', 'gpt-6.1-sol', 'gpt-6-astra']);
+    expect(after && modelsOf(after)).toEqual(['gpt-6-luna', 'gpt-6.1-sol', 'gpt-7-astra']);
   });
 });
 
@@ -203,7 +268,7 @@ describe('`t3 thread start` flags', () => {
       '--provider',
       'codex',
       '--model',
-      'gpt-daybreak-red-latest',
+      'gpt-6-luna',
       '--option',
       'reasoningEffort=xhigh',
     ]);
@@ -214,7 +279,7 @@ describe('`t3 thread start` flags', () => {
       '--provider',
       'claudeAgent',
       '--model',
-      'claude-fable-5-2',
+      'claude-opus-5-5',
     ]);
   });
 
@@ -232,7 +297,7 @@ describe('`t3 thread start` flags', () => {
   });
 
   test('the model id a chat runs on', () => {
-    expect(modelId(codex, { kind: 'tier', tier: 'standard' })).toBe('gpt-6-luna');
+    expect(modelId(codex, { kind: 'tier', tier: 'standard' })).toBe('gpt-6.1-sol');
     expect(modelId(undefined, { kind: 'default' })).toBe('');
   });
 });
