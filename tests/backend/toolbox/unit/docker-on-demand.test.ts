@@ -4,7 +4,7 @@ import { connect, createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { listen, Proxy, type Options } from '#backend/src/features/toolbox/utils/docker-on-demand.ts';
-import type { Exec } from '#backend/src/features/toolbox/utils/updater.ts';
+import type { Exec } from '#backend/src/features/toolbox/utils/exec.ts';
 
 let dir = '';
 let engine: Server | null = null;

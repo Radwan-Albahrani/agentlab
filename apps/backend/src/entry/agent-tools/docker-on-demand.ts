@@ -1,3 +1,5 @@
-import { dockerOnDemand } from '@/features/toolbox/index.ts';
+import { Effect } from 'effect';
+import { ToolboxService } from '@/features/toolbox/index.ts';
 
-await dockerOnDemand();
+const toolbox = Effect.flatMap(Effect.service(ToolboxService), (t) => t.dockerProxy);
+await Effect.runPromise(toolbox.pipe(Effect.provide(ToolboxService.layer)));

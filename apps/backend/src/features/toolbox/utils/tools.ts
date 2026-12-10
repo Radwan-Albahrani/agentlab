@@ -19,6 +19,7 @@ import {
   type Published,
 } from '@agentlab/platform/releases';
 import { z } from 'zod';
+import type { Exec } from './exec.ts';
 
 const HOME = homedir();
 export const STATE = join(HOME, '.config', 'agent', 'tools.json');
@@ -26,12 +27,6 @@ const BUN_GLOBAL = join(HOME, '.bun', 'install', 'global', 'node_modules');
 const ARCH = process.arch === 'arm64' ? 'aarch64' : 'x86_64';
 
 const log = logger('tools');
-
-export interface Ran {
-  code: number;
-  stdout: string;
-}
-export type Exec = (cmd: readonly string[]) => Promise<Ran>;
 
 export interface Tool {
   key: string;

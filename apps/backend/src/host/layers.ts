@@ -3,7 +3,7 @@
 // need its queues.
 import { Layer, ManagedRuntime } from 'effect';
 import { AlertsApplier } from '@/features/alerts/index.ts';
-import { CleanupService } from '@/features/cleanup/host/index.ts';
+import { CleanupService } from '@/features/cleanup/index.ts';
 import { RequestsService } from '@/features/companions/index.ts';
 import { DepsService } from '@/features/deps/index.ts';
 import { DeploysApplier } from '@/features/deploys/index.ts';
@@ -12,7 +12,7 @@ import { JobsApplier, type HostQueues } from '@/features/jobs/index.ts';
 import { SecretsApplier } from '@/features/secrets/index.ts';
 import { StacksApplier } from '@/features/stacks/index.ts';
 import { StorageApplier } from '@/features/storage/index.ts';
-import { ThrottleService } from '@/features/throttle/host/index.ts';
+import { ThrottleService } from '@/features/throttle/index.ts';
 import { HostContext, type Host } from '@/entry/host/context.ts';
 
 export type HostServices =

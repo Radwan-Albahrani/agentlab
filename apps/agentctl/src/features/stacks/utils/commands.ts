@@ -9,7 +9,7 @@ import { importedFiles } from '@agentlab/platform/imports';
 import { Failed, loadObject, readText, run } from '@/utils/util.ts';
 import { BIN, COMMANDS_KEY, COMMAND_ENTRIES as ENTRIES } from './layout.ts';
 
-const BUILDER = 'apps/backend/src/agent-tools/build.ts';
+const BUILDER = 'scripts/build-agent-tools.ts';
 const WORKSPACE_FILES = ['package.json', 'bun.lock', 'bunfig.toml'];
 
 export interface Built {
