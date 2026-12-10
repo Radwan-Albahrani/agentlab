@@ -1,6 +1,7 @@
 // A review's lead chat: the sizing of its models, the PR's facts, the brief, a short-lived token in its outbox folder, and the
 // chat started in T3 with its task.
 import { join } from 'node:path';
+import { shortSha } from '@agentlab/platform/utils/text';
 import { writeFileAtomic, writeJsonAtomic } from '@agentlab/platform/files';
 import { modelsOf } from '@agentlab/platform/review/brief';
 import * as triage from '@agentlab/platform/review/triage';
@@ -151,6 +152,6 @@ export async function openChat(item: Queued, e: ReviewEntry, requestId: string):
   save();
   await show();
   log.info('review started', prId, tid);
-  COMP.event('started', title, { task: k, detail: `${prId} at ${f.head.slice(0, 7)}` });
+  COMP.event('started', title, { task: k, detail: `${prId} at ${shortSha(f.head)}` });
   return k;
 }

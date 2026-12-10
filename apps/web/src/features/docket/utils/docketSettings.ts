@@ -7,6 +7,8 @@ import type {
   Tools as DocketTools,
 } from '@agentlab/core/docket';
 
+import { deriveHandle as cleanHandle, HANDLE, HANDLE_RULE, HEX_COLOR } from '@agentlab/core/docket-rules';
+
 // The rules behind a board's settings and its companions: presets, the workflow's statuses, Linear's colours, handles
 // and Docket's MCP tools. Docket refuses the same things; these say why before a save.
 
@@ -84,9 +86,6 @@ export const ESTIMATES: { value: DocketEstimates; label: string; help: string }[
   { value: 'tshirt', label: 'T-shirt', help: 'XS, S, M, L, XL' },
 ];
 
-export const HANDLE = /^[a-z][a-z0-9_-]{1,29}$/;
-export const HANDLE_RULE = 'A handle is 2 to 30 letters, digits, - or _, starting with a letter.';
-
 export interface StatusRow {
   key: string; // the row's own key (a new status has no id until Docket gives it one)
   id: string;
@@ -130,7 +129,6 @@ const NEW_COLOR: Record<DocketStatusType, string> = {
   canceled: 'Grey',
 };
 
-const HEX = /^#[0-9a-fA-F]{6}$/;
 const byType = (rows: StatusRow[]) => TYPES.flatMap((t) => rows.filter((r) => r.type === t));
 
 export const rowsOf = (statuses: DocketStatus[]): StatusRow[] =>
@@ -152,7 +150,7 @@ export const rowsOf = (statuses: DocketStatus[]): StatusRow[] =>
 export function statusProblem(rows: StatusRow[]): string {
   for (const r of rows) {
     if (!r.name.trim()) return 'Every status needs a name.';
-    if (!HEX.test(r.color)) return `${r.name}: pick a colour.`;
+    if (!HEX_COLOR.test(r.color)) return `${r.name}: pick a colour.`;
     if (r.role && ROLE_TYPE[r.role] !== r.type)
       return `${r.name}: a ${TYPE_NAME[r.type].toLowerCase()} status can't be "${ROLE_TAG[r.role]}".`;
   }
@@ -254,14 +252,7 @@ export function toolSummary(groups: McpGroup[], tools: string[]): string {
 }
 
 /** The handle a name suggests, as the agent would make it, starting with a letter. */
-export const deriveHandle = (name: string) =>
-  name
-    .trim()
-    .toLowerCase()
-    .replace(/\s+/g, '-')
-    .replace(/[^a-z0-9_-]/g, '')
-    .replace(/^[^a-z]+/, '')
-    .slice(0, 30);
+export const deriveHandle = (name: string) => cleanHandle(name).replace(/^[^a-z]+/, '');
 
 /** What is wrong with a handle ('' : nothing), by the agent's rules: `taken` holds the agent's id, the owner's and
  * the other companions' handles. */

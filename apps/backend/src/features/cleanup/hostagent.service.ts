@@ -8,7 +8,7 @@ import { Context, Effect, Layer } from 'effect';
 import { askAccounts } from '@/core/accounts-client.ts';
 import { HostContext, type Host } from '@/entry/host/context.ts';
 import { measuredBudget } from '@/features/storage/index.ts';
-import { DAY } from './utils/age.ts';
+import { DAY } from '@agentlab/platform/utils/time';
 import { ago, IDLE_DAYS, T3_TREES, type Git } from './utils/hostagent.ts';
 import { CleanupCachesService, type CleanupCaches } from './caches.service.ts';
 import { CleanupWalkService, type Walk } from './walk.service.ts';

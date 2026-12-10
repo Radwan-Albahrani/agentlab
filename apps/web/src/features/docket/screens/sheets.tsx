@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
+import { BOARD_KEY } from '@agentlab/core/docket-rules';
 import { useDocketAct, useDocketInbox } from '@/features/docket/api/docket';
 import type {
   Actor as DocketActor,
@@ -11,7 +12,6 @@ import type {
 import {
   actorKey,
   assigneeName,
-  BOARD_KEY,
   byName,
   filtersOn,
   keyFor,

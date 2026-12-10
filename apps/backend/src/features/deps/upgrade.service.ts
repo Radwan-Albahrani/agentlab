@@ -16,7 +16,7 @@ import * as fs from '@agentlab/platform/files/fs';
 import type { FsError } from '@agentlab/platform/io/errors';
 import { firstError } from '@agentlab/platform/releases';
 import { CHECKS, pinned, type DepsHold as Held } from '@agentlab/platform/releases/held';
-import { errorText } from '@agentlab/platform/utils/text';
+import { errorText, shortSha } from '@agentlab/platform/utils/text';
 import { Context, Effect, Layer } from 'effect';
 import { HostContext } from '@/entry/host/context.ts';
 import type { Ran, RunOptions } from '@/core/run.ts';
@@ -443,7 +443,7 @@ export class DepsUpgradeService extends Context.Service<DepsUpgradeService, Deps
                   break;
                 }
                 const { release } = started;
-                yield* step(`Looking for newer versions (at least 7 days old) on release ${release.slice(0, 7)}`);
+                yield* step(`Looking for newer versions (at least 7 days old) on release ${shortSha(release)}`);
                 const all = yield* candidates(env, yield* tree.readHeld(env), release);
                 yield* step(all.length ? `Found ${all.length}: ${named(all)}` : 'Nothing newer to try');
                 yield* send({ type: 'found', release, candidates: all });

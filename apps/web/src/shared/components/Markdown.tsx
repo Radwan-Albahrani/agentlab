@@ -5,7 +5,7 @@ import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markd
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
 import { shownFileUrl } from '@agentlab/core/docket-rules';
-import { emojify, fromSlack, isDocketFile, taskIndexAt, tidy } from '@/shared/utils/markdown';
+import { CODE, emojify, fromSlack, isDocketFile, taskIndexAt, tidy } from '@/shared/utils/markdown';
 
 // Text as it was written to look: Markdown for what the hub and agents write, and Slack's own markup for what goes
 // out to Slack, drawn the way Slack draws it with every word kept.
@@ -231,7 +231,6 @@ export function Markdown({
 
 // Slack's markup (mrkdwn), as Slack draws it: *bold*, _italic_, ~strike~, `code`, ```blocks```, > quotes and
 // <url|label> links. Everything else (a # heading, a - list, a | table) stays as typed, because Slack shows it so.
-const SLACK_CODE = /(```[\s\S]*?```|`[^`\n]+`)/;
 const SLACK_SPAN =
   /<(https?:\/\/[^|>\s]+|mailto:[^|>\s]+)(?:\|([^>]+))?>|<#[A-Z0-9]+\|([^>]+)>|<!(here|channel|everyone)>|(^|[^\w*])\*(?!\s)([^*\n]+?)(?<!\s)\*(?![\w*])|(^|[^\w_])_(?!\s)([^_\n]+?)(?<!\s)_(?![\w_])|(^|[^\w~])~(?!\s)([^~\n]+?)(?<!\s)~(?![\w~])/;
 
@@ -306,7 +305,7 @@ function slackLines(text: string): ReactNode[] {
 export function SlackText({ text }: { text: string }) {
   return (
     <div {...stylex.props(styles.slack)}>
-      {text.split(SLACK_CODE).map((part, i) =>
+      {text.split(CODE).map((part, i) =>
         i % 2 === 0 ? (
           <Fragment key={i}>{slackLines(part)}</Fragment>
         ) : part.startsWith('```') ? (

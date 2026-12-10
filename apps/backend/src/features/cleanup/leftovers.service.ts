@@ -20,7 +20,8 @@ import { failing, type CheckFailed } from '@/core/errors.ts';
 import { HostContext, type Host } from '@/entry/host/context.ts';
 import { labels, stacks } from '@/features/stacks/index.ts';
 import { MOUNTS } from '@/features/storage/index.ts';
-import { DAY, hours } from './utils/age.ts';
+import { DAY } from '@agentlab/platform/utils/time';
+import { hours } from './utils/age.ts';
 import {
   CHECK,
   CHECK_HOURS,

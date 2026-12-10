@@ -2,6 +2,7 @@
 // image doesn't come up is rolled back with its data put back, and the agent image's build pins are held as a whole.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { Effect } from 'effect';
+import { shortVersion } from '@agentlab/platform/utils/text';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Cluster } from '#agentctl/src/core/config.ts';
@@ -77,9 +78,7 @@ describe('pins', () => {
     Effect.runSync(pins.holdBack(cfg, 'image:filebrowser', FILES, OLDER, 'deploy', 'it crashed'));
     expect(Effect.runSync(pins.image(cfg, 'filebrowser'))).toBe(OLDER);
     const dependencies = DepsService.make(utilWith(), pins);
-    expect(deps.line(Effect.runSync(dependencies.read(cfg)))).toBe(
-      `held: filebrowser@${deps.shortVersion(FILES)} (deploy)`,
-    );
+    expect(deps.line(Effect.runSync(dependencies.read(cfg)))).toBe(`held: filebrowser@${shortVersion(FILES)} (deploy)`);
     Effect.runSync(
       pins.holdBack(cfg, 'image:filebrowser', 'gtstef/filebrowser:1.9.0-stable', OLDER, 'deploy', 'old news'),
     );

@@ -869,9 +869,6 @@ const TSHIRT: Record<number, string> = { 1: 'XS', 2: 'S', 3: 'M', 5: 'L', 8: 'XL
 export const estimateLabel = (d: Pick<DocketBoard, 'board'>, n: number) =>
   d.board.estimates === 'tshirt' ? (TSHIRT[n] ?? String(n)) : `${n} point${n === 1 ? '' : 's'}`;
 
-/** A board's key: a capital letter, then up to 9 capitals or digits. */
-export const BOARD_KEY = /^[A-Z][A-Z0-9]{0,9}$/;
-
 /** The key a name suggests: its words' first letters, else its first letters, in capitals. */
 export function keyFor(name: string): string {
   const words = name

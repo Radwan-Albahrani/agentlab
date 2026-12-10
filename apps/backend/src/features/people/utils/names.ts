@@ -1,8 +1,8 @@
 // A new person's default handle and name, from their address.
-import { HANDLE } from '@agentlab/core/docket-model';
+import { HANDLE, localHandle } from '@agentlab/core/docket-model';
 
 export function baseHandle(email: string): string {
-  const name = (email.split('@')[0] ?? '').toLowerCase().replace(/[^a-z0-9_-]/g, '');
+  const name = localHandle(email);
   const handle = /^[a-z]/.test(name) ? name.slice(0, 26) : `p${name}`.slice(0, 26);
   return HANDLE.test(handle) ? handle : 'person';
 }

@@ -55,8 +55,6 @@ export function kindOf(argv: readonly string[]): string | undefined {
   return undefined;
 }
 
-export const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 'es'}`;
-
 // The worktree (a key of `done`) the folder is in, if any.
 export function worktreeOf(cwd: string, done: Map<string, number | null>): string | undefined {
   for (const wt of done.keys()) if (cwd === wt || cwd.startsWith(`${wt}/`)) return wt;

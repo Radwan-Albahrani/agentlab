@@ -2,6 +2,27 @@
 // actor keys and uploads. docket-model.ts and docket.ts build their schemas on these.
 import type { Actor } from './docket-model.ts';
 
+export const HANDLE = /^[a-z][a-z0-9_-]{1,29}$/;
+export const HANDLE_RULE = 'A handle is 2 to 30 letters, digits, - or _, starting with a letter.';
+export const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
+export const BOARD_KEY_MAX = 10;
+export const BOARD_KEY = new RegExp(`^[A-Z][A-Z0-9]{0,${BOARD_KEY_MAX - 1}}$`);
+
+/** What a text leaves of a handle: lowercase, spaces as '-', only [a-z0-9_-], at most 30 characters. */
+export function deriveHandle(text: string): string {
+  return text
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, '-')
+    .replace(/[^a-z0-9_-]/g, '')
+    .slice(0, 30);
+}
+
+/** An address's name before the @, lowercase and cleaned to handle characters (maybe empty). */
+export function localHandle(email: string): string {
+  return (email.split('@')[0] ?? '').toLowerCase().replace(/[^a-z0-9_-]/g, '');
+}
+
 // owner: members, settings, Linear, deleting; member: edits issues; viewer: reads and comments
 export const BOARD_ROLES = ['owner', 'member', 'viewer'] as const;
 export type BoardRole = (typeof BOARD_ROLES)[number];

@@ -8,14 +8,11 @@ import { codeIndex, codeIndexNightly } from '@/features/code-index/index.ts';
 import { usagePing } from '@/features/keepalive/index.ts';
 import { resume } from '@/features/waits/index.ts';
 import { AGENT, DOCKET } from '@/core/queue.ts';
+import { short } from '@/core/utils/text.ts';
 
 // A job's T3 chat as its link (the hub makes it a link into this agent's T3); none before the chat started.
 function chat(thread: string): JobLink | undefined {
   return thread ? { label: 'T3 chat', thread } : undefined;
-}
-
-function short(text: string): string {
-  return text.length > 60 ? `${text.slice(0, 59)}…` : text;
 }
 
 // A finished PR review's worktrees, dropped (they only read the code, so nothing in them is kept).
@@ -83,7 +80,7 @@ export const mentionRun = defineJob({
   name: 'mention-run',
   // thread: the chat it started, for its link and for a cancel to stop (the run's state is its machine's, in runs.db)
   schema: toAgent.runMention.input.extend({ thread: z.string().default('') }),
-  title: (d) => `Answer @${d.companion ?? 'agent'} on ${d.issue.identifier}: “${short(d.issue.title)}”`,
+  title: (d) => `Answer @${d.companion ?? 'agent'} on ${d.issue.identifier}: “${short(d.issue.title, 60)}”`,
   link: (d) => chat(d.thread) ?? { label: d.issue.identifier, href: d.issue.url },
 });
 

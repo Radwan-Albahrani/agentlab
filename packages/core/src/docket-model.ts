@@ -1,14 +1,21 @@
 // What Docket's words mean wherever they are used: the Docket service (which stores them), an agent (which works
 // issues and runs the pipeline) and the hub (which shows them).
 import { z } from 'zod';
-import { BOARD_ROLES, STATUS_TYPES } from './docket-rules.ts';
+import { BOARD_ROLES, HANDLE, STATUS_TYPES } from './docket-rules.ts';
 
 export {
   actorKey,
+  BOARD_KEY,
+  BOARD_KEY_MAX,
   BOARD_ROLES,
+  deriveHandle,
+  HANDLE,
+  HANDLE_RULE,
+  HEX_COLOR,
   IDENTIFIER,
   identifierOf,
   isClosedType,
+  localHandle,
   priorityRank,
   roleAtLeast,
   STATUS_TYPES,
@@ -228,8 +235,6 @@ export type Ask = z.infer<typeof Ask>;
 export const UNDO_MS = 6000; // a merge's yes waits this long for an Undo
 
 export const AGENT_ID = /^[a-z][a-z0-9-]{0,30}$/;
-export const HANDLE = /^[a-z][a-z0-9_-]{1,29}$/;
-
 const Email = z.string().trim().toLowerCase().pipe(z.email());
 const AgentId = z.string().regex(AGENT_ID);
 const Handle = z.string().regex(HANDLE);

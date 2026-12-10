@@ -6,6 +6,7 @@ import { readdirSync, readFileSync, readlinkSync } from 'node:fs';
 import { basename } from 'node:path';
 import type { CleanupItem } from '@agentlab/core/host';
 import { runtime } from '@agentlab/core/runtime';
+import { plural } from '@agentlab/platform/utils/text';
 import { Context, Effect, Layer } from 'effect';
 import { askAccounts } from '@/core/accounts-client.ts';
 import { HostContext, type Host } from '@/entry/host/context.ts';
@@ -15,7 +16,6 @@ import {
   descendants,
   kindOf,
   ORPHAN_HOURS,
-  plural,
   procOf,
   STOP_WAIT_MS,
   SUPERVISOR,
@@ -217,7 +217,7 @@ export class CleanupProcsService extends Context.Service<CleanupProcsService, Cl
           const failed = dry ? [] : stop(tree, proc, kill);
           const alive = dry || failed.length ? [] : yield* stillRunning(tree, proc, opts.waitMs ?? STOP_WAIT_MS);
           for (const t of tree) if (!failed.includes(t.pid) && !alive.includes(t.pid)) stopped.add(t.pid);
-          const started = tree.length > 1 ? `, with ${plural(tree.length - 1, 'process')} it started` : '';
+          const started = tree.length > 1 ? `, with ${plural(tree.length - 1, 'process', 'processes')} it started` : '';
           if (failed.length) items.push(item(name, 'failed', `orphaned ${hours(age)}; it would not stop`));
           else if (alive.length) {
             const wait = (opts.waitMs ?? STOP_WAIT_MS) / 1000;

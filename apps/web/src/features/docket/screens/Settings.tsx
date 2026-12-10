@@ -8,13 +8,12 @@ import type {
   Pipeline as DocketPipeline,
   Project as DocketProject,
 } from '@agentlab/core/docket';
-import { BOARD_KEY, resyncLine, ROLE_HELP, ROLE_LABEL } from '@/features/docket/utils/docket';
+import { BOARD_KEY, HANDLE, HANDLE_RULE } from '@agentlab/core/docket-rules';
+import { resyncLine, ROLE_HELP, ROLE_LABEL } from '@/features/docket/utils/docket';
 import {
   addStatus,
   colorName,
   ESTIMATES,
-  HANDLE,
-  HANDLE_RULE,
   moveRole,
   movesTo,
   PALETTE,

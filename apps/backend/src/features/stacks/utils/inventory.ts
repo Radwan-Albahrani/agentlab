@@ -2,6 +2,7 @@
 // services joined to every agent's network, each agent kept on its own network alone. (Reading and fixing is
 // inventory.service.ts.)
 import type { Container } from '@agentlab/core/host';
+import { asStringOrNull as str } from '@agentlab/platform/utils/json';
 import type { NetworkFixData } from '@/entry/host/context.ts';
 
 const PROJECT = 'com.docker.compose.project';
@@ -23,8 +24,6 @@ export function labels(text: string | undefined): Record<string, string> {
   }
   return out;
 }
-
-const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 
 // containers.json rows from `docker ps` JSON lines; `extra` is [hub] extra_stacks (Compose or Coolify project names).
 export function tag(

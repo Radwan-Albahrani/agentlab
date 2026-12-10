@@ -3,6 +3,7 @@
 // check's schema answer) that code acts on. Notices to chat apps carry a claim's words or a check's title made plain,
 // and checked links only, never what a log said (that stays on the hub and in the watch's T3 chats).
 import type { ClaimState, FixState, Verdict } from '@agentlab/core/watch';
+import { shortSha } from '@agentlab/platform/utils/text';
 import type { ClaimRow, HitRow, WatchRow } from './store.ts';
 import type { Ask, Claim, ReadTools, RepoConfig } from './spec.ts';
 import { tagLines } from './production.ts';
@@ -175,7 +176,7 @@ export function checkPrompt(o: {
     ? `Production is named like this in each source (filter every query on it):\n${tagLines(tags).join('\n')}`
     : 'No source is known to name production: filter on the environment that is production in each source.';
   const carrier = o.watch.context.mergeSha
-    ? `the PR merged as commit ${o.watch.context.mergeSha.slice(0, 7)}`
+    ? `the PR merged as commit ${shortSha(o.watch.context.mergeSha)}`
     : 'the PR is merged';
   return `Check now. The window: ${iso(o.from)} to ${iso(o.to)} (released ${iso(o.watch.context.releasedAt)}).
 

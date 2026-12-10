@@ -1,7 +1,8 @@
 // What the Manage page's buttons and the stacks' Deploy ask of the host: add, resize or remove an agent, resize the
 // disks, set the short address, deploy a stack. Each is a job on the host's queue (agentctl in its own unit); each
 // answers the toast text, and a Refusal carries the reason for the person.
-import { EMAIL, ID, LABEL, RESERVED } from '@agentlab/core/names';
+import { LABEL } from '@agentlab/core/name-rules';
+import { EMAIL, ID, RESERVED } from '@agentlab/core/names';
 import { agents, companions } from '@agentlab/platform/cluster';
 import { fixedOwner } from '@/features/agents/index.ts';
 import type { Ctx } from '@/features/display/index.ts';

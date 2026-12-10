@@ -5,7 +5,7 @@ export const emojify = (s: string) => s.replace(/:([a-z0-9_+-]+):/g, (code, name
 
 // Slack's own markup (mrkdwn) next to Markdown: *bold* is Markdown's italic, ~strike~ its ~~strike~~, links are
 // <url|label>, and & < > arrive escaped. Code spans and blocks are left exactly as written.
-const CODE = /(```[\s\S]*?```|`[^`\n]+`)/;
+export const CODE = /(```[\s\S]*?```|`[^`\n]+`)/;
 
 /** A Slack link: <url> or <url|label> (http(s) only; an empty label reads as none). */
 export const SLACK_LINK = /<(https?:\/\/[^|>\s]+)(?:\|([^>]*))?>/g;

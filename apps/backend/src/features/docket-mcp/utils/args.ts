@@ -1,4 +1,5 @@
 // What a tool is given: its argument schemas and how the arguments are read.
+import { asString } from '@agentlab/platform/utils/json';
 import { z } from 'zod';
 import { DocketError } from '@/entry/docket/ctx.ts';
 import { PRIORITY_NAMES } from './view.ts';
@@ -41,8 +42,7 @@ export const FILTERS = {
 };
 
 export function str(args: Args, key: string): string {
-  const v = args[key];
-  return typeof v === 'string' ? v.trim() : '';
+  return asString(args[key]).trim();
 }
 
 export function num(args: Args, key: string, fallback: number, max: number): number {

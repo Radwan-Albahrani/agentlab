@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import type { CleanupItem } from '@agentlab/core/host';
 import { MAX_DEPTH, type SafeFolder } from '@agentlab/platform/files/safe';
 import { Context, Effect, Layer } from 'effect';
-import { DAY } from './utils/age.ts';
+import { DAY } from '@agentlab/platform/utils/time';
 import { CACHE_DAYS, CACHES, newestKept, type Cache, type Use } from './utils/caches.ts';
 import { CleanupWalkService, type Walk } from './walk.service.ts';
 

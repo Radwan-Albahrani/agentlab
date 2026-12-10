@@ -2,6 +2,7 @@
 // deploys (GitHub Deployments, an Actions workflow, Releases or tags through the agent's own GitHub sign-in, or a
 // connected tool that lists deploys), newest first. A deploy counts when its commit contains the merge commit (GitHub
 // compare: identical or ahead), so a deploy that ships several PRs counts; a newer one without it is a rollback.
+import { shortSha } from '@agentlab/platform/utils/text';
 import { fromIso } from '@agentlab/platform/utils/time';
 import { checksOf, pulls, records as list, viewed } from '@/features/github/index.ts';
 import { trustOf, type Mcp } from './mcp-pool.ts';
@@ -228,7 +229,7 @@ export async function contains(gh: Gh, repo: string, merge: string, deployed: st
   const r = await gh(['api', `repos/${repo}/compare/${merge}...${deployed}`, '--jq', '.status']);
   const status = r.out.trim();
   if (r.code || !['identical', 'ahead', 'behind', 'diverged'].includes(status))
-    throw new Error(`GitHub did not compare ${deployed.slice(0, 7)} with the merge: ${r.out.slice(0, 200)}`);
+    throw new Error(`GitHub did not compare ${shortSha(deployed)} with the merge: ${r.out.slice(0, 200)}`);
   return status === 'identical' || status === 'ahead';
 }
 
@@ -262,7 +263,7 @@ export async function releaseSeen(
     }
     return { kind: 'released', at: first.at, label: first.label };
   }
-  return { kind: 'waiting', saw: `newest is ${newest.label} (${newest.sha.slice(0, 7)}), without it` };
+  return { kind: 'waiting', saw: `newest is ${newest.label} (${shortSha(newest.sha)}), without it` };
 }
 
 // When the PR counts as live, in words for "I'll know it's live when …".

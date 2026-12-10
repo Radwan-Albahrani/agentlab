@@ -4,6 +4,7 @@ import type * as auth from '@agentlab/t3/auth';
 import { Effect } from 'effect';
 import type { z } from 'zod';
 import type { Device, accounts } from '@agentlab/core/accounts';
+import { HOST_NAME, MAX_HOST } from '@agentlab/core/names';
 import type { Ctx } from '@/entry/accounts/ctx.ts';
 import { published } from '@/features/agent-settings/index.ts';
 
@@ -28,7 +29,7 @@ function tailnetName(ctx: Ctx, name: string): string {
 function publishedBase(ctx: Ctx, host: string): string {
   const port = published(ctx.env, 't3');
   const name = tailnetName(ctx, host.trim().toLowerCase());
-  const ok = Boolean(port) && name.length > 0 && name.length <= 253 && /^[a-z0-9][a-z0-9.-]*$/.test(name);
+  const ok = Boolean(port) && name.length > 0 && name.length <= MAX_HOST && HOST_NAME.test(name);
   return ok ? `http://${name}:${port}` : '';
 }
 

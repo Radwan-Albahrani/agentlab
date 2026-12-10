@@ -3,6 +3,7 @@
 import { basename, extname, join } from 'node:path';
 import type { Counts, Detail } from '@agentlab/platform/companion';
 import { isRecord, pyStr as str } from '@agentlab/platform/utils/json';
+import { shortSha } from '@agentlab/platform/utils/text';
 import * as triage from '@agentlab/platform/review/triage';
 import { chat } from '@/features/channels/index.ts';
 import { GitHubError, type GitHub } from '@/features/github/index.ts';
@@ -193,7 +194,7 @@ async function settleThreads(
     try {
       const first = mine.get(id)?.first_comment;
       if (th['action'] === 'fixed' || th['action'] === 'retract') {
-        const lead = th['action'] === 'fixed' ? `Fixed in \`${head.slice(0, 7)}\`: ` : 'Retracting this: ';
+        const lead = th['action'] === 'fixed' ? `Fixed in \`${shortSha(head)}\`: ` : 'Retracting this: ';
         await pulls.closeThread(a, f, id, lead + note);
         standing.delete(id);
       } else if (th['action'] === 'update' && first) {
