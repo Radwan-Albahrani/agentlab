@@ -32,7 +32,7 @@ import {
   scheduleStuck,
   stuckRan,
 } from '#backend/src/features/runs/index.ts';
-import { retrying, unreached } from '#backend/src/features/agent-link/utils/calls.ts';
+import { retrying, unreached } from '#tests/backend/support/docket/calls.ts';
 import {
   OMAR,
   SARA,
@@ -547,7 +547,7 @@ describe('stopping a run', () => {
     await say(w, issue.id, 'planning');
     w.tick();
     await stop(w.ctx, person(OMAR), w.ctx.issues.get(issue.id));
-    const link = linkHandlers(w.ctx, 'omar');
+    const link = linkHandlers(w, 'omar');
     const overLink = (stage: Stage, state: Halt) => {
       w.tick();
       return link.report({
@@ -728,7 +728,7 @@ describe('a call the agent never took', () => {
     await unreached(w.ctx, call, 'omar isn’t reachable right now');
     expect(runOf(w.ctx, w.ctx.issues.get(issue.id))).toMatchObject({ stage: 'queued', wait: { why: 'agent' } });
     expect(w.ctx.runs.reported(runId(w, issue.id))?.stage).toBe('queued'); // nothing was written to the run
-    retrying(w.ctx, call);
+    await retrying(w.ctx, call);
     expect(runOf(w.ctx, w.ctx.issues.get(issue.id))).toMatchObject({ stage: 'queued', wait: null });
     await say(w, issue.id, 'planning'); // the agent took it this time
     await unreached(w.ctx, call, 'late'); // a stale give-up changes nothing
@@ -749,7 +749,7 @@ describe('a call the agent never took', () => {
       'stuck',
     ]);
     expect(historyOf(w.ctx, issue.id)[0]).toMatchObject({ kind: 'halt', from: 'requesting', to: 'stuck' });
-    retrying(w.ctx, call);
+    await retrying(w.ctx, call);
     expect(shown().halt).toEqual({ state: 'requesting', why: '' });
     await say(w, issue.id, 'stopping', { halt: { state: 'confirming', why: '' } }); // the agent took it this time
     await unreached(w.ctx, call, 'late'); // a stale give-up changes nothing
@@ -770,7 +770,7 @@ describe('a call the agent never took', () => {
       ask: { kind: 'plan', text: 'Your answer didn’t get through (omar isn’t reachable right now): answer again.' },
       waitsOn: 'you',
     });
-    retrying(w.ctx, sent);
+    await retrying(w.ctx, sent);
     expect(card(w.ctx, w.ctx.issues.get(issue.id), board, OMAR).ask).toBeNull();
   });
 });

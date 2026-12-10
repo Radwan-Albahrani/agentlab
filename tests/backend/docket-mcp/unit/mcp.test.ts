@@ -3,9 +3,14 @@
 // agent's scope, get_issue gives the whole issue in one call, and merging, archiving and stopping are never tools.
 import { describe, expect, test } from 'bun:test';
 import { TOOLS, type Tool } from '@agentlab/core/docket-model';
-import { mcpOf } from '#backend/src/entry/docket.ts';
-import { Effect } from 'effect';
-import { DocketMcpMcp, INSTRUCTIONS, catalogue, type DocketMcpApi } from '#backend/src/features/docket-mcp/index.ts';
+import { Context, Effect } from 'effect';
+import {
+  DocketMcpMcp,
+  DocketMcpService,
+  INSTRUCTIONS,
+  catalogue,
+  type DocketMcpApi,
+} from '#backend/src/features/docket-mcp/index.ts';
 import { setGrant, setLabels, setMember, setPipeline, setProjects } from '#backend/src/entry/docket/legacy/boards.ts';
 import { comment, react } from '#backend/src/entry/docket/legacy/comments.ts';
 import {
@@ -23,7 +28,8 @@ import { OMAR, SARA, agentWho, person, teamBoard, world, type World } from '#tes
 
 type Message = Record<string, unknown>;
 
-const { defs: DEFS } = Effect.runSync(DocketMcpMcp.pipe(Effect.provide(DocketMcpMcp.layer)));
+const mcpOf = (w: World): DocketMcpApi => Context.get(w.services, DocketMcpService);
+const defsOf = (w: World) => Context.get(w.services, DocketMcpMcp).defs;
 
 class Chat {
   private id = 0;
@@ -38,7 +44,9 @@ class Chat {
   }
 
   async ask(method: string, params: Message = {}): Promise<Message> {
-    const answer = await this.mcp.handle(this.who, this.thread, { jsonrpc: '2.0', id: ++this.id, method, params });
+    const answer = await Effect.runPromise(
+      this.mcp.handle(this.who, this.thread, { jsonrpc: '2.0', id: ++this.id, method, params }),
+    );
     if (!answer) throw new Error('no answer');
     return answer;
   }
@@ -49,7 +57,9 @@ class Chat {
       capabilities: {},
       clientInfo: { name: 'test', version: '1' },
     });
-    await this.mcp.handle(this.who, this.thread, { jsonrpc: '2.0', method: 'notifications/initialized' });
+    await Effect.runPromise(
+      this.mcp.handle(this.who, this.thread, { jsonrpc: '2.0', method: 'notifications/initialized' }),
+    );
     return hello;
   }
 
@@ -106,7 +116,7 @@ async function setup(own: Tool[] = EVERYTHING, rex: Tool[] = ['get_issue', 'comm
   const board = await teamBoard(w);
   w.ctx.companions.setCompanions('omar', own, [{ handle: 'reviewer', displayName: 'Rex', tools: rex, bot: '' }]);
   await setGrant(w.ctx, person(OMAR), board.id, 'omar', 'work');
-  const mcp = mcpOf(w.ctx);
+  const mcp = mcpOf(w);
   const chat = new Chat(mcp, agentWho('omar', OMAR), 't-own');
   await chat.open();
   return { w, board, mcp, chat };
@@ -247,7 +257,8 @@ describe('which tools a chat gets', () => {
   });
 
   test('every tool needs a grant; a write is never read-only, and nothing merges, archives, deletes or stops', async () => {
-    const { chat } = await setup();
+    const { w, chat } = await setup();
+    const DEFS = defsOf(w);
     const listed = await chat.listed();
     expect(listed.map((t) => t.name)).toEqual(Object.keys(DEFS));
     for (const t of listed) {
@@ -257,7 +268,9 @@ describe('which tools a chat gets', () => {
     for (const def of Object.values(DEFS)) expect(def.needs.length).toBeGreaterThan(0);
   });
 
-  test('the hub’s catalogue is the grants, each naming the tools it turns on', () => {
+  test('the hub’s catalogue is the grants, each naming the tools it turns on', async () => {
+    const { w } = await setup();
+    const DEFS = defsOf(w);
     expect(catalogue().map((t) => t.name)).toEqual([...TOOLS]);
     expect(
       catalogue()
@@ -783,7 +796,7 @@ describe('writes', () => {
     const { w, board } = await connected();
     w.ctx.companions.setCompanions('omar', EVERYTHING, []);
     await setGrant(w.ctx, person(OMAR), board, 'omar', 'work');
-    const chat = new Chat(mcpOf(w.ctx), agentWho('omar', OMAR), 't-linear');
+    const chat = new Chat(mcpOf(w), agentWho('omar', OMAR), 't-linear');
     await chat.open();
     const made = await chat.ok('create_issue', { title: 'Follow up' });
     expect(made['in_linear']).toMatch(/made in Linear too/);

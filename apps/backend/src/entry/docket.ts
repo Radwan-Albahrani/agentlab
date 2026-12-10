@@ -26,10 +26,10 @@ import { acted, issueFor, log } from '@/entry/docket/legacy/issues.ts';
 import { syncOf } from '@/entry/docket/legacy/run.ts';
 import { Outside } from '@/entry/docket/outside.ts';
 import {
+  AgentLinkCallsService,
+  AgentLinkController,
   AgentLinkOptions,
   AgentLinkService,
-  retrying,
-  unreached,
   type LinkOptions,
   type LinksApi,
 } from '@/features/agent-link/index.ts';
@@ -43,7 +43,7 @@ import {
 } from '@/features/boards/index.ts';
 import { CommentsController, CommentsEditService, CommentsLayer, CommentsService } from '@/features/comments/index.ts';
 import { CompanionsViewService } from '@/features/companions/index.ts';
-import { catalogue, DocketMcpService, type DocketMcpApi } from '@/features/docket-mcp/index.ts';
+import { catalogue, DocketMcpMcp, DocketMcpService } from '@/features/docket-mcp/index.ts';
 import { FilesConfig, FilesController, FilesLayer, FilesService } from '@/features/files/index.ts';
 import { InboxNoticesController, InboxNoticesService } from '@/features/inbox/index.ts';
 import {
@@ -136,7 +136,7 @@ export function readEnv(env: Record<string, string | undefined> = process.env): 
 
 // What the features reach in one above them: the notices through their service, the runs' rules as they are.
 const aboveOf = (notices: InboxNoticesService['Service']): Above => ({
-  addNotice: (ctx, n) => Effect.runPromise(notices.addNotice(ctx, n)),
+  addNotice: (ctx, n) => Effect.runPromise(notices.addNotice(n, ctx.jobs)),
   archived,
   assigned,
   closed,
@@ -152,7 +152,7 @@ const aboveOf = (notices: InboxNoticesService['Service']): Above => ({
   startWhy,
   stopRun,
   tellClosed: (ctx, issue, board, from, to, by) =>
-    Effect.runPromise(notices.tellClosed(ctx, issue, board, from, to, by)),
+    Effect.runPromise(notices.tellClosed(issue, board, from, to, by, ctx.jobs)),
   textOf,
   unblocked,
   waitingOnAll,
@@ -195,7 +195,14 @@ type Needs =
   | LinearService
   | LinearJobs
   | LinearController
-  | MentionsViewService;
+  | MentionsViewService
+  | AgentLinkCallsService;
+
+// What the service serves beside its Ctx: the agents' MCP server and their links.
+type Served = DocketMcpMcp | DocketMcpService | AgentLinkController | AgentLinkService;
+
+// Everything the service's layer holds.
+export type Docket = DocketCtx | Needs | Served;
 
 const contextOf: Effect.Effect<Ctx, never, Needs> = Effect.gen(function* context() {
   const base = yield* DocketBase;
@@ -238,6 +245,7 @@ const contextOf: Effect.Effect<Ctx, never, Needs> = Effect.gen(function* context
       filesController: yield* FilesController,
       linearController: yield* LinearController,
       runsController: yield* RunsController,
+      agentLinkCalls: yield* AgentLinkCallsService,
     },
     boards: syncOf(boards),
     access: syncOf(access),
@@ -247,9 +255,9 @@ const contextOf: Effect.Effect<Ctx, never, Needs> = Effect.gen(function* context
   };
 });
 
-// The Ctx as a service, made over the features below. The features reach it (and so each other, across the layers)
-// through Outside, which resolves it when used.
-export const docketOf = (base: DocketBaseApi, edge: Layer.Layer<Edge>): Layer.Layer<DocketCtx> => {
+// The Ctx as a service beside the features' services, made over the features below. The features reach the Ctx (and so
+// each other, across the layers) through Outside, which resolves it when used. `link`: how the links to the agents dial.
+export const docketOf = (base: DocketBaseApi, edge: Layer.Layer<Edge>, link?: LinkOptions): Layer.Layer<Docket> => {
   let made: Ctx | undefined;
   const outside = Outside.layer(() => {
     if (!made) throw new Error('the Docket context is used before it is made');
@@ -258,20 +266,23 @@ export const docketOf = (base: DocketBaseApi, edge: Layer.Layer<Edge>): Layer.La
   const shared = Layer.mergeAll(Transaction.layer, outside, edge).pipe(
     Layer.provideMerge(Layer.mergeAll(DocketBase.layer(base), Layer.succeed(Database, base.db))),
   );
-  // each feature is built over the ones below it: files, mentions and Linear over comments, over issues, over boards
+  // each feature is built over the ones below it: the agents' MCP server and the links over the mentions and the inbox,
+  // over the people, companions and runs, over comments, over issues, over boards
   const features = Layer.mergeAll(
-    PeopleService.layer,
     PeopleController.layer,
     PeopleViewerController.layer,
-    InboxNoticesService.layer,
     InboxNoticesController.layer,
-    CompanionsViewService.layer,
-    RunsViewService.layer,
     RunsController.layer,
     FilesLayer,
-    MentionViewLayer,
     LinearLayer,
+    AgentLinkCallsService.layer,
+    AgentLinkController.layer,
+    AgentLinkService.layer.pipe(Layer.provide(Layer.succeed(AgentLinkOptions, link ?? { secrets: '' }))),
   ).pipe(
+    Layer.provideMerge(Layer.mergeAll(DocketMcpMcp.layer, DocketMcpService.layer)),
+    Layer.provideMerge(MentionViewLayer),
+    Layer.provideMerge(InboxNoticesService.layer),
+    Layer.provideMerge(Layer.mergeAll(PeopleService.layer, CompanionsViewService.layer, RunsViewService.layer)),
     Layer.provideMerge(CommentsLayer),
     Layer.provideMerge(IssuesLayer),
     Layer.provideMerge(BoardsLayer),
@@ -281,28 +292,8 @@ export const docketOf = (base: DocketBaseApi, edge: Layer.Layer<Edge>): Layer.La
     made = ctx;
     return ctx;
   });
-  return Layer.effect(DocketCtx, context).pipe(Layer.provide(features));
+  return Layer.effect(DocketCtx, context).pipe(Layer.provideMerge(features));
 };
-
-// Docket's MCP server for the agents' chats, over the Ctx; its sessions live as long as the service made here.
-export function mcpOf(ctx: Ctx): DocketMcpApi {
-  const layer = DocketMcpService.layer.pipe(Layer.provide(Layer.succeed(DocketCtx, ctx)));
-  return Effect.runSync(Effect.service(DocketMcpService).pipe(Effect.provide(layer)));
-}
-
-// The links to the agents the service dials, over the Ctx and its MCP server.
-export function linksOf(ctx: Ctx, mcp: DocketMcpApi, opts: LinkOptions): LinksApi {
-  const layer = AgentLinkService.layer.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        Layer.succeed(DocketCtx, ctx),
-        Layer.succeed(DocketMcpService, mcp),
-        Layer.succeed(AgentLinkOptions, opts),
-      ),
-    ),
-  );
-  return Effect.runSync(Effect.service(AgentLinkService).pipe(Effect.provide(layer)));
-}
 
 export interface RouteDeps {
   trust: () => Trust;
@@ -325,7 +316,7 @@ function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps): void {
   // the run
   services.runsController.routes(app, viewer, (who, message, issue) => acted(ctx, who, message, issue), issueFor);
 
-  services.inboxNoticesController.routes(app, ctx, viewer);
+  services.inboxNoticesController.routes(app, viewer);
   serve(app, docket.retryJob, async (i, req) =>
     guarded(async () => {
       const who = viewer(req);
@@ -367,7 +358,10 @@ function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps): void {
     }
     if (job.view.state !== 'failed') throw new DocketError('Only a failed job can be retried.', 409);
     const call = job.view.name === 'dispatch' ? DispatchData.safeParse(job.data) : undefined;
-    if (call?.success) retrying(ctx, call.data);
+    if (call?.success) {
+      const again = services.agentLinkCalls.retrying(call.data);
+      await Effect.runPromise(Effect.mapError(again, (e) => new DocketError(e.message, e.status)));
+    }
     if (!(await ctx.jobs.retry(job.view.id))) throw new DocketError('Only a failed job can be retried.', 409);
     jobChanged(job);
   };
@@ -451,13 +445,13 @@ export function workers(ctx: Ctx, links: LinksApi, hub: string): Workers {
       await callAgent(ctx, links, d);
       callSent(ctx, d);
     },
-    unreached: (d, reason) => unreached(ctx, d, reason),
+    unreached: (d, reason) => Effect.runPromise(ctx.services.agentLinkCalls.unreached(d, reason)),
     missed: (d, why) => {
       callMissed(ctx, d, why);
     },
     mergeOk: (runId, by) => mergeOkRan(ctx, runId, by),
     notify: async (d) => {
-      const unread = await Effect.runPromise(ctx.services.inboxNotices.unreadOf(ctx, d.person));
+      const unread = await Effect.runPromise(ctx.services.inboxNotices.unreadOf(d.person));
       await invoke(
         notify,
         { person: d.person, kind: d.kind, issue: d.issue, board: d.board, unread },
@@ -503,13 +497,7 @@ const program = Effect.gen(function* docketProgram() {
   const queue = yield* DocketQueue.make().pipe(Effect.provideService(Log, log), Effect.provideService(Database, db));
   const base = { db, now: Date.now, cluster: () => cluster.get(), jobs: queue.jobs, log };
   // the changes feed and the features' services live as long as the service: closed by the finalizer below
-  const runtime = ManagedRuntime.make(
-    Layer.mergeAll(ChangesFeed.layer(db.$client), docketOf(base, edgeOf(env.files, env.secrets))),
-  );
-  const feed = yield* Effect.promise(() => runtime.runPromise(Effect.service(ChangesFeed)));
-  const ctx = yield* Effect.promise(() => runtime.runPromise(Effect.service(DocketCtx)));
-  const mcp = mcpOf(ctx);
-  const links = linksOf(ctx, mcp, {
+  const link: LinkOptions = {
     secrets: env.secrets,
     onLive: (agent) => {
       Effect.runFork(
@@ -522,7 +510,13 @@ const program = Effect.gen(function* docketProgram() {
         ),
       );
     },
-  });
+  };
+  const runtime = ManagedRuntime.make(
+    Layer.mergeAll(ChangesFeed.layer(db.$client), docketOf(base, edgeOf(env.files, env.secrets), link)),
+  );
+  const feed = yield* Effect.promise(() => runtime.runPromise(Effect.service(ChangesFeed)));
+  const ctx = yield* Effect.promise(() => runtime.runPromise(Effect.service(DocketCtx)));
+  const links = yield* Effect.promise(() => runtime.runPromise(Effect.service(AgentLinkService)));
   yield* queue.work(workers(ctx, links, env.hub));
   const recovered = yield* queue.recover;
   if (recovered.length) log.info(`stopped by a restart, back in line: ${recovered.join(', ')}`);

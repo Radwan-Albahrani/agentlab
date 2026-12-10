@@ -7,6 +7,8 @@ import { DocketMcpMcp } from './mcp.ts';
 import { DocketMcpRegisterService } from './register.service.ts';
 import { DocketMcpService } from './service.ts';
 
+// What the Docket service's side needs over the features below it (boards, issues, comments, companions, people, inbox and
+// runs' views) is DocketMcpService's alone; the controller and the registration are the Accounts app's.
 export const DocketMcpLayer = Layer.mergeAll(
   DocketMcpService.layer,
   DocketMcpController.layer,
@@ -14,7 +16,7 @@ export const DocketMcpLayer = Layer.mergeAll(
 );
 
 export { DocketMcpController, type ChannelsRelay, type Owners } from './controller.ts';
-export { CodexConfigRefused } from './errors.ts';
+export { CodexConfigRefused, McpRefused, McpUnanswered } from './errors.ts';
 export { DocketMcpBoardsMcp } from './boards.mcp.ts';
 export { DocketMcpCommentsMcp } from './comments.mcp.ts';
 export { DocketMcpIssuesMcp } from './issues.mcp.ts';

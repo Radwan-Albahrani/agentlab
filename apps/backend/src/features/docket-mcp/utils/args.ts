@@ -1,7 +1,8 @@
 // What a tool is given: its argument schemas and how the arguments are read.
 import { asString } from '@agentlab/platform/utils/json';
+import { Effect } from 'effect';
 import { z } from 'zod';
-import { DocketError } from '@/entry/docket/ctx.ts';
+import { McpRefused } from '@/features/docket-mcp/errors.ts';
 import { PRIORITY_NAMES } from './view.ts';
 
 export type Args = Record<string, unknown>;
@@ -50,17 +51,19 @@ export function num(args: Args, key: string, fallback: number, max: number): num
   return Math.max(1, Math.min(typeof v === 'number' ? Math.floor(v) : fallback, max));
 }
 
-export function cursorOf(args: Args): number {
+export function cursorOf(args: Args): Effect.Effect<number, McpRefused> {
   const raw = str(args, 'cursor');
-  if (!raw) return 0;
-  if (!/^\d+$/.test(raw)) throw new DocketError('That cursor is not one Docket gave.');
-  return Number(raw);
+  if (!raw) return Effect.succeed(0);
+  if (!/^\d+$/.test(raw)) return Effect.fail(new McpRefused({ message: 'That cursor is not one Docket gave.' }));
+  return Effect.succeed(Number(raw));
 }
 
-export function priorityOf(value: unknown): number | undefined {
-  if (value === undefined) return undefined;
-  if (typeof value === 'number') return value;
+export function priorityOf(value: unknown): Effect.Effect<number | undefined, McpRefused> {
+  if (value === undefined) return Effect.succeed(undefined);
+  if (typeof value === 'number') return Effect.succeed(value);
   const at = (PRIORITY_NAMES as readonly string[]).indexOf(typeof value === 'string' ? value.toLowerCase() : '');
-  if (at < 0) throw new DocketError('A priority is 0 to 4, or none, urgent, high, medium, low.');
-  return at;
+  if (at < 0) {
+    return Effect.fail(new McpRefused({ message: 'A priority is 0 to 4, or none, urgent, high, medium, low.' }));
+  }
+  return Effect.succeed(at);
 }

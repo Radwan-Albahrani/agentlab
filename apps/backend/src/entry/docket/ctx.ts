@@ -3,6 +3,7 @@ import { hubUrls } from '@agentlab/platform/cluster';
 import { refuse } from '@agentlab/platform/rpc/fastify';
 import type { GrantOffer } from '@agentlab/core/docket';
 import { Context } from 'effect';
+import type { AgentLinkCallsService } from '@/features/agent-link/index.ts';
 import type {
   BoardsAccessService,
   BoardsController,
@@ -110,6 +111,7 @@ export interface Services {
   filesController: FilesController['Service'];
   linearController: LinearController['Service'];
   runsController: RunsController['Service'];
+  agentLinkCalls: AgentLinkCallsService['Service'];
 }
 
 // What the parts that are not on Effect yet work with: the base, their own sides and, for each converted feature that

@@ -5,11 +5,11 @@ import { KEY_HEADER, LINK_PATH, REFUSED, toAgent, toDocket } from '@agentlab/cor
 import { toAgentSteer } from '@agentlab/core/docket-steer';
 import { peer, type Channel, type Handlers } from '@agentlab/platform/rpc/link';
 import type { ClusterJson } from '@agentlab/platform/cluster';
+import type { Logger } from '@agentlab/platform/log';
 import { Context, Effect, Fiber, Layer } from 'effect';
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { createActor } from 'xstate';
-import type { Ctx } from '@/entry/docket/ctx.ts';
 import { linkMachine } from './machine.ts';
 
 // What an agent serves on the link: the calls of docket-link.ts and the owner's steer of a running issue.
@@ -23,9 +23,9 @@ export interface LinkOptions {
   timeoutMs?: number;
 }
 
-// What a link needs of the service: its Ctx, its options, and what it serves the agent.
+// What a link needs of the service: its log, its options, and what it serves the agent.
 export interface LinkDeps {
-  ctx: Ctx;
+  log: Logger;
   opts: LinkOptions;
   serve: (agent: string) => Handlers<typeof toDocket>;
 }
@@ -103,7 +103,7 @@ export class AgentLinkDialClient extends Context.Service<
           const peerClient = peer(channel, toDocket, deps.serve(agent.id), AGENT_CALLS, {
             timeoutMs: deps.opts.timeoutMs ?? 120_000,
             onError: (path, error) => {
-              deps.ctx.log.error(`link ${agent.id} ${path}:`, error);
+              deps.log.error(`link ${agent.id} ${path}:`, error);
             },
           });
           peerClient
@@ -116,7 +116,7 @@ export class AgentLinkDialClient extends Context.Service<
               }
               client = peerClient;
               actor.send({ type: 'hello_ok' });
-              deps.ctx.log.info(`link ${agent.id} is live`);
+              deps.log.info(`link ${agent.id} is live`);
               deps.opts.onLive?.(agent.id);
             })
             .catch((error: unknown) => {

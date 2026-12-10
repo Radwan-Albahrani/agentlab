@@ -3,60 +3,70 @@ import { docket } from '@agentlab/core/docket';
 import { serve } from '@agentlab/platform/rpc/fastify';
 import { Context, Effect, Layer } from 'effect';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { DocketError, guarded, type Ctx } from '@/entry/docket/ctx.ts';
-import { agentsOf } from '@/entry/docket/legacy/boards.ts';
-import type { PersonWho } from '@/features/boards/index.ts';
-import { resumesOf } from '@/features/runs/index.ts';
+import { answeredWith } from '@/core/answer.ts';
+import { BoardsAccessService, type PersonWho } from '@/features/boards/index.ts';
+import { IssuesService } from '@/features/issues/index.ts';
+import { NoticeNotFound } from './errors.ts';
 import { InboxNoticesService } from './notices.service.ts';
+import { InboxRunsService } from './runs.service.ts';
+
+const REFUSED = { NoticeNotFound: 404 } as const;
 
 export class InboxNoticesController extends Context.Service<
   InboxNoticesController,
   {
-    readonly routes: (app: FastifyInstance, ctx: Ctx, viewer: (req: FastifyRequest) => PersonWho) => void;
+    readonly routes: (app: FastifyInstance, viewer: (req: FastifyRequest) => PersonWho) => void;
   }
 >()('agentlab/inbox/InboxNoticesController', {
   make: Effect.gen(function* make() {
+    const access = yield* BoardsAccessService;
+    const issues = yield* IssuesService;
     const notices = yield* InboxNoticesService;
-    const goAsync = <A>(work: Effect.Effect<A, DocketError>) => guarded(() => Effect.runPromise(work));
+    const runs = yield* InboxRunsService;
     return {
-      routes: (app, ctx, viewer) => {
-        serve(app, docket.inbox, (_i, req) => goAsync(notices.docketInbox(ctx, viewer(req).email)));
+      routes: (app, viewer) => {
+        serve(app, docket.inbox, (_i, req) =>
+          answeredWith('docket.inbox.list', notices.docketInbox(viewer(req).email), REFUSED),
+        );
         serve(app, docket.needs, (_i, req) => {
           const email = viewer(req).email;
-          return goAsync(
-            Effect.map(notices.docketNeeds(ctx, email), (needs) => ({
-              ...needs,
-              resumes: resumesOf(ctx, agentsOf(ctx, email)),
-            })),
-          );
+          const work = Effect.gen(function* needs() {
+            const found = yield* notices.docketNeeds(email);
+            return { ...found, resumes: yield* runs.resumesOf(yield* access.agentsOf(email)) };
+          });
+          return answeredWith('docket.inbox.needs', work, REFUSED);
         });
         serve(app, docket.readInbox, (i, req) => {
-          const issue = i.issue ? ctx.issues.find(i.issue) : undefined;
-          // an issue named but gone (deleted, or a page open from before) reads nothing, never the whole inbox
-          const read = !i.issue || issue ? notices.readInbox(viewer(req).email, issue?.id) : Effect.succeed(0);
-          return goAsync(Effect.as(read, { message: '', issue: null }));
+          const email = viewer(req).email;
+          const work = Effect.gen(function* read() {
+            const issue = i.issue ? yield* issues.find(i.issue) : undefined;
+            // an issue named but gone (deleted, or a page open from before) reads nothing, never the whole inbox
+            if (!i.issue || issue) yield* notices.readInbox(email, issue?.id);
+            return { message: '', issue: null };
+          });
+          return answeredWith('docket.inbox.read', work, REFUSED);
         });
-        serve(app, docket.markNotice, (i, req) =>
-          goAsync(
-            Effect.flatMap(notices.markNotice(viewer(req).email, i.notice, i.read), (marked) =>
-              marked
-                ? Effect.succeed({ message: i.read ? 'Marked read' : 'Marked unread', issue: null })
-                : Effect.fail(new DocketError('No such notice in your inbox.', 404)),
-            ),
-          ),
-        );
-        serve(app, docket.dismissNotice, (i, req) =>
-          goAsync(
-            Effect.flatMap(notices.dismissNotice(viewer(req).email, i.notice), (gone) =>
-              gone
-                ? Effect.succeed({ message: 'Dismissed', issue: null })
-                : Effect.fail(new DocketError('No such notice in your inbox.', 404)),
-            ),
-          ),
-        );
+        serve(app, docket.markNotice, (i, req) => {
+          const work = Effect.flatMap(notices.markNotice(viewer(req).email, i.notice, i.read), (marked) =>
+            marked
+              ? Effect.succeed({ message: i.read ? 'Marked read' : 'Marked unread', issue: null })
+              : Effect.fail(new NoticeNotFound({ message: 'No such notice in your inbox.' })),
+          );
+          return answeredWith('docket.inbox.mark', work, REFUSED);
+        });
+        serve(app, docket.dismissNotice, (i, req) => {
+          const work = Effect.flatMap(notices.dismissNotice(viewer(req).email, i.notice), (gone) =>
+            gone
+              ? Effect.succeed({ message: 'Dismissed', issue: null })
+              : Effect.fail(new NoticeNotFound({ message: 'No such notice in your inbox.' })),
+          );
+          return answeredWith('docket.inbox.dismiss', work, REFUSED);
+        });
       },
     };
   }),
 }) {
-  static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(InboxNoticesService.layer));
+  static readonly layer = Layer.effect(this, this.make).pipe(
+    Layer.provide(Layer.mergeAll(InboxNoticesService.layer, InboxRunsService.layer)),
+  );
 }

@@ -22,7 +22,7 @@ import {
 } from '#backend/src/entry/docket/legacy/comments.ts';
 import { createIssue, moveIssue } from '#backend/src/entry/docket/legacy/issues.ts';
 import { mentionReport, mentionsOf } from '#backend/src/entry/docket/legacy/mentions.ts';
-import { retrying, unreached } from '#backend/src/features/agent-link/utils/calls.ts';
+import { retrying, unreached } from '#tests/backend/support/docket/calls.ts';
 import { ADA, OMAR, SARA, agentWho, person, refused, teamBoard, world } from '#tests/backend/support/docket/helpers.ts';
 
 async function setup() {
@@ -340,7 +340,7 @@ describe('mentions of companions', () => {
     await unreached(w.ctx, call, 'sara isn’t reachable right now');
     expect(mentionsOf(w.ctx, issue.id)[0]).toMatchObject({ state: 'failed', reason: 'sara isn’t reachable right now' });
     expect(commentsOf(w.ctx, issue.id).at(-1)?.body).toBe('_I could not answer: sara isn’t reachable right now._');
-    retrying(w.ctx, call);
+    await retrying(w.ctx, call);
     expect(mentionsOf(w.ctx, issue.id)[0]?.state).toBe('queued');
   });
 });

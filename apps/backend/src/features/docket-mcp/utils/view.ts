@@ -1,18 +1,15 @@
 // How the Docket MCP tools show issues to a model: compact JSON with empty fields left out, times as ISO minutes,
 // people by name and handle (never an email), and only what the calling agent may read.
 import { slugify } from '@agentlab/core/text-rules';
-import { and, eq } from 'drizzle-orm';
-import { hubLink, type Ctx } from '@/entry/docket/ctx.ts';
-import { boardOf, canRead } from '@/entry/docket/legacy/boards.ts';
-import { assignedTo, whoKey, type AgentWho, type BoardRow } from '@/features/boards/index.ts';
-import { commentsOf } from '@/entry/docket/legacy/comments.ts';
-import { actorName, historyOf, nameOf, refView, relationsOf } from '@/entry/docket/legacy/issues.ts';
-import { identifier, issues, type IssueRow } from '@/features/issues/index.ts';
-import { closed, runOf, startWhy, waitingOn } from '@/features/runs/index.ts';
+import { hubUrls, type ClusterJson } from '@agentlab/platform/cluster';
+import type { AgentWho } from '@/features/boards/index.ts';
+import type { CommentView } from '@/features/comments/index.ts';
+import type { LinkRow, RefView, RelationView } from '@/features/issues/index.ts';
+import type { RunRow } from '@/features/runs/index.ts';
 
 export const PRIORITY_NAMES = ['none', 'urgent', 'high', 'medium', 'low'] as const;
 
-type Out = Record<string, unknown>;
+export type Out = Record<string, unknown>;
 
 // Leaves out undefined, null, '', [] and {} so a model reads only what is there.
 export function tidy(value: Out): Out {
@@ -29,74 +26,12 @@ export function when(ms: number): string {
   return ms ? new Date(ms).toISOString().replace(/:\d\d\.\d{3}Z$/, 'Z') : '';
 }
 
-function fetchIssue(ctx: Ctx, id: string): IssueRow | undefined {
-  return id ? ctx.issues.byId(id) : undefined;
+// A hub page as people reach it: its published port on the short tailnet name, else hub_domain over HTTPS.
+export function hubLink(cluster: ClusterJson, path: string): string {
+  return `${hubUrls(cluster).url}${path}`;
 }
 
-export function assigneeView(ctx: Ctx, issue: IssueRow): Out | null {
-  const a = issue.assignee;
-  if (a?.kind === 'person') {
-    const p = ctx.people.person(a.email);
-    return tidy({ kind: 'person', name: p?.name ?? a.email, handle: p?.handle ? `@${p.handle}` : '' });
-  }
-  if (a?.kind === 'agent') {
-    return tidy({
-      kind: 'agent',
-      agent: a.agent,
-      companion: a.companion ? `@${a.companion}` : '',
-      name: actorName(ctx, a),
-    });
-  }
-  if (issue.linearAssignee)
-    return { kind: 'linear', name: issue.linearAssignee.name, note: 'in Linear only, read-only' };
-  return null;
-}
-
-// The open blockers by identifier (Linear-only ones too: they are the board's); one the agent may not read is counted.
-export function blockers(ctx: Ctx, who: AgentWho, issue: IssueRow): string[] {
-  const open = new Set(waitingOn(ctx, issue.id));
-  const ends = relationsOf(ctx, issue.id).filter((r) => r.type === 'blocked_by' && open.has(r.identifier));
-  const shown = ends.filter((r) => readable(ctx, who, r.issue)).map((r) => r.identifier);
-  const hidden = ends.length - shown.length;
-  return hidden ? [...shown, `${hidden} issue${hidden > 1 ? 's' : ''} you can't see`] : shown;
-}
-
-function readable(ctx: Ctx, who: AgentWho, id: string): boolean {
-  if (!id) return true; // only in Linear: shown as the board's sync keeps it
-  const other = fetchIssue(ctx, id);
-  return other !== undefined && !other.archived && canRead(ctx, who, other);
-}
-
-// One issue in a line's worth of fields: what list tools return.
-export function brief(ctx: Ctx, who: AgentWho, issue: IssueRow): Out {
-  const board = boardOf(ctx, issue);
-  const status = ctx.boards.status(board.id, issue.status);
-  const parent = fetchIssue(ctx, issue.parent);
-  const run = runOf(ctx, issue);
-  return tidy({
-    identifier: identifier(board, issue),
-    title: issue.title,
-    board: board.key,
-    status: status?.name ?? '',
-    status_type: status?.type ?? '',
-    closed: closed(ctx, issue),
-    priority: issue.priority ? PRIORITY_NAMES[issue.priority] : '',
-    assignee: assigneeView(ctx, issue),
-    mine: assignedTo(issue, who.agent),
-    labels: issue.labels,
-    project: ctx.boards.projects(board.id).find((p) => p.id === issue.project)?.name ?? '',
-    cycle: issue.cycle ? issue.cycle.name || `Cycle ${issue.cycle.number}` : '',
-    estimate: issue.estimate,
-    due: issue.due,
-    parent: parent && readable(ctx, who, parent.id) ? identifier(board, parent) : '',
-    waiting_on: blockers(ctx, who, issue),
-    stage: run?.stage ?? '',
-    updated: when(issue.updated),
-    url: hubLink(ctx, `/docket/${identifier(board, issue)}`),
-  });
-}
-
-function refOut(r: ReturnType<typeof refView>): Out {
+export function refOut(r: RefView): Out {
   return tidy({
     identifier: r.identifier,
     title: r.title,
@@ -116,16 +51,13 @@ const GROUPS = [
 ] as const;
 
 // Relations grouped as Linear shows them, each end with its status.
-export function relationGroups(ctx: Ctx, who: AgentWho, issue: IssueRow): Out {
-  const all = relationsOf(ctx, issue.id).filter((r) => readable(ctx, who, r.issue));
+export function relationGroupsOf(all: RelationView[]): Out {
   const out: Out = {};
   for (const [type, group] of GROUPS) out[group] = all.filter((r) => r.type === type).map(refOut);
   return tidy(out);
 }
 
-type CommentShown = ReturnType<typeof commentsOf>[number];
-
-function commentOut(c: CommentShown, mine: (c: CommentShown) => boolean): Out {
+function commentOut(c: CommentView, mine: (c: CommentView) => boolean): Out {
   const reactions: Record<string, string[]> = {};
   for (const r of c.reactions) reactions[r.emoji] = r.people;
   return tidy({
@@ -140,10 +72,9 @@ function commentOut(c: CommentShown, mine: (c: CommentShown) => boolean): Out {
   });
 }
 
-// The issue's comment threads, oldest first, each a first comment with its replies; `limit` keeps the newest threads.
-export function threads(ctx: Ctx, who: AgentWho, issueId: string, limit: number, offset = 0) {
-  const all = commentsOf(ctx, issueId, whoKey(who));
-  const mine = (c: CommentShown) => c.author.kind === 'agent' && c.author.agent === who.agent;
+// An issue's comment threads, oldest first, each a first comment with its replies; `limit` keeps the newest threads.
+export function threadsOf(all: CommentView[], who: AgentWho, limit: number, offset = 0) {
+  const mine = (c: CommentView) => c.author.kind === 'agent' && c.author.agent === who.agent;
   const roots = all.filter((c) => !c.parent);
   const end = Math.max(0, roots.length - offset);
   const start = Math.max(0, end - limit);
@@ -201,16 +132,22 @@ function said(h: { kind: string; from: string; to: string; detail: string }): st
   }
 }
 
-export function activity(ctx: Ctx, issue: IssueRow, limit: number): Out[] {
-  const projects = new Map(ctx.boards.projects(issue.board).map((p) => [p.id, p.name]));
-  // people by name, projects by name, as the hub shows them
-  const shown = (value: string, field: string) =>
-    /^[^@\s]+@[^@\s]+$/.test(value)
-      ? (ctx.people.person(value)?.name ?? 'someone')
-      : field === 'project'
-        ? (projects.get(value) ?? value)
-        : value;
-  return historyOf(ctx, issue.id)
+interface Entry {
+  at: number;
+  by: string;
+  kind: string;
+  from: string;
+  to: string;
+  detail: string;
+}
+
+// The history's newest entries as lines; `shown` names a person or a project the way the hub shows it.
+export function activityOut(
+  history: readonly Entry[],
+  limit: number,
+  shown: (value: string, field: string) => string,
+): Out[] {
+  return history
     .filter((h) => !SKIPPED.has(h.kind))
     .slice(0, limit)
     .map((h) => ({
@@ -220,15 +157,18 @@ export function activity(ctx: Ctx, issue: IssueRow, limit: number): Out[] {
     }));
 }
 
-function linksOut(ctx: Ctx, issue: IssueRow): Out[] {
-  const run = runOf(ctx, issue);
-  const out = (ctx.issues.linksOf([issue.id]).get(issue.id) ?? []).map((l) =>
+// Whether a history value is a person (an address), whom the hub shows by name.
+export const isAddress = (value: string): boolean => /^[^@\s]+@[^@\s]+$/.test(value);
+
+// An issue's links, each with whom added it by name, and its run's pull request when no link holds it.
+export function linksOut(links: readonly (LinkRow & { byName: string })[], run: RunRow | undefined): Out[] {
+  const out = links.map((l) =>
     tidy({
       id: l.id,
       title: l.title,
       url: l.url,
       pr: l.pr ? `${l.pr.repo}#${l.pr.number} ${l.pr.state}`.trim() : '',
-      by: nameOf(ctx, l.by),
+      by: l.byName,
     }),
   );
   if (run?.pr && !out.some((l) => l['url'] === run.pr?.url)) {
@@ -244,68 +184,6 @@ function linksOut(ctx: Ctx, issue: IssueRow): Out[] {
 export interface WholeOpts {
   comments: number;
   history: number;
-}
-
-// The whole issue in one answer: what get_issue returns.
-export function whole(ctx: Ctx, who: AgentWho, issue: IssueRow, board: BoardRow, opts: WholeOpts): Out {
-  const kids = ctx.issues
-    .where(and(eq(issues.parent, issue.id), eq(issues.archived, false)))
-    .filter((k) => canRead(ctx, who, k))
-    .sort((a, b) => a.number - b.number);
-  const run = runOf(ctx, issue);
-  const project = ctx.boards.projects(board.id).find((p) => p.id === issue.project);
-  const said = threads(ctx, who, issue.id, opts.comments);
-  const parentOk = issue.linearParent !== null || readable(ctx, who, issue.parent);
-  const done = kids.filter((k) => closed(ctx, k)).length;
-  return tidy({
-    ...brief(ctx, who, issue),
-    description: issue.body,
-    board: tidy({ key: board.key, name: board.name, kind: board.kind }),
-    project: project ? tidy({ name: project.name, repo: project.repo, milestone: issue.milestone?.name ?? '' }) : null,
-    cycle: issue.cycle
-      ? tidy({
-          number: issue.cycle.number,
-          name: issue.cycle.name,
-          starts: issue.cycle.starts.slice(0, 10),
-          ends: issue.cycle.ends.slice(0, 10),
-        })
-      : null,
-    creator: actorName(ctx, issue.creator),
-    created: when(issue.created),
-    linear: issue.linearKey ? { key: issue.linearKey, url: issue.linearUrl } : null,
-    parent:
-      (issue.parent || issue.linearParent) && parentOk ? refOut(refView(ctx, issue.parent, issue.linearParent)) : null,
-    sub_issues: kids.length
-      ? {
-          progress: `${done} of ${kids.length} closed`,
-          issues: kids.map((k) => ({
-            ...refOut(refView(ctx, k.id, null)),
-            ...tidy({ assignee: assigneeView(ctx, k)?.['name'] }),
-          })),
-        }
-      : null,
-    relations: relationGroups(ctx, who, issue),
-    links: linksOut(ctx, issue),
-    run:
-      run || issue.start
-        ? tidy({
-            agent: run ? (run.companion ? `${run.agent} as @${run.companion}` : run.agent) : '',
-            stage: run?.stage ?? '',
-            step: run?.detail ?? '',
-            attempt: run?.attempt,
-            asks: run?.ask ? `${run.ask.kind}: ${run.ask.text}` : '',
-            pending_start: issue.start
-              ? `${issue.start.state}: ${issue.start.about ? startWhy(ctx, issue.start.about) : issue.start.why}`
-              : '',
-            started: run ? when(run.started) : '',
-          })
-        : null,
-    subscribers: ctx.above.followers(ctx, issue.id).map((email) => ctx.people.person(email)?.name ?? 'someone'),
-    comments: said.comments,
-    threads: said.threads,
-    older_threads: said.older || undefined,
-    history: activity(ctx, issue, opts.history),
-  });
 }
 
 // Linear's git branch name: who/eng-12-the-title.

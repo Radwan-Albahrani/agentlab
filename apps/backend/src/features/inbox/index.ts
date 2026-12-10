@@ -28,12 +28,13 @@ export { InboxDocketController, type DocketForwardOptions } from './docket.contr
 export { InboxInternalController } from './internal.controller.ts';
 export { snoozedSeconds } from './utils/snoozed.ts';
 export { notifyDocket } from './utils/docket.ts';
-export { WhichRow } from './errors.ts';
+export { NoticeNotFound, WhichRow } from './errors.ts';
 export { InboxController } from './controller.ts';
 export { InboxNoticesController } from './notices.controller.ts';
 export { InboxNoticesRepository, type NoticeRow } from './notices.repository.ts';
 export { InboxNoticesService, type NewNoticeInput } from './notices.service.ts';
 export { InboxRepository } from './repository.ts';
+export { InboxRunsService } from './runs.service.ts';
 export { snoozes } from './schema.ts';
 export { InboxService, MAX_DAYS } from './service.ts';
 export type { InboxApi } from './utils/api.ts';

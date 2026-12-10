@@ -2,7 +2,8 @@
 // people and their agents, and a queue that records what would be queued.
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import type { JobView } from '@agentlab/core/jobs';
-import { Effect, Layer } from 'effect';
+import { Context, Effect, Layer } from 'effect';
+import type { LinkOptions } from '#backend/src/features/agent-link/index.ts';
 import type { JobInfo, Jobs } from '#backend/src/core/docket-queue.ts';
 import type { DispatchData, NotifyData } from '#backend/src/core/utils/docket-jobs.ts';
 import { docketOf, type Edge } from '#backend/src/entry/docket.ts';
@@ -25,9 +26,14 @@ export const bareEdge = (files = FilesConfig.layer('/nonexistent/docket-files'))
     Layer.succeed(LinearClient, { api: () => unplugged }),
   );
 
-// The service's Ctx over `base`, its features' services built as main builds them.
+// Everything the service's layer holds over `base`, built as main builds it; `link`: how its links dial.
+export function servicesFor(base: DocketBaseApi, edge: Layer.Layer<Edge> = bareEdge(), link?: LinkOptions) {
+  return Effect.runSync(Effect.scoped(Layer.build(docketOf(base, edge, link))));
+}
+
+// The service's Ctx over `base`.
 export function contextFor(base: DocketBaseApi, edge: Layer.Layer<Edge> = bareEdge()): Ctx {
-  return Effect.runSync(Effect.service(DocketCtx).pipe(Effect.provide(docketOf(base, edge))));
+  return Context.get(servicesFor(base, edge), DocketCtx);
 }
 
 function agent(id: string, owner: string): ClusterJson['agents'][number] {
