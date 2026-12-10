@@ -41,6 +41,8 @@ export const WORDS = [undefined, 'thread_broadcast', 'file_share', 'bot_message'
 const VIDEOS = ['.mp4', '.mov', '.webm'];
 const SHARE_TRIES = 30;
 const SHARE_EVERY = 2_000;
+const FILE_ID = /\bF[A-Z0-9]{8,}\b/;
+const FETCH_MAX = 50 * 1024 * 1024; // bytes of a file the agent may fetch (the outbox's own cap)
 export const MANIFEST = join(import.meta.dir, 'manifest.yml');
 export const BROADCASTS = new Set(['here', 'channel', 'everyone']);
 // code, Slack's own <…> tokens (mentions, links) and bare URLs: never tagged
@@ -770,6 +772,11 @@ export class SlackTransport implements ApiTransport {
 
   // [path here, ''] of one Slack file downloaded into <folder>, else ['', why not].
   async fetchFile(f: Json, folder: string): Promise<[string, string]> {
+    return this.saveFile(f, folder, this.ctx.secret.required('bot-token.txt'), Infinity);
+  }
+
+  // One Slack file downloaded with `token` into <folder>; [path, ''] or ['', why not].
+  private async saveFile(f: Json, folder: string, token: string, cap: number): Promise<[string, string]> {
     const url = str(f['url_private_download']) || str(f['url_private']);
     if (!url) return ['', 'Slack gave no link to it'];
     const fname = (str(f['name']) || str(f['id']) || 'file').replace(/[^\w.-]+/g, '_').slice(0, 80);
@@ -779,17 +786,76 @@ export class SlackTransport implements ApiTransport {
       edge.sync(fs.mkdir(dir, { recursive: true }));
       const res = await edge.promise(
         request(url, {
-          headers: { Authorization: `Bearer ${this.ctx.secret.required('bot-token.txt')}` },
+          headers: { Authorization: `Bearer ${token}` },
           signal: AbortSignal.timeout(60_000),
         }),
       );
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      edge.sync(fs.writeReadable(path, new Uint8Array(await res.arrayBuffer())));
+      // Slack answers a token that may not read files with its sign-in page, status 200
+      if ((res.headers.get('content-type') ?? '').startsWith('text/html') && !fname.endsWith('.html'))
+        throw new Error('Slack gave its sign-in page: the token may not read files');
+      const data = new Uint8Array(await res.arrayBuffer());
+      if (data.length > cap)
+        return ['', `it is ${Math.ceil(data.length / 1024 / 1024)} MB, over the ${cap / 1024 / 1024} MB it fetches`];
+      edge.sync(fs.writeReadable(path, data));
     } catch (error) {
       this.log.warn('file download failed:', fname, error);
       return ['', `couldn't download it: ${String(error instanceof Error ? error.message : error).slice(0, 100)}`];
     }
     return [path, ''];
+  }
+
+  // Whether the owner is in a conversation (their own token sees only the ones they are in, but a public channel they
+  // have not joined is visible too, so is_member decides).
+  private async ownerIn(owner: WebClient, id: string): Promise<boolean> {
+    try {
+      const c = rec(rec(await owner.conversations.info({ channel: id }))['channel']);
+      return c['is_im'] === true || c['is_mpim'] === true || c['is_member'] === true || c['is_private'] === true;
+    } catch {
+      return false;
+    }
+  }
+
+  // A file the agent saw in a search or history result (its id, or its link) fetched with the owner's own token into
+  // <folder>, only when the owner is in a conversation it was shared in (or put it there themselves).
+  async fetchRef(ref: string, folder: string): Promise<[string, string]> {
+    const id = FILE_ID.exec(ref)?.[0];
+    if (!id) return ['', 'that is neither a Slack file id (F…) nor a link to a file'];
+    const owner = this.user;
+    if (!owner) return ['', "the owner's Slack token isn't connected here, so their files can't be read"];
+    let file: Json;
+    try {
+      file = rec(rec(await owner.files.info({ file: id }))['file']);
+    } catch (error) {
+      const why = errorOf(error);
+      if (why.includes('missing_scope'))
+        return ['', "the owner hasn't approved file access for the Slack app yet (user scope files:read)"];
+      if (why.includes('file_not_found') || why.includes('file_deleted'))
+        return ['', "it doesn't exist any more, or the owner can't see it"];
+      return ['', `Slack refused it: ${why.slice(0, 100)}`];
+    }
+    if (file['is_deleted'] === true || file['mode'] === 'tombstone') return ['', 'it was deleted in Slack'];
+    if (file['mode'] === 'hidden_by_limit')
+      return ['', "Slack hides it: it is past the workspace's file history limit"];
+    const where = [file['channels'], file['groups'], file['ims']].flatMap((l) => (Array.isArray(l) ? l.map(str) : []));
+    let allowed = false;
+    for (const c of where) allowed ||= await this.ownerIn(owner, c);
+    if (!allowed) {
+      const mine = str(file['user']) !== '' && str(file['user']) === str(rec(await this.ownerInfo(owner))['user_id']);
+      if (!mine) return ['', "the owner isn't in a conversation this file was shared in"];
+    }
+    const size = Number(file['size'] || 0);
+    if (size > FETCH_MAX)
+      return ['', `it is ${Math.ceil(size / 1024 / 1024)} MB, over the ${FETCH_MAX / 1024 / 1024} MB it fetches`];
+    return this.saveFile(file, folder, this.ctx.secret.optional('user-token.txt'), FETCH_MAX);
+  }
+
+  private async ownerInfo(owner: WebClient): Promise<Json> {
+    try {
+      return rec(await owner.auth.test());
+    } catch {
+      return {};
+    }
   }
 
   async download(files: readonly Json[], folder: string): Promise<string[]> {
@@ -827,6 +893,12 @@ export class SlackTransport implements ApiTransport {
       lines.push(`[${say(Number(m['ts']), 'stamp')}] ${who}: ${this.readable(text.trim())}`);
       const got = folder ? await this.download(arr(m['files']), folder) : [];
       if (got.length) lines.push(`    attached: ${got.map((g) => basename(g)).join(', ')}`);
+      // not downloaded: the ids the agent can fetch them by
+      const seen = folder ? [] : arr(m['files']).filter((f) => str(f['id']));
+      if (seen.length)
+        lines.push(
+          `    files (fetch by id): ${seen.map((f) => `${str(f['name']) || 'file'} [${str(f['id'])}]`).join(', ')}`,
+        );
       files.push(...got);
     }
     return [lines, files];

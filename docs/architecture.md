@@ -405,6 +405,13 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   chats. This holds the model and prompt injection to the owner's choice; it is not a sandbox (a chat is still the
   agent's user with a shell). The agent's other connectors are direct tools in every chat, which T3 can't hide per
   chat, so a companion's `connectors` are said in its prompt only.
+- **A companion fetches a file it found, never one it was not called for.** An outbox item `{"type": "fetch", "file":
+  "<id or link>"}` (`features/outbox/utils/fetch.ts`) saves a file the agent saw in a search or history result into
+  its own outbox folder and answers in `fetched.json` (fetched with its name, or refused with the reason). Only a task the
+  owner started may fetch; the chat app reads it with the owner's own token (Slack `files:read` user scope, `fetchRef`)
+  and only when the owner is in a conversation it was shared in, under 50 MB; the other apps refuse in words. Nothing
+  is sent by fetching: a message that carries the file still goes through the outbox's checks and the owner's approval.
+
 - **The `channels` MCP server sets up the owner's channels from the agent's own chats.** `/usr/local/bin/channels-mcp`
   is the same relay, to `127.0.0.1:8793/mcp/channels`; the Accounts app serves it (`apps/backend/src/features/channels/mcp.ts`)
   to a thread granted to no companion and started by none through the bridge only (a companion's chat is refused,

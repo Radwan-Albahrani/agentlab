@@ -13,6 +13,7 @@ export const ITEM_TYPES = [
   'poll_change',
   'review',
   'escalate',
+  'fetch',
 ];
 export const TYPE_ALIASES: Readonly<Record<string, string>> = {
   reply: 'message',

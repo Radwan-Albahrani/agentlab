@@ -133,7 +133,7 @@ export function task(t: TaskPrompt): string {
         ...priv,
         ...elsewhere(t.owner, t.channels, `${then} waits for ${t.owner} to approve a preview`),
       ],
-      pollsAndEdits(t.owner, t.openPolls),
+      pollsAndEdits(t.owner, t.openPolls) + fetching(box, t.owner),
     ) +
     workAccounts(t.owner)
   );
@@ -339,6 +339,19 @@ export function isoMinutes(at: Date = new Date()): string {
   return (
     `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}T${pad(at.getHours())}:${pad(at.getMinutes())}` +
     `${sign}${pad(off / 60)}:${pad(off % 60)}`
+  );
+}
+
+// How the agent gets a file it found by search or history (its chat tools show an id or a link).
+export function fetching(box: string, owner: string): string {
+  return (
+    '\n- {"type": "fetch", "file": "<file id or link>", "id": "<your label>"}: fetches a file you found in a' +
+    ` search or a conversation's history into ${box}/, so you can read it and attach it. Never say you can't` +
+    ` download or read a chat file you found. Then read ${box}/fetched.json (a few seconds later): "state" is` +
+    ' "fetched" with its "name" in the folder (open xlsx, csv, pdf and images with the tools you have), or "refused"' +
+    ` with the "why", which you tell ${owner} as it is. Only files of conversations ${owner} is in, in a task they` +
+    ' started. Fetching sends nothing: to pass the file on, list its name in a message\'s "files" like any other;' +
+    ` anything that is not for this thread still waits for ${owner}'s approval.`
   );
 }
 

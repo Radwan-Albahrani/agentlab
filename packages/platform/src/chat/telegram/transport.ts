@@ -2740,6 +2740,13 @@ export class TelegramTransport implements Transport {
     return this.save(file, folder, new Set());
   }
 
+  fetchRef(): Promise<[string, string]> {
+    return Promise.resolve([
+      '',
+      "Telegram can't give a file by its id: only the files of the message it was called on",
+    ]);
+  }
+
   // fetchFile(), where `used` holds the names this download already took (added to).
   private async save(file: Json, folder: string, used: Set<string>): Promise<[string, string]> {
     if (!file['file_id']) return ['', 'Telegram gave no file id for it'];

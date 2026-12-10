@@ -18,6 +18,7 @@
 //   {"type": "poll_change", "poll": "<id>", ...the fields that change}
 //   {"type": "review", "prs": ["<pull request or stack links>"]}  hands them to the review queue (reviews.fromTask)
 //   {"type": "escalate", "why": "..."}                      a chat on the standard model hands on (tasks.escalate)
+//   {"type": "fetch", "file": "<id or link>"}              a file found by search or history into the outbox folder
 // review.json is a PR review's own hand-over (features/reviews).
 import { basename, join } from 'node:path';
 import { handle } from '@agentlab/platform/queue';
@@ -42,6 +43,7 @@ import {
 } from '@/features/tasks/index.ts';
 import { OutboxJobs } from '@/features/outbox/jobs.ts';
 import { OutboxService } from '@/features/outbox/service.ts';
+import { fetchFor } from './fetch.ts';
 import type { DeliverData } from './deliver.ts';
 import * as gate from './gate.ts';
 import { cases, config, errands, log, owner, polls, posts } from './host.ts';
@@ -52,7 +54,7 @@ const deliver = () => useService(OutboxJobs, (j) => Effect.succeed(j));
 export const outboxFolder = (): string => join(config.FILES, 'outbox');
 const CHANNEL_ID = /^[CG][A-Z0-9]{6,}$/;
 
-// Kinds whose item, once recorded, is acted on by a deliver job; the others act at once (withdraw, credential and
+// Kinds whose item, once recorded, is acted on by a deliver job; the others act at once (withdraw, credential, fetch and
 // escalate leave no item to key a job on, and a credential's password never goes into job data).
 const DELIVERED: ReadonlySet<string> = new Set(['message', 'edit', 'approval', 'poll_change', 'review']);
 
@@ -124,6 +126,10 @@ export async function take(task: Task, box: string, raw: unknown): Promise<void>
   }
   if (kind === 'credential') {
     await errands.askCredential(task, raw);
+    return;
+  }
+  if (kind === 'fetch') {
+    await fetchFor(task, box, raw);
     return;
   }
   if (kind === 'escalate') {

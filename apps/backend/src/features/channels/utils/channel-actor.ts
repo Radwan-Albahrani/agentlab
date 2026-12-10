@@ -795,6 +795,15 @@ export class ChannelActor {
         );
         return [files[0] ?? '', why];
       }
+      case 'fetchRef': {
+        const [[, why], files] = await this.saving(
+          companion,
+          q.folder,
+          async (dir) => t.fetchRef(q.ref, dir),
+          ([path]) => (path ? [path] : []),
+        );
+        return [files[0] ?? '', why];
+      }
       case 'checkSetup':
         return t.checkSetup();
       case 'replay':
