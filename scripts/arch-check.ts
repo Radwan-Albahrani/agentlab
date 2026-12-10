@@ -60,7 +60,7 @@ const CONSOLE = /\bconsole\.\w+/;
 // The targets whose entry is one file and whose folder, features and core no longer reach into one another the wrong way:
 // the three layering rules (entry-folder, layer-up, and a feature importing an entry) hold for them. A target joins when
 // its entry/<target>/ is emptied; the list goes with the last one.
-export const MOVED: string[] = [];
+export const MOVED: string[] = ['host', 'channels', 'agent-tools', 'gate'];
 
 // The target each first-start migration in src/core/migrate carries data for, until it moves into its feature.
 const MIGRATES_FOR: Record<string, string> = {
