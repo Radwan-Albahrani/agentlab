@@ -38,7 +38,8 @@ import {
 import { MentionViewLayer, MentionsViewService } from '@/features/mentions/index.ts';
 import { People } from '@/features/people/index.ts';
 import {
-  RunViews,
+  RunsController,
+  RunsViewService,
   archived,
   assigned,
   closed,
@@ -94,7 +95,8 @@ type Needs =
   | Docket
   | People
   | CompanionViewService
-  | RunViews
+  | RunsViewService
+  | RunsController
   | BoardsService
   | BoardsAccessService
   | BoardsEditService
@@ -127,7 +129,7 @@ const contextOf: Effect.Effect<Ctx, never, Needs> = Effect.gen(function* context
     above,
     people: yield* People,
     companions: yield* CompanionViewService,
-    runs: yield* RunViews,
+    runs: yield* RunsViewService,
     services: {
       boards,
       boardsAccess: access,
@@ -148,6 +150,7 @@ const contextOf: Effect.Effect<Ctx, never, Needs> = Effect.gen(function* context
       commentsController: yield* CommentsController,
       filesController: yield* FilesController,
       linearController: yield* LinearController,
+      runsController: yield* RunsController,
     },
     boards: syncOf(boards),
     access: syncOf(access),
@@ -172,7 +175,8 @@ export const docketOf = (base: DocketBase, edge: Layer.Layer<Edge>): Layer.Layer
   const features = Layer.mergeAll(
     People.layer,
     CompanionViewService.layer,
-    RunViews.layer,
+    RunsViewService.layer,
+    RunsController.layer,
     FilesLayer,
     MentionViewLayer,
     LinearLayer,

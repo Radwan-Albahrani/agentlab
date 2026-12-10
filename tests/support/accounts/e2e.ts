@@ -7,7 +7,7 @@ import type { T3Client } from '@agentlab/t3';
 import { Effect } from 'effect';
 import { folder } from '#backend/src/features/runs/utils/pipeline.ts';
 import { decide, startRun } from '#backend/src/features/runs/utils/owner-events.ts';
-import { liveT3 } from '#backend/src/features/runs/layer.ts';
+import { liveT3 } from '#backend/src/features/runs/utils/services.ts';
 import { T3Sim } from './t3-sim.ts';
 import { dispatch, PLAN, PR, World } from './world.ts';
 

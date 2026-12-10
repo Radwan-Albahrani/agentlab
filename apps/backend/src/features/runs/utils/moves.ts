@@ -37,7 +37,7 @@ import {
 import { RunMissing, type T3Unreachable } from '@/features/runs/errors.ts';
 import { set } from './log.ts';
 import { resumableOf } from './resume.ts';
-import { Deps, Jobs, locked, nowS, type Services } from '@/features/runs/layer.ts';
+import { Deps, Jobs, locked, nowS, type Services } from '@/features/runs/utils/services.ts';
 
 const OWNER_NOTES = new Set(['the owner stopped the chat', 'the owner stopped the companion review']);
 

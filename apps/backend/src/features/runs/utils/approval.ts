@@ -1,10 +1,9 @@
 // The agent's owner OKs an issue's text before a run when someone else wrote it or changed it since they did.
 import { actorKey } from '@agentlab/core/docket-model';
-import { eq } from 'drizzle-orm';
 import type { Ctx } from '@/entry/docket/ctx.ts';
 import type { BoardRow } from '@/features/boards/index.ts';
 import { log, nameOf } from '@/entry/docket/legacy/issues.ts';
-import { issues, type IssueRow, type PendingStart } from '@/features/issues/index.ts';
+import type { IssueRow, PendingStart } from '@/features/issues/index.ts';
 import { setStart } from './follow.ts';
 
 export function textOf(issue: Pick<IssueRow, 'title' | 'body'>): string {
@@ -40,11 +39,7 @@ export function startWhy(ctx: Ctx, about: NonNullable<PendingStart['about']>): s
 }
 
 export function approve(ctx: Ctx, issue: IssueRow, owner: string): void {
-  ctx.db
-    .update(issues)
-    .set({ approved: { by: owner, text: textOf(issue) } })
-    .where(eq(issues.id, issue.id))
-    .run();
+  ctx.runs.approve(issue.id, owner, textOf(issue));
 }
 
 export async function askStart(

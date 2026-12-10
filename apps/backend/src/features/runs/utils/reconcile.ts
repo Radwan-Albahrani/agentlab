@@ -3,7 +3,6 @@
 // and applies them. It never waits on anything: it says when it wants to look again. A restart anywhere is a tick
 // that comes later; it reads the same rows and decides the same. A read that fails (T3 restarting, GitHub down) is a
 // look again soon, never a move.
-import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect } from 'effect';
 import { CONTINUES, haltOf, needsOk, stageOf, stuckOf, type PipelineEvent } from '@/features/runs/machine.ts';
@@ -12,6 +11,7 @@ import { follow, observed, restoreTurn, saveTurn } from '@/features/runs/turn.ma
 import { repoFolder } from '@agentlab/core/docket-repo';
 import { HALT_CHECK_MS, type RunWait, type Stage } from '@agentlab/core/docket-model';
 import { ladderLine } from '@agentlab/platform/review/triage';
+import { RunsFolderService } from '@/features/runs/folder.service.ts';
 import { RunsRepository } from '@/features/runs/repository.ts';
 import { readJsonLoose } from '@agentlab/platform/files';
 import { isRecord } from '@agentlab/platform/utils/json';
@@ -37,7 +37,7 @@ import type { GitHubFailed, T3Unreachable } from '@/features/runs/errors.ts';
 import { handled, set } from './log.ts';
 import { fail } from './owner-events.ts';
 import { earlier } from './resume.ts';
-import { Deps, locked, nowS, prState, T3, type Services } from '@/features/runs/layer.ts';
+import { Deps, locked, nowS, prState, T3, type Services } from '@/features/runs/utils/services.ts';
 import { apply, load, note, patch } from './moves.ts';
 
 export const HELD_LOOK_MS = 60_000; // a held run looks for its chat running again this often (a cheap read)
@@ -369,9 +369,8 @@ function handedOver(
       ask: { kind: 'question' as const, text: `The chat ended without handing over ${what} twice. Answer to go on.` },
     };
     // taken: it is on the issue now
-    const done = Effect.sync(() => {
-      rmSync(join(folder(d, runId), name), { force: true });
-    });
+    const folders = yield* RunsFolderService;
+    const done = folders.remove(join(folder(d, runId), name));
 
     const asked = typeof got['question'] === 'string' ? got['question'].trim() : '';
     if (asked) {

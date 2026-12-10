@@ -14,7 +14,7 @@ import type { PersonWho } from '@/features/boards/index.ts';
 import { catalogue } from '@/features/docket-mcp/index.ts';
 import { PeopleController } from '@/features/people/index.ts';
 import { NoticesController } from '@/features/inbox/index.ts';
-import { RunsController } from '@/features/runs/index.ts';
+
 import { agentsOf, canRead, need } from './legacy/boards.ts';
 import { acted, issueFor } from './legacy/issues.ts';
 import { DispatchData } from './defs.ts';
@@ -36,7 +36,7 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
   services.commentsController.routes(app, viewer);
 
   // the run
-  new RunsController(ctx, viewer, (who, message, issue) => acted(ctx, who, message, issue), issueFor).register(app);
+  services.runsController.routes(app, viewer, (who, message, issue) => acted(ctx, who, message, issue), issueFor);
 
   new NoticesController(ctx, viewer).register(app);
   serve(app, docket.retryJob, async (i, req) =>

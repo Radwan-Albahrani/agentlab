@@ -2,6 +2,12 @@
 // runs and the effects its moves owe, the machine, the owner's events, the reconciler that follows its chats and the drain
 // of what it owes. In Docket it is what the agent last reported (run_view) with what Docket asked of it (run_requests)
 // shown over it, the card pipeline's rules around them and the owner's actions.
+import { Layer } from 'effect';
+import { RunsController } from './controller.ts';
+import { RunsFolderService } from './folder.service.ts';
+import { RunsService } from './service.ts';
+import { RunsViewService } from './view.service.ts';
+
 export { effects, runs } from './schema.ts';
 export {
   RunsRepository,
@@ -12,7 +18,7 @@ export {
   type RunSummary,
 } from './repository.ts';
 export { RunsService } from './service.ts';
-export { DocketErrors, NotWaiting, RunMissing, type DocketError } from './errors.ts';
+export { NotWaiting, RunMissing, type DocketError } from './errors.ts';
 export {
   Deps,
   GitHub,
@@ -25,14 +31,15 @@ export {
   type GitHubCli,
   type RunJobs,
   type Services,
-} from './layer.ts';
+} from './utils/services.ts';
 export { stageOf, type PipelineEvent, type PipelineSnapshot } from './machine.ts';
 export { resumeToOf, stopOf } from './utils/over.ts';
 export { CI_WAITS, HALT_RETRY_S, PICKUP_S, type Dispatch, type Facts, type PipelineDeps } from './utils/pipeline.ts';
 export { runStagesLayer } from './utils/stages.ts';
 export { RunsController } from './controller.ts';
-export { RunViewRepository, type RequestRow } from './view.repository.ts';
-export { RunViews, type NewRequest, type RunViewsApi } from './view.service.ts';
+export { RunsFolderService } from './folder.service.ts';
+export { RunsViewRepository, type RequestRow } from './view.repository.ts';
+export { RunsViewService, type NewRequest, type RunViewsApi } from './view.service.ts';
 export { closed, waitingOn, waitingOnAll } from './utils/blockers.ts';
 export { isRunning, runOf, runsOf } from './utils/current.ts';
 export { pushLinear } from './utils/follow.ts';
@@ -76,3 +83,10 @@ export {
   type RunHalt,
   type RunPr,
 } from './view.schema.ts';
+
+export const RunsLayer = Layer.mergeAll(
+  RunsService.layer,
+  RunsViewService.layer,
+  RunsController.layer,
+  RunsFolderService.layer,
+);

@@ -1,9 +1,8 @@
 // Whether an issue is closed, and which open issues block it.
 import { isClosedType } from '@agentlab/core/docket-model';
-import { and, eq, inArray } from 'drizzle-orm';
 import type { Ctx } from '@/entry/docket/ctx.ts';
-import { boards, type StatusOf } from '@/features/boards/index.ts';
-import { identifier, issueLinear, issues, relations, type IssueRow } from '@/features/issues/index.ts';
+import type { StatusOf } from '@/features/boards/index.ts';
+import { identifier, type IssueRow } from '@/features/issues/index.ts';
 
 const LINEAR_CLOSED = new Set(['completed', 'canceled', 'duplicate']);
 
@@ -25,36 +24,10 @@ export function waitingOn(ctx: Ctx, issueId: string): string[] {
 // waitingOn for many issues at once, by issue id.
 export function waitingOnAll(ctx: Ctx, issueIds: string[]): Map<string, string[]> {
   const out = new Map<string, string[]>();
-  const rows = ctx.db
-    .select()
-    .from(relations)
-    .where(and(inArray(relations.to, issueIds), eq(relations.type, 'blocks'), eq(relations.gone, false)))
-    .all();
-  const others = new Map(
-    ctx.db
-      .select({
-        id: issues.id,
-        board: issues.board,
-        status: issues.status,
-        number: issues.number,
-        linearKey: issueLinear.linearKey,
-        archived: issues.archived,
-      })
-      .from(issues)
-      .leftJoin(issueLinear, eq(issueLinear.issue, issues.id))
-      .where(inArray(issues.id, rows.map((r) => r.issue).filter(Boolean)))
-      .all()
-      .map((i) => [i.id, i]),
-  );
+  const rows = ctx.runs.blockedBy(issueIds);
+  const others = new Map(ctx.runs.blockerFacts(rows.map((r) => r.issue).filter(Boolean)).map((i) => [i.id, i]));
   const boardIds = [...new Set([...others.values()].map((i) => i.board))];
-  const boardRows = new Map(
-    ctx.db
-      .select({ id: boards.id, key: boards.key })
-      .from(boards)
-      .where(inArray(boards.id, boardIds))
-      .all()
-      .map((b) => [b.id, b]),
-  );
+  const boardRows = new Map(ctx.runs.boardKeys(boardIds).map((b) => [b.id, b]));
   const statusOf = ctx.boards.statusLookup(boardIds);
   for (const r of rows) {
     const list = out.get(r.to) ?? [];
