@@ -3,6 +3,7 @@
 import { Context, Effect, Layer } from 'effect';
 import { log } from 'evlog';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
+import { Runner } from '@/core/runner.ts';
 import { SessionsService } from './service.ts';
 import { TEXT } from './utils/answer.ts';
 import { Headers, type Answer } from './utils/types.ts';
@@ -16,6 +17,7 @@ export class SessionsController extends Context.Service<
 >()('agentlab/sessions/SessionsController', {
   make: Effect.gen(function* make() {
     const sessions = yield* SessionsService;
+    const run = (yield* Runner).promise;
 
     const send = (reply: FastifyReply, { status, type, body, extra }: Answer): FastifyReply => {
       reply.code(status).header('content-type', type).header('cache-control', 'no-store');
@@ -45,7 +47,7 @@ export class SessionsController extends Context.Service<
         // a path that isn't valid percent-encoding is still a path: pass 2 answers it as the Python gate did
         frameworkErrors: (error, req, reply) => {
           if (error.code === 'FST_ERR_BAD_URL' && (req.method === 'GET' || req.method === 'HEAD')) {
-            void Effect.runPromise(
+            void run(
               page(req, reply).pipe(Effect.catchCause(() => Effect.sync(() => plain(reply, 500, 'Internal error\n')))),
             );
             return;
@@ -60,10 +62,10 @@ export class SessionsController extends Context.Service<
       });
       app.route({ method: ['GET', 'HEAD'], url: '/health', handler: (_req, reply) => plain(reply, 200, 'ok\n') });
       // forwardAuth may keep the original method, so /verify answers them all
-      app.all('/verify', (req, reply) => Effect.runPromise(verify(req, reply)));
+      app.all('/verify', (req, reply) => run(verify(req, reply)));
       app.all('/*', (req, reply) =>
         req.method === 'GET' || req.method === 'HEAD'
-          ? Effect.runPromise(page(req, reply))
+          ? run(page(req, reply))
           : Promise.resolve(plain(reply, 405, 'Method not allowed\n')),
       );
       // a method Fastify has no route for (WebDAV's PROPFIND, say) is refused like any other non-GET request

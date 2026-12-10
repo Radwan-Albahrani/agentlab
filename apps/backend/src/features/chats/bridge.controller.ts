@@ -39,13 +39,19 @@ export class ChatsBridgeController extends Context.Service<
             owns ? Effect.void : Effect.fail(refuse(403, 'not a chat this companion started')),
           );
         app.register((scope, _opts, done) => {
-          scope.addHook('preHandler', async (req, reply) => {
-            const given = req.headers[KEY_HEADER];
-            const who = await run(rules.companionOf(typeof given === 'string' ? given : ''));
-            if (!who) return reply.code(403).send({ error: 'not a companion of this agent' });
-            callers.set(req, who);
-            return undefined;
-          });
+          // a Promise hook that answers must resolve with the reply
+          scope.addHook('preHandler', (req, reply) =>
+            run(
+              Effect.gen(function* companionKey() {
+                const given = req.headers[KEY_HEADER];
+                const who = yield* rules.companionOf(typeof given === 'string' ? given : '');
+                if (!who)
+                  return yield* Effect.sync(() => reply.code(403).send({ error: 'not a companion of this agent' }));
+                callers.set(req, who);
+                return undefined;
+              }),
+            ),
+          );
           serve(scope, bridge.start, (input, req) =>
             run(
               Effect.gen(function* startChat() {

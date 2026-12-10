@@ -153,7 +153,7 @@ export interface DocketSettings {
 // what changes issues; the files; what changes boards; what changes comments; the mentions' reports; then the routes,
 // the jobs and the links.
 export const docketOf = (base: Base, jobs: DocketJobsApi, edge: Layer.Layer<Edge>, settings: DocketSettings) => {
-  const shared = Layer.mergeAll(Transaction.layer, edge, DocketJobs.layer(jobs)).pipe(
+  const shared = Layer.mergeAll(Transaction.layer, edge, DocketJobs.layer(jobs), Runner.layer(Effect.runPromise)).pipe(
     Layer.provideMerge(Layer.mergeAll(DocketBase.layer(base), Layer.succeed(Database, base.db))),
   );
   const people = Layer.mergeAll(PeopleService.layer, CompanionsViewService.layer, RunsViewService.layer).pipe(

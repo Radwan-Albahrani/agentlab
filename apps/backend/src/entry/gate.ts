@@ -77,6 +77,7 @@ export function layerOf(parts: Parts): Layer.Layer<SessionsController> {
     SessionsOidcService.layer(parts.oidc),
     SessionsOnboardingClient.layer(parts.onboarding),
     PairingClient.layer(parts.pairing),
+    Runner.layer(Effect.runPromise),
   );
   return SessionsLayer.pipe(Layer.provide(around));
 }
