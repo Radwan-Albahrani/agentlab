@@ -1,9 +1,9 @@
 // `agentctl storage set`: disk sizes for per-person storage; apply grows or shrinks the disks to match.
 import { readFileSync } from 'node:fs';
 import * as apply from './apply.ts';
-import * as config from '../utils/config.ts';
-import * as tomledit from '../utils/tomledit.ts';
-import { editKeeping, Needs, needRoot, say } from '../utils/util.ts';
+import * as config from '@/utils/config.ts';
+import * as tomledit from '@/utils/tomledit.ts';
+import { editKeeping, Needs, needRoot, say } from '@/utils/util.ts';
 
 export async function setSizes(
   configPath: string,

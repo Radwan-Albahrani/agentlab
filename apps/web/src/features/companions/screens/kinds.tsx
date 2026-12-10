@@ -1,5 +1,5 @@
 import { useNavigate } from 'react-router';
-import { useAgents } from '../../../shared/api/queries';
+import { useAgents } from '@/shared/api/queries';
 import { SegmentedControl, SegmentedControlItem } from '@agentlab/ui';
 
 /** Companions and Channels share a tab: who helps you, and where they reach you. */

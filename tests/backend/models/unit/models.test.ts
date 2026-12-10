@@ -15,7 +15,7 @@ import {
   ModelsService,
   readSettings,
 } from '#backend/src/features/models/index.ts';
-import { CLAUDE, CODEX, tiersOf } from '../../../support/t3-models.ts';
+import { CLAUDE, CODEX, tiersOf } from '#tests/support/t3-models.ts';
 
 const dirs: string[] = [];
 const stops: (() => void)[] = [];

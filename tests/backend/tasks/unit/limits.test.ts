@@ -1,13 +1,13 @@
 // A chat stopped by a usage limit: the agent judges it (its snapshot's `limit`, read by tests/t3's limits), the companion
 // waits for T3 to resume it and watches the lines it left.
-import { bot, fresh, t3Quiet } from '../../support/companion/harness.ts';
+import { bot, fresh, t3Quiet } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { epoch, stamp } from '@agentlab/t3/db';
 import * as publish from '#backend/src/entry/companion/publish.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { machine, tasking as tasks } from '#backend/src/features/tasks/index.ts';
 import { say } from '@agentlab/platform/chat/when';
-import { aTask, snapshot } from '../../support/companion/helpers-tasks.ts';
+import { aTask, snapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
 
 beforeEach(fresh);
 afterEach(() => {

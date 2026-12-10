@@ -741,8 +741,12 @@ tests/
   `Schema.TaggedError`, one `Effect.provide` at `main`, and one evlog wide event per operation.
 - **Imports.** `web` imports only `ui` and `core`; no app imports another app; only the `accounts` entry reaches `t3`, and a deploy target never imports another target's code; a package
   never imports an app; a feature reaches another feature only through its `index.ts` and never its `utils/`; shared
-  `src/utils` sits below the features and a feature never imports the app. Tests import an app through the root's
-  `#<app>/*`; a test reaches only its own app's tests and `tests/support`; none sits beside the code it tests.
+  `src/utils` sits below the features and a feature never imports the app. Code never imports a path that climbs
+  (`../`): inside an app, `@/` is that app's `src/` (`@/features/watches/index.ts`, `@/utils/database.ts`; each app's
+  `tsconfig.json` and the web app's Vite config map it) and `./x` names a file of the same folder or below. Tests
+  import through the root's `package.json` `imports`: `#<app>/src/...`, `#tests/...`, `#packages/...`, `#scripts/...`
+  (`#web/*` and `@/` in the web tests); a test reaches only its own app's tests and `tests/support`; none sits beside
+  the code it tests. `arch-check` counts a `../` import as a `relative-import` violation.
 - **One owner per fact.** No state is stored twice and no rule or helper written twice: a second copy is deleted in
   favour of its owner. Schemas use real columns, foreign keys, an index for every hot query and times in ms.
 - **Enforcement.** Two things only: `scripts/lint/agentlab-plugin.ts` (an oxlint plugin: `zones`, `file-roles`,

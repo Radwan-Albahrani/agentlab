@@ -10,7 +10,7 @@ import {
   type Member,
   type Reach,
   type Reader,
-} from '../../../../scripts/ci/affected.ts';
+} from '#scripts/ci/affected.ts';
 
 const temp: string[] = [];
 afterAll(() => {

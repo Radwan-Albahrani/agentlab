@@ -4,9 +4,9 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { readText, writeSecret } from '@agentlab/platform/files';
-import type { Ctx } from '../../../entry/accounts/ctx.ts';
-import { writeText } from '../../../utils/files.ts';
-import { shQuote } from '../../../utils/shell.ts';
+import type { Ctx } from '@/entry/accounts/ctx.ts';
+import { writeText } from '@/utils/files.ts';
+import { shQuote } from '@/utils/shell.ts';
 
 const NAME = 'docket'; // one of connectors.RESERVED
 const RELAY = '/usr/local/bin/docket-mcp';

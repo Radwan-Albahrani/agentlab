@@ -2,9 +2,9 @@
 // and what the senders have already sent.
 import { and, asc, desc, eq, inArray, max } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
-import { HubBase } from '../../utils/base.ts';
-import type { Db } from '../../utils/database.ts';
-import { RowOwnersRepository, type RowOwnersStore } from '../people/index.ts';
+import { HubBase } from '@/utils/base.ts';
+import type { Db } from '@/utils/database.ts';
+import { RowOwnersRepository, type RowOwnersStore } from '@/features/people/index.ts';
 import { barkAlerts, barkDevices, notifyLog, pushSubscriptions, sent } from './schema.ts';
 
 export type SubscriptionRow = typeof pushSubscriptions.$inferSelect;

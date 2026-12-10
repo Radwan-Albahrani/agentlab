@@ -10,11 +10,11 @@ import type { bridge } from '@agentlab/core/bridge';
 import type { Effort, ModelSettings } from '@agentlab/core/models';
 import { toMs } from '@agentlab/platform/utils/time';
 import type { Model } from '@agentlab/t3';
-import type { Features } from '../../../accounts/layers.ts';
-import type { Ctx } from '../../../entry/accounts/ctx.ts';
-import { keyMatches } from '../../../utils/key.ts';
+import type { Features } from '@/accounts/layers.ts';
+import type { Ctx } from '@/entry/accounts/ctx.ts';
+import { keyMatches } from '@/utils/key.ts';
 import { companions } from './companions.ts';
-import type { Run } from '../runtime.controller.ts';
+import type { Run } from '@/features/chats/runtime.controller.ts';
 import { bridgeFailure } from './answer.ts';
 
 export interface BridgeDeps {

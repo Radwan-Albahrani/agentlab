@@ -13,15 +13,15 @@ import { Effect, type Context } from 'effect';
 import type { z } from 'zod';
 import type { Companion } from '@agentlab/core/accounts';
 import { waitOutUsageLimit } from '@agentlab/platform/queue';
-import type { Ctx } from '../../../entry/accounts/ctx.ts';
-import type { records } from '../../companions/index.ts';
+import type { Ctx } from '@/entry/accounts/ctx.ts';
+import type { records } from '@/features/companions/index.ts';
 import { readJsonLoose } from '@agentlab/platform/files';
 import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
 import { toMs } from '@agentlab/platform/utils/time';
-import type { mentionRun } from '../../../entry/accounts/queue.ts';
-import { seen } from '../../../utils/chat-runs.ts';
-import type { Chats, ChatsService } from '../../chats/index.ts';
-import { going, pause } from '../../../utils/stopping.ts';
+import type { mentionRun } from '@/entry/accounts/queue.ts';
+import { seen } from '@/utils/chat-runs.ts';
+import type { Chats, ChatsService } from '@/features/chats/index.ts';
+import { going, pause } from '@/utils/stopping.ts';
 import {
   freshMention,
   mentionState,
@@ -30,8 +30,8 @@ import {
   restoreMention,
   type MentionEvent,
   type MentionSnapshot,
-} from '../machine.ts';
-import type { MentionsRepository } from '../repository.ts';
+} from '@/features/mentions/machine.ts';
+import type { MentionsRepository } from '@/features/mentions/repository.ts';
 import { errorText } from '@agentlab/platform/utils/text';
 
 export type Mention = z.output<typeof mentionRun.schema>;

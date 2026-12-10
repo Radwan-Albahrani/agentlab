@@ -9,17 +9,17 @@ import * as actions from './actions.ts';
 import type { AgentCompanions } from '@agentlab/core/accounts';
 import type { ComputerPage } from '@agentlab/core/hub-computer';
 import { companions, displayName } from '@agentlab/platform/cluster';
-import { accountsPage, AGENTS_ROUTES, apps, chatApps, type View } from '../features/agents/index.ts';
-import { cancelledRuns } from '../features/chats/index.ts';
-import { DISPLAY_ROUTES } from '../features/display/index.ts';
-import { INBOX_ROUTES, watchAsks } from '../features/inbox/index.ts';
-import { JOBS_ROUTES } from '../features/jobs/hub/index.ts';
-import { OVERVIEW_ROUTES } from '../features/overview/index.ts';
-import { PAIRING_ROUTES } from '../features/pairing/index.ts';
-import { PUSH_ROUTES } from '../features/push/index.ts';
-import { ROUTING_ROUTES } from '../features/routing-rules/index.ts';
-import { SECRETS_ROUTES } from '../features/secrets/index.ts';
-import { Refusal } from '../utils/answer.ts';
+import { accountsPage, AGENTS_ROUTES, apps, chatApps, type View } from '@/features/agents/index.ts';
+import { cancelledRuns } from '@/features/chats/index.ts';
+import { DISPLAY_ROUTES } from '@/features/display/index.ts';
+import { INBOX_ROUTES, watchAsks } from '@/features/inbox/index.ts';
+import { JOBS_ROUTES } from '@/features/jobs/hub/index.ts';
+import { OVERVIEW_ROUTES } from '@/features/overview/index.ts';
+import { PAIRING_ROUTES } from '@/features/pairing/index.ts';
+import { PUSH_ROUTES } from '@/features/push/index.ts';
+import { ROUTING_ROUTES } from '@/features/routing-rules/index.ts';
+import { SECRETS_ROUTES } from '@/features/secrets/index.ts';
+import { Refusal } from '@/utils/answer.ts';
 import { COMPANION_OWN, OWN, route, NotFound, type Json, type Route } from './routes.ts';
 import {
   companionCases,
@@ -28,11 +28,11 @@ import {
   companionSecrets,
   companionTask,
   companionTasks,
-} from '../features/companions/index.ts';
+} from '@/features/companions/index.ts';
 import { cleanup, config, configs, manage, services, storage } from './screens/system.ts';
 import { asString as str } from '@agentlab/platform/utils/json';
-import { channelAct, channelAdd, channelsPage } from '../features/channels/index.ts';
-import { int } from '../utils/query.ts';
+import { channelAct, channelAdd, channelsPage } from '@/features/channels/index.ts';
+import { int } from '@/utils/query.ts';
 
 const AGENT = '([\\w-]+)';
 const HUB_OWNER = 'the owner on the hub';

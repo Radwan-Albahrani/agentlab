@@ -9,7 +9,7 @@ import { issuesText, refuse, serve } from '@agentlab/platform/rpc/fastify';
 import * as engine from './engine.ts';
 import * as store from './store.ts';
 import { viewOf } from './view.ts';
-import { watchOver } from '../watch.machine.ts';
+import { watchOver } from '@/features/watches/accounts/watch.machine.ts';
 
 // One watch's view, or null (logged) when it can't be built or breaks the contract: the others still answer.
 async function shownView(d: engine.WatchDeps, w: store.WatchRow): Promise<WatchView | null> {

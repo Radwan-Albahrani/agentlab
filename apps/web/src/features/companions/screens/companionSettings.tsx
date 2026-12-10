@@ -4,7 +4,7 @@ import {
   useCompanionInstructions,
   useCompanionLogs,
   useCompanionSecrets,
-} from '../../../shared/api/queries';
+} from '@/shared/api/queries';
 import type {
   Channel,
   Companion,
@@ -14,9 +14,9 @@ import type {
   SettingGroup,
 } from '@agentlab/core/hub-companions';
 import type { ChatAppId } from '@agentlab/core/hub-parts';
-import { CHANNEL_STATE, CHAT_APPS, chatApp } from '../../../shared/utils/companion';
-import { ago, duration, plural } from '../../../shared/utils/format';
-import { overlaps, without } from '../utils/instructions';
+import { CHANNEL_STATE, CHAT_APPS, chatApp } from '@/shared/utils/companion';
+import { ago, duration, plural } from '@/shared/utils/format';
+import { overlaps, without } from '@/features/companions/utils/instructions';
 import {
   authorsOf,
   guessSlack,
@@ -30,7 +30,7 @@ import {
   whoGroups,
   type Author,
   type Link,
-} from '../utils/settings';
+} from '@/features/companions/utils/settings';
 import {
   useNow,
   BodyField,
@@ -54,7 +54,7 @@ import {
   SwitchRow,
   type Tone,
 } from '@agentlab/ui';
-import { copyText, useAct } from '../../../shared/hooks/act';
+import { copyText, useAct } from '@/shared/hooks/act';
 
 // A companion's settings, each page native: who can use it (one page per chat app), its reviews, where it posts,
 // the advanced ones, its connection's secrets, its instructions and its health. A page of fields is a draft: nothing

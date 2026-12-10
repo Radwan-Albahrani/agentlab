@@ -2,9 +2,9 @@
 // doctor: the last run's outcome and the packages held back at a version that failed a check.
 import { join } from 'node:path';
 import { liveHolds } from '@agentlab/platform/releases/held';
-import type { Cluster } from '../../../utils/config.ts';
-import { pins } from '../../stacks/index.ts';
-import { isObject, loadJson, REPO } from '../../../utils/util.ts';
+import type { Cluster } from '@/utils/config.ts';
+import { pins } from '@/features/stacks/index.ts';
+import { isObject, loadJson, REPO } from '@/utils/util.ts';
 
 export const HELD_WARN_DAYS = 14; // held back this long: doctor warns, someone should look at the failing check
 

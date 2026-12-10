@@ -7,16 +7,16 @@
 import { mkdirSync, rmSync } from 'node:fs';
 import { Effect } from 'effect';
 import { CHAT_STAGES, HALT_CHECK_MS } from '@agentlab/core/docket-model';
-import { haltOf, stageOf, stuckOf } from '../machine.ts';
-import { restoreTurn, saveTurn, turnStep } from '../turn.machine.ts';
+import { haltOf, stageOf, stuckOf } from '@/features/runs/machine.ts';
+import { restoreTurn, saveTurn, turnStep } from '@/features/runs/turn.machine.ts';
 import { NO_MODELS } from '@agentlab/platform/review/brief';
 import { modelsLine } from '@agentlab/platform/review/triage';
-import { RunsRepository, type EffectRow } from '../repository.ts';
-import { seen } from '../../../utils/chat-runs.ts';
-import type { ChatRuns } from '../../chats/index.ts';
+import { RunsRepository, type EffectRow } from '@/features/runs/repository.ts';
+import { seen } from '@/utils/chat-runs.ts';
+import type { ChatRuns } from '@/features/chats/index.ts';
 import type { Lane, Owed } from './owed.ts';
 import { branchOf, CI_WAITS, folder, holdText, planPrompt, reviewPrompt, type Loaded } from './pipeline.ts';
-import { ReviewsService, sizeReview } from '../../reviews/index.ts';
+import { ReviewsService, sizeReview } from '@/features/reviews/index.ts';
 import {
   GitHubFailed,
   type DocketError,
@@ -24,12 +24,12 @@ import {
   type LinkDown,
   type T3Refused,
   type T3Unreachable,
-} from '../errors.ts';
-import { pulls } from '../../github/index.ts';
+} from '@/features/runs/errors.ts';
+import { pulls } from '@/features/github/index.ts';
 import { handled, set } from './log.ts';
 import { toMs } from '@agentlab/platform/utils/time';
 import { fail } from './owner-events.ts';
-import { Deps, GitHub, Jobs, Link, locked, nowS, prState, T3, type Services } from '../layer.ts';
+import { Deps, GitHub, Jobs, Link, locked, nowS, prState, T3, type Services } from '@/features/runs/layer.ts';
 import { apply, load, note, patch, withdrawReviews } from './moves.ts';
 
 export const RETRY_S = [5, 15, 30, 60, 90, 120]; // between an effect's tries: over 5 minutes, past a T3 restart

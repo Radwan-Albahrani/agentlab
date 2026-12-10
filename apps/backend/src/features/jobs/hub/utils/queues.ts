@@ -20,8 +20,8 @@ import {
 import type { ConnectionOptions, Queue, Worker } from 'bullmq';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { HubAsk, type AskBox } from '../../../companions/index.ts';
-import { ASKS } from '../../../../utils/queue.ts';
+import { HubAsk, type AskBox } from '@/features/companions/index.ts';
+import { ASKS } from '@/utils/queue.ts';
 import {
   barkJob,
   PUSH,
@@ -32,7 +32,7 @@ import {
   type PushBackground,
   type PushSenders,
   type WebPushData,
-} from '../../../push/index.ts';
+} from '@/features/push/index.ts';
 
 // a stop that waits an hour is no stop: a companion restarts in a minute or two, so it is tried every 5 s for 4 min
 const STOP_TRIES = { attempts: 48, backoff: { type: 'fixed', delay: 5000 } };

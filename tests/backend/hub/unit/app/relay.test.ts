@@ -3,7 +3,15 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
-import { editCluster, get, post, proved, testHub, type Answer, type TestHub } from '../../../support/hub/harness.ts';
+import {
+  editCluster,
+  get,
+  post,
+  proved,
+  testHub,
+  type Answer,
+  type TestHub,
+} from '#tests/backend/support/hub/harness.ts';
 
 const SARA = proved('sara@example.com');
 const BOB = proved('bob@example.com');

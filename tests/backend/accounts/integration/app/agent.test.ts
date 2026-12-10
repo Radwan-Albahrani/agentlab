@@ -9,7 +9,7 @@ import { connection } from '@agentlab/platform/queue';
 import { agentOf, docketHandlers, type Agent } from '#backend/src/accounts/agent.ts';
 import { server } from '#backend/src/accounts/server.ts';
 import { MIGRATIONS, openDatabase } from '#backend/src/utils/database.ts';
-import { testCtx } from '../../../../support/accounts/agent.ts';
+import { testCtx } from '#tests/support/accounts/agent.ts';
 
 const socket = process.env['AGENTLAB_TEST_QUEUE'];
 const closers: (() => Promise<void> | void)[] = [];

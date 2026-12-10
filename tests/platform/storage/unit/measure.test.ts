@@ -9,7 +9,7 @@ import {
   type Kept,
   type Places,
   type Run,
-} from '../../../../packages/platform/src/storage/measure.ts';
+} from '#packages/platform/src/storage/measure.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'storage-measure-'));
 afterAll(() => {

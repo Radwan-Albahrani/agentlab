@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { useDocketAct, useDocketBoard, useDocketBoards, useDocketUpload } from '../api/docket';
+import { useDocketAct, useDocketBoard, useDocketBoards, useDocketUpload } from '@/features/docket/api/docket';
 import type {
   Actor as DocketActor,
   Board as DocketBoard,
@@ -15,10 +15,10 @@ import {
   myAgent,
   PRIORITY_LABEL,
   type BulkValues,
-} from '../utils/docket';
-import { isUploading } from '../utils/editing';
-import type { IssuePreset } from '../../../shared/hooks/shell';
-import { dayMonth, plural } from '../../../shared/utils/format';
+} from '@/features/docket/utils/docket';
+import { isUploading } from '@/features/docket/utils/editing';
+import type { IssuePreset } from '@/shared/hooks/shell';
+import { dayMonth, plural } from '@/shared/utils/format';
 import {
   useWide,
   ChipMenu,
@@ -35,8 +35,8 @@ import {
   FullSheetDock,
   Icon,
 } from '@agentlab/ui';
-import { Editor, FORMAT_KEYS, type EditorHandle, type Upload } from '../components/Editor';
-import { LabelDot, PriorityIcon, StatusMark } from '../components/IssueMarks';
+import { Editor, FORMAT_KEYS, type EditorHandle, type Upload } from '@/features/docket/components/Editor';
+import { LabelDot, PriorityIcon, StatusMark } from '@/features/docket/components/IssueMarks';
 import { actorMark, IssuePick, PropSheet, type PickKind } from './picks';
 
 // A new issue as Linear's app writes one: the whole screen on a phone (a dialog on a desktop), × · its board · ↑ at

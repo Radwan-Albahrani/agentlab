@@ -1,5 +1,5 @@
 import { act, renderHook } from '@testing-library/react';
-import { useRestart } from '../../../../../apps/web/src/shared/utils/restarting';
+import { useRestart } from '@/shared/utils/restarting';
 
 describe('useRestart', () => {
   beforeEach(() => {

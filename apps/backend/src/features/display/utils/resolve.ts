@@ -1,6 +1,6 @@
 // Which route a request may use: its display keys must be on the page and in the viewer's scope.
 import { agentIds, companions } from '@agentlab/platform/cluster';
-import { Forbidden, NotFound, type Handler, type Method, type Route } from '../../../hub/routes.ts';
+import { Forbidden, NotFound, type Handler, type Method, type Route } from '@/hub/routes.ts';
 import { visible } from './items.ts';
 import { inScope, type Ctx } from './scope.ts';
 

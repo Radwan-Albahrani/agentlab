@@ -4,10 +4,10 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CONFIG_SQL } from '../../../../packages/platform/src/companion/migrations.ts';
-import { dumps, normalise } from '../../../../packages/platform/src/companion/settings-rule.ts';
-import { CompanionStore, noConfig } from '../../../../packages/platform/src/companion/store.ts';
-import type { Field, PullRow } from '../../../../packages/platform/src/companion/tables.ts';
+import { CONFIG_SQL } from '#packages/platform/src/companion/migrations.ts';
+import { dumps, normalise } from '#packages/platform/src/companion/settings-rule.ts';
+import { CompanionStore, noConfig } from '#packages/platform/src/companion/store.ts';
+import type { Field, PullRow } from '#packages/platform/src/companion/tables.ts';
 
 interface Table {
   fields: Field[];

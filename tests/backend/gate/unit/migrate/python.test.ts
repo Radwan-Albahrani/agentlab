@@ -14,8 +14,8 @@ import {
   SignIn,
   type Post,
 } from '#backend/src/features/sessions/index.ts';
-import { cluster, DOMAIN, Harness, HUB, jwt, KEY1, quiet, TEAM } from '../../../support/gate/harness.ts';
-import { REPO } from '../../../../support/repo.ts';
+import { cluster, DOMAIN, Harness, HUB, jwt, KEY1, quiet, TEAM } from '#tests/backend/support/gate/harness.ts';
+import { REPO } from '#tests/support/repo.ts';
 
 const FIXTURES = join(REPO, 'tests', 'backend', 'gate', 'fixtures', 'migrate', 'python');
 const SECRETS = join(FIXTURES, 'gate-secrets');

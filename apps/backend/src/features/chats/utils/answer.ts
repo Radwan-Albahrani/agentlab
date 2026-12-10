@@ -3,7 +3,7 @@
 import type { CallError } from '@agentlab/core';
 import { LIMITED } from '@agentlab/core/bridge';
 import { refuse } from '@agentlab/platform/rpc/fastify';
-import type { Ctx } from '../../../entry/accounts/ctx.ts';
+import type { Ctx } from '@/entry/accounts/ctx.ts';
 
 // A T3 failure by what a caller tells apart: @agentlab/t3's T3Unreachable and T3Refused (only accounts reaches T3).
 interface T3Failure {

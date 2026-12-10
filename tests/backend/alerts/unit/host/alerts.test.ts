@@ -14,7 +14,7 @@ import {
   type AlertState,
   type Persisted,
 } from '#backend/src/features/alerts/host/machine.ts';
-import { accountsAnswer, container, fakeHost, type Fake } from '../../../support/host/helpers.ts';
+import { accountsAnswer, container, fakeHost, type Fake } from '#tests/backend/support/host/helpers.ts';
 
 const NO_MEMORY: alerts.MemoryFiles = { pressure: '/none', meminfo: '/none', cgroup: '/none' };
 const FILES_ID = 'ab12cd34ef56ab12cd34ef56';

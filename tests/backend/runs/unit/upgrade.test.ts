@@ -5,7 +5,7 @@ import { stageOf, stuckOf } from '#backend/src/features/runs/machine.ts';
 import { handovers, runs } from '#backend/src/accounts/db/index.ts';
 import { tick } from '#backend/src/features/runs/utils/reconcile.ts';
 import { reportResumables, startRun } from '#backend/src/features/runs/utils/owner-events.ts';
-import { dispatch, loudLog, quietLog, World } from '../../../support/accounts/world.ts';
+import { dispatch, loudLog, quietLog, World } from '#tests/support/accounts/world.ts';
 
 const worlds: World[] = [];
 beforeAll(quietLog);

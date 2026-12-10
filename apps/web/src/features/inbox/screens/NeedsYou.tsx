@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router';
-import { useLater, useNotice, usePost } from '../../../shared/api/actions';
-import { useNav, useOverview } from '../../../shared/api/queries';
-import { useOpenT3 } from '../../../shared/api/t3';
-import { isT3Link } from '../../../shared/utils/t3';
+import { useLater, useNotice, usePost } from '@/shared/api/actions';
+import { useNav, useOverview } from '@/shared/api/queries';
+import { useOpenT3 } from '@/shared/api/t3';
+import { isT3Link } from '@/shared/utils/t3';
 import type { NeedActor, NeedPost } from '@agentlab/core/inbox';
-import { Decide } from '../../tasks';
-import { agoShort, timeOfDay } from '../../../shared/utils/format';
+import { Decide } from '@/features/tasks';
+import { agoShort, timeOfDay } from '@/shared/utils/format';
 import {
   askedBy,
   awake,
@@ -19,8 +19,8 @@ import {
   unreadCounts,
   type InboxRow,
   type InboxTab,
-} from '../../../shared/utils/inbox';
-import { usePref } from '../../docket';
+} from '@/shared/utils/inbox';
+import { usePref } from '@/features/docket';
 import {
   useWide,
   useNow,
@@ -56,10 +56,10 @@ import {
   Status,
   type SwipeAction,
 } from '@agentlab/ui';
-import { InboxItem } from '../components/InboxItem';
-import { useShell } from '../../../shared/hooks/shell';
-import { inHub } from '../../../shared/utils/places';
-import { useLive } from '../../overview';
+import { InboxItem } from '@/features/inbox/components/InboxItem';
+import { useShell } from '@/shared/hooks/shell';
+import { inHub } from '@/shared/utils/places';
+import { useLive } from '@/features/overview';
 
 /** Where a row without a decision opens: a T3 chat in the app or on the web signed in, its page here, else a link out. */
 const opens = (to: string, openT3: (href: string) => () => void) => {

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import * as earlyoom from '#agentctl/src/features/safeguards/utils/earlyoom.ts';
 import * as util from '#agentctl/src/utils/util.ts';
 import { OUT, Plan } from '#agentctl/src/utils/util.ts';
-import { quiet, tempDir } from '../../support/helpers.ts';
+import { quiet, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 let done: () => void = () => undefined;
 const original = earlyoom.files.config;

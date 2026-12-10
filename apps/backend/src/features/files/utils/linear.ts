@@ -1,8 +1,8 @@
 // Files and Linear's upload host: a file fetched with the board's key (a redirect is followed only to that same
 // host), and one sent to Linear's storage.
 import { linearUpload, type FileType } from '@agentlab/core/docket';
-import { DocketError } from '../../../entry/docket/ctx.ts';
-import type { LinearDeps } from '../../linear/index.ts';
+import { DocketError } from '@/entry/docket/ctx.ts';
+import type { LinearDeps } from '@/features/linear/index.ts';
 
 export const LINEAR_FILE_MAX = 25 * 1024 * 1024; // bytes of one Linear file Docket shows
 const REDIRECTS = 3;

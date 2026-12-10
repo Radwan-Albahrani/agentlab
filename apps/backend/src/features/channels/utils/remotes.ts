@@ -10,7 +10,7 @@ import { normalise, type Field } from '@agentlab/platform/companion';
 import type { ChatApp } from '@agentlab/core/chat-apps';
 import type { SlackTransport } from '@agentlab/platform/chat/slack/transport';
 import { RemoteTransport, SEPARATOR, type ChannelLink } from '@agentlab/platform/chat/remote';
-import { inboundJob } from '../jobs.ts';
+import { inboundJob } from '@/features/channels/jobs.ts';
 import * as chat from './chat.ts';
 import { companion as side } from './companion.ts';
 import { channelContext } from './companion-context.ts';

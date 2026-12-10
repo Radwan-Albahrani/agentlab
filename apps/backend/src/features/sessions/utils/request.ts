@@ -1,5 +1,5 @@
 // What the gate reads from a request: cookies, and where to send someone next without ever leaving the site.
-import type { Headers } from '../schema.ts';
+import type { Headers } from '@/features/sessions/schema.ts';
 
 // A cookie's value from the Cookie header ('' if absent); quoted values are unquoted, a later copy wins.
 export function cookie(header: string | undefined, name: string): string {

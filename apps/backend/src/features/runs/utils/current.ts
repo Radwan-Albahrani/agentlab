@@ -1,9 +1,9 @@
 // An issue's current run: its newest, as a card shows it. One that is over while its issue sits in Backlog or Ready is
 // not current: it was moved back to be run again.
 import { RUNNING } from '@agentlab/core/docket-model';
-import type { Ctx } from '../../../entry/docket/ctx.ts';
-import type { StatusOf } from '../../boards/index.ts';
-import type { IssueRow } from '../../issues/index.ts';
+import type { Ctx } from '@/entry/docket/ctx.ts';
+import type { StatusOf } from '@/features/boards/index.ts';
+import type { IssueRow } from '@/features/issues/index.ts';
 import type { RunRow } from './rows.ts';
 
 export function isRunning(run: RunRow | undefined): run is RunRow {

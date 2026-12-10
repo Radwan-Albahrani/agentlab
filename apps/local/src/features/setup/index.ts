@@ -7,13 +7,13 @@ import { homedir, hostname } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Effect } from 'effect';
 import { connectorName } from '@agentlab/core/local-rules';
-import { DEFAULT_PORT, loadConfig, newToken, paired, saveConfig, type Config } from '../../utils/config.ts';
-import { current, type Running } from '../../utils/running.ts';
-import { failed, say } from '../../utils/say.ts';
-import { HubRefused, pair, relayOrigin } from '../hub/index.ts';
-import { freePort } from '../server/index.ts';
-import { Service } from '../service/index.ts';
-import { ensureCloudflared } from '../tunnel/index.ts';
+import { DEFAULT_PORT, loadConfig, newToken, paired, saveConfig, type Config } from '@/utils/config.ts';
+import { current, type Running } from '@/utils/running.ts';
+import { failed, say } from '@/utils/say.ts';
+import { HubRefused, pair, relayOrigin } from '@/features/hub/index.ts';
+import { freePort } from '@/features/server/index.ts';
+import { Service } from '@/features/service/index.ts';
+import { ensureCloudflared } from '@/features/tunnel/index.ts';
 import { errorText } from '@agentlab/platform/utils/text';
 
 // what the command line says (everything is optional: a saved setup answers the rest)

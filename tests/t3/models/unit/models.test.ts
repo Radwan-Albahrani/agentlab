@@ -1,6 +1,6 @@
 // The model a chat started outside a project of its own runs on.
 import { describe, expect, test } from 'bun:test';
-import { chatModel } from '../../../../packages/t3/src/models.ts';
+import { chatModel } from '#packages/t3/src/models.ts';
 
 const MANIFEST = {
   currentModels: { codex: ['gpt-6-astra', 'gpt-6-luna'], claudeAgent: ['claude-fable-5-2', 'claude-opus-5-5'] },

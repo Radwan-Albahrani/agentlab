@@ -15,7 +15,7 @@ import {
 } from '#backend/src/features/storage/utils/stored.ts';
 import { type Budget, diskOf, levelOf } from '@agentlab/core/storage';
 import * as storage from '#backend/src/features/storage/utils/storage.ts';
-import { fakeHost, write } from '../../support/host/helpers.ts';
+import { fakeHost, write } from '#tests/backend/support/host/helpers.ts';
 
 describe('fill alerts', () => {
   test('fire once per level and rearm', () => {

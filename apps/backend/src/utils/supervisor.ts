@@ -1,5 +1,5 @@
 // The agent's supervisord programs the Accounts app starts and stops: the account pool, code mode.
-import type { Ctx } from '../entry/accounts/ctx.ts';
+import type { Ctx } from '@/entry/accounts/ctx.ts';
 
 // Starts or stops program so it runs exactly when `on`.
 export async function supervise(ctx: Ctx, program: string, on: boolean): Promise<void> {

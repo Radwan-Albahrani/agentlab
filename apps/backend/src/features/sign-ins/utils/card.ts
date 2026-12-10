@@ -1,7 +1,7 @@
 // What the agent's card says of its sign-ins: each flow's state, each connector's, and whether onboarding is done.
 import type { Summary } from '@agentlab/core/accounts';
-import { connectors } from '../../connectors/index.ts';
-import type { Ctx } from '../../../entry/accounts/ctx.ts';
+import { connectors } from '@/features/connectors/index.ts';
+import type { Ctx } from '@/entry/accounts/ctx.ts';
 import * as onboarding from './onboarding.ts';
 import { FLOWS, type SignIns } from './signin.ts';
 

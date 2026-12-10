@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import { useLocation, useParams } from 'react-router';
-import { useRestart } from '../../../shared/api/actions';
-import { useAgent, useDevices, useJobs, useNowBoard, useWatches } from '../../../shared/api/queries';
-import { useOpenT3 } from '../../../shared/api/t3';
+import { useRestart } from '@/shared/api/actions';
+import { useAgent, useDevices, useJobs, useNowBoard, useWatches } from '@/shared/api/queries';
+import { useOpenT3 } from '@/shared/api/t3';
 import type { RunningChat } from '@agentlab/core/hub';
 import type { AgentCard, AgentPage } from '@agentlab/core/hub-agents';
-import { AGENT_STATES, agentState, chatSince, chatTitle, ONLINE, stateLink } from '../../../shared/utils/agentState';
+import { AGENT_STATES, agentState, chatSince, chatTitle, ONLINE, stateLink } from '@/shared/utils/agentState';
 import {
   useNow,
   AgentMark,
@@ -28,19 +28,19 @@ import {
   SkeletonRows,
   Status,
 } from '@agentlab/ui';
-import { CHANNEL_STATE, chatApp, statePill } from '../../../shared/utils/companion';
-import { fsLine } from '../../../shared/utils/convert';
-import { groupOf } from '../../../shared/utils/jobs';
-import { capitalize, gb, gbFromMB, named, pct, plural } from '../../../shared/utils/format';
-import { agentName, HOST_AGENT_WHERE } from '../../../shared/utils/hostAgent';
-import { watchesLine } from '../../../shared/utils/watch';
-import { useCanSee } from '../../../shared/hooks/useCanSee';
-import { AppTile } from '../../../shared/components/AppTile';
+import { CHANNEL_STATE, chatApp, statePill } from '@/shared/utils/companion';
+import { fsLine } from '@/shared/utils/convert';
+import { groupOf } from '@/shared/utils/jobs';
+import { capitalize, gb, gbFromMB, named, pct, plural } from '@/shared/utils/format';
+import { agentName, HOST_AGENT_WHERE } from '@/shared/utils/hostAgent';
+import { watchesLine } from '@/shared/utils/watch';
+import { useCanSee } from '@/shared/hooks/useCanSee';
+import { AppTile } from '@/shared/components/AppTile';
 import { Devices, devicesLine, FailedChats, nowLine, Restarts, useNudgeAll, useRestartsLine } from './agentParts';
-import { ContainerRow, stackTitle } from '../../stacks';
-import { Conversion } from '../../storage';
-import { Watches } from '../../watches';
-import { useModels } from '../../models';
+import { ContainerRow, stackTitle } from '@/features/stacks';
+import { Conversion } from '@/features/storage';
+import { Watches } from '@/features/watches';
+import { useModels } from '@/features/models';
 
 /** "Ready · Claude + Codex · no GitHub", or why it isn't. */
 function readiness(a: AgentCard): string {

@@ -13,7 +13,7 @@ import { watchOwner } from '@agentlab/core/watch';
 import { useContracts } from '@agentlab/platform/rpc/fastify';
 import { watches, watchHits } from '#backend/src/accounts/db/index.ts';
 import { MIGRATIONS, openDatabase } from '#backend/src/utils/database.ts';
-import { testCtx } from '../../../../support/accounts/agent.ts';
+import { testCtx } from '#tests/support/accounts/agent.ts';
 import type { WatchDeps } from '#backend/src/features/watches/accounts/utils/engine.ts';
 import {
   freshFix,

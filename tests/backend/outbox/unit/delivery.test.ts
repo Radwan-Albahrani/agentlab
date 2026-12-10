@@ -1,4 +1,4 @@
-import { bot, click, fresh, got, ROUTE, slack } from '../../support/companion/harness.ts';
+import { bot, click, fresh, got, ROUTE, slack } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -20,7 +20,7 @@ import {
   type Task,
 } from '#backend/src/features/tasks/index.ts';
 import { pyStr as str } from '@agentlab/platform/utils/json';
-import { agentSends, receipts } from '../../support/companion/helpers-tasks.ts';
+import { agentSends, receipts } from '#tests/backend/support/companion/helpers-tasks.ts';
 
 beforeEach(async () => {
   await fresh();

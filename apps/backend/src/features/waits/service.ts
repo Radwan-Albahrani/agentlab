@@ -26,7 +26,7 @@ import {
 import { T3 } from '@agentlab/t3';
 import { isRecord } from '@agentlab/platform/utils/json';
 import { toMs } from '@agentlab/platform/utils/time';
-import { AgentQueue } from '../../utils/queue.ts';
+import { AgentQueue } from '@/utils/queue.ts';
 import { jobId, MAX_TRIES, resume } from './jobs.ts';
 import { WaitsRepository } from './repository.ts';
 import { LISTED, nudgedSaid, nudgeOf, SETTLED, timesOf } from './utils/nudge.ts';

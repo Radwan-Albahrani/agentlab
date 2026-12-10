@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { useCompanionCases, useCompanionTask } from '../../../shared/api/queries';
-import { useOpenT3 } from '../../../shared/api/t3';
+import { useCompanionCases, useCompanionTask } from '@/shared/api/queries';
+import { useOpenT3 } from '@/shared/api/t3';
 import type {
   Case,
   CaseItem,
@@ -24,9 +24,9 @@ import {
   waitingOnYou,
   type Audience,
   type CaseFilter,
-} from '../../../shared/utils/companion';
-import { ago, clock, dayLabel, plural, timeOfDay } from '../../../shared/utils/format';
-import { emojify } from '../../../shared/utils/markdown';
+} from '@/shared/utils/companion';
+import { ago, clock, dayLabel, plural, timeOfDay } from '@/shared/utils/format';
+import { emojify } from '@/shared/utils/markdown';
 import {
   Button,
   Disclosure,
@@ -61,8 +61,8 @@ import {
   ThreadSeen,
   ThreadTag,
 } from '@agentlab/ui';
-import { Markdown } from '../../../shared/components/Markdown';
-import { useAct } from '../../../shared/hooks/act';
+import { Markdown } from '@/shared/components/Markdown';
+import { useAct } from '@/shared/hooks/act';
 
 const PAGE = 25; // cases shown at first, and per "Show more"
 const SHOWN = 40; // the newest entries of a case first shown; older ones a tap away

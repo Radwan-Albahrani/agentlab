@@ -4,8 +4,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect } from 'effect';
-import { inAgent, type Exec } from '../../../../packages/t3/src/cli.ts';
-import { addProject, notice, startChat, startInProject } from '../../../../packages/t3/src/host.ts';
+import { inAgent, type Exec } from '#packages/t3/src/cli.ts';
+import { addProject, notice, startChat, startInProject } from '#packages/t3/src/host.ts';
 
 const WORKSPACE = '/workspace/companions/leafy';
 

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Provider, SignIn } from '#backend/src/features/sessions/index.ts';
-import { cluster, DOMAIN, Harness, quiet, token } from '../../support/gate/harness.ts';
+import { cluster, DOMAIN, Harness, quiet, token } from '#tests/backend/support/gate/harness.ts';
 
 const HOOKS = 'agents-hooks.example.com';
 const KEY = 'ab'.repeat(32);

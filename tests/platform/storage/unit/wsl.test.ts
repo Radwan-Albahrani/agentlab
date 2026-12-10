@@ -2,7 +2,7 @@ import { afterAll, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { COMPACT_AFTER, compactRequest, writeCompactRequest } from '../../../../packages/platform/src/storage/wsl.ts';
+import { COMPACT_AFTER, compactRequest, writeCompactRequest } from '#packages/platform/src/storage/wsl.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'storage-wsl-'));
 afterAll(() => {

@@ -3,8 +3,8 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { SEND_BACKS } from '#backend/src/features/runs/machine.ts';
 import { decide, startRun, stopRun } from '#backend/src/features/runs/utils/owner-events.ts';
-import { approved, toReview } from '../../../support/accounts/flows.ts';
-import { dispatch, loudLog, PLAN, PR, quietLog, World } from '../../../support/accounts/world.ts';
+import { approved, toReview } from '#tests/support/accounts/flows.ts';
+import { dispatch, loudLog, PLAN, PR, quietLog, World } from '#tests/support/accounts/world.ts';
 
 const worlds: World[] = [];
 beforeAll(quietLog);

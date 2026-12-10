@@ -7,8 +7,8 @@
 import { createHash } from 'node:crypto';
 import { pyDumps } from '@agentlab/platform/utils/json';
 import type { LineData, LineKind, LineRow, LineSide, LineState } from '@agentlab/platform/companion';
-import { chat } from '../../channels/index.ts';
-import { NAME, isOwner, log } from '../../../entry/companion/config.ts';
+import { chat } from '@/features/channels/index.ts';
+import { NAME, isOwner, log } from '@/entry/companion/config.ts';
 import {
   ATTACHMENT,
   COPY,
@@ -27,7 +27,7 @@ import {
   type Mirror,
   type Task,
   type ThreadMessage,
-} from '../../tasks/index.ts';
+} from '@/features/tasks/index.ts';
 import * as summary from './summary.ts';
 import { firstSentence, quote } from '@agentlab/platform/chat/text';
 import { say } from '@agentlab/platform/chat/when';

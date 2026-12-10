@@ -3,8 +3,8 @@ import type { Job } from 'bullmq';
 import type { z } from 'zod';
 import type { Nudge } from '@agentlab/core/accounts';
 import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
-import type { resume } from '../jobs.ts';
-import type { Wait } from '../schema.ts';
+import type { resume } from '@/features/waits/jobs.ts';
+import type { Wait } from '@/features/waits/schema.ts';
 
 export const LISTED = ['delayed', 'waiting', 'active', 'completed', 'failed'] as const;
 export type Listed = (typeof LISTED)[number];

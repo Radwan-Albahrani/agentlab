@@ -1,4 +1,4 @@
-import { fresh, bot, slack } from '../../../support/companion/harness.ts';
+import { fresh, bot, slack } from '#tests/backend/support/companion/harness.ts';
 import { beforeEach, expect, test } from 'bun:test';
 import { chat } from '#backend/src/features/channels/index.ts';
 

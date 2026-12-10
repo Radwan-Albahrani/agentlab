@@ -14,12 +14,12 @@ import {
 } from '@agentlab/core/channels';
 import { COMPANION_PORT } from '@agentlab/core/hub-companion';
 import { ChannelLabel, PERSON_ID, Words, type Manage } from '@agentlab/core/host';
-import type { View } from '../../agents/index.ts';
-import { mineChannel, mineCompanion, person } from '../../display/index.ts';
-import type { Json } from '../../../hub/routes.ts';
+import type { View } from '@/features/agents/index.ts';
+import { mineChannel, mineCompanion, person } from '@/features/display/index.ts';
+import type { Json } from '@/hub/routes.ts';
 import { linkPhone } from './phone.ts';
-import { Refusal } from '../../../utils/answer.ts';
-import { isFile } from '../../../utils/files.ts';
+import { Refusal } from '@/utils/answer.ts';
+import { isFile } from '@/utils/files.ts';
 import { asString as str } from '@agentlab/platform/utils/json';
 
 const named = (text: string): boolean => Words.safeParse(text).success;

@@ -6,7 +6,7 @@ import { useContracts } from '@agentlab/platform/rpc/fastify';
 import { ManagedRuntime } from 'effect';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { Runtime, RuntimeController, type Run } from '#backend/src/features/chats/index.ts';
-import { testCtx, type TestCtx } from '../../../support/accounts/agent.ts';
+import { testCtx, type TestCtx } from '#tests/support/accounts/agent.ts';
 
 const stops: (() => unknown)[] = [];
 afterEach(async () => {

@@ -1,10 +1,10 @@
 // The host's schedules: the queues' job schedulers kept in line with the cluster (backups, updates, the cleanup and
 // the dependency upgrade), listed for the hub, run now on request.
-import type { JobRef } from '../../../entry/host/context.ts';
+import type { JobRef } from '@/entry/host/context.ts';
 import { wide } from '@agentlab/platform/log/wide';
 import { Context, Effect, Layer } from 'effect';
-import { HostContext } from '../../../entry/host/context.ts';
-import { failing, type CheckFailed } from '../../../utils/errors.ts';
+import { HostContext } from '@/entry/host/context.ts';
+import { failing, type CheckFailed } from '@/utils/errors.ts';
 import type { Queues } from './utils/enqueue.ts';
 import { listSchedules, previewCleanup, runNow, syncSchedules, type ScheduleName } from './utils/schedules.ts';
 

@@ -2,7 +2,7 @@
 import { LINE_FIELDS, fromColumns, itemFromRow, shownItem, type Json } from '@agentlab/platform/companion';
 import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import type { SQLiteBunDatabase } from 'drizzle-orm/bun-sqlite';
-import { ledgerItems, thread } from '../schema.ts';
+import { ledgerItems, thread } from '@/features/tasks/schema.ts';
 
 export const LINES_SHOWN = 400; // the newest lines of a case's thread the hub shows
 

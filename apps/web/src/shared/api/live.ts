@@ -1,6 +1,6 @@
 import type { HubEvent } from '@agentlab/core/hub';
 import type { QueryClient } from '@tanstack/react-query';
-import { seenBuild } from '../utils/newVersion';
+import { seenBuild } from '@/shared/utils/newVersion';
 
 // While the hub's change stream is open the pages poll only as a safety net; without it, at their own pace.
 const SAFETY_MS = 60_000;

@@ -1,5 +1,5 @@
 // What changed is written once the work that changed it ends, not on a timer.
-import { fresh } from '../../support/companion/harness.ts';
+import { fresh } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { guarded, later, touched, writeWith } from '#backend/src/features/tasks/index.ts';
 

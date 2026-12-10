@@ -6,7 +6,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { makeHub } from '#backend/src/entry/hub/hub.ts';
 import { buildServer } from '#backend/src/hub/server.ts';
-import { REPO } from '../../../support/repo.ts';
+import { REPO } from '#tests/support/repo.ts';
 import { Upstream } from './fake.ts';
 import { makeFixtures } from './fixtures.ts';
 import { GATE_KEY_TEXT, MemoryBackground, testEnv } from './harness.ts';

@@ -1,9 +1,9 @@
 // The companion's T3 is the agent's Accounts bridge alone: what it sends and what it reads of its chats (t3.ts).
-import { fresh, IDLE_RECORD } from '../../support/companion/harness.ts';
+import { fresh, IDLE_RECORD } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { LIMITED, readKey, type Snapshot } from '@agentlab/core/bridge';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
-import { aSnapshot } from '../../support/companion/helpers-tasks.ts';
+import { aSnapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
 
 type Fetch = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 

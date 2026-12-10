@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
-import { PairRequest, ReportRequest } from '../../../../packages/core/src/local.ts';
+import { PairRequest, ReportRequest } from '#packages/core/src/local.ts';
 import {
   connectorName,
   COMPUTER_ID,
@@ -11,7 +11,7 @@ import {
   PAIRING_CODE,
   QUICK_TUNNEL,
   RELAY_PATH,
-} from '../../../../packages/core/src/local-rules.ts';
+} from '#packages/core/src/local-rules.ts';
 
 const TOKEN = 'ab'.repeat(32);
 

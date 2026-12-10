@@ -12,7 +12,7 @@ import {
   saveLink,
 } from '#backend/src/features/issues/index.ts';
 import { pickUp, report, runOf, start, stop } from '#backend/src/features/runs/index.ts';
-import { OMAR, SARA, person, refused, teamBoard, world } from '../../support/docket/helpers.ts';
+import { OMAR, SARA, person, refused, teamBoard, world } from '#tests/backend/support/docket/helpers.ts';
 
 const SARAS = { kind: 'agent', agent: 'sara' } as const;
 

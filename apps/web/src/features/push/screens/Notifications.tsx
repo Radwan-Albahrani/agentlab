@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import { canPush, installed, onIos, pushing, startPush, stopPush } from '../api/push';
-import { useNotifications } from '../../../shared/api/queries';
+import { canPush, installed, onIos, pushing, startPush, stopPush } from '@/features/push/api/push';
+import { useNotifications } from '@/shared/api/queries';
 import type { AlertKind } from '@agentlab/core/host';
 import type { Notifications as Data } from '@agentlab/core/hub-system';
-import { exact, plural } from '../../../shared/utils/format';
+import { exact, plural } from '@/shared/utils/format';
 import {
   useWide,
   ChipMenu,
@@ -27,8 +27,8 @@ import {
   Status,
   SwitchRow,
 } from '@agentlab/ui';
-import { copyText, useAct } from '../../../shared/hooks/act';
-import { EventGroup } from '../../../shared/components/events';
+import { copyText, useAct } from '@/shared/hooks/act';
+import { EventGroup } from '@/shared/components/events';
 
 const back = { label: 'System', to: '/system' };
 const APP_STORE = 'https://apps.apple.com/app/bark-customed-notifications/id1403753865';

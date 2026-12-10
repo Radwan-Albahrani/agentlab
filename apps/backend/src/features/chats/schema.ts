@@ -1,7 +1,7 @@
 // runs.db's chats: every T3 chat agentlab started for someone other than the agent's own owner at work, one row each.
 import { check, index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { oneOf } from '@agentlab/platform/db';
-import { mentions } from '../mentions/index.ts';
+import { mentions } from '@/features/mentions/index.ts';
 
 // What a chat is for: a run's plan, work, review or fix; a Docket @mention; a companion's chat over the bridge; a PR
 // watch or one of its checks.

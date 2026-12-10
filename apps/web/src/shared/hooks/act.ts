@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import { usePost } from '../api/actions';
+import { usePost } from '@/shared/api/actions';
 import { say, sayError, useAsk, type Question } from '@agentlab/ui';
 
 /** Does something on the hub: asks first when `confirm` is given, then says what the hub said (or why it failed;

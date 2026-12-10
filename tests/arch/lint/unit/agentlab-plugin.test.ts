@@ -18,7 +18,10 @@ function lint(files: Record<string, string>): string[] {
   root = mkdtempSync(join(tmpdir(), 'agentlab-lint-'));
   const manifest = (name: string) => JSON.stringify({ name });
   const tree: Record<string, string> = {
-    'package.json': JSON.stringify({ workspaces: ['packages/*', 'apps/*'] }),
+    'package.json': JSON.stringify({
+      workspaces: ['packages/*', 'apps/*'],
+      imports: { '#gate/*': './apps/gate/*' },
+    }),
     'packages/core/package.json': manifest('@agentlab/core'),
     'packages/ui/package.json': manifest('@agentlab/ui'),
     'packages/t3/package.json': manifest('@agentlab/t3'),

@@ -1,4 +1,4 @@
-import { COMPANION_DIR, ROUTE, fresh, setSettings } from '../../../support/companion/harness.ts';
+import { COMPANION_DIR, ROUTE, fresh, setSettings } from '#tests/backend/support/companion/harness.ts';
 import { readFileSync, statSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';

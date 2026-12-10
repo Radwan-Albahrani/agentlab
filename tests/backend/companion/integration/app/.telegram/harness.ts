@@ -3,7 +3,7 @@
 // shared modules; only the Bot API (telegram/fake.ts), T3 and GitHub are faked, and every Bot API call is recorded.
 // After every test, no Slack markup (or Markdown sent as plain text) may have reached the Bot API.
 import './env.ts';
-import { fresh as freshCompanion, setSettings, t3Quiet } from '../../../../support/companion/harness.ts';
+import { fresh as freshCompanion, setSettings, t3Quiet } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, expect, spyOn } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -15,8 +15,8 @@ import * as requests from '#backend/src/companion/requests.ts';
 import { machine, settled, state, type Json, type Outcome, type Task } from '#backend/src/features/tasks/index.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { FakeStore, FakeTelegram, group, message } from '@agentlab/platform/chat/telegram/fake';
-import { ROOT } from '../../../../support/companion/env.ts';
-import { claudeView } from '../../../../../support/t3-models.ts';
+import { ROOT } from '#tests/backend/support/companion/env.ts';
+import { claudeView } from '#tests/support/t3-models.ts';
 import { channelContext } from '#backend/src/features/channels/utils/companion-context.ts';
 
 export {
@@ -28,8 +28,8 @@ export {
   setSettings,
   t3Quiet,
   taskAt,
-} from '../../../../support/companion/harness.ts';
-export { snapshot } from '../../../../support/companion/helpers-tasks.ts';
+} from '#tests/backend/support/companion/harness.ts';
+export { snapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
 
 if (chat.KEYS.join(',') !== 'telegram' || chat.actsAsOwnerAnywhere())
   throw new Error('the Telegram suite needs COMPANION_TEST_APPS=telegram');

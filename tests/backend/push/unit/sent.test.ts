@@ -1,7 +1,7 @@
 // What the hub already sent, kept in hub.db so a restart sends nothing twice: the cases that waited at a person's last
 // look, each agent's ping marks, each chat's last ping and the newest homelab alerts.
 import { beforeEach, describe, expect, test } from 'bun:test';
-import { testHub, type TestHub } from '../../support/hub/harness.ts';
+import { testHub, type TestHub } from '#tests/backend/support/hub/harness.ts';
 
 const DAY_S = 86_400;
 

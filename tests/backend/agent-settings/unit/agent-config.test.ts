@@ -27,8 +27,8 @@ import {
 import { SETTINGS } from '#backend/src/features/agent-settings/utils/settings.ts';
 import { names } from '#backend/src/features/companions/utils/live.ts';
 import { DEFAULT_SETTINGS } from '@agentlab/core/models';
-import { REPO } from '../../../support/repo.ts';
-import { CLAUDE, CODEX, tiersOf } from '../../../support/t3-models.ts';
+import { REPO } from '#tests/support/repo.ts';
+import { CLAUDE, CODEX, tiersOf } from '#tests/support/t3-models.ts';
 
 const BROWSER = '/usr/local/bin/browser-mcp-lazy';
 const IMAGE = join(REPO, 'image');

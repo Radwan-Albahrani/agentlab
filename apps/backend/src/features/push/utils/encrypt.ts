@@ -1,6 +1,6 @@
 // A web push's payload, encrypted as RFC 8291 says, and a key's raw public point.
 import { createECDH, createCipheriv, hkdfSync, randomBytes, type KeyObject } from 'node:crypto';
-import type { Subscription } from '../webpush.client.ts';
+import type { Subscription } from '@/features/push/webpush.client.ts';
 import { unb64 } from './base64.ts';
 
 export function rawPublic(key: KeyObject): Buffer {

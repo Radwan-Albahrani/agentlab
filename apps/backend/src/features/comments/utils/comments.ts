@@ -2,7 +2,7 @@
 // on a team board an invitation for its owners to accept; the writer's own companions run on the writer's agent),
 // edits and deletes of one's own, and reactions.
 import { REACTIONS, handlesIn, roleAtLeast, type Actor, type Stage } from '@agentlab/core/docket-model';
-import { DocketError, type Ctx } from '../../../entry/docket/ctx.ts';
+import { DocketError, type Ctx } from '@/entry/docket/ctx.ts';
 import {
   actorOf,
   agentsOf,
@@ -15,9 +15,9 @@ import {
   type BoardRow,
   type PersonWho,
   type Who,
-} from '../../boards/index.ts';
-import { issueFor, log, nameOf, subscribe, type IssueRow } from '../../issues/index.ts';
-import type { CommentRow } from '../repository.ts';
+} from '@/features/boards/index.ts';
+import { issueFor, log, nameOf, subscribe, type IssueRow } from '@/features/issues/index.ts';
+import type { CommentRow } from '@/features/comments/repository.ts';
 import { authorKey, insertComment, tellFollowers } from './thread.ts';
 
 const MAX_ASKED = 3; // companions one comment may start

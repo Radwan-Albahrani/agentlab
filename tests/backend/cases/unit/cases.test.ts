@@ -13,7 +13,7 @@ import {
   slack,
   t3Quiet,
   taskAt,
-} from '../../support/companion/harness.ts';
+} from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -33,9 +33,9 @@ import {
   type Task,
   type TurnBy,
 } from '#backend/src/features/tasks/index.ts';
-import { agentSends, receipts } from '../../support/companion/helpers-decisions.ts';
-import { knowPeople } from '../../support/companion/helpers-routing.ts';
-import { aSnapshot } from '../../support/companion/helpers-tasks.ts';
+import { agentSends, receipts } from '#tests/backend/support/companion/helpers-decisions.ts';
+import { knowPeople } from '#tests/backend/support/companion/helpers-routing.ts';
+import { aSnapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
 
 const ALEX_DM = 'D_U_ALEX'; // Alex's DM with the bot
 const route = (m: Message) => routing.route(m);

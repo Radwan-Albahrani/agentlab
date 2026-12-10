@@ -4,15 +4,15 @@ import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:tes
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { stamp } from '../../../../packages/t3/src/db/index.ts';
-import { FakeT3Db } from '../../../../packages/t3/src/db/fake.ts';
+import { stamp } from '#packages/t3/src/db/index.ts';
+import { FakeT3Db } from '#packages/t3/src/db/fake.ts';
 import { Effect } from 'effect';
-import type { Exec, ExecOptions } from '../../../../packages/t3/src/cli.ts';
-import { client, type Config, type T3Client } from '../../../../packages/t3/src/client.ts';
-import { RESTART_CUT_S } from '../../../../packages/t3/src/ended.ts';
-import { fakeT3Mcp, type FakeMcp } from '../../../../packages/t3/src/testing.ts';
-import { resetTiers } from '../../../../packages/t3/src/tiers.ts';
-import { CLAUDE, listing, manifestFile } from '../../../support/t3-models.ts';
+import type { Exec, ExecOptions } from '#packages/t3/src/cli.ts';
+import { client, type Config, type T3Client } from '#packages/t3/src/client.ts';
+import { RESTART_CUT_S } from '#packages/t3/src/ended.ts';
+import { fakeT3Mcp, type FakeMcp } from '#packages/t3/src/testing.ts';
+import { resetTiers } from '#packages/t3/src/tiers.ts';
+import { CLAUDE, listing, manifestFile } from '#tests/support/t3-models.ts';
 
 const root = mkdtempSync(join(tmpdir(), 't3-client-'));
 let n = 0;
@@ -299,7 +299,7 @@ describe('turn', () => {
   });
 
   test('a stop just after T3’s start reads owner_stopped, and endedBy holds it as unsure for RESTART_CUT_S', async () => {
-    const { endedBy } = await import('../../../../packages/t3/src/ended.ts');
+    const { endedBy } = await import('#packages/t3/src/ended.ts');
     db.startThread('t1', 'p', 'Chat', stamp(now() - 60));
     db.addRun('r1', 't1', 'interrupted', stamp(now() - 20), stamp(now() - 10));
     started(now() - 30);

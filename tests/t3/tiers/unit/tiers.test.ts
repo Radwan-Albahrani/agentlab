@@ -5,9 +5,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DEFAULT_SETTINGS, ModelSettings, levelOf } from '@agentlab/core/models';
-import { modelArgs, modelId } from '../../../../packages/t3/src/models.ts';
-import { chooseTiers, factsOf, resetTiers, scaleOf, type InstanceFacts } from '../../../../packages/t3/src/tiers.ts';
-import { CLAUDE, CODEX, GEMINI, listing, manifestFile, option, tiersOf } from '../../../support/t3-models.ts';
+import { modelArgs, modelId } from '#packages/t3/src/models.ts';
+import { chooseTiers, factsOf, resetTiers, scaleOf, type InstanceFacts } from '#packages/t3/src/tiers.ts';
+import { CLAUDE, CODEX, GEMINI, listing, manifestFile, option, tiersOf } from '#tests/support/t3-models.ts';
 
 const root = mkdtempSync(join(tmpdir(), 't3-tiers-'));
 let n = 0;

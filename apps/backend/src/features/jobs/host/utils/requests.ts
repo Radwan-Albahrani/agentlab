@@ -4,9 +4,9 @@
 import { join } from 'node:path';
 import { isChannelRequest, type ChannelRequest, type Request } from '@agentlab/platform/requests';
 import type { Job } from 'bullmq';
-import type { Host } from '../../../../entry/host/context.ts';
-import { containersOf } from '../../../stacks/index.ts';
-import { answerAgent, channelRefusal, companionsOf, shownOf, type Answer } from '../../../companions/index.ts';
+import type { Host } from '@/entry/host/context.ts';
+import { containersOf } from '@/features/stacks/index.ts';
+import { answerAgent, channelRefusal, companionsOf, shownOf, type Answer } from '@/features/companions/index.ts';
 import { agentctlRun, jsonReply } from './units.ts';
 
 // The companion's containers: Docker first (the snapshot may miss a new companion), then the inventory (Coolify's

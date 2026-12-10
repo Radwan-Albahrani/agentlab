@@ -3,7 +3,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { editCluster, get, proved, testHub, useMode, type TestHub } from '../../support/hub/harness.ts';
+import { editCluster, get, proved, testHub, useMode, type TestHub } from '#tests/backend/support/hub/harness.ts';
 
 const SARA = proved('sara@example.com');
 const ADMIN = proved('admin@example.com', '1', 'admin');

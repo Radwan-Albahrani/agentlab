@@ -3,7 +3,7 @@
 // connected tool that lists deploys), newest first. A deploy counts when its commit contains the merge commit (GitHub
 // compare: identical or ahead), so a deploy that ships several PRs counts; a newer one without it is a rollback.
 import { fromIso } from '@agentlab/platform/utils/time';
-import { checksOf, pulls, records as list, viewed } from '../../../github/index.ts';
+import { checksOf, pulls, records as list, viewed } from '@/features/github/index.ts';
 import { trustOf, type Mcp } from './mcp-pool.ts';
 import { at, parsed } from './read.ts';
 import type { ReleaseSignal } from './spec.ts';

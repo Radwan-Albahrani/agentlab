@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { Effect } from 'effect';
-import { devices, pair, revoke, sessionCookies, signIn } from '../../../../packages/t3/src/auth.ts';
-import { inAgent, type Cli, type Exec, type ExecOptions } from '../../../../packages/t3/src/cli.ts';
+import { devices, pair, revoke, sessionCookies, signIn } from '#packages/t3/src/auth.ts';
+import { inAgent, type Cli, type Exec, type ExecOptions } from '#packages/t3/src/cli.ts';
 
 // T3's CLI as a test gives it: what each `t3 ...` line prints, and every argv run.
 function fakeCli(answer: (args: string[]) => Partial<Exec>): Cli & { ran: { argv: string[]; opts: ExecOptions }[] } {

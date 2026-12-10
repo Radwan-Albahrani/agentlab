@@ -3,7 +3,7 @@
 // redeemed by the agent's Accounts app, so it never reaches the browser or a URL), and anyone else is sent there
 // plainly. Only whoever serves a page on T3's own host can set T3's cookie: the hub beside a published T3 port (cookies
 // ignore ports), else the gate on the cluster domain (/_agentlab/t3/<id>).
-import { route, type Route } from '../../hub/routes.ts';
+import { route, type Route } from '@/hub/routes.ts';
 import { t3Apps } from './utils/open.ts';
 
 // for the route table's checks: an agent the viewer may see (its owner, or an admin)

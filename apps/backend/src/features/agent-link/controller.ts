@@ -3,12 +3,12 @@
 import { CallError } from '@agentlab/core';
 import type { toDocket } from '@agentlab/core/docket-link';
 import type { Handlers } from '@agentlab/platform/rpc/link';
-import { DocketError, type Ctx } from '../../entry/docket/ctx.ts';
-import { ownerOf } from '../boards/index.ts';
-import type { DocketMcpApi } from '../docket-mcp/index.ts';
-import { split } from '../issues/index.ts';
-import { mentionReport } from '../mentions/index.ts';
-import { report } from '../runs/index.ts';
+import { DocketError, type Ctx } from '@/entry/docket/ctx.ts';
+import { ownerOf } from '@/features/boards/index.ts';
+import type { DocketMcpApi } from '@/features/docket-mcp/index.ts';
+import { split } from '@/features/issues/index.ts';
+import { mentionReport } from '@/features/mentions/index.ts';
+import { report } from '@/features/runs/index.ts';
 
 export class AgentLinkController {
   private readonly ctx: Ctx;

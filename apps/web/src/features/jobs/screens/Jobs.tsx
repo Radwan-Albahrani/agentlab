@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router';
-import { useJob, useJobs } from '../../../shared/api/queries';
-import { useOpenT3 } from '../../../shared/api/t3';
-import { isT3Link } from '../../../shared/utils/t3';
+import { useJob, useJobs } from '@/shared/api/queries';
+import { useOpenT3 } from '@/shared/api/t3';
+import { isT3Link } from '@/shared/utils/t3';
 import type { HeldUpdate } from '@agentlab/core/host';
 import type { HubJob, JobQueue, JobSchedule, JobsPage } from '@agentlab/core/hub-system';
 import type { JobAction } from '@agentlab/core/jobs';
 import { kindLabel } from '@agentlab/core/jobs-rules';
-import { plural } from '../../../shared/utils/format';
+import { plural } from '@/shared/utils/format';
 import {
   ACTION_LOOK,
   actionsFor,
@@ -26,7 +26,7 @@ import {
   timeline,
   when,
   type JobGroup,
-} from '../../../shared/utils/jobs';
+} from '@/shared/utils/jobs';
 import {
   useNow,
   BarButton,
@@ -53,8 +53,8 @@ import {
   SkeletonRows,
   Status,
 } from '@agentlab/ui';
-import { useShell } from '../../../shared/hooks/shell';
-import { useAct } from '../../../shared/hooks/act';
+import { useShell } from '@/shared/hooks/shell';
+import { useAct } from '@/shared/hooks/act';
 
 const back = { label: 'System', to: '/system' };
 

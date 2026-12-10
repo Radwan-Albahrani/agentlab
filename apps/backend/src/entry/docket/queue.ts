@@ -16,7 +16,7 @@ import type { JobState, JobView } from '@agentlab/core/jobs';
 import { UnrecoverableError, type ConnectionOptions, type Job, type JobType, type Queue, type Worker } from 'bullmq';
 import type { Ctx } from './ctx.ts';
 import type { JobInfo, Jobs } from './base.ts';
-import { DOCKET, failureLine } from '../../utils/queue.ts';
+import { DOCKET, failureLine } from '@/utils/queue.ts';
 import {
   linearImport,
   linearPush,
@@ -24,16 +24,8 @@ import {
   linearResync,
   linearSync,
   RESYNC_PATTERN,
-} from '../../features/linear/index.ts';
-import {
-  DEFS,
-  dispatch,
-  mergeOk,
-  notify,
-  runStuck,
-  type DispatchData,
-  type NotifyData,
-} from '../../docket/jobs/defs.ts';
+} from '@/features/linear/index.ts';
+import { DEFS, dispatch, mergeOk, notify, runStuck, type DispatchData, type NotifyData } from '@/docket/jobs/defs.ts';
 
 const STATES: JobType[] = ['waiting', 'prioritized', 'delayed', 'active', 'failed'];
 const LIMIT = 500;

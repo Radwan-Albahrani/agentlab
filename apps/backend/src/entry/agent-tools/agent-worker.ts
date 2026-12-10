@@ -1,3 +1,3 @@
-import { main } from '../../agent-tools/worker.ts';
+import { main } from '@/agent-tools/worker.ts';
 
 await main();

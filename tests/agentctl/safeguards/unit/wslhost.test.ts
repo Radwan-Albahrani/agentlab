@@ -9,7 +9,7 @@ import { type Check, Checks } from '#agentctl/src/features/stacks/utils/health.t
 import { IllegalStateError } from '#agentctl/src/utils/machine.ts';
 import { clock, OUT, Plan, REPO } from '#agentctl/src/utils/util.ts';
 import * as wslhost from '#agentctl/src/features/safeguards/utils/wslhost.ts';
-import { problems, quiet, resolve, tempDir } from '../../support/helpers.ts';
+import { problems, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 let tmp: string;
 let done: () => void;

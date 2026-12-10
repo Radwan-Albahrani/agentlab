@@ -1,5 +1,5 @@
 // Phone pushes through a Bark server (BARK_URL): each person's own iPhone, optionally encrypted with their key.
-import { text } from '../../utils/shapes.ts';
+import { text } from '@/utils/shapes.ts';
 import { randomText, type BarkSettings } from './utils/settings.ts';
 import { type KeyState, NO_TOKEN, type Result, aesCbc } from './utils/bark.ts';
 

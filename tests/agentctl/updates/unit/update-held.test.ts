@@ -4,7 +4,7 @@ import type { Cluster } from '#agentctl/src/utils/config.ts';
 import * as lock from '#agentctl/src/utils/lock.ts';
 import * as update from '#agentctl/src/commands/update.ts';
 import * as util from '#agentctl/src/utils/util.ts';
-import { BASE, quiet, resolve, tempDir } from '../../support/helpers.ts';
+import { BASE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 class Rerun extends Error {}
 

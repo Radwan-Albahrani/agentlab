@@ -1,13 +1,13 @@
 import { Link } from 'react-router';
-import { useAgents, useNowBoard } from '../../../shared/api/queries';
+import { useAgents, useNowBoard } from '@/shared/api/queries';
 import type { NowAgent } from '@agentlab/core/hub';
 import type { AgentCard } from '@agentlab/core/hub-agents';
-import { AGENT_STATES, agentState, chatsLine, ONLINE, pageOf } from '../../../shared/utils/agentState';
-import { gbFromMB, plural } from '../../../shared/utils/format';
-import { peopleOnline } from '../../../shared/utils/hostAgent';
-import { useCanSee } from '../../../shared/hooks/useCanSee';
+import { AGENT_STATES, agentState, chatsLine, ONLINE, pageOf } from '@/shared/utils/agentState';
+import { gbFromMB, plural } from '@/shared/utils/format';
+import { peopleOnline } from '@/shared/utils/hostAgent';
+import { useCanSee } from '@/shared/hooks/useCanSee';
 import { Button, EmptyState, Group, Icon, Row, SkeletonRows, Status, AgentMark, page, Screen } from '@agentlab/ui';
-import { HostAgentCard } from '../../host-agent';
+import { HostAgentCard } from '@/features/host-agent';
 
 function AgentRow({ a, now }: { a: AgentCard; now?: NowAgent }) {
   const online = ONLINE[a.state ?? (a.online ? 'online' : 'offline')];

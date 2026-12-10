@@ -1,11 +1,11 @@
 // The agents' screens, the hub's side: each agent's card, the All agents page and an agent's own page. Hidden or
 // out-of-scope things are left out here, never sent to the browser.
 import { agents as agentsOf, isHostAgent, ownerOf } from '@agentlab/platform/cluster';
-import { mine, shown, shownProfiles, type Ctx } from '../../display/index.ts';
-import { byStack, domainOf, healthy, stackRow, type AgentState, type StackRow } from '../../../hub/domains.ts';
-import type { Companion } from '../../companions/index.ts';
-import { waiting } from '../../inbox/index.ts';
-import type { Summary } from '../client.ts';
+import { mine, shown, shownProfiles, type Ctx } from '@/features/display/index.ts';
+import { byStack, domainOf, healthy, stackRow, type AgentState, type StackRow } from '@/hub/domains.ts';
+import type { Companion } from '@/features/companions/index.ts';
+import { waiting } from '@/features/inbox/index.ts';
+import type { Summary } from '@/features/agents/client.ts';
 import { ACCOUNTS, links, poolMb } from './cluster.ts';
 import { agentStates, chatLink, converts, ownT3Ready, shownCompanions, type View } from './view.ts';
 

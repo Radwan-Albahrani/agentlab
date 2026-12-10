@@ -4,13 +4,13 @@
 // hears of the answer in their inbox, never in a chat app.
 import type { toDocket } from '@agentlab/core/docket-link';
 import type { z } from 'zod';
-import type { DispatchData } from '../../../docket/jobs/defs.ts';
-import { DocketError, type Ctx } from '../../../entry/docket/ctx.ts';
-import { newId } from '../../../utils/ids.ts';
-import type { BoardRow } from '../../boards/index.ts';
-import { insertComment, type CommentRow } from '../../comments/index.ts';
-import { actorName, issueBrief, log, type IssueRow } from '../../issues/index.ts';
-import type { MentionViewRow } from '../view.repository.ts';
+import type { DispatchData } from '@/docket/jobs/defs.ts';
+import { DocketError, type Ctx } from '@/entry/docket/ctx.ts';
+import { newId } from '@/utils/ids.ts';
+import type { BoardRow } from '@/features/boards/index.ts';
+import { insertComment, type CommentRow } from '@/features/comments/index.ts';
+import { actorName, issueBrief, log, type IssueRow } from '@/features/issues/index.ts';
+import type { MentionViewRow } from '@/features/mentions/view.repository.ts';
 
 type MentionReport = z.output<(typeof toDocket)['mention']['input']>;
 

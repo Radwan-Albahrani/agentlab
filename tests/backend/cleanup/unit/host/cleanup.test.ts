@@ -16,7 +16,7 @@ import {
 } from '#backend/src/features/cleanup/host/utils/leftovers.ts';
 import { cleanupLog, RUNS_KEPT } from '#backend/src/features/cleanup/host/utils/log.ts';
 import { kindOf, readProcs, sweepProcesses } from '#backend/src/features/cleanup/host/utils/procs.ts';
-import { accountsAnswer, fakeHost, worktreesAnswer, write, type Fake } from '../../../support/host/helpers.ts';
+import { accountsAnswer, fakeHost, worktreesAnswer, write, type Fake } from '#tests/backend/support/host/helpers.ts';
 
 const NOW = 1_800_000_000; // epoch s
 const BOOT = NOW - 10 * 86400;

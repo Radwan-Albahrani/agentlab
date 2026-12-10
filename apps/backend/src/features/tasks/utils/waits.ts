@@ -2,9 +2,9 @@
 // agent's expired sign-in, a review held over "Reviews at a time".
 import { say } from '@agentlab/platform/chat/when';
 import { stamp } from '@agentlab/platform/utils/time';
-import { chat } from '../../channels/index.ts';
-import { bridgeClient as t3 } from '../../chats/index.ts';
-import { RETRY } from '../machine.ts';
+import { chat } from '@/features/channels/index.ts';
+import { bridgeClient as t3 } from '@/features/chats/index.ts';
+import { RETRY } from '@/features/tasks/machine.ts';
 import { now } from './clock.ts';
 import { where } from './follow-up.ts';
 import { ended, finishTurn, nextInLine } from './finish.ts';

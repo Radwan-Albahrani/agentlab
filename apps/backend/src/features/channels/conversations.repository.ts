@@ -2,7 +2,7 @@
 // watch buttons: reads and writes only.
 import { and, eq, gte, lt } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
-import { Database } from '../../utils/database.ts';
+import { Database } from '@/utils/database.ts';
 import { buttons, contacts, threads } from './schema.ts';
 
 export class ConversationsRepository extends Context.Service<

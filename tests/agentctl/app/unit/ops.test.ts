@@ -25,7 +25,7 @@ import * as preflight from '#agentctl/src/features/setup/utils/preflight.ts';
 import * as util from '#agentctl/src/utils/util.ts';
 import { Failed, OUT, Plan } from '#agentctl/src/utils/util.ts';
 import * as wslhost from '#agentctl/src/features/safeguards/utils/wslhost.ts';
-import { BASE, byId, ONE, quiet, REPO, resolve, tempDir } from '../../support/helpers.ts';
+import { BASE, byId, ONE, quiet, REPO, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 beforeAll(() => {
   spyOn(wslhost, 'isWsl').mockReturnValue(false);

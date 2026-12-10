@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { client, endedBy, inAgent, T3Unreachable } from '@agentlab/t3';
 import * as auth from '@agentlab/t3/auth';
 import { parse } from '@agentlab/t3/db/limits';
-import { readSettings } from '../../features/models/index.ts';
+import { readSettings } from '@/features/models/index.ts';
 import type { Ctx, T3Access } from './ctx.ts';
 
 // `of` returns the Ctx the access is part of.

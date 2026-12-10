@@ -1,4 +1,4 @@
-import { deviceKind } from '../../../../apps/web/src/features/agents/screens/agentParts';
+import { deviceKind } from '@/features/agents/screens/agentParts';
 
 test('a device reads as what it is, not its user-agent string', () => {
   expect(deviceKind('T3Code/248 CFNetwork/3896.200.61 Darwin/27.2.0')).toBe('T3 app');

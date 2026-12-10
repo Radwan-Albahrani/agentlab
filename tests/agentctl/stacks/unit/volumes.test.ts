@@ -8,7 +8,7 @@ import * as hostagent from '#agentctl/src/features/host-agent/utils/hostagent.ts
 import * as render from '#agentctl/src/features/stacks/utils/render.ts';
 import { OUT, Plan } from '#agentctl/src/utils/util.ts';
 import * as wslhost from '#agentctl/src/features/safeguards/utils/wslhost.ts';
-import { BASE, problems, quiet, raw, tempDir } from '../../support/helpers.ts';
+import { BASE, problems, quiet, raw, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 beforeAll(() => {
   spyOn(wslhost, 'isWsl').mockReturnValue(false);

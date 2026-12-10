@@ -14,8 +14,8 @@
 // phase     derived from the above plus the ledger, stored for the hub
 import type { Phase } from '@agentlab/core/companion-model';
 import { PHASES } from '@agentlab/core/companion-model';
-import { chat } from '../../channels/index.ts';
-import { IllegalStateError } from '../machine.ts';
+import { chat } from '@/features/channels/index.ts';
+import { IllegalStateError } from '@/features/tasks/machine.ts';
 import { isOwner, log, owner as firstOwner } from './host.ts';
 import { later } from './later.ts';
 import * as ledger from './ledger.ts';

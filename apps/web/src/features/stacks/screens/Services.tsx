@@ -1,7 +1,7 @@
-import { useServices } from '../../../shared/api/queries';
+import { useServices } from '@/shared/api/queries';
 import type { Container, Stack } from '@agentlab/core/hub-parts';
-import { capitalize, plural } from '../../../shared/utils/format';
-import { isCompanionStack } from '../utils/stacks';
+import { capitalize, plural } from '@/shared/utils/format';
+import { isCompanionStack } from '@/features/stacks/utils/stacks';
 import { EmptyState, Group, Icon, SkeletonRows, Status, AgentMark, GlyphTile, Screen } from '@agentlab/ui';
 import { ContainerRow, stackTitle } from './containers';
 

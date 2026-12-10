@@ -1,9 +1,9 @@
 // What a change to a board does to its issues: a new key keeps the old identifiers leading to them, and removed
 // statuses move the issues in them.
 import { and, eq, notInArray } from 'drizzle-orm';
-import type { Ctx } from '../../../entry/docket/ctx.ts';
-import type { StatusRow } from '../../boards/index.ts';
-import { issues, redirects } from '../schema.ts';
+import type { Ctx } from '@/entry/docket/ctx.ts';
+import type { StatusRow } from '@/features/boards/index.ts';
+import { issues, redirects } from '@/features/issues/schema.ts';
 import { log } from './history.ts';
 
 // The old identifiers (ENG-12) keep leading to their issues.

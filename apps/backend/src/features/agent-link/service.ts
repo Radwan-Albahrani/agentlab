@@ -3,8 +3,8 @@
 import { CallError } from '@agentlab/core';
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import { Context, Effect, Layer } from 'effect';
-import type { Ctx } from '../../entry/docket/ctx.ts';
-import type { DocketMcpApi } from '../docket-mcp/index.ts';
+import type { Ctx } from '@/entry/docket/ctx.ts';
+import type { DocketMcpApi } from '@/features/docket-mcp/index.ts';
 import { AgentLinkController } from './controller.ts';
 import { Dialer, type AgentClient, type LinkDeps, type LinkOptions } from './link.client.ts';
 

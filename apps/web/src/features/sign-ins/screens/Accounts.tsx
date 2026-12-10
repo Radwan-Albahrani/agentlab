@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { useParams } from 'react-router';
-import { useAccounts, useEnvValue, useNav } from '../../../shared/api/queries';
+import { useAccounts, useEnvValue, useNav } from '@/shared/api/queries';
 import type { AccountsPage } from '@agentlab/core/hub-agents';
-import { agentName } from '../../../shared/utils/hostAgent';
-import { ago, plural } from '../../../shared/utils/format';
+import { agentName } from '@/shared/utils/hostAgent';
+import { ago, plural } from '@/shared/utils/format';
 import {
   Button,
   EmptyState,
@@ -26,8 +26,8 @@ import {
   TextField,
   Wraps,
 } from '@agentlab/ui';
-import { useAct, copyText } from '../../../shared/hooks/act';
-import { ConnectComputer } from '../../pairing';
+import { useAct, copyText } from '@/shared/hooks/act';
+import { ConnectComputer } from '@/features/pairing';
 import {
   AddConnector,
   CODEX_NOTE,

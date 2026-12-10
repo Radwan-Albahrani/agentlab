@@ -1,9 +1,9 @@
 import { useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
-import { useChannels } from '../../../shared/api/queries';
+import { useChannels } from '@/shared/api/queries';
 import type { ChannelAttach, ChannelSecret, ChannelsPage, MyChannel } from '@agentlab/core/hub-system';
-import { attachLine, canPause, canResume, lifeLine, lifePill, showsLinking } from '../../../shared/utils/channels';
-import { plural } from '../../../shared/utils/format';
+import { attachLine, canPause, canResume, lifeLine, lifePill, showsLinking } from '@/shared/utils/channels';
+import { plural } from '@/shared/utils/format';
 import {
   Button,
   EmptyState,
@@ -19,7 +19,7 @@ import {
   StatusPart,
   TextField,
 } from '@agentlab/ui';
-import { useAct } from '../../../shared/hooks/act';
+import { useAct } from '@/shared/hooks/act';
 import { AttachSheet, MoveSheet, SecretSheet } from './channelSheets';
 import { LinkChannel } from './LinkWhatsApp';
 

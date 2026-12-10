@@ -2,8 +2,8 @@
 // however it restarts, the run ends merged with two chats, every message sent once, every report once and in order,
 // and nothing left owed or waiting. (A restart in the middle of a call: e2e-cut.test.ts.)
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
-import { closeAll, expectClean, STEPS, WAITS, whole } from '../../../support/accounts/e2e.ts';
-import { loudLog, quietLog } from '../../../support/accounts/world.ts';
+import { closeAll, expectClean, STEPS, WAITS, whole } from '#tests/support/accounts/e2e.ts';
+import { loudLog, quietLog } from '#tests/support/accounts/world.ts';
 
 beforeAll(quietLog);
 afterAll(loudLog);

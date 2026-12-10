@@ -2,9 +2,9 @@
 import { docket } from '@agentlab/core/docket';
 import { serve } from '@agentlab/platform/rpc/fastify';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { guarded, type Ctx } from '../../entry/docket/ctx.ts';
-import { unchanged } from '../../utils/http.ts';
-import type { BoardReadsApi } from '../issues/index.ts';
+import { guarded, type Ctx } from '@/entry/docket/ctx.ts';
+import { unchanged } from '@/utils/http.ts';
+import type { BoardReadsApi } from '@/features/issues/index.ts';
 import type { BoardRow, PersonWho } from './types.ts';
 import { boardFor } from './utils/access.ts';
 import {

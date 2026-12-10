@@ -10,7 +10,7 @@ import * as render from '#agentctl/src/features/stacks/utils/render.ts';
 import * as template from '#agentctl/src/features/companions/utils/template.ts';
 import * as util from '#agentctl/src/utils/util.ts';
 import { Failed, OUT, Plan } from '#agentctl/src/utils/util.ts';
-import { at, companion, quiet, resolve, tempDir } from '../../support/helpers.ts';
+import { at, companion, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 afterEach(() => {
   mock.restore();

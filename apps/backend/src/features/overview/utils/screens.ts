@@ -17,14 +17,14 @@ import {
   shownCompanions,
   withState,
   type View,
-} from '../../agents/index.ts';
-import { as, mine, mineCompanion, person, shown, shownCompanion, shownProfiles } from '../../display/index.ts';
-import { AGENT_STACK, byDomain, byStack, healthy, stackRow } from '../../../hub/domains.ts';
-import { count, needs, snoozedSeconds, waiting } from '../../inbox/index.ts';
-import { now as nowSeconds, text as asText } from '../../../utils/shapes.ts';
-import type { Companion } from '../../companions/index.ts';
-import type { Snapshot } from '../../../utils/host-client.ts';
-import { reviewSummary } from '../../companions/index.ts';
+} from '@/features/agents/index.ts';
+import { as, mine, mineCompanion, person, shown, shownCompanion, shownProfiles } from '@/features/display/index.ts';
+import { AGENT_STACK, byDomain, byStack, healthy, stackRow } from '@/hub/domains.ts';
+import { count, needs, snoozedSeconds, waiting } from '@/features/inbox/index.ts';
+import { now as nowSeconds, text as asText } from '@/utils/shapes.ts';
+import type { Companion } from '@/features/companions/index.ts';
+import type { Snapshot } from '@/utils/host-client.ts';
+import { reviewSummary } from '@/features/companions/index.ts';
 
 type Json = Record<string, unknown>;
 

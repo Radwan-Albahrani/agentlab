@@ -2,9 +2,9 @@
 // end, a review batch), by asking the policy with what the owner set on the hub. Answers never come here: they go
 // back where they were asked. Also the owner's DM when no conversation says, and the hub's test message.
 import * as policy from '@agentlab/core/policy';
-import { cases } from '../../cases/index.ts';
-import { chat } from '../../channels/index.ts';
-import { machine, store, type Task } from '../../tasks/index.ts';
+import { cases } from '@/features/cases/index.ts';
+import { chat } from '@/features/channels/index.ts';
+import { machine, store, type Task } from '@/features/tasks/index.ts';
 import { COMP, config, hasAccess, isOwner, log } from './host.ts';
 
 // Work as the rules read it: the app it came in on (no conversation: from the hub), its kind, who asked (null: the

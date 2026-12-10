@@ -4,7 +4,7 @@
 import type { BoardRole, StatusRole } from '@agentlab/core/docket-model';
 import { compareStatuses } from '@agentlab/core/docket-rules';
 import { Context, Effect, Layer } from 'effect';
-import { Docket } from '../../entry/docket/base.ts';
+import { Docket } from '@/entry/docket/base.ts';
 import { BoardsRepository, type GrantRow, type InviteRow, type ProjectRow, type ViewRow } from './repository.ts';
 import type { BoardRow, Level, StatusOf, StatusRow } from './types.ts';
 import { ownerOf } from './utils/access.ts';

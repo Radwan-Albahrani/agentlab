@@ -1,9 +1,9 @@
 // The people table, and the names in Linear of those who connected a board with their own key.
 import { eq, sql } from 'drizzle-orm';
 import { Effect, Context, Layer } from 'effect';
-import { boardLinear } from '../boards/index.ts';
+import { boardLinear } from '@/features/boards/index.ts';
 import { people } from './docket.schema.ts';
-import { Docket } from '../../entry/docket/base.ts';
+import { Docket } from '@/entry/docket/base.ts';
 
 export type PersonRow = typeof people.$inferSelect;
 

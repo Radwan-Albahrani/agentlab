@@ -1,13 +1,13 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
-import { ApiProvider } from '../../../../apps/web/src/shared/api/provider';
+import { ApiProvider } from '@/shared/api/provider';
 import type { ArchivedBoard as DocketArchivedBoard } from '@agentlab/core/docket';
 import { AskProvider } from '@agentlab/ui';
-import { Toasts } from '../../../../packages/ui/src/chrome';
-import { deleteLines, namesBoard } from '../../../../apps/web/src/features/docket/utils/docket';
-import { FeedbackBridge } from '../../../../apps/web/src/app/shell/feedback';
-import { ArchivedBoards, DeleteBoard } from '../../../../apps/web/src/features/docket/screens/BoardEnds';
+import { Toasts } from '#packages/ui/src/chrome.tsx';
+import { deleteLines, namesBoard } from '@/features/docket/utils/docket';
+import { FeedbackBridge } from '@/app/shell/feedback';
+import { ArchivedBoards, DeleteBoard } from '@/features/docket/screens/BoardEnds';
 
 const ENG: DocketArchivedBoard = { id: 'b1', key: 'ENG', name: 'Engineering', kind: 'team', linear: true, issues: 12 };
 const MINE: DocketArchivedBoard = { id: 'b2', key: 'ME', name: 'Mine', kind: 'private', linear: false, issues: 1 };

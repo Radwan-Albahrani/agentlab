@@ -1,4 +1,4 @@
-import { bot, fresh, got, IDLE_RECORD, setSettings, slack, t3Quiet } from '../../support/companion/harness.ts';
+import { bot, fresh, got, IDLE_RECORD, setSettings, slack, t3Quiet } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { epoch, stamp } from '@agentlab/t3/db';
 import { RESTART_CUT_S } from '@agentlab/t3/ended';
@@ -17,7 +17,7 @@ import {
   type Json,
   type Task,
 } from '#backend/src/features/tasks/index.ts';
-import { aTask, agentSends, snapshot } from '../../support/companion/helpers-tasks.ts';
+import { aTask, agentSends, snapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
 
 beforeEach(async () => {
   await fresh();

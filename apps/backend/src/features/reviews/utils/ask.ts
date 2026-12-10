@@ -3,11 +3,11 @@
 import { pyStr as str } from '@agentlab/platform/utils/json';
 import { plural } from '@agentlab/platform/utils/text';
 import { stamp } from '@agentlab/platform/utils/time';
-import { chat } from '../../channels/index.ts';
-import { GitHubError } from '../../github/index.ts';
-import type { Task } from '../../tasks/index.ts';
+import { chat } from '@/features/channels/index.ts';
+import { GitHubError } from '@/features/github/index.ts';
+import type { Task } from '@/features/tasks/index.ts';
 import type { Origin, ReviewStack } from './shapes.ts';
-import { STACK } from '../review.machine.ts';
+import { STACK } from '@/features/reviews/review.machine.ts';
 import { going, queuedEntry, run, stackLabel, stacksNow, verdictOf } from './batch.ts';
 import { show } from './card.ts';
 import { config, keyOf, log, machine, save, state } from './host.ts';

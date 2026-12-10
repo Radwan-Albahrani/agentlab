@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { rmSync } from 'node:fs';
 import { Effect } from 'effect';
 import { appFeaturesOf } from '#backend/src/accounts/layers.ts';
-import { testCtx, type TestCtx } from '../../../support/accounts/agent.ts';
+import { testCtx, type TestCtx } from '#tests/support/accounts/agent.ts';
 
 const made: TestCtx[] = [];
 function agent() {

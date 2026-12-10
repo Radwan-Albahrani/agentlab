@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { ChannelId, CompanionId, IssueId, Ms, PersonId } from '../../../../packages/core/src/ids.ts';
+import { ChannelId, CompanionId, IssueId, Ms, PersonId } from '#packages/core/src/ids.ts';
 
 describe('ids and times', () => {
   test('an id is checked by its owner rule; display text never passes for one', () => {

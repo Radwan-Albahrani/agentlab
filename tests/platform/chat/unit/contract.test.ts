@@ -5,14 +5,14 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CHAT_APPS, adapter as registered, type ChatApp } from '@agentlab/core/chat-apps';
-import type { WhatsappLink } from '../../../../packages/platform/src/companion/index.ts';
+import type { WhatsappLink } from '#packages/platform/src/companion/index.ts';
 import { logger } from '@agentlab/platform/log';
-import type { ChannelContext, ChannelStore, Message } from '../../../../packages/platform/src/chat/contract.ts';
-import { settled } from '../../../../packages/platform/src/chat/later.ts';
-import { loadAdapter } from '../../../../packages/platform/src/chat/registry.ts';
-import { secretsIn } from '../../../../packages/platform/src/chat/secret.ts';
-import type { FakeChannel, MakeFakeChannel } from '../../../../packages/platform/src/chat/testing.ts';
-import { SECRET } from '../../../../packages/platform/src/chat/whatsapp/fake.ts';
+import type { ChannelContext, ChannelStore, Message } from '#packages/platform/src/chat/contract.ts';
+import { settled } from '#packages/platform/src/chat/later.ts';
+import { loadAdapter } from '#packages/platform/src/chat/registry.ts';
+import { secretsIn } from '#packages/platform/src/chat/secret.ts';
+import type { FakeChannel, MakeFakeChannel } from '#packages/platform/src/chat/testing.ts';
+import { SECRET } from '#packages/platform/src/chat/whatsapp/fake.ts';
 
 // Each app's owner as its fake knows them (WhatsApp learns its owner from the linked phone).
 const OWNERS: Record<ChatApp, string> = {

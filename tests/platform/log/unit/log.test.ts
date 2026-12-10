@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { Failing, line, logger } from '../../../../packages/platform/src/log/index.ts';
+import { Failing, line, logger } from '#packages/platform/src/log/index.ts';
 
 test('one line: time, service, level, parts', () => {
   const at = new Date('2026-12-03T10:00:00.000Z');

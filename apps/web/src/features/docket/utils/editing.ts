@@ -1,6 +1,6 @@
 // The Markdown editor's text changes, pure: each takes the text and its selection and gives the new text and
 // selection, so the editor only applies them.
-import { TASK } from '../../../shared/utils/markdown';
+import { TASK } from '@/shared/utils/markdown';
 
 export interface Edit {
   value: string;

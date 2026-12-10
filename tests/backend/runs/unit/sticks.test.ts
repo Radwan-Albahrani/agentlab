@@ -6,8 +6,8 @@ import { effects, runs } from '#backend/src/accounts/db/index.ts';
 import { drain, RETRY_S } from '#backend/src/features/runs/utils/effects.ts';
 import { decide, reportResumables, startRun, stopRun } from '#backend/src/features/runs/utils/owner-events.ts';
 import { tick } from '#backend/src/features/runs/utils/reconcile.ts';
-import { approved, toReview } from '../../../support/accounts/flows.ts';
-import { dispatch, loudLog, PLAN, PR, quietLog, World } from '../../../support/accounts/world.ts';
+import { approved, toReview } from '#tests/support/accounts/flows.ts';
+import { dispatch, loudLog, PLAN, PR, quietLog, World } from '#tests/support/accounts/world.ts';
 
 const worlds: World[] = [];
 beforeAll(quietLog);

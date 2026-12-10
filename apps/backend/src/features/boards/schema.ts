@@ -3,7 +3,7 @@
 import type { BoardKind, BoardRole, EstimateScale, StatusRole, StatusType } from '@agentlab/core/docket-model';
 import { sql } from 'drizzle-orm';
 import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
-import { oneOf } from '../../utils/schema.ts';
+import { oneOf } from '@/utils/schema.ts';
 
 export interface PipelineSettings {
   on: boolean;

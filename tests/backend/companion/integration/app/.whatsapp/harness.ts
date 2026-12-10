@@ -4,7 +4,7 @@
 // Events go through the transport's handleEvent (the webhook's path after its signature check) into routing and the
 // real shared modules; only GOWA (platform's chat/whatsapp/fake.ts), T3 and GitHub are faked. Every GOWA request is recorded.
 import './apps.ts';
-import { fresh, setSettings, t3Quiet } from '../../../../support/companion/harness.ts';
+import { fresh, setSettings, t3Quiet } from '#tests/backend/support/companion/harness.ts';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spyOn } from 'bun:test';
@@ -24,13 +24,13 @@ import {
 } from '#backend/src/features/tasks/index.ts';
 import { FakeGOWA, SECRET, event, payload } from '@agentlab/platform/chat/whatsapp/fake';
 import { signature } from '@agentlab/platform/chat/whatsapp/format';
-import { snapshot } from '../../../../support/companion/helpers-tasks.ts';
-import { ROOT } from '../../../../support/companion/env.ts';
+import { snapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
+import { ROOT } from '#tests/backend/support/companion/env.ts';
 import { channelContext } from '#backend/src/features/channels/utils/companion-context.ts';
 
-export { agentSends } from '../../../../support/companion/helpers-decisions.ts';
-export { snapshot } from '../../../../support/companion/helpers-tasks.ts';
-export { COMPANION_DIR, setSettings } from '../../../../support/companion/harness.ts';
+export { agentSends } from '#tests/backend/support/companion/helpers-decisions.ts';
+export { snapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
+export { COMPANION_DIR, setSettings } from '#tests/backend/support/companion/harness.ts';
 
 writeFileSync(
   join(ROOT, 'secrets', 'whatsapp-gowa.env'),

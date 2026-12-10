@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { readJson, replaceLink, writeJsonAtomic, writeSecret } from '../../../../packages/platform/src/files/index.ts';
+import { readJson, replaceLink, writeJsonAtomic, writeSecret } from '#packages/platform/src/files/index.ts';
 
 let dir = '';
 beforeEach(() => {

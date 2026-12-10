@@ -1,7 +1,7 @@
 // containers.json: the stacks and containers as the watcher last saw them. This feature writes it, and everyone else
 // reads it through containersOf.
 import { Containers } from '@agentlab/core/host';
-import type { WatchFolder } from '../../../utils/watch-folder.ts';
+import type { WatchFolder } from '@/utils/watch-folder.ts';
 
 const FILE = 'containers.json';
 

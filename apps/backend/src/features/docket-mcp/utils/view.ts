@@ -1,9 +1,9 @@
 // How the Docket MCP tools show issues to a model: compact JSON with empty fields left out, times as ISO minutes,
 // people by name and handle (never an email), and only what the calling agent may read.
 import { and, eq } from 'drizzle-orm';
-import { hubLink, type Ctx } from '../../../entry/docket/ctx.ts';
-import { assignedTo, boardOf, canRead, whoKey, type AgentWho, type BoardRow } from '../../boards/index.ts';
-import { commentsOf } from '../../comments/index.ts';
+import { hubLink, type Ctx } from '@/entry/docket/ctx.ts';
+import { assignedTo, boardOf, canRead, whoKey, type AgentWho, type BoardRow } from '@/features/boards/index.ts';
+import { commentsOf } from '@/features/comments/index.ts';
 import {
   actorName,
   historyOf,
@@ -13,8 +13,8 @@ import {
   refView,
   relationsOf,
   type IssueRow,
-} from '../../issues/index.ts';
-import { closed, runOf, startWhy, waitingOn } from '../../runs/index.ts';
+} from '@/features/issues/index.ts';
+import { closed, runOf, startWhy, waitingOn } from '@/features/runs/index.ts';
 
 export const PRIORITY_NAMES = ['none', 'urgent', 'high', 'medium', 'low'] as const;
 

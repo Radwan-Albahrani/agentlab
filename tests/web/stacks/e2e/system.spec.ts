@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { group, guard, menuItem, settled, shotName, shots, withHostAgent } from '../../support/e2e';
+import { group, guard, menuItem, settled, shotName, shots, withHostAgent } from '#tests/web/support/e2e.ts';
 
 // System: the machine's pages (services, secrets, storage, notifications) and what shows while presenting.
 

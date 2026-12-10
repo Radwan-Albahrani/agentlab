@@ -1,3 +1,3 @@
-import { CHANNELS, main } from '../../utils/stdio-relay.ts';
+import { CHANNELS, main } from '@/utils/stdio-relay.ts';
 
 await main(CHANNELS);

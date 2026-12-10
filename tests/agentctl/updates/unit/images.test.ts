@@ -12,7 +12,7 @@ import * as reload from '#agentctl/src/features/updates/utils/reload.ts';
 import { Steps } from '#agentctl/src/utils/steps.ts';
 import * as util from '#agentctl/src/utils/util.ts';
 import { Plan } from '#agentctl/src/utils/util.ts';
-import { BASE, quiet, resolve } from '../../support/helpers.ts';
+import { BASE, quiet, resolve } from '#tests/agentctl/support/helpers.ts';
 
 describe('needed', () => {
   test("a companion gets the channels image built: it talks through its person's channels service", () => {

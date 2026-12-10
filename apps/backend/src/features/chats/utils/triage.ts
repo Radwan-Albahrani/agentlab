@@ -6,7 +6,7 @@ import { Effect } from 'effect';
 import { levelOf, type Effort, type Tier } from '@agentlab/core/models';
 import { readJsonLoose } from '@agentlab/platform/files';
 import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
-import type { Ctx } from '../../../entry/accounts/ctx.ts';
+import type { Ctx } from '@/entry/accounts/ctx.ts';
 
 function claudeEnv(ctx: Ctx): Record<string, string | undefined> {
   // a bare `claude` call misses Claude's own settings env (the account pool's address): --setting-sources '' drops it

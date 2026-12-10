@@ -3,9 +3,9 @@
 // other rule (Gateway stops at the first match). agentlab never changes the account's rules, it only moves them down
 // when there's no room ahead of them. This module plans the rules; cloudflare.ts reads and writes them.
 import { createHash } from 'node:crypto';
-import { privateNetwork, type Cluster } from '../../../utils/config.ts';
-import { render } from '../../stacks/index.ts';
-import type { Json } from '../../../utils/util.ts';
+import { privateNetwork, type Cluster } from '@/utils/config.ts';
+import { render } from '@/features/stacks/index.ts';
+import type { Json } from '@/utils/util.ts';
 
 export interface Wanted {
   suffix: string;

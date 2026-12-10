@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
-import { useDocketAct, useDocketInbox } from '../api/docket';
+import { useDocketAct, useDocketInbox } from '@/features/docket/api/docket';
 import type {
   Actor as DocketActor,
   Board as DocketBoard,
@@ -23,9 +23,9 @@ import {
   type Filters,
   type GroupBy,
   type SortBy,
-} from '../utils/docket';
-import { CARD_PROPS, type CardProp, type Display } from '../utils/docketPrefs';
-import { ago, plural } from '../../../shared/utils/format';
+} from '@/features/docket/utils/docket';
+import { CARD_PROPS, type CardProp, type Display } from '@/features/docket/utils/docketPrefs';
+import { ago, plural } from '@/shared/utils/format';
 import {
   useNow,
   ChipMenu,
@@ -48,7 +48,7 @@ import {
   SkeletonRows,
   SwitchRow,
 } from '@agentlab/ui';
-import { StatusMark } from '../components/IssueMarks';
+import { StatusMark } from '@/features/docket/components/IssueMarks';
 import { moveTargets, type PickKind } from './picks';
 
 // The board's own sheets: switching boards and making one, a view saved, Filter and Display, the inbox, the keys, and

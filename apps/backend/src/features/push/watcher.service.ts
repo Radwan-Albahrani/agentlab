@@ -3,13 +3,13 @@
 // queue, which delivers it.
 import type { Watched, WorkerRun } from '@agentlab/core/runtime';
 import { epoch } from '@agentlab/platform/utils/time';
-import type { T3ActivityApi } from '../chats/index.ts';
+import type { T3ActivityApi } from '@/features/chats/index.ts';
 import type { Ping } from './bark.client.ts';
 import { ping } from './utils/bark.ts';
 import type { SentApi } from './sent.service.ts';
 import type { PushApi } from './service.ts';
 import type { BarkSettings } from './utils/settings.ts';
-import { endsWithQuestion, firstSentence, lastQuestion, plain, short } from '../../hub/utils/text.ts';
+import { endsWithQuestion, firstSentence, lastQuestion, plain, short } from '@/hub/utils/text.ts';
 
 export const POLL = 4; // s, until the agents' Accounts apps tell what their chats did through a changes feed
 export const SETTLE = 120; // s without a new run before an orchestrator's job is done

@@ -1,6 +1,6 @@
 import { useCallback, useEffect } from 'react';
 import { useNavigate } from 'react-router';
-import { useTogglePresenting } from '../../../shared/api/queries';
+import { useTogglePresenting } from '@/shared/api/queries';
 
 /** Presenting on/off without any trace on screen: Alt+Shift+P, or a triple click on the logo (returned handler). */
 export function usePresentingSwitch() {

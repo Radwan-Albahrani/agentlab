@@ -3,7 +3,7 @@ import { Button, Icon, SwipeRow } from 'liquid-glass-ui-sdk';
 import { colors, font, media, radius, space, type } from 'liquid-glass-ui-sdk/tokens.stylex';
 import { memo, useMemo, useRef } from 'react';
 import type { IssueCard as DocketCard, Status as DocketStatus } from '@agentlab/core/docket';
-import { groupCards, isClosedType, ROLE_MEANS, type GroupBy, type SortBy } from '../utils/docket';
+import { groupCards, isClosedType, ROLE_MEANS, type GroupBy, type SortBy } from '@/features/docket/utils/docket';
 import { quickAdds, type BoardProps } from './IssueBoard';
 import { cardActions, IssueRow } from './IssueCard';
 import { StatusMark } from './IssueMarks';

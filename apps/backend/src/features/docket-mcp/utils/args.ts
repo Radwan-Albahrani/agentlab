@@ -1,6 +1,6 @@
 // What a tool is given: its argument schemas and how the arguments are read.
 import { z } from 'zod';
-import { DocketError } from '../../../entry/docket/ctx.ts';
+import { DocketError } from '@/entry/docket/ctx.ts';
 import { PRIORITY_NAMES } from './view.ts';
 
 export type Args = Record<string, unknown>;

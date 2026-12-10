@@ -3,8 +3,8 @@
 import { and, desc, eq, isNull } from 'drizzle-orm';
 import { partsOf } from '@agentlab/platform/auth/approval';
 import type { NoticeButton, NoticeKind } from '@agentlab/core/watch';
-import type { Ctx } from '../../../../entry/accounts/ctx.ts';
-import type { Db } from '../../../../utils/database.ts';
+import type { Ctx } from '@/entry/accounts/ctx.ts';
+import type { Db } from '@/utils/database.ts';
 import {
   watchChecks,
   watchClaims,
@@ -15,11 +15,29 @@ import {
   watchRepos,
   watchSignins,
   watchTools,
-} from '../../../../accounts/db/index.ts';
+} from '@/accounts/db/index.ts';
 import { signedApproval } from './approval.ts';
-import { moveClaim, restoreClaim, type ClaimEvent, type ClaimState } from '../claim.machine.ts';
-import { completeFix, freshFix, moveFix, restoreFix, type FixEvent, type FixState } from '../fix.machine.ts';
-import { freshSignin, moveSignin, restoreSignin, type SigninEvent, type SigninState } from '../signin.machine.ts';
+import {
+  moveClaim,
+  restoreClaim,
+  type ClaimEvent,
+  type ClaimState,
+} from '@/features/watches/accounts/claim.machine.ts';
+import {
+  completeFix,
+  freshFix,
+  moveFix,
+  restoreFix,
+  type FixEvent,
+  type FixState,
+} from '@/features/watches/accounts/fix.machine.ts';
+import {
+  freshSignin,
+  moveSignin,
+  restoreSignin,
+  type SigninEvent,
+  type SigninState,
+} from '@/features/watches/accounts/signin.machine.ts';
 import { askKey, planSeen, type Ask, type RepoConfig, type Shown } from './spec.ts';
 import {
   moveWatch,
@@ -28,7 +46,7 @@ import {
   type WatchEvent,
   type WatchSnapshot,
   type WatchState,
-} from '../watch.machine.ts';
+} from '@/features/watches/accounts/watch.machine.ts';
 
 export type WatchRow = typeof watches.$inferSelect;
 export type CheckRow = typeof watchChecks.$inferSelect;

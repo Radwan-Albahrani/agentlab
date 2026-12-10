@@ -1,12 +1,5 @@
 import type { Pull } from '@agentlab/core/hub-companions';
-import {
-  arrange,
-  grouped,
-  matches,
-  outdated,
-  planLine,
-  sizeLine,
-} from '../../../../apps/web/src/features/reviews/utils/pulls';
+import { arrange, grouped, matches, outdated, planLine, sizeLine } from '@/features/reviews/utils/pulls';
 
 const pull = (over: Partial<Pull>): Pull => ({
   id: 'example/app#1',

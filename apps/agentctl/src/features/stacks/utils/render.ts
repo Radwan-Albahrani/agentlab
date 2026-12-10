@@ -14,7 +14,7 @@ import {
   type AgentCfg,
   type Cluster,
   type CompanionCfg,
-} from '../../../utils/config.ts';
+} from '@/utils/config.ts';
 import * as channels from './channels.ts';
 import {
   agentOf,
@@ -31,8 +31,8 @@ import {
 import type { StackKind } from './coolify.ts';
 import * as images from './images.ts';
 import * as pins from './pins.ts';
-import { differs, writeIfChanged, type Plan } from '../../../utils/util.ts';
-import { dump, type Doc } from '../../../utils/yaml.ts';
+import { differs, writeIfChanged, type Plan } from '@/utils/util.ts';
+import { dump, type Doc } from '@/utils/yaml.ts';
 
 export { agentOf, external, GOWA_EVENTS, GOWA_UID, queue, QUEUE_MOUNT, queueDir, QUEUE_SOCKET };
 

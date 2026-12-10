@@ -1,4 +1,4 @@
-import type { Answer, Extra } from '../schema.ts';
+import type { Answer, Extra } from '@/features/sessions/schema.ts';
 
 export const TEXT = 'text/plain';
 export const HTML = 'text/html; charset=utf-8';

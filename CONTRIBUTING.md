@@ -66,7 +66,8 @@ check with `apps/web/test.sh all`; or wait for the weekly bun update.
   file: `scripts/lint/known-breaks.json` stays empty (`scripts/boundaries.ts` fails on an entry): fix a break, never list it; CI's lint
   shards leave the plugin out (its runtime costs every run 0.5-1 s) and `lint (layout)` runs it once over the repo;
   tests are `bun test`, in `tests/<app or package>/<feature>/` (`unit`, `integration`, `e2e`), never beside the
-  source. They reach an app's code through the root package.json's `#<app>/*` imports; what several features of an
+  source. They reach an app's code through the root package.json's `#<app>/*` imports (code never imports a `../`
+  path: an app's own files use its `@/` alias for `src/`); what several features of an
   app share is in `tests/<app>/support`, the harness every test loads in `tests/support`.
 - Shell: `set -eu`, passes `shellcheck`.
 - Web app (`apps/web` and its design system `packages/ui`, their tests in `tests/web` and `tests/ui`): TypeScript, React, StyleX, Base UI; `bun`.

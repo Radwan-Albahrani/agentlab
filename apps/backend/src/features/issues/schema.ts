@@ -12,8 +12,8 @@ import {
   uniqueIndex,
   type AnySQLiteColumn,
 } from 'drizzle-orm/sqlite-core';
-import { oneOf } from '../../utils/schema.ts';
-import { boards, labels, projects, statuses } from '../boards/index.ts';
+import { oneOf } from '@/utils/schema.ts';
+import { boards, labels, projects, statuses } from '@/features/boards/index.ts';
 
 export interface Cycle {
   id: string;

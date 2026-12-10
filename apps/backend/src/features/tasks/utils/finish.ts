@@ -2,8 +2,8 @@
 // waited behind it that goes next.
 import { firstSentence, mins, noEmoji } from '@agentlab/platform/chat/text';
 import { epoch, stamp } from '@agentlab/platform/utils/time';
-import { chat } from '../../channels/index.ts';
-import { bridgeClient as t3 } from '../../chats/index.ts';
+import { chat } from '@/features/channels/index.ts';
+import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { followUp } from './follow-up.ts';
 import { COMP, cases, config, isOwner } from './host.ts';
 import { later } from './later.ts';

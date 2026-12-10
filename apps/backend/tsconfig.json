@@ -1,4 +1,17 @@
 {
   "extends": "../../tsconfig.json",
-  "include": ["src", "drizzle", "docker"]
+  "compilerOptions": {
+    "paths": {
+      "@/*": ["./src/*"]
+    }
+  },
+  "include": [
+    "src",
+    "drizzle",
+    "docker",
+    "../../tests/backend",
+    "../../tests/backend/*/*/*/.*/*.ts",
+    "../../tests/backend/*/*/*/*/.*/*.ts",
+    "../../tests/support"
+  ]
 }

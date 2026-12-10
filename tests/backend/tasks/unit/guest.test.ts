@@ -1,7 +1,7 @@
 // Guest mode and "continue in private" on the shared companion, over a fake chat app that has guest chats (the real
 // Telegram transport is covered in .telegram/guest.test.ts): the outbox's "private" target, tasks.moveToPrivate, the
 // rules the agent is given, a turn's end reaching the guest chat, and the other apps having no guest chats at all.
-import { fresh, OWNER, slack } from '../../support/companion/harness.ts';
+import { fresh, OWNER, slack } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -20,7 +20,7 @@ import {
   type Json,
   type Task,
 } from '#backend/src/features/tasks/index.ts';
-import { agentSends, aTask, snapshot } from '../../support/companion/helpers-tasks.ts';
+import { agentSends, aTask, snapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
 
 const GUEST = 'guest_-100777_m5'; // a guest chat in a group
 const PRIVATE = 'guest_1001_m5'; // a guest chat in someone's private chat with another person

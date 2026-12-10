@@ -1,5 +1,5 @@
 // Every lifecycle is an explicit machine: named states, listed moves, anything else refused (features/tasks/machine.ts).
-import { fresh, ROUTE } from '../../support/companion/harness.ts';
+import { fresh, ROUTE } from '#tests/backend/support/companion/harness.ts';
 import { beforeEach, expect, test } from 'bun:test';
 import { CALL_STATUS, STATUS_DUE } from '@agentlab/platform/chat/whatsapp/machines';
 import {

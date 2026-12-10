@@ -4,19 +4,11 @@
 import { and, count, desc, eq, gte, inArray, ne, type SQL } from 'drizzle-orm';
 import { NOTICES_SHOWN, NOTICES_SHOWN_DAYS, type docket, type Notice, type NoticeActor } from '@agentlab/core/docket';
 import type { Output } from '@agentlab/core';
-import type { Ctx } from '../entry/docket/ctx.ts';
-import { agentsOf, boards, canRead, type BoardRow } from '../features/boards/index.ts';
-import { comments } from '../features/comments/index.ts';
-import { notices } from '../features/inbox/index.ts';
-import {
-  identifier,
-  issueLinear,
-  issues,
-  keyOf,
-  nameOf,
-  subscribers,
-  type IssueRow,
-} from '../features/issues/index.ts';
+import type { Ctx } from '@/entry/docket/ctx.ts';
+import { agentsOf, boards, canRead, type BoardRow } from '@/features/boards/index.ts';
+import { comments } from '@/features/comments/index.ts';
+import { notices } from '@/features/inbox/index.ts';
+import { identifier, issueLinear, issues, keyOf, nameOf, subscribers, type IssueRow } from '@/features/issues/index.ts';
 import { isClosedType, RUNNING, stuckQueued, type Actor } from '@agentlab/core/docket-model';
 
 type Needs = Output<typeof docket.needs>;

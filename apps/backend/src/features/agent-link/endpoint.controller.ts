@@ -4,8 +4,8 @@ import { Context, Effect, Layer } from 'effect';
 import type { FastifyInstance } from 'fastify';
 import { KEY_HEADER, LINK_PATH, REFUSED } from '@agentlab/core/docket-link';
 import type { Channel } from '@agentlab/platform/rpc/link';
-import { AgentCtx } from '../../entry/accounts/ctx.ts';
-import { keyMatches } from '../../utils/key.ts';
+import { AgentCtx } from '@/entry/accounts/ctx.ts';
+import { keyMatches } from '@/utils/key.ts';
 import type { DocketLink } from './agent.client.ts';
 
 export class LinkEndpoint extends Context.Service<

@@ -4,7 +4,7 @@ import { Effect, Layer } from 'effect';
 import { SettingsService } from '#backend/src/features/agent-settings/index.ts';
 import { appFeaturesOf } from '#backend/src/accounts/layers.ts';
 import { AgentCtx } from '#backend/src/entry/accounts/ctx.ts';
-import { testCtx, type TestCtx } from '../../../../support/accounts/agent.ts';
+import { testCtx, type TestCtx } from '#tests/support/accounts/agent.ts';
 
 const made: TestCtx[] = [];
 function agent() {

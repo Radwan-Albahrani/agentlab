@@ -12,7 +12,7 @@ import * as pins from '#agentctl/src/features/stacks/utils/pins.ts';
 import { Steps } from '#agentctl/src/utils/steps.ts';
 import * as update from '#agentctl/src/commands/update.ts';
 import * as util from '#agentctl/src/utils/util.ts';
-import { ONE, quiet, resolve } from '../../support/helpers.ts';
+import { ONE, quiet, resolve } from '#tests/agentctl/support/helpers.ts';
 
 afterEach(() => {
   mock.restore();

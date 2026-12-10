@@ -23,7 +23,7 @@ import * as render from '#agentctl/src/features/stacks/utils/render.ts';
 import * as template from '#agentctl/src/features/companions/utils/template.ts';
 import * as util from '#agentctl/src/utils/util.ts';
 import { OUT, Plan } from '#agentctl/src/utils/util.ts';
-import { companion, quiet, resolve, tempDir } from '../../support/helpers.ts';
+import { companion, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 const ME = ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false'];
 const SAVED = { ...template.host };

@@ -16,7 +16,7 @@ import {
 import { createIssue, moveIssue } from '#backend/src/features/issues/index.ts';
 import { mentionReport, mentionsOf } from '#backend/src/features/mentions/index.ts';
 import { retrying, unreached } from '#backend/src/features/agent-link/utils/calls.ts';
-import { ADA, OMAR, SARA, agentWho, person, refused, teamBoard, world } from '../../support/docket/helpers.ts';
+import { ADA, OMAR, SARA, agentWho, person, refused, teamBoard, world } from '#tests/backend/support/docket/helpers.ts';
 
 async function setup() {
   const w = world();

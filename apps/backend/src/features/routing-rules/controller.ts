@@ -1,5 +1,5 @@
 // A companion's routing page: where its notices go, its rules and its instructions. All of them are its owner's alone.
-import { COMPANION_OWN, route, type Route } from '../../hub/routes.ts';
+import { COMPANION_OWN, route, type Route } from '@/hub/routes.ts';
 import {
   companionRouting,
   companionRoutingTry,

@@ -1,6 +1,6 @@
 // What a Bark push is: its result, whether Bark refused it, a ping's fields, and Bark's AES-CBC.
 import { createCipheriv } from 'node:crypto';
-import type { Ping } from '../bark.client.ts';
+import type { Ping } from '@/features/push/bark.client.ts';
 
 // status: Bark's HTTP status, 0 when it didn't answer
 export type Result = [ok: boolean, detail: string, status?: number];

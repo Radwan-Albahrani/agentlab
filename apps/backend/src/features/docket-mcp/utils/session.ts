@@ -2,10 +2,10 @@
 // speaks for. A tool is checked again when it runs: the list a chat got may be older than its owner's last change.
 import type { Tool } from '@agentlab/core/docket-model';
 import { McpServer, type RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { DocketError, type Ctx } from '../../../entry/docket/ctx.ts';
-import { SessionTransport } from '../../../utils/mcp-transport.ts';
-import type { AgentWho } from '../../boards/index.ts';
-import { DEFS } from '../mcp.ts';
+import { DocketError, type Ctx } from '@/entry/docket/ctx.ts';
+import { SessionTransport } from '@/utils/mcp-transport.ts';
+import type { AgentWho } from '@/features/boards/index.ts';
+import { DEFS } from '@/features/docket-mcp/mcp.ts';
 import { INSTRUCTIONS } from './instructions.ts';
 import { granted, writes } from './tool.ts';
 

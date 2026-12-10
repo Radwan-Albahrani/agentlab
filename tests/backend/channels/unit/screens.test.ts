@@ -23,8 +23,8 @@ import {
   useMode,
   viewAs,
   type TestHub,
-} from '../../support/hub/harness.ts';
-import { OTHER } from '../../support/hub/fixtures.ts';
+} from '#tests/backend/support/hub/harness.ts';
+import { OTHER } from '#tests/backend/support/hub/fixtures.ts';
 
 type Json = Record<string, unknown>;
 const SARA = 'sara@example.com';

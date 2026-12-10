@@ -1,7 +1,7 @@
 // The cleanup's history in cleanup.json, for the hub: the last runs and the last preview. The cleanup feature is the
 // file's only writer.
 import { CleanupLog, type CleanupRun } from '@agentlab/core/host';
-import type { WatchFolder } from '../../../../utils/watch-folder.ts';
+import type { WatchFolder } from '@/utils/watch-folder.ts';
 
 const LOG = 'cleanup.json';
 export const RUNS_KEPT = 30;

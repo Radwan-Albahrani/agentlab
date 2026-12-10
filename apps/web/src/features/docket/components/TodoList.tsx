@@ -3,9 +3,9 @@ import { Button, Count, EmptyState, Icon, SwipeRow, useRevealRow } from 'liquid-
 import { colors, duration, font, media, radius, space, type } from 'liquid-glass-ui-sdk/tokens.stylex';
 import { memo, useCallback, useMemo, useState, type ReactNode } from 'react';
 import type { IssueCard as DocketCard, Status as DocketStatus } from '@agentlab/core/docket';
-import { useFolded } from '../utils/docketPrefs';
-import { myAgent } from '../utils/docket';
-import { canHandOff, RECENT_DAYS, todoLine, todoSections, type TodoSection } from '../utils/todo';
+import { useFolded } from '@/features/docket/utils/docketPrefs';
+import { myAgent } from '@/features/docket/utils/docket';
+import { canHandOff, RECENT_DAYS, todoLine, todoSections, type TodoSection } from '@/features/docket/utils/todo';
 import { useNowFor, AgentMark, PageSheet, ContextActions, type RowAction } from '@agentlab/ui';
 import type { BoardProps } from './IssueBoard';
 import { cardActions, SpokenOnly } from './IssueCard';

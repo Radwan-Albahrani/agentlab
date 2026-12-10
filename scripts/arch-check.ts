@@ -5,10 +5,19 @@
 // Usage: bun scripts/arch-check.ts [root] [--record]   (--record writes the current total as the new count)
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, normalize, relative, resolve, sep } from 'node:path';
+import { aliasesOf, aliasTarget } from '../packages/platform/src/imports.ts';
 import { BACKEND_TARGETS } from './lint/agentlab-plugin.ts';
 
 export type Rule =
-  'extra-app' | 'loose-file' | 'unmerged' | 'no-service' | 'not-effect' | 'console' | 'entry-import' | 'deep-import';
+  | 'extra-app'
+  | 'loose-file'
+  | 'unmerged'
+  | 'no-service'
+  | 'not-effect'
+  | 'console'
+  | 'entry-import'
+  | 'deep-import'
+  | 'relative-import';
 
 export interface Violation {
   place: string; // the app (apps/<x>) or package the violation is in
@@ -80,11 +89,10 @@ function featureOf(rel: string): { app: string; feature: string; inner: string }
   return m ? { app: m[1] ?? '', feature: m[2] ?? '', inner: m[3] ?? '' } : undefined;
 }
 
-// where a relative or #<app>/ import points, as a repo-relative path
-function targetOf(file: string, spec: string): string | undefined {
+// where a relative, @/ or # import points, as a repo-relative path
+function targetOf(aliases: readonly [string, string][], file: string, spec: string): string | undefined {
   if (spec.startsWith('.')) return posix(normalize(join(dirname(file), spec)));
-  const alias = /^#([\w-]+)\/(.*)$/.exec(spec);
-  return alias ? `apps/${alias[1] ?? ''}/${alias[2] ?? ''}` : undefined;
+  return aliasTarget(aliases, file, spec);
 }
 
 function layout(app: string, rel: string, src: string): Violation | undefined {
@@ -151,7 +159,28 @@ function consoleCalls(root: string, place: string, file: string): Violation[] {
   );
 }
 
-function imports(root: string, app: string, file: string): Violation[] {
+const MOCKED = /\b(?:mock\.module|vi\.mock|vi\.doMock|vi\.importActual)\(\s*['"](\.\.\/[^'"]*)['"]/g;
+
+// Code imports through an alias (@/ in an app's src, #<name>/ in the root's package.json `imports`), never a path that
+// climbs out of its folder.
+function relativeImports(root: string, place: string, feature: string, file: string): Violation[] {
+  const text = readFileSync(join(root, file), 'utf8');
+  if (!text.includes('../')) return [];
+  const climbed = transpilerFor(file)
+    .scanImports(text)
+    .map((i) => i.path)
+    .filter((path) => path.startsWith('../'));
+  const mocked = [...text.matchAll(MOCKED)].map((m) => m[1] ?? '');
+  return [...climbed, ...mocked].map((path) => ({
+    place,
+    feature,
+    rule: 'relative-import' as const,
+    file,
+    why: `imports ${path}; climbing imports go through the @/ alias (an app's src) or the root's #<name>/ imports (tests)`,
+  }));
+}
+
+function imports(root: string, aliases: readonly [string, string][], app: string, file: string): Violation[] {
   const out: Violation[] = [];
   const here = featureOf(file);
   // an entry is src/entry/<target>.ts, or one of the agent commands, src/entry/agent-tools/<command>.ts
@@ -159,8 +188,9 @@ function imports(root: string, app: string, file: string): Violation[] {
   const entry = named?.[1] ?? named?.[2];
   // the web app's shell loads a feature's screen lazily, by its path
   const lazy = file.startsWith('apps/web/src/app/');
+  out.push(...relativeImports(root, `apps/${app}`, here?.feature ?? '(outside features)', file));
   for (const { path, kind } of transpilerFor(file).scanImports(readFileSync(join(root, file), 'utf8'))) {
-    const to = targetOf(file, path);
+    const to = targetOf(aliases, file, path);
     const there = to ? featureOf(to) : undefined;
     if (!there || (here && here.app === there.app && here.feature === there.feature)) continue;
     const base = { place: `apps/${app}`, feature: here?.feature ?? '(outside features)', file };
@@ -189,6 +219,7 @@ export function check(root: string): Violation[] {
   const apps = existsSync(join(root, 'apps'))
     ? readdirSync(join(root, 'apps'), { withFileTypes: true }).filter((e) => e.isDirectory())
     : [];
+  const aliases = aliasesOf(root);
   for (const { name: app } of apps) {
     const src = `apps/${app}/src`;
     if (!TARGET_APPS.includes(app))
@@ -202,10 +233,14 @@ export function check(root: string): Violation[] {
     for (const file of sources(root, src)) {
       const v = layout(app, relative(src, file), src);
       if (v) out.push(v);
-      out.push(...imports(root, app, file));
+      out.push(...imports(root, aliases, app, file));
       if (kindOf(app) === 'backend') out.push(...consoleCalls(root, `apps/${app}`, file));
     }
     if (kindOf(app) === 'backend') out.push(...backendFeatures(root, app));
+  }
+  for (const file of sources(root, 'tests')) {
+    const folder = file.split('/')[1] ?? '';
+    out.push(...relativeImports(root, `tests/${folder}`, '(tests)', file));
   }
   for (const pkg of BACKEND_PACKAGES) {
     for (const file of sources(root, `${pkg}/src`)) out.push(...consoleCalls(root, pkg, file));

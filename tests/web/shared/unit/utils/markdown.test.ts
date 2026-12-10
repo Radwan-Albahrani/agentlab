@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fromSlack, linksIn, tidy, unlinked } from '../../../../../apps/web/src/shared/utils/markdown';
+import { fromSlack, linksIn, tidy, unlinked } from '@/shared/utils/markdown';
 
 describe('Slack markup as Markdown', () => {
   it('lifts links out of a line and leaves their words', () => {

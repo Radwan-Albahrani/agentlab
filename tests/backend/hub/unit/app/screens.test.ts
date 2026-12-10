@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { diskOf, summarize } from '@agentlab/core/storage';
-import { addT3 } from '../../../support/hub/t3db.ts';
+import { addT3 } from '#tests/backend/support/hub/t3db.ts';
 import { agentState, containerNames, domainOf } from '#backend/src/hub/domains.ts';
 import { displaySettings } from '#backend/src/features/display/index.ts';
 import { agent, agents, links, requestHost } from '#backend/src/features/agents/index.ts';
@@ -29,8 +29,17 @@ import { buildServer } from '#backend/src/hub/server.ts';
 import type { AppLink } from '#backend/src/features/companions/utils/view.ts';
 import { buildId } from '#backend/src/entry/hub/hub.ts';
 import { screensOf } from '#backend/src/hub/upstream/changes.ts';
-import { GB, OMAR } from '../../../support/hub/fixtures.ts';
-import { get, post, proved, t3Db, t3Userdata, testHub, viewAs, type TestHub } from '../../../support/hub/harness.ts';
+import { GB, OMAR } from '#tests/backend/support/hub/fixtures.ts';
+import {
+  get,
+  post,
+  proved,
+  t3Db,
+  t3Userdata,
+  testHub,
+  viewAs,
+  type TestHub,
+} from '#tests/backend/support/hub/harness.ts';
 
 type Json = Record<string, unknown>;
 const ADMIN = proved('admin@example.com');

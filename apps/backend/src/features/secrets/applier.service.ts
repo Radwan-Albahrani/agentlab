@@ -2,8 +2,8 @@
 // secrets' narrow ones).
 import { wide } from '@agentlab/platform/log/wide';
 import { Context, Effect, Layer } from 'effect';
-import { HostContext } from '../../entry/host/context.ts';
-import { failing, type CheckFailed } from '../../utils/errors.ts';
+import { HostContext } from '@/entry/host/context.ts';
+import { failing, type CheckFailed } from '@/utils/errors.ts';
 import { check, type SecretsState } from './utils/apply.ts';
 
 export class SecretsApplier extends Context.Service<

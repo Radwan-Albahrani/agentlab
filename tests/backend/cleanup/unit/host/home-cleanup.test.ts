@@ -9,7 +9,7 @@ import { CACHE_DAYS, trimCaches } from '#backend/src/features/cleanup/host/utils
 import { pruneTrees, T3_TREES, tidyHostAgent } from '#backend/src/features/cleanup/host/utils/hostagent.ts';
 import * as janitor from '#backend/src/features/cleanup/host/utils/janitor.ts';
 import { run } from '#backend/src/utils/run.ts';
-import { accountsAnswer, fakeHost, worktreesAnswer, write } from '../../../support/host/helpers.ts';
+import { accountsAnswer, fakeHost, worktreesAnswer, write } from '#tests/backend/support/host/helpers.ts';
 
 const DAY = 86400;
 const made: string[] = [];

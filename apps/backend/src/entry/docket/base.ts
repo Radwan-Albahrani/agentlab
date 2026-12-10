@@ -2,8 +2,8 @@
 // features' services take it from the Docket service; the rest of the service reaches them through its Ctx.
 import type { JobState, JobView } from '@agentlab/core/jobs';
 import { Context } from 'effect';
-import type { DispatchData, NotifyData } from '../../docket/jobs/defs.ts';
-import type { Base } from '../../utils/base.ts';
+import type { DispatchData, NotifyData } from '@/docket/jobs/defs.ts';
+import type { Base } from '@/utils/base.ts';
 
 // The queue as the rest of the service sees it (jobs/queue.ts on BullMQ; a recorder in tests).
 export interface Jobs {

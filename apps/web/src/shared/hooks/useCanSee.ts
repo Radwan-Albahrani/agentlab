@@ -1,4 +1,4 @@
-import { useNav } from '../api/queries';
+import { useNav } from '@/shared/api/queries';
 
 export function useCanSee() {
   const { data } = useNav();

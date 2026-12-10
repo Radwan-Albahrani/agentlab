@@ -1,8 +1,8 @@
-import { useAgents, useDisplay, useNav, useNowBoard, useOverview } from '../../../shared/api/queries';
-import { ONLINE } from '../../../shared/utils/agentState';
-import { HOST_AGENT } from '../../../shared/utils/hostAgent';
-import { notable } from '../utils/activity';
-import { ago, containerLabel, gb, gbFromMB, pct, plural, toneFor } from '../../../shared/utils/format';
+import { useAgents, useDisplay, useNav, useNowBoard, useOverview } from '@/shared/api/queries';
+import { ONLINE } from '@/shared/utils/agentState';
+import { HOST_AGENT } from '@/shared/utils/hostAgent';
+import { notable } from '@/features/stacks/utils/activity';
+import { ago, containerLabel, gb, gbFromMB, pct, plural, toneFor } from '@/shared/utils/format';
 import {
   useNow,
   GlyphTile,
@@ -17,8 +17,8 @@ import {
   SwitchRow,
 } from '@agentlab/ui';
 import { useScheme, useSolidSurfaces } from '@agentlab/ui/mode';
-import { useAct } from '../../../shared/hooks/act';
-import { HostAgentCard } from '../../host-agent';
+import { useAct } from '@/shared/hooks/act';
+import { HostAgentCard } from '@/features/host-agent';
 
 // each page's glyph, so the list reads at a glance
 const ICONS: Readonly<Record<string, string>> = {

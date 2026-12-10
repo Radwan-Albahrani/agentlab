@@ -35,7 +35,7 @@ import {
   type Sink,
 } from '#backend/src/features/channels/index.ts';
 import { NO_HOOKS, type Hooks } from '#backend/src/features/channels/utils/hooks.ts';
-import { depsOf, featuresOf, openMemory, seedChannel, type Memory } from '../../support/channels/db.ts';
+import { depsOf, featuresOf, openMemory, seedChannel, type Memory } from '#tests/backend/support/channels/db.ts';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { Effect } from 'effect';
 

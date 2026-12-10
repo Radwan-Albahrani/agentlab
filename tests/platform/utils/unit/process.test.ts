@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { MISSING, runProgram, TIMED_OUT } from '../../../../packages/platform/src/utils/process.ts';
+import { MISSING, runProgram, TIMED_OUT } from '#packages/platform/src/utils/process.ts';
 
 test('a program gives its code and its output, stdout then stderr', async () => {
   const got = await runProgram(['sh', '-c', 'echo out; echo err >&2; exit 3']);

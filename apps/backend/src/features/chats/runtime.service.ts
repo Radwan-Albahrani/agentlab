@@ -6,7 +6,7 @@ import type { Activity, Project, WatchAsk, Watched, WorktreeUse } from '@agentla
 import type { ProjectChat, T3Refused, T3Unreachable } from '@agentlab/t3';
 import { asScalarString as str } from '@agentlab/platform/utils/json';
 import { Context, Effect, Layer } from 'effect';
-import type { Ctx } from '../../entry/accounts/ctx.ts';
+import type { Ctx } from '@/entry/accounts/ctx.ts';
 import { pauseClosed } from './utils/pause.ts';
 
 export const CHANGED_EVERY_MS = 500; // how often a held `wait` reads the chats it holds for

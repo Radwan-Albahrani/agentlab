@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_SETTINGS, type Chosen, type ModelSettings } from '@agentlab/core/models';
-import { placeOf } from '../../../../apps/web/src/shared/utils/places';
-import { effortOptions, pinned, runLine } from '../../../../apps/web/src/features/models/utils/tiers';
+import { placeOf } from '@/shared/utils/places';
+import { effortOptions, pinned, runLine } from '@/features/models/utils/tiers';
 
 const scale = { option: 'effort', levels: ['low', 'medium', 'high'], default: 'medium' };
 const chosen = (over: Partial<Chosen> = {}): Chosen => ({ model: 'm-1', effort: scale, level: null, ...over });

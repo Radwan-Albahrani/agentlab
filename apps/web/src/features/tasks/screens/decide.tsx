@@ -1,14 +1,14 @@
 import type { ReactNode } from 'react';
-import type { Asked } from '../../../shared/api/actions';
+import type { Asked } from '@/shared/api/actions';
 import type { Decision } from '@agentlab/core/hub-companions';
 import type { ChatAppId } from '@agentlab/core/hub-parts';
-import { writesSlack } from '../../../shared/utils/companion';
-import type { DecisionState } from '../../../shared/utils/decision';
-import { ago } from '../../../shared/utils/format';
-import { askedBy } from '../../../shared/utils/inbox';
-import { DecisionCard } from '../../../shared/components/DecisionCard';
+import { writesSlack } from '@/shared/utils/companion';
+import type { DecisionState } from '@/shared/utils/decision';
+import { ago } from '@/shared/utils/format';
+import { askedBy } from '@/shared/utils/inbox';
+import { DecisionCard } from '@/shared/components/DecisionCard';
 import { PersonMark } from '@agentlab/ui';
-import { useShell } from '../../../shared/hooks/shell';
+import { useShell } from '@/shared/hooks/shell';
 
 const shown = (s: DecisionState) =>
   s === 'held' || s === 'declining' || s === 'deciding' || s === 'done' || s === 'undoing' ? 'other' : s;

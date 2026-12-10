@@ -8,7 +8,7 @@
 // none takes `key`, else the home channel.
 import { appOfFile, appOfId, CHAT_APPS, isChatApp, type ChatApp } from '@agentlab/core/chat-apps';
 import type { Channel, Field } from '@agentlab/platform/companion';
-import type { Button, Json, ThreadMessage } from '../../tasks/index.ts';
+import type { Button, Json, ThreadMessage } from '@/features/tasks/index.ts';
 import type {
   Matcher,
   OnAction,

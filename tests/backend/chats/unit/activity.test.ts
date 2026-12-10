@@ -8,10 +8,10 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect } from 'effect';
 import { agentIds, ownerOf } from '@agentlab/platform/cluster';
-import { addT3, CHECKS, type T3Rows } from '../../support/hub/t3db.ts';
+import { addT3, CHECKS, type T3Rows } from '#tests/backend/support/hub/t3db.ts';
 import { T3Activity, requestItem, type Live } from '#backend/src/features/chats/index.ts';
 import { Watcher, type Ping } from '#backend/src/features/push/index.ts';
-import { editCluster, t3Db, testHub, type TestHub } from '../../support/hub/harness.ts';
+import { editCluster, t3Db, testHub, type TestHub } from '#tests/backend/support/hub/harness.ts';
 
 // thread payloads as T3 writes them: started by the owner, by a tool (a worker), or a subagent of another chat
 const PAYLOADS = JSON.parse(

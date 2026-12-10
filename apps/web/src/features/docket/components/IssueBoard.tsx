@@ -14,10 +14,10 @@ import {
 import { colors, font, radius, space, type } from 'liquid-glass-ui-sdk/tokens.stylex';
 import { memo, useEffect, useRef, type ReactNode } from 'react';
 import type { Board as DocketBoard, IssueCard as DocketCard, Status as DocketStatus } from '@agentlab/core/docket';
-import type { IssuePreset } from '../../../shared/hooks/shell';
-import { beforeIn, columnCards, movedIn, ROLE_MEANS, sec } from '../utils/docket';
-import { useFolded, type Display } from '../utils/docketPrefs';
-import { plural } from '../../../shared/utils/format';
+import type { IssuePreset } from '@/shared/hooks/shell';
+import { beforeIn, columnCards, movedIn, ROLE_MEANS, sec } from '@/features/docket/utils/docket';
+import { useFolded, type Display } from '@/features/docket/utils/docketPrefs';
+import { plural } from '@/shared/utils/format';
 import { captureFlip, ChipMenu, ContextActions } from '@agentlab/ui';
 import { useFlip } from '@agentlab/ui/motion';
 import { page } from '@agentlab/ui/page.stylex';

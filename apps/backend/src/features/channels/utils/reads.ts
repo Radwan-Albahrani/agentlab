@@ -10,8 +10,8 @@ import { client, type Client } from '@agentlab/core';
 import { channels, CHANNELS_PORT, Person, type ChannelStatus } from '@agentlab/core/channels';
 import { z } from 'zod';
 import type { ChannelRequest } from '@agentlab/platform/requests';
-import type { Host } from '../../../entry/host/context.ts';
-import { readMap } from '../../secrets/index.ts';
+import type { Host } from '@/entry/host/context.ts';
+import { readMap } from '@/features/secrets/index.ts';
 
 export type Read = [ok: boolean, message: string, data?: unknown];
 

@@ -1,5 +1,5 @@
-import * as ds from '../../../../../packages/ui/src/index';
-import { copyText } from '../../../../../apps/web/src/shared/hooks/act';
+import * as ds from '#packages/ui/src/index.ts';
+import { copyText } from '@/shared/hooks/act';
 
 test('where the Clipboard API is refused, copying falls back to select-and-copy', async () => {
   const said = vi.spyOn(ds, 'say').mockReturnValue('');

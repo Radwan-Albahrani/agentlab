@@ -16,7 +16,7 @@ import { ChatsService } from '#backend/src/features/chats/index.ts';
 import { DocketLink } from '#backend/src/features/agent-link/agent.client.ts';
 import { ensureKey, RelayController } from '#backend/src/features/docket-mcp/index.ts';
 import { Database, MIGRATIONS, openDatabase } from '#backend/src/utils/database.ts';
-import { testCtx, type TestCtx } from '../../../support/accounts/agent.ts';
+import { testCtx, type TestCtx } from '#tests/support/accounts/agent.ts';
 
 interface Row {
   id: string;

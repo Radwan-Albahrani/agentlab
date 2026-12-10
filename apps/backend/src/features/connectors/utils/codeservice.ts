@@ -15,9 +15,9 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import type { Tool as McpTool } from '@modelcontextprotocol/sdk/types.js';
 import * as connectors from './connectors.ts';
-import type { Ctx } from '../../../entry/accounts/ctx.ts';
+import type { Ctx } from '@/entry/accounts/ctx.ts';
 import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
-import { writeText } from '../../../utils/files.ts';
+import { writeText } from '@/utils/files.ts';
 import { errorText } from '@agentlab/platform/utils/text';
 
 export const PORT = 8792;

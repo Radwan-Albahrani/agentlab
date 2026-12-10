@@ -1,6 +1,6 @@
 import { useCallback, useEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router';
-import { backLabel, backStep, stepsIn } from '../utils/back';
+import { backLabel, backStep, stepsIn } from '@/shared/utils/back';
 
 // Back on a phone is three things that must agree: the bar's back button, the browser's back and iOS's edge swipe.
 // The button follows the hub's own history (lib/back). A sheet or dialog that is up takes a history entry of its own,

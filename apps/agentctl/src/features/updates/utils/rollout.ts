@@ -5,10 +5,10 @@
 // again on the previous image. The agent image the same way, as a whole: one that doesn't build, or whose agents don't
 // come up healthy, is replaced by the one before it, and the build pins that changed are held.
 import { existsSync, readFileSync } from 'node:fs';
-import { channels, deploy, health, images, pins, render } from '../../stacks/index.ts';
-import type { Cluster } from '../../../utils/config.ts';
-import type { StackKind } from '../../stacks/index.ts';
-import { clock, Failed, type Plan, run, say, type Sleep, warn, writeIfChanged } from '../../../utils/util.ts';
+import { channels, deploy, health, images, pins, render } from '@/features/stacks/index.ts';
+import type { Cluster } from '@/utils/config.ts';
+import type { StackKind } from '@/features/stacks/index.ts';
+import { clock, Failed, type Plan, run, say, type Sleep, warn, writeIfChanged } from '@/utils/util.ts';
 
 export const STEADY_S = 30; // a changed service must stay up this long without a restart
 export const VERIFY_S = 180; // and come up (healthy, with a health check) within this

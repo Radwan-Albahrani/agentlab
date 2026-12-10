@@ -4,7 +4,7 @@ import { set, withLogger } from 'evlog/effect';
 import { Context, Effect, Layer } from 'effect';
 import type { z } from 'zod';
 import type { Device, accounts } from '@agentlab/core/accounts';
-import { AgentCtx } from '../../entry/accounts/ctx.ts';
+import { AgentCtx } from '@/entry/accounts/ctx.ts';
 import { browserSession, devices, pair, revoke, type Kind } from './utils/pairing.ts';
 
 export class PairingService extends Context.Service<

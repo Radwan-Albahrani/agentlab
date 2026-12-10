@@ -2,17 +2,17 @@
 // runtime from these and the controller and the loops run their effects on it. The watcher adds the schedules, which
 // need its queues.
 import { Layer, ManagedRuntime } from 'effect';
-import { AlertsService } from '../features/alerts/host/index.ts';
-import { CleanupService } from '../features/cleanup/host/index.ts';
-import { RequestsService } from '../features/companions/index.ts';
-import { DepsService } from '../features/deps/index.ts';
-import { EventsRepository, EventsService } from '../features/events/index.ts';
-import { JobsService, type Queues } from '../features/jobs/host/index.ts';
-import { SecretsApplier } from '../features/secrets/index.ts';
-import { StacksService } from '../features/stacks/index.ts';
-import { StorageService } from '../features/storage/index.ts';
-import { ThrottleService } from '../features/throttle/host/index.ts';
-import { HostContext, type Host } from '../entry/host/context.ts';
+import { AlertsService } from '@/features/alerts/host/index.ts';
+import { CleanupService } from '@/features/cleanup/host/index.ts';
+import { RequestsService } from '@/features/companions/index.ts';
+import { DepsService } from '@/features/deps/index.ts';
+import { EventsRepository, EventsService } from '@/features/events/index.ts';
+import { JobsService, type Queues } from '@/features/jobs/host/index.ts';
+import { SecretsApplier } from '@/features/secrets/index.ts';
+import { StacksService } from '@/features/stacks/index.ts';
+import { StorageService } from '@/features/storage/index.ts';
+import { ThrottleService } from '@/features/throttle/host/index.ts';
+import { HostContext, type Host } from '@/entry/host/context.ts';
 
 export type HostServices =
   | AlertsService

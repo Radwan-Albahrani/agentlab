@@ -10,9 +10,9 @@ import { b64 } from '#backend/src/features/push/index.ts';
 import { makeHub, type Hub } from '#backend/src/entry/hub/hub.ts';
 import { KEPT_FOLDER } from '#backend/src/hub/import.ts';
 import { CONFIG_STEP, migrate, migrationsFile } from '#backend/src/hub/migrate.ts';
-import { rowsOf } from '../../../support/hub/companion-db.ts';
-import { testHub, type TestHub } from '../../../support/hub/harness.ts';
-import { REPO } from '../../../../support/repo.ts';
+import { rowsOf } from '#tests/backend/support/hub/companion-db.ts';
+import { testHub, type TestHub } from '#tests/backend/support/hub/harness.ts';
+import { REPO } from '#tests/support/repo.ts';
 
 const PYTHON = join(REPO, 'tests', 'backend', 'support', 'hub', 'fixtures', 'python');
 const PERSON = 'admin@example.com';

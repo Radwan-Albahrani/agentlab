@@ -2,10 +2,10 @@
 // asked, what was done, where it stands and what waits on the owner, from the thread itself; every case also gets a
 // title from its opening (rewritten with each summary). Both show on the hub's case and on the case head.
 import type { LineRow } from '@agentlab/platform/companion';
-import { chat } from '../../channels/index.ts';
-import { NAME, log } from '../../../entry/companion/config.ts';
-import { keyOf, later, machine, prompts, save, type Task } from '../../tasks/index.ts';
-import { bridgeClient as t3 } from '../../chats/index.ts';
+import { chat } from '@/features/channels/index.ts';
+import { NAME, log } from '@/entry/companion/config.ts';
+import { keyOf, later, machine, prompts, save, type Task } from '@/features/tasks/index.ts';
+import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { say } from '@agentlab/platform/chat/when';
 
 export const SUMMARY_AT = 25;

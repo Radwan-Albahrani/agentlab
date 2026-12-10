@@ -3,7 +3,7 @@
 import { check, index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { ALERT_KINDS } from '@agentlab/core/host';
 import { oneOf } from '@agentlab/platform/db';
-import { rowOwners } from '../people/index.ts';
+import { rowOwners } from '@/features/people/index.ts';
 
 const person = () =>
   text('email')

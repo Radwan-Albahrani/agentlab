@@ -1,4 +1,4 @@
-import { OWNER, bot, fresh, press as tap, receive } from '../../support/companion/harness.ts';
+import { OWNER, bot, fresh, press as tap, receive } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -6,7 +6,7 @@ import * as drafts from '#backend/src/companion/drafts.ts';
 import * as routing from '#backend/src/entry/companion/routing.ts';
 import { prompts, state, type Draft, type Json } from '#backend/src/features/tasks/index.ts';
 import { pyStr as str } from '@agentlab/platform/utils/json';
-import '../../support/companion/helpers-decisions.ts'; // the Slack transport for the Slack-only features
+import '#tests/backend/support/companion/helpers-decisions.ts'; // the Slack transport for the Slack-only features
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 
 const KEY = '2026-11-01';

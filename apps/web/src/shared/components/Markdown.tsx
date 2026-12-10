@@ -5,7 +5,7 @@ import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markd
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
 import { shownFileUrl } from '@agentlab/core/docket-rules';
-import { emojify, fromSlack, isDocketFile, taskIndexAt, tidy } from '../utils/markdown';
+import { emojify, fromSlack, isDocketFile, taskIndexAt, tidy } from '@/shared/utils/markdown';
 
 // Text as it was written to look: Markdown for what the hub and agents write, and Slack's own markup for what goes
 // out to Slack, drawn the way Slack draws it with every word kept.

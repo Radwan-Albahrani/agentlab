@@ -11,8 +11,8 @@ import { z } from 'zod';
 import { companionCases, companionPage } from '#backend/src/features/companions/utils/screens.ts';
 import { agent, agents } from '#backend/src/features/agents/index.ts';
 import { nav, overview } from '#backend/src/features/overview/index.ts';
-import { AGENTS, COMPANION, NOW, OTHER, PYTHON } from '../../../support/hub/fixtures.ts';
-import { testHub, viewAs, type TestHub } from '../../../support/hub/harness.ts';
+import { AGENTS, COMPANION, NOW, OTHER, PYTHON } from '#tests/backend/support/hub/fixtures.ts';
+import { testHub, viewAs, type TestHub } from '#tests/backend/support/hub/harness.ts';
 
 const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)?$/;
 // fields added after the golden was taken, by where they sit: each pull's outcome, each case's open and needsYou, the

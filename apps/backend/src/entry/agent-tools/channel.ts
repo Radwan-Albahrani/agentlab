@@ -1,5 +1,5 @@
-import { accountsRecords, Command, defaults } from '../../features/companions/index.ts';
-import { ChannelCommand, runChannelCommand } from '../../features/channels/index.ts';
+import { accountsRecords, Command, defaults } from '@/features/companions/index.ts';
+import { ChannelCommand, runChannelCommand } from '@/features/channels/index.ts';
 
 const deps = defaults(accountsRecords());
 

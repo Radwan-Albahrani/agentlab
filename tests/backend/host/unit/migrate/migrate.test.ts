@@ -16,7 +16,7 @@ import { subjectOf, type Request } from '@agentlab/platform/requests';
 import type { Queue } from 'bullmq';
 import { migrate, manageOf } from '#backend/src/host/migrate.ts';
 import { requestOf } from '#backend/src/features/companions/utils/requests.ts';
-import { fakeHost, FIXTURES, type Fake } from '../../../support/host/helpers.ts';
+import { fakeHost, FIXTURES, type Fake } from '#tests/backend/support/host/helpers.ts';
 
 const PY = join(FIXTURES, 'python');
 

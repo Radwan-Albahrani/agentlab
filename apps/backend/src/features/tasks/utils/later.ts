@@ -3,8 +3,8 @@
 // (runner.ts).
 import * as background from '@agentlab/platform/chat/later';
 import { log } from './host.ts';
-import { ChannelAway, CHANNEL_CONNECT_S } from '../../channels/index.ts';
-import { bridgeClient as t3 } from '../../chats/index.ts';
+import { ChannelAway, CHANNEL_CONNECT_S } from '@/features/channels/index.ts';
+import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { touched } from './flush.ts';
 
 export const settled = background.settled;

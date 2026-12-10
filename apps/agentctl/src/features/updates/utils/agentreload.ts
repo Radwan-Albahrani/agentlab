@@ -2,11 +2,11 @@
 // Accounts app runs from /opt/agentlab/app (a link to `releases/current`) and each command from its bundle in the
 // release's bin/ (linked from /usr/local/bin). Only agentlab's own supervisor programs restart, so T3, the chats and
 // everything else in the container keep running. Each program has a key (reload.ts records it): the files it runs.
-import type { Cluster } from '../../../utils/config.ts';
-import { deploy, release } from '../../stacks/index.ts';
+import type { Cluster } from '@/utils/config.ts';
+import { deploy, release } from '@/features/stacks/index.ts';
 import { codeKey, READY_S, STEADY_S, type Job, type Part } from './codekey.ts';
-import { clock, run as runCommand, runAsync, type Sleep } from '../../../utils/util.ts';
-import { hashTree } from '../../../utils/treehash.ts';
+import { clock, run as runCommand, runAsync, type Sleep } from '@/utils/util.ts';
+import { hashTree } from '@/utils/treehash.ts';
 
 export const SUPERVISOR = ['supervisorctl', '-c', '/etc/agent-supervisord.conf'];
 const ACCOUNTS_HEALTH = 'http://localhost:8790/health';

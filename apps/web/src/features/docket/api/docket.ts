@@ -1,8 +1,8 @@
 import { useInfiniteQuery, useQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import { useCallback, useEffect } from 'react';
-import { useFeedback } from '../../../shared/hooks/feedback';
-import { api, postFor } from '../../../shared/api/client';
-import { every } from '../../../shared/api/live';
+import { useFeedback } from '@/shared/hooks/feedback';
+import { api, postFor } from '@/shared/api/client';
+import { every } from '@/shared/api/live';
 import type {
   Reply as DocketReply,
   Board as DocketBoard,

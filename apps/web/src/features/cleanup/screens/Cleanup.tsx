@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { useCleanup } from '../../../shared/api/queries';
+import { useCleanup } from '@/shared/api/queries';
 import type { CleanupKind } from '@agentlab/core/host';
 import type { CleanupItem, CleanupShown as CleanupRun } from '@agentlab/core/hub-system';
-import { ago, clock, duration, gb, plural } from '../../../shared/utils/format';
+import { ago, clock, duration, gb, plural } from '@/shared/utils/format';
 import {
   useNow,
   GlyphTile,
@@ -18,7 +18,7 @@ import {
   Spinner,
   Status,
 } from '@agentlab/ui';
-import { useAct } from '../../../shared/hooks/act';
+import { useAct } from '@/shared/hooks/act';
 
 const back = { label: 'Storage', to: '/storage' };
 

@@ -3,9 +3,9 @@
 // message, and every tool runs with the agent's own scope.
 import type { Tool } from '@agentlab/core/docket-model';
 import { Context, Effect, Layer } from 'effect';
-import { DocketCtx } from '../../entry/docket/ctx.ts';
-import type { Message } from '../../utils/mcp-transport.ts';
-import type { AgentWho } from '../boards/index.ts';
+import { DocketCtx } from '@/entry/docket/ctx.ts';
+import type { Message } from '@/utils/mcp-transport.ts';
+import type { AgentWho } from '@/features/boards/index.ts';
 import { listFor, openSession, type Session } from './utils/session.ts';
 
 const MAX_SESSIONS = 500;

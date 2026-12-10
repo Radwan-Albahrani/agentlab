@@ -11,7 +11,7 @@ import * as hostagent from '#agentctl/src/features/host-agent/utils/hostagent.ts
 import * as pf from '#agentctl/src/features/storage/utils/poolfolders.ts';
 import * as util from '#agentctl/src/utils/util.ts';
 import { OUT, Plan } from '#agentctl/src/utils/util.ts';
-import { hostEvents, ONE, quiet, resolve, tempDir } from '../../support/helpers.ts';
+import { hostEvents, ONE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 const GIB = 2 ** 30;
 const SYSTEMD = pf.io.systemd;

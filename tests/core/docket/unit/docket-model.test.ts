@@ -12,7 +12,7 @@ import {
   Stage,
   STAGES,
   stuckQueued,
-} from '../../../../packages/core/src/docket-model.ts';
+} from '#packages/core/src/docket-model.ts';
 
 describe('roles', () => {
   test('owner covers member covers viewer, and no role covers nothing', () => {

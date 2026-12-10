@@ -11,9 +11,9 @@ import {
   type StatusType,
 } from '@agentlab/core/docket-model';
 import { and, eq, notInArray } from 'drizzle-orm';
-import { DocketError, type Ctx } from '../../../entry/docket/ctx.ts';
-import type { Writer } from '../../../utils/database.ts';
-import { newId } from '../../../utils/ids.ts';
+import { DocketError, type Ctx } from '@/entry/docket/ctx.ts';
+import type { Writer } from '@/utils/database.ts';
+import { newId } from '@/utils/ids.ts';
 import { LINEAR_OFF } from './linear.ts';
 import {
   boards,
@@ -25,8 +25,8 @@ import {
   statuses,
   views,
   type PipelineSettings,
-} from '../schema.ts';
-import type { BoardRow, PersonWho } from '../types.ts';
+} from '@/features/boards/schema.ts';
+import type { BoardRow, PersonWho } from '@/features/boards/types.ts';
 import { agentsOf, boardFor, ownedBoard, ownerOf } from './access.ts';
 import { DEFAULT_PIPELINE, insertBoard, labelIds, savePipeline } from './rows.ts';
 

@@ -1,4 +1,4 @@
-import { fresh } from '../../../support/companion/harness.ts';
+import { fresh } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

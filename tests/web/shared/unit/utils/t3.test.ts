@@ -1,4 +1,4 @@
-import { deviceOf, isT3Link, opening, webRoute, type T3Agent } from '../../../../../apps/web/src/shared/utils/t3';
+import { deviceOf, isT3Link, opening, webRoute, type T3Agent } from '@/shared/utils/t3';
 
 const IPHONE =
   'Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605.1.15 Version/19.0 Mobile Safari/604.1';

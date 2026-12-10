@@ -17,7 +17,7 @@ import { NotWaiting } from '#backend/src/features/runs/errors.ts';
 import { decide, fail, startRun, steer, stopRun } from '#backend/src/features/runs/utils/owner-events.ts';
 import { HELD_LOOK_MS, tick } from '#backend/src/features/runs/utils/reconcile.ts';
 import { run } from '#backend/src/features/runs/layer.ts';
-import { dispatch, logged, loudLog, PLAN, PR, quietLog, World } from '../../../support/accounts/world.ts';
+import { dispatch, logged, loudLog, PLAN, PR, quietLog, World } from '#tests/support/accounts/world.ts';
 
 const worlds: World[] = [];
 beforeAll(quietLog);

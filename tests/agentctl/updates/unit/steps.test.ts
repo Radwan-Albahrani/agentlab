@@ -7,7 +7,7 @@ import * as health from '#agentctl/src/features/stacks/utils/health.ts';
 import { line, Steps, verbose, WIDTH, type Sink } from '#agentctl/src/utils/steps.ts';
 import * as update from '#agentctl/src/commands/update.ts';
 import { OUT, say, warn } from '#agentctl/src/utils/util.ts';
-import { BASE, quiet, resolve } from '../../support/helpers.ts';
+import { BASE, quiet, resolve } from '#tests/agentctl/support/helpers.ts';
 
 function sink(tty = false, now = (): number => 0): Sink & { text: () => string } {
   const out: string[] = [];

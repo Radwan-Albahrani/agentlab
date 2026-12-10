@@ -6,11 +6,11 @@
 import { Duration, Effect, Option, Schedule } from 'effect';
 import { EvlogLogger, withLogger } from 'evlog/effect';
 import { REPORT_EVERY_S } from '@agentlab/core/local-rules';
-import { paired, type Config } from '../../../utils/config.ts';
-import { clearRunning, current, log, writeRunning, type Running } from '../../../utils/running.ts';
-import { connectorAddress, HubRefused, report } from '../../hub/index.ts';
-import { Tunnel, type Checked, type Opened } from '../../tunnel/index.ts';
-import { Server, serverCommand, telemetryOff } from '../../server/index.ts';
+import { paired, type Config } from '@/utils/config.ts';
+import { clearRunning, current, log, writeRunning, type Running } from '@/utils/running.ts';
+import { connectorAddress, HubRefused, report } from '@/features/hub/index.ts';
+import { Tunnel, type Checked, type Opened } from '@/features/tunnel/index.ts';
+import { Server, serverCommand, telemetryOff } from '@/features/server/index.ts';
 import { errorText } from '@agentlab/platform/utils/text';
 
 const RECHECK_MS = 10 * 60_000; // a working address, checked again

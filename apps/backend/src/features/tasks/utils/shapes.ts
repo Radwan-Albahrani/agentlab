@@ -4,7 +4,7 @@
 // ../machine.ts.
 import { FILE_STATES, ITEM_KINDS, ITEM_STATES, PHASES, ROUTE_BY } from '@agentlab/core/companion-model';
 import { z } from 'zod';
-import { GithubUser, OpenPullZ, Review, ReviewBatch, ReviewEntry, ReviewStack } from '../../reviews/index.ts';
+import { GithubUser, OpenPullZ, Review, ReviewBatch, ReviewEntry, ReviewStack } from '@/features/reviews/index.ts';
 
 export type { Json } from '@agentlab/platform/chat';
 

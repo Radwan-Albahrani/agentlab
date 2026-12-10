@@ -20,8 +20,8 @@ import { replaceFile } from '@agentlab/platform/files/safe';
 import * as dedupeModule from '#backend/src/features/cleanup/host/utils/dedupe.ts';
 import * as janitor from '#backend/src/features/cleanup/host/utils/janitor.ts';
 import * as walk from '#backend/src/features/cleanup/host/utils/walk.ts';
-import { accountsAnswer, fakeHost, worktreesAnswer, write } from '../../../support/host/helpers.ts';
-import { REPO } from '../../../../support/repo.ts';
+import { accountsAnswer, fakeHost, worktreesAnswer, write } from '#tests/backend/support/host/helpers.ts';
+import { REPO } from '#tests/support/repo.ts';
 
 const DAY = 86400;
 const { dedupe } = dedupeModule;

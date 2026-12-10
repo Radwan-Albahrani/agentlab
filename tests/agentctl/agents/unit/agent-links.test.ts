@@ -8,7 +8,7 @@ import * as render from '#agentctl/src/features/stacks/utils/render.ts';
 import * as template from '#agentctl/src/features/companions/utils/template.ts';
 import * as util from '#agentctl/src/utils/util.ts';
 import { OUT, Plan } from '#agentctl/src/utils/util.ts';
-import { BASE, quiet, resolve, tempDir } from '../../support/helpers.ts';
+import { BASE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 let tmp: string;
 let done: () => void;

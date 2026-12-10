@@ -1,7 +1,7 @@
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, post } from './client';
-import { changing } from '../utils/channels';
+import { changing } from '@/shared/utils/channels';
 import { every } from './live';
 import type { TaskQuery } from '@agentlab/core/hub-companions';
 import type { ActivityFilter } from '@agentlab/core/hub-parts';

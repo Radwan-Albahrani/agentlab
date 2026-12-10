@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { group, guard, settled } from '../../support/e2e';
+import { group, guard, settled } from '#tests/web/support/e2e.ts';
 
 // Channels: a person's chat-app accounts, each with the companions that answer on it. The channels service answers
 // from a fixture here (route-mocked): listing, adding, renaming, moving and attaching.

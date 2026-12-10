@@ -1,6 +1,6 @@
 // A GitHub pull request as an issue's link shows it.
 import { prRef } from '@agentlab/core/pull-rules';
-import type { LinkPr } from '../schema.ts';
+import type { LinkPr } from '@/features/issues/schema.ts';
 
 // A GitHub pull request's link: its repository and number.
 export const githubPr = (url: string) => (url.startsWith('https://github.com/') ? prRef(url) : undefined);

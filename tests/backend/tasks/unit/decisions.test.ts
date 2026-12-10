@@ -8,7 +8,7 @@ import {
   receive,
   setSettings,
   t3Quiet,
-} from '../../support/companion/harness.ts';
+} from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -38,7 +38,7 @@ import {
   type Json,
   type Task,
 } from '#backend/src/features/tasks/index.ts';
-import { agentSends, errand, toAlex, type Errand } from '../../support/companion/helpers-decisions.ts';
+import { agentSends, errand, toAlex, type Errand } from '#tests/backend/support/companion/helpers-decisions.ts';
 
 const APPROVAL = { type: 'approval', action: 'Give Alex access', details: 'To the invoices folder.', reply: 'Done' };
 

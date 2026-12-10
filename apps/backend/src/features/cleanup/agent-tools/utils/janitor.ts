@@ -2,7 +2,7 @@
 // look is the agent-worker's `janitor` job; what it saw stays in the worker between looks.
 import { readdirSync, readFileSync } from 'node:fs';
 import { logger } from '@agentlab/platform/log';
-import { exec, SUPERVISOR, type Exec } from '../../../toolbox/index.ts';
+import { exec, SUPERVISOR, type Exec } from '@/features/toolbox/index.ts';
 
 const log = logger('janitor');
 

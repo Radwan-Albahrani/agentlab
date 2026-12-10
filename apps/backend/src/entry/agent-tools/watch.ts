@@ -1,4 +1,4 @@
-import { accountsWatch, main } from '../../features/watches/agent-tools/index.ts';
+import { accountsWatch, main } from '@/features/watches/agent-tools/index.ts';
 
 process.exit(
   await main(

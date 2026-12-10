@@ -4,7 +4,7 @@
 // App's), so this file imports none of the features that use it.
 import type { Field } from '@agentlab/platform/companion';
 import { Effect, Layer, ManagedRuntime, type Context } from 'effect';
-import { Database, type Db } from '../utils/database.ts';
+import { Database, type Db } from '@/utils/database.ts';
 
 export interface RuntimeOptions {
   db: Db; // companion.db, opened and migrated

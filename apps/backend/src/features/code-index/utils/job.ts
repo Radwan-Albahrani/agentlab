@@ -30,10 +30,10 @@ import {
   serverEnv,
   version,
 } from './codeindex.ts';
-import type { Ctx } from '../../../entry/accounts/ctx.ts';
+import type { Ctx } from '@/entry/accounts/ctx.ts';
 import { readJsonLoose } from '@agentlab/platform/files';
-import { writeText } from '../../../utils/files.ts';
-import { codeIndex, codeIndexNightly } from '../jobs.ts';
+import { writeText } from '@/utils/files.ts';
+import { codeIndex, codeIndexNightly } from '@/features/code-index/jobs.ts';
 import { errorText } from '@agentlab/platform/utils/text';
 
 export const DEBOUNCE_S = 600; // a repository is updated at most this often after chat turns

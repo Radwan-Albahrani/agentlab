@@ -11,7 +11,7 @@ import {
   type Match,
   type Rule,
   type WorkEvent,
-} from '../../../../packages/core/src/policy.ts';
+} from '#packages/core/src/policy.ts';
 
 const APPS = ['slack', 'telegram', 'whatsapp'];
 const BOTH = ['slack', 'telegram'];

@@ -23,8 +23,8 @@ import {
   readManifest,
   type DepsHold as Held,
 } from '@agentlab/platform/releases/held';
-import type { Host } from '../../../entry/host/context.ts';
-import type { Ran } from '../../../utils/run.ts';
+import type { Host } from '@/entry/host/context.ts';
+import type { Ran } from '@/utils/run.ts';
 import { attribute } from './attribute.ts';
 import { problems, whyFailed } from './logs.ts';
 import {
@@ -43,7 +43,7 @@ import {
   type RunSnapshot,
   type SavedRun,
   type Verdict,
-} from '../machine.ts';
+} from '@/features/deps/machine.ts';
 import { buildCandidate, bunCandidate, imageCandidate, npmCandidate, type Sources } from './sources.ts';
 
 export interface DepsEnv {

@@ -9,12 +9,12 @@ import {
   useNavigationType,
   useParams,
 } from 'react-router';
-import { useDecisions } from '../../shared/api/actions';
-import { useNav, useOverview } from '../../shared/api/queries';
-import { useOpenT3 } from '../../shared/api/t3';
-import { HOLD } from '../../shared/utils/decision';
-import { awake, inboxRows, unreadCounts } from '../../shared/utils/inbox';
-import { useNewVersion, type Offer } from '../../shared/utils/newVersion';
+import { useDecisions } from '@/shared/api/actions';
+import { useNav, useOverview } from '@/shared/api/queries';
+import { useOpenT3 } from '@/shared/api/t3';
+import { HOLD } from '@/shared/utils/decision';
+import { awake, inboxRows, unreadCounts } from '@/shared/utils/inbox';
+import { useNewVersion, type Offer } from '@/shared/utils/newVersion';
 import {
   useNow,
   AgentHues,
@@ -28,49 +28,49 @@ import {
   SkeletonRows,
   useKeyboardUp,
 } from '@agentlab/ui';
-import { usePresentingSwitch } from '../../features/display';
+import { usePresentingSwitch } from '@/features/display';
 import { useScheme } from '@agentlab/ui/mode';
 import { FeedbackBridge } from './feedback';
 import { Bars, Edges, Page, Reconnecting, SideNav, Tabs, Toasts, type MoreItem } from '@agentlab/ui/chrome';
 import { BarContext } from '@agentlab/ui/Screen';
-import { useLive } from '../../features/overview';
-import { ShellContext, type IssuePreset, type PageFoot, type ShellApi } from '../../shared/hooks/shell';
-import { useBack, useBackLabel } from '../../shared/hooks/history';
-import { LogsProvider } from '../../features/stacks';
-import { MACHINE, PLACES, placeOf } from '../../shared/utils/places';
+import { useLive } from '@/features/overview';
+import { ShellContext, type IssuePreset, type PageFoot, type ShellApi } from '@/shared/hooks/shell';
+import { useBack, useBackLabel } from '@/shared/hooks/history';
+import { LogsProvider } from '@/features/stacks';
+import { MACHINE, PLACES, placeOf } from '@/shared/utils/places';
 
 // what the first paint doesn't show loads at idle, so opening it is still instant
 const loadPalette = () => import('./Palette').then((m) => ({ default: m.Palette }));
-const loadNewIssue = () => import('../../features/docket/screens/NewIssue').then((m) => ({ default: m.NewIssue }));
+const loadNewIssue = () => import('@/features/docket/screens/NewIssue').then((m) => ({ default: m.NewIssue }));
 const Palette = lazy(loadPalette);
 const NewIssue = lazy(loadNewIssue);
 
-const NeedsYou = lazy(() => import('../../features/inbox/screens/NeedsYou'));
-const Agents = lazy(() => import('../../features/agents/screens/Agents'));
-const Agent = lazy(() => import('../../features/agents/screens/Agent'));
-const Accounts = lazy(() => import('../../features/sign-ins/screens/Accounts'));
-const Models = lazy(() => import('../../features/models/screens/Models'));
-const Onboarding = lazy(() => import('../../features/sign-ins/screens/Onboarding'));
-const Companions = lazy(() => import('../../features/companions/screens/Companions'));
-const Companion = lazy(() => import('../../features/companions/screens/Companion'));
-const Channels = lazy(() => import('../../features/channels/screens/Channels'));
-const Channel = lazy(() => import('../../features/channels/screens/Channel'));
-const ChannelPage = lazy(() => import('../../features/channels/screens/ChannelPage'));
-const Docket = lazy(() => import('../../features/docket/screens/Board'));
-const DocketSettings = lazy(() => import('../../features/docket/screens/Settings'));
-const System = lazy(() => import('../../features/stacks/screens/System'));
-const Activity = lazy(() => import('../../features/overview/screens/Activity'));
-const Manage = lazy(() => import('../../features/agents/screens/Manage'));
-const Services = lazy(() => import('../../features/stacks/screens/Services'));
-const Configs = lazy(() => import('../../features/stacks/screens/Configs'));
-const ConfigFile = lazy(() => import('../../features/stacks/screens/Configs').then((m) => ({ default: m.ConfigFile })));
-const Storage = lazy(() => import('../../features/storage/screens/Storage'));
-const Cleanup = lazy(() => import('../../features/cleanup/screens/Cleanup'));
-const Jobs = lazy(() => import('../../features/jobs/screens/Jobs'));
-const Secrets = lazy(() => import('../../features/secrets/screens/Secrets'));
-const Notifications = lazy(() => import('../../features/push/screens/Notifications'));
-const Display = lazy(() => import('../../features/display/screens/Display'));
-const Design = lazy(() => import('../../features/design/screens/Design'));
+const NeedsYou = lazy(() => import('@/features/inbox/screens/NeedsYou'));
+const Agents = lazy(() => import('@/features/agents/screens/Agents'));
+const Agent = lazy(() => import('@/features/agents/screens/Agent'));
+const Accounts = lazy(() => import('@/features/sign-ins/screens/Accounts'));
+const Models = lazy(() => import('@/features/models/screens/Models'));
+const Onboarding = lazy(() => import('@/features/sign-ins/screens/Onboarding'));
+const Companions = lazy(() => import('@/features/companions/screens/Companions'));
+const Companion = lazy(() => import('@/features/companions/screens/Companion'));
+const Channels = lazy(() => import('@/features/channels/screens/Channels'));
+const Channel = lazy(() => import('@/features/channels/screens/Channel'));
+const ChannelPage = lazy(() => import('@/features/channels/screens/ChannelPage'));
+const Docket = lazy(() => import('@/features/docket/screens/Board'));
+const DocketSettings = lazy(() => import('@/features/docket/screens/Settings'));
+const System = lazy(() => import('@/features/stacks/screens/System'));
+const Activity = lazy(() => import('@/features/overview/screens/Activity'));
+const Manage = lazy(() => import('@/features/agents/screens/Manage'));
+const Services = lazy(() => import('@/features/stacks/screens/Services'));
+const Configs = lazy(() => import('@/features/stacks/screens/Configs'));
+const ConfigFile = lazy(() => import('@/features/stacks/screens/Configs').then((m) => ({ default: m.ConfigFile })));
+const Storage = lazy(() => import('@/features/storage/screens/Storage'));
+const Cleanup = lazy(() => import('@/features/cleanup/screens/Cleanup'));
+const Jobs = lazy(() => import('@/features/jobs/screens/Jobs'));
+const Secrets = lazy(() => import('@/features/secrets/screens/Secrets'));
+const Notifications = lazy(() => import('@/features/push/screens/Notifications'));
+const Display = lazy(() => import('@/features/display/screens/Display'));
+const Design = lazy(() => import('@/features/design/screens/Design'));
 const Missing = lazy(() => import('./Missing'));
 
 const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;

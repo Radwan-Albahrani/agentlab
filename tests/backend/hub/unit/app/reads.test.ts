@@ -3,18 +3,18 @@
 import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { importGraph } from '../../../../../packages/platform/src/imports.ts';
-import { REPO } from '../../../../support/repo.ts';
+import { importGraph } from '#packages/platform/src/imports.ts';
+import { REPO } from '#tests/support/repo.ts';
 import * as actions from '#backend/src/hub/actions.ts';
 import { GET, POST } from '#backend/src/hub/api.ts';
-import { emptyCompanionDb } from '../../../support/hub/companion-db.ts';
+import { emptyCompanionDb } from '#tests/backend/support/hub/companion-db.ts';
 import { LINES_SHOWN, TASKS_SHOWN } from '#backend/src/features/companions/utils/companion-db.ts';
 import { companionCases, outcome, type Outcome } from '#backend/src/features/companions/utils/screens.ts';
 import { agent, agents } from '#backend/src/features/agents/index.ts';
 import { schema } from '#backend/src/features/tasks/index.ts';
 import { nav, overview } from '#backend/src/features/overview/index.ts';
 import type { Companion } from '#backend/src/features/companions/utils/view.ts';
-import { COMPANION, iso, NOW, OTHER } from '../../../support/hub/fixtures.ts';
+import { COMPANION, iso, NOW, OTHER } from '#tests/backend/support/hub/fixtures.ts';
 import {
   editCluster,
   get,
@@ -24,7 +24,7 @@ import {
   testHub,
   viewAs,
   type TestHub,
-} from '../../../support/hub/harness.ts';
+} from '#tests/backend/support/hub/harness.ts';
 
 const { ledgerItems, tasks, thread } = schema;
 

@@ -1,4 +1,4 @@
-import { OWNER, bot, fresh, receive, setSettings, slack, user } from '../../../support/companion/harness.ts';
+import { OWNER, bot, fresh, receive, setSettings, slack, user } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { useSlack } from '#backend/src/features/channels/index.ts';
 import * as requests from '#backend/src/companion/requests.ts';
@@ -11,7 +11,7 @@ import {
   type ThreadMessage,
 } from '#backend/src/features/tasks/index.ts';
 import { withoutMention } from '@agentlab/platform/chat/text';
-import { knowPeople } from '../../../support/companion/helpers-routing.ts';
+import { knowPeople } from '#tests/backend/support/companion/helpers-routing.ts';
 
 type Call = (string | null | [string, ThreadMessage[]])[];
 let started: Call[] = [];

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { Changes, ChangeEvent, changes, etag } from '../../../../packages/core/src/changes.ts';
+import { Changes, ChangeEvent, changes, etag } from '#packages/core/src/changes.ts';
 
 describe('the changes feed', () => {
   test('asks after a seq given as text, as a query string carries it', () => {

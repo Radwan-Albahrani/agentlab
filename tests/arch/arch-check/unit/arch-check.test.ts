@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { check, recorded, report, type Violation } from '../../../../scripts/arch-check.ts';
+import { check, recorded, report, type Violation } from '#scripts/arch-check.ts';
 
 const roots: string[] = [];
 
@@ -28,7 +28,7 @@ afterEach(() => {
 test('a tree in the target layout has no violation', () => {
   const r = tree({
     'apps/backend/src/entry/gate.ts':
-      "import { Sessions } from '../features/sessions/index.ts';\nexport { Sessions };\n",
+      "import { Sessions } from '@/features/sessions/index.ts';\nexport { Sessions };\n",
     'apps/backend/src/features/sessions/index.ts': "export { Sessions } from './service.ts';\n",
     'apps/backend/src/features/sessions/service.ts': service('Sessions'),
     'apps/backend/src/features/sessions/repository.ts': service('SessionsRepository'),
@@ -85,15 +85,34 @@ test('console in backend code is a violation, a comment about it is not', () => 
   expect(rules(check(r))).toEqual(['console apps/backend/src/utils/a.ts', 'console packages/platform/src/log.ts']);
 });
 
+test('code imports through an alias, never a path that climbs out of its folder', () => {
+  const r = tree({
+    'apps/backend/src/features/sessions/index.ts': 'export {};\n',
+    'apps/backend/src/features/sessions/service.ts': service('Sessions'),
+    'apps/backend/src/features/sessions/utils/y.ts': "import './z.ts';\nimport '@/utils/x.ts';\n",
+    'apps/backend/src/features/sessions/utils/z.ts': "import '../../../utils/x.ts';\nexport {};\n",
+    'apps/backend/src/utils/x.ts': 'export {};\n',
+    'tests/backend/sessions/unit/a.test.ts':
+      "import '../../support/x.ts';\nimport '#tests/backend/support/x.ts';\nmock.module('../../support/y.ts', () => ({}));\n",
+    'tests/backend/sessions/unit/b.test.ts': 'const s = "import \'../../support/x.ts\';";\nexport { s };\n',
+    'tests/backend/support/x.ts': 'export {};\n',
+  });
+  expect(rules(check(r))).toEqual([
+    'relative-import apps/backend/src/features/sessions/utils/z.ts',
+    'relative-import tests/backend/sessions/unit/a.test.ts',
+    'relative-import tests/backend/sessions/unit/a.test.ts',
+  ]);
+});
+
 test('an entry composes only the features its target serves, and a feature is imported only through its index', () => {
   const r = tree({
     'apps/backend/src/entry/gate.ts':
-      "import '../features/sessions/index.ts';\nimport '../features/runs/index.ts';\nimport '../features/sessions/service.ts';\n",
+      "import '@/features/sessions/index.ts';\nimport '@/features/runs/index.ts';\nimport '@/features/sessions/service.ts';\n",
     'apps/backend/src/features/sessions/index.ts': 'export {};\n',
     'apps/backend/src/features/sessions/service.ts': service('Sessions'),
     'apps/backend/src/features/runs/index.ts': 'export {};\n',
     'apps/backend/src/features/runs/service.ts': service('Runs'),
-    'apps/backend/src/features/runs/uses.ts': "import './utils/x.ts';\nimport '../sessions/utils/y.ts';\n",
+    'apps/backend/src/features/runs/uses.ts': "import './utils/x.ts';\nimport '@/features/sessions/utils/y.ts';\n",
     'apps/backend/src/features/runs/utils/x.ts': 'export {};\n',
     'apps/backend/src/features/sessions/utils/y.ts': 'export {};\n',
   });
@@ -106,9 +125,9 @@ test('an entry composes only the features its target serves, and a feature is im
 
 test("a target's own folder in a feature is unmerged, and has its own index and service", () => {
   const r = tree({
-    'apps/backend/src/entry/agent-tools/channel.ts': "import '../../features/watches/agent-tools/index.ts';\n",
+    'apps/backend/src/entry/agent-tools/channel.ts': "import '@/features/watches/agent-tools/index.ts';\n",
     'apps/backend/src/entry/hub.ts':
-      "import '../features/watches/hub/index.ts';\nimport '../features/watches/hub/service.ts';\n",
+      "import '@/features/watches/hub/index.ts';\nimport '@/features/watches/hub/service.ts';\n",
     'apps/backend/src/features/watches/agent-tools/index.ts': 'export {};\n',
     'apps/backend/src/features/watches/agent-tools/service.ts': service('Watches'),
     'apps/backend/src/features/watches/hub/index.ts': 'export {};\n',

@@ -3,11 +3,19 @@
 // link is. Everything else reads and writes these shapes.
 import type { Actor } from '@agentlab/core/docket-model';
 import { and, eq, inArray, notInArray, sql, type SQL } from 'drizzle-orm';
-import type { Writer } from '../../../utils/database.ts';
-import { newId } from '../../../utils/ids.ts';
-import { labelIds, labels } from '../../boards/index.ts';
-import { cycles, issueLabels, issueLinear, issues, milestones, type Cycle, type PendingStart } from '../schema.ts';
-import type { IssueColumns, IssueRow, IssueValues, Joined, Milestone } from '../types.ts';
+import type { Writer } from '@/utils/database.ts';
+import { newId } from '@/utils/ids.ts';
+import { labelIds, labels } from '@/features/boards/index.ts';
+import {
+  cycles,
+  issueLabels,
+  issueLinear,
+  issues,
+  milestones,
+  type Cycle,
+  type PendingStart,
+} from '@/features/issues/schema.ts';
+import type { IssueColumns, IssueRow, IssueValues, Joined, Milestone } from '@/features/issues/types.ts';
 import { LINK_KEYS, linkOf, saveLink, type IssueLink } from './linear.ts';
 
 const byName = (a: string, b: string) => a.toLowerCase().localeCompare(b.toLowerCase());

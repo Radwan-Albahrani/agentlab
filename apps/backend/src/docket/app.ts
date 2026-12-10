@@ -4,15 +4,15 @@ import { invoke } from '@agentlab/core';
 import { useContracts } from '@agentlab/platform/rpc/fastify';
 import { notify } from '@agentlab/core/docket-notify';
 import Fastify, { type FastifyInstance } from 'fastify';
-import type { Ctx } from '../entry/docket/ctx.ts';
+import type { Ctx } from '@/entry/docket/ctx.ts';
 import { unreadOf } from './inbox.ts';
 import type { DispatchData } from './jobs/defs.ts';
-import type { Workers } from '../entry/docket/queue.ts';
-import { unreached, type LinksApi } from '../features/agent-link/index.ts';
-import type { LinearOps } from '../features/linear/index.ts';
+import type { Workers } from '@/entry/docket/queue.ts';
+import { unreached, type LinksApi } from '@/features/agent-link/index.ts';
+import type { LinearOps } from '@/features/linear/index.ts';
 import { registerRoutes, type RouteDeps } from './routes.ts';
-import { log } from '../features/issues/index.ts';
-import { callMissed, callSent, mergeOkRan, stuckRan } from '../features/runs/index.ts';
+import { log } from '@/features/issues/index.ts';
+import { callMissed, callSent, mergeOkRan, stuckRan } from '@/features/runs/index.ts';
 
 // `feed`: what changed, for the hub alone (the listener the hub reaches; never the published port's).
 export function buildApp(

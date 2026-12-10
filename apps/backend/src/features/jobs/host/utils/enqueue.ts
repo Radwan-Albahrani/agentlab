@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import type { Manage } from '@agentlab/core/host';
 import { add } from '@agentlab/platform/queue';
 import type { Job, Queue } from 'bullmq';
-import type { Enqueue, JobRef, NetworkFixData } from '../../../../entry/host/context.ts';
+import type { Enqueue, JobRef, NetworkFixData } from '@/entry/host/context.ts';
 import { CHORES, convertJob, HOST, janitorJob, joinJob, manageJob, NETWORK, REQUESTS, requestJob } from './defs.ts';
 import type { Request } from '@agentlab/platform/requests';
 

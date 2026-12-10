@@ -1,4 +1,4 @@
-import { fresh } from '../../../support/companion/harness.ts';
+import { fresh } from '#tests/backend/support/companion/harness.ts';
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, expect, test } from 'bun:test';

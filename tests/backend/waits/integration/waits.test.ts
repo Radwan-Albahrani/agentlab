@@ -22,8 +22,8 @@ import {
 } from '#backend/src/features/waits/index.ts';
 import { featuresOf, type WaitsShape } from '#backend/src/accounts/layers.ts';
 import { AGENT } from '#backend/src/utils/queue.ts';
-import { dig, testCtx, until, type TestCtx } from '../../../support/accounts/agent.ts';
-import { writeMessages, writeRuns, writeThreads } from '../../../support/accounts/t3-fixture.ts';
+import { dig, testCtx, until, type TestCtx } from '#tests/support/accounts/agent.ts';
+import { writeMessages, writeRuns, writeThreads } from '#tests/support/accounts/t3-fixture.ts';
 
 const socket = process.env['AGENTLAB_TEST_QUEUE'];
 const NOW = 1_800_000_000;

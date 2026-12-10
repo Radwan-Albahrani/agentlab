@@ -4,8 +4,8 @@ import { dirname, join } from 'node:path';
 import { act } from '#backend/src/features/sign-ins/utils/actions.ts';
 import * as pool from '#backend/src/features/sign-ins/utils/pool.ts';
 import { SignIns } from '#backend/src/features/sign-ins/utils/signin.ts';
-import { dig, testCtx } from '../../../support/accounts/agent.ts';
-import { REPO } from '../../../support/repo.ts';
+import { dig, testCtx } from '#tests/support/accounts/agent.ts';
+import { REPO } from '#tests/support/repo.ts';
 
 const CODEX = `cli_auth_credentials_store = "file"
 

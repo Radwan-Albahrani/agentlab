@@ -18,7 +18,7 @@ import * as render from '#agentctl/src/features/stacks/utils/render.ts';
 import * as update from '#agentctl/src/commands/update.ts';
 import * as util from '#agentctl/src/utils/util.ts';
 import { CHECKOUT, Failed, OUT, Plan, TimeoutExpired } from '#agentctl/src/utils/util.ts';
-import { at, quiet, tempDir } from '../../support/helpers.ts';
+import { at, quiet, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 const BASE = `
 [cluster]

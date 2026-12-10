@@ -14,13 +14,13 @@ import { join } from 'node:path';
 import type { ItemKind, ItemState } from '@agentlab/core/companion-model';
 import { writeFileAtomic } from '@agentlab/platform/files';
 import { config, log } from './host.ts';
-import { ITEM, IllegalStateError, STATES } from '../machine.ts';
+import { ITEM, IllegalStateError, STATES } from '@/features/tasks/machine.ts';
 import * as attachments from './attachments.ts';
 import { later } from './later.ts';
 import type { Item, ItemData, Task } from './shapes.ts';
 import { save } from './state.ts';
 
-export { ITEM, MOVES, STATES } from '../machine.ts';
+export { ITEM, MOVES, STATES } from '@/features/tasks/machine.ts';
 
 export const OPEN: readonly ItemState[] = ['received', 'awaiting_owner', 'approved'];
 export const NEVER_WENT: readonly ItemState[] = [

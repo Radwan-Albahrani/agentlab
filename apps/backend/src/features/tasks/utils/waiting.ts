@@ -1,6 +1,6 @@
 // Runs the waiting job, and carries over what the Python companion left waiting.
 import { handle } from '@agentlab/platform/queue';
-import { waitingId, waitingJob } from '../jobs.ts';
+import { waitingId, waitingJob } from '@/features/tasks/jobs.ts';
 import { followUp } from './follow-up.ts';
 import { cases, isOwner } from './host.ts';
 import * as machine from './lifecycle.ts';

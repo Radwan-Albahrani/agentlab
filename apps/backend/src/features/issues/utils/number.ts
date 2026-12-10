@@ -1,8 +1,8 @@
 // The next number of a board's issues (ENG-12), taken.
 import { and, eq } from 'drizzle-orm';
-import type { Ctx } from '../../../entry/docket/ctx.ts';
-import { boards } from '../../boards/index.ts';
-import { issueLinear, issues } from '../schema.ts';
+import type { Ctx } from '@/entry/docket/ctx.ts';
+import { boards } from '@/features/boards/index.ts';
+import { issueLinear, issues } from '@/features/issues/schema.ts';
 
 // One a synced issue already shows as its Linear key is skipped.
 export function takeNumber(ctx: Ctx, board: string): number {

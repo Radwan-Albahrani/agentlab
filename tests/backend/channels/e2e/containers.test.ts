@@ -19,8 +19,8 @@ import {
 } from '@agentlab/core/channels';
 import { openChannels } from '#backend/src/entry/channels/db.ts';
 import { Lifecycle } from '#backend/src/features/channels/machine.ts';
-import { reposOf } from '../../support/channels/db.ts';
-import { REPO as ROOT } from '../../../support/repo.ts';
+import { reposOf } from '#tests/backend/support/channels/db.ts';
+import { REPO as ROOT } from '#tests/support/repo.ts';
 import { SLACK_HOST, SLACK_PORT } from './fakes.ts';
 
 const RELEASE = process.env['AGENTLAB_CHANNELS_RELEASE'] ?? '';

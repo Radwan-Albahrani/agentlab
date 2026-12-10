@@ -9,7 +9,7 @@ import * as backup from '#agentctl/src/features/backups/utils/backup.ts';
 import * as channels from '#agentctl/src/features/stacks/utils/channels.ts';
 import * as config from '#agentctl/src/utils/config.ts';
 import * as queues from '#agentctl/src/features/stacks/utils/queues.ts';
-import { BASE, raw, tempDir } from '../../support/helpers.ts';
+import { BASE, raw, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 const socket = process.env['AGENTLAB_TEST_QUEUE'];
 const PING_ONLY = 'snapshot-test-ping-only';

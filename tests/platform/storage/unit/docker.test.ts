@@ -13,7 +13,7 @@ import {
   unusedImages,
   unusedVolumes,
   volumeBytes,
-} from '../../../../packages/platform/src/storage/docker.ts';
+} from '#packages/platform/src/storage/docker.ts';
 
 describe("Docker's share", () => {
   test("reads Docker's decimal sizes", () => {

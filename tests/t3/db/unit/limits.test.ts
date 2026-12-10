@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { fromError, fromRun, parse } from '../../../../packages/t3/src/db/limits.ts';
+import { fromError, fromRun, parse } from '#packages/t3/src/db/limits.ts';
 
 const utc = (y: number, mo: number, d: number, h: number, mi: number): number => Date.UTC(y, mo - 1, d, h, mi) / 1000;
 const NOW = utc(2026, 11, 16, 20, 0); // 23:00 in Riyadh (UTC+3)

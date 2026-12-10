@@ -1,6 +1,6 @@
 // The lines of a case's thread kept for the hub (state.writeLines, TasksService.lines): written as they change, and a
 // case's whole conversation removes the rows that are gone.
-import { fresh } from '../../support/companion/harness.ts';
+import { fresh } from '#tests/backend/support/companion/harness.ts';
 import { beforeEach, expect, test } from 'bun:test';
 import { LINE_FIELDS, fromColumns, type LineRow } from '@agentlab/platform/companion';
 import { eq } from 'drizzle-orm';

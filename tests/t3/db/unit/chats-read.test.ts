@@ -6,8 +6,8 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readKey, type Snapshot } from '@agentlab/core/bridge';
-import { epoch, readT3, stamp } from '../../../../packages/t3/src/db/index.ts';
-import { chatRecord, readChats, routing } from '../../../../packages/t3/src/db/snapshot.ts';
+import { epoch, readT3, stamp } from '#packages/t3/src/db/index.ts';
+import { chatRecord, readChats, routing } from '#packages/t3/src/db/snapshot.ts';
 
 const LEAD = 'mcp:lead';
 const QA = 'thread:provider:claudeAgent:native-thread:provider-thread%3Apending%253Aordinal%253A1%3Aadd228bb765d441b2';

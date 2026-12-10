@@ -4,7 +4,7 @@
 import { ModelsView, type ModelSettings } from '@agentlab/core/models';
 import { readJson, writeJsonAtomic } from '@agentlab/platform/files';
 import { Context, Effect, Layer } from 'effect';
-import { writeSetting } from '../agent-settings/index.ts';
+import { writeSetting } from '@/features/agent-settings/index.ts';
 import { readSettings, type SettingsFiles } from './utils/settings.ts';
 
 // The settings files (models: the feature's own; agent: the agent's settings.json) and ~/.config/agent/model-tiers.json

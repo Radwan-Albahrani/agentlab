@@ -1,10 +1,10 @@
 // An issue as people see it: its card on a board, and the issue whole with its comments, history, relations and links.
 import { RUNNING, actorKey } from '@agentlab/core/docket-model';
 import type { Issue, IssueCard } from '@agentlab/core/docket';
-import type { Ctx } from '../../../entry/docket/ctx.ts';
-import { ownerOf, type BoardRow, type PersonWho, type StatusOf } from '../../boards/index.ts';
-import type { RunRow } from '../../runs/index.ts';
-import type { IssueRow, LinkRow } from '../types.ts';
+import type { Ctx } from '@/entry/docket/ctx.ts';
+import { ownerOf, type BoardRow, type PersonWho, type StatusOf } from '@/features/boards/index.ts';
+import type { RunRow } from '@/features/runs/index.ts';
+import type { IssueRow, LinkRow } from '@/features/issues/types.ts';
 import { actorName, historyOf } from './history.ts';
 import { identifier } from './identifier.ts';
 import { duplicatesOf, issueFor, linksOf, refView, relationsOf } from './issues.ts';

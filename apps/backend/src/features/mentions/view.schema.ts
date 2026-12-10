@@ -1,7 +1,7 @@
 // A companion asked by @mention, running on the writer's own agent.
 import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
-import { comments } from '../comments/index.ts';
-import { issues } from '../issues/index.ts';
+import { comments } from '@/features/comments/index.ts';
+import { issues } from '@/features/issues/index.ts';
 
 export const mentionRuns = sqliteTable(
   'mention_runs',

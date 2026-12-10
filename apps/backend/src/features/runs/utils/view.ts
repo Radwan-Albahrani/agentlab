@@ -2,7 +2,7 @@
 // writes a stage: an open stop is "stopping" here, an open resume is "queued", an answer sent is no longer asked, and a
 // call that did not get through is told (the agent is waited for, the stop is stuck, the answer is asked again).
 import { RUNNING } from '@agentlab/core/docket-model';
-import type { RequestRow } from '../view.repository.ts';
+import type { RequestRow } from '@/features/runs/view.repository.ts';
 import type { RunRow } from './rows.ts';
 
 export const STOP_ASK_TEXT = 'It was taken off the agent while it works on it. Stop the run?';

@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as template from '#agentctl/src/features/companions/utils/template.ts';
 import * as util from '#agentctl/src/utils/util.ts';
-import { tempDir } from '../../support/helpers.ts';
+import { tempDir } from '#tests/agentctl/support/helpers.ts';
 
 let dir = '';
 let done: () => void = () => undefined;

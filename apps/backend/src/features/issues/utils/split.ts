@@ -4,10 +4,10 @@
 import { and, eq } from 'drizzle-orm';
 import type { z } from 'zod';
 import type { toDocket } from '@agentlab/core/docket-link';
-import { DocketError, type Ctx } from '../../../entry/docket/ctx.ts';
-import { newId } from '../../../utils/ids.ts';
-import { ownerOf } from '../../boards/index.ts';
-import { issues, relations } from '../schema.ts';
+import { DocketError, type Ctx } from '@/entry/docket/ctx.ts';
+import { newId } from '@/utils/ids.ts';
+import { ownerOf } from '@/features/boards/index.ts';
+import { issues, relations } from '@/features/issues/schema.ts';
 import { log } from './history.ts';
 import { identifier } from './identifier.ts';
 import { createIssue } from './issues.ts';

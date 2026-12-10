@@ -2,9 +2,9 @@
 import type { Counts } from '@agentlab/platform/companion';
 import { plural } from '@agentlab/platform/utils/text';
 import { say } from '@agentlab/platform/chat/when';
-import { chat } from '../../channels/index.ts';
+import { chat } from '@/features/channels/index.ts';
 import type { Asker, ReviewBatch, ReviewEntry } from './shapes.ts';
-import { REVIEW } from '../review.machine.ts';
+import { REVIEW } from '@/features/reviews/review.machine.ts';
 import { askerName, askers, batch, run, stackLine, stacksNow, VERDICTS, verdictOf, type Verdict } from './batch.ts';
 import { config, save, state } from './host.ts';
 import { jobState } from './queue.ts';

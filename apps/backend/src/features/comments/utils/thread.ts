@@ -1,11 +1,11 @@
 // Writing a comment into an issue's threads (one level of replies, like Linear's) and telling the issue's followers.
 import { handlesIn } from '@agentlab/core/docket-model';
-import { DocketError, type Ctx } from '../../../entry/docket/ctx.ts';
-import { newId } from '../../../utils/ids.ts';
-import { canRead, type BoardRow } from '../../boards/index.ts';
-import { log, subscribe, type IssueRow } from '../../issues/index.ts';
-import type { CommentRow } from '../repository.ts';
-import type { CommentAuthor } from '../schema.ts';
+import { DocketError, type Ctx } from '@/entry/docket/ctx.ts';
+import { newId } from '@/utils/ids.ts';
+import { canRead, type BoardRow } from '@/features/boards/index.ts';
+import { log, subscribe, type IssueRow } from '@/features/issues/index.ts';
+import type { CommentRow } from '@/features/comments/repository.ts';
+import type { CommentAuthor } from '@/features/comments/schema.ts';
 
 export function authorKey(author: CommentAuthor): string {
   if (author.kind === 'linear') return `linear:${author.id}`;

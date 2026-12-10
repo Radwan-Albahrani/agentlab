@@ -11,7 +11,7 @@ import * as install from '#agentctl/src/features/setup/utils/install.ts';
 import * as render from '#agentctl/src/features/stacks/utils/render.ts';
 import * as tomledit from '#agentctl/src/utils/tomledit.ts';
 import * as wslhost from '#agentctl/src/features/safeguards/utils/wslhost.ts';
-import { at, BASE, EXAMPLE, ONE, PUBLIC, problems, quiet, REPO, resolve } from '../../support/helpers.ts';
+import { at, BASE, EXAMPLE, ONE, PUBLIC, problems, quiet, REPO, resolve } from '#tests/agentctl/support/helpers.ts';
 
 beforeAll(() => {
   spyOn(wslhost, 'isWsl').mockReturnValue(false);

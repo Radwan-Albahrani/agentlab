@@ -3,7 +3,7 @@
 // prompt or a chat's contents.
 import { Effect, Option } from 'effect';
 import { EvlogLogger, set as setField } from 'evlog/effect';
-import type { DocketError } from '../errors.ts';
+import type { DocketError } from '@/features/runs/errors.ts';
 
 export interface DocketFields {
   run: { id: string; attempt?: number };

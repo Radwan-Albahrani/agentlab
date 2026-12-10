@@ -5,7 +5,7 @@ import type { ChannelSetting } from '@agentlab/core/channels';
 import type { ChatApp } from '@agentlab/core/chat-apps';
 import { companions, type ClusterJson } from '@agentlab/platform/cluster';
 import type { Logger } from '@agentlab/platform/log';
-import type { LegacySetting, RoutingRulesApi } from '../routing-rules/index.ts';
+import type { LegacySetting, RoutingRulesApi } from '@/features/routing-rules/index.ts';
 import { NO_SERVICE, type ChannelsApi } from './client.ts';
 import { chosenIn, ownerOfChannels } from './utils/settings.ts';
 

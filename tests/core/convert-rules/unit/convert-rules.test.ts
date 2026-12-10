@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import { gigabytes } from '../../../../packages/core/src/size-rules.ts';
-import { convertWords, type ConvertHints } from '../../../../packages/core/src/convert-rules.ts';
+import { gigabytes } from '#packages/core/src/size-rules.ts';
+import { convertWords, type ConvertHints } from '#packages/core/src/convert-rules.ts';
 
 const GB = 2 ** 30;
 const hints: ConvertHints = { interrupted: 'resume it', paused: ' · retry', blocked: ' · install it' };

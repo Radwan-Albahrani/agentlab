@@ -1,7 +1,7 @@
 // The tunnel feature: a quick tunnel to the server (its program fetched when missing), and the end-to-end check of the
 // address the agent will use.
 import { Context, Data, Effect, Layer } from 'effect';
-import type { Config } from '../../utils/config.ts';
+import type { Config } from '@/utils/config.ts';
 import { checkAddress, type Checked } from './utils/check.ts';
 import { ensureCloudflared } from './utils/cloudflared.ts';
 import { openQuick } from './utils/quick.ts';

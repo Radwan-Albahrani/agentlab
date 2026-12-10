@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import type { Board as DocketBoard } from '@agentlab/core/docket';
-import { Editor, type Upload } from '../../../../apps/web/src/features/docket/components/Editor';
+import { Editor, type Upload } from '@/features/docket/components/Editor';
 
 // The editor's files: picked, pasted or dropped, each holds its place in the text while it uploads, with its progress
 // shown, and its Markdown takes the place once it is in; a refused one says why and leaves the text as it was.

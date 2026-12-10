@@ -15,7 +15,14 @@ import {
   type Ref,
 } from 'react';
 import type { Board as DocketBoard } from '@agentlab/core/docket';
-import { insertMention, matchMentions, mentionables, mentionQuery, UPLOAD_ACCEPT, UPLOAD_MAX } from '../utils/docket';
+import {
+  insertMention,
+  matchMentions,
+  mentionables,
+  mentionQuery,
+  UPLOAD_ACCEPT,
+  UPLOAD_MAX,
+} from '@/features/docket/utils/docket';
 import {
   code,
   continueList,
@@ -30,9 +37,9 @@ import {
   uploadMark,
   wrap,
   type Edit,
-} from '../utils/editing';
+} from '@/features/docket/utils/editing';
 import { AgentMark, PersonMark } from '@agentlab/ui';
-import { Markdown } from '../../../shared/components/Markdown';
+import { Markdown } from '@/shared/components/Markdown';
 
 // Markdown written in a plain text area, Linear's way, for an issue's description and its comments.
 

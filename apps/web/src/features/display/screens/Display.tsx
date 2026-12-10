@@ -1,7 +1,7 @@
-import { useDisplay } from '../../../shared/api/queries';
+import { useDisplay } from '@/shared/api/queries';
 import type { DisplayMode } from '@agentlab/core/hub-system';
 import { EmptyState, Group, Icon, Row, SkeletonRows, Status, SwitchRow, ChipMenu, Screen } from '@agentlab/ui';
-import { useAct } from '../../../shared/hooks/act';
+import { useAct } from '@/shared/hooks/act';
 
 const back = { label: 'System', to: '/system' };
 

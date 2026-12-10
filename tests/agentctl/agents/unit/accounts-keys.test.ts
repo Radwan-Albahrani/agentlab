@@ -21,7 +21,7 @@ import * as hostagent from '#agentctl/src/features/host-agent/utils/hostagent.ts
 import * as render from '#agentctl/src/features/stacks/utils/render.ts';
 import * as template from '#agentctl/src/features/companions/utils/template.ts';
 import { Plan } from '#agentctl/src/utils/util.ts';
-import { BASE, quiet, REPO as REPO_ROOT, resolve, tempDir } from '../../support/helpers.ts';
+import { BASE, quiet, REPO as REPO_ROOT, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 let tmp: string;
 let done: () => void;

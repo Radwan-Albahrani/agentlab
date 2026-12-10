@@ -1,4 +1,4 @@
-import { OWNER, bot, click, fresh, setSettings } from '../../support/companion/harness.ts';
+import { OWNER, bot, click, fresh, setSettings } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -10,7 +10,7 @@ import * as publish from '#backend/src/entry/companion/publish.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { gate } from '#backend/src/features/outbox/index.ts';
 import { keyOf, ledger, schema, settled, type Json } from '#backend/src/features/tasks/index.ts';
-import { agentSends, errand, receipts, toAlex } from '../../support/companion/helpers-decisions.ts';
+import { agentSends, errand, receipts, toAlex } from '#tests/backend/support/companion/helpers-decisions.ts';
 
 const decisionsTable = schema.decisions;
 

@@ -1,9 +1,9 @@
 // Agent readiness: each container's own health check, not just "running"; and the checks doctor reports (Checks).
-import type { AgentCfg, Cluster } from '../../../utils/config.ts';
+import type { AgentCfg, Cluster } from '@/utils/config.ts';
 import * as deploy from './deploy.ts';
 import * as render from './render.ts';
-import { progress } from '../../../utils/steps.ts';
-import { clock, Failed, isObject, run, say, str, type Sleep } from '../../../utils/util.ts';
+import { progress } from '@/utils/steps.ts';
+import { clock, Failed, isObject, run, say, str, type Sleep } from '@/utils/util.ts';
 
 export const READY_S = 20 * 60;
 export const MISSING_GRACE_S = 120; // a Coolify rollout removes the old container before it creates the new one

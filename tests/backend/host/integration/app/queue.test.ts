@@ -10,7 +10,7 @@ import { enqueueOf, newId, type Queues } from '#backend/src/features/jobs/host/u
 import { listSchedules, runNow, syncSchedules } from '#backend/src/features/jobs/host/utils/schedules.ts';
 import { handlers } from '#backend/src/features/jobs/host/utils/worker.ts';
 import { watchRuntime } from '#backend/src/host/layers.ts';
-import { fakeHost, type Fake } from '../../../support/host/helpers.ts';
+import { fakeHost, type Fake } from '#tests/backend/support/host/helpers.ts';
 
 const socket = process.env['AGENTLAB_TEST_QUEUE'];
 const open: (Queue | Worker)[] = [];

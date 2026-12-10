@@ -1,4 +1,4 @@
-import { FAILED, go, openT3, WAIT_MS } from '../../../../../apps/web/src/shared/api/t3';
+import { FAILED, go, openT3, WAIT_MS } from '@/shared/api/t3';
 
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148';
 const CHAT = 't3code://threads/env-sara/chat-1';

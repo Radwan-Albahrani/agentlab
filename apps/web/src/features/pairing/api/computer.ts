@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
-import { get } from '../../../shared/api/client';
-import { every } from '../../../shared/api/live';
+import { get } from '@/shared/api/client';
+import { every } from '@/shared/api/live';
 import type { ComputerPage } from '@agentlab/core/hub-computer';
 
 /** The agent's computer: its pairing code while the command waits to be run, its connector once it has. Looked at often

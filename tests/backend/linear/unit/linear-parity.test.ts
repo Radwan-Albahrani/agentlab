@@ -23,7 +23,7 @@ import { REPAIR_VERSION } from '#backend/src/features/linear/repository.ts';
 import { pull, repair } from '#backend/src/features/linear/utils/pull.ts';
 import { push } from '#backend/src/features/linear/utils/push.ts';
 import { setKey, setSettings } from '#backend/src/features/linear/utils/settings.ts';
-import { OMAR, SARA, person } from '../../support/docket/helpers.ts';
+import { OMAR, SARA, person } from '#tests/backend/support/docket/helpers.ts';
 import {
   JORDAN,
   ME,
@@ -33,7 +33,7 @@ import {
   connected,
   findLinear,
   setup,
-} from '../../support/docket/linear-fake.ts';
+} from '#tests/backend/support/docket/linear-fake.ts';
 
 // A board synced with Linear whose statuses are still Docket's own (as the live board's were).
 async function plain() {

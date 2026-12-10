@@ -15,7 +15,7 @@ import * as status from '#agentctl/src/commands/status.ts';
 import * as util from '#agentctl/src/utils/util.ts';
 import { FAILED, Needs, NEEDS, Plan } from '#agentctl/src/utils/util.ts';
 import * as wslhost from '#agentctl/src/features/safeguards/utils/wslhost.ts';
-import { BASE, quiet, resolve, tempDir } from '../../support/helpers.ts';
+import { BASE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 let tmp: string;
 let done: () => void;

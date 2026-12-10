@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AppTile } from '../../../shared/components/AppTile';
+import { AppTile } from '@/shared/components/AppTile';
 import {
   Button,
   ChipGroup,
@@ -31,7 +31,7 @@ import {
   TitleField,
   say,
 } from '@agentlab/ui';
-import { DecisionCard, type DecisionCardProps } from '../../../shared/components/DecisionCard';
+import { DecisionCard, type DecisionCardProps } from '@/shared/components/DecisionCard';
 import {
   COLOR_ROLES,
   MotionSpecimen,
@@ -43,7 +43,7 @@ import {
   TypeSpecimen,
   Wide,
 } from '@agentlab/ui/gallery';
-import { useShell } from '../../../shared/hooks/shell';
+import { useShell } from '@/shared/hooks/shell';
 
 const OUT =
   'Hi Sara — the release moved to Thursday. Staging is green; I will post the notes in #releases once it ships.';

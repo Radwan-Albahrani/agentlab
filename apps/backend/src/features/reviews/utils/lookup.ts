@@ -1,7 +1,7 @@
 // What the review code asks of GitHub and of the companion's tasks before it acts: the App's client, the newest review of a
 // pull request and its head commit now.
-import { GitHubError, type GitHub } from '../../github/index.ts';
-import type { Task } from '../../tasks/index.ts';
+import { GitHubError, type GitHub } from '@/features/github/index.ts';
+import type { Task } from '@/features/tasks/index.ts';
 import { github, reviewOf, state } from './host.ts';
 import * as pulls from './pulls.ts';
 

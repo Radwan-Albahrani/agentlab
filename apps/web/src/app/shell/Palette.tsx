@@ -1,7 +1,7 @@
 import { useDeferredValue, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { useRestart, useSearch, type Decisions } from '../../shared/api/actions';
-import { useNav, useOverview } from '../../shared/api/queries';
+import { useRestart, useSearch, type Decisions } from '@/shared/api/actions';
+import { useNav, useOverview } from '@/shared/api/queries';
 import { useScheme } from '@agentlab/ui/mode';
 import {
   ConfirmDialog,
@@ -14,7 +14,7 @@ import {
   say,
   sayError,
 } from '@agentlab/ui';
-import { agentContainer, inHub, MACHINE, PLACES } from '../../shared/utils/places';
+import { agentContainer, inHub, MACHINE, PLACES } from '@/shared/utils/places';
 
 /**
  * The palette: find anything and act on it. Places, then what waits on you (send or decline it from here), agents to

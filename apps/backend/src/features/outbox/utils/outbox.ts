@@ -24,10 +24,10 @@ import { basename, join } from 'node:path';
 import { handle } from '@agentlab/platform/queue';
 import { isRecord, pyStr as str } from '@agentlab/platform/utils/json';
 import type { Job } from 'bullmq';
-import { useService } from '../../../companion/runtime.ts';
-import { cases } from '../../cases/index.ts';
-import { chat } from '../../channels/index.ts';
-import { reviewing as reviews } from '../../reviews/index.ts';
+import { useService } from '@/companion/runtime.ts';
+import { cases } from '@/features/cases/index.ts';
+import { chat } from '@/features/channels/index.ts';
+import { reviewing as reviews } from '@/features/reviews/index.ts';
 import {
   attachments,
   jobs,
@@ -39,9 +39,9 @@ import {
   type ItemData,
   type Json,
   type Task,
-} from '../../tasks/index.ts';
-import { OUTBOX_QUEUE, deliverId, deliverJob, type DeliverData } from '../jobs.ts';
-import { OutboxService } from '../service.ts';
+} from '@/features/tasks/index.ts';
+import { OUTBOX_QUEUE, deliverId, deliverJob, type DeliverData } from '@/features/outbox/jobs.ts';
+import { OutboxService } from '@/features/outbox/service.ts';
 import * as gate from './gate.ts';
 import { config, errands, log, owner, polls, posts } from './host.ts';
 

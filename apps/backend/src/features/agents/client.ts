@@ -7,7 +7,7 @@ import { accounts, KEY_HEADER, type Summary } from '@agentlab/core/accounts';
 import { jobs, type JobState, type JobView } from '@agentlab/core/jobs';
 import { watchOwner } from '@agentlab/core/watch';
 import { runtime, type Activity, type WatchAsk, type Watched } from '@agentlab/core/runtime';
-import { Refusal } from '../../utils/answer.ts';
+import { Refusal } from '@/utils/answer.ts';
 
 export const SUMMARY_FRESH = 15_000; // ms
 export const SUMMARY_KEEP = 600_000; // ms

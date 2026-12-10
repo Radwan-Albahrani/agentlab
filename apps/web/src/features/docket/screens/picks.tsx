@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useDocketAct, useDocketBoard } from '../api/docket';
+import { useDocketAct, useDocketBoard } from '@/features/docket/api/docket';
 import type {
   Actor as DocketActor,
   Board as DocketBoard,
@@ -20,9 +20,9 @@ import {
   stopsRuns,
   ymd,
   type BulkValues,
-} from '../utils/docket';
-import { dayMonth, plural } from '../../../shared/utils/format';
-import { useFeedback } from '../../../shared/hooks/feedback';
+} from '@/features/docket/utils/docket';
+import { dayMonth, plural } from '@/shared/utils/format';
+import { useFeedback } from '@/shared/hooks/feedback';
 import {
   useNow,
   AgentMark,
@@ -35,7 +35,7 @@ import {
   Icon,
   Row,
 } from '@agentlab/ui';
-import { LabelDot, PriorityIcon, StatusMark } from '../components/IssueMarks';
+import { LabelDot, PriorityIcon, StatusMark } from '@/features/docket/components/IssueMarks';
 // Docket's property sheets over one issue or the picked ones: what they share is ticked. The keys S, P, A, L,
 // Shift+P and Shift+E open them on a desktop; a row's menu or the selection bar on a phone.
 

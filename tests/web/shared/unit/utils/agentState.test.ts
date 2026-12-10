@@ -1,13 +1,6 @@
 import type { NowAgent } from '@agentlab/core/hub';
-import {
-  agentState,
-  chatsLine,
-  chatSince,
-  chatTitle,
-  pageOf,
-  stateLink,
-} from '../../../../../apps/web/src/shared/utils/agentState';
-import { timeOfDay } from '../../../../../apps/web/src/shared/utils/format';
+import { agentState, chatsLine, chatSince, chatTitle, pageOf, stateLink } from '@/shared/utils/agentState';
+import { timeOfDay } from '@/shared/utils/format';
 
 const idle: NowAgent = {
   name: 'demo',

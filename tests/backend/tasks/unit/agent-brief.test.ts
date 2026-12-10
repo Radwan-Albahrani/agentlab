@@ -1,10 +1,18 @@
 // What the agent is told when a task starts (prompts.ts), and what the owner's toggles on the hub change in it.
-import { bot, fresh, IDLE_RECORD, setFeatures, setSettings, slack, t3Quiet } from '../../support/companion/harness.ts';
+import {
+  bot,
+  fresh,
+  IDLE_RECORD,
+  setFeatures,
+  setSettings,
+  slack,
+  t3Quiet,
+} from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { useSlack } from '#backend/src/features/channels/index.ts';
 import { bridgeClient as t3, projects } from '#backend/src/features/chats/index.ts';
 import { tasking as tasks } from '#backend/src/features/tasks/index.ts';
-import { aTask } from '../../support/companion/helpers-tasks.ts';
+import { aTask } from '#tests/backend/support/companion/helpers-tasks.ts';
 
 beforeEach(async () => {
   await fresh();

@@ -1,9 +1,9 @@
 import { useState } from 'react';
-import { useCompanionTasks } from '../../../shared/api/queries';
-import { useOpenT3 } from '../../../shared/api/t3';
+import { useCompanionTasks } from '@/shared/api/queries';
+import { useOpenT3 } from '@/shared/api/t3';
 import type { Channel, Companion, Poll, Task, TaskKindFilter, TaskOutcome } from '@agentlab/core/hub-companions';
 import type { Event } from '@agentlab/core/hub-parts';
-import { lastMove, taskStep } from '../../../shared/utils/agentState';
+import { lastMove, taskStep } from '@/shared/utils/agentState';
 import {
   askers,
   chatApp,
@@ -20,18 +20,9 @@ import {
   taskWho,
   WAITING,
   type SentTo,
-} from '../../../shared/utils/companion';
-import {
-  ago,
-  capitalize,
-  dayLabel,
-  fromLocalInput,
-  pct,
-  plural,
-  timeOfDay,
-  toLocalInput,
-} from '../../../shared/utils/format';
-import { linksIn, tidy, unlinked } from '../../../shared/utils/markdown';
+} from '@/shared/utils/companion';
+import { ago, capitalize, dayLabel, fromLocalInput, pct, plural, timeOfDay, toLocalInput } from '@/shared/utils/format';
+import { linksIn, tidy, unlinked } from '@/shared/utils/markdown';
 import {
   useNow,
   BodyField,
@@ -60,10 +51,10 @@ import {
   Status,
   SwitchRow,
 } from '@agentlab/ui';
-import { Markdown } from '../../../shared/components/Markdown';
-import { useAct } from '../../../shared/hooks/act';
+import { Markdown } from '@/shared/components/Markdown';
+import { useAct } from '@/shared/hooks/act';
 import { Decide } from './decide';
-import { EventGroup } from '../../../shared/components/events';
+import { EventGroup } from '@/shared/components/events';
 
 const KIND_ICON: Record<string, string> = { errand: 'send', task: 'chat', review: 'branch' };
 

@@ -2,8 +2,8 @@
 // and a rule to save checked the same way.
 import * as policy from '@agentlab/core/policy';
 import { randomBytes } from 'node:crypto';
-import { text } from '../../../utils/shapes.ts';
-import type { Json, RuleRow } from '../repository.ts';
+import { text } from '@/utils/shapes.ts';
+import type { Json, RuleRow } from '@/features/routing-rules/repository.ts';
 
 export interface Broken {
   id: string;

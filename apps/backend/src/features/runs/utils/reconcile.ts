@@ -6,17 +6,17 @@
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect } from 'effect';
-import { CONTINUES, haltOf, needsOk, stageOf, stuckOf, type PipelineEvent } from '../machine.ts';
+import { CONTINUES, haltOf, needsOk, stageOf, stuckOf, type PipelineEvent } from '@/features/runs/machine.ts';
 import { coveredBy, readPlan, readReview, readWork } from './handoff.ts';
-import { follow, observed, restoreTurn, saveTurn } from '../turn.machine.ts';
+import { follow, observed, restoreTurn, saveTurn } from '@/features/runs/turn.machine.ts';
 import { repoFolder } from '@agentlab/core/docket-repo';
 import { HALT_CHECK_MS, type RunWait, type Stage } from '@agentlab/core/docket-model';
 import { ladderLine } from '@agentlab/platform/review/triage';
-import { RunsRepository } from '../repository.ts';
+import { RunsRepository } from '@/features/runs/repository.ts';
 import { readJsonLoose } from '@agentlab/platform/files';
 import { isRecord } from '@agentlab/platform/utils/json';
-import { seen } from '../../../utils/chat-runs.ts';
-import { handoverOver, ReviewsService } from '../../reviews/index.ts';
+import { seen } from '@/utils/chat-runs.ts';
+import { handoverOver, ReviewsService } from '@/features/reviews/index.ts';
 import {
   chatOf,
   folder,
@@ -31,13 +31,13 @@ import {
   type PipelineDeps,
   type Report,
 } from './pipeline.ts';
-import { pick } from '../../workspace/index.ts';
+import { pick } from '@/features/workspace/index.ts';
 import { chatsOf } from './effects.ts';
-import type { GitHubFailed, T3Unreachable } from '../errors.ts';
+import type { GitHubFailed, T3Unreachable } from '@/features/runs/errors.ts';
 import { handled, set } from './log.ts';
 import { fail } from './owner-events.ts';
 import { earlier } from './resume.ts';
-import { Deps, locked, nowS, prState, T3, type Services } from '../layer.ts';
+import { Deps, locked, nowS, prState, T3, type Services } from '@/features/runs/layer.ts';
 import { apply, load, note, patch } from './moves.ts';
 
 export const HELD_LOOK_MS = 60_000; // a held run looks for its chat running again this often (a cheap read)

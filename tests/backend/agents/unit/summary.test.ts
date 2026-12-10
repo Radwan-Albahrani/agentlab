@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { memory, resources } from '#backend/src/features/agents/utils/summary.ts';
-import { testCtx } from '../../../support/accounts/agent.ts';
+import { testCtx } from '#tests/support/accounts/agent.ts';
 
 const GB = 2 ** 30;
 

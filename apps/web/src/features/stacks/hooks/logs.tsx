@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import { usePost } from '../../../shared/api/actions';
-import { useLogsTail } from '../../../shared/api/queries';
-import { ago, containerLabel } from '../../../shared/utils/format';
+import { usePost } from '@/shared/api/actions';
+import { useLogsTail } from '@/shared/api/queries';
+import { ago, containerLabel } from '@/shared/utils/format';
 import { OutputSheet } from '@agentlab/ui';
 
 // A container's last 400 lines, asked of the host's watcher, in a sheet any screen can open.

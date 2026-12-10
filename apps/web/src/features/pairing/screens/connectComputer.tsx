@@ -18,9 +18,9 @@ import {
   Stack,
   useNow,
 } from '@agentlab/ui';
-import { copyText, useAct } from '../../../shared/hooks/act';
-import { ago } from '../../../shared/utils/format';
-import { useComputer } from '../api/computer';
+import { copyText, useAct } from '@/shared/hooks/act';
+import { ago } from '@/shared/utils/format';
+import { useComputer } from '@/features/pairing/api/computer';
 
 // How a person lets their agent use their own computer: one command, run once, on that computer. It pairs with the hub
 // (the code in it is good once), fetches its tunnel and keeps itself connected, so there is nothing to answer and nothing

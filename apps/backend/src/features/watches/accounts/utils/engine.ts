@@ -20,25 +20,25 @@ import { readJsonLoose } from '@agentlab/platform/files';
 import { refuse } from '@agentlab/platform/rpc/fastify';
 import { buttonOf } from '@agentlab/platform/auth/approval';
 import { prRef, prUrl as prLink } from '@agentlab/core/pull-rules';
-import { connectors } from '../../../connectors/index.ts';
-import type { Ctx } from '../../../../entry/accounts/ctx.ts';
-import { handovers, watchChecks, watchClaims, watches, watchHits } from '../../../../accounts/db/index.ts';
-import type { Chats } from '../../../chats/index.ts';
-import { pulls, records, viewed } from '../../../github/index.ts';
-import { handoverOver, moveHandover } from '../../../reviews/index.ts';
-import type { Workspace } from '../../../workspace/index.ts';
-import { going, pause } from '../../../../utils/stopping.ts';
+import { connectors } from '@/features/connectors/index.ts';
+import type { Ctx } from '@/entry/accounts/ctx.ts';
+import { handovers, watchChecks, watchClaims, watches, watchHits } from '@/accounts/db/index.ts';
+import type { Chats } from '@/features/chats/index.ts';
+import { pulls, records, viewed } from '@/features/github/index.ts';
+import { handoverOver, moveHandover } from '@/features/reviews/index.ts';
+import type { Workspace } from '@/features/workspace/index.ts';
+import { going, pause } from '@/utils/stopping.ts';
 import { approvalRefused, CHANGED, signedApproval } from './approval.ts';
 import { checkEveryMs } from './cadence.ts';
 import { APPROVAL_REQUIRED, checksRoot, type Pending, type WatchChats } from './chats.ts';
-import { claimChecked, freshClaim } from '../claim.machine.ts';
+import { claimChecked, freshClaim } from '@/features/watches/accounts/claim.machine.ts';
 import { brokeBy, verdictOf } from './claims.ts';
 import { isReadTool, McpError, readTools, specOf, trustOf, type Mcp, type Tool } from './mcp-pool.ts';
 import { onlyProduction, skippedWords } from './production.ts';
 import * as prompts from './prompts.ts';
 import { prDiff, prInfo, releaseSeen, SignalRefused, type Gh, type PrInfo } from './release.ts';
-import type { Adopted } from '../fix.machine.ts';
-import { signinUsable, type SigninState } from '../signin.machine.ts';
+import type { Adopted } from '@/features/watches/accounts/fix.machine.ts';
+import { signinUsable, type SigninState } from '@/features/watches/accounts/signin.machine.ts';
 import {
   AdoptReview,
   checkSchema,
@@ -54,7 +54,7 @@ import {
   type RepoConfig,
 } from './spec.ts';
 import * as store from './store.ts';
-import { freshWatch, MAX_HOURS, watchOver, type WatchState } from '../watch.machine.ts';
+import { freshWatch, MAX_HOURS, watchOver, type WatchState } from '@/features/watches/accounts/watch.machine.ts';
 import { errorText } from '@agentlab/platform/utils/text';
 
 export const WATCH = 'watch';

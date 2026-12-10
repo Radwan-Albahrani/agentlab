@@ -2,8 +2,8 @@
 // on: the chat start or message lands, the call fails. The run never starts another chat or sends a message twice.
 // (After the review's OK nothing more goes to T3: the merge is GitHub's.)
 import { afterAll, afterEach, beforeAll, describe, test } from 'bun:test';
-import { closeAll, expectClean, STEPS, whole } from '../../../support/accounts/e2e.ts';
-import { loudLog, quietLog } from '../../../support/accounts/world.ts';
+import { closeAll, expectClean, STEPS, whole } from '#tests/support/accounts/e2e.ts';
+import { loudLog, quietLog } from '#tests/support/accounts/world.ts';
 
 beforeAll(quietLog);
 afterAll(loudLog);

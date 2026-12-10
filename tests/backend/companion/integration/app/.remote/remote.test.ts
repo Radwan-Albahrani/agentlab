@@ -4,7 +4,7 @@
 // same transport is tested end to end in tests/channels/channels/unit/remote.test.ts.
 //   bun test --isolate ./tests/companion/app/integration/.remote
 import './channels.ts';
-import '../../../../support/companion/env.ts';
+import '#tests/backend/support/companion/env.ts';
 import { afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import type { Message } from '@agentlab/platform/chat';
 import type { ChannelLink, RemoteTransport } from '@agentlab/platform/chat/remote';

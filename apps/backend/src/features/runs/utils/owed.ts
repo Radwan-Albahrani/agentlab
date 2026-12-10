@@ -1,7 +1,7 @@
 // What a Docket run owes, as runs.db keeps it in its effects outbox: the run machine's effects, and its reports to the
 // Docket service. Its lane says who does it, each lane in order: T3 (chats), GitHub and the service (the link).
 import type { z } from 'zod';
-import type { Effect } from '../machine.ts';
+import type { Effect } from '@/features/runs/machine.ts';
 import type { toDocket } from '@agentlab/core/docket-link';
 
 export const EFFECT_LANES = ['t3', 'gh', 'link'] as const;

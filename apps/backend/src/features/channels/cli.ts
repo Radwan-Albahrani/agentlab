@@ -2,7 +2,7 @@
 // agent's companions listen on each. Like `companion`, every change is a request file the host's watcher acts on.
 import { adapter, CHAT_APPS, isChatApp } from '@agentlab/core/chat-apps';
 import { newRequestId, type ChannelRequest } from '@agentlab/platform/requests';
-import type { Deps } from '../companions/index.ts';
+import type { Deps } from '@/features/companions/index.ts';
 import { attachFlags, channelId, companionName, fail, USAGE } from './utils/command.ts';
 import { APIS, check, type Apis } from './utils/tokens.ts';
 

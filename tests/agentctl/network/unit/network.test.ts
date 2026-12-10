@@ -15,8 +15,8 @@ import * as render from '#agentctl/src/features/stacks/utils/render.ts';
 import * as setup from '#agentctl/src/commands/setup.ts';
 import * as util from '#agentctl/src/utils/util.ts';
 import { OUT, Plan } from '#agentctl/src/utils/util.ts';
-import { FakeCloudflare } from '../../support/fake-cloudflare.ts';
-import { at, BASE, problems, PUBLIC, quiet, resolve, tempDir } from '../../support/helpers.ts';
+import { FakeCloudflare } from '#tests/agentctl/support/fake-cloudflare.ts';
+import { at, BASE, problems, PUBLIC, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 type Json = Record<string, unknown>;
 

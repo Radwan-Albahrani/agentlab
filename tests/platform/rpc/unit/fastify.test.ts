@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import Fastify from 'fastify';
 import { bridge, KEY_HEADER } from '@agentlab/core/bridge';
-import { refuse, serve, useContracts } from '../../../../packages/platform/src/rpc/fastify.ts';
+import { refuse, serve, useContracts } from '#packages/platform/src/rpc/fastify.ts';
 import { CallError, client } from '@agentlab/core/rpc';
 
 const app = Fastify();

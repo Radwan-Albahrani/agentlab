@@ -13,7 +13,7 @@ import * as render from '#agentctl/src/features/stacks/utils/render.ts';
 import * as rollout from '#agentctl/src/features/updates/utils/rollout.ts';
 import * as util from '#agentctl/src/utils/util.ts';
 import { Plan } from '#agentctl/src/utils/util.ts';
-import { BASE, quiet, resolve, tempDir } from '../../support/helpers.ts';
+import { BASE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 let dir = '';
 let done: () => void = () => undefined;

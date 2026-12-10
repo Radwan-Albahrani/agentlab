@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { deal, key, timings } from '../../../../scripts/ci/e2e-shard.ts';
+import { deal, key, timings } from '#scripts/ci/e2e-shard.ts';
 
 const line = (project: string, at: number, title: string) => `[${project}] › app.spec.ts:${at}:1 › ${title}`;
 

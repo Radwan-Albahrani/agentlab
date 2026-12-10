@@ -12,7 +12,7 @@ import { openDb } from '#backend/src/entry/docket/db.ts';
 import { comment } from '#backend/src/features/comments/index.ts';
 import { createIssue, issueLinear, saveLink } from '#backend/src/features/issues/index.ts';
 import { MIGRATIONS } from '#backend/src/utils/database.ts';
-import { OMAR, oldBoard, person, teamBoard, world } from '../../../support/docket/helpers.ts';
+import { OMAR, oldBoard, person, teamBoard, world } from '#tests/backend/support/docket/helpers.ts';
 
 const dirs: string[] = [];
 afterAll(() => {

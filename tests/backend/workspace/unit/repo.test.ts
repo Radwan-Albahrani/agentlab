@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test
 import type { WorkspaceRepo } from '@agentlab/core/docket-repo';
 import type { Dispatch } from '#backend/src/features/runs/utils/pipeline.ts';
 import { startRun } from '#backend/src/features/runs/utils/owner-events.ts';
-import { dispatch, loudLog, PLAN, quietLog, World } from '../../../support/accounts/world.ts';
+import { dispatch, loudLog, PLAN, quietLog, World } from '#tests/support/accounts/world.ts';
 
 const worlds: World[] = [];
 beforeAll(quietLog);

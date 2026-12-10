@@ -6,15 +6,15 @@ import { connection, recoverStalled, stopWorkers } from '@agentlab/platform/queu
 import { LOCAL } from '@agentlab/platform/auth';
 import { Effect, PubSub } from 'effect';
 import { agentIds, ownerOf } from '@agentlab/platform/cluster';
-import { as } from '../features/display/index.ts';
+import { as } from '@/features/display/index.ts';
 import { readEnv } from './hub/env.ts';
 import { makeHub } from './hub/hub.ts';
-import { migrate } from '../hub/migrate.ts';
-import { Alerts, ALERTS_POLL } from '../features/alerts/hub/index.ts';
-import { Queues, workers } from '../features/jobs/hub/index.ts';
-import { waitingCases } from '../features/overview/index.ts';
-import { PING_POLL, Pusher, SWEEP, Watcher } from '../features/push/index.ts';
-import { buildInternal, buildServer } from '../hub/server.ts';
+import { migrate } from '@/hub/migrate.ts';
+import { Alerts, ALERTS_POLL } from '@/features/alerts/hub/index.ts';
+import { Queues, workers } from '@/features/jobs/hub/index.ts';
+import { waitingCases } from '@/features/overview/index.ts';
+import { PING_POLL, Pusher, SWEEP, Watcher } from '@/features/push/index.ts';
+import { buildInternal, buildServer } from '@/hub/server.ts';
 
 const log = logger('hub');
 initWideEvents('hub');

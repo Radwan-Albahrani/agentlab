@@ -1,5 +1,5 @@
 // Where people reach this agent's tools: through the edge on the agent's domain, or on host ports when published.
-import type { AgentEnv } from '../../../entry/accounts/env.ts';
+import type { AgentEnv } from '@/entry/accounts/env.ts';
 
 const PATHS = {
   t3: '',

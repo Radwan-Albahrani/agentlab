@@ -23,7 +23,7 @@ import {
   type BulkValues,
   type Me,
 } from './docket';
-import { ago, dayMonth, weekday } from '../../../shared/utils/format';
+import { ago, dayMonth, weekday } from '@/shared/utils/format';
 
 // The person's To do: their issues and their agents' as a few status sections (Needs you first), each row a ring that
 // says where it stands and one line about it, and the hand-off to their agent.

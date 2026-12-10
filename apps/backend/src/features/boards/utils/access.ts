@@ -3,9 +3,9 @@
 // to it. Admins see how much is on a board they are not on, never what.
 import { actorKey, roleAtLeast, type Actor, type BoardRole } from '@agentlab/core/docket-model';
 import type { ClusterJson } from '@agentlab/platform/cluster';
-import { DocketError, type Ctx } from '../../../entry/docket/ctx.ts';
-import type { IssueRow } from '../../issues/index.ts';
-import type { BoardRow, Level, PersonWho, Who } from '../types.ts';
+import { DocketError, type Ctx } from '@/entry/docket/ctx.ts';
+import type { IssueRow } from '@/features/issues/index.ts';
+import type { BoardRow, Level, PersonWho, Who } from '@/features/boards/types.ts';
 import { cap } from './levels.ts';
 
 export function actorOf(who: Who): Actor {

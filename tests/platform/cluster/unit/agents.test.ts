@@ -7,8 +7,8 @@ import {
   ownerOf,
   owners,
   withHostAgent,
-} from '../../../../packages/platform/src/cluster/index.ts';
-import { exampleCluster } from '../../../../packages/platform/src/cluster/testing.ts';
+} from '#packages/platform/src/cluster/index.ts';
+import { exampleCluster } from '#packages/platform/src/cluster/testing.ts';
 
 describe('the agents a cluster lists', () => {
   test('are read by id, with their owners lowercased and grouped in cluster.json order', () => {

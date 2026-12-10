@@ -21,11 +21,11 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
-import { withAgentFolder } from '../../agents/index.ts';
-import type { Cluster, CompanionCfg } from '../../../utils/config.ts';
-import { deploy, memberDirs, render } from '../../stacks/index.ts';
+import { withAgentFolder } from '@/features/agents/index.ts';
+import type { Cluster, CompanionCfg } from '@/utils/config.ts';
+import { deploy, memberDirs, render } from '@/features/stacks/index.ts';
 import { importGraph } from '@agentlab/platform/imports';
-import { hashTree } from '../../../utils/treehash.ts';
+import { hashTree } from '@/utils/treehash.ts';
 import {
   clock,
   exists,
@@ -44,7 +44,7 @@ import {
   writeJson,
   type Json,
   type Plan,
-} from '../../../utils/util.ts';
+} from '@/utils/util.ts';
 
 export type Outcome = 'up-to-date' | 'merged' | 'conflict' | 'skipped' | 'reverted' | 'would-update';
 
@@ -188,8 +188,8 @@ export function prebuild(dst: string, previous: string | null = null): 'built' |
 }
 
 // The companion's files at the paths they have in the repo (the tests reach its code through #backend/*, which the root
-// package.json maps to apps/backend), the packages they import under packages/, one workspace with the repo's install
-// and test settings.
+// package.json maps to apps/backend, and each other through #tests/*), the packages they import under packages/, one
+// workspace with the repo's install and test settings.
 function assemble(dst: string): void {
   const p = parts(REPO);
   const put = (rel: string, as = rel): void => {
@@ -208,9 +208,11 @@ function assemble(dst: string): void {
       private: true,
       type: 'module',
       workspaces: [BACKEND, ...p.packages],
-      imports: { '#backend/*': `./${BACKEND}/*` },
+      imports: { '#backend/*': `./${BACKEND}/*`, '#tests/*': './tests/*', '#packages/*': './packages/*' },
     }),
   );
+  // the code imports itself through `@/` (src/), which Bun reads from the nearest tsconfig.json
+  writeFileSync(join(dst, BACKEND, 'tsconfig.json'), manifest({ compilerOptions: { paths: { '@/*': ['./src/*'] } } }));
   writeFileSync(
     join(dst, BACKEND, 'package.json'),
     manifest({ name: '@agentlab/backend', private: true, type: 'module', dependencies: p.dependencies }),

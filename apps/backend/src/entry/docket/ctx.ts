@@ -3,12 +3,12 @@ import { hubUrls } from '@agentlab/platform/cluster';
 import { refuse } from '@agentlab/platform/rpc/fastify';
 import type { GrantOffer } from '@agentlab/core/docket';
 import { Context } from 'effect';
-import type { BoardsApi } from '../../features/boards/index.ts';
-import type { CommentsApi, commentsOf } from '../../features/comments/index.ts';
-import type { CompanionViewApi } from '../../features/companions/index.ts';
-import type { IssuesApi, keepKeys, moveOrphaned } from '../../features/issues/index.ts';
-import type { askCompanion, MentionViewStore, mentionsOf } from '../../features/mentions/index.ts';
-import type { PeopleApi } from '../../features/people/index.ts';
+import type { BoardsApi } from '@/features/boards/index.ts';
+import type { CommentsApi, commentsOf } from '@/features/comments/index.ts';
+import type { CompanionViewApi } from '@/features/companions/index.ts';
+import type { IssuesApi, keepKeys, moveOrphaned } from '@/features/issues/index.ts';
+import type { askCompanion, MentionViewStore, mentionsOf } from '@/features/mentions/index.ts';
+import type { PeopleApi } from '@/features/people/index.ts';
 import type {
   archived,
   assigned,
@@ -28,8 +28,8 @@ import type {
   unblocked,
   waitingOnAll,
   waitsOn,
-} from '../../features/runs/index.ts';
-import type { addNotice, followers, tellClosed } from '../../docket/inbox.ts';
+} from '@/features/runs/index.ts';
+import type { addNotice, followers, tellClosed } from '@/docket/inbox.ts';
 import type { DocketBase } from './base.ts';
 
 // What a feature calls in one above it (a run's rules, a notice, a thread): handed over here so that no feature imports

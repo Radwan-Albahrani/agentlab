@@ -1,7 +1,7 @@
 // Whose Linear's people are on a board.
-import type { Ctx } from '../../../entry/docket/ctx.ts';
-import { saveSettings, type BoardRow, type LinearPerson } from '../../boards/index.ts';
-import type { LinearApi } from '../linear.client.ts';
+import type { Ctx } from '@/entry/docket/ctx.ts';
+import { saveSettings, type BoardRow, type LinearPerson } from '@/features/boards/index.ts';
+import type { LinearApi } from '@/features/linear/linear.client.ts';
 import { fresh } from './deps.ts';
 
 // The key's own Linear user, asked once and kept: their issues are the key owner's on the board.

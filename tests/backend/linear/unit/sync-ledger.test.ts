@@ -12,8 +12,8 @@ import {
   revisionOf,
   saveLink,
 } from '#backend/src/features/issues/index.ts';
-import { SARA, person, teamBoard, world } from '../../support/docket/helpers.ts';
-import { storeOf } from '../../support/docket/linear-fake.ts';
+import { SARA, person, teamBoard, world } from '#tests/backend/support/docket/helpers.ts';
+import { storeOf } from '#tests/backend/support/docket/linear-fake.ts';
 
 describe('the sync machine', () => {
   test('a change makes it pending with a new revision; only the push that read the latest revision settles it', () => {

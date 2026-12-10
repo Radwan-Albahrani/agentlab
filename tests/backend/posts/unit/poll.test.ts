@@ -1,5 +1,5 @@
 // The sensing pass (src/main.ts pollOnce): which tasks it looks at, and how a slow pass says where its time went.
-import { fresh, ROUTE } from '../../support/companion/harness.ts';
+import { fresh, ROUTE } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { readKey } from '@agentlab/core/bridge';
 import { stamp } from '@agentlab/t3/db';
@@ -7,7 +7,7 @@ import * as main from '#backend/src/entry/companion.ts';
 import { reviewing as reviews } from '#backend/src/features/reviews/index.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { machine, newTask, state, tasking as tasks, type Task } from '#backend/src/features/tasks/index.ts';
-import { aSnapshot } from '../../support/companion/helpers-tasks.ts';
+import { aSnapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
 
 beforeEach(fresh);
 afterEach(() => {

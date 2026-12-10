@@ -1,7 +1,7 @@
 // RS256 only, for Cloudflare Access tokens and the sign-in's ID tokens: `none` or HS* would let anyone forge one.
 import { createPublicKey, type KeyObject } from 'node:crypto';
 import { decodeProtectedHeader, jwtVerify, type JWTPayload } from 'jose';
-import { TokenError } from '../errors.ts';
+import { TokenError } from '@/features/sessions/errors.ts';
 
 export const LEEWAY = 30; // s of clock skew allowed on exp, nbf and iat
 

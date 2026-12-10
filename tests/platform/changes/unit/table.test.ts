@@ -10,7 +10,7 @@ import {
   watch,
   type FeedApi,
   type Watch,
-} from '../../../../packages/platform/src/changes/table.ts';
+} from '#packages/platform/src/changes/table.ts';
 
 const WATCHES: Watch[] = [
   { table: 'boards', topic: 'board', id: (row) => `${row}.id`, ignore: ['synced'] },

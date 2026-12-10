@@ -1,5 +1,5 @@
 // The agents' routes (the screens; the changes to an agent are its Accounts app's, called from api.ts).
-import { route, type Route } from '../../hub/routes.ts';
+import { route, type Route } from '@/hub/routes.ts';
 import { agent, agents } from './utils/screens.ts';
 
 export const AGENTS_ROUTES: readonly Route[] = [

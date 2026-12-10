@@ -17,7 +17,7 @@ import {
   TEAM,
   token,
   type Reply,
-} from '../../support/gate/harness.ts';
+} from '#tests/backend/support/gate/harness.ts';
 
 const CLIENT = 'cid-123';
 const SECRET = 'shh';

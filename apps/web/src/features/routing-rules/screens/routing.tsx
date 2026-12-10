@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { useCompanionRouting, useRoutingTry } from '../../../shared/api/queries';
+import { useCompanionRouting, useRoutingTry } from '@/shared/api/queries';
 import type { Companion, Match, NoticeKind, Routing, Rule, RuleAction, Work } from '@agentlab/core/hub-companions';
 import type { ChatAppId } from '@agentlab/core/hub-parts';
-import { chatApp } from '../../../shared/utils/companion';
+import { chatApp } from '@/shared/utils/companion';
 import {
   ANY,
   DO,
@@ -27,7 +27,7 @@ import {
   workLabel,
   type Choice,
   type RuleDraft,
-} from '../utils/routing';
+} from '@/features/routing-rules/utils/routing';
 import {
   Group,
   Icon,
@@ -43,7 +43,7 @@ import {
   RowMenu,
   TextField,
 } from '@agentlab/ui';
-import { useAct } from '../../../shared/hooks/act';
+import { useAct } from '@/shared/hooks/act';
 
 // Where its notices to you go, the rules that decide for some work, and an example to try them on. Answers always
 // stay in the conversation they were asked in.

@@ -2,7 +2,7 @@
 // efficiency mode is `token_efficiency` (next to code_index; the rtk hook reads it too).
 import { DEFAULT_SETTINGS, ModelSettings } from '@agentlab/core/models';
 import { readJson } from '@agentlab/platform/files';
-import { readSettings as readAgentSettings } from '../../agent-settings/index.ts';
+import { readSettings as readAgentSettings } from '@/features/agent-settings/index.ts';
 
 export interface SettingsFiles {
   readonly models: string;

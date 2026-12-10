@@ -7,7 +7,7 @@ import { SystemDf } from '@agentlab/platform/storage/docker';
 import * as gc from '#agentctl/src/features/safeguards/utils/storagegc.ts';
 import * as util from '#agentctl/src/utils/util.ts';
 import { OUT, Plan } from '#agentctl/src/utils/util.ts';
-import { quiet, resolve } from '../../support/helpers.ts';
+import { quiet, resolve } from '#tests/agentctl/support/helpers.ts';
 
 const G = 2 ** 30;
 const image = (Repository: string, Tag: string, ID: string, UniqueSize: string, Containers = '0') => ({

@@ -9,15 +9,15 @@ import { HALT_CHECK_MS, STALL_S } from '@agentlab/core/docket-model';
 import { add, delayUntil, handle, type JobDef, queueOf, workerOf } from '@agentlab/platform/queue';
 import type { z } from 'zod';
 import { askRung } from '@agentlab/platform/review/triage';
-import { realChats, releaseWorktrees, triage, type Chats } from '../features/chats/index.ts';
-import { records as companions } from '../features/companions/index.ts';
-import type { Ctx } from '../entry/accounts/ctx.ts';
-import type { Db } from '../utils/database.ts';
-import { DocketLink, type SERVED, type ToDocket } from '../features/agent-link/index.ts';
-import { HALT_RETRY_S, NotWaiting, PICKUP_S, type PipelineDeps } from '../features/runs/index.ts';
-import type { Mention, MentionDeps } from '../features/mentions/index.ts';
-import type { Workspace } from '../features/workspace/index.ts';
-import { CODE_INDEX, codeIndex, codeIndexNightly, due, enqueue, runIndex } from '../features/code-index/index.ts';
+import { realChats, releaseWorktrees, triage, type Chats } from '@/features/chats/index.ts';
+import { records as companions } from '@/features/companions/index.ts';
+import type { Ctx } from '@/entry/accounts/ctx.ts';
+import type { Db } from '@/utils/database.ts';
+import { DocketLink, type SERVED, type ToDocket } from '@/features/agent-link/index.ts';
+import { HALT_RETRY_S, NotWaiting, PICKUP_S, type PipelineDeps } from '@/features/runs/index.ts';
+import type { Mention, MentionDeps } from '@/features/mentions/index.ts';
+import type { Workspace } from '@/features/workspace/index.ts';
+import { CODE_INDEX, codeIndex, codeIndexNightly, due, enqueue, runIndex } from '@/features/code-index/index.ts';
 import {
   docketEffects,
   docketReport,
@@ -26,9 +26,9 @@ import {
   pipelineStall,
   pipelineStep,
   release,
-} from '../entry/accounts/queue.ts';
-import { AGENT, DOCKET } from '../utils/queue.ts';
-import { postpone, resume, SCAN_MS } from '../features/waits/index.ts';
+} from '@/entry/accounts/queue.ts';
+import { AGENT, DOCKET } from '@/utils/queue.ts';
+import { postpone, resume, SCAN_MS } from '@/features/waits/index.ts';
 import {
   appFeaturesOf,
   featuresOf,
@@ -40,8 +40,8 @@ import {
   type MentionsShape,
   type RunsShape,
 } from './layers.ts';
-import { shQuote } from '../utils/shell.ts';
-import type { SignIns } from '../features/sign-ins/index.ts';
+import { shQuote } from '@/utils/shell.ts';
+import type { SignIns } from '@/features/sign-ins/index.ts';
 import {
   realWatchChats,
   bullJobs,
@@ -50,8 +50,8 @@ import {
   WATCH,
   McpPool,
   specOf,
-} from '../features/watches/accounts/index.ts';
-import type { watchEngine } from '../features/watches/accounts/index.ts';
+} from '@/features/watches/accounts/index.ts';
+import type { watchEngine } from '@/features/watches/accounts/index.ts';
 
 export interface Agent {
   ctx: Ctx;

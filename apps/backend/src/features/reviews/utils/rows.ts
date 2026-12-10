@@ -1,6 +1,6 @@
 // A review task's review as its row of companion.db's reviews table, and back: the one mapping the companion's saves use.
 import type { Json } from '@agentlab/platform/companion/tables';
-import type { reviews } from '../schema.ts';
+import type { reviews } from '@/features/reviews/schema.ts';
 
 export type ReviewInsert = typeof reviews.$inferInsert;
 export type ReviewRow = typeof reviews.$inferSelect;

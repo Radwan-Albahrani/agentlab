@@ -8,8 +8,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { Stream } from 'node:stream';
-import { connectors } from '../../../connectors/index.ts';
-import type { Ctx } from '../../../../entry/accounts/ctx.ts';
+import { connectors } from '@/features/connectors/index.ts';
+import type { Ctx } from '@/entry/accounts/ctx.ts';
 import type { Answer } from './read.ts';
 import { errorText } from '@agentlab/platform/utils/text';
 

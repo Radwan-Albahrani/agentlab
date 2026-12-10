@@ -1,6 +1,6 @@
 // PR watches from chat: the owner's `watch <PR>` (code, no model) starts one on their agent; its notices come back
 // where it was asked, the owner's buttons relayed and no one else's.
-import { OWNER, bot, click, fresh, receive } from '../../../support/companion/harness.ts';
+import { OWNER, bot, click, fresh, receive } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
 import type { Client } from '@agentlab/core';
 import type { Notice, watchBridge } from '@agentlab/core/watch';

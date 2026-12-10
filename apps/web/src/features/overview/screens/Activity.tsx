@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { useSearchParams } from 'react-router';
-import { useActivity } from '../../../shared/api/queries';
+import { useActivity } from '@/shared/api/queries';
 import type { ActivityFilter } from '@agentlab/core/hub-parts';
-import { plural } from '../../../shared/utils/format';
+import { plural } from '@/shared/utils/format';
 import { EmptyState, Group, Icon, Row, SkeletonRows, Status, ChipMenu, Inline, press, Screen } from '@agentlab/ui';
-import { EventRow } from '../../../shared/components/events';
+import { EventRow } from '@/shared/components/events';
 
 const PAGE = 25; // the hub's activity page size
 

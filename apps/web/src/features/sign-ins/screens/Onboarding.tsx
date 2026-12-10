@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { useParams } from 'react-router';
-import { useAccounts } from '../../../shared/api/queries';
+import { useAccounts } from '@/shared/api/queries';
 import type { AccountsPage } from '@agentlab/core/hub-agents';
 import { EmptyState, Group, Icon, Row, SkeletonRows, Status, GlyphTile, press, Screen } from '@agentlab/ui';
-import { webRoute } from '../../../shared/utils/t3';
-import { useAct } from '../../../shared/hooks/act';
+import { webRoute } from '@/shared/utils/t3';
+import { useAct } from '@/shared/hooks/act';
 import { AddConnector, CODEX_NOTE, ConnectorRow, FlowRow } from './signIns';
 
 /** A new agent's setup: an AI account, then (optional) connectors and GitHub, then into its chat. */

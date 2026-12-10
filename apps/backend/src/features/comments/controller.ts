@@ -2,9 +2,9 @@
 import { docket } from '@agentlab/core/docket';
 import { serve } from '@agentlab/platform/rpc/fastify';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { guarded, type Ctx } from '../../entry/docket/ctx.ts';
-import type { PersonWho } from '../boards/index.ts';
-import { acted } from '../issues/index.ts';
+import { guarded, type Ctx } from '@/entry/docket/ctx.ts';
+import type { PersonWho } from '@/features/boards/index.ts';
+import { acted } from '@/features/issues/index.ts';
 import { comment, deleteComment, editComment, react, resolveThread, shareComment } from './utils/comments.ts';
 
 export class CommentsController {

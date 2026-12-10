@@ -8,7 +8,7 @@ import {
   type LedgerRow,
   type LineRow,
 } from '@agentlab/platform/companion';
-import type { CardRow, ledgerItems, tasks, thread } from '../schema.ts';
+import type { CardRow, ledgerItems, tasks, thread } from '@/features/tasks/schema.ts';
 
 export type ItemInsert = typeof ledgerItems.$inferInsert;
 export type LineInsert = typeof thread.$inferInsert;

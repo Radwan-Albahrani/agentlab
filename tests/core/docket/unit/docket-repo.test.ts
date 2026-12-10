@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { githubName, repoFolder } from '../../../../packages/core/src/docket-repo.ts';
+import { githubName, repoFolder } from '#packages/core/src/docket-repo.ts';
 
 const REPOS = [
   { folder: 'companions', github: '' },

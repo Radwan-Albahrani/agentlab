@@ -1,9 +1,9 @@
 // What a run's stage does to its issue: the status follows it, and a synced board's change goes to Linear.
 import { ROLE_OF_STAGE, type Stage, type StatusRole } from '@agentlab/core/docket-model';
 import { eq } from 'drizzle-orm';
-import { DocketError, type Ctx } from '../../../entry/docket/ctx.ts';
-import type { BoardRow } from '../../boards/index.ts';
-import { issues, log, markPending, positionBefore, type IssueRow, type PendingStart } from '../../issues/index.ts';
+import { DocketError, type Ctx } from '@/entry/docket/ctx.ts';
+import type { BoardRow } from '@/features/boards/index.ts';
+import { issues, log, markPending, positionBefore, type IssueRow, type PendingStart } from '@/features/issues/index.ts';
 
 export function fresh(ctx: Ctx, id: string): IssueRow {
   const row = ctx.issues.byId(id);

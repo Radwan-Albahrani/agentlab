@@ -2,8 +2,8 @@
 import { companionKeys } from '@agentlab/platform/cluster';
 import { mkdirSync, readSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
-import type { Cluster } from '../../../utils/config.ts';
-import { AGENT_UID, chown, Failed, isDir, needRoot, OUT, say, writeAtomic } from '../../../utils/util.ts';
+import type { Cluster } from '@/utils/config.ts';
+import { AGENT_UID, chown, Failed, isDir, needRoot, OUT, say, writeAtomic } from '@/utils/util.ts';
 
 export interface SecretRow {
   name: string;

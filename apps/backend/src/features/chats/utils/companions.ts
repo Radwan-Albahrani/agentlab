@@ -1,6 +1,6 @@
 // The companions' records, which the bridge reads (which container is a companion's, whose chat this is): the Accounts
 // app registers them when it starts, so the chats never load the companions feature, which reads the tasks, which start chats.
-import type { records } from '../../companions/index.ts';
+import type { records } from '@/features/companions/index.ts';
 
 type Records = Pick<typeof records, 'CONTAINER' | 'ofContainer'>;
 

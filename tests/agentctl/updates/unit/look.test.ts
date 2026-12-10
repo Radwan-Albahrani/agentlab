@@ -4,7 +4,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import * as look from '#agentctl/src/utils/look.ts';
 import { Steps, type Sink } from '#agentctl/src/utils/steps.ts';
 import { Failed, OUT, warn } from '#agentctl/src/utils/util.ts';
-import { quiet } from '../../support/helpers.ts';
+import { quiet } from '#tests/agentctl/support/helpers.ts';
 
 const BASIC: look.Style = { color: true, truecolor: false, light: false };
 const TRUE: look.Style = { color: true, truecolor: true, light: false };

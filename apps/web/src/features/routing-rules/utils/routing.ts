@@ -10,7 +10,7 @@ import type {
   Work,
 } from '@agentlab/core/hub-companions';
 import type { ChatAppId } from '@agentlab/core/hub-parts';
-import { CHAT_APPS, chatApp } from '../../../shared/utils/companion';
+import { CHAT_APPS, chatApp } from '@/shared/utils/companion';
 
 // The Routing tab's words. A rule reads as a sentence of tokens: "When [someone else] asks for [a task] [in Slack]
 // [about anything] [in any folder], then [send its notices] to [Telegram]". Each token is one part of policy.Match or

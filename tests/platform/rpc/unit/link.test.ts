@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { z } from 'zod';
 import { toAgent, toDocket } from '@agentlab/core/docket-link';
-import { peer, type Channel } from '../../../../packages/platform/src/rpc/link.ts';
+import { peer, type Channel } from '#packages/platform/src/rpc/link.ts';
 import { call, CallError, Done } from '@agentlab/core/rpc';
 
 // Two ends of one socket, in memory; frames arrive asynchronously as they would over a real one.

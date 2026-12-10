@@ -1,10 +1,10 @@
 // mention_runs: reads and writes only.
 import { and, desc, eq, gte, inArray, or } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
-import { comments } from '../comments/index.ts';
-import { issues } from '../issues/index.ts';
+import { comments } from '@/features/comments/index.ts';
+import { issues } from '@/features/issues/index.ts';
 import { mentionRuns } from './view.schema.ts';
-import { Docket } from '../../entry/docket/base.ts';
+import { Docket } from '@/entry/docket/base.ts';
 
 export type MentionViewRow = typeof mentionRuns.$inferSelect;
 

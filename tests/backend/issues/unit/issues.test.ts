@@ -24,7 +24,7 @@ import {
   unarchiveIssue,
   unrelate,
 } from '#backend/src/features/issues/index.ts';
-import { ADA, OMAR, SARA, agentWho, person, refused, teamBoard, world } from '../../support/docket/helpers.ts';
+import { ADA, OMAR, SARA, agentWho, person, refused, teamBoard, world } from '#tests/backend/support/docket/helpers.ts';
 
 async function setup() {
   const w = world();

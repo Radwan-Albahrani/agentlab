@@ -2,7 +2,7 @@
 // a chat app that is down is retried, never skipped.
 import { defineJob } from '@agentlab/platform/queue';
 import { z } from 'zod';
-import { ledger, store, type Item } from '../tasks/index.ts';
+import { ledger, store, type Item } from '@/features/tasks/index.ts';
 
 export const OUTBOX_QUEUE = 'outbox'; // one item of an agent's send.json
 

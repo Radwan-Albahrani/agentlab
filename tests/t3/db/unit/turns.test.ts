@@ -5,8 +5,8 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readT3, stamp } from '../../../../packages/t3/src/db/index.ts';
-import { landed, readTurn } from '../../../../packages/t3/src/db/turns.ts';
+import { readT3, stamp } from '#packages/t3/src/db/index.ts';
+import { landed, readTurn } from '#packages/t3/src/db/turns.ts';
 
 const DDL = `
 create table orchestration_v2_projection_threads (thread_id text primary key, project_id text, title text,

@@ -4,7 +4,7 @@ import type {
   IssueCard as DocketCard,
   Status as DocketStatus,
 } from '@agentlab/core/docket';
-import { isDocketFile } from '../../../../apps/web/src/shared/utils/markdown';
+import { isDocketFile } from '@/shared/utils/markdown';
 import {
   shownFileUrl,
   withOlder,
@@ -52,8 +52,8 @@ import {
   statusMark,
   stepFocus,
   stepOf,
-} from '../../../../apps/web/src/features/docket/utils/docket';
-import { clock, upcoming } from '../../../../apps/web/src/shared/utils/format';
+} from '@/features/docket/utils/docket';
+import { clock, upcoming } from '@/shared/utils/format';
 
 const ME = { email: 'casey@example.com', agents: ['admin'] };
 const casey = { kind: 'person' as const, email: ME.email };

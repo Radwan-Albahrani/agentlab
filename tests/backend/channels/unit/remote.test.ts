@@ -25,7 +25,7 @@ import type {
 } from '@agentlab/core/channels';
 import { logger } from '@agentlab/platform/log';
 import { ChannelActor, type ActorDeps, type Opener, type Sink } from '#backend/src/features/channels/index.ts';
-import { depsOf, openMemory, seedChannel, type Memory } from '../../support/channels/db.ts';
+import { depsOf, openMemory, seedChannel, type Memory } from '#tests/backend/support/channels/db.ts';
 import { NO_HOOKS } from '#backend/src/features/channels/utils/hooks.ts';
 
 const log = logger('remote-test', () => {});

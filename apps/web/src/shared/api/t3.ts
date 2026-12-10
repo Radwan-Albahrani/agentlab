@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useCallback } from 'react';
-import { deviceOf, opening, type T3Agent } from '../utils/t3';
+import { deviceOf, opening, type T3Agent } from '@/shared/utils/t3';
 import { api } from './client';
 
 /* Opens a T3 link from a click (lib/t3 says how). The app is tried by navigating to its link: if the page is still

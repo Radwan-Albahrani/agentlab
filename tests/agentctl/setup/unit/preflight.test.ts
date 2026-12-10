@@ -5,7 +5,7 @@ import * as install from '#agentctl/src/features/setup/utils/install.ts';
 import * as preflight from '#agentctl/src/features/setup/utils/preflight.ts';
 import * as util from '#agentctl/src/utils/util.ts';
 import { Needs, OUT, Plan } from '#agentctl/src/utils/util.ts';
-import { quiet } from '../../support/helpers.ts';
+import { quiet } from '#tests/agentctl/support/helpers.ts';
 
 const BASE = `
 [cluster]

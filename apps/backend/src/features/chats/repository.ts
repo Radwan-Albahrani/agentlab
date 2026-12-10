@@ -1,7 +1,7 @@
 // runs.db's chats rows: reads and writes only.
 import { eq } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
-import { Database } from '../../utils/database.ts';
+import { Database } from '@/utils/database.ts';
 import { chats, type Chat } from './schema.ts';
 
 export type NewChat = typeof chats.$inferInsert;

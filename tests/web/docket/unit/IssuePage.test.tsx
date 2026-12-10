@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { FormatBar } from '@agentlab/ui';
-import { IssueTitle } from '../../../../apps/web/src/features/docket/components/IssuePage';
+import { IssueTitle } from '@/features/docket/components/IssuePage';
 
 // An issue page's title, edited in place, and the formatting keys that keep the keyboard up.
 

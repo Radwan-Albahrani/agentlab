@@ -7,22 +7,11 @@ import { workspaceMembers, type Member } from '@agentlab/platform/workspace';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import * as builder from './builder.ts';
-import type { Cluster } from '../../../utils/config.ts';
+import type { Cluster } from '@/utils/config.ts';
 import * as pins from './pins.ts';
-import { progress } from '../../../utils/steps.ts';
-import { hashTree } from '../../../utils/treehash.ts';
-import {
-  Failed,
-  isDir,
-  isFile,
-  readText,
-  REPO,
-  run,
-  runAsync,
-  say,
-  TimeoutExpired,
-  type Plan,
-} from '../../../utils/util.ts';
+import { progress } from '@/utils/steps.ts';
+import { hashTree } from '@/utils/treehash.ts';
+import { Failed, isDir, isFile, readText, REPO, run, runAsync, say, TimeoutExpired, type Plan } from '@/utils/util.ts';
 
 export const IMAGE_NAMES = ['agent', 'gate', 'hub', 'companion', 'docket', 'channels'] as const;
 export type ImageName = (typeof IMAGE_NAMES)[number];
