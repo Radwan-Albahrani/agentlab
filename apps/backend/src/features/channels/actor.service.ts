@@ -797,7 +797,7 @@ export class ChannelActor {
         const [[, why], files] = await this.saving(
           companion,
           q.folder,
-          async (dir) => t.fetch(q.file, dir),
+          async (dir) => t.fetchFile(q.file, dir),
           ([path]) => (path ? [path] : []),
         );
         return [files[0] ?? '', why];

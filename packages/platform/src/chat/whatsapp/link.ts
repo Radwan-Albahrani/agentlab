@@ -5,6 +5,7 @@
 import { createHmac } from 'node:crypto';
 import { basename } from 'node:path';
 import { sameKey } from '../../auth/index.ts';
+import { fetched } from '../../io/http.ts';
 import { asRecord as rec, asScalarString as str } from '../../utils/json.ts';
 import { errorText } from '../../utils/text.ts';
 
@@ -64,7 +65,7 @@ export class GowaLink {
     this.device = opts.device;
     this.env = opts.env;
     this.base = opts.base ?? BASE;
-    this.fetcher = opts.fetcher ?? ((input, init) => fetch(input, init));
+    this.fetcher = opts.fetcher ?? fetched;
   }
 
   // The keys are read again on next use.

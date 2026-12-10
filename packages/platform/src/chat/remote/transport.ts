@@ -5,9 +5,12 @@
 // there and then (ChannelLink.lookupNow). Ids: a channel with bare ids hands up the app's own ids, so everything the
 // companion stored under them keeps resolving; any other channel hands them up as
 // `<channel id>/<app id>`, so two channels of one app never mix.
-import { copyFileSync, mkdirSync, rmSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { Effect } from 'effect';
+import * as fs from '../../files/fs.ts';
+import { edge } from '../../io/edge.ts';
+import { every, type Timer } from '../../io/time.ts';
 import type {
   Action,
   Json,
@@ -113,7 +116,7 @@ export class RemoteTransport implements Transport {
   private showing: ((ts: string) => { thread: string | null } | null) | null = null;
   private readonly sentTs: string[] = []; // what its sends returned, newest last: the lines it may still show
   private toldLines = '';
-  private linesTimer: ReturnType<typeof setInterval> | null = null;
+  private linesTimer: Timer | null = null;
 
   constructor(o: RemoteOptions) {
     this.o = o;
@@ -311,17 +314,16 @@ export class RemoteTransport implements Transport {
 
   // Until close(): what it hears comes through deliver(), from the companion's inbound worker.
   serve(): Promise<void> {
-    this.linesTimer ??= setInterval(() => {
+    this.linesTimer ??= every(LINES_EVERY_MS, () => {
       this.tellLines();
-    }, LINES_EVERY_MS);
-    this.linesTimer.unref();
+    });
     return new Promise((resolve) => {
       this.stopped = resolve;
     });
   }
 
   close(): Promise<void> {
-    if (this.linesTimer) clearInterval(this.linesTimer);
+    this.linesTimer?.cancel();
     this.linesTimer = null;
     this.stopped?.();
     this.stopped = null;
@@ -589,18 +591,18 @@ export class RemoteTransport implements Transport {
   ): Promise<string | null> {
     const batch = join('out', randomUUID());
     const dir = join(this.o.spool, batch);
-    mkdirSync(dir, { recursive: true });
+    edge.sync(fs.mkdir(dir, { recursive: true }));
     try {
       const files = paths.map((p, i) => {
         const name = `${i}-${basename(p)}`;
-        copyFileSync(p, join(dir, name));
+        edge.sync(fs.copyFile(p, join(dir, name)));
         return join(batch, name);
       });
       const got = await this.sent({ op: 'upload', conversation: this.down(channel), thread, files, comment, find });
       if (got.refused) throw new Error(got.refused);
       return got.ts;
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      edge.sync(fs.rm(dir, { recursive: true, force: true }));
     }
   }
 
@@ -620,13 +622,18 @@ export class RemoteTransport implements Transport {
   private takeIn(spooled: string): string {
     const rel = relative('.', spooled);
     const target = join(this.o.files, rel);
-    mkdirSync(join(target, '..'), { recursive: true });
-    copyFileSync(join(this.o.spool, rel), target);
-    rmSync(join(this.o.spool, rel), { force: true });
+    edge.sync(
+      fs
+        .mkdir(join(target, '..'), { recursive: true })
+        .pipe(
+          Effect.andThen(fs.copyFile(join(this.o.spool, rel), target)),
+          Effect.andThen(fs.rm(join(this.o.spool, rel), { force: true })),
+        ),
+    );
     return rel;
   }
 
-  async fetch(file: Json, folder: string): Promise<[string, string]> {
+  async fetchFile(file: Json, folder: string): Promise<[string, string]> {
     const [path, why] = (await this.read({ op: 'fetch', file: this.untagged(file), folder })) as [string, string];
     return path ? [join(this.o.files, this.takeIn(path)), why] : ['', why];
   }

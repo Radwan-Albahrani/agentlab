@@ -5,6 +5,7 @@
 // and runs the correctness lanes itself only for a guarded PR (security, secrets, data loss, shared-state
 // concurrency). The ladder always ends in a plan. Tiers are positions among the provider's models, not model names.
 import { effortOfStored, EFFORTS, tierOfStored, TIERS, type Effort, type Tier } from '@agentlab/core/models';
+import { Effect } from 'effect';
 import { z } from 'zod';
 
 export type { Effort };
@@ -230,14 +231,11 @@ export type Call = (prompt: string, tier: Tier, effort?: Effort) => Promise<{ ok
 
 // One rung's call through `call` (the bridge's triage), given up on after the rung's seconds.
 export async function askRung(call: Call, prompt: string, rung: Model): Promise<string | null> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const slow = new Promise<null>((resolve) => {
-    timer = setTimeout(() => {
-      resolve(null);
-    }, TRIAGE_WAIT[rung] * 1000);
-  });
-  const got = await Promise.race([call(prompt, rung, RUNG_EFFORT[rung]), slow]);
-  clearTimeout(timer);
+  const got = await Effect.runPromise(
+    Effect.promise(() => call(prompt, rung, RUNG_EFFORT[rung])).pipe(
+      Effect.timeoutOrElse({ duration: TRIAGE_WAIT[rung] * 1000, orElse: () => Effect.succeed(null) }),
+    ),
+  );
   return got?.ok ? got.text : null;
 }
 

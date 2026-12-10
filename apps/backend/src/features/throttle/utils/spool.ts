@@ -23,7 +23,7 @@ import { ALIVE_EVERY_S, MAX_WAIT_S } from './settings.ts';
 export interface SpoolDir {
   read(name: string): string | undefined;
   readJson(name: string): unknown; // undefined when missing or not JSON
-  writeJson(name: string, value: unknown): void;
+  writeJsonFile(name: string, value: unknown): void;
   names(suffix: string): string[];
   mtime(name: string): number; // seconds since the epoch, 0 when missing
   exists(name: string): boolean;
@@ -49,7 +49,7 @@ export function plainDir(path: string): SpoolDir {
         return undefined;
       }
     },
-    writeJson: (name, value) => {
+    writeJsonFile: (name, value) => {
       writeJsonAtomic(at(name), value);
     },
     names: (suffix) => {
@@ -83,7 +83,7 @@ function load<S extends z.ZodType>(dir: SpoolDir, name: string, schema: S): z.ou
 // Every write here is fsynced and the broker ticks twice a second for every agent, so a file is rewritten only when
 // what it says changes; broker.alive only once it is ALIVE_EVERY_S old, well inside the shim's BROKER_FRESH_S.
 function writeIfChanged(dir: SpoolDir, name: string, value: unknown): void {
-  if (dir.read(name) !== JSON.stringify(value)) dir.writeJson(name, value);
+  if (dir.read(name) !== JSON.stringify(value)) dir.writeJsonFile(name, value);
 }
 
 // The shim's end.
@@ -96,7 +96,7 @@ export const maxWaitS = (dir: SpoolDir): number =>
   load(dir, spoolFiles.settings, SpoolSettings)?.max_wait_s ?? MAX_WAIT_S;
 
 export const post = (dir: SpoolDir, id: string, job: SpoolJob): void => {
-  dir.writeJson(spoolFiles.job(id), job);
+  dir.writeJsonFile(spoolFiles.job(id), job);
 };
 
 // The broker has answered: the job may start, or may not.
@@ -104,12 +104,12 @@ export const answered = (dir: SpoolDir, id: string): boolean =>
   dir.exists(spoolFiles.go(id)) || dir.exists(spoolFiles.refused(id));
 
 export const running = (dir: SpoolDir, id: string, rssMb: number): void => {
-  dir.writeJson(spoolFiles.run(id), { rss_mb: rssMb });
+  dir.writeJsonFile(spoolFiles.run(id), { rss_mb: rssMb });
 };
 
 // Its peak for the broker to learn (null for tools whose work runs in a daemon, such as docker); the job's files go.
 export function done(dir: SpoolDir, id: string, signature: string, peakMb: number | null): void {
-  dir.writeJson(spoolFiles.done(id), { signature, peak_mb: peakMb });
+  dir.writeJsonFile(spoolFiles.done(id), { signature, peak_mb: peakMb });
   for (const name of [spoolFiles.job, spoolFiles.go, spoolFiles.run]) dir.remove(name(id));
 }
 
@@ -127,7 +127,7 @@ export function prepare(dir: SpoolDir, now = Date.now() / 1000): void {
   writeIfChanged(dir, spoolFiles.settings, { max_wait_s: MAX_WAIT_S });
   const alive = BrokerAlive.safeParse(dir.readJson(spoolFiles.alive));
   if (!alive.success || now - alive.data.at >= ALIVE_EVERY_S || alive.data.at > now)
-    dir.writeJson(spoolFiles.alive, { at: now });
+    dir.writeJsonFile(spoolFiles.alive, { at: now });
 }
 
 // The agent's jobs; one counts as running once admitted, or started on its own after the max wait.
@@ -173,7 +173,7 @@ export function finished(dir: SpoolDir): [string, number | undefined][] {
 }
 
 export function admit(dir: SpoolDir, job: ThrottleJob): void {
-  dir.writeJson(spoolFiles.go(job.id), { estimate_mb: job.estimateMb });
+  dir.writeJsonFile(spoolFiles.go(job.id), { estimate_mb: job.estimateMb });
 }
 
 // The job may not start, and why: its shim says so and fails.

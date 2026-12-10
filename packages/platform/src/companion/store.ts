@@ -2,9 +2,13 @@
 // events, channels and heartbeat.json, reads config.db (the hub's), keeps whatsapp-link.json while the owner links their
 // phone. The features that own tables of it (tasks, posts' polls, reviews' pulls, settings) have repositories of their own.
 import { Database } from 'bun:sqlite';
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { Effect } from 'effect';
+import * as fs from '../files/fs.ts';
 import { writeFileAtomic } from '../files/index.ts';
+import { edge } from '../io/edge.ts';
+import { SqliteError } from '../io/errors.ts';
 import { eq, getTableColumns, getTableName, inArray, sql, type SQL } from 'drizzle-orm';
 import { drizzle, type SQLiteBunDatabase } from 'drizzle-orm/bun-sqlite';
 import { migrate } from 'drizzle-orm/bun-sqlite/migrator';
@@ -36,9 +40,11 @@ export function noConfig(): ConfigSnapshot {
   return { notices: {}, rules: [], instructions: {}, features: {} };
 }
 
-export function writeJson(path: string, data: unknown, indent?: number): void {
+export function writeJsonFile(path: string, data: unknown, indent?: number): void {
   writeFileAtomic(path, JSON.stringify(data, null, indent));
 }
+
+const failure = (op: string, path: string) => (cause: unknown) => new SqliteError({ op, path, cause });
 
 export function readJsonOr(path: string, fallback: unknown): unknown {
   try {
@@ -61,7 +67,9 @@ function now(): number {
 // their JSON moved into columns (a backup taken first when anything is to change).
 export function openCompanionDb(path: string): { db: SQLiteBunDatabase & { $client: Database }; client: Database } {
   const fresh = !existsSync(path);
-  const client = new Database(path, { create: true });
+  const client = edge.sync(
+    Effect.try({ try: () => new Database(path, { create: true }), catch: failure('open', path) }),
+  );
   try {
     client.run('pragma journal_mode = wal');
     client.run('pragma busy_timeout = 5000');
@@ -90,7 +98,7 @@ function backup(client: Database, path: string, step: string): void {
   const dir = join(path, '..', '.pre-ts', step);
   const target = join(dir, 'companion.db');
   if (existsSync(target)) return;
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  edge.sync(fs.mkdir(dir, { recursive: true, mode: 0o700 }));
   client.run(`vacuum into '${target.replaceAll("'", "''")}'`);
 }
 
@@ -129,7 +137,14 @@ function upsert(db: Writer, table: SQLiteTable, key: string[], rows: Json[]): vo
     if (!key.includes(name)) set[name] = sql.raw(`excluded."${col.name}"`);
   }
   const target = key.map((k) => cols[k]).filter((c) => c !== undefined);
-  db.insert(table).values(rows).onConflictDoUpdate({ target, set }).run();
+  edge.sync(
+    Effect.try({
+      try: () => {
+        db.insert(table).values(rows).onConflictDoUpdate({ target, set }).run();
+      },
+      catch: failure('upsert', getTableName(table)),
+    }),
+  );
 }
 
 export interface StoreOptions {
@@ -155,11 +170,11 @@ export class CompanionStore {
     this.agent = opts.agent;
     this.dir = opts.dir;
     this.schema = opts.schema;
-    mkdirSync(opts.dir, { recursive: true });
+    edge.sync(fs.mkdir(opts.dir, { recursive: true }));
     const { db, client } = openCompanionDb(join(opts.dir, 'companion.db'));
     this.db = db;
     this.client = client;
-    writeJson(join(opts.dir, 'settings-schema.json'), opts.schema);
+    writeJsonFile(join(opts.dir, 'settings-schema.json'), opts.schema);
   }
 
   close(): void {
@@ -183,7 +198,7 @@ export class CompanionStore {
   }
 
   heartbeat(beat: Heartbeat): void {
-    writeJson(join(this.dir, 'heartbeat.json'), {
+    writeJsonFile(join(this.dir, 'heartbeat.json'), {
       name: this.name,
       agent: this.agent,
       at: now(),
@@ -196,7 +211,7 @@ export class CompanionStore {
   whatsappLink(link: WhatsappLink | null): void {
     const path = join(this.dir, WHATSAPP_LINK);
     if (link === null) {
-      rmSync(path, { force: true });
+      edge.sync(fs.rm(path, { force: true }));
       return;
     }
     writeFileAtomic(path, JSON.stringify({ ...link, at: now() }), { mode: 0o600 });
@@ -213,34 +228,49 @@ export class CompanionStore {
   channels(rows: readonly ChannelData[]): void {
     if (!this.replaced('channels', rows)) return;
     const at = now();
-    this.db.transaction((tx) => {
-      tx.delete(channels).run();
-      if (rows.length)
-        tx.insert(channels)
-          .values(rows.map((r) => ({ ...r, updated: at })))
-          .run();
-    });
+    edge.sync(
+      Effect.try({
+        try: () => {
+          this.db.transaction((tx) => {
+            tx.delete(channels).run();
+            if (rows.length)
+              tx.insert(channels)
+                .values(rows.map((r) => ({ ...r, updated: at })))
+                .run();
+          });
+        },
+        catch: failure('channels', this.dir),
+      }),
+    );
   }
 
   event(kind: string, title: string, opts: { task?: string; to?: string; detail?: unknown; ok?: boolean } = {}): void {
-    this.db
-      .insert(events)
-      .values({
-        at: now(),
-        kind,
-        title: title.slice(0, 200),
-        task: opts.task ?? null,
-        to: opts.to ?? null,
-        detail: detailText(opts.detail).slice(0, 4000),
-        ok: opts.ok ?? true,
-      })
-      .run();
+    const row = {
+      at: now(),
+      kind,
+      title: title.slice(0, 200),
+      task: opts.task ?? null,
+      to: opts.to ?? null,
+      detail: detailText(opts.detail).slice(0, 4000),
+      ok: opts.ok ?? true,
+    };
+    edge.sync(
+      Effect.try({
+        try: () => {
+          this.db.insert(events).values(row).run();
+        },
+        catch: failure('event', this.dir),
+      }),
+    );
   }
 
   // Every stored record, as the JSON it was saved as.
   storeAll(): Record<string, unknown> {
     const out: Record<string, unknown> = {};
-    for (const r of this.db.select().from(store).all()) out[r.key] = r.value;
+    const rows = edge.sync(
+      Effect.try({ try: () => this.db.select().from(store).all(), catch: failure('read', this.dir) }),
+    );
+    for (const r of rows) out[r.key] = r.value;
     return out;
   }
 
@@ -257,16 +287,29 @@ export class CompanionStore {
   }
 
   storeDelete(keys: readonly string[]): void {
-    if (keys.length)
-      this.db
-        .delete(store)
-        .where(inArray(store.key, [...keys]))
-        .run();
+    if (!keys.length) return;
+    edge.sync(
+      Effect.try({
+        try: () => {
+          this.db
+            .delete(store)
+            .where(inArray(store.key, [...keys]))
+            .run();
+        },
+        catch: failure('delete', this.dir),
+      }),
+    );
   }
 
   // A one-time migration step's record (idempotent steps: done once, then skipped).
   done(step: string): boolean {
-    return this.db.select().from(meta).where(eq(meta.key, step)).all().length > 0;
+    const rows = edge.sync(
+      Effect.try({
+        try: () => this.db.select().from(meta).where(eq(meta.key, step)).all(),
+        catch: failure('read', this.dir),
+      }),
+    );
+    return rows.length > 0;
   }
 
   markDone(step: string, value = 'done'): void {
@@ -275,10 +318,10 @@ export class CompanionStore {
 
   // A consistent copy of companion.db while it is in use (VACUUM INTO), readable by its owner only.
   backupTo(path: string): void {
-    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-    rmSync(path, { force: true });
+    edge.sync(fs.mkdir(dirname(path), { recursive: true, mode: 0o700 }));
+    edge.sync(fs.rm(path, { force: true }));
     this.client.run(`VACUUM INTO '${path.replaceAll("'", "''")}'`);
-    chmodSync(path, 0o600);
+    edge.sync(fs.chmod(path, 0o600));
   }
 }
 
@@ -290,52 +333,65 @@ function detailText(detail: unknown): string {
 }
 
 // config.db read-only: the tables an older hub had not made yet read as the defaults.
+export const readConfigEffect = (path: string): Effect.Effect<ConfigSnapshot, SqliteError> =>
+  Effect.acquireUseRelease(
+    Effect.try({ try: () => new Database(path, { readonly: true }), catch: failure('open', path) }),
+    (client) =>
+      Effect.try({
+        try: () => {
+          client.run('pragma busy_timeout = 2000');
+          const db = drizzle({ client });
+          const names = new Set(
+            (client.query("select name from sqlite_master where type = 'table'").all() as { name: string }[]).map(
+              (r) => r.name,
+            ),
+          );
+          const snap = noConfig();
+          if (names.has('notice_prefs')) {
+            for (const p of db.select().from(noticePrefs).all()) snap.notices[p.kind] = p.dest;
+          }
+          if (names.has('routing_rules')) {
+            snap.rules = db
+              .select()
+              .from(routingRules)
+              .all()
+              .map((r) => ({
+                id: r.id,
+                position: r.position,
+                enabled: r.enabled,
+                match: r.match,
+                action: r.action,
+                note: r.note,
+              }));
+          }
+          if (names.has('instructions')) {
+            for (const i of db.select().from(instructions).all()) snap.instructions[i.scope] = i.text;
+          }
+          if (names.has('channel_features')) {
+            for (const f of db.select().from(channelFeatures).all()) {
+              (snap.features[f.app] ??= {})[f.feature] = f.value;
+            }
+          }
+          return snap;
+        },
+        catch: failure('read', path),
+      }),
+    (client) =>
+      Effect.sync(() => {
+        client.close();
+      }),
+  );
+
 export function readConfig(path: string): ConfigSnapshot {
-  const client = new Database(path, { readonly: true });
-  try {
-    client.run('pragma busy_timeout = 2000');
-    const db = drizzle({ client });
-    const names = new Set(
-      (client.query("select name from sqlite_master where type = 'table'").all() as { name: string }[]).map(
-        (r) => r.name,
-      ),
-    );
-    const snap = noConfig();
-    if (names.has('notice_prefs')) {
-      for (const p of db.select().from(noticePrefs).all()) snap.notices[p.kind] = p.dest;
-    }
-    if (names.has('routing_rules')) {
-      snap.rules = db
-        .select()
-        .from(routingRules)
-        .all()
-        .map((r) => ({
-          id: r.id,
-          position: r.position,
-          enabled: r.enabled,
-          match: r.match,
-          action: r.action,
-          note: r.note,
-        }));
-    }
-    if (names.has('instructions')) {
-      for (const i of db.select().from(instructions).all()) snap.instructions[i.scope] = i.text;
-    }
-    if (names.has('channel_features')) {
-      for (const f of db.select().from(channelFeatures).all()) {
-        (snap.features[f.app] ??= {})[f.feature] = f.value;
-      }
-    }
-    return snap;
-  } finally {
-    client.close();
-  }
+  return edge.sync(readConfigEffect(path));
 }
 
 // The T3 chats a companion's tasks ran in, from its companion.db (read-only, live); none before it has tasks.
 export function companionThreads(path: string): string[] {
   if (!existsSync(path)) return [];
-  const client = new Database(path, { readonly: true });
+  const client = edge.sync(
+    Effect.try({ try: () => new Database(path, { readonly: true }), catch: failure('open', path) }),
+  );
   try {
     client.run('pragma busy_timeout = 10000');
     if (!client.query("select 1 from sqlite_master where type = 'table' and name = 'tasks'").get()) return [];

@@ -16,7 +16,11 @@ import {
   type WorkerOptions,
 } from 'bullmq';
 import type { JobLink } from '@agentlab/core/jobs';
+import { Effect } from 'effect';
 import { z } from 'zod';
+import { edge } from '../io/edge.ts';
+import { QueueError } from '../io/errors.ts';
+import { after as later, every, type Timer } from '../io/time.ts';
 import { PREFIX } from './connection.ts';
 import {
   audit,
@@ -69,14 +73,26 @@ export function openQueues(): { kind: 'queue' | 'worker'; name: string; at: stri
   );
 }
 
+export const openQueue = (name: string, connection: ConnectionOptions): Effect.Effect<Queue, QueueError> =>
+  Effect.try({
+    try: () => track(new Queue(name, { connection, prefix: PREFIX, defaultJobOptions: JOB_DEFAULTS })),
+    catch: (cause) => new QueueError({ queue: name, cause }),
+  });
+
 export function queueOf(name: string, connection: ConnectionOptions): Queue {
-  return track(new Queue(name, { connection, prefix: PREFIX, defaultJobOptions: JOB_DEFAULTS }));
+  return edge.sync(openQueue(name, connection));
 }
 
 // A queue's events, for waiting on a job's result (Job.waitUntilFinished). They are read from a little before now, not
 // from whenever the first read reaches Valkey: a job finishing in between would never be heard.
+export const openEvents = (name: string, connection: ConnectionOptions): Effect.Effect<QueueEvents, QueueError> =>
+  Effect.try({
+    try: () => new QueueEvents(name, { connection, prefix: PREFIX, lastEventId: `${Date.now() - EVENTS_BACK_MS}-0` }),
+    catch: (cause) => new QueueError({ queue: name, cause }),
+  });
+
 export function eventsOf(name: string, connection: ConnectionOptions): QueueEvents {
-  return new QueueEvents(name, { connection, prefix: PREFIX, lastEventId: `${Date.now() - EVENTS_BACK_MS}-0` });
+  return edge.sync(openEvents(name, connection));
 }
 
 const EVENTS_BACK_MS = 5_000;
@@ -162,11 +178,11 @@ export async function idle(ms: number, ends?: AbortSignal): Promise<void> {
   }
   await new Promise<void>((resolve) => {
     const done = (): void => {
-      clearTimeout(timer);
+      timer.cancel();
       for (const s of wakers) s.removeEventListener('abort', done);
       resolve();
     };
-    const timer = setTimeout(done, ms);
+    const timer = later(ms, done);
     for (const s of wakers) s.addEventListener('abort', done, { once: true });
   });
   check();
@@ -197,13 +213,13 @@ export async function waitOutUsageLimit(resetAt: number | null | undefined): Pro
 
 // Once the signal aborted and `ms` passed: a job still running is let go.
 function after(signal: AbortSignal, ms: number, error: () => Error): { gone: Promise<never>; clear: () => void } {
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let timer: Timer | undefined;
   let start = (): void => undefined;
   const gone = new Promise<never>((_resolve, reject) => {
     start = () => {
-      timer = setTimeout(() => {
+      timer = later(ms, () => {
         reject(error());
-      }, ms);
+      });
     };
     if (signal.aborted) start();
     else signal.addEventListener('abort', start, { once: true });
@@ -212,7 +228,7 @@ function after(signal: AbortSignal, ms: number, error: () => Error): { gone: Pro
   return {
     gone,
     clear: () => {
-      clearTimeout(timer);
+      timer?.cancel();
       signal.removeEventListener('abort', start);
     },
   };
@@ -241,54 +257,56 @@ export function workerOf(
   const stop = new AbortController();
   const mine = new Set<string>(); // ids of the jobs running here
   let runs: Queue | undefined; // for clearing a schedule's failed runs once one goes fine
-  const worker: Worker = new Worker(
-    queue,
-    async (job: Job, token?: string, signal?: AbortSignal) => {
-      const handler = byName.get(job.name);
-      // a job nobody here knows, or data that doesn't fit, is a bug: no retry will fix it
-      if (!handler) throw new UnrecoverableError(`no worker for job ${job.name} in queue ${queue}`);
-      const parsed = handler.def.schema.safeParse(job.data);
-      if (!parsed.success) throw new UnrecoverableError(`bad data: ${z.prettifyError(parsed.error)}`);
-      if (!token) return handler.run(parsed.data, job, NEVER);
-      const id = job.id ?? '';
-      const mark = await markOf(worker, id);
-      if (mark === 'cancelled') throw new CancelledError((await cancelledJob(worker, id))?.by ?? 'a person');
-      if (mark === 'paused') {
-        await job.moveToDelayed(Date.now() + PARK_MS, token); // until a person resumes it
-        throw new DelayedError('paused');
+  const runJob = async (job: Job, token?: string, signal?: AbortSignal): Promise<unknown> => {
+    const handler = byName.get(job.name);
+    // a job nobody here knows, or data that doesn't fit, is a bug: no retry will fix it
+    if (!handler) throw new UnrecoverableError(`no worker for job ${job.name} in queue ${queue}`);
+    const parsed = handler.def.schema.safeParse(job.data);
+    if (!parsed.success) throw new UnrecoverableError(`bad data: ${z.prettifyError(parsed.error)}`);
+    if (!token) return handler.run(parsed.data, job, NEVER);
+    const id = job.id ?? '';
+    const mark = await markOf(worker, id);
+    if (mark === 'cancelled') throw new CancelledError((await cancelledJob(worker, id))?.by ?? 'a person');
+    if (mark === 'paused') {
+      await job.moveToDelayed(Date.now() + PARK_MS, token); // until a person resumes it
+      throw new DelayedError('paused');
+    }
+    const cancel = new AbortController();
+    const onAbort = (): void => {
+      cancel.abort(signal?.reason);
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    mine.add(id);
+    const work = running.run({ job, token, worker, stopping: stop.signal, cancelled: cancel.signal }, () =>
+      handler.run(parsed.data, job, cancel.signal),
+    );
+    const release = after(stop.signal, releaseAfterMs, () => new ReleasedError());
+    const cancelled = after(cancel.signal, CANCEL_GRACE_MS, () => new CancelledError(String(cancel.signal.reason)));
+    try {
+      const result = await Promise.race([work, release.gone, cancelled.gone]);
+      if (cancel.signal.aborted) throw new CancelledError(String(cancel.signal.reason));
+      return result;
+    } catch (error) {
+      if (cancel.signal.aborted) {
+        work.catch(() => undefined);
+        throw error instanceof CancelledError ? error : new CancelledError(String(cancel.signal.reason));
       }
-      const cancel = new AbortController();
-      const onAbort = (): void => {
-        cancel.abort(signal?.reason);
-      };
-      signal?.addEventListener('abort', onAbort, { once: true });
-      mine.add(id);
-      const work = running.run({ job, token, worker, stopping: stop.signal, cancelled: cancel.signal }, () =>
-        handler.run(parsed.data, job, cancel.signal),
-      );
-      const release = after(stop.signal, releaseAfterMs, () => new ReleasedError());
-      const cancelled = after(cancel.signal, CANCEL_GRACE_MS, () => new CancelledError(String(cancel.signal.reason)));
-      try {
-        const result = await Promise.race([work, release.gone, cancelled.gone]);
-        if (cancel.signal.aborted) throw new CancelledError(String(cancel.signal.reason));
-        return result;
-      } catch (error) {
-        if (cancel.signal.aborted) {
-          work.catch(() => undefined);
-          throw error instanceof CancelledError ? error : new CancelledError(String(cancel.signal.reason));
-        }
-        if (!(error instanceof ReleasedError)) throw error;
-        work.catch(() => undefined); // it may still end; the job is back in line either way
-        await job.moveToWait(token); // not a stall: neither a try nor a stall is counted
-        throw new WaitingError();
-      } finally {
-        release.clear();
-        cancelled.clear();
-        signal?.removeEventListener('abort', onAbort);
-        mine.delete(id);
-      }
-    },
-    { connection, prefix: PREFIX, ...WORKER_DEFAULTS, ...opts },
+      if (!(error instanceof ReleasedError)) throw error;
+      work.catch(() => undefined); // it may still end; the job is back in line either way
+      await job.moveToWait(token); // not a stall: neither a try nor a stall is counted
+      throw new WaitingError();
+    } finally {
+      release.clear();
+      cancelled.clear();
+      signal?.removeEventListener('abort', onAbort);
+      mine.delete(id);
+    }
+  };
+  const worker: Worker = edge.sync(
+    Effect.try({
+      try: () => new Worker(queue, runJob, { connection, prefix: PREFIX, ...WORKER_DEFAULTS, ...opts }),
+      catch: (cause) => new QueueError({ queue, cause }),
+    }),
   );
   // a cancelled job leaves the failed list: the cancel's record shows it
   worker.on('failed', (job, error) => {
@@ -306,7 +324,7 @@ export function workerOf(
     clearFailedRuns(runs, job.repeatJobKey).catch(() => undefined);
   });
   // a cancel made in another process: read, never written, while jobs run here
-  const poll = setInterval(() => {
+  const poll = every(CANCEL_POLL_MS, () => {
     if (!mine.size) return;
     void whichCancelled(worker, [...mine]).then(
       async (ids) => {
@@ -314,10 +332,9 @@ export function workerOf(
       },
       () => undefined,
     );
-  }, CANCEL_POLL_MS);
-  poll.unref();
+  });
   worker.on('closing', () => {
-    clearInterval(poll);
+    poll.cancel();
   });
   if (!local.has(queue)) local.set(queue, new Set());
   local.get(queue)?.add(worker);

@@ -9,16 +9,15 @@ import {
   fstatSync,
   fsyncSync,
   lstatSync,
-  mkdirSync,
   openSync,
   readSync,
   readdirSync,
-  renameSync,
   rmdirSync,
   type Stats,
-  unlinkSync,
   writeSync,
 } from 'node:fs';
+import { edge } from '../io/edge.ts';
+import * as fs from './fs.ts';
 
 const DIR_FLAGS = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
 export const AGENT_UID = 1000;
@@ -30,7 +29,7 @@ export interface SafeWrite {
 
 // `from` renamed over `to` in one step (same filesystem): a hard link swapped in, a file put in place.
 export function replaceFile(from: string, to: string): void {
-  renameSync(from, to);
+  edge.sync(fs.rename(from, to));
 }
 
 export interface Entry {
@@ -99,7 +98,7 @@ export class SafeFolder implements Disposable {
       return openSync(this.at(part), DIR_FLAGS);
     } catch (error) {
       if (code(error) !== 'ENOENT' || !opts.create) throw error;
-      mkdirSync(this.at(part), 0o755);
+      edge.sync(fs.mkdir(this.at(part), 0o755));
       const fd = openSync(this.at(part), DIR_FLAGS);
       fchownSync(fd, opts.uid ?? AGENT_UID, opts.uid ?? AGENT_UID);
       return fd;
@@ -236,17 +235,17 @@ export class SafeFolder implements Disposable {
     } finally {
       closeSync(fd);
     }
-    renameSync(this.at(tmp), this.at(name));
+    edge.sync(fs.rename(this.at(tmp), this.at(name)));
   }
 
-  writeJson(name: string, value: unknown, opts: SafeWrite = {}): void {
+  writeJsonFile(name: string, value: unknown, opts: SafeWrite = {}): void {
     this.write(name, JSON.stringify(value), opts);
   }
 
   // Gone if it was there; a folder, or one root may not remove, is left as it is.
   remove(name: string): void {
     try {
-      unlinkSync(this.at(name));
+      edge.sync(fs.unlink(this.at(name)));
     } catch (error) {
       if (!['ENOENT', 'EISDIR', 'EPERM', 'EACCES'].includes(code(error) ?? '')) throw error;
     }
@@ -258,7 +257,7 @@ export class SafeFolder implements Disposable {
 
   // `from` renamed to `to` in this folder; neither name is followed if it is a link.
   rename(from: string, to: string): void {
-    renameSync(this.at(from), this.at(to));
+    edge.sync(fs.rename(this.at(from), this.at(to)));
   }
 
   // The open folder's own owner, mode and times.
@@ -286,7 +285,7 @@ export class SafeFolder implements Disposable {
   // A folder `name` here, made if missing, its owner and mode set through its open handle (never through a link).
   makeFolder(name: string, uid: number, gid: number, mode: number): void {
     try {
-      mkdirSync(this.at(name), 0o700);
+      edge.sync(fs.mkdir(this.at(name), 0o700));
     } catch (error) {
       if (code(error) !== 'EEXIST') throw error;
     }
@@ -337,7 +336,7 @@ export class SafeFolder implements Disposable {
   private unlinkFreed(name: string, depth: number): number {
     const st = this.lstat(name);
     try {
-      unlinkSync(this.at(name));
+      edge.sync(fs.unlink(this.at(name)));
     } catch (error) {
       if (code(error) === 'EISDIR') return this.removeFolder(name, depth); // became a folder since it was listed
       if (['ENOENT', 'EPERM', 'EACCES'].includes(code(error) ?? '')) return 0;

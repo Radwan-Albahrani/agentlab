@@ -3,6 +3,8 @@
 import { diskOf, PART_OF, poolFolders, summarize, type Budget, type Disk, type PartKey } from '@agentlab/core/storage';
 import { existsSync, readFileSync, readdirSync, statSync, statfsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { Effect } from 'effect';
+import { SpawnError } from '../io/errors.ts';
 import { sizeBytes, type ClusterJson } from '../cluster/index.ts';
 import { BUILDER, buildCacheBytes, imageBytes, SystemDf, volumeBytes } from './docker.ts';
 import { onWsl } from './wsl.ts';
@@ -69,14 +71,17 @@ export function sourceOf(path: string, mounts = MOUNTS): string {
 
 export type Run = (argv: string[], timeoutMs?: number) => { code: number; out: string };
 
-export const run: Run = (argv, timeoutMs = 600_000) => {
-  try {
-    const p = Bun.spawnSync(argv, { stdout: 'pipe', stderr: 'ignore', timeout: timeoutMs });
-    return { code: p.exitCode, out: p.stdout.toString() };
-  } catch {
-    return { code: 127, out: '' };
-  }
-};
+// A program that cannot be started answers 127, as a shell says it.
+export const runEffect = (argv: string[], timeoutMs = 600_000): Effect.Effect<{ code: number; out: string }> =>
+  Effect.try({
+    try: () => {
+      const p = Bun.spawnSync(argv, { stdout: 'pipe', stderr: 'ignore', timeout: timeoutMs });
+      return { code: p.exitCode, out: p.stdout.toString() };
+    },
+    catch: (cause) => new SpawnError({ argv, cause }),
+  }).pipe(Effect.orElseSucceed(() => ({ code: 127, out: '' })));
+
+export const run: Run = (argv, timeoutMs) => Effect.runSync(runEffect(argv, timeoutMs));
 
 // Blocks a file holds on disk (a sparse image counts what it has written), 0 when missing.
 export function allocated(path: string): number {
@@ -88,9 +93,9 @@ export function allocated(path: string): number {
 }
 
 // Bytes on disk under `path`, one filesystem; 0 when missing.
-export function du(path: string, exec: Run = run): number {
+export function du(path: string, sh: Run = run): number {
   if (!path || !existsSync(path)) return 0;
-  const { out } = exec(['du', '-sxB1', path]);
+  const { out } = sh(['du', '-sxB1', path]);
   const n = Number(out.split('\t')[0]);
   return Number.isFinite(n) ? n : 0;
 }
@@ -102,8 +107,8 @@ export function fsUsed(path: string): number {
 }
 
 // journalctl --disk-usage: "Archived and active journals take up 485.7M in the file system."
-export function journalBytes(exec: Run = run): number {
-  const m = /take up ([\d.]+[KMGT]?)/.exec(exec(['journalctl', '--disk-usage'], 30_000).out);
+export function journalBytes(sh: Run = run): number {
+  const m = /take up ([\d.]+[KMGT]?)/.exec(sh(['journalctl', '--disk-usage'], 30_000).out);
   return m?.[1] ? sizeBytes(m[1]) : 0;
 }
 
@@ -126,8 +131,8 @@ export function containerLogBytes(dir = CONTAINER_LOGS): number {
   return n;
 }
 
-export function dockerDf(exec: Run = run): SystemDf | null {
-  const { code, out } = exec(['docker', 'system', 'df', '-v', '--format', 'json'], 120_000);
+export function dockerDf(sh: Run = run): SystemDf | null {
+  const { code, out } = sh(['docker', 'system', 'df', '-v', '--format', 'json'], 120_000);
   if (code !== 0) return null;
   try {
     return SystemDf.parse(JSON.parse(out));
@@ -139,8 +144,8 @@ export function dockerDf(exec: Run = run): SystemDf | null {
 // The pool holds its agents and the folders kept in it: those count as their own parts, so the agents' part is what
 // the pool's filesystem holds less them. A folder not moved in yet counts where it is; so does the build cache in
 // Docker's own builder, where there is no pool for it.
-export function measureParts(p: Places, exec: Run = run, mounts = MOUNTS): Partial<Record<PartKey, number>> {
-  const df = dockerDf(exec);
+export function measureParts(p: Places, sh: Run = run, mounts = MOUNTS): Partial<Record<PartKey, number>> {
+  const df = dockerDf(sh);
   const pools = new Set(p.pools.map((m) => sourceOf(m, mounts)).filter(Boolean));
   const inPool = (path: string): boolean => Boolean(path) && pools.has(sourceOf(path, mounts));
   const held = p.pools.reduce((n, m) => n + (existsSync(m) ? fsUsed(m) : 0), 0);
@@ -149,7 +154,7 @@ export function measureParts(p: Places, exec: Run = run, mounts = MOUNTS): Parti
   let cacheInPool = false;
   for (const k of p.kept) {
     const where = k.path || (existsSync(k.sub) ? k.sub : '');
-    const bytes = du(where, exec);
+    const bytes = du(where, sh);
     out[k.part] = (out[k.part] ?? 0) + bytes;
     if (inPool(where)) moved += bytes;
     if (k.part === 'build-cache' && where) cacheInPool = true;
@@ -158,16 +163,16 @@ export function measureParts(p: Places, exec: Run = run, mounts = MOUNTS): Parti
   out.volumes = (out.volumes ?? 0) + (df ? volumeBytes(df) : 0);
   return {
     ...out,
-    pool: Math.max(0, held - moved) + p.folders.reduce((n, f) => n + du(f, exec), 0),
+    pool: Math.max(0, held - moved) + p.folders.reduce((n, f) => n + du(f, sh), 0),
     images: df ? imageBytes(df) : 0,
-    logs: journalBytes(exec) + containerLogBytes(),
+    logs: journalBytes(sh) + containerLogBytes(),
   };
 }
 
 // The build cache the GC holds to its cap: agentlab's builder's, once its folder is in the pool, else Docker's own.
-export function buildCache(c: ClusterJson, df: SystemDf, exec: Run = run): { builder: string; bytes: number } {
+export function buildCache(c: ClusterJson, df: SystemDf, sh: Run = run): { builder: string; bytes: number } {
   const sub = poolFolders(c.data, '').find(([name]) => name === 'build-cache')?.[2] ?? '';
-  return existsSync(sub) ? { builder: BUILDER, bytes: du(sub, exec) } : { builder: '', bytes: buildCacheBytes(df) };
+  return existsSync(sub) ? { builder: BUILDER, bytes: du(sub, sh) } : { builder: '', bytes: buildCacheBytes(df) };
 }
 
 // The disk `root` is on, as the levels read it; null for none.
@@ -181,6 +186,6 @@ export function diskAt(root: string): Disk | null {
   }
 }
 
-export function measure(p: Places, exec: Run = run, at = Date.now() / 1000): Budget {
-  return summarize(p.budget, measureParts(p, exec), at, diskAt(p.root));
+export function measure(p: Places, sh: Run = run, at = Date.now() / 1000): Budget {
+  return summarize(p.budget, measureParts(p, sh), at, diskAt(p.root));
 }

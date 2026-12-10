@@ -1,9 +1,13 @@
 // The Slack transport: Bolt in Socket Mode (outbound only), the bot client and the owner's read-only user token.
 // Slack-only code (requests, errands, the mirror's Slack copies, poll blocks) uses its extra methods directly.
-import { mkdirSync, readFileSync, writeFileSync, chmodSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { App } from '@slack/bolt';
 import type { Channel } from '../../companion/index.ts';
+import * as fs from '../../files/fs.ts';
+import { edge } from '../../io/edge.ts';
+import { request } from '../../io/http.ts';
+import { pause } from '../../io/time.ts';
 import { ErrorCode, type ChatPostMessageArguments, type WebClient } from '@slack/web-api';
 import { ownerClient, slackApp } from './link.ts';
 import * as background from '../later.ts';
@@ -638,7 +642,7 @@ export class SlackTransport implements ApiTransport {
           return false;
         }
         const after = Number(rec(rec(error)['data'])['retryAfter'] ?? 3);
-        await Bun.sleep(after * 1000);
+        await pause(after * 1000);
       }
     }
     return false;
@@ -678,7 +682,7 @@ export class SlackTransport implements ApiTransport {
           this.log.warn('files.info failed:', id, errorOf(error));
         }
       }
-      if (i < SHARE_TRIES - 1) await Bun.sleep(SHARE_EVERY);
+      if (i < SHARE_TRIES - 1) await pause(SHARE_EVERY);
     }
     return null;
   }
@@ -697,7 +701,7 @@ export class SlackTransport implements ApiTransport {
         this.log.warn('upload not found:', errorOf(error).slice(0, 120));
         return '';
       }
-      await Bun.sleep(500 * (n + 1));
+      await pause(500 * (n + 1));
     }
     return '';
   }
@@ -765,21 +769,22 @@ export class SlackTransport implements ApiTransport {
   }
 
   // [path here, ''] of one Slack file downloaded into <folder>, else ['', why not].
-  async fetch(f: Json, folder: string): Promise<[string, string]> {
+  async fetchFile(f: Json, folder: string): Promise<[string, string]> {
     const url = str(f['url_private_download']) || str(f['url_private']);
     if (!url) return ['', 'Slack gave no link to it'];
     const fname = (str(f['name']) || str(f['id']) || 'file').replace(/[^\w.-]+/g, '_').slice(0, 80);
     const dir = join(this.ctx.files, folder);
     const path = join(dir, fname);
     try {
-      mkdirSync(dir, { recursive: true });
-      const res = await fetch(url, {
-        headers: { Authorization: `Bearer ${this.ctx.secret.required('bot-token.txt')}` },
-        signal: AbortSignal.timeout(60_000),
-      });
+      edge.sync(fs.mkdir(dir, { recursive: true }));
+      const res = await edge.promise(
+        request(url, {
+          headers: { Authorization: `Bearer ${this.ctx.secret.required('bot-token.txt')}` },
+          signal: AbortSignal.timeout(60_000),
+        }),
+      );
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      writeFileSync(path, new Uint8Array(await res.arrayBuffer()));
-      chmodSync(path, 0o644);
+      edge.sync(fs.writeReadable(path, new Uint8Array(await res.arrayBuffer())));
     } catch (error) {
       this.log.warn('file download failed:', fname, error);
       return ['', `couldn't download it: ${String(error instanceof Error ? error.message : error).slice(0, 100)}`];
@@ -790,7 +795,7 @@ export class SlackTransport implements ApiTransport {
   async download(files: readonly Json[], folder: string): Promise<string[]> {
     const out: string[] = [];
     for (const f of files) {
-      const [p] = await this.fetch(f, folder);
+      const [p] = await this.fetchFile(f, folder);
       if (p) out.push(`${this.ctx.agentFiles}/${folder}/${basename(p)}`);
     }
     return out;

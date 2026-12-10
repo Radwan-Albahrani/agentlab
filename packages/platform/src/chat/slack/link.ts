@@ -2,6 +2,7 @@
 // owner's user tokens. No handling: who the events are for and what to answer is the transport's (the companion's).
 import { App, LogLevel, SocketModeReceiver } from '@slack/bolt';
 import { WebClient } from '@slack/web-api';
+import { after } from '../../io/time.ts';
 import type { Logger } from '../../log/index.ts';
 import type { Secret } from '../secret.ts';
 
@@ -44,13 +45,13 @@ export function resendWhenReady(client: SocketSender, waitMs = RESEND_FOR, log?:
 function reconnected(client: SocketSender, waitMs: number): Promise<void> {
   return new Promise((resolve, reject) => {
     const back = (): void => {
-      clearTimeout(timer);
+      timer.cancel();
       resolve();
     };
-    const timer = setTimeout(() => {
+    const timer = after(waitMs, () => {
       client.off('connected', back);
       reject(new Error(`the Slack socket was not back within ${waitMs / 1000} s`));
-    }, waitMs);
+    });
     client.once('connected', back);
   });
 }

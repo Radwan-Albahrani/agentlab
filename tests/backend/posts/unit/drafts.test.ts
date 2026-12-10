@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import * as drafts from '#backend/src/features/posts/utils/drafts.ts';
 import * as routing from '#backend/src/entry/companion/routing.ts';
 import { prompts, state, type Draft, type Json } from '#backend/src/features/tasks/index.ts';
+import * as time from '@agentlab/platform/io/time';
 import { pyStr as str } from '@agentlab/platform/utils/json';
 import '#tests/backend/support/companion/helpers-decisions.ts'; // the Slack transport for the Slack-only features
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
@@ -19,6 +20,7 @@ beforeEach(async () => {
   mock.restore();
   await fresh();
   mkdirSync(d, { recursive: true });
+  spyOn(time, 'pause').mockResolvedValue(undefined);
   spyOn(Bun, 'sleep').mockResolvedValue(undefined);
   spyOn(t3, 'startThread').mockResolvedValue(['T_REV', '']);
   drafts.refused.clear();

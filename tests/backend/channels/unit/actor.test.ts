@@ -473,7 +473,7 @@ test("a file a read saves never lands outside the companion's folder, whatever i
   let swap = (): void => undefined;
   const w = world(async (ctx) => ({
     ...(await scriptedOpen(ctx)),
-    fetch: async (_f: unknown, folder: string): Promise<[string, string]> => {
+    fetchFile: async (_f: unknown, folder: string): Promise<[string, string]> => {
       swap(); // the companion's move, after the service looked at the folder
       const path = join(ctx.files, folder, 'from-chat.txt');
       mkdirSync(dirname(path), { recursive: true });

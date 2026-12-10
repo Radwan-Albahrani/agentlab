@@ -42,9 +42,9 @@ export function writeResult(home: string, request: Shown, answer: Answer, legacy
   const [ok, message, data] = answer;
   const { id, action, companion, channel = '' } = request; // one by one: a secret request's value is never copied
   using results = new SafeFolder(home, RESULTS_DIR, { create: true });
-  if (legacy) results.writeJson(`${legacy}.json`, { at: Date.now() / 1000, action, companion, ok, message });
+  if (legacy) results.writeJsonFile(`${legacy}.json`, { at: Date.now() / 1000, action, companion, ok, message });
   else
-    results.writeJson(resultFile(id), {
+    results.writeJsonFile(resultFile(id), {
       id,
       action,
       companion,

@@ -75,7 +75,7 @@ beforeEach(async () => {
   spyOn(t3, 'triage').mockResolvedValue({ ok: true, text: 'It is checking.', error: '' });
   spyOn(tasks, 'historyWith').mockReturnValue([]);
   if (slack) {
-    spyOn(slack, 'fetch').mockImplementation((f: Json) => {
+    spyOn(slack, 'fetchFile').mockImplementation((f: Json) => {
       if (f['name'] === 'broken.pdf') return Promise.resolve(['', "couldn't download it: 403"]);
       const p = join(ROOT, 'files', String(f['name']));
       writeFileSync(p, 'x');

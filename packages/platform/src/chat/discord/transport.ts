@@ -16,10 +16,14 @@
 // Persisted (the companion store, `dc:` rows): the people seen, the stored values of long button ids, and which
 // channel holds a message sent into a thread (so an edit after a restart finds it).
 import { createHash } from 'node:crypto';
-import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { adapter, qualify, rawId } from '@agentlab/core/chat-apps';
 import type { Channel } from '../../companion/index.ts';
+import * as fs from '../../files/fs.ts';
+import { edge } from '../../io/edge.ts';
+import { fetched } from '../../io/http.ts';
+import { pause } from '../../io/time.ts';
 import { DiscordError, DiscordJs, type Call, type Link, type Packet } from './link.ts';
 import * as background from '../later.ts';
 import { EMOJI, cap, freeName, head, emoji as shortcodes } from '../text.ts';
@@ -212,7 +216,7 @@ export class DiscordTransport implements Transport {
     this.log = ctx.log;
     this.tokenValue = opts.token ?? '';
     this.link_ = opts.link ?? new DiscordJs(() => this.token());
-    this.http = opts.fetch ?? ((url, init) => fetch(url, init));
+    this.http = opts.fetch ?? fetched;
     this.store = opts.store ?? this.ctx.store;
     this.files = opts.files ?? this.ctx.files;
     this.link_.onPacket((p) => {
@@ -415,7 +419,7 @@ export class DiscordTransport implements Transport {
       this.downWhy = this.scrub(error).slice(0, 200);
       throw new Error(this.downWhy, { cause: error });
     }
-    for (let i = 0; i < 300 && !this.up; i++) await Bun.sleep(100);
+    for (let i = 0; i < 300 && !this.up; i++) await pause(100);
     if (!this.up) this.downWhy ||= 'the gateway did not become ready';
   }
 
@@ -1215,7 +1219,7 @@ export class DiscordTransport implements Transport {
       } catch (error) {
         last = error;
         if (!(error instanceof DiscordError) || error.status < 500) throw error;
-        await Bun.sleep(200 * (i + 1));
+        await pause(200 * (i + 1));
       }
     }
     throw last;
@@ -1427,7 +1431,7 @@ export class DiscordTransport implements Transport {
   }
 
   // [path here, ''] of one attachment saved under ctx.files/<folder>, else ['', why not].
-  async fetch(file: Json, folder: string): Promise<[string, string]> {
+  async fetchFile(file: Json, folder: string): Promise<[string, string]> {
     return this.save(file, folder, new Set());
   }
 
@@ -1444,15 +1448,14 @@ export class DiscordTransport implements Transport {
         return ['', `it is over the ${MAX_DOWNLOAD / 1024 / 1024} MB limit`];
       }
       const data = await this.fetchBytes(url);
-      mkdirSync(dest, { recursive: true });
+      edge.sync(fs.mkdir(dest, { recursive: true }));
       // the same file again keeps its name; another of that name gets a suffix
       const taken = new Set([...used, ...readdirSync(dest).filter((n) => this.saved.get(join(dest, n)) !== aid)]);
       fname = freeName(fname, taken);
       used.add(fname);
       path = join(dest, fname);
       this.saved.set(path, aid);
-      writeFileSync(path, data);
-      chmodSync(path, 0o644);
+      edge.sync(fs.writeReadable(path, data));
     } catch (error) {
       this.log.warn('discord: file download failed:', fname, this.scrub(error).slice(0, 80));
       return ['', `couldn't download it: ${this.scrub(error).slice(0, 100)}`];
