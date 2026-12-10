@@ -7,8 +7,7 @@ import type { Output } from '@agentlab/core';
 import { isClosedType, RUNNING, stuckQueued, type Actor } from '@agentlab/core/docket-model';
 import { Context, Effect, Layer } from 'effect';
 import type { Ctx } from '@/entry/docket/ctx.ts';
-import { agentsOf, canRead } from '@/entry/docket/legacy/boards.ts';
-import type { BoardRow } from '@/features/boards/index.ts';
+import { BoardsAccessService, type BoardRow } from '@/features/boards/index.ts';
 import { identifier, keyOf, type IssueRow } from '@/features/issues/index.ts';
 import { InboxNoticesRepository } from './notices.repository.ts';
 import { actorOf, noticeView, type NoticeKind } from './utils/notices.ts';
@@ -58,6 +57,7 @@ export class InboxNoticesService extends Context.Service<
 >()('agentlab/inbox/InboxNoticesService', {
   make: Effect.gen(function* make() {
     const repo = yield* InboxNoticesRepository;
+    const access = yield* BoardsAccessService;
     // whether the issue still asks its agent's owner: a start waiting for their OK, or its running run's ask
     const stillAsks = (ctx: Ctx, issue: string) =>
       Effect.gen(function* asking() {
@@ -132,7 +132,8 @@ export class InboxNoticesService extends Context.Service<
         Effect.gen(function* closed() {
           if (!isClosedType(to.type) || from?.type === to.type) return;
           for (const email of yield* followers(issue.id)) {
-            if (!canRead(ctx, { kind: 'person', email, admin: false }, issue)) continue;
+            const reads = yield* Effect.orDie(access.canRead({ kind: 'person', email, admin: false }, issue));
+            if (!reads) continue;
             yield* addNotice(ctx, {
               person: email,
               board,
@@ -153,7 +154,7 @@ export class InboxNoticesService extends Context.Service<
       readInbox: repo.readAll,
       docketNeeds: (ctx, email) =>
         Effect.gen(function* needs() {
-          const mine = agentsOf(ctx, email);
+          const mine = yield* access.agentsOf(email);
           const since = ctx.now() - NOTICES_SHOWN_DAYS * DAY_MS;
           const shown = yield* repo.shown(email, since, NOTICES_SHOWN);
           const failed = mine.length ? yield* Effect.promise(() => ctx.jobs.failedFor(mine)) : [];

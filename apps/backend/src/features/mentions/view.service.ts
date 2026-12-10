@@ -6,7 +6,6 @@ import { DocketBase } from '@/core/docket-base.ts';
 import { Outside } from '@/entry/docket/outside.ts';
 import { BoardsService, type BoardRow } from '@/features/boards/index.ts';
 import { CommentsEditService, CommentsService, type CommentRow } from '@/features/comments/index.ts';
-import { issueBrief } from '@/entry/docket/legacy/issues.ts';
 import { IssuesService, type IssueRow } from '@/features/issues/index.ts';
 import { MentionNotFound } from './errors.ts';
 import type { MentionCall, MentionReport, MentionSummary, MentionViewRow } from './utils/types.ts';
@@ -106,7 +105,7 @@ export class MentionsViewService extends Context.Service<
           );
           yield* repo.insert(row);
           yield* issues.log(a.issue.id, 'asked_companion', `person:${a.by}`, '', '', a.companion || a.agent);
-          const brief = yield* outside.sync((c) => issueBrief(c, a.issue, a.board));
+          const brief = yield* issues.brief(a.issue, a.board);
           const byName = yield* issues.actorName({ kind: 'person', email: a.by });
           yield* Effect.promise(() =>
             jobs.dispatch({
