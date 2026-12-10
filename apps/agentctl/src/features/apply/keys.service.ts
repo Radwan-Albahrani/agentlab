@@ -7,7 +7,7 @@ import { chmodSync, chownSync, mkdirSync, readdirSync, rmSync, statSync, unlinkS
 import { basename, dirname, join } from 'node:path';
 import { HOST_AGENT_ID, person, type Cluster, type CompanionCfg } from '@/core/config.ts';
 import { AGENT_UID, Util, type Owner, type Plan, type UtilApi } from '@/core/util.ts';
-import { agentDir, withAgentFolder } from '@/features/agents/index.ts';
+import { AgentsFolderService, type AgentsFolder } from '@/features/agents/index.ts';
 import { channels, render } from '@/features/stacks/index.ts';
 import {
   ACCOUNTS_STATE,
@@ -18,7 +18,7 @@ import {
   stepRecorded,
   type ApplyFailure,
 } from './utils/applied.ts';
-import { calling, swallowing } from '@/core/utils/calling.ts';
+import { swallowed } from './utils/steps.ts';
 
 type Step = Effect.Effect<void, ApplyFailure>;
 
@@ -50,7 +50,7 @@ export interface ApplyKeys {
 export class ApplyKeysService extends Context.Service<ApplyKeysService, ApplyKeys>()(
   'agentlab/apply/ApplyKeysService',
 ) {
-  static make(util: UtilApi): ApplyKeys {
+  static make(util: UtilApi, folders: AgentsFolder): ApplyKeys {
     const read = (path: string): Effect.Effect<string> =>
       Effect.map(util.readText(path), (text) => (text ?? '').trim());
 
@@ -62,23 +62,23 @@ export class ApplyKeysService extends Context.Service<ApplyKeysService, ApplyKey
     const agentKeyOf = (home: string, rel: string): Effect.Effect<string> =>
       Effect.gen(function* reading() {
         if (!(yield* util.isDir(home))) return '';
-        return yield* swallowing(
-          () => withAgentFolder(home, dirname(rel), false, (f) => (f.read(basename(rel)) ?? '').trim()),
+        return yield* swallowed(
+          folders.within(home, dirname(rel), false, (f) =>
+            Effect.map(f.read(basename(rel)), (text) => (text ?? '').trim()),
+          ),
           '',
         );
       });
 
     const writeAgentKey = (home: string, rel: string, key: string): Step =>
       Effect.gen(function* writing() {
-        if (!(yield* util.isDir(home)))
-          yield* calling(() => {
-            agentDir(dirname(home), basename(home)).close();
+        if (!(yield* util.isDir(home))) {
+          const made = yield* folders.dir(dirname(home), basename(home));
+          yield* Effect.sync(() => {
+            made.close();
           });
-        yield* calling(() => {
-          withAgentFolder(home, dirname(rel), true, (f) => {
-            f.write(basename(rel), `${key}\n`, AGENT_UID, 0o600);
-          });
-        });
+        }
+        yield* folders.within(home, dirname(rel), true, (f) => f.write(basename(rel), `${key}\n`, AGENT_UID, 0o600));
       });
 
     const bridgeKey = (cfg: Cluster, comp: CompanionCfg): Effect.Effect<string> =>
@@ -229,8 +229,8 @@ export class ApplyKeysService extends Context.Service<ApplyKeysService, ApplyKey
           const names = new Set(
             cfg.companions.filter((c) => render.agentOf(cfg, c).id === a.id).map((c) => `${c.name}.key`),
           );
-          const found = yield* swallowing(
-            () => withAgentFolder(home, render.BRIDGE_KEYS, false, (f) => f.names('.key')),
+          const found = yield* swallowed(
+            folders.within(home, render.BRIDGE_KEYS, false, (f) => f.names('.key')),
             null,
           );
           if (found === null) continue; // none yet
@@ -238,11 +238,7 @@ export class ApplyKeysService extends Context.Service<ApplyKeysService, ApplyKey
             yield* plan.change(
               `remove the bridge key of ${name.slice(0, -4)} from agent ${a.id}`,
               null,
-              calling(() => {
-                withAgentFolder(home, render.BRIDGE_KEYS, false, (f) => {
-                  f.remove(name);
-                });
-              }),
+              folders.within(home, render.BRIDGE_KEYS, false, (f) => f.remove(name)),
             );
         }
       });
@@ -250,7 +246,10 @@ export class ApplyKeysService extends Context.Service<ApplyKeysService, ApplyKey
     // whether the agent's Accounts app recorded one-time step `step` in its .migrations.json
     const accountsStepDone = (home: string, step: string): Effect.Effect<boolean> =>
       Effect.map(
-        swallowing(() => withAgentFolder(home, ACCOUNTS_STATE, false, (f) => f.readJson('.migrations.json')), null),
+        swallowed(
+          folders.within(home, ACCOUNTS_STATE, false, (f) => f.readJson('.migrations.json')),
+          null,
+        ),
         // its Accounts app never started: no file, nothing recorded
         (did) => stepRecorded(did, step),
       );
@@ -269,19 +268,15 @@ export class ApplyKeysService extends Context.Service<ApplyKeysService, ApplyKey
           if (!count) continue;
           const text = bridgedSeedText(seed);
           // no folder yet: written below
-          const current = yield* swallowing(
-            () => withAgentFolder(home, '.agentlab', false, (f) => f.read(BRIDGED_SEED, 16 * 2 ** 20)),
+          const current = yield* swallowed(
+            folders.within(home, '.agentlab', false, (f) => f.read(BRIDGED_SEED, 16 * 2 ** 20)),
             undefined,
           );
           if (current === text) continue;
           yield* plan.change(
             `hand agent ${a.id} the ${count} chats its companions started`,
             null,
-            calling(() => {
-              withAgentFolder(home, '.agentlab', true, (f) => {
-                f.write(BRIDGED_SEED, text);
-              });
-            }),
+            folders.within(home, '.agentlab', true, (f) => f.write(BRIDGED_SEED, text)),
           );
         }
       });
@@ -301,10 +296,10 @@ export class ApplyKeysService extends Context.Service<ApplyKeysService, ApplyKey
     };
   }
 
-  static layer: Layer.Layer<ApplyKeysService, never, Util> = Layer.effect(
+  static layer: Layer.Layer<ApplyKeysService, never, Util | AgentsFolderService> = Layer.effect(
     ApplyKeysService,
     Effect.gen(function* made() {
-      return ApplyKeysService.of(ApplyKeysService.make(yield* Util));
+      return ApplyKeysService.of(ApplyKeysService.make(yield* Util, yield* AgentsFolderService));
     }),
   );
 }

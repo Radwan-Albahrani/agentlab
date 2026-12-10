@@ -1,14 +1,13 @@
 // `agentctl channel` changes as they land in state/channels.json, and the stacks each one applies.
-import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { Effect } from 'effect';
 import { writeFileSync } from 'node:fs';
 import * as config from '#agentctl/src/core/config.ts';
 import { Util } from '#agentctl/src/core/util.ts';
-import { edge } from '#agentctl/src/core/utils/edge.ts';
 import type { Apply } from '#agentctl/src/features/apply/command.ts';
 import { ChannelsCommand } from '#agentctl/src/features/channels/command.ts';
 import type { Channels } from '#agentctl/src/features/channels/service.ts';
-import { wslhost } from '#agentctl/src/features/safeguards/index.ts';
+import { CompanionsArchiveService } from '#agentctl/src/features/companions/index.ts';
 import { channels, type StacksDeploy } from '#agentctl/src/features/stacks/index.ts';
 import { BASE, quiet, tempDir } from '#tests/agentctl/support/helpers.ts';
 import { utilWith } from '#tests/agentctl/support/layers.ts';
@@ -31,7 +30,6 @@ let applied: (ReadonlySet<string> | null)[];
 
 beforeEach(() => {
   [tmp, done] = tempDir();
-  spyOn(wslhost, 'isWsl').mockReturnValue(false);
   quiet();
   path = `${tmp}/cluster.toml`;
   writeFileSync(
@@ -54,7 +52,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  mock.restore();
   done();
   quiet();
 });
@@ -92,22 +89,24 @@ const deploying: Partial<StacksDeploy> = {
       asked.push(`remove network ${name}`);
     }),
 };
+const util = utilWith({ needRoot: () => Effect.void });
 const command = ChannelsCommand.make(
-  utilWith({ needRoot: () => Effect.void }),
+  util,
   config.Config.make(Util.make()),
   applying as Apply,
   deploying as StacksDeploy,
   serving as Channels,
+  CompanionsArchiveService.make(util),
 );
 const channelops = {
-  add: (...a: Parameters<typeof command.add>) => edge.promise(command.add(...a)),
-  remove: (...a: Parameters<typeof command.remove>) => edge.promise(command.remove(...a)),
-  attach: (...a: Parameters<typeof command.attach>) => edge.promise(command.attach(...a)),
-  detach: (...a: Parameters<typeof command.detach>) => edge.promise(command.detach(...a)),
-  move: (...a: Parameters<typeof command.move>) => edge.promise(command.move(...a)),
-  rename: (...a: Parameters<typeof command.rename>) => edge.promise(command.rename(...a)),
-  control: (...a: Parameters<typeof command.control>) => edge.promise(command.control(...a)),
-  list: (...a: Parameters<typeof command.list>) => edge.promise(command.list(...a)),
+  add: (...a: Parameters<typeof command.add>) => Effect.runPromise(command.add(...a)),
+  remove: (...a: Parameters<typeof command.remove>) => Effect.runPromise(command.remove(...a)),
+  attach: (...a: Parameters<typeof command.attach>) => Effect.runPromise(command.attach(...a)),
+  detach: (...a: Parameters<typeof command.detach>) => Effect.runPromise(command.detach(...a)),
+  move: (...a: Parameters<typeof command.move>) => Effect.runPromise(command.move(...a)),
+  rename: (...a: Parameters<typeof command.rename>) => Effect.runPromise(command.rename(...a)),
+  control: (...a: Parameters<typeof command.control>) => Effect.runPromise(command.control(...a)),
+  list: (...a: Parameters<typeof command.list>) => Effect.runPromise(command.list(...a)),
 };
 
 const channel = (id: string) => config.load(path).channels.find((c) => c.id === id);

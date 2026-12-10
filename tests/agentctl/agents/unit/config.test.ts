@@ -1,19 +1,29 @@
 // Ported from cli/tests/test_cli.py: Config, and Migration's cases about what cluster.toml resolves to.
 import { afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import { PRIVATE, previousSubnets, publicCluster } from '@agentlab/platform/cluster';
+import { Effect } from 'effect';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { nextPorts } from '#agentctl/src/features/agents/index.ts';
 import * as config from '#agentctl/src/core/config.ts';
-import { deploy, render } from '#agentctl/src/features/stacks/index.ts';
+import { deploy, StacksPinsService, StacksRenderService } from '#agentctl/src/features/stacks/index.ts';
 import { type Unit, unitsOf } from '#agentctl/src/features/storage/utils/disks.ts';
 import * as install from '#agentctl/src/features/setup/utils/install.ts';
 import * as tomledit from '#agentctl/src/core/utils/tomledit.ts';
-import { wslhost } from '#agentctl/src/features/safeguards/index.ts';
 import { at, BASE, EXAMPLE, ONE, PUBLIC, problems, quiet, REPO, resolve } from '#tests/agentctl/support/helpers.ts';
+import { utilWith } from '#tests/agentctl/support/layers.ts';
+
+const util = utilWith();
+const rendering = StacksRenderService.make(util, StacksPinsService.make(util));
+
+// the stacks' documents, as the render service makes them
+const render = {
+  agent: (cfg: config.Cluster, a: config.AgentCfg) => Effect.runSync(rendering.agent(cfg, a)),
+  core: (cfg: config.Cluster) => Effect.runSync(rendering.core(cfg)),
+  docket: (cfg: config.Cluster) => Effect.runSync(rendering.docket(cfg)),
+};
 
 beforeAll(() => {
-  spyOn(wslhost, 'isWsl').mockReturnValue(false);
   quiet();
 });
 
