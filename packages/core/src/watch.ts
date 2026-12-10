@@ -121,12 +121,27 @@ export const Started = z.object({
   again: z.boolean(), // a watch of this PR was already going: that one
 });
 
+export const MAX_BATCH = 5; // PRs one launch starts: the watches an agent runs at once
+
+// Several PRs started together: one plan sheet for all of them, one signed Allow over the connectors their checks read.
+export const StartManyInput = StartInput.omit({ pr: true }).extend({
+  prs: z.array(z.string().min(1).max(300)).min(2).max(20),
+});
+
+export const StartedMany = z.object({
+  batch: z.string(),
+  started: z.array(Started),
+  // a PR left out without holding the rest (closed, unreadable, past what an agent runs at once), and why
+  left: z.array(z.object({ pr: z.string(), why: z.string() })),
+});
+
 // confirm, merge and undo carry the owner's signed approval (approval.ts): the hub's, or their channels service's for
 // a button they pressed; without one they are refused, whoever sends them
 const Signed = z.string().max(2000).default('');
 
 export const ActInput = z.discriminatedUnion('action', [
-  z.object({ id: z.string(), action: z.literal('stop'), by: z.string().default('') }),
+  // `all`: every PR of its batch still going, not only this one
+  z.object({ id: z.string(), action: z.literal('stop'), all: z.boolean().optional(), by: z.string().default('') }),
   z.object({
     id: z.string(),
     action: z.literal('extend'),
@@ -205,6 +220,28 @@ export const HitView = z.object({
 });
 export type HitView = z.infer<typeof HitView>;
 
+// The PRs started together, as one of them shows the plan sheet they share: who is in it, who is still being read, who
+// was left out and why. Null for a watch started alone.
+export const BatchView = z.object({
+  id: z.string(),
+  // the members whose plan waits on the one Allow, each with what it reads, oldest first
+  pending: z.array(
+    z.object({
+      id: z.string(),
+      number: z.number().int(),
+      repo: Repo,
+      title: z.string(),
+      reads: z.array(z.string()),
+      asks: z.array(z.object({ server: z.string(), tool: z.string(), args: z.string() })),
+    }),
+  ),
+  waiting: z.number().int(), // members still being explored: the sheet is complete when they are through
+  left: z.array(z.object({ id: z.string(), number: z.number().int(), title: z.string(), why: z.string() })),
+  ready: z.boolean(), // the sheet can be allowed
+  lead: z.boolean(), // this is the member that carries the sheet's one ask (Needs you counts it once)
+});
+export type BatchView = z.infer<typeof BatchView>;
+
 export const WatchView = z.object({
   id: z.string(),
   repo: Repo,
@@ -212,6 +249,7 @@ export const WatchView = z.object({
   title: z.string(),
   url: z.string(),
   by: z.string(),
+  batch: BatchView.nullable(),
   app: z.string(), // the chat app it was asked from, '' for T3 or the hub
   state: z.enum(WATCH_STATES),
   need: z.object({ kind: z.enum(NEEDS), server: z.string(), detail: z.string() }).nullable(),
@@ -275,10 +313,24 @@ export const WatchView = z.object({
 });
 export type WatchView = z.infer<typeof WatchView>;
 
+// The one check all the agent's running watches share (decision 22): a single chat on the quick tier that each turn
+// covers every watch due, answering a part for each. Null chat fields before its first turn.
+export const GroupView = z.object({
+  running: z.array(z.string()), // the watches under it, oldest first
+  thread: z.string(), // the chat now
+  model: z.string(),
+  turns: z.number().int(), // turns the chat has had; past a limit it is replaced
+  last: z.number(), // epoch s of the last turn, 0 before the first
+  next: z.number().nullable(), // epoch s of the next one: the soonest any running watch is due
+  covered: z.array(z.string()), // the watches the last turn covered
+});
+export type GroupView = z.infer<typeof GroupView>;
+
 // What a companion asks (the bridge, its own key): a watch started for the owner, the notices waiting for it, and the
 // owner's button presses it relays.
 export const watchBridge = {
   start: call({ method: 'POST', path: '/api/watch/start', input: StartInput, output: Started }),
+  startMany: call({ method: 'POST', path: '/api/watch/start-many', input: StartManyInput, output: StartedMany }),
   notices: call({
     method: 'GET',
     path: '/api/watch/notices',
@@ -295,7 +347,7 @@ export const watchOwner = {
     method: 'GET',
     path: '/api/watches',
     input: z.object({}),
-    output: z.object({ watches: z.array(WatchView), connectors: z.array(z.string()) }),
+    output: z.object({ watches: z.array(WatchView), connectors: z.array(z.string()), group: GroupView }),
   }),
   // how many asks the owner has waiting (a watch's need, a fix to merge), the hub's Needs you number: counts only
   needs: call({
@@ -305,6 +357,7 @@ export const watchOwner = {
     output: z.object({ asks: z.number().int() }),
   }),
   start: call({ method: 'POST', path: '/api/watches/start', input: StartInput, output: Started }),
+  startMany: call({ method: 'POST', path: '/api/watches/start-many', input: StartManyInput, output: StartedMany }),
   // confirm only from the hub: an agent's own chats can't approve a watch's plan (routes.ts)
   act: call({ method: 'POST', path: '/api/watches/act', input: ActInput, output: z.object({ message: z.string() }) }),
 } as const;

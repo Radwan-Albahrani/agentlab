@@ -1,6 +1,6 @@
 // The fake agent's PR watches: one in each state a watch card shows (one of each need, each claim kind, state and
 // verdict, each watch verdict), for the hub's tests and its throwaway instance's screenshots.
-import type { ClaimView, HitView, WatchView } from '@agentlab/core/watch';
+import type { ClaimView, GroupView, HitView, WatchView } from '@agentlab/core/watch';
 
 const H = 3600;
 const QUICK = 'claude-haiku-4-5';
@@ -120,6 +120,7 @@ function watch(id: string, number: number, title: string, state: WatchView['stat
     title,
     url: `https://github.com/acme/shop/pull/${number}`,
     by: 'the owner in Slack',
+    batch: null,
     app: 'slack',
     state,
     need: null,
@@ -535,4 +536,18 @@ export function fakeWatches(now: number): WatchView[] {
       why: 'it was never released within 3 days',
     },
   ];
+}
+
+// The one check chat the running watches share: what the agent page's group card shows.
+export function fakeGroup(watches: WatchView[], now: number): GroupView {
+  const running = watches.filter((w) => w.state === 'watching' || w.state === 'hit').map((w) => w.id);
+  return {
+    running,
+    thread: running.length ? 'check-group-thread' : '',
+    model: running.length ? QUICK : '',
+    turns: running.length ? 4 : 0,
+    last: running.length ? now - 140 : 0,
+    next: running.length ? now + 760 : null,
+    covered: running,
+  };
 }

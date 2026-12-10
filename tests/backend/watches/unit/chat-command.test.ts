@@ -11,6 +11,8 @@ import * as watches from '#backend/src/features/watches/utils/chat-command.ts';
 
 type Calls = Client<typeof watchBridge>;
 let started: Parameters<Calls['start']>[0][];
+let startedMany: Parameters<Calls['startMany']>[0][];
+let left: { pr: string; why: string }[];
 let acted: Parameters<Calls['act']>[0][];
 let taken: string[];
 let waiting: Notice[];
@@ -19,14 +21,27 @@ let again: boolean;
 beforeEach(async () => {
   await fresh();
   started = [];
+  startedMany = [];
+  left = [];
   acted = [];
   taken = [];
   waiting = [];
   again = false;
-  const fake: Pick<Calls, 'start' | 'notices' | 'taken' | 'act'> = {
+  const fake: Pick<Calls, 'start' | 'startMany' | 'notices' | 'taken' | 'act'> = {
     start: (input) => {
       started.push(input);
       return Promise.resolve({ id: 'w1', repo: 'acme/api', number: 7, hours: input.hours ?? 4, again });
+    },
+    startMany: (input) => {
+      startedMany.push(input);
+      const made = input.prs.map((pr, i) => ({
+        id: `w${i + 1}`,
+        repo: 'acme/api',
+        number: Number(/(\d+)$/.exec(pr)?.[1]),
+        hours: input.hours ?? 4,
+        again: false,
+      }));
+      return Promise.resolve({ batch: 'b1', started: made, left });
     },
     notices: () => Promise.resolve({ items: waiting.filter((n) => !taken.includes(n.id)) }),
     taken: ({ id }) => {
@@ -71,16 +86,53 @@ const notice = (id: string, extra: Partial<Notice> = {}): Notice => ({
 
 test('watch <PR> [hours], in the owner words; anything else is not one', () => {
   expect(watches.parse('watch https://github.com/acme/api/pull/7 3h')).toEqual({
-    pr: 'https://github.com/acme/api/pull/7',
+    prs: ['https://github.com/acme/api/pull/7'],
     hours: 3,
   });
   expect(watches.parse('watch <https://github.com/acme/api/pull/7|#7> for 2 hours')).toEqual({
-    pr: 'https://github.com/acme/api/pull/7',
+    prs: ['https://github.com/acme/api/pull/7'],
     hours: 2,
   });
-  expect(watches.parse('Watch acme/api#7')).toEqual({ pr: 'acme/api#7', hours: undefined });
+  expect(watches.parse('Watch acme/api#7')).toEqual({ prs: ['acme/api#7'], hours: undefined });
   expect(watches.parse('watch the payments PR')).toBeNull();
   expect(watches.parse('watch acme/api#7 and tell me')).toBeNull();
+});
+
+test('watch #a #b #c: several PRs, a bare number taking the repo of the full reference beside it', () => {
+  expect(watches.parse('watch acme/api#7 #8 #9 2h')).toEqual({
+    prs: ['acme/api#7', 'acme/api#8', 'acme/api#9'],
+    hours: 2,
+  });
+  expect(
+    watches.parse('watch <https://github.com/acme/api/pull/7|#7> <https://github.com/acme/web/pull/3|#3>'),
+  ).toEqual({ prs: ['https://github.com/acme/api/pull/7', 'https://github.com/acme/web/pull/3'], hours: undefined });
+  expect(watches.parse('watch #7 #8')).toBeNull(); // no repo to take
+  expect(watches.parse('watch acme/api#7 #8 and the rest')).toBeNull();
+});
+
+test('several PRs start as one batch where they were asked; a PR left out and one already going are said', async () => {
+  left = [{ pr: 'acme/api#9', why: 'it was closed without merging' }];
+  const said = await say('watch acme/api#7 #8 #9 3h');
+  expect(started).toEqual([]);
+  expect(startedMany).toEqual([
+    {
+      prs: ['acme/api#7', 'acme/api#8', 'acme/api#9'],
+      hours: 3,
+      called: { companion: ID, app: 'slack', channel: 'D_OWNER', thread: `${seq}.1` },
+      by: 'the owner in Slack',
+    },
+  ]);
+  expect(said).toBe('Left out: acme/api#9 (it was closed without merging)');
+});
+
+test('Stop all on a batch’s notice stops every PR of it, Stop on one notice only that PR', async () => {
+  const at = { channel: 'C_TEAM', thread: '50.1' };
+  await watches.pressed({ ...at, action: 'watch_stop', value: 'w1|all' });
+  await watches.pressed({ ...at, action: 'watch_stop', value: 'w1|' });
+  expect(acted).toEqual([
+    { id: 'w1', action: 'stop', all: true, by: 'the owner in Slack' },
+    { id: 'w1', action: 'stop', by: 'the owner in Slack' },
+  ]);
 });
 
 test('the owner starts a watch where they asked; its first notice is posted there', async () => {

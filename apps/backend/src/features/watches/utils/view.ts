@@ -1,12 +1,12 @@
 // A watch as the hub shows it: its machines' states (the watch's, each claim's, each connector sign-in's, each fix's),
 // the PR's way to production, its checks and the model each step ran on, and its jobs' next runs, read as they are,
 // never inferred from other fields.
-import { WatchView } from '@agentlab/core/watch';
+import { GroupView, WatchView, watchOver } from '@agentlab/core/watch';
 import { issuesText } from '@agentlab/platform/rpc/fastify';
+import * as sheet from './batch.ts';
 import { checkEveryMs } from './cadence.ts';
 import { verdictFor, type WatchDeps, type WatchJobs } from './engine.ts';
 import { signalWords } from './release.ts';
-import { planSeen } from './spec.ts';
 import * as store from './store.ts';
 
 const RUNS_SHOWN = 30; // the checks of a day at 15 minutes then hourly
@@ -21,6 +21,51 @@ export async function shownView(d: WatchDeps, w: store.WatchRow): Promise<WatchV
     d.ctx.log.error(`watch ${w.id} left out of the list, its view failed:`, error);
   }
   return null;
+}
+
+// The one check the running watches share: its chat, when it last ran and next is due, and the watches it covered.
+export async function groupOf(d: store.Store & { jobs: WatchJobs }): Promise<GroupView> {
+  const running = store
+    .allWatches(d, 200)
+    .filter((w) => !watchOver(w.state))
+    .toSorted((a, b) => a.created - b.created);
+  const chat = store.lastCheckChat(d);
+  const last = chat ? d.repo.checksOnThread(chat.thread).at(-1) : undefined;
+  const turn = last ? store.turnOf(d, last) : [];
+  const due = await Promise.all(
+    running.filter((w) => w.context.releasedAt > 0 && !w.context.windowOver).map((w) => d.jobs.next(`check-${w.id}`)),
+  );
+  const soonest = due.flatMap((ms) => (ms === null ? [] : [ms / 1000]));
+  return GroupView.parse({
+    running: running.map((w) => w.id),
+    thread: chat?.thread ?? '',
+    model: chat?.model ?? '',
+    turns: chat?.turns ?? 0,
+    last: last?.at ?? 0,
+    next: soonest.length ? Math.min(...soonest) : null,
+    covered: turn.map((r) => r.watchId),
+  });
+}
+
+// What the batch the watch belongs to shows: who waits on the one Allow, who is still being read, who was left out.
+function batchView(d: store.Store, w: store.WatchRow): WatchView['batch'] {
+  if (!w.batch) return null;
+  const s = sheet.standing(d, w);
+  return {
+    id: w.batch,
+    pending: s.pending.map((m) => ({
+      id: m.id,
+      number: m.number,
+      repo: m.repo,
+      title: m.title,
+      reads: m.plan.reads,
+      asks: m.asks.map((a) => ({ server: a.server, tool: a.tool, args: JSON.stringify(a.args, null, 1) })),
+    })),
+    waiting: s.waiting.length,
+    left: s.left.map((l) => ({ id: l.watch.id, number: l.watch.number, title: l.watch.title, why: l.why })),
+    ready: s.ready,
+    lead: s.pending[0]?.id === w.id,
+  };
 }
 
 export async function viewOf(d: store.Store & { jobs: WatchJobs }, w: store.WatchRow): Promise<WatchView> {
@@ -40,6 +85,7 @@ export async function viewOf(d: store.Store & { jobs: WatchJobs }, w: store.Watc
     title: w.title,
     url: w.url,
     by: w.by,
+    batch: batchView(d, w),
     app: w.called?.app ?? '',
     state: w.state,
     need: w.context.need,
@@ -59,7 +105,7 @@ export async function viewOf(d: store.Store & { jobs: WatchJobs }, w: store.Watc
       watchFor: w.plan.watchFor.map((f) => ({ title: f.title, how: f.how })),
     },
     asks: w.asks.map((a) => ({ server: a.server, tool: a.tool, args: JSON.stringify(a.args, null, 1) })),
-    seen: w.context.need?.kind === 'confirm' ? planSeen(w.repo, w.plan.reads, w.asks, w.plan.tools) : '',
+    seen: w.context.need?.kind === 'confirm' ? sheet.seenFor(d, w) : '',
     claims: store.claimsOf(d, w.id).map((c) => ({
       id: c.spec.id,
       kind: c.spec.kind,

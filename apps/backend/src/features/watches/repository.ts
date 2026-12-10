@@ -1,12 +1,14 @@
 // runs.db's watches with what hangs on them (claims, checks, hits, notices, sign-ins, what the owner approved) and the
 // handovers a fix's review asks for: queries only, as rows. The rules (the machines that move a watch, a claim, a fix)
 // are utils/store.ts's, which reads and writes through the plain `store` here; the routes read through the Effects.
-import { and, desc, eq, isNull, lt } from 'drizzle-orm';
+import { and, desc, eq, isNull, lt, ne } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
 import { Database } from '@/core/database.ts';
 import { handovers, type Handover, type NewHandover } from '@/features/reviews/index.ts';
 import {
   watchApprovals,
+  watchBatches,
+  watchCheckChats,
   watchChecks,
   watchClaims,
   watches,
@@ -23,6 +25,8 @@ export type WatchRow = typeof watches.$inferSelect;
 export type NewWatch = typeof watches.$inferInsert;
 export type CheckRow = typeof watchChecks.$inferSelect;
 export type NewCheck = typeof watchChecks.$inferInsert;
+export type BatchRow = typeof watchBatches.$inferSelect;
+export type ChatRow = typeof watchCheckChats.$inferSelect;
 export type ClaimRow = typeof watchClaims.$inferSelect;
 export type NewClaim = typeof watchClaims.$inferInsert;
 export type HitRow = typeof watchHits.$inferSelect;
@@ -52,7 +56,18 @@ export interface WatchStore {
   watchesIn: (state: WatchRow['state']) => WatchRow[];
   addWatch: (values: NewWatch) => void;
   setWatch: (id: string, set: Partial<WatchRow>) => void;
+  watchesOfBatch: (batch: string) => WatchRow[];
+  batch: (id: string) => BatchRow | undefined;
+  saveBatch: (values: BatchRow) => void;
   checks: (watchId: string) => CheckRow[];
+  // the parts of every turn that ran in this chat, oldest first
+  checksOnThread: (thread: string) => CheckRow[];
+  // the newest check of any watch that ran in a chat
+  lastChecked: () => CheckRow | undefined;
+  runningChecks: () => CheckRow[];
+  checkChatCount: () => number;
+  checkChat: (thread: string) => ChatRow | undefined;
+  saveCheckChat: (values: ChatRow) => void;
   addCheck: (values: NewCheck) => void;
   dropCheck: (id: string) => void;
   setCheck: (id: string, set: Partial<CheckRow>) => void;
@@ -112,8 +127,27 @@ export class WatchesRepository extends Context.Service<
       setWatch: (id, set) => {
         db.update(watches).set(set).where(eq(watches.id, id)).run();
       },
+      watchesOfBatch: (batch) =>
+        db.select().from(watches).where(eq(watches.batch, batch)).orderBy(watches.created).all(),
+      batch: (id) => db.select().from(watchBatches).where(eq(watchBatches.id, id)).get(),
+      saveBatch: (values) => {
+        db.insert(watchBatches).values(values).onConflictDoUpdate({ target: watchBatches.id, set: values }).run();
+      },
       checks: (watchId) =>
         db.select().from(watchChecks).where(eq(watchChecks.watchId, watchId)).orderBy(watchChecks.at).all(),
+      checksOnThread: (thread) =>
+        db.select().from(watchChecks).where(eq(watchChecks.thread, thread)).orderBy(watchChecks.at).all(),
+      lastChecked: () =>
+        db.select().from(watchChecks).where(ne(watchChecks.thread, '')).orderBy(desc(watchChecks.at)).limit(1).get(),
+      runningChecks: () => db.select().from(watchChecks).where(eq(watchChecks.state, 'running')).all(),
+      checkChatCount: () => db.select().from(watchCheckChats).all().length,
+      checkChat: (thread) => db.select().from(watchCheckChats).where(eq(watchCheckChats.thread, thread)).get(),
+      saveCheckChat: (values) => {
+        db.insert(watchCheckChats)
+          .values(values)
+          .onConflictDoUpdate({ target: watchCheckChats.thread, set: values })
+          .run();
+      },
       addCheck: (values) => {
         db.insert(watchChecks).values(values).run();
       },

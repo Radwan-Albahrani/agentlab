@@ -16,7 +16,7 @@ import {
 import type { ClaimContext } from './claim.machine.ts';
 import type { FixContext } from './fix.machine.ts';
 import type { SigninContext } from './signin.machine.ts';
-import type { Ask, CheckOut, Claim, Plan, RepoConfig, Shown } from './utils/spec.ts';
+import type { Ask, CheckOut, Claim, Plan, ReadTools, RepoConfig, Shown } from './utils/spec.ts';
 import type { WatchContext } from './watch.machine.ts';
 
 // A PR watch: the PR and its way to production so far, where it was asked from (its notices go there; null: nowhere,
@@ -39,6 +39,8 @@ export const watches = sqliteTable(
     state: text('state', { enum: WATCH_STATES }).notNull(),
     context: text('context', { mode: 'json' }).$type<WatchContext>().notNull(),
     thread: text('thread').notNull().default(''),
+    // the PRs started together share a batch: one plan sheet with one Allow (batch.ts); '' for one started alone
+    batch: text('batch').notNull().default(''),
     // the model each of its chat's steps ran on (the exploration, the looks into claims), as T3 showed it
     models: text('models', { mode: 'json' })
       .$type<{ explore: string; look: string }>()
@@ -72,7 +74,8 @@ export const watchClaims = sqliteTable(
   (t) => [index('watch_claims_watch').on(t.watchId)],
 );
 
-// One scheduled check (utils/engine.ts check): the read-only chat it ran in, the window it looked at, what came back.
+// A watch's part of a check turn (utils/engine.ts check): the shared read-only chat it ran in, the window it looked at,
+// what came back for it. The watches a turn covers each have a row of their own, with the turn's thread and run.
 export const watchChecks = sqliteTable(
   'watch_checks',
   {
@@ -80,7 +83,8 @@ export const watchChecks = sqliteTable(
     watchId: text('watch_id')
       .notNull()
       .references(() => watches.id, { onDelete: 'cascade' }),
-    thread: text('thread').notNull(), // its check chat
+    turn: text('turn').notNull().default(''), // the id of the turn's first row; '' on a check from before checks were shared
+    thread: text('thread').notNull(), // the check chat of the turn
     model: text('model').notNull().default(''),
     runId: text('run_id').notNull().default(''),
     from: real('from').notNull(), // the window it looked at
@@ -91,6 +95,21 @@ export const watchChecks = sqliteTable(
   },
   (t) => [index('watch_checks_watch').on(t.watchId)],
 );
+
+// The PRs started together: the plan sheet's last ask, so it is posted once for what it shows (batch.ts).
+export const watchBatches = sqliteTable('watch_batches', {
+  id: text('id').primaryKey(),
+  asked: text('asked').notNull().default(''), // the plan's hash the owner was last asked to allow
+  created: real('created').notNull(),
+});
+
+// A check chat all the running watches share: when it opened and the read tools its primer names for each connector, so a
+// later turn knows whether it still covers what the watches may read (utils/engine.ts sharedChat).
+export const watchCheckChats = sqliteTable('watch_check_chats', {
+  thread: text('thread').primaryKey(),
+  opened: real('opened').notNull(),
+  tools: text('tools', { mode: 'json' }).$type<ReadTools>().notNull(),
+});
 
 // A claim a check saw not working, or something new it saw break: a wake triages it with the others waiting, later
 // checks update it; its fix machine (fix.machine.ts) once a wake took it.

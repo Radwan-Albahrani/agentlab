@@ -39,23 +39,27 @@ import { signinUsable, type SigninState } from '@/features/watches/signin.machin
 import {
   AdoptReview,
   checkSchema,
-  CheckOut,
+  type CheckOut,
   FixHandover,
   Handover,
   Investigation,
+  MAX_ACTIVE_WATCHES,
   MAX_ISSUES,
+  partsOf,
   planSeen,
+  refOf,
   Triage,
   type Ask,
   type ReadTools,
   type RepoConfig,
 } from './spec.ts';
+import * as sheet from './batch.ts';
 import * as store from './store.ts';
 import { freshWatch, MAX_HOURS, watchOver, type WatchState } from '@/features/watches/watch.machine.ts';
 import { errorText } from '@agentlab/platform/utils/text';
 
 export const WATCH = 'watch';
-export const MAX_ACTIVE = 5;
+export const MAX_ACTIVE = MAX_ACTIVE_WATCHES;
 export const AGE_S = 7 * 86400; // never released in a week: expired
 // a chat past its cap is stopped
 export const CAPS = { exploreS: 15 * 60, checkS: 5 * 60, wakeS: 10 * 60, fixS: 45 * 60, reviewS: 20 * 60 };
@@ -64,6 +68,8 @@ export const REFRESH_STUCK_S = 600; // a renewal not back after this long lapsed
 export const UNDO_MS = 6000; // the owner's Merge waits this long for an Undo
 export const CHECKS_PER_CHAT = 12; // a check chat this full (or a day old, or compacted) is settled for a fresh one
 export const CHECK_CHAT_S = 86400;
+// a check turn also covers the running watches due within this long (their own cadence goes on from there)
+export const CHECK_RIDE_S = 300;
 const UNSURE_EXTEND_S = 2 * 3600; // a window that ends with a claim still unsure grows by this
 const MAX_LOOKS = 3; // claims a finished watch looks into
 export const MISSED_MAX = 3; // checks in a row that didn't come back hold the watch on the owner
@@ -161,7 +167,52 @@ export interface StartIn {
   by: string;
 }
 
-export async function start(d: WatchDeps, input: StartIn) {
+export function start(d: WatchDeps, input: StartIn) {
+  return startOne(d, input, '');
+}
+
+export interface StartManyIn {
+  prs: string[];
+  hours?: number | undefined;
+  called?: Called | undefined;
+  by: string;
+}
+
+// Several PRs started together (decision 22): each is its own watch, explored on its own, and they share one plan sheet
+// and one Allow. A PR that can't start (closed, unreadable, past what an agent runs at once) is listed and left out; the
+// rest go on. Its first watch tells the batch in chat, once.
+export async function startMany(d: WatchDeps, input: StartManyIn) {
+  const batch = safeId(`batch-${Math.round(d.ctx.now()).toString(36)}-${crypto.randomUUID().slice(0, 6)}`);
+  const started: Awaited<ReturnType<typeof startOne>>[] = [];
+  const left: { pr: string; why: string }[] = [];
+  const seen = new Set<string>();
+  for (const pr of input.prs) {
+    const ref = prRef(pr);
+    const key = ref ? `${ref.repo}#${ref.number}` : pr;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    try {
+      started.push(await startOne(d, { ...input, pr }, batch, true));
+    } catch (error) {
+      left.push({ pr: ref ? key : pr, why: error instanceof Error ? error.message : why(error) });
+    }
+  }
+  const fresh = started.filter((s) => !s.again);
+  const lead = fresh[0];
+  if (!lead) throw refuse(409, left.map((l) => `${l.pr}: ${l.why}`).join(' ') || 'Those are being watched already.');
+  store.saveBatch(d, batch, '');
+  const words =
+    fresh.length > 1
+      ? prompts.say.startedBatch(
+          fresh.map((s) => s.number),
+          lead.hours,
+        )
+      : prompts.say.started(must(d, lead.id), lead.hours);
+  store.notify(d, lead.id, 'started', words);
+  return { batch, started, left };
+}
+
+async function startOne(d: WatchDeps, input: StartIn, batch: string, inBatch = false) {
   const ref = prRef(input.pr);
   if (!ref) throw refuse(400, 'Give a pull request link, or owner/repo#123.');
   const going = store
@@ -188,6 +239,7 @@ export async function start(d: WatchDeps, input: StartIn) {
     pr: stagesOf(pr),
     called: input.called ?? null,
     by: input.by || 'the owner',
+    batch,
     state: 'mapping',
     context: fresh.context,
     config: config ?? null,
@@ -196,7 +248,7 @@ export async function start(d: WatchDeps, input: StartIn) {
   });
   store.log(d, id, input.by || 'the owner', `started a ${hours} h watch`);
   if (pr.state === 'MERGED') store.move(d, id, { type: 'merged', sha: pr.mergeSha });
-  store.notify(d, id, 'started', prompts.say.started(must(d, id), hours));
+  if (!inBatch) store.notify(d, id, 'started', prompts.say.started(must(d, id), hours));
   await d.jobs.add('watch-explore', { watchId: id }, { id: `explore-${id}-0` });
   await schedule(d, id);
   return { id, ...ref, hours, again: false };
@@ -323,6 +375,7 @@ export async function explore(
     if ('error' in told) {
       store.move(d, w.id, { type: 'failed', detail: `Could not start the exploration chat: ${told.error}` });
       store.notify(d, w.id, 'needs', prompts.say.error(must(d, w.id), hubOf(d.ctx)));
+      askBatch(d, must(d, w.id));
       return;
     }
     thread = told.thread;
@@ -331,6 +384,40 @@ export async function explore(
     await checkpoint({ sent: true, since });
   }
   await handOver(d, w.id, thread, file, { since, reminded: Boolean(data.reminded), checkpoint });
+  askBatch(d, must(d, w.id)); // a PR that couldn't be read no longer holds the others' sheet
+}
+
+// The plan the PRs started together share, asked once nothing of the batch is still being looked into and again when
+// what it shows changed: one notice where the batch was called (the hub shows the same sheet from the watches).
+function askBatch(d: WatchDeps, w: store.WatchRow): void {
+  if (!w.batch) return;
+  const s = sheet.standing(d, w);
+  if (!s.ready || store.batchAsked(d, w.batch) === s.seen) return;
+  store.saveBatch(d, w.batch, s.seen);
+  const [lead] = s.pending;
+  if (!lead) return;
+  const plans = s.pending.map(store.planOf);
+  const tools: ReadTools = {};
+  for (const p of plans)
+    for (const [server, names] of Object.entries(p.tools ?? {})) {
+      tools[server] = [...new Set([...(tools[server] ?? []), ...names])].sort();
+    }
+  const words = prompts.say.confirmBatch(
+    {
+      numbers: s.pending.map((m) => m.number),
+      reads: sheet.unionOf(plans),
+      tools,
+      asks: plans.flatMap((p) => p.asks),
+      left: s.left.flatMap((l) =>
+        l.watch.context.need ? [{ number: l.watch.number, kind: l.watch.context.need.kind }] : [],
+      ),
+    },
+    hubOf(d.ctx),
+  );
+  store.notify(d, lead.id, 'needs', words, [
+    { action: 'confirm', label: 'Allow', hit: '', seen: s.seen },
+    { action: 'stop', label: 'Stop all', hit: 'all', seen: '' },
+  ]);
 }
 
 // The PR's description and its linked issues' text, for the claims (data, quoted to the chat).
@@ -553,8 +640,15 @@ export async function validate(d: WatchDeps, data: { watchId: string }): Promise
   const state = store.move(d, w.id, { type: 'validated', confirm });
   const notFollowed = prompts.say.armed(after, followed.length, dropped.size, hubOf(d.ctx));
   if (notFollowed) store.notify(d, w.id, 'started', notFollowed);
-  if (state === 'needs_you') askConfirm(d, must(d, w.id));
+  if (state === 'needs_you') askConfirmOf(d, must(d, w.id));
   await afterMove(d, w.id);
+}
+
+// The owner asked for the plan: a watch alone is asked now; a batch member's is part of the sheet the batch shares, which
+// goes out with the next look at the watches (schedule) once every PR of it has been read.
+function askConfirmOf(d: store.Store, w: store.WatchRow): void {
+  if (w.batch) store.saveBatch(d, w.batch, '');
+  else askConfirm(d, w);
 }
 
 // The confirm's card: the connectors its checks read with their read tools by name and the exact calls it asks for, and
@@ -721,6 +815,7 @@ export async function schedule(d: WatchDeps, id: string): Promise<void> {
     return;
   }
   await wakeForQueued(d, id);
+  askBatch(d, w);
   const late = w.context.windowOver; // a fix waits on the owner after the window: only GitHub is followed
   const releaseEvery = late ? 10 : w.context.merged ? (w.context.releasedAt ? 5 : 2) : 10;
   await d.jobs.every(releaseKey, releaseEvery * 60_000, 'watch-release', { watchId: id });
@@ -747,31 +842,46 @@ async function scheduleSignins(d: WatchDeps): Promise<void> {
 
 // --- the checks ------------------------------------------------------------------------------------------------------
 
-// The folder a watch's check chats run in: empty and made again for each new chat, never the repository's checkout, so
-// a watched PR's `.claude` settings, hooks or allow rules (T3 starts Claude with its project settings) can't reach it.
-export function checkFolder(d: WatchDeps, watchId: string): string {
-  const folder = join(d.t3.checksRoot(), watchId);
+// The folder the shared check chats run in: empty and made again for each new chat, never a repository's checkout, so a
+// watched PR's `.claude` settings, hooks or allow rules (T3 starts Claude with its project settings) can't reach it.
+export function checkFolder(d: WatchDeps): string {
+  const folder = join(d.t3.checksRoot(), 'shared');
   d.files.clear(folder);
   d.files.make(folder);
   return folder;
 }
 
-// The watch's check chat for the next check: the one it has while it is fresh (fewer than CHECKS_PER_CHAT checks, under
-// a day old, never compacted, opened after the owner's last Allow, whose tools its primer names), else a new one, the
-// old one settled; held to approval-required mode either way.
-async function checkChat(
-  d: WatchDeps,
-  w: store.WatchRow,
-): Promise<{ thread: string; model: string } | { error: string }> {
-  const rows = store.checksOf(d, w.id).filter((r) => r.thread);
-  const last = rows.at(-1);
-  const allows = w.plan.reads.map((server) => store.approvedRead(d, w.repo, server));
+// The watches that may be covered by a check turn.
+const checkingWatches = (d: store.Store) => store.allWatches(d, 200).filter(checking);
+
+// What the owner allowed the running watches' checks to read, by connector: each read tool some running watch's signed
+// Allow names, of a connector that watch reads. The shared check chat is primed with it and the gate answers by it.
+function allowedReads(d: store.Store): ReadTools {
+  const tools: ReadTools = {};
+  for (const w of store.allWatches(d, 200).filter((x) => !watchOver(x.state))) {
+    for (const server of w.plan.reads) {
+      const names = store.approvedRead(d, w.repo, server)?.tools;
+      if (names) tools[server] = [...new Set([...(tools[server] ?? []), ...names])].sort();
+    }
+  }
+  return tools;
+}
+
+// Whether a chat primed with `primed` names every tool a check may call now.
+const covers = (primed: ReadTools, now: ReadTools) =>
+  Object.entries(now).every(([server, names]) => names.every((n) => primed[server]?.includes(n)));
+
+// The check chat all the running watches share, for the next turn: the one there is while it is fresh (fewer than
+// CHECKS_PER_CHAT turns, under a day old, never compacted, its primer naming every tool a check may call now), else a
+// new one, the old one settled; held to approval-required mode either way.
+async function sharedChat(d: WatchDeps): Promise<{ thread: string; model: string } | { error: string }> {
+  const last = store.lastCheckChat(d);
+  const allowed = allowedReads(d);
   if (last) {
-    const same = rows.filter((r) => r.thread === last.thread);
     const stale =
-      same.length >= CHECKS_PER_CHAT ||
-      d.ctx.now() - (same[0]?.at ?? 0) >= CHECK_CHAT_S ||
-      allows.some((a) => (a?.at ?? 0) > (same[0]?.at ?? 0)) ||
+      last.turns >= CHECKS_PER_CHAT ||
+      d.ctx.now() - last.opened >= CHECK_CHAT_S ||
+      !covers(last.tools, allowed) ||
       (await d.t3.compacted(last.thread));
     if (!stale) {
       if ((await d.t3.mode(last.thread)) !== d.t3.approvalMode) await d.t3.hold(last.thread);
@@ -781,15 +891,14 @@ async function checkChat(
     }
     await d.t3.settle(last.thread).catch(() => undefined);
   }
-  const n = new Set(rows.map((r) => r.thread)).size + 1;
-  const title = `Checks #${w.number}${n > 1 ? ` (${n})` : ''}: ${w.title}`;
-  const allowed = Object.fromEntries(w.plan.reads.map((server, i) => [server, allows[i]?.tools ?? []]));
-  const opened = await d.t3.open(checkFolder(d, w.id), title, prompts.checkPrimer(w, w.plan.reads, allowed));
+  const n = store.checkChatCount(d) + 1;
+  const opened = await d.t3.open(checkFolder(d), `Watch checks${n > 1 ? ` (${n})` : ''}`, prompts.checkPrimer(allowed));
   if ('error' in opened) return opened;
   if ((await d.t3.mode(opened.thread)) !== d.t3.approvalMode) {
     await d.t3.settle(opened.thread).catch(() => undefined);
     return { error: 'T3 didn’t hold its new check chat to approval-required mode' };
   }
+  store.saveCheckChat(d, opened.thread, allowed);
   return opened;
 }
 
@@ -809,146 +918,244 @@ function mcpCall(p: Pending): { server: string; name: string } | undefined {
   return p.kind === 'command' && m?.[1] && m[2] ? { server: m[1], name: m[2] } : undefined;
 }
 
-// A tool a check chat asks to run: '' when it may (a read tool, by name, of a connector the owner allowed for this
-// repository, in the list their Allow showed, and still a read tool as its server lists it now), else what it was, for
-// the refusal. Shell commands, file changes and every other tool are refused: a check reads logs and errors anyone
-// can write into, so it may only read.
-export async function gate(d: WatchDeps, w: store.WatchRow, p: Pending): Promise<string> {
+// A tool a check chat asks to run: '' when it may (a read tool, by name, of a connector some running watch's owner
+// allowed, in the list their Allow showed, and still a read tool as its server lists it now), else what it was, for the
+// refusal. Shell commands, file changes and every other tool are refused: a check reads logs and errors anyone can write
+// into, so it may only read.
+export async function gate(d: WatchDeps, p: Pending): Promise<string> {
   const call = mcpCall(p);
   if (!call) return p.tool || `a ${p.kind || 'tool'} request`;
   const { server, name } = call;
-  if (!w.plan.reads.includes(server)) return `${server} ${name} (a connector this watch doesn’t read)`;
-  const allow = store.approvedRead(d, w.repo, server);
-  if (!allow) return `${server} ${name} (its read isn’t allowed yet)`;
-  if (!allow.tools.includes(name)) return `${server} ${name} (not in the tools you allowed)`;
+  const readers = store.allWatches(d, 200).filter((w) => !watchOver(w.state) && w.plan.reads.includes(server));
+  if (!readers.length) return `${server} ${name} (a connector no running watch reads)`;
+  const allows = readers.flatMap((w) => store.approvedRead(d, w.repo, server) ?? []);
+  if (!allows.length) return `${server} ${name} (its read isn’t allowed yet)`;
+  if (!allows.some((a) => a.tools.includes(name))) return `${server} ${name} (not in the tools you allowed)`;
   const tool = (await d.mcp.tools(server).catch(() => [] as Tool[])).find((t) => t.name === name);
   return tool && isReadTool(tool) ? '' : `${server} ${name} (not a read tool)`;
 }
 
-type Came = { out: CheckOut; unread: string[] } | { missed: string } | typeof STOPPED;
+// What a turn's chat asked for that was refused: a connector tool it went on without, and the connector it was of.
+interface Unread {
+  words: string;
+  server: string;
+}
 
-// Waits for the check's turn: each tool it asks for answered by the gate (a refused connector tool is declined and the
-// turn goes on, what it couldn't read told with its answer; any other refused request stops the turn), its answer once
-// it completes; a turn past CAPS.checkS is stopped.
-async function awaitCheck(d: WatchDeps, watchId: string, row: store.CheckRow): Promise<Came> {
-  const unread: string[] = [];
+type Came = { answer: unknown; unread: Unread[] } | { missed: string } | typeof STOPPED;
+
+// How long a turn covering `n` watches may run: more watches take longer to read.
+const turnCapS = (n: number) => CAPS.checkS * Math.min(n, 3);
+
+// Waits for the check's turn, over every watch it covers: each tool it asks for answered by the gate (a refused
+// connector tool is declined and the turn goes on, what it couldn't read told with its answer; any other refused
+// request stops the turn), its answer once it completes; a turn past its cap is stopped, and one whose every watch was
+// stopped is too.
+async function awaitCheck(d: WatchDeps, rows: store.CheckRow[]): Promise<Came> {
+  const first = rows[0];
+  if (!first) return { missed: 'it had nothing to check' };
+  const unread: Unread[] = [];
   const answered = new Set<string>(); // T3's read can still list a request it took: it is answered once
   for (;;) {
     going(d.stopped);
-    const w = store.watchRow(d, watchId);
-    if (!w || w.state === 'stopped') {
-      await d.chats.stop(row.thread).catch(() => undefined);
+    const live = rows.flatMap((r) => {
+      const w = store.watchRow(d, r.watchId);
+      return w && w.state !== 'stopped' ? [w] : [];
+    });
+    if (!live.length) {
+      await d.chats.stop(first.thread).catch(() => undefined);
       return STOPPED;
     }
-    for (const p of await d.t3.pending(row.thread)) {
+    for (const p of await d.t3.pending(first.thread)) {
       if (answered.has(p.requestId)) continue;
-      const refused = await gate(d, w, p);
+      const refused = await gate(d, p);
       if (!refused) {
-        // one T3 didn't take is answered again on the next pass; past CAPS.checkS the turn is stopped
+        // one T3 didn't take is answered again on the next pass; past the turn's cap it is stopped
         await d.t3
-          .respond(row.thread, p.requestId, 'accept')
+          .respond(first.thread, p.requestId, 'accept')
           .then(() => answered.add(p.requestId))
           .catch(() => undefined);
         continue;
       }
       answered.add(p.requestId);
-      await d.t3.respond(row.thread, p.requestId, 'decline').catch(() => undefined);
-      if (mcpCall(p)) {
-        store.log(d, watchId, 'agentlab', `a check asked for ${refused}: refused`);
-        unread.push(refused);
+      await d.t3.respond(first.thread, p.requestId, 'decline').catch(() => undefined);
+      const call = mcpCall(p);
+      if (call) {
+        for (const w of live) store.log(d, w.id, 'agentlab', `a check asked for ${refused}: refused`);
+        unread.push({ words: refused, server: call.server });
         continue;
       }
-      await d.chats.stop(row.thread).catch(() => undefined);
-      store.log(d, watchId, 'agentlab', `a check asked for ${refused}: refused and stopped`);
+      await d.chats.stop(first.thread).catch(() => undefined);
+      for (const w of live) store.log(d, w.id, 'agentlab', `a check asked for ${refused}: refused and stopped`);
       return { missed: `it asked for ${refused}, and checks only read` };
     }
-    const status = await d.t3.status(row.runId);
-    if (status === 'completed') {
-      const parsed = CheckOut.safeParse(await d.t3.output(row.runId));
-      return parsed.success ? { out: parsed.data, unread } : { missed: 'it ended without its answer' };
-    }
+    const status = await d.t3.status(first.runId);
+    if (status === 'completed') return { answer: await d.t3.output(first.runId), unread };
     if (ENDED.has(status)) return { missed: `its turn ended ${status}` };
-    if (d.ctx.now() - row.at > CAPS.checkS) {
-      await d.chats.stop(row.thread).catch(() => undefined);
-      return { missed: 'it ran past 5 minutes and was stopped' };
+    if (d.ctx.now() - first.at > turnCapS(rows.length)) {
+      await d.chats.stop(first.thread).catch(() => undefined);
+      return { missed: `it ran past ${turnCapS(rows.length) / 60} minutes and was stopped` };
     }
     await pause(d.stopped, d.pollMs);
   }
 }
 
-// One check (a scheduled one, or the owner's "check now"): the window since the last check that came back, told to the
-// check chat; its answer moves the claims, adds what broke, and holds the watch on a connector it couldn't reach.
+// One check turn, shared by the running watches (decision 22): the watch whose schedule fired (or whose owner asked
+// "check now") and every other running watch due within CHECK_RIDE_S ride in the same turn of the one shared check chat,
+// each told its own window. The answer holds a part for each; each watch's machine takes its part as it did when a watch
+// had a chat of its own: its claims move, what broke is added, a connector it couldn't reach holds it.
 export async function check(
   d: WatchDeps,
-  data: { watchId: string; checkId?: string | undefined; t3Down?: number | undefined },
+  data: { watchId: string; checkId?: string | undefined; t3Down?: number | undefined; now?: boolean | undefined },
   checkpoint: Checkpoint,
 ): Promise<void> {
-  const w = must(d, data.watchId);
-  if (!checking(w)) return;
-  let row = data.checkId ? store.checksOf(d, w.id).find((r) => r.id === data.checkId) : undefined;
-  if (!row) {
-    const held = await d.pausedUntil();
-    if (held && held > d.ctx.now()) return; // a usage limit: the next one runs after it
-    const now = d.ctx.now();
-    // one whose job died mid-way never comes back
-    for (const r of store.checksOf(d, w.id))
-      if (r.state === 'running' && now - r.at > 2 * CAPS.checkS)
-        store.patchCheck(d, r.id, { state: 'missed', why: 'it never came back' });
-    await settleOpenChecks(d);
-    const checks = store.checksOf(d, w.id);
-    if (checks.some((r) => r.state === 'running')) return; // one check of a watch at a time
-    const from = checks.findLast((r) => r.state === 'done')?.at ?? w.context.releasedAt;
-    const id = `${w.id}/${Math.round(now * 1000)}`;
-    // its slot taken before anything is awaited, so a check started alongside this one stops above
-    d.repo.addCheck({ id, watchId: w.id, thread: '', from, at: now, state: 'running' });
-    if (await askAgain(d, w)) {
-      d.repo.dropCheck(id); // no check ran, so none is missed
-      return;
+  let rows: store.CheckRow[];
+  if (data.checkId) {
+    // a turn sent before a crash is followed again, whatever its watches are now; a part judged before it stays judged
+    const mine = store.runningChecks(d).find((r) => r.id === data.checkId);
+    if (!mine) return;
+    rows = store.turnOf(d, mine).filter((r) => r.state === 'running');
+  } else {
+    const lead = must(d, data.watchId);
+    if (!checking(lead)) return;
+    const began = await beginTurn(d, lead, data, checkpoint);
+    if (!began) return;
+    rows = began;
+  }
+  const first = rows[0];
+  if (!first) return;
+  const came = await awaitCheck(d, rows);
+  await d.t3.settle(first.thread).catch(() => undefined); // T3 unsettles it for the next turn on its own
+  if (came === STOPPED) {
+    for (const r of rows) store.patchCheck(d, r.id, { state: 'missed', why: 'the watch was stopped' });
+    return;
+  }
+  if ('missed' in came) return missAll(d, rows, came.missed);
+  const covered = rows.flatMap((r) => {
+    const w = store.watchRow(d, r.watchId);
+    return w ? [w] : [];
+  });
+  const parts = partsOf(came.answer, covered.map(refOf));
+  // a refused tool is told to the watches that read its connector, or to all when none of them does
+  const unreadBy = (w: store.WatchRow) =>
+    came.unread.filter((u) => w.plan.reads.includes(u.server) || !covered.some((c) => c.plan.reads.includes(u.server)));
+  if (!parts.size) return missAll(d, rows, 'it ended without its answer');
+  for (const r of rows) {
+    const w = store.watchRow(d, r.watchId);
+    const part = w ? parts.get(refOf(w)) : undefined;
+    if (!w || watchOver(w.state)) {
+      store.patchCheck(d, r.id, { state: 'missed', why: 'the watch was stopped' });
+    } else if (!part) {
+      store.patchCheck(d, r.id, { state: 'missed', why: 'its part of the answer was missing' });
+      await missed(d, w.id, 'its part of the answer was missing');
+    } else {
+      const unread = [...new Set(unreadBy(w).map((u) => u.words))];
+      store.patchCheck(d, r.id, {
+        state: 'done',
+        output: part,
+        why: unread.length ? `it couldn’t read: ${unread.join('; ')}`.slice(0, 500) : '',
+      });
+      await judged(d, w.id, part, { at: r.at, whole: unread.length === 0 });
     }
-    const chat = await checkChat(d, w);
-    if ('error' in chat) {
-      await whenT3Returns(d, id, chat.error, data.t3Down, checkpoint);
-      store.patchCheck(d, id, { state: 'missed', why: chat.error });
-      await missed(d, w.id, chat.error);
-      return;
+  }
+}
+
+// The checks of a turn that did not come back, each counted against its own watch.
+async function missAll(d: WatchDeps, rows: store.CheckRow[], why: string): Promise<void> {
+  for (const r of rows) {
+    store.patchCheck(d, r.id, { state: 'missed', why });
+    await missed(d, r.watchId, why);
+  }
+}
+
+// Seconds until a watch's next check is due: its last attempt (answered or missed) plus its cadence; due now before the first.
+function dueIn(d: WatchDeps, w: store.WatchRow): number {
+  const now = d.ctx.now();
+  const last = store.checksOf(d, w.id).at(-1)?.at;
+  return last === undefined ? 0 : last + checkEveryMs(w.context.releasedAt, now) / 1000 - now;
+}
+
+// A turn begun: the watches it covers each have a row of their own, its prompt is asked in the shared chat; those rows,
+// or none when the turn didn't start (a usage limit, nothing due, every watch held on a new Allow).
+async function beginTurn(
+  d: WatchDeps,
+  lead: store.WatchRow,
+  data: { t3Down?: number | undefined; now?: boolean | undefined },
+  checkpoint: Checkpoint,
+): Promise<store.CheckRow[] | undefined> {
+  const held = await d.pausedUntil();
+  if (held && held > d.ctx.now()) return undefined; // a usage limit: the next one runs after it
+  const now = d.ctx.now();
+  // one whose job died mid-way never comes back
+  for (const r of store.runningChecks(d)) {
+    const size = store.turnOf(d, r).length;
+    if (now - r.at > 2 * turnCapS(size)) store.patchCheck(d, r.id, { state: 'missed', why: 'it never came back' });
+  }
+  await settleOpenChecks(d);
+  if (!data.now && dueIn(d, lead) > CHECK_RIDE_S) return undefined; // an earlier turn covered it
+  // the chat is shared: one turn at a time, this one waits for the one running
+  if (store.runningChecks(d).length) throw new Later((now + BUSY_WAIT_S) * 1000);
+  const covered = [lead, ...checkingWatches(d).filter((w) => w.id !== lead.id && dueIn(d, w) <= CHECK_RIDE_S)];
+  const turn = `${lead.id}/${Math.round(now * 1000)}`;
+  const rows = covered.map((w): store.CheckRow => {
+    const from = store.checksOf(d, w.id).findLast((r) => r.state === 'done')?.at ?? w.context.releasedAt;
+    const row = {
+      id: `${w.id}/${Math.round(now * 1000)}`,
+      watchId: w.id,
+      turn,
+      thread: '',
+      model: '',
+      runId: '',
+      from,
+      at: now,
+      state: 'running' as const,
+      why: '',
+      output: null,
+    };
+    // their slots taken before anything is awaited, so a check started alongside this one stops above
+    d.repo.addCheck(row);
+    return row;
+  });
+  const asked: store.CheckRow[] = [];
+  const watches: store.WatchRow[] = [];
+  for (const [i, w] of covered.entries()) {
+    const row = rows[i];
+    if (!row) continue;
+    if (await askAgain(d, w))
+      d.repo.dropCheck(row.id); // no check ran for it, so none is missed
+    else {
+      asked.push(row);
+      watches.push(w);
     }
-    store.patchCheck(d, id, { thread: chat.thread, model: chat.model });
-    const known = store
+  }
+  if (!asked.length) return undefined;
+  const chat = await sharedChat(d);
+  if ('error' in chat) {
+    await whenT3Returns(d, asked, chat.error, data.t3Down, checkpoint);
+    await missAll(d, asked, chat.error);
+    return undefined;
+  }
+  for (const r of asked) store.patchCheck(d, r.id, { thread: chat.thread, model: chat.model });
+  const items = watches.map((w, i) => ({
+    watch: w,
+    claims: store.claimsOf(d, w.id),
+    from: asked[i]?.from ?? w.context.releasedAt,
+    known: store
       .hitsOf(d, w.id)
       .filter((h) => !h.claim && store.adoptedOpen(h))
-      .map((h) => h.title);
-    const prompt = prompts.checkPrompt({ watch: w, claims: store.claimsOf(d, w.id), from, to: now, known });
-    const sent = await d.t3.ask(chat.thread, prompt, checkSchema());
-    if ('error' in sent) {
-      await d.t3.settle(chat.thread).catch(() => undefined);
-      await whenT3Returns(d, id, sent.error, data.t3Down, checkpoint);
-      store.patchCheck(d, id, { state: 'missed', why: sent.error });
-      await missed(d, w.id, sent.error);
-      return;
-    }
-    store.patchCheck(d, id, { runId: sent.runId });
-    await checkpoint({ checkId: id });
-    row = store.checksOf(d, w.id).find((r) => r.id === id);
-    if (!row) return;
+      .map((h) => h.title),
+  }));
+  const sent = await d.t3.ask(chat.thread, prompts.checkPrompt({ items, to: now }), checkSchema());
+  if ('error' in sent) {
+    await d.t3.settle(chat.thread).catch(() => undefined);
+    await whenT3Returns(d, asked, sent.error, data.t3Down, checkpoint);
+    await missAll(d, asked, sent.error);
+    return undefined;
   }
-  const came = await awaitCheck(d, w.id, row);
-  await d.t3.settle(row.thread).catch(() => undefined); // T3 unsettles it for the next turn on its own
-  if (came === STOPPED) {
-    store.patchCheck(d, row.id, { state: 'missed', why: 'the watch was stopped' });
-    return;
-  }
-  if ('missed' in came) {
-    store.patchCheck(d, row.id, { state: 'missed', why: came.missed });
-    await missed(d, w.id, came.missed);
-    return;
-  }
-  const unread = [...new Set(came.unread)];
-  store.patchCheck(d, row.id, {
-    state: 'done',
-    output: came.out,
-    why: unread.length ? `it couldn’t read: ${unread.join('; ')}`.slice(0, 500) : '',
-  });
-  await judged(d, w.id, came.out, { at: row.at, whole: unread.length === 0 });
+  for (const r of asked) store.patchCheck(d, r.id, { runId: sent.runId });
+  const first = asked[0];
+  if (!first) return undefined;
+  await checkpoint({ checkId: first.id });
+  return store.turnOf(d, { ...first, thread: chat.thread });
 }
 
 // T3 has no running server while a deploy restarts it: that is no check that failed, so none is missed.
@@ -956,18 +1163,18 @@ const T3_DOWN = /No running T3 Code server/i;
 export const T3_DOWN_WAIT_S = 60;
 export const T3_DOWN_MAX = 10; // minutes of waiting, after which the check counts as missed
 
-// T3 not running: the slot's check is dropped and the job goes back to the queue for a minute (up to T3_DOWN_MAX
+// T3 not running: the turn's checks are dropped and the job goes back to the queue for a minute (up to T3_DOWN_MAX
 // times); any other error, or the last wait over, returns for the caller to record the miss.
 async function whenT3Returns(
   d: WatchDeps,
-  checkId: string,
+  rows: store.CheckRow[],
   error: string,
   tried: number | undefined,
   checkpoint: Checkpoint,
 ): Promise<void> {
   const n = tried ?? 0;
   if (!T3_DOWN.test(error) || n >= T3_DOWN_MAX) return;
-  d.repo.dropCheck(checkId);
+  for (const r of rows) d.repo.dropCheck(r.id);
   await checkpoint({ t3Down: n + 1 });
   throw new Later((d.ctx.now() + T3_DOWN_WAIT_S) * 1000);
 }
@@ -981,7 +1188,7 @@ async function askAgain(d: WatchDeps, w: store.WatchRow): Promise<boolean> {
   store.patchWatch(d, w.id, { plan: { ...w.plan, tools } });
   if (!store.moveIf(d, w.id, { type: 'reconfirm' })) return false;
   store.log(d, w.id, 'agentlab', 'asked the owner again: its checks read tools they had not allowed');
-  askConfirm(d, must(d, w.id));
+  askConfirmOf(d, must(d, w.id));
   await schedule(d, w.id);
   return true;
 }
@@ -1874,10 +2081,13 @@ export async function jobFailed(
       break;
     case 'watch-check': {
       const checkId = typeof data['checkId'] === 'string' ? data['checkId'] : '';
-      const row = store.checksOf(d, w.id).find((r) => r.id === checkId);
-      if (row?.state !== 'running') return;
-      store.patchCheck(d, row.id, { state: 'missed', why: detail });
-      await missed(d, w.id, detail);
+      const row = store.runningChecks(d).find((r) => r.id === checkId);
+      if (!row) return;
+      await missAll(
+        d,
+        store.turnOf(d, row).filter((r) => r.state === 'running'),
+        detail,
+      );
       return;
     }
     case 'watch-investigate': {
@@ -1984,8 +2194,14 @@ export async function signin(d: WatchDeps, data: { server: string }): Promise<vo
 
 // How many asks the owner has waiting: one per watch held on them for a need, one per fix waiting for their Merge (the
 // hub's Needs you lists the same, one row each, from the watches the list route shows).
+// A batch's plan is one ask however many PRs share it, and not yet while one is still being read.
 export function asksOf(d: store.Store): number {
-  const held = store.watchesIn(d, 'needs_you').filter((w) => w.context.need).length;
+  const held = store.watchesIn(d, 'needs_you').filter((w) => {
+    if (!w.context.need) return false;
+    if (w.context.need.kind !== 'confirm' || !w.batch) return true;
+    const stand = sheet.standing(d, w);
+    return stand.ready && stand.pending[0]?.id === w.id;
+  }).length;
   return held + store.hitsWithFix(d, 'waiting_owner').length;
 }
 
@@ -2007,6 +2223,21 @@ async function retryStep(d: WatchDeps, id: string): Promise<void> {
 
 const mergeJob = (hitId: string) => `merge-${safeId(hitId)}`;
 
+// A watch the owner stopped: its steps see it over at their next look; its fixes end, and nothing it hasn't posted yet asks
+// anything more. Other watches under the shared check are untouched.
+async function stopped(d: WatchDeps, w: store.WatchRow, by: string): Promise<void> {
+  for (const hit of store.hitsOf(d, w.id)) {
+    if (!hit.fixState || !store.fixCan(hit, { type: 'stopped', why: '' })) continue;
+    if (hit.fixState === 'merging') await d.jobs.cancel(mergeJob(hit.id));
+    store.moveFixRow(d, hit.id, { type: 'stopped', why: `the watch was stopped by ${by}` });
+  }
+  for (const n of store.waitingNotices(d)) if (n.watchId === w.id) store.noticeTaken(d, n.id);
+  if (w.thread) await d.chats.stop(w.thread).catch(() => undefined);
+  store.log(d, w.id, by, 'stopped it');
+  store.notify(d, w.id, 'summary', prompts.say.stopped(w));
+  await schedule(d, w.id);
+}
+
 export async function act(d: WatchDeps, input: ActInput): Promise<string> {
   const w = store.watchRow(d, input.id);
   if (!w) throw refuse(404, 'No such watch.');
@@ -2025,19 +2256,18 @@ export async function act(d: WatchDeps, input: ActInput): Promise<string> {
   };
   switch (input.action) {
     case 'stop': {
+      // one PR, or with `all` every PR of its batch still going; the others of a shared check keep running
+      const stopping = input.all && w.batch ? store.batchOf(d, w).filter((m) => !watchOver(m.state)) : [w];
       if (!store.moveIf(d, w.id, { type: 'stop', by })) refused('It is already over.');
-      // its steps see it over at their next look; its fixes end, and nothing it hasn't posted yet asks anything more
-      for (const hit of store.hitsOf(d, w.id)) {
-        if (!hit.fixState || !store.fixCan(hit, { type: 'stopped', why: '' })) continue;
-        if (hit.fixState === 'merging') await d.jobs.cancel(mergeJob(hit.id));
-        store.moveFixRow(d, hit.id, { type: 'stopped', why: `the watch was stopped by ${by}` });
+      for (const m of stopping) {
+        if (m.id !== w.id && !store.moveIf(d, m.id, { type: 'stop', by })) continue;
+        await stopped(d, m, by);
       }
-      for (const n of store.waitingNotices(d)) if (n.watchId === w.id) store.noticeTaken(d, n.id);
-      if (w.thread) await d.chats.stop(w.thread).catch(() => undefined);
-      store.log(d, w.id, by, 'stopped it');
-      store.notify(d, w.id, 'summary', prompts.say.stopped(w));
-      await schedule(d, w.id);
-      return `Stopped watching #${w.number}.`;
+      const rest = store.batchOf(d, w).find((m) => !watchOver(m.state));
+      if (rest) askBatch(d, rest); // the PRs left no longer wait on the one stopped
+      return stopping.length > 1
+        ? `Stopped watching ${stopping.map((m) => `#${m.number}`).join(', ')}.`
+        : `Stopped watching #${w.number}.`;
     }
     case 'extend': {
       const base = w.context.endsAt || d.ctx.now();
@@ -2050,23 +2280,35 @@ export async function act(d: WatchDeps, input: ActInput): Promise<string> {
     case 'check': {
       if (!checking(w)) refused('It checks once it is in production.');
       if (store.checksOf(d, w.id).some((r) => r.state === 'running')) refused('A check is running now.');
-      await d.jobs.add('watch-check', { watchId: w.id }, { id: `check-${w.id}-${Date.now()}` });
+      await d.jobs.add('watch-check', { watchId: w.id, now: true }, { id: `check-${w.id}-${Date.now()}` });
       store.log(d, w.id, by, 'asked for a check now');
       return 'Checking now.';
     }
     case 'confirm': {
       if (w.context.need?.kind !== 'confirm') refused('Nothing to approve.');
+      // a batch's one Allow covers the plans of every PR of it waiting on one, once the others are read
+      const stand = w.batch ? sheet.standing(d, w) : undefined;
+      if (stand && !stand.ready)
+        refused('The other pull requests of this batch are still being read: allow them together.');
+      const members = stand ? stand.pending : [w];
       // an Allow shown another plan (it was mapped again since) approves nothing: the new plan is asked for
-      gate(input.approval, planSeen(w.repo, w.plan.reads, w.asks, w.plan.tools), undefined, () => {
-        askConfirm(d, w);
+      gate(input.approval, sheet.seenFor(d, w), undefined, () => {
+        askConfirmOf(d, w);
       });
-      if (!store.moveIf(d, w.id, { type: 'confirmed' })) refused('Nothing to approve.');
-      store.approve(d, w.repo, { reads: w.plan.reads, asks: w.asks, tools: w.plan.tools }, by, input.approval);
-      store.patchWatch(d, w.id, { asks: [] });
-      const what = [...w.plan.reads.map((s) => `reading ${s}`), ...w.asks.map((a) => `${a.server}/${a.tool}`)];
-      store.log(d, w.id, by, `approved ${what.join(', ')} for #${w.number}`);
-      await retryStep(d, w.id);
-      return `Watching #${w.number} to production.`;
+      const plans = members.map(store.planOf);
+      const allowed: store.WatchRow[] = [];
+      for (const m of members) {
+        if (!store.moveIf(d, m.id, { type: 'confirmed' })) continue;
+        const shown = { reads: m.plan.reads, asks: m.asks, tools: m.plan.tools, ...(stand && { batch: plans }) };
+        store.approve(d, m.repo, shown, by, input.approval);
+        store.patchWatch(d, m.id, { asks: [] });
+        const what = [...m.plan.reads.map((s) => `reading ${s}`), ...m.asks.map((a) => `${a.server}/${a.tool}`)];
+        store.log(d, m.id, by, `approved ${what.join(', ')} for #${m.number}`);
+        allowed.push(m);
+      }
+      if (!allowed.length) refused('Nothing to approve.');
+      for (const m of allowed) await retryStep(d, m.id);
+      return `Watching ${allowed.map((m) => `#${m.number}`).join(', ')} to production.`;
     }
     case 'answer': {
       store.patchWatch(d, w.id, { answer: input.text });

@@ -143,6 +143,7 @@ const GETS: readonly Route[] = [
     return {
       ...r,
       waiting: watchAsks(r.watches),
+      group: { ...r.group, link: link(r.group.thread) },
       watches: r.watches.map((w) => ({
         ...w,
         link: link(w.thread),
@@ -278,7 +279,10 @@ const POSTS: readonly Route[] = [
   // a PR watch, started or acted on as the owner from the hub (where a watch's notices go is never the hub's to say)
   route('POST', `/api/agents/${AGENT}/watches/start`, OWN(), (v, m, b) => {
     const hours = typeof b['hours'] === 'number' ? b['hours'] : undefined;
-    return v.hub.agents.watch(m[0] ?? '', { start: { pr: str(b['pr']), hours, by: HUB_OWNER } });
+    // several PRs (the list's selection, or a pasted list) start as one batch under one shared check
+    const prs = Array.isArray(b['prs']) ? b['prs'].map(str).filter(Boolean) : [];
+    if (prs.length > 1) return v.hub.agents.watch(m[0] ?? '', { startMany: { prs, hours, by: HUB_OWNER } });
+    return v.hub.agents.watch(m[0] ?? '', { start: { pr: prs[0] ?? str(b['pr']), hours, by: HUB_OWNER } });
   }),
   route('POST', `/api/agents/${AGENT}/watches/act`, OWN(), (v, m, b) => {
     const { approval: _, seen, ...asked } = b; // never the browser's approval: the hub signs

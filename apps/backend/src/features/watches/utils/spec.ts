@@ -142,6 +142,35 @@ export const CheckOut = z.object({
 });
 export type CheckOut = z.output<typeof CheckOut>;
 
+// A watch's name in a shared check: its repository and PR, which the answer's parts are told by.
+export const refOf = (w: { repo: string; number: number }) => `${w.repo}#${w.number}`;
+
+// The watches an agent runs at once, and so the most a check turn covers.
+export const MAX_ACTIVE_WATCHES = 5;
+
+// A shared check turn's answer (decision 22): one part for each watch the turn covered, the same shape as a lone
+// watch's answer, named by `watch`.
+export const BatchOut = z.object({
+  watches: z.array(CheckOut.extend({ watch: z.string().max(120) })).max(MAX_ACTIVE_WATCHES),
+});
+export type BatchOut = z.output<typeof BatchOut>;
+
+// The parts of a turn's answer by watch ref; a watch the answer left out has none. A turn asked before checks were
+// shared answers for its one watch in the old shape, which is that watch's part.
+export function partsOf(answer: unknown, refs: string[]): Map<string, CheckOut> {
+  const parts = new Map<string, CheckOut>();
+  const batch = BatchOut.safeParse(answer);
+  if (batch.success) {
+    for (const { watch, ...part } of batch.data.watches)
+      if (refs.includes(watch) && !parts.has(watch)) parts.set(watch, part);
+    return parts;
+  }
+  const lone = CheckOut.safeParse(answer);
+  const only = refs[0];
+  if (lone.success && refs.length === 1 && only) parts.set(only, lone.data);
+  return parts;
+}
+
 // investigate.json: why a claim was not confirmed, and a follow-up when there's a clear one.
 export const Investigation = z.object({
   summary: z.string().min(1).max(2000),
@@ -206,11 +235,21 @@ export function askKey(repo: string, a: Ask): string {
   return `${repo} ${a.server}/${a.tool} ${hash}`;
 }
 
+// One watch's plan as an Allow shows it.
+export interface PlanShown {
+  repo: string;
+  reads: string[];
+  asks: Ask[];
+  tools?: ReadTools | undefined;
+}
+
 // What an Allow showed, as kept with the rows it approved.
 export interface Shown {
   reads: string[];
   asks: Ask[];
   tools?: ReadTools | undefined; // absent on an Allow signed before the tools were listed: it allows no read
+  // the plans of every PR a batch's one Allow showed together (this one among them); absent for a watch started alone
+  batch?: PlanShown[] | undefined;
 }
 
 // What an Allow was shown: a hash of the repository, the connectors its checks read with the read tools of each, and
@@ -223,7 +262,16 @@ export function planSeen(repo: string, reads: string[], asks: Ask[], tools?: Rea
   return new Bun.CryptoHasher('sha256').update(what).digest('hex').slice(0, 32);
 }
 
-// The check's answer as T3 asks the chat for it (--output-schema).
+// What a batch's one Allow was shown: the plans of all its PRs, whatever their order, each as `planSeen` hashes it.
+export function batchSeen(plans: PlanShown[]): string {
+  const seen = plans.map((p) => planSeen(p.repo, p.reads, p.asks, p.tools)).sort();
+  return new Bun.CryptoHasher('sha256')
+    .update(canonical({ batch: seen }))
+    .digest('hex')
+    .slice(0, 32);
+}
+
+// The check turn's answer as T3 asks the chat for it (--output-schema).
 export function checkSchema(): Record<string, unknown> {
-  return z.toJSONSchema(CheckOut, { io: 'input' }) as Record<string, unknown>;
+  return z.toJSONSchema(BatchOut, { io: 'input' }) as Record<string, unknown>;
 }

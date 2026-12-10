@@ -27,13 +27,25 @@ const view = (id: string, state: WatchView['state'], number = 7): WatchView =>
 function fake(watches: WatchView[]): WatchCalls & { acted: unknown[]; started: unknown[] } {
   const acted: unknown[] = [];
   const started: unknown[] = [];
+  const group = { running: [], thread: '', model: '', turns: 0, last: 0, next: null, covered: [] };
   return {
     acted,
     started,
-    list: () => Promise.resolve({ watches, connectors: [] }),
+    list: () => Promise.resolve({ watches, connectors: [], group }),
     start: (input) => {
       started.push(input);
       return Promise.resolve({ id: 'w9', repo: 'acme/api', number: 7, hours: input.hours ?? 4, again: false });
+    },
+    startMany: (input) => {
+      started.push(input);
+      const made = input.prs.map((pr, i) => ({
+        id: `w${i}`,
+        repo: 'acme/api',
+        number: Number(/(\d+)$/.exec(pr)?.[1]),
+        hours: input.hours ?? 4,
+        again: false,
+      }));
+      return Promise.resolve({ batch: 'b1', started: made, left: [{ pr: 'acme/api#99', why: 'it was closed' }] });
     },
     act: (input) => {
       acted.push(input);
@@ -47,6 +59,14 @@ describe('the watch command', () => {
     const api = fake([]);
     expect(await watch(['https://github.com/acme/api/pull/7', '3h'], api)).toContain('acme/api#7');
     expect(api.started).toEqual([{ pr: 'https://github.com/acme/api/pull/7', by: 'the owner in T3', hours: 3 }]);
+  });
+
+  test('several PRs start as one batch, the hours after them, and a PR left out is said', async () => {
+    const api = fake([]);
+    const said = await watch(['acme/api#7', 'acme/api#8', 'acme/web#9', '2'], api);
+    expect(api.started).toEqual([{ prs: ['acme/api#7', 'acme/api#8', 'acme/web#9'], by: 'the owner in T3', hours: 2 }]);
+    expect(said).toContain('acme/api#7, acme/api#8, acme/api#9');
+    expect(said).toContain('left out: acme/api#99 (it was closed)');
   });
 
   test('names a watch by id or PR, the running one first', async () => {

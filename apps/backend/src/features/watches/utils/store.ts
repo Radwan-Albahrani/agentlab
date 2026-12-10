@@ -22,7 +22,16 @@ import {
   type SigninEvent,
   type SigninState,
 } from '@/features/watches/signin.machine.ts';
-import { askKey, planSeen, type Ask, type RepoConfig, type Shown } from './spec.ts';
+import {
+  askKey,
+  batchSeen,
+  planSeen,
+  type Ask,
+  type PlanShown,
+  type ReadTools,
+  type RepoConfig,
+  type Shown,
+} from './spec.ts';
 import {
   moveWatch,
   restoreWatch,
@@ -249,12 +258,15 @@ export function repoConfig(s: Store, repo: string): RepoConfig | undefined {
   return s.repo.repoConfig(repo);
 }
 
-// Whether a row's signed Allow is read again as the owner's and showed this plan of this repository.
+// Whether a row's signed Allow is read again as the owner's and showed this plan of this repository: alone, or among
+// the plans of the batch it was one Allow for.
 function allowed(s: Store, repo: string, approval: string, plan: Shown): boolean {
   const allow = signedApproval(s, approval);
-  return (
-    allow?.action === 'watch_confirm' && partsOf(allow.value).seen === planSeen(repo, plan.reads, plan.asks, plan.tools)
-  );
+  if (allow?.action !== 'watch_confirm') return false;
+  const seen = partsOf(allow.value).seen;
+  if (!plan.batch) return seen === planSeen(repo, plan.reads, plan.asks, plan.tools);
+  const mine = planSeen(repo, plan.reads, plan.asks, plan.tools);
+  return seen === batchSeen(plan.batch) && plan.batch.some((p) => planSeen(p.repo, p.reads, p.asks, p.tools) === mine);
 }
 
 // Whether the owner approved this exact call (the tool with these arguments) for this repository: its row's signed
@@ -277,6 +289,7 @@ export function approvedRead(s: Store, repo: string, server: string): { tools: s
 
 // The owner approved a watch's plan on its confirm: the connectors its checks read with their read tools, and the
 // exact calls it asked for, each kept with their signed Allow and the whole plan it showed.
+// `plan.batch` names every plan one Allow covered together, which the Allow's hash is read against.
 export function approve(s: Store, repo: string, plan: Shown, by: string, approval: string): void {
   const kept = { approval, plan, by, at: s.ctx.now() };
   for (const a of plan.asks) {
@@ -285,6 +298,62 @@ export function approve(s: Store, repo: string, plan: Shown, by: string, approva
   for (const server of plan.reads) {
     s.repo.saveRead({ key: `${repo} ${server}`, repo, server, ...kept }, kept);
   }
+}
+
+// The PRs started together, oldest first; just this watch when it was started alone.
+export function batchOf(s: Store, w: WatchRow): WatchRow[] {
+  return w.batch ? s.repo.watchesOfBatch(w.batch) : [w];
+}
+
+// The plan an Allow shows for a watch.
+export const planOf = (w: WatchRow): PlanShown => ({
+  repo: w.repo,
+  reads: w.plan.reads,
+  asks: w.asks,
+  tools: w.plan.tools,
+});
+
+// The hash of the plan a batch was last asked to allow, '' before the first ask.
+export function batchAsked(s: Store, batch: string): string {
+  return s.repo.batch(batch)?.asked ?? '';
+}
+
+export function saveBatch(s: Store, id: string, asked: string): void {
+  const kept = s.repo.batch(id);
+  s.repo.saveBatch({ id, asked, created: kept?.created ?? s.ctx.now() });
+}
+
+// The shared check chat the last check ran in, with when it opened and the tools its primer named; none yet.
+export function lastCheckChat(
+  s: Store,
+): { thread: string; model: string; opened: number; tools: ReadTools; turns: number } | undefined {
+  const last = s.repo.lastChecked();
+  if (!last) return undefined;
+  const chat = s.repo.checkChat(last.thread);
+  const rows = s.repo.checksOnThread(last.thread);
+  // a chat from before checks were shared has no record of its own: it opened with its first check, naming no tool
+  const opened = chat?.opened ?? rows[0]?.at ?? 0;
+  const turns = new Set(rows.map((r) => r.turn || r.id)).size;
+  return { thread: last.thread, model: last.model, opened, tools: chat?.tools ?? {}, turns };
+}
+
+export function saveCheckChat(s: Store, thread: string, tools: ReadTools): void {
+  s.repo.saveCheckChat({ thread, opened: s.ctx.now(), tools });
+}
+
+// How many shared check chats were opened so far.
+export function checkChatCount(s: Store): number {
+  return s.repo.checkChatCount();
+}
+
+// The check rows still running, of any watch.
+export function runningChecks(s: Store): CheckRow[] {
+  return s.repo.runningChecks();
+}
+
+// The parts of the turn this check was one of, oldest first: every watch it covered.
+export function turnOf(s: Store, row: CheckRow): CheckRow[] {
+  return row.turn ? s.repo.checksOnThread(row.thread).filter((r) => r.turn === row.turn) : [row];
 }
 
 // The release signal that worked for a repository, for its next watches.

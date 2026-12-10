@@ -41,7 +41,7 @@ import { watch } from '@agentlab/t3/db/watch';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { AGENTS, COMPANION, GB, NOW, OTHER } from './fixtures.ts';
 import { CHECKS } from './t3db.ts';
-import { fakeWatches } from './watches.ts';
+import { fakeGroup, fakeWatches } from './watches.ts';
 
 // a code index paused by a missing program, in the Accounts app's words
 const MISSING = 'The code index (codebase-memory-mcp) is not installed at /usr/local/bin/codebase-memory-mcp';
@@ -650,7 +650,11 @@ export class Upstream {
       return Promise.resolve({ ok: true as const });
     });
     serve(app, watchOwner.list, () =>
-      Promise.resolve({ watches: this.watches[agent] ?? [], connectors: ['errors', 'logs'] }),
+      Promise.resolve({
+        watches: this.watches[agent] ?? [],
+        connectors: ['errors', 'logs'],
+        group: fakeGroup(this.watches[agent] ?? [], NOW),
+      }),
     );
     serve(app, watchOwner.needs, () => {
       const list = this.watches[agent] ?? [];
@@ -663,6 +667,17 @@ export class Upstream {
       if (!/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+|^[\w.-]+\/[\w.-]+#\d+$/.test(input.pr))
         throw refuse(400, 'Give a pull request link or owner/repo#123.');
       return Promise.resolve({ id: 'w-new', repo: 'acme/shop', number: 420, hours: input.hours ?? 4, again: false });
+    });
+    serve(app, watchOwner.startMany, (input) => {
+      did(watchOwner.startMany.path, input);
+      const started = input.prs.map((pr, i) => ({
+        id: `w-new-${i}`,
+        repo: 'acme/shop',
+        number: Number(/(\d+)$/.exec(pr)?.[1] ?? 0),
+        hours: input.hours ?? 4,
+        again: false,
+      }));
+      return Promise.resolve({ batch: 'batch-1', started, left: [] });
     });
     serve(app, watchOwner.act, (input) => {
       did(watchOwner.act.path, input);

@@ -46,7 +46,10 @@ export interface AgentsApi {
   // starts a watch or acts on one; a refusal carries the agent's why. Its kept asks count is dropped
   watch(
     agent: string,
-    input: { start: Input<typeof watchOwner.start> } | { act: Input<typeof watchOwner.act> },
+    input:
+      | { start: Input<typeof watchOwner.start> }
+      | { startMany: Input<typeof watchOwner.startMany> }
+      | { act: Input<typeof watchOwner.act> },
   ): Promise<string>;
   // how busy the agent's chats are, with the ids the T3 app's links need (contracts' `runtime.activity`)
   t3Activity(agent: string): Promise<Activity>;
@@ -196,6 +199,12 @@ export class AgentsClient extends Context.Service<AgentsClient, AgentsApi>()('ag
         const own = client(watchOwner, options(agent, 30_000));
         try {
           if ('act' in input) return (await own.act(input.act)).message;
+          if ('startMany' in input) {
+            const r = await own.startMany(input.startMany);
+            const fresh = r.started.filter((s) => !s.again).length;
+            const left = r.left.length ? ` Left out: ${r.left.map((l) => `${l.pr} (${l.why})`).join('; ')}` : '';
+            return `Watching ${fresh} PR${fresh === 1 ? '' : 's'} to production under one shared check.${left}`;
+          }
           const r = await own.start(input.start);
           return r.again
             ? `Already watching ${r.repo}#${r.number}.`

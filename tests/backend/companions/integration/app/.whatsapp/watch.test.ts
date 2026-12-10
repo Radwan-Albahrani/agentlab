@@ -9,15 +9,21 @@ import * as watches from '#backend/src/features/watches/utils/chat-command.ts';
 
 type Calls = Client<typeof watchBridge>;
 let started: Parameters<Calls['start']>[0][];
+let startedMany: Parameters<Calls['startMany']>[0][];
 
 beforeEach(async () => {
   await freshWa();
   agent();
   started = [];
-  const fake: Pick<Calls, 'start' | 'notices' | 'taken' | 'act'> = {
+  startedMany = [];
+  const fake: Pick<Calls, 'start' | 'startMany' | 'notices' | 'taken' | 'act'> = {
     start: (input) => {
       started.push(input);
       return Promise.resolve({ id: 'w1', repo: 'acme/api', number: 7, hours: 4, again: false });
+    },
+    startMany: (input) => {
+      startedMany.push(input);
+      return Promise.resolve({ batch: 'b1', started: [], left: [] });
     },
     notices: () => Promise.resolve({ items: [] }),
     taken: () => Promise.resolve({ ok: true as const }),

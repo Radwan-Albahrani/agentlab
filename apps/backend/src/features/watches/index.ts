@@ -11,6 +11,8 @@ import { WatchesOwnerClient } from './owner.client.ts';
 import { WatchesService } from './service.ts';
 
 export {
+  watchBatches,
+  watchCheckChats,
   watchChecks,
   watchClaims,
   watchApprovals,
@@ -32,7 +34,7 @@ export { WatchesFolderService, type WatchFiles } from './folder.service.ts';
 export { WatchesMcpClient } from './mcp.client.ts';
 export { WatchesOwnerClient } from './owner.client.ts';
 export { WatchesRepository, type WaitingNotice, type WatchStore } from './repository.ts';
-export { WatchesService, type Started } from './service.ts';
+export { WatchesService, type Started, type StartedMany } from './service.ts';
 export * as watchEngine from './utils/engine.ts';
 export * as watchChat from './utils/chat-command.ts';
 export { type WatchDeps } from './utils/engine.ts';
