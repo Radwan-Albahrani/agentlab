@@ -20,6 +20,7 @@ import { Host } from '@/core/host-client.ts';
 import { readEnv, type Env } from '@/core/hub-env.ts';
 import { buildId, Http, type Shell } from '@/core/http.ts';
 import { Log } from '@/core/log.ts';
+import { Runner } from '@/core/runner.ts';
 import { AlertsHubLayer, AlertsService, ALERTS_POLL } from '@/features/alerts/index.ts';
 import {
   accountsKey,
@@ -272,7 +273,14 @@ export const assemble = (env: Env, parts: Parts): Effect.Effect<Hub, unknown, Sc
     );
     yield* importHubFiles({ db: store.db, data: env.data, people: () => peopleOf(cluster()), log });
     const base: Base = { db: store.db, now: Date.now, cluster, log };
-    const needs = Layer.mergeAll(HubBase.layer(base), Database.layer(store.db), Http.layer, Answer.layer);
+    const runner = Runner.layer(Effect);
+    const needs = Layer.mergeAll(
+      HubBase.layer(base),
+      Database.layer(store.db),
+      runner,
+      Http.layer.pipe(Layer.provide(runner)),
+      Answer.layer,
+    );
 
     // the services over hub.db and the files, made once; the rest of the layers are built over these
     const core = Layer.mergeAll(
@@ -380,7 +388,10 @@ export const assemble = (env: Env, parts: Parts): Effect.Effect<Hub, unknown, Sc
       env,
       log,
       cluster,
-      host: new Host({ base: 'http://host', unix: env.hostSocket, ...(parts.fetch ? { fetch: parts.fetch } : {}) }),
+      host: new Host(
+        { base: 'http://host', unix: env.hostSocket, ...(parts.fetch ? { fetch: parts.fetch } : {}) },
+        Runner.make(Effect),
+      ),
       agents,
       changes: r.changes,
       secrets,
@@ -623,5 +634,9 @@ const program = Effect.gen(function* hubProgram() {
 });
 
 if (import.meta.main) {
-  runMain(Effect.scoped(program).pipe(Effect.provide(Layer.mergeAll(Log.layer('hub'), Http.layer))));
+  runMain(
+    Effect.scoped(program).pipe(
+      Effect.provide(Layer.mergeAll(Log.layer('hub'), Http.layer.pipe(Layer.provide(Runner.layer(Effect))))),
+    ),
+  );
 }

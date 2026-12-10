@@ -20,6 +20,7 @@ import { HostContext, type Enqueue, type Host } from '@/core/host-context.ts';
 import { Http } from '@/core/http.ts';
 import { Log } from '@/core/log.ts';
 import { run } from '@/core/run.ts';
+import { Runner } from '@/core/runner.ts';
 import {
   AGENTCTL,
   CLUSTER_PATH,
@@ -263,10 +264,11 @@ const inUnit = <A, E>(
   quiet = false,
 ) => {
   const log = Log.layer(name, { quietInTerminal: quiet });
+  const http = Http.layer.pipe(Layer.provide(Runner.layer(Effect)));
   const services = Layer.mergeAll(
     log,
-    Http.layer,
-    HostApi.layer.pipe(Layer.provide(Http.layer)),
+    http,
+    HostApi.layer.pipe(Layer.provide(http)),
     Config.layer(CLUSTER_PATH).pipe(Layer.provide(log)),
   );
   return Effect.scoped(work).pipe(Effect.provide(services));

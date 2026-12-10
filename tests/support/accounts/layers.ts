@@ -95,7 +95,7 @@ export function featuresLayer(db: Db, agentQueue: Queue, t3: T3Client, ctx: Ctx,
         Layer.succeed(AgentQueue, agentQueue),
         Layer.succeed(T3, t3),
         AgentCtx.layer(ctx),
-        Runner.layer(Effect.runPromise),
+        Runner.layer(Effect),
       ),
     ),
   );

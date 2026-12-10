@@ -29,6 +29,7 @@ import {
 import { Database } from '@/core/database.ts';
 import { Http } from '@/core/http.ts';
 import { Log } from '@/core/log.ts';
+import { Runner } from '@/core/runner.ts';
 
 const program = Effect.gen(function* channelsProgram() {
   const log = yield* Log;
@@ -111,7 +112,12 @@ const program = Effect.gen(function* channelsProgram() {
 runMain(
   Effect.scoped(program).pipe(
     Effect.provide(
-      Layer.mergeAll(Log.layer('channels'), Http.layer, ChannelsDatabaseService.layer, ChannelsKeysService.layer),
+      Layer.mergeAll(
+        Log.layer('channels'),
+        Http.layer.pipe(Layer.provide(Runner.layer(Effect))),
+        ChannelsDatabaseService.layer,
+        ChannelsKeysService.layer,
+      ),
     ),
   ),
 );

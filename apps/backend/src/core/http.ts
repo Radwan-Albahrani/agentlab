@@ -2,10 +2,11 @@
 // route makes), Docket's ETag check, the requests the gate makes to Cloudflare Access and an app's listening port.
 // `Http` is the service; the plain functions are what the code that is not on Effect yet calls.
 import { ListenError, FetchError } from '@agentlab/platform/io/errors';
-import { request } from '@agentlab/platform/io/http';
-import { Context, Effect, Fiber, Layer } from 'effect';
+import { fetched } from '@agentlab/platform/io/http';
+import { Context, Effect, Layer } from 'effect';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { NoKeys } from './errors.ts';
+import { Runner, type RunApi } from './runner.ts';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { extname, join, sep } from 'node:path';
@@ -159,16 +160,41 @@ export class HttpStatus extends Error {
 
 type Failed = HttpStatus | FetchError;
 
-// What a request answered, as JSON: an error status is an HttpStatus, a request or body that failed a FetchError.
-const answered = (url: string, request: Effect.Effect<Response, FetchError>): Effect.Effect<unknown, Failed> =>
-  Effect.gen(function* answering() {
-    const res = yield* request;
-    if (!res.ok) return yield* Effect.fail(new HttpStatus(res.status));
-    return yield* Effect.tryPromise({
-      try: () => res.json(),
-      catch: (cause) => new FetchError({ url, cause }),
-    });
-  });
+// What a request answered, as JSON; an error status throws an HttpStatus, a request or body that failed what it failed with.
+const answered = async (request: Promise<Response>): Promise<unknown> => {
+  const res = await request;
+  if (!res.ok) throw new HttpStatus(res.status);
+  return res.json();
+};
+
+export const getJson = (url: string): Promise<unknown> =>
+  answered(fetched(url, { signal: AbortSignal.timeout(TIMEOUT_MS) }));
+
+export const postForm = (
+  url: string,
+  form: Record<string, string>,
+  headers: Record<string, string>,
+): Promise<unknown> =>
+  answered(
+    fetched(url, {
+      method: 'POST',
+      headers,
+      body: new URLSearchParams(form).toString(),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    }),
+  );
+
+export const fetchKeys = async (team: string): Promise<unknown> => {
+  const body = (await getJson(`https://${team}.cloudflareaccess.com/cdn-cgi/access/certs`)) as { keys?: unknown };
+  if (!Array.isArray(body.keys)) throw new NoKeys();
+  return body.keys as unknown;
+};
+
+// What the Effect forms fail with: an HttpStatus as it is, anything else a request or body failed with a FetchError.
+const failedWith =
+  (url: string) =>
+  (cause: unknown): Failed =>
+    cause instanceof HttpStatus ? cause : new FetchError({ url, cause });
 
 export interface HttpApi {
   send: typeof send;
@@ -177,7 +203,7 @@ export interface HttpApi {
   isRefused: typeof isRefused;
   sameOrigin: typeof sameOrigin;
   unchanged: typeof unchanged;
-  // the one place a request's Effect is run as the promise Fastify answers with
+  // a request's Effect as the promise Fastify answers with (the entry's Runner)
   run<A, E>(work: Effect.Effect<A, E>): Promise<A>;
   // `work` on its own fiber (a stream a request leaves open); what it returns interrupts it
   fork<A, E>(work: Effect.Effect<A, E>): () => void;
@@ -195,9 +221,7 @@ export interface Listening {
 }
 
 export class Http extends Context.Service<Http, HttpApi>()('agentlab/Http') {
-  static make(): HttpApi {
-    const getJson = (url: string): Effect.Effect<unknown, Failed> =>
-      answered(url, request(url, { signal: AbortSignal.timeout(TIMEOUT_MS) }));
+  static make(runner: RunApi): HttpApi {
     return {
       send,
       json,
@@ -205,31 +229,18 @@ export class Http extends Context.Service<Http, HttpApi>()('agentlab/Http') {
       isRefused,
       sameOrigin,
       unchanged,
-      run: (work) => Effect.runPromise(work),
-      fork: (work) => {
-        const fiber = Effect.runFork(work);
-        return () => {
-          Effect.runFork(Fiber.interrupt(fiber));
-        };
-      },
-      getJson,
+      run: (work) => runner.promise(work),
+      fork: (work) => runner.fork(work),
+      getJson: (url) => Effect.tryPromise({ try: () => getJson(url), catch: failedWith(url) }),
       postForm: (url, form, headers) =>
-        answered(
-          url,
-          request(url, {
-            method: 'POST',
-            headers,
-            body: new URLSearchParams(form).toString(),
-            signal: AbortSignal.timeout(TIMEOUT_MS),
-          }),
-        ),
+        Effect.tryPromise({ try: () => postForm(url, form, headers), catch: failedWith(url) }),
       fetchKeys: (team) =>
-        Effect.gen(function* keys() {
-          const body = (yield* getJson(`https://${team}.cloudflareaccess.com/cdn-cgi/access/certs`)) as {
-            keys?: unknown;
-          };
-          if (!Array.isArray(body.keys)) return yield* Effect.fail(new NoKeys());
-          return body.keys as unknown;
+        Effect.tryPromise({
+          try: () => fetchKeys(team),
+          catch: (cause) =>
+            cause instanceof NoKeys
+              ? cause
+              : failedWith(`https://${team}.cloudflareaccess.com/cdn-cgi/access/certs`)(cause),
         }),
       serve: (app, where) =>
         Effect.tryPromise({
@@ -239,21 +250,8 @@ export class Http extends Context.Service<Http, HttpApi>()('agentlab/Http') {
     };
   }
 
-  static layer: Layer.Layer<Http> = Layer.sync(Http, () => Http.make());
+  static layer: Layer.Layer<Http, never, Runner> = Layer.effect(
+    Http,
+    Effect.map(Effect.service(Runner), (runner) => Http.make(runner)),
+  );
 }
-
-const http = Http.make();
-
-// A request's failure as it always was thrown: the HttpStatus, or the error the request itself failed with.
-const thrown = (error: Failed | NoKeys): unknown => (error instanceof FetchError ? error.cause : error);
-
-export const getJson = (url: string): Promise<unknown> => Effect.runPromise(Effect.mapError(http.getJson(url), thrown));
-
-export const postForm = (
-  url: string,
-  form: Record<string, string>,
-  headers: Record<string, string>,
-): Promise<unknown> => Effect.runPromise(Effect.mapError(http.postForm(url, form, headers), thrown));
-
-export const fetchKeys = (team: string): Promise<unknown> =>
-  Effect.runPromise(Effect.mapError(http.fetchKeys(team), thrown));

@@ -11,6 +11,7 @@ import type { Worker } from 'bullmq';
 import { CompanionConfig } from '@/core/companion-config.ts';
 import { Http } from '@/core/http.ts';
 import { Log } from '@/core/log.ts';
+import { Runner } from '@/core/runner.ts';
 import { chat, remotes as channels } from '@/features/channels/index.ts';
 import { mirror } from '@/features/cases/index.ts';
 import {
@@ -90,7 +91,7 @@ if (import.meta.main) {
   // `Log` starts the wide events of its T3 calls; the companion's config is read from the environment once, here
   const base = Layer.mergeAll(
     Log.layer('companion'),
-    Http.layer,
+    Http.layer.pipe(Layer.provide(Runner.layer(Effect))),
     ReviewsBoxService.layer,
     CompanionConfig.layer({ env: process.env, settings: settingsAccess }),
   );

@@ -3,6 +3,7 @@ import { logger, type Logger } from '@agentlab/platform/log';
 import { runMain } from '@agentlab/platform/io/main';
 import { Http } from '@/core/http.ts';
 import { Log } from '@/core/log.ts';
+import { Runner } from '@/core/runner.ts';
 import { Effect, Layer } from 'effect';
 import type { FastifyInstance } from 'fastify';
 import { PairingClient, type BrowserSession } from '@/features/pairing/index.ts';
@@ -102,5 +103,9 @@ export const main = Effect.gen(function* gateProgram() {
 
 if (import.meta.main) {
   // `Log` starts the wide events, one per request
-  runMain(Effect.scoped(main).pipe(Effect.provide(Layer.mergeAll(Log.layer('gate'), Http.layer))));
+  runMain(
+    Effect.scoped(main).pipe(
+      Effect.provide(Layer.mergeAll(Log.layer('gate'), Http.layer.pipe(Layer.provide(Runner.layer(Effect))))),
+    ),
+  );
 }

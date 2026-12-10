@@ -16,6 +16,7 @@ import { DocketJobs, type DocketJobsApi } from '@/core/docket-jobs.ts';
 import { DocketQueue, type Workers } from '@/core/docket-queue.ts';
 import { Http } from '@/core/http.ts';
 import { Log } from '@/core/log.ts';
+import { Runner } from '@/core/runner.ts';
 import { Transaction } from '@/core/transaction.ts';
 import {
   AgentLinkCallsService,
@@ -377,5 +378,9 @@ const program = Effect.gen(function* docketProgram() {
 });
 
 if (import.meta.main) {
-  runMain(Effect.scoped(program).pipe(Effect.provide(Layer.mergeAll(Log.layer('docket'), Http.layer))));
+  runMain(
+    Effect.scoped(program).pipe(
+      Effect.provide(Layer.mergeAll(Log.layer('docket'), Http.layer.pipe(Layer.provide(Runner.layer(Effect))))),
+    ),
+  );
 }
