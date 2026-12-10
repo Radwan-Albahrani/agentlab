@@ -7,13 +7,23 @@ import type { FastifyInstance } from 'fastify';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Effect, Layer } from 'effect';
+import { Database } from '#backend/src/core/database.ts';
 import { buildApp } from '#backend/src/entry/docket/app.ts';
-import { createBoard, setMember } from '#backend/src/features/boards/index.ts';
-import { FileStore, safeName, sniff } from '#backend/src/features/files/index.ts';
-import { createIssue, issues, linksOf, saveLink } from '#backend/src/features/issues/index.ts';
-import type { LinearDeps } from '#backend/src/features/linear/utils/deps.ts';
+import { createBoard, setMember } from '#backend/src/entry/docket/legacy/boards.ts';
+import { createIssue, linksOf, saveLink } from '#backend/src/entry/docket/legacy/issues.ts';
+import {
+  CACHE_MAX,
+  FilesConfig,
+  FilesRepository,
+  safeName,
+  sniff,
+  type FilesSettings,
+} from '#backend/src/features/files/index.ts';
+import { issues } from '#backend/src/features/issues/index.ts';
 import { ADA, OMAR, SARA, person, teamBoard, world, type World } from '#tests/backend/support/docket/helpers.ts';
 import { boardOf, connected } from '#tests/backend/support/docket/linear-fake.ts';
+import { bareEdge } from '#tests/backend/support/docket/memory.ts';
 
 const KEY = new Uint8Array(32).fill(7);
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
@@ -29,6 +39,28 @@ function temp(): string {
 afterAll(() => {
   for (const dir of temps) rmSync(dir, { recursive: true, force: true });
 });
+
+// The files folder a service keeps its files in, how much of Linear's it caches, and the layer that gives them.
+interface Files extends FilesSettings {
+  layer: Layer.Layer<FilesConfig>;
+}
+const filesIn = (dir: string, cacheMax = CACHE_MAX, fetcher?: typeof fetch): Files => ({
+  dir,
+  cacheMax,
+  fetch: fetcher,
+  layer: FilesConfig.layer(dir, cacheMax, fetcher),
+});
+
+// A world that keeps its files there.
+const worldWith = (files: Files): World => world(undefined, bareEdge(files.layer));
+
+// What the cache holds for `url`, read through the repository over the world's database.
+function cachedIn(w: World, files: Files, url: string) {
+  const layer = FilesRepository.layer.pipe(Layer.provide(Layer.mergeAll(Database.layer(w.ctx.db), files.layer)));
+  return Effect.runSync(
+    Effect.flatMap(Effect.service(FilesRepository), (repo) => repo.cached(url)).pipe(Effect.provide(layer)),
+  );
+}
 
 function as(email: string): Record<string, string> {
   return { 'x-agentlab-user': email, 'x-agentlab-proof': proof(KEY, email, '', '') };
@@ -54,8 +86,8 @@ class FakeHost {
   }) as typeof fetch;
 }
 
-function app(w: World, linear: LinearDeps, files: FileStore): FastifyInstance {
-  return buildApp(w.ctx, { trust: () => ({ key: KEY, publishedOwner: '', allowNone: false }), linear, files });
+function app(w: World): FastifyInstance {
+  return buildApp(w.ctx, { trust: () => ({ key: KEY, publishedOwner: '', allowNone: false }) });
 }
 
 async function send(a: FastifyInstance, email: string, query: string, bytes: Uint8Array, type = 'image/png') {
@@ -97,9 +129,9 @@ describe('what a file is', () => {
 
 describe('uploads', () => {
   test('an image goes up as Markdown and comes back to the board’s readers only, never to be rendered as a page', async () => {
-    const w = world();
+    const w = worldWith(filesIn(temp()));
     await teamBoard(w);
-    const a = app(w, { secrets: temp(), api: () => ({}) as never }, new FileStore(temp()));
+    const a = app(w);
     const up = await send(a, OMAR, 'board=ENG&name=Screen%20Shot.HEIC', PNG, 'application/octet-stream');
     expect(up.status).toBe(200);
     const id = String(up.body['id']);
@@ -127,9 +159,9 @@ describe('uploads', () => {
   });
 
   test('a PDF is a link; anything else, an empty file or one too large is refused, whatever its type says', async () => {
-    const w = world();
+    const w = worldWith(filesIn(temp()));
     await teamBoard(w);
-    const a = app(w, { secrets: temp(), api: () => ({}) as never }, new FileStore(temp()));
+    const a = app(w);
     const pdf = await send(a, SARA, 'board=ENG&name=spec', PDF, 'application/pdf');
     expect(pdf.body['markdown']).toBe(`[spec.pdf](/api/docket/attachment?id=${String(pdf.body['id'])})`);
     const svg = new TextEncoder().encode('<svg onload="alert(1)"/>');
@@ -143,9 +175,9 @@ describe('uploads', () => {
   });
 
   test('an upload carried to another board with its issue is read there too', async () => {
-    const w = world();
+    const w = worldWith(filesIn(temp()));
     const eng = await teamBoard(w);
-    const a = app(w, { secrets: temp(), api: () => ({}) as never }, new FileStore(temp()));
+    const a = app(w);
     const up = await send(a, SARA, 'board=ENG', PNG);
     const url = String(up.body['url']);
     const ops = createBoard(w.ctx, person(OMAR), 'team', 'OPS', 'Ops');
@@ -159,12 +191,11 @@ describe('uploads', () => {
 
 describe('Linear’s uploads', () => {
   async function synced() {
-    const s = await connected();
     const host = new FakeHost();
-    s.deps.fetch = host.fetch;
-    const store = new FileStore(temp());
+    const files = filesIn(temp(), CACHE_MAX, host.fetch);
+    const s = await connected('agent', files.layer);
     await createIssue(s.w.ctx, person(SARA), boardOf(s.w, s.board), { title: 'From Linear', body: `![](${SHOT})` });
-    return { ...s, host, store, a: app(s.w, s.deps, store) };
+    return { ...s, host, files, a: app(s.w) };
   }
   // the board's one issue says this now
   const describes = (w: World, body: string) => {
@@ -246,19 +277,22 @@ describe('Linear’s uploads', () => {
   });
 
   test('a board without a Linear key fetches nothing', async () => {
-    const w = world();
+    const host = new FakeHost();
+    const w = worldWith(filesIn(temp(), CACHE_MAX, host.fetch));
     const board = await teamBoard(w);
     await createIssue(w.ctx, person(SARA), board, { title: 'Pasted', body: `![](${SHOT})` });
-    const host = new FakeHost();
-    const a = app(w, { secrets: temp(), api: () => ({}) as never, fetch: host.fetch }, new FileStore(temp()));
+    const a = app(w);
     expect((await fetchFile(a, SARA, route(SHOT))).status).toBe(404);
     expect(host.asked).toEqual([]);
   });
 
   test('the cache keeps the newest files within its cap', async () => {
-    const { w, host, deps } = await synced();
-    const store = new FileStore(temp(), PNG.length * 2);
-    const a = app(w, deps, store);
+    const host = new FakeHost();
+    const files = filesIn(temp(), PNG.length * 2, host.fetch);
+    const s = await connected('agent', files.layer);
+    const { w } = s;
+    await createIssue(w.ctx, person(SARA), boardOf(w, s.board), { title: 'From Linear', body: `![](${SHOT})` });
+    const a = app(w);
     const urls = [1, 2, 3].map((n) => `https://uploads.linear.app/org-1/c/${n}.png`);
     describes(w, urls.map((u) => `![](${u})`).join(' '));
     for (const u of urls) {
@@ -266,19 +300,18 @@ describe('Linear’s uploads', () => {
       expect((await fetchFile(a, SARA, route(u))).status).toBe(200);
       w.tick();
     }
-    expect(urls.map((u) => store.cached(u) !== undefined)).toEqual([false, true, true]);
+    expect(urls.map((u) => cachedIn(w, files, u) !== undefined)).toEqual([false, true, true]);
   });
 });
 
 describe('uploads on a board synced with Linear', () => {
   test('go to Linear’s storage, the Markdown names Linear’s address, and the issue gets them as an attachment', async () => {
-    const s = await connected();
     const host = new FakeHost();
-    s.deps.fetch = host.fetch;
+    const s = await connected('agent', filesIn(temp(), CACHE_MAX, host.fetch).layer);
     const board = boardOf(s.w, s.board);
     const made = await createIssue(s.w.ctx, person(SARA), board, { title: 'Linked' });
-    saveLink(s.w.ctx.db, made.id, { linearId: 'lin-9' });
-    const a = app(s.w, s.deps, new FileStore(temp()));
+    saveLink(s.w.ctx, made.id, { linearId: 'lin-9' });
+    const a = app(s.w);
     const up = await send(a, SARA, `board=ENG&issue=${made.id}&name=shot.png`, PNG);
     expect(up.status).toBe(200);
     const asset = 'https://uploads.linear.app/org/1/shot.png';

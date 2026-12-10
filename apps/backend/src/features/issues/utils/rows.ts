@@ -1,24 +1,10 @@
-// An issue as the service works with it, read from and written to its columns and child tables: the only place that
-// knows how an issue's assignee, pending start, labels, cycle, milestone and due day are stored, and how its Linear
-// link is. Everything else reads and writes these shapes.
+// An issue as the service works with it, mapped from and to its columns and child tables: the only place that knows how
+// an issue's assignee, pending start, labels, cycle, milestone and due day are stored. Reading and writing them is the
+// repository's.
 import type { Actor } from '@agentlab/core/docket-model';
-import { and, eq, inArray, notInArray, sql, type SQL } from 'drizzle-orm';
-import type { Writer } from '@/core/database.ts';
-import { newId } from '@/core/utils/ids.ts';
-import { labelIds, labels } from '@/features/boards/index.ts';
-import {
-  cycles,
-  issueLabels,
-  issueLinear,
-  issues,
-  milestones,
-  type Cycle,
-  type PendingStart,
-} from '@/features/issues/schema.ts';
-import type { IssueColumns, IssueRow, IssueValues, Joined, Milestone } from '@/features/issues/types.ts';
-import { LINK_KEYS, linkOf, saveLink, type IssueLink } from './linear.ts';
-
-const byName = (a: string, b: string) => a.toLowerCase().localeCompare(b.toLowerCase());
+import type { PendingStart } from '@/features/issues/schema.ts';
+import { linkOf, LINK_KEYS, type IssueLink } from './linear.ts';
+import type { IssueColumns, IssueRow, IssueValues, Joined } from './types.ts';
 
 const DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
 
@@ -70,7 +56,8 @@ function plainOf(from: Partial<Plain>): Partial<Plain> {
   return out;
 }
 
-function issueOf(row: Joined, names: string[]): IssueRow {
+// The issue a joined row and its labels' names make.
+export function issueOf(row: Joined, names: string[]): IssueRow {
   const i = row.issue;
   const c = row.cycle;
   const m = row.milestone;
@@ -97,43 +84,8 @@ function issueOf(row: Joined, names: string[]): IssueRow {
   };
 }
 
-const CHUNK = 5000; // ids per query, well under SQLite's limit on variables
-
-// The issues' labels' names, by issue.
-export function labelNames(db: Writer, ids: string[]): Map<string, string[]> {
-  const out = new Map<string, string[]>();
-  for (let n = 0; n < ids.length; n += CHUNK) {
-    const rows = db
-      .select({ issue: issueLabels.issue, name: labels.name })
-      .from(issueLabels)
-      .innerJoin(labels, eq(labels.id, issueLabels.label))
-      .where(inArray(issueLabels.issue, ids.slice(n, n + CHUNK)))
-      .all();
-    for (const r of rows) out.set(r.issue, [...(out.get(r.issue) ?? []), r.name]);
-  }
-  for (const list of out.values()) list.sort(byName);
-  return out;
-}
-
-export function issuesWhere(db: Writer, where?: SQL): IssueRow[] {
-  const rows = db
-    .select({ issue: issues, cycle: cycles, milestone: milestones, link: issueLinear })
-    .from(issues)
-    .leftJoin(cycles, eq(cycles.id, issues.cycle))
-    .leftJoin(milestones, eq(milestones.id, issues.milestone))
-    .leftJoin(issueLinear, eq(issueLinear.issue, issues.id))
-    .where(where)
-    .orderBy(sql`"issues".rowid`) // as made, whichever index the query uses
-    .all();
-  const names = labelNames(
-    db,
-    rows.map((r) => r.issue.id),
-  );
-  return rows.map((r) => issueOf(r, names.get(r.issue.id) ?? []));
-}
-
-// The columns of the values that are columns of issues; labels, cycle and milestone are written by saveIssue.
-function columnsOf(v: IssueValues): Partial<IssueColumns> {
+// The columns of the values that are columns of issues; labels, cycle and milestone are written on their own.
+export function columnsOf(v: IssueValues): Partial<IssueColumns> {
   const { project, due, parent, assignee, start } = v;
   const out: Partial<IssueColumns> = plainOf(v);
   if (project !== undefined) out.project = project || null;
@@ -156,82 +108,12 @@ function columnsOf(v: IssueValues): Partial<IssueColumns> {
   return out;
 }
 
-// Linear's cycle on the board: kept once by Linear's id, its number, name and dates as Linear last had them.
-function cycleId(db: Writer, board: string, cycle: Cycle | null): string | null {
-  if (!cycle) return null;
-  const values = {
-    number: cycle.number,
-    name: cycle.name,
-    startsMs: Date.parse(cycle.starts) || 0,
-    endsMs: Date.parse(cycle.ends) || 0,
-  };
-  const row = db
-    .insert(cycles)
-    .values({ id: newId(), board, linearId: cycle.id, ...values })
-    .onConflictDoUpdate({ target: [cycles.board, cycles.linearId], set: values })
-    .returning({ id: cycles.id })
-    .get();
-  return row.id;
-}
-
-function milestoneId(db: Writer, board: string, milestone: Milestone | null): string | null {
-  if (!milestone) return null;
-  const row = db
-    .insert(milestones)
-    .values({ id: newId(), board, linearId: milestone.id, name: milestone.name })
-    .onConflictDoUpdate({ target: [milestones.board, milestones.linearId], set: { name: milestone.name } })
-    .returning({ id: milestones.id })
-    .get();
-  return row.id;
-}
-
-function saveLabels(db: Writer, issue: string, board: string, names: string[]): void {
-  const ids = labelIds(db, board, names);
-  db.delete(issueLabels)
-    .where(and(eq(issueLabels.issue, issue), notInArray(issueLabels.label, ids)))
-    .run();
-  for (const label of ids) db.insert(issueLabels).values({ issue, label }).onConflictDoNothing().run();
-}
-
 // The values of the Linear link the issue's values hold (those left undefined left out).
-function linkValues(from: IssueValues): Partial<IssueLink> {
+export function linkValues(from: IssueValues): Partial<IssueLink> {
   const out: Partial<IssueLink> = {};
   for (const key of LINK_KEYS) if (from[key] !== undefined) Object.assign(out, { [key]: from[key] });
   return out;
 }
 
-export function insertIssue(db: Writer, row: IssueRow): void {
-  const { id, board } = row;
-  db.insert(issues)
-    .values({
-      ...columnsOf(row),
-      id,
-      board,
-      number: row.number,
-      title: row.title,
-      status: row.status,
-      position: row.position,
-      creator: row.creator,
-      created: row.created,
-      updated: row.updated,
-      entered: row.entered,
-      cycle: cycleId(db, board, row.cycle),
-      milestone: milestoneId(db, board, row.milestone),
-    })
-    .run();
-  saveLabels(db, id, board, row.labels);
-  saveLink(db, id, linkValues(row));
-}
-
-// Changes the issue's values (any of them); `board`: the board it is on after the change.
-export function saveIssue(db: Writer, id: string, values: IssueValues): void {
-  const board =
-    values.board ?? db.select({ board: issues.board }).from(issues).where(eq(issues.id, id)).get()?.board ?? '';
-  const set: Partial<IssueColumns> = columnsOf(values);
-  if (values.cycle !== undefined) set.cycle = cycleId(db, board, values.cycle);
-  if (values.milestone !== undefined) set.milestone = milestoneId(db, board, values.milestone);
-  if (Object.keys(set).length) db.update(issues).set(set).where(eq(issues.id, id)).run();
-  if (values.labels !== undefined) saveLabels(db, id, board, values.labels);
-  const link = linkValues(values);
-  if (Object.keys(link).length) saveLink(db, id, link);
-}
+// Labels' names in the order people read them.
+export const byName = (a: string, b: string): number => a.toLowerCase().localeCompare(b.toLowerCase());

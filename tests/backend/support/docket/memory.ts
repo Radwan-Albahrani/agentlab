@@ -2,15 +2,31 @@
 // people and their agents, and a queue that records what would be queued.
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import type { JobView } from '@agentlab/core/jobs';
-import { Effect } from 'effect';
+import { Effect, Layer } from 'effect';
 import type { DispatchData, NotifyData } from '#backend/src/entry/docket/defs.ts';
-import { contextOf, featuresOf } from '#backend/src/entry/docket/services.ts';
+import { docketOf, type Edge } from '#backend/src/entry/docket/services.ts';
 import type { DocketBase, JobInfo, Jobs } from '#backend/src/entry/docket/base.ts';
-import type { Ctx } from '#backend/src/entry/docket/ctx.ts';
+import { DocketCtx, type Ctx } from '#backend/src/entry/docket/ctx.ts';
+import { FilesConfig } from '#backend/src/features/files/index.ts';
+import { LinearClient, LinearKeysService, type LinearApi } from '#backend/src/features/linear/index.ts';
+
+// A Linear nobody set up: any call to it is a test's mistake.
+const unplugged = new Proxy({} as LinearApi, {
+  get: () => () => Effect.die(new Error('this world has no Linear')),
+});
+
+// Where the service keeps its files and Linear keys, and the Linear it reaches: folders that are never made (a test
+// that writes there gives its own `files`) and no Linear.
+export const bareEdge = (files = FilesConfig.layer('/nonexistent/docket-files')): Layer.Layer<Edge> =>
+  Layer.mergeAll(
+    files,
+    LinearKeysService.layer('/nonexistent/docket-secrets'),
+    Layer.succeed(LinearClient, { api: () => unplugged }),
+  );
 
 // The service's Ctx over `base`, its features' services built as main builds them.
-export function contextFor(base: DocketBase): Ctx {
-  return Effect.runSync(contextOf.pipe(Effect.provide(featuresOf(base))));
+export function contextFor(base: DocketBase, edge: Layer.Layer<Edge> = bareEdge()): Ctx {
+  return Effect.runSync(Effect.service(DocketCtx).pipe(Effect.provide(docketOf(base, edge))));
 }
 
 function agent(id: string, owner: string): ClusterJson['agents'][number] {

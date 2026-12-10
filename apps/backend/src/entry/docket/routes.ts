@@ -10,52 +10,30 @@ import { DocketError, guarded, type Ctx } from '@/entry/docket/ctx.ts';
 import type { JobInfo } from '@/entry/docket/base.ts';
 import { viewerOf } from '@/entry/docket/viewer.ts';
 import { retrying } from '@/features/agent-link/index.ts';
-import { agentsOf, BoardsController, canRead, deleteBoard, need, type PersonWho } from '@/features/boards/index.ts';
-import { CommentsController } from '@/features/comments/index.ts';
+import type { PersonWho } from '@/features/boards/index.ts';
 import { catalogue } from '@/features/docket-mcp/index.ts';
-import { FilesController, type FileStore } from '@/features/files/index.ts';
-import { acted, dropAgentsOf, IssuesController, issueFor } from '@/features/issues/index.ts';
-import { LinearController, dropKey, type LinearDeps } from '@/features/linear/index.ts';
 import { PeopleController } from '@/features/people/index.ts';
 import { NoticesController } from '@/features/inbox/index.ts';
-import { pickUp, RunsController } from '@/features/runs/index.ts';
+import { RunsController } from '@/features/runs/index.ts';
+import { agentsOf, canRead, need } from './legacy/boards.ts';
+import { acted, issueFor } from './legacy/issues.ts';
 import { DispatchData } from './defs.ts';
-import { viewsOf } from './services.ts';
 
 export interface RouteDeps {
   trust: () => Trust;
-  linear: LinearDeps;
-  files: FileStore;
 }
 
 export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps): void {
-  const views = viewsOf(ctx, deps.files, deps.linear);
-  // reads
-  serve(app, docket.tools, async (_i, req) => guarded(() => views.boards.tools(viewerOf(ctx, deps, req), catalogue())));
-
-  // boards
   const viewer = (req: FastifyRequest) => viewerOf(ctx, deps, req);
-  new BoardsController(ctx, views.boards, viewer, {
-    remove: (who, ref, confirm) =>
-      deleteBoard(
-        ctx,
-        (id) => {
-          views.files.forgetBoard(id);
-          dropKey(deps.linear, id);
-        },
-        who,
-        ref,
-        confirm,
-      ),
-    pickUp: (board) => pickUp(ctx, board),
-    dropAgents: (who, board, email) => dropAgentsOf(ctx, who, board, email),
-  }).register(app);
-  new PeopleController(ctx.people, (req) => viewerOf(ctx, deps, req)).register(app);
-  new LinearController(views.linear, viewer).register(app);
-
-  new FilesController(views.files, viewer).register(app);
-  new IssuesController(ctx, views.issues, viewer).register(app);
-  new CommentsController(ctx, viewer).register(app);
+  const { services } = ctx;
+  // the features' routes
+  services.boardReadController.routes(app, viewer, catalogue);
+  services.boardsController.routes(app, viewer);
+  new PeopleController(ctx.people, viewer).register(app);
+  services.linearController.routes(app, viewer);
+  services.filesController.routes(app, viewer);
+  services.issuesController.routes(app, viewer);
+  services.commentsController.routes(app, viewer);
 
   // the run
   new RunsController(ctx, viewer, (who, message, issue) => acted(ctx, who, message, issue), issueFor).register(app);

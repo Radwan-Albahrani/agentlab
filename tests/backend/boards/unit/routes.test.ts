@@ -1,31 +1,37 @@
 // People's routes as the hub forwards them: the viewer comes from the gate's proof (checked here), every call is
 // scoped to the boards they are on, admins get counts of the others and never their contents, and the jobs API shows
 // each person only what is theirs to see.
-import { describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
 import { Refused } from '@agentlab/core/docket';
 import { proof } from '@agentlab/platform/auth';
 import { AuthenticationLinearError } from '@linear/sdk';
 import { eq } from 'drizzle-orm';
+import { Effect, Layer } from 'effect';
 import type { FastifyInstance } from 'fastify';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildApp } from '#backend/src/entry/docket/app.ts';
 import { readEnv, trustOf } from '#backend/src/entry/docket/env.ts';
-import { createBoard, setGrant, setPipeline } from '#backend/src/features/boards/index.ts';
-import { FileStore } from '#backend/src/features/files/index.ts';
-import { createIssue, issues, moveIssue, saveLink } from '#backend/src/features/issues/index.ts';
+import { createBoard, setGrant, setPipeline } from '#backend/src/entry/docket/legacy/boards.ts';
+import { createIssue, moveIssue, saveLink } from '#backend/src/entry/docket/legacy/issues.ts';
+import { FilesConfig } from '#backend/src/features/files/index.ts';
+import { issues } from '#backend/src/features/issues/index.ts';
+import { LinearClient, LinearKeysService, type LinearApi } from '#backend/src/features/linear/index.ts';
 import { report, runOf } from '#backend/src/features/runs/index.ts';
+import { down } from '#tests/backend/support/docket/linear-fake.ts';
 import { ADA, OMAR, SARA, person, teamBoard, world, type World } from '#tests/backend/support/docket/helpers.ts';
+import { clusterOf } from '#tests/backend/support/docket/memory.ts';
 
 const KEY = new Uint8Array(32).fill(7);
 
+const secretFolders: string[] = [];
+afterAll(() => {
+  for (const dir of secretFolders) rmSync(dir, { recursive: true, force: true });
+});
+
 function app(w: World): FastifyInstance {
-  return buildApp(w.ctx, {
-    trust: () => ({ key: KEY, publishedOwner: '', allowNone: false }),
-    linear: { secrets: '/nonexistent', api: () => ({}) as never },
-    files: new FileStore('/nonexistent'),
-  });
+  return buildApp(w.ctx, { trust: () => ({ key: KEY, publishedOwner: '', allowNone: false }) });
 }
 
 function as(email: string): Record<string, string> {
@@ -60,11 +66,7 @@ describe('who is asking', () => {
     const w = world();
     const env = { ...readEnv({ DOCKET_PUBLISHED_OWNER: SARA }), allowNone: false };
     const listener = (published: boolean): FastifyInstance =>
-      buildApp(w.ctx, {
-        trust: () => trustOf(env, KEY, published),
-        linear: { secrets: '/nonexistent', api: () => ({}) as never },
-        files: new FileStore('/nonexistent'),
-      });
+      buildApp(w.ctx, { trust: () => trustOf(env, KEY, published) });
     // a companion on an agent's network, with no headers
     expect((await get(listener(false), '/api/docket/boards', {})).status).toBe(401);
     const create = { board: 'ENG', title: 'As the owner' };
@@ -115,7 +117,7 @@ describe('scope', () => {
   test('a stopped run’s card answers with its chats’ halt, on the issue and on its board', async () => {
     const w = world();
     const made = await teamBoard(w);
-    const board = { ...made, pipeline: setPipeline(w.ctx, person(SARA), made.id, { repo: 'acme/app' }) };
+    const board = { ...made, pipeline: await setPipeline(w.ctx, person(SARA), made.id, { repo: 'acme/app' }) };
     const ready = w.ctx.boards.statuses(board.id).find((s) => s.role === 'ready')?.id ?? '';
     await createIssue(w.ctx, person(OMAR), board, {
       title: 'R',
@@ -196,7 +198,7 @@ describe('scope', () => {
   test('a failed run its agent can resume is in its owner’s needs alone; Resume and Dismiss are the owner’s', async () => {
     const w = world();
     const made = await teamBoard(w);
-    const board = { ...made, pipeline: setPipeline(w.ctx, person(SARA), made.id, { repo: 'acme/app' }) };
+    const board = { ...made, pipeline: await setPipeline(w.ctx, person(SARA), made.id, { repo: 'acme/app' }) };
     const ready = w.ctx.boards.statuses(board.id).find((s) => s.role === 'ready')?.id ?? '';
     const issue = await createIssue(w.ctx, person(OMAR), board, {
       title: 'R',
@@ -222,7 +224,7 @@ describe('scope', () => {
   test('the tools route lists every tool and the viewer’s own agents’ sets only', async () => {
     const w = world();
     const board = await teamBoard(w);
-    setGrant(w.ctx, person(OMAR), board.id, 'omar', 'read');
+    await setGrant(w.ctx, person(OMAR), board.id, 'omar', 'read');
     const a = app(w);
     const seen = await get(a, '/api/docket/tools', as(OMAR));
     expect((seen.body['agents'] as { agent: string }[]).map((x) => x.agent)).toEqual(['omar']);
@@ -303,7 +305,7 @@ describe('a board’s closed issues', () => {
     // pulled closed today, but Linear last changed it 30 days ago
     const linearSeen = w.ctx.now() - 30 * DAY;
     const four = w.ctx.db.select({ id: issues.id }).from(issues).where(eq(issues.number, 4)).get();
-    saveLink(w.ctx.db, four?.id ?? '', { linearSeen });
+    saveLink(w.ctx, four?.id ?? '', { linearSeen });
     const a = app(w);
     const shown = (await get(a, '/api/docket/board?board=ENG', as(OMAR))).body;
     expect(ids(shown)).toEqual(['ENG-1', 'ENG-2']);
@@ -363,23 +365,26 @@ describe('a board’s closed issues', () => {
 
 describe('importing from Linear', () => {
   test('a key is checked for its teams and a board made from one; the key never comes back, the job only to its importer', async () => {
-    const w = world();
     const team = { id: 'team-1', key: 'LIN', name: 'Product', issues: 12 };
     const linear = {
-      teams: () => Promise.resolve([team]),
-      states: () => Promise.resolve({ states: [], labels: [] }),
-    };
-    const a = buildApp(w.ctx, {
-      trust: () => ({ key: KEY, publishedOwner: '', allowNone: false }),
-      linear: {
-        secrets: mkdtempSync(join(tmpdir(), 'docket-secrets-')),
-        api: (key) => {
-          if (key !== 'lin_api_good') throw new AuthenticationLinearError({ message: 'Authentication required' }, []);
-          return linear as never;
-        },
-      },
-      files: new FileStore('/nonexistent'),
-    });
+      teams: () => Effect.succeed([team]),
+      viewer: () => Effect.succeed({ id: 'u-sara', name: 'Sara', email: 'sara@work.example', avatar: '' }),
+      states: () => Effect.succeed({ states: [], labels: [] }),
+    } as unknown as LinearApi;
+    const secrets = mkdtempSync(join(tmpdir(), 'docket-secrets-'));
+    secretFolders.push(secrets);
+    const edge = Layer.mergeAll(
+      FilesConfig.layer('/nonexistent'),
+      LinearKeysService.layer(secrets),
+      Layer.succeed(LinearClient, {
+        api: (key) =>
+          key === 'lin_api_good'
+            ? linear
+            : down(new AuthenticationLinearError({ message: 'Authentication required' }, [])),
+      }),
+    );
+    const w = world(clusterOf(), edge);
+    const a = app(w);
     const bad = await post(a, '/api/docket/linear-teams', as(SARA), { key: 'lin_api_bad' });
     expect(bad.status).toBe(400);
     expect(String(bad.body['error'])).toContain('Linear did not accept that key.');

@@ -4,25 +4,18 @@
 // history; Linear's identifier as the key; and the re-sync of every linked issue, which changes nothing twice.
 import { describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
-import { commentsOf, reactionsOf } from '#backend/src/features/comments/index.ts';
+import { commentsOf, reactionsOf } from '#backend/src/entry/docket/legacy/comments.ts';
 import {
   addLink,
   editIssue,
-  history,
   historyOf,
-  issueLinear,
   issueView,
-  issues,
   relate,
-  relations,
   saveLink,
   unrelate,
-} from '#backend/src/features/issues/index.ts';
-import { saveSettings } from '#backend/src/features/boards/index.ts';
-import { REPAIR_VERSION } from '#backend/src/features/linear/repository.ts';
-import { pull, repair } from '#backend/src/features/linear/utils/pull.ts';
-import { push } from '#backend/src/features/linear/utils/push.ts';
-import { setKey, setSettings } from '#backend/src/features/linear/utils/settings.ts';
+} from '#backend/src/entry/docket/legacy/issues.ts';
+import { history, issueLinear, issues, relations } from '#backend/src/features/issues/index.ts';
+import { REPAIR_VERSION } from '#backend/src/features/linear/index.ts';
 import { OMAR, SARA, person } from '#tests/backend/support/docket/helpers.ts';
 import {
   JORDAN,
@@ -32,6 +25,11 @@ import {
   changeInLinear,
   connected,
   findLinear,
+  pull,
+  push,
+  repair,
+  setKey,
+  setSettings,
   setup,
 } from '#tests/backend/support/docket/linear-fake.ts';
 
@@ -173,7 +171,7 @@ describe('relations', () => {
     expect(vb.issue.waitingOn).toEqual([a.identifier]);
     // removed in Linear: gone here too
     const blocks = s.linear.issues.get(a.id)?.relations.find((r) => r.type === 'blocks' && r.to.id === b.id)?.id ?? '';
-    await s.linear.deleteRelation(blocks);
+    s.linear.deleteRelation(blocks);
     changeInLinear(s.linear, a.id, {});
     await pull(s.w.ctx, s.deps, s.board);
     expect((await issueView(s.w.ctx, person(SARA), findLinear(s.w, b.id))).issue.waitingOn).toEqual([]);
@@ -308,7 +306,7 @@ describe('importing once', () => {
     for (let n = 0; n < 5; n++) s.linear.add();
     await Promise.all([pull(s.w.ctx, s.deps, s.board), pull(s.w.ctx, s.deps, s.board)]);
     const board = boardOf(s.w, s.board);
-    saveSettings(s.w.ctx.db, s.board, { ...board.linear, cursor: 0 });
+    s.w.ctx.boards.saveLinear(board, { ...board.linear, cursor: 0 });
     await pull(s.w.ctx, s.deps, s.board); // everything again, from the start
     expect(s.w.ctx.db.select().from(issues).all()).toHaveLength(5);
     const links = s.w.ctx.db.select().from(issueLinear).all();
@@ -332,7 +330,7 @@ describe('the re-sync of every linked issue', () => {
     const id = findLinear(s.w, dup.id);
     const backlog = s.w.ctx.boards.statuses(s.board).find((x) => x.role === 'backlog')?.id ?? '';
     s.w.ctx.db.update(issues).set({ status: backlog }).where(eq(issues.id, id)).run();
-    saveLink(s.w.ctx.db, id, { linearAssignee: null });
+    saveLink(s.w.ctx, id, { linearAssignee: null });
     s.w.ctx.db.delete(relations).run();
     const before = s.w.ctx.db.select().from(issues).all().length;
     const first = await repair(s.w.ctx, s.deps, s.board);

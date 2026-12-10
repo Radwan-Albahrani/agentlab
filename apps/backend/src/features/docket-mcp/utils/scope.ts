@@ -1,8 +1,10 @@
 // What the calling agent may see: the boards its owner gave it, the issues on them and the issues assigned to it.
 import { eq } from 'drizzle-orm';
 import { DocketError, type Ctx } from '@/entry/docket/ctx.ts';
-import { assignedTo, boardOf, issueLevel, type AgentWho, type BoardRow, type Level } from '@/features/boards/index.ts';
-import { issueFor, issues, type IssueRow } from '@/features/issues/index.ts';
+import { boardOf, issueLevel } from '@/entry/docket/legacy/boards.ts';
+import { assignedTo, type AgentWho, type BoardRow, type Level } from '@/features/boards/index.ts';
+import { issueFor } from '@/entry/docket/legacy/issues.ts';
+import { issues, type IssueRow } from '@/features/issues/index.ts';
 import { str, type Args } from './args.ts';
 
 // An issue the agent may see: on a board it was given, or assigned to it.

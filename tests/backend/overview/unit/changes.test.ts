@@ -1,5 +1,6 @@
 // What the hub tells every open tab: the screens that changed, Docket's changes fanned out to /api/events, and whose a
 // notice is.
+import type { AddressInfo } from 'node:net';
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { Effect } from 'effect';
 import { changes, screensOf } from '#backend/src/features/overview/index.ts';
@@ -34,24 +35,29 @@ describe('live updates', () => {
 
   test("Docket's changes reach each tab as they come, a person's inbox only theirs", async () => {
     const app = buildServer(t.hub, { eventsEvery: 10_000, eventsFor: 300 });
-    const tab = (who: Record<string, string>) =>
-      app.inject({ method: 'GET', url: '/api/events', headers: { host: 'hub.example.com', ...who } });
-    const streams = Promise.all([tab(SARA), tab(ADMIN)]);
-    await Bun.sleep(100);
-    t.hub.changes.tell({ upstream: 'docket', topic: 'issue', id: 'i1' });
-    t.hub.changes.tell({ upstream: 'docket', topic: 'issue', id: 'i2' });
-    t.hub.changes.tell({ upstream: 'docket', topic: 'inbox', id: 'Sara@example.com' });
-    await Bun.sleep(50);
-    t.hub.changes.tell({ upstream: 'docket', topic: '', id: '' }); // a reset: anything of Docket
-    const [sara, admin] = (await streams).map((r) =>
-      r.body
-        .split('\n\n')
-        .filter((l) => l.startsWith('data: '))
-        .map((l) => (JSON.parse(l.slice(6)) as { changed: string[] }).changed)
-        .filter((c) => c.length),
-    );
-    expect(sara).toEqual([['docket:issue', 'docket:inbox'], ['docket']]);
-    expect(admin).toEqual([['docket:issue'], ['docket']]);
+    try {
+      await app.listen({ host: '127.0.0.1', port: 0 });
+      const url = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}/api/events`;
+      // the headers arrive with the stream's first line, written just as the tab subscribes: no telling before that
+      const tab = (who: Record<string, string>) => fetch(url, { headers: { host: 'hub.example.com', ...who } });
+      const [saraTab, adminTab] = await Promise.all([tab(SARA), tab(ADMIN)]);
+      t.hub.changes.tell({ upstream: 'docket', topic: 'issue', id: 'i1' });
+      t.hub.changes.tell({ upstream: 'docket', topic: 'issue', id: 'i2' });
+      t.hub.changes.tell({ upstream: 'docket', topic: 'inbox', id: 'Sara@example.com' });
+      await Bun.sleep(50);
+      t.hub.changes.tell({ upstream: 'docket', topic: '', id: '' }); // a reset: anything of Docket
+      const [sara, admin] = (await Promise.all([saraTab.text(), adminTab.text()])).map((body) =>
+        body
+          .split('\n\n')
+          .filter((l) => l.startsWith('data: '))
+          .map((l) => (JSON.parse(l.slice(6)) as { changed: string[] }).changed)
+          .filter((c) => c.length),
+      );
+      expect(sara).toEqual([['docket:issue', 'docket:inbox'], ['docket']]);
+      expect(admin).toEqual([['docket:issue'], ['docket']]);
+    } finally {
+      await app.close();
+    }
   });
 
   test('what a feed tells names screens, and an inbox is its person’s alone', () => {

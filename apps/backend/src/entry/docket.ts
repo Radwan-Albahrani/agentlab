@@ -14,11 +14,10 @@ import { buildApp, workers } from '@/entry/docket/app.ts';
 import { openDb } from './docket/db.ts';
 import { orphans } from '@/core/database.ts';
 import { readEnv, trustOf } from './docket/env.ts';
-import { FileStore } from '@/features/files/index.ts';
 import { bullJobs, docketQueue, promoteFor, startWorker } from './docket/queue.ts';
 import { AgentLinks } from '@/features/agent-link/index.ts';
-import { sdkLinear } from '@/features/linear/index.ts';
-import { contextOf, featuresOf, mcpOf, viewsOf } from '@/entry/docket/services.ts';
+import { DocketCtx } from '@/entry/docket/ctx.ts';
+import { docketOf, edgeOf, mcpOf } from '@/entry/docket/services.ts';
 import { followRuns, scheduleQueued } from '@/features/runs/index.ts';
 
 const CLUSTER_CHECK_MS = 5000; // a new or removed agent is dialled or dropped this soon
@@ -45,9 +44,11 @@ const program = Effect.gen(function* docketProgram() {
   const queue = docketQueue(conn);
   const base = { db, now: Date.now, cluster: () => cluster.get(), jobs: bullJobs(queue), log };
   // the changes feed and the features' services live as long as the service: closed by the finalizer below
-  const runtime = ManagedRuntime.make(Layer.mergeAll(ChangesFeed.layer(db.$client), featuresOf(base)));
+  const runtime = ManagedRuntime.make(
+    Layer.mergeAll(ChangesFeed.layer(db.$client), docketOf(base, edgeOf(env.files, env.secrets))),
+  );
   const feed = yield* Effect.promise(() => runtime.runPromise(Effect.service(ChangesFeed)));
-  const ctx = yield* Effect.promise(() => runtime.runPromise(contextOf));
+  const ctx = yield* Effect.promise(() => runtime.runPromise(Effect.service(DocketCtx)));
   const mcp = mcpOf(ctx);
   const linkLayer = AgentLinks.layer(ctx, mcp, {
     secrets: env.secrets,
@@ -58,14 +59,12 @@ const program = Effect.gen(function* docketProgram() {
     },
   });
   const links = Effect.runSync(Effect.service(AgentLinks).pipe(Effect.provide(linkLayer)));
-  const linear = { secrets: env.secrets, api: sdkLinear };
-  const files = new FileStore(env.files);
-  const sync = viewsOf(ctx, files, linear).linear;
-  const worker = startWorker(conn, ctx, workers(ctx, links, sync, env.hub));
+  const worker = startWorker(conn, ctx, workers(ctx, links, env.hub));
   const recovered = yield* Effect.promise(() => recoverStalled(queue));
   if (recovered.length) log.info(`stopped by a restart, back in line: ${recovered.join(', ')}`);
-  for (const board of sync.syncedBoards()) yield* Effect.promise(() => ctx.jobs.linearSchedule(board, true));
-  for (const board of sync.unrepairedBoards()) yield* Effect.promise(() => ctx.jobs.linearRepair(board));
+  const { linear } = ctx.services;
+  for (const board of yield* linear.syncedBoards()) yield* Effect.promise(() => ctx.jobs.linearSchedule(board, true));
+  for (const board of yield* linear.unrepairedBoards()) yield* Effect.promise(() => ctx.jobs.linearRepair(board));
   links.sync(ctx.cluster());
   const watch = every(CLUSTER_CHECK_MS, () => {
     links.sync(ctx.cluster());
@@ -73,14 +72,14 @@ const program = Effect.gen(function* docketProgram() {
   const runsFollowed = runtime.runFork(followRuns(ctx));
   yield* scheduleQueued(ctx);
   const hubHost = new URL(env.hub).hostname;
-  const app = buildApp(ctx, { trust: () => trustOf(env, gateKey(env.gateKey), false), linear, files }, links, {
+  const app = buildApp(ctx, { trust: () => trustOf(env, gateKey(env.gateKey), false) }, links, {
     api: feed,
     allowed: (req) => fromHost(req.socket.remoteAddress, hubHost),
   });
   // bound to its own address on the hub's network alone: no agent's network or companion reaches it
   const published =
     env.publishedOwner && env.publishedAddress
-      ? buildApp(ctx, { trust: () => trustOf(env, gateKey(env.gateKey), true), linear, files }, links)
+      ? buildApp(ctx, { trust: () => trustOf(env, gateKey(env.gateKey), true) }, links)
       : null;
   yield* Effect.addFinalizer(() =>
     Effect.promise(async () => {

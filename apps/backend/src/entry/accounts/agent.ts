@@ -16,7 +16,7 @@ import type { Ctx } from '@/entry/accounts/ctx.ts';
 import type { Db } from '@/core/database.ts';
 import { DocketLink, type SERVED, type ToDocket } from '@/features/agent-link/index.ts';
 import { HALT_RETRY_S, NotWaiting, PICKUP_S, type PipelineDeps } from '@/features/runs/index.ts';
-import type { Mention, MentionDeps } from '@/features/mentions/index.ts';
+import type { Mention, MentionHostApi } from '@/features/mentions/index.ts';
 import type { Workspace } from '@/features/workspace/index.ts';
 import { CODE_INDEX, codeIndex, codeIndexNightly, due, enqueue, runIndex } from '@/features/code-index/index.ts';
 import {
@@ -158,7 +158,7 @@ export function agentOf(ctx: Ctx, db: Db, connection: ConnectionOptions, chats: 
     stallS: STALL_S,
   };
   const runs = runsOf(pipe);
-  const ment: Omit<MentionDeps, 'repo'> = {
+  const ment: MentionHostApi = {
     ctx,
     chats,
     owners: features.chats,

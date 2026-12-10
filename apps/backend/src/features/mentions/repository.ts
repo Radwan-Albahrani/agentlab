@@ -18,8 +18,8 @@ export class MentionsRepository extends Context.Service<
     // the chat this companion already has in the thread, from another mention (the newest)
     readonly threadOf: (root: string, companion: string, except: string) => Effect.Effect<string | undefined>;
   }
->()('agentlab/mentions/MentionsRepository', {
-  make: Effect.gen(function* make() {
+>()('agentlab/mentions/MentionsRepository') {
+  static readonly make = Effect.gen(function* make() {
     const db = yield* Database;
     return {
       get: (mentionId) => Effect.sync(() => db.select().from(mentions).where(eq(mentions.mentionId, mentionId)).get()),
@@ -52,8 +52,8 @@ export class MentionsRepository extends Context.Service<
               .orderBy(desc(mentions.atMs))
               .get()?.thread,
         ),
-    };
-  }),
-}) {
+    } satisfies MentionsRepository['Service'];
+  });
+
   static readonly layer = Layer.effect(this, this.make);
 }

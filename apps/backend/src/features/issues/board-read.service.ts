@@ -1,36 +1,320 @@
 // What people see of boards: their boards with counts, a board whole with its issues as cards, a page of its closed
 // issues, and what each agent's tools are. Admins see the counts of boards they are not on, never what is on them.
-import type { Board, Counts } from '@agentlab/core/docket';
-import type { Tool } from '@agentlab/core/docket-model';
+import type { Board, Counts, IssueCard } from '@agentlab/core/docket';
+import { ESTIMATES, REACTIONS, type Tool } from '@agentlab/core/docket-model';
+import { repoFolder } from '@agentlab/core/docket-repo';
 import { Context, Effect, Layer } from 'effect';
-import { DocketCtx } from '@/entry/docket/ctx.ts';
-import type { BoardRow, PersonWho } from '@/features/boards/index.ts';
-import { boardsView, boardView, closedPage, countsOf, toolsView } from './utils/board-view.ts';
+import { Docket } from '@/entry/docket/base.ts';
+import { Outside } from '@/entry/docket/outside.ts';
+import {
+  BoardsAccessService,
+  BoardsService,
+  type BoardForbidden,
+  type BoardNotFound,
+  type BoardRow,
+  type PersonWho,
+} from '@/features/boards/index.ts';
+import type { CompanionViewApi } from '@/features/companions/index.ts';
+import { IssuesReadService } from './read.service.ts';
+import { IssuesService } from './service.ts';
+import {
+  CLOSED_DAYS,
+  CLOSED_PAGE,
+  DAY_MS,
+  closedBefore,
+  closedAt,
+  closedIds,
+  countsOf,
+  pageStart,
+  versionOf,
+} from './utils/board-view.ts';
 
-type Catalogue = { name: Tool; title: string; description: string; writes: boolean }[];
-
-export interface BoardReadsApi {
-  // a person's boards with their counts; admins also get every board they are not on, as counts only
-  boards(who: PersonWho): ReturnType<typeof boardsView>;
-  board(who: PersonWho, ref: string): Promise<Board>;
-  // one page of the board's closed issues closed before `before` ("<closed at>:<id>"), newest first
-  closed(who: PersonWho, ref: string, before: string): ReturnType<typeof closedPage>;
-  counts(board: BoardRow): Counts;
-  tools(who: PersonWho, catalogue: Catalogue): ReturnType<typeof toolsView>;
+export interface ToolEntry {
+  name: Tool;
+  title: string;
+  description: string;
+  writes: boolean;
 }
 
-export class BoardReadService extends Context.Service<BoardReadService, BoardReadsApi>()('docket/BoardReadService') {
-  static readonly layer = Layer.effect(
-    BoardReadService,
-    Effect.gen(function* boardReadService() {
-      const ctx = yield* DocketCtx;
-      return {
-        boards: (who) => boardsView(ctx, who),
-        board: (who, ref) => boardView(ctx, who, ref),
-        closed: (who, ref, before) => closedPage(ctx, who, ref, before),
-        counts: (board) => countsOf(ctx, board),
-        tools: (who, catalogue) => toolsView(ctx, who, catalogue),
-      };
-    }),
+interface BoardLine {
+  id: string;
+  key: string;
+  name: string;
+  kind: BoardRow['kind'];
+  role: 'owner' | 'member' | 'viewer';
+  counts: Counts;
+  linear: boolean;
+  members: number;
+}
+
+type Refusal = BoardNotFound | BoardForbidden;
+
+export class IssuesBoardReadService extends Context.Service<
+  IssuesBoardReadService,
+  {
+    // a person's boards with their counts; admins also get every board they are not on, as counts only
+    readonly boards: (who: PersonWho) => Effect.Effect<{
+      boards: BoardLine[];
+      archived: { id: string; key: string; name: string; kind: BoardRow['kind']; linear: boolean; issues: number }[];
+      others: { id: string; kind: BoardRow['kind']; label: string; counts: Counts }[];
+      me: { email: string; handle: string; name: string };
+    }>;
+    readonly board: (who: PersonWho, ref: string) => Effect.Effect<Board, Refusal>;
+    // one page of the board's closed issues closed before `before` ("<closed at>:<id>"), newest first
+    readonly closed: (
+      who: PersonWho,
+      ref: string,
+      before: string,
+    ) => Effect.Effect<{ issues: IssueCard[]; next: string }, Refusal>;
+    readonly counts: (board: BoardRow) => Effect.Effect<Counts>;
+    readonly tools: (
+      who: PersonWho,
+      catalogue: ToolEntry[],
+    ) => Effect.Effect<{
+      tools: ToolEntry[];
+      agents: ReturnType<CompanionViewApi['agentSets']>;
+      companions: ReturnType<CompanionViewApi['companionsOf']>;
+    }>;
+  }
+>()('agentlab/issues/IssuesBoardReadService') {
+  // not in the base expression: the Ctx the services reach each other through names this class
+  static readonly make = Effect.gen(function* make() {
+    const { now, jobs } = yield* Docket;
+    const outside = yield* Outside;
+    const issues = yield* IssuesService;
+    const reads = yield* IssuesReadService;
+    const boards = yield* BoardsService;
+    const access = yield* BoardsAccessService;
+
+    const counts = (board: BoardRow) =>
+      Effect.gen(function* counts() {
+        const live = yield* issues.live(board.id);
+        const runs = yield* outside.sync((c) => c.above.runsOf(c, live));
+        return countsOf(yield* boards.statuses(board.id), live, runs);
+      });
+
+    const memberList = (board: BoardRow) =>
+      Effect.gen(function* memberList() {
+        const rows =
+          board.kind === 'private' ? [{ email: board.owner, role: 'owner' as const }] : yield* boards.members(board.id);
+        const people = yield* outside.sync((c) =>
+          rows.map((m) => {
+            const p = c.people.person(m.email);
+            return { email: m.email, handle: p?.handle ?? '', name: p?.name ?? m.email, role: m.role };
+          }),
+        );
+        return people.sort((a, b) => a.name.localeCompare(b.name));
+      });
+
+    // The calls about these issues that wait on another try or ran out of them, newest first.
+    const troubles = (ids: Set<string>) =>
+      Effect.promise(async (): Promise<Board['jobs']> => {
+        const found = [...(await jobs.list('retrying')), ...(await jobs.list('failed'))];
+        return found
+          .filter((j) => ids.has(j.issue))
+          .sort((a, b) => b.view.createdAt - a.view.createdAt)
+          .map((j) => ({ issue: j.issue, job: j.view }));
+      });
+
+    const assignable = (team: { email: string; name: string; handle: string }[]) =>
+      Effect.gen(function* assignable() {
+        const out: Board['assignable'] = [];
+        for (const m of team) {
+          out.push({ assignee: { kind: 'person', email: m.email }, name: m.name, handle: m.handle, owner: m.email });
+          for (const agent of yield* access.agentsOf(m.email)) {
+            out.push({ assignee: { kind: 'agent', agent }, name: agent, handle: agent, owner: m.email });
+            for (const c of yield* outside.sync((o) => o.companions.companionsOf([agent]))) {
+              out.push({
+                assignee: { kind: 'agent', agent, companion: c.handle },
+                name: `${c.name} (${agent})`,
+                handle: c.handle,
+                owner: m.email,
+              });
+            }
+          }
+        }
+        return out;
+      });
+
+    const board = (who: PersonWho, ref: string) =>
+      Effect.gen(function* board() {
+        yield* outside.sync((c) => {
+          c.people.syncPeople();
+        });
+        const found = yield* access.boardFor(who, ref, 'viewer');
+        const role = (yield* boards.roleOn(found, who.email)) ?? 'viewer';
+        const all = yield* boards.statuses(found.id);
+        const shut = closedIds(all);
+        const since = now() - CLOSED_DAYS * DAY_MS;
+        const every = (yield* issues.live(found.id)).sort((a, b) => a.position - b.position);
+        const list = every.filter((i) => !shut.has(i.status) || closedAt(i) >= since);
+        const older = every.length - list.length;
+        const got = yield* reads.lookups(list);
+        const team = yield* memberList(found);
+        const mine = yield* access.agentsOf(who.email);
+        const me = yield* outside.sync((c) => c.people.person(who.email));
+        const visibleGrants = (yield* boards.grants(found.id))
+          .filter((g) => role === 'owner' || g.by === who.email)
+          .map((g) => ({ agent: g.agent, owner: g.by, level: g.level }));
+        const repos = role === 'owner' ? yield* outside.sync((c) => c.companions.reposOf(mine)) : []; // for its Repository setting
+        const invites = role === 'owner' ? yield* boards.invites(found.id) : [];
+        const cards: IssueCard[] = [];
+        for (const i of list) cards.push(yield* reads.card(i, found, who.email, got));
+        const view: Omit<Board, 'version'> = {
+          board: {
+            id: found.id,
+            key: found.key,
+            name: found.name,
+            kind: found.kind,
+            description: found.description,
+            role,
+            estimates: found.estimates,
+            pipeline: {
+              ...found.pipeline,
+              agent: found.pipeline.agent ?? '',
+              autoPickup: found.pipeline.autoPickup ?? false,
+            },
+            linear: {
+              state: found.linear.on ? found.linear.state : 'off',
+              team: found.linear.team,
+              label: found.linear.label,
+              comments: found.linear.comments,
+              note: found.linear.note,
+              at: found.linear.at,
+              teams: role === 'owner' ? found.linear.teams : [],
+              me: found.linear.me?.name ?? '',
+              repair: found.linear.repair ?? { state: '', done: 0, total: 0, changed: 0, at: 0, note: '' },
+            },
+          },
+          statuses: all.map((s) => ({ ...s, count: every.filter((i) => i.status === s.id).length })),
+          labels: yield* boards.labels(found.id),
+          projects: (yield* boards.projects(found.id)).map((p) => ({ id: p.id, name: p.name, repo: p.repo })),
+          views: (yield* boards.views(found.id, who.email)).map((v) => ({
+            id: v.id,
+            name: v.name,
+            shared: v.shared,
+            filters: v.filters,
+            group: v.group,
+            sort: v.sort,
+            layout: v.layout,
+          })),
+          members: team,
+          people:
+            role === 'owner' && found.kind === 'team'
+              ? yield* outside.sync((c) =>
+                  c.people
+                    .emailsOf()
+                    .filter((email) => !team.some((m) => m.email === email))
+                    .map((email) => {
+                      const p = c.people.person(email);
+                      return { email, handle: p?.handle ?? '', name: p?.name ?? email };
+                    }),
+                )
+              : [],
+          invites: yield* outside.sync((c) =>
+            invites.map((i) => ({ email: i.email, by: c.people.displayName(i.by), at: i.at })),
+          ),
+          grants: visibleGrants,
+          assignable: yield* assignable(team),
+          companions: yield* outside.sync((c) => c.companions.companionsOf(mine)),
+          issues: cards,
+          closed: { since, older, next: older ? `${since}:` : '' },
+          jobs: yield* troubles(new Set(list.map((i) => i.id))),
+          me: { email: who.email, handle: me?.handle ?? '', name: me?.name ?? who.email, agents: mine },
+          repos,
+          repoFolder: repoFolder(found.pipeline.repo, repos),
+          scale: [...ESTIMATES[found.estimates]],
+          reactions: [...REACTIONS],
+        };
+        const { closed: _moving, ...rest } = view;
+        return { ...view, version: versionOf(rest, older) };
+      });
+
+    return {
+      boards: (who) =>
+        Effect.gen(function* boardsOf() {
+          yield* outside.sync((c) => {
+            c.people.syncPeople();
+          });
+          const me = yield* outside.sync((c) => c.people.person(who.email));
+          const lines: BoardLine[] = [];
+          for (const { board: b, role } of yield* boards.boardsOf(who.email)) {
+            lines.push({
+              id: b.id,
+              key: b.key,
+              name: b.name,
+              kind: b.kind,
+              role,
+              counts: yield* counts(b),
+              linear: b.linear.on,
+              members: (yield* memberList(b)).length,
+            });
+          }
+          const others = [];
+          for (const b of who.admin ? yield* boards.all(false) : []) {
+            if (yield* boards.roleOn(b, who.email)) continue;
+            others.push({
+              id: b.id,
+              kind: b.kind,
+              label:
+                b.kind === 'private'
+                  ? `${yield* outside.sync((c) => c.people.displayName(b.owner))}’s private board`
+                  : `${b.key} ${b.name}`,
+              counts: yield* counts(b),
+            });
+          }
+          // the archived boards a person owns, newest first, with how many issues each holds
+          const archived = [];
+          const gone = (yield* boards.all(true)).sort((a, b) => b.created - a.created);
+          for (const b of gone) {
+            if ((yield* boards.roleOn(b, who.email)) !== 'owner') continue;
+            archived.push({
+              id: b.id,
+              key: b.key,
+              name: b.name,
+              kind: b.kind,
+              linear: b.linear.on,
+              issues: yield* issues.count(b.id),
+            });
+          }
+          return {
+            boards: lines,
+            archived,
+            others,
+            me: { email: who.email, handle: me?.handle ?? '', name: me?.name ?? who.email },
+          };
+        }),
+      board,
+      closed: (who, ref, before) =>
+        Effect.gen(function* closed() {
+          const found = yield* access.boardFor(who, ref, 'viewer');
+          const shut = closedIds(yield* boards.statuses(found.id));
+          const [at, id] = pageStart(before, now());
+          const older = closedBefore(yield* issues.liveIn(found.id, [...shut]), at, id);
+          const page = older.slice(0, CLOSED_PAGE);
+          const got = yield* reads.lookups(page.map((c) => c.issue));
+          const cards: IssueCard[] = [];
+          for (const c of page) cards.push(yield* reads.card(c.issue, found, who.email, got));
+          const last = page.at(-1);
+          return { issues: cards, next: last && older.length > CLOSED_PAGE ? `${last.at}:${last.issue.id}` : '' };
+        }),
+      counts,
+      tools: (who, catalogue) =>
+        Effect.gen(function* tools() {
+          const mine = yield* access.agentsOf(who.email);
+          return yield* outside.sync((c) => ({
+            tools: catalogue,
+            agents: c.companions.agentSets(mine),
+            companions: c.companions.companionsOf(mine),
+          }));
+        }),
+    } satisfies IssuesBoardReadService['Service'];
+  });
+
+  static readonly layer = Layer.effect(this, this.make).pipe(
+    Layer.provide(IssuesReadService.layer),
+    Layer.provide(IssuesService.layer),
+    Layer.provide(BoardsAccessService.layer),
+    Layer.provide(BoardsService.layer),
   );
 }

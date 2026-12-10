@@ -5,16 +5,17 @@ import { describe, expect, test } from 'bun:test';
 import { TOOLS, type Tool } from '@agentlab/core/docket-model';
 import { mcpOf } from '#backend/src/entry/docket/services.ts';
 import { DEFS, INSTRUCTIONS, catalogue, type DocketMcpApi } from '#backend/src/features/docket-mcp/index.ts';
+import { setGrant, setLabels, setMember, setPipeline, setProjects } from '#backend/src/entry/docket/legacy/boards.ts';
+import { comment, react } from '#backend/src/entry/docket/legacy/comments.ts';
 import {
-  setGrant,
-  setLabels,
-  setMember,
-  setPipeline,
-  setProjects,
-  type BoardRow,
-} from '#backend/src/features/boards/index.ts';
-import { comment, react } from '#backend/src/features/comments/index.ts';
-import { addLink, createIssue, editIssue, historyOf, moveIssue, relate } from '#backend/src/features/issues/index.ts';
+  addLink,
+  createIssue,
+  editIssue,
+  historyOf,
+  moveIssue,
+  relate,
+} from '#backend/src/entry/docket/legacy/issues.ts';
+import type { BoardRow } from '#backend/src/features/boards/index.ts';
 import { runOf } from '#backend/src/features/runs/index.ts';
 import { connected, boardOf } from '#tests/backend/support/docket/linear-fake.ts';
 import { OMAR, SARA, agentWho, person, teamBoard, world, type World } from '#tests/backend/support/docket/helpers.ts';
@@ -101,7 +102,7 @@ async function setup(own: Tool[] = EVERYTHING, rex: Tool[] = ['get_issue', 'comm
   const w = world();
   const board = await teamBoard(w);
   w.ctx.companions.setCompanions('omar', own, [{ handle: 'reviewer', displayName: 'Rex', tools: rex, bot: '' }]);
-  setGrant(w.ctx, person(OMAR), board.id, 'omar', 'work');
+  await setGrant(w.ctx, person(OMAR), board.id, 'omar', 'work');
   const mcp = mcpOf(w.ctx);
   const chat = new Chat(mcp, agentWho('omar', OMAR), 't-own');
   await chat.open();
@@ -109,8 +110,8 @@ async function setup(own: Tool[] = EVERYTHING, rex: Tool[] = ['get_issue', 'comm
 }
 
 // The agent's grant on ENG taken away: only what is assigned to it reaches it.
-function removeGrant(w: World): void {
-  setGrant(w.ctx, person(OMAR), 'ENG', 'omar', 'none');
+async function removeGrant(w: World): Promise<void> {
+  await setGrant(w.ctx, person(OMAR), 'ENG', 'omar', 'none');
 }
 
 function statusId(w: World, board: string, name: string): string {
@@ -363,7 +364,7 @@ describe('get_issue: the whole issue in one call', () => {
 
   test('the live run, and limits on threads and history', async () => {
     const { w, board, chat } = await setup();
-    setPipeline(w.ctx, person(SARA), board.id, { repo: 'acme/app' });
+    await setPipeline(w.ctx, person(SARA), board.id, { repo: 'acme/app' });
     await createIssue(w.ctx, person(OMAR), board, { title: 'Run me' });
     for (const n of [1, 2, 3]) {
       w.tick();
@@ -730,9 +731,9 @@ describe('writes', () => {
     const ops = await teamBoard(w, 'OPS');
     expect(await chat.call('move_to_board', { issues: ['ENG-1'], board: 'OPS' })).toMatchObject({ error: true });
     expect(w.ctx.issues.find('ENG-1')?.board).toBe(board.id);
-    setGrant(w.ctx, person(OMAR), ops.id, 'omar', 'read');
+    await setGrant(w.ctx, person(OMAR), ops.id, 'omar', 'read');
     expect(await chat.call('move_to_board', { issues: ['ENG-1'], board: 'OPS' })).toMatchObject({ error: true });
-    setGrant(w.ctx, person(OMAR), ops.id, 'omar', 'work');
+    await setGrant(w.ctx, person(OMAR), ops.id, 'omar', 'work');
     expect(await chat.ok('move_to_board', { issues: ['ENG-1'], board: 'OPS' })).toEqual({
       results: [{ issue: 'ENG-1', moved: true, now: 'OPS-1' }],
     });
@@ -778,7 +779,7 @@ describe('writes', () => {
 
     const { w, board } = await connected();
     w.ctx.companions.setCompanions('omar', EVERYTHING, []);
-    setGrant(w.ctx, person(OMAR), board, 'omar', 'work');
+    await setGrant(w.ctx, person(OMAR), board, 'omar', 'work');
     const chat = new Chat(mcpOf(w.ctx), agentWho('omar', OMAR), 't-linear');
     await chat.open();
     const made = await chat.ok('create_issue', { title: 'Follow up' });
@@ -799,7 +800,7 @@ describe('writes', () => {
 
     test('create_issue adds to the board of an issue assigned to it, and list_boards says it may work there', async () => {
       const { w, chat } = await setup();
-      removeGrant(w);
+      await removeGrant(w);
       const ops = await teamBoard(w, 'OPS');
       await createIssue(w.ctx, person(SARA), ops, { title: 'Rotate the keys', assignee: assigned });
       const listed = (await chat.ok('list_boards'))['boards'] as { key: string; you_may: string }[];
@@ -809,7 +810,7 @@ describe('writes', () => {
 
     test('an owner who only reads the board gives it nothing to add to', async () => {
       const { w, chat } = await setup();
-      removeGrant(w);
+      await removeGrant(w);
       const ops = await teamBoard(w, 'OPS');
       await setMember(w.ctx, person(SARA), ops.id, OMAR, 'viewer');
       await createIssue(w.ctx, person(SARA), ops, { title: 'Rotate the keys', assignee: assigned });
@@ -837,7 +838,7 @@ describe('writes', () => {
 
     test('with no board it says where its owner gives one', async () => {
       const { w, chat } = await setup();
-      removeGrant(w);
+      await removeGrant(w);
       const refused = await chat.call('create_issue', { title: 'Follow up' });
       expect(refused.error).toBe(true);
       expect(refused.text).toContain('“Your agents here”');
@@ -864,7 +865,7 @@ describe('writes', () => {
 describe('start_work', () => {
   test('on its owner’s issue it assigns it to the agent and starts it; again is refused', async () => {
     const { w, board, chat } = await setup();
-    setPipeline(w.ctx, person(SARA), board.id, { repo: 'acme/app' });
+    await setPipeline(w.ctx, person(SARA), board.id, { repo: 'acme/app' });
     await createIssue(w.ctx, person(OMAR), board, { title: 'Pick me' });
     const out = await chat.ok('start_work', { issue: 'ENG-1' });
     expect(out).toMatchObject({ mine: true, pipeline: 'auto' });
@@ -880,7 +881,7 @@ describe('start_work', () => {
 
   test('on someone else’s words, or on its own proposal, it waits for its owner’s OK of the text', async () => {
     const { w, board, chat } = await setup();
-    setPipeline(w.ctx, person(SARA), board.id, { repo: 'acme/app' });
+    await setPipeline(w.ctx, person(SARA), board.id, { repo: 'acme/app' });
     await createIssue(w.ctx, person(SARA), board, { title: 'Sara’s words' });
     await chat.call('start_work', { issue: 'ENG-1' });
     const ready = w.ctx.boards.statuses(board.id).find((s) => s.role === 'ready');
@@ -899,7 +900,7 @@ describe('start_work', () => {
 
   test('never on a closed issue, nor on one an open issue blocks', async () => {
     const { w, board, chat } = await setup();
-    setPipeline(w.ctx, person(SARA), board.id, { repo: 'acme/app' });
+    await setPipeline(w.ctx, person(SARA), board.id, { repo: 'acme/app' });
     const p = await picture(w, board);
     expect(await chat.call('start_work', { issue: 'ENG-1' })).toMatchObject({
       error: true,

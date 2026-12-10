@@ -3,7 +3,8 @@
 import { ESTIMATES, isClosedType } from '@agentlab/core/docket-model';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
-import { actorName, countsOf, issues, type IssueRow } from '@/features/issues/index.ts';
+import { actorName, countsOf } from '@/entry/docket/legacy/issues.ts';
+import { issues, type IssueRow } from '@/features/issues/index.ts';
 import { closed } from '@/features/runs/index.ts';
 import { BOARD } from './utils/args.ts';
 import { knownBoards, perBoard } from './utils/scope.ts';

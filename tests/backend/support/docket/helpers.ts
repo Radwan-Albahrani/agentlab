@@ -5,16 +5,17 @@ import type { ClusterJson } from '@agentlab/platform/cluster';
 import { logger } from '@agentlab/platform/log';
 import type { Ctx } from '#backend/src/entry/docket/ctx.ts';
 import { openDb } from '#backend/src/entry/docket/db.ts';
+import { createBoard, setMember } from '#backend/src/entry/docket/legacy/boards.ts';
+import type { Edge } from '#backend/src/entry/docket/services.ts';
 import {
   DEFAULT_PIPELINE,
   LINEAR_OFF,
-  createBoard,
-  setMember,
   type AgentWho,
   type PersonWho,
   type PipelineSettings,
 } from '#backend/src/features/boards/index.ts';
 import type { Db } from '#backend/src/core/database.ts';
+import type { Layer } from 'effect';
 import { clusterOf, contextFor, RecordedJobs } from './memory.ts';
 
 export const SARA = 'sara@example.com';
@@ -29,17 +30,21 @@ export interface World {
   cluster: { value: ClusterJson };
 }
 
-export function world(cluster: ClusterJson = clusterOf()): World {
+// `edge`: where it keeps files and Linear keys and the Linear it reaches (none: a world without them).
+export function world(cluster: ClusterJson = clusterOf(), edge?: Layer.Layer<Edge>): World {
   const clock = { now: 1_780_000_000_000 };
   const jobs = new RecordedJobs();
   const holder = { value: cluster };
-  const ctx = contextFor({
-    db: openDb(''),
-    now: () => clock.now,
-    cluster: () => holder.value,
-    jobs,
-    log: logger('docket-test'),
-  });
+  const ctx = contextFor(
+    {
+      db: openDb(''),
+      now: () => clock.now,
+      cluster: () => holder.value,
+      jobs,
+      log: logger('docket-test'),
+    },
+    edge,
+  );
   return {
     ctx,
     jobs,

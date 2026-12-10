@@ -1,7 +1,13 @@
-// Linear sync's jobs (queue 'docket'): the pull, a push, the import of a team and the re-sync of a board's issues.
+// Linear sync's jobs (queue 'docket'): the pull, a push, the import of a team and the re-sync of a board's issues. The
+// definitions are what the Docket entry registers with its queue; `LinearJobs` is what each one does when it runs.
 import { defineJob } from '@agentlab/platform/queue';
+import { Context, Effect, Layer } from 'effect';
 import { z } from 'zod';
 import { DOCKET } from '@/core/queue.ts';
+import { Docket } from '@/entry/docket/base.ts';
+import { LinearService } from './service.ts';
+import type { LinearFailure } from './utils/failures.ts';
+import type { Progress } from './utils/types.ts';
 
 export const LinearSyncData = z.object({ board: z.string() });
 export const linearSync = defineJob({
@@ -52,3 +58,32 @@ export const linearResync = defineJob({
   title: () => 'Queue a board’s 6-hourly re-sync with Linear',
   options: { attempts: 1, removeOnComplete: { count: 20 } },
 });
+
+export interface LinearJobsApi {
+  readonly sync: (board: string) => Effect.Effect<void, LinearFailure>;
+  readonly push: (board: string, issue: string) => Effect.Effect<void, LinearFailure>;
+  // `last`: no try is left after this one
+  readonly import: (board: string, last: boolean, progress: Progress) => Effect.Effect<void, LinearFailure>;
+  readonly repair: (board: string, progress: Progress) => Effect.Effect<void, LinearFailure>;
+  readonly resync: (board: string) => Effect.Effect<void>;
+}
+
+export class LinearJobs extends Context.Service<LinearJobs, LinearJobsApi>()('agentlab/linear/LinearJobs') {
+  static readonly make = Effect.gen(function* make() {
+    const { jobs } = yield* Docket;
+    const linear = yield* LinearService;
+    return {
+      sync: (board) => Effect.asVoid(linear.pull(board)),
+      push: linear.push,
+      import: (board, last, progress) => Effect.asVoid(linear.runImport(board, last, progress)),
+      repair: (board, progress) => Effect.asVoid(linear.repair(board, progress)),
+      resync: (board) =>
+        Effect.gen(function* resync() {
+          // its sync may have been turned off meanwhile
+          if ((yield* linear.syncedBoards()).includes(board)) yield* Effect.promise(() => jobs.linearRepair(board));
+        }),
+    } satisfies LinearJobs['Service'];
+  });
+
+  static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(LinearService.layer));
+}

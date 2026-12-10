@@ -22,6 +22,7 @@ interface Refused {
 
 interface Tagged extends Refused {
   readonly _tag: string;
+  readonly offer?: Record<string, unknown> | undefined; // what one tap would clear the refusal with
 }
 
 export type Settled<A, E> = { ok: true; value: A } | { ok: false; e: E };
@@ -59,7 +60,7 @@ export class Answer extends Context.Service<Answer, AnswerApi>()('agentlab/Answe
         Effect.flatMap(settled(action, work), (out) =>
           out.ok
             ? Effect.succeed(out.value)
-            : Effect.fail(refuse(statuses[out.e._tag as keyof typeof statuses], out.e.message)),
+            : Effect.fail(refuse(statuses[out.e._tag as keyof typeof statuses], out.e.message, out.e.offer)),
         ),
     };
   }

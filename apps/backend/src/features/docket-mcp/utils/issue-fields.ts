@@ -1,8 +1,10 @@
 // What an agent's words about an issue become: who it is for, the fields of a change and a new issue.
 import type { Assignee } from '@agentlab/core/docket-model';
 import { DocketError, type Ctx } from '@/entry/docket/ctx.ts';
-import { boardOf, ownerOf, type AgentWho, type BoardRow } from '@/features/boards/index.ts';
-import { createIssue, type Fields, type IssueRow } from '@/features/issues/index.ts';
+import { boardOf, ownerOf } from '@/entry/docket/legacy/boards.ts';
+import type { AgentWho, BoardRow } from '@/features/boards/index.ts';
+import { createIssue } from '@/entry/docket/legacy/issues.ts';
+import type { Fields, IssueRow } from '@/features/issues/index.ts';
 import { priorityOf, str, type Args } from './args.ts';
 import { issueOf, workBoard } from './scope.ts';
 import { brief } from './view.ts';

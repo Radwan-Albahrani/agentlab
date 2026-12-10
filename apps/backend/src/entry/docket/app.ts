@@ -1,6 +1,7 @@
 // The service put together: the HTTP app people reach through the hub, its changes feed, and what each job does.
 import { serveFeed, type Allowed, type FeedApi } from '@agentlab/platform/changes';
 import { invoke } from '@agentlab/core';
+import { Effect } from 'effect';
 import { useContracts } from '@agentlab/platform/rpc/fastify';
 import { notify } from '@agentlab/core/docket-notify';
 import Fastify, { type FastifyInstance } from 'fastify';
@@ -9,9 +10,8 @@ import { unreadOf } from '@/features/inbox/index.ts';
 import type { DispatchData } from './defs.ts';
 import type { Workers } from '@/entry/docket/queue.ts';
 import { unreached, type LinksApi } from '@/features/agent-link/index.ts';
-import type { LinearOps } from '@/features/linear/index.ts';
 import { registerRoutes, type RouteDeps } from './routes.ts';
-import { log } from '@/features/issues/index.ts';
+import { log } from '@/entry/docket/legacy/issues.ts';
 import { callMissed, callSent, mergeOkRan, stuckRan } from '@/features/runs/index.ts';
 
 // `feed`: what changed, for the hub alone (the listener the hub reaches; never the published port's).
@@ -53,7 +53,8 @@ export async function callAgent(ctx: Ctx, links: LinksApi, d: DispatchData): Pro
   }
 }
 
-export function workers(ctx: Ctx, links: LinksApi, sync: LinearOps, hub: string): Workers {
+export function workers(ctx: Ctx, links: LinksApi, hub: string): Workers {
+  const linear = ctx.services.linearJobs;
   return {
     call: async (d) => {
       await callAgent(ctx, links, d);
@@ -71,13 +72,13 @@ export function workers(ctx: Ctx, links: LinksApi, sync: LinearOps, hub: string)
         { base: hub, timeoutMs: 15_000 },
       );
     },
-    linearSync: (board) => sync.pull(board),
-    linearPush: (board, issue) => sync.push(board, issue),
-    linearImport: (board, last, progress) => sync.runImport(board, last, progress),
-    linearRepair: (board, progress) => sync.repair(board, progress),
-    linearResync: async (board) => {
-      if (sync.syncedBoards().includes(board)) await ctx.jobs.linearRepair(board); // its sync was turned off meanwhile
-    },
+    linearSync: (board) => Effect.runPromise(linear.sync(board)),
+    linearPush: (board, issue) => Effect.runPromise(linear.push(board, issue)),
+    linearImport: (board, last, progress) =>
+      Effect.runPromise(linear.import(board, last, (done, total) => Effect.promise(() => progress(done, total)))),
+    linearRepair: (board, progress) =>
+      Effect.runPromise(linear.repair(board, (done, total) => Effect.promise(() => progress(done, total)))),
+    linearResync: (board) => Effect.runPromise(linear.resync(board)),
     runStuck: (runId) => {
       stuckRan(ctx, runId);
     },

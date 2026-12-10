@@ -2,20 +2,15 @@
 // old one still finding it, the history saying so, and the Linear link kept, moved to the target's team, or kept as a
 // link when the target does not sync Linear. An issue its agent is working on stays.
 import { describe, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { docketInbox as inbox } from '#backend/src/features/inbox/index.ts';
 import {
   createBoard,
   deleteBoard,
-  saveSettings,
   setLabels,
   setPipeline,
   setProjects,
-} from '#backend/src/features/boards/index.ts';
-import { comment } from '#backend/src/features/comments/index.ts';
-import { FileStore } from '#backend/src/features/files/index.ts';
+} from '#backend/src/entry/docket/legacy/boards.ts';
+import { comment } from '#backend/src/entry/docket/legacy/comments.ts';
 import {
   createIssue,
   historyOf,
@@ -23,12 +18,9 @@ import {
   moveIssue,
   moveIssues,
   saveLink,
-} from '#backend/src/features/issues/index.ts';
-import { dropKey } from '#backend/src/features/linear/index.ts';
-import { push } from '#backend/src/features/linear/utils/push.ts';
-import { setKey } from '#backend/src/features/linear/utils/settings.ts';
+} from '#backend/src/entry/docket/legacy/issues.ts';
 import { OMAR, SARA, person, refused, teamBoard } from '#tests/backend/support/docket/helpers.ts';
-import { boardOf, setup } from '#tests/backend/support/docket/linear-fake.ts';
+import { boardOf, push, setKey, setup } from '#tests/backend/support/docket/linear-fake.ts';
 
 async function boards() {
   const s = await setup();
@@ -38,8 +30,9 @@ async function boards() {
 
 // The issue as if it came from Linear's team `team`, on a board that syncs it.
 function linked(s: Awaited<ReturnType<typeof boards>>, id: string, board: string, team: string) {
-  saveSettings(s.w.ctx.db, board, { ...boardOf(s.w, board).linear, on: true, team, state: 'ok' });
-  saveLink(s.w.ctx.db, id, {
+  const row = boardOf(s.w, board);
+  s.w.ctx.boards.saveLinear(row, { ...row.linear, on: true, team, state: 'ok' });
+  saveLink(s.w.ctx, id, {
     linearId: 'lin-1',
     linearKey: 'LIN-1',
     linearUrl: 'https://linear.app/x/issue/LIN-1',
@@ -83,28 +76,13 @@ describe('moving issues to another board', () => {
     expect(mention()).toMatchObject([{ issue: 'OPS-1', board: 'OPS' }]);
     await moveIssues(s.w.ctx, person(SARA), [issue.id], 'ENG');
     expect(mention()).toMatchObject([{ issue: 'ENG-1', board: 'ENG', title: 'Passkeys' }]);
-    const files = mkdtempSync(join(tmpdir(), 'docket-files-'));
-    try {
-      const store = new FileStore(files);
-      await deleteBoard(
-        s.w.ctx,
-        (id) => {
-          store.forgetBoard(id);
-          dropKey(s.deps, id);
-        },
-        person(SARA),
-        ops.id,
-        'OPS',
-      );
-    } finally {
-      rmSync(files, { recursive: true, force: true });
-    }
+    await deleteBoard(s.w.ctx, person(SARA), ops.id, 'OPS');
     expect(mention()).toMatchObject([{ issue: 'ENG-1', board: 'ENG' }]);
   });
 
   test('the caller edits both boards; an issue its agent is working on stays, saying why', async () => {
     const s = await boards();
-    setPipeline(s.w.ctx, person(SARA), s.team.id, { repo: 'acme/app' });
+    await setPipeline(s.w.ctx, person(SARA), s.team.id, { repo: 'acme/app' });
     const omarsOwn = createBoard(s.w.ctx, person(OMAR), 'private', 'OMAR', 'Omar’s');
     const issue = await createIssue(s.w.ctx, person(SARA), s.team, {
       title: 'Running',
@@ -154,12 +132,8 @@ describe('moving issues to another board', () => {
     // another team: Linear moves it on the next push
     await setKey(s.w.ctx, s.deps, person(SARA), s.board, 'lin_api_good');
     s.linear.add(); // lin-1 in Linear
-    saveSettings(s.w.ctx.db, s.board, {
-      ...boardOf(s.w, s.board).linear,
-      on: true,
-      team: 'team-2',
-      state: 'ok',
-    });
+    const row = boardOf(s.w, s.board);
+    s.w.ctx.boards.saveLinear(row, { ...row.linear, on: true, team: 'team-2', state: 'ok' });
     const [moved] = await moveIssues(s.w.ctx, person(SARA), [a.id], 'ENG');
     expect(moved?.moved).toBe(true);
     expect(s.w.ctx.issues.get(a.id).linearSync.state).toBe('pending');

@@ -1,67 +1,84 @@
 // Comment routes (contracts' `docket`): written, edited, deleted, reacted to, resolved and shared with Linear.
 import { docket } from '@agentlab/core/docket';
 import { serve } from '@agentlab/platform/rpc/fastify';
+import { Context, Effect, Layer } from 'effect';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { guarded, type Ctx } from '@/entry/docket/ctx.ts';
+import { answeredWith } from '@/core/answer.ts';
 import type { PersonWho } from '@/features/boards/index.ts';
-import { acted } from '@/features/issues/index.ts';
-import { comment, deleteComment, editComment, react, resolveThread, shareComment } from './utils/comments.ts';
+import { IssuesReadService, IssuesService } from '@/features/issues/index.ts';
+import { CommentsEditService } from './edit.service.ts';
 
-export class CommentsController {
-  private readonly ctx: Ctx;
-  private readonly viewer: (req: FastifyRequest) => PersonWho;
+const REFUSED = {
+  CommentNotFound: 404,
+  CommentForbidden: 403,
+  CommentRefused: 400,
+  IssueNotFound: 404,
+  IssueForbidden: 403,
+  IssueRefused: 400,
+  BoardNotFound: 404,
+  BoardForbidden: 403,
+} as const;
 
-  constructor(ctx: Ctx, viewer: (req: FastifyRequest) => PersonWho) {
-    this.ctx = ctx;
-    this.viewer = viewer;
-  }
+export class CommentsController extends Context.Service<
+  CommentsController,
+  { readonly routes: (app: FastifyInstance, viewer: (req: FastifyRequest) => PersonWho) => void }
+>()('agentlab/comments/CommentsController') {
+  static readonly make = Effect.gen(function* make() {
+    const edit = yield* CommentsEditService;
+    const issues = yield* IssuesService;
+    const read = yield* IssuesReadService;
+    return {
+      routes: (app, viewer) => {
+        serve(app, docket.comment, (i, req) => {
+          const who = viewer(req);
+          const work = Effect.gen(function* comment() {
+            const out = yield* edit.comment(who, i.issue, i.body, i.parent ?? '', i.id);
+            const issue = yield* issues.get(out.comment.issue);
+            const message = out.asked.length ? `Asked ${out.asked.join(', ')}.` : 'Commented.';
+            return yield* read.acted(who, message, issue);
+          });
+          return answeredWith('docket.comments.comment', work, REFUSED);
+        });
+        serve(app, docket.editComment, (i, req) => {
+          const who = viewer(req);
+          const work = Effect.flatMap(edit.editComment(who, i.comment, i.body), (issue) =>
+            read.acted(who, 'Saved.', issue),
+          );
+          return answeredWith('docket.comments.edit', work, REFUSED);
+        });
+        serve(app, docket.deleteComment, (i, req) => {
+          const who = viewer(req);
+          const work = Effect.flatMap(edit.deleteComment(who, i.comment), (issue) =>
+            read.acted(who, 'Comment deleted.', issue),
+          );
+          return answeredWith('docket.comments.delete', work, REFUSED);
+        });
+        serve(app, docket.react, (i, req) => {
+          const who = viewer(req);
+          const work = Effect.gen(function* react() {
+            const row = yield* edit.react(who, i.comment, i.emoji);
+            const issue = yield* issues.get(row.issue);
+            return yield* read.acted(who, '', issue);
+          });
+          return answeredWith('docket.comments.react', work, REFUSED);
+        });
+        serve(app, docket.resolveThread, (i, req) => {
+          const who = viewer(req);
+          const work = Effect.flatMap(edit.resolveThread(who, i.comment, i.resolved), ({ issue }) =>
+            read.acted(who, i.resolved ? 'Resolved.' : 'Opened again.', issue),
+          );
+          return answeredWith('docket.comments.resolve', work, REFUSED);
+        });
+        serve(app, docket.shareComment, (i, req) => {
+          const who = viewer(req);
+          const work = Effect.flatMap(edit.shareComment(who, i.comment), (issue) =>
+            read.acted(who, 'It goes to Linear, naming who wrote it.', issue),
+          );
+          return answeredWith('docket.comments.share', work, REFUSED);
+        });
+      },
+    } satisfies CommentsController['Service'];
+  });
 
-  register(app: FastifyInstance): void {
-    const { ctx, viewer } = this;
-    serve(app, docket.comment, async (i, req) =>
-      guarded(async () => {
-        const who = viewer(req);
-        const out = await comment(ctx, who, i.issue, i.body, i.parent ?? '', i.id);
-        return acted(
-          ctx,
-          who,
-          out.asked.length ? `Asked ${out.asked.join(', ')}.` : 'Commented.',
-          ctx.issues.get(out.comment.issue),
-        );
-      }),
-    );
-    serve(app, docket.editComment, async (i, req) =>
-      guarded(async () => {
-        const who = viewer(req);
-        return acted(ctx, who, 'Saved.', await editComment(ctx, who, i.comment, i.body));
-      }),
-    );
-    serve(app, docket.deleteComment, async (i, req) =>
-      guarded(async () => {
-        const who = viewer(req);
-        return acted(ctx, who, 'Comment deleted.', await deleteComment(ctx, who, i.comment));
-      }),
-    );
-    serve(app, docket.react, async (i, req) =>
-      guarded(() => {
-        const who = viewer(req);
-        const row = react(ctx, who, i.comment, i.emoji);
-        return acted(ctx, who, '', ctx.issues.get(row.issue));
-      }),
-    );
-    serve(app, docket.resolveThread, async (i, req) =>
-      guarded(async () => {
-        const who = viewer(req);
-        const { issue } = await resolveThread(ctx, who, i.comment, i.resolved);
-        return acted(ctx, who, i.resolved ? 'Resolved.' : 'Opened again.', issue);
-      }),
-    );
-    serve(app, docket.shareComment, async (i, req) =>
-      guarded(async () => {
-        const who = viewer(req);
-        const issue = await shareComment(ctx, who, i.comment);
-        return acted(ctx, who, 'It goes to Linear, naming who wrote it.', issue);
-      }),
-    );
-  }
+  static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(CommentsEditService.layer));
 }

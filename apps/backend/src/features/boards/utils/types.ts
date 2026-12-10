@@ -1,5 +1,5 @@
 // The shapes boards are read in, and who acts on them.
-import type { boards, LinearSettings, PipelineSettings, statuses } from './schema.ts';
+import type { boards, LinearSettings, PipelineSettings, statuses } from '@/features/boards/schema.ts';
 
 export type BoardColumns = typeof boards.$inferSelect;
 export type BoardRow = BoardColumns & { pipeline: PipelineSettings; linear: LinearSettings };

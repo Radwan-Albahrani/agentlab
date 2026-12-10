@@ -1,15 +1,40 @@
 // The features' services over the service's base, and the Ctx the rest of the service works with.
 import { Effect, Layer } from 'effect';
+import { Database } from '@/core/database.ts';
+import { Transaction } from '@/core/transaction.ts';
 import { DocketCtx, type Above, type Ctx } from '@/entry/docket/ctx.ts';
 import { Docket, type DocketBase } from '@/entry/docket/base.ts';
-import { BoardsService } from '@/features/boards/index.ts';
-import { CommentsService, commentsOf } from '@/features/comments/index.ts';
+import { Outside } from '@/entry/docket/outside.ts';
+import { syncOf } from '@/entry/docket/legacy/run.ts';
+import {
+  BoardsAccessService,
+  BoardsController,
+  BoardsEditService,
+  BoardsLayer,
+  BoardsService,
+} from '@/features/boards/index.ts';
+import { CommentsController, CommentsEditService, CommentsLayer, CommentsService } from '@/features/comments/index.ts';
 import { CompanionViewService } from '@/features/companions/index.ts';
 import { DocketMcpService, type DocketMcpApi } from '@/features/docket-mcp/index.ts';
-import { FilesRepository, FilesService, type FileStore } from '@/features/files/index.ts';
-import { BoardReadService, IssueReadService, IssuesService, keepKeys, moveOrphaned } from '@/features/issues/index.ts';
-import { LinearAccess, LinearService, type LinearDeps } from '@/features/linear/index.ts';
-import { MentionViewRepository, askCompanion, mentionsOf } from '@/features/mentions/index.ts';
+import { FilesConfig, FilesController, FilesLayer, FilesService } from '@/features/files/index.ts';
+import {
+  IssuesBoardReadController,
+  IssuesBoardReadService,
+  IssuesController,
+  IssuesEditService,
+  IssuesLayer,
+  IssuesReadService,
+  IssuesService,
+} from '@/features/issues/index.ts';
+import {
+  LinearClient,
+  LinearController,
+  LinearJobs,
+  LinearKeysService,
+  LinearLayer,
+  LinearService,
+} from '@/features/linear/index.ts';
+import { MentionViewLayer, MentionsViewService } from '@/features/mentions/index.ts';
 import { People } from '@/features/people/index.ts';
 import {
   RunViews,
@@ -35,17 +60,12 @@ import { addNotice, followers, tellClosed } from '@/features/inbox/index.ts';
 
 const above: Above = {
   addNotice,
-  askCompanion,
   archived,
   assigned,
   closed,
-  commentsOf,
   followers,
   isRunning,
-  keepKeys,
-  mentionsOf,
   moved,
-  moveOrphaned,
   pickUp,
   pushLinear,
   resumeOf,
@@ -61,64 +81,112 @@ const above: Above = {
   waitsOn,
 };
 
-// The issues read boards, so one layer makes both.
-const boardsAndIssues = IssuesService.layer.pipe(Layer.provideMerge(BoardsService.layer));
+// What the service is given from outside its features: where the files are kept, where the Linear keys are kept, and
+// Linear itself (LinearClient.layer; a fake in the tests).
+export type Edge = FilesConfig | LinearKeysService | LinearClient;
 
-export const featuresOf = (base: DocketBase) =>
-  Layer.mergeAll(
-    People.layer,
-    CompanionViewService.layer,
-    RunViews.layer,
-    MentionViewRepository.layer,
-    CommentsService.layer,
-    boardsAndIssues,
-  ).pipe(Layer.provideMerge(Layer.succeed(Docket, base)));
+// The edge as the service runs it: the files folder and the secrets folder, and the real Linear.
+export const edgeOf = (files: string, secrets: string): Layer.Layer<Edge> =>
+  Layer.mergeAll(FilesConfig.layer(files), LinearKeysService.layer(secrets), LinearClient.layer);
 
-type Services =
+type Needs =
   | Docket
   | People
   | CompanionViewService
   | RunViews
-  | MentionViewRepository
   | BoardsService
+  | BoardsAccessService
+  | BoardsEditService
+  | BoardsController
   | IssuesService
-  | CommentsService;
+  | IssuesEditService
+  | IssuesReadService
+  | IssuesBoardReadService
+  | IssuesController
+  | IssuesBoardReadController
+  | CommentsService
+  | CommentsEditService
+  | CommentsController
+  | FilesService
+  | FilesController
+  | LinearService
+  | LinearJobs
+  | LinearController
+  | MentionsViewService;
 
-export const contextOf: Effect.Effect<Ctx, never, Services> = Effect.gen(function* context() {
+const contextOf: Effect.Effect<Ctx, never, Needs> = Effect.gen(function* context() {
   const base = yield* Docket;
+  const boards = yield* BoardsService;
+  const access = yield* BoardsAccessService;
+  const issues = yield* IssuesService;
+  const comments = yield* CommentsService;
+  const mentionViews = yield* MentionsViewService;
   return {
     ...base,
     above,
     people: yield* People,
     companions: yield* CompanionViewService,
-    boards: yield* BoardsService,
-    issues: yield* IssuesService,
-    comments: yield* CommentsService,
     runs: yield* RunViews,
-    mentions: yield* MentionViewRepository,
+    services: {
+      boards,
+      boardsAccess: access,
+      boardsEdit: yield* BoardsEditService,
+      issues,
+      issueEdit: yield* IssuesEditService,
+      issueRead: yield* IssuesReadService,
+      boardRead: yield* IssuesBoardReadService,
+      comments,
+      commentsEdit: yield* CommentsEditService,
+      files: yield* FilesService,
+      linear: yield* LinearService,
+      linearJobs: yield* LinearJobs,
+      mentionViews,
+      boardsController: yield* BoardsController,
+      issuesController: yield* IssuesController,
+      boardReadController: yield* IssuesBoardReadController,
+      commentsController: yield* CommentsController,
+      filesController: yield* FilesController,
+      linearController: yield* LinearController,
+    },
+    boards: syncOf(boards),
+    access: syncOf(access),
+    issues: syncOf(issues),
+    comments: syncOf(comments),
+    mentions: syncOf(mentionViews),
   };
 });
 
-// The Ctx as a service, for the features that work with every part of the service.
-export const ctxLayer = Layer.effect(DocketCtx, contextOf);
-
-// The services that read the Ctx whole (the board and issue views), keep files or sync with Linear, made over it.
-export function viewsOf(ctx: Ctx, store: FileStore, linear: LinearDeps) {
-  const layer = Layer.mergeAll(
-    BoardReadService.layer,
-    IssueReadService.layer,
-    FilesService.layer(linear).pipe(Layer.provide(FilesRepository.layer(store))),
-    LinearService.layer.pipe(Layer.provide(Layer.succeed(LinearAccess, linear))),
-  ).pipe(Layer.provide(Layer.mergeAll(Layer.succeed(DocketCtx, ctx), Layer.succeed(Docket, ctx))));
-  return Effect.runSync(
-    Effect.all({
-      boards: BoardReadService,
-      issues: IssueReadService,
-      files: FilesService,
-      linear: LinearService,
-    }).pipe(Effect.provide(layer)),
+// The Ctx as a service, made over the features below. The features reach it (and so each other, across the layers)
+// through Outside, which resolves it when used.
+export const docketOf = (base: DocketBase, edge: Layer.Layer<Edge>): Layer.Layer<DocketCtx> => {
+  let made: Ctx | undefined;
+  const outside = Outside.layer(() => {
+    if (!made) throw new Error('the Docket context is used before it is made');
+    return made;
+  });
+  const shared = Layer.mergeAll(Transaction.layer, outside, edge).pipe(
+    Layer.provideMerge(Layer.mergeAll(Layer.succeed(Docket, base), Layer.succeed(Database, base.db))),
   );
-}
+  // each feature is built over the ones below it: files, mentions and Linear over comments, over issues, over boards
+  const features = Layer.mergeAll(
+    People.layer,
+    CompanionViewService.layer,
+    RunViews.layer,
+    FilesLayer,
+    MentionViewLayer,
+    LinearLayer,
+  ).pipe(
+    Layer.provideMerge(CommentsLayer),
+    Layer.provideMerge(IssuesLayer),
+    Layer.provideMerge(BoardsLayer),
+    Layer.provideMerge(shared),
+  );
+  const context = Effect.map(contextOf, (ctx) => {
+    made = ctx;
+    return ctx;
+  });
+  return Layer.effect(DocketCtx, context).pipe(Layer.provide(features));
+};
 
 // Docket's MCP server for the agents' chats, over the Ctx; its sessions live as long as the service made here.
 export function mcpOf(ctx: Ctx): DocketMcpApi {

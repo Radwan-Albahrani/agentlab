@@ -1,9 +1,7 @@
-// An issue's link to its Linear issue (issue_linear) and the values sent to Linear (linear_pushes), as the rest of the
-// service reads them: the only place that knows how these tables map to an issue's link.
-import { and, desc, eq, notInArray } from 'drizzle-orm';
-import type { Writer } from '@/core/database.ts';
+// An issue's link to its Linear issue (issue_linear) as the rest of the service reads it: the only place that knows how
+// that table maps to an issue's link. Reading and writing the rows is the repository's.
 import type { LinearPerson } from '@/features/boards/index.ts';
-import { issueLinear, linearPushes, type LinearRef, type LinearSync } from '@/features/issues/schema.ts';
+import type { issueLinear, LinearRef, LinearSync } from '@/features/issues/schema.ts';
 
 // An issue's link to Linear as the rest of the service reads it ('' and 0: none).
 export interface IssueLink {
@@ -70,21 +68,13 @@ export function linkOf(row: LinkRow | null | undefined): IssueLink {
 // The count of changes waiting to go after one more (the sync machine's `changed`).
 export const nextRev = (rev: number): number => rev + 1;
 
-const nothing = (l: IssueLink) =>
+// Whether nothing is left of the link: its row goes.
+export const emptyLink = (l: IssueLink): boolean =>
   !l.linearId && !l.linearKey && !l.linearSeen && !l.linearSync.state && !l.linearAssignee && !l.linearParent;
 
-// The link's values the patch holds written; the row goes when nothing is left of the link. A sync set to pending is a
-// change waiting to go: the revision grows, so a push in flight cannot settle it.
-export function saveLink(db: Writer, issue: string, patch: Partial<IssueLink>): void {
-  const row = db.select().from(issueLinear).where(eq(issueLinear.issue, issue)).get();
-  const next = { ...linkOf(row), ...patch };
-  if (nothing(next)) {
-    db.delete(issueLinear).where(eq(issueLinear.issue, issue)).run();
-    return;
-  }
-  const kept = row?.rev ?? 0;
-  const rev = patch.linearSync?.state === 'pending' ? nextRev(kept) : kept;
-  const values = {
+// The link as the row's columns keep it, at revision `rev`.
+export function linkColumns(next: IssueLink, rev: number) {
+  return {
     linearId: next.linearId || null,
     linearKey: next.linearKey || null,
     url: next.linearUrl || null,
@@ -103,69 +93,14 @@ export function saveLink(db: Writer, issue: string, patch: Partial<IssueLink>): 
     parentState: next.linearParent?.state ?? null,
     parentType: next.linearParent?.type ?? null,
   };
-  db.insert(issueLinear)
-    .values({ issue, ...values })
-    .onConflictDoUpdate({ target: issueLinear.issue, set: values })
-    .run();
-}
-
-// Something changed here that Linear lacks: the issue is pending, and the push that reads it is the one that settles it.
-export function markPending(db: Writer, issue: string): void {
-  saveLink(db, issue, { linearSync: { state: 'pending', note: '' } });
-}
-
-export function revisionOf(db: Writer, issue: string): number {
-  return db.select({ rev: issueLinear.rev }).from(issueLinear).where(eq(issueLinear.issue, issue)).get()?.rev ?? 0;
 }
 
 // --- what was sent --------------------------------------------------------------------------------------------------
 
-const KEPT_PUSHES = 10; // per issue and field
+export const KEPT_PUSHES = 10; // per issue and field
 
 export interface Push {
   value: string;
   pushedMs: number;
   remoteUpdatedMs: number;
-}
-
-export function recordPush(db: Writer, issue: string, field: string, push: Push): void {
-  db.insert(linearPushes)
-    .values({ issue, field, ...push })
-    .onConflictDoUpdate({
-      target: [linearPushes.issue, linearPushes.field, linearPushes.pushedMs],
-      set: { value: push.value, remoteUpdatedMs: push.remoteUpdatedMs },
-    })
-    .run();
-  const keep = db
-    .select({ pushedMs: linearPushes.pushedMs })
-    .from(linearPushes)
-    .where(and(eq(linearPushes.issue, issue), eq(linearPushes.field, field)))
-    .orderBy(desc(linearPushes.pushedMs))
-    .limit(KEPT_PUSHES)
-    .all()
-    .map((r) => r.pushedMs);
-  db.delete(linearPushes)
-    .where(and(eq(linearPushes.issue, issue), eq(linearPushes.field, field), notInArray(linearPushes.pushedMs, keep)))
-    .run();
-}
-
-export function lastPush(db: Writer, issue: string, field: string): Push | undefined {
-  return db
-    .select({
-      value: linearPushes.value,
-      pushedMs: linearPushes.pushedMs,
-      remoteUpdatedMs: linearPushes.remoteUpdatedMs,
-    })
-    .from(linearPushes)
-    .where(and(eq(linearPushes.issue, issue), eq(linearPushes.field, field)))
-    .orderBy(desc(linearPushes.pushedMs))
-    .limit(1)
-    .get();
-}
-
-// Whether a change Linear shows (made at `atMs`) is no newer than the last value Docket pushed for the field: Docket's
-// own echo, or older than what it sent.
-export function isOurs(db: Writer, issue: string, field: string, atMs: number): boolean {
-  const last = lastPush(db, issue, field);
-  return last !== undefined && last.remoteUpdatedMs >= atMs;
 }

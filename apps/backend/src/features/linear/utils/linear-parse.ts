@@ -9,7 +9,7 @@ import {
 } from '@linear/sdk';
 import type { LinearPerson } from '@/features/boards/index.ts';
 import { githubPr, prOf, type LinearRef } from '@/features/issues/index.ts';
-import type { LinearHistoryRow, LinearIssue, LinearStateChange } from '@/features/linear/linear.client.ts';
+import type { LinearHistoryRow, LinearIssue, LinearStateChange } from './types.ts';
 
 const REF = 'id identifier title url state { name type }';
 export const PERSON = 'id name email avatarUrl';
