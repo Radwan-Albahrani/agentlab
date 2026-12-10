@@ -6,9 +6,9 @@ import { dirname } from 'node:path';
 import { Config, type Cluster, type ConfigApi } from '@/core/config.ts';
 import { Failed, Plan, Util, type UtilApi } from '@/core/util.ts';
 import { ApplyCommand, type Apply } from '@/features/apply/command.ts';
-import * as companions from '@/features/companions/command.ts';
+import { CompanionsArchiveService, type CompanionsArchive } from '@/features/companions/index.ts';
 import { channels, StacksDeployService, type StacksDeploy } from '@/features/stacks/index.ts';
-import { calling, worked, type Fails } from '@/core/utils/calling.ts';
+import { worked, type Fails } from '@/core/utils/calling.ts';
 import { ChannelsService, type Channels } from './service.ts';
 import {
   attached,
@@ -71,7 +71,14 @@ export interface ChannelOps {
 export class ChannelsCommand extends Context.Service<ChannelsCommand, ChannelOps>()(
   'agentlab/channels/ChannelsCommand',
 ) {
-  static make(util: UtilApi, config: ConfigApi, apply: Apply, deploy: StacksDeploy, service: Channels): ChannelOps {
+  static make(
+    util: UtilApi,
+    config: ConfigApi,
+    apply: Apply,
+    deploy: StacksDeploy,
+    service: Channels,
+    archives: CompanionsArchive,
+  ): ChannelOps {
     // write the state with `id`'s record replaced (null: removed), then apply what it touches
     const change = (
       configPath: string,
@@ -117,9 +124,8 @@ export class ChannelsCommand extends Context.Service<ChannelsCommand, ChannelOps
         const base = yield* service.serviceBase(cfg, c.owner);
         if (base) yield* service.drop(cfg, c, base);
         const after = yield* change(configPath, cfg, id, null, stacksOf(cfg, c));
-        yield* calling(() => companions.archive(dirname(channels.secretsOf(cfg, id)), id, plan));
-        if (c.app === 'whatsapp')
-          yield* calling(() => companions.archive(dirname(channels.sessionOf(cfg, c.owner, id)), id, plan));
+        yield* archives.archive(dirname(channels.secretsOf(cfg, id)), id, plan);
+        if (c.app === 'whatsapp') yield* archives.archive(dirname(channels.sessionOf(cfg, c.owner, id)), id, plan);
         if (!channels.people(after).includes(c.owner)) {
           yield* deploy.remove(after, channels.stackName(c.owner), plan);
           yield* deploy.removeNetwork(channels.networkOf(c.owner), plan);
@@ -239,7 +245,7 @@ export class ChannelsCommand extends Context.Service<ChannelsCommand, ChannelOps
   static layer: Layer.Layer<
     ChannelsCommand,
     never,
-    Util | Config | ApplyCommand | StacksDeployService | ChannelsService
+    Util | Config | ApplyCommand | StacksDeployService | ChannelsService | CompanionsArchiveService
   > = Layer.effect(
     ChannelsCommand,
     Effect.gen(function* made() {
@@ -250,6 +256,7 @@ export class ChannelsCommand extends Context.Service<ChannelsCommand, ChannelOps
           yield* ApplyCommand,
           yield* StacksDeployService,
           yield* ChannelsService,
+          yield* CompanionsArchiveService,
         ),
       );
     }),

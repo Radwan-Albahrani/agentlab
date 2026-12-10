@@ -3,11 +3,11 @@ import { Context, Effect, Layer } from 'effect';
 import { lstatSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Cluster } from '@/core/config.ts';
-import { legacy, refail } from '@/core/utils/calling.ts';
 import { REPO, Util, type Plan, type UtilApi } from '@/core/util.ts';
-import { cloudflare } from '@/features/network/index.ts';
+import { HttpsNotReady, NetworkSetupService, type NetworkSetup } from '@/features/network/index.ts';
 import { install } from '@/features/setup/index.ts';
 import { FIREWALL_UNIT, HOST_SERVICES, type ApplyFailure } from './utils/applied.ts';
+import { failing } from './utils/steps.ts';
 
 type Step = Effect.Effect<void, ApplyFailure>;
 
@@ -29,7 +29,7 @@ export interface ApplyHost {
 export class ApplyHostService extends Context.Service<ApplyHostService, ApplyHost>()(
   'agentlab/apply/ApplyHostService',
 ) {
-  static make(util: UtilApi): ApplyHost {
+  static make(util: UtilApi, setup: NetworkSetup): ApplyHost {
     const firewall = (changed: string[], plan: Plan): Step =>
       Effect.gen(function* loading() {
         if (!changed.includes('firewall/agentlab.nft')) return;
@@ -97,20 +97,21 @@ export class ApplyHostService extends Context.Service<ApplyHostService, ApplyHos
       });
 
     const finishHttps = (cfg: Cluster, plan: Plan): Step =>
-      legacy(() => cloudflare.finishHttps(cfg, plan)).pipe(
-        Effect.asVoid,
-        Effect.catch((error) =>
-          error instanceof cloudflare.HttpsNotReady ? util.warn(`HTTPS is not ready: ${error.message}`) : refail(error),
+      setup.finishHttps(cfg, plan).pipe(
+        Effect.catchIf(
+          (error): error is HttpsNotReady => error instanceof HttpsNotReady,
+          (error) => util.warn(`HTTPS is not ready: ${error.message}`),
         ),
+        failing,
       );
 
     return { firewall, codeChangedAt, startedAt, releaseSwitchedAt, hostServices, finishHttps };
   }
 
-  static layer: Layer.Layer<ApplyHostService, never, Util> = Layer.effect(
+  static layer: Layer.Layer<ApplyHostService, never, Util | NetworkSetupService> = Layer.effect(
     ApplyHostService,
     Effect.gen(function* made() {
-      return ApplyHostService.of(ApplyHostService.make(yield* Util));
+      return ApplyHostService.of(ApplyHostService.make(yield* Util, yield* NetworkSetupService));
     }),
   );
 }

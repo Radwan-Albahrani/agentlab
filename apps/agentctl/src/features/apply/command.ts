@@ -4,10 +4,24 @@ import { join } from 'node:path';
 import { Config, type AgentCfg, type Cluster, type ConfigApi } from '@/core/config.ts';
 import { Steps, type StepsApi } from '@/core/steps.ts';
 import { Plan, Util, type UtilApi } from '@/core/util.ts';
-import { template } from '@/features/companions/index.ts';
-import { cloudflare, hostsfile } from '@/features/network/index.ts';
-import { earlyoom, safeguards, storagegc, wslhost } from '@/features/safeguards/index.ts';
-import { install } from '@/features/setup/index.ts';
+import { CompanionsTemplateService, type CompanionsTemplate, type Result } from '@/features/companions/index.ts';
+import {
+  NetworkHostsService,
+  NetworkSetupService,
+  type NetworkHosts,
+  type NetworkSetup,
+} from '@/features/network/index.ts';
+import {
+  SafeguardsEarlyoomService,
+  SafeguardsStoragegcService,
+  SafeguardsUnitsService,
+  SafeguardsWslhostService,
+  type SafeguardsEarlyoom,
+  type SafeguardsStoragegc,
+  type SafeguardsUnits,
+  type SafeguardsWslhost,
+} from '@/features/safeguards/index.ts';
+import { SetupInstallService, type SetupInstall } from '@/features/setup/index.ts';
 import {
   StacksBuilderService,
   StacksChannelsService,
@@ -27,8 +41,16 @@ import {
   type StacksQueueFolders,
   type StacksRender,
 } from '@/features/stacks/index.ts';
-import { convert, disks, poolfolders } from '@/features/storage/index.ts';
-import { hostagent } from '@/features/host-agent/index.ts';
+import {
+  StorageConvertService,
+  StorageEnsureService,
+  StoragePoolfoldersService,
+  type convert,
+  type StorageConvert,
+  type StorageEnsure,
+  type StoragePoolfolders,
+} from '@/features/storage/index.ts';
+import { HostAgentEnsureService, type HostAgentEnsure } from '@/features/host-agent/index.ts';
 import {
   UpdatesReloadService,
   UpdatesRolloutService,
@@ -39,7 +61,7 @@ import { ApplyFilesService, type ApplyFiles } from './files.service.ts';
 import { ApplyHostService, type ApplyHost } from './host.service.ts';
 import { ApplyKeysService, type ApplyKeys } from './keys.service.ts';
 import { SLOW_S, slowest, type Applied, type ApplyFailure } from './utils/applied.ts';
-import { calling } from '@/core/utils/calling.ts';
+import { failing } from './utils/steps.ts';
 
 // What apply does, whole and step by step.
 export interface Apply {
@@ -99,6 +121,18 @@ export class ApplyCommand extends Context.Service<ApplyCommand, Apply>()('agentl
     renderSvc: StacksRender,
     reload: UpdatesReload,
     rollout: UpdatesRollout,
+    install: SetupInstall,
+    earlyoom: SafeguardsEarlyoom,
+    safeguards: SafeguardsUnits,
+    wslhost: SafeguardsWslhost,
+    storagegc: SafeguardsStoragegc,
+    hostsfile: NetworkHosts,
+    network: NetworkSetup,
+    template: CompanionsTemplate,
+    conversion: StorageConvert,
+    diskEnsure: StorageEnsure,
+    poolfolders: StoragePoolfolders,
+    hostagent: HostAgentEnsure,
   ): Apply {
     const apply = (
       cfg: Cluster,
@@ -139,27 +173,21 @@ export class ApplyCommand extends Context.Service<ApplyCommand, Apply>()('agentl
         const existing: AgentCfg[] = [];
         if (first) for (const a of cfg.agents) if (yield* util.isDir(`${a.path}/home`)) existing.push(a);
         // before the disks: a conversion needs btrfs-progs
-        yield* timed(
-          'base packages',
-          calling(() => install.basePackages(plan)),
-        );
+        yield* timed('base packages', install.basePackages(plan));
         yield* timed(
           'earlyoom',
-          calling(() => earlyoom.ensure(plan, install.aptInstall)),
+          earlyoom.ensure(plan, (packages) => install.aptInstall(packages)),
         );
         yield* timed(
           'safeguards',
-          calling(() => safeguards.ensure(cfg, plan, wslhost.isWsl())),
+          Effect.flatMap(wslhost.isWsl, (wsl) => safeguards.ensure(cfg, plan, wsl)),
         );
         yield* timed('folders', files.folders(cfg, plan));
         if (!dry && cfg.seed.length) yield* config.persistSeeds(cfg);
         const conversions: convert.Launch[] = [];
         // in the background: it stops nothing until its agents are idle
-        for (const u of yield* timed(
-          'disks',
-          calling(() => disks.ensure(cfg, plan)),
-        )) {
-          const launched = yield* calling(() => convert.start(cfg, u, plan, configPath));
+        for (const u of yield* timed('disks', diskEnsure.ensure(cfg, plan))) {
+          const launched = yield* failing(conversion.start(cfg, u, plan, configPath));
           if (launched) conversions.push(launched);
         }
         for (const a of cfg.agents) yield* timed('agent files', files.agentFiles(cfg, a, plan));
@@ -179,41 +207,20 @@ export class ApplyCommand extends Context.Service<ApplyCommand, Apply>()('agentl
         const changed = yield* timed('rendered files', renderSvc.writeRendered(cfg, plan));
         yield* timed('firewall', host.firewall(changed, plan));
         // before the units: agentlab-disks reads it
-        yield* timed(
-          'pool mounts',
-          calling(() => poolfolders.writeMounts(cfg, plan)),
-        );
-        yield* timed(
-          'units',
-          calling(() => {
-            install.units(cfg, configPath, plan);
-          }),
-        );
+        yield* timed('pool mounts', poolfolders.writeMounts(cfg, plan));
+        yield* timed('units', install.units(cfg, configPath, plan));
         // a reload (this apply's own, or update's) restarts the host units by their code key; otherwise by file times
         if (inPlace && !reloads) yield* timed('host services', host.hostServices(plan));
-        const intoPool = yield* timed(
-          'pool folders',
-          calling(() => poolfolders.ensure(cfg, plan, configPath)),
-        );
+        const intoPool = yield* timed('pool folders', poolfolders.ensure(cfg, plan, configPath));
         yield* timed('builder', builder.ensure(cfg, plan));
-        yield* timed(
-          'host agent',
-          calling(() => hostagent.settle(cfg, plan, intoPool.has('host-agent'))),
-        );
-        yield* timed(
-          'hosts file',
-          calling(() => hostsfile.ensure([], plan)),
-        );
-        yield* timed(
-          'wsl host',
-          calling(() => wslhost.ensure(cfg, plan)),
-        );
+        yield* timed('host agent', hostagent.settle(cfg, plan, intoPool.has('host-agent')));
+        yield* timed('hosts file', hostsfile.ensure([], plan));
+        yield* timed('wsl host', wslhost.ensure(cfg, plan));
         let building: images.ImageName[] = [];
         if (images.local(cfg)) {
           building = build ? images.needed(cfg) : yield* imageSvc.absent(cfg);
           const wanted = building;
-          if (wanted.length)
-            yield* calling(() => storagegc.guard(cfg, plan, 'The image build', storagegc.growth(cfg, wanted)));
+          if (wanted.length) yield* storagegc.guard(cfg, plan, 'The image build', yield* storagegc.growth(cfg, wanted));
         }
         yield* timed('images', imageSvc.ensure(cfg, plan, build));
         const stacks = [...render.stacks(cfg)].filter(([name]) => !only || only.has(name));
@@ -246,27 +253,16 @@ export class ApplyCommand extends Context.Service<ApplyCommand, Apply>()('agentl
         yield* timed('connect', deploy.connect(cfg, plan));
         yield* timed('isolate', deploy.isolate(cfg, plan));
         if (reloads) yield* timed('reload', reload.reload(cfg, plan));
-        let templates: Record<string, template.Result> = {};
+        let templates: Record<string, Result> = {};
         if (only === null) {
-          yield* timed(
-            'cloudflare people',
-            calling(() => cloudflare.syncPeople(cfg, plan)),
-          );
+          yield* timed('cloudflare people', failing(network.syncPeople(cfg, plan)));
           yield* timed('https', host.finishHttps(cfg, plan));
           yield* deploy.orphans(cfg);
-          if (inPlace)
-            templates = yield* timed(
-              'companion templates',
-              calling(() => template.updateAll(cfg, plan)),
-            );
+          if (inPlace) templates = yield* timed('companion templates', template.updateAll(cfg, plan));
         }
         // what the builds and deploys left: old images, unused volumes, cache past its cap (a run that built and
         // deployed nothing left none, and Docker takes seconds to account for them)
-        if (dry || building.length || deployed.DEPLOYED.size)
-          yield* timed(
-            'storage clean',
-            calling(() => storagegc.clean(cfg, plan)),
-          );
+        if (dry || building.length || deployed.DEPLOYED.size) yield* timed('storage clean', storagegc.clean(cfg, plan));
         if (!dry && !changed.length) yield* util.say('  rendered files unchanged');
         if (!dry && only === null) yield* timed('wait ready', health.waitReady(cfg));
         const slowList = slowest(slow);
@@ -324,6 +320,18 @@ export class ApplyCommand extends Context.Service<ApplyCommand, Apply>()('agentl
           yield* StacksRenderService,
           yield* UpdatesReloadService,
           yield* UpdatesRolloutService,
+          yield* SetupInstallService,
+          yield* SafeguardsEarlyoomService,
+          yield* SafeguardsUnitsService,
+          yield* SafeguardsWslhostService,
+          yield* SafeguardsStoragegcService,
+          yield* NetworkHostsService,
+          yield* NetworkSetupService,
+          yield* CompanionsTemplateService,
+          yield* StorageConvertService,
+          yield* StorageEnsureService,
+          yield* StoragePoolfoldersService,
+          yield* HostAgentEnsureService,
         ),
       );
     }),

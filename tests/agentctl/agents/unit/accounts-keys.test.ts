@@ -1,6 +1,6 @@
 // The keys an agent's Accounts app checks: the hub's and the gate's (every route but the companions'), and each
 // companion's own bridge key, which says which companion calls.
-import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { Effect } from 'effect';
 import {
   chownSync,
@@ -13,16 +13,21 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { sign, verify } from 'node:crypto';
-import { apply } from '#tests/agentctl/support/apply.ts';
-import { channels, render } from '#agentctl/src/features/stacks/index.ts';
 import { HOST_AGENT_ID, type Cluster } from '#agentctl/src/core/config.ts';
-import { ApplyKeysService } from '#agentctl/src/features/apply/keys.service.ts';
-import { doctorWith } from '#tests/agentctl/support/doctor.ts';
+import { Plan } from '#agentctl/src/core/util.ts';
+import { environment } from '#agentctl/src/features/host-agent/utils/hostagent.ts';
+import {
+  channels,
+  render,
+  StacksChannelsService,
+  StacksPinsService,
+  StacksRenderService,
+} from '#agentctl/src/features/stacks/index.ts';
 import { Checks, type Check } from '#agentctl/src/features/stacks/utils/health.ts';
-import { hostagent } from '#agentctl/src/features/host-agent/index.ts';
-import { template } from '#agentctl/src/features/companions/index.ts';
-import { Plan, Util } from '#agentctl/src/core/util.ts';
+import { applyWith } from '#tests/agentctl/support/applysteps.ts';
+import { doctorWith } from '#tests/agentctl/support/doctor.ts';
 import { BASE, quiet, REPO as REPO_ROOT, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
+import { utilWith } from '#tests/agentctl/support/layers.ts';
 
 let tmp: string;
 let done: () => void;
@@ -31,13 +36,17 @@ let cfg: Cluster;
 const COMPANIONS =
   '\n[[companions]]\nname = "leafy"\nagent = "sara"\n\n[[companions]]\nname = "sage"\nagent = "sara"\n';
 
+const util = utilWith();
+const { keys, files } = applyWith(util);
+const rendering = StacksRenderService.make(util, StacksPinsService.make(util));
+const plan = (): Plan => new Plan(false, util);
+
 beforeEach(() => {
   [tmp, done] = tempDir();
   quiet();
   cfg = resolve(BASE.replace('data = "/srv/agentlab"', `data = "${tmp}"`) + COMPANIONS);
   for (const a of cfg.agents) mkdirSync(`${a.path}/home`, { recursive: true });
   for (const c of cfg.companions) mkdirSync(render.companionCheckout(cfg, c), { recursive: true }); // seeded already
-  spyOn(template, 'writeTemplate').mockImplementation(() => undefined);
 });
 
 afterEach(() => {
@@ -49,7 +58,7 @@ const sara = (): string => `${cfg.agents[0]?.path}/home`;
 
 describe("an agent's Accounts key", () => {
   test('the same key in the secrets the hub and the gate read and in the agent; kept on the next apply', async () => {
-    await apply.accountsKeys(cfg, new Plan(false));
+    await Effect.runPromise(keys.accountsKeys(cfg, plan()));
     const dir = `${tmp}/${render.ACCOUNTS_KEYS_DIR}`;
     expect(readdirSync(dir).sort()).toEqual(['omar.key', 'sara.key']);
     const key = read(`${dir}/sara.key`);
@@ -59,17 +68,17 @@ describe("an agent's Accounts key", () => {
     const st = statSync(`${dir}/sara.key`);
     expect([st.uid, st.gid, st.mode & 0o777]).toEqual([0, render.GATE_UID, 0o640]);
     expect(statSync(`${sara()}/${render.ACCOUNTS_KEY}`).mode & 0o777).toBe(0o600);
-    await apply.accountsKeys(cfg, new Plan(false));
+    await Effect.runPromise(keys.accountsKeys(cfg, plan()));
     expect(read(`${dir}/sara.key`)).toBe(key);
   });
 
   test("never written through a link the agent made, and a removed agent's key goes", async () => {
     mkdirSync(`${tmp}/outside`);
     symlinkSync(`${tmp}/outside`, `${sara()}/.config`);
-    await apply.accountsKeys(cfg, new Plan(false)).catch(() => undefined);
+    await Effect.runPromise(keys.accountsKeys(cfg, plan())).catch(() => undefined);
     expect(readdirSync(`${tmp}/outside`)).toEqual([]);
     writeFileSync(`${tmp}/${render.ACCOUNTS_KEYS_DIR}/gone.key`, 'x');
-    await apply.accountsKeys({ ...cfg, agents: cfg.agents.slice(1) }, new Plan(false));
+    await Effect.runPromise(keys.accountsKeys({ ...cfg, agents: cfg.agents.slice(1) }, plan()));
     expect(readdirSync(`${tmp}/${render.ACCOUNTS_KEYS_DIR}`)).toEqual(['omar.key']);
   });
 });
@@ -79,7 +88,7 @@ describe("a companion's bridge key", () => {
   const theirs = (name: string): string => `${sara()}/${render.BRIDGE_KEYS}/${name}.key`;
 
   test("each its own, in the agent under the companion's name", async () => {
-    for (const c of cfg.companions) await apply.companionFiles(cfg, c, new Plan(false));
+    for (const c of cfg.companions) await Effect.runPromise(files.companionFiles(cfg, c, plan()));
     expect(read(mine('leafy'))).toBe(read(theirs('leafy')));
     expect(read(mine('sage'))).toBe(read(theirs('sage')));
     expect(read(mine('leafy'))).not.toBe(read(mine('sage')));
@@ -92,30 +101,31 @@ describe("a companion's bridge key", () => {
     }
     mkdirSync(`${sara()}/.config/agent`, { recursive: true });
     writeFileSync(`${sara()}/.config/agent/bridge-key`, 'shared');
-    for (const c of cfg.companions) await apply.companionFiles(cfg, c, new Plan(false));
+    for (const c of cfg.companions) await Effect.runPromise(files.companionFiles(cfg, c, plan()));
     expect([read(mine('leafy')), read(theirs('leafy'))]).toEqual(['shared', 'shared']); // nothing to restart
     expect(read(mine('sage'))).not.toBe('shared');
     expect(read(theirs('sage'))).toBe(read(mine('sage')));
   });
 
   test('a companion no longer on the agent loses its key there', async () => {
-    for (const c of cfg.companions) await apply.companionFiles(cfg, c, new Plan(false));
-    await apply.staleBridgeKeys({ ...cfg, companions: cfg.companions.slice(0, 1) }, new Plan(false));
+    for (const c of cfg.companions) await Effect.runPromise(files.companionFiles(cfg, c, plan()));
+    await Effect.runPromise(keys.staleBridgeKeys({ ...cfg, companions: cfg.companions.slice(0, 1) }, plan()));
     expect(existsSync(theirs('leafy'))).toBe(true);
     expect(existsSync(theirs('sage'))).toBe(false);
   });
 });
 
 describe("the owner's approval keys", () => {
-  const agentDoc = (id: string) => {
+  const agentDoc = async (id: string) => {
     const a = cfg.agents.find((x) => x.id === id);
     if (!a) throw new Error(id);
-    return (render.agent(cfg, a) as { services: { agent: { volumes: string[] } } }).services.agent;
+    return ((await Effect.runPromise(rendering.agent(cfg, a))) as { services: { agent: { volumes: string[] } } })
+      .services.agent;
   };
 
   test('private keys with the hub and the channels service alone; each agent gets only the public keys, read-only', async () => {
-    await channels.files(cfg, new Plan(false));
-    await apply.approvalKeys(cfg, new Plan(false));
+    await Effect.runPromise(StacksChannelsService.make(util).files(cfg, plan()));
+    await Effect.runPromise(keys.approvalKeys(cfg, plan()));
     const hubKey = `${tmp}/${render.HUB_APPROVAL_KEY}`;
     expect(channels.people(cfg)).toHaveLength(1); // sara's, for her companions
     const chatKey = channels.approvalKey(cfg, channels.people(cfg)[0] ?? '');
@@ -134,49 +144,53 @@ describe("the owner's approval keys", () => {
       expect(verify(null, Buffer.from('watch_merge'), readFileSync(pub, 'utf8'), sig)).toBe(true);
       expect(readFileSync(pub, 'utf8')).not.toContain('PRIVATE');
     }
-    expect(agentDoc('sara').volumes).toContain(`${pubs}/sara:${render.APPROVERS_MOUNT}:ro`);
-    expect(agentDoc('sara').volumes.some((v) => v.includes('secrets'))).toBe(false);
-    const hub = (render.core(cfg) as { services: Record<string, { environment: Record<string, string> }> }).services[
-      'hub'
-    ];
+    const sarasDoc = await agentDoc('sara');
+    expect(sarasDoc.volumes).toContain(`${pubs}/sara:${render.APPROVERS_MOUNT}:ro`);
+    expect(sarasDoc.volumes.some((v) => v.includes('secrets'))).toBe(false);
+    const hub = (
+      (await Effect.runPromise(rendering.core(cfg))) as {
+        services: Record<string, { environment: Record<string, string> }>;
+      }
+    ).services['hub'];
     expect(hub?.environment['HUB_APPROVAL_KEY']).toBe(`/${render.HUB_APPROVAL_KEY}`);
     const before = readFileSync(hubKey, 'utf8');
-    await apply.approvalKeys(cfg, new Plan(false));
+    await Effect.runPromise(keys.approvalKeys(cfg, plan()));
     expect(readFileSync(hubKey, 'utf8')).toBe(before); // kept
   });
 
   test('the host agent gets its public keys and reads them in place; an agent that is gone keeps none', async () => {
     const withHost = { ...cfg, host_agent: { ...cfg.host_agent, enabled: true } };
-    await apply.approvalKeys(withHost, new Plan(false));
+    await Effect.runPromise(keys.approvalKeys(withHost, plan()));
     const pubs = `${tmp}/${render.APPROVERS_DIR}`;
     expect(readdirSync(`${pubs}/${HOST_AGENT_ID}`)).toContain('hub.pub');
-    expect(hostagent.environment(withHost)['AGENT_APPROVERS']).toBe(`${pubs}/${HOST_AGENT_ID}`);
-    await apply.approvalKeys({ ...cfg, agents: cfg.agents.filter((a) => a.id !== 'omar') }, new Plan(false));
+    expect(environment(withHost, {})['AGENT_APPROVERS']).toBe(`${pubs}/${HOST_AGENT_ID}`);
+    await Effect.runPromise(keys.approvalKeys({ ...cfg, agents: cfg.agents.filter((a) => a.id !== 'omar') }, plan()));
     expect(readdirSync(pubs).sort()).toEqual(['sara']); // omar's and the host agent's went
   });
 });
 
 describe('the gate', () => {
-  test("reads each agent's Accounts key, read-only", () => {
-    const gate = (
-      render.core(cfg) as { services: Record<string, { volumes: string[]; environment: Record<string, string> }> }
-    ).services['gate'];
+  type Services = Record<string, { volumes: string[]; environment: Record<string, string>; user: string }>;
+  const gateOf = async () =>
+    ((await Effect.runPromise(rendering.core(cfg))) as { services: Services }).services['gate'];
+
+  test("reads each agent's Accounts key, read-only", async () => {
+    const gate = await gateOf();
     expect(gate?.volumes).toContain(`${tmp}/${render.ACCOUNTS_KEYS_DIR}:${render.GATE_ACCOUNTS_KEYS}:ro`);
     expect(gate?.environment['GATE_ACCOUNTS_KEYS']).toBe(render.GATE_ACCOUNTS_KEYS);
   });
 
-  test('runs as the group the keys are readable by', () => {
-    const gate = (render.core(cfg) as { services: Record<string, { user: string }> }).services['gate'];
-    expect(gate?.user).toBe(`${render.GATE_UID}:${render.GATE_UID}`);
+  test('runs as the group the keys are readable by', async () => {
+    expect((await gateOf())?.user).toBe(`${render.GATE_UID}:${render.GATE_UID}`);
     expect(readFileSync(`${REPO_ROOT}/apps/backend/docker/gate.Dockerfile`, 'utf8')).toContain(
       `--uid ${render.GATE_UID} --gid ${render.GATE_UID}`,
     );
   });
 
   test("the next apply gives keys of another group back to the gate's; doctor names them until then", async () => {
-    await apply.accountsKeys(cfg, new Plan(false));
+    await Effect.runPromise(keys.accountsKeys(cfg, plan()));
     const dir = `${tmp}/${render.ACCOUNTS_KEYS_DIR}`;
-    const { command } = doctorWith({ apply: { gateReadable: ApplyKeysService.make(Util.make()).gateReadable } });
+    const { command } = doctorWith({ apply: { gateReadable: keys.gateReadable } });
     const ok = async (gid: number | null): Promise<Check | undefined> => {
       const c = new Checks();
       await Effect.runPromise(command.gateKeys(cfg, c, gid));
@@ -191,7 +205,7 @@ describe('the gate', () => {
     expect((await ok(render.GATE_UID))?.message).toBe(
       `the gate can't read ${dir}, ${dir}/sara.key (not root:${render.GATE_UID} 0750/0640)`,
     );
-    await apply.accountsKeys(cfg, new Plan(false));
+    await Effect.runPromise(keys.accountsKeys(cfg, plan()));
     for (const p of [dir, `${dir}/sara.key`]) expect(statSync(p).gid).toBe(render.GATE_UID);
     expect((await ok(render.GATE_UID))?.ok).toBe(true);
   });
