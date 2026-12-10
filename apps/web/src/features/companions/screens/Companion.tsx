@@ -130,7 +130,7 @@ function StateLine({ d, restarting }: { d: Data; restarting: 'restarting' | 'dow
       ? d.seen
         ? `last seen ${ago(d.seen, now)}`
         : ''
-      : `${working} working${d.needsYou ? ` · ${d.needsYou} ${d.needsYou === 1 ? 'needs' : 'need'} you` : ''}${d.mine && reviewsOff(d) ? ' · Reviews for others off' : ''}`;
+      : `${working} working${d.needsYou ? ` · ${d.needsYou} ${d.needsYou === 1 ? 'needs' : 'need'} you` : ''}${d.mine && reviewsOff(d) ? ' · Others’ reviews off' : ''}`;
   return (
     <>
       <Status tone={tone} live={d.state === 'live'}>
