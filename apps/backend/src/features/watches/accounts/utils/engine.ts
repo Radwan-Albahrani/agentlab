@@ -260,6 +260,20 @@ async function whenFree(d: WatchDeps, thread: string): Promise<void> {
   if (thread && (await d.chats.running(thread))) throw new Later((d.ctx.now() + BUSY_WAIT_S) * 1000);
 }
 
+// The watches whose chat a wake or a fix holds: a watch's chat takes one of them at a time (other watches are not held).
+const inChat = new Set<string>();
+
+// Runs a chat step alone in its watch's chat; another step of that watch waits a minute and tries again.
+async function aloneInChat<T>(d: WatchDeps, watchId: string, run: () => Promise<T>): Promise<T> {
+  if (inChat.has(watchId)) throw new Later((d.ctx.now() + BUSY_WAIT_S) * 1000);
+  inChat.add(watchId);
+  try {
+    return await run();
+  } finally {
+    inChat.delete(watchId);
+  }
+}
+
 // The watch's chat given a message: the one it has, else a new one in the repository's checkout; its thread, or why not.
 async function tell(d: WatchDeps, w: store.WatchRow, prompt: string): Promise<{ thread: string } | { error: string }> {
   await whenFree(d, w.thread);
@@ -640,11 +654,11 @@ async function followFix(d: WatchDeps, id: string, hit: store.HitRow): Promise<b
   const by = adopted ? 'someone' : 'the owner'; // a colleague's PR may be merged or closed by anyone
   if (pr?.state === 'MERGED') {
     store.moveFixRow(d, hit.id, { type: 'merged' });
-    store.moveIf(d, id, { type: 'fix_over' });
+    store.fixOver(d, id);
     store.log(d, id, by, `merged the fix ${pr.url} on GitHub`);
   } else if (pr?.state === 'CLOSED') {
     store.moveFixRow(d, hit.id, { type: 'decline', by: `${by} on GitHub` });
-    store.moveIf(d, id, { type: 'fix_over' });
+    store.fixOver(d, id);
     store.log(d, id, by, `closed the fix ${pr.url} on GitHub without merging`);
   } else if (adopted && pr?.head && pr.head !== c.sha) {
     store.moveFixRow(d, hit.id, { type: 'moved', sha: pr.head });
@@ -1180,10 +1194,9 @@ function told(d: WatchDeps, watchId: string, id: string): void {
   else if (hit.claim) store.notify(d, watchId, 'claim', prompts.say.reported(w, chatHit(d, hit)));
 }
 
-// The issues that came while the watch could not look (a triage or fix ran, it was held or rolled back): once it is
-// watching, one wake takes up to MAX_ISSUES of them together, and the rest wait for the next wake.
+// The issues that came while the watch could not look (a triage ran, it was held or rolled back): once it is watching
+// or has a fix in flight, one wake takes up to MAX_ISSUES of them together, and the rest wait for the next wake.
 async function wakeForQueued(d: WatchDeps, id: string): Promise<void> {
-  if (must(d, id).state !== 'watching') return;
   const queued = store.queuedHits(d, id);
   if (!queued.length || store.moveIf(d, id, { type: 'hit' }) !== 'hit') return;
   for (const taken of queued.slice(0, MAX_ISSUES)) store.startFix(d, taken.id);
@@ -1196,7 +1209,15 @@ const wakeJob = (w: store.WatchRow) => ({ id: `wake-${w.id}-${w.context.wakes}` 
 // --- a wake: triage, then the fix ------------------------------------------------------------------------------------
 
 // A wake looks at every issue the watch took for it at once: one turn in the watch's chat, one verdict for each.
-export async function wake(
+export function wake(
+  d: WatchDeps,
+  data: { watchId: string; sent?: boolean; reminded?: boolean; since?: number },
+  checkpoint: Checkpoint,
+): Promise<void> {
+  return aloneInChat(d, data.watchId, () => triageIssues(d, data, checkpoint));
+}
+
+async function triageIssues(
   d: WatchDeps,
   data: { watchId: string; sent?: boolean; reminded?: boolean; since?: number },
   checkpoint: Checkpoint,
@@ -1263,7 +1284,7 @@ export async function wake(
     store.notify(d, w.id, 'hit', prompts.say.reported(w, chatHit(d, hit)));
   }
   const lead = verdicts.find((v) => v.t.verdict === 'ours')?.hit; // the most severe: its fix PR covers the other ours
-  const state = store.move(d, w.id, { type: 'triaged', verdict: lead ? 'ours' : 'not_ours' });
+  const state = store.move(d, w.id, { type: 'triaged', open: Boolean(lead) || store.fixesOpen(d, w.id) });
   for (const { hit, t } of verdicts) {
     const words = chatHit(d, hit);
     if (t.verdict === 'ours' && lead && hit.id !== lead.id) {
@@ -1290,7 +1311,7 @@ export async function wake(
 function triageFailed(d: store.Store, watchId: string, detail: string): void {
   const hits = store.triageHits(d, watchId);
   for (const hit of hits) store.moveFixRow(d, hit.id, { type: 'failed', why: detail });
-  store.moveIf(d, watchId, { type: 'triaged', verdict: 'noise' });
+  store.moveIf(d, watchId, { type: 'triaged', open: store.fixesOpen(d, watchId) });
   for (const hit of hits) store.notify(d, watchId, 'hit', prompts.say.reported(must(d, watchId), chatHit(d, hit)));
 }
 
@@ -1298,7 +1319,7 @@ function fixFailed(d: store.Store, w: store.WatchRow, hitId: string, detail: str
   const hit = store.hitRow(d, hitId);
   if (hit && store.fixCan(hit, { type: 'failed', why: detail }))
     store.moveFixRow(d, hitId, { type: 'failed', why: detail });
-  store.moveIf(d, w.id, { type: 'fix_over' });
+  store.fixOver(d, w.id);
   store.notify(d, w.id, 'fix', prompts.say.fixFailed(w, hubOf(d.ctx)));
 }
 
@@ -1346,14 +1367,23 @@ export async function fixRefused(
   return { head: info.head, adopted: null };
 }
 
-export async function fix(
+export function fix(
+  d: WatchDeps,
+  data: { watchId: string; hitId: string; sent?: boolean; reminded?: boolean; since?: number },
+  checkpoint: Checkpoint,
+): Promise<void> {
+  return aloneInChat(d, data.watchId, () => draftFix(d, data, checkpoint));
+}
+
+async function draftFix(
   d: WatchDeps,
   data: { watchId: string; hitId: string; sent?: boolean; reminded?: boolean; since?: number },
   checkpoint: Checkpoint,
 ): Promise<void> {
   const w = must(d, data.watchId);
   let hit = store.hitRow(d, data.hitId);
-  if (!hit?.fixState || w.state !== 'fixing') return;
+  // a fix goes on while the watch triages a newer issue (hit)
+  if (!hit?.fixState || (w.state !== 'fixing' && w.state !== 'hit')) return;
   const file = join(folder(d, w.id), `fix-${Bun.hash(hit.id).toString(36)}.json`);
   if (hit.fixState === 'drafting') {
     let since = data.since ?? d.ctx.now();
@@ -1408,7 +1438,7 @@ export async function fix(
         mergedBy: checked.mergedBy,
         ...checked.adopted,
       });
-      store.moveIf(d, w.id, { type: 'fix_over' });
+      store.fixOver(d, w.id);
       store.log(
         d,
         w.id,
@@ -1647,7 +1677,7 @@ export async function merge(d: WatchDeps, data: { watchId: string; hitId: string
     return;
   }
   store.moveFixRow(d, hit.id, { type: 'merged' });
-  store.moveIf(d, w.id, { type: 'fix_over' });
+  store.fixOver(d, w.id);
   store.notify(d, w.id, 'fix', prompts.say.merged(w, prLink(pr)));
   await schedule(d, w.id);
 }
@@ -1993,7 +2023,7 @@ async function retryStep(d: WatchDeps, id: string): Promise<void> {
   if (w.state === 'hit' && store.triageHits(d, id).length)
     await d.jobs.add('watch-wake', { watchId: id }, { ...wakeJob(w), fresh: true });
   for (const hit of store.hitsOf(d, id)) {
-    if (w.state === 'fixing' && (hit.fixState === 'drafting' || hit.fixState === 'pr_open'))
+    if ((w.state === 'fixing' || w.state === 'hit') && (hit.fixState === 'drafting' || hit.fixState === 'pr_open'))
       await d.jobs.add('watch-fix', { watchId: id, hitId: hit.id }, { id: `fix-${safeId(hit.id)}`, fresh: true });
   }
   await afterMove(d, id);
@@ -2110,7 +2140,7 @@ export async function act(d: WatchDeps, input: ActInput): Promise<string> {
         return 'Undone: nothing was merged.';
       }
       store.log(d, w.id, by, `declined ${url}`);
-      store.moveIf(d, w.id, { type: 'fix_over' });
+      store.fixOver(d, w.id);
       await schedule(d, w.id);
       return 'Left it unmerged.';
     }

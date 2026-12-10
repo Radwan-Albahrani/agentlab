@@ -175,6 +175,27 @@ export function triageHits(s: Store, watchId: string): HitRow[] {
     .sort(bySeverity);
 }
 
+// The fix states that keep the watch in fixing: the fix PR is not merged, declined or failed yet.
+const FIX_OPEN = new Set<FixState | null>([
+  'drafting',
+  'pr_open',
+  'reviewed',
+  'waiting_owner',
+  'changes_asked',
+  'merging',
+  'merge_running',
+]);
+
+// Whether any fix of the watch is still in flight (each hit's fix has its own state).
+export function fixesOpen(s: Store, watchId: string): boolean {
+  return hitsOf(s, watchId).some((h) => FIX_OPEN.has(h.fixState));
+}
+
+// A fix ended: the watch leaves fixing only when no other fix is in flight.
+export function fixOver(s: Store, watchId: string): void {
+  moveIf(s, watchId, { type: 'fix_over', open: fixesOpen(s, watchId) });
+}
+
 // A colleague's PR taken as the fix that isn't confirmed or ended yet: its issue stays open until a check after the
 // PR's release no longer sees it, so the window may not end while one is.
 const ADOPTED_OPEN = new Set<FixState | null>([
