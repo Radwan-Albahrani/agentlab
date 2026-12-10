@@ -22,7 +22,7 @@ import { errorText } from '@agentlab/platform/utils/text';
 
 export type { Snapshot };
 
-// What the companion process tells this client when it starts (its entry/companion/config.ts), so the hub and the
+// What the companion process tells this client when it starts (companions/utils/process.ts, from its config), so the hub and the
 // other targets that load the chats feature read none of the companion's environment.
 export interface Config {
   base: string; // the agent's Accounts bridge

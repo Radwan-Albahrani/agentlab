@@ -2,7 +2,7 @@
 // "@bot done" closes one, a renamed T3 chat renames its topic, a reply chain's root keeps its chain.
 import { agent, api, body, feed, fresh, joinGroup, say, setFeatures, sent, snapshot, topicOf, tg } from './harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
-import * as config from '#backend/src/entry/companion/config.ts';
+import { config } from '#tests/backend/support/companion/env.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { state, tasking as tasks } from '#backend/src/features/tasks/index.ts';
 import { BOT_ID, apiError, group, message, user } from '@agentlab/platform/chat/telegram/fake';

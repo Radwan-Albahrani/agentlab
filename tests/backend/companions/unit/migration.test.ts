@@ -2,8 +2,11 @@ import { fresh } from '#tests/backend/support/companion/harness.ts';
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, expect, test } from 'bun:test';
-import { COMP } from '#backend/src/entry/companion/config.ts';
-import { STEPS, backupDir, migrate, type Step } from '#backend/src/core/migrate/companion.ts';
+import { Effect } from 'effect';
+import { MigrationFailed } from '#backend/src/core/errors.ts';
+import type { Step } from '#backend/src/features/companions/index.ts';
+import { COMP } from '#tests/backend/support/companion/env.ts';
+import { STEPS, backupDir, migrate } from '#tests/backend/support/companion/migration.ts';
 
 let n = 0;
 let name = (s: string): string => s;
@@ -19,10 +22,10 @@ beforeEach(async () => {
 function step(label: string, order: string[], count = 1, fail = (): boolean => false): Step {
   return {
     name: name(label),
-    run: () => {
+    run: Effect.suspend(() => {
       order.push(label);
-      return fail() ? Promise.reject(new Error('T3 is down')) : Promise.resolve(count);
-    },
+      return fail() ? Effect.fail(new MigrationFailed({ step: label, why: 'T3 is down' })) : Effect.succeed(count);
+    }),
   };
 }
 
@@ -46,10 +49,10 @@ test('companion.db is copied aside, readable by its owner only, before a step re
   await migrate([
     {
       name: name('backup'),
-      run: () => {
+      run: Effect.sync(() => {
         seen = existsSync(backup());
-        return Promise.resolve(0);
-      },
+        return 0;
+      }),
     },
   ]);
   expect(seen).toBe(true);

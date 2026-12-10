@@ -11,7 +11,7 @@ import { basename, relative } from 'node:path';
 import type { Route } from '@/features/tasks/index.ts';
 import * as t3 from './bridge-client.ts';
 
-// What the companion process tells the routing when it starts (its entry/companion/config.ts).
+// What the companion process tells the routing when it starts (companions/utils/process.ts, from its config).
 export interface Config {
   name: string; // this companion's name: it names no project
   defaultProject: () => string; // the default project setting, as it is now

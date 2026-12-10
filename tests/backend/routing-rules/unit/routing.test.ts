@@ -2,7 +2,7 @@ import { OWNER, bot, fresh, receive, setSettings, slack, user } from '#tests/bac
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { useSlack } from '#backend/src/features/channels/index.ts';
 import * as requests from '#backend/src/features/cases/utils/requests.ts';
-import * as routing from '#backend/src/entry/companion/routing.ts';
+import { routing } from '#backend/src/features/companions/index.ts';
 import {
   state,
   tasking as tasks,
@@ -10,6 +10,7 @@ import {
   type Task,
   type ThreadMessage,
 } from '#backend/src/features/tasks/index.ts';
+import * as time from '@agentlab/platform/io/time';
 import { withoutMention } from '@agentlab/platform/chat/text';
 import { knowPeople } from '#tests/backend/support/companion/helpers-routing.ts';
 
@@ -206,7 +207,7 @@ test("a colleague's DM to the companion is its own without im:read", async () =>
 });
 
 test("a Slack hiccup while checking a colleague's DM is tried again, never taken as someone else's DM", async () => {
-  spyOn(Bun, 'sleep').mockResolvedValue(undefined);
+  spyOn(time, 'pause').mockResolvedValue(undefined);
   let calls = 0;
   spyOn(bot.conversations, 'history').mockImplementation(() => {
     calls++;

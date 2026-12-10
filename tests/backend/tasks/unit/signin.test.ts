@@ -2,7 +2,7 @@
 // once the login is written again or the owner continues the chat in T3.
 import { bot, fresh, t3Quiet } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
-import * as publish from '#backend/src/entry/companion/publish.ts';
+import { publish } from '#backend/src/features/companions/index.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { machine, tasking as tasks } from '#backend/src/features/tasks/index.ts';
 import { aTask, snapshot } from '#tests/backend/support/companion/helpers-tasks.ts';

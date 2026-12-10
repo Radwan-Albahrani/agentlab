@@ -21,7 +21,7 @@ import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { stamp } from '@agentlab/t3/db';
 import * as fmt from '@agentlab/platform/chat/whatsapp/format';
 import { CALL_WINDOW, COMMAND_REPLY } from '@agentlab/platform/chat/whatsapp/transport';
-import * as config from '#backend/src/entry/companion/config.ts';
+import { config } from '#tests/backend/support/companion/env.ts';
 import * as mirror from '#backend/src/features/cases/utils/mirror.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { machine, settled, state, tasking as tasks, type Json } from '#backend/src/features/tasks/index.ts';

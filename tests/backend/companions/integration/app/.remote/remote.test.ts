@@ -4,17 +4,16 @@
 // same transport is tested end to end in tests/channels/channels/unit/remote.test.ts.
 //   bun test --isolate ./tests/companion/app/integration/.remote
 import './channels.ts';
-import '#tests/backend/support/companion/env.ts';
+import { config } from '#tests/backend/support/companion/env.ts';
 import { afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import type { Message } from '@agentlab/platform/chat';
 import type { ChannelLink, RemoteTransport } from '@agentlab/platform/chat/remote';
 import * as requests from '#backend/src/features/cases/utils/requests.ts';
-import { useHosts } from '#backend/src/entry/companion/wiring.ts';
-import * as routing from '#backend/src/entry/companion/routing.ts';
+import { routing } from '#backend/src/features/companions/index.ts';
 import { settled, tasking as tasks } from '#backend/src/features/tasks/index.ts';
 import type { Directory, Inbound, Lookup, LookupCall, Policy, Query, Send, Sent } from '@agentlab/core/channels';
 import { chat, remotes as channels, slackOrNull } from '#backend/src/features/channels/index.ts';
-import * as config from '#backend/src/entry/companion/config.ts';
+import { useHosts } from '#tests/backend/support/companion/wiring.ts';
 
 const OWNER_SLACK = 'U_OWNER';
 const OWNER_WA = '966500000000@s.whatsapp.net';

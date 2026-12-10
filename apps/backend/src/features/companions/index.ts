@@ -3,12 +3,31 @@
 // companion process keeps its settings in its companion.db, Docket knows them as mentionable people, and the agent
 // runs the `companion` command. The routing rules and notices of a companion are the routing-rules feature's.
 import { Layer } from 'effect';
+import { CompanionsApiService } from './api.service.ts';
 import { CompanionsCli } from './cli.ts';
+import { CompanionsMigrationService } from './migration.service.ts';
+import { CompanionsPassService } from './pass.service.ts';
+import { CompanionsProcessService } from './process.service.ts';
 import { CompanionsReaderRepository } from './reader.repository.ts';
 import { CompanionsRequestsService } from './requests.service.ts';
 import { CompanionsSettingsRepository } from './settings.repository.ts';
 import { CompanionsViewService } from './view.service.ts';
+import { CompanionsWiringService } from './wiring.service.ts';
 
+export { CompanionsApiService } from './api.service.ts';
+export { CompanionsMigrationService, type CompanionsMigrationApi } from './migration.service.ts';
+export type { Step } from './migrations/first-start.ts';
+export { CompanionsPassService } from './pass.service.ts';
+export { CompanionsProcessService } from './process.service.ts';
+export { CompanionsWiringService } from './wiring.service.ts';
+export { attach as attachCompanion, settingsAccess } from './utils/process.ts';
+export * as asks from './utils/asks.ts';
+export * as hubApi from './utils/api.ts';
+export * as jobCommands from './utils/job-commands.ts';
+export * as publish from './utils/publish.ts';
+export * as routing from './utils/routing.ts';
+export * as sensing from './utils/pass.ts';
+export * as wiring from './utils/wiring.ts';
 export { CompanionInvalid, CompanionRefused, UnknownCompanionSetting } from './errors.ts';
 export { CompanionsAsksClient, HubAsk, type AskBox, type CompanionAsksApi } from './asks.client.ts';
 export { CompanionsCli } from './cli.ts';
@@ -122,4 +141,14 @@ export const CompanionsLayer = Layer.mergeAll(
   CompanionsViewService.layer,
   CompanionsRequestsService.layer,
   CompanionsCli.layer,
+);
+
+// What the companion process runs on its own config (CompanionConfig), its reviews' box and its HTTP service; the hub and
+// the other services never load it.
+export const CompanionProcessLayer = Layer.mergeAll(
+  CompanionsApiService.layer,
+  CompanionsMigrationService.layer,
+  CompanionsPassService.layer,
+  CompanionsProcessService.layer,
+  CompanionsWiringService.layer,
 );

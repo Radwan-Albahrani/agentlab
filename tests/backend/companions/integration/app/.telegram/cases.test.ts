@@ -19,7 +19,7 @@ import {
 import { afterEach, beforeEach, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
 import { chat } from '#backend/src/features/channels/index.ts';
 import { LIMITS } from '@agentlab/platform/chat/telegram/transport';
-import { NAME } from '#backend/src/entry/companion/config.ts';
+import { NAME } from '#tests/backend/support/companion/env.ts';
 import * as mirror from '#backend/src/features/cases/utils/mirror.ts';
 import { ledger, machine, state, type Task } from '#backend/src/features/tasks/index.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';

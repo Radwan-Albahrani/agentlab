@@ -1,32 +1,33 @@
-// Every chat app listener and button handler, registered once the transports are in (main.ts at start; the tests'
+// Every chat app listener and button handler, registered once the transports are in (the companion at start; the tests'
 // harness once per process): a handler registered before chat.use() would reach no app.
 import { Effect } from 'effect';
-import * as config from '@/entry/companion/config.ts';
 import { chat, slackOrNull } from '@/features/channels/index.ts';
 import { cases, errands, inbox, loadSlackMirror, mirror } from '@/features/cases/index.ts';
 import { GithubService } from '@/features/github/index.ts';
 import { gate, notices, outbox, useOutboxHost } from '@/features/outbox/index.ts';
 import { drafts, polls, posts } from '@/features/posts/index.ts';
-import { ReviewsBoxService, startReviews } from '@/features/reviews/index.ts';
+import { startReviews, type BoxPlain } from '@/features/reviews/index.ts';
 import { watchChat as watches } from '@/features/watches/index.ts';
-import { useCompanionConfig } from '@/core/companion-config.ts';
 import {
   jobs,
   laters as later,
   machine,
   prompts,
+  showWith,
   store,
   tasking as tasks,
   useTasksHost,
 } from '@/features/tasks/index.ts';
-import * as routing from '@/entry/companion/routing.ts';
 import { useService } from '@/core/companion-runtime.ts';
+import * as asks from './asks.ts';
+import * as pass from './pass.ts';
+import * as publish from './publish.ts';
+import * as routing from './routing.ts';
 
 // The reviews get what they need of the companion (and register their jobs); once, before anything asks for a review.
-export function useReviews(): void {
+export function useReviews(box: BoxPlain): void {
   startReviews({
-    config,
-    box: Effect.runSync(Effect.service(ReviewsBoxService).pipe(Effect.provide(ReviewsBoxService.layer))).plain,
+    box,
     jobs,
     later,
     machine,
@@ -45,18 +46,20 @@ export function useReviews(): void {
 
 // The tasks and the outbox get what they need of the companion; before anything asks for either.
 export function useHosts(): void {
-  useCompanionConfig(config);
-  useTasksHost({ config, cases, drafts, errands, gate, inbox, notices, polls, posts });
-  useOutboxHost({ config, cases, errands, polls, posts });
+  useTasksHost({ cases, drafts, errands, gate, inbox, notices, polls, posts });
+  useOutboxHost({ cases, errands, polls, posts });
 }
 
 let done = false;
 
-export async function wire(): Promise<void> {
+export async function wire(box: BoxPlain): Promise<void> {
   if (done) return;
   done = true;
-  useReviews();
+  useReviews(box);
   useHosts();
+  showWith(publish.card);
+  asks.register();
+  pass.register();
   outbox.register();
   const slack = slackOrNull();
   if (slack) {

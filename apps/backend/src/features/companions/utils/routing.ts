@@ -2,9 +2,9 @@
 // owner and people they gave access give work, anyone else gets one refusal.
 import { cases, inbox, requests } from '@/features/cases/index.ts';
 import { chat } from '@/features/channels/index.ts';
-import { dryRun, feature, isOwner, requestsChannel, setting } from './config.ts';
+import { config, dryRun, isOwner } from '@/core/companion-config.ts';
 import { drafts } from '@/features/posts/index.ts';
-import { commands as jobCommands } from '@/features/jobs/index.ts';
+import * as jobCommands from './job-commands.ts';
 import { reviewing as reviews } from '@/features/reviews/index.ts';
 import { key, later, machine, save, state, taskIn, tasking as tasks, type Message } from '@/features/tasks/index.ts';
 import { watchChat as watches } from '@/features/watches/index.ts';
@@ -40,7 +40,7 @@ async function refuseNotAdmin(channel: string, threadTs: string, user: string): 
 
 // Can this colleague ask for pull request reviews here (the hub's setting; never in dry run)?
 async function reviewsFrom(user: string | null, channel: string): Promise<boolean> {
-  const who = setting('review_requests');
+  const who = config.setting('review_requests');
   if (isOwner(user) || dryRun() || who === 'off') return false;
   if (chat.hasAccessIn(channel, user)) return true;
   // who is a member: Slack's workspace says
@@ -82,7 +82,7 @@ export async function route(msg: Message): Promise<void> {
   const tts = thr ?? ts;
   const followed = thr ? taskIn(ch, thr) : undefined;
   if (followed) cases.inThread(followed, msg); // a case follows its whole thread, whoever writes, tagged or not
-  if (ch === requestsChannel() && inbox.route(msg)) return;
+  if (ch === config.requestsChannel() && inbox.route(msg)) return;
   const words = chat.ask(text, ch).trim();
   if (
     isOwner(user) &&
@@ -117,7 +117,7 @@ export async function route(msg: Message): Promise<void> {
   }
   if (!(mentioned || (inDm && (await ownDm(ch))))) {
     // the owner can turn errands off
-    if (chat.actsAsOwner(ch) && feature(chat.keyOf(ch), 'errands')) await requests.notice(ev);
+    if (chat.actsAsOwner(ch) && config.feature(chat.keyOf(ch), 'errands')) await requests.notice(ev);
     return;
   }
   if (

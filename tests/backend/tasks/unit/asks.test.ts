@@ -17,15 +17,15 @@ import { join } from 'node:path';
 import { POLL_FIELDS, events, fromColumns } from '@agentlab/platform/companion';
 import type { HubAsk } from '@agentlab/core/hub-companion';
 import { eq } from 'drizzle-orm';
-import * as asks from '#backend/src/entry/companion/asks.ts';
+import { asks, publish } from '#backend/src/features/companions/index.ts';
 import { useSlack } from '#backend/src/features/channels/index.ts';
-import { COMP } from '#backend/src/entry/companion/config.ts';
+import { migrateAsks as migrateHubAsks } from '#backend/src/features/companions/migrations/hub-asks.ts';
+import { COMP, config } from '#tests/backend/support/companion/env.ts';
 import { outbox } from '#backend/src/features/outbox/index.ts';
 import { pollsTable } from '#backend/src/features/posts/index.ts';
 import * as polls from '#backend/src/features/posts/utils/polls.ts';
 import * as posts from '#backend/src/features/posts/utils/posts.ts';
 import { bridgeClient as t3, projects } from '#backend/src/features/chats/index.ts';
-import * as publish from '#backend/src/entry/companion/publish.ts';
 import {
   jobs,
   ledger,
@@ -38,9 +38,13 @@ import {
   type Task,
 } from '#backend/src/features/tasks/index.ts';
 import { say } from '@agentlab/platform/chat/when';
+import { Effect } from 'effect';
 import { agentSends, receipts } from '#tests/backend/support/companion/helpers-decisions.ts';
 import { knowPeople, pythonAsk } from '#tests/backend/support/companion/helpers-routing.ts';
 import { aSnapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
+
+// The hub's asks the Python companion left in a folder, queued by the first-start migration.
+const migrateAsks = (dir: string): Promise<number> => Effect.runPromise(migrateHubAsks(config, dir));
 
 const IN_AN_HOUR = new Date(Date.now() + 3600_000).toISOString();
 let told: string[] = [];
@@ -121,7 +125,7 @@ test('every ask the Python hub left is queued once, under the ask- job id the hu
     pythonAsk(`17646${i}.json`, ask, dir);
   });
   pythonAsk('1764699.json.tmp', '{"type": "pu', dir); // half written: not an ask yet
-  expect(await asks.migrateAsks(dir)).toBe(HUB_WRITES.length);
+  expect(await migrateAsks(dir)).toBe(HUB_WRITES.length);
   expect(queued.map(([id]) => id)).toEqual(HUB_WRITES.map((_, i) => `ask-python-17646${i}`));
   expect(queued.map(([, d]) => (d as { ask: HubAsk }).ask)).toEqual([
     { type: 'task', text: 'Announce the freeze', channel: 'C_TECH', review: true },
@@ -133,14 +137,14 @@ test('every ask the Python hub left is queued once, under the ask- job id the hu
     { type: 'remirror', task: 'D1:1.0' },
   ]);
   expect(readdirSync(dir)).toEqual(['1764699.json.tmp']);
-  expect(await asks.migrateAsks(dir)).toBe(0); // once
+  expect(await migrateAsks(dir)).toBe(0); // once
 });
 
 test('an ask it cannot read is removed and logged', async () => {
   const dir = join(COMP.dir, 'asks-unreadable');
   pythonAsk('1.json', { type: 'shout', at: 1 }, dir);
   pythonAsk('2.json', 'not json', dir);
-  expect(await asks.migrateAsks(dir)).toBe(0);
+  expect(await migrateAsks(dir)).toBe(0);
   expect(readdirSync(dir)).toEqual([]);
   const failed = COMP.db
     .select()

@@ -5,12 +5,11 @@ import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { ITEM_FIELDS, POLL_FIELDS, TASK_FIELDS, fromColumns, store } from '@agentlab/platform/companion';
 import { eq, gt, like } from 'drizzle-orm';
 import { chat } from '#backend/src/features/channels/index.ts';
-import * as config from '#backend/src/entry/companion/config.ts';
-import { COMP, FILES } from '#backend/src/entry/companion/config.ts';
+import { COMP, FILES, config } from '#tests/backend/support/companion/env.ts';
 import { projects } from '#backend/src/features/chats/index.ts';
 import { pollsTable } from '#backend/src/features/posts/index.ts';
 import { pulls } from '#backend/src/features/reviews/index.ts';
-import * as publish from '#backend/src/entry/companion/publish.ts';
+import { publish } from '#backend/src/features/companions/index.ts';
 import { ledger, machine, prompts, schema, store as state, type Task } from '#backend/src/features/tasks/index.ts';
 
 const { decisions: decisionsTable, ledgerItems, tasks: taskTable } = schema;

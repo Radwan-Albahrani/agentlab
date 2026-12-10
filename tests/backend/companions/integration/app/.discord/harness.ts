@@ -9,7 +9,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { chat } from '#backend/src/features/channels/index.ts';
 import { DiscordTransport } from '@agentlab/platform/chat/discord/transport';
-import * as config from '#backend/src/entry/companion/config.ts';
+import { ROOT, config } from '#tests/backend/support/companion/env.ts';
 import { outbox } from '#backend/src/features/outbox/index.ts';
 import * as requests from '#backend/src/features/cases/utils/requests.ts';
 import { machine, settled, state, type Json, type Outcome, type Task } from '#backend/src/features/tasks/index.ts';
@@ -24,7 +24,6 @@ import {
   txt,
   type Person,
 } from '@agentlab/platform/chat/discord/fake';
-import { ROOT } from '#tests/backend/support/companion/env.ts';
 import { claudeView } from '#tests/support/t3-models.ts';
 import { channelContext } from '#backend/src/features/channels/utils/companion-context.ts';
 

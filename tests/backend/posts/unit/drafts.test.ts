@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as drafts from '#backend/src/features/posts/utils/drafts.ts';
-import * as routing from '#backend/src/entry/companion/routing.ts';
+import { routing } from '#backend/src/features/companions/index.ts';
 import { prompts, state, type Draft, type Json } from '#backend/src/features/tasks/index.ts';
 import * as time from '@agentlab/platform/io/time';
 import { pyStr as str } from '@agentlab/platform/utils/json';

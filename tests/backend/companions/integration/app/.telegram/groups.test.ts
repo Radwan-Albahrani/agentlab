@@ -16,7 +16,7 @@ import {
 } from './harness.ts';
 import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
 import { chat } from '#backend/src/features/channels/index.ts';
-import * as config from '#backend/src/entry/companion/config.ts';
+import { config } from '#tests/backend/support/companion/env.ts';
 import { state, tasking as tasks, type Task } from '#backend/src/features/tasks/index.ts';
 import { apiError, user } from '@agentlab/platform/chat/telegram/fake';
 

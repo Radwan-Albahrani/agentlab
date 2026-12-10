@@ -31,9 +31,9 @@ import {
   STATUS_EDITABLE,
   WhatsappTransport,
 } from '@agentlab/platform/chat/whatsapp/transport';
-import * as config from '#backend/src/entry/companion/config.ts';
+import { config } from '#tests/backend/support/companion/env.ts';
 import { notices } from '#backend/src/features/outbox/index.ts';
-import * as publish from '#backend/src/entry/companion/publish.ts';
+import { publish } from '#backend/src/features/companions/index.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { ledger, machine, settled, state, tasking as tasks } from '#backend/src/features/tasks/index.ts';
 import { say as when } from '@agentlab/platform/chat/when';

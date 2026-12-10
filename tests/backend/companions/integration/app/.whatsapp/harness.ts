@@ -11,7 +11,7 @@ import { spyOn } from 'bun:test';
 import type { WhatsappLink } from '@agentlab/platform/companion';
 import { chat } from '#backend/src/features/channels/index.ts';
 import { WhatsappTransport } from '@agentlab/platform/chat/whatsapp/transport';
-import * as config from '#backend/src/entry/companion/config.ts';
+import { ROOT, config } from '#tests/backend/support/companion/env.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import {
   machine,
@@ -25,7 +25,6 @@ import {
 import { FakeGOWA, SECRET, event, payload } from '@agentlab/platform/chat/whatsapp/fake';
 import { signature } from '@agentlab/platform/chat/whatsapp/format';
 import { snapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
-import { ROOT } from '#tests/backend/support/companion/env.ts';
 import { channelContext } from '#backend/src/features/channels/utils/companion-context.ts';
 
 export { agentSends } from '#tests/backend/support/companion/helpers-decisions.ts';

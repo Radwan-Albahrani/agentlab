@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import type { Client } from '@agentlab/core';
 import type { watchBridge } from '@agentlab/core/watch';
 import { FRIEND, GROUP, payload } from '@agentlab/platform/chat/whatsapp/fake';
-import { ID } from '#backend/src/entry/companion/config.ts';
+import { ID } from '#tests/backend/support/companion/env.ts';
 import * as watches from '#backend/src/features/watches/utils/chat-command.ts';
 
 type Calls = Client<typeof watchBridge>;
