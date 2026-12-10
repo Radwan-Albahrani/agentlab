@@ -1,9 +1,9 @@
 // Every stack's queue folder on the host, made before its stack is deployed: Docker would otherwise create a missing
 // bind mount as root, and a Valkey that runs as its own uid could not open its socket there.
 import { chmodSync, mkdirSync, statSync } from 'node:fs';
-import type { Cluster } from '@/utils/config.ts';
+import type { Cluster } from '@/core/config.ts';
 import * as render from './render.ts';
-import { chown, type Plan } from '@/utils/util.ts';
+import { chown, type Plan } from '@/core/util.ts';
 
 // A stack's queue folder: its socket and append-only files, owned by the uid its Valkey runs as, private to it (or to
 // its group, for a queue other stacks use).

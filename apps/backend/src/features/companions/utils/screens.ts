@@ -16,7 +16,7 @@ import {
 } from './companion-db.ts';
 import type { Hub } from '@/entry/hub/hub.ts';
 import { waiting } from '@/features/inbox/index.ts';
-import { epoch, now, text } from '@/utils/shapes.ts';
+import { epoch, now, text } from '@/core/utils/shapes.ts';
 import type { AppLink, Companion } from './view.ts';
 import { listensOn } from '@/features/channels/index.ts';
 

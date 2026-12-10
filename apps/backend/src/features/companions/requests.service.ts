@@ -3,7 +3,7 @@
 import type { Request } from '@agentlab/platform/requests';
 import { Context, Effect, Layer } from 'effect';
 import { HostContext } from '@/entry/host/context.ts';
-import { failing, type CheckFailed } from '@/utils/errors.ts';
+import { failing, type CheckFailed } from '@/core/errors.ts';
 import { intake } from './utils/requests.ts';
 
 export type QueueRequest = (agent: string, request: Request, legacy?: string) => Promise<unknown>;

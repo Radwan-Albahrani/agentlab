@@ -6,8 +6,8 @@ import { displayName } from '@agentlab/platform/cluster';
 import { APPS, apps, type View } from '@/features/agents/index.ts';
 import type { Ctx } from '@/features/display/index.ts';
 import type { Hub } from '@/entry/hub/hub.ts';
-import { answered, Refusal } from '@/utils/answer.ts';
-import { text as str } from '@/utils/shapes.ts';
+import { answered, Refusal } from '@/core/answer.ts';
+import { text as str } from '@/core/utils/shapes.ts';
 import type { Json } from '@/entry/hub/routes.ts';
 
 // Each kind's destination, the rules in order (and any the companion leaves out), and the apps and home they can name.

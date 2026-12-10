@@ -11,20 +11,20 @@ import {
   truncateSync,
   writeFileSync,
 } from 'node:fs';
-import type { AgentCfg, Cluster } from '#agentctl/src/utils/config.ts';
+import type { AgentCfg, Cluster } from '#agentctl/src/core/config.ts';
 import * as convert from '#agentctl/src/features/storage/utils/convert.ts';
 import * as deploy from '#agentctl/src/features/stacks/utils/deploy.ts';
 import * as disks from '#agentctl/src/features/storage/utils/disks.ts';
 import * as doctor from '#agentctl/src/features/doctor/command.ts';
 import { Checks } from '#agentctl/src/features/stacks/utils/health.ts';
-import * as lock from '#agentctl/src/utils/lock.ts';
-import { IllegalStateError } from '#agentctl/src/utils/machine.ts';
+import * as lock from '#agentctl/src/core/lock.ts';
+import { IllegalStateError } from '#agentctl/src/core/utils/machine.ts';
 import * as queues from '#agentctl/src/features/stacks/utils/queues.ts';
 import * as status from '#agentctl/src/features/status/command.ts';
 import * as template from '#agentctl/src/features/companions/utils/template.ts';
 import * as update from '#agentctl/src/features/updates/command.ts';
-import * as util from '#agentctl/src/utils/util.ts';
-import { Failed, OUT, Plan } from '#agentctl/src/utils/util.ts';
+import * as util from '#agentctl/src/core/util.ts';
+import { Failed, OUT, Plan } from '#agentctl/src/core/util.ts';
 import { hostEvents, problems, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 const GIB = 2 ** 30;

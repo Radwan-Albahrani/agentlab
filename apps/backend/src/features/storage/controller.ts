@@ -2,7 +2,7 @@
 // open, archive or delete a disk image.
 import { Effect } from 'effect';
 import { route, type Route } from '@/entry/hub/routes.ts';
-import { answered } from '@/utils/answer.ts';
+import { answered } from '@/core/answer.ts';
 import { StorageService } from './service.ts';
 import type { DiskAction } from './utils/actions.ts';
 import { storage } from './utils/screens.ts';

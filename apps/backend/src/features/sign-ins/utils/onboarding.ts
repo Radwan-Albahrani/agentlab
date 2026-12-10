@@ -4,7 +4,7 @@ import type { z } from 'zod';
 import type { Onboarding } from '@agentlab/core/accounts';
 import { connectors } from '@/features/connectors/index.ts';
 import type { Ctx } from '@/entry/accounts/ctx.ts';
-import { writeText } from '@/utils/files.ts';
+import { writeText } from '@/core/files.ts';
 import type { SignIns } from './signin.ts';
 
 export async function state(ctx: Ctx, signIns: SignIns): Promise<z.infer<typeof Onboarding>> {

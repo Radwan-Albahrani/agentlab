@@ -1,10 +1,10 @@
 // Ported from cli/tests/test_preflight.py: the host checks before install, and the host's base packages.
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
-import * as config from '#agentctl/src/utils/config.ts';
+import * as config from '#agentctl/src/core/config.ts';
 import * as install from '#agentctl/src/features/setup/utils/install.ts';
 import * as preflight from '#agentctl/src/features/setup/utils/preflight.ts';
-import * as util from '#agentctl/src/utils/util.ts';
-import { Needs, OUT, Plan } from '#agentctl/src/utils/util.ts';
+import * as util from '#agentctl/src/core/util.ts';
+import { Needs, OUT, Plan } from '#agentctl/src/core/util.ts';
 import { quiet } from '#tests/agentctl/support/helpers.ts';
 
 const BASE = `

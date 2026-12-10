@@ -1,7 +1,7 @@
 // The person's own inbox: a row put off (or brought back), never an answer to it. The page counts in seconds.
 import { asString as str } from '@agentlab/platform/utils/json';
 import { route, type Route } from '@/entry/hub/routes.ts';
-import { answered } from '@/utils/answer.ts';
+import { answered } from '@/core/answer.ts';
 
 export const INBOX_ROUTES: readonly Route[] = [
   route('POST', '/api/inbox/snooze', 'overview.needs', (v, _m, b) =>

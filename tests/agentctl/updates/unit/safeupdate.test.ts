@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import * as safe from '#agentctl/src/features/updates/utils/safeupdate.ts';
 import * as deploy from '#agentctl/src/features/stacks/utils/deploy.ts';
 import * as health from '#agentctl/src/features/stacks/utils/health.ts';
-import * as util from '#agentctl/src/utils/util.ts';
-import { Failed } from '#agentctl/src/utils/util.ts';
+import * as util from '#agentctl/src/core/util.ts';
+import { Failed } from '#agentctl/src/core/util.ts';
 import { quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 let done: () => void = () => undefined;

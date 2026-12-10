@@ -6,10 +6,10 @@ import { writeFileAtomic } from '@agentlab/platform/files';
 import { replaceFile } from '@agentlab/platform/files/safe';
 import { basename, dirname, join } from 'node:path';
 import { setup, transition } from 'xstate';
-import type { Cluster } from '@/utils/config.ts';
+import type { Cluster } from '@/core/config.ts';
 import { deploy, health, mounted, render } from '@/features/stacks/index.ts';
 import { install } from '@/features/setup/index.ts';
-import { clock, exists, Failed, LOCK_HOLDER_ENV, lockPid, run, say, type Sleep } from '@/utils/util.ts';
+import { clock, exists, Failed, LOCK_HOLDER_ENV, lockPid, run, say, type Sleep } from '@/core/util.ts';
 
 export type UpdateState =
   | 'checking'

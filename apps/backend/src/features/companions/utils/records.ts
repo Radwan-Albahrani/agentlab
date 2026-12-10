@@ -13,7 +13,7 @@ import { readSettings, writeSetting } from '@/features/agent-settings/index.ts';
 import { NAME as CONNECTOR } from '@/features/connectors/index.ts';
 import { readJsonLoose } from '@agentlab/platform/files';
 import { isRecord } from '@agentlab/platform/utils/json';
-import { writeText } from '@/utils/files.ts';
+import { writeText } from '@/core/files.ts';
 
 export const CONTAINER = /^[a-z0-9][a-z0-9-]{0,28}[a-z0-9]$/; // a companion container's name
 const HEX = /^#[0-9a-fA-F]{6}$/;

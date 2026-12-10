@@ -8,7 +8,7 @@ import type { WorktreeUse } from '@agentlab/core/runtime';
 import { CACHE_DAYS, trimCaches } from '#backend/src/features/cleanup/utils/caches.ts';
 import { pruneTrees, T3_TREES, tidyHostAgent } from '#backend/src/features/cleanup/utils/hostagent.ts';
 import * as janitor from '#backend/src/features/cleanup/utils/janitor.ts';
-import { run } from '#backend/src/utils/run.ts';
+import { run } from '#backend/src/core/run.ts';
 import { accountsAnswer, fakeHost, worktreesAnswer, write } from '#tests/backend/support/host/helpers.ts';
 
 const DAY = 86400;

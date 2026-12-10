@@ -3,7 +3,7 @@
 import type { Watched, WorkerRun } from '@agentlab/core/runtime';
 import { epoch } from '@agentlab/platform/utils/time';
 import type { T3ActivityApi } from '@/features/chats/index.ts';
-import { endsWithQuestion, firstSentence, lastQuestion, plain, short } from '@/utils/text.ts';
+import { endsWithQuestion, firstSentence, lastQuestion, plain, short } from '@/core/utils/text.ts';
 import type { Ping } from '@/features/push/bark.client.ts';
 import { ping } from './bark.ts';
 import type { BarkSettings } from './settings.ts';

@@ -7,8 +7,8 @@ import * as deploy from '#agentctl/src/features/stacks/utils/deploy.ts';
 import * as render from '#agentctl/src/features/stacks/utils/render.ts';
 import * as safe from '#agentctl/src/features/updates/utils/safeupdate.ts';
 import * as update from '#agentctl/src/features/updates/command.ts';
-import * as util from '#agentctl/src/utils/util.ts';
-import * as verified from '#agentctl/src/utils/verified.ts';
+import * as util from '#agentctl/src/core/util.ts';
+import * as verified from '#agentctl/src/core/verified.ts';
 import { BASE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 // each test has a data folder of its own: what an apply recorded must not reach the next test

@@ -3,7 +3,7 @@
 // and what stays keeps what the owner set on it (home, paused) and what the service learnt (snapshot, app owner).
 import { and, eq } from 'drizzle-orm';
 import type { Attachment, Channel } from '@agentlab/core/channels';
-import type { Db } from '@/utils/database.ts';
+import type { Db } from '@/core/database.ts';
 import { attachmentAccess, attachments, attachmentTriggers, channels } from '@/features/channels/schema.ts';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];

@@ -3,7 +3,7 @@
 import { isRecord } from '@agentlab/core/json';
 import { cases } from '@/features/cases/index.ts';
 import { chat } from '@/features/channels/index.ts';
-import { COMP, config, log } from '@/utils/companion-config.ts';
+import { COMP, config, log } from '@/core/companion-config.ts';
 import { gate, notices } from '@/features/outbox/index.ts';
 import * as polls from './polls.ts';
 import {

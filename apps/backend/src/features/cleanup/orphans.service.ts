@@ -1,7 +1,7 @@
 // The agent's side of the cleanup: stops orphans (processes re-parented to init, not supervisord's) that used no CPU
 // for JANITOR_IDLE_MINUTES. A look is the agent-worker's `janitor` job; what it saw stays in the service between looks.
 import { Context, Effect, Layer } from 'effect';
-import { failing, type CheckFailed } from '@/utils/errors.ts';
+import { failing, type CheckFailed } from '@/core/errors.ts';
 import { idleSeconds, Janitor, orphans, supervised } from './utils/orphans.ts';
 
 export class OrphansService extends Context.Service<

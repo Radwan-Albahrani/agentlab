@@ -6,10 +6,10 @@
 import { basename, join } from 'node:path';
 import { realpathSync } from 'node:fs';
 import { channels, deploy, release, render } from '@/features/stacks/index.ts';
-import type { Cluster } from '@/utils/config.ts';
+import type { Cluster } from '@/core/config.ts';
 import { agentJobs } from './agentreload.ts';
 import { codeKey, READY_S, STEADY_S, WORKSPACE_FILES, type Job, type Part, type Runs } from './codekey.ts';
-import { progress } from '@/utils/steps.ts';
+import { progress } from '@/core/steps.ts';
 import {
   clock,
   Failed,
@@ -22,7 +22,7 @@ import {
   type Sleep,
   writeAtomic,
   writeJson,
-} from '@/utils/util.ts';
+} from '@/core/util.ts';
 
 export { codeKey, READY_S, STEADY_S, WORKSPACE_FILES, type Job, type Part };
 

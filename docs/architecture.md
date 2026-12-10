@@ -724,13 +724,14 @@ packages/
              changes feed, auth and scope, cluster config, file helpers
 apps/
   web/       the hub's frontend: src/app, src/features/<f>/{screens,hooks,api,state,utils,components}, src/shared
-  backend/   every service: src/features/<f>/ (each feature once), src/utils for what several features share, and
-             src/entry/<target>.ts per deploy target (hub, docket, accounts, companion, channels, gate, host, and
+  backend/   every service: src/features/<f>/ (each feature once), src/core for what several features share (the
+             infrastructure as classes with a static layer in core/<concern>.ts, pure helpers in core/utils/<concern>.ts),
+             and src/entry/<target>.ts per deploy target (hub, docket, accounts, companion, channels, gate, host, and
              agent-tools/<command>.ts); docker/ (the services' Dockerfiles), drizzle/<target>/ (their migrations),
              docs/. A target's glue (its server, wiring and layers) is in src/entry/<target>/; the first-start
-             migrations of the Python era are in src/utils/migrate/. scripts/arch-check.ts fails on any violation
+             migrations of the Python era are in src/core/migrate/. scripts/arch-check.ts fails on any violation
   agentctl  local   the two CLIs: src/features/<f>/ (a command is the feature's command.ts, which only main.ts and other
-                    commands import), src/utils, main.ts
+                    commands import), src/core (and src/core/utils), main.ts
 tests/
   <app or package>/<feature>/{unit,integration,e2e,fixtures}, backend/support/<target>, support (the harness), arch (the scripts')
 ```
@@ -742,8 +743,8 @@ tests/
   `Schema.TaggedError`, one `Effect.provide` at `main`, and one evlog wide event per operation.
 - **Imports.** `web` imports only `ui` and `core`; no app imports another app; only the `accounts` entry reaches `t3`, and a deploy target never imports another target's code; a package
   never imports an app; a feature reaches another feature only through its `index.ts` and never its `utils/`; shared
-  `src/utils` sits below the features and a feature never imports the app. Code never imports a path that climbs
-  (`../`): inside an app, `@/` is that app's `src/` (`@/features/watches/index.ts`, `@/utils/database.ts`; each app's
+  `src/core` sits below the features and a feature never imports the app. Code never imports a path that climbs
+  (`../`): inside an app, `@/` is that app's `src/` (`@/features/watches/index.ts`, `@/core/database.ts`; each app's
   `tsconfig.json` and the web app's Vite config map it) and `./x` names a file of the same folder or below. Tests
   import through the root's `package.json` `imports`: `#<app>/src/...`, `#tests/...`, `#packages/...`, `#scripts/...`
   (`#web/*` and `@/` in the web tests); a test reaches only its own app's tests and `tests/support`; none sits beside

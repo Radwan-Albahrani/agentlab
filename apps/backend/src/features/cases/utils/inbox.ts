@@ -4,7 +4,7 @@
 // one is told so. The card is the ask's case (see cases.ts): while it is pending the owner's replies under it go to the
 // colleague; once taken on they are the owner talking to the companion, privately.
 import { chat } from '@/features/channels/index.ts';
-import { COMP, dryRun, isOwner, log } from '@/utils/companion-config.ts';
+import { COMP, dryRun, isOwner, log } from '@/core/companion-config.ts';
 import { notices } from '@/features/outbox/index.ts';
 import * as requests from './requests.ts';
 import { reviewing as reviews } from '@/features/reviews/index.ts';

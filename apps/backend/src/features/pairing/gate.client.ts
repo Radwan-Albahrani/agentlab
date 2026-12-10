@@ -5,7 +5,7 @@ import { invoke } from '@agentlab/core';
 import { accounts } from '@agentlab/core/accounts';
 import { Cause, Context, Effect, Layer } from 'effect';
 import { set } from 'evlog/effect';
-import { accountsAt } from '@/utils/accounts-client.ts';
+import { accountsAt } from '@/core/accounts-client.ts';
 
 const TIMEOUT_MS = 30_000; // Accounts may pair a credential and redeem it
 

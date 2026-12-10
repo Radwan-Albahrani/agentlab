@@ -17,15 +17,15 @@ import type { Background } from '@/features/jobs/index.ts';
 import { Bark, WebPush, type PushApi, type SentApi, type WatcherApi } from '@/features/push/index.ts';
 import { peopleOf } from '@/features/people/index.ts';
 import type { MapEntry, SecretStore } from '@/features/secrets/index.ts';
-import { importHubFiles } from '@/utils/migrate/hub-files.ts';
+import { importHubFiles } from '@/core/migrate/hub-files.ts';
 import { featuresOf } from '@/entry/hub/layers.ts';
 import { ComputersRepository, ComputersService, type ComputersApi } from '@/features/computers/index.ts';
 import { StacksRepository, StacksService, type StacksApi } from '@/features/stacks/index.ts';
 import { ChangesService, type ChangesApi } from '@/features/overview/index.ts';
 import { Docket } from '@/entry/hub/docket.ts';
 import { Effect, Layer } from 'effect';
-import { Host } from '@/utils/host-client.ts';
-import { MIGRATIONS, openDatabase } from '@/utils/database.ts';
+import { Host } from '@/core/host-client.ts';
+import { MIGRATIONS, openDatabase } from '@/core/database.ts';
 
 export interface Hub {
   readonly env: Env;

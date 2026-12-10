@@ -4,13 +4,13 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Cluster } from '#agentctl/src/utils/config.ts';
+import type { Cluster } from '#agentctl/src/core/config.ts';
 import * as doctor from '#agentctl/src/features/doctor/command.ts';
 import * as earlyoom from '#agentctl/src/features/safeguards/utils/earlyoom.ts';
 import { Checks } from '#agentctl/src/features/stacks/utils/health.ts';
 import * as guards from '#agentctl/src/features/safeguards/utils/safeguards.ts';
-import * as util from '#agentctl/src/utils/util.ts';
-import { OUT, Plan } from '#agentctl/src/utils/util.ts';
+import * as util from '#agentctl/src/core/util.ts';
+import { OUT, Plan } from '#agentctl/src/core/util.ts';
 import * as wslhost from '#agentctl/src/features/safeguards/utils/wslhost.ts';
 import { BASE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 

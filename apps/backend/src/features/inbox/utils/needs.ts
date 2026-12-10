@@ -1,6 +1,6 @@
 // What needs the owner's decision or a fix, most urgent first.
 import { agentKey, companionKey, mineCompanion, shown, type Ctx } from '@/features/display/index.ts';
-import { budgetDisk, peopleDisks, type Disk } from '@/utils/disks.ts';
+import { budgetDisk, peopleDisks, type Disk } from '@/core/utils/disks.ts';
 import { gigabytes } from '@agentlab/core/size-rules';
 import { DAY } from '@agentlab/platform/utils/time';
 import { adapter } from '@agentlab/core/chat-apps';
@@ -12,13 +12,13 @@ import type { JobView } from '@agentlab/core/jobs';
 import type { NeedActor, NeedBadge } from '@agentlab/core/inbox';
 import type { NeedKind, WatchView } from '@agentlab/core/watch';
 import type { DecisionRow } from '@agentlab/platform/companion';
-import { healthy, stackLabel, uptime } from '@/utils/stacks.ts';
-import { epoch, link, now, post, type Button, type PostButton } from '@/utils/shapes.ts';
+import { healthy, stackLabel, uptime } from '@/core/utils/stacks.ts';
+import { epoch, link, now, post, type Button, type PostButton } from '@/core/utils/shapes.ts';
 import type { Reregister } from '@/features/push/index.ts';
 import type { Companion } from '@/features/companions/index.ts';
 import type { DocketNeeds } from '@/entry/hub/docket.ts';
-import type { Snapshot } from '@/utils/host-client.ts';
-import { watcherAlive } from '@/utils/host-client.ts';
+import type { Snapshot } from '@/core/host-client.ts';
+import { watcherAlive } from '@/core/host-client.ts';
 import type { Summary } from '@/features/agents/index.ts';
 
 export const T3_WAIT_WARN_H = 6; // past the updater's own wait, after which it restarts T3 anyway

@@ -10,7 +10,7 @@ import { JOB_ACTIONS } from '@agentlab/core/jobs';
 import { kindLabel } from '@agentlab/core/jobs-rules';
 import { agentIds, companions, displayName, isHostAgent } from '@agentlab/platform/cluster';
 import type { Whose } from './queues.ts';
-import { Refusal } from '@/utils/answer.ts';
+import { Refusal } from '@/core/answer.ts';
 import { ownT3Ready, type View } from '@/features/agents/index.ts';
 
 type JobsApi = Client<typeof jobs>;

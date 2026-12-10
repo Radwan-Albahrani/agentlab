@@ -1,7 +1,7 @@
 // Linear sync's jobs (queue 'docket'): the pull, a push, the import of a team and the re-sync of a board's issues.
 import { defineJob } from '@agentlab/platform/queue';
 import { z } from 'zod';
-import { DOCKET } from '@/utils/queue.ts';
+import { DOCKET } from '@/core/queue.ts';
 
 export const LinearSyncData = z.object({ board: z.string() });
 export const linearSync = defineJob({

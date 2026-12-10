@@ -4,16 +4,16 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import * as apply from '#agentctl/src/features/apply/command.ts';
 import * as channels from '#agentctl/src/features/stacks/utils/channels.ts';
 import * as cloudflare from '#agentctl/src/features/network/utils/cloudflare.ts';
-import * as config from '#agentctl/src/utils/config.ts';
+import * as config from '#agentctl/src/core/config.ts';
 import * as coolify from '#agentctl/src/features/stacks/utils/coolify.ts';
 import * as pins from '#agentctl/src/features/stacks/utils/pins.ts';
 import * as render from '#agentctl/src/features/stacks/utils/render.ts';
-import * as tomledit from '#agentctl/src/utils/tomledit.ts';
+import * as tomledit from '#agentctl/src/core/utils/tomledit.ts';
 import * as deploy from '#agentctl/src/features/stacks/utils/deploy.ts';
-import * as util from '#agentctl/src/utils/util.ts';
-import { OUT, Plan } from '#agentctl/src/utils/util.ts';
+import * as util from '#agentctl/src/core/util.ts';
+import { OUT, Plan } from '#agentctl/src/core/util.ts';
 import * as wslhost from '#agentctl/src/features/safeguards/utils/wslhost.ts';
-import * as yaml from '#agentctl/src/utils/yaml.ts';
+import * as yaml from '#agentctl/src/core/utils/yaml.ts';
 import {
   at,
   BASE,

@@ -21,7 +21,7 @@ import type { ConnectionOptions, Queue, Worker } from 'bullmq';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { HubAsk, type AskBox } from '@/features/companions/index.ts';
-import { ASKS } from '@/utils/queue.ts';
+import { ASKS } from '@/core/queue.ts';
 import {
   barkJob,
   PUSH,

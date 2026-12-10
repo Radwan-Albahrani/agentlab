@@ -2,7 +2,7 @@
 import { ESTIMATES, type Assignee } from '@agentlab/core/docket-model';
 import { and, eq, or } from 'drizzle-orm';
 import type { Ctx } from '@/entry/docket/ctx.ts';
-import { newId } from '@/utils/ids.ts';
+import { newId } from '@/core/utils/ids.ts';
 import {
   ownerOf,
   projects,

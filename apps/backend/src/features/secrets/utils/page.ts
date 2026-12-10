@@ -2,7 +2,7 @@
 import { asString as str } from '@agentlab/platform/utils/json';
 import { Forbidden, type Json } from '@/entry/hub/routes.ts';
 import type { View } from '@/features/agents/index.ts';
-import { Refusal } from '@/utils/answer.ts';
+import { Refusal } from '@/core/answer.ts';
 import type { Hub } from '@/entry/hub/hub.ts';
 import { mineSecret } from '@/features/display/index.ts';
 import type { SecretRow } from '@/features/secrets/service.ts';

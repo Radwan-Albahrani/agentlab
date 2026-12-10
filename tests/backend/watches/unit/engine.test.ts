@@ -18,7 +18,7 @@ import {
   watchTools,
 } from '#tests/support/accounts/tables.ts';
 import type { Chats } from '#backend/src/features/chats/index.ts';
-import { MIGRATIONS, openDatabase } from '#backend/src/utils/database.ts';
+import { MIGRATIONS, openDatabase } from '#backend/src/core/database.ts';
 import { testCtx, within, type TestCtx } from '#tests/support/accounts/agent.ts';
 import { APPROVAL_REQUIRED, checksRoot } from '@agentlab/t3';
 import type { Pending, WatchChats } from '#backend/src/features/watches/utils/chats.ts';

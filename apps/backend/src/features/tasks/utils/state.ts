@@ -6,7 +6,7 @@ import type { JobLink } from '@agentlab/core/jobs';
 import { itemFromRow, ledgerRow, type LineRow } from '@agentlab/platform/companion';
 import { isRecord } from '@agentlab/platform/utils/json';
 import { stamp } from '@agentlab/platform/utils/time';
-import { useService } from '@/utils/companion-runtime.ts';
+import { useService } from '@/core/companion-runtime.ts';
 import { reviewFromRow, reviewRow, type Review, type ReviewInsert } from '@/features/reviews/index.ts';
 import type { TasksBatch } from '@/features/tasks/repository.ts';
 import { TasksService } from '@/features/tasks/service.ts';

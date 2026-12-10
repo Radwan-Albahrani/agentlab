@@ -4,9 +4,9 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { workspaceMembers } from '@agentlab/platform/workspace';
-import { hashTree } from '@/utils/treehash.ts';
+import { hashTree } from '@/core/treehash.ts';
 import { importedFiles } from '@agentlab/platform/imports';
-import { Failed, loadObject, readText, run } from '@/utils/util.ts';
+import { Failed, loadObject, readText, run } from '@/core/util.ts';
 import { BIN, COMMANDS_KEY, COMMAND_ENTRIES as ENTRIES } from './layout.ts';
 
 const BUILDER = 'scripts/build-agent-tools.ts';

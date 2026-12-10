@@ -10,9 +10,9 @@ import { ServiceLive, type Service } from './features/service/index.ts';
 import { connect, type Connect } from './features/setup/index.ts';
 import { notSetUp, rotate, show, status, stop, uninstall } from './features/status/index.ts';
 import { TunnelLive } from './features/tunnel/index.ts';
-import { loadConfig } from './utils/config.ts';
-import { log } from './utils/running.ts';
-import { failed } from './utils/say.ts';
+import { loadConfig } from '@/core/config.ts';
+import { log } from '@/core/running.ts';
+import { failed } from '@/core/say.ts';
 import { errorText } from '@agentlab/platform/utils/text';
 import pkg from '@/package.json' with { type: 'json' };
 

@@ -4,7 +4,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { errorText } from '@agentlab/platform/utils/text';
 import { chat } from '@/features/channels/index.ts';
-import { COMP, config, log, owner, publishChannel } from '@/utils/companion-config.ts';
+import { COMP, config, log, owner, publishChannel } from '@/core/companion-config.ts';
 import { notices } from '@/features/outbox/index.ts';
 import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
 import { DRAFT, buttons, prompts, save, state, type Button, type Draft, type Json } from '@/features/tasks/index.ts';

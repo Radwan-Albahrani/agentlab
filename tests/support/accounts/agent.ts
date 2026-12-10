@@ -7,7 +7,7 @@ import type { Ctx } from '#backend/src/entry/accounts/ctx.ts';
 import { agentEnv, pathsOf, type AgentEnv } from '#backend/src/entry/accounts/env.ts';
 import { t3Access } from '#backend/src/entry/accounts/t3.ts';
 import { Logins, type Sessions } from '#backend/src/features/sign-ins/utils/logins.ts';
-import type { Exec, ExecOptions, Ran, Shell } from '#backend/src/utils/shell.ts';
+import type { Exec, ExecOptions, Ran, Shell } from '#backend/src/core/shell.ts';
 
 export class FakeShell implements Shell {
   ran: string[] = [];

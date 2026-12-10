@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { connection } from '@agentlab/platform/queue';
-import { migrate, migrationsFile, STEPS } from '#backend/src/utils/migrate/agent-tools.ts';
+import { migrate, migrationsFile, STEPS } from '#backend/src/core/migrate/agent-tools.ts';
 import { janitorLook, start, toolsUpdate } from '#backend/src/entry/agent-tools/worker/index.ts';
 
 const socket = process.env['AGENTLAB_TEST_QUEUE'];

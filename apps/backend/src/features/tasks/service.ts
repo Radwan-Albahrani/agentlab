@@ -3,7 +3,7 @@
 // utils/state.ts, utils/decisions.ts and utils/lines.ts; this is where it is read and stored.
 import type { DecisionRow, LineRow } from '@agentlab/platform/companion';
 import { Context, Effect, Layer } from 'effect';
-import { serve } from '@/utils/companion-runtime.ts';
+import { serve } from '@/core/companion-runtime.ts';
 import { TasksRepository, type LinesWhole, type StoredTask, type TasksBatch } from './repository.ts';
 import type { CardRow } from './schema.ts';
 

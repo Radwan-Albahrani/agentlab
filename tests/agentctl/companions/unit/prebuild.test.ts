@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as template from '#agentctl/src/features/companions/utils/template.ts';
-import * as util from '#agentctl/src/utils/util.ts';
+import * as util from '#agentctl/src/core/util.ts';
 import { tempDir } from '#tests/agentctl/support/helpers.ts';
 
 let dir = '';

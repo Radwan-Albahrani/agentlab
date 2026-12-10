@@ -5,7 +5,7 @@ import { Database } from 'bun:sqlite';
 import { cpSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { MIGRATIONS, openDatabase } from '#backend/src/utils/database.ts';
+import { MIGRATIONS, openDatabase } from '#backend/src/core/database.ts';
 
 const FIRST = '20261208200056_runs_derived';
 const tmp = mkdtempSync(join(tmpdir(), 'runs-derived-'));

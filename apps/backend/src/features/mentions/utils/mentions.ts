@@ -6,7 +6,7 @@ import type { toDocket } from '@agentlab/core/docket-link';
 import type { z } from 'zod';
 import type { DispatchData } from '@/entry/docket/defs.ts';
 import { DocketError, type Ctx } from '@/entry/docket/ctx.ts';
-import { newId } from '@/utils/ids.ts';
+import { newId } from '@/core/utils/ids.ts';
 import type { BoardRow } from '@/features/boards/index.ts';
 import { insertComment, type CommentRow } from '@/features/comments/index.ts';
 import { actorName, issueBrief, log, type IssueRow } from '@/features/issues/index.ts';

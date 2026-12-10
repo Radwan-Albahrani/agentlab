@@ -3,13 +3,13 @@ import type { Usage } from '@agentlab/core/host';
 import type { WatchView } from '@agentlab/core/watch';
 import { companions, isHostAgent } from '@agentlab/platform/cluster';
 import { mine, mineCompanion, shown, shownCompanion, shownProfiles, type Ctx } from '@/features/display/index.ts';
-import { agentState, type AgentState } from '@/utils/stacks.ts';
+import { agentState, type AgentState } from '@/core/utils/stacks.ts';
 import type { Hub } from '@/entry/hub/hub.ts';
 import type { Asking, FailedJobs } from '@/features/inbox/index.ts';
-import { peopleDisks, type Disk } from '@/utils/disks.ts';
+import { peopleDisks, type Disk } from '@/core/utils/disks.ts';
 import type { Companion } from '@/features/companions/index.ts';
 import type { Docket, DocketNeeds } from '@/entry/hub/docket.ts';
-import type { Snapshot } from '@/utils/host-client.ts';
+import type { Snapshot } from '@/core/host-client.ts';
 import type { Summary } from '@/features/agents/client.ts';
 import { links } from './cluster.ts';
 

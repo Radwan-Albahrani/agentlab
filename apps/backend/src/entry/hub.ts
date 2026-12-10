@@ -9,7 +9,7 @@ import { agentIds, ownerOf } from '@agentlab/platform/cluster';
 import { as } from '@/features/display/index.ts';
 import { readEnv } from './hub/env.ts';
 import { makeHub } from './hub/hub.ts';
-import { migrate } from '@/utils/migrate/hub.ts';
+import { migrate } from '@/core/migrate/hub.ts';
 import { AlertsService, ALERTS_POLL } from '@/features/alerts/index.ts';
 import { Queues, workers } from '@/features/jobs/index.ts';
 import { waitingCases } from '@/features/overview/index.ts';

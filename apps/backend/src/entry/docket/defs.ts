@@ -5,7 +5,7 @@ import { toAgent } from '@agentlab/core/docket-link';
 import { toAgentSteer } from '@agentlab/core/docket-steer';
 import { z } from 'zod';
 import { linearImport, linearPush, linearRepair, linearResync, linearSync } from '@/features/linear/index.ts';
-import { DOCKET } from '@/utils/queue.ts';
+import { DOCKET } from '@/core/queue.ts';
 
 // The run request a call carries out (jobs of before requests have none).
 const Request = z.string().optional();

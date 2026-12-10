@@ -14,7 +14,7 @@ import {
   type Runtime,
 } from '#backend/src/features/channels/index.ts';
 import { openChannels } from '#backend/src/entry/channels/db.ts';
-import { Database, type Db } from '#backend/src/utils/database.ts';
+import { Database, type Db } from '#backend/src/core/database.ts';
 
 export interface Memory {
   db: Db;

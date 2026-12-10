@@ -5,7 +5,7 @@
 import { eq } from 'drizzle-orm';
 import { errorText } from '@agentlab/platform/utils/text';
 import { DocketError, type Ctx } from '@/entry/docket/ctx.ts';
-import { newId } from '@/utils/ids.ts';
+import { newId } from '@/core/utils/ids.ts';
 import {
   NEW_LABEL_COLOR,
   boardFor,

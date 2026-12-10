@@ -2,7 +2,7 @@
 // cases waiting at the last look (web push), each agent's watermarks and each chat's last ping (phone pings), and the
 // homelab notices sent. Senders count in seconds; hub.db keeps ms.
 import { Context, Effect, Layer } from 'effect';
-import { HubBase } from '@/utils/base.ts';
+import { HubBase } from '@/core/base.ts';
 import { SentRepository } from './repository.ts';
 import { iso, ms } from './utils/marks.ts';
 

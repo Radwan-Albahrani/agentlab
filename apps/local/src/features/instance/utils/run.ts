@@ -6,8 +6,8 @@
 import { Duration, Effect, Option, Schedule } from 'effect';
 import { EvlogLogger, withLogger } from 'evlog/effect';
 import { REPORT_EVERY_S } from '@agentlab/core/local-rules';
-import { paired, type Config } from '@/utils/config.ts';
-import { clearRunning, current, log, writeRunning, type Running } from '@/utils/running.ts';
+import { paired, type Config } from '@/core/config.ts';
+import { clearRunning, current, log, writeRunning, type Running } from '@/core/running.ts';
 import { connectorAddress, HubRefused, report } from '@/features/hub/index.ts';
 import { Tunnel, type Checked, type Opened } from '@/features/tunnel/index.ts';
 import { Server, serverCommand, telemetryOff } from '@/features/server/index.ts';

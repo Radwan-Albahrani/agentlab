@@ -3,8 +3,8 @@ import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as install from '#agentctl/src/features/setup/utils/install.ts';
-import * as util from '#agentctl/src/utils/util.ts';
-import { Plan } from '#agentctl/src/utils/util.ts';
+import * as util from '#agentctl/src/core/util.ts';
+import { Plan } from '#agentctl/src/core/util.ts';
 import { BASE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 let tmp = '';

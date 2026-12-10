@@ -1,7 +1,7 @@
 // A chat's pending request as a person reads it: its question and options, or what the approval is for.
-import { text } from '@/utils/shapes.ts';
+import { text } from '@/core/utils/shapes.ts';
 import { pyDumps } from '@agentlab/platform/utils/json';
-import { short, lastQuestion, plain } from '@/utils/text.ts';
+import { short, lastQuestion, plain } from '@/core/utils/text.ts';
 
 export type Json = Record<string, unknown>;
 

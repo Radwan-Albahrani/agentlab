@@ -4,9 +4,9 @@ import { hubUrls, isHostAgent, owners, type ClusterJson } from '@agentlab/platfo
 import type { JobView } from '@agentlab/core/jobs';
 import { anyPublished, fixedOwner, type View } from '@/features/agents/index.ts';
 import type { Ctx } from '@/features/display/index.ts';
-import { peopleDisks } from '@/utils/disks.ts';
-import { watcherAlive } from '@/utils/host-client.ts';
-import { AGENT_STACK, healthy } from '@/utils/stacks.ts';
+import { peopleDisks } from '@/core/utils/disks.ts';
+import { watcherAlive } from '@/core/host-client.ts';
+import { AGENT_STACK, healthy } from '@/core/utils/stacks.ts';
 
 type Json = Record<string, unknown>;
 

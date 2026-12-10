@@ -10,14 +10,14 @@ import * as apply from '@/features/apply/command.ts';
 import { backup } from '@/features/backups/index.ts';
 import { cloudflare } from '@/features/network/index.ts';
 import { codeindex } from '@/features/code-index/index.ts';
-import * as config from '@/utils/config.ts';
-import type { Cluster, CompanionCfg } from '@/utils/config.ts';
+import * as config from '@/core/config.ts';
+import type { Cluster, CompanionCfg } from '@/core/config.ts';
 import { convert, diskimages, disks, poolfolders } from '@/features/storage/index.ts';
 import { coolify, deploy, health, Checks, type Check, pins, queues, render } from '@/features/stacks/index.ts';
 import { deps } from '@/features/deps/index.ts';
 import { earlyoom, safeguards as guards, storagegc, wslhost } from '@/features/safeguards/index.ts';
 import { hostagent } from '@/features/host-agent/index.ts';
-import * as lock from '@/utils/lock.ts';
+import * as lock from '@/core/lock.ts';
 import { preflight } from '@/features/setup/index.ts';
 import { template } from '@/features/companions/index.ts';
 import * as update from '@/features/updates/command.ts';
@@ -36,7 +36,7 @@ import {
   sizeBytes,
   str,
   which,
-} from '@/utils/util.ts';
+} from '@/core/util.ts';
 
 export const LOCK_HOURS = 6;
 export const PF_EXITING = 0x4;

@@ -1,5 +1,5 @@
 // How far the code is from the target layout (owner decision "One backend"): apps/web, apps/backend, apps/agentctl and
-// apps/local, every backend feature once in apps/backend/src/features, shared helpers in src/utils and one thin entry per
+// apps/local, every backend feature once in apps/backend/src/features, shared code in src/core and one thin entry per
 // deploy target in src/entry. It prints every violation by app and feature and fails only when the total is above the
 // count recorded in scripts/arch-check.count; a later step records 0, and from then any violation fails.
 // Usage: bun scripts/arch-check.ts [root] [--record]   (--record writes the current total as the new count)
@@ -33,8 +33,8 @@ const CLI_APPS = ['agentctl', 'local'];
 const TARGET_APPS = ['web', 'backend', ...CLI_APPS];
 const FOLDERS: Record<string, string[]> = {
   web: ['app', 'features', 'shared'],
-  backend: ['features', 'utils', 'entry'],
-  cli: ['features', 'utils'], // and main.ts
+  backend: ['features', 'core', 'entry'],
+  cli: ['features', 'core'], // and main.ts
 };
 
 // The features each deploy target's entry composes: what its container or program serves, nothing else.

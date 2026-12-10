@@ -1,9 +1,9 @@
 // A held release (rolled back after it came up unhealthy) waits for a newer commit, which the update pulls to see.
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
-import type { Cluster } from '#agentctl/src/utils/config.ts';
-import * as lock from '#agentctl/src/utils/lock.ts';
+import type { Cluster } from '#agentctl/src/core/config.ts';
+import * as lock from '#agentctl/src/core/lock.ts';
 import * as update from '#agentctl/src/features/updates/command.ts';
-import * as util from '#agentctl/src/utils/util.ts';
+import * as util from '#agentctl/src/core/util.ts';
 import { BASE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 class Rerun extends Error {}

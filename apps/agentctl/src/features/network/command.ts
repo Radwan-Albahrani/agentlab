@@ -3,11 +3,11 @@ import { hubUrls } from '@agentlab/platform/cluster';
 import { LABEL } from '@agentlab/core/names';
 import { readFileSync } from 'node:fs';
 import * as apply from '@/features/apply/command.ts';
-import * as config from '@/utils/config.ts';
-import type { Cluster } from '@/utils/config.ts';
+import * as config from '@/core/config.ts';
+import type { Cluster } from '@/core/config.ts';
 import { hostagent } from '@/features/host-agent/index.ts';
-import * as tomledit from '@/utils/tomledit.ts';
-import { editKeeping, Needs, needRoot, say } from '@/utils/util.ts';
+import * as tomledit from '@/core/utils/tomledit.ts';
+import { editKeeping, Needs, needRoot, say } from '@/core/util.ts';
 
 export interface Addresses {
   short_host: string; // '' when there is none

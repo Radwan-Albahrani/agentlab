@@ -32,7 +32,7 @@ test('a tree in the target layout has no violation', () => {
     'apps/backend/src/features/sessions/index.ts': "export { Sessions } from './service.ts';\n",
     'apps/backend/src/features/sessions/service.ts': service('Sessions'),
     'apps/backend/src/features/sessions/repository.ts': service('SessionsRepository'),
-    'apps/backend/src/utils/text.ts': 'export const t = 1;\n',
+    'apps/backend/src/core/utils/text.ts': 'export const t = 1;\n',
     'apps/agentctl/src/main.ts': 'export {};\n',
     'apps/agentctl/src/features/stacks/service.ts': 'export {};\n',
     'apps/local/src/main.ts': 'export {};\n',
@@ -47,7 +47,7 @@ test('an app of the old list, and each file loose in its src, are violations', (
   const r = tree({
     'apps/hub/src/main.ts': 'export {};\n',
     'apps/hub/src/db/x.ts': 'export {};\n',
-    'apps/hub/src/utils/a.ts': 'export {};\n',
+    'apps/hub/src/core/a.ts': 'export {};\n',
     'apps/web/src/main.tsx': 'export {};\n',
     'apps/local/src/build.ts': 'export {};\n',
   });
@@ -77,21 +77,21 @@ test("a feature's service and repository are Effect services, and it has a servi
 
 test('console in backend code is a violation, a comment about it is not', () => {
   const r = tree({
-    'apps/backend/src/utils/a.ts': "// never console.log here\nexport const f = () => console.log('x');\n",
-    'apps/backend/src/utils/b.ts': "export const ok = 'evlog';\n",
-    'apps/agentctl/src/utils/c.ts': "export const f = () => console.log('a cli prints');\n",
+    'apps/backend/src/core/a.ts': "// never console.log here\nexport const f = () => console.log('x');\n",
+    'apps/backend/src/core/b.ts': "export const ok = 'evlog';\n",
+    'apps/agentctl/src/core/c.ts': "export const f = () => console.log('a cli prints');\n",
     'packages/platform/src/log.ts': 'export const g = () => console.error(1);\n',
   });
-  expect(rules(check(r))).toEqual(['console apps/backend/src/utils/a.ts', 'console packages/platform/src/log.ts']);
+  expect(rules(check(r))).toEqual(['console apps/backend/src/core/a.ts', 'console packages/platform/src/log.ts']);
 });
 
 test('code imports through an alias, never a path that climbs out of its folder', () => {
   const r = tree({
     'apps/backend/src/features/sessions/index.ts': 'export {};\n',
     'apps/backend/src/features/sessions/service.ts': service('Sessions'),
-    'apps/backend/src/features/sessions/utils/y.ts': "import './z.ts';\nimport '@/utils/x.ts';\n",
-    'apps/backend/src/features/sessions/utils/z.ts': "import '../../../utils/x.ts';\nexport {};\n",
-    'apps/backend/src/utils/x.ts': 'export {};\n',
+    'apps/backend/src/features/sessions/utils/y.ts': "import './z.ts';\nimport '@/core/x.ts';\n",
+    'apps/backend/src/features/sessions/utils/z.ts': "import '../../../core/x.ts';\nexport {};\n",
+    'apps/backend/src/core/x.ts': 'export {};\n',
     'tests/backend/sessions/unit/a.test.ts':
       "import '../../support/x.ts';\nimport '#tests/backend/support/x.ts';\nmock.module('../../support/y.ts', () => ({}));\n",
     'tests/backend/sessions/unit/b.test.ts': 'const s = "import \'../../support/x.ts\';";\nexport { s };\n',
@@ -164,7 +164,7 @@ test('the report groups by app and feature and ends with the rule totals', () =>
       '  (app): 1',
       '    extra-app: apps/hub: the target apps are web, backend, agentctl, local; its features move into apps/backend',
       '  (src root): 1',
-      '    loose-file: apps/hub/src/main.ts: src holds only features/, utils/, entry/',
+      '    loose-file: apps/hub/src/main.ts: src holds only features/, core/, entry/',
       '  push: 1',
       '    not-effect: apps/hub/src/features/push/service.ts: declares no Context.Service class',
       '',

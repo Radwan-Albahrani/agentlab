@@ -1,6 +1,6 @@
 // The people hub.db's rows are about: a person is added the first time a row of theirs is written.
 import { Context, Effect, Layer } from 'effect';
-import { HubBase } from '@/utils/base.ts';
+import { HubBase } from '@/core/base.ts';
 import { ensurePerson } from './utils/owners.ts';
 
 export interface RowOwnersStore {

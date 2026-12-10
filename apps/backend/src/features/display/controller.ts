@@ -1,7 +1,7 @@
 // The Display page: what the page shows, and the person's choices (an admin's).
 import { asString as str } from '@agentlab/platform/utils/json';
 import { route, type Route } from '@/entry/hub/routes.ts';
-import { answered } from '@/utils/answer.ts';
+import { answered } from '@/core/answer.ts';
 import { displaySettings } from './utils/page.ts';
 
 export const DISPLAY_ROUTES: readonly Route[] = [

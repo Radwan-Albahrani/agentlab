@@ -18,7 +18,7 @@ import { containersOf, knownContainer } from '@/features/stacks/index.ts';
 import { StorageApplier, usageOf } from '@/features/storage/index.ts';
 import type { WatchServices } from './layers.ts';
 import type { Host } from '@/entry/host/context.ts';
-import { whyOf } from '@/utils/errors.ts';
+import { whyOf } from '@/core/errors.ts';
 import { JOB_LOG_TAIL, LOG_TAIL_LINES } from '@/entry/host/settings.ts';
 
 const EMPTY_USAGE: Usage = { at: 0, disks: {}, people: {}, units: {}, pool: null, converts: {}, images: [] };

@@ -19,9 +19,9 @@ import { changes, screensOf, type Told } from '@/features/overview/index.ts';
 import { OPEN_T3, openT3, type Opened } from '@/features/pairing/index.ts';
 import type { Hub } from '@/entry/hub/hub.ts';
 import { Forbidden, NotFound, type Json } from './routes.ts';
-import { Refusal } from '@/utils/answer.ts';
+import { Refusal } from '@/core/answer.ts';
 import { identityOf } from './docket.ts';
-import { isRefused, json, sameOrigin, send, staticFile } from '@/utils/http.ts';
+import { isRefused, json, sameOrigin, send, staticFile } from '@/core/http.ts';
 
 export const EVENTS_EVERY = 2500; // ms between looks for changes on /api/events (screens no changes feed tells)
 const EVENTS_GATHER_MS = 50; // the changes a feed tells within this go to a tab as one notice

@@ -3,8 +3,8 @@ import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:
 import { writeFileSync } from 'node:fs';
 import * as apply from '#agentctl/src/features/apply/command.ts';
 import * as channelops from '#agentctl/src/features/channels/command.ts';
-import * as config from '#agentctl/src/utils/config.ts';
-import * as util from '#agentctl/src/utils/util.ts';
+import * as config from '#agentctl/src/core/config.ts';
+import * as util from '#agentctl/src/core/util.ts';
 import * as wslhost from '#agentctl/src/features/safeguards/utils/wslhost.ts';
 import { BASE, quiet, tempDir } from '#tests/agentctl/support/helpers.ts';
 

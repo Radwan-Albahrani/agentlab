@@ -10,9 +10,9 @@ import { dirname, join } from 'node:path';
 import * as apply from '@/features/apply/command.ts';
 import { channels, deploy } from '@/features/stacks/index.ts';
 import * as companions from '@/features/companions/command.ts';
-import * as config from '@/utils/config.ts';
-import type { Cluster } from '@/utils/config.ts';
-import { Failed, needRoot, Plan, readText, run, say, warn } from '@/utils/util.ts';
+import * as config from '@/core/config.ts';
+import type { Cluster } from '@/core/config.ts';
+import { Failed, needRoot, Plan, readText, run, say, warn } from '@/core/util.ts';
 
 // The person's channels service as the host reaches it (its address on their channels network), or '' when it is down.
 export function serviceBase(cfg: Cluster, who: string): string {

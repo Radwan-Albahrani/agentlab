@@ -9,7 +9,7 @@ import type { T3Client } from '@agentlab/t3';
 import type { Facts, PipelineDeps } from './utils/pipeline.ts';
 import type { ToDocket } from '@/features/agent-link/index.ts';
 import type { Lane } from './utils/owed.ts';
-import { Database, type Db } from '@/utils/database.ts';
+import { Database, type Db } from '@/core/database.ts';
 import { pullState, type PullState } from '@/features/github/index.ts';
 import { ReviewsService } from '@/features/reviews/index.ts';
 import { RunsRepository } from './repository.ts';

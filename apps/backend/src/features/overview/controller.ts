@@ -1,7 +1,7 @@
 // The shell's routes: the menu, Home, the live board, the activity feed and search.
 import { asString as str } from '@agentlab/platform/utils/json';
 import { route, type Route } from '@/entry/hub/routes.ts';
-import { int } from '@/utils/query.ts';
+import { int } from '@/core/utils/query.ts';
 import { activity, nav, now, overview, search } from './utils/screens.ts';
 
 export const OVERVIEW_ROUTES: readonly Route[] = [

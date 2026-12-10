@@ -72,7 +72,7 @@ signature checked with `cli/bun-release-key.asc` from the release. `status.json`
 | File                                  | What                                                                                                                                 |
 | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `src/entry/host.ts`                   | the commands above; `watch` migrates, starts workers, the API and the loops                                                          |
-| `src/utils/`                          | paths and intervals (`settings.ts`), what every part works with (`context.ts`), commands as argument lists, the watcher's JSON files |
+| `src/core/`                           | paths and intervals (`settings.ts`), what every part works with (`context.ts`), commands as argument lists, the watcher's JSON files |
 | `src/api.ts`, `src/loop.ts`           | `contracts/host.ts` and the jobs API on the unix socket (0660, the hub's group); the watcher's loops                                 |
 | `src/layers.ts`                       | the Effect services each process runs on                                                                                             |
 | `src/features/events/`                | the one writer of the activity log (`events.jsonl`); agentctl posts its lines through the API                                        |

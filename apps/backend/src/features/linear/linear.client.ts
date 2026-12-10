@@ -1,7 +1,7 @@
 // What Docket asks of Linear, through @linear/sdk's GraphQL client (one query per need, every field at once). Tests
 // put an in-memory Linear behind the same interface.
 import { LinearClient } from '@linear/sdk';
-import { fromHost } from '@/utils/queue.ts';
+import { fromHost } from '@/core/queue.ts';
 import type { LinearPerson } from '@/features/boards/index.ts';
 import type { Cycle, LinearRef, LinkPr } from '@/features/issues/index.ts';
 import { ISSUE, issueOf, PERSON, personOf, type RawIssue, type RawPerson } from './utils/linear-parse.ts';

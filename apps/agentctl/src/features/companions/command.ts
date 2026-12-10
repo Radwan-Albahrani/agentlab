@@ -4,10 +4,10 @@ import { isCompanionName, RESERVED } from '@agentlab/core/names';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import * as apply from '@/features/apply/command.ts';
-import * as config from '@/utils/config.ts';
-import type { Cluster } from '@/utils/config.ts';
+import * as config from '@/core/config.ts';
+import type { Cluster } from '@/core/config.ts';
 import { deploy, render } from '@/features/stacks/index.ts';
-import { exists, Failed, isDir, Needs, needRoot, Plan, run, say, stamp } from '@/utils/util.ts';
+import { exists, Failed, isDir, Needs, needRoot, Plan, run, say, stamp } from '@/core/util.ts';
 
 export async function create(
   configPath: string,

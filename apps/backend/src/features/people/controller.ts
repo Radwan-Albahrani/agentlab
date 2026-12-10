@@ -4,7 +4,7 @@ import { serve } from '@agentlab/platform/rpc/fastify';
 import { Effect } from 'effect';
 import { useLogger } from 'evlog/effect';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { answeredWith } from '@/utils/answer.ts';
+import { answeredWith } from '@/core/answer.ts';
 import type { PeopleApi } from './service.ts';
 
 const REFUSED = { NotInCluster: 403, BadHandle: 400, HandleTaken: 400 } as const;

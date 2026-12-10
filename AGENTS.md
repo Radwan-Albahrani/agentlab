@@ -6,7 +6,7 @@ The web app has its own notes in `apps/web/AGENTS.md`. How to contribute, the ch
 ## Imports
 
 - Import through an alias, never a path that climbs (`../`). In `apps/<app>/src`, `@/` is that app's `src/`:
-  `@/features/watches/index.ts`, `@/utils/database.ts`, `@/entry/hub.ts`; the same folder or below stays `./x`. Another
+  `@/features/watches/index.ts`, `@/core/database.ts`, `@/entry/hub.ts`; the same folder or below stays `./x`. Another
   feature is reached through its index (`@/features/<f>/index.ts`). In `tests/`, the root `package.json` `imports`:
   `#backend/src/...` (and `#agentctl`, `#local`), `#tests/...`, `#packages/...`, `#scripts/...`; the web tests use
   `@/` for the web app. `scripts/arch-check.ts` fails a `../` import (`relative-import`).

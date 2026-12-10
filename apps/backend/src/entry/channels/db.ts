@@ -1,7 +1,7 @@
 // channels.db opened for the person's channels service: the database the targets share, and what an old channels.db leaves
 // behind (listed before its migration runs, as the log says each).
-import { MIGRATIONS, openDatabase, type Db } from '@/utils/database.ts';
-import { orphansOf } from '@/utils/migrate/channels-orphans.ts';
+import { MIGRATIONS, openDatabase, type Db } from '@/core/database.ts';
+import { orphansOf } from '@/core/migrate/channels-orphans.ts';
 
 // channels.db at `path` ('' : in memory, for tests); `migrations`: tests start from older ones.
 export function openChannels(

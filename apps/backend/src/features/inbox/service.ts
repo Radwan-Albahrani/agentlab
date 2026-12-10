@@ -1,7 +1,7 @@
 // Each person's snoozed Needs-you rows: out of their inbox until then, still waiting (the counts keep them). Only
 // snoozing: nothing here answers a decision.
 import { Context, Effect, Layer } from 'effect';
-import { HubBase } from '@/utils/base.ts';
+import { HubBase } from '@/core/base.ts';
 import { WhichRow } from './errors.ts';
 import { InboxRepository } from './repository.ts';
 

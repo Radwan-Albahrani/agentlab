@@ -6,8 +6,8 @@
 import { caps, gb, poolFolders } from '@agentlab/core/storage';
 import { BUILDER, BUILDER_VOLUME, POOL_LABEL } from '@agentlab/platform/storage/docker';
 import { mkdirSync } from 'node:fs';
-import type { Cluster } from '@/utils/config.ts';
-import { differs, exists, type Plan, run, sizeBytes, writeAtomic } from '@/utils/util.ts';
+import type { Cluster } from '@/core/config.ts';
+import { differs, exists, type Plan, run, sizeBytes, writeAtomic } from '@/core/util.ts';
 
 function inPool(cfg: Cluster, name: 'build-cache' | 'volumes'): string {
   return poolFolders(cfg.data, '').find(([n]) => n === name)?.[2] ?? '';

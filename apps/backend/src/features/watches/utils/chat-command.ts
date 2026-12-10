@@ -7,7 +7,7 @@ import { buttonOf, partsOf } from '@agentlab/platform/auth/approval';
 import { watchBridge, type Notice, type NoticeButton } from '@agentlab/core/watch';
 import type { Action as ChatAction, Button } from '@agentlab/platform/chat';
 import { chat } from '@/features/channels/index.ts';
-import { config, log } from '@/utils/companion-config.ts';
+import { config, log } from '@/core/companion-config.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { buttons } from '@/features/tasks/index.ts';
 import { errorText } from '@agentlab/platform/utils/text';

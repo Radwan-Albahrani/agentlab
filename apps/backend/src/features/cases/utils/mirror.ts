@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { pyDumps } from '@agentlab/platform/utils/json';
 import type { LineData, LineKind, LineRow, LineSide, LineState } from '@agentlab/platform/companion';
 import { chat } from '@/features/channels/index.ts';
-import { config, isOwner, log } from '@/utils/companion-config.ts';
+import { config, isOwner, log } from '@/core/companion-config.ts';
 import {
   ATTACHMENT,
   COPY,

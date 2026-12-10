@@ -1,6 +1,6 @@
 // Live memory, memory-pressure and disk-pressure facts the throttle admits against.
 import { existsSync, readFileSync } from 'node:fs';
-import type { Run } from '@/utils/run.ts';
+import type { Run } from '@/core/run.ts';
 import type { MemoryUse } from './scheduler.ts';
 import { POOL_CGROUP } from './settings.ts';
 

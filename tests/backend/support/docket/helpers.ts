@@ -14,7 +14,7 @@ import {
   type PersonWho,
   type PipelineSettings,
 } from '#backend/src/features/boards/index.ts';
-import type { Db } from '#backend/src/utils/database.ts';
+import type { Db } from '#backend/src/core/database.ts';
 import { clusterOf, contextFor, RecordedJobs } from './memory.ts';
 
 export const SARA = 'sara@example.com';

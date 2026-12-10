@@ -3,7 +3,7 @@
 import { wide } from '@agentlab/platform/log/wide';
 import { Context, Effect, Layer } from 'effect';
 import { HostContext } from '@/entry/host/context.ts';
-import { failing, type CheckFailed } from '@/utils/errors.ts';
+import { failing, type CheckFailed } from '@/core/errors.ts';
 import { check, measureBudget, scan, startScan, type StorageState } from './utils/storage.ts';
 
 export class StorageApplier extends Context.Service<

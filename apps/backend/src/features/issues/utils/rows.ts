@@ -3,8 +3,8 @@
 // link is. Everything else reads and writes these shapes.
 import type { Actor } from '@agentlab/core/docket-model';
 import { and, eq, inArray, notInArray, sql, type SQL } from 'drizzle-orm';
-import type { Writer } from '@/utils/database.ts';
-import { newId } from '@/utils/ids.ts';
+import type { Writer } from '@/core/database.ts';
+import { newId } from '@/core/utils/ids.ts';
 import { labelIds, labels } from '@/features/boards/index.ts';
 import {
   cycles,

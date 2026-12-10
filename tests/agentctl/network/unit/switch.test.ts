@@ -3,8 +3,8 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import * as cloudflare from '#agentctl/src/features/network/utils/cloudflare.ts';
-import * as config from '#agentctl/src/utils/config.ts';
-import { Needs, Plan } from '#agentctl/src/utils/util.ts';
+import * as config from '#agentctl/src/core/config.ts';
+import { Needs, Plan } from '#agentctl/src/core/util.ts';
 import { FakeCloudflare } from '#tests/agentctl/support/fake-cloudflare.ts';
 import { BASE, quiet, tempDir } from '#tests/agentctl/support/helpers.ts';
 

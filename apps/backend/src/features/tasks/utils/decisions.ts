@@ -17,7 +17,7 @@ import { say } from '@agentlab/platform/chat/when';
 import type { DecisionRow } from '@agentlab/platform/companion';
 import { pyStr as str } from '@agentlab/platform/utils/json';
 import { errorText } from '@agentlab/platform/utils/text';
-import { useService } from '@/utils/companion-runtime.ts';
+import { useService } from '@/core/companion-runtime.ts';
 import { chat } from '@/features/channels/index.ts';
 import { ASK, DECISION, DRAFT } from '@/features/tasks/machine.ts';
 import { TasksService } from '@/features/tasks/service.ts';

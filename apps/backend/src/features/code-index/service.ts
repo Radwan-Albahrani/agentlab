@@ -3,7 +3,7 @@ import { set, withLogger } from 'evlog/effect';
 import { Context, Effect, Layer } from 'effect';
 import type { CodeIndexHealth } from '@agentlab/core/accounts';
 import { AgentCtx } from '@/entry/accounts/ctx.ts';
-import { IndexQueue } from '@/utils/queue.ts';
+import { IndexQueue } from '@/core/queue.ts';
 import { follow, on, turn } from './utils/codeindex.ts';
 import { health, status, type Status } from './utils/job.ts';
 

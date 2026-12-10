@@ -7,7 +7,7 @@ import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FROM_FILE, SettingsRepository, SettingsService } from '#backend/src/features/companions/index.ts';
-import { Database } from '#backend/src/utils/database.ts';
+import { Database } from '#backend/src/core/database.ts';
 import { REPO } from '#tests/support/repo.ts';
 
 interface Table {

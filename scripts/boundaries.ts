@@ -80,8 +80,8 @@ const ONLY_IN: OnlyIn[] = [
       'packages/platform/src/changes/**',
       'packages/platform/src/db/**',
       'apps/agentctl/src/features/backups/utils/sqlite.ts', // the backups' consistent copies of live databases
-      'apps/backend/src/utils/database.ts', // the one Database service every target opens its database through
-      'apps/backend/src/utils/migrate/**', // the first-start migrations read the old databases they carry over
+      'apps/backend/src/core/database.ts', // the one Database service every target opens its database through
+      'apps/backend/src/core/migrate/**', // the first-start migrations read the old databases they carry over
       'apps/backend/src/features/*/repository.ts', // a feature's repository owns its database's queries
       'apps/backend/src/features/*/utils/*-db.ts', // and the helpers that open and upgrade a database it does not own
     ],

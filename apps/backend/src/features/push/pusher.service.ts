@@ -5,7 +5,7 @@
 // nothing yet.
 import { wide } from '@agentlab/platform/log/wide';
 import { Context, Effect, Layer } from 'effect';
-import { whyOf } from '@/utils/errors.ts';
+import { whyOf } from '@/core/errors.ts';
 import { PushFailed } from './errors.ts';
 import type { PushBackground } from './jobs.ts';
 import { PushService } from './service.ts';

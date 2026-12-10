@@ -1,8 +1,8 @@
 // A board as the service works with it, read from and written to its columns and child tables: the only place that
 // knows how a board's pipeline and Linear settings are stored.
 import { and, eq, sql, type SQL } from 'drizzle-orm';
-import type { Writer } from '@/utils/database.ts';
-import { newId } from '@/utils/ids.ts';
+import type { Writer } from '@/core/database.ts';
+import { newId } from '@/core/utils/ids.ts';
 import { boardPipeline, boards, labels, type LinearSettings, type PipelineSettings } from '@/features/boards/schema.ts';
 import type { BoardColumns, BoardRow } from '@/features/boards/types.ts';
 import { saveSettings, settingsOfBoards } from './linear.ts';

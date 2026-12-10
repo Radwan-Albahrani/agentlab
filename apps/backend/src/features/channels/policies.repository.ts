@@ -2,7 +2,7 @@
 import { and, eq } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
 import type { Policy } from '@agentlab/core/channels';
-import { Database } from '@/utils/database.ts';
+import { Database } from '@/core/database.ts';
 import { policies, policyAccess } from './schema.ts';
 import { loadPolicy } from './utils/rows.ts';
 

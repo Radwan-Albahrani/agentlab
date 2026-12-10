@@ -31,11 +31,11 @@ import { convertWords } from '@agentlab/core/convert-rules';
 import { host } from '@agentlab/core/host';
 import { replaceFile } from '@agentlab/platform/files/safe';
 import { refused } from '@/features/agents/index.ts';
-import { DEFAULT_PATH, hostSocket, type Cluster } from '@/utils/config.ts';
+import { DEFAULT_PATH, hostSocket, type Cluster } from '@/core/config.ts';
 import { deploy } from '@/features/stacks/index.ts';
 import * as disks from './disks.ts';
-import { close, openLock, record, tryExclusive } from '@/utils/lock.ts';
-import { IllegalStateError, machine, moveTo } from '@/utils/machine.ts';
+import { close, openLock, record, tryExclusive } from '@/core/lock.ts';
+import { IllegalStateError, machine, moveTo } from '@/core/utils/machine.ts';
 import {
   CHECKOUT,
   clock,
@@ -53,7 +53,7 @@ import {
   which,
   writeJson,
   type Sleep,
-} from '@/utils/util.ts';
+} from '@/core/util.ts';
 
 export type State = 'starting' | 'copying' | 'waiting' | 'switching' | 'paused' | 'blocked' | 'done';
 export const CONVERT = machine<State>('conversion', {

@@ -6,8 +6,8 @@ import { agents, companions } from '@agentlab/platform/cluster';
 import { fixedOwner } from '@/features/agents/index.ts';
 import type { Ctx } from '@/features/display/index.ts';
 import type { Hub } from '@/entry/hub/hub.ts';
-import { Refusal } from '@/utils/answer.ts';
-import { text as str } from '@/utils/shapes.ts';
+import { Refusal } from '@/core/answer.ts';
+import { text as str } from '@/core/utils/shapes.ts';
 
 type Json = Record<string, unknown>;
 

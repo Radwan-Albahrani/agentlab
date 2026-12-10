@@ -10,8 +10,8 @@ import { du } from '@agentlab/platform/storage/measure';
 import { chmodSync, copyFileSync, cpSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { channels, deploy, queues, render } from '@/features/stacks/index.ts';
-import * as config from '@/utils/config.ts';
-import type { Cluster } from '@/utils/config.ts';
+import * as config from '@/core/config.ts';
+import type { Cluster } from '@/core/config.ts';
 import {
   AGENT_UID,
   errorText,
@@ -26,7 +26,7 @@ import {
   say,
   TimeoutExpired,
   warn,
-} from '@/utils/util.ts';
+} from '@/core/util.ts';
 
 export const DB_SUFFIXES = ['.sqlite', '.sqlite3', '.db'];
 export const BUSY_S = 30; // how long a locked database may hold up its copy before it's reported as failed

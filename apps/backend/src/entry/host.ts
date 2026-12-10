@@ -30,9 +30,9 @@ import {
 import { StorageApplier } from '@/features/storage/index.ts';
 import { ThrottleService } from '@/features/throttle/index.ts';
 import { hostRuntime, watchRuntime } from '@/entry/host/layers.ts';
-import { migrate } from '@/utils/migrate/host.ts';
+import { migrate } from '@/core/migrate/host.ts';
 import type { Enqueue, Host } from './host/context.ts';
-import { run } from '@/utils/run.ts';
+import { run } from '@/core/run.ts';
 import {
   AGENTCTL,
   CLUSTER_PATH,
@@ -43,7 +43,7 @@ import {
   QUEUE_SOCKET,
   SECRETS_MAP,
 } from './host/settings.ts';
-import { WatchFolder } from '@/utils/watch-folder.ts';
+import { WatchFolder } from '@/core/watch-folder.ts';
 import { join } from 'node:path';
 import { errorText } from '@agentlab/platform/utils/text';
 

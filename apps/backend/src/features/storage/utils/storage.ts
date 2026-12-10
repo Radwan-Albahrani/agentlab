@@ -7,7 +7,7 @@ import type { Usage, Use } from '@agentlab/core/host';
 import { BLOCK_AT, Budget, type Disk, gb, type Level, levelOf, refusal, STALE_S, worst } from '@agentlab/core/storage';
 import { measure, placesOf } from '@agentlab/platform/storage/measure';
 import { agentsOf, type Host } from '@/entry/host/context.ts';
-import { unitActive } from '@/utils/run.ts';
+import { unitActive } from '@/core/run.ts';
 import {
   ALERT_LEVELS,
   BUDGET_EVERY_S,
@@ -19,7 +19,7 @@ import {
   SCAN_EVERY_S,
   SCAN_MIN_BYTES,
 } from '@/entry/host/settings.ts';
-import { now, type WatchFolder } from '@/utils/watch-folder.ts';
+import { now, type WatchFolder } from '@/core/watch-folder.ts';
 import { isBtrfs, walk } from './stored.ts';
 
 export const SCAN_UNIT = 'agentlab-watch-scan';

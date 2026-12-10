@@ -7,7 +7,7 @@ import * as agentreload from '#agentctl/src/features/updates/utils/agentreload.t
 import * as commands from '#agentctl/src/features/stacks/utils/commands.ts';
 import * as layout from '#agentctl/src/features/stacks/utils/layout.ts';
 import * as release from '#agentctl/src/features/stacks/utils/release.ts';
-import { Failed } from '#agentctl/src/utils/util.ts';
+import { Failed } from '#agentctl/src/core/util.ts';
 import { tempDir } from '#tests/agentctl/support/helpers.ts';
 
 let dir = '';

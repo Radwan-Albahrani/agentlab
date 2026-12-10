@@ -3,13 +3,13 @@
 import { existsSync, rmSync } from 'node:fs';
 import { basename } from 'node:path';
 import { Effect } from 'effect';
-import { forgetConfig, loadConfig, newToken, paired, saveConfig } from '@/utils/config.ts';
-import { configDir, logFile, system } from '@/utils/paths.ts';
-import { failed, say } from '@/utils/say.ts';
+import { forgetConfig, loadConfig, newToken, paired, saveConfig } from '@/core/config.ts';
+import { configDir, logFile, system } from '@/core/utils/paths.ts';
+import { failed, say } from '@/core/say.ts';
 import { connectorAddress, forget, report } from '@/features/hub/index.ts';
 import { selfCommand, Service } from '@/features/service/index.ts';
 import { startBackground } from '@/features/setup/index.ts';
-import { current, lastLines } from '@/utils/running.ts';
+import { current, lastLines } from '@/core/running.ts';
 import { errorText } from '@agentlab/platform/utils/text';
 
 const NOT_SET_UP = 'Not set up yet: run the command from the hub’s “Connect your computer” sheet.';

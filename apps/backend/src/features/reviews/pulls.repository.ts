@@ -2,7 +2,7 @@
 // same table through companions/utils/companion-db.ts, on its own read-only connection.)
 import type { PullRow } from '@agentlab/platform/companion';
 import { Context, Effect, Layer } from 'effect';
-import { Database } from '@/utils/database.ts';
+import { Database } from '@/core/database.ts';
 import { pulls } from './schema.ts';
 import { pullInsert } from './utils/pull-columns.ts';
 

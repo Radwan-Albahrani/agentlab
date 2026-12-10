@@ -1,8 +1,8 @@
 // The hub's side: what the Storage page asks of the host (the controller names each one as a wide event). The host's
 // side, measuring and alerting, is applier.service.ts.
 import { Context, Effect, Layer } from 'effect';
-import { refusing, type Refusal } from '@/utils/answer.ts';
-import type { Host } from '@/utils/host-client.ts';
+import { refusing, type Refusal } from '@/core/answer.ts';
+import type { Host } from '@/core/host-client.ts';
 import { cleanNow, diskImage, rescan, retryConvert, type DiskAction } from './utils/actions.ts';
 
 type Said = Effect.Effect<string, Refusal>; // the toast text

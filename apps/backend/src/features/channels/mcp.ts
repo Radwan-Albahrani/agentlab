@@ -9,7 +9,7 @@ import { ADAPTERS, isChatApp } from '@agentlab/core/chat-apps';
 import { triggerProblem } from '@agentlab/core/channels';
 import { newRequestId, Result, RESULTS_DIR, writeRequest, type ChannelRequest } from '@agentlab/platform/requests';
 import type { CallToolResult, JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
-import { SessionTransport, type Message } from '@/utils/mcp-transport.ts';
+import { SessionTransport, type Message } from '@/core/mcp-transport.ts';
 import {
   accountOf,
   ANSWER_MS,

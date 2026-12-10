@@ -1,7 +1,7 @@
 // runs.db's handovers rows: reads and writes only.
 import { and, desc, eq, gte, inArray, isNull, or } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
-import { Database } from '@/utils/database.ts';
+import { Database } from '@/core/database.ts';
 import type { HandoverState } from './handover.machine.ts';
 import { handovers, type Handover, type NewHandover } from './schema.ts';
 

@@ -390,7 +390,7 @@ imports); what several share is in `tests/backend/support/companion`. The suites
 `tests/backend/companions/integration/app/{.telegram,.whatsapp,.discord,.apps,.remote}`: `suites.test.ts` beside them runs each in
 a `bun test --isolate` of its own with its `COMPANION_TEST_APPS`. `tests/backend/support/companion/fixtures/python/` holds what
 the Python companion's own code left (its companion.db, an untaken `send.json`, an untaken ask);
-`tests/backend/utils/unit/migrate/companion-first-start.test.ts` starts on it.
+`tests/backend/core/unit/migrate/companion-first-start.test.ts` starts on it.
 
 In the agentlab repo the base image is `apps/backend/docker/companion.Dockerfile`, built from the release's
 `dist/companion-template` (`agentctl images build companion`).

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { diskOf, summarize } from '@agentlab/core/storage';
 import { addT3 } from '#tests/backend/support/hub/t3db.ts';
-import { agentState, containerNames, domainOf } from '#backend/src/utils/stacks.ts';
+import { agentState, containerNames, domainOf } from '#backend/src/core/utils/stacks.ts';
 import { displaySettings } from '#backend/src/features/display/index.ts';
 import { agent, agents, links, requestHost } from '#backend/src/features/agents/index.ts';
 import { notifications } from '#backend/src/features/push/index.ts';

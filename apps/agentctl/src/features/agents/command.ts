@@ -2,12 +2,12 @@
 import { readFileSync, statSync } from 'node:fs';
 import * as apply from '@/features/apply/command.ts';
 import { cloudflare } from '@/features/network/index.ts';
-import * as config from '@/utils/config.ts';
-import type { AgentCfg, Cluster } from '@/utils/config.ts';
+import * as config from '@/core/config.ts';
+import type { AgentCfg, Cluster } from '@/core/config.ts';
 import { deploy, render } from '@/features/stacks/index.ts';
 import { diskimages, disks } from '@/features/storage/index.ts';
-import * as tomledit from '@/utils/tomledit.ts';
-import { editKeeping, exists, Failed, isDir, Needs, needRoot, Plan, say, warn } from '@/utils/util.ts';
+import * as tomledit from '@/core/utils/tomledit.ts';
+import { editKeeping, exists, Failed, isDir, Needs, needRoot, Plan, say, warn } from '@/core/util.ts';
 
 export interface AgentRow {
   id: string;

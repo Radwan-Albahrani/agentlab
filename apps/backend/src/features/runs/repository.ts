@@ -1,7 +1,7 @@
 // runs.db's runs and effects rows: reads and writes only.
 import { and, asc, desc, eq, inArray, ne, notInArray, or, sql } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
-import { Database } from '@/utils/database.ts';
+import { Database } from '@/core/database.ts';
 import type { Lane } from './utils/owed.ts';
 import { OVER_STAGES } from './utils/over.ts';
 import { effects, runs } from './schema.ts';

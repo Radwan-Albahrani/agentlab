@@ -16,13 +16,13 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { accounts } from '@agentlab/core/accounts';
-import * as config from '#agentctl/src/utils/config.ts';
+import * as config from '#agentctl/src/core/config.ts';
 import { Checks } from '#agentctl/src/features/stacks/utils/health.ts';
 import * as hostagent from '#agentctl/src/features/host-agent/utils/hostagent.ts';
 import { codeIndexVersion, versions } from '#agentctl/src/features/stacks/utils/pins.ts';
 import * as render from '#agentctl/src/features/stacks/utils/render.ts';
-import * as util from '#agentctl/src/utils/util.ts';
-import { OUT, Plan, REPO, writeIfChanged } from '#agentctl/src/utils/util.ts';
+import * as util from '#agentctl/src/core/util.ts';
+import { OUT, Plan, REPO, writeIfChanged } from '#agentctl/src/core/util.ts';
 import { BASE, ONE, problems, quiet, resolve, type Sections, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 // its code index's cache in a throwaway folder, never /var/cache; codebase-memory-mcp takes it

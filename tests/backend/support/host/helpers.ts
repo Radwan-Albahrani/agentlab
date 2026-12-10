@@ -10,8 +10,8 @@ import type { Job } from 'bullmq';
 import { eventSink } from '#backend/src/features/events/index.ts';
 import type { Enqueue, Host, JobRef } from '#backend/src/entry/host/context.ts';
 import { pathsOf } from '#backend/src/entry/host/settings.ts';
-import type { Ran, Run, RunOptions } from '#backend/src/utils/run.ts';
-import { WatchFolder } from '#backend/src/utils/watch-folder.ts';
+import type { Ran, Run, RunOptions } from '#backend/src/core/run.ts';
+import { WatchFolder } from '#backend/src/core/watch-folder.ts';
 
 export const FIXTURES = join(import.meta.dir, 'fixtures');
 export const me = process.getuid?.() ?? 0;

@@ -22,10 +22,10 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import { withAgentFolder } from '@/features/agents/index.ts';
-import type { Cluster, CompanionCfg } from '@/utils/config.ts';
+import type { Cluster, CompanionCfg } from '@/core/config.ts';
 import { deploy, memberDirs, render } from '@/features/stacks/index.ts';
 import { importGraph } from '@agentlab/platform/imports';
-import { hashTree } from '@/utils/treehash.ts';
+import { hashTree } from '@/core/treehash.ts';
 import {
   clock,
   exists,
@@ -44,7 +44,7 @@ import {
   writeJson,
   type Json,
   type Plan,
-} from '@/utils/util.ts';
+} from '@/core/util.ts';
 
 export type Outcome = 'up-to-date' | 'merged' | 'conflict' | 'skipped' | 'reverted' | 'would-update';
 

@@ -3,7 +3,7 @@
 import { asString as str } from '@agentlab/platform/utils/json';
 import { Effect } from 'effect';
 import { route, type Route } from '@/entry/hub/routes.ts';
-import { answered } from '@/utils/answer.ts';
+import { answered } from '@/core/answer.ts';
 import { JobsService } from './service.ts';
 
 const jobs = Effect.runSync(Effect.service(JobsService).pipe(Effect.provide(JobsService.layer)));

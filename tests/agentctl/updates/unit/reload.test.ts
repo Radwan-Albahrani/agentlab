@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import * as deploy from '#agentctl/src/features/stacks/utils/deploy.ts';
 import { parseStatus } from '#agentctl/src/features/updates/utils/agentreload.ts';
 import * as reload from '#agentctl/src/features/updates/utils/reload.ts';
-import * as util from '#agentctl/src/utils/util.ts';
-import { Failed, Plan, REPO } from '#agentctl/src/utils/util.ts';
+import * as util from '#agentctl/src/core/util.ts';
+import { Failed, Plan, REPO } from '#agentctl/src/core/util.ts';
 import { importedFiles } from '@agentlab/platform/imports';
 import { BASE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 

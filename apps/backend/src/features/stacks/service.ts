@@ -1,7 +1,7 @@
 // The hub's side: the stacks agentctl rendered, read-only (a stack's compose file is changed in cluster.toml, then
 // deployed). The host's side, the containers it sees and the network fixes, is applier.service.ts.
 import { Context, Effect, Layer } from 'effect';
-import { Refusal } from '@/utils/answer.ts';
+import { Refusal } from '@/core/answer.ts';
 import { StacksRepository } from './repository.ts';
 import type { Stack } from './utils/rendered.ts';
 
