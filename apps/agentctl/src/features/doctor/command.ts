@@ -5,10 +5,10 @@ import * as config from '@/core/config.ts';
 import type { Cluster } from '@/core/config.ts';
 import { Util, type UtilApi } from '@/core/util.ts';
 import { ApplyCommand } from '@/features/apply/command.ts';
-import { codeindex } from '@/features/code-index/index.ts';
-import { hostagent } from '@/features/host-agent/index.ts';
+import { CodeIndexService, type CodeIndex } from '@/features/code-index/index.ts';
+import { HostAgentChecksService, type HostAgentChecks } from '@/features/host-agent/index.ts';
 import { Checks, render, StacksDeployService, StacksHealthService, type Check } from '@/features/stacks/index.ts';
-import { poolfolders } from '@/features/storage/index.ts';
+import { StoragePoolfoldersService, type StoragePoolfolders } from '@/features/storage/index.ts';
 import { UpdatesCommand } from '@/features/updates/command.ts';
 import { DoctorHostService, type DoctorHost } from './host.service.ts';
 import { DoctorNetworkService, type DoctorNetwork } from './network.service.ts';
@@ -16,7 +16,7 @@ import { DoctorProbeService, type DoctorProbe } from './probe.service.ts';
 import { DoctorSafeguardsService, type DoctorSafeguards } from './safeguards.service.ts';
 import { DoctorStacksService, type DoctorStacks } from './stacks.service.ts';
 import { DoctorStorageService, type DoctorStorage } from './storage.service.ts';
-import { crashing, type Fails } from '@/core/utils/calling.ts';
+import type { Fails } from '@/core/utils/calling.ts';
 import { UNITS } from './utils/constants.ts';
 import { updateFacts } from './utils/updates.ts';
 
@@ -49,6 +49,9 @@ export class DoctorCommand extends Context.Service<DoctorCommand, DoctorRun>()('
     health: Health,
     apply: Apply,
     updates: Updates,
+    hostAgent: HostAgentChecks,
+    pool: StoragePoolfolders,
+    codeIndex: CodeIndex,
   ): DoctorRun {
     // The running gate's group id, or null when no gate runs.
     const gateGid = (cfg: Cluster): Effect.Effect<number | null, Fails> =>
@@ -157,22 +160,15 @@ export class DoctorCommand extends Context.Service<DoctorCommand, DoctorRun>()('
         yield* host.android(cfg, c);
         yield* storage.volumes(cfg, c);
         yield* network.access(cfg, c);
-        yield* Effect.sync(() => {
-          hostagent.checks(cfg, c);
-        });
-        yield* Effect.sync(() => {
-          poolfolders.checks(cfg, c);
-        });
-        yield* crashing(() => codeindex.checks(cfg, c, up));
+        yield* hostAgent.checks(cfg, c);
+        yield* pool.checks(cfg, c);
+        yield* codeIndex.checks(cfg, c, up);
         yield* stacks.coolifyCheck(cfg, c);
         return c.items;
       });
 
     return { runAll, cluster, gateKeys, updates: updatesCheck };
   }
-
-  // the updates command for the facade in index.ts, which may not import another feature's command
-  static updatesLayer = UpdatesCommand.layer;
 
   static layer: Layer.Layer<
     DoctorCommand,
@@ -188,6 +184,9 @@ export class DoctorCommand extends Context.Service<DoctorCommand, DoctorRun>()('
     | StacksHealthService
     | ApplyCommand
     | UpdatesCommand
+    | HostAgentChecksService
+    | StoragePoolfoldersService
+    | CodeIndexService
   > = Layer.effect(
     DoctorCommand,
     Effect.gen(function* made() {
@@ -204,6 +203,9 @@ export class DoctorCommand extends Context.Service<DoctorCommand, DoctorRun>()('
           yield* StacksHealthService,
           yield* ApplyCommand,
           yield* UpdatesCommand,
+          yield* HostAgentChecksService,
+          yield* StoragePoolfoldersService,
+          yield* CodeIndexService,
         ),
       );
     }),

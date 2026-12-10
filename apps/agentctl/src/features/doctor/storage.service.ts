@@ -6,9 +6,17 @@ import { Context, Effect, Layer } from 'effect';
 import { readdirSync, statSync } from 'node:fs';
 import type { Cluster } from '@/core/config.ts';
 import { sizeBytes, Util, type UtilApi } from '@/core/util.ts';
-import { backup } from '@/features/backups/index.ts';
+import { backup, BackupsSetsService, type BackupsSets } from '@/features/backups/index.ts';
 import type { Checks } from '@/features/stacks/index.ts';
-import { convert, diskimages, disks } from '@/features/storage/index.ts';
+import {
+  diskimages,
+  StorageConvertService,
+  StorageDiskimagesService,
+  StorageDisksService,
+  type StorageConvert,
+  type StorageDiskimages,
+  type StorageDisks,
+} from '@/features/storage/index.ts';
 import { DoctorProbeService, type DoctorProbe } from './probe.service.ts';
 import type { Fails } from '@/core/utils/calling.ts';
 import { FREE_SPACE } from './utils/constants.ts';
@@ -16,7 +24,7 @@ import { budgetFix, daysOld, failing, listedParts, newestDay } from './utils/sto
 
 export interface DoctorStorage {
   // the shared folder or each disk: mounted, sized as promised, not left over, being converted
-  readonly storage: (cfg: Cluster, c: Checks) => Effect.Effect<void>;
+  readonly storage: (cfg: Cluster, c: Checks) => Effect.Effect<void, Fails>;
   // every filesystem holding Docker's data, containerd's or agentlab's has room: a warning from 80% used, a failure from
   // 95% (writes start failing)
   readonly room: (cfg: Cluster, c: Checks) => Effect.Effect<void, Fails>;
@@ -32,7 +40,14 @@ export interface DoctorStorage {
 export class DoctorStorageService extends Context.Service<DoctorStorageService, DoctorStorage>()(
   'agentlab/doctor/DoctorStorageService',
 ) {
-  static make(util: UtilApi, probe: DoctorProbe): DoctorStorage {
+  static make(
+    util: UtilApi,
+    probe: DoctorProbe,
+    disks: StorageDisks,
+    images: StorageDiskimages,
+    convert: StorageConvert,
+    sets: BackupsSets,
+  ): DoctorStorage {
     const allocated = (path: string): number => {
       try {
         return statSync(path).blocks * 512;
@@ -41,12 +56,12 @@ export class DoctorStorageService extends Context.Service<DoctorStorageService, 
       }
     };
 
-    const storage = (cfg: Cluster, c: Checks): Effect.Effect<void> =>
+    const storage = (cfg: Cluster, c: Checks): Effect.Effect<void, Fails> =>
       Effect.gen(function* storing() {
         const where = (yield* util.isDir(cfg.data)) ? cfg.data : '/';
-        const fs = yield* Effect.sync(() => disks.usage(where));
+        const fs = yield* disks.usage(where);
         if (!fs) return;
-        const units = yield* Effect.sync(() => disks.units(cfg));
+        const units = yield* disks.units(cfg);
         if (!units.length) {
           c.add(
             'storage',
@@ -66,11 +81,11 @@ export class DoctorStorageService extends Context.Service<DoctorStorageService, 
           'lower [storage] pool_size / person_size, or free space on the host',
           'warning',
         );
-        const images = new Map((yield* Effect.sync(() => diskimages.listing(cfg))).map((i) => [i.path, i]));
-        const [stored] = yield* Effect.sync(() => disks.stored(cfg));
+        const listed = new Map((yield* images.listing(cfg)).map((i) => [i.path, i]));
+        const [stored] = yield* disks.stored(cfg);
         for (const u of units) {
-          const i = images.get(u.image); // sparse: `ls` shows what it can hold, not what it takes
-          const use = (yield* util.isMount(u.mount)) ? yield* Effect.sync(() => disks.usage(u.mount)) : null;
+          const i = listed.get(u.image); // sparse: `ls` shows what it can hold, not what it takes
+          const use = (yield* util.isMount(u.mount)) ? yield* disks.usage(u.mount) : null;
           let mine = 0;
           for (const [a, b] of stored) if (u.stacks.includes(`agentlab-agent-${a}`)) mine += b;
           c.add(
@@ -94,7 +109,7 @@ export class DoctorStorageService extends Context.Service<DoctorStorageService, 
               'warning',
             );
         }
-        for (const i of yield* Effect.sync(() => diskimages.orphans(cfg))) {
+        for (const i of yield* images.orphans(cfg)) {
           c.add(
             `storage-unused-${i.person}`,
             false,
@@ -103,7 +118,7 @@ export class DoctorStorageService extends Context.Service<DoctorStorageService, 
             'warning',
           );
         }
-        for (const [disk, [moving, text]] of yield* Effect.sync(() => convert.lines(cfg))) {
+        for (const [disk, [moving, text]] of yield* convert.lines(cfg)) {
           const fix = text.includes('Waiting for') ? 'sudo agentctl update' : 'sudo agentctl apply';
           c.add(`convert-${disk}`, moving, `${disk} disk: ${text}`, fix, 'warning');
         }
@@ -191,7 +206,7 @@ export class DoctorStorageService extends Context.Service<DoctorStorageService, 
           );
           return;
         }
-        const folder = yield* Effect.sync(() => backup.root(cfg));
+        const folder = backup.root(cfg);
         const newest = newestDay((yield* util.isDir(folder)) ? readdirSync(folder) : []);
         c.add(
           'backups',
@@ -201,18 +216,18 @@ export class DoctorStorageService extends Context.Service<DoctorStorageService, 
           'warning',
         );
         if (!(yield* util.isRoot)) return; // the sets are root's alone
-        const sets = yield* Effect.sync(() => backup.setSizes(cfg));
-        const cap = yield* Effect.sync(() => backup.backupsCap(cfg));
+        const sizes = yield* sets.setSizes(cfg);
+        const cap = backup.backupsCap(cfg);
         const used = yield* Effect.sync(() => du(folder)); // the whole folder: anything else kept there counts too
-        const tooBig = backup.newestTooBig({ newest: sets.at(-1)?.[1] ?? 0, cap });
+        const tooBig = backup.newestTooBig({ newest: sizes.at(-1)?.[1] ?? 0, cap });
         c.add(
           'backups-size',
           used <= cap,
           tooBig ||
-            `backups take ${gb(used)} of their ${gb(cap)} cap (${sets.length} ${sets.length === 1 ? 'set' : 'sets'})`,
+            `backups take ${gb(used)} of their ${gb(cap)} cap (${sizes.length} ${sizes.length === 1 ? 'set' : 'sets'})`,
           tooBig
             ? 'raise [storage] budget'
-            : sets.length > 1
+            : sizes.length > 1
               ? 'the next backup run removes the oldest sets until they fit'
               : `move what else is in ${folder} elsewhere: only the nightly sets are rotated`,
           'warning',
@@ -222,10 +237,28 @@ export class DoctorStorageService extends Context.Service<DoctorStorageService, 
     return { storage, room, budget, volumes, backups };
   }
 
-  static layer: Layer.Layer<DoctorStorageService, never, Util | DoctorProbeService> = Layer.effect(
+  static layer: Layer.Layer<
+    DoctorStorageService,
+    never,
+    | Util
+    | DoctorProbeService
+    | StorageDisksService
+    | StorageDiskimagesService
+    | StorageConvertService
+    | BackupsSetsService
+  > = Layer.effect(
     DoctorStorageService,
     Effect.gen(function* made() {
-      return DoctorStorageService.of(DoctorStorageService.make(yield* Util, yield* DoctorProbeService));
+      return DoctorStorageService.of(
+        DoctorStorageService.make(
+          yield* Util,
+          yield* DoctorProbeService,
+          yield* StorageDisksService,
+          yield* StorageDiskimagesService,
+          yield* StorageConvertService,
+          yield* BackupsSetsService,
+        ),
+      );
     }),
   );
 }

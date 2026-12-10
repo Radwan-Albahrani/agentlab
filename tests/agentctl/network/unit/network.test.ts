@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:
 import { Effect } from 'effect';
 import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { HTTPS as HTTPS_MACHINE, httpsState, type HttpsState } from '#agentctl/src/features/network/machine.ts';
-import { cloudflare } from '#agentctl/src/features/network/index.ts';
+import { ApiError, cloudflare, HttpsNotReady } from '#agentctl/src/features/network/index.ts';
 import { idpStatePath } from '#agentctl/src/features/network/utils/names.ts';
 import { REAUTH } from '#agentctl/src/features/network/utils/reauth.ts';
 import type { Fact } from '#agentctl/src/features/network/utils/types.ts';
@@ -18,15 +18,16 @@ import type { Answers } from '#agentctl/src/features/setup/utils/setup.ts';
 import { tomlText } from '#agentctl/src/features/setup/utils/toml.ts';
 import * as util from '#agentctl/src/core/util.ts';
 import { OUT, Plan } from '#agentctl/src/core/util.ts';
-import { edge } from '#agentctl/src/core/utils/edge.ts';
 import { apply, applying } from '#tests/agentctl/support/apply.ts';
-import { doctorWith } from '#tests/agentctl/support/doctor.ts';
+import { doctorWith } from '#tests/agentctl/support/doctor-with.ts';
 import { FakeCloudflare } from '#tests/agentctl/support/fake-cloudflare.ts';
 import { at, BASE, problems, PUBLIC, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
-import { networkWith, run, type Network } from '#tests/agentctl/support/network.ts';
+import { networkWith, type Network } from '#tests/agentctl/support/network.ts';
 
 type Json = Record<string, unknown>;
+
+const run = Effect.runPromise;
 
 let tmp: string;
 let done: () => void;
@@ -69,7 +70,7 @@ async function failure(fn: () => Promise<unknown>): Promise<string> {
   try {
     await fn();
   } catch (error) {
-    if (error instanceof util.Failed) return error.message;
+    if (error instanceof util.Failed || error instanceof ApiError) return error.message;
     throw error;
   }
   throw new Error('it did not fail');
@@ -278,7 +279,7 @@ describe('PrivateNetwork', () => {
     ]);
     const changes = OUT.changes.map((c) => c.change).join('\n');
     expect(changes).toContain('every Google sign-in on enrolled devices goes through WARP');
-    expect(edge.sync(net.client.addedIdps(config.load(configPath)))).toEqual({
+    expect(Effect.runSync(net.client.addedIdps(config.load(configPath)))).toEqual({
       '/accounts/acc/devices/policy/include': ['accounts.google.com'],
     });
     expect((await checksOf())['client-reauth']?.[1]).toBe(true);
@@ -638,7 +639,7 @@ describe('PrivateHttps', () => {
 
   async function finish(): Promise<Cluster> {
     const cfg = config.load(configPath);
-    edge.sync(net.gate.save(cfg, 'key', 'k'.repeat(64)));
+    Effect.runSync(net.gate.save(cfg, 'key', 'k'.repeat(64)));
     await run(net.setup.finishHttps(cfg, new Plan(false), undefined, 0));
     return cfg;
   }
@@ -791,17 +792,17 @@ describe('PrivateHttps', () => {
     fake.apps = fake.apps.filter((a) => a['name'] !== 'agentlab-test sign-in');
     cert = 89;
     const cfg = config.load(configPath);
-    edge.sync(net.gate.save(cfg, 'key', 'k'.repeat(64)));
+    Effect.runSync(net.gate.save(cfg, 'key', 'k'.repeat(64)));
     const writes = fake.writes.length;
+    const refusal = await run(Effect.flip(net.setup.finishHttps(cfg, new Plan(false))));
+    expect(refusal).toBeInstanceOf(HttpsNotReady);
+    expect(refusal.message).toBe('the sign-in app is missing; run `agentctl cloudflare setup`');
     OUT.warnings = [];
     await apply.finishHttps(cfg, new Plan(false));
     expect(OUT.warnings).toEqual(['HTTPS is not ready: the sign-in app is missing; run `agentctl cloudflare setup`']);
     expect(fake.writes.slice(writes)).toEqual([]);
     expect(portSet()).toEqual(new Set(['80']));
     expect(live()).toBe(false);
-    // any other refusal still fails loudly
-    spyOn(cloudflare, 'finishHttps').mockRejectedValue(new IllegalStateError('a bug'));
-    expect(apply.finishHttps(cfg, new Plan(false))).rejects.toThrow(IllegalStateError);
   });
 
   test('HTTPS states and moves', () => {

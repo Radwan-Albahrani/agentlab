@@ -2,13 +2,16 @@
 import { Context, Effect, Layer } from 'effect';
 import { errorText, Util, type UtilApi } from '@/core/util.ts';
 import type { Cluster } from '@/core/config.ts';
-import { wslhost } from '@/features/safeguards/index.ts';
-import { gib } from '@/features/storage/index.ts';
+import { SafeguardsWslhostService, wslhost, type SafeguardsWslhost } from '@/features/safeguards/index.ts';
+import { diskimages } from '@/features/storage/index.ts';
 import type { Checks } from '@/features/stacks/index.ts';
+import type { Fails } from '@/core/utils/calling.ts';
+
+const { gib } = diskimages;
 
 export interface DoctorWsl {
   // agentlab's Windows tasks: present, enabled, at boot, their last results, their scripts current, the watchdog's state
-  readonly wslTasks: (cfg: Cluster, c: Checks) => Effect.Effect<void>;
+  readonly wslTasks: (cfg: Cluster, c: Checks) => Effect.Effect<void, Fails>;
   // the distro's whole disk capped at [storage] budget + [wsl] disk_headroom, and the boot task's last compaction of it
   // (a fixed disk is never resized or compacted)
   readonly wslDisk: (cfg: Cluster, c: Checks) => Effect.Effect<void>;
@@ -17,13 +20,17 @@ export interface DoctorWsl {
 export class DoctorWslService extends Context.Service<DoctorWslService, DoctorWsl>()(
   'agentlab/doctor/DoctorWslService',
 ) {
-  static make(util: UtilApi): DoctorWsl {
-    const wslTasks = (cfg: Cluster, c: Checks): Effect.Effect<void> =>
+  static make(util: UtilApi, wsl: SafeguardsWslhost): DoctorWsl {
+    // where a Windows path is, as WSL mounts the drives
+    const linux = (windows: string): Effect.Effect<string> =>
+      Effect.map(wsl.host.mnt, (mnt) => wslhost.linuxPath(windows, mnt));
+
+    const wslTasks = (cfg: Cluster, c: Checks): Effect.Effect<void, Fails> =>
       Effect.gen(function* tasking() {
-        if (!(yield* Effect.sync(() => wslhost.host.canRun(wslhost.POWERSHELL)))) return;
+        if (!(yield* wsl.host.canRun(wslhost.POWERSHELL))) return;
         const boot = `${wslhost.TASK_PATH}${wslhost.BOOT_TASK}`;
         const watchdog = `${wslhost.TASK_PATH}${wslhost.WATCHDOG_TASK}`;
-        const found = (yield* Effect.sync(() => wslhost.tasks([boot, watchdog, ...cfg.wsl.retire_tasks]))).tasks;
+        const found = (yield* wsl.tasks([boot, watchdog, ...cfg.wsl.retire_tasks])).tasks;
         const find = (n: string): wslhost.Task | undefined => found.find((t) => `${t.path}${t.name}` === n);
         const apply = 'sudo agentctl apply, from a WSL terminal opened as administrator';
         const b = find(boot);
@@ -85,10 +92,10 @@ export class DoctorWslService extends Context.Service<DoctorWslService, DoctorWs
             'info',
           );
         }
-        const name = yield* Effect.sync(() => wslhost.distro(cfg, false));
+        const name = yield* wsl.distro(cfg, false);
         const stale: wslhost.Script[] = [];
         if (name) {
-          for (const s of yield* Effect.sync(() => wslhost.scripts(cfg, name))) {
+          for (const s of yield* wsl.scripts(cfg, name)) {
             if ((yield* util.readText(s.path)) !== s.text) stale.push(s);
           }
         }
@@ -113,8 +120,8 @@ export class DoctorWslService extends Context.Service<DoctorWslService, DoctorWs
 
     const wslDisk = (cfg: Cluster, c: Checks): Effect.Effect<void> =>
       Effect.gen(function* disking() {
-        const disk = yield* Effect.sync(() => wslhost.host.rootDisk());
-        const cap = yield* Effect.sync(() => wslhost.diskCap(cfg));
+        const disk = yield* wsl.host.rootDisk;
+        const cap = yield* wsl.diskCap(cfg);
         const log = `its log: ${wslhost.WINDOWS_DATA}\\boot.log`;
         if (cfg.wsl.disk_type === 'fixed') {
           if (disk) {
@@ -144,8 +151,8 @@ export class DoctorWslService extends Context.Service<DoctorWslService, DoctorWs
             'warning',
           );
         }
-        const last = wslhost.lastCompaction(yield* util.readText(wslhost.linuxPath(wslhost.COMPACT_LAST)));
-        const asked = ((yield* util.readText(wslhost.linuxPath(wslhost.COMPACT_REQUEST))) ?? '').trim();
+        const last = wslhost.lastCompaction(yield* util.readText(yield* linux(wslhost.COMPACT_LAST)));
+        const asked = ((yield* util.readText(yield* linux(wslhost.COMPACT_REQUEST))) ?? '').trim();
         const days = last ? ((yield* util.now) - Date.parse(last.at) / 1000) / 86400 : 0;
         const pending = asked ? `; asked to compact again at ${cfg.wsl.compact_time} (${asked})` : '';
         c.add(
@@ -162,10 +169,10 @@ export class DoctorWslService extends Context.Service<DoctorWslService, DoctorWs
     return { wslTasks, wslDisk };
   }
 
-  static layer: Layer.Layer<DoctorWslService, never, Util> = Layer.effect(
+  static layer: Layer.Layer<DoctorWslService, never, Util | SafeguardsWslhostService> = Layer.effect(
     DoctorWslService,
     Effect.gen(function* made() {
-      return DoctorWslService.of(DoctorWslService.make(yield* Util));
+      return DoctorWslService.of(DoctorWslService.make(yield* Util, yield* SafeguardsWslhostService));
     }),
   );
 }

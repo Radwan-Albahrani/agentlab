@@ -2,7 +2,7 @@
 import { Context, Effect, Layer } from 'effect';
 import type { Cluster, CompanionCfg } from '@/core/config.ts';
 import { errorText, Util, type UtilApi } from '@/core/util.ts';
-import { template } from '@/features/companions/index.ts';
+import { CompanionsStateService, type CompanionsState } from '@/features/companions/index.ts';
 import {
   HOST_QUEUE_SOCKET,
   render,
@@ -33,12 +33,16 @@ export interface DoctorStacks {
 export class DoctorStacksService extends Context.Service<DoctorStacksService, DoctorStacks>()(
   'agentlab/doctor/DoctorStacksService',
 ) {
-  static make(util: UtilApi, probe: DoctorProbe, deploy: Deploy, queues: Queues, coolify: Coolify): DoctorStacks {
+  static make(
+    util: UtilApi,
+    probe: DoctorProbe,
+    deploy: Deploy,
+    queues: Queues,
+    coolify: Coolify,
+    companions: CompanionsState,
+  ): DoctorStacks {
     const unconfigured = (cfg: Cluster, comp: CompanionCfg): Effect.Effect<string> =>
-      Effect.map(
-        Effect.sync(() => template.status(cfg, comp)),
-        missingSecrets,
-      );
+      Effect.map(companions.status(cfg, comp), missingSecrets);
 
     const stacks = (cfg: Cluster, c: Checks): Effect.Effect<void, Fails> =>
       Effect.gen(function* stacking() {
@@ -135,7 +139,12 @@ export class DoctorStacksService extends Context.Service<DoctorStacksService, Do
   static layer: Layer.Layer<
     DoctorStacksService,
     never,
-    Util | DoctorProbeService | StacksDeployService | StacksQueuesService | StacksCoolifyService
+    | Util
+    | DoctorProbeService
+    | StacksDeployService
+    | StacksQueuesService
+    | StacksCoolifyService
+    | CompanionsStateService
   > = Layer.effect(
     DoctorStacksService,
     Effect.gen(function* made() {
@@ -146,6 +155,7 @@ export class DoctorStacksService extends Context.Service<DoctorStacksService, Do
           yield* StacksDeployService,
           yield* StacksQueuesService,
           yield* StacksCoolifyService,
+          yield* CompanionsStateService,
         ),
       );
     }),

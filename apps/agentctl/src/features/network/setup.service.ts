@@ -4,7 +4,7 @@
 import { Context, Effect, Layer } from 'effect';
 import { readFileSync } from 'node:fs';
 import { parseToml, privateHttps, privateNetwork, type Cluster } from '@/core/config.ts';
-import { Failed, Needs, Util, type Json, type Plan, type Sleep, type UtilApi } from '@/core/util.ts';
+import { Failed, Needs, Util, type Json, type Plan, type UtilApi } from '@/core/util.ts';
 import * as tomledit from '@/core/utils/tomledit.ts';
 import { render } from '@/features/stacks/index.ts';
 import { NetworkAccessService, type NetworkAccess } from './access.service.ts';
@@ -37,7 +37,6 @@ export interface NetworkSetup {
     plan: Plan,
     fetcher?: Fetch,
     wait?: number,
-    sleep?: Sleep,
   ) => Effect.Effect<void, NetworkFailure | HttpsNotReady>;
   // on apply, once `cloudflare setup` has created them: the Access policy equal to owners + admins; on private, the
   // Gateway rules and the hostname routes (a name added since, like Bark's) in step
@@ -199,7 +198,6 @@ export class NetworkSetupService extends Context.Service<NetworkSetupService, Ne
       plan: Plan,
       fetcher?: Fetch,
       wait = CERT_WAIT,
-      sleep?: Sleep,
     ): Effect.Effect<void, NetworkFailure | HttpsNotReady> =>
       Effect.gen(function* finishing() {
         if (!privateHttps(cfg) || !(yield* api.configured(cfg)) || plan.dry) return;
@@ -216,7 +214,7 @@ export class NetworkSetupService extends Context.Service<NetworkSetupService, Ne
         const deadline = (yield* util.monotonic) + wait;
         let ready = yield* https.ready(cloud);
         while (!ready && (yield* util.monotonic) < deadline) {
-          yield* sleep ? Effect.promise(() => sleep(10)) : util.sleep(10);
+          yield* util.sleep(10);
           ready = yield* https.ready(cloud);
         }
         if (!ready) {

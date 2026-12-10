@@ -1,21 +1,15 @@
 // Ported from cli/tests/test_cli.py (DoctorHost) and test_health.py (DoctorStacks): doctor's host, disk, safeguard and
 // stack checks, each over a fake host.
-import { beforeAll, describe, expect, spyOn, test } from 'bun:test';
+import { beforeAll, describe, expect, test } from 'bun:test';
 import { Effect } from 'effect';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import type { StackKind } from '#agentctl/src/features/stacks/utils/coolify.ts';
 import type * as config from '#agentctl/src/core/config.ts';
-import { preflight } from '#agentctl/src/features/setup/index.ts';
-import * as render from '#agentctl/src/features/stacks/utils/render.ts';
-import { template } from '#agentctl/src/features/companions/index.ts';
-import { wslhost } from '#agentctl/src/features/safeguards/index.ts';
 import { Checks, type Check } from '#agentctl/src/features/stacks/utils/health.ts';
 import { fakeRun } from '#tests/agentctl/support/layers.ts';
-import { doctorWith } from '#tests/agentctl/support/doctor.ts';
+import { doctorWith } from '#tests/agentctl/support/doctor-with.ts';
 import { BASE, byId, companion, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 beforeAll(() => {
-  spyOn(wslhost, 'isWsl').mockReturnValue(false);
   quiet();
 });
 
@@ -75,9 +69,8 @@ describe('DoctorHost', () => {
 
   test('a base package added after the install is named with its fix', async () => {
     const c = new Checks();
-    spyOn(preflight, 'problems').mockReturnValue([]);
-    spyOn(preflight, 'missingBase').mockReturnValue(['btrfs-progs']);
-    await Effect.runPromise(doctorWith().host.prerequisites(resolve(), c));
+    const { host } = doctorWith({ preflight: { missingBase: () => Effect.succeed(['btrfs-progs']) } });
+    await Effect.runPromise(host.prerequisites(resolve(), c));
     const got = byId(c.items)['host-base'];
     expect([got?.ok, got?.message]).toEqual([false, 'host packages not installed: btrfs-progs']);
     expect(got?.fix).toContain('sudo agentctl update');
@@ -172,14 +165,9 @@ describe('DoctorStacks', () => {
       },
       sherlock: { state: 'failed', error: 'boom' },
     };
-    spyOn(render, 'stacks').mockReturnValue(
-      new Map(
-        Object.keys(status).map((n): [string, [StackKind, string]] => [`agentlab-companion-${n}`, ['companion', n]]),
-      ),
-    );
-    spyOn(template, 'status').mockImplementation((_c, comp) => status[comp.name] ?? null);
     const { stacks } = doctorWith({
       util: { run: fakeRun(() => [0, '/x']) },
+      companions: { status: (_c, comp) => Effect.succeed(status[comp.name] ?? null) },
       deploy: { containers: (_c, _s, _service, allStates) => Effect.succeed(allStates ? ['c1'] : []) },
     });
     const c = new Checks();
