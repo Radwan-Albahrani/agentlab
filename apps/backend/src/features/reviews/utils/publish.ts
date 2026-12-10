@@ -71,6 +71,8 @@ export async function publishReview(task: Task, box: string, data: Json): Promis
     .slice(0, 500);
   const advised = Math.trunc(Number(data['advised']));
   if (r.plan && advised > 0) r.plan = { ...r.plan, advised };
+  const escalations = triage.escalationsOf(data['escalations']);
+  if (r.plan && escalations.length) r.plan = { ...r.plan, escalations };
   const extra = report.closing(findings, limitation, qa['verdict'], qaUrl, r.plan ? triage.modelsLine(r.plan) : '');
   let url = '';
   let files: report.FilePatch[] = []; // the commented files' diffs only: where comments can sit, and the excerpts

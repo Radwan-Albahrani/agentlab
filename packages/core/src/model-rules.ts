@@ -5,6 +5,11 @@
 export const TIERS = ['quick', 'standard', 'deep'] as const;
 export type Tier = (typeof TIERS)[number];
 
+// The ladder, in words, for the Models page and the agent's instructions. The top model sits above the deep tier with a
+// limit of its own, so it is never a tier, a default or a fallback; only the owner's pin puts a whole tier on it.
+export const LADDER_NOTE =
+  'Quick sizes the work and standard does it. Only standard can ask for deep, with a reason; only deep can ask the top model, for advice alone, in an extreme case and once per run. Every climb is recorded.';
+
 // A reasoning effort relative to the model's own levels (T3 lists them, and their number differs by model).
 export const EFFORTS = ['lowest', 'default', 'highest'] as const;
 export type Effort = (typeof EFFORTS)[number];

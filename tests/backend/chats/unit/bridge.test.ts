@@ -89,7 +89,7 @@ function t3Settings(ctx: TestCtx, settings: Record<string, unknown>): void {
 const OPUS = { instanceId: 'claudeAgent', model: 'claude-opus-5-5' };
 const QUICK = 'claude-haiku-5-5';
 const STANDARD = 'claude-sonnet-5-5';
-const DEEP = 'claude-fable-5-2';
+const DEEP = 'claude-opus-5-5';
 
 // T3 with a Claude default: its live listing, its manifest and its settings; resetTiers drops what an earlier test cached.
 function claudeT3(ctx: TestCtx): FakeMcp {

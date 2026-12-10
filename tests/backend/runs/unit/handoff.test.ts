@@ -104,7 +104,24 @@ describe('a review', () => {
       summary: 'one bug',
       findings: [{ title: 'Off by one', path: '', line: '3', body: '' }],
       advised: 0,
+      escalations: [],
     });
     expect(readReview({ verdict: 'maybe' })).toEqual({ outcome: 'missing' });
+  });
+
+  test('keeps the climbs that name who asked and why, and drops the rest', () => {
+    const got = readReview({
+      verdict: 'approve',
+      escalations: [
+        { to: 'deep', by: ' lane b ', reason: 'too subtle' },
+        { to: 'top', by: 'deep lane b', reason: 'a race' },
+        { to: 'quick', by: 'x', reason: 'y' },
+        'junk',
+      ],
+    });
+    expect(got.outcome === 'complete' && got.escalations).toEqual([
+      { to: 'deep', by: 'lane b', reason: 'too subtle' },
+      { to: 'top', by: 'deep lane b', reason: 'a race' },
+    ]);
   });
 });

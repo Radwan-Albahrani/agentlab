@@ -1,7 +1,8 @@
-// The model tiers of a provider instance, derived from what T3 reports and nothing else: the instance and driver from
-// T3's settings, the driver's current models in T3's model manifest (strongest first), and each model's options (its
-// effort levels and default) from T3's live listing, or the manifest's profiles when T3 is not answering. A new model
-// in the manifest moves the tiers with no code change; the owner's pins are the one thing that holds them.
+// The model tiers of a provider instance, from what T3 reports: the instance and driver from T3's settings, the
+// driver's current models in T3's model manifest (strongest first), and each model's options (its effort levels and
+// default) from T3's live listing, or the manifest's profiles when T3 is not answering. A tier is a position in the
+// provider's regular model line, so a new version moves it with no code change; a model above that line (LINES) is the
+// top model, never a tier, and a family the line does not name never becomes one (the owner pins it).
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import {
@@ -11,7 +12,9 @@ import {
   type ModelSettings,
   type Pin,
   type Resolved,
+  type Role,
   type Tier,
+  TIERS,
 } from '@agentlab/core/models';
 import { asRecord, asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
 import { Effect } from 'effect';
@@ -41,8 +44,59 @@ export interface InstanceFacts {
   pins?: Partial<Record<Tier, Pin>>; // what the owner pinned
 }
 
+// What T3 does not say about a provider, by driver: the families of its regular line (a word in the model's id, one per
+// tier) and the family above that line, which has a limit of its own (`top`). A provider not listed here, or none of
+// whose line is reported, has no line: its tiers are positions among its models, and the strongest is deep.
+interface Line {
+  quick: string;
+  standard: string;
+  deep: string;
+  top?: string;
+}
+const LINES: Record<string, Line> = {
+  claudeAgent: { quick: 'haiku', standard: 'sonnet', deep: 'opus', top: 'fable' },
+  codex: { quick: 'luna', standard: 'sol', deep: 'astra' },
+};
+
+const ROLES: Role[] = ['top', 'deep', 'standard', 'quick'];
+
+// The role and family name of a model id on a provider's line ('' family: the line does not name it).
+function familyOf(line: Line | undefined, id: string): { role: Role | null; family: string } {
+  const role = line && ROLES.find((r) => line[r] && id.toLowerCase().includes(line[r]));
+  return { role: role ?? null, family: (role && line[role]) || '' };
+}
+
 // A model that is a small or fast variant of another: never the standard tier, which does the real work.
 const SMALL = /(^|[-_. ])(mini|nano|lite|fast|flash|spark)([-_. ]|$)/i;
+
+// Without a line: the strongest of `ids` (strongest first) is deep, T3's text generation model or else the weakest is
+// quick, and standard is the middle of what lies between them, leaning cheaper, never a small variant, else deep.
+function byPosition(ids: string[], text: string | undefined): Record<Tier, string | undefined> {
+  const deep = ids[0];
+  const quick = text && ids.includes(text) && text !== deep ? text : ids.at(-1);
+  const between = ids.filter((id) => id !== deep && id !== quick && !SMALL.test(id));
+  return { quick, standard: between[Math.floor(between.length / 2)] ?? deep, deep };
+}
+
+// "claude-opus-5-5" is [5, 5], "gpt-6.1-sol" [6, 1], "gemini-3.8-flash-low" [3, 8].
+const versionOf = (id: string): number[] => (/\d+(?:[-.]\d+)*/.exec(id)?.[0] ?? '0').split(/[-.]/).map(Number);
+
+function newer(a: number[], b: number[]): number {
+  for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
+    const diff = (a[i] ?? 0) - (b[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+// The models of the newest version among `ids` (T3's order kept: strongest first).
+function newest(ids: string[]): string[] {
+  const top = ids.reduce<number[] | undefined>(
+    (best, id) => (!best || newer(versionOf(id), best) > 0 ? versionOf(id) : best),
+    undefined,
+  );
+  return ids.filter((id) => top && newer(versionOf(id), top) === 0);
+}
 
 // The option that sets reasoning effort: the select whose id says so.
 function effortOption(m: ModelFacts): OptionFacts | undefined {
@@ -71,37 +125,55 @@ const chosen = (id: string, models: ModelFacts[], level: string | null = null): 
   level,
 });
 
-// The tiers, once: deep is the strongest current model; quick is T3's text generation model (the owner's pick for small
-// jobs) or else the weakest; standard is the middle of what lies between them, leaning cheaper, never a small or fast
-// variant, and deep when nothing does. A tier the owner pinned runs what they pinned; with Token efficiency mode off
-// every tier is T3's default model.
+// The tiers, once. With a line (LINES), each tier is the newest model of its family; a family T3 does not report falls
+// back down (deep to standard to quick), and quick, with nothing below it, to the nearest tier above. Without one, they
+// are positions among the models (byPosition). Either way the top model is never a tier, nor is a family the line does
+// not name: they run only where the owner pins them (the top model also when deep asks it for advice). T3's text generation
+// model (the owner's pick for small jobs) is quick when it is not the top model. With nothing to derive from, a tier is
+// T3's default model. A tier the owner pinned runs what they pinned; with Token efficiency mode off every tier is T3's
+// default model.
 export function chooseTiers(f: InstanceFacts): Resolved | undefined {
   const byId = new Map(f.models.map((m) => [m.id, m]));
   const ranked = [
     ...f.order.flatMap((id) => byId.get(id) ?? []),
     ...f.models.filter((m) => !f.order.includes(m.id)),
   ].map((m) => m.id);
-  const deep = ranked[0];
-  if (deep === undefined) return undefined;
-  const text =
-    f.textGeneration && ranked.includes(f.textGeneration) && f.textGeneration !== deep ? f.textGeneration : undefined;
-  const quick = text ?? ranked.at(-1) ?? deep;
-  const between = ranked.filter((id) => id !== deep && id !== quick && !SMALL.test(id));
-  const derived: Record<Tier, string> = { quick, standard: between[Math.floor(between.length / 2)] ?? deep, deep };
+  if (ranked.length === 0) return undefined;
+  const configured = LINES[f.driver];
+  const placed = new Map(ranked.map((id) => [id, familyOf(configured, id)]));
+  const ofRole = (role: Role): string[] => newest(ranked.filter((id) => placed.get(id)?.role === role));
+  const regular = ranked.filter((id) => placed.get(id)?.role !== 'top');
+  const text = f.textGeneration && regular.includes(f.textGeneration) ? f.textGeneration : undefined;
+  const found: Record<Tier, string | undefined> = TIERS.some((t) => ofRole(t).length)
+    ? { quick: text ?? ofRole('quick').at(-1), standard: ofRole('standard')[0], deep: ofRole('deep')[0] }
+    : byPosition(regular, text);
+  const at = (tier: Tier): string | undefined => {
+    const i = TIERS.indexOf(tier);
+    const order = [...TIERS.slice(0, i + 1).toReversed(), ...TIERS.slice(i + 1)];
+    return order.map((t) => found[t]).find(Boolean);
+  };
   const off = f.enabled === false;
   const pinned = (tier: Tier): Pin | undefined => (off ? undefined : f.pins?.[tier]);
   const of = (tier: Tier): Chosen => {
     const pin = pinned(tier);
     if (pin) return chosen(pin.model, f.models, pin.effort ?? null);
-    return chosen(off ? (f.defaultModel ?? derived[tier]) : derived[tier], f.models);
+    const id = off ? (f.defaultModel ?? at(tier)) : (at(tier) ?? f.defaultModel);
+    return chosen(id ?? ranked[0] ?? '', f.models);
   };
+  const top = ofRole('top')[0];
   return {
     instance: f.instance,
     driver: f.driver,
     default: f.defaultModel ? chosen(f.defaultModel, f.models) : null,
     tiers: { quick: of('quick'), standard: of('standard'), deep: of('deep') },
     auto: { quick: !pinned('quick'), standard: !pinned('standard'), deep: !pinned('deep') },
-    models: ranked.map((id) => ({ model: id, effort: scaleOf(byId.get(id)) })),
+    top: top ? chosen(top, f.models) : null,
+    models: ranked.map((id) => ({
+      model: id,
+      effort: scaleOf(byId.get(id)),
+      role: placed.get(id)?.role ?? null,
+      family: placed.get(id)?.family ?? '',
+    })),
   };
 }
 

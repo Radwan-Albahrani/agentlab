@@ -8,7 +8,7 @@ import { Effect } from 'effect';
 import { CHAT_STAGES, HALT_CHECK_MS } from '@agentlab/core/docket-model';
 import { haltOf, stageOf, stuckOf } from '@/features/runs/machine.ts';
 import { restoreTurn, saveTurn, turnStep } from '@/features/runs/turn.machine.ts';
-import { NO_MODELS } from '@agentlab/platform/review/brief';
+import { modelsOf } from '@agentlab/platform/review/brief';
 import { modelsLine } from '@agentlab/platform/review/triage';
 import { RunsFolderService } from '@/features/runs/folder.service.ts';
 import { RunsRepository, type EffectRow } from '@/features/runs/repository.ts';
@@ -300,7 +300,7 @@ function startReview(
       // its owner stopped it, or it is gone: a new review chat, never a message into the stopped one
       if (turn.state !== 'owner_stopped' && !turn.gone) {
         const key = `${row.key}-again`;
-        const models = (yield* t3.tiers)?.tiers ?? NO_MODELS;
+        const models = modelsOf(yield* t3.tiers);
         const text = `The author pushed fixes. Review the pull request again. ${reviewPrompt(d, runId, run.dispatch, run.facts, models)}`;
         if (!(yield* t3.landed([key])).has(key)) yield* t3.message(again, text, key);
         yield* patch(runId, (f) => {
@@ -311,7 +311,8 @@ function startReview(
         return DONE;
       }
     }
-    const tiers = (yield* t3.tiers)?.tiers;
+    const resolved = yield* t3.tiers;
+    const tiers = resolved?.tiers;
     const reviews = d.modelSettings().uses.reviews;
     const plan =
       pr && tiers
@@ -324,7 +325,7 @@ function startReview(
     const thread = yield* t3.start({
       project: `${d.ctx.env.workspace}/${run.facts.project}`,
       title,
-      prompt: reviewPrompt(d, runId, run.dispatch, { ...run.facts, reviewPlan: plan }, tiers ?? NO_MODELS),
+      prompt: reviewPrompt(d, runId, run.dispatch, { ...run.facts, reviewPlan: plan }, modelsOf(resolved)),
       ...(plan?.reviewer ? { model: { kind: 'tier', tier: plan.reviewer.model, effort: plan.reviewer.effort } } : {}),
       // a checkout of the PR's branch to run its tests in, on a branch of its own
       tree: {

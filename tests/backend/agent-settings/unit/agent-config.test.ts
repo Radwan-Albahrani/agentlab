@@ -231,6 +231,13 @@ test('the models fill-in names each tier of the provider with its model and effo
   expect(claude).toContain('- **standard** (helpers and most tasks): model `claude-sonnet-5-5`');
   expect(claude).toContain('effort is the option `effort`: lowest `low`, default `high`, highest `max`');
   expect(claude).toContain('Helpers run on the **standard** tier and triage on the **quick** tier.');
+  expect(claude).toContain(
+    '- **deep** (only where your owner asks, or standard asks for it with a reason): model `claude-opus-5-5`',
+  );
+  expect(claude).toContain(
+    'The **top** model `claude-fable-5-2` has a limit of its own and is not a tier: use it only when your owner asks.',
+  );
+  expect(claude).toContain('Only standard can ask for deep, with a reason; only deep can ask the top model');
   expect(claude).not.toContain('Own model');
   // the manifest changes and the default provider is Codex: the same instructions name its models and option
   put(MODEL_TIERS, JSON.stringify({ tiers: tiersOf(CODEX), settings: DEFAULT_SETTINGS }));

@@ -5,7 +5,7 @@
 //   agent-config skills                          install our skills for Claude Code and Codex (only our own folders)
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { ModelsView, TIERS, type Resolved, type Tier } from '@agentlab/core/models';
+import { LADDER_NOTE, ModelsView, TIERS, type Resolved, type Tier } from '@agentlab/core/models';
 import { dirname, join } from 'node:path';
 import { errorText } from '@agentlab/platform/utils/text';
 import { readSettings, SETTINGS } from './settings.ts';
@@ -160,7 +160,7 @@ export function modelView(home: string): ModelsView | undefined {
 const TIER_USE: Record<Tier, string> = {
   quick: 'triage: sorting, classifying, short checks',
   standard: 'helpers and most tasks',
-  deep: 'only where your owner asks or a ladder escalates',
+  deep: 'only where your owner asks, or standard asks for it with a reason',
 };
 
 // The tiers as the agent reads them: each one's model and its effort levels on its own provider.
@@ -179,7 +179,10 @@ export function modelNotes(view: ModelsView | undefined): string {
   });
   const head = `Your provider is \`${tiers.instance}\` (${tiers.driver}). Its tiers right now, from what T3 reports (they change when T3's models do):`;
   const tail = uses ? `\nHelpers run on the **${uses.helpers}** tier and triage on the **${uses.triage}** tier.` : '';
-  return `${head}\n${lines.join('\n')}${tail}`;
+  const top = tiers.top
+    ? `\nThe **top** model \`${tiers.top.model}\` has a limit of its own and is not a tier: use it only when your owner asks.`
+    : '';
+  return `${head}\n${lines.join('\n')}${top}${tail}\n${LADDER_NOTE}`;
 }
 
 export interface NotesOptions {

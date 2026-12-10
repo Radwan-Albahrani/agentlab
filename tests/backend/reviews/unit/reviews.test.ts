@@ -509,7 +509,7 @@ describe('asking in a chat', () => {
       calls.push([prompt, model, effort]);
       const text =
         model === 'standard'
-          ? '{"complexity": "medium", "risk": false, "guard": false, "runnable": true, "removes": false, "lead": "standard"}'
+          ? '{"complexity": "medium", "risk": false, "guard": false, "runnable": true, "removes": false, "escalate": null}'
           : '{"complexity": "small", "risk": false, "guard": false, "runnable": true, "removes": false, "sure": false}';
       return Promise.resolve({ ok: true, text, error: '' });
     });
