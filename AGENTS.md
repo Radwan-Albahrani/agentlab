@@ -22,8 +22,8 @@ The web app has its own notes in `apps/web/AGENTS.md`. How to contribute, the ch
 ## Checks
 
 - `git push` runs the `pre-push` hook of `lefthook.yml`, which checks format, lint and types over what the push changes
-  in a few seconds. `bun install` installs it (`lefthook install`, which also unsets an old `core.hooksPath`). Don't
-  skip it with `--no-verify`.
+  in a few seconds. `bun install` installs it (it points `core.hooksPath` at `scripts/hooks`); a checkout
+  without `bun install` fails the push, saying so. Don't skip it with `--no-verify`.
 - CI (`.github/workflows/ci.yml`) runs on a pull request only what its diff can reach (`scripts/ci/affected.ts`). The
   merge queue and main run everything.
 - Every check has a time budget (`scripts/ci/budget.sh`); past it, CI shows a warning but doesn't fail. A warning is

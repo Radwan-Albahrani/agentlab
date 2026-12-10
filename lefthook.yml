@@ -1,5 +1,6 @@
 # Before a push: format, lint and types over what the push changes, in a few seconds. CI runs everything again.
-# `bun install` installs it (package.json's prepare); `git push --no-verify` skips it. Each command runs only when
+# `bun install` installs it (package.json's prepare points core.hooksPath at scripts/hooks, whose pre-push runs this and
+# fails the push when lefthook is not installed); `git push --no-verify` skips it. Each command runs only when
 # files it covers changed; the workspace and the web app (apps/web, packages/ui, tests/web, tests/ui) are checked
 # apart, the web app with its own lint config and a type check per tsconfig.
 pre-push:
