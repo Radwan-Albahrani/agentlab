@@ -121,8 +121,6 @@ export const Started = z.object({
   again: z.boolean(), // a watch of this PR was already going: that one
 });
 
-export const MAX_BATCH = 5; // PRs one launch starts: the watches an agent runs at once
-
 // Several PRs started together: one plan sheet for all of them, one signed Allow over the connectors their checks read.
 export const StartManyInput = StartInput.omit({ pr: true }).extend({
   prs: z.array(z.string().min(1).max(300)).min(2).max(20),

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { useCompanionPoll, usePullsRefresh, useWatches } from '@/shared/api/queries';
 import type { AgentWatch as Watch } from '@agentlab/core/hub-agents';
@@ -55,6 +55,7 @@ import {
 } from '@agentlab/ui';
 import { Markdown } from '@/shared/components/Markdown';
 import { useAct } from '@/shared/hooks/act';
+import { useShell } from '@/shared/hooks/shell';
 import { stopLabel, useStopTask } from '@/features/tasks';
 import { PullRow } from '@/features/reviews/components/PullRow';
 import { usePullKeys } from '@/features/reviews/hooks/usePullKeys';
@@ -441,6 +442,14 @@ export function PullRequests({ d }: { d: Companion }) {
   const order = sections.flatMap((s) => s.items.filter((p) => !!agent && !watches.has(pullKey(p))).map((p) => p.id));
   const picked = selected.filter((id) => order.includes(id));
   const picking = selecting || picked.length > 0;
+  const { picking: barUp } = useShell();
+  const bar = picked.length > 0;
+  useEffect(() => {
+    barUp(bar);
+    return () => {
+      barUp(false);
+    };
+  }, [bar, barUp]);
   const pick = (id: string, shift: boolean) => {
     setSelected(shift ? selectRange(order, picked, anchor, id) : toggleIn(picked, id));
     setAnchor(id);

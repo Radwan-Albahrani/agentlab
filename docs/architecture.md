@@ -532,10 +532,16 @@ scheduled checks then judge them, each a turn of the watch's read-only check cha
   check, a release poll or a merge; a step never sends to the watch's chat while it runs (it waits a minute and tries
   again), and a watch's chat takes one wake or fix at a time (the second waits a minute and tries again; other watches
   are not held).
-- **A check is one turn of the watch's check chat**: one T3 chat per watch, reused turn after turn, on T3's quick model
-  at low effort, primed with fixed words only. Each turn names the window since the last check, each claim with how to
-  see it and what the last check said, and what to watch for; T3 holds its answer to a schema (`spec.ts CheckOut`): per
-  claim working, not working or unclear with why and evidence links, what new broke, and a connector it couldn't reach.
+- **A check is one turn of the shared check chat**: one T3 chat per agent for every running watch, reused turn after turn,
+  on T3's quick model at low effort, primed with fixed words only. Each watch keeps its own cadence; when one is due the
+  turn also covers every other watch due within five minutes (`engine.ts check`), a `## <repo>#<n>` section each, with
+  the window since that watch's last check, each claim with how to see it and what the last check said, and what to
+  watch for. T3 holds its answer to a schema (`spec.ts BatchOut`): one `CheckOut` per watch, and in it per claim
+  working, not working or unclear with why and evidence links, what new broke, and a connector it couldn't reach. Each
+  watch's machine consumes its own part, so a not-working claim wakes only that watch's triage; a watch missing from the
+  answer counts as a missed check. PRs started together (`watch #a #b #c`, or picked on the hub's PR list) share one
+  plan sheet and one signed Allow over the union of their connectors (`batch.ts`); a PR whose exploration fails is left
+  out without blocking the rest, and stopping one PR leaves the others going.
   A check judges production only (the release that carries the PR and later, no preview or staging environment, no
   commit-hash release) and says which filter it used.
 - **Only production counts** (`production.ts`): the exploration finds how each source names production (a Sentry
@@ -555,7 +561,7 @@ scheduled checks then judge them, each a turn of the watch's read-only check cha
   GitHub or a read connector's own domain, and chat apps get a claim's words or fixed words, never a check's.
 - **A check chat only reads**: it runs in T3's approval-required mode (set again before every turn; a chat T3 won't
   hold there gets no turn), and Accounts answers every approval it waits on (`engine.ts gate`): only a tool of a
-  connector the owner allowed for the repository, which the owner's signed Allow named, runs. The Allow covers a
+  connector some running watch's signed Allow named for its repository, runs (the shared chat serves them all). The Allow covers a
   connector's read tools (its server marks them read-only, or leaves them unmarked, not destructive, with a name that
   reads: get, list, query, search...), listed by name in the confirm and bound into the signed hash; a tool added later
   or a destructive one is refused, and a running watch whose connector adds a read tool asks the owner again. A refused

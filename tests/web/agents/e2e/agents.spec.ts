@@ -547,6 +547,8 @@ async function cardShots(page: Page, info: TestInfo, tag: string) {
   ] as const)
     await shot(name, card(page, n));
   await shot('finished', group(page, 'Finished'));
+  await shot('batch-allow', group(page, 'Allow 2 watches?'));
+  await shot('group', group(page, /^Watching together/));
 }
 
 // What a tap on a row opens: the dialog on a desktop, the sheet on a phone.
@@ -559,7 +561,7 @@ test('PR watches: a card per PR on its way to production: a summary, claims and 
   await page.goto('/agents/admin');
   await settled(page);
   const row = page.getByRole('main').getByRole('link', { name: /^PR watches/ });
-  await expect(row).toContainText(/14 running: #412 .+ \+13 · 6 need you/);
+  await expect(row).toContainText(/17 running: #412 .+ \+16 · 8 need you/);
   await row.click();
   await expect(page).toHaveURL(/\/agents\/admin#watches$/);
   await settled(page);
@@ -656,6 +658,114 @@ test('PR watches: a card per PR on its way to production: a summary, claims and 
   ]);
   expect(errors).toEqual([]);
 });
+
+test('PR watches: PRs watched together are one group card with one Allow, and one stops alone (intercepted)', async ({
+  page,
+}, info) => {
+  const errors = await guard(page);
+  const acted: unknown[] = [];
+  await page.route(/\/api\/agents\/admin\/watches\/act$/, async (route) => {
+    acted.push(route.request().postDataJSON());
+    await route.fulfill({ json: { ok: true, message: '(test) not sent' } });
+  });
+  await page.goto('/agents/admin#watches');
+  await settled(page);
+  // every PR watched at once, each with its own state, and the one check chat they share
+  const together = group(page, /^Watching together · \d+$/);
+  await expect(together).toContainText('#431 Round cart totals to the cent');
+  await expect(together).toContainText('#432 Tax lines on the order email');
+  await expect(together).toContainText('Check chat');
+  await expect(together).toContainText('4 turns');
+  // one Allow for the batch: what each PR reads, the PR left out and why
+  const plan = group(page, 'Allow 2 watches?');
+  await expect(plan).toContainText('#431 Round cart totals to the cent');
+  await expect(plan).toContainText('#432 Tax lines on the order email');
+  await expect(plan).toContainText('#434 Dark mode for the invoice');
+  await expect(plan).toContainText('Left out of this Allow: nothing it could follow in production');
+  if (shots) {
+    await still(plan);
+    await plan.screenshot({ path: shotName(info, '/agents/admin#watches-batch-allow') });
+    await together.screenshot({ path: shotName(info, '/agents/admin#watches-group-card') });
+  }
+  await plan.getByRole('button', { name: /^Allow all 2/ }).click();
+  await expect.poll(() => acted.length).toBe(1);
+  // one PR stops alone: the others keep going
+  await together.getByRole('button', { name: '#431: actions' }).click();
+  await menuItem(page, 'Stop watching').click();
+  const one = page.getByRole('alertdialog', { name: /^Stop watching #431\?/ });
+  await expect(one).toContainText('the other pull requests keep going');
+  await one.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect.poll(() => acted.length).toBe(2);
+  // or all of the batch together
+  await plan.getByRole('button', { name: /^Stop watching them all/ }).click();
+  const all = page.getByRole('alertdialog', { name: /^Stop watching \d+ pull requests\?/ });
+  await all.getByRole('button', { name: 'Stop all' }).click();
+  await expect.poll(() => acted.length).toBe(3);
+  expect(acted).toEqual([
+    expect.objectContaining({ id: 'w-batch-a', action: 'confirm', seen: 'batch-seen-1' }),
+    { id: 'w-batch-a', action: 'stop' },
+    { id: 'w-batch-a', action: 'stop', all: true },
+  ]);
+  expect(errors).toEqual([]);
+});
+
+test('PR watches: several pull requests, one a line, start together (intercepted) @one-theme', async ({
+  page,
+}, info) => {
+  const errors = await guard(page);
+  const started: unknown[] = [];
+  await page.route(/\/api\/agents\/admin\/watches\/start$/, async (route) => {
+    started.push(route.request().postDataJSON());
+    await route.fulfill({ json: { ok: true, message: 'Watching 2 pull requests to production.' } });
+  });
+  await page.goto('/agents/admin#watches');
+  await settled(page);
+  await page.getByRole('main').getByRole('button', { name: 'Watch a PR…' }).click();
+  const sheet = await opened(page.getByRole('dialog', { name: 'Watch a PR' }));
+  await expect(sheet.getByRole('button', { name: 'Watch', exact: true })).toBeDisabled();
+  await sheet
+    .getByRole('textbox', { name: 'Pull requests' })
+    .fill('https://github.com/acme/shop/pull/440\nacme/shop#441');
+  if (shots) await page.screenshot({ path: shotName(info, '/agents/admin#watches-start-several') });
+  await sheet.getByRole('button', { name: 'Watch 2', exact: true }).click();
+  await expect
+    .poll(() => started)
+    .toEqual([{ prs: ['https://github.com/acme/shop/pull/440', 'acme/shop#441'], hours: expect.any(Number) }]);
+  await expect(toast(page, 'Watching 2 pull requests')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+for (const width of [390, 320])
+  test(`PR watches on a phone at ${width}: the start sheet with several pull requests rides the keyboard @phone @keyboard`, async ({
+    page,
+  }, info) => {
+    test.skip(!isPhone(info));
+    const errors = await guard(page);
+    await fakeKeyboard(page);
+    await page.setViewportSize({ width, height: 700 });
+    await page.goto('/agents/admin#watches');
+    await settled(page);
+    await page.getByRole('main').getByRole('button', { name: 'Watch a PR…' }).tap();
+    const sheet = page.getByRole('dialog', { name: 'Watch a PR' });
+    await expect(sheet).toBeVisible();
+    const field = sheet.getByRole('textbox', { name: 'Pull requests' });
+    await field.fill('https://github.com/acme/shop/pull/440\nacme/shop#441\nacme/shop#442');
+    await field.focus();
+    await keyboard(page, 300);
+    // the field and its Watch 3 sit above the keyboard
+    await expect.poll(async () => bottom(await sheet.boundingBox())).toBeLessThanOrEqual(700 - 300);
+    for (const part of [sheet.getByRole('button', { name: 'Watch 3', exact: true }), field]) {
+      const box = await part.boundingBox();
+      expect(box?.y).toBeGreaterThanOrEqual(0);
+      expect(bottom(box)).toBeLessThanOrEqual(700 - 300);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    if (shots) {
+      await still(sheet);
+      await page.screenshot({ path: shotName(info, `/agents/admin#watches-start-several-${width}`) });
+    }
+    expect(errors).toEqual([]);
+  });
 
 test('PR watches: a tap opens the full words behind a claim, an issue, a line of the activity and the checks', async ({
   page,

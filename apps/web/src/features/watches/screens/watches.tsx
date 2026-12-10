@@ -265,7 +265,7 @@ function BatchPlan({ agent, members }: { agent: string; members: Watch[] }) {
         <Row
           icon={<GlyphTile icon="clock" tone="info" />}
           title={`${plural(b.waiting, 'pull request')} still being read`}
-          detail="They join this Allow when they are through."
+          detail={<Wraps>They join this Allow when they are through.</Wraps>}
           wrap
         />
       )}
@@ -274,7 +274,7 @@ function BatchPlan({ agent, members }: { agent: string; members: Watch[] }) {
           key={l.id}
           icon={<GlyphTile icon="close" />}
           title={`#${l.number} ${l.title}`}
-          detail={`Left out of this Allow: ${l.why}`}
+          detail={<Wraps>{`Left out of this Allow: ${l.why}`}</Wraps>}
           wrap
         />
       ))}

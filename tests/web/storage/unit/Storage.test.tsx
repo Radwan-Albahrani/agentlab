@@ -46,6 +46,7 @@ function show(over: Partial<Data>) {
             newIssue: () => undefined,
             decisions: { stateOf: () => 'idle' } as unknown as Decisions,
             sheetUp: () => undefined,
+            picking: () => undefined,
             pageFoot: () => undefined,
           }}
         >
