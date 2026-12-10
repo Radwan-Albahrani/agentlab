@@ -33,44 +33,44 @@ export class ReviewsBoxService extends Context.Service<
   }
 >()('agentlab/reviews/ReviewsBoxService', {
   make: Effect.sync(() => {
-    const make = (dir: string) =>
-      Effect.sync(() => {
+    const plain: BoxPlain = {
+      make: (dir) => {
         mkdirSync(dir, { recursive: true });
-      });
-    const threads = (box: string) =>
-      Effect.sync(() => {
+      },
+      threads: (box) => {
         try {
           const v = JSON.parse(readFileSync(join(box, 'threads.json'), 'utf8')) as unknown;
           return Array.isArray(v) ? (v as Thread[]) : [];
         } catch {
           return [];
         }
-      });
-    const dropToken = (box: string) =>
-      Effect.sync(() => {
+      },
+      dropToken: (box) => {
         rmSync(join(box, '.token'), { force: true });
-      });
-    const report = (path: string) =>
-      Effect.sync(() => {
+      },
+      report: (path) => {
         if (!existsSync(path)) return null;
         const real = realpathSync(path);
         return statSync(real).isFile() ? readFileSync(real, 'utf8') : null;
-      });
-    const names = (box: string) => Effect.sync(() => readdirSync(box));
-    const base64 = (path: string) => Effect.sync(() => readFileSync(path).toString('base64'));
-    const plain: BoxPlain = {
-      make: (dir) => {
-        Effect.runSync(make(dir));
       },
-      threads: (box) => Effect.runSync(threads(box)),
-      dropToken: (box) => {
-        Effect.runSync(dropToken(box));
-      },
-      report: (path) => Effect.runSync(report(path)),
-      names: (box) => Effect.runSync(names(box)),
-      base64: (path) => Effect.runSync(base64(path)),
+      names: (box) => readdirSync(box),
+      base64: (path) => readFileSync(path).toString('base64'),
     };
-    return { make, threads, dropToken, report, names, base64, plain };
+    return {
+      make: (dir) =>
+        Effect.sync(() => {
+          plain.make(dir);
+        }),
+      threads: (box) => Effect.sync(() => plain.threads(box)),
+      dropToken: (box) =>
+        Effect.sync(() => {
+          plain.dropToken(box);
+        }),
+      report: (path) => Effect.sync(() => plain.report(path)),
+      names: (box) => Effect.sync(() => plain.names(box)),
+      base64: (path) => Effect.sync(() => plain.base64(path)),
+      plain,
+    };
   }),
 }) {
   static readonly layer = Layer.effect(this, this.make);
