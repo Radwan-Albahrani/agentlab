@@ -15,12 +15,17 @@ import {
   NBSP,
   NEED,
   askLine,
+  groupLine,
+  pullsOf,
+  sharedSheet,
+  toolsLine,
   stagesOf,
   watchesLine,
   watchLine,
   watchPill,
   WATCH_STATE,
 } from '@/shared/utils/watch';
+import { timeOfDay } from '@/shared/utils/format';
 import { NOW, watch } from '#tests/web/support/watch.ts';
 
 const claim = (extra: Partial<WatchClaim>): WatchClaim => ({
@@ -390,5 +395,72 @@ describe('a watch in words', () => {
       ['Partly verified', 'warn'],
       ['Didn’t work', 'bad'],
     ]);
+  });
+});
+
+describe('PRs watched together', () => {
+  const member = (id: string, number: number, reads: string[]) => ({
+    id,
+    number,
+    repo: 'acme/shop',
+    title: `PR ${number}`,
+    reads,
+    tools: Object.fromEntries(reads.map((r) => [r, ['get_issue']])),
+    asks: [],
+  });
+  const batch = (extra: Partial<NonNullable<Watch['batch']>> = {}): NonNullable<Watch['batch']> => ({
+    id: 'b1',
+    pending: [member('a', 7, ['errors']), member('b', 8, ['logs', 'errors'])],
+    waiting: 0,
+    left: [],
+    ready: true,
+    lead: true,
+    ...extra,
+  });
+
+  it('shares one sheet when several PRs wait on it or one is still being read, else the plain confirm', () => {
+    const need = { kind: 'confirm' as const, server: '', detail: '' };
+    expect(sharedSheet(watch('needs_you', { need, batch: batch() }))).not.toBeNull();
+    expect(
+      sharedSheet(watch('needs_you', { need, batch: batch({ pending: [member('a', 7, ['logs'])], waiting: 1 }) })),
+    ).not.toBeNull();
+    expect(sharedSheet(watch('needs_you', { need, batch: batch({ pending: [member('a', 7, ['logs'])] }) }))).toBeNull();
+    expect(sharedSheet(watch('needs_you', { need }))).toBeNull();
+  });
+
+  it('asks once for all of them, naming each PR and the connectors the union reads', () => {
+    const need = { kind: 'confirm' as const, server: '', detail: '' };
+    expect(askLine(watch('needs_you', { need, batch: batch() }))).toBe(
+      '#7 and #8 ask first, together. Their checks will read errors, logs with only the read tools named below, in one chat on a quick model. Allow?',
+    );
+  });
+
+  it('reads the PRs a text names, once each, from links and owner/repo#N split by spaces, commas and lines', () => {
+    expect(pullsOf('https://github.com/acme/shop/pull/7, acme/shop#8\nacme/api#9 acme/SHOP#8 nonsense #11')).toEqual([
+      'https://github.com/acme/shop/pull/7',
+      'acme/shop#8',
+      'acme/api#9',
+    ]);
+    expect(pullsOf('')).toEqual([]);
+  });
+
+  it('says the read tools of each connector, and the shared chat', () => {
+    expect(toolsLine(['errors', 'logs'], { errors: ['get_issue', 'search'], logs: [] })).toBe(
+      'errors: get_issue, search · logs: no read tools',
+    );
+    const group = {
+      running: ['a', 'b'],
+      thread: 't',
+      link: 'l',
+      model: 'claude-haiku-4-5',
+      turns: 4,
+      last: NOW - 120,
+      next: NOW + 720,
+      covered: ['a', 'b'],
+    };
+    expect(groupLine(group, NOW)).toBe(`Haiku${NBSP}4.5 · 4 turns · checked 2 min ago · next ${timeOfDay(NOW + 720)}`);
+    expect(groupLine({ ...group, turns: 0, last: 0, next: null }, NOW)).toBe(
+      'Its first turn runs once a PR is in production',
+    );
   });
 });

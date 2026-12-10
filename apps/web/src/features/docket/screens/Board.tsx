@@ -38,16 +38,15 @@ import {
   roleAtLeast,
   sameFilters,
   savedFilters,
-  selectRange,
   stepFocus,
   targetsOf,
-  toggleIn,
   viewFilters,
   withOlder,
   type BulkValues,
   type Filters,
 } from '@/features/docket/utils/docket';
 import { keepBoard, lastBoard, useDisplay, usePref } from '@/features/docket/utils/docketPrefs';
+import { selectRange, toggleIn } from '@/shared/utils/selection';
 import { useFeedback } from '@/shared/hooks/feedback';
 import { plural } from '@/shared/utils/format';
 import { agentRunning, handOff, handOffAll, todoSections } from '@/features/docket/utils/todo';

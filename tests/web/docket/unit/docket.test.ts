@@ -24,11 +24,9 @@ import {
   MINE,
   sameFilters,
   savedFilters,
-  selectRange,
   sharedLabels,
   stopsRuns,
   targetsOf,
-  toggleIn,
   viewFilters,
   columnCards,
   dueState,
@@ -402,13 +400,7 @@ describe('docket', () => {
     expect(line('reordered')).toBeUndefined();
   });
 
-  it('selects one card, a range with Shift, and acts on the selection or else the cursor', () => {
-    const order = ['a', 'b', 'c', 'd', 'e'];
-    expect(toggleIn(['a'], 'b')).toEqual(['a', 'b']);
-    expect(toggleIn(['a', 'b'], 'a')).toEqual(['b']);
-    expect(selectRange(order, ['b'], 'b', 'd')).toEqual(['b', 'c', 'd']);
-    expect(selectRange(order, ['e'], 'd', 'b')).toEqual(['e', 'b', 'c', 'd']);
-    expect(selectRange(order, [], null, 'c')).toEqual(['c']);
+  it('acts on the selected cards, or else the one under the cursor', () => {
     expect(targetsOf(['a', 'b'], 'c')).toEqual(['a', 'b']);
     expect(targetsOf([], 'c')).toEqual(['c']);
     expect(targetsOf([], null)).toEqual([]);

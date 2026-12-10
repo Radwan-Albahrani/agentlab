@@ -1,4 +1,5 @@
-import type { AgentWatch as Watch } from '@agentlab/core/hub-agents';
+import type { AgentWatch as Watch, WatchesPage } from '@agentlab/core/hub-agents';
+import { prRef } from '@agentlab/core/pull-rules';
 import type { Tone } from '@agentlab/core/hub-parts';
 import type {
   CheckVerdict,
@@ -112,6 +113,13 @@ export function modelName(id: string): string {
 /** What a confirm asks: the connectors its checks read, with only the read tools its card names under it, and any
  * release call that isn't marked read-only (its arguments are shown under it). */
 export function askLine(w: Watch): string {
+  const shared = sharedSheet(w);
+  if (shared) {
+    const numbers = shared.pending.map((p) => `#${p.number}`);
+    const reads = [...new Set(shared.pending.flatMap((p) => p.reads))].toSorted();
+    const who = numbers.length > 1 ? `${numbers.slice(0, -1).join(', ')} and ${numbers.at(-1)}` : numbers.join('');
+    return `${who} ask first, together. Their checks will read ${reads.join(', ') || 'GitHub'} with only the read tools named below, in one chat on a quick model. Allow?`;
+  }
   const parts: string[] = [];
   if (w.plan.reads.length)
     parts.push(
@@ -533,4 +541,40 @@ export function watchesLine(watches: Watch[], you: number): string {
   if (!live.length) return watches.length ? 'None running' : 'None yet';
   const count = `${live.length} running: ${named(live.map((w) => `#${w.number} ${w.title}`))}`;
   return [count, you && `${you} need${you === 1 ? 's' : ''} you`].filter(Boolean).join(' · ');
+}
+
+/** The sheet one Allow covers for several PRs started together, when this watch's confirm belongs to one: shared by
+ * more than one PR, or still waiting on a PR being read. A batch of one PR with nothing waiting is its plain confirm. */
+export const sharedSheet = (w: Pick<Watch, 'batch'>) =>
+  w.batch && (w.batch.pending.length > 1 || w.batch.waiting > 0) ? w.batch : null;
+
+/** The read tools of a plan, by connector: "logs: query_logs, search_logs · errors: get_issue". */
+export function toolsLine(reads: string[], tools: Record<string, string[]>): string {
+  return reads.map((server) => `${server}: ${tools[server]?.join(', ') || 'no read tools'}`).join(' · ');
+}
+
+/** Every pull request a text names, once each in the order given: links and owner/repo#N, split by spaces, commas and
+ * lines. A word that is none is left out. */
+export function pullsOf(text: string): string[] {
+  const seen = new Set<string>();
+  return text.split(/[\s,]+/).filter((word) => {
+    const ref = prRef(word);
+    const key = ref ? `${ref.repo.toLowerCase()}#${ref.number}` : '';
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/** The check chat the running watches share, in one line: "Haiku 4.5 · 4 turns · checked 2 min ago · next 4:15 PM". */
+export function groupLine(g: WatchesPage['group'], now = Date.now() / 1000): string {
+  if (!g.turns) return 'Its first turn runs once a PR is in production';
+  return [
+    modelName(g.model),
+    plural(g.turns, 'turn'),
+    `checked ${ago(g.last, now)}`,
+    g.next ? `next ${upcoming(g.next, now)}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }

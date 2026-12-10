@@ -232,6 +232,7 @@ export const BatchView = z.object({
       repo: Repo,
       title: z.string(),
       reads: z.array(z.string()),
+      tools: z.record(z.string(), z.array(z.string())), // the read tools of each, by name: what the Allow covers
       asks: z.array(z.object({ server: z.string(), tool: z.string(), args: z.string() })),
     }),
   ),

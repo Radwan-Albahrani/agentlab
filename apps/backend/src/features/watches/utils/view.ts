@@ -59,6 +59,7 @@ function batchView(d: store.Store, w: store.WatchRow): WatchView['batch'] {
       repo: m.repo,
       title: m.title,
       reads: m.plan.reads,
+      tools: m.plan.tools ?? {},
       asks: m.asks.map((a) => ({ server: a.server, tool: a.tool, args: JSON.stringify(a.args, null, 1) })),
     })),
     waiting: s.waiting.length,

@@ -45,6 +45,7 @@ import {
   PageSheet,
   press,
   RowChipGroup,
+  SelectionBar,
   type RowAction,
   Screen,
   Stack,
@@ -57,6 +58,7 @@ import { useAct } from '@/shared/hooks/act';
 import { stopLabel, useStopTask } from '@/features/tasks';
 import { PullRow } from '@/features/reviews/components/PullRow';
 import { usePullKeys } from '@/features/reviews/hooks/usePullKeys';
+import { selectRange, toggleIn } from '@/shared/utils/selection';
 
 const PAGE = 10;
 
@@ -70,6 +72,13 @@ const EMPTY: Record<Exclude<PullLens, 'all'>, [string, string]> = {
   mine: ['None of these are yours', 'Pull requests you opened show up here.'],
 };
 
+/** The rows picked for watching together: who is, whether a pick is under way, and a row's box pressed. */
+interface Picked {
+  ids: string[];
+  picking: boolean;
+  onPick: (id: string, shift: boolean) => void;
+}
+
 interface RowProps {
   p: Pull;
   name: string;
@@ -79,11 +88,12 @@ interface RowProps {
   wide: boolean;
   now: number;
   first: boolean;
+  picked: Picked;
   onOpen: (p: Pull) => void;
 }
 
 /** One pull request's row, with the review and watch it can start from there. */
-function PullItem({ p, name, agent, watch, wide, now, first, onOpen }: RowProps) {
+function PullItem({ p, name, agent, watch, wide, now, first, picked, onOpen }: RowProps) {
   const act = useAct();
   const navigate = useNavigate();
   const r = p.review;
@@ -144,6 +154,17 @@ function PullItem({ p, name, agent, watch, wide, now, first, onOpen }: RowProps)
       onOpen={open}
       onReview={() => void start()}
       onWatch={() => void watchIt()}
+      pick={
+        canWatch
+          ? {
+              picked: picked.ids.includes(p.id),
+              picking: picked.picking,
+              onPick: (shift) => {
+                picked.onPick(p.id, shift);
+              },
+            }
+          : null
+      }
     />
   );
 }
@@ -214,7 +235,7 @@ function PullGroup({
   title?: string;
   items: Pull[];
   watches: ReadonlyMap<string, Watch>;
-} & Pick<RowProps, 'name' | 'agent' | 'wide' | 'now' | 'onOpen'>) {
+} & Pick<RowProps, 'name' | 'agent' | 'wide' | 'now' | 'picked' | 'onOpen'>) {
   const [shown, setShown] = useState(PAGE);
   if (!items.length) return null;
   return (
@@ -391,9 +412,13 @@ export function PullRequests({ d }: { d: Companion }) {
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<PullSort>('updated');
   const [params, setParams] = useSearchParams();
+  const [selected, setSelected] = useState<string[]>([]);
+  const [anchor, setAnchor] = useState<string | null>(null);
+  const [selecting, setSelecting] = useState(false);
+  const [starting, setStarting] = useState(false);
   const wide = useWide();
   const now = useNow();
-  usePullKeys();
+  const act = useAct();
   const read = useWatches(agent, !!agent).data;
   const watches = useMemo(() => watchesByPull(read?.watches ?? []), [read]);
   const back = { label: d.display, to: `/companions/${name}` };
@@ -404,6 +429,36 @@ export function PullRequests({ d }: { d: Companion }) {
     // the review sheet takes its own history entry while it is up (shell/history), so back closes it
     setParams(next, { replace: true, preventScrollReset: true });
   };
+  const asked = params.get('filter');
+  const filter: PullFilter = FILTERS.some((f) => f.value === asked) ? (asked as PullFilter) : 'all';
+  const asLens = params.get('lens');
+  const lens: PullLens = LENSES.some((l) => l.value === asLens) ? (asLens as PullLens) : 'all';
+  const me = pulls?.me ?? '';
+  const arranged = arrange(pulls?.items ?? [], query, sort, filter);
+  const shown = arranged.filter((p) => inLens(p, lens, me, watches));
+  const sections = sectionsOf(shown, me);
+  // the pull requests that can be picked to watch together: the agent is the viewer's and none is watched yet
+  const order = sections.flatMap((s) => s.items.filter((p) => !!agent && !watches.has(pullKey(p))).map((p) => p.id));
+  const picked = selected.filter((id) => order.includes(id));
+  const picking = selecting || picked.length > 0;
+  const pick = (id: string, shift: boolean) => {
+    setSelected(shift ? selectRange(order, picked, anchor, id) : toggleIn(picked, id));
+    setAnchor(id);
+  };
+  const stopPicking = () => {
+    setSelecting(false);
+    setSelected([]);
+    setAnchor(null);
+  };
+  const watchPicked = async () => {
+    const prs = (pulls?.items ?? []).filter((p) => picked.includes(p.id)).map((p) => p.url);
+    if (!prs.length || starting) return;
+    setStarting(true);
+    const ok = await act(`/api/agents/${agent}/watches/start`, { prs });
+    setStarting(false);
+    if (ok) stopPicking();
+  };
+  usePullKeys({ count: picked.length, watch: () => void watchPicked(), clear: stopPicking });
   if (!pulls)
     return (
       <Screen title="Pull requests" back={back}>
@@ -413,10 +468,25 @@ export function PullRequests({ d }: { d: Companion }) {
       </Screen>
     );
   const { github } = pulls;
-  const asked = params.get('filter');
-  const filter: PullFilter = FILTERS.some((f) => f.value === asked) ? (asked as PullFilter) : 'all';
   const open = pulls.items.find((p) => String(p.number) === params.get('pr') && p.id) ?? null;
-  const actions = <BarButton icon="restart" label={refreshing ? 'Refreshing' : 'Refresh'} onClick={refresh} />;
+  const actions = (
+    <>
+      {order.length > 0 && (
+        <BarButton
+          icon={picking ? 'check' : 'edit'}
+          label={picking ? 'Done selecting' : 'Select'}
+          onClick={
+            picking
+              ? stopPicking
+              : () => {
+                  setSelecting(true);
+                }
+          }
+        />
+      )}
+      <BarButton icon="restart" label={refreshing ? 'Refreshing' : 'Refresh'} onClick={refresh} />
+    </>
+  );
   if (!github.ready && github.error === 'not set up')
     return (
       <Screen title="Pull requests" back={back}>
@@ -426,10 +496,6 @@ export function PullRequests({ d }: { d: Companion }) {
         </EmptyState>
       </Screen>
     );
-  const asLens = params.get('lens');
-  const lens: PullLens = LENSES.some((l) => l.value === asLens) ? (asLens as PullLens) : 'all';
-  const arranged = arrange(pulls.items, query, sort, filter);
-  const shown = arranged.filter((p) => inLens(p, lens, pulls.me, watches));
   const lenses = LENSES.map((l) => ({
     value: l.value,
     label: l.label,
@@ -441,7 +507,6 @@ export function PullRequests({ d }: { d: Companion }) {
   }))
     .filter((f) => f.value === 'all' || f.value === filter || f.count > 0)
     .map((f) => ({ value: f.value, label: f.value === 'all' ? 'Any outcome' : `${f.label} · ${f.count}` }));
-  const sections = sectionsOf(shown, pulls.me);
   const onOpen = (p: Pull) => {
     set('pr', String(p.number));
   };
@@ -498,6 +563,9 @@ export function PullRequests({ d }: { d: Companion }) {
       </Stack>
       {sections.length ? (
         <>
+          {picking && !picked.length && (
+            <Footnote>Pick the pull requests to watch together: one Allow, one check chat for them all.</Footnote>
+          )}
           {sections.map((s) => (
             <PullGroup
               key={s.key}
@@ -508,13 +576,14 @@ export function PullRequests({ d }: { d: Companion }) {
               agent={agent}
               wide={wide}
               now={now}
+              picked={{ ids: picked, picking, onPick: pick }}
               onOpen={onOpen}
             />
           ))}
           {wide && (
             <Footnote>
-              <Kbd>J</Kbd> <Kbd>K</Kbd> move · <Kbd>R</Kbd> review · <Kbd>W</Kbd> watch · <Kbd>↵</Kbd> open ·{' '}
-              <Kbd>/</Kbd> search
+              <Kbd>J</Kbd> <Kbd>K</Kbd> move · <Kbd>R</Kbd> review · <Kbd>W</Kbd> watch · <Kbd>X</Kbd> pick ·{' '}
+              <Kbd>↵</Kbd> open · <Kbd>/</Kbd> search
             </Footnote>
           )}
         </>
@@ -544,6 +613,20 @@ export function PullRequests({ d }: { d: Companion }) {
         onClose={() => {
           set('pr', null);
         }}
+      />
+      <SelectionBar
+        count={picked.length}
+        label="Pull requests to watch"
+        actions={[
+          {
+            label: `Watch ${plural(picked.length, 'pull request')} to production`,
+            text: `Watch ${picked.length}`,
+            icon: 'eye',
+            keys: 'W',
+            onPress: watchPicked,
+          },
+        ]}
+        onClear={stopPicking}
       />
     </Screen>
   );
