@@ -4,8 +4,17 @@ import { constants } from 'node:fs';
 import * as config from '@/core/config.ts';
 import type { Cluster } from '@/core/config.ts';
 import { errorText, str, Util, type UtilApi } from '@/core/util.ts';
-import { legacy } from '@/core/utils/calling.ts';
-import { cloudflare } from '@/features/network/index.ts';
+import {
+  cloudflare,
+  NetworkApiService,
+  NetworkChecksService,
+  NetworkPermissionsService,
+  NetworkSetupService,
+  type NetworkApi,
+  type NetworkChecks,
+  type NetworkPermissions,
+  type NetworkSetup,
+} from '@/features/network/index.ts';
 import { render, StacksDeployService, StacksPinsService } from '@/features/stacks/index.ts';
 import type { Checks } from '@/features/stacks/index.ts';
 import { DoctorProbeService, type DoctorProbe } from './probe.service.ts';
@@ -36,10 +45,19 @@ export interface DoctorNetwork {
 export class DoctorNetworkService extends Context.Service<DoctorNetworkService, DoctorNetwork>()(
   'agentlab/doctor/DoctorNetworkService',
 ) {
-  static make(util: UtilApi, probe: DoctorProbe, deploy: Deploy, pins: Pins): DoctorNetwork {
-    // What a call into the Cloudflare code answers; when it fails, the check `id` records why and the answer is undefined.
-    const asked = <A>(c: Checks, id: string, call: () => Promise<A>): Effect.Effect<A | undefined> =>
-      legacy(call).pipe(
+  static make(
+    util: UtilApi,
+    probe: DoctorProbe,
+    deploy: Deploy,
+    pins: Pins,
+    api: NetworkApi,
+    permissions: NetworkPermissions,
+    setup: NetworkSetup,
+    checks: NetworkChecks,
+  ): DoctorNetwork {
+    // What a call to Cloudflare answers; when it fails, the check `id` records why and the answer is undefined.
+    const asked = <A, E>(c: Checks, id: string, call: Effect.Effect<A, E>): Effect.Effect<A | undefined> =>
+      call.pipe(
         Effect.catch((error) =>
           Effect.sync(() => {
             c.add(id, false, `Cloudflare API: ${errorText(error)}`, 'agentctl secret set cloudflare-api (a new token)');
@@ -118,7 +136,7 @@ export class DoctorNetworkService extends Context.Service<DoctorNetworkService, 
 
     const cloudflareToken = (cfg: Cluster, c: Checks): Effect.Effect<void> =>
       Effect.gen(function* tokening() {
-        const probes = yield* asked(c, 'cloudflare-token', () => cloudflare.probeToken(cfg));
+        const probes = yield* asked(c, 'cloudflare-token', permissions.probe(cfg));
         if (probes === undefined) return;
         if (probes === null) {
           c.add(
@@ -159,7 +177,7 @@ export class DoctorNetworkService extends Context.Service<DoctorNetworkService, 
           c.sudo('cloudflare-api', 'the Access login methods (the API token is root-only)');
           return;
         }
-        if (!(yield* Effect.sync(() => cloudflare.configured(cfg)))) {
+        if (!(yield* api.configured(cfg))) {
           c.add(
             'cloudflare-api',
             false,
@@ -169,7 +187,7 @@ export class DoctorNetworkService extends Context.Service<DoctorNetworkService, 
           );
           return;
         }
-        const idps = yield* asked(c, 'cloudflare-api', () => cloudflare.identityProviders(cfg));
+        const idps = yield* asked(c, 'cloudflare-api', setup.identityProviders(cfg));
         if (idps === undefined) return;
         const names = idps.map((i) => str(i['name']));
         const wanted = cfg.cloudflare.login_method;
@@ -193,9 +211,9 @@ export class DoctorNetworkService extends Context.Service<DoctorNetworkService, 
 
     const clientOnly = (cfg: Cluster, c: Checks): Effect.Effect<void> =>
       Effect.gen(function* limiting() {
-        if (!(yield* Effect.sync(() => cloudflare.configured(cfg)))) return;
+        if (!(yield* api.configured(cfg))) return;
         if (!(yield* util.isRoot) && !(yield* probe.can(cfg.cloudflare.api_token_file, constants.R_OK))) return;
-        const facts = yield* asked(c, 'client-only', () => cloudflare.clientOnlyChecks(cfg));
+        const facts = yield* asked(c, 'client-only', checks.clientOnly(cfg));
         if (facts === undefined) return;
         for (const [id, ok, message, fix, severity] of facts)
           c.add(id, ok, message, fix, severity === 'info' ? 'warning' : severity);
@@ -305,7 +323,7 @@ export class DoctorNetworkService extends Context.Service<DoctorNetworkService, 
           if (!(yield* util.isRoot) && (yield* probe.privateFile(tokenFile)) !== false) {
             c.sudo('cloudflare-token', `the Cloudflare API token in ${tokenFile} and what it can reach`);
           }
-        } else if (usesCloudflare && (yield* Effect.sync(() => cloudflare.configured(cfg)))) {
+        } else if (usesCloudflare && (yield* api.configured(cfg))) {
           yield* cloudflareToken(cfg, c);
         }
         if (mode === 'cloudflare-access') {
@@ -343,7 +361,14 @@ export class DoctorNetworkService extends Context.Service<DoctorNetworkService, 
   static layer: Layer.Layer<
     DoctorNetworkService,
     never,
-    Util | DoctorProbeService | StacksDeployService | StacksPinsService
+    | Util
+    | DoctorProbeService
+    | StacksDeployService
+    | StacksPinsService
+    | NetworkApiService
+    | NetworkPermissionsService
+    | NetworkSetupService
+    | NetworkChecksService
   > = Layer.effect(
     DoctorNetworkService,
     Effect.gen(function* made() {
@@ -353,6 +378,10 @@ export class DoctorNetworkService extends Context.Service<DoctorNetworkService, 
           yield* DoctorProbeService,
           yield* StacksDeployService,
           yield* StacksPinsService,
+          yield* NetworkApiService,
+          yield* NetworkPermissionsService,
+          yield* NetworkSetupService,
+          yield* NetworkChecksService,
         ),
       );
     }),
