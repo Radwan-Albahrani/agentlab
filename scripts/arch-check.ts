@@ -18,6 +18,8 @@ export type Rule =
   | 'role-shape'
   | 'console'
   | 'entry-import'
+  | 'entry-folder'
+  | 'layer-up'
   | 'deep-import'
   | 'relative-import';
 
@@ -45,7 +47,7 @@ export const ENTRIES: Record<string, string[]> = {
   ),
   docket: words('people boards issues comments files linear agent-link runs mentions companions inbox docket-mcp'),
   accounts: words(
-    'agent-settings agents sign-ins models connectors code-index workspace pairing chats waits runs mentions reviews watches agent-link docket-mcp companions channels github',
+    'agent-settings agents sign-ins models connectors code-index workspace pairing chats waits runs mentions reviews watches agent-link docket-mcp companions channels github keepalive',
   ),
   companion: words('companions tasks cases posts outbox channels chats reviews github watches jobs'),
   channels: words('channels'),
@@ -55,6 +57,23 @@ export const ENTRIES: Record<string, string[]> = {
 };
 
 const CONSOLE = /\bconsole\.\w+/;
+// The targets whose entry is one file and whose folder, features and core no longer reach into one another the wrong way:
+// the three layering rules (entry-folder, layer-up, and a feature importing an entry) hold for them. A target joins when
+// its entry/<target>/ is emptied; the list goes with the last one.
+export const MOVED: string[] = [];
+
+// The target each first-start migration in src/core/migrate carries data for, until it moves into its feature.
+const MIGRATES_FOR: Record<string, string> = {
+  accounts: 'accounts',
+  'agent-tools': 'agent-tools',
+  'channels-orphans': 'channels',
+  companion: 'companion',
+  host: 'host',
+  hub: 'hub',
+  'hub-files': 'hub',
+  'old-docket': 'docket',
+};
+
 // a feature or the core writes to the process's streams through platform/io/stdio, never directly
 const STREAM_WRITE = /\bprocess\.std(?:out|err)\.write\b/;
 // code that is backend by what it does: the backend apps and the two packages that serve them
@@ -155,6 +174,50 @@ function consoleCalls(root: string, place: string, file: string): Violation[] {
   });
 }
 
+// An entry is one file per target and nothing beside it: its glue belongs to the features it composes (or to core).
+function entryFolder(file: string, moved: readonly string[]): Violation[] {
+  const m = /^apps\/backend\/src\/entry\/([\w-]+)\/(.+)$/.exec(file);
+  if (!m) return [];
+  const [, target = '', inner = ''] = m;
+  const command = target === 'agent-tools' && /^[\w-]+\.ts$/.test(inner);
+  if (command || !moved.includes(target)) return [];
+  return [
+    {
+      place: 'apps/backend',
+      feature: '(entry)',
+      rule: 'entry-folder',
+      file,
+      why: `entry/${target}.ts is the whole target; the code in this folder belongs to a feature or core`,
+    },
+  ];
+}
+
+// Dependencies run down: an entry composes features, a feature stands on core and other features, core on nothing above.
+function layerUp(
+  root: string,
+  aliases: readonly [string, string][],
+  file: string,
+  moved: readonly string[],
+): Violation[] {
+  const area = /^apps\/backend\/src\/(features|core)\//.exec(file)?.[1];
+  if (!area) return [];
+  const migrates = /^apps\/backend\/src\/core\/migrate\/([\w-]+)\.ts$/.exec(file)?.[1];
+  const migrated = migrates === undefined ? undefined : MIGRATES_FOR[migrates];
+  const out: Violation[] = [];
+  for (const { path } of transpilerFor(file).scanImports(readFileSync(join(root, file), 'utf8'))) {
+    const to = targetOf(aliases, file, path);
+    if (!to) continue;
+    const entry = /^apps\/backend\/src\/entry\/([\w-]+?)(?:\.ts|\/)/.exec(to)?.[1];
+    const above = entry !== undefined || to.startsWith('apps/backend/src/features/');
+    const base = { place: 'apps/backend', feature: featureOf(file)?.feature ?? '(core)', file };
+    if (area === 'features' && entry !== undefined && moved.includes(entry))
+      out.push({ ...base, rule: 'layer-up', why: `imports ${path}; a feature never imports the entry layer` });
+    if (area === 'core' && above && (migrated === undefined || moved.includes(migrated)))
+      out.push({ ...base, rule: 'layer-up', why: `imports ${path}; core depends on nothing above it` });
+  }
+  return out;
+}
+
 const MOCKED = /\b(?:mock\.module|vi\.mock|vi\.doMock|vi\.importActual)\(\s*['"](\.\.\/[^'"]*)['"]/g;
 
 // Code imports through an alias (@/ in an app's src, #<name>/ in the root's package.json `imports`), never a path that
@@ -179,9 +242,8 @@ function relativeImports(root: string, place: string, feature: string, file: str
 function imports(root: string, aliases: readonly [string, string][], app: string, file: string): Violation[] {
   const out: Violation[] = [];
   const here = featureOf(file);
-  // an entry is src/entry/<target>.ts, or one of the agent commands, src/entry/agent-tools/<command>.ts
-  const named = /^apps\/backend\/src\/entry\/(?:(agent-tools)\/[\w-]+|([\w-]+))\.ts$/.exec(file);
-  const entry = named?.[1] ?? named?.[2];
+  // an entry is src/entry/<target>.ts, or one of the agent commands, src/entry/agent-tools/<command>.ts (and what is in a folder beside it)
+  const entry = /^apps\/backend\/src\/entry\/([\w-]+)(?:\.ts|\/.+)$/.exec(file)?.[1];
   // the web app's shell loads a feature's screen lazily, by its path
   const lazy = file.startsWith('apps/web/src/app/');
   out.push(...relativeImports(root, `apps/${app}`, here?.feature ?? '(outside features)', file));
@@ -212,7 +274,7 @@ function imports(root: string, aliases: readonly [string, string][], app: string
   return out;
 }
 
-export function check(root: string): Violation[] {
+export function check(root: string, moved: readonly string[] = MOVED): Violation[] {
   const out: Violation[] = [];
   const apps = existsSync(join(root, 'apps'))
     ? readdirSync(join(root, 'apps'), { withFileTypes: true }).filter((e) => e.isDirectory())
@@ -232,7 +294,10 @@ export function check(root: string): Violation[] {
       const v = layout(app, relative(src, file), src);
       if (v) out.push(v);
       out.push(...imports(root, aliases, app, file));
-      if (kindOf(app) === 'backend') out.push(...consoleCalls(root, `apps/${app}`, file));
+      if (kindOf(app) === 'backend') {
+        out.push(...consoleCalls(root, `apps/${app}`, file), ...entryFolder(file, moved));
+        out.push(...layerUp(root, aliases, file, moved));
+      }
     }
     if (kindOf(app) === 'backend') out.push(...unmergedFeatures(root, app));
   }

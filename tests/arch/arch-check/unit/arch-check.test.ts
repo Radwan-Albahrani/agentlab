@@ -161,6 +161,28 @@ test("a target's own folder in a feature is unmerged, and its entry may not use 
   ]);
 });
 
+test('a moved target has no folder of glue, no feature imports its entry, and core imports nothing above it', () => {
+  const r = tree({
+    'apps/backend/src/entry/hub.ts': "import '@/features/people/index.ts';\n",
+    'apps/backend/src/entry/hub/server.ts': "import '@/features/people/index.ts';\n",
+    'apps/backend/src/entry/agent-tools/watch.ts': 'export {};\n',
+    'apps/backend/src/entry/docket/ctx.ts': 'export {};\n',
+    'apps/backend/src/features/people/index.ts': 'export {};\n',
+    'apps/backend/src/features/people/service.ts': "import '@/entry/hub/server.ts';\nimport '@/entry/docket/ctx.ts';\n",
+    'apps/backend/src/core/database.ts': "import '@/features/people/index.ts';\n",
+    'apps/backend/src/core/migrate/hub.ts': "import '@/features/people/index.ts';\n",
+    'apps/backend/src/core/migrate/old-docket.ts': "import '@/features/people/index.ts';\n",
+  });
+  const only = (moved: string[]) => rules(check(r, moved), 'entry-folder', 'layer-up');
+  expect(only([])).toEqual(['layer-up apps/backend/src/core/database.ts']);
+  expect(only(['hub', 'agent-tools'])).toEqual([
+    'entry-folder apps/backend/src/entry/hub/server.ts',
+    'layer-up apps/backend/src/core/database.ts',
+    'layer-up apps/backend/src/core/migrate/hub.ts',
+    'layer-up apps/backend/src/features/people/service.ts',
+  ]);
+});
+
 test('effect-io counts I/O outside an Effect, and not inside one or in a pure function', () => {
   const r = tree({
     'apps/backend/src/core/a.ts':

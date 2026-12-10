@@ -47,6 +47,7 @@ export class ToolboxBrowserService extends Context.Service<
       const own = new Map<string, { answer: (msg: Message) => void; fail: (error: ToolboxFailed) => void }>();
       const lock = yield* Semaphore.make(1); // starting and stopping the real server never interleave
 
+      // A file log on purpose, not evlog: this is a stdio MCP server, so nothing may reach stderr, which is the agent's pipe.
       const log = (msg: string) =>
         Effect.sync(() => {
           const at = new Date().toISOString().replace('T', ' ').slice(0, 19);
