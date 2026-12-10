@@ -6,10 +6,11 @@ import { toAgentSteer } from '@agentlab/core/docket-steer';
 import { peer, type Channel, type Handlers } from '@agentlab/platform/rpc/link';
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import type { Logger } from '@agentlab/platform/log';
-import { Context, Effect, Fiber, Layer } from 'effect';
+import { Context, Effect, Layer } from 'effect';
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { createActor } from 'xstate';
+import { Runner } from '@/core/runner.ts';
 import { linkMachine } from './machine.ts';
 
 // What an agent serves on the link: the calls of docket-link.ts and the owner's steer of a running issue.
@@ -55,14 +56,15 @@ export class AgentLinkDialClient extends Context.Service<
   AgentLinkDialClient,
   { readonly dial: (deps: LinkDeps, agent: ClusterJson['agents'][number]) => Dial }
 >()('agentlab/agent-link/AgentLinkDialClient', {
-  make: Effect.sync(() => {
+  make: Effect.gen(function* make() {
+    const run = yield* Runner;
     function dial(deps: LinkDeps, agent: ClusterJson['agents'][number]): Dial {
       const actor = createActor(linkMachine, { input: { agent: agent.id } });
       const keyPath = join(deps.opts.secrets, 'links', `${agent.id}.key`);
       let client: AgentClient | undefined;
       let socket: WebSocket | undefined;
       let keyStamp = '';
-      let keyWatch: Fiber.Fiber<void> | undefined;
+      let keyWatch: (() => void) | undefined;
       const stateOf = (): string => String(actor.getSnapshot().value);
 
       const connect = Effect.gen(function* connect() {
@@ -141,15 +143,15 @@ export class AgentLinkDialClient extends Context.Service<
           else yield* watchKey();
         });
       const stopWatching = (): void => {
-        if (keyWatch) Effect.runFork(Fiber.interrupt(keyWatch));
+        keyWatch?.();
         keyWatch = undefined;
       };
 
       actor.subscribe((snap) => {
-        if (snap.value === 'connecting' && !socket) Effect.runSync(connect);
+        if (snap.value === 'connecting' && !socket) run.sync(connect);
         if (snap.value === 'refused') {
           stopWatching();
-          keyWatch = Effect.runFork(watchKey());
+          keyWatch = run.fork(watchKey());
         }
       });
       actor.start();

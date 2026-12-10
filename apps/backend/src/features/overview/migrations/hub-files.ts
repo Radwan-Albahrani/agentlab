@@ -27,6 +27,7 @@ import { snoozes } from '@/features/inbox/index.ts';
 import { imports, rowOwners } from '@/features/people/index.ts';
 import { barkAlerts, barkDevices, notifyLog, pushSubscriptions, randomText, sent } from '@/features/push/index.ts';
 import type { Db } from '@/core/database.ts';
+import type { RunApi } from '@/core/runner.ts';
 import { errorText } from '@agentlab/platform/utils/text';
 
 export const KEPT_FOLDER = '.pre-redesign';
@@ -91,6 +92,7 @@ export interface ImportOptions {
   data: string;
   people: () => readonly string[]; // the cluster's people, by email
   log: Logger;
+  run: Pick<RunApi, 'sync'>; // a step's writes run inside the database's synchronous transaction
   now?: () => number;
 }
 
@@ -291,7 +293,7 @@ function named(folder: string, suffix: string, skip: (file: string) => boolean =
 // read back as many as it held, rolls its own import back, stays where it is and is logged.
 export const importHubFiles = (opts: ImportOptions): Effect.Effect<string[], unknown> =>
   Effect.gen(function* importing() {
-    const { db, data, log } = opts;
+    const { db, data, log, run } = opts;
     const now = opts.now ?? Date.now;
     const safe = new Map(opts.people().map((e) => [safeName(e), e.toLowerCase()]));
     const steps: Step[] = [];
@@ -331,7 +333,7 @@ export const importHubFiles = (opts: ImportOptions): Effect.Effect<string[], unk
             try: () => {
               db.transaction((tx) => {
                 if (step.email) tx.insert(rowOwners).values({ email: step.email }).onConflictDoNothing().run();
-                const found = Effect.runSync(loaded.write(tx));
+                const found = run.sync(loaded.write(tx));
                 if (found < loaded.rows) throw new Error(`${found} rows read back of ${loaded.rows}`);
                 tx.insert(imports).values({ step: name, atMs: now() }).run();
               });

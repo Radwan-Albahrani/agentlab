@@ -12,6 +12,7 @@ import { newChannelId } from '#backend/src/features/channels/utils/setup.ts';
 import * as companions from '#backend/src/features/companions/utils/records.ts';
 import { Effect, Layer } from 'effect';
 import { AgentCtx } from '#backend/src/core/agent-ctx.ts';
+import { Runner } from '#backend/src/core/runner.ts';
 import Fastify from 'fastify';
 import { chats } from '#tests/support/accounts/tables.ts';
 import { ChatsService } from '#backend/src/features/chats/index.ts';
@@ -235,13 +236,17 @@ test('people filters the directory by name', async () => {
 
 test('no tool takes a person, an owner or an agent: the host decides whose channels from where the request comes', async () => {
   const mcp = ChannelsMcp.make(new ChannelTools(new FakeHost().ask, noSleep));
-  await mcp.handle('t1', {
-    jsonrpc: '2.0',
-    id: 0,
-    method: 'initialize',
-    params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } },
-  });
-  const listed = (await mcp.handle('t1', { jsonrpc: '2.0', id: 1, method: 'tools/list' })) as unknown as {
+  await Effect.runPromise(
+    mcp.handle('t1', {
+      jsonrpc: '2.0',
+      id: 0,
+      method: 'initialize',
+      params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } },
+    }),
+  );
+  const listed = (await Effect.runPromise(
+    mcp.handle('t1', { jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+  )) as unknown as {
     result: { tools: { name: string; inputSchema: { properties?: Record<string, unknown> } }[] };
   };
   const tools = listed.result.tools;
@@ -263,12 +268,14 @@ test('no tool takes a person, an owner or an agent: the host decides whose chann
   for (const t of tools)
     for (const arg of Object.keys(t.inputSchema.properties ?? {}))
       expect(['owner', 'person', 'agent']).not.toContain(arg);
-  const apps = (await mcp.handle('t1', {
-    jsonrpc: '2.0',
-    id: 2,
-    method: 'tools/call',
-    params: { name: 'apps', arguments: { companion: 'leafy', display_name: 'Leafy' } },
-  })) as unknown as { result: { content: { text: string }[] } };
+  const apps = (await Effect.runPromise(
+    mcp.handle('t1', {
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: { name: 'apps', arguments: { companion: 'leafy', display_name: 'Leafy' } },
+    }),
+  )) as unknown as { result: { content: { text: string }[] } };
   const said = apps.result.content[0]?.text ?? '';
   expect(said).toContain('"account": "self"');
   expect(said).toContain('@BotFather');
@@ -364,7 +371,7 @@ test("only the agent's own chats get the channels tools, with this agent's key",
     }).pipe(
       Effect.provide(
         Layer.mergeAll(DocketMcpRegisterService.layer, DocketMcpController.layer).pipe(
-          Layer.provide(Layer.succeed(AgentCtx, ctx)),
+          Layer.provide(Layer.mergeAll(Layer.succeed(AgentCtx, ctx), Runner.layer(Effect))),
         ),
       ),
     ),

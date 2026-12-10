@@ -2,7 +2,7 @@ import { afterAll, expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { eventSink } from '#backend/src/features/events/index.ts';
+import { eventSinkAt } from '#tests/backend/support/host/helpers.ts';
 import { REPO } from '#tests/support/repo.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'events-test-'));
@@ -11,7 +11,7 @@ afterAll(() => {
 });
 
 test('an event written by another process during a trim is kept', async () => {
-  const events = eventSink(dir);
+  const events = eventSinkAt(dir);
   const total = 6000;
   const writer = Bun.spawn([
     'bun',
@@ -40,7 +40,7 @@ test('an event written by another process during a trim is kept', async () => {
 test('events are recorded in order, read newest first by kind, and a damaged line is skipped', () => {
   const where = mkdtempSync(join(tmpdir(), 'events-read-'));
   try {
-    const events = eventSink(where);
+    const events = eventSinkAt(where);
     events.record('alert', 'disk full', '90 GB left', false);
     events.record('scan', 'breakdown updated');
     events.record('alert', 'back to 60%');

@@ -5,6 +5,7 @@ import { McpServer, type RegisteredTool } from '@modelcontextprotocol/sdk/server
 import { Cause, Context, Effect, Layer } from 'effect';
 import { DocketBase } from '@/core/docket-base.ts';
 import { SessionTransport } from '@/core/mcp-transport.ts';
+import { Runner } from '@/core/runner.ts';
 import type { AgentWho } from '@/features/boards/index.ts';
 import { CompanionsViewService } from '@/features/companions/index.ts';
 import { INSTRUCTIONS } from './utils/instructions.ts';
@@ -30,6 +31,7 @@ export class DocketMcpSessionService extends Context.Service<
   static readonly make = Effect.gen(function* make() {
     const { log } = yield* DocketBase;
     const companions = yield* CompanionsViewService;
+    const run = yield* Runner;
     // what a tool answers the chat: its answer as text, or why it could not
     const told = (text: string, isError = false) => ({
       content: [{ type: 'text' as const, text }],
@@ -58,7 +60,7 @@ export class DocketMcpSessionService extends Context.Service<
                     told(`${name} is not one of your Docket tools: its owner has not enabled it for ${whom}.`, true),
                   );
                 }
-                return Effect.runPromise(
+                return run.promise(
                   def.run(who, args, grants).pipe(
                     Effect.map((value) => told(JSON.stringify(value))),
                     Effect.catchCause((cause) => {

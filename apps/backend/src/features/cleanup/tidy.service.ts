@@ -7,8 +7,8 @@ import type { CleanupItem } from '@agentlab/core/host';
 import { COMPACT_AFTER, onWsl, writeCompactRequest } from '@agentlab/platform/storage/wsl';
 import { Context, Effect, Layer } from 'effect';
 import { HostContext, type Host } from '@/core/host-context.ts';
-import { agentContainer } from '@/features/stacks/index.ts';
-import { isMount, scannedRows } from '@/features/storage/index.ts';
+import { StacksInventoryService } from '@/features/stacks/index.ts';
+import { scannedRows, StorageDisksService } from '@/features/storage/index.ts';
 import { CleanupCachesService, type CleanupCaches } from './caches.service.ts';
 import { CleanupDedupeService, type CleanupDedupe } from './dedupe.service.ts';
 import { CleanupLogService, type CleanupLogApi } from './log.service.ts';
@@ -40,7 +40,7 @@ export interface CleanupTidy {
   readonly trim: (
     cfg: Pick<ClusterJson, 'agents'>,
     dry: boolean,
-    mounted?: (unit: string) => boolean,
+    mounted?: (unit: string) => Effect.Effect<boolean>,
   ) => Effect.Effect<string[]>;
   // On WSL, after a run that freed COMPACT_AFTER or more: trim the system disk, then ask the Windows boot task to compact
   // it at [wsl] compact_time, so Windows gets the space back (never a fixed disk). A report line, '' when it did not ask.
@@ -57,6 +57,8 @@ export class CleanupTidyService extends Context.Service<CleanupTidyService, Clea
     caches: CleanupCaches,
     dedupe: CleanupDedupe,
     log: CleanupLogApi,
+    inventory: StacksInventoryService['Service'],
+    disks: StorageDisksService['Service'],
   ): CleanupTidy {
     const used = (path: string): [number, number] => {
       const s = statfsSync(path);
@@ -85,7 +87,7 @@ export class CleanupTidyService extends Context.Service<CleanupTidyService, Clea
         const unit = agent.storage_unit || root;
         const id = agent.id;
         step(`Checking ${id}…`);
-        const cid = yield* Effect.promise(() => agentContainer(host, id));
+        const cid = yield* Effect.orDie(inventory.agentContainer(host, id));
         const files = (name: string, outcome: CleanupItem['outcome'], why: string, bytes = 0): CleanupItem => ({
           kind: 'files',
           agent: id,
@@ -98,7 +100,7 @@ export class CleanupTidyService extends Context.Service<CleanupTidyService, Clea
         const chats = yield* Effect.cached(scan.chatsDone(id, cid)); // T3 asked once for both
         step(`Checking ${id}'s processes…`);
         const items = yield* procs.sweep(id, cid, dry, { chats });
-        if (!existsSync(root) || (agent.storage_unit && !isMount(unit))) {
+        if (!existsSync(root) || (agent.storage_unit && !(yield* disks.isMount(unit)))) {
           return { lines: [], freed: 0, items: [...items, files('its folder', 'skipped', 'its disk is not mounted')] };
         }
         const lines: string[] = [];
@@ -211,12 +213,12 @@ export class CleanupTidyService extends Context.Service<CleanupTidyService, Clea
 
     return {
       tidy,
-      trim: (cfg, dry, mounted = isMount) =>
+      trim: (cfg, dry, mounted = (unit) => disks.isMount(unit)) =>
         Effect.gen(function* trimming() {
           const units = [...new Set(cfg.agents.map((a) => a.storage_unit).filter(Boolean))].sort();
           const out: string[] = [];
           for (const unit of units) {
-            if (mounted(unit) && !dry) {
+            if ((yield* mounted(unit)) && !dry) {
               const line = (yield* Effect.promise(() => host.run(['fstrim', '-v', unit], LONG))).out.trim();
               if (line) out.push(line);
             }
@@ -242,6 +244,8 @@ export class CleanupTidyService extends Context.Service<CleanupTidyService, Clea
     | CleanupCachesService
     | CleanupDedupeService
     | CleanupLogService
+    | StacksInventoryService
+    | StorageDisksService
   > = Layer.effect(
     CleanupTidyService,
     Effect.gen(function* make() {
@@ -254,6 +258,8 @@ export class CleanupTidyService extends Context.Service<CleanupTidyService, Clea
           yield* CleanupCachesService,
           yield* CleanupDedupeService,
           yield* CleanupLogService,
+          yield* StacksInventoryService,
+          yield* StorageDisksService,
         ),
       );
     }),

@@ -48,18 +48,18 @@ export class ToolboxBrowserService extends Context.Service<
       const lock = yield* Semaphore.make(1); // starting and stopping the real server never interleave
 
       // A file log on purpose, not evlog: this is a stdio MCP server, so nothing may reach stderr, which is the agent's pipe.
+      const logNow = (msg: string): void => {
+        const at = new Date().toISOString().replace('T', ' ').slice(0, 19);
+        try {
+          appendFileSync(o.logFile, `${at} [${process.pid}] ${msg}\n`);
+        } catch {
+          // no log folder: the tool works without one
+        }
+      };
       const log = (msg: string) =>
         Effect.sync(() => {
-          const at = new Date().toISOString().replace('T', ' ').slice(0, 19);
-          try {
-            appendFileSync(o.logFile, `${at} [${process.pid}] ${msg}\n`);
-          } catch {
-            // no log folder: the tool works without one
-          }
+          logNow(msg);
         });
-      const logNow = (msg: string): void => {
-        Effect.runSync(log(msg));
-      };
 
       const isRunning = (): boolean => real?.exitCode === null && real.signalCode === null;
       const toClient = (msg: Message): void => {

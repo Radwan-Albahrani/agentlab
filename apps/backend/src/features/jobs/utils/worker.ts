@@ -2,12 +2,12 @@
 // (failed at once with agentctl's reason), a run that never started or was lost is tried again.
 import { handle, idle, jobCancelled, type Handler } from '@agentlab/platform/queue';
 import { UnrecoverableError, type Job } from 'bullmq';
-import { Effect } from 'effect';
 import type { Host } from '@/core/host-context.ts';
 import { unitActive } from '@/core/run.ts';
+import type { RunApi } from '@/core/runner.ts';
 import { MAIN } from '@/core/utils/host-settings.ts';
 import { DeploysApplierService, command, summary } from '@/features/deploys/index.ts';
-import { applyFix } from '@/features/stacks/index.ts';
+import { StacksInventoryService } from '@/features/stacks/index.ts';
 import { budgetRefusal } from '@/features/storage/index.ts';
 import {
   backupJob,
@@ -45,12 +45,13 @@ export interface WorkerEnv {
 // agentctl in its unit: its summary when it worked, an unrecoverable failure with agentctl's own words when not.
 async function agentctlJob(
   host: Host,
+  run: RunApi,
   job: Job,
   argv: string[],
   pollMs: number | undefined,
   props: readonly string[] = [],
 ): Promise<string> {
-  const ended = await Effect.runPromise(DeploysApplierService.make(host).run(job, argv, pollMs, props));
+  const ended = await run.promise(DeploysApplierService.make(host).run(job, argv, pollMs, props));
   const ok = ended.code === 0;
   const message = summary(ended.output, ok);
   if (!ok) throw new UnrecoverableError(message || `agentctl exited ${ended.code}`);
@@ -61,6 +62,7 @@ async function agentctlJob(
 // copies are synchronous and would otherwise stall the watcher's API, its request intake and its jobs' locks.
 export async function inChild(
   host: Host,
+  run: RunApi,
   env: WorkerEnv,
   argv: string[],
   timeoutMs: number,
@@ -69,13 +71,12 @@ export async function inChild(
   const program = [process.execPath, env.main ?? MAIN, ...argv];
   // its steps, as the page's log shows them; a job delayed and run again (a wait for CI) adds to its log
   const deploys = DeploysApplierService.make(host);
-  if (job?.id && !(await Effect.runPromise(deploys.hasLog(job.id))))
-    await Effect.runPromise(deploys.writeLog(job.id, ''));
+  if (job?.id && !(await run.promise(deploys.hasLog(job.id)))) await run.promise(deploys.writeLog(job.id, ''));
   const onLine = (line: string): void => {
     if (!job?.id || !line.startsWith(STEP)) return;
     const step = line.slice(STEP.length).trim();
     job.updateProgress({ step }).catch(() => undefined); // only a hint for the page
-    Effect.runSync(deploys.appendLog(job.id, `${new Date().toLocaleTimeString('en-GB')} ${step}\n`));
+    run.sync(deploys.appendLog(job.id, `${new Date().toLocaleTimeString('en-GB')} ${step}\n`));
   };
   const { code, out } = await host.run(['nice', '-n', '10', 'ionice', '-c', '3', ...program], {
     timeoutMs,
@@ -122,19 +123,23 @@ function unlessBudgetFull(host: Host, what: string): void {
 }
 
 // A conversion's state, from agentctl's file: done, still going, or stopped with why.
-function conversion(host: Host, disk: string): { state: string; why: string; progress: Record<string, unknown> } {
-  const got = Effect.runSync(DeploysApplierService.make(host).conversionState(disk));
+function conversion(
+  host: Host,
+  run: RunApi,
+  disk: string,
+): { state: string; why: string; progress: Record<string, unknown> } {
+  const got = run.sync(DeploysApplierService.make(host).conversionState(disk));
   if (!got) return { state: '', why: '', progress: {} };
   const text = (v: unknown): string => (typeof v === 'string' ? v : '');
   return { state: text(got['state']), why: text(got['why']), progress: got };
 }
 
-export function handlers(host: Host, env: WorkerEnv): Handler[] {
+export function handlers(host: Host, env: WorkerEnv, run: RunApi): Handler[] {
   return [
     handle(manageJob, async (data, job) => {
       const [argv, title] = command(data.job);
       try {
-        const message = await agentctlJob(host, job, argv, env.pollMs);
+        const message = await agentctlJob(host, run, job, argv, env.pollMs);
         host.events.record('agents', `${title} done`, message.slice(0, 300), true);
         return { ok: true, message };
       } catch (error) {
@@ -146,14 +151,14 @@ export function handlers(host: Host, env: WorkerEnv): Handler[] {
     }),
     // the hub's Retry of a conversion: agentctl starts its unit again, then this follows the state file to its end
     handle(convertJob, async (data, job) => {
-      const before = conversion(host, data.disk);
+      const before = conversion(host, run, data.disk);
       if (before.state !== 'copying' && before.state !== 'waiting' && before.state !== 'switching') {
         unlessBudgetFull(host, `Converting the ${data.disk} disk`);
-        await agentctlJob(host, job, ['storage', 'convert', data.disk, '--start'], env.pollMs);
+        await agentctlJob(host, run, job, ['storage', 'convert', data.disk, '--start'], env.pollMs);
       }
       const followed = Date.now();
       for (;;) {
-        const now = conversion(host, data.disk);
+        const now = conversion(host, run, data.disk);
         await job.updateProgress({ ...now.progress });
         if (now.state === 'done') return { ok: true, message: `the ${data.disk} disk is btrfs now` };
         if (now.state === 'blocked') throw new UnrecoverableError(now.why || 'a tool the conversion needs is missing');
@@ -169,24 +174,27 @@ export function handlers(host: Host, env: WorkerEnv): Handler[] {
     }),
     handle(updateJob, async (_data, job) => ({
       ok: true,
-      message: await agentctlJob(host, job, ['update', '--scheduled'], env.pollMs, IDLE),
+      message: await agentctlJob(host, run, job, ['update', '--scheduled'], env.pollMs, IDLE),
     })),
     handle(backupJob, async (_data, job) => {
       unlessBudgetFull(host, 'The backup');
-      return { ok: true, message: await agentctlJob(host, job, ['backup', 'run'], env.pollMs, [...IDLE, BACKUP_MAX]) };
+      return {
+        ok: true,
+        message: await agentctlJob(host, run, job, ['backup', 'run'], env.pollMs, [...IDLE, BACKUP_MAX]),
+      };
     }),
     handle(requestJob, async (data, job) => {
-      const [ok, message] = await requestJobRun(host, job, data.agent, data.request, data.legacy);
+      const [ok, message] = await requestJobRun(host, run, job, data.agent, data.request, data.legacy);
       return { ok, message };
     }),
-    handle(janitorJob, async (data, job) => inChild(host, env, ['janitor', '--why', data.why], JANITOR_MS, job)),
+    handle(janitorJob, async (data, job) => inChild(host, run, env, ['janitor', '--why', data.why], JANITOR_MS, job)),
     handle(janitorPreviewJob, async (_data, job) =>
-      inChild(host, env, ['janitor', '--dry', '--why', 'preview'], JANITOR_MS, job),
+      inChild(host, run, env, ['janitor', '--dry', '--why', 'preview'], JANITOR_MS, job),
     ),
     // a job started while another one's run is in flight (a deploy, the schedule, the hub) joins that run and ends
     handle(depsJob, async (_data, job) => {
       unlessBudgetFull(host, 'The dependency upgrade');
-      const result = await inChild(host, env, ['deps-upgrade'], DEPS_MS, job);
+      const result = await inChild(host, run, env, ['deps-upgrade'], DEPS_MS, job);
       const got = result as { joined?: unknown } | null;
       if (typeof got?.joined === 'string') {
         return { ok: true, message: `Joined the dependency run in flight (${got.joined})` };
@@ -194,7 +202,7 @@ export function handlers(host: Host, env: WorkerEnv): Handler[] {
       return result;
     }),
     handle(joinJob, async (data) => {
-      await applyFix(host, data);
+      await run.promise(StacksInventoryService.make().applyFix(host, data));
       return { ok: true };
     }),
   ];

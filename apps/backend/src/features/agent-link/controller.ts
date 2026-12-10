@@ -4,6 +4,7 @@ import { CallError } from '@agentlab/core';
 import type { toDocket } from '@agentlab/core/docket-link';
 import type { Handlers } from '@agentlab/platform/rpc/link';
 import { Context, Effect, Layer } from 'effect';
+import { Runner } from '@/core/runner.ts';
 import { BoardsAccessService } from '@/features/boards/index.ts';
 import { CompanionsViewService } from '@/features/companions/index.ts';
 import { DocketMcpService } from '@/features/docket-mcp/index.ts';
@@ -23,9 +24,10 @@ export class AgentLinkController extends Context.Service<
     const mcp = yield* DocketMcpService;
     const mentions = yield* MentionsReportService;
     const runs = yield* RunsReportService;
+    const run = yield* Runner;
     // a refusal as the status the agent's call fails with, any other failure as it came
     const refusing = <A>(work: Effect.Effect<A, unknown>): Promise<A> =>
-      Effect.runPromise(Effect.mapError(work, callErrorOf));
+      run.promise(Effect.mapError(work, callErrorOf));
     return {
       handlers: (agent) => {
         const owner = Effect.flatMap(access.ownerOf(agent), (found) =>

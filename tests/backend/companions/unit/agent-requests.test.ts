@@ -15,10 +15,14 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { newRequestId, type Request } from '@agentlab/platform/requests';
-import { requestJobRun } from '#backend/src/features/jobs/utils/requests.ts';
+import { requestJobRun as run } from '#backend/src/features/jobs/utils/requests.ts';
 import { intake } from '#backend/src/features/companions/utils/requests.ts';
 import type { RunOptions } from '#backend/src/core/run.ts';
-import { fakeHost, fakeJob, readFixture, rejection, type Fake } from '#tests/backend/support/host/helpers.ts';
+import { fakeHost, fakeJob, readFixture, rejection, testRun, type Fake } from '#tests/backend/support/host/helpers.ts';
+import type { Job } from 'bullmq';
+
+const requestJobRun = (host: Fake['host'], job: Job, agent: string, request: Request, legacy?: string) =>
+  run(host, testRun, job, agent, request, legacy);
 
 const table = JSON.parse(readFixture('settings_table.json')) as {
   fields: Record<string, unknown>[];

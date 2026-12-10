@@ -7,6 +7,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Context, Effect, Layer } from 'effect';
 import { channels as api, ChannelId } from '@agentlab/core/channels';
 import { refuse, serve, useContracts } from '@agentlab/platform/rpc/fastify';
+import { Runner } from '@/core/runner.ts';
 import { ChannelsService } from './service.ts';
 import { callerOf, controlOnly, refusal, type Caller } from './utils/callers.ts';
 import type { Keys } from './utils/env.ts';
@@ -23,9 +24,9 @@ export class ChannelsController extends Context.Service<
 >()('agentlab/channels/ChannelsController', {
   make: Effect.gen(function* make() {
     const service = yield* ChannelsService;
+    const run = yield* Runner;
     // the work as the promise a route answers with: what the service refused becomes the HTTP refusal
-    const handled = <A>(work: Effect.Effect<A, unknown>): Promise<A> =>
-      Effect.runPromise(Effect.mapError(work, refusal));
+    const handled = <A>(work: Effect.Effect<A, unknown>): Promise<A> => run.promise(Effect.mapError(work, refusal));
     const attempt = <A>(run: () => A): Effect.Effect<A, unknown> => Effect.try({ try: run, catch: (e) => e });
     return {
       routes: (app, keys) => {
@@ -121,7 +122,7 @@ export class ChannelsController extends Context.Service<
           done(null, body);
         });
         app.all('/whatsapp/:id', (req, reply) =>
-          Effect.runPromise(
+          run.promise(
             Effect.gen(function* whatsapp() {
               const id = (req.params as { id: string }).id;
               const actor = ChannelId.safeParse(id).success ? service.actors.get(id) : undefined;

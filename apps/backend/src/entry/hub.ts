@@ -127,6 +127,9 @@ export interface Hub {
 
 const run = Effect.runSync;
 
+// How what takes a Promise or answers at once (the companions' database reads, the push worker's start) runs an Effect.
+const runnerLayer = Runner.layer(Effect);
+
 // A refusal throws as the Refusal the hub answers 400 with; anything else as it came.
 function plain<A>(work: Effect.Effect<A, SecretRefused>): A {
   const exit = Effect.runSyncExit(work);
@@ -271,7 +274,13 @@ export const assemble = (env: Env, parts: Parts): Effect.Effect<Hub, unknown, Sc
           opened.close();
         }),
     );
-    yield* importHubFiles({ db: store.db, data: env.data, people: () => peopleOf(cluster()), log });
+    yield* importHubFiles({
+      db: store.db,
+      data: env.data,
+      people: () => peopleOf(cluster()),
+      log,
+      run: { sync: Effect.runSync },
+    });
     const base: Base = { db: store.db, now: Date.now, cluster, log };
     const runner = Runner.layer(Effect);
     const needs = Layer.mergeAll(
@@ -344,7 +353,7 @@ export const assemble = (env: Env, parts: Parts): Effect.Effect<Hub, unknown, Sc
         secrets,
         channelSettings: settings,
         rendered: env.rendered,
-      }).pipe(Layer.provide(CompanionsReaderRepository.layer)),
+      }).pipe(Layer.provide(CompanionsReaderRepository.layer.pipe(Layer.provide(runnerLayer)))),
       ChatsActivityService.layer.pipe(
         Layer.provide(
           Layer.succeed(ChatsActivityHost, {
@@ -504,7 +513,7 @@ const program = Effect.gen(function* hubProgram() {
     askBox: services.companionApi,
   };
 
-  const running = workers(queueConnection, senders);
+  const running = workers(queueConnection, senders, { sync: Effect.runSync });
   // a job cut short goes back in line, not left to stall
   yield* Effect.addFinalizer(() => Effect.promise(() => stopWorkers(running)));
   for (const w of running) {

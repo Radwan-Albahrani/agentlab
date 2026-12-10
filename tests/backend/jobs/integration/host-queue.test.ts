@@ -9,8 +9,7 @@ import { hostApp, watchRuntime } from '#backend/src/entry/host.ts';
 import { CHORES, HOST, NETWORK, REQUESTS } from '#backend/src/features/jobs/utils/defs.ts';
 import { enqueueOf, newId, type Queues } from '#backend/src/features/jobs/utils/enqueue.ts';
 import { listSchedules, runNow, syncSchedules } from '#backend/src/features/jobs/utils/schedules.ts';
-import { handlers } from '#backend/src/features/jobs/utils/worker.ts';
-import { fakeHost, type Fake } from '#tests/backend/support/host/helpers.ts';
+import { fakeHost, handlers, type Fake } from '#tests/backend/support/host/helpers.ts';
 
 const socket = process.env['AGENTLAB_TEST_QUEUE'];
 const open: (Queue | Worker)[] = [];

@@ -19,10 +19,10 @@ import {
   unitName,
   type UnitRun,
 } from '#backend/src/features/deploys/utils/units.ts';
-import { failure, handlers } from '#backend/src/features/jobs/utils/worker.ts';
+import { failure } from '#backend/src/features/jobs/utils/worker.ts';
 import { run } from '#backend/src/core/run.ts';
 import { now } from '#backend/src/core/utils/clock.ts';
-import { fakeHost, fakeJob, rejection, type Fake } from '#tests/backend/support/host/helpers.ts';
+import { fakeHost, fakeJob, handlers, rejection, type Fake } from '#tests/backend/support/host/helpers.ts';
 
 const argv = (raw: unknown): string[] => command(Manage.parse(raw))[0];
 const live = new AbortController().signal; // a run nobody cancels

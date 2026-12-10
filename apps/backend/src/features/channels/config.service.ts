@@ -6,6 +6,7 @@ import { Channel } from '@agentlab/core/channels';
 import { every, type Timer } from '@agentlab/platform/io/time';
 import { z } from 'zod';
 import { fileText, statOf } from '@/core/files.ts';
+import { Runner } from '@/core/runner.ts';
 import { ChannelsRuntimeService } from './runtime.service.ts';
 import { ChannelsService } from './service.ts';
 
@@ -27,6 +28,7 @@ export class ChannelsConfigService extends Context.Service<
     return Effect.gen(function* make() {
       const service = yield* ChannelsService;
       const { log } = yield* ChannelsRuntimeService;
+      const run = yield* Runner;
       const lock = yield* Semaphore.make(1); // one look at a time, in the order asked
       let seen = ''; // the mtime and size last applied (or refused)
       let timer: Timer | null = null;
@@ -67,7 +69,7 @@ export class ChannelsConfigService extends Context.Service<
         check,
         watch: () =>
           Effect.sync(() => {
-            timer ??= every(CHECK_EVERY_MS, () => void Effect.runPromise(check()));
+            timer ??= every(CHECK_EVERY_MS, () => void run.promise(check()));
           }),
         stop: () =>
           Effect.sync(() => {

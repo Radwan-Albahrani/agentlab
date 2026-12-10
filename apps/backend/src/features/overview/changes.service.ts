@@ -21,7 +21,7 @@ export class OverviewChangesService extends Context.Service<OverviewChangesServi
   static readonly make: Effect.Effect<ChangesApi> = Effect.gen(function* changes() {
     const pubsub = yield* PubSub.unbounded<Told>();
     const tell = (told: Told): void => {
-      Effect.runSync(PubSub.publish(pubsub, told));
+      PubSub.publishUnsafe(pubsub, told);
     };
     return {
       subscribe: PubSub.subscribe(pubsub),
