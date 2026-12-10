@@ -58,12 +58,24 @@ export const ReleaseSignal = z.discriminatedUnion('kind', [
 ]);
 export type ReleaseSignal = z.output<typeof ReleaseSignal>;
 
+// How one source names production: the field its events carry and the value that means production. A source can have
+// several (netzero's GitHub environments 1-api-prod and 1-treemap-prod); an empty value says the source doesn't tag it.
+export const ProductionTag = z.object({
+  source: z.string().min(1).max(40), // a connector's name, or "github" for deploy environments
+  field: z.string().max(80).default(''), // "environment" (Sentry), "deployment.environment" (an Axiom field)
+  value: z.string().max(80).default(''), // "production", "1-api-prod"
+  release: z.string().max(200).default(''), // how its release or version shows: "tags like v1.2.3", "the release field"
+});
+export type ProductionTag = z.output<typeof ProductionTag>;
+export const MAX_TAGS = 12;
+
 // How a watch knows its PR is live: the signal that worked last for this repository (a cache: it approves nothing; a
-// tool it calls is trusted as any other, store.ts approvedTool).
+// tool it calls is trusted as any other, store.ts approvedTool), and how its sources name production.
 export const RepoConfig = z.object({
   release: ReleaseSignal,
   hours: z.number().min(1).max(MAX_HOURS).default(4),
   learned: z.string().max(4000).default(''),
+  production: z.array(ProductionTag).max(MAX_TAGS).default([]),
 });
 export type RepoConfig = z.output<typeof RepoConfig>;
 
@@ -73,6 +85,7 @@ export const Handover = z.object({
   watch_for: z.array(WatchFor).max(MAX_WATCH_FOR).default([]),
   no_signal: z.array(z.string().max(300)).max(20).default([]), // parts of the diff with no log or error signal
   learned: z.string().max(4000).default(''),
+  production: z.array(ProductionTag).max(MAX_TAGS).default([]), // how each source the checks read names production
   release: ReleaseSignal.optional(), // how production deploys show, for a repository with no approved signal yet
   cannot_see: z.string().max(500).default(''), // nothing connected can see production: what it looked at
 });
@@ -86,7 +99,14 @@ export interface Plan {
   reads: string[]; // every connector its checks read, sorted
   watchFor: WatchFor[];
   tools?: ReadTools | undefined; // their read tools as validation listed them; absent before then
+  production?: ProductionTag[] | undefined; // how its sources name production; absent on a plan from before
 }
+
+// What a check saw its events in, so code can drop what isn't production (production.ts).
+const Where = {
+  source: z.string().max(40).default(''), // the connector it read, as named in the message
+  environment: z.string().max(80).default(''), // the environment value the events carry, as the source shows it; '' none
+};
 
 // One check's answer (T3 hands it back as the turn's output, validated against this schema): each claim judged, what
 // new broke, and a connector it couldn't reach.
@@ -99,6 +119,7 @@ export const CheckOut = z.object({
         verdict: z.enum(CHECK_VERDICTS),
         why: z.string().max(500),
         evidence: z.array(Evidence).max(5).default([]),
+        ...Where,
       }),
     )
     .max(MAX_CLAIMS),
@@ -108,6 +129,7 @@ export const CheckOut = z.object({
         title: z.string().min(1).max(120),
         why: z.string().max(500),
         evidence: z.array(Evidence).max(5).default([]),
+        ...Where,
         severe: z.boolean().default(false), // many users hit it now: told at once
       }),
     )
