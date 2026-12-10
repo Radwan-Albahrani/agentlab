@@ -7,7 +7,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { chat, useSlack } from '#backend/src/features/channels/index.ts';
 import type { Transport } from '@agentlab/platform/chat';
-import { COMP } from '#backend/src/entry/companion/config.ts';
+import { COMP } from '#tests/backend/support/companion/env.ts';
 import { outbox } from '#backend/src/features/outbox/index.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import {

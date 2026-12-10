@@ -1,13 +1,12 @@
 // The companion under test (tests/conftest.py): fake secrets and folders (env.ts, first), the real Slack transport on
 // a recording fake Slack, T3 reached only through spies, and a fresh state before every test. Each test file imports
 // this first and calls fresh() in its beforeEach; what a module of its own keeps between tests it resets there too.
-import { COMPANION_DIR, OWNERS } from './env.ts';
+import { COMPANION_DIR, OWNERS, config } from './env.ts';
 import { writeFileSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { mock, spyOn } from 'bun:test';
 import type { ChatRecord } from '@agentlab/core/bridge';
 import { App } from '@slack/bolt';
-import * as config from '#backend/src/entry/companion/config.ts';
 import { chat, useSlack } from '#backend/src/features/channels/index.ts';
 import { SlackTransport } from '@agentlab/platform/chat/slack/transport';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
@@ -28,9 +27,7 @@ import {
 import { FakeSlack, FakeUserClient } from '@agentlab/platform/chat/slack/fake';
 import { channelContext } from '#backend/src/features/channels/utils/companion-context.ts';
 import { claudeView } from '#tests/support/t3-models.ts';
-import { useCompanionConfig } from '#backend/src/core/companion-config.ts';
-
-useCompanionConfig(config); // as the companion's start does: the features reach its config through this
+import { wire } from './wiring.ts';
 
 export { COMPANION_DIR, ROOT, ROUTE, OWNERS } from './env.ts';
 export const OWNER = OWNERS.slack;
@@ -55,7 +52,6 @@ useSlack(slack); // as main.ts does when the companion runs Slack
 // nothing sent, jobs run inline, T3 up and answering the fakes, settings cleared.
 export async function fresh(): Promise<FakeSlack> {
   mock.restore();
-  const { wire } = await import('#backend/src/entry/companion/wiring.ts');
   await wire();
   await settled();
   jobs.useInline();

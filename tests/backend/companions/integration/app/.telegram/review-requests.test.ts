@@ -18,7 +18,7 @@ import {
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import * as config from '#backend/src/entry/companion/config.ts';
+import { config } from '#tests/backend/support/companion/env.ts';
 import { outbox } from '#backend/src/features/outbox/index.ts';
 import { reviewing as reviews } from '#backend/src/features/reviews/index.ts';
 import { state, type Json, type Task } from '#backend/src/features/tasks/index.ts';

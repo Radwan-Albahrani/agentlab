@@ -10,8 +10,8 @@ import { call, CallError } from '@agentlab/core';
 import { z } from 'zod';
 import { chat, ChannelAway, CHANNEL_CONNECT_S, Connecting, useSlack } from '#backend/src/features/channels/index.ts';
 import { Service, ServiceLink } from '#backend/src/features/channels/utils/link.ts';
-import { AGENT_RESTART_S, log } from '#backend/src/entry/companion/config.ts';
-import { Pass } from '#backend/src/entry/companion.ts';
+import { AGENT_RESTART_S, log } from '#tests/backend/support/companion/env.ts';
+import { sensing } from '#backend/src/features/companions/index.ts';
 import * as requests from '#backend/src/features/cases/utils/requests.ts';
 import { away, guarded, later, settled, whenReachable, type Json } from '#backend/src/features/tasks/index.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
@@ -154,7 +154,7 @@ describe('an agent that restarts', () => {
 
   test('its going away and coming back are each one info line, and the ticks that fail meanwhile say nothing', async () => {
     const out = lines();
-    const p = new Pass();
+    const p = new sensing.Pass();
     const unreachable = (): never => {
       throw new Error('tick mcp:x failed: CallError: unreachable');
     };
@@ -172,7 +172,7 @@ describe('an agent that restarts', () => {
 
   test('an error that is not the agent being away still fails its step', async () => {
     const out = lines();
-    await new Pass().step(
+    await new sensing.Pass().step(
       'tasks',
       () => {
         throw new Error('the chat is gone');
@@ -229,7 +229,16 @@ describe('an agent that restarts', () => {
 test('every call the companion makes to the agent goes through t3.agentClient, the one agent-up state', () => {
   const bypasses: string[] = [];
   for (const file of companionFiles()) {
-    if (['features/chats/utils/bridge-client.ts', 'entry/companion/config.ts', 'main.ts'].includes(file)) continue; // the state itself, the address, the start-up line
+    // the state itself, the address (read, then handed to the client), the start-up line
+    if (
+      [
+        'features/chats/utils/bridge-client.ts',
+        'core/companion-config.ts',
+        'features/companions/utils/process.ts',
+        'main.ts',
+      ].includes(file)
+    )
+      continue;
     const text = companionSource(file);
     if (/\bBRIDGE\b/.test(text)) bypasses.push(`${file} reads the agent's address`);
     if (/\bclient\(/.test(text)) bypasses.push(`${file} builds a client of its own`);

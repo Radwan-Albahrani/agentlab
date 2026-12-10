@@ -20,10 +20,9 @@ import { eq } from 'drizzle-orm';
 import * as cases from '#backend/src/features/cases/utils/cases.ts';
 import { useSlack } from '#backend/src/features/channels/index.ts';
 import * as slackMirror from '#backend/src/features/cases/utils/slack-mirror.ts';
-import { COMP } from '#backend/src/entry/companion/config.ts';
+import { COMP } from '#tests/backend/support/companion/env.ts';
 import * as mirror from '#backend/src/features/cases/utils/mirror.ts';
-import * as publish from '#backend/src/entry/companion/publish.ts';
-import * as routing from '#backend/src/entry/companion/routing.ts';
+import { publish, routing } from '#backend/src/features/companions/index.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import {
   keyOf,

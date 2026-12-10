@@ -147,9 +147,10 @@ the launcher:
   stopped), `heartbeat`, `version` (the checkout's commit) and `error`.
 
 A companion's chat apps are the channels it is attached to on its person's channels service (`entry/channels.ts`): it
-holds no chat connection or chat secret of its own. `entry/companion.ts` runs the first start's migration (`src/migrate.ts`),
-one remote transport per attached channel (`src/features/channels/utils/remotes.ts`, behind `src/features/channels/utils/chat.ts`), every handler (`src/wiring.ts`), the
-queue's workers and schedules, the hub's API (`src/api.ts`), then the 1.5 s sensing pass over followed tasks. The pass
+holds no chat connection or chat secret of its own. `entry/companion.ts` builds the companion's layers (its config, `core/companion-config.ts`)
+and runs the first start's migration (`features/companions/migrations/`),
+one remote transport per attached channel (`src/features/channels/utils/remotes.ts`, behind `src/features/channels/utils/chat.ts`), every handler (`features/companions/utils/wiring.ts`), the
+queue's workers and schedules, the hub's API (`features/companions/utils/api.ts`), then the 1.5 s sensing pass over followed tasks (`features/companions/utils/pass.ts`). The pass
 decides; what it decides to do runs as jobs (`src/jobs.ts`):
 
 - `turns`: a message to T3 for a task (start its chat or send to it), job id `turn-<task>-<message ts>`; a start
@@ -341,14 +342,14 @@ Where things are:
 | The owner's standing instructions (the companion's, each app's, an `instructions` rule's), labelled at the end of new work's first prompt                                                                                                                                                                                                                            | `config.db` `instructions`, read by `instructions` in `src/config.ts`; `instructionsFor` in `src/tasks.ts`                                                                                                                                                                                                                                                                                                                                                                |
 | A channel's features the owner turns on or off on its hub card (errands from the owner's Slack conversations, Telegram topics as task threads, the word that calls it on WhatsApp; on Telegram also native mode, group direct, team groups, group access and the storage chat for guest reply files; on every app auto settle and route by name; all off by default) | `FEATURES` in `src/config.ts`; `chat.features(app)`, `feature(app, key)`                                                                                                                                                                                                                                                                                                                                                                                                  |
 | Pull request review and QA                                                                                                                                                                                                                                                                                                                                           | `src/features/reviews/` (chat and hub side, the GitHub side in `utils/pulls.ts` and `utils/report.ts`, the review brief in `utils/prompts.ts`) and `src/features/github/` (the GitHub App)                                                                                                                                                                                                                                                                                |
-| Background work and anything periodic                                                                                                                                                                                                                                                                                                                                | jobs (`src/jobs.ts`), the schedules in `entry/companion.ts`                                                                                                                                                                                                                                                                                                                                                                                                               |
+| Background work and anything periodic                                                                                                                                                                                                                                                                                                                                | jobs (`src/jobs.ts`), the schedules in `features/companions/utils/pass.ts`                                                                                                                                                                                                                                                                                                                                                                                                |
 
 How to add something:
 
 - **A new command or behaviour in the chat app**: add a branch in `routing.route` (or a word check in `tasks`), do the
   work in a module of its own through `src/features/channels/utils/chat.ts`, and run slow parts as a job (`defineJob` and `jobs.register`)
   so the app's handler returns at once.
-- **Something periodic**: a schedule in `entry/companion.ts` calling a `tick()` in your module.
+- **Something periodic**: a schedule in `features/companions/utils/pass.ts` (`SCHEDULES`) calling a `tick()` in your module.
 - **A new setting**: add it to `SCHEMA`; the hub shows it, and the companion re-reads it live.
 - **A dependency**: `bun add <package>@<exact version>` in the checkout (commit `package.json` and `bun.lock`); the next
   restart installs it.
@@ -402,7 +403,7 @@ imports); what several share is in `tests/backend/support/companion`. The suites
 `tests/backend/companions/integration/app/{.telegram,.whatsapp,.discord,.apps,.remote}`: `suites.test.ts` beside them runs each in
 a `bun test --isolate` of its own with its `COMPANION_TEST_APPS`. `tests/backend/support/companion/fixtures/python/` holds what
 the Python companion's own code left (its companion.db, an untaken `send.json`, an untaken ask);
-`tests/backend/core/unit/migrate/companion-first-start.test.ts` starts on it.
+`tests/backend/companions/unit/first-start.test.ts` starts on it.
 
 In the agentlab repo the base image is `apps/backend/docker/companion.Dockerfile`, built from the release's
 `dist/companion-template` (`agentctl images build companion`).

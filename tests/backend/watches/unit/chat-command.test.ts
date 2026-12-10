@@ -4,8 +4,8 @@ import { OWNER, bot, click, fresh, receive } from '#tests/backend/support/compan
 import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
 import type { Client } from '@agentlab/core';
 import type { Notice, watchBridge } from '@agentlab/core/watch';
-import { ID } from '#backend/src/entry/companion/config.ts';
-import * as routing from '#backend/src/entry/companion/routing.ts';
+import { ID } from '#tests/backend/support/companion/env.ts';
+import { routing } from '#backend/src/features/companions/index.ts';
 import type { Json } from '#backend/src/features/tasks/index.ts';
 import * as watches from '#backend/src/features/watches/utils/chat-command.ts';
 

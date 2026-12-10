@@ -17,9 +17,8 @@ import * as errands from '#backend/src/features/cases/utils/errands.ts';
 import { useService } from '#backend/src/core/companion-runtime.ts';
 import * as inbox from '#backend/src/features/cases/utils/inbox.ts';
 import { outbox } from '#backend/src/features/outbox/index.ts';
-import * as publish from '#backend/src/entry/companion/publish.ts';
+import { publish, routing } from '#backend/src/features/companions/index.ts';
 import { reviewing as reviews } from '#backend/src/features/reviews/index.ts';
-import * as routing from '#backend/src/entry/companion/routing.ts';
 import type { DecisionRow } from '@agentlab/platform/companion';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import {

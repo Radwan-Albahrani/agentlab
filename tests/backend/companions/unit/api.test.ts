@@ -1,12 +1,10 @@
 // The companion's API answers the hub alone: its calls carry the key agentctl wrote into the companion's secrets.
-import '#tests/backend/support/companion/env.ts';
+import { SECRETS } from '#tests/backend/support/companion/env.ts';
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { HUB_KEY_FILE } from '@agentlab/core/hub-companion';
-import { build, fromHub } from '#backend/src/entry/companion/api.ts';
-import * as asks from '#backend/src/entry/companion/asks.ts';
-import { SECRETS } from '#backend/src/entry/companion/config.ts';
+import { asks, hubApi } from '#backend/src/features/companions/index.ts';
 
 const KEY = join(SECRETS, HUB_KEY_FILE);
 
@@ -17,12 +15,12 @@ afterEach(() => {
 
 test("only the hub's key opens the API; /health is open to all", async () => {
   writeFileSync(KEY, 'k'.repeat(64));
-  const app = build();
+  const app = hubApi.build();
   expect((await app.inject({ url: '/health' })).statusCode).toBe(200);
   const asked = { method: 'POST' as const, url: '/api/hub/ask', payload: { id: 'x', ask: { type: 'pulls' } } };
   expect((await app.inject(asked)).statusCode).toBe(401);
   expect((await app.inject({ ...asked, headers: { authorization: 'Bearer nope' } })).statusCode).toBe(401);
-  expect(fromHub(`Bearer ${'k'.repeat(64)}`)).toBe(true);
+  expect(hubApi.fromHub(`Bearer ${'k'.repeat(64)}`)).toBe(true);
   await app.close();
 });
 
@@ -34,7 +32,7 @@ test('a call that fails unexpectedly is logged with its route before the 500', a
     return true;
   });
   spyOn(asks, 'take').mockRejectedValue(new Error('redis went away'));
-  const app = build();
+  const app = hubApi.build();
   const res = await app.inject({
     method: 'POST',
     url: '/api/hub/ask',
@@ -50,8 +48,8 @@ test('a call that fails unexpectedly is logged with its route before the 500', a
 });
 
 test('without a key nothing gets in, not even an empty one', () => {
-  expect(fromHub('Bearer ')).toBe(false);
-  expect(fromHub('')).toBe(false);
+  expect(hubApi.fromHub('Bearer ')).toBe(false);
+  expect(hubApi.fromHub('')).toBe(false);
 });
 
 test("a hub ask's job id is one BullMQ takes: the hub's own ids are whole numbers, which it refuses", () => {

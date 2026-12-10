@@ -11,10 +11,9 @@ import { beforeEach, expect, spyOn, test } from 'bun:test';
 import { CompanionStore } from '@agentlab/platform/companion';
 import { eq } from 'drizzle-orm';
 import * as cases from '#backend/src/features/cases/utils/cases.ts';
-import * as asks from '#backend/src/entry/companion/asks.ts';
-import * as config from '#backend/src/entry/companion/config.ts';
-import { COMP } from '#backend/src/entry/companion/config.ts';
-import { STEPS, backupDir, migrate } from '#backend/src/core/migrate/companion.ts';
+import { asks } from '#backend/src/features/companions/index.ts';
+import { COMP, config } from '#tests/backend/support/companion/env.ts';
+import { STEPS, backupDir, migrate } from '#tests/backend/support/companion/migration.ts';
 import { outbox } from '#backend/src/features/outbox/index.ts';
 import {
   jobs,

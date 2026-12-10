@@ -1,17 +1,13 @@
 // The hub's asks (contracts' hubCompanion.ask): each is an `ask` job on the asks queue, its id the hub's, so an ask the
 // hub sends again is taken once; a task ask starts the agent in the owner's DM with the companion.
-import { readdirSync, readFileSync } from 'node:fs';
-import { Effect } from 'effect';
-import { rm } from '@agentlab/platform/files/fs';
 import { prUrl } from '@agentlab/core/pull-rules';
-import { join } from 'node:path';
 import { HubAsk } from '@agentlab/core/hub-companion';
 import { defineJob, handle } from '@agentlab/platform/queue';
 import type { Job } from 'bullmq';
 import { z } from 'zod';
 import { cases } from '@/features/cases/index.ts';
 import { chat } from '@/features/channels/index.ts';
-import { COMP, log } from './config.ts';
+import { COMP, log } from '@/core/companion-config.ts';
 import { notices } from '@/features/outbox/index.ts';
 import { polls } from '@/features/posts/index.ts';
 import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
@@ -133,7 +129,10 @@ async function run(data: AskData, job: Job): Promise<void> {
   }
 }
 
-jobs.register(handle(askJob, run));
+// The ask job's handler, once, when the companion starts (loading this module in the hub registers nothing).
+export function register(): void {
+  jobs.register(handle(askJob, run));
+}
 
 // Copy a case's thread again under a new head; its old copy thread is deleted as it goes.
 export async function remirror(k: string): Promise<void> {
@@ -237,37 +236,4 @@ export async function start(ask: TaskAsk, data: AskData, job: Job): Promise<void
   machine.beginTurn(t, 'owner', 'thread');
   log.info('ask started', tid);
   COMP.event('started', title, { task: key(dm, head), detail: 'from the hub' });
-}
-
-// The Python companion's asks the hub left in <data>/asks/<id>.json and nobody took yet (a type-less one is a task),
-// queued once each as the hub's asks are now; each file is removed once queued (one it cannot read too, logged).
-export async function migrateAsks(dir: string = join(COMP.dir, 'asks')): Promise<number> {
-  let names: string[];
-  try {
-    names = readdirSync(dir)
-      .filter((n) => n.endsWith('.json')) // a half-written .tmp is not an ask
-      .sort();
-  } catch {
-    return 0;
-  }
-  let queued = 0;
-  for (const name of names) {
-    const path = join(dir, name);
-    const id = `python-${name.slice(0, -'.json'.length)}`;
-    let ask: HubAsk;
-    try {
-      const raw = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
-      const { at: _at, ...rest } = raw;
-      const shaped = 'type' in rest ? rest : { type: 'task', channel: '', ...rest, review: rest['review'] !== false };
-      ask = HubAsk.parse(shaped);
-    } catch (error) {
-      COMP.event('failed', `Could not read the hub ask ${name}`, { detail: String(error), ok: false });
-      await Effect.runPromise(rm(path, { force: true }));
-      continue;
-    }
-    await take(id, ask); // a queue that can't take it fails the step: the file stays for the next start
-    queued++;
-    await Effect.runPromise(rm(path, { force: true }));
-  }
-  return queued;
 }

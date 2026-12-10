@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { connection } from '@agentlab/platform/queue';
 import type { Worker } from 'bullmq';
-import * as config from '#backend/src/entry/companion/config.ts';
+import { config } from '#tests/backend/support/companion/env.ts';
 import { GUEST } from '@agentlab/platform/chat/telegram/machines';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { outbox } from '#backend/src/features/outbox/index.ts';

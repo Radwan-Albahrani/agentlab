@@ -3,7 +3,7 @@ import { fresh, ROUTE } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { readKey } from '@agentlab/core/bridge';
 import { stamp } from '@agentlab/t3/db';
-import * as main from '#backend/src/entry/companion.ts';
+import { sensing as main } from '#backend/src/features/companions/index.ts';
 import { reviewing as reviews } from '#backend/src/features/reviews/index.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { machine, newTask, state, tasking as tasks, type Task } from '#backend/src/features/tasks/index.ts';

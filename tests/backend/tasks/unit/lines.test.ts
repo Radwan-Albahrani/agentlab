@@ -4,7 +4,7 @@ import { fresh } from '#tests/backend/support/companion/harness.ts';
 import { beforeEach, expect, test } from 'bun:test';
 import { LINE_FIELDS, fromColumns, type LineRow } from '@agentlab/platform/companion';
 import { eq } from 'drizzle-orm';
-import { COMP } from '#backend/src/entry/companion/config.ts';
+import { COMP } from '#tests/backend/support/companion/env.ts';
 import { schema, store as state } from '#backend/src/features/tasks/index.ts';
 
 beforeEach(async () => {

@@ -3,7 +3,7 @@
 import { bot, fresh, t3Quiet } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { epoch, stamp } from '@agentlab/t3/db';
-import * as publish from '#backend/src/entry/companion/publish.ts';
+import { publish } from '#backend/src/features/companions/index.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { machine, tasking as tasks } from '#backend/src/features/tasks/index.ts';
 import { say } from '@agentlab/platform/chat/when';

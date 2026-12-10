@@ -1,10 +1,9 @@
-// What the companion's review code needs of the process that runs it: its settings and secrets, jobs, tasks and state.
-// The companion registers them when it starts (`useCompanion`), so loading the feature in another service (the agent's
-// Accounts keeps the hand-overs) never opens the companion's files or database. Each is a handle that reads the registered
-// module when it is used, so a module's spy or reload is seen at once.
+// What the companion's review code needs of the process that runs it: jobs, tasks and state (its settings and secrets
+// are the core's companion config). The companion registers them when it starts (`useCompanion`), so loading the feature
+// in another service (the agent's Accounts keeps the hand-overs) never opens the companion's files or database. Each is
+// a handle that reads the registered module when it is used, so a module's spy or reload is seen at once.
 import type { GithubStatus } from '@agentlab/platform/companion';
 import { lazy, registry } from '@/core/utils/lazy.ts';
-import type * as Config from '@/entry/companion/config.ts';
 import type { BoxPlain } from '../box.service.ts';
 import type { GitHub } from '@/features/github/index.ts';
 import type { notices as Notices } from '@/features/outbox/index.ts';
@@ -18,7 +17,6 @@ import type {
 } from '@/features/tasks/index.ts';
 
 export interface Companion {
-  readonly config: typeof Config;
   readonly box: BoxPlain; // the files of a review outbox
   readonly jobs: typeof Jobs;
   readonly later: typeof Later;
@@ -37,7 +35,7 @@ const companion = registry<Companion>('the reviews are not started: the companio
 export const useCompanion = companion.register;
 const use = companion.use;
 
-export const config = lazy(() => use().config);
+export { COMP, config, log } from '@/core/companion-config.ts';
 export const boxes = lazy(() => use().box);
 export const jobs = lazy(() => use().jobs);
 export const later = (...args: Parameters<typeof Later.later>): void => {
@@ -63,6 +61,3 @@ export const newTask = (...args: Parameters<typeof Store.newTask>): ReturnType<t
   use().store.newTask(...args);
 export const taskChat = (...args: Parameters<typeof Store.taskChat>): ReturnType<typeof Store.taskChat> =>
   use().store.taskChat(...args);
-
-export const COMP = lazy(() => use().config.COMP);
-export const log = lazy(() => use().config.log);

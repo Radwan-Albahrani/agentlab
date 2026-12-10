@@ -1,7 +1,7 @@
 // The jobs feature: every background job, one system. The host's side keeps the host queue's kinds of job and their
 // workers, the schedules, and the sensing loops whose every fix is a job (loop.service.ts); the hub's side is the Jobs
 // center across every stack's queues with its controls, and the hub's own queue (pushes and asks to companions); the
-// companion's side is the `jobs` commands in chat (utils/commands.ts).
+// companion's side is the `jobs` commands in chat (the companions feature's utils/job-commands.ts).
 import { Effect, Layer } from 'effect';
 import type { QueueRequest } from '@/features/companions/index.ts';
 import { JobsApplierService } from './applier.service.ts';
@@ -33,7 +33,6 @@ export { JobsController } from './controller.ts';
 export { JobsLoopService } from './loop.service.ts';
 export { JobsMigrateService } from './migrate.service.ts';
 export { JobsService } from './service.ts';
-export * as commands from './utils/commands.ts';
 export { CHORES, CONCURRENCY, DEFS, HOST, manageJob, NETWORK, QUEUES, REQUESTS } from './utils/defs.ts';
 export { enqueueOf, type Queues as HostQueues } from './utils/enqueue.ts';
 export type { Migrator } from './utils/migrate.ts';

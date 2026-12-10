@@ -4,7 +4,7 @@
 import type { ChannelData, DecisionRow, PollRow, PullRow, TaskStatus } from '@agentlab/platform/companion';
 import type { ChannelState, Phase } from '@agentlab/core/companion-model';
 import { chat } from '@/features/channels/index.ts';
-import { ALL_MODES, COMP, isOwner, mode } from './config.ts';
+import { COMP, config, isOwner, mode } from '@/core/companion-config.ts';
 import {
   CHANNEL,
   POLL,
@@ -13,7 +13,6 @@ import {
   ledger,
   machine,
   reviewOf,
-  showWith,
   state,
   writeCards,
   type CardRow,
@@ -168,7 +167,7 @@ async function publish(): Promise<void> {
 async function heartbeat(): Promise<void> {
   const m = mode();
   if (lastMode && m !== lastMode) {
-    const label = ALL_MODES.find((o) => o.value === m)?.label ?? m;
+    const label = config.ALL_MODES.find((o) => o.value === m)?.label ?? m;
     COMP.event('settings', `Mode is now ${label}`, { detail: `${lastMode} -> ${m}` });
   }
   lastMode = m;
@@ -225,5 +224,3 @@ function gather(): [CardRow[], PollRow[], DecisionRow[], PullRow[]] {
     .map((p) => polls.card(p));
   return [cards, pollCards, decisions.rows(), reviews.rows(card)];
 }
-
-showWith(card);

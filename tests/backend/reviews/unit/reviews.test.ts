@@ -15,17 +15,15 @@ import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { chat } from '#backend/src/features/channels/index.ts';
-import * as config from '#backend/src/entry/companion/config.ts';
-import { FILES } from '#backend/src/entry/companion/config.ts';
+import { FILES, config } from '#tests/backend/support/companion/env.ts';
 import { bridgeClient as t3, projects } from '#backend/src/features/chats/index.ts';
-import * as publish from '#backend/src/entry/companion/publish.ts';
+import { publish, routing } from '#backend/src/features/companions/index.ts';
 import * as requests from '#backend/src/features/cases/utils/requests.ts';
 import { reviewing as reviews, type Origin, type ReviewEntry } from '#backend/src/features/reviews/index.ts';
 import { NUDGE } from '#backend/src/features/reviews/utils/prompts.ts';
 import { GitHubError } from '#backend/src/features/github/index.ts';
 import * as pulls from '#backend/src/features/reviews/utils/pulls.ts';
 import * as report from '#backend/src/features/reviews/utils/report.ts';
-import * as routing from '#backend/src/entry/companion/routing.ts';
 import {
   keyOf,
   machine,

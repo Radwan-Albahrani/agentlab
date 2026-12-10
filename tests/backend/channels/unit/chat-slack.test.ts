@@ -14,7 +14,7 @@ import { companionFiles, companionSource } from '#tests/backend/support/companio
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import * as asks from '#backend/src/entry/companion/asks.ts';
+import { asks, publish, routing } from '#backend/src/features/companions/index.ts';
 import { chat, useSlack } from '#backend/src/features/channels/index.ts';
 import { channelContext } from '#backend/src/features/channels/utils/companion-context.ts';
 import { App } from '@slack/bolt';
@@ -27,9 +27,7 @@ import type { Transport } from '@agentlab/platform/chat';
 import { WhatsappTransport } from '@agentlab/platform/chat/whatsapp/transport';
 import * as drafts from '#backend/src/features/posts/utils/drafts.ts';
 import * as posts from '#backend/src/features/posts/utils/posts.ts';
-import * as publish from '#backend/src/entry/companion/publish.ts';
 import * as requests from '#backend/src/features/cases/utils/requests.ts';
-import * as routing from '#backend/src/entry/companion/routing.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import {
   prompts,

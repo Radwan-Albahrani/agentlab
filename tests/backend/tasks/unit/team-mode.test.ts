@@ -2,7 +2,7 @@ import { OWNER, bot, fresh, receive, setSettings } from '#tests/backend/support/
 import { beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import * as errands from '#backend/src/features/cases/utils/errands.ts';
 import * as requests from '#backend/src/features/cases/utils/requests.ts';
-import * as routing from '#backend/src/entry/companion/routing.ts';
+import { routing } from '#backend/src/features/companions/index.ts';
 import { settled, state } from '#backend/src/features/tasks/index.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import '#tests/backend/support/companion/helpers-decisions.ts';

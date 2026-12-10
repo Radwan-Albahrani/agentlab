@@ -1,7 +1,9 @@
 import { fresh, setSettings } from '#tests/backend/support/companion/harness.ts';
 import { beforeEach, expect, test } from 'bun:test';
-import { autoRetry, feature, mode, publishChannel } from '#backend/src/entry/companion/config.ts';
+import { config } from '#tests/backend/support/companion/env.ts';
 import { missingScopes, wantedScopes } from '@agentlab/platform/chat/slack/transport';
+
+const { autoRetry, feature, mode, publishChannel } = config;
 
 beforeEach(fresh);
 

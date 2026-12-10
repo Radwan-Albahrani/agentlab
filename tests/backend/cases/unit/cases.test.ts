@@ -18,7 +18,7 @@ import { afterEach, beforeEach, expect, mock, setSystemTime, spyOn, test } from 
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { useSlack } from '#backend/src/features/channels/index.ts';
-import * as routing from '#backend/src/entry/companion/routing.ts';
+import { routing } from '#backend/src/features/companions/index.ts';
 import type { ItemKind, ItemState } from '@agentlab/core/companion-model';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import {

@@ -4,30 +4,26 @@
 // other containers there (the WhatsApp bridge, the file manager) get nothing but /health. Its channels service asks
 // the companion's hooks (channelHooks) with the companion's own channels key.
 import Fastify, { type FastifyInstance } from 'fastify';
-import { readFileSync } from 'node:fs';
+import { basename, dirname } from 'node:path';
 import { bearerIs } from '@agentlab/platform/auth';
+import { secretsIn } from '@agentlab/platform/chat/secret';
 import { HOOKS_VERSION, hooks } from '@agentlab/core/channels';
 import { HUB_KEY_FILE, hubCompanion } from '@agentlab/core/hub-companion';
 import { refuse, serve, useContracts } from '@agentlab/platform/rpc/fastify';
 import { serveJobs } from '@agentlab/platform/queue/fastify';
 import * as asks from './asks.ts';
-import { channelHooks } from '@/features/companions/index.ts';
-import { CHANNELS_KEY, log, optionalSecret } from './config.ts';
+import * as channelHooks from './channel-hooks.ts';
+import { config, log } from '@/core/companion-config.ts';
 import { jobs } from '@/features/tasks/index.ts';
 
 // Whether `authorization` carries the hub's key; never without a key to compare with.
-export function fromHub(authorization: string, key = optionalSecret(HUB_KEY_FILE)): boolean {
+export function fromHub(authorization: string, key = config.optionalSecret(HUB_KEY_FILE)): boolean {
   return bearerIs(authorization, key);
 }
 
 // Whether `authorization` carries the companion's own channels key: its channels service asking a hook.
 export function fromChannels(authorization: string): boolean {
-  let key = '';
-  try {
-    key = readFileSync(CHANNELS_KEY, 'utf8').trim();
-  } catch {
-    key = '';
-  }
+  const key = secretsIn(dirname(config.CHANNELS_KEY)).optional(basename(config.CHANNELS_KEY)); // '' when it is missing
   return bearerIs(authorization, key);
 }
 

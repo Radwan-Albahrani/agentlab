@@ -13,8 +13,7 @@ import { useSlack } from '#backend/src/features/channels/index.ts';
 import * as errands from '#backend/src/features/cases/utils/errands.ts';
 import * as inbox from '#backend/src/features/cases/utils/inbox.ts';
 import { bridgeClient as t3, projects } from '#backend/src/features/chats/index.ts';
-import * as publish from '#backend/src/entry/companion/publish.ts';
-import * as routing from '#backend/src/entry/companion/routing.ts';
+import { publish, routing } from '#backend/src/features/companions/index.ts';
 import { key, state, tasking as tasks } from '#backend/src/features/tasks/index.ts';
 
 beforeEach(async () => {
