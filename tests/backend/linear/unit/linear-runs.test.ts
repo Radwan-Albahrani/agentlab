@@ -6,7 +6,8 @@ import { eq } from 'drizzle-orm';
 import { setPipeline } from '#backend/src/entry/docket/legacy/boards.ts';
 import { createIssue, historyOf, moveIssue } from '#backend/src/entry/docket/legacy/issues.ts';
 import { history } from '#backend/src/features/issues/index.ts';
-import { decide, report, runOf } from '#backend/src/features/runs/index.ts';
+import { runOf } from '#backend/src/features/runs/index.ts';
+import { decide, report } from '#tests/backend/support/docket/runs.ts';
 import { OMAR, SARA, person } from '#tests/backend/support/docket/helpers.ts';
 import {
   OMAR_L,

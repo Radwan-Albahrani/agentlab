@@ -8,7 +8,8 @@ import { IssuesEditService } from './edit.service.ts';
 import { IssuesReadService } from './read.service.ts';
 import { IssuesService } from './service.ts';
 
-// What the issues need from the process: the database, its transactions, the Docket base and what lies outside.
+// What the issues need from the process: the database, its transactions, the Docket base and jobs, and the ports to
+// what lies above them (runs, comments, mentions, notices), which those features provide.
 export const IssuesLayer = Layer.mergeAll(
   IssuesService.layer,
   IssuesEditService.layer,
@@ -20,10 +21,15 @@ export const IssuesLayer = Layer.mergeAll(
 
 export { IssuesBoardReadController } from './board-read.controller.ts';
 export { IssuesBoardReadService, type ToolEntry } from './board-read.service.ts';
+export { IssuesCommentsService } from './comments.service.ts';
+export { IssuesCompanionsService } from './companions.service.ts';
 export { IssuesController } from './controller.ts';
 export { IssuesEditService } from './edit.service.ts';
 export { IssueForbidden, IssueNotFound, IssueRefused } from './errors.ts';
+export { IssuesMentionsService } from './mentions.service.ts';
+export { IssuesNoticesService } from './notices.service.ts';
 export { IssuesReadService } from './read.service.ts';
+export { IssuesRunsService } from './runs.service.ts';
 export {
   IssuesRepository,
   type HistoryRow,
@@ -63,6 +69,7 @@ export { keyOf } from './utils/history.ts';
 export { identifier } from './utils/identifier.ts';
 export { LINK_KEYS, NO_LINK, linkOf, nextRev, type IssueLink, type Push } from './utils/linear.ts';
 export { githubPr, prOf } from './utils/pr.ts';
+export { sameWords, textOf } from './utils/text.ts';
 export { dueMs } from './utils/rows.ts';
 export type {
   ArchivedView,

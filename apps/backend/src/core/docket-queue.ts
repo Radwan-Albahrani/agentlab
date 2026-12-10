@@ -22,6 +22,7 @@ import { UnrecoverableError, type ConnectionOptions, type Job, type JobType, typ
 import { Context, Effect, Layer, type Scope } from 'effect';
 import type { Logger } from '@agentlab/platform/log';
 import { Database, type Db } from './database.ts';
+import type { DocketJobsApi, JobInfo } from './docket-jobs.ts';
 import { Log } from './log.ts';
 import { DOCKET, failureLine } from './queue.ts';
 import {
@@ -40,7 +41,8 @@ import {
   type NotifyData,
 } from './utils/docket-jobs.ts';
 
-// The queue as the rest of the service sees it (a recorder in tests).
+// The queue as the parts of the service that are not on Effect yet see it (a recorder in tests): DocketJobs is the
+// Effect form every converted part works with. It goes with the last part that works through the Ctx.
 export interface Jobs {
   dispatch(data: DispatchData): Promise<void>;
   notify(data: NotifyData): Promise<void>;
@@ -61,13 +63,28 @@ export interface Jobs {
   cancelFor(board: string, issues: string[], by: string): Promise<number>;
 }
 
-// A job and whom it is about: the issue, the agent it calls, the person it tells ('' : none).
-export interface JobInfo {
-  view: JobView;
-  issue: string;
-  agent: string;
-  person: string;
-  data: unknown; // the job's own data
+// The queue's jobs as Effects that fail with a QueueError: each call to BullMQ is made inside Effect.tryPromise.
+export function effectJobs(jobs: Jobs, queue = DOCKET): DocketJobsApi {
+  const attempt = <A>(call: () => Promise<A>): Effect.Effect<A, QueueError> =>
+    Effect.tryPromise({ try: call, catch: (cause) => new QueueError({ queue, cause }) });
+  return {
+    dispatch: (d) => attempt(() => jobs.dispatch(d)),
+    notify: (d) => attempt(() => jobs.notify(d)),
+    mergeOk: (runId, by, delayMs) => attempt(() => jobs.mergeOk(runId, by, delayMs)),
+    undoMerge: (runId) => attempt(() => jobs.undoMerge(runId)),
+    linearPush: (board, issue) => attempt(() => jobs.linearPush(board, issue)),
+    linearSchedule: (board, on) => attempt(() => jobs.linearSchedule(board, on)),
+    linearImport: (board, person) => attempt(() => jobs.linearImport(board, person)),
+    linearRepair: (board) => attempt(() => jobs.linearRepair(board)),
+    runStuck: (runId, atMs) => attempt(() => jobs.runStuck(runId, atMs)),
+    ofIssue: (issue) => attempt(() => jobs.ofIssue(issue)),
+    list: (state) => attempt(() => jobs.list(state)),
+    find: (id) => attempt(() => jobs.find(id)),
+    retry: (id) => attempt(() => jobs.retry(id)),
+    dismiss: (id) => attempt(() => jobs.dismiss(id)),
+    failedFor: (agents) => attempt(() => jobs.failedFor(agents)),
+    cancelFor: (board, issues, by) => attempt(() => jobs.cancelFor(board, issues, by)),
+  };
 }
 
 const STATES: JobType[] = ['waiting', 'prioritized', 'delayed', 'active', 'failed'];
@@ -359,7 +376,9 @@ async function promoteFor(queue: Queue, agent: string): Promise<void> {
 
 export interface DocketQueueApi {
   readonly queue: Queue;
-  readonly jobs: Jobs;
+  readonly jobs: DocketJobsApi;
+  // the same jobs as plain calls, for the parts that are not on Effect yet
+  readonly promised: Jobs;
   // an agent's link is live again: its calls waiting for their next try go now
   readonly promote: (agent: string) => Effect.Effect<void, QueueError>;
   // the jobs a restart stopped, back in line (their ids)
@@ -379,9 +398,11 @@ export class DocketQueue extends Context.Service<DocketQueue, DocketQueueApi>()(
       const db = yield* Database;
       const queue = yield* Effect.acquireRelease(openQueue(DOCKET, connection), (q) => Effect.promise(() => q.close()));
       const failing = (cause: unknown) => new QueueError({ queue: DOCKET, cause });
+      const promised = bullJobs(queue, now);
       return {
         queue,
-        jobs: bullJobs(queue, now),
+        jobs: effectJobs(promised),
+        promised,
         promote: (agent) => Effect.tryPromise({ try: () => promoteFor(queue, agent), catch: failing }),
         recover: Effect.tryPromise({ try: () => recoverStalled(queue), catch: failing }),
         work: (workers) =>

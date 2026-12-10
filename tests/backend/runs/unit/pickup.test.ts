@@ -11,7 +11,8 @@ import {
   relate,
   saveLink,
 } from '#backend/src/entry/docket/legacy/issues.ts';
-import { pickUp, report, runOf, start, stop } from '#backend/src/features/runs/index.ts';
+import { runOf } from '#backend/src/features/runs/index.ts';
+import { pickUp, report, start, stop } from '#tests/backend/support/docket/runs.ts';
 import { OMAR, SARA, person, refused, teamBoard, world } from '#tests/backend/support/docket/helpers.ts';
 
 const SARAS = { kind: 'agent', agent: 'sara' } as const;

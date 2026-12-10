@@ -1,29 +1,27 @@
 // The Docket service: its database and changes feed, its queue and worker, its links to the agents, and its HTTP app
 // for the hub.
-import { ChangesFeed, record, serveFeed, type Allowed, type FeedApi } from '@agentlab/platform/changes';
+import { ChangesFeed, serveFeed, type Allowed, type FeedApi } from '@agentlab/platform/changes';
 import { ClusterFile } from '@agentlab/platform/cluster';
 import { runMain } from '@agentlab/platform/io/main';
 import { every } from '@agentlab/platform/io/time';
 import { fromHost, keyBytes, type Trust } from '@agentlab/platform/auth';
 import { CallError, invoke } from '@agentlab/core';
-import { docket } from '@agentlab/core/docket';
 import { notify } from '@agentlab/core/docket-notify';
-import { jobs } from '@agentlab/core/jobs';
-import { serve, useContracts } from '@agentlab/platform/rpc/fastify';
+import { useContracts } from '@agentlab/platform/rpc/fastify';
 import { Effect, Fiber, Layer, ManagedRuntime } from 'effect';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { readFileSync } from 'node:fs';
 import { Database, MIGRATIONS } from '@/core/database.ts';
 import { DocketBase, type DocketBaseApi } from '@/core/docket-base.ts';
-import { DocketQueue, type JobInfo, type Workers } from '@/core/docket-queue.ts';
+import { DocketJobs, HeldJobs } from '@/core/docket-jobs.ts';
+import { DocketQueue, effectJobs, type Workers } from '@/core/docket-queue.ts';
 import { Http } from '@/core/http.ts';
 import { Log } from '@/core/log.ts';
 import { Transaction } from '@/core/transaction.ts';
-import { DispatchData } from '@/core/utils/docket-jobs.ts';
-import { DocketCtx, DocketError, guarded, type Above, type Ctx } from '@/entry/docket/ctx.ts';
-import { agentsOf, canRead, need } from '@/entry/docket/legacy/boards.ts';
-import { acted, issueFor, log } from '@/entry/docket/legacy/issues.ts';
-import { syncOf } from '@/entry/docket/legacy/run.ts';
+import type { DispatchData } from '@/core/utils/docket-jobs.ts';
+import { DocketCtx, type Above, type Ctx } from '@/entry/docket/ctx.ts';
+import { log } from '@/entry/docket/legacy/issues.ts';
+import { go, goAsync, syncOf } from '@/entry/docket/legacy/run.ts';
 import { Outside } from '@/entry/docket/outside.ts';
 import {
   AgentLinkCallsService,
@@ -37,24 +35,38 @@ import {
   BoardsAccessService,
   BoardsController,
   BoardsEditService,
-  BoardsLayer,
+  BoardsGoneService,
+  BoardsIssuesService,
+  BoardsNoticesService,
+  BoardsPeopleService,
   BoardsService,
+  type BoardRow,
   type PersonWho,
 } from '@/features/boards/index.ts';
-import { CommentsController, CommentsEditService, CommentsLayer, CommentsService } from '@/features/comments/index.ts';
+import {
+  CommentsController,
+  CommentsEditService,
+  CommentsMentionsService,
+  CommentsNoticesService,
+  CommentsService,
+} from '@/features/comments/index.ts';
 import { CompanionsViewService } from '@/features/companions/index.ts';
 import { catalogue, DocketMcpMcp, DocketMcpService } from '@/features/docket-mcp/index.ts';
-import { FilesConfig, FilesController, FilesLayer, FilesService } from '@/features/files/index.ts';
-import { InboxNoticesController, InboxNoticesService } from '@/features/inbox/index.ts';
+import { FilesConfig, FilesController, FilesService } from '@/features/files/index.ts';
+import { InboxNoticesController, InboxNoticesService, type NewNoticeInput } from '@/features/inbox/index.ts';
 import {
   IssuesBoardReadController,
   IssuesBoardReadService,
+  IssuesCommentsService,
+  IssuesCompanionsService,
   IssuesController,
   IssuesEditService,
-  IssuesLayer,
+  IssuesMentionsService,
+  IssuesNoticesService,
   IssuesReadService,
   IssuesRepository,
   IssuesService,
+  type IssueRow,
 } from '@/features/issues/index.ts';
 import {
   LinearClient,
@@ -67,31 +79,24 @@ import {
 import { MentionViewLayer, MentionsViewService } from '@/features/mentions/index.ts';
 import { PeopleController, PeopleService, PeopleViewerController } from '@/features/people/index.ts';
 import {
+  RunsApprovalService,
+  RunsAskService,
+  RunsBlockersService,
+  RunsCallService,
+  RunsCardService,
   RunsController,
+  RunsCurrentService,
+  RunsJobs,
+  RunsDocketLayer,
+  RunsJobsController,
+  RunsMentionsService,
+  RunsNoticesService,
+  RunsPortsLayer,
+  RunsReportService,
+  RunsRequestsService,
+  RunsStuckService,
   RunsViewService,
-  archived,
-  assigned,
-  callMissed,
-  callSent,
-  closed,
-  followRuns,
-  isRunning,
-  mergeOkRan,
-  moved,
-  pickUp,
-  pushLinear,
-  resumeOf,
-  runOf,
-  runsOf,
-  scheduleQueued,
-  slotsAhead,
-  startWhy,
-  stopRun,
-  stuckRan,
-  textOf,
-  unblocked,
-  waitingOnAll,
-  waitsOn,
+  type RunsServices,
 } from '@/features/runs/index.ts';
 
 const CLUSTER_CHECK_MS = 5000; // a new or removed agent is dialled or dropped this soon
@@ -134,30 +139,142 @@ export function readEnv(env: Record<string, string | undefined> = process.env): 
   };
 }
 
-// What the features reach in one above them: the notices through their service, the runs' rules as they are.
+// What the parts not on Effect yet reach in the inbox: its notices through their service.
 const aboveOf = (notices: InboxNoticesService['Service']): Above => ({
   addNotice: (ctx, n) => Effect.runPromise(notices.addNotice(n, ctx.jobs)),
-  archived,
-  assigned,
-  closed,
   followers: (_ctx, issue) => Effect.runSync(notices.followers(issue)),
-  isRunning,
-  moved,
-  pickUp,
-  pushLinear,
-  resumeOf,
-  runOf,
-  runsOf,
-  slotsAhead,
-  startWhy,
-  stopRun,
-  tellClosed: (ctx, issue, board, from, to, by) =>
-    Effect.runPromise(notices.tellClosed(issue, board, from, to, by, ctx.jobs)),
-  textOf,
-  unblocked,
-  waitingOnAll,
-  waitsOn,
 });
+
+// Temporary: the notices over the inbox's service, which still takes the legacy context (made once the layers are
+// built). A bulk change holds the notices' `notify` jobs for its commit as it does the others.
+const noticesOf = (ctxOf: () => Ctx) =>
+  Effect.gen(function* noticesOf() {
+    const notices = yield* InboxNoticesService;
+    // the legacy context, with `notify` held while a bulk change is
+    const here = Effect.gen(function* here() {
+      const held = yield* HeldJobs;
+      const ctx = ctxOf();
+      if (!held) return ctx;
+      const hold = (d: Parameters<Ctx['jobs']['notify']>[0]) => {
+        held.hold(effectJobs(ctx.jobs).notify(d));
+        return Promise.resolve();
+      };
+      return { ...ctx, jobs: { ...ctx.jobs, notify: hold } };
+    });
+    return {
+      addNotice: (n: NewNoticeInput) => Effect.flatMap(here, (ctx) => notices.addNotice(n, ctx.jobs)),
+      tellClosed: (
+        issue: IssueRow,
+        board: BoardRow,
+        from: { type: string } | undefined,
+        to: { type: string },
+        by: string,
+      ) => Effect.flatMap(here, (ctx) => notices.tellClosed(issue, board, from, to, by, ctx.jobs)),
+      followers: notices.followers,
+    };
+  });
+
+// The ports that ask for notices: each is the inbox's, mapped.
+const noticesPorts = (ctxOf: () => Ctx) =>
+  Layer.mergeAll(
+    Layer.effect(
+      IssuesNoticesService,
+      Effect.map(noticesOf(ctxOf), (n) => IssuesNoticesService.make({ tellClosed: n.tellClosed })),
+    ),
+    Layer.effect(RunsNoticesService, Effect.map(noticesOf(ctxOf), RunsNoticesService.make)),
+    Layer.effect(
+      BoardsNoticesService,
+      Effect.map(noticesOf(ctxOf), (n) =>
+        BoardsNoticesService.make({
+          invited: (person, board, by) =>
+            n.addNotice({ person, board, issue: null, kind: 'invite', by: `person:${by}` }),
+        }),
+      ),
+    ),
+    Layer.effect(
+      CommentsNoticesService,
+      Effect.map(noticesOf(ctxOf), (n) => CommentsNoticesService.make({ followers: n.followers, tell: n.addNotice })),
+    ),
+  );
+
+// The issues' port to the companions: the companions' view methods.
+const issuesCompanionsPort = Layer.effect(
+  IssuesCompanionsService,
+  Effect.map(CompanionsViewService, (c) =>
+    IssuesCompanionsService.make({
+      companionsOf: (agents) => c.companionsOf(agents),
+      reposOf: (agents) => c.reposOf(agents),
+      agentSets: (agents) => c.agentSets(agents),
+    }),
+  ),
+);
+
+// The issues' port to the comments: those services' methods.
+const issuesCommentsPort = Layer.effect(
+  IssuesCommentsService,
+  Effect.map(CommentsService, (c) => IssuesCommentsService.make({ counts: c.counts, commentsOf: c.commentsOf })),
+);
+
+// Temporary: the ports to the mentions that the issues, the comments and the boards hold, resolved when used: the
+// mentions' service is made over the comments' changes, which lean on the boards' changes, which lean on these ports.
+// They go when the mentions no longer need the comments' changes, or the comments the boards'.
+const mentionsPorts = (ctxOf: () => Ctx) =>
+  Layer.mergeAll(
+    Layer.succeed(
+      IssuesMentionsService,
+      IssuesMentionsService.make({
+        mentionsOf: (issue) => Effect.suspend(() => ctxOf().services.mentionViews.mentionsOf(issue)),
+      }),
+    ),
+    Layer.succeed(
+      CommentsMentionsService,
+      CommentsMentionsService.make({
+        ask: (a) => Effect.suspend(() => Effect.asVoid(ctxOf().services.mentionViews.ask(a))),
+        lastAsked: (issue, root, by) => Effect.suspend(() => ctxOf().services.mentionViews.lastAsked(issue, root, by)),
+      }),
+    ),
+  );
+
+// The runs' port to the mentions: that service's method.
+const runsMentionsPort = Layer.effect(
+  RunsMentionsService,
+  Effect.map(MentionsViewService, (m) => RunsMentionsService.make({ retrying: m.retrying })),
+);
+
+// The boards' port to what a deleted board leaves (the mentions' runs resolved when used, as above).
+const boardsGonePort = (ctxOf: () => Ctx) =>
+  Layer.effect(
+    BoardsGoneService,
+    Effect.gen(function* gone() {
+      const files = yield* FilesService;
+      const keys = yield* LinearKeysService;
+      return BoardsGoneService.make({
+        dropMentions: (board) => Effect.suspend(() => ctxOf().services.mentionViews.dropOfBoard(board)),
+        forget: (board) => Effect.andThen(files.forgetBoard(board), keys.dropKey(board)),
+      });
+    }),
+  );
+
+// The boards' port to the issues, made over the issues' services once those are built.
+const boardsPeoplePort = Layer.effect(
+  BoardsPeopleService,
+  Effect.map(PeopleService, (p) => BoardsPeopleService.make({ inCluster: p.inCluster, person: p.person })),
+);
+
+const boardsIssuesPort = Layer.effect(
+  BoardsIssuesService,
+  Effect.gen(function* boardsIssues() {
+    const issues = yield* IssuesService;
+    const edit = yield* IssuesEditService;
+    return BoardsIssuesService.make({
+      keepKeys: issues.keepKeys,
+      moveOrphaned: issues.moveOrphaned,
+      dropAgentsOf: edit.dropAgentsOf,
+      ofBoard: issues.ofBoard,
+      dropRelations: issues.dropRelations,
+    });
+  }),
+);
 
 // What the service is given from outside its features: where the files are kept, where the Linear keys are kept, and
 // Linear itself (LinearClient.layer; a fake in the tests).
@@ -177,6 +294,17 @@ type Needs =
   | CompanionsViewService
   | RunsViewService
   | RunsController
+  | RunsJobsController
+  | RunsJobs
+  | RunsStuckService
+  | RunsApprovalService
+  | RunsAskService
+  | RunsBlockersService
+  | RunsCallService
+  | RunsCardService
+  | RunsCurrentService
+  | RunsReportService
+  | RunsRequestsService
   | BoardsService
   | BoardsAccessService
   | BoardsEditService
@@ -213,9 +341,21 @@ const contextOf: Effect.Effect<Ctx, never, Needs> = Effect.gen(function* context
   const mentionViews = yield* MentionsViewService;
   const people = yield* PeopleService;
   const inboxNotices = yield* InboxNoticesService;
+  const runsRules: RunsServices = {
+    ask: yield* RunsAskService,
+    approval: yield* RunsApprovalService,
+    blockers: yield* RunsBlockersService,
+    call: yield* RunsCallService,
+    card: yield* RunsCardService,
+    current: yield* RunsCurrentService,
+    report: yield* RunsReportService,
+    requests: yield* RunsRequestsService,
+    stuck: yield* RunsStuckService,
+  };
   return {
     ...base,
     above: aboveOf(inboxNotices),
+    run: { sync: (use) => go(use(runsRules)), promise: (use) => goAsync(use(runsRules)) },
     people: syncOf(people),
     companions: yield* CompanionsViewService,
     runs: yield* RunsViewService,
@@ -246,6 +386,10 @@ const contextOf: Effect.Effect<Ctx, never, Needs> = Effect.gen(function* context
       linearController: yield* LinearController,
       runsController: yield* RunsController,
       agentLinkCalls: yield* AgentLinkCallsService,
+      runsJobsController: yield* RunsJobsController,
+      runsJobs: yield* RunsJobs,
+      runsStuck: yield* RunsStuckService,
+      runsRules,
     },
     boards: syncOf(boards),
     access: syncOf(access),
@@ -263,31 +407,55 @@ export const docketOf = (base: DocketBaseApi, edge: Layer.Layer<Edge>, link?: Li
     if (!made) throw new Error('the Docket context is used before it is made');
     return made;
   });
-  const shared = Layer.mergeAll(Transaction.layer, outside, edge).pipe(
+  const ctxOf = () => {
+    if (!made) throw new Error('the Docket context is used before it is made');
+    return made;
+  };
+  const shared = Layer.mergeAll(Transaction.layer, outside, edge, DocketJobs.layer(effectJobs(base.jobs))).pipe(
     Layer.provideMerge(Layer.mergeAll(DocketBase.layer(base), Layer.succeed(Database, base.db))),
   );
-  // each feature is built over the ones below it: the agents' MCP server and the links over the mentions and the inbox,
-  // over the people, companions and runs, over comments, over issues, over boards
+  // The features are built in the order they lean on each other, each step over the ones before it: the people, the
+  // companions and the runs' view; the boards and the issues; the comments and the inbox; the ports the runs, the notices,
+  // the comments and the mentions fill; what changes issues; the files; the boards' ports and what changes boards; what
+  // changes comments; the mentions; then the routes and the rest.
+  const people = Layer.mergeAll(PeopleService.layer, CompanionsViewService.layer, RunsViewService.layer).pipe(
+    Layer.provideMerge(issuesCompanionsPort.pipe(Layer.provide(CompanionsViewService.layer))),
+    Layer.provideMerge(shared),
+  );
+  const issues = Layer.mergeAll(BoardsService.layer, BoardsAccessService.layer, IssuesService.layer).pipe(
+    Layer.provideMerge(people),
+  );
+  const comments = Layer.mergeAll(CommentsService.layer, InboxNoticesService.layer).pipe(Layer.provideMerge(issues));
+  const lower = Layer.mergeAll(RunsPortsLayer, issuesCommentsPort, mentionsPorts(ctxOf)).pipe(
+    Layer.provideMerge(noticesPorts(ctxOf)),
+    Layer.provideMerge(comments),
+  );
+  const issueEdits = Layer.mergeAll(IssuesEditService.layer, IssuesReadService.layer).pipe(Layer.provideMerge(lower));
+  const boardReads = IssuesBoardReadService.layer.pipe(Layer.provideMerge(issueEdits));
+  const files = FilesService.layer.pipe(Layer.provideMerge(boardReads));
+  const boardsEdit = BoardsEditService.layer.pipe(
+    Layer.provideMerge(Layer.mergeAll(boardsIssuesPort, boardsGonePort(ctxOf), boardsPeoplePort)),
+    Layer.provideMerge(files),
+  );
+  const commentsEdit = CommentsEditService.layer.pipe(Layer.provideMerge(boardsEdit));
+  const mentions = Layer.mergeAll(MentionViewLayer, runsMentionsPort.pipe(Layer.provide(MentionViewLayer))).pipe(
+    Layer.provideMerge(commentsEdit),
+  );
   const features = Layer.mergeAll(
     PeopleController.layer,
     PeopleViewerController.layer,
     InboxNoticesController.layer,
-    RunsController.layer,
-    FilesLayer,
+    BoardsController.layer,
+    IssuesController.layer,
+    IssuesBoardReadController.layer,
+    CommentsController.layer,
+    FilesController.layer,
     LinearLayer,
+    RunsDocketLayer,
     AgentLinkCallsService.layer,
     AgentLinkController.layer,
     AgentLinkService.layer.pipe(Layer.provide(Layer.succeed(AgentLinkOptions, link ?? { secrets: '' }))),
-  ).pipe(
-    Layer.provideMerge(Layer.mergeAll(DocketMcpMcp.layer, DocketMcpService.layer)),
-    Layer.provideMerge(MentionViewLayer),
-    Layer.provideMerge(InboxNoticesService.layer),
-    Layer.provideMerge(Layer.mergeAll(PeopleService.layer, CompanionsViewService.layer, RunsViewService.layer)),
-    Layer.provideMerge(CommentsLayer),
-    Layer.provideMerge(IssuesLayer),
-    Layer.provideMerge(BoardsLayer),
-    Layer.provideMerge(shared),
-  );
+  ).pipe(Layer.provideMerge(Layer.mergeAll(DocketMcpMcp.layer, DocketMcpService.layer)), Layer.provideMerge(mentions));
   const context = Effect.map(contextOf, (ctx) => {
     made = ctx;
     return ctx;
@@ -313,87 +481,11 @@ function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps): void {
   services.issuesController.routes(app, viewer);
   services.commentsController.routes(app, viewer);
 
-  // the run
-  services.runsController.routes(app, viewer, (who, message, issue) => acted(ctx, who, message, issue), issueFor);
+  // the run and the jobs
+  services.runsController.routes(app, viewer);
+  services.runsJobsController.routes(app, viewer);
 
   services.inboxNoticesController.routes(app, viewer);
-  serve(app, docket.retryJob, async (i, req) =>
-    guarded(async () => {
-      const who = viewer(req);
-      const { issue } = issueFor(ctx, who, i.issue, 'read');
-      const job = await ctx.jobs.find(i.job);
-      if (job?.issue !== issue.id || job.view.state !== 'failed') {
-        throw new DocketError('No failed job by that id on this issue.', 404);
-      }
-      await retryFor(who, job);
-      return acted(ctx, who, 'Trying it again.', ctx.issues.get(issue.id));
-    }),
-  );
-
-  // The jobs API every stack serves, scoped: a person sees the jobs about issues they can read, calls to their own
-  // agents and notices to them; they dismiss calls to their agents and notices to them.
-  const sees = (who: PersonWho, job: JobInfo): boolean => {
-    if (job.person === who.email || agentsOf(ctx, who.email).includes(job.agent)) return true;
-    const issue = job.issue ? ctx.issues.find(job.issue) : undefined;
-    return issue !== undefined && canRead(ctx, who, issue);
-  };
-  // A failed job is on its issue and counted for its agent's owner, and no row says it went: the feed is told.
-  const jobChanged = (job: JobInfo): void => {
-    if (job.issue) record(ctx.db.$client, 'issue', job.issue);
-    if (job.agent) record(ctx.db.$client, 'jobs', job.agent);
-  };
-  // Who sends a failed job again: a call to an agent only its owner (it may carry their decision, such as a merge's
-  // yes), a notice only whom it is for, a Linear change whoever may change the issue.
-  const retryFor = async (who: PersonWho, job: JobInfo): Promise<void> => {
-    if (job.agent) {
-      if (!agentsOf(ctx, who.email).includes(job.agent)) {
-        throw new DocketError(`Only ${job.agent}’s owner sends its calls again.`, 403);
-      }
-    } else if (job.person) {
-      if (job.person !== who.email) throw new DocketError('Only whom it is for sends it again.', 403);
-    } else {
-      const issue = job.issue ? ctx.issues.find(job.issue) : undefined;
-      if (!issue) throw new DocketError(`No job ${job.view.id}.`, 404);
-      need(ctx, who, issue, 'work');
-    }
-    if (job.view.state !== 'failed') throw new DocketError('Only a failed job can be retried.', 409);
-    const call = job.view.name === 'dispatch' ? DispatchData.safeParse(job.data) : undefined;
-    if (call?.success) {
-      const again = services.agentLinkCalls.retrying(call.data);
-      await Effect.runPromise(Effect.mapError(again, (e) => new DocketError(e.message, e.status)));
-    }
-    if (!(await ctx.jobs.retry(job.view.id))) throw new DocketError('Only a failed job can be retried.', 409);
-    jobChanged(job);
-  };
-  serve(app, jobs.list, async (i, req) =>
-    guarded(async () => {
-      const who = viewer(req);
-      const all = await ctx.jobs.list(i.state);
-      return { jobs: all.filter((j) => sees(who, j) && (!i.queue || j.view.queue === i.queue)).map((j) => j.view) };
-    }),
-  );
-  serve(app, jobs.retry, async (i, req) =>
-    guarded(async () => {
-      const who = viewer(req);
-      const job = await ctx.jobs.find(i.id);
-      if (!job || !sees(who, job)) throw new DocketError(`No job ${i.id}.`, 404);
-      await retryFor(who, job);
-      return { ok: true as const };
-    }),
-  );
-  serve(app, jobs.dismiss, async (i, req) =>
-    guarded(async () => {
-      const who = viewer(req);
-      const job = await ctx.jobs.find(i.id);
-      if (!job || !sees(who, job)) throw new DocketError(`No job ${i.id}.`, 404);
-      if (job.person !== who.email && !agentsOf(ctx, who.email).includes(job.agent)) {
-        throw new DocketError('Only whom it is for dismisses it.', 403);
-      }
-      if (!(await ctx.jobs.dismiss(i.id))) throw new DocketError('Only a failed job can be dismissed.', 409);
-      jobChanged(job);
-      return { ok: true as const };
-    }),
-  );
 }
 
 // `feed`: what changed, for the hub alone (the listener the hub reaches; never the published port's).
@@ -440,16 +532,17 @@ export async function callAgent(ctx: Ctx, links: LinksApi, d: DispatchData): Pro
 // What each job does when it runs.
 export function workers(ctx: Ctx, links: LinksApi, hub: string): Workers {
   const linear = ctx.services.linearJobs;
+  const runs = ctx.services.runsJobs;
   return {
     call: async (d) => {
       await callAgent(ctx, links, d);
-      callSent(ctx, d);
+      await Effect.runPromise(runs.sent(d));
     },
     unreached: (d, reason) => Effect.runPromise(ctx.services.agentLinkCalls.unreached(d, reason)),
     missed: (d, why) => {
-      callMissed(ctx, d, why);
+      go(runs.missed(d, why));
     },
-    mergeOk: (runId, by) => mergeOkRan(ctx, runId, by),
+    mergeOk: (runId, by) => Effect.runPromise(runs.mergeOk(runId, by)),
     notify: async (d) => {
       const unread = await Effect.runPromise(ctx.services.inboxNotices.unreadOf(d.person));
       await invoke(
@@ -466,7 +559,7 @@ export function workers(ctx: Ctx, links: LinksApi, hub: string): Workers {
       Effect.runPromise(linear.repair(board, (done, total) => Effect.promise(() => progress(done, total)))),
     linearResync: (board) => Effect.runPromise(linear.resync(board)),
     runStuck: (runId) => {
-      stuckRan(ctx, runId);
+      go(runs.runStuck(runId));
     },
   };
 }
@@ -495,7 +588,7 @@ const program = Effect.gen(function* docketProgram() {
     log.warn(`a ${o.table} row (${o.rowid}) points at a missing ${o.parent}`);
   // the queue and its worker are closed with this scope, after what is stopped in the finalizer below
   const queue = yield* DocketQueue.make().pipe(Effect.provideService(Log, log), Effect.provideService(Database, db));
-  const base = { db, now: Date.now, cluster: () => cluster.get(), jobs: queue.jobs, log };
+  const base = { db, now: Date.now, cluster: () => cluster.get(), jobs: queue.promised, log };
   // the changes feed and the features' services live as long as the service: closed by the finalizer below
   const link: LinkOptions = {
     secrets: env.secrets,
@@ -527,8 +620,8 @@ const program = Effect.gen(function* docketProgram() {
   const watch = every(CLUSTER_CHECK_MS, () => {
     links.sync(ctx.cluster());
   });
-  const runsFollowed = runtime.runFork(followRuns(ctx));
-  yield* scheduleQueued(ctx);
+  const runsFollowed = runtime.runFork(ctx.services.runsStuck.follow);
+  yield* ctx.services.runsStuck.scheduleQueued;
   const hubHost = new URL(env.hub).hostname;
   const app = buildApp(ctx, { trust: () => trustOf(env, gateKey(env.gateKey), false) }, links, {
     api: feed,

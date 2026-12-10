@@ -9,7 +9,6 @@ import type {
   BoardsController,
   BoardsEditService,
   BoardsService,
-  BoardRow,
 } from '@/features/boards/index.ts';
 import type { CommentsController, CommentsEditService, CommentsService } from '@/features/comments/index.ts';
 import type { CompanionViewApi } from '@/features/companions/index.ts';
@@ -21,66 +20,28 @@ import type {
   IssuesEditService,
   IssuesReadService,
   IssuesService,
-  IssueRow,
 } from '@/features/issues/index.ts';
 import type { LinearController, LinearJobs, LinearService } from '@/features/linear/index.ts';
 import type { MentionsViewService } from '@/features/mentions/index.ts';
 import type { PeopleController, PeopleService, PeopleViewerController } from '@/features/people/index.ts';
 import type {
-  archived,
-  assigned,
-  closed,
-  isRunning,
-  moved,
-  pickUp,
-  pushLinear,
-  resumeOf,
-  runOf,
-  runsOf,
   RunsController,
+  RunsCtx,
+  RunsJobs,
+  RunsJobsController,
+  RunsServices,
+  RunsStuckService,
   RunViewsApi,
-  slotsAhead,
-  startWhy,
-  stopRun,
-  textOf,
-  unblocked,
-  waitingOnAll,
-  waitsOn,
 } from '@/features/runs/index.ts';
 import type { InboxNoticesController, InboxNoticesService, NewNoticeInput } from '@/features/inbox/index.ts';
 import type { DocketBaseApi } from '@/core/docket-base.ts';
 import type { Sync } from './legacy/run.ts';
 
-// What a feature calls in one above it (a run's rules, a notice, a thread): handed over here so that no feature imports
-// one above it. Each is the function it stands for.
+// What the parts that are not on Effect yet call in the inbox above them (a notice, an issue's followers): handed over
+// here so that no feature imports one above it.
 export interface Above {
   addNotice: (ctx: Ctx, n: NewNoticeInput) => Promise<void>;
-  archived: typeof archived;
-  assigned: typeof assigned;
-  closed: typeof closed;
   followers: (ctx: Ctx, issue: string) => string[];
-  isRunning: typeof isRunning;
-  moved: typeof moved;
-  pickUp: typeof pickUp;
-  pushLinear: typeof pushLinear;
-  resumeOf: typeof resumeOf;
-  runOf: typeof runOf;
-  runsOf: typeof runsOf;
-  slotsAhead: typeof slotsAhead;
-  startWhy: typeof startWhy;
-  stopRun: typeof stopRun;
-  tellClosed: (
-    ctx: Ctx,
-    issue: IssueRow,
-    board: BoardRow,
-    from: { type: string } | undefined,
-    to: { type: string },
-    by: string,
-  ) => Promise<void>;
-  textOf: typeof textOf;
-  unblocked: typeof unblocked;
-  waitingOnAll: typeof waitingOnAll;
-  waitsOn: typeof waitsOn;
 }
 
 // The converted features' services, as the Effects they are.
@@ -112,11 +73,16 @@ export interface Services {
   linearController: LinearController['Service'];
   runsController: RunsController['Service'];
   agentLinkCalls: AgentLinkCallsService['Service'];
+  runsJobsController: RunsJobsController['Service'];
+  runsJobs: RunsJobs['Service'];
+  runsStuck: RunsStuckService['Service'];
+  // the runs' rules, which the parts not on Effect yet call through `ctx.run`
+  runsRules: RunsServices;
 }
 
 // What the parts that are not on Effect yet work with: the base, their own sides and, for each converted feature that
 // reads at once, its reads as plain calls (`boards`, `access`, `issues`, `comments`) beside the services themselves.
-export interface Ctx extends DocketBaseApi {
+export interface Ctx extends DocketBaseApi, RunsCtx {
   above: Above;
   people: Sync<PeopleService['Service']>;
   companions: CompanionViewApi;

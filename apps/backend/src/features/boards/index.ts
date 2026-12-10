@@ -5,7 +5,8 @@ import { BoardsController } from './controller.ts';
 import { BoardsEditService } from './edit.service.ts';
 import { BoardsService } from './service.ts';
 
-// What the boards need from the process: the database, its transactions, the Docket base and what lies outside.
+// What the boards need from the process: the database, its transactions, the Docket base and jobs, the people, and the
+// ports to what lies above them (issues, runs, notices, what a deleted board leaves), which those features provide.
 export const BoardsLayer = Layer.mergeAll(
   BoardsService.layer,
   BoardsAccessService.layer,
@@ -17,6 +18,11 @@ export { BoardsAccessService } from './access.service.ts';
 export { BoardsController } from './controller.ts';
 export { BoardsEditService, type ViewInput } from './edit.service.ts';
 export { BoardForbidden, BoardNotFound, BoardRefused, StatusMissing } from './errors.ts';
+export { BoardsGoneService } from './gone.service.ts';
+export { BoardsIssuesService } from './issues.service.ts';
+export { BoardsNoticesService } from './notices.service.ts';
+export { BoardsPeopleService } from './people.service.ts';
+export { BoardsRunsService } from './runs.service.ts';
 export {
   BoardsRepository,
   type GrantRow,

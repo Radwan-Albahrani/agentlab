@@ -6,7 +6,7 @@ import { compareStatuses } from '@agentlab/core/docket-rules';
 import { Context, Effect, Layer } from 'effect';
 import { newId } from '@/core/utils/ids.ts';
 import { DocketBase } from '@/core/docket-base.ts';
-import { StatusMissing } from './errors.ts';
+import { BoardNotFound, StatusMissing } from './errors.ts';
 import { BoardsRepository, type GrantRow, type InviteRow, type ProjectRow, type ViewRow } from './repository.ts';
 import { ownerIn } from './utils/access.ts';
 import { cap, lower } from './utils/levels.ts';
@@ -20,6 +20,8 @@ export class BoardsService extends Context.Service<
     // by id, or by key (any case)
     readonly find: (ref: string) => Effect.Effect<BoardRow | undefined>;
     readonly byId: (id: string) => Effect.Effect<BoardRow | undefined>;
+    // by its id; no such board is a refusal
+    readonly get: (id: string) => Effect.Effect<BoardRow, BoardNotFound>;
     // every board, or only the archived (or not archived) ones
     readonly all: (archived?: boolean) => Effect.Effect<BoardRow[]>;
     // a private board is its person's alone; a team board's member has the role they were given
@@ -86,6 +88,10 @@ export class BoardsService extends Context.Service<
         );
       },
       byId: repo.byId,
+      get: (id) =>
+        Effect.flatMap(repo.byId(id), (row) =>
+          row ? Effect.succeed(row) : Effect.fail(new BoardNotFound({ message: 'No such board.' })),
+        ),
       all: repo.all,
       roleOn,
       agentLevel,

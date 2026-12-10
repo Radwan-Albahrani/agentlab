@@ -8,7 +8,8 @@ import type { Stage } from '@agentlab/core/docket-model';
 import { setPipeline } from '#backend/src/entry/docket/legacy/boards.ts';
 import { card, createIssue, split } from '#backend/src/entry/docket/legacy/issues.ts';
 import { issues, relations } from '#backend/src/features/issues/index.ts';
-import { report, resume, runOf } from '#backend/src/features/runs/index.ts';
+import { runOf } from '#backend/src/features/runs/index.ts';
+import { report, resume } from '#tests/backend/support/docket/runs.ts';
 import { OMAR, SARA, person, refused, teamBoard, world } from '#tests/backend/support/docket/helpers.ts';
 
 const OMARS = { kind: 'agent', agent: 'omar' } as const;

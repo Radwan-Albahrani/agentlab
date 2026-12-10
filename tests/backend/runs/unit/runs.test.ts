@@ -16,22 +16,21 @@ import {
   historyOf,
   moveIssue,
 } from '#backend/src/entry/docket/legacy/issues.ts';
+import { sameWords } from '#backend/src/features/issues/index.ts';
+import { resumesOf, runOf } from '#backend/src/features/runs/index.ts';
 import {
+  callMissed,
   decide,
   dismissResume,
   mergeOkRan,
   report,
   resume,
-  resumesOf,
-  runOf,
-  sameWords,
-  start,
-  callMissed,
-  stop,
-  undo,
   scheduleStuck,
+  start,
+  stop,
   stuckRan,
-} from '#backend/src/features/runs/index.ts';
+  undo,
+} from '#tests/backend/support/docket/runs.ts';
 import { retrying, unreached } from '#tests/backend/support/docket/calls.ts';
 import {
   OMAR,

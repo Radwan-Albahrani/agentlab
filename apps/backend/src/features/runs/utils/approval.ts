@@ -1,28 +1,6 @@
 // The agent's owner OKs an issue's text before a run when someone else wrote it or changed it since they did.
 import { actorKey } from '@agentlab/core/docket-model';
-import type { Ctx } from '@/entry/docket/ctx.ts';
-import type { BoardRow } from '@/features/boards/index.ts';
-import { log, nameOf } from '@/entry/docket/legacy/issues.ts';
-import type { IssueRow, PendingStart } from '@/features/issues/index.ts';
-import { setStart } from './follow.ts';
-
-export function textOf(issue: Pick<IssueRow, 'title' | 'body'>): string {
-  return `${issue.title}\n${issue.body}`;
-}
-
-// The same text once Linear's markdown rewrites are undone: its bullets (- * +), line ends, trailing spaces, escapes
-// and blank-line runs. Only the words count as a change.
-export function sameWords(a: string, b: string): boolean {
-  const plain = (t: string) =>
-    t
-      .replace(/\r\n?/g, '\n')
-      .replace(/\\([\\`*_{}[\]()#+\-.!>|~])/g, '$1')
-      .replace(/^(\s*)[-*+](\s)/gm, '$1-$2')
-      .replace(/[ \t]+$/gm, '')
-      .replace(/\n{2,}/g, '\n\n')
-      .trim();
-  return plain(a) === plain(b);
-}
+import { sameWords, textOf, type IssueRow, type PendingStart } from '@/features/issues/index.ts';
 
 // who, as an ask's `about` ('' who: unknown); undefined when the text is the owner's.
 export function unapprovedBy(issue: IssueRow, owner: string): PendingStart['about'] {
@@ -31,27 +9,9 @@ export function unapprovedBy(issue: IssueRow, owner: string): PendingStart['abou
   return { reason: 'text', who };
 }
 
-// An ask's reason in words, with each name as it is now.
-export function startWhy(ctx: Ctx, about: NonNullable<PendingStart['about']>): string {
-  if (about.reason === 'readied') return `${nameOf(ctx, about.who)} readied it.`;
+// An ask's reason in words; `name`: how its `who` is shown now ('' : unknown).
+export function startWords(about: NonNullable<PendingStart['about']>, name: string): string {
+  if (about.reason === 'readied') return `${name} readied it.`;
   if (about.reason === 'board') return 'The board starts runs on your Start.';
-  return `${about.who ? nameOf(ctx, about.who) : 'Someone else'} wrote it: it runs on this text, as it is now.`;
-}
-
-export function approve(ctx: Ctx, issue: IssueRow, owner: string): void {
-  ctx.runs.approve(issue.id, owner, textOf(issue));
-}
-
-export async function askStart(
-  ctx: Ctx,
-  issue: IssueRow,
-  board: BoardRow,
-  owner: string,
-  by: string,
-  about: NonNullable<PendingStart['about']>,
-) {
-  const why = startWhy(ctx, about);
-  setStart(ctx, issue, { state: 'ask', by, at: ctx.now(), why, about });
-  log(ctx, issue.id, 'asked', 'pipeline', '', '', `start: ${why}`);
-  await ctx.above.addNotice(ctx, { person: owner, board, issue, kind: 'ask', by: 'pipeline' });
+  return `${name || 'Someone else'} wrote it: it runs on this text, as it is now.`;
 }

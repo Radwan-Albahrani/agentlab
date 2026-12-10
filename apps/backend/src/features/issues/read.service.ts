@@ -2,8 +2,8 @@
 import type { Issue, IssueCard } from '@agentlab/core/docket';
 import { actorKey } from '@agentlab/core/docket-model';
 import { Context, Effect, Layer } from 'effect';
-import { DocketBase } from '@/core/docket-base.ts';
-import { Outside } from '@/entry/docket/outside.ts';
+import { DocketJobs } from '@/core/docket-jobs.ts';
+import { closedIn, resumeOf } from '@/core/utils/docket-runs.ts';
 import {
   BoardsAccessService,
   BoardsService,
@@ -12,7 +12,10 @@ import {
   type BoardRow,
   type PersonWho,
 } from '@/features/boards/index.ts';
+import { IssuesCommentsService } from './comments.service.ts';
 import type { IssueNotFound } from './errors.ts';
+import { IssuesMentionsService } from './mentions.service.ts';
+import { IssuesRunsService } from './runs.service.ts';
 import { IssuesService } from './service.ts';
 import { cardOf, type Lookups } from './utils/card.ts';
 import type { ArchivedView, IssueRow } from './utils/types.ts';
@@ -48,10 +51,11 @@ export class IssuesReadService extends Context.Service<
     ) => Effect.Effect<{ message: string; issue: IssueCard | null }, IssueNotFound | BoardNotFound | BoardForbidden>;
   }
 >()('agentlab/issues/IssuesReadService') {
-  // not in the base expression: the Ctx the services reach each other through names this class
   static readonly make = Effect.gen(function* make() {
-    const { jobs } = yield* DocketBase;
-    const outside = yield* Outside;
+    const jobs = yield* DocketJobs;
+    const runsAbove = yield* IssuesRunsService;
+    const commentsAbove = yield* IssuesCommentsService;
+    const mentionsAbove = yield* IssuesMentionsService;
     const issues = yield* IssuesService;
     const boards = yield* BoardsService;
     const access = yield* BoardsAccessService;
@@ -69,10 +73,10 @@ export class IssuesReadService extends Context.Service<
         }
         return {
           kids,
-          blockers: yield* outside.sync((c) => c.above.waitingOnAll(c, ids)),
-          runs: yield* outside.sync((c) => c.above.runsOf(c, list)),
+          blockers: yield* runsAbove.waitingOnAll(ids),
+          runs: yield* runsAbove.runsOf(list),
           links: yield* issues.linksOf(ids),
-          comments: yield* outside.services().comments.counts(ids),
+          comments: yield* commentsAbove.counts(ids),
           duplicates: yield* issues.duplicatesOf(ids),
           names,
           statusOf: yield* boards.statusLookup([...new Set(list.map((i) => i.board))]),
@@ -86,18 +90,12 @@ export class IssuesReadService extends Context.Service<
         const owner = issue.assignee?.kind === 'agent' ? issue.assignee.agent : (run?.agent ?? '');
         const about = issue.start?.state === 'ask' ? issue.start.about : undefined;
         return cardOf(issue, board, viewer, got, {
-          done: yield* outside.sync(
-            (c) => (status: string) => c.above.closed(c, { board: issue.board, status }, got.statusOf),
-          ),
+          done: (status: string) => closedIn(got.statusOf, { board: issue.board, status }),
           ownerEmail: (yield* access.ownerOf(owner)) ?? '',
-          startText: about
-            ? yield* outside.sync((c) => c.above.startWhy(c, about))
-            : issue.start?.state === 'ask'
-              ? issue.start.why
-              : '',
-          slotsAhead: issue.start?.state === 'wip' ? yield* outside.sync((c) => c.above.slotsAhead(c, issue)) : 0,
-          resume: yield* outside.sync((c) => c.above.resumeOf(run)),
-          waitsOn: yield* outside.sync((c) => c.above.waitsOn(c, issue, run, viewer, board)),
+          startText: about ? yield* runsAbove.startWhy(about) : issue.start?.state === 'ask' ? issue.start.why : '',
+          slotsAhead: issue.start?.state === 'wip' ? yield* runsAbove.slotsAhead(issue) : 0,
+          resume: resumeOf(run),
+          waitsOn: yield* runsAbove.waitsOn(issue, run, viewer, board),
         });
       });
 
@@ -122,15 +120,15 @@ export class IssuesReadService extends Context.Service<
               body: found.body,
               subscribed: yield* issues.subscribed(found.id, who.email),
             },
-            comments: yield* outside.services().comments.commentsOf(found.id, `person:${who.email}`),
+            comments: yield* commentsAbove.commentsOf(found.id, `person:${who.email}`),
             history: yield* issues.historyOf(found.id),
             relations: yield* issues.relationsOf(found.id),
             parentRef:
               found.parent || found.linearParent ? yield* issues.refView(found.parent, found.linearParent) : null,
             links: yield* issues.linkViews(found.id),
             children: yield* issues.childrenOf(found.id),
-            mentions: yield* outside.services().mentionViews.mentionsOf(found.id),
-            jobs: yield* Effect.promise(() => jobs.ofIssue(found.id)),
+            mentions: yield* mentionsAbove.mentionsOf(found.id),
+            jobs: yield* Effect.orDie(jobs.ofIssue(found.id)),
           };
         }),
       acted: (who, message, issue) =>

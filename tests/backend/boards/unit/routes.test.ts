@@ -17,7 +17,8 @@ import { createIssue, moveIssue, saveLink } from '#backend/src/entry/docket/lega
 import { FilesConfig } from '#backend/src/features/files/index.ts';
 import { issues } from '#backend/src/features/issues/index.ts';
 import { LinearClient, LinearKeysService, type LinearApi } from '#backend/src/features/linear/index.ts';
-import { report, runOf } from '#backend/src/features/runs/index.ts';
+import { runOf } from '#backend/src/features/runs/index.ts';
+import { report } from '#tests/backend/support/docket/runs.ts';
 import { down } from '#tests/backend/support/docket/linear-fake.ts';
 import { ADA, OMAR, SARA, person, teamBoard, world, type World } from '#tests/backend/support/docket/helpers.ts';
 import { clusterOf } from '#tests/backend/support/docket/memory.ts';

@@ -4,14 +4,17 @@ import { CommentsController } from './controller.ts';
 import { CommentsEditService } from './edit.service.ts';
 import { CommentsService } from './service.ts';
 
-// What the comments need from the process: the database, its transactions, the Docket base, what lies outside, and the
-// boards' and issues' services.
+// What the comments need from the process: the database, its transactions, the Docket base, its jobs, the people's and
+// companions' services, the boards' and issues' services, and the three ports below (the runs and the inbox provide them).
 export const CommentsLayer = Layer.mergeAll(CommentsService.layer, CommentsEditService.layer, CommentsController.layer);
 
 export { CommentsController } from './controller.ts';
 export { CommentsEditService } from './edit.service.ts';
 export { CommentForbidden, CommentNotFound, CommentRefused } from './errors.ts';
+export { CommentsMentionsService } from './mentions.service.ts';
+export { CommentsNoticesService } from './notices.service.ts';
 export { CommentsRepository } from './repository.ts';
+export { CommentsRunsService } from './runs.service.ts';
 export { comments, reactions, type CommentAuthor } from './schema.ts';
 export { CommentsService } from './service.ts';
 export { authorKey, linearName } from './utils/author.ts';

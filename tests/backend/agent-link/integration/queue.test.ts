@@ -66,7 +66,7 @@ describe.skipIf(!socket)('on a real queue', () => {
       ),
     );
     queue = docket.queue;
-    jobs = docket.jobs;
+    jobs = docket.promised;
   });
 
   // each test starts on an empty queue, a worker of its own and nothing recorded
@@ -126,6 +126,21 @@ describe.skipIf(!socket)('on a real queue', () => {
 
   afterAll(async () => {
     await Effect.runPromise(Scope.close(suite, Exit.void));
+  });
+
+  test('the Effect jobs the features use queue, read, retry and dismiss on the same queue', async () => {
+    const effects = docket.jobs;
+    refusing.add('sara');
+    await Effect.runPromise(effects.dispatch(stop('e1', 'sara')));
+    await until(
+      async () => (await jobs.find('stop-e1'))?.view.state,
+      (s) => s === 'failed',
+    );
+    expect((await Effect.runPromise(effects.find('stop-e1')))?.issue).toBe('issue-e1');
+    expect((await Effect.runPromise(effects.ofIssue('issue-e1'))).map((v) => v.id)).toEqual(['stop-e1']);
+    expect((await Effect.runPromise(effects.failedFor(['sara']))).map((j) => j.view.id)).toEqual(['stop-e1']);
+    expect(await Effect.runPromise(effects.dismiss('stop-e1'))).toBe(true);
+    expect(await Effect.runPromise(effects.find('stop-e1'))).toBeUndefined();
   });
 
   test('a call to an agent that is not reachable retries with that reason, and goes once its link is live', async () => {

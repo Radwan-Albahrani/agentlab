@@ -15,7 +15,7 @@ import type { FastifyInstance } from 'fastify';
 import { createServer } from 'node:http';
 import { buildApp } from '#backend/src/entry/docket.ts';
 import type { Ctx } from '#backend/src/entry/docket/ctx.ts';
-import type { JobInfo } from '#backend/src/core/docket-queue.ts';
+import type { JobInfo } from '#backend/src/core/docket-jobs.ts';
 import { FilesConfig } from '#backend/src/features/files/index.ts';
 import { issues } from '#backend/src/features/issues/index.ts';
 import {
@@ -24,7 +24,8 @@ import {
   type LinearApi,
   type LinearTeam,
 } from '#backend/src/features/linear/index.ts';
-import { report, runView } from '#backend/src/features/runs/index.ts';
+import { runView } from '#backend/src/features/runs/index.ts';
+import { report } from './runs.ts';
 import { openDb } from './database.ts';
 import { down, unreachable } from './linear-fake.ts';
 import { clusterOf, contextFor, RecordedJobs } from './memory.ts';

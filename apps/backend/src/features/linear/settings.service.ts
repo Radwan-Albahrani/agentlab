@@ -2,7 +2,7 @@
 import type { BoardKind } from '@agentlab/core/docket-model';
 import type { JobView } from '@agentlab/core/jobs';
 import { Context, Effect, Layer } from 'effect';
-import { DocketBase } from '@/core/docket-base.ts';
+import { DocketJobs } from '@/core/docket-jobs.ts';
 import {
   BoardsAccessService,
   BoardsEditService,
@@ -47,7 +47,7 @@ export class LinearSettingsService extends Context.Service<LinearSettingsService
   'agentlab/linear/LinearSettingsService',
 ) {
   static readonly make = Effect.gen(function* make() {
-    const { jobs } = yield* DocketBase;
+    const jobs = yield* DocketJobs;
     const boards = yield* BoardsService;
     const access = yield* BoardsAccessService;
     const edit = yield* BoardsEditService;
@@ -55,7 +55,7 @@ export class LinearSettingsService extends Context.Service<LinearSettingsService
     const client = yield* LinearClient;
     const linear = yield* LinearBoardService;
 
-    const schedule = (board: string, on: boolean) => Effect.promise(() => jobs.linearSchedule(board, on));
+    const schedule = (board: string, on: boolean) => Effect.orDie(jobs.linearSchedule(board, on));
 
     const setKey: LinearSettingsApi['setKey'] = (who, ref, key) =>
       Effect.gen(function* setKey() {
@@ -162,18 +162,18 @@ export class LinearSettingsService extends Context.Service<LinearSettingsService
         Effect.gen(function* followWorkflow() {
           const message = yield* importStates(who, ref);
           const board = yield* access.boardFor(who, ref, 'owner');
-          yield* Effect.promise(() => jobs.linearRepair(board.id));
+          yield* Effect.orDie(jobs.linearRepair(board.id));
           return message;
         }),
       resync: (who, ref) =>
         Effect.gen(function* resync() {
           const board = yield* access.boardFor(who, ref, 'owner');
           if (!board.linear.on) return yield* new LinearRefused({ message: 'Turn the Linear sync on first.' });
-          yield* Effect.promise(() => jobs.linearRepair(board.id));
+          yield* Effect.orDie(jobs.linearRepair(board.id));
         }),
       importJob: (who, id) =>
         Effect.gen(function* importJob() {
-          const job = yield* Effect.promise(() => jobs.find(id));
+          const job = yield* Effect.orDie(jobs.find(id));
           if (job?.view.name !== 'linear-import' || job.person !== who.email) {
             return yield* new LinearNotFound({ message: 'No such import.' });
           }
@@ -198,7 +198,7 @@ export class LinearSettingsService extends Context.Service<LinearSettingsService
             ),
           );
           yield* schedule(board.id, false); // the import's pull comes first; it starts the schedule when done
-          const job = yield* Effect.promise(() => jobs.linearImport(board.id, who.email));
+          const job = yield* Effect.orDie(jobs.linearImport(board.id, who.email));
           return { board: yield* linear.fresh(board.id), job };
         }),
     } satisfies LinearSettingsService['Service'];

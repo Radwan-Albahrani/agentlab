@@ -6,13 +6,19 @@ import { emailKey } from '@agentlab/core/person-rules';
 import { roleAtLeast, type BoardKind, type BoardRole, type EstimateScale } from '@agentlab/core/docket-model';
 import { Context, Effect, Layer } from 'effect';
 import { DocketBase } from '@/core/docket-base.ts';
-import { Outside } from '@/entry/docket/outside.ts';
+import { DocketJobs } from '@/core/docket-jobs.ts';
 import { Transaction } from '@/core/transaction.ts';
+import { isRunning } from '@/core/utils/docket-runs.ts';
 import { newId } from '@/core/utils/ids.ts';
 import { oneLine } from '@agentlab/core/text-rules';
 import { BoardsAccessService } from './access.service.ts';
 import { BoardForbidden, BoardNotFound, BoardRefused } from './errors.ts';
+import { BoardsGoneService } from './gone.service.ts';
+import { BoardsIssuesService } from './issues.service.ts';
+import { BoardsNoticesService } from './notices.service.ts';
+import { BoardsPeopleService } from './people.service.ts';
 import { BoardsRepository, type NewStatus } from './repository.ts';
+import { BoardsRunsService } from './runs.service.ts';
 import { BoardsService } from './service.ts';
 import type { PipelineSettings } from './schema.ts';
 import { boardEdits, newBoard } from './utils/board.ts';
@@ -97,8 +103,13 @@ export class BoardsEditService extends Context.Service<
   }
 >()('agentlab/boards/BoardsEditService') {
   static readonly make = Effect.gen(function* make() {
-    const { now, jobs, log } = yield* DocketBase;
-    const outside = yield* Outside;
+    const { now, log } = yield* DocketBase;
+    const jobs = yield* DocketJobs;
+    const people = yield* BoardsPeopleService;
+    const issuesAbove = yield* BoardsIssuesService;
+    const runsAbove = yield* BoardsRunsService;
+    const noticesAbove = yield* BoardsNoticesService;
+    const goneAbove = yield* BoardsGoneService;
     const tx = yield* Transaction;
     const repo = yield* BoardsRepository;
     const boards = yield* BoardsService;
@@ -109,15 +120,14 @@ export class BoardsEditService extends Context.Service<
       board.kind === 'private'
         ? Effect.fail(refuse('A private board is yours alone: move issues to a team board to share them.'))
         : Effect.void;
-    const inviteNotice = (person: string, board: BoardRow, by: string) =>
-      outside.promise((c) => c.above.addNotice(c, { person, board, issue: null, kind: 'invite', by: `person:${by}` }));
+    const inviteNotice = noticesAbove.invited;
 
     const setMember = (who: PersonWho, ref: string, email: string, role: BoardRole) =>
       Effect.gen(function* setMember() {
         const board = yield* access.boardFor(who, ref, 'owner');
         yield* teamBoard(board);
         const them = emailKey(email);
-        if (!(yield* outside.sync((c) => c.people.inCluster(them)))) {
+        if (!(yield* people.inCluster(them))) {
           return yield* refuse(`${them} is not one of this cluster’s people.`);
         }
         const was = yield* boards.roleOn(board, them);
@@ -133,7 +143,7 @@ export class BoardsEditService extends Context.Service<
     return {
       createBoard: (who, kind, key, name) =>
         Effect.gen(function* createBoard() {
-          if (!(yield* outside.sync((c) => c.people.inCluster(who.email)))) {
+          if (!(yield* people.inCluster(who.email))) {
             return yield* new BoardForbidden({ message: 'You are not one of this cluster’s people.' });
           }
           if (yield* boards.find(key)) return yield* refuse(`${key} is taken: pick another key.`);
@@ -162,7 +172,7 @@ export class BoardsEditService extends Context.Service<
             Effect.gen(function* edit() {
               yield* repo.update(board.id, set);
               if (set.key && set.key !== board.key) {
-                yield* outside.services().issues.keepKeys(board.id, board.key);
+                yield* issuesAbove.keepKeys(board.id, board.key);
               }
             }),
           );
@@ -186,15 +196,15 @@ export class BoardsEditService extends Context.Service<
           const board = yield* access.ownedBoard(who, ref);
           if (!namesBoard(board, typed)) return yield* refuse(`Type ${board.key} to delete the board.`);
           const by = `person:${who.email}`;
-          const ids = yield* outside.services().issues.ofBoard(board.id);
-          const going = yield* outside.sync((c) => c.runs.ofIssues(ids));
-          yield* Effect.promise(() => jobs.linearSchedule(board.id, false));
-          yield* Effect.promise(() => jobs.cancelFor(board.id, ids, who.email));
+          const ids = yield* issuesAbove.ofBoard(board.id);
+          const going = yield* runsAbove.ofIssues(ids);
+          yield* Effect.orDie(jobs.linearSchedule(board.id, false));
+          yield* Effect.orDie(jobs.cancelFor(board.id, ids, who.email));
           for (const run of going) {
-            if (run.mergeAt) yield* Effect.promise(() => jobs.undoMerge(run.id));
+            if (run.mergeAt) yield* Effect.orDie(jobs.undoMerge(run.id));
             // its agent stops the run's chats; the issue is gone by the time it answers
-            if (yield* outside.sync((c) => c.above.isRunning(run))) {
-              yield* Effect.promise(() =>
+            if (isRunning(run)) {
+              yield* Effect.orDie(
                 jobs.dispatch({ call: 'stopRun', agent: run.agent, issue: run.issue, input: { runId: run.id, by } }),
               );
             }
@@ -202,15 +212,12 @@ export class BoardsEditService extends Context.Service<
           yield* tx.atomic(
             Effect.gen(function* drop() {
               // mention runs and relations have no foreign key yet; everything else goes with the board by cascade
-              yield* outside.sync((c) => {
-                c.mentions.dropOfBoard(board.id);
-              });
-              yield* outside.services().issues.dropRelations(board.id);
+              yield* goneAbove.dropMentions(board.id);
+              yield* issuesAbove.dropRelations(board.id);
               yield* repo.remove(board.id);
             }),
           );
-          yield* outside.services().files.forgetBoard(board.id);
-          yield* outside.services().linear.dropKey(board.id);
+          yield* goneAbove.forget(board.id);
           log.info(`board ${board.key} (${board.id}) deleted by ${who.email}: ${ids.length} issues`);
           return board;
         }),
@@ -227,7 +234,7 @@ export class BoardsEditService extends Context.Service<
           }
           yield* repo.dropMember(board.id, them, yield* access.agentsOf(them));
           // someone left: their agents stop work on the board
-          yield* outside.services().issueEdit.dropAgentsOf(who, board, them);
+          yield* issuesAbove.dropAgentsOf(who, board, them);
           return board;
         }),
       invite: (board, email, by) =>
@@ -249,7 +256,7 @@ export class BoardsEditService extends Context.Service<
             return 'Not added.';
           }
           yield* setMember(who, board.id, them, role);
-          const named = yield* outside.sync((c) => c.people.person(them)?.name);
+          const named = (yield* people.person(them))?.name;
           return `Added ${named ?? them}.`;
         }),
       setGrant: (who, ref, agent, level) =>
@@ -290,7 +297,7 @@ export class BoardsEditService extends Context.Service<
             Effect.gen(function* replace() {
               yield* repo.saveStatuses(kept);
               const keptStatuses = kept.map((s) => ({ id: s.id, name: s.name, type: s.type, role: s.role ?? null }));
-              yield* outside.services().issues.moveOrphaned(board.id, keptStatuses, old, `person:${who.email}`);
+              yield* issuesAbove.moveOrphaned(board.id, keptStatuses, old, `person:${who.email}`);
               yield* repo.pruneStatuses(
                 board.id,
                 kept.map((s) => s.id),
@@ -382,7 +389,7 @@ export class BoardsEditService extends Context.Service<
           if (pipeline.autoPickup && !pipeline.agent) return yield* refuse('You have no agent to pick issues up.');
           yield* repo.savePipeline(board.id, pipeline);
           // the pipeline looks at the board's ready issues
-          yield* outside.promise((c) => c.above.pickUp(c, board.id));
+          yield* runsAbove.pickUp(board.id);
           return pipeline;
         }),
     } satisfies BoardsEditService['Service'];

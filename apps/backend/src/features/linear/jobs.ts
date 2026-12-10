@@ -1,7 +1,7 @@
 // Linear sync's jobs (queue 'docket', defined in core/utils/docket-jobs.ts): `LinearJobs` is what each one does when it
 // runs: the pull, a push, the import of a team and the re-sync of a board's issues.
 import { Context, Effect, Layer } from 'effect';
-import { DocketBase } from '@/core/docket-base.ts';
+import { DocketJobs } from '@/core/docket-jobs.ts';
 import { LinearService } from './service.ts';
 import type { LinearFailure } from './utils/failures.ts';
 import type { Progress } from './utils/types.ts';
@@ -17,7 +17,7 @@ export interface LinearJobsApi {
 
 export class LinearJobs extends Context.Service<LinearJobs, LinearJobsApi>()('agentlab/linear/LinearJobs') {
   static readonly make = Effect.gen(function* make() {
-    const { jobs } = yield* DocketBase;
+    const jobs = yield* DocketJobs;
     const linear = yield* LinearService;
     return {
       sync: (board) => Effect.asVoid(linear.pull(board)),
@@ -27,7 +27,7 @@ export class LinearJobs extends Context.Service<LinearJobs, LinearJobsApi>()('ag
       resync: (board) =>
         Effect.gen(function* resync() {
           // its sync may have been turned off meanwhile
-          if ((yield* linear.syncedBoards()).includes(board)) yield* Effect.promise(() => jobs.linearRepair(board));
+          if ((yield* linear.syncedBoards()).includes(board)) yield* Effect.orDie(jobs.linearRepair(board));
         }),
     } satisfies LinearJobs['Service'];
   });

@@ -1,32 +1,12 @@
-// A run as the rest of the service reads it (its pull request, ask, halt and wait as objects, or null) and as run_view
-// keeps it (a column each).
-import type { RunWait, ResumeTo, Stage, StopCause } from '@agentlab/core/docket-model';
-import type { runView, RunAsk, RunHalt, RunPr } from '@/features/runs/view.schema.ts';
+// A run as run_view keeps it (a column each) and as the rest of the service reads it (RunRow: its pull request, ask,
+// halt and wait as objects, or null).
+import type { RunWait } from '@agentlab/core/docket-model';
+import type { RunAsk, RunHalt, RunPr, RunRow } from '@/core/utils/docket-runs.ts';
+import type { runView } from '@/features/runs/view.schema.ts';
 
 export type RunColumns = typeof runView.$inferSelect;
 
-export interface RunRow {
-  id: string;
-  issue: string;
-  agent: string;
-  companion: string;
-  attempt: number;
-  stage: Stage;
-  detail: string;
-  picked: string;
-  pr: RunPr | null;
-  ask: RunAsk | null;
-  halt: RunHalt | null;
-  wait: RunWait | null;
-  resumeTo: ResumeTo;
-  stopCause: StopCause;
-  stopBy: string;
-  seq: number;
-  mergeAt: number;
-  dismissed: boolean;
-  started: number;
-  updated: number;
-}
+export type { RunRow };
 
 export function toRun(c: RunColumns): RunRow {
   return {

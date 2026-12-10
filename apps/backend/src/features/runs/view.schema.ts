@@ -15,24 +15,7 @@ import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { oneOf } from '@/core/utils/schema.ts';
 import { issues } from '@/features/issues/index.ts';
 
-export interface RunPr {
-  repo: string;
-  number: number;
-  url: string;
-}
-
-export interface RunAsk {
-  kind: Ask;
-  text: string;
-  at: number;
-}
-
-// a stopped or failed run's chats as its agent last reported them (at: that report's time, epoch ms)
-export interface RunHalt {
-  state: Halt;
-  why: string;
-  at: number;
-}
+export type { RunAsk, RunHalt, RunPr } from '@/core/utils/docket-runs.ts';
 
 export const REQUEST_KINDS = ['start', 'stop', 'decide', 'resume', 'steer'] as const;
 export const REQUEST_CAUSES = ['person', 'board', 'unassigned', 'archived'] as const; // never Linear's own change
