@@ -7,15 +7,17 @@ import type { JobView } from '@agentlab/core';
 import { CHECKS, pinned } from '@agentlab/platform/releases/held';
 import { type Budget, type Disk, diskOf, summarize } from '@agentlab/core/storage';
 import type { Cluster } from '#agentctl/src/core/config.ts';
-import { deps } from '#agentctl/src/features/deps/index.ts';
-import { disks } from '#agentctl/src/features/storage/index.ts';
-import { type Check, Checks } from '#agentctl/src/features/stacks/index.ts';
+import { deps, DepsService } from '#agentctl/src/features/deps/index.ts';
+import { UpdatesRecordsService } from '#agentctl/src/features/updates/index.ts';
+import { type Check, Checks, StacksPinsService } from '#agentctl/src/features/stacks/index.ts';
 import { budgetLine, headline } from '#agentctl/src/features/status/utils/status.ts';
 import * as util from '#agentctl/src/core/util.ts';
 import { OUT } from '#agentctl/src/core/util.ts';
 import { doctorWith } from '#tests/agentctl/support/doctor.ts';
-import { statusWith } from '#tests/agentctl/support/status.ts';
+import { statusWith } from '#tests/agentctl/support/status-parts.ts';
 import { byId, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
+import { utilWith } from '#tests/agentctl/support/layers.ts';
+import { disksWith } from '#tests/agentctl/support/storage.ts';
 
 const DAY = 86_400_000;
 const NOW = Date.UTC(2026, 11, 3, 12);
@@ -36,6 +38,9 @@ afterEach(() => {
   done();
   quiet();
 });
+
+const readDeps = (c: Cluster) =>
+  Effect.runSync(DepsService.make(utilWith(), StacksPinsService.make(utilWith())).read(c));
 
 function writeDeps(statusJson: unknown, held: unknown): void {
   mkdirSync(deps.dir(cfg), { recursive: true });
@@ -71,13 +76,13 @@ describe('Headline', () => {
 
 describe('Dependencies', () => {
   test('the line says what the last run did and what is held back', () => {
-    expect(deps.line(deps.read(cfg))).toBe('not checked yet');
+    expect(deps.line(readDeps(cfg))).toBe('not checked yet');
     writeDeps({ at: NOW, upgraded: [] }, undefined);
-    expect(deps.line(deps.read(cfg))).toBe('up to date (tested on this machine)');
+    expect(deps.line(readDeps(cfg))).toBe('up to date (tested on this machine)');
     writeDeps({ at: NOW, upgraded: ['npm:zod', 'npm:jose', 'bun:bun'] }, undefined);
-    expect(deps.line(deps.read(cfg))).toMatch(/^3 upgraded on 2026-12-0\d \(tested on this machine\)$/);
+    expect(deps.line(readDeps(cfg))).toMatch(/^3 upgraded on 2026-12-0\d \(tested on this machine\)$/);
     writeDeps(undefined, { 'npm:zod': { version: '99.0.0', check: 'test', at: NOW, checks: CHECKS } });
-    expect(deps.line(deps.read(cfg))).toMatch(
+    expect(deps.line(readDeps(cfg))).toMatch(
       /^3 upgraded on 2026-12-0\d \(tested on this machine\); held: zod@99\.0\.0 \(test\)$/,
     );
   });
@@ -91,7 +96,7 @@ describe('Dependencies', () => {
         'npm:jose': { version: '99.0.0', check: 'test', at: NOW, checks: CHECKS - 1 },
       },
     );
-    expect(deps.line(deps.read(cfg))).toBe('up to date (tested on this machine)');
+    expect(deps.line(readDeps(cfg))).toBe('up to date (tested on this machine)');
   });
 
   test('doctor: nothing held is ok; held a while is a note, held two weeks a warning', async () => {
@@ -163,7 +168,11 @@ describe('OldDocket', () => {
     const { command } = statusWith({
       util: { isRoot: Effect.succeed(true) },
       collect: { collect: () => Effect.succeed({ core: {}, agents: [], companions: [] }) },
-      outside: { conversions: { lines: () => new Map() } },
+      convert: { lines: () => Effect.succeed(new Map()) },
+      disks: disksWith(utilWith()),
+      records: UpdatesRecordsService.make(utilWith()),
+      deps: DepsService.make(utilWith(), StacksPinsService.make(utilWith())),
+      companionState: { summary: () => Effect.succeed([]) },
       queues: { hostJobs: () => Effect.succeed([job('Back up the databases', 'failed', 'disk full')]) },
     });
     const s = await Effect.runPromise(command.show(cfg));
@@ -231,10 +240,11 @@ describe('Budget', () => {
   });
 
   test('status reads the watcher’s last measurement, and says when there is none', () => {
-    expect(disks.budget(cfg)).toBeNull();
+    const disks = disksWith(utilWith());
+    expect(Effect.runSync(disks.budget(cfg))).toBeNull();
     mkdirSync(`${tmp}/hub/watch`, { recursive: true });
     writeFileSync(`${tmp}/hub/watch/usage.json`, JSON.stringify({ budget: measured(95) }));
-    const b = disks.budget(cfg);
+    const b = Effect.runSync(disks.budget(cfg));
     expect(b?.level).toBe('block');
     expect(budgetLine(b as Budget, NOW / 1000 + 240)).toBe(
       '95 GB of 100 GB (95%, new builds and heavy jobs paused), measured 4 min ago; past their share: agents',

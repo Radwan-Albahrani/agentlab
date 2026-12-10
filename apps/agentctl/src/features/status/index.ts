@@ -4,5 +4,5 @@ import { StatusCollectService } from './collect.service.ts';
 // The services of status; needs the core and the stacks.
 export const StatusLayer = StatusCollectService.layer;
 
-export { StatusCollectService, type StatusCollect, type StatusCollectLegacy } from './collect.service.ts';
+export { StatusCollectService, type StatusCollect } from './collect.service.ts';
 export type { AgentStatus, CompanionStatus, ContainerState, OldDocket, OwnStatus, Status } from './utils/status.ts';

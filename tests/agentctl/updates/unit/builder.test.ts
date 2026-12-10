@@ -4,8 +4,8 @@ import { afterEach, expect, mock, test } from 'bun:test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { StacksBuilderService } from '#agentctl/src/features/stacks/builder.service.ts';
 import * as builder from '#agentctl/src/features/stacks/utils/builder.ts';
-import { OUT, Plan, Util } from '#agentctl/src/core/util.ts';
-import { edge } from '#agentctl/src/core/utils/edge.ts';
+import { Effect } from 'effect';
+import { OUT, Plan } from '#agentctl/src/core/util.ts';
 import { ONE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
 
@@ -13,7 +13,7 @@ afterEach(() => {
   mock.restore();
 });
 
-const real = StacksBuilderService.make(Util.make());
+const real = StacksBuilderService.make(utilWith());
 
 const pooled = (d: string, pool = '100G') =>
   resolve(ONE, { cluster__data: d, storage__pool_size: pool, storage__budget: '100G' });
@@ -25,12 +25,12 @@ test('builds and checks use it only on a shared pool image', async () => {
     mkdirSync(`${d}/state/buildx/instances`, { recursive: true });
     writeFileSync(`${d}/state/buildx/instances/agentlab`, '{}');
     mkdirSync(`${d}/agents/.agentlab/volumes`, { recursive: true });
-    expect(await edge.promise(real.env(cfg))).toEqual({
+    expect(await Effect.runPromise(real.env(cfg))).toEqual({
       BUILDX_CONFIG: `${d}/state/buildx`,
       BUILDX_BUILDER: 'agentlab',
       AGENTLAB_CHECK_VOLUMES: `${d}/agents/.agentlab/volumes`,
     });
-    expect(await edge.promise(real.env(pooled(d, '')))).toEqual({});
+    expect(await Effect.runPromise(real.env(pooled(d, '')))).toEqual({});
     expect(builder.buildkitd(8 * 2 ** 30)).toContain('maxUsedSpace = "8589MB"');
   } finally {
     done();
@@ -40,7 +40,7 @@ test('builds and checks use it only on a shared pool image', async () => {
 test("an update before apply made the builder builds with Docker's own, and checks skip volumes not yet in the pool", async () => {
   const [d, done] = tempDir();
   try {
-    expect(await edge.promise(real.env(pooled(d)))).toEqual({});
+    expect(await Effect.runPromise(real.env(pooled(d)))).toEqual({});
   } finally {
     done();
   }
@@ -62,10 +62,10 @@ test('made once its folder is in the pool: the state volume bound there, then th
       }, ran),
     });
     const service = StacksBuilderService.make(fake);
-    await edge.promise(service.ensure(cfg, new Plan(false, fake)));
+    await Effect.runPromise(service.ensure(cfg, new Plan(false, fake)));
     expect(ran).toEqual([]); // no folder in the pool yet
     mkdirSync(builder.state(cfg), { recursive: true });
-    await edge.promise(service.ensure(cfg, new Plan(false, fake)));
+    await Effect.runPromise(service.ensure(cfg, new Plan(false, fake)));
     expect(ran.filter((c) => c[2] !== 'inspect')).toEqual([
       [
         'docker',
@@ -99,7 +99,7 @@ test('made once its folder is in the pool: the state volume bound there, then th
     made = true;
     ran.length = 0;
     OUT.changes.length = 0;
-    await edge.promise(service.ensure(cfg, new Plan(false, fake)));
+    await Effect.runPromise(service.ensure(cfg, new Plan(false, fake)));
     expect(ran.filter((c) => c[2] !== 'inspect')).toEqual([]);
     expect(OUT.changes).toEqual([]);
   } finally {

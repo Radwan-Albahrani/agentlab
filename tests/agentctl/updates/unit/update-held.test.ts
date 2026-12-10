@@ -3,10 +3,9 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { Effect } from 'effect';
 import type { Cluster } from '#agentctl/src/core/config.ts';
 import type { UtilApi } from '#agentctl/src/core/util.ts';
-import { edge } from '#agentctl/src/core/utils/edge.ts';
 import { BASE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 import { fakeRun } from '#tests/agentctl/support/layers.ts';
-import { updatesWith } from '#tests/agentctl/support/updates.ts';
+import { updatesWith } from '#tests/agentctl/support/update-parts.ts';
 
 class Rerun extends Error {}
 
@@ -48,11 +47,12 @@ function update(from: string, to: string, over: Partial<UtilApi> = {}) {
   const parts = updatesWith({
     releases: dir,
     util: { run: checkout(from, to), needRoot: () => Effect.void, ...over },
-    legacy: {
-      exec: (argv) => {
-        reruns.push([argv]);
-        throw new Rerun();
-      },
+    privileges: {
+      exec: (argv) =>
+        Effect.sync(() => {
+          reruns.push([argv]);
+          throw new Rerun();
+        }),
     },
   });
   return { ...parts, reruns };
@@ -60,7 +60,7 @@ function update(from: string, to: string, over: Partial<UtilApi> = {}) {
 
 test('a newer commit on the branch is pulled and run, the guard looking again on it', async () => {
   const { command, reruns } = update('aaa', 'bbb');
-  const error = await edge.promise(command.runUpdate(cfg, '/dev/null')).catch((e: unknown) => e);
+  const error = await Effect.runPromise(command.runUpdate(cfg, '/dev/null')).catch((e: unknown) => e);
   expect(error).toBeInstanceOf(Rerun);
   expect(reruns).toHaveLength(1);
   expect(reruns[0]?.[0].at(-1)).not.toBe('--pulled'); // false: the new code looks at the guard again
@@ -70,7 +70,7 @@ test('a newer commit on the branch is pulled and run, the guard looking again on
 
 test('nothing newer: the hold is recorded and nothing deploys', async () => {
   const { command, reruns } = update('aaa', 'aaa');
-  const out = await edge.promise(command.runUpdate(cfg, '/dev/null'));
+  const out = await Effect.runPromise(command.runUpdate(cfg, '/dev/null'));
   expect(out.result).toBe('held');
   expect(reruns).toEqual([]);
 });
@@ -78,20 +78,20 @@ test('nothing newer: the hold is recorded and nothing deploys', async () => {
 test('the code that takes over times the run from when it began, not from the hand-over', async () => {
   let calls = 0;
   const { command } = update('aaa', 'bbb', { now: Effect.sync(() => (calls++ === 0 ? 1000 : 9000)) });
-  await edge.promise(command.runUpdate(cfg, '/dev/null')).catch(() => undefined);
+  await Effect.runPromise(command.runUpdate(cfg, '/dev/null')).catch(() => undefined);
   expect(process.env['AGENTLAB_UPDATE_STARTED']).toBe('1000');
 });
 
 test('the run is timed from when the launcher began it, the build of a release included, and a hand-over keeps that', async () => {
   process.env['AGENTLAB_LAUNCHED'] = '500.25';
   const { command } = update('aaa', 'bbb', { now: Effect.succeed(9000) });
-  expect(await edge.promise(command.startedAt)).toBe(500.25);
+  expect(await Effect.runPromise(command.startedAt)).toBe(500.25);
   process.env['AGENTLAB_UPDATE_STARTED'] = '400'; // a run before the pull began earlier
-  expect(await edge.promise(command.startedAt)).toBe(400);
+  expect(await Effect.runPromise(command.startedAt)).toBe(400);
   delete process.env['AGENTLAB_UPDATE_STARTED'];
-  await edge.promise(command.runUpdate(cfg, '/dev/null')).catch(() => undefined);
+  await Effect.runPromise(command.runUpdate(cfg, '/dev/null')).catch(() => undefined);
   expect(process.env['AGENTLAB_UPDATE_STARTED']).toBe('500.25');
   delete process.env['AGENTLAB_LAUNCHED'];
   delete process.env['AGENTLAB_UPDATE_STARTED'];
-  expect(await edge.promise(command.startedAt)).toBe(9000); // started by hand through no launcher: now
+  expect(await Effect.runPromise(command.startedAt)).toBe(9000); // started by hand through no launcher: now
 });

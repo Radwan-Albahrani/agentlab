@@ -5,7 +5,6 @@ import { Effect } from 'effect';
 import * as look from '#agentctl/src/core/utils/look.ts';
 import { Steps, type Sink, type StepsApi } from '#agentctl/src/core/steps.ts';
 import { Failed, OUT, Util } from '#agentctl/src/core/util.ts';
-import { edge } from '#agentctl/src/core/utils/edge.ts';
 import { quiet } from '#tests/agentctl/support/helpers.ts';
 
 const BASIC: look.Style = { color: true, truecolor: false, light: false };
@@ -24,7 +23,7 @@ const shown = (text: string): string => text.replaceAll('\u001B', '⎋');
 const plain = (text: string): string => text.replace(look.ANSI, '');
 
 async function success(steps: StepsApi): Promise<void> {
-  await edge.promise(
+  await Effect.runPromise(
     Effect.gen(function* running() {
       yield* steps.title('agentctl update');
       yield* steps.run('build images', Effect.succeed(['agent']), () => '6/6 built');
@@ -38,7 +37,7 @@ async function success(steps: StepsApi): Promise<void> {
 }
 
 async function warnings(steps: StepsApi): Promise<void> {
-  await edge.promise(
+  await Effect.runPromise(
     Effect.gen(function* running() {
       yield* steps.title('agentctl update');
       yield* steps.run(
@@ -66,7 +65,7 @@ async function warnings(steps: StepsApi): Promise<void> {
 }
 
 async function failure(steps: StepsApi): Promise<boolean> {
-  return await edge.promise(
+  return await Effect.runPromise(
     Effect.gen(function* running() {
       yield* steps.title('agentctl update');
       yield* steps.run('pull code', Effect.succeed(0), () => 'bf25bcc → bc4e007');
@@ -186,7 +185,7 @@ describe('the running step', () => {
     OUT.json = false;
     const steps = Steps.make(true, terminal(80, look.PLAIN));
     let frame = '';
-    await edge.promise(
+    await Effect.runPromise(
       Effect.gen(function* running() {
         yield* steps.run(
           'apply',

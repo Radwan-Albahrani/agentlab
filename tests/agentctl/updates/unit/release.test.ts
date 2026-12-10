@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import type { Program } from '#agentctl/src/features/updates/utils/agentreload.ts';
 import { Treehash } from '#agentctl/src/core/treehash.ts';
-import { Failed, Util } from '#agentctl/src/core/util.ts';
-import { edge } from '#agentctl/src/core/utils/edge.ts';
+import { Effect } from 'effect';
+import { Failed } from '#agentctl/src/core/util.ts';
 import {
   release as layout,
   StacksCommandsService,
@@ -14,32 +14,37 @@ import {
   StacksReleaseService,
 } from '#agentctl/src/features/stacks/index.ts';
 import { tempDir } from '#tests/agentctl/support/helpers.ts';
-import { updatesWith } from '#tests/agentctl/support/updates.ts';
+import { utilWith } from '#tests/agentctl/support/layers.ts';
+import { updatesWith } from '#tests/agentctl/support/update-parts.ts';
 
 let dir = '';
 let done: () => void = () => undefined;
 
-const live = Util.make();
+const util = utilWith();
 const treehash = Treehash.make();
-const commandsService = StacksCommandsService.make(live, treehash);
-const releaseService = StacksReleaseService.make(live, treehash, commandsService);
+const layoutService = StacksLayoutService.make(util);
+const mounted = (root: string): boolean => Effect.runSync(layoutService.mounted(root));
+const agentsMounted = (root: string): boolean => Effect.runSync(layoutService.agentsMounted(root));
+const commandsService = StacksCommandsService.make(util, treehash);
+const releaseService = StacksReleaseService.make(util, treehash, commandsService);
 const commands = {
-  commandNames: (root: string) => edge.sync(commandsService.commandNames(root)),
-  commandKeys: (root: string) => edge.sync(commandsService.commandKeys(root)),
-  build: (root: string, previous: string | null, bun: string) => edge.sync(commandsService.build(root, previous, bun)),
+  commandNames: (root: string) => Effect.runSync(commandsService.commandNames(root)),
+  commandKeys: (root: string) => Effect.runSync(commandsService.commandKeys(root)),
+  build: (root: string, previous: string | null, bun: string) =>
+    Effect.runSync(commandsService.build(root, previous, bun)),
 };
 const release = {
-  webKey: (root: string) => edge.sync(releaseService.webKey(root)),
+  webKey: (root: string) => Effect.runSync(releaseService.webKey(root)),
   precompress: (dist: string): void => {
-    edge.sync(releaseService.precompress(dist));
+    Effect.runSync(releaseService.precompress(dist));
   },
   finish: (root: string, previous: string | null, bun?: string) =>
-    edge.sync(releaseService.finish(root, previous, bun)),
+    Effect.runSync(releaseService.finish(root, previous, bun)),
 };
 
-const reloading = updatesWith({ layout: StacksLayoutService.make(live) }).agentreload;
+const reloading = updatesWith({ layout: layoutService }).agentreload;
 const agentreload = {
-  programKey: (dir: string, program: Program): string => edge.sync(reloading.programKey(dir, program)),
+  programKey: (dir: string, program: Program): string => Effect.runSync(reloading.programKey(dir, program)),
 };
 
 const TOOLS = 'apps/backend/src/agent-tools';
@@ -136,8 +141,8 @@ describe('the web app of a release', () => {
     expect(readFileSync(join(root, layout.STATIC, 'index.html'), 'utf8')).toBe('page\n');
     expect(existsSync(join(root, layout.STATIC, 'app.js.gz'))).toBe(true);
     expect(existsSync(join(root, layout.STATIC, 'small.js.gz'))).toBe(false);
-    expect(layout.mounted(root)).toBe(true);
-    expect(layout.agentsMounted(root)).toBe(true);
+    expect(Effect.runSync(layoutService.mounted(root))).toBe(true);
+    expect(Effect.runSync(layoutService.agentsMounted(root))).toBe(true);
     expect(readFileSync(join(root, layout.BIN, 'agent-worker'), 'utf8')).toBe('command agent-worker\n');
     expect(existsSync(`${root}.web`)).toBe(false); // the scratch folder is gone
   });
@@ -218,7 +223,7 @@ describe('the web app of a release', () => {
   test('a build that fails leaves no marker, no bundle and no scratch folder', () => {
     const root = tree('r1');
     expect(() => release.finish(root, null, fakeBun(true))).toThrow(Failed);
-    expect(layout.mounted(root)).toBe(false);
+    expect(Effect.runSync(layoutService.mounted(root))).toBe(false);
     expect(existsSync(join(root, layout.STATIC))).toBe(false);
     expect(existsSync(`${root}.web`)).toBe(false);
   });
@@ -229,14 +234,14 @@ describe('the web app of a release', () => {
 
   test('a release without the marker, or with another layout, is not mounted', () => {
     const root = tree('r1');
-    expect(layout.mounted(root)).toBe(false);
+    expect(Effect.runSync(layoutService.mounted(root))).toBe(false);
     writeFileSync(join(root, layout.LAYOUT_FILE), '1\n');
-    expect(layout.mounted(root)).toBe(false);
+    expect(Effect.runSync(layoutService.mounted(root))).toBe(false);
     // layout 2 holds the services' code and the web app, 3 also the agents' commands
     writeFileSync(join(root, layout.LAYOUT_FILE), '2\n');
-    expect([layout.mounted(root), layout.agentsMounted(root)]).toEqual([true, false]);
+    expect([mounted(root), agentsMounted(root)]).toEqual([true, false]);
     writeFileSync(join(root, layout.LAYOUT_FILE), `${layout.LAYOUT}\n`);
-    expect([layout.mounted(root), layout.agentsMounted(root)]).toEqual([true, true]);
+    expect([mounted(root), agentsMounted(root)]).toEqual([true, true]);
   });
 });
 

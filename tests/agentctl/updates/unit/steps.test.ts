@@ -3,13 +3,11 @@ import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { Effect } from 'effect';
 import type { Cluster } from '#agentctl/src/core/config.ts';
 import { hubUrls } from '@agentlab/platform/cluster';
-import { deps } from '#agentctl/src/features/deps/index.ts';
 import { line, Steps, verbose, WIDTH, type Sink } from '#agentctl/src/core/steps.ts';
 import { summaryLine, templatesLine } from '#agentctl/src/features/updates/utils/update.ts';
 import { OUT, Util } from '#agentctl/src/core/util.ts';
-import { edge } from '#agentctl/src/core/utils/edge.ts';
 import { BASE, quiet, resolve } from '#tests/agentctl/support/helpers.ts';
-import { updatesWith } from '#tests/agentctl/support/updates.ts';
+import { updatesWith } from '#tests/agentctl/support/update-parts.ts';
 
 const util = Util.make();
 
@@ -29,7 +27,7 @@ describe('Steps', () => {
     const s = sink(false, () => ms);
     const steps = Steps.make(true, s);
     ms = 2_000; // before the step: not its time
-    const got = await edge.promise(
+    const got = await Effect.runPromise(
       steps.run(
         'build images',
         Effect.gen(function* building() {
@@ -42,8 +40,8 @@ describe('Steps', () => {
     );
     expect(got).toEqual(['hub']);
     ms += 3_000; // a marked step: the time since the line before
-    await edge.promise(steps.mark('dependencies', 'up to date'));
-    await edge.promise(steps.done('rolled out in 41s'));
+    await Effect.runPromise(steps.mark('dependencies', 'up to date'));
+    await Effect.runPromise(steps.done('rolled out in 41s'));
     expect(s.text()).toBe(
       '✓ build images         1/6 built · 1m 12s\n✓ dependencies         up to date · 3s\n  rolled out in 41s\n',
     );
@@ -55,9 +53,9 @@ describe('Steps', () => {
     OUT.json = false;
     const s = sink();
     const steps = Steps.make(true, s);
-    const thrown = await edge
-      .promise(steps.run('apply', Effect.die(new Error('coolify said no')), () => ''))
-      .catch((error: unknown) => (error as Error).message);
+    const thrown = await Effect.runPromise(
+      steps.run('apply', Effect.die(new Error('coolify said no')), () => ''),
+    ).catch((error: unknown) => (error as Error).message);
     expect(thrown).toBe('coolify said no');
     expect(s.text()).toBe('✗ apply                failed · 0s\n');
   });
@@ -71,7 +69,7 @@ describe('Steps', () => {
     });
     const steps = Steps.make(true, sink());
     const long = `pepper: could not ask the alex agent to merge the template ${'x'.repeat(120)}`;
-    await edge.promise(steps.run('apply', util.warn(long), () => 'done'));
+    await Effect.runPromise(steps.run('apply', util.warn(long), () => 'done'));
     expect(written).toEqual([`! ${long}\n`]);
   });
 
@@ -81,7 +79,7 @@ describe('Steps', () => {
     OUT.messages = [];
     const steps = Steps.make(true, s);
     expect(steps.on).toBe(false);
-    await edge.promise(steps.run('apply', util.say('  deploy agentlab-core'), () => 'done'));
+    await Effect.runPromise(steps.run('apply', util.say('  deploy agentlab-core'), () => 'done'));
     expect(s.text()).toBe('');
     expect(OUT.messages).toEqual(['deploy agentlab-core']);
     OUT.json = false;
@@ -118,7 +116,9 @@ describe('Lines', () => {
       health: { state: (_c, a) => Effect.succeed([a.id === 'sara' ? 'healthy' : 'starting', ''] as const) as never },
     });
     const waited = { updated: [], deferred: ['omar'], resumed: {} };
-    expect(await edge.promise(command.agentsLine(cfg, waited))).toBe(`1/${cfg.agents.length} healthy, 1 waits (busy)`);
+    expect(await Effect.runPromise(command.agentsLine(cfg, waited))).toBe(
+      `1/${cfg.agents.length} healthy, 1 waits (busy)`,
+    );
     const r = { template_from: 'a', template_to: 'b', detail: '' };
     expect(
       templatesLine({
@@ -135,11 +135,11 @@ describe('Next', () => {
   test('nothing when all is well; else each thing left with its command or link', async () => {
     const cfg: Cluster = resolve(`${BASE}\n[[companions]]\nname = "pepper"\nagent = "sara"\n`);
     const { command } = updatesWith({
-      legacy: { deps: { ...deps, read: () => ({ checked_at: 1, upgraded: 0, held: [] }) } },
+      deps: { read: () => Effect.succeed({ checked_at: 1, upgraded: 0, held: [] }) },
     });
-    expect(await edge.promise(command.nextSteps(cfg, { result: 'ok', agents_deferred: [] }))).toEqual([]);
+    expect(await Effect.runPromise(command.nextSteps(cfg, { result: 'ok', agents_deferred: [] }))).toEqual([]);
     const r = { template_from: 'a', template_to: 'b', detail: '' };
-    const next = await edge.promise(
+    const next = await Effect.runPromise(
       command.nextSteps(cfg, {
         result: 'deferred',
         agents_deferred: ['omar'],
@@ -148,7 +148,7 @@ describe('Next', () => {
     );
     expect(next.map((n) => n.run)).toEqual([`${hubUrls(cfg).url}/companions/pepper`, 'agentctl update --resume']);
     expect(next[0]?.what).toBe('sara was asked to merge its new template for pepper: check it went in');
-    const held = await edge.promise(command.nextSteps(cfg, { result: 'held', release: 'abc-none' }));
+    const held = await Effect.runPromise(command.nextSteps(cfg, { result: 'held', release: 'abc-none' }));
     expect(held.map((n) => n.run)).toEqual(['agentctl update --force']);
   });
 });
