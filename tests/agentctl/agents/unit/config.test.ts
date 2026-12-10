@@ -3,7 +3,7 @@ import { afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import { PRIVATE, previousSubnets, publicCluster } from '@agentlab/platform/cluster';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import * as agents from '#agentctl/src/features/agents/command.ts';
+import { nextPorts } from '#agentctl/src/features/agents/index.ts';
 import * as config from '#agentctl/src/core/config.ts';
 import { deploy, render } from '#agentctl/src/features/stacks/index.ts';
 import * as disks from '#agentctl/src/features/storage/utils/disks.ts';
@@ -357,9 +357,9 @@ describe('Migration (config)', () => {
   test('a new agent is published like the others', () => {
     const text = ONE + '\n[agents.publish]\nt3 = 7111\naccounts = 7112\nfiles = 7115\n\n[hub]\npublish = 7190\n';
     const cfg = config.loads(text);
-    expect(agents.nextPorts(cfg)).toEqual({ t3: 7121, accounts: 7122, files: 7125 });
-    const added = tomledit.addAgent(text, 'lina', 'sara@example.com', {}, agents.nextPorts(cfg));
+    expect(nextPorts(cfg)).toEqual({ t3: 7121, accounts: 7122, files: 7125 });
+    const added = tomledit.addAgent(text, 'lina', 'sara@example.com', {}, nextPorts(cfg));
     expect(config.loads(added).agents.at(-1)?.publish).toEqual({ t3: 7121, accounts: 7122, files: 7125 });
-    expect(agents.nextPorts(resolve(ONE))).toEqual({});
+    expect(nextPorts(resolve(ONE))).toEqual({});
   });
 });

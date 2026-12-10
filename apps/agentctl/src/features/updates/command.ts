@@ -19,7 +19,7 @@ import { codeindex } from '@/features/code-index/index.ts';
 import { template } from '@/features/companions/index.ts';
 import { deps } from '@/features/deps/index.ts';
 import { hostagent } from '@/features/host-agent/index.ts';
-import * as privileges from '@/features/privileges/command.ts';
+import { privileges } from '@/features/privileges/index.ts';
 import { storagegc } from '@/features/safeguards/index.ts';
 import { install } from '@/features/setup/index.ts';
 import {

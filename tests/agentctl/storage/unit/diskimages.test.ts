@@ -12,8 +12,11 @@ import {
   readFileSync,
   writeSync,
 } from 'node:fs';
-import * as agents from '#agentctl/src/features/agents/command.ts';
+import type { Apply } from '#agentctl/src/features/apply/command.ts';
+import { AgentsCommand } from '#agentctl/src/features/agents/command.ts';
 import * as config from '#agentctl/src/core/config.ts';
+import { edge } from '#agentctl/src/core/utils/edge.ts';
+import type { StacksDeploy } from '#agentctl/src/features/stacks/index.ts';
 import type { Cluster } from '#agentctl/src/core/config.ts';
 import * as diskimages from '#agentctl/src/features/storage/utils/diskimages.ts';
 import * as disks from '#agentctl/src/features/storage/utils/disks.ts';
@@ -144,14 +147,20 @@ describe('UnusedDisks', () => {
 
   test("removing a person's last agent says their disk stays, and how to remove it", () => {
     const sara = config.agent(cfg, 'sara');
-    const lines = agents.personDisk(cfg, sara);
+    const agents = AgentsCommand.make(
+      util.Util.make(),
+      config.Config.make(util.Util.make()),
+      {} as Apply,
+      {} as StacksDeploy,
+    );
+    const lines = edge.sync(agents.personDisk(cfg, sara));
     expect(lines.length).toBe(1);
     expect(lines[0]).toContain('keep the sara-example-com disk');
     expect(lines[0]).toContain(
       'sara@example.com has no other agent; remove it with `sudo agentctl disk remove sara-example-com`',
     );
     const two = { ...cfg, agents: [...cfg.agents, { ...sara, id: 'sara2' }] };
-    const again = agents.personDisk(two, sara);
+    const again = edge.sync(agents.personDisk(two, sara));
     expect(again.length).toBe(1);
     expect(again[0]).toContain('used by their other agents (sara2)');
   });

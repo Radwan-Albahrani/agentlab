@@ -21,7 +21,7 @@ import { edge } from '#agentctl/src/core/utils/edge.ts';
 import * as disks from '#agentctl/src/features/storage/utils/disks.ts';
 import * as lock from '#agentctl/src/core/lock.ts';
 import { main } from '#agentctl/src/main.ts';
-import * as privileges from '#agentctl/src/features/privileges/command.ts';
+import { privileges } from '#agentctl/src/features/privileges/index.ts';
 import * as storagegc from '#agentctl/src/features/safeguards/utils/storagegc.ts';
 import * as status from '#agentctl/src/features/status/command.ts';
 import * as util from '#agentctl/src/core/util.ts';

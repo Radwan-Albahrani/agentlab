@@ -9,7 +9,7 @@ import { convert, disks } from '@/features/storage/index.ts';
 import { deploy, queues, DOCKET_STACK } from '@/features/stacks/index.ts';
 import { deps } from '@/features/deps/index.ts';
 import { hostagent } from '@/features/host-agent/index.ts';
-import * as privileges from '@/features/privileges/command.ts';
+import { privileges } from '@/features/privileges/index.ts';
 import { template } from '@/features/companions/index.ts';
 import { update, type UpdateRecord } from '@/features/updates/index.ts';
 import { isObject, isRoot, loadObject, Needs, run, say, type Json } from '@/core/util.ts';
