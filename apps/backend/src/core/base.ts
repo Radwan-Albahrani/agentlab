@@ -2,7 +2,7 @@
 // only it has (Docket: its queue's jobs).
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import type { Logger } from '@agentlab/platform/log';
-import { Context } from 'effect';
+import { Context, Layer } from 'effect';
 import type { Db } from './database.ts';
 
 export interface Base {
@@ -12,4 +12,8 @@ export interface Base {
   log: Logger;
 }
 
-export class HubBase extends Context.Service<HubBase, Base>()('hub/HubBase') {}
+export class HubBase extends Context.Service<HubBase, Base>()('hub/HubBase') {
+  static layer(base: Base): Layer.Layer<HubBase> {
+    return Layer.succeed(HubBase, base);
+  }
+}

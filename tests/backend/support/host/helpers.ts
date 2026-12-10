@@ -10,8 +10,8 @@ import type { Job } from 'bullmq';
 import { eventSink } from '#backend/src/features/events/index.ts';
 import type { Enqueue, Host, JobRef } from '#backend/src/entry/host/context.ts';
 import { pathsOf } from '#backend/src/entry/host/settings.ts';
-import type { Ran, Run, RunOptions } from '#backend/src/core/run.ts';
-import { WatchFolder } from '#backend/src/core/watch-folder.ts';
+import type { Ran, Runner, RunOptions } from '#backend/src/core/run.ts';
+import { watchStore } from '#backend/src/core/watch-folder.ts';
 
 export const FIXTURES = join(import.meta.dir, 'fixtures');
 export const me = process.getuid?.() ?? 0;
@@ -59,7 +59,7 @@ export function fakeHost(opts: { data?: string; cluster?: Partial<ClusterJson> }
     host: undefined as unknown as Host,
   };
   for (const a of fake.cfg.agents) mkdirSync(join(a.path, 'home'), { recursive: true });
-  const run: Run = async (cmd, o = {}) => {
+  const run: Runner = async (cmd, o = {}) => {
     fake.calls.push({ cmd: [...cmd], opts: o });
     return fake.answer([...cmd], o);
   };
@@ -83,7 +83,7 @@ export function fakeHost(opts: { data?: string; cluster?: Partial<ClusterJson> }
   writeFileSync(map, readFixture('secrets-map.json'));
   fake.host = {
     paths,
-    store: new WatchFolder(paths.watch),
+    store: watchStore(paths.watch),
     events: eventSink(paths.watch),
     cluster: () => fake.cfg,
     run,

@@ -1,6 +1,7 @@
 // The host API (contracts' `host`, a unix socket only the hub's group opens): what the watcher sees (containers, usage,
 // events), and the host's work the admin starts (restarts, logs, Manage jobs, conversions, cleanups). Screens read a
-// snapshot kept for a moment, so one page (or one look for changes) asks the host once.
+// snapshot kept for a moment, so one page (or one look for changes) asks the host once. `HostClient` is the service;
+// `Host` is its promise form, which the hub's screens hold.
 import { client, CallError, type Client, type ClientOptions } from '@agentlab/core';
 import {
   host,
@@ -12,6 +13,7 @@ import {
   type Usage,
 } from '@agentlab/core/host';
 import { jobs, type JobView } from '@agentlab/core/jobs';
+import { Context, Effect, Layer } from 'effect';
 import { Refusal } from './answer.ts';
 
 export const SNAPSHOT_MS = 1500;
@@ -37,78 +39,125 @@ export function watcherAlive(s: Snapshot): boolean {
   return s.usage !== null && Date.now() / 1000 - s.usage.at < ALIVE_WITHIN;
 }
 
-export class Host {
+export interface HostClientApi {
   readonly api: Client<HostCalls>;
-  private kept: [number, Promise<Snapshot>] | undefined;
+  // what the watcher saw, asked once per SNAPSHOT_MS however many screens want it
+  snapshot: Effect.Effect<Snapshot>;
+  forget: Effect.Effect<void>;
+  // the watcher's last look is recent: what the hub asks of the host can happen now
+  alive: Effect.Effect<boolean>;
+  // a change that needs the watcher refuses, in words for the person, while it is not running
+  needWatcher: Effect.Effect<void, Refusal>;
+  // a Manage job for the host queue, checked here and again there; its job
+  manage(by: string, job: Manage): Effect.Effect<string, Refusal>;
+  restart(container: string): Effect.Effect<string, Refusal>;
+  // a call whose refusal is the person's to read (a 4xx carries the host's why); a host that doesn't answer says so
+  call<T>(make: () => Promise<T>): Effect.Effect<T, Refusal>;
+}
 
-  constructor(opts: ClientOptions) {
-    this.api = client({ ...host, ...jobs }, { timeoutMs: 15_000, ...opts });
-  }
+export class HostClient extends Context.Service<HostClient, HostClientApi>()('agentlab/HostClient') {
+  static make(opts: ClientOptions): HostClientApi {
+    const api = client({ ...host, ...jobs }, { timeoutMs: 15_000, ...opts });
+    let kept: [number, Promise<Snapshot>] | undefined;
 
-  // What the watcher saw, asked once per SNAPSHOT_MS however many screens want it.
-  snapshot(): Promise<Snapshot> {
-    const at = performance.now();
-    if (this.kept && at - this.kept[0] < SNAPSHOT_MS) return this.kept[1];
-    const fresh = this.read();
-    this.kept = [at, fresh];
-    return fresh;
-  }
+    const read = async (): Promise<Snapshot> => {
+      const [containers, usage, events, list, held] = await Promise.allSettled([
+        api.containers({}),
+        api.usage({}),
+        api.events({ limit: 1000 }),
+        api.list({}),
+        api.held({}),
+      ]);
+      return {
+        up: containers.status === 'fulfilled',
+        containers: containers.status === 'fulfilled' ? containers.value : EMPTY_CONTAINERS,
+        usage: usage.status === 'fulfilled' ? usage.value : null,
+        events: events.status === 'fulfilled' ? events.value.events : [],
+        jobs: list.status === 'fulfilled' ? list.value.jobs : [],
+        held: held.status === 'fulfilled' ? held.value.held : [],
+        depsRun: held.status === 'fulfilled' ? (held.value.run ?? null) : null,
+      };
+    };
+    const forget = Effect.sync(() => {
+      kept = undefined;
+    });
+    const snapshot = Effect.suspend(() => {
+      const at = performance.now();
+      const shared = kept && at - kept[0] < SNAPSHOT_MS ? kept[1] : undefined;
+      if (shared) return Effect.promise(() => shared);
+      const fresh = read();
+      kept = [at, fresh];
+      return Effect.promise(() => fresh);
+    });
+    const alive = Effect.map(snapshot, watcherAlive);
+    const call = <T>(make: () => Promise<T>): Effect.Effect<T, Refusal> =>
+      Effect.tryPromise({
+        try: make,
+        catch: (error) =>
+          error instanceof CallError && error.status >= 400 && error.status < 500
+            ? new Refusal(error.message, { cause: error })
+            : new Refusal(NO_HOST, { cause: error }),
+      }).pipe(Effect.tap(() => forget));
 
-  forget(): void {
-    this.kept = undefined;
-  }
-
-  private async read(): Promise<Snapshot> {
-    const [containers, usage, events, list, held] = await Promise.allSettled([
-      this.api.containers({}),
-      this.api.usage({}),
-      this.api.events({ limit: 1000 }),
-      this.api.list({}),
-      this.api.held({}),
-    ]);
     return {
-      up: containers.status === 'fulfilled',
-      containers: containers.status === 'fulfilled' ? containers.value : EMPTY_CONTAINERS,
-      usage: usage.status === 'fulfilled' ? usage.value : null,
-      events: events.status === 'fulfilled' ? events.value.events : [],
-      jobs: list.status === 'fulfilled' ? list.value.jobs : [],
-      held: held.status === 'fulfilled' ? held.value.held : [],
-      depsRun: held.status === 'fulfilled' ? (held.value.run ?? null) : null,
+      api,
+      snapshot,
+      forget,
+      alive,
+      needWatcher: Effect.flatMap(alive, (up) => (up ? Effect.void : Effect.fail(new Refusal(NO_WATCHER)))),
+      manage: (by, job) =>
+        Effect.map(
+          call(() => api.manage({ by, job })),
+          (made) => made.id,
+        ),
+      restart: (container) =>
+        Effect.flatMap(
+          call(() => api.restart({ container })),
+          (out) => (out.ok ? Effect.succeed(out.message) : Effect.fail(new Refusal(out.message))),
+        ),
+      call,
     };
   }
 
-  // The watcher's last look is recent: what the hub asks of the host can happen now.
-  async alive(): Promise<boolean> {
-    return watcherAlive(await this.snapshot());
+  static layer(opts: ClientOptions): Layer.Layer<HostClient> {
+    return Layer.sync(HostClient, () => HostClient.make(opts));
+  }
+}
+
+export class Host {
+  readonly api: Client<HostCalls>;
+  private readonly service: HostClientApi;
+
+  constructor(opts: ClientOptions) {
+    this.service = HostClient.make(opts);
+    this.api = this.service.api;
   }
 
-  // A change that needs the watcher refuses, in words for the person, while it is not running.
-  async needWatcher(): Promise<void> {
-    if (!(await this.alive())) throw new Refusal(NO_WATCHER);
+  snapshot(): Promise<Snapshot> {
+    return Effect.runPromise(this.service.snapshot);
   }
 
-  // A Manage job for the host queue, checked here and again there; its job.
-  async manage(by: string, job: Manage): Promise<string> {
-    return (await this.call(() => this.api.manage({ by, job }))).id;
+  forget(): void {
+    Effect.runSync(this.service.forget);
   }
 
-  async restart(container: string): Promise<string> {
-    const out = await this.call(() => this.api.restart({ container }));
-    if (!out.ok) throw new Refusal(out.message);
-    return out.message;
+  alive(): Promise<boolean> {
+    return Effect.runPromise(this.service.alive);
   }
 
-  // A call whose refusal is the person's to read (a 4xx carries the host's why); a host that doesn't answer says so.
-  async call<T>(make: () => Promise<T>): Promise<T> {
-    try {
-      const out = await make();
-      this.forget();
-      return out;
-    } catch (error) {
-      if (error instanceof CallError && error.status >= 400 && error.status < 500) {
-        throw new Refusal(error.message, { cause: error });
-      }
-      throw new Refusal(NO_HOST, { cause: error });
-    }
+  needWatcher(): Promise<void> {
+    return Effect.runPromise(this.service.needWatcher);
+  }
+
+  manage(by: string, job: Manage): Promise<string> {
+    return Effect.runPromise(this.service.manage(by, job));
+  }
+
+  restart(container: string): Promise<string> {
+    return Effect.runPromise(this.service.restart(container));
+  }
+
+  call<T>(make: () => Promise<T>): Promise<T> {
+    return Effect.runPromise(this.service.call(make));
   }
 }

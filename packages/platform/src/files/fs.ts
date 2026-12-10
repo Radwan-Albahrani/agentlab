@@ -1,6 +1,16 @@
 // The file operations the platform's I/O is made of, each as an Effect that fails with a FsError (the operation, the
 // path and the error that caused it). Whole-file replacement and symlink swaps are in index.ts; reads stay plain.
-import { chmodSync, copyFileSync, mkdirSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  chownSync,
+  copyFileSync,
+  mkdirSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import type { MakeDirectoryOptions, Mode } from 'node:fs';
 import { Effect } from 'effect';
 import { FsError } from '../io/errors.ts';
@@ -29,6 +39,14 @@ export const chmod = (path: string, mode: Mode): Effect.Effect<void, FsError> =>
       chmodSync(path, mode);
     },
     catch: failed('chmod', path),
+  });
+
+export const chown = (path: string, uid: number, gid: number): Effect.Effect<void, FsError> =>
+  Effect.try({
+    try: () => {
+      chownSync(path, uid, gid);
+    },
+    catch: failed('chown', path),
   });
 
 export const rm = (path: string, options?: { recursive?: boolean; force?: boolean }): Effect.Effect<void, FsError> =>
@@ -71,4 +89,12 @@ export const unlink = (path: string): Effect.Effect<void, FsError> =>
       unlinkSync(path);
     },
     catch: failed('unlink', path),
+  });
+
+export const symlink = (target: string, path: string): Effect.Effect<void, FsError> =>
+  Effect.try({
+    try: () => {
+      symlinkSync(target, path);
+    },
+    catch: failed('symlink', path),
   });

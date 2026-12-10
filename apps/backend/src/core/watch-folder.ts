@@ -1,33 +1,64 @@
 // The watcher's folder (<data>/hub/watch): JSON snapshots the host API serves to the hub. Times in these files are
-// seconds since the epoch, as they always were. The activity log in it belongs to the events feature.
-import { mkdirSync, readFileSync } from 'node:fs';
+// seconds since the epoch, as they always were. The activity log in it belongs to the events feature. `WatchFolder` is
+// the service; `watchStore` is the folder as the code that is not on Effect yet holds it.
+import { writeFileAtomicEffect } from '@agentlab/platform/files';
+import { mkdir } from '@agentlab/platform/files/fs';
+import { edge } from '@agentlab/platform/io/edge';
+import type { FsError } from '@agentlab/platform/io/errors';
+import { Context, Effect, Layer } from 'effect';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { writeFileAtomic } from '@agentlab/platform/files';
 
 export const now = (): number => Date.now() / 1000;
 
-export class WatchFolder {
+export interface WatchFolderApi {
   readonly dir: string;
+  path(...parts: string[]): string;
+  // a file's JSON, or undefined when it is missing or unreadable (callers check its shape)
+  load(name: string): Effect.Effect<unknown>;
+  dump(name: string, data: unknown): Effect.Effect<void, FsError>;
+}
 
-  constructor(dir: string) {
-    this.dir = dir;
+// The folder as plain code holds it.
+export interface WatchStore {
+  readonly dir: string;
+  path(...parts: string[]): string;
+  load(name: string): unknown;
+  dump(name: string, data: unknown): void;
+}
+
+export class WatchFolder extends Context.Service<WatchFolder, WatchFolderApi>()('agentlab/WatchFolder') {
+  static make(dir: string): WatchFolderApi {
+    const path = (...parts: string[]): string => join(dir, ...parts);
+    return {
+      dir,
+      path,
+      load: (name) =>
+        Effect.sync(() => {
+          try {
+            return JSON.parse(readFileSync(path(name), 'utf8')) as unknown;
+          } catch {
+            return undefined;
+          }
+        }),
+      dump: (name, data) =>
+        Effect.andThen(mkdir(dir, { recursive: true }), writeFileAtomicEffect(path(name), JSON.stringify(data))),
+    };
   }
 
-  path(...parts: string[]): string {
-    return join(this.dir, ...parts);
+  static layer(dir: string): Layer.Layer<WatchFolder> {
+    return Layer.sync(WatchFolder, () => WatchFolder.make(dir));
   }
+}
 
-  // A file's JSON, or undefined when it is missing or unreadable (callers check its shape).
-  load(name: string): unknown {
-    try {
-      return JSON.parse(readFileSync(this.path(name), 'utf8')) as unknown;
-    } catch {
-      return undefined;
-    }
-  }
-
-  dump(name: string, data: unknown): void {
-    mkdirSync(this.dir, { recursive: true });
-    writeFileAtomic(this.path(name), JSON.stringify(data));
-  }
+export function watchStore(dir: string): WatchStore {
+  const folder = WatchFolder.make(dir);
+  return {
+    dir,
+    path: (...parts) => folder.path(...parts),
+    load: (name) => Effect.runSync(folder.load(name)),
+    dump: (name, data) => {
+      edge.sync(folder.dump(name, data));
+    },
+  };
 }

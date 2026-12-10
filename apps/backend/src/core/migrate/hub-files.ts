@@ -12,11 +12,14 @@
 // Each file is read back from the database before its import commits, recorded in `imports`, and then moved to
 // <data>/.pre-redesign/ (with its path kept), so a second start changes nothing. push/vapid.pem stays where it is,
 // byte for byte.
+import { mkdir } from '@agentlab/platform/files/fs';
 import { replaceFile } from '@agentlab/platform/files/safe';
+import type { FsError } from '@agentlab/platform/io/errors';
 import type { Logger } from '@agentlab/platform/log';
 import { ALERT_KINDS } from '@agentlab/core/host';
 import { and, count, eq, sql } from 'drizzle-orm';
-import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { Effect } from 'effect';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { COMPANION_PARTS, display, displayState, MODES } from '@/features/display/index.ts';
@@ -99,8 +102,11 @@ type Kind = 'inbox' | 'notify' | 'log' | 'push';
 interface Step {
   file: string; // relative to the data folder
   email?: string; // who it is about
-  load: (text: string) => { rows: number; write: (db: Tx) => number };
+  load: (text: string) => { rows: number; write: (db: Tx) => Effect.Effect<number, unknown> };
 }
+
+// What a step that does not go through says: the error as it came, for the log line that names the file.
+const failed = (cause: unknown): unknown => cause;
 
 // The step for each per-person file kind; `email` is who it is about.
 function personStep(kind: Kind, file: string, email: string): Step {
@@ -116,10 +122,14 @@ function personStep(kind: Kind, file: string, email: string): Step {
         );
         return {
           rows: rows.length,
-          write: (db) => {
-            for (const r of rows) db.insert(snoozes).values(r).onConflictDoNothing().run();
-            return db.select({ n: count() }).from(snoozes).where(eq(snoozes.email, email)).get()?.n ?? 0;
-          },
+          write: (db) =>
+            Effect.try({
+              try: () => {
+                for (const r of rows) db.insert(snoozes).values(r).onConflictDoNothing().run();
+                return db.select({ n: count() }).from(snoozes).where(eq(snoozes.email, email)).get()?.n ?? 0;
+              },
+              catch: failed,
+            }),
         };
       }
       if (kind === 'notify') {
@@ -127,58 +137,77 @@ function personStep(kind: Kind, file: string, email: string): Step {
         const off = ALERT_KINDS.filter((k) => s.alerts[k] === false);
         return {
           rows: 1 + off.length,
-          write: (db) => {
-            db.insert(barkDevices)
-              .values({
-                email,
-                deviceKey: s.device_key,
-                sound: s.sound,
-                muted: s.muted,
-                minMinutes: s.min_minutes,
-                encrypt: s.encrypt,
-                encKey: s.enc_key || randomText(),
-                encIv: s.enc_iv || randomText(),
-                reregisterAtMs: s.device_key && s.reregister ? ms(s.reregister.at) : null,
-                reregisterReason: s.device_key && s.reregister ? s.reregister.reason : null,
-              })
-              .onConflictDoNothing()
-              .run();
-            for (const kindOff of off) {
-              db.insert(barkAlerts).values({ email, kind: kindOff, on: false }).onConflictDoNothing().run();
-            }
-            const alerts = db.select({ n: count() }).from(barkAlerts).where(eq(barkAlerts.email, email)).get();
-            const device = db.select({ n: count() }).from(barkDevices).where(eq(barkDevices.email, email)).get();
-            return (device?.n ?? 0) + (alerts?.n ?? 0);
-          },
+          write: (db) =>
+            Effect.try({
+              try: () => {
+                db.insert(barkDevices)
+                  .values({
+                    email,
+                    deviceKey: s.device_key,
+                    sound: s.sound,
+                    muted: s.muted,
+                    minMinutes: s.min_minutes,
+                    encrypt: s.encrypt,
+                    encKey: s.enc_key || randomText(),
+                    encIv: s.enc_iv || randomText(),
+                    reregisterAtMs: s.device_key && s.reregister ? ms(s.reregister.at) : null,
+                    reregisterReason: s.device_key && s.reregister ? s.reregister.reason : null,
+                  })
+                  .onConflictDoNothing()
+                  .run();
+                for (const kindOff of off) {
+                  db.insert(barkAlerts).values({ email, kind: kindOff, on: false }).onConflictDoNothing().run();
+                }
+                const alerts = db.select({ n: count() }).from(barkAlerts).where(eq(barkAlerts.email, email)).get();
+                const device = db.select({ n: count() }).from(barkDevices).where(eq(barkDevices.email, email)).get();
+                return (device?.n ?? 0) + (alerts?.n ?? 0);
+              },
+              catch: failed,
+            }),
         };
       }
       if (kind === 'log') {
         const entries = LogFile.parse(raw).toReversed(); // oldest first: the ids run in the order they happened
         return {
           rows: entries.length,
-          write: (db) => {
-            for (const e of entries)
-              db.insert(notifyLog)
-                .values({ email, atMs: ms(e.at), ...omitAt(e) })
-                .run();
-            return db.select({ n: count() }).from(notifyLog).where(eq(notifyLog.email, email)).get()?.n ?? 0;
-          },
+          write: (db) =>
+            Effect.try({
+              try: () => {
+                for (const e of entries)
+                  db.insert(notifyLog)
+                    .values({ email, atMs: ms(e.at), ...omitAt(e) })
+                    .run();
+                return db.select({ n: count() }).from(notifyLog).where(eq(notifyLog.email, email)).get()?.n ?? 0;
+              },
+              catch: failed,
+            }),
         };
       }
       const subs = PushFile.parse(raw);
       return {
         rows: subs.length,
-        write: (db) => {
-          for (const s of subs) {
-            db.insert(pushSubscriptions)
-              .values({ endpoint: s.endpoint, email, p256dh: s.keys.p256dh, auth: s.keys.auth, createdMs: ms(s.at) })
-              .onConflictDoNothing()
-              .run();
-          }
-          return (
-            db.select({ n: count() }).from(pushSubscriptions).where(eq(pushSubscriptions.email, email)).get()?.n ?? 0
-          );
-        },
+        write: (db) =>
+          Effect.try({
+            try: () => {
+              for (const s of subs) {
+                db.insert(pushSubscriptions)
+                  .values({
+                    endpoint: s.endpoint,
+                    email,
+                    p256dh: s.keys.p256dh,
+                    auth: s.keys.auth,
+                    createdMs: ms(s.at),
+                  })
+                  .onConflictDoNothing()
+                  .run();
+              }
+              return (
+                db.select({ n: count() }).from(pushSubscriptions).where(eq(pushSubscriptions.email, email)).get()?.n ??
+                0
+              );
+            },
+            catch: failed,
+          }),
       };
     },
   };
@@ -203,17 +232,21 @@ function displayStep(log: Logger): Step {
       }
       return {
         rows: rows.length,
-        write: (db) => {
-          for (const r of rows) db.insert(display).values(r).onConflictDoNothing().run();
-          db.insert(displayState).values({ id: 1, presenting: parsed.presenting }).onConflictDoNothing().run();
-          return rows.filter((r) =>
-            db
-              .select()
-              .from(display)
-              .where(and(eq(display.key, r.key), eq(display.mode, r.mode)))
-              .get(),
-          ).length;
-        },
+        write: (db) =>
+          Effect.try({
+            try: () => {
+              for (const r of rows) db.insert(display).values(r).onConflictDoNothing().run();
+              db.insert(displayState).values({ id: 1, presenting: parsed.presenting }).onConflictDoNothing().run();
+              return rows.filter((r) =>
+                db
+                  .select()
+                  .from(display)
+                  .where(and(eq(display.key, r.key), eq(display.mode, r.mode)))
+                  .get(),
+              ).length;
+            },
+            catch: failed,
+          }),
       };
     },
   };
@@ -226,16 +259,20 @@ function alertsStep(): Step {
       const seen = AlertsFile.parse(JSON.parse(text));
       return {
         rows: seen.ids.length + 1,
-        write: (db) => {
-          // the floor (notices older than `at` are done) is kept as the row with no id
-          for (const id of ['', ...seen.ids]) {
-            db.insert(sent)
-              .values({ kind: 'alert', key: id, atMs: ms(seen.at) })
-              .onConflictDoNothing()
-              .run();
-          }
-          return db.select({ n: count() }).from(sent).where(eq(sent.kind, 'alert')).get()?.n ?? 0;
-        },
+        write: (db) =>
+          Effect.try({
+            try: () => {
+              // the floor (notices older than `at` are done) is kept as the row with no id
+              for (const id of ['', ...seen.ids]) {
+                db.insert(sent)
+                  .values({ kind: 'alert', key: id, atMs: ms(seen.at) })
+                  .onConflictDoNothing()
+                  .run();
+              }
+              return db.select({ n: count() }).from(sent).where(eq(sent.kind, 'alert')).get()?.n ?? 0;
+            },
+            catch: failed,
+          }),
       };
     },
   };
@@ -252,68 +289,88 @@ function named(folder: string, suffix: string, skip: (file: string) => boolean =
 
 // Imports every file of the old layout it can; returns the steps it ran. A file that does not read, or whose rows do not
 // read back as many as it held, rolls its own import back, stays where it is and is logged.
-export function importHubFiles(opts: ImportOptions): string[] {
-  const { db, data, log } = opts;
-  const now = opts.now ?? Date.now;
-  const safe = new Map(opts.people().map((e) => [safeName(e), e.toLowerCase()]));
-  const steps: Step[] = [];
-  const add = (folder: string, suffix: string, kind: Kind, skip?: (file: string) => boolean) => {
-    for (const [file, stem] of named(join(data, folder), suffix, skip)) {
-      const email = safe.get(stem);
-      if (email) steps.push(personStep(kind, `${folder}/${file}`, email));
-      else log.warn(`${folder}/${file}: no person of the cluster has this name; left where it is`);
-    }
-  };
-  add('inbox', '.json', 'inbox');
-  add('notify', '.json', 'notify', (f) => f.endsWith('.log.json') || f === 'alerts-seen.json');
-  add('notify', '.log.json', 'log');
-  add('push', '.json', 'push', (f) => f === 'vapid.pem');
-  if (existsSync(join(data, 'display.json'))) steps.push(displayStep(log));
-  if (existsSync(join(data, 'notify', 'alerts-seen.json'))) steps.push(alertsStep());
-
-  const ran: string[] = [];
-  let kept = false;
-  for (const step of steps) {
-    const name = `import:${step.file}`;
-    if (!db.select().from(imports).where(eq(imports.step, name)).get()) {
-      try {
-        const loaded = step.load(readFileSync(join(data, step.file), 'utf8'));
-        if (!kept) {
-          keepCopy(db, data, now());
-          kept = true;
-        }
-        db.transaction((tx) => {
-          if (step.email) ensurePerson(tx, step.email);
-          const found = loaded.write(tx);
-          if (found < loaded.rows) throw new Error(`${found} rows read back of ${loaded.rows}`);
-          tx.insert(imports).values({ step: name, atMs: now() }).run();
-        });
-        ran.push(name);
-      } catch (error) {
-        const why = errorText(error);
-        log.error(`${step.file}: not imported (${why}); left where it is`);
-        continue;
+export const importHubFiles = (opts: ImportOptions): Effect.Effect<string[], unknown> =>
+  Effect.gen(function* importing() {
+    const { db, data, log } = opts;
+    const now = opts.now ?? Date.now;
+    const safe = new Map(opts.people().map((e) => [safeName(e), e.toLowerCase()]));
+    const steps: Step[] = [];
+    const add = (folder: string, suffix: string, kind: Kind, skip?: (file: string) => boolean) => {
+      for (const [file, stem] of named(join(data, folder), suffix, skip)) {
+        const email = safe.get(stem);
+        if (email) steps.push(personStep(kind, `${folder}/${file}`, email));
+        else log.warn(`${folder}/${file}: no person of the cluster has this name; left where it is`);
       }
+    };
+    add('inbox', '.json', 'inbox');
+    add('notify', '.json', 'notify', (f) => f.endsWith('.log.json') || f === 'alerts-seen.json');
+    add('notify', '.log.json', 'log');
+    add('push', '.json', 'push', (f) => f === 'vapid.pem');
+    if (existsSync(join(data, 'display.json'))) steps.push(displayStep(log));
+    if (existsSync(join(data, 'notify', 'alerts-seen.json'))) steps.push(alertsStep());
+
+    const ran: string[] = [];
+    let kept = false;
+    for (const step of steps) {
+      const name = `import:${step.file}`;
+      const imported = yield* Effect.try({
+        try: () => db.select().from(imports).where(eq(imports.step, name)).get(),
+        catch: failed,
+      });
+      if (!imported) {
+        const outcome = yield* Effect.gen(function* one() {
+          const loaded = yield* Effect.try({
+            try: () => step.load(readFileSync(join(data, step.file), 'utf8')),
+            catch: failed,
+          });
+          if (!kept) {
+            yield* keepCopy(db, data, now());
+            kept = true;
+          }
+          yield* Effect.try({
+            try: () => {
+              db.transaction((tx) => {
+                if (step.email) ensurePerson(tx, step.email);
+                const found = Effect.runSync(loaded.write(tx));
+                if (found < loaded.rows) throw new Error(`${found} rows read back of ${loaded.rows}`);
+                tx.insert(imports).values({ step: name, atMs: now() }).run();
+              });
+            },
+            catch: failed,
+          });
+        }).pipe(
+          Effect.as(true),
+          Effect.catch((error) =>
+            Effect.sync(() => {
+              log.error(`${step.file}: not imported (${errorText(error)}); left where it is`);
+              return false;
+            }),
+          ),
+        );
+        if (!outcome) continue;
+        ran.push(name);
+      }
+      yield* putAside(data, step.file);
     }
-    putAside(data, step.file);
-  }
-  return ran;
-}
+    return ran;
+  });
 
 // A copy of hub.db as it is, kept before an import changes it (when it had a life before this start).
-function keepCopy(db: Db, data: string, at: number): void {
-  const used = db.select({ n: count() }).from(imports).get()?.n ?? 0;
-  if (!used) return; // nothing was ever imported: hub.db is as new as its migrations made it
-  const dir = join(data, 'backups');
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  db.run(sql`vacuum into ${join(dir, `hub-${at}.db`)}`);
-}
+const keepCopy = (db: Db, data: string, at: number): Effect.Effect<void, unknown> =>
+  Effect.gen(function* keeping() {
+    const used = yield* Effect.try({ try: () => db.select({ n: count() }).from(imports).get()?.n ?? 0, catch: failed });
+    if (!used) return; // nothing was ever imported: hub.db is as new as its migrations made it
+    const dir = join(data, 'backups');
+    yield* mkdir(dir, { recursive: true, mode: 0o700 });
+    yield* Effect.try({ try: () => db.run(sql`vacuum into ${join(dir, `hub-${at}.db`)}`), catch: failed });
+  });
 
 // The old file moved to <data>/.pre-redesign/, its path kept.
-function putAside(data: string, file: string): void {
-  const from = join(data, file);
-  if (!existsSync(from)) return;
-  const to = join(data, KEPT_FOLDER, file);
-  mkdirSync(dirname(to), { recursive: true });
-  replaceFile(from, to);
-}
+const putAside = (data: string, file: string): Effect.Effect<void, FsError> =>
+  Effect.gen(function* putting() {
+    const from = join(data, file);
+    if (!existsSync(from)) return;
+    const to = join(data, KEPT_FOLDER, file);
+    yield* mkdir(dirname(to), { recursive: true });
+    replaceFile(from, to);
+  });

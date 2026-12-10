@@ -1,6 +1,11 @@
 // What routes and clients share over HTTP: the hub's replies (headers, gzip, the web app's files, the checks every
-// route makes), Docket's ETag check and the requests the gate makes to Cloudflare Access.
+// route makes), Docket's ETag check, the requests the gate makes to Cloudflare Access and an app's listening port.
+// `Http` is the service; the plain functions are what the code that is not on Effect yet calls.
+import { ListenError, FetchError } from '@agentlab/platform/io/errors';
+import { request } from '@agentlab/platform/io/http';
+import { Context, Effect, Layer } from 'effect';
 import type { FastifyReply, FastifyRequest } from 'fastify';
+import { NoKeys } from './errors.ts';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { extname, join, sep } from 'node:path';
 import { gzipSync } from 'node:zlib';
@@ -138,30 +143,92 @@ export class HttpStatus extends Error {
   }
 }
 
-export async function getJson(url: string): Promise<unknown> {
-  const res = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
-  if (!res.ok) throw new HttpStatus(res.status);
-  return res.json();
+type Failed = HttpStatus | FetchError;
+
+// What a request answered, as JSON: an error status is an HttpStatus, a request or body that failed a FetchError.
+const answered = (url: string, request: Effect.Effect<Response, FetchError>): Effect.Effect<unknown, Failed> =>
+  Effect.gen(function* answering() {
+    const res = yield* request;
+    if (!res.ok) return yield* Effect.fail(new HttpStatus(res.status));
+    return yield* Effect.tryPromise({
+      try: () => res.json(),
+      catch: (cause) => new FetchError({ url, cause }),
+    });
+  });
+
+export interface HttpApi {
+  send: typeof send;
+  json: typeof json;
+  staticFile: typeof staticFile;
+  isRefused: typeof isRefused;
+  sameOrigin: typeof sameOrigin;
+  unchanged: typeof unchanged;
+  getJson(url: string): Effect.Effect<unknown, Failed>;
+  postForm(url: string, form: Record<string, string>, headers: Record<string, string>): Effect.Effect<unknown, Failed>;
+  // the public keys Cloudflare Access signs the team's tokens with
+  fetchKeys(team: string): Effect.Effect<unknown, Failed | NoKeys>;
+  // the app listening on a port (host, port) or a unix socket (path)
+  serve(app: Listening, where: { host?: string; port?: number; path?: string }): Effect.Effect<void, ListenError>;
 }
 
-export async function postForm(
+// What `serve` needs of a Fastify app.
+export interface Listening {
+  listen(options: { host?: string; port?: number; path?: string }): Promise<unknown>;
+}
+
+export class Http extends Context.Service<Http, HttpApi>()('agentlab/Http') {
+  static make(): HttpApi {
+    const getJson = (url: string): Effect.Effect<unknown, Failed> =>
+      answered(url, request(url, { signal: AbortSignal.timeout(TIMEOUT_MS) }));
+    return {
+      send,
+      json,
+      staticFile,
+      isRefused,
+      sameOrigin,
+      unchanged,
+      getJson,
+      postForm: (url, form, headers) =>
+        answered(
+          url,
+          request(url, {
+            method: 'POST',
+            headers,
+            body: new URLSearchParams(form).toString(),
+            signal: AbortSignal.timeout(TIMEOUT_MS),
+          }),
+        ),
+      fetchKeys: (team) =>
+        Effect.gen(function* keys() {
+          const body = (yield* getJson(`https://${team}.cloudflareaccess.com/cdn-cgi/access/certs`)) as {
+            keys?: unknown;
+          };
+          if (!Array.isArray(body.keys)) return yield* Effect.fail(new NoKeys());
+          return body.keys as unknown;
+        }),
+      serve: (app, where) =>
+        Effect.tryPromise({
+          try: () => app.listen(where),
+          catch: (cause) => new ListenError({ port: where.port ?? where.path ?? 0, cause }),
+        }).pipe(Effect.asVoid),
+    };
+  }
+
+  static layer: Layer.Layer<Http> = Layer.sync(Http, () => Http.make());
+}
+
+const http = Http.make();
+
+// A request's failure as it always was thrown: the HttpStatus, or the error the request itself failed with.
+const thrown = (error: Failed | NoKeys): unknown => (error instanceof FetchError ? error.cause : error);
+
+export const getJson = (url: string): Promise<unknown> => Effect.runPromise(Effect.mapError(http.getJson(url), thrown));
+
+export const postForm = (
   url: string,
   form: Record<string, string>,
   headers: Record<string, string>,
-): Promise<unknown> {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers,
-    body: new URLSearchParams(form).toString(),
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-  });
-  if (!res.ok) throw new HttpStatus(res.status);
-  return res.json();
-}
+): Promise<unknown> => Effect.runPromise(Effect.mapError(http.postForm(url, form, headers), thrown));
 
-// The public keys Cloudflare Access signs the team's tokens with.
-export async function fetchKeys(team: string): Promise<unknown> {
-  const body = (await getJson(`https://${team}.cloudflareaccess.com/cdn-cgi/access/certs`)) as { keys?: unknown };
-  if (!Array.isArray(body.keys)) throw new Error('no keys in the answer');
-  return body.keys;
-}
+export const fetchKeys = (team: string): Promise<unknown> =>
+  Effect.runPromise(Effect.mapError(http.fetchKeys(team), thrown));

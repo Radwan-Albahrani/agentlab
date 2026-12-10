@@ -45,6 +45,7 @@
   },
   "dependencies": {
     "@agentlab/core": "workspace:*",
+    "@effect/platform-bun": "4.1.7",
     "bullmq": "6.7.10",
     "drizzle-orm": "1.0.0-rc.6",
     "effect": "4.1.7",

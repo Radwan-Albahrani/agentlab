@@ -2,6 +2,7 @@
 // service may ask of this agent.
 import type { ConnectionOptions, Queue, Worker } from 'bullmq';
 import { Effect } from 'effect';
+import { every } from '@agentlab/platform/io/time';
 import { toMs } from '@agentlab/platform/utils/time';
 import type { Handlers } from '@agentlab/platform/rpc/link';
 import { refuse } from '@agentlab/platform/rpc/fastify';
@@ -417,9 +418,9 @@ export function reposLoop(a: Agent): () => void {
       a.ctx.log.warn('telling Docket our repositories failed:', error);
     }
   };
-  const timer = setInterval(() => void tick(), 60_000);
+  const timer = every(60_000, () => void tick());
   return () => {
-    clearInterval(timer);
+    timer.cancel();
   };
 }
 
@@ -434,9 +435,9 @@ export function modelsLoop(a: Agent): () => void {
     }
   };
   void tick();
-  const timer = setInterval(() => void tick(), 60_000);
+  const timer = every(60_000, () => void tick());
   return () => {
-    clearInterval(timer);
+    timer.cancel();
   };
 }
 
@@ -450,8 +451,8 @@ export function scanLoop(a: Agent): () => void {
     }
   };
   void tick();
-  const timer = setInterval(() => void tick(), SCAN_MS);
+  const timer = every(SCAN_MS, () => void tick());
   return () => {
-    clearInterval(timer);
+    timer.cancel();
   };
 }

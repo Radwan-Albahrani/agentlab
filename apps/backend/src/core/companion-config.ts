@@ -2,16 +2,31 @@
 // folders and event log). The companion registers it when it starts (`useCompanionConfig`), so loading such a feature in
 // another service (the hub reads the polls' table, the agent's Accounts and its `watch` command load the watches) never
 // opens the companion's files or database. Each handle reads the registered module when it is used, so a module's spy or
-// reload is seen at once.
+// reload is seen at once. `CompanionConfig` is the service that holds the registered module.
+import { Context, Layer } from 'effect';
 import type * as Config from '../entry/companion/config.ts';
 
-let registered: typeof Config | undefined;
+export type CompanionConfigApi = typeof Config;
 
-export function useCompanionConfig(config: typeof Config): void {
-  registered = config;
+export class CompanionConfig extends Context.Service<CompanionConfig, CompanionConfigApi>()(
+  'agentlab/CompanionConfig',
+) {
+  static make(config: CompanionConfigApi): CompanionConfigApi {
+    return config;
+  }
+
+  static layer(config: CompanionConfigApi): Layer.Layer<CompanionConfig> {
+    return Layer.succeed(CompanionConfig, CompanionConfig.make(config));
+  }
 }
 
-function use(): typeof Config {
+let registered: CompanionConfigApi | undefined;
+
+export function useCompanionConfig(config: CompanionConfigApi): void {
+  registered = CompanionConfig.make(config);
+}
+
+function use(): CompanionConfigApi {
   if (!registered) throw new Error('the companion is not started: it registers its config at start');
   return registered;
 }

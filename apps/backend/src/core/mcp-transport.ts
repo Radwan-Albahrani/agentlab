@@ -1,8 +1,10 @@
 // The SDK's transport for one MCP session behind a relay: a message in, the answer to it out. Docket's tools and the
 // channels tools are both served this way; what a late answer becomes is each one's (`late` returns what to answer with,
 // or throws).
+import { after } from '@agentlab/platform/io/time';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
+import { Context, Layer } from 'effect';
 
 export type Message = Record<string, unknown>;
 
@@ -46,19 +48,32 @@ export class SessionTransport implements Transport {
     }
     const id = JSON.stringify(message['id']);
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
+      const timer = after(this.answerMs, () => {
         this.waiting.delete(id);
         try {
           resolve(this.late());
         } catch (error) {
           reject(error instanceof Error ? error : new Error(String(error)));
         }
-      }, this.answerMs);
+      });
       this.waiting.set(id, (answer) => {
-        clearTimeout(timer);
+        timer.cancel();
         resolve(answer);
       });
       this.onmessage?.(message as JSONRPCMessage);
     });
   }
+}
+
+export interface McpTransportApi {
+  // the transport of one session: `late` says what a message that got no answer in `answerMs` becomes
+  session(answerMs: number, late: () => null): SessionTransport;
+}
+
+export class McpTransport extends Context.Service<McpTransport, McpTransportApi>()('agentlab/McpTransport') {
+  static make(): McpTransportApi {
+    return { session: (answerMs, late) => new SessionTransport(answerMs, late) };
+  }
+
+  static layer: Layer.Layer<McpTransport> = Layer.sync(McpTransport, () => McpTransport.make());
 }

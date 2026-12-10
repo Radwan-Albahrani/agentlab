@@ -5,8 +5,10 @@ import { mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { client } from '@agentlab/core';
 import { host as calls } from '@agentlab/core/host';
+import { Effect } from 'effect';
 import type { FastifyInstance } from 'fastify';
-import { app, listen } from '#backend/src/entry/host/api.ts';
+import { app, bind } from '#backend/src/entry/host/api.ts';
+import { Http } from '#backend/src/core/http.ts';
 import type { Queues } from '#backend/src/features/jobs/utils/enqueue.ts';
 import { watchRuntime } from '#backend/src/entry/host/layers.ts';
 import { fakeHost, me, write, type Fake } from '#tests/backend/support/host/helpers.ts';
@@ -157,7 +159,7 @@ test("the socket is the hub's group's only, 0660, and a typed client reaches it"
   const { fake, server } = serverOf();
   mkdirSync(join(fake.host.paths.data, 'hub', 'data'), { recursive: true });
   writeFileSync(fake.host.paths.socket, 'left over');
-  await listen(fake.host, server);
+  await Effect.runPromise(bind(fake.host, server).pipe(Effect.provide(Http.layer)));
   try {
     const st = statSync(fake.host.paths.socket);
     expect(st.isSocket()).toBe(true);

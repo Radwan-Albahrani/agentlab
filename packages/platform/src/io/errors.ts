@@ -27,7 +27,7 @@ export class SpawnError extends Data.TaggedError('SpawnError')<{ argv: readonly 
   }
 }
 
-export class ListenError extends Data.TaggedError('ListenError')<{ port: number; cause: unknown }> {
+export class ListenError extends Data.TaggedError('ListenError')<{ port: number | string; cause: unknown }> {
   override get message(): string {
     return `listen on ${this.port}: ${errorText(this.cause)}`;
   }

@@ -14,11 +14,13 @@ import {
 import { join } from 'node:path';
 import { subjectOf, type Request } from '@agentlab/platform/requests';
 import type { Queue } from 'bullmq';
-import { migrate, manageOf } from '#backend/src/core/migrate/host.ts';
+import { Effect } from 'effect';
+import { migrate as migrating, manageOf, type Migrator } from '#backend/src/core/migrate/host.ts';
 import { requestOf } from '#backend/src/features/companions/utils/requests.ts';
 import { fakeHost, FIXTURES, type Fake } from '#tests/backend/support/host/helpers.ts';
 
 const PY = join(FIXTURES, 'python');
+const migrate = (m: Migrator) => Effect.runPromise(migrating(m));
 
 interface Added {
   name: string;

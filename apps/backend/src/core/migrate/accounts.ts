@@ -7,12 +7,15 @@
 // waits with their delayed resume jobs. Of the Python Docket's files only the companion parts are read (its old companion list when
 // companions.json was never made from it, the agent's own chats' tools, which chat speaks for which companion); its
 // boards (docket.db's cards, the runs/ hand-overs) are not carried over, and none of its files is changed or deleted.
-import { chmodSync, copyFileSync, existsSync, mkdirSync, rmSync, statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { Queue } from 'bullmq';
 import { eq } from 'drizzle-orm';
 import { Effect } from 'effect';
 import { z } from 'zod';
+import { chmod, copyFile, mkdir, rm } from '@agentlab/platform/files/fs';
+import type { FsError } from '@agentlab/platform/io/errors';
+import { SqliteError } from '@agentlab/platform/io/errors';
 import { READ_TOOLS, TOOLS } from '@agentlab/core/docket-model';
 import { readSettings, writeSetting } from '@/features/agent-settings/index.ts';
 import { records as companions } from '@/features/companions/index.ts';
@@ -24,6 +27,7 @@ import { readJsonLoose } from '@agentlab/platform/files';
 import { isRecord } from '@agentlab/platform/utils/json';
 import { toMs } from '@agentlab/platform/utils/time';
 import { writeText } from '@/core/files.ts';
+import { MigrationFailed } from '@/core/errors.ts';
 import { jobId, MAX_TRIES } from '@/features/waits/index.ts';
 import type { WaitsShape } from '@/entry/accounts/layers.ts';
 
@@ -42,14 +46,15 @@ function done(ctx: Ctx, step: string): void {
 }
 
 // A copy of path in <state>/.pre-ts/<step>/, with its mode.
-export function backup(ctx: Ctx, step: string, path: string): string {
-  const dir = join(ctx.paths.state, '.pre-ts', step);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const to = join(dir, basename(path));
-  copyFileSync(path, to);
-  chmodSync(to, statSync(path).mode & 0o777);
-  return to;
-}
+export const backup = (ctx: Ctx, step: string, path: string): Effect.Effect<string, FsError> =>
+  Effect.gen(function* backingUp() {
+    const dir = join(ctx.paths.state, '.pre-ts', step);
+    yield* mkdir(dir, { recursive: true, mode: 0o700 });
+    const to = join(dir, basename(path));
+    yield* copyFile(path, to);
+    yield* chmod(to, statSync(path).mode & 0o777);
+    return to;
+  });
 
 // The Python record: {run: {run, thread, title, stopped, resets_at, due, state, at, tries, note, by}}.
 const OldNudge = z.object({
@@ -66,26 +71,31 @@ const OldNudge = z.object({
 
 // The chats the Python resumer still had to nudge (scheduled, or failed and to be tried again) as waits with their
 // delayed resume jobs; final ones (sent, dropped, given up) were only shown for three days and are left in the backup.
-export async function nudgesToJobs(ctx: Ctx, queue: Queue, waits: WaitsShape): Promise<number> {
-  const path = ctx.paths.oldNudges;
-  if (!existsSync(path)) return 0;
-  const got = readJsonLoose(path);
-  let carried = 0;
-  for (const value of isRecord(got) ? Object.values(got) : []) {
-    const n = OldNudge.safeParse(value);
-    if (!n.success || (n.data.state !== 'scheduled' && n.data.state !== 'failed')) continue;
-    const d = n.data;
-    const stopped = { run: d.run, thread: d.thread, title: d.title, stopped: d.stopped, resets_at: d.resets_at };
-    const kept = { attempts: Math.max(1, MAX_TRIES - d.tries), by: d.by };
-    await Effect.runPromise(waits.keep(stopped, toMs(d.due), toMs(ctx.now()), kept));
-    const id = jobId(d.run);
-    if (!(await queue.getJob(id))) throw new Error(`the resume job for ${d.run} was not kept`);
-    carried += 1;
-  }
-  backup(ctx, 'nudges-to-jobs', path);
-  rmSync(path);
-  return carried;
-}
+export const nudgesToJobs = (ctx: Ctx, queue: Queue, waits: WaitsShape): Effect.Effect<number, unknown> =>
+  Effect.gen(function* nudging() {
+    const path = ctx.paths.oldNudges;
+    if (!existsSync(path)) return 0;
+    const got = readJsonLoose(path);
+    let carried = 0;
+    for (const value of isRecord(got) ? Object.values(got) : []) {
+      const n = OldNudge.safeParse(value);
+      if (!n.success || (n.data.state !== 'scheduled' && n.data.state !== 'failed')) continue;
+      const d = n.data;
+      const stopped = { run: d.run, thread: d.thread, title: d.title, stopped: d.stopped, resets_at: d.resets_at };
+      const kept = { attempts: Math.max(1, MAX_TRIES - d.tries), by: d.by };
+      yield* waits.keep(stopped, toMs(d.due), toMs(ctx.now()), kept);
+      const id = jobId(d.run);
+      if (!(yield* Effect.promise(() => queue.getJob(id))))
+        return yield* new MigrationFailed({
+          step: 'nudges-to-jobs',
+          why: `the resume job for ${d.run} was not kept`,
+        });
+      carried += 1;
+    }
+    yield* backup(ctx, 'nudges-to-jobs', path);
+    yield* rm(path);
+    return carried;
+  });
 
 // The tools the companion screen had before the MCP server, as the MCP tools that make the same change.
 const LEGACY_TOOLS: Record<string, string> = {
@@ -114,88 +124,110 @@ export function companionsFromPersonas(ctx: Ctx): number {
 // The Docket tools the owner chose for the agent's own chats (docket.json's mcp_tools) as settings.json's
 // docket_tools, unless settings.json has them already; whether it changed settings.json. Python read a list with an
 // unknown tool as every tool, which is also what no docket_tools means.
-export function ownTools(ctx: Ctx): boolean {
-  const old = readJsonLoose(ctx.paths.oldDocketSettings);
-  const chosen = isRecord(old) ? old['mcp_tools'] : undefined;
-  const known = (t: unknown) => TOOLS.some((k) => k === t);
-  if (!Array.isArray(chosen) || !chosen.every(known) || 'docket_tools' in readSettings(ctx.paths.settings))
-    return false;
-  if (existsSync(ctx.paths.settings)) backup(ctx, 'own-docket-tools', ctx.paths.settings);
-  const kept = TOOLS.filter((t) => chosen.includes(t));
-  writeSetting(ctx.paths.settings, 'docket_tools', kept);
-  return true;
-}
+export const ownTools = (ctx: Ctx): Effect.Effect<boolean, FsError> =>
+  Effect.gen(function* choosing() {
+    const old = readJsonLoose(ctx.paths.oldDocketSettings);
+    const chosen = isRecord(old) ? old['mcp_tools'] : undefined;
+    const known = (t: unknown) => TOOLS.some((k) => k === t);
+    if (!Array.isArray(chosen) || !chosen.every(known) || 'docket_tools' in readSettings(ctx.paths.settings))
+      return false;
+    if (existsSync(ctx.paths.settings)) yield* backup(ctx, 'own-docket-tools', ctx.paths.settings);
+    const kept = TOOLS.filter((t) => chosen.includes(t));
+    writeSetting(ctx.paths.settings, 'docket_tools', kept);
+    return true;
+  });
 
 // Which companion each T3 chat speaks for, from the Python docket.db into runs.db, so a companion's chats keep its
 // tools and role; number of chats.
-export function grantsFromDocket(ctx: Ctx, db: Db): number {
-  const rows = oldGrants(ctx.paths.oldDocketDb);
-  for (const g of rows) {
-    const chat = { threadId: g.thread, purpose: 'bridge' as const, personaId: g.companion, createdMs: toMs(g.at) };
-    db.insert(chats).values(chat).onConflictDoNothing().run();
-  }
-  return rows.length;
-}
+export const grantsFromDocket = (ctx: Ctx, db: Db): Effect.Effect<number, SqliteError> =>
+  Effect.gen(function* granting() {
+    const rows = yield* oldGrants(ctx.paths.oldDocketDb);
+    yield* Effect.try({
+      try: () => {
+        for (const g of rows) {
+          const chat = {
+            threadId: g.thread,
+            purpose: 'bridge' as const,
+            personaId: g.companion,
+            createdMs: toMs(g.at),
+          };
+          db.insert(chats).values(chat).onConflictDoNothing().run();
+        }
+      },
+      catch: (cause) => new SqliteError({ op: 'carry grants', path: ctx.paths.runsDb, cause }),
+    });
+    return rows.length;
+  });
 
-export async function migrate(ctx: Ctx, agentQueue: Queue, waits: WaitsShape, db: Db): Promise<void> {
-  const did = record(ctx);
-  if (!did['nudges-to-jobs']) {
-    const carried = await nudgesToJobs(ctx, agentQueue, waits);
-    done(ctx, 'nudges-to-jobs');
-    if (carried) ctx.log.info(`migrate: ${carried} chats still to be nudged are resume jobs now`);
-  }
-  if (!did['companions-from-personas']) {
-    const made = companionsFromPersonas(ctx);
-    done(ctx, 'companions-from-personas');
-    if (made) ctx.log.info(`migrate: ${made} companions from docket-personas.json`);
-  }
-  if (!did['own-docket-tools']) {
-    if (ownTools(ctx)) ctx.log.info("migrate: the agent's own chats keep their Docket tools");
-    done(ctx, 'own-docket-tools');
-  }
-  if (!did['grants']) {
-    const carried = grantsFromDocket(ctx, db);
-    done(ctx, 'grants');
-    if (carried) ctx.log.info(`migrate: ${carried} companion chats keep their companion`);
-  }
-  for (const name of botRecords(ctx, did))
-    ctx.log.info(`migrate: companion bot ${name} has its record, @${name} on Docket`);
-  if (!did['bridged-threads']) {
-    const carried = bridgedFromHost(ctx, db);
-    done(ctx, 'bridged-threads');
-    rmSync(ctx.paths.bridgedSeed, { force: true });
-    if (carried) ctx.log.info(`migrate: ${carried} chats companion bots started stay theirs on the bridge`);
-  }
-}
+export const migrate = (ctx: Ctx, agentQueue: Queue, waits: WaitsShape, db: Db): Effect.Effect<void, unknown> =>
+  Effect.gen(function* migrating() {
+    const did = record(ctx);
+    if (!did['nudges-to-jobs']) {
+      const carried = yield* nudgesToJobs(ctx, agentQueue, waits);
+      done(ctx, 'nudges-to-jobs');
+      if (carried) ctx.log.info(`migrate: ${carried} chats still to be nudged are resume jobs now`);
+    }
+    if (!did['companions-from-personas']) {
+      const made = companionsFromPersonas(ctx);
+      done(ctx, 'companions-from-personas');
+      if (made) ctx.log.info(`migrate: ${made} companions from docket-personas.json`);
+    }
+    if (!did['own-docket-tools']) {
+      if (yield* ownTools(ctx)) ctx.log.info("migrate: the agent's own chats keep their Docket tools");
+      done(ctx, 'own-docket-tools');
+    }
+    if (!did['grants']) {
+      const carried = yield* grantsFromDocket(ctx, db);
+      done(ctx, 'grants');
+      if (carried) ctx.log.info(`migrate: ${carried} companion chats keep their companion`);
+    }
+    for (const name of botRecords(ctx, did))
+      ctx.log.info(`migrate: companion bot ${name} has its record, @${name} on Docket`);
+    if (!did['bridged-threads']) {
+      const carried = yield* bridgedFromHost(ctx, db);
+      done(ctx, 'bridged-threads');
+      yield* rm(ctx.paths.bridgedSeed, { force: true });
+      if (carried) ctx.log.info(`migrate: ${carried} chats companion bots started stay theirs on the bridge`);
+    }
+  });
 
 // The host's list of the chats each companion bot started (agentctl reads them from the bot's own companion.db).
 const BridgedSeed = z.record(z.string(), z.array(z.string().min(1).max(200)));
 
 // The chats each companion bot started through the bridge before runs.db kept them, so the bot goes on sending to
 // them; one Docket granted to another companion's record stays out. Number of chats.
-export function bridgedFromHost(ctx: Ctx, db: Db): number {
-  const seed = BridgedSeed.safeParse(readJsonLoose(ctx.paths.bridgedSeed));
-  if (!seed.success) return 0;
-  let carried = 0;
-  db.transaction((tx) => {
-    for (const [name, threads] of Object.entries(seed.data)) {
-      if (!companions.CONTAINER.test(name)) continue;
-      const record = companions.ofContainer(ctx, name)?.id;
-      for (const thread of threads) {
-        const kept = tx.select().from(chats).where(eq(chats.threadId, thread)).get();
-        if (kept?.companionId || (kept?.personaId && kept.personaId !== record)) continue;
-        if (kept) {
-          tx.update(chats).set({ companionId: name }).where(eq(chats.threadId, thread)).run();
-        } else {
-          const row = { threadId: thread, purpose: 'bridge' as const, companionId: name, createdMs: toMs(ctx.now()) };
-          tx.insert(chats).values(row).run();
+export const bridgedFromHost = (ctx: Ctx, db: Db): Effect.Effect<number, SqliteError> =>
+  Effect.try({
+    try: () => {
+      const seed = BridgedSeed.safeParse(readJsonLoose(ctx.paths.bridgedSeed));
+      if (!seed.success) return 0;
+      let carried = 0;
+      db.transaction((tx) => {
+        for (const [name, threads] of Object.entries(seed.data)) {
+          if (!companions.CONTAINER.test(name)) continue;
+          const record = companions.ofContainer(ctx, name)?.id;
+          for (const thread of threads) {
+            const kept = tx.select().from(chats).where(eq(chats.threadId, thread)).get();
+            if (kept?.companionId || (kept?.personaId && kept.personaId !== record)) continue;
+            if (kept) {
+              tx.update(chats).set({ companionId: name }).where(eq(chats.threadId, thread)).run();
+            } else {
+              const row = {
+                threadId: thread,
+                purpose: 'bridge' as const,
+                companionId: name,
+                createdMs: toMs(ctx.now()),
+              };
+              tx.insert(chats).values(row).run();
+            }
+            carried += 1;
+          }
         }
-        carried += 1;
-      }
-    }
+      });
+      return carried;
+    },
+    catch: (cause) => new SqliteError({ op: 'carry bridged threads', path: ctx.paths.runsDb, cause }),
   });
-  return carried;
-}
 
 // The display names of the agent's companion bots, from the host's list (the bot's name when it gives none).
 function botNames(ctx: Ctx): Record<string, string> {

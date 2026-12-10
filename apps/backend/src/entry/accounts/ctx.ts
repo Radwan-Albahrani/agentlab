@@ -8,7 +8,7 @@ import { Context } from 'effect';
 import type { Logger } from '@agentlab/platform/log';
 import type { Logins } from '@/features/sign-ins/index.ts';
 import type { AgentEnv, Paths } from './env.ts';
-import type { Shell } from '@/core/shell.ts';
+import type { ShellRunner } from '@/core/shell.ts';
 
 // This agent's T3 as the Accounts app reaches it. The accounts entry makes it (entry/accounts/t3.ts) and is the one
 // place @agentlab/t3 is imported, so a feature the hub, the gate or the companion also loads never imports it. Each
@@ -27,7 +27,7 @@ export interface T3Access {
 export interface Ctx {
   env: AgentEnv;
   paths: Paths;
-  sh: Shell;
+  sh: ShellRunner;
   logins: Logins;
   log: Logger;
   t3: T3Access;

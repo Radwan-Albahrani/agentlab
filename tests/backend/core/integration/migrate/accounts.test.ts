@@ -4,16 +4,29 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import { dirname, join } from 'node:path';
 import type { Queue } from 'bullmq';
 import { connection, obliterateAll, queueOf } from '@agentlab/platform/queue';
+import { Effect } from 'effect';
 import * as companions from '#backend/src/features/companions/utils/records.ts';
 import { owns, useCompanions } from '#backend/src/features/chats/index.ts';
 import { chats, waits } from '#tests/support/accounts/tables.ts';
 import { featuresOf } from '#backend/src/entry/accounts/layers.ts';
-import * as migrate from '#backend/src/core/migrate/accounts.ts';
+import * as steps from '#backend/src/core/migrate/accounts.ts';
 import { MIGRATIONS, openDatabase, type Db } from '#backend/src/core/database.ts';
 import { AGENT } from '#backend/src/core/queue.ts';
 import { dig, testCtx, type TestCtx } from '#tests/support/accounts/agent.ts';
 import { pythonDocketDb } from '#tests/support/accounts/python-fixtures.ts';
 
+// the steps as the tests run them: each Effect to its result
+const migrate = {
+  nudgesToJobs: (...args: Parameters<typeof steps.nudgesToJobs>) => Effect.runPromise(steps.nudgesToJobs(...args)),
+  migrate: (...args: Parameters<typeof steps.migrate>) => Effect.runPromise(steps.migrate(...args)),
+  ownTools: (...args: Parameters<typeof steps.ownTools>) => Effect.runSync(steps.ownTools(...args)),
+  grantsFromDocket: (...args: Parameters<typeof steps.grantsFromDocket>) =>
+    Effect.runSync(steps.grantsFromDocket(...args)),
+  bridgedFromHost: (...args: Parameters<typeof steps.bridgedFromHost>) =>
+    Effect.runSync(steps.bridgedFromHost(...args)),
+  companionsFromPersonas: steps.companionsFromPersonas,
+  botRecords: steps.botRecords,
+};
 const socket = process.env['AGENTLAB_TEST_QUEUE'];
 const NOW = 1_800_000_000;
 const closers: (() => Promise<void> | void)[] = [];
