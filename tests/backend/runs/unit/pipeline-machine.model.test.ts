@@ -81,21 +81,30 @@ const OPEN: Stage[] = [
 interface Reached {
   snapshot: PipelineSnapshot;
   path: string[];
+  // which of EVENTS it takes, and the stage each of those moves ends in: stepping them again in every test costs seconds
+  takes: boolean[];
+  moves: { e: PipelineEvent; to: Stage }[];
 }
 
 // Every snapshot reachable within `depth` events, once each (by what is saved of it), with a path that reaches it.
 function reachable(settings: PipelineSettings, depth: number): Reached[] {
   const seen = new Map<string, Reached>();
-  let frontier: Reached[] = [{ snapshot: begin(settings), path: [] }];
+  const start = begin(settings);
+  let frontier: Pick<Reached, 'snapshot' | 'path'>[] = [{ snapshot: start, path: [] }];
   for (let d = 0; d <= depth && frontier.length; d += 1) {
-    const next: Reached[] = [];
+    const next: Pick<Reached, 'snapshot' | 'path'>[] = [];
     for (const r of frontier) {
       const key = JSON.stringify(save(r.snapshot));
       if (seen.has(key)) continue;
-      seen.set(key, r);
-      for (const e of EVENTS) {
-        if (r.snapshot.can(e)) next.push({ snapshot: step(r.snapshot, e)[0], path: [...r.path, e.type] });
-      }
+      const takes = EVENTS.map((e) => r.snapshot.can(e));
+      const moves: Reached['moves'] = [];
+      EVENTS.forEach((e, i) => {
+        if (!takes[i]) return;
+        const after = step(r.snapshot, e)[0];
+        moves.push({ e, to: stageOf(after) });
+        next.push({ snapshot: after, path: [...r.path, e.type] });
+      });
+      seen.set(key, { ...r, takes, moves });
     }
     frontier = next;
   }
@@ -115,14 +124,15 @@ describe.each([
   });
 
   test('every move is one the stages allow', () => {
+    // the forbidden moves are collected and checked once: an expect per move would be most of this test's time
+    const forbidden: { path: string[]; e: string; ok: boolean }[] = [];
     for (const r of all) {
-      for (const e of EVENTS) {
-        if (!r.snapshot.can(e)) continue;
-        const [from, to] = [stageOf(r.snapshot), stageOf(step(r.snapshot, e)[0])];
-        if (from !== to)
-          expect({ path: r.path, e: e.type, ok: canMove(from, to) }).toEqual({ path: r.path, e: e.type, ok: true });
+      const from = stageOf(r.snapshot);
+      for (const { e, to } of r.moves) {
+        if (from !== to && !canMove(from, to)) forbidden.push({ path: r.path, e: e.type, ok: false });
       }
     }
+    expect(forbidden).toEqual([]);
   });
 
   test('an open run takes Stop and a failure from wherever it is, stuck or not', () => {
@@ -204,7 +214,7 @@ describe.each([
         askOf(r.snapshot),
         r.snapshot.context,
       ]);
-      expect(EVENTS.map((e) => back.can(e))).toEqual(EVENTS.map((e) => r.snapshot.can(e)));
+      expect(EVENTS.map((e) => back.can(e))).toEqual(r.takes);
     }
   });
 });
