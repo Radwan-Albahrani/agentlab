@@ -413,8 +413,7 @@ test('a question starts on the standard model and is answered there', async () =
   expect(begun).toHaveLength(1);
   const [prompt, tier] = begun[0] ?? ['', ''];
   expect(tier).toBe('leafy'); // the owner's tier for tasks, which Accounts resolves
-  expect(asked[0]).toContain('how many CI runs failed this week?');
-  expect(asked[0]).toContain('Reply with one word: standard or deep.');
+  expect(asked).toEqual([]); // the quick model never decides to climb
   expect(prompt).toContain('## You are on the standard model');
   expect(prompt).toContain('"type": "escalate"');
   const t = onlyTask();
@@ -438,18 +437,19 @@ for (const verdict of [
   });
 }
 
-test('a deep ask starts on the default model with no hand-on', async () => {
+test('a big ask still starts on the standard model: nothing sizes it, and only that model can hand it on', async () => {
   t3Quiet();
-  sizedAs('deep');
+  const asked = sizedAs('deep');
   const begun = starts();
   await tasks.start('D_OWNER', '72.1', '72.1', 'fix the flaky login test across the auth modules and open a PR');
   expect(begun).toHaveLength(1);
   const [prompt, tier] = begun[0] ?? ['', ''];
-  expect(tier).toBe('default');
-  expect(prompt).not.toContain('escalate');
+  expect(asked).toEqual([]);
+  expect(tier).toBe('leafy');
+  expect(prompt).toContain('"type": "escalate"');
   // the owner writing in T3 keeps the answer there unless the agent sends it
   expect(prompt).toContain('writes to you in T3 during this task, your final message from then on stays in T3');
-  expect(onlyTask().model).toBe('default');
+  expect(onlyTask().model).toBe('standard');
 });
 
 test('a task too big for the standard model moves once to the default model in the same chat', async () => {

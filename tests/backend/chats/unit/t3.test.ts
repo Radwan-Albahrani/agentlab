@@ -341,7 +341,7 @@ describe("a watch's check chats as T3 shows them", () => {
       );
       writeFileSync(join(ctx.paths.t3Home, 'userdata', 'model-manifest.json'), JSON.stringify(manifestFile(CLAUDE)));
       const models = async () => Object.values((await t3(ctx.t3.client().tiers))?.tiers ?? {}).map((c) => c.model);
-      expect(await models()).toEqual(['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-fable-5-2']);
+      expect(await models()).toEqual(['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5']);
       // the owner pins the quick tier: the tiers follow their settings file with no restart
       mkdirSync(dirname(ctx.paths.modelSettings), { recursive: true });
       writeFileSync(

@@ -34,8 +34,6 @@ export async function start(
 ): Promise<void> {
   const fresh = !elsewhere && threadTs === triggerTs;
   await chat.react(channel, triggerTs, 'eyes');
-  // the quick model's verdict comes while the thread is read (it takes about 2 s)
-  const sized = t3.triage(prompts.standardOrDeep(text));
   const folder = `${channel}-${threadTs.replaceAll('.', '')}`;
   const dm = chat.isDm(channel);
   const read = elsewhere ? elsewhere[1] : await chat.threadMessages(channel, threadTs, triggerTs);
@@ -96,8 +94,9 @@ export async function start(
     autoSettle: chat.featureOn(chat.keyOf(channel), 'auto_settle'),
   });
   prompt += instructionsFor(channel, notices.about(channel, 'task', guest, whereTo.project, ask));
-  const tier = await tierOf(sized);
-  if (tier === 'standard') prompt += prompts.standardStart(prompts.outbox(folder));
+  // every task starts on the standard model; only it can hand the chat on (escalate), with a reason
+  const tier = 'standard';
+  prompt += prompts.standardStart(prompts.outbox(folder));
   const status = await postLine(channel, threadTs, THINKING);
   if (elsewhere) via ||= `in ${elsewhere[0]}`;
   const how = audit(guest || owner, via || chat.via(channel), approved ? owner : null);
@@ -138,26 +137,6 @@ export async function start(
     },
     { jobId: turnId(k, triggerTs) },
   );
-}
-
-export const TRIAGE_WAIT = 8; // seconds the quick model gets to size an ask; no verdict by then: the standard model
-
-// The quick model said the ask is deep: its chat starts on the default model. Anything else, failed or slow: standard.
-export async function tierOf(sized: ReturnType<typeof t3.triage>): Promise<'standard' | 'default'> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const slow = new Promise<null>((resolve) => {
-    timer = setTimeout(() => {
-      resolve(null);
-    }, TRIAGE_WAIT * 1000);
-  });
-  const res = await Promise.race([sized.catch(() => null), slow]);
-  clearTimeout(timer);
-  if (!res) {
-    log.info('sizing the ask took too long: the standard model');
-    return 'standard';
-  }
-  const word = res.ok ? res.text.trim().toLowerCase() : '';
-  return word.split(/\s+/)[0] === 'deep' ? 'default' : 'standard';
 }
 
 // The standard model hands the task on (outbox "escalate"): the same chat goes on with the default model, its next

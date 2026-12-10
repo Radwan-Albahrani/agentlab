@@ -3,16 +3,16 @@ import type { Chosen, ModelSettings, ModelsView, Resolved, Tier } from '@agentla
 
 const LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const scale = (def: string) => ({ option: 'effort', levels: LEVELS, default: def });
-const MODELS = [
-  { model: 'claude-fable-5-2', effort: scale('medium') },
-  { model: 'claude-opus-5-5', effort: scale('medium') },
-  { model: 'claude-sonnet-5-5', effort: scale('high') },
-  { model: 'claude-haiku-5-5', effort: scale('medium') },
+const MODELS: Resolved['models'] = [
+  { model: 'claude-fable-5-2', effort: scale('medium'), role: 'top', family: 'fable' },
+  { model: 'claude-opus-5-5', effort: scale('medium'), role: 'deep', family: 'opus' },
+  { model: 'claude-sonnet-5-5', effort: scale('high'), role: 'standard', family: 'sonnet' },
+  { model: 'claude-haiku-5-5', effort: scale('medium'), role: 'quick', family: 'haiku' },
 ];
 const AUTO: Record<Tier, string> = {
   quick: 'claude-haiku-5-5',
   standard: 'claude-sonnet-5-5',
-  deep: 'claude-fable-5-2',
+  deep: 'claude-opus-5-5',
 };
 const INSTANCE = 'claudeAgent';
 
@@ -34,6 +34,7 @@ export function modelsView(settings: ModelSettings): ModelsView {
     default: chosen('claude-opus-5-5', null),
     tiers: { quick: tier('quick'), standard: tier('standard'), deep: tier('deep') },
     auto: { quick: !pins.quick, standard: !pins.standard, deep: !pins.deep },
+    top: chosen('claude-fable-5-2', null),
     models: MODELS,
   };
   return { tiers, settings };

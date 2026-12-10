@@ -139,19 +139,6 @@ export function task(t: TaskPrompt): string {
   );
 }
 
-// For the quick model: does this ask need the agent's big model?
-export function standardOrDeep(ask: string): string {
-  return (
-    'An AI assistant with tools (code, GitHub, issue tracker, browser, work apps) got this message. Classify it:\n' +
-    '- standard: small talk, a question, lookups and gathering information (CI results, stats, metrics), summaries,' +
-    ' research, drafting or sending messages, or a simple change to one file\n' +
-    '- deep: real code changes across several files, reviewing a pull request, hard debugging, architecture, or' +
-    ' anything risky\n' +
-    'When unsure, say standard. Reply with one word: standard or deep.\n\n' +
-    `Message:\n${ask.slice(0, 4000)}`
-  );
-}
-
 // The task prompt's part for a chat started on the standard model.
 export function standardStart(box: string): string {
   return (

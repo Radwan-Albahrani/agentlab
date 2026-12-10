@@ -2,7 +2,7 @@
 // chat started in T3 with its task.
 import { join } from 'node:path';
 import { writeFileAtomic, writeJsonAtomic } from '@agentlab/platform/files';
-import { NO_MODELS } from '@agentlab/platform/review/brief';
+import { modelsOf } from '@agentlab/platform/review/brief';
 import * as triage from '@agentlab/platform/review/triage';
 import { chat } from '@/features/channels/index.ts';
 import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
@@ -106,7 +106,7 @@ export async function openChat(item: Queued, e: ReviewEntry, requestId: string):
     project: inProject ? whereTo.project : '',
     rereview,
     plan,
-    models: (await t3.models())?.tiers?.tiers ?? NO_MODELS,
+    models: modelsOf((await t3.models())?.tiers ?? undefined),
   });
   const prId = `${f.repo}#${f.number}`;
   const title = `Review ${short(prId)}: ${f.title}`.slice(0, 90);

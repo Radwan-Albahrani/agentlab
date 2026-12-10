@@ -196,6 +196,9 @@ describe('pull requests', () => {
     expect(planLine({ ...plan, sized: 'standard', advised: 2 })).toBe(
       'Standard sized it · Standard lead · Deep advised 2×',
     );
+    expect(planLine({ ...plan, escalations: ['lane b asked Deep: a lock order it cannot trace'] })).toBe(
+      'Quick sized it · Standard lead · lane b asked Deep: a lock order it cannot trace',
+    );
     expect(planLine({ ...plan, sized: 'deep', reviewer: 'deep' })).toBe('Deep sized it · Deep lead');
     expect(planLine({ ...plan, sized: 'fixed', reviewer: 'deep' })).toBe('Fixed tier · Deep lead');
     expect(planLine({ ...plan, sized: 'none', reviewer: 'deep' })).toBe('Sizing failed · Deep lead');

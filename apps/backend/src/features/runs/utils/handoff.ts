@@ -2,6 +2,7 @@
 // for the owner, the thing asked for, or not that (missing; partial: a work hand-over that leaves plan steps neither
 // done nor moved to a new issue with a why). The completion guard: a run's work is taken only when it covers its
 // plan, so a half-done PR is sent back with what it left, never sent to review.
+import { escalationsOf, type Escalation } from '@agentlab/platform/review/triage';
 import { z } from 'zod';
 
 const PR = /^([\w.-]+\/[\w.-]+)#(\d+)$/;
@@ -62,6 +63,7 @@ const ReviewFile = z.object({
   summary: z.string().max(4000).catch(''),
   findings: z.array(z.unknown()).catch([]),
   advised: z.number().catch(0),
+  escalations: z.unknown().catch([]),
 });
 export type Finding = z.infer<typeof Finding>;
 
@@ -136,6 +138,7 @@ export interface Review {
   summary: string;
   findings: Finding[];
   advised: number;
+  escalations: Escalation[]; // every climb to the deep tier or the top model, with who asked and why
 }
 
 export function readReview(got: Record<string, unknown>): Handed<Review> {
@@ -145,7 +148,13 @@ export function readReview(got: Record<string, unknown>): Handed<Review> {
     const one = Finding.safeParse(f);
     return one.success ? [one.data] : [];
   });
-  return { outcome: 'complete', ...read.data, findings, advised: Math.trunc(read.data.advised) };
+  return {
+    outcome: 'complete',
+    ...read.data,
+    findings,
+    advised: Math.trunc(read.data.advised),
+    escalations: escalationsOf(read.data.escalations),
+  };
 }
 
 // The steps of the plan this run covers: part 1's when it splits, else every step.

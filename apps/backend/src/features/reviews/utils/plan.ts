@@ -130,7 +130,8 @@ ${steps(plan, models, box, 'the PR head')}
 Write ${box}/review.json LAST (there is no qa.md here: what QA found goes in the findings, lane "qa", and the summary):
 {"verdict": "approve" | "changes", "summary": "<one or two sentences>",
  "findings": [{"title": "...", "path": "<file>", "line": <PR-side line>, "body": "..."}],
- "advised": <the number of questions you put to the deep-tier advisor, 0 for none>}
+ "advised": <the number of questions you put to the deep-tier advisor, 0 for none>,
+ "escalations": [{"to": "deep" | "top", "by": "<the lane or child that asked>", "reason": "<why>"}, ...; empty when nothing climbed]}
 "changes" when any finding is blocking under the repository's rules, a documented contract or the PR's own scope;
 otherwise "approve" (non-blocking findings listed all the same). Approve only what you would merge. Then end your turn
 with one short line; that line is never the hand-over.`;

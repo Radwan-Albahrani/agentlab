@@ -52,7 +52,7 @@ export function lead(f: Facts, { owner, box, workdir, project, rereview, plan, m
       ? 'Do the work yourself in this chat, verify what you find, then hand the result'
       : 'Do the work through T3 child threads, verify what they find, then hand the result';
   const advised = plan
-    ? '\nAdd "advised": <the number of questions you put to the deep-tier advisor, 0 for none> to review.json.'
+    ? '\nAdd "advised": <the number of questions you put to the deep-tier advisor, 0 for none> and "escalations" (every climb: {"to": "deep" | "top", "by": "<the lane or child that asked>", "reason": "<why>"}, [] for none) to review.json.'
     : '';
   return `Review and QA pull request ${repo}#${n}: "${f.title}" by ${f.author}, for ${owner}. ${f.url}
 Head ${f.head} (${f.head_ref}) into ${f.base_ref} (${f.base}).${again}

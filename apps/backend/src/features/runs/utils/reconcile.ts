@@ -452,6 +452,9 @@ function handedOver(
     yield* reviewed(runId, run, review.verdict, review.summary, (f) => {
       read(f);
       if (f.reviewPlan && review.advised > 0) f.reviewPlan = { ...f.reviewPlan, advised: review.advised };
+      if (f.reviewPlan && review.escalations.length) {
+        f.reviewPlan = { ...f.reviewPlan, escalations: review.escalations };
+      }
       f.review = { summary: review.summary, findings: review.findings, url: '', head: '' };
     });
     yield* done;

@@ -13,7 +13,7 @@ import { RESTART_CUT_S } from '#packages/t3/src/ended.ts';
 import { fakeT3Mcp, type FakeMcp } from '#tests/support/t3/testing.ts';
 import { resetTiers } from '#packages/t3/src/tiers.ts';
 import { DEFAULT_SETTINGS } from '@agentlab/core/models';
-import { CLAUDE, CODEX, GEMINI, listing, manifestFile } from '#tests/support/t3-models.ts';
+import { CLAUDE, CODEX, GEMINI, listing, manifestFile, tiersOf } from '#tests/support/t3-models.ts';
 
 const root = mkdtempSync(join(tmpdir(), 't3-client-'));
 let n = 0;
@@ -174,9 +174,9 @@ describe('start', () => {
       const off = client({ ...config, mcp: many.url, modelSettings: () => ({ ...DEFAULT_SETTINGS, enabled: false }) });
       const got = await run(off.providers);
       expect(got.map((r) => [r.instance, r.driver, r.tiers.quick.model])).toEqual([
-        ['claudeAgent', 'claudeAgent', 'claude-haiku-5-5'],
-        ['codex', 'codex', 'gpt-daybreak-red-latest'],
-        ['antigravity', 'antigravity', 'gemini-3.8-flash-low'],
+        ['claudeAgent', 'claudeAgent', tiersOf(CLAUDE).tiers.quick.model],
+        ['codex', 'codex', tiersOf(CODEX).tiers.quick.model],
+        ['antigravity', 'antigravity', tiersOf(GEMINI).tiers.quick.model],
       ]);
       expect(got[0]?.tiers.quick.effort?.levels[0]).toBe('low');
     } finally {

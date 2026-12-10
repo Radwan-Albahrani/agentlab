@@ -14,13 +14,11 @@ What it does:
   starting with `btw` is answered on the side: the agent's quick tier (through the bridge's triage) reads a
   short digest of the chat (its latest steps, workers, PRs) and replies in two sentences at most. The chat is never
   messaged or interrupted.
-- **Standard first, the default model when needed.** Each new task is sized by the quick tier while the thread is read:
-  most asks (questions, lookups, gathering info, summaries, research, drafting, a one-file change), and an unsure or
-  slow verdict, start their chat on the owner's tier for Leafy's tasks (standard unless changed under Token efficiency
-  mode in the hub; with the mode off, the agent's default model); deep work (multi-file code, PR reviews, hard
-  debugging, architecture, anything risky) start on the agent's default model; a PR review is sized first (below). A
-  chat on the standard tier that finds the work bigger writes `{"type": "escalate"}` to its outbox: the same chat switches to the default model (`/api/t3/escalate`) and
-  carries on, once, with its whole conversation.
+- **Standard first, the default model when it asks.** Every new task starts its chat on the owner's tier for Leafy's
+  tasks (standard unless changed under Token efficiency mode in the hub; with the mode off, the agent's default model);
+  nothing sizes the ask up front, and a PR review is sized first (below). A chat on the standard tier that finds the work
+  bigger writes `{"type": "escalate", "why": "..."}` to its outbox: the same chat switches to the default model
+  (`/api/t3/escalate`) and carries on, once, with its whole conversation; the reason is in the run's log.
 - **Answered where it was asked.** Every message is answered in the thread it was written in: its side answer, the
   "queued" note, the thinking line and the turn's final message. Each turn records its `place` (`thread` or `case`);
   the one exception is a colleague's turn in a private case, whose final message is yours. The thinking line knows
@@ -71,16 +69,23 @@ What it does:
   hands its review to the companion (`review.json`), never posts on GitHub itself; a chat that ends without handing
   one over (not stopped, asking or failed) is reminded once, and fails only if it ends that way again. **Sized
   first** (on a ladder of model tiers, so a cheap model decides whenever it can; the owner can fix one tier for
-  reviews instead, under Token efficiency mode in the hub). A tier is a position among the models T3 reports for the
-  agent's provider, never a model name: deep is the strongest, quick the weakest (or T3's text-generation model) and
-  standard the one between, and the hub shows what each runs now. The quick tier (lowest effort) reads only the PR's
+  reviews instead, under Token efficiency mode in the hub). A tier is a position in the provider's regular model line
+  among the models T3 reports, never a model name in the picking code: deep is the line's strongest, quick the weakest
+  (or T3's text-generation model) and standard the one between, and the hub shows what each runs now and why. A model
+  above that line (a premium one with a limit of its own, such as Fable on Claude: `LINES` in `packages/t3/src/tiers.ts`,
+  the one table of what T3 does not say) is the top model, never a tier; a family the line does not name is never picked
+  up by itself, and a missing tier falls back down. Only the owner's pin puts a tier on the top model. The ladder is
+  hard to climb: quick sizes the work and never picks deep; standard does it and alone can ask for deep, with a reason;
+  only deep can ask the top model, for advice alone, in an extreme case, once per review, and a provider with no top
+  model declines the request. Every climb is recorded (who asked, why) and shown. The quick tier (lowest effort) reads only the PR's
   facts and answers its size (trivial, small, medium, large), a risk flag, a guard flag (a concrete signal: security,
   auth or permissions, payments or money, data migrations or data loss, concurrency or locking, crypto or secrets, or a
   very large change to core paths) with the reason in a few words, whether it is runnable and removes behaviour, and
   whether it is sure; the changed files can only raise that. When it is sure, that is the plan. When it is unsure, fails,
   is too slow or answers garbage, the standard tier (default effort) reads the diff (capped at 60 000 characters, 90 s;
-  over the cap it sizes from the facts) and sizes it again, and says whether the PR needs the deep tier. When the standard
-  tier fails too, every lane runs on the standard tier with no deep lane: sizing never runs on the deep tier. No review
+  over the cap it sizes from the facts) and sizes it again; it may return `escalate: {"reason": "..."}` to ask for the
+  deep tier on one lane. When the standard tier fails too, every lane runs on the standard tier with no deep lane:
+  sizing never runs on the deep tier. No review
   runs un-sized; an agent that reports no
   models gets the plain brief on its default model. From the sizing come the lead's tier and effort, the finding
   lanes (none for a trivial PR, which the lead reviews in one pass; no QA for docs-only; the traced lane only from
@@ -88,20 +93,20 @@ What it does:
   chat). Effort ceilings: the quick tier lowest, the standard tier default (lowest for trivial and small diffs, docs
   and tests), the deep tier default; highest exists only as the second step of an advisor consult, for a confirmed
   serious finding default could not settle. The standard tier leads, runs the lanes and the verify, and the quick tier
-  the context and the rules lane (the context of a large PR: standard). The deep tier is an advisor: when the lead or a
-  lane meets a candidate it cannot judge, or one hard call, the lead asks one fresh deep-tier child (default effort)
-  one narrow question with just the hunks it turns on, through `delegate_task` with the exact model and options its
-  brief names. The deep tier is the exception, not the default: the lead, every lane and the verify run on the standard
-  tier (the quick tier where it is today) unless the PR has a concrete signal. A PR the path rules (auth, security,
-  secrets, crypto, migrations, SQL, env files) or either model's guard call mark, or that the standard tier says needs
-  the deep tier, gets exactly one deep lane, b (the traced correctness lane); the lead and the verify stay standard,
-  except a candidate that lane reports as severe, which the lead has verified by a deep-tier child. A trivial PR stays
-  one pass on the standard tier with the advisor. The plan says why ("deep: touches auth" on the review card, in the
-  log and in the GitHub review's "Models" line). The owner can still force a tier for every review under Token
-  efficiency mode in the hub (every pick on it; forcing deep puts everything on the deep tier). The plan is kept on the
-  review (the hub shows "Standard sized it · Standard lead · Deep advised 2×") and the GitHub review ends with a "Models"
-  line, for example "Quick sized it · Standard lead · lead default · Quick/lowest context · lanes Standard/default a d,
-  Deep/default b (deep: touches auth), Quick/lowest c · Standard/default verify". Reviews asked
+  the context and the rules lane (the context of a large PR: standard). The deep tier is the exception, never the
+  default: the lead, every lane and the verify run on the standard tier (the quick tier where it is today), however
+  risky the PR (the path rules and either model's guard call mark it guarded, which only shows). Two things put work on
+  the deep tier, both a request from the standard tier with a reason: a lane that is out of its depth says so in its
+  report (`escalate`) and the lead runs that one lane again on deep, or the lead asks one fresh deep-tier child one
+  narrow question about a candidate it cannot judge, with just the hunks it turns on, through `delegate_task` with the
+  exact model and options its brief names; at sizing, the standard tier's own `escalate` starts one lane, b (the
+  traced correctness lane), on deep. A trivial PR stays one pass on the standard tier. The lead records every climb in
+  `escalations` of `review.json` ("lane b asked Deep: ...", "deep lane b asked the top model: ..."), on the review
+  card, in the log and in the GitHub review's "Models" line. The owner can still force a tier for every review under
+  Token efficiency mode in the hub (every pick on it; forcing deep puts everything on the deep tier). The plan is kept on
+  the review (the hub shows "Standard sized it · Standard lead · Deep advised 2×") and the GitHub review ends with a
+  "Models" line, for example "Quick sized it · Standard lead · lead default · Quick/lowest context · lanes
+  Standard/default a b d, Quick/lowest c · Standard/default verify". Reviews asked
   for while others are still going form a batch with one Slack card (in your DM for the hub, in the asking thread for
   Slack), edited as each PR moves from queued to reviewing to its outcome; each finished PR is a reply in the card's
   thread, and the batch ends with one "All N reviews done" message. A review's questions come in that thread too:

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_SETTINGS, type Chosen, type ModelSettings } from '@agentlab/core/models';
+import { DEFAULT_SETTINGS, type Chosen, type ModelSettings, type Resolved } from '@agentlab/core/models';
 import { placeOf } from '@/shared/utils/places';
-import { effortOptions, pinned, runLine } from '@/features/models/utils/tiers';
+import { effortOptions, pinned, runLine, tierWhy, topNote } from '@/features/models/utils/tiers';
 
 const scale = { option: 'effort', levels: ['low', 'medium', 'high'], default: 'medium' };
 const chosen = (over: Partial<Chosen> = {}): Chosen => ({ model: 'm-1', effort: scale, level: null, ...over });
@@ -15,8 +15,8 @@ describe('what a tier runs', () => {
 
   it('lists a model’s own effort levels after its default', () => {
     const models = [
-      { model: 'm-1', effort: scale },
-      { model: 'm-2', effort: null },
+      { model: 'm-1', effort: scale, role: null, family: '' },
+      { model: 'm-2', effort: null, role: null, family: '' },
     ];
     expect(effortOptions(models, 'm-1')).toEqual([
       { value: '', label: 'Default (medium)' },
@@ -25,6 +25,61 @@ describe('what a tier runs', () => {
       { value: 'high', label: 'High' },
     ]);
     expect(effortOptions(models, 'm-2')).toEqual([{ value: '', label: 'Default' }]);
+  });
+});
+
+describe('why a tier runs what it does', () => {
+  const entry = (model: string, role: Resolved['models'][number]['role'], family: string) => ({
+    model,
+    effort: null,
+    role,
+    family,
+  });
+  const tiers = (over: Partial<Resolved> = {}): Resolved => ({
+    instance: 'p',
+    driver: 'p',
+    default: null,
+    tiers: {
+      quick: chosen({ model: 'p-small-1' }),
+      standard: chosen({ model: 'p-mid-1' }),
+      deep: chosen({ model: 'p-big-1' }),
+    },
+    auto: { quick: true, standard: true, deep: true },
+    top: chosen({ model: 'p-peak-1' }),
+    models: [
+      entry('p-peak-1', 'top', 'peak'),
+      entry('p-big-1', 'deep', 'big'),
+      entry('p-mid-1', 'standard', 'mid'),
+      entry('p-small-1', 'quick', 'small'),
+      entry('p-new-1', null, ''),
+    ],
+    ...over,
+  });
+
+  it('names the family a tier runs and the tier it is for', () => {
+    expect(tierWhy(tiers(), 'deep')).toBe('Big: the deep tier');
+    expect(tierWhy(tiers(), 'quick')).toBe('Small: the quick tier');
+  });
+
+  it('says a pick is yours, whatever model it is, and names a model by its id when no family names it', () => {
+    const picked = tiers({ auto: { quick: true, standard: true, deep: false } });
+    picked.tiers.deep = chosen({ model: 'p-peak-1' });
+    expect(tierWhy(picked, 'deep')).toBe('Peak: picked by you');
+    picked.tiers.deep = chosen({ model: 'p-new-1' });
+    expect(tierWhy(picked, 'deep')).toBe('p-new-1: picked by you');
+  });
+
+  it('says when a tier stands in for a family the provider does not report', () => {
+    const fallback = tiers();
+    fallback.tiers.deep = chosen({ model: 'p-mid-1' });
+    expect(tierWhy(fallback, 'deep')).toBe('Mid: stands in, no deep model reported');
+  });
+
+  it('a provider with no line says what a tier is by its position, and the top note names the model it is given', () => {
+    const plain = tiers({ models: [entry('p-big-1', null, '')], top: null });
+    expect(tierWhy(plain, 'deep')).toBe('p-big-1: the deep tier');
+    expect(topNote('Peak')).toContain('Peak is not a tier and has its own usage limit');
+    expect(topNote('Peak')).toContain('Only the deep tier can ask it, for advice');
   });
 });
 

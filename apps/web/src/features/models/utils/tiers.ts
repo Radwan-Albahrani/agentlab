@@ -22,6 +22,25 @@ const levelOf = (c: Chosen) => (c.effort ? (c.level ?? c.effort.default) : '');
 /** "claude-sonnet-5-5 · high": what a tier runs; the level never wraps off its dot. */
 export const runLine = (c: Chosen) => (levelOf(c) ? `${c.model} ·\u00A0${levelOf(c)}` : c.model);
 
+/** What a model is called: its family ("Opus") when the provider's line names one, else its id. */
+export const nameOf = (models: Resolved['models'], model: string) => {
+  const family = models.find((m) => m.model === model)?.family;
+  return family ? capitalize(family) : model;
+};
+
+/** Why a tier runs what it does: "Opus: the deep tier", "Sonnet: stands in, no deep model reported", "Fable: picked by you". */
+export function tierWhy(tiers: Resolved, tier: Tier): string {
+  const { model } = tiers.tiers[tier];
+  const name = nameOf(tiers.models, model);
+  if (!tiers.auto[tier]) return `${name}: picked by you`;
+  const role = tiers.models.find((m) => m.model === model)?.role;
+  return role && role !== tier ? `${name}: stands in, no ${tier} model reported` : `${name}: the ${tier} tier`;
+}
+
+/** What the Models page says of the top model: not a tier, with a limit of its own. */
+export const topNote = (name: string) =>
+  `${name} is not a tier and has its own usage limit. Only the deep tier can ask it, for advice, in an extreme case; pin a tier to it to use it for everything.`;
+
 /** The efforts a model offers, as menu options; '' is the model's own default. */
 export function effortOptions(models: Resolved['models'], model: string) {
   const scale = models.find((m) => m.model === model)?.effort;
