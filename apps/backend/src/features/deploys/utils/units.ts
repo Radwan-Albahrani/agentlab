@@ -41,6 +41,36 @@ export function agentctlEnv(env: Record<string, string | undefined> = process.en
 // Every agentctl run sits in the agents' pool, capped: an update's install or a backup's archive never takes the host.
 export const AGENTCTL_LIMITS = ['Slice=agentlab.slice', 'MemoryHigh=3G', 'MemoryMax=4G', 'MemorySwapMax=0'];
 
+// The command that starts `agentctl <argv>` in its unit (with `props`, systemd properties), its output appended to `log`
+// and its exit code kept in `rc`.
+export function unitCommand(
+  unit: string,
+  log: string,
+  rc: string,
+  agentctl: string,
+  argv: readonly string[],
+  props: readonly string[],
+): string[] {
+  return [
+    'systemd-run',
+    '--unit',
+    unit,
+    '--collect',
+    ...agentctlEnv(),
+    '-p',
+    `StandardOutput=append:${log}`,
+    '-p',
+    `StandardError=append:${log}`,
+    ...[...AGENTCTL_LIMITS, ...props].flatMap((p) => ['-p', p]),
+    '/bin/sh',
+    '-c',
+    RUN_AND_KEEP_EXIT,
+    rc,
+    agentctl,
+    ...argv,
+  ];
+}
+
 // The exit code a run's file holds; anything that is not a whole number is a failure.
 export function exitCodeOf(text: string): number {
   const code = Number(text.trim());

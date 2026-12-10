@@ -12,17 +12,7 @@ import { unitActive } from '@/core/run.ts';
 import { now } from '@/core/watch-folder.ts';
 import { UnitLost, UnitNotStarted } from './errors.ts';
 import { command } from './utils/manage.ts';
-import {
-  agentctlEnv,
-  AGENTCTL_LIMITS,
-  exitCodeOf,
-  logPath,
-  LOST_AFTER_S,
-  RUN_AND_KEEP_EXIT,
-  unitName,
-  UnitRun,
-  type Ended,
-} from './utils/units.ts';
+import { exitCodeOf, logPath, LOST_AFTER_S, unitCommand, unitName, UnitRun, type Ended } from './utils/units.ts';
 
 // Why a run ended with no exit code: its unit never started or went away, or the job was let go (a ReleasedError, a
 // restart) or cancelled (a CancelledError).
@@ -79,24 +69,7 @@ export class DeploysApplierService extends Context.Service<DeploysApplierService
         const unit = unitName(id, job.attemptsMade + 1);
         yield* Effect.promise(() => host.run(['systemctl', 'reset-failed', unit]));
         const { code, out } = yield* Effect.promise(() =>
-          host.run([
-            'systemd-run',
-            '--unit',
-            unit,
-            '--collect',
-            ...agentctlEnv(),
-            '-p',
-            `StandardOutput=append:${log}`,
-            '-p',
-            `StandardError=append:${log}`,
-            ...[...AGENTCTL_LIMITS, ...props].flatMap((p) => ['-p', p]),
-            '/bin/sh',
-            '-c',
-            RUN_AND_KEEP_EXIT,
-            rc,
-            host.agentctl,
-            ...argv,
-          ]),
+          host.run(unitCommand(unit, log, rc, host.agentctl, argv, props)),
         );
         if (code !== 0) {
           yield* Effect.sync(() => {
