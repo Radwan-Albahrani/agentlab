@@ -527,8 +527,8 @@ scheduled checks then judge them, each a turn of the watch's read-only check cha
   a state.
 - **Its jobs are the agent's queue `watch`**, run by Accounts: explore, validate, release (a scheduler: every 10 min
   before the merge, 2 after it, 5 once released), check (a scheduler: every 15 min for the first 2 h after release,
-  hourly to 24 h, then every 6 h), wake, fix, merge, end, and a sign-in check ahead of each OAuth token's expiry. At most
-  5 watches run at once. The looks into claims run on their own queue `watch-look`, one at a time, so they never hold a
+  hourly to 24 h, then every 6 h), wake, fix, merge, end, and a sign-in check ahead of each OAuth token's expiry. There is no
+  cap on watches running at once. The looks into claims run on their own queue `watch-look`, one at a time, so they never hold a
   check, a release poll or a merge; a step never sends to the watch's chat while it runs (it waits a minute and tries
   again), and a watch's chat takes one wake or fix at a time (the second waits a minute and tries again; other watches
   are not held).

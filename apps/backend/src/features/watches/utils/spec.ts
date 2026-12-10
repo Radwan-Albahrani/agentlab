@@ -145,13 +145,10 @@ export type CheckOut = z.output<typeof CheckOut>;
 // A watch's name in a shared check: its repository and PR, which the answer's parts are told by.
 export const refOf = (w: { repo: string; number: number }) => `${w.repo}#${w.number}`;
 
-// The watches an agent runs at once, and so the most a check turn covers.
-export const MAX_ACTIVE_WATCHES = 5;
-
 // A shared check turn's answer (decision 22): one part for each watch the turn covered, the same shape as a lone
 // watch's answer, named by `watch`.
 export const BatchOut = z.object({
-  watches: z.array(CheckOut.extend({ watch: z.string().max(120) })).max(MAX_ACTIVE_WATCHES),
+  watches: z.array(CheckOut.extend({ watch: z.string().max(120) })),
 });
 export type BatchOut = z.output<typeof BatchOut>;
 

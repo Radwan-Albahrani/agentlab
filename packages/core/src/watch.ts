@@ -123,7 +123,7 @@ export const Started = z.object({
 
 // Several PRs started together: one plan sheet for all of them, one signed Allow over the connectors their checks read.
 export const StartManyInput = StartInput.omit({ pr: true }).extend({
-  prs: z.array(z.string().min(1).max(300)).min(2).max(20),
+  prs: z.array(z.string().min(1).max(300)).min(2),
 });
 
 export const StartedMany = z.object({

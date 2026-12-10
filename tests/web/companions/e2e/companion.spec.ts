@@ -393,6 +393,7 @@ test('pull requests: pick several with the box, shift and X, then watch them tog
     watched.push(route.request().postDataJSON());
     await route.fulfill({ json: { ok: true, message: 'Watching 3 pull requests to production.' } });
   });
+  await page.setViewportSize({ width: 1440, height: 900 });
   await withPulls(page, GITHUB, [pickable(1), pickable(2), pickable(3), pickable(4)]);
   await page.goto('/companions/scout/pulls');
   await settled(page);

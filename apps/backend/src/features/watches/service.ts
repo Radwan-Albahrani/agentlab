@@ -1,5 +1,5 @@
 // What the owner and their companions do with the watches: the list the hub shows, what waits on the owner, a watch started,
-// a button pressed, and the notices a companion posts. A refusal the engine makes (a bad PR, five watches going, a second
+// a button pressed, and the notices a companion posts. A refusal the engine makes (a bad PR, a second
 // press) comes out as the Error it threw, with its HTTP status (the controller answers it).
 import type { ActInput, GroupView, WatchView } from '@agentlab/core/watch';
 import { Context, Effect, Layer } from 'effect';

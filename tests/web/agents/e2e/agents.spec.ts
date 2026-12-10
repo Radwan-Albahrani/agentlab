@@ -668,6 +668,8 @@ test('PR watches: PRs watched together are one group card with one Allow, and on
     acted.push(route.request().postDataJSON());
     await route.fulfill({ json: { ok: true, message: '(test) not sent' } });
   });
+  // tall, so one screenshot holds the whole page
+  if (!isPhone(info)) await page.setViewportSize({ width: 1440, height: 2400 });
   await page.goto('/agents/admin#watches');
   await settled(page);
   // every PR watched at once, each with its own state, and the one check chat they share
@@ -686,6 +688,7 @@ test('PR watches: PRs watched together are one group card with one Allow, and on
     await still(plan);
     await plan.screenshot({ path: shotName(info, '/agents/admin#watches-batch-allow') });
     await together.screenshot({ path: shotName(info, '/agents/admin#watches-group-card') });
+    if (!isPhone(info)) await page.screenshot({ path: shotName(info, '/agents/admin#watches-together-1440') });
   }
   await plan.getByRole('button', { name: /^Allow all 2/ }).click();
   await expect.poll(() => acted.length).toBe(1);

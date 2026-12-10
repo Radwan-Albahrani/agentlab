@@ -3112,6 +3112,17 @@ describe('PRs watched together share one Allow and one check chat (decision 22)'
     return ids;
   }
 
+  test('there is no cap on watches: seven PRs start together, and an eighth starts on its own, none left out for count', async () => {
+    const numbers = [201, 202, 203, 204, 205, 206, 207];
+    const r = await together(numbers.map((n) => `${API}#${n}`));
+    expect(r.left).toEqual([]);
+    expect(r.started.map((s) => s.number)).toEqual(numbers);
+    rig.gh['pr view 208'] = prJson({ title: 'PR 208', url: `https://github.com/${API}/pull/208` });
+    const eighth = await engine.start(rig.d, { pr: `${API}#208`, by: 'the owner' });
+    expect(eighth.again).toBe(false);
+    expect(engine.asksOf(rig.d)).toBe(1);
+  });
+
   test('one batch start: PRs that can’t be read or followed are listed and left out, the rest go on under one Allow', async () => {
     // 125 has nothing to follow in production; 126 is unknown to GitHub, so it never starts
     const nothing = {

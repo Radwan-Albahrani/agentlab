@@ -9,6 +9,7 @@ import type { Ctx } from '../../../entry/accounts/ctx.ts';
 import * as engine from './engine.ts';
 
 export const WATCH = engine.WATCH;
+const STEP_SLOTS = 16; // the watch queue's concurrency: the jobs running at once, not a limit on watches
 export const LOOK = 'watch-look'; // the looks into claims, on their own lane
 
 const Id = z.object({ watchId: z.string().min(1) });
@@ -254,7 +255,7 @@ function watchWorker(d: engine.WatchDeps, connection: ConnectionOptions): Worker
       handle(signin, (data) => engine.signin(d, data)),
     ],
     connection,
-    // a watch runs one chat step at a time (exploring, triaging, fixing) besides its check, so checks always have 3
-    { concurrency: engine.MAX_ACTIVE + 3 },
+    // steps of the watches' own chats run side by side; one check at a time (they share a chat) always finds a slot
+    { concurrency: STEP_SLOTS },
   );
 }

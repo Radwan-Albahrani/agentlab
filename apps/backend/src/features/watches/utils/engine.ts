@@ -43,7 +43,6 @@ import {
   FixHandover,
   Handover,
   Investigation,
-  MAX_ACTIVE_WATCHES,
   MAX_ISSUES,
   partsOf,
   planSeen,
@@ -59,7 +58,6 @@ import { freshWatch, MAX_HOURS, watchOver, type WatchState } from '@/features/wa
 import { errorText } from '@agentlab/platform/utils/text';
 
 export const WATCH = 'watch';
-export const MAX_ACTIVE = MAX_ACTIVE_WATCHES;
 export const AGE_S = 7 * 86400; // never released in a week: expired
 // a chat past its cap is stopped
 export const CAPS = { exploreS: 15 * 60, checkS: 5 * 60, wakeS: 10 * 60, fixS: 45 * 60, reviewS: 20 * 60 };
@@ -179,7 +177,7 @@ export interface StartManyIn {
 }
 
 // Several PRs started together (decision 22): each is its own watch, explored on its own, and they share one plan sheet
-// and one Allow. A PR that can't start (closed, unreadable, past what an agent runs at once) is listed and left out; the
+// and one Allow. A PR that can't start (closed or unreadable) is listed and left out; the
 // rest go on. Its first watch tells the batch in chat, once.
 export async function startMany(d: WatchDeps, input: StartManyIn) {
   const batch = safeId(`batch-${Math.round(d.ctx.now()).toString(36)}-${crypto.randomUUID().slice(0, 6)}`);
@@ -219,8 +217,6 @@ async function startOne(d: WatchDeps, input: StartIn, batch: string, inBatch = f
     .allWatches(d, 200)
     .find((w) => w.repo === ref.repo && w.number === ref.number && !watchOver(w.state));
   if (going) return { id: going.id, ...ref, hours: going.context.hours, again: true };
-  if (store.allWatches(d, 200).filter((w) => !watchOver(w.state)).length >= MAX_ACTIVE)
-    throw refuse(409, `${MAX_ACTIVE} watches are already going: stop one first.`);
   const pr = await prInfo(d.gh, ref.repo, ref.number).catch((error: unknown) => {
     throw refuse(502, why(error));
   });
