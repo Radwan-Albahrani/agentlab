@@ -22,7 +22,8 @@ import type { Ctx } from '@/entry/accounts/ctx.ts';
 import { readJsonLoose } from '@agentlab/platform/files';
 import { fileText, folderNames, pathExists, removeTree, writeText } from '@/core/files.ts';
 import { codeIndex, codeIndexNightly } from './defs.ts';
-import { errorText } from '@agentlab/platform/utils/text';
+import { errorText, plural } from '@agentlab/platform/utils/text';
+import { short } from '@/core/utils/text.ts';
 
 export const DEBOUNCE_S = 600; // a repository is updated at most this often after chat turns
 export const NIGHTLY = '30 3 * * *';
@@ -334,8 +335,7 @@ export interface Status {
 function whyNot(entry: Entry): string {
   if (entry.oom !== undefined) return OUT_OF_MEMORY;
   const first = (entry.error ?? 'The build failed').split('\n')[0] ?? '';
-  const short = first.length > 160 ? `${first.slice(0, 159)}…` : first;
-  return `${short}; tries again once it changes`;
+  return `${short(first, 160)}; tries again once it changes`;
 }
 
 // What it knows about the agent's current projects (a removed project's entry is left out).
@@ -384,14 +384,13 @@ export async function health(ctx: Ctx, queue: Queue | undefined): Promise<CodeIn
   const states = await Promise.all(jobs.filter((j) => j.name === codeIndex.name).map((j) => j.getState()));
   const why = on(ctx) ? await paused(ctx) : '';
   const failed = all.filter(([, s]) => !s.ok).length;
-  const plural = failed === 1 ? 'project' : 'projects';
   // short enough for a phone after the agent's name; paths and details are on the Sign-ins rows
   const attention = !on(ctx)
     ? null
     : why
       ? { title: 'code index paused', detail: pausedLine(why) }
       : failed
-        ? { title: `${failed} ${plural} not indexed`, detail: 'Open Sign-ins to see which and why' }
+        ? { title: `${plural(failed, 'project')} not indexed`, detail: 'Open Sign-ins to see which and why' }
         : null;
   return {
     on: on(ctx),

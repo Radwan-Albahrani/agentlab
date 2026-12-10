@@ -7,6 +7,7 @@ import { COMPANION_NAME } from '@agentlab/core/names';
 import { person, type ClusterJson } from '@agentlab/platform/cluster';
 import { CHANNELS_UID } from '@agentlab/core/channels';
 import { SafeFolder } from '@agentlab/platform/files/safe';
+import { asTrimmedScalar as str } from '@agentlab/platform/utils/json';
 import {
   MAX_PER_TICK,
   MAX_REQUEST_BYTES,
@@ -270,7 +271,6 @@ async function takeFile(
 // <action>~companion~<name> form. Answered as the new form is, the answer in the old form, where the old `companion`
 // command waits. `text` is the file's first bytes; the caller removes the file.
 export const OLD_REQUEST = /^(create|remove|secret|settings|restart|stop|start)~companion~(.+)$/;
-const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : '');
 
 // An old request file's action and JSON body as a request of the new form; [request] or [undefined, why].
 export function requestOf(action: string, name: string, payload: unknown, at: number): [Request | undefined, string] {

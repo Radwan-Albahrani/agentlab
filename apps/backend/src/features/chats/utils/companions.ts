@@ -2,7 +2,7 @@
 // app registers them when it starts, so the chats never load the companions feature, which reads the tasks, which start chats.
 import type { records } from '@/features/companions/index.ts';
 
-type Records = Pick<typeof records, 'CONTAINER' | 'ofContainer'>;
+type Records = Pick<typeof records, 'ofContainer'>;
 
 let registered: Records | undefined;
 
@@ -16,8 +16,5 @@ function use(): Records {
 }
 
 export const companions: Records = {
-  get CONTAINER() {
-    return use().CONTAINER;
-  },
   ofContainer: (ctx, name) => use().ofContainer(ctx, name),
 };

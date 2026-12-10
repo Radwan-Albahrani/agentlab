@@ -8,6 +8,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { DECISION_KINDS, DECISION_STATES, PHASES, ROUTE_BY } from '@agentlab/core/companion-model';
 import { isRecord } from '@agentlab/core/json';
+import { asStringOrNull } from '../utils/json.ts';
 import { ledgerRow, type LedgerRow } from './rows.ts';
 
 export const FOLD_STEP = 'v2-fold';
@@ -101,7 +102,7 @@ function taskRow(id: string, card: Row | undefined, record: Row | undefined, now
 // The task's review as its row (the reviews feature owns the table; this is the shape the fold wrote it in): each field
 // the record has, the rest null.
 function reviewOf(taskId: string, review: Row): Row {
-  const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
+  const str = asStringOrNull;
   const int = (v: unknown): number | null => (typeof v === 'number' && Number.isInteger(v) ? v : null);
   const blob = (v: unknown): string | null => (typeof v === 'object' && v !== null ? JSON.stringify(v) : null);
   return {

@@ -5,7 +5,9 @@ export const COMPANION_NAME = /^[a-z0-9][a-z0-9-]{0,28}[a-z0-9]$/; // a companio
 export const CHANNEL_ID = /^[a-z][a-z0-9-]{1,40}$/; // a chat-app connection of the channels service
 export const RESERVED: ReadonlySet<string> = new Set(['edge', 'gate', 'hub', 'coolify', 'core', 'tinyauth']);
 export const EMAIL = /^[^@\s/]+@[^@\s/]+\.[^@\s/]+$/; // who signs in; never a '/', as it can name a folder
-export const LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/; // one DNS label: a host name with no dots
+
+export const HOST_NAME = /^[a-z0-9][a-z0-9.-]*$/; // a host name as a Host header carries it (dots and a trailing dash pass)
+export const MAX_HOST = 253; // the longest host name
 
 // The chat apps a companion can live in (the first of a companion's list is its home app): chat-apps.ts.
 

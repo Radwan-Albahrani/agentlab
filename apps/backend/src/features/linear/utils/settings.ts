@@ -1,11 +1,20 @@
 // What a board takes from Linear's team when it is connected: its key and its statuses.
-import { ROLE_TYPE, STATUS_ROLES, type StatusRole } from '@agentlab/core/docket-model';
+import {
+  BOARD_KEY,
+  BOARD_KEY_MAX,
+  HEX_COLOR,
+  ROLE_TYPE,
+  STATUS_ROLES,
+  type StatusRole,
+} from '@agentlab/core/docket-model';
 import { typeOf } from './states.ts';
 import type { LinearStateRow } from './types.ts';
 
+const SUFFIXED_KEY_BASE = BOARD_KEY_MAX - 2; // leaves room for a two-digit number after the team's key
+
 // The nth candidate for a board's key from the team's (ENG, else ENG2…), as people know the team by it.
 export function keyCandidate(team: string, n: number): string {
-  const base = /^[A-Z][A-Z0-9]{0,7}$/.test(team) ? team : 'LIN';
+  const base = BOARD_KEY.test(team) && team.length <= SUFFIXED_KEY_BASE ? team : 'LIN';
   return n === 1 ? base : `${base}${n}`;
 }
 
@@ -25,7 +34,7 @@ export function statusPlan(states: LinearStateRow[]): StatusPlan[] {
     .map((s) => ({
       name: s.name,
       type: typeOf(s.type),
-      color: /^#[0-9a-fA-F]{6}$/.test(s.color) ? s.color : '#bec2c8',
+      color: HEX_COLOR.test(s.color) ? s.color : '#bec2c8',
       role: null,
       linear: s.id,
     }));

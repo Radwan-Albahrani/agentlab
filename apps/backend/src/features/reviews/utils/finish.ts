@@ -30,7 +30,8 @@ import { now, OFF } from './lookup.ts';
 import { publishing, tellAuthor, verdictFrom } from './posted.ts';
 import { batchIdOf } from './queue.ts';
 import { NUDGE } from './prompts.ts';
-import { clip, short } from './read.ts';
+import { short as clip } from '@/core/utils/text.ts';
+import { short } from './read.ts';
 
 // Close a review's entry: edit the card, and reply in the batch thread unless the batch's done message will say it (a
 // batch of one); thread: [channel, ts] of a review whose batch already ended.

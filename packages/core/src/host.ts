@@ -2,7 +2,8 @@
 // (<data>/hub/host.sock). Every input is checked here; no call takes a command line or a path. Long work comes back as a
 // job of the host queue (its state from `jobs` in jobs.ts, served on the same socket).
 import { CHAT_APPS } from './chat-apps.ts';
-import { COMPANION_NAME, EMAIL, ID, LABEL } from './names.ts';
+import { LABEL } from './name-rules.ts';
+import { COMPANION_NAME, EMAIL, ID } from './names.ts';
 import { Budget } from './storage.ts';
 import { z } from 'zod';
 import { ChannelId, Triggers } from './channels.ts';

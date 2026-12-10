@@ -2,6 +2,7 @@
 // still at hand: Slack's auth.test (bot and user tokens) and apps.connections.open (the app-level token), Telegram's
 // getMe, Discord's users/@me. The answer says what the token is (workspace, bot), never the token.
 import { adapter } from '@agentlab/core/chat-apps';
+import { asScalarString as str } from '@agentlab/platform/utils/json';
 import { errorText } from '@agentlab/platform/utils/text';
 
 export interface Apis {
@@ -23,10 +24,6 @@ const TIMEOUT_MS = 15_000;
 // The value never appears in what we say, even where an error message quotes a URL that holds it.
 function scrub(text: string, value: string): string {
   return value ? text.split(value).join('…') : text;
-}
-
-function str(v: unknown): string {
-  return typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '';
 }
 
 async function json(res: Response): Promise<Record<string, unknown>> {

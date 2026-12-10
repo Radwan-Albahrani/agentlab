@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { useJobLog, useManage } from '@/shared/api/queries';
+import { LABEL } from '@agentlab/core/name-rules';
 import type { Addresses, Manage as Data, ManagedAgent, ManageJob as Job, PersonDisk } from '@agentlab/core/hub-system';
 import { ago, dockerSize, duration, gb, pct, plural, toneFor } from '@/shared/utils/format';
 import {
@@ -551,8 +552,6 @@ function RemoveSheet({ agent, onClose }: { agent: ManagedAgent; onClose: () => v
     </FormSheet>
   );
 }
-
-const LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
 function AddressSheet({ a, onClose }: { a: Addresses; onClose: () => void }) {
   const sheet = useSheet('/api/manage/address', onClose);

@@ -5,7 +5,8 @@
 // Docket part (handle, name, tools, bot) is what the Docket service is told.
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
-import { HANDLE, TOOLS, Tool } from '@agentlab/core/docket-model';
+import { deriveHandle, HANDLE, HANDLE_RULE, HEX_COLOR, localHandle, TOOLS, Tool } from '@agentlab/core/docket-model';
+import { COMPANION_NAME } from '@agentlab/core/names';
 import { CompanionInvalid } from '@/features/companions/errors.ts';
 import { MODELS, type Companion, type CompanionInput } from '@agentlab/core/accounts';
 import type { Ctx } from '@/entry/accounts/ctx.ts';
@@ -14,9 +15,6 @@ import { NAME as CONNECTOR } from '@/features/connectors/index.ts';
 import { readJsonLoose } from '@agentlab/platform/files';
 import { isRecord } from '@agentlab/platform/utils/json';
 import { writeText } from '@/core/files.ts';
-
-export const CONTAINER = /^[a-z0-9][a-z0-9-]{0,28}[a-z0-9]$/; // a companion container's name
-const HEX = /^#[0-9a-fA-F]{6}$/;
 
 const invalid = (reason: string): CompanionInvalid => new CompanionInvalid({ reason });
 
@@ -60,7 +58,7 @@ export function ofContainer(ctx: Ctx, name: string): Companion | undefined {
 
 // How the owner is @mentioned: their address's name (sam for sam@...), or 'owner'.
 export function ownerHandle(owner: string): string {
-  const name = (owner.split('@')[0] ?? '').toLowerCase().replace(/[^a-z0-9_-]/g, '');
+  const name = localHandle(owner);
   return HANDLE.test(name) ? name : 'owner';
 }
 
@@ -77,13 +75,9 @@ export function save(ctx: Ctx, values: z.infer<typeof CompanionInput>): Companio
     created: ctx.now(),
   };
   const name = (values.name ?? p.name).split(/\s+/).filter(Boolean).join(' ').slice(0, 40);
-  const handle = (values.handle || p.handle || name)
-    .toLowerCase()
-    .replaceAll(' ', '-')
-    .replace(/[^a-z0-9_-]/g, '')
-    .slice(0, 30);
+  const handle = deriveHandle(values.handle || p.handle || name);
   if (!name) throw invalid('Give the companion a name.');
-  if (!HANDLE.test(handle)) throw invalid('A handle is 2 to 30 letters, digits, - or _, starting with a letter.');
+  if (!HANDLE.test(handle)) throw invalid(HANDLE_RULE);
   const taken = new Set([
     ...rows.filter((c) => c.id !== p.id).map((c) => c.handle),
     ctx.env.agentId.toLowerCase(),
@@ -95,13 +89,13 @@ export function save(ctx: Ctx, values: z.infer<typeof CompanionInput>): Companio
   const connectors = values.connectors ?? p.connectors;
   if (!connectors.every((c) => CONNECTOR.test(c))) throw invalid('Unknown connector.');
   const container = values.container ?? p.container;
-  if (container && (!CONTAINER.test(container) || rows.some((c) => c.container === container && c.id !== p.id))) {
+  if (container && (!COMPANION_NAME.test(container) || rows.some((c) => c.container === container && c.id !== p.id))) {
     throw invalid('Not a companion bot of yours, or another companion has it.');
   }
   const model = values.model ?? p.model;
   if (model !== 'default' && model !== 'fast') throw invalid('The model is default or fast.');
   const color = values.color ?? p.color;
-  if (!HEX.test(color)) throw invalid('Not a colour.');
+  if (!HEX_COLOR.test(color)) throw invalid('Not a colour.');
   const kept: Companion = {
     ...p,
     name,
@@ -145,7 +139,7 @@ export function liveBots(ctx: Ctx): string[] {
   const live = readJsonLoose(ctx.paths.liveCompanions);
   return (Array.isArray(live) ? (live as unknown[]) : []).flatMap((x) => {
     const name = isRecord(x) ? x['name'] : undefined;
-    return typeof name === 'string' && CONTAINER.test(name) ? [name] : [];
+    return typeof name === 'string' && COMPANION_NAME.test(name) ? [name] : [];
   });
 }
 

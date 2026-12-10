@@ -1,4 +1,4 @@
-export const DAY = 86400; // seconds in a day
+import { DAY } from '@agentlab/platform/utils/time';
 
 // An age in seconds as the janitor's reasons say it: whole days from a day on, else hours (at least one).
 export const hours = (s: number): string =>

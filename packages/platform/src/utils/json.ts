@@ -26,6 +26,16 @@ export function asScalarString(value: unknown): string {
   return typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint' ? String(value) : '';
 }
 
+// a text or number field as trimmed text (an old job's arguments), anything else ''
+export function asTrimmedScalar(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : typeof value === 'number' ? String(value) : '';
+}
+
+// a string as it is, anything else null
+export function asStringOrNull(value: unknown): string | null {
+  return typeof value === 'string' ? value : null;
+}
+
 // Python's str() of a parsed JSON value: a string as it is, null as '', a scalar written out, anything else as JSON.
 export function pyStr(value: unknown): string {
   if (typeof value === 'string') return value;

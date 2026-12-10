@@ -2,7 +2,8 @@
 // exact key. agentctl owns this file: it is the only writer of cluster.json.
 import { dirname } from 'node:path';
 import { isRecord } from '@agentlab/core/json';
-import { COMPANION_NAME, EMAIL, ID, LABEL, RESERVED } from '@agentlab/core/names';
+import { LABEL } from '@agentlab/core/name-rules';
+import { COMPANION_NAME, EMAIL, ID, RESERVED } from '@agentlab/core/names';
 import { person } from '@agentlab/core/person-rules';
 import { ClusterChannel, type Agent, type ClusterJson, type Companion } from './schema.ts';
 

@@ -17,6 +17,7 @@ import { chmod, copyFile, mkdir, rm } from '@agentlab/platform/files/fs';
 import type { FsError } from '@agentlab/platform/io/errors';
 import { SqliteError } from '@agentlab/platform/io/errors';
 import { READ_TOOLS, TOOLS } from '@agentlab/core/docket-model';
+import { COMPANION_NAME } from '@agentlab/core/names';
 import { readSettings, writeSetting } from '@/features/agent-settings/index.ts';
 import { records as companions } from '@/features/companions/index.ts';
 import type { Ctx } from '@/entry/accounts/ctx.ts';
@@ -204,7 +205,7 @@ export const bridgedFromHost = (ctx: Ctx, db: Db): Effect.Effect<number, SqliteE
       let carried = 0;
       db.transaction((tx) => {
         for (const [name, threads] of Object.entries(seed.data)) {
-          if (!companions.CONTAINER.test(name)) continue;
+          if (!COMPANION_NAME.test(name)) continue;
           const record = companions.ofContainer(ctx, name)?.id;
           for (const thread of threads) {
             const kept = tx.select().from(chats).where(eq(chats.threadId, thread)).get();

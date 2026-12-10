@@ -76,14 +76,3 @@ function unique(prs: Pr[]): Pr[] {
 export function short(prId: string): string {
   return prId.split('/').at(-1) ?? prId;
 }
-
-export function clip(text: string | null | undefined, limit: number): string {
-  const t = String(text ?? '')
-    .split(/\s+/)
-    .filter(Boolean)
-    .join(' ');
-  if (t.length <= limit) return t;
-  const cut = t.slice(0, limit - 1);
-  const space = cut.lastIndexOf(' ');
-  return `${space > -1 ? cut.slice(0, space) : cut}…`;
-}

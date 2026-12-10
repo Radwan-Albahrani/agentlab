@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { toMs } from '@agentlab/platform/utils/time';
 import { Context, Effect, Layer } from 'effect';
 import { AgentCtx } from '@/entry/accounts/ctx.ts';
+import { COMPANION_NAME } from '@agentlab/core/names';
 import { keyMatches } from '@/core/key.ts';
 import type { ChatsService } from './service.ts';
 import { bridgeError } from './utils/answer.ts';
@@ -66,7 +67,7 @@ export class ChatsBridgeService extends Context.Service<
           }
           for (const file of names) {
             const name = file.endsWith('.key') ? file.slice(0, -4) : '';
-            if (companions.CONTAINER.test(name) && keyMatches(join(ctx.paths.bridgeKeys, file), key)) return name;
+            if (COMPANION_NAME.test(name) && keyMatches(join(ctx.paths.bridgeKeys, file), key)) return name;
           }
           return '';
         }),

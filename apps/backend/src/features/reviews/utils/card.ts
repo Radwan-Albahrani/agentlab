@@ -9,7 +9,8 @@ import { askerName, askers, batch, run, stackLine, stacksNow, VERDICTS, verdictO
 import { config, save, state } from './host.ts';
 import { jobState } from './queue.ts';
 import { slotHeld } from './slots.ts';
-import { clip, short } from './read.ts';
+import { short as clip } from '@/core/utils/text.ts';
+import { short } from './read.ts';
 
 // A colleague's live status line for a review.
 export async function progress(e: ReviewEntry): Promise<string> {

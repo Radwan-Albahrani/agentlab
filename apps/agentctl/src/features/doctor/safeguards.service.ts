@@ -1,5 +1,6 @@
 // The checks of what keeps the host healthy: apply's safeguards, zram, the trims, the change lock, hung kernel tasks.
 import { Context, Effect, Layer } from 'effect';
+import { shortName, shortVersion } from '@agentlab/platform/utils/text';
 import { lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import type { Cluster } from '@/core/config.ts';
 import { Lock, type LockApi } from '@/core/lock.ts';
@@ -173,7 +174,7 @@ export class DoctorSafeguardsService extends Context.Service<DoctorSafeguardsSer
           c.add(
             `dependency-${h.name}`,
             false,
-            `${deps.shortName(h.name)} ${deps.shortVersion(h.version)} held back for ${days} days: it fails ${h.check}`,
+            `${shortName(h.name)} ${shortVersion(h.version)} held back for ${days} days: it fails ${h.check}`,
             'see the deps-upgrade job (or, for a rollback, agentctl update) on the hub for the failing check; it is tried ' +
               'again with a newer version',
             days >= deps.HELD_WARN_DAYS ? 'warning' : 'info',

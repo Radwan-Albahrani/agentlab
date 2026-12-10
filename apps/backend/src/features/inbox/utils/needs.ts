@@ -3,6 +3,7 @@ import { agentKey, companionKey, mineCompanion, shown, type Ctx } from '@/featur
 import { budgetDisk, peopleDisks, type Disk } from '@/core/utils/disks.ts';
 import { gigabytes } from '@agentlab/core/size-rules';
 import { DAY } from '@agentlab/platform/utils/time';
+import { shortName, shortVersion } from '@agentlab/platform/utils/text';
 import { adapter } from '@agentlab/core/chat-apps';
 import { isHostAgent, owners, type ClusterJson } from '@agentlab/platform/cluster';
 import { RESUME_WORDS, type NoticeActor } from '@agentlab/core/docket';
@@ -409,12 +410,6 @@ function* t3Updates(summaries: Map<string, Summary | null>): Generator<Need> {
   }
 }
 
-// The image tag of a held image reference, else the version as is.
-function shortVersion(version: string): string {
-  const named = version.split('@')[0] ?? version;
-  return named.includes(':') ? named.slice(named.lastIndexOf(':') + 1) : named;
-}
-
 const sentence = (text: string | undefined): string => (text ? ` ${text.replace(/\.?$/, '.')}` : '');
 
 // Updates held back on the cluster. Each rolled back after breaking a service is its own card (warn). The dependency
@@ -423,8 +418,7 @@ const sentence = (text: string | undefined): string => (text ? ` ${text.replace(
 // share one calm card (info), replaced by the next run's; a lone hold says its first error and opens with its log on
 // Jobs. They wait on no one.
 function* heldUpdates(snapshot: Snapshot): Generator<Need> {
-  const label = (name: string, version: string): string =>
-    `${name.includes(':') ? name.slice(name.indexOf(':') + 1) : name} ${shortVersion(version)}`;
+  const label = (name: string, version: string): string => `${shortName(name)} ${shortVersion(version)}`;
   for (const h of snapshot.held.filter((x) => x.rolledBack)) {
     const why = `It broke on ${h.check} after the update, so the version before it runs again.${sentence(h.error)}`;
     yield item('page.manage', 'warn', 'refresh', `Update held back: ${label(h.name, h.version)}`, why, [], {

@@ -6,10 +6,11 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { COMPANION_NAME } from '@agentlab/core/names';
-import { DISK, Manage } from '@agentlab/core/host';
+import { DISK, Manage, STACK } from '@agentlab/core/host';
 import { writeJsonAtomicEffect } from '@agentlab/platform/files';
 import { copyFile, mkdir, rm, symlink } from '@agentlab/platform/files/fs';
 import { SafeFolder } from '@agentlab/platform/files/safe';
+import { asTrimmedScalar as str } from '@agentlab/platform/utils/json';
 import type { FsError } from '@agentlab/platform/io/errors';
 import { Effect } from 'effect';
 import { MAX_REQUEST_BYTES, REQUESTS_DIR, type Request } from '@agentlab/platform/requests';
@@ -47,8 +48,6 @@ const backupDir = (host: Host, step: string): Effect.Effect<string, FsError> => 
   const dir = join(host.paths.watch, '.pre-ts', step);
   return Effect.as(mkdir(dir, { recursive: true, mode: 0o700 }), dir);
 };
-
-const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : '');
 
 // A Python job's {op, args} as the contract's Manage; undefined when it doesn't fit (the job then fails with why).
 export function manageOf(op: string, args: Record<string, unknown>): Manage | undefined {
@@ -170,7 +169,7 @@ const hubRequests = (m: Migrator): Effect.Effect<void, FsError> =>
       else if (action === 'cleanup') yield* Effect.promise(() => host.enqueue.janitor('from the hub'));
       else if (action === 'restart' && knownContainer(host, target, false))
         yield* Effect.promise(() => host.run(['docker', 'restart', target]));
-      else if (action === 'deploy' && /^agentlab-[a-z0-9-]+$/.test(target))
+      else if (action === 'deploy' && STACK.test(target))
         yield* Effect.promise(() => host.enqueue.manage({ op: 'stack.deploy', stack: target }, 'hub'));
       else if (action === 'remove' && known && parts.length === 2)
         yield* Effect.promise(() => host.enqueue.manage({ op: 'companion.remove', companion }, 'hub'));

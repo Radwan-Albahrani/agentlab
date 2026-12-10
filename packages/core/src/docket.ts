@@ -6,8 +6,10 @@ import {
   Assignee,
   BoardKind,
   BoardRole,
+  BOARD_KEY,
   EstimateScale,
   HaltShown,
+  HEX_COLOR,
   Priority,
   Relation,
   Resumable,
@@ -31,13 +33,13 @@ const Ref = z.string().trim().min(1).max(100); // an issue's id or its identifie
 // where a page of closed issues starts: "<closed at>:<issue id>" ('' : nothing more)
 const ClosedCursor = z.string().regex(/^(\d+:[^:]{0,100})?$/);
 const BoardRef = z.string().trim().min(1).max(100); // a board's id or its key (ENG)
-const Color = z.string().regex(/^#[0-9a-fA-F]{6}$/);
+const Color = z.string().regex(HEX_COLOR);
 const Day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
 export const BoardKey = z
   .string()
   .trim()
-  .regex(/^[A-Z][A-Z0-9]{0,9}$/, 'A key is 1 to 10 capital letters and digits, starting with a letter.');
+  .regex(BOARD_KEY, 'A key is 1 to 10 capital letters and digits, starting with a letter.');
 
 // --- what people see ---------------------------------------------------------------------------------------------
 

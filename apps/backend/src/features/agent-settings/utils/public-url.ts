@@ -1,4 +1,5 @@
 // Where people reach this agent's tools: through the edge on the agent's domain, or on host ports when published.
+import { HOST_NAME } from '@agentlab/core/names';
 import type { AgentEnv } from '@/entry/accounts/env.ts';
 
 const PATHS = {
@@ -28,7 +29,7 @@ export function hostname(host: string): string {
   const trimmed = host.trim().toLowerCase();
   const cut = trimmed.lastIndexOf(':');
   const name = cut === -1 ? trimmed : trimmed.slice(0, cut);
-  return /^[a-z0-9][a-z0-9.-]*$/.test(name) ? name : '';
+  return HOST_NAME.test(name) ? name : '';
 }
 
 // The address people reach app at (via the edge, or a published port); '' if unknown.
