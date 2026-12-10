@@ -17,6 +17,32 @@ beforeEach(() => {
 
 const local = (): ReturnType<typeof viewAs> => viewAs(t);
 
+// The screens each notice of an event stream names, as the stream delivers them: next() waits for the next notice that
+// names any (the build line and quiet lines name none).
+function notices(body: ReadableStream<Uint8Array>): { next: () => Promise<string[]> } {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  const named: string[][] = [];
+  let pending = '';
+  return {
+    next: async () => {
+      while (!named.length) {
+        const { done, value } = await reader.read();
+        if (done) throw new Error('the stream ended before the next notice');
+        pending += decoder.decode(value, { stream: true });
+        const lines = pending.split('\n\n');
+        pending = lines.pop() ?? '';
+        for (const line of lines) {
+          if (!line.startsWith('data: ')) continue;
+          const { changed } = JSON.parse(line.slice(6)) as { changed: string[] };
+          if (changed.length) named.push(changed);
+        }
+      }
+      return named.shift() ?? [];
+    },
+  };
+}
+
 describe('live updates', () => {
   test('live updates name only the screens that changed', async () => {
     const before = await changes(local());
@@ -34,28 +60,28 @@ describe('live updates', () => {
   });
 
   test("Docket's changes reach each tab as they come, a person's inbox only theirs", async () => {
-    const app = buildServer(t.hub, { eventsEvery: 10_000, eventsFor: 300 });
+    const app = buildServer(t.hub, { eventsEvery: 10_000 });
+    const stop = new AbortController();
     try {
       await app.listen({ host: '127.0.0.1', port: 0 });
       const url = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}/api/events`;
       // the headers arrive with the stream's first line, written just as the tab subscribes: no telling before that
-      const tab = (who: Record<string, string>) => fetch(url, { headers: { host: 'hub.example.com', ...who } });
-      const [saraTab, adminTab] = await Promise.all([tab(SARA), tab(ADMIN)]);
+      const tab = async (who: Record<string, string>) => {
+        const res = await fetch(url, { headers: { host: 'hub.example.com', ...who }, signal: stop.signal });
+        return notices(res.body as ReadableStream<Uint8Array>);
+      };
+      const [sara, admin] = await Promise.all([tab(SARA), tab(ADMIN)]);
       t.hub.changes.tell({ upstream: 'docket', topic: 'issue', id: 'i1' });
       t.hub.changes.tell({ upstream: 'docket', topic: 'issue', id: 'i2' });
       t.hub.changes.tell({ upstream: 'docket', topic: 'inbox', id: 'Sara@example.com' });
-      await Bun.sleep(50);
+      const burst = await Promise.all([sara.next(), admin.next()]);
+      // a change told once both tabs got the burst is a notice of its own, however slow the batching window
       t.hub.changes.tell({ upstream: 'docket', topic: '', id: '' }); // a reset: anything of Docket
-      const [sara, admin] = (await Promise.all([saraTab.text(), adminTab.text()])).map((body) =>
-        body
-          .split('\n\n')
-          .filter((l) => l.startsWith('data: '))
-          .map((l) => (JSON.parse(l.slice(6)) as { changed: string[] }).changed)
-          .filter((c) => c.length),
-      );
-      expect(sara).toEqual([['docket:issue', 'docket:inbox'], ['docket']]);
-      expect(admin).toEqual([['docket:issue'], ['docket']]);
+      const reset = await Promise.all([sara.next(), admin.next()]);
+      expect([burst[0], reset[0]]).toEqual([['docket:issue', 'docket:inbox'], ['docket']]);
+      expect([burst[1], reset[1]]).toEqual([['docket:issue'], ['docket']]);
     } finally {
+      stop.abort();
       await app.close();
     }
   });
