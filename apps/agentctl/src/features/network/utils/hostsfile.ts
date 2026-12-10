@@ -1,6 +1,4 @@
 // agentlab's marked block in /etc/hosts; apply only removes it now, nothing outside it is touched.
-import { readText, writeIfChanged, type Plan } from '@/core/util.ts';
-
 export const PATH = '/etc/hosts';
 export const BEGIN = '# BEGIN agentlab (private names: cloudflared resolves them to the edge)';
 export const END = '# END agentlab';
@@ -20,16 +18,4 @@ export function merged(text: string, names: readonly string[]): string {
   let kept = lines.join('');
   if (kept && !kept.endsWith('\n')) kept += '\n';
   return kept + block(names);
-}
-
-export async function ensure(names: readonly string[], plan: Plan, path: string = PATH): Promise<void> {
-  const text = readText(path) ?? '';
-  const next = merged(text, names);
-  if (next === text) return;
-  if (plan.dry) {
-    await plan.do(`point ${names.join(', ') || 'no names'} at the edge in ${path}`);
-    return;
-  }
-  writeIfChanged(path, next, 0o644);
-  await plan.do(`${path}: ${names.join(', ') || 'no names'} -> 127.0.0.1 (the edge)`);
 }
