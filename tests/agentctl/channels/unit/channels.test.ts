@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as config from '#agentctl/src/core/config.ts';
 import { channels, render } from '#agentctl/src/features/stacks/index.ts';
-import * as wslhost from '#agentctl/src/features/safeguards/utils/wslhost.ts';
+import { wslhost } from '#agentctl/src/features/safeguards/index.ts';
 import { OUT } from '#agentctl/src/core/util.ts';
 import { at, BASE, quiet, raw } from '#tests/agentctl/support/helpers.ts';
 

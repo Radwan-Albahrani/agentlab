@@ -21,7 +21,7 @@ import { oneAtATime, parseArgs } from '#agentctl/src/main.ts';
 import * as util from '#agentctl/src/core/util.ts';
 import { Failed, OUT, Plan } from '#agentctl/src/core/util.ts';
 import { edge } from '#agentctl/src/core/utils/edge.ts';
-import * as wslhost from '#agentctl/src/features/safeguards/utils/wslhost.ts';
+import { wslhost } from '#agentctl/src/features/safeguards/index.ts';
 import type { StacksDeploy, StacksQueues } from '#agentctl/src/features/stacks/index.ts';
 import type { Fetch } from '#agentctl/src/features/stacks/utils/coolify.ts';
 import { BASE, ONE, quiet, REPO, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';

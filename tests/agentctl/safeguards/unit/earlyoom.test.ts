@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import * as earlyoom from '#agentctl/src/features/safeguards/utils/earlyoom.ts';
+import { earlyoom } from '#agentctl/src/features/safeguards/index.ts';
 import * as util from '#agentctl/src/core/util.ts';
 import { OUT, Plan } from '#agentctl/src/core/util.ts';
 import { quiet, tempDir } from '#tests/agentctl/support/helpers.ts';

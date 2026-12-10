@@ -8,7 +8,7 @@ import type { Cluster } from '#agentctl/src/core/config.ts';
 import { type Check, Checks } from '#agentctl/src/features/stacks/utils/health.ts';
 import { IllegalStateError } from '#agentctl/src/core/utils/machine.ts';
 import { clock, OUT, Plan, REPO } from '#agentctl/src/core/util.ts';
-import * as wslhost from '#agentctl/src/features/safeguards/utils/wslhost.ts';
+import { wslhost } from '#agentctl/src/features/safeguards/index.ts';
 import { doctorWith } from '#tests/agentctl/support/doctor.ts';
 import { problems, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 

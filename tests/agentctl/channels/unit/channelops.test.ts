@@ -5,7 +5,7 @@ import * as apply from '#agentctl/src/features/apply/index.ts';
 import * as channelops from '#agentctl/src/features/channels/command.ts';
 import * as config from '#agentctl/src/core/config.ts';
 import * as util from '#agentctl/src/core/util.ts';
-import * as wslhost from '#agentctl/src/features/safeguards/utils/wslhost.ts';
+import { wslhost } from '#agentctl/src/features/safeguards/index.ts';
 import { BASE, quiet, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 const SARA = config.person('sara@example.com');
