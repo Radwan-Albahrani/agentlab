@@ -749,8 +749,10 @@ apps/
              infrastructure as classes with a static layer in core/<concern>.ts, pure helpers in core/utils/<concern>.ts),
              and src/entry/<target>.ts per deploy target (hub, docket, accounts, companion, channels, gate, host, and
              agent-tools/<command>.ts); docker/ (the services' Dockerfiles), drizzle/<target>/ (their migrations),
-             docs/. A target's glue (its server, wiring and layers) is in src/entry/<target>/; the first-start
-             migrations of the Python era are in src/core/migrate/. scripts/arch-check.ts fails on any violation
+             docs/. An entry is one file per target (its layers, routes and start; `entry/` holds no folder of
+             glue besides the agent commands): a target's servers, wiring, settings and migrations are the features'
+             (a first-start migration is in the feature that owns the data it carries over, e.g. a `migrations/`
+             folder), and what several features share is a service in src/core. scripts/arch-check.ts fails on any violation
   agentctl  local   the two CLIs: src/features/<f>/ (a command is the feature's command.ts, which only main.ts and other
                     commands import; every service is `make(util, ...)` over the core's Util, so a test hands it a fake
                     one), src/core (the Util, Lock, Config, Steps, Verified and Treehash services; no plain function
@@ -767,7 +769,11 @@ tests/
   `Schema.TaggedError`, one `Effect.provide` at `main`, and one evlog wide event per operation.
 - **Imports.** `web` imports only `ui` and `core`; no app imports another app; only the `accounts` entry reaches `t3`, and a deploy target never imports another target's code; a package
   never imports an app; a feature reaches another feature only through its `index.ts` and never its `utils/`; shared
-  `src/core` sits below the features and a feature never imports the app. Code never imports a path that climbs
+  `src/core` sits below the features and imports neither a feature nor an entry, and a feature never imports an entry
+  (an entry composes features: what a feature needs of its deploy target, such as the host, the agent's context or the
+  runner, is a `Context.Service` in core or in a feature, which the entry's layer provides; a lower feature reaches a
+  higher one through a small port service it yields and the higher one fills). Only an entry (and a CLI's `main.ts`)
+  runs an Effect: a feature serves its handlers as Effects and the entry's `Runner` runs them. Code never imports a path that climbs
   (`../`): inside an app, `@/` is that app's `src/` (`@/features/watches/index.ts`, `@/core/database.ts`; each app's
   `tsconfig.json` and the web app's Vite config map it) and `./x` names a file of the same folder or below. Tests
   import through the root's `package.json` `imports`: `#<app>/src/...`, `#tests/...`, `#packages/...`, `#scripts/...`
@@ -782,10 +788,14 @@ tests/
   `scripts/arch-check.ts` measures the move to the target layout (apps `web`, `backend`, `agentctl` and `local`; every
   backend feature once, on Effect services, with one entry per deploy target): it prints every violation by app and
   feature and fails on any violation (there is no count file and no allowance). Besides the layout, the
-  imports and `console`, it counts four rules for "Effect everywhere" (`scripts/arch-effect.ts`): `effect-io` (I/O
+  imports and `console` (and `process.stdout/stderr` writes outside the platform's stdio helper and logger), it
+  counts the layering rules `entry-folder` (an entry is one file: no `entry/<target>/` folder), `layer-up` (no feature
+  imports an entry; core imports no feature and no entry) and `run-effect` (no `Effect.run*` in a feature or in core),
+  and four rules for "Effect everywhere" (`scripts/arch-effect.ts`): `effect-io` (I/O
   outside an Effect: sqlite, fs writes, fetch, spawn, BullMQ, sockets, timers; pure functions are fine),
   `effect-feature` (a service in every feature, each role file one `Context.Service` class with a static layer, a
-  repository on the shared `Database`, controllers and commands running Effects, `core/<concern>.ts` the same),
+  repository on the shared `Database`, controllers and commands running Effects, no async function, await or promise
+  chain in a service or repository outside the Effect that awaits it, `core/<concern>.ts` the same),
   `effect-errors` (a feature's services and repositories fail with tagged errors, never throw) and `role-shape` (role
   files named by role, one class per file named `<Feature><Side?><Role>` with the tag `agentlab/<feature>/<Class>`, no
   exported free functions, `index.ts` exporting `<Feature>Layer`, `schema.ts` and `errors.ts` holding only their

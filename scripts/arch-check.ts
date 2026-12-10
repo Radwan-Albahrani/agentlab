@@ -20,6 +20,7 @@ export type Rule =
   | 'entry-import'
   | 'entry-folder'
   | 'layer-up'
+  | 'run-effect'
   | 'deep-import'
   | 'relative-import';
 
@@ -57,22 +58,9 @@ export const ENTRIES: Record<string, string[]> = {
 };
 
 const CONSOLE = /\bconsole\.\w+/;
-// The targets whose entry is one file and whose folder, features and core no longer reach into one another the wrong way:
-// the three layering rules (entry-folder, layer-up, and a feature importing an entry) hold for them. A target joins when
-// its entry/<target>/ is emptied; the list goes with the last one.
-export const MOVED: string[] = ['host', 'channels', 'agent-tools', 'gate', 'companion', 'hub', 'accounts', 'docket'];
-
-// The target each first-start migration in src/core/migrate carries data for, until it moves into its feature.
-const MIGRATES_FOR: Record<string, string> = {
-  accounts: 'accounts',
-  'agent-tools': 'agent-tools',
-  'channels-orphans': 'channels',
-  companion: 'companion',
-  host: 'host',
-  hub: 'hub',
-  'hub-files': 'hub',
-  'old-docket': 'docket',
-};
+// an Effect is run only by an entry (or a CLI's main.ts); a feature or core file runs none (the entry's Runner does)
+const RUN_EFFECT =
+  /\b(?:Effect|Runtime)\s*\.\s*run(?:Promise|Sync|Fork|SyncExit|PromiseExit|Callback)\b|\.\s*run(?:Promise|Sync|Fork|SyncExit|PromiseExit)\s*\(/;
 
 // a feature or the core writes to the process's streams through platform/io/stdio, never directly
 const STREAM_WRITE = /\bprocess\.std(?:out|err)\.write\b/;
@@ -175,12 +163,11 @@ function consoleCalls(root: string, place: string, file: string): Violation[] {
 }
 
 // An entry is one file per target and nothing beside it: its glue belongs to the features it composes (or to core).
-function entryFolder(file: string, moved: readonly string[]): Violation[] {
+function entryFolder(file: string): Violation[] {
   const m = /^apps\/backend\/src\/entry\/([\w-]+)\/(.+)$/.exec(file);
   if (!m) return [];
   const [, target = '', inner = ''] = m;
-  const command = target === 'agent-tools' && /^[\w-]+\.ts$/.test(inner);
-  if (command || !moved.includes(target)) return [];
+  if (target === 'agent-tools' && /^[\w-]+\.ts$/.test(inner)) return [];
   return [
     {
       place: 'apps/backend',
@@ -193,16 +180,9 @@ function entryFolder(file: string, moved: readonly string[]): Violation[] {
 }
 
 // Dependencies run down: an entry composes features, a feature stands on core and other features, core on nothing above.
-function layerUp(
-  root: string,
-  aliases: readonly [string, string][],
-  file: string,
-  moved: readonly string[],
-): Violation[] {
+function layerUp(root: string, aliases: readonly [string, string][], file: string): Violation[] {
   const area = /^apps\/backend\/src\/(features|core)\//.exec(file)?.[1];
   if (!area) return [];
-  const migrates = /^apps\/backend\/src\/core\/migrate\/([\w-]+)\.ts$/.exec(file)?.[1];
-  const migrated = migrates === undefined ? undefined : MIGRATES_FOR[migrates];
   const out: Violation[] = [];
   for (const { path } of transpilerFor(file).scanImports(readFileSync(join(root, file), 'utf8'))) {
     const to = targetOf(aliases, file, path);
@@ -210,12 +190,35 @@ function layerUp(
     const entry = /^apps\/backend\/src\/entry\/([\w-]+?)(?:\.ts|\/)/.exec(to)?.[1];
     const above = entry !== undefined || to.startsWith('apps/backend/src/features/');
     const base = { place: 'apps/backend', feature: featureOf(file)?.feature ?? '(core)', file };
-    if (area === 'features' && entry !== undefined && moved.includes(entry))
+    if (area === 'features' && entry !== undefined)
       out.push({ ...base, rule: 'layer-up', why: `imports ${path}; a feature never imports the entry layer` });
-    if (area === 'core' && above && (migrated === undefined || moved.includes(migrated)))
+    if (area === 'core' && above)
       out.push({ ...base, rule: 'layer-up', why: `imports ${path}; core depends on nothing above it` });
   }
   return out;
+}
+
+// A feature or core file never runs an Effect itself: its handlers are Effects the entry's runtime (the Runner) runs.
+function runsEffect(root: string, file: string): Violation[] {
+  // core/runner.ts is that runner: the one place a handler's Effect becomes a Promise, over the runtime the entry gives it
+  if (!/^apps\/backend\/src\/(?:features|core)\//.test(file) || file === 'apps/backend/src/core/runner.ts') return [];
+  const text = readFileSync(join(root, file), 'utf8');
+  if (!/\.?\s*run(?:Promise|Sync|Fork|Callback)/.test(text)) return [];
+  const lines = transpilerFor(file).transformSync(text).split('\n');
+  const feature = featureOf(file)?.feature ?? '(core)';
+  return lines.flatMap((line) =>
+    RUN_EFFECT.test(line)
+      ? [
+          {
+            place: 'apps/backend',
+            feature,
+            rule: 'run-effect' as const,
+            file,
+            why: `${line.trim()} (only an entry runs an Effect)`,
+          },
+        ]
+      : [],
+  );
 }
 
 const MOCKED = /\b(?:mock\.module|vi\.mock|vi\.doMock|vi\.importActual)\(\s*['"](\.\.\/[^'"]*)['"]/g;
@@ -274,7 +277,7 @@ function imports(root: string, aliases: readonly [string, string][], app: string
   return out;
 }
 
-export function check(root: string, moved: readonly string[] = MOVED): Violation[] {
+export function check(root: string): Violation[] {
   const out: Violation[] = [];
   const apps = existsSync(join(root, 'apps'))
     ? readdirSync(join(root, 'apps'), { withFileTypes: true }).filter((e) => e.isDirectory())
@@ -295,8 +298,8 @@ export function check(root: string, moved: readonly string[] = MOVED): Violation
       if (v) out.push(v);
       out.push(...imports(root, aliases, app, file));
       if (kindOf(app) === 'backend') {
-        out.push(...consoleCalls(root, `apps/${app}`, file), ...entryFolder(file, moved));
-        out.push(...layerUp(root, aliases, file, moved));
+        out.push(...consoleCalls(root, `apps/${app}`, file), ...entryFolder(file));
+        out.push(...layerUp(root, aliases, file), ...runsEffect(root, file));
       }
     }
     if (kindOf(app) === 'backend') out.push(...unmergedFeatures(root, app));
