@@ -1,7 +1,16 @@
 import * as stylex from '@stylexjs/stylex';
-import { Button, Icon, Menu, MenuContent, MenuRadioGroup, MenuRadioItem, MenuTrigger } from 'liquid-glass-ui-sdk';
+import {
+  Button,
+  ChipGroup,
+  Icon,
+  Menu,
+  MenuContent,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuTrigger,
+} from 'liquid-glass-ui-sdk';
 import { colors } from 'liquid-glass-ui-sdk/tokens.stylex';
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 
 // A property of something being made, as a chip that opens its choices: Status, Priority, Board. The chip names the
 // pick, so the form reads as a sentence of chips.
@@ -23,7 +32,12 @@ export function ChipMenu<V extends string>({
   const current = options.find((o) => o.value === value);
   return (
     <Menu>
-      <MenuTrigger variant="gray" size="sm" aria-label={`${label}: ${current?.label ?? 'none'}`}>
+      <MenuTrigger
+        variant="gray"
+        size="sm"
+        aria-label={`${label}: ${current?.label ?? 'none'}`}
+        {...stylex.props(chip.snap)}
+      >
         {icon && <Icon name={icon} />}
         {current?.short ?? current?.label ?? label}
       </MenuTrigger>
@@ -98,9 +112,19 @@ export function SheetChip({
   );
 }
 
+/** The kit's ChipGroup as one item of a ChipRow: kept whole, so the row scrolls sideways instead of wrapping it. */
+export function RowChipGroup(props: ComponentProps<typeof ChipGroup>) {
+  return (
+    <span {...stylex.props(chip.whole)}>
+      <ChipGroup {...props} />
+    </span>
+  );
+}
+
 const chip = stylex.create({
   // where a ChipRow comes to rest
-  snap: { scrollSnapAlign: 'start' },
+  snap: { scrollSnapAlign: 'start', flexShrink: 0 },
+  whole: { flexShrink: 0, scrollSnapAlign: 'start' },
   text: { minWidth: 0, maxWidth: '16em', overflow: 'hidden', textOverflow: 'ellipsis' },
   empty: { color: colors.faint, fontWeight: 500 },
 });

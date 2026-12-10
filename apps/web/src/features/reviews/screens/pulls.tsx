@@ -1,177 +1,149 @@
-import { useState } from 'react';
-import { useSearchParams } from 'react-router';
-import { useCompanionPoll, usePullsRefresh } from '@/shared/api/queries';
-import type { Companion, Pull, PullReview, ReviewDetail } from '@agentlab/core/hub-companions';
-import { resumesLabel, SIGNIN_LABEL } from '@/shared/utils/companion';
-import { ago, capitalize, plural, thousands } from '@/shared/utils/format';
+import { useCallback, useMemo, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router';
+import { useCompanionPoll, usePullsRefresh, useWatches } from '@/shared/api/queries';
+import type { AgentWatch as Watch } from '@agentlab/core/hub-agents';
+import type { Companion, Pull, ReviewDetail } from '@agentlab/core/hub-companions';
+import { SIGNIN_LABEL, resumesLabel } from '@/shared/utils/companion';
+import { ago, plural, thousands } from '@/shared/utils/format';
 import {
   arrange,
+  ciWord,
   FILTERS,
-  grouped,
+  inLens,
+  LENSES,
   outdated,
   planLine,
+  pullKey,
+  reviewLabel,
+  reviewState,
+  sectionsOf,
   SORTS,
   sizeLine,
+  watchesByPull,
+  watchState,
   type PullFilter,
+  type PullLens,
   type PullSort,
 } from '@/features/reviews/utils/pulls';
 import {
+  ChipRow,
   EmptyState,
+  Footnote,
   Group,
   Icon,
+  Kbd,
   Progress,
   Row,
   SearchField,
   Spinner,
-  Status,
   type Tone,
   BarButton,
   ChipMenu,
   Console,
   GlyphTile,
-  Inline,
   link,
   PageSheet,
   press,
-  RowMenu,
+  RowChipGroup,
+  type RowAction,
   Screen,
   Stack,
   Text,
+  useNow,
+  useWide,
 } from '@agentlab/ui';
 import { Markdown } from '@/shared/components/Markdown';
 import { useAct } from '@/shared/hooks/act';
 import { stopLabel, useStopTask } from '@/features/tasks';
+import { PullRow } from '@/features/reviews/components/PullRow';
+import { usePullKeys } from '@/features/reviews/hooks/usePullKeys';
 
 const PAGE = 10;
 
-/** A review's outcome in a few words, and its tone: its worst finding, then QA. */
-function verdict(r: PullReview): [string, Tone] {
-  const c = r.counts;
-  const qa = c?.qa === 'pass' ? ' · QA ✓' : c?.qa === 'fail' ? ' · QA ✗' : c?.qa === 'partial' ? ' · QA partial' : '';
-  if (!c) return ['Reviewed', 'idle'];
-  if (c.blocking) return [`${c.blocking} blocking${qa}`, 'bad'];
-  if (c.findings) return [`${plural(c.findings, 'finding')}${qa}`, 'warn'];
-  if (c.open) return [`${c.open} still open${qa}`, 'warn'];
-  return [`Clean${qa}`, 'ok'];
+// what an empty lens says: its title, and what will show there
+const EMPTY: Record<Exclude<PullLens, 'all'>, [string, string]> = {
+  needs: [
+    'Nothing waits on your review',
+    'Pull requests from others with no review yet, or new commits, show up here.',
+  ],
+  watching: ['No watches running', 'Watch a pull request to production and it shows up here while it runs.'],
+  mine: ['None of these are yours', 'Pull requests you opened show up here.'],
+};
+
+interface RowProps {
+  p: Pull;
+  name: string;
+  /** The companion's agent when the viewer owns it, who may watch a PR through its release; '' otherwise. */
+  agent: string;
+  watch: Watch | undefined;
+  wide: boolean;
+  now: number;
+  first: boolean;
+  onOpen: (p: Pull) => void;
 }
 
-interface ReviewWord {
-  /** One or two words, leading the detail line. */
-  word: string;
-  tone: Tone;
-  live?: boolean;
-  toned?: boolean;
-  /** The rest, first in the detail line: "2 of 3", "QA ✓", "new commits". */
-  more: string[];
-}
-
-/** Where its review stands. */
-function reviewWord(p: Pull, starting: boolean): ReviewWord | null {
-  const r = p.review;
-  if (starting) return { word: 'Starting…', tone: 'info', live: true, more: [] };
-  if (!r) return null;
-  const place = r.run && !r.run.done ? [`${r.run.n} of ${r.run.of}`] : [];
-  if (r.status === 'queued') return { word: 'Queued', tone: 'idle', more: place };
-  if (r.status === 'paused' && r.signin) return { word: capitalize(SIGNIN_LABEL), tone: 'warn', toned: true, more: [] };
-  if (r.status === 'paused') return { word: 'Paused', tone: 'warn', more: [resumesLabel(r.resumes_at)] };
-  if (r.status === 'waiting') return { word: 'Needs you', tone: 'warn', toned: true, more: place };
-  if (r.status === 'working') return { word: 'Reviewing', tone: 'info', live: true, more: place };
-  if (r.status !== 'done') return { word: r.status === 'failed' ? 'Review failed' : 'Stopped', tone: 'bad', more: [] };
-  const [word = '', ...rest] = verdict(r)[0].split(' · ');
-  return { word, tone: verdict(r)[1], more: [...rest, ...(outdated(p) ? ['new commits'] : [])] };
-}
-
-/** `agent`: the companion's agent when the viewer owns it, who may watch a PR through its release; '' otherwise. */
-function PullRow({ p, name, agent, onOpen }: { p: Pull; name: string; agent: string; onOpen: () => void }) {
+/** One pull request's row, with the review and watch it can start from there. */
+function PullItem({ p, name, agent, watch, wide, now, first, onOpen }: RowProps) {
   const act = useAct();
+  const navigate = useNavigate();
   const r = p.review;
   // the review task shown at click time; "Starting…" until a newer one is queued or running
   const [clickedOver, setClickedOver] = useState<string | null>(null);
+  const [watching, setWatching] = useState(false);
   const starting = clickedOver !== null && r?.status !== 'queued' && (r?.task ?? '') === clickedOver;
   useCompanionPoll(name, starting, () => {
     setClickedOver(null);
   });
-  const start = async () => {
+  const start = useCallback(async () => {
     setClickedOver(r?.task ?? '');
     if (!(await act(`/api/companions/${name}/review`, { pr: p.id }, { quiet: true }))) setClickedOver(null);
-  };
-  const going =
-    r && (r.status === 'queued' || r.status === 'working' || r.status === 'waiting' || r.status === 'paused');
-  const ci =
-    p.ci === 'passing'
-      ? 'checks pass'
-      : p.ci === 'failing'
-        ? 'checks fail'
-        : p.ci === 'running'
-          ? 'checks running'
-          : '';
-  const state = reviewWord(p, starting);
+  }, [act, name, p.id, r?.task]);
+  const watchIt = useCallback(async () => {
+    setWatching(true);
+    await act(`/api/agents/${agent}/watches/start`, { pr: p.url });
+    setWatching(false);
+  }, [act, agent, p.url]);
+  const label = starting ? null : reviewLabel(p);
+  const canWatch = !!agent && !watch;
+  const open = r
+    ? () => {
+        onOpen(p);
+      }
+    : undefined;
+  const watchTo = watch ? `/agents/${agent}#watches` : '';
+  const actions: RowAction[] = [
+    {
+      label: 'Show the review',
+      icon: 'info',
+      onSelect: () => {
+        onOpen(p);
+      },
+      disabled: !r,
+    },
+    ...(label ? [{ label, icon: 'restart', onSelect: () => void start() }] : []),
+    ...(r?.t3
+      ? [{ label: 'Open the review chat', icon: 'terminal', onSelect: () => window.open(r.t3, '_blank', 'noopener') }]
+      : []),
+    ...(canWatch ? [{ label: 'Watch to production', icon: 'eye', onSelect: () => void watchIt() }] : []),
+    ...(watch ? [{ label: 'Show the watch', icon: 'eye', onSelect: () => void navigate(watchTo) }] : []),
+    { label: 'Open on GitHub', icon: 'globe', onSelect: () => window.open(p.url, '_blank', 'noopener') },
+  ];
   return (
-    <Row
-      icon={<GlyphTile icon="branch" tone={p.outcome === 'blocking' ? 'bad' : p.draft ? undefined : 'info'} />}
-      title={p.title}
-      // the review's state leads the line: at the end it took a phone's room from the title
-      detail={
-        <>
-          {state && (
-            <>
-              <Status tone={state.tone} live={state.live} toned={state.toned}>
-                {state.word}
-              </Status>
-              {' · '}
-            </>
-          )}
-          {[
-            ...(state?.more ?? []),
-            p.draft && 'Draft',
-            `#${p.number}`,
-            p.author,
-            `updated ${ago(Date.parse(p.updated) / 1000)}`,
-            `+${thousands(p.additions)} −${thousands(p.deletions)}`,
-            ci,
-            ...p.labels.map((l) => l.name),
-          ]
-            .filter(Boolean)
-            .join(' · ')}
-        </>
-      }
-      accessory={
-        <RowMenu
-          label={`#${p.number}: actions`}
-          actions={[
-            { label: 'Show the review', icon: 'info', onSelect: onOpen, disabled: !r },
-            ...(going
-              ? []
-              : [
-                  {
-                    label: !r ? 'Review' : outdated(p) ? 'Review the new commits' : 'Review again',
-                    icon: 'restart',
-                    onSelect: () => void start(),
-                  },
-                ]),
-            ...(r?.t3
-              ? [
-                  {
-                    label: 'Open the review chat',
-                    icon: 'terminal',
-                    onSelect: () => window.open(r.t3, '_blank', 'noopener'),
-                  },
-                ]
-              : []),
-            ...(agent
-              ? [
-                  {
-                    label: 'Watch to production',
-                    icon: 'eye',
-                    onSelect: () => void act(`/api/agents/${agent}/watches/start`, { pr: p.url }),
-                  },
-                ]
-              : []),
-            { label: 'Open on GitHub', icon: 'globe', onSelect: () => window.open(p.url, '_blank', 'noopener') },
-          ]}
-        />
-      }
-      render={r ? press(onOpen) : undefined}
+    <PullRow
+      p={p}
+      wide={wide}
+      first={first}
+      ci={ciWord(p)}
+      review={reviewState(p, starting)}
+      watch={watch ? watchState(watch, now) : null}
+      watchTo={watchTo}
+      reviewLabel={label}
+      canWatch={canWatch}
+      busy={starting || watching}
+      actions={actions}
+      onOpen={open}
+      onReview={() => void start()}
+      onWatch={() => void watchIt()}
     />
   );
 }
@@ -232,33 +204,23 @@ function Batch({ items }: { items: Pull[] }) {
   );
 }
 
+/** `title`: left off when the page has one section, which the chips above already name. */
 function PullGroup({
   title,
   items,
-  name,
-  agent,
-  onOpen,
+  watches,
+  ...row
 }: {
-  title: string;
+  title?: string;
   items: Pull[];
-  name: string;
-  agent: string;
-  onOpen: (p: Pull) => void;
-}) {
+  watches: ReadonlyMap<string, Watch>;
+} & Pick<RowProps, 'name' | 'agent' | 'wide' | 'now' | 'onOpen'>) {
   const [shown, setShown] = useState(PAGE);
   if (!items.length) return null;
   return (
-    <Group header={`${title} · ${items.length}`}>
-      {items.slice(0, shown).map((p) => (
-        <PullRow
-          key={p.id}
-          p={p}
-          name={name}
-          agent={agent}
-          onOpen={() => {
-            onOpen(p);
-          }}
-        />
+    <Group header={title && `${title} · ${items.length}`}>
+      {items.slice(0, shown).map((p, i) => (
+        <PullItem key={p.id} p={p} watch={watches.get(pullKey(p))} first={i === 0} {...row} />
       ))}
       {items.length > shown && (
         <Row
@@ -429,6 +391,11 @@ export function PullRequests({ d }: { d: Companion }) {
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<PullSort>('updated');
   const [params, setParams] = useSearchParams();
+  const wide = useWide();
+  const now = useNow();
+  usePullKeys();
+  const read = useWatches(agent, !!agent).data;
+  const watches = useMemo(() => watchesByPull(read?.watches ?? []), [read]);
   const back = { label: d.display, to: `/companions/${name}` };
   const set = (key: string, value: string | null) => {
     const next = new URLSearchParams(params);
@@ -459,11 +426,25 @@ export function PullRequests({ d }: { d: Companion }) {
         </EmptyState>
       </Screen>
     );
-  const shown = arrange(pulls.items, query, sort, filter);
-  const filters = FILTERS.map((f) => ({ ...f, count: arrange(pulls.items, query, sort, f.value).length }))
+  const asLens = params.get('lens');
+  const lens: PullLens = LENSES.some((l) => l.value === asLens) ? (asLens as PullLens) : 'all';
+  const arranged = arrange(pulls.items, query, sort, filter);
+  const shown = arranged.filter((p) => inLens(p, lens, pulls.me, watches));
+  const lenses = LENSES.map((l) => ({
+    value: l.value,
+    label: l.label,
+    count: arranged.filter((p) => inLens(p, l.value, pulls.me, watches)).length,
+  }));
+  const filters = FILTERS.map((f) => ({
+    ...f,
+    count: arrange(pulls.items, query, sort, f.value).filter((p) => inLens(p, lens, pulls.me, watches)).length,
+  }))
     .filter((f) => f.value === 'all' || f.value === filter || f.count > 0)
-    .map((f) => ({ value: f.value, label: `${f.label} · ${f.count}` }));
-  const { mine, others } = grouped(shown, pulls.me);
+    .map((f) => ({ value: f.value, label: f.value === 'all' ? 'Any outcome' : `${f.label} · ${f.count}` }));
+  const sections = sectionsOf(shown, pulls.me);
+  const onOpen = (p: Pull) => {
+    set('pr', String(p.number));
+  };
   const where = github.accounts.length ? ` in ${github.accounts.join(', ')}` : '';
   return (
     <Screen
@@ -483,14 +464,29 @@ export function PullRequests({ d }: { d: Companion }) {
         <SearchField
           aria-label="Search pull requests"
           placeholder="Search, or label:bug"
+          data-pull-search=""
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
           }}
+          onKeyDown={(e) => {
+            if (e.key !== 'Escape') return;
+            if (query) setQuery('');
+            else e.currentTarget.blur();
+          }}
         />
-        <Inline gap="sm" wrap>
+        {/* on a phone one row scrolls sideways (the sort its last chip); on a desktop the chips wrap */}
+        <ChipRow label="Filter and sort" wrap={wide} bleed>
+          <RowChipGroup
+            aria-label="Show"
+            options={lenses}
+            value={[lens]}
+            onValueChange={(v) => {
+              set('lens', v[0] && v[0] !== 'all' ? v[0] : null);
+            }}
+          />
           <ChipMenu
-            label="Show"
+            label="Outcome"
             value={filter}
             options={filters}
             onChange={(v) => {
@@ -498,37 +494,48 @@ export function PullRequests({ d }: { d: Companion }) {
             }}
           />
           <ChipMenu label="Sort" icon="filter" value={sort} options={SORTS} onChange={setSort} />
-        </Inline>
+        </ChipRow>
       </Stack>
-      {shown.length ? (
+      {sections.length ? (
         <>
-          <PullGroup
-            title="Authored"
-            items={mine}
-            name={name}
-            agent={agent}
-            onOpen={(p) => {
-              set('pr', String(p.number));
-            }}
-          />
-          <PullGroup
-            title="Others"
-            items={others}
-            name={name}
-            agent={agent}
-            onOpen={(p) => {
-              set('pr', String(p.number));
-            }}
-          />
+          {sections.map((s) => (
+            <PullGroup
+              key={s.key}
+              title={sections.length > 1 ? s.title : undefined}
+              items={s.items}
+              watches={watches}
+              name={name}
+              agent={agent}
+              wide={wide}
+              now={now}
+              onOpen={onOpen}
+            />
+          ))}
+          {wide && (
+            <Footnote>
+              <Kbd>J</Kbd> <Kbd>K</Kbd> move · <Kbd>R</Kbd> review · <Kbd>W</Kbd> watch · <Kbd>↵</Kbd> open ·{' '}
+              <Kbd>/</Kbd> search
+            </Footnote>
+          )}
         </>
       ) : (
         <EmptyState
-          icon={<Icon name="branch" />}
-          title={pulls.items.length ? 'Nothing matches' : refreshing ? 'Looking…' : 'No open pull requests'}
+          icon={<Icon name={lens === 'watching' ? 'eye' : 'branch'} />}
+          title={
+            !pulls.items.length
+              ? refreshing
+                ? 'Looking…'
+                : 'No open pull requests'
+              : lens !== 'all' && !query && filter === 'all'
+                ? EMPTY[lens][0]
+                : 'Nothing matches'
+          }
         >
-          {pulls.items.length
-            ? 'Try other words or another filter.'
-            : 'New pull requests in the repositories the App can see show up here.'}
+          {!pulls.items.length
+            ? 'New pull requests in the repositories the App can see show up here.'
+            : lens !== 'all' && !query && filter === 'all'
+              ? EMPTY[lens][1]
+              : 'Try other words or another filter.'}
         </EmptyState>
       )}
       <ReviewSheet
