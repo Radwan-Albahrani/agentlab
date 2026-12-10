@@ -13,7 +13,7 @@ import { type Check, Checks, StacksPinsService } from '#agentctl/src/features/st
 import { budgetLine, headline } from '#agentctl/src/features/status/utils/status.ts';
 import * as util from '#agentctl/src/core/util.ts';
 import { OUT } from '#agentctl/src/core/util.ts';
-import { doctorWith } from '#tests/agentctl/support/doctor.ts';
+import { doctorWith } from '#tests/agentctl/support/doctor-with.ts';
 import { statusWith } from '#tests/agentctl/support/status-parts.ts';
 import { byId, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 import { utilWith } from '#tests/agentctl/support/layers.ts';

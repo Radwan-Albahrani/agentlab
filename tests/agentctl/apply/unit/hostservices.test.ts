@@ -24,10 +24,10 @@ import {
 import type { StorageConvert, StorageEnsure, StoragePoolfolders } from '#agentctl/src/features/storage/index.ts';
 import type { HostAgentEnsure } from '#agentctl/src/features/host-agent/index.ts';
 import { applyWith } from '#tests/agentctl/support/applysteps.ts';
-import { CLUSTER } from '#tests/agentctl/support/stack.ts';
+import { CLUSTER } from '#tests/agentctl/support/update-stack.ts';
 import { quiet, tempDir } from '#tests/agentctl/support/helpers.ts';
 import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
-import { stacksOver, updatesWith } from '#tests/agentctl/support/updates.ts';
+import { stacksOver, updatesWith } from '#tests/agentctl/support/update-parts.ts';
 
 afterEach(() => {
   quiet();

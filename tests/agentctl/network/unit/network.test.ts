@@ -18,7 +18,7 @@ import type { Answers } from '#agentctl/src/features/setup/utils/setup.ts';
 import { tomlText } from '#agentctl/src/features/setup/utils/toml.ts';
 import * as util from '#agentctl/src/core/util.ts';
 import { OUT, Plan } from '#agentctl/src/core/util.ts';
-import { apply, applying } from '#tests/agentctl/support/apply.ts';
+import { applyWith } from '#tests/agentctl/support/applysteps.ts';
 import { doctorWith } from '#tests/agentctl/support/doctor-with.ts';
 import { FakeCloudflare } from '#tests/agentctl/support/fake-cloudflare.ts';
 import { at, BASE, problems, PUBLIC, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
@@ -431,7 +431,7 @@ describe('PrivateNetwork', () => {
     const cfg = config.load(configPath);
     writeFileSync(`${cfg.data}/secrets/cloudflare-tunnel.token`, 'tok\n');
     const chown = mock((_path: string, _uid: number) => Effect.void);
-    await applying(utilWith({ chown })).tunnelTokenCopy(cfg, new Plan(false));
+    await run(applyWith(utilWith({ chown })).files.tunnelTokenCopy(cfg, new Plan(false)));
     const dst = `${cfg.data}/${render.TUNNEL_TOKEN_DIR}/token`;
     expect(readFileSync(dst, 'utf8')).toBe('tok');
     expect(statSync(dst).mode & 0o777).toBe(0o400);
@@ -798,7 +798,7 @@ describe('PrivateHttps', () => {
     expect(refusal).toBeInstanceOf(HttpsNotReady);
     expect(refusal.message).toBe('the sign-in app is missing; run `agentctl cloudflare setup`');
     OUT.warnings = [];
-    await apply.finishHttps(cfg, new Plan(false));
+    await run(applyWith(net.util, { setup: net.setup }).host.finishHttps(cfg, new Plan(false)));
     expect(OUT.warnings).toEqual(['HTTPS is not ready: the sign-in app is missing; run `agentctl cloudflare setup`']);
     expect(fake.writes.slice(writes)).toEqual([]);
     expect(portSet()).toEqual(new Set(['80']));
@@ -896,7 +896,7 @@ describe('PrivateHttps', () => {
     expect(at(render.core(local).services, 'gate', 'environment')).not.toHaveProperty('GATE_SECRETS');
     const createsTheKey = async (cfg: Cluster): Promise<boolean> => {
       OUT.changes = [];
-      await apply.coreFiles(cfg, new Plan(true));
+      await run(applyWith().files.coreFiles(cfg, new Plan(true)));
       return OUT.changes.map((c) => c.change).includes("create the gate's session key");
     };
     expect(await createsTheKey(resolve(BASE))).toBe(true);

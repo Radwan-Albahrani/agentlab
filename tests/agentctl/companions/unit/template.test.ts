@@ -22,10 +22,16 @@ import { deploy, render, type StacksDeploy } from '#agentctl/src/features/stacks
 import type { CompanionsCheckout } from '#agentctl/src/features/companions/checkout.service.ts';
 import { mergeAsk, mountMap, statePath, type Result } from '#agentctl/src/features/companions/utils/template.ts';
 import { Failed, OUT, Plan } from '#agentctl/src/core/util.ts';
-import { applying } from '#tests/agentctl/support/apply.ts';
+import { applyWith } from '#tests/agentctl/support/applysteps.ts';
 import { companionsWith, type CompanionsParts } from '#tests/agentctl/support/companions.ts';
 import { companion, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
+
+// apply's files over a util, with the companions' real template writer
+function applying(run: ReturnType<typeof fakeRun>) {
+  const util = utilWith({ run });
+  return applyWith(util, { build: companionsWith({ util }).build }).files;
+}
 
 const ME = ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false'];
 // What an Effect fails with.
@@ -656,7 +662,7 @@ describe('Seed', () => {
       sara.path = `${tmp}/agents/sara`;
       const co = `${sara.path}/workspace/companions/helper`;
       mkdirSync(sara.path, { recursive: true }); // disks.ensure made it
-      await applying(utilWith({ run: fakeRun(() => undefined) })).seedCompanion(cfg, companion('helper'));
+      await Effect.runPromise(applying(fakeRun(() => undefined)).seedCompanion(cfg, companion('helper')));
       expect(existsSync(`${co}/package.json`)).toBe(true);
       expect(existsSync(`${co}/node_modules`)).toBe(false);
       expect(existsSync(`${co}/.git`)).toBe(false); // git init ran through run, mocked here
@@ -676,10 +682,7 @@ describe('Seed', () => {
       mkdirSync(`${tmp}/outside`);
       symlinkSync(`${tmp}/outside`, `${sara.path}/workspace/companions`);
       const calls: string[][] = [];
-      const seeding = applying(utilWith({ run: fakeRun(() => undefined, calls) })).seedCompanion(
-        cfg,
-        companion('helper'),
-      );
+      const seeding = Effect.runPromise(applying(fakeRun(() => undefined, calls)).seedCompanion(cfg, companion('helper')));
       const failed = await seeding.then(
         () => null,
         (error: unknown) => error,

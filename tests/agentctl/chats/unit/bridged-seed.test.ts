@@ -3,10 +3,14 @@ import { openCompanionDb } from '@agentlab/platform/companion';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { BRIDGED_SEED } from '#agentctl/src/features/apply/utils/applied.ts';
-import { apply } from '#tests/agentctl/support/apply.ts';
+import { Effect } from 'effect';
+import { applyWith } from '#tests/agentctl/support/applysteps.ts';
 import type { Cluster } from '#agentctl/src/core/config.ts';
 import { AGENT_UID, Plan } from '#agentctl/src/core/util.ts';
 import { BASE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
+
+const { keys } = applyWith();
+const bridgedSeeds = (cfg: Cluster): Promise<void> => Effect.runPromise(keys.bridgedSeeds(cfg, new Plan(false)));
 
 let tmp: string;
 let done: () => void;
@@ -50,7 +54,7 @@ describe("each agent's companions' chats from before", () => {
     companionDb('leafy', ['mcp:b', 'mcp:a', '', 'mcp:a']);
     companionDb('sage', []); // no chats: left out
     companionDb('bolt', ['mcp:c']);
-    await apply.bridgedSeeds(cfg, new Plan(false));
+    await bridgedSeeds(cfg);
     expect(JSON.parse(readFileSync(seedOf(0), 'utf8'))).toEqual({ leafy: ['mcp:a', 'mcp:b'] });
     expect(JSON.parse(readFileSync(seedOf(1), 'utf8'))).toEqual({ bolt: ['mcp:c'] });
     expect(statSync(seedOf(0)).uid).toBe(AGENT_UID);
@@ -61,16 +65,16 @@ describe("each agent's companions' chats from before", () => {
     mkdirSync(`${home(0)}/.local/state/agent/accounts`, { recursive: true });
     const did = { grants: '2026-12-03T06:32:41.065Z', 'bridged-threads': '2026-12-06T00:00:00.000Z' };
     writeFileSync(`${home(0)}/.local/state/agent/accounts/.migrations.json`, JSON.stringify(did));
-    await apply.bridgedSeeds(cfg, new Plan(false));
+    await bridgedSeeds(cfg);
     expect(existsSync(seedOf(0))).toBe(false);
     expect(existsSync(seedOf(1))).toBe(false); // bolt never ran
   });
 
   test('a later run takes the chats started since', async () => {
     companionDb('leafy', ['mcp:a']);
-    await apply.bridgedSeeds(cfg, new Plan(false));
+    await bridgedSeeds(cfg);
     companionDb('leafy', ['mcp:z'], 9);
-    await apply.bridgedSeeds(cfg, new Plan(false));
+    await bridgedSeeds(cfg);
     expect(JSON.parse(readFileSync(seedOf(0), 'utf8'))).toEqual({ leafy: ['mcp:a', 'mcp:z'] });
   });
 });

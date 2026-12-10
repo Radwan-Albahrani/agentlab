@@ -3,7 +3,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { Effect } from 'effect';
 import { mkdirSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
-import { apply } from '#tests/agentctl/support/apply.ts';
+import { applyWith } from '#tests/agentctl/support/applysteps.ts';
 import * as config from '#agentctl/src/core/config.ts';
 import { hostagent } from '#agentctl/src/features/host-agent/index.ts';
 import { OUT, Plan } from '#agentctl/src/core/util.ts';
@@ -21,6 +21,8 @@ afterEach(() => {
 
 const [tmp, cleanup] = tempDir('agentctl-volumes-');
 afterAll(cleanup);
+
+const { files } = applyWith(utilWith());
 
 // BASE (agents sara and omar, two people) with these [volumes] tables
 function withVolumes(volumes: Record<string, unknown>, text = BASE): config.Cluster {
@@ -190,7 +192,7 @@ describe('Volumes: rendering and apply', () => {
     mkdirSync(`${tmp}/here`, { recursive: true });
     const sara = cfg.agents.find((a) => a.id === 'sara');
     if (!sara) throw new Error('no sara');
-    await apply.volumeFolders(cfg, sara, new Plan(true));
+    await Effect.runPromise(files.volumeFolders(cfg, sara, new Plan(true)));
     const changes = OUT.changes.map((c) => c.change);
     expect(changes).toEqual([
       `create ${data}/volumes/skills (volume skills)`,
@@ -217,13 +219,15 @@ describe('Volumes: rendering and apply', () => {
     mkdirSync(`${data}/volumes/other`);
     const sara = cfg.agents.find((a) => a.id === 'sara');
     if (!sara) throw new Error('no sara');
-    await apply.volumeFolders(cfg, sara, new Plan(false));
+    await Effect.runPromise(files.volumeFolders(cfg, sara, new Plan(false)));
     expect(OUT.changes).toEqual([]);
     expect(readdirSync(victim)).toEqual([]);
     const warned = OUT.warnings.join('\n');
     expect(warned).toContain("volume skills: ~/tools/skills in sara's home is not a plain folder");
     expect(warned).toContain("volume other: ~/afile/x in sara's home is not a plain folder");
-    expect(await apply.mountPoint(`${data}/agents/sara/home`, 'tools')).toBe('a link or a file is in its path');
-    expect(await apply.mountPoint(`${data}/agents/sara/home`, 'missing/deeper')).toBe('missing');
+    expect(await Effect.runPromise(files.mountPoint(`${data}/agents/sara/home`, 'tools'))).toBe(
+      'a link or a file is in its path',
+    );
+    expect(await Effect.runPromise(files.mountPoint(`${data}/agents/sara/home`, 'missing/deeper'))).toBe('missing');
   });
 });

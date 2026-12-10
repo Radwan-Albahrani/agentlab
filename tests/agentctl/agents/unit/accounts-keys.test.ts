@@ -25,7 +25,7 @@ import {
 } from '#agentctl/src/features/stacks/index.ts';
 import { Checks, type Check } from '#agentctl/src/features/stacks/utils/health.ts';
 import { applyWith } from '#tests/agentctl/support/applysteps.ts';
-import { doctorWith } from '#tests/agentctl/support/doctor.ts';
+import { doctorWith } from '#tests/agentctl/support/doctor-with.ts';
 import { BASE, quiet, REPO as REPO_ROOT, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 import { utilWith } from '#tests/agentctl/support/layers.ts';
 

@@ -14,7 +14,7 @@ import {
   type UnitsHost,
 } from '#agentctl/src/features/safeguards/index.ts';
 import { Checks } from '#agentctl/src/features/stacks/utils/health.ts';
-import { doctorWith } from '#tests/agentctl/support/doctor.ts';
+import { doctorWith } from '#tests/agentctl/support/doctor-with.ts';
 import { BASE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
 import { deployWith, disksWith } from '#tests/agentctl/support/storage.ts';

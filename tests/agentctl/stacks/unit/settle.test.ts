@@ -14,7 +14,7 @@ import {
 } from '#agentctl/src/features/stacks/index.ts';
 import { at, quiet, tempDir } from '#tests/agentctl/support/helpers.ts';
 import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
-import { cluster, failure, failureOf, Stack } from '#tests/agentctl/support/stack.ts';
+import { cluster, failure, failureOf, Stack } from '#tests/agentctl/support/update-stack.ts';
 import { stacksOver } from '#tests/agentctl/support/stacks.ts';
 
 afterEach(() => {
