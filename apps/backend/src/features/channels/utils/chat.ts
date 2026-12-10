@@ -529,6 +529,12 @@ export async function fetchFile(file: Json, folder: string): Promise<[string, st
   return on(null, keyOfFile(file)).fetchFile(file, folder);
 }
 
+// A file the agent found by search or history (its id or link) into <folder>, from the conversation's app: [path, ''] or
+// ['', why not].
+export async function fetchRef(channel: string, ref: string, folder: string): Promise<[string, string]> {
+  return on(channel).fetchRef(ref, folder);
+}
+
 // Save a message's files under FILES/<folder>; the paths as the agent sees them.
 export async function download(files: readonly Json[] | null | undefined, folder: string): Promise<string[]> {
   const list = files ?? [];

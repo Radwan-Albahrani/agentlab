@@ -638,6 +638,11 @@ export class RemoteTransport implements Transport {
     return path ? [join(this.o.files, this.takeIn(path)), why] : ['', why];
   }
 
+  async fetchRef(ref: string, folder: string): Promise<[string, string]> {
+    const [path, why] = (await this.read({ op: 'fetchRef', ref, folder })) as [string, string];
+    return path ? [join(this.o.files, this.takeIn(path)), why] : ['', why];
+  }
+
   async download(files: readonly Json[], folder: string): Promise<string[]> {
     const got = (await this.read({ op: 'download', files: files.map((f) => this.untagged(f)), folder })) as string[];
     return got.map((p) => `${this.o.agentFiles}/${this.takeIn(p)}`);

@@ -411,6 +411,7 @@ export const Query = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('directory') }),
   z.strictObject({ op: z.literal('transcript'), msgs: z.array(Json), folder: z.string().nullable() }),
   z.strictObject({ op: z.literal('fetch'), file: Json, folder: z.string() }),
+  z.strictObject({ op: z.literal('fetchRef'), ref: z.string().min(1).max(500), folder: z.string() }),
   z.strictObject({ op: z.literal('checkSetup') }),
   z.strictObject({ op: z.literal('replay'), conversation: z.string() }),
   z.strictObject({ op: z.literal('forgetChannels') }),

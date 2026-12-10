@@ -1795,6 +1795,13 @@ export class WhatsappTransport implements WebhookTransport {
     return [path, ''];
   }
 
+  fetchRef(): Promise<[string, string]> {
+    return Promise.resolve([
+      '',
+      "WhatsApp can't give a file by its id: only the files of the message it was called on",
+    ]);
+  }
+
   // Save a call's files under ctx.files/<folder>; -> the paths as the agent sees them.
   async download(files: readonly Json[], folder: string): Promise<string[]> {
     const out: string[] = [];

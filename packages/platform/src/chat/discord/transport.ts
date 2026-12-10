@@ -1435,6 +1435,10 @@ export class DiscordTransport implements Transport {
     return this.save(file, folder, new Set());
   }
 
+  fetchRef(): Promise<[string, string]> {
+    return Promise.resolve(['', "Discord can't give a file by its id: only the files of the message it was called on"]);
+  }
+
   private async save(file: Json, folder: string, used: Set<string>): Promise<[string, string]> {
     const url = str(file['discord_attachment']);
     if (!url) return ['', 'Discord gave no link to it'];

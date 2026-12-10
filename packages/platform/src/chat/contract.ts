@@ -191,6 +191,9 @@ export interface Transport {
   updateCaption(channel: string, ts: string, md: string): Promise<void>;
   findUpload(channel: string, since: string | number): Promise<string | null>;
   fetchFile(file: Json, folder: string): Promise<[string, string]>;
+  // A file the agent saw in a search or history result (its id or link) into <folder>, only when the owner is in the
+  // conversation it was shared in: [path here, ''], else ['', why not].
+  fetchRef(ref: string, folder: string): Promise<[string, string]>;
   download(files: readonly Json[], folder: string): Promise<string[]>;
   replies(channel: string, thread: string): Promise<ThreadMessage[] | null>;
   keep(channel: string, thread: string): void;
