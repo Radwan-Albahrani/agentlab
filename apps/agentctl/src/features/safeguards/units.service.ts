@@ -5,14 +5,14 @@ import { rmSync } from 'node:fs';
 import { ramBytes, type Cluster } from '@/core/config.ts';
 import { Util, type Failed, type Plan, type TimeoutExpired, type UtilApi } from '@/core/util.ts';
 import { folder as hostAgentFolder } from '@/features/host-agent/index.ts';
-import { disks } from '@/features/storage/index.ts';
+import { StorageDisksService, type StorageDisks } from '@/features/storage/index.ts';
 import { cacheCap } from './utils/storagegc.ts';
 import {
   AUTOHEAL,
   CACHE_KEEP_MB,
   CACHE_TRIM,
   FAILED_CHECKS,
-  files,
+  files as hostFiles,
   FSTRIM,
   fstrimScript,
   fstrimService,
@@ -54,7 +54,7 @@ export interface UnitsHost {
 export interface SafeguardsUnits {
   readonly host: UnitsHost;
   // the paths fstrim's script trims: the root, every mounted disk of agentlab's, the host agent's folder
-  readonly trimPaths: (cfg: Cluster) => Effect.Effect<string[]>;
+  readonly trimPaths: (cfg: Cluster) => Effect.Effect<string[], Failure>;
   readonly ensureAutoheal: (cfg: Pick<Cluster, 'data'>, plan: Plan) => Effect.Effect<void, Failure>;
   readonly ensureZram: (plan: Plan) => Effect.Effect<void, Failure>;
   readonly ensureCacheTrim: (plan: Plan, wsl: boolean) => Effect.Effect<void, Failure>;
@@ -77,11 +77,17 @@ export class SafeguardsUnitsService extends Context.Service<SafeguardsUnitsServi
       active: (unit) => state('is-active', unit, 'active'),
       enabled: (unit) => state('is-enabled', unit, 'enabled'),
       ramBytes: Effect.sync(() => ramBytes()),
-      hasWatchdog: util.exists(files.watchdogDevice),
+      hasWatchdog: util.exists(hostFiles.watchdogDevice),
     };
   }
 
-  static make(util: UtilApi, host: UnitsHost = SafeguardsUnitsService.host(util)): SafeguardsUnits {
+  // `files`: where the units, scripts and drop-ins go (a test points them at its own)
+  static make(
+    util: UtilApi,
+    host: UnitsHost,
+    disks: StorageDisks,
+    files: typeof hostFiles = hostFiles,
+  ): SafeguardsUnits {
     const systemctl = (...args: string[]): Effect.Effect<void, Failure> =>
       Effect.gen(function* running() {
         const [rc, out] = yield* util.run(['systemctl', ...args], { check: false });
@@ -303,10 +309,11 @@ export class SafeguardsUnitsService extends Context.Service<SafeguardsUnitsServi
         );
       });
 
-    const trimPaths = (cfg: Cluster): Effect.Effect<string[]> =>
-      Effect.sync(() => {
+    const trimPaths = (cfg: Cluster): Effect.Effect<string[], Failure> =>
+      Effect.gen(function* listing() {
         const hostAgent = cfg.host_agent.enabled ? [hostAgentFolder(cfg)] : [];
-        return [...new Set(['/', ...disks.units(cfg).map((u) => u.mount), ...hostAgent])];
+        const mounts = (yield* disks.units(cfg)).map((u) => u.mount);
+        return [...new Set(['/', ...mounts, ...hostAgent])];
       });
 
     const ensureFstrim = (cfg: Cluster, plan: Plan): Effect.Effect<void, Failure> =>
@@ -346,10 +353,13 @@ export class SafeguardsUnitsService extends Context.Service<SafeguardsUnitsServi
     };
   }
 
-  static layer: Layer.Layer<SafeguardsUnitsService, never, Util> = Layer.effect(
+  static layer: Layer.Layer<SafeguardsUnitsService, never, Util | StorageDisksService> = Layer.effect(
     SafeguardsUnitsService,
     Effect.gen(function* made() {
-      return SafeguardsUnitsService.of(SafeguardsUnitsService.make(yield* Util));
+      const util = yield* Util;
+      return SafeguardsUnitsService.of(
+        SafeguardsUnitsService.make(util, SafeguardsUnitsService.host(util), yield* StorageDisksService),
+      );
     }),
   );
 }

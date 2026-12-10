@@ -8,8 +8,8 @@ import { dirname, join } from 'node:path';
 import type { Cluster } from '@/core/config.ts';
 import { REPO, Util, type Failed, type Plan, type TimeoutExpired, type UtilApi } from '@/core/util.ts';
 import { Verified, type VerifiedApi } from '@/core/verified.ts';
-import { diff } from '@/features/host-agent/index.ts';
-import { usage } from '@/features/storage/index.ts';
+import { HostAgentFilesService, type HostAgentFiles } from '@/features/host-agent/index.ts';
+import { StorageDisksService, type StorageDisks } from '@/features/storage/index.ts';
 import {
   BOOT_TASK,
   COMPACT_REQUEST,
@@ -81,7 +81,7 @@ export interface SafeguardsWslhost {
   readonly requestCompaction: (cfg: Cluster, freed: number, what: string) => Effect.Effect<boolean, Failure>;
 }
 
-const liveHost = (util: UtilApi): WslHost => ({
+const liveHost = (util: UtilApi, disks: Pick<StorageDisks, 'usage'>): WslHost => ({
   isWsl: Effect.map(util.readText('/proc/version'), (text) => (text ?? '').toLowerCase().includes('microsoft')),
   canRun: (path) =>
     Effect.sync(() => {
@@ -114,7 +114,7 @@ const liveHost = (util: UtilApi): WslHost => ({
     const sectors = Number(
       (yield* util.readText(`/sys/class/block/${(source ?? '').replace(/^\/dev\//, '')}/size`)) ?? 0,
     );
-    const fs = yield* Effect.sync(() => usage('/'));
+    const fs = yield* disks.usage('/');
     return source && sectors && fs ? { size: sectors * 512, used: fs.used } : null;
   }),
   write: (s) =>
@@ -142,7 +142,8 @@ export class SafeguardsWslhostService extends Context.Service<SafeguardsWslhostS
   static make(
     util: UtilApi,
     verified: VerifiedApi,
-    host: WslHost = SafeguardsWslhostService.host(util),
+    host: WslHost,
+    hostAgentFiles: Pick<HostAgentFiles, 'diff'>,
   ): SafeguardsWslhost {
     const linux = (windows: string): Effect.Effect<string> => Effect.map(host.mnt, (mnt) => linuxPath(windows, mnt));
 
@@ -187,10 +188,10 @@ export class SafeguardsWslhostService extends Context.Service<SafeguardsWslhostS
         ),
       );
 
-    const showDiff = (plan: Plan, s: Script): Effect.Effect<void> =>
+    const showDiff = (plan: Plan, s: Script): Effect.Effect<void, Failure> =>
       Effect.gen(function* showing() {
         if (!plan.dry) return;
-        const text = yield* Effect.sync(() => diff(s.path, s.text));
+        const text = yield* hostAgentFiles.diff(s.path, s.text);
         for (const line of text.split('\n')) yield* util.say(`      ${line}`);
       });
 
@@ -418,10 +419,20 @@ export class SafeguardsWslhostService extends Context.Service<SafeguardsWslhostS
     return { host, isWsl: host.isWsl, distro, ps: host.ps, diskCap, scripts, tasks, ensure, remove, requestCompaction };
   }
 
-  static layer: Layer.Layer<SafeguardsWslhostService, never, Util | Verified> = Layer.effect(
+  static layer: Layer.Layer<
+    SafeguardsWslhostService,
+    never,
+    Util | Verified | StorageDisksService | HostAgentFilesService
+  > = Layer.effect(
     SafeguardsWslhostService,
     Effect.gen(function* made() {
-      return SafeguardsWslhostService.of(SafeguardsWslhostService.make(yield* Util, yield* Verified));
+      const util = yield* Util;
+      const verified = yield* Verified;
+      const disks = yield* StorageDisksService;
+      const hostAgentFiles = yield* HostAgentFilesService;
+      return SafeguardsWslhostService.of(
+        SafeguardsWslhostService.make(util, verified, SafeguardsWslhostService.host(util, disks), hostAgentFiles),
+      );
     }),
   );
 }

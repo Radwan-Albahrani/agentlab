@@ -1,16 +1,23 @@
 // The WSL host's Windows tasks: agentlab-boot and agentlab-watchdog, their generated scripts, the hand-made tasks they
 // retire, removal, and the watchdog's states and events as the host reads them.
-import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { Effect } from 'effect';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Cluster } from '#agentctl/src/core/config.ts';
-import { type Check, Checks } from '#agentctl/src/features/stacks/utils/health.ts';
+import { OUT, Plan, REPO, type UtilApi } from '#agentctl/src/core/util.ts';
 import { IllegalStateError } from '#agentctl/src/core/utils/machine.ts';
-import { clock, OUT, Plan, REPO } from '#agentctl/src/core/util.ts';
-import { wslhost } from '#agentctl/src/features/safeguards/index.ts';
-import { doctorWith } from '#tests/agentctl/support/doctor.ts';
+import { Verified } from '#agentctl/src/core/verified.ts';
+import { DoctorWslService } from '#agentctl/src/features/doctor/wsl.service.ts';
+import {
+  SafeguardsWslhostService,
+  wslhost,
+  type SafeguardsWslhost,
+  type WslHost,
+} from '#agentctl/src/features/safeguards/index.ts';
+import { type Check, Checks } from '#agentctl/src/features/stacks/utils/health.ts';
 import { problems, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
+import { utilWith } from '#tests/agentctl/support/layers.ts';
 
 let tmp: string;
 let done: () => void;
@@ -19,6 +26,15 @@ let calls: string[];
 let listed: { admin: boolean; tasks: Partial<wslhost.Task>[] };
 let reply: string;
 let saved: string | undefined;
+// what the machine is: WSL or not, its root disk, how a script reaches Windows, and the trims asked
+let machine: {
+  wsl: boolean;
+  disk: { size: number; used: number } | null;
+  write: WslHost['write'] | undefined;
+  trims: number;
+};
+let util: UtilApi;
+let wsl: SafeguardsWslhost;
 
 const OLD_BOOT = {
   path: '\\Homelab\\',
@@ -30,6 +46,38 @@ const OLD_BOOT = {
   last_run: '',
   last_result: 267009,
 };
+
+// The service over a host with Windows under tmp/mnt, PowerShell answered by the test, and what `machine` says.
+function wslWith(using: UtilApi): SafeguardsWslhost {
+  const real = SafeguardsWslhostService.host(using, { usage: () => Effect.succeed(null) });
+  const host: WslHost = {
+    ...real,
+    isWsl: Effect.sync(() => machine.wsl),
+    canRun: () => Effect.succeed(true),
+    mnt: Effect.succeed(join(tmp, 'mnt')),
+    initDistro: Effect.succeed(''),
+    rootDisk: Effect.sync(() => machine.disk),
+    trim: Effect.sync(() => {
+      machine.trims++;
+    }),
+    write: (script) => (machine.write ?? real.write)(script),
+    ps: (command) =>
+      Effect.sync((): [number, string] => {
+        calls.push(command);
+        if (command.includes('ConvertTo-Json')) return [0, JSON.stringify(listed)];
+        return [0, reply];
+      }),
+  };
+  // the diff a dry run shows: every line of the script as added
+  const diff = (_path: string, text: string): Effect.Effect<string> =>
+    Effect.succeed(
+      text
+        .split('\n')
+        .map((l) => `+${l}`)
+        .join('\n'),
+    );
+  return SafeguardsWslhostService.make(using, Verified.make(using), host, { diff });
+}
 
 beforeEach(() => {
   [tmp, done] = tempDir();
@@ -43,22 +91,12 @@ beforeEach(() => {
   reply = 'registered agentlab-boot boot\nregistered agentlab-watchdog boot\nstarted\n';
   saved = process.env['WSL_DISTRO_NAME'];
   process.env['WSL_DISTRO_NAME'] = 'Ubuntu-24.04';
-  spyOn(wslhost.host, 'isWsl').mockReturnValue(true);
-  spyOn(wslhost.host, 'canRun').mockReturnValue(true);
-  spyOn(wslhost.host, 'initDistro').mockReturnValue('');
-  spyOn(wslhost.host, 'rootDisk').mockReturnValue(null);
-  spyOn(wslhost.host, 'trim').mockImplementation(() => undefined);
-  wslhost.host.mnt = join(tmp, 'mnt');
-  spyOn(wslhost, 'ps').mockImplementation((command) => {
-    calls.push(command);
-    if (command.includes('ConvertTo-Json')) return [0, JSON.stringify(listed)];
-    return [0, reply];
-  });
+  machine = { wsl: true, disk: null, write: undefined, trims: 0 };
+  util = utilWith();
+  wsl = wslWith(util);
 });
 
 afterEach(() => {
-  mock.restore();
-  wslhost.host.mnt = '/mnt';
   if (saved === undefined) delete process.env['WSL_DISTRO_NAME'];
   else process.env['WSL_DISTRO_NAME'] = saved;
   done();
@@ -69,6 +107,8 @@ const GIB = 2 ** 30;
 const data = (file: string): string => join(tmp, 'mnt', 'c', 'ProgramData', 'agentlab', file);
 const changes = (): string[] => OUT.changes.map((c) => c.change);
 const registers = (): string[] => calls.filter((c) => !c.includes('ConvertTo-Json'));
+const ensure = (dry = false): Promise<void> => Effect.runPromise(wsl.ensure(cfg, new Plan(dry, util)));
+const scriptsOf = (c: Cluster, name: string): Promise<wslhost.Script[]> => Effect.runPromise(wsl.scripts(c, name));
 
 // A task as Windows lists it once agentlab registered it.
 function ours(name: string, file: string, trigger: string, state = 'Running'): Partial<wslhost.Task> {
@@ -86,8 +126,8 @@ function ours(name: string, file: string, trigger: string, state = 'Running'): P
 }
 
 describe('scripts', () => {
-  test('each starts with its settings from cluster.toml, quoted for PowerShell, then the template', () => {
-    const [boot, watchdog] = wslhost.scripts(cfg, 'Ubuntu-24.04');
+  test('each starts with its settings from cluster.toml, quoted for PowerShell, then the template', async () => {
+    const [boot, watchdog] = await scriptsOf(cfg, 'Ubuntu-24.04');
     expect(boot?.text).toContain("$Distro = 'Ubuntu-24.04'\n");
     expect(boot?.text).toContain("$Vhds = @('E:\\WSL\\it''s.vhd')\n$Mounts = @('/srv/media')\n");
     expect(boot?.text).toEndWith(readFileSync(join(REPO, 'host', 'wsl', 'boot.ps1'), 'utf8'));
@@ -102,9 +142,9 @@ describe('scripts', () => {
     for (const a of wslhost.WATCHDOG_ACTIONS) expect(text).toContain(`Fired '${a}'`);
   });
 
-  test('without the watchdog only the boot script is written', () => {
+  test('without the watchdog only the boot script is written', async () => {
     cfg.wsl.watchdog = false;
-    expect(wslhost.scripts(cfg, 'Ubuntu').map((s) => s.name)).toEqual(['boot.ps1']);
+    expect((await scriptsOf(cfg, 'Ubuntu')).map((s) => s.name)).toEqual(['boot.ps1']);
   });
 
   test('[wsl] values are checked before they reach a script', () => {
@@ -117,7 +157,7 @@ describe('scripts', () => {
 
 describe('ensure', () => {
   test('a new host gets both scripts and both tasks in one call, at Windows startup and every 2 min', async () => {
-    await wslhost.ensure(cfg, new Plan(false));
+    await ensure();
     expect(readFileSync(data('boot.ps1'), 'utf8')).toContain("$Distro = 'Ubuntu-24.04'");
     expect(existsSync(data('watchdog.ps1'))).toBe(true);
     expect(registers().length).toBe(1);
@@ -130,33 +170,33 @@ describe('ensure', () => {
   });
 
   test('a host that has it all as wanted changes nothing', async () => {
-    await wslhost.ensure(cfg, new Plan(false));
+    await ensure();
     calls = [];
     OUT.changes = [];
     listed.tasks = [
       ours(wslhost.BOOT_TASK, 'boot.ps1', 'MSFT_TaskBootTrigger'),
       ours(wslhost.WATCHDOG_TASK, 'watchdog.ps1', 'MSFT_TaskTimeTrigger', 'Ready'),
     ];
-    await wslhost.ensure(cfg, new Plan(false));
+    await ensure();
     expect(registers()).toEqual([]);
     expect(changes()).toEqual([]);
   });
 
   test('a host found in order is not asked again by the next apply, only by a dry run or a changed script', async () => {
-    await wslhost.ensure(cfg, new Plan(false));
+    await ensure();
     listed.tasks = [
       ours(wslhost.BOOT_TASK, 'boot.ps1', 'MSFT_TaskBootTrigger'),
       ours(wslhost.WATCHDOG_TASK, 'watchdog.ps1', 'MSFT_TaskTimeTrigger', 'Ready'),
     ];
-    await wslhost.ensure(cfg, new Plan(false)); // finds everything as wanted: recorded
+    await ensure(); // finds everything as wanted: recorded
     calls = [];
-    await wslhost.ensure(cfg, new Plan(false));
+    await ensure();
     expect(calls).toEqual([]); // no PowerShell start
-    await wslhost.ensure(cfg, new Plan(true));
+    await ensure(true);
     expect(calls.length).toBeGreaterThan(0); // a dry run sees the real state
     calls = [];
     cfg.wsl = { ...cfg.wsl, mounts: ['/srv/media', '/srv/more'] };
-    await wslhost.ensure(cfg, new Plan(false));
+    await ensure();
     expect(calls.length).toBeGreaterThan(0); // the script it would write changed
   });
 
@@ -167,7 +207,7 @@ describe('ensure', () => {
     writeFileSync(join(tmp, 'mnt', 'd', 'homelab', 'scripts', 'boot.ps1'), 'old');
     writeFileSync(join(tmp, 'mnt', 'd', 'homelab', 'scripts', 'boot-check.sh'), 'old');
     listed.tasks = [OLD_BOOT];
-    await wslhost.ensure(cfg, new Plan(true));
+    await ensure(true);
     expect(changes()).toEqual([
       'write C:\\ProgramData\\agentlab\\boot.ps1',
       'write C:\\ProgramData\\agentlab\\watchdog.ps1',
@@ -191,7 +231,7 @@ describe('ensure', () => {
     writeFileSync(join(scripts, 'boot.ps1'), 'old');
     listed.tasks = [OLD_BOOT];
     reply += 'keepalive up\nremoved \\Homelab\\Homelab Boot\n';
-    await wslhost.ensure(cfg, new Plan(false));
+    await ensure();
     const call = registers()[0] ?? '';
     const order = [
       'Register-ScheduledTask',
@@ -214,7 +254,7 @@ describe('ensure', () => {
     writeFileSync(join(scripts, 'boot.ps1'), 'old');
     listed.tasks = [OLD_BOOT];
     reply += 'keepalive not up\n';
-    await wslhost.ensure(cfg, new Plan(false));
+    await ensure();
     expect(OUT.warnings.join(' ')).toContain('the old tasks stay');
     expect(existsSync(join(scripts, 'boot.ps1'))).toBe(true);
   });
@@ -222,16 +262,15 @@ describe('ensure', () => {
   test('without Windows admin it registers nothing over hand-made tasks and says how', async () => {
     cfg.wsl.retire_tasks = ['\\Homelab\\Homelab Boot'];
     listed = { admin: false, tasks: [OLD_BOOT] };
-    await wslhost.ensure(cfg, new Plan(false));
+    await ensure();
     expect(registers()).toEqual([]);
     expect(OUT.warnings.join(' ')).toContain('opened as administrator');
   });
 
   describe('without the right to write C:\\ProgramData\\agentlab', () => {
     const denied = (): void => {
-      spyOn(wslhost.host, 'write').mockImplementation((s) => {
-        throw Object.assign(new Error(`EACCES: permission denied, open '${s.path}'`), { code: 'EACCES' });
-      });
+      machine.write = (s) =>
+        Effect.fail(Object.assign(new Error(`EACCES: permission denied, open '${s.path}'`), { code: 'EACCES' }));
     };
     const inOrder = (): void => {
       listed.tasks = [
@@ -241,18 +280,18 @@ describe('ensure', () => {
     };
     const doctorScripts = async (): Promise<Check | undefined> => {
       const c = new Checks();
-      await Effect.runPromise(doctorWith().wsl.wslTasks(cfg, c));
+      await Effect.runPromise(DoctorWslService.make(util, wsl).wslTasks(cfg, c));
       return c.items.find((i) => i.id === 'wsl-scripts');
     };
 
     test('apply goes on: the old scripts stay, it warns they are stale and how to fix it, and it is not recorded as in order', async () => {
-      await wslhost.ensure(cfg, new Plan(false)); // written while it could
+      await ensure(); // written while it could
       const old = readFileSync(data('boot.ps1'), 'utf8');
       cfg.wsl = { ...cfg.wsl, mounts: ['/srv/media', '/srv/more'] };
       denied();
       inOrder();
       calls = [];
-      await wslhost.ensure(cfg, new Plan(false));
+      await ensure();
       expect(readFileSync(data('boot.ps1'), 'utf8')).toBe(old);
       expect(OUT.warnings).toHaveLength(1);
       expect(OUT.warnings[0]).toContain('out of date (C:\\ProgramData\\agentlab\\boot.ps1');
@@ -261,38 +300,37 @@ describe('ensure', () => {
       expect(registers()).toEqual([]);
       // the next apply looks again instead of trusting an earlier run
       calls = [];
-      await wslhost.ensure(cfg, new Plan(false));
+      await ensure();
       expect(calls.length).toBeGreaterThan(0);
     });
 
     test('a task that needs registering still is, with the script it has', async () => {
-      await wslhost.ensure(cfg, new Plan(false));
+      await ensure();
       cfg.wsl = { ...cfg.wsl, mounts: ['/srv/media', '/srv/more'] };
       denied();
       listed.tasks = [];
       calls = [];
-      await wslhost.ensure(cfg, new Plan(false));
+      await ensure();
       expect(registers().length).toBe(1);
       expect(OUT.warnings.join(' ')).toContain('out of date');
     });
 
     test('a script that is not there yet means no task is registered', async () => {
       denied();
-      await wslhost.ensure(cfg, new Plan(false));
+      await ensure();
       expect(registers()).toEqual([]);
       expect(OUT.warnings.join(' ')).toContain('nothing was registered');
     });
 
     test('any other write error is still an error', async () => {
-      spyOn(wslhost.host, 'write').mockImplementation(() => {
-        throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
-      });
-      const err = await wslhost.ensure(cfg, new Plan(false)).catch((e: unknown) => e);
-      expect((err as Error).message).toContain('ENOSPC');
+      machine.write = () =>
+        Effect.fail(Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }));
+      const err = await ensure().catch((e: unknown) => e);
+      expect(String(err)).toContain('ENOSPC');
     });
 
     test('doctor reports the stale script with the same fix', async () => {
-      await wslhost.ensure(cfg, new Plan(false));
+      await ensure();
       expect((await doctorScripts())?.ok).toBe(true);
       cfg.wsl = { ...cfg.wsl, mounts: ['/srv/media', '/srv/more'] };
       const got = await doctorScripts();
@@ -306,35 +344,35 @@ describe('ensure', () => {
 
   test('falling back to sign-in says how to start at boot', async () => {
     reply = 'registered agentlab-boot sign-in\nstarted\n';
-    await wslhost.ensure(cfg, new Plan(false));
+    await ensure();
     expect(OUT.warnings.join(' ')).toContain('administrator');
   });
 
   test('the distro name is remembered for systemd runs, and without one nothing is registered', async () => {
-    await wslhost.ensure(cfg, new Plan(false));
+    await ensure();
     process.env['WSL_DISTRO_NAME'] = '';
-    expect(wslhost.distro(cfg)).toBe('Ubuntu-24.04');
+    expect(await Effect.runPromise(wsl.distro(cfg))).toBe('Ubuntu-24.04');
     cfg.data = join(tmp, 'other');
     calls = [];
-    await wslhost.ensure(cfg, new Plan(false));
+    await ensure();
     expect(OUT.warnings.join(' ')).toContain('from a WSL terminal');
     expect(calls).toEqual([]);
   });
 
   test('turned off, it removes agentlab tasks and scripts', async () => {
-    await wslhost.ensure(cfg, new Plan(false));
+    await ensure();
     cfg.wsl_autostart = false;
     listed.tasks = [ours(wslhost.BOOT_TASK, 'boot.ps1', 'MSFT_TaskBootTrigger')];
     calls = [];
-    await wslhost.ensure(cfg, new Plan(false));
+    await ensure();
     expect(registers().length).toBe(1);
     expect(registers()[0]).toContain("Unregister-ScheduledTask -TaskPath '\\agentlab\\' -TaskName 'agentlab-boot'");
     expect(existsSync(data('boot.ps1'))).toBe(false);
   });
 
   test('not WSL does nothing', async () => {
-    spyOn(wslhost.host, 'isWsl').mockReturnValue(false);
-    await wslhost.ensure(cfg, new Plan(false));
+    machine.wsl = false;
+    await ensure();
     expect(calls).toEqual([]);
   });
 });
@@ -359,33 +397,34 @@ describe('the watchdog as the host reads it', () => {
 
 describe("the distro's disk: capped at the budget, compacted by the boot task", () => {
   const boot = (): string => readFileSync(join(REPO, 'host', 'wsl', 'boot.ps1'), 'utf8');
+  const cap = (c: Cluster): Promise<{ bytes: number; held: string }> => Effect.runPromise(wsl.diskCap(c));
 
-  test('the cap is the [storage] budget plus [wsl] disk_headroom (40G), whole MiB', () => {
-    expect(wslhost.diskCap(cfg)).toEqual({ bytes: 120 * GIB, held: '' });
-    expect(wslhost.diskCap(resolve(undefined, { storage__budget: '250G', wsl__disk_headroom: '60G' })).bytes).toBe(
+  test('the cap is the [storage] budget plus [wsl] disk_headroom (40G), whole MiB', async () => {
+    expect(await cap(cfg)).toEqual({ bytes: 120 * GIB, held: '' });
+    expect((await cap(resolve(undefined, { storage__budget: '250G', wsl__disk_headroom: '60G' }))).bytes).toBe(
       310 * GIB,
     );
-    expect(wslhost.diskCap(resolve(undefined, { wsl__disk_headroom: '1.5m' })).bytes).toBe(100 * GIB + 2 ** 20);
+    expect((await cap(resolve(undefined, { wsl__disk_headroom: '1.5m' }))).bytes).toBe(100 * GIB + 2 ** 20);
     expect(problems(undefined, { wsl__disk_headroom: 'lots' })).toContain('[wsl] disk_headroom');
   });
 
   test('it never asks to shrink below what the disk holds plus room, and apply says why', async () => {
-    spyOn(wslhost.host, 'rootDisk').mockReturnValue({ size: 1024 * GIB, used: 115 * GIB });
-    const held = wslhost.diskCap(cfg);
+    machine.disk = { size: 1024 * GIB, used: 115 * GIB };
+    const held = await cap(cfg);
     expect(held.bytes).toBe(0);
     expect(held.held).toContain('not shrinking the WSL disk to 120.0 GiB ([storage] budget + [wsl] disk_headroom)');
-    expect(wslhost.scripts(cfg, 'Ubuntu')[0]?.text).toContain('$DiskSize = 0\n');
-    await wslhost.ensure(cfg, new Plan(false));
+    expect((await scriptsOf(cfg, 'Ubuntu'))[0]?.text).toContain('$DiskSize = 0\n');
+    await ensure();
     expect(OUT.warnings.join(' ')).toContain('not shrinking the WSL disk');
 
     // this host: a 1 TiB disk holding 97 GiB
-    spyOn(wslhost.host, 'rootDisk').mockReturnValue({ size: 1024 * GIB, used: 97 * GIB });
-    expect(wslhost.diskCap(cfg).bytes).toBe(120 * GIB);
+    machine.disk = { size: 1024 * GIB, used: 97 * GIB };
+    expect((await cap(cfg)).bytes).toBe(120 * GIB);
     // growing, or a disk already at its cap, is always fine however full it is
-    spyOn(wslhost.host, 'rootDisk').mockReturnValue({ size: 120 * GIB, used: 119 * GIB });
-    expect(wslhost.diskCap(cfg).bytes).toBe(120 * GIB);
-    spyOn(wslhost.host, 'rootDisk').mockReturnValue({ size: 60 * GIB, used: 59 * GIB });
-    expect(wslhost.diskCap(cfg).bytes).toBe(120 * GIB);
+    machine.disk = { size: 120 * GIB, used: 119 * GIB };
+    expect((await cap(cfg)).bytes).toBe(120 * GIB);
+    machine.disk = { size: 60 * GIB, used: 59 * GIB };
+    expect((await cap(cfg)).bytes).toBe(120 * GIB);
   });
 
   test('the boot task resizes before it starts the distro, only when the size differs, and never below its file', () => {
@@ -426,28 +465,28 @@ describe("the distro's disk: capped at the budget, compacted by the boot task", 
     expect(problems(undefined, { wsl__compact_time: '25:00' })).toContain('[wsl] compact_time must be HH:MM');
   });
 
-  test('a big cleanup trims and asks for a compaction; a small one does not', () => {
-    const trim = spyOn(wslhost.host, 'trim');
-    expect(wslhost.requestCompaction(cfg, 2 * GIB, 'storage clean')).toBe(false);
+  test('a big cleanup trims and asks for a compaction; a small one does not', async () => {
+    const ask = (freed: number): Promise<boolean> =>
+      Effect.runPromise(wsl.requestCompaction(cfg, freed, 'storage clean'));
+    expect(await ask(2 * GIB)).toBe(false);
     expect(existsSync(data('compact.request'))).toBe(false);
-    expect(wslhost.requestCompaction(cfg, 12 * GIB, 'storage clean')).toBe(true);
-    expect(trim).toHaveBeenCalledTimes(1);
+    expect(await ask(12 * GIB)).toBe(true);
+    expect(machine.trims).toBe(1);
     expect(readFileSync(data('compact.request'), 'utf8')).toMatch(/^\S+Z storage clean freed 12\.0 GiB\n$/);
-    spyOn(wslhost.host, 'isWsl').mockReturnValue(false);
-    expect(wslhost.requestCompaction(cfg, 12 * GIB, 'storage clean')).toBe(false);
+    machine.wsl = false;
+    expect(await ask(12 * GIB)).toBe(false);
   });
 
-  test('a fixed disk: [wsl] disk_type writes $DiskFixed, and no cleanup asks to compact it', () => {
+  test('a fixed disk: [wsl] disk_type writes $DiskFixed, and no cleanup asks to compact it', async () => {
     expect(resolve().wsl.disk_type).toBe('dynamic');
     expect(problems(undefined, { wsl__disk_type: 'sparse' })).toContain(
       '[wsl] disk_type must be one of dynamic, fixed',
     );
     const fixed = resolve(undefined, { wsl__disk_type: 'fixed' });
     fixed.wsl_autostart = true;
-    expect(wslhost.scripts(fixed, 'Ubuntu')[0]?.text).toContain('$DiskFixed = $true\n');
-    const trim = spyOn(wslhost.host, 'trim');
-    expect(wslhost.requestCompaction(fixed, 50 * GIB, 'storage clean')).toBe(false);
-    expect(trim).not.toHaveBeenCalled();
+    expect((await scriptsOf(fixed, 'Ubuntu'))[0]?.text).toContain('$DiskFixed = $true\n');
+    expect(await Effect.runPromise(wsl.requestCompaction(fixed, 50 * GIB, 'storage clean'))).toBe(false);
+    expect(machine.trims).toBe(0);
     expect(existsSync(data('compact.request'))).toBe(false);
   });
 
@@ -476,9 +515,10 @@ describe("the distro's disk: capped at the budget, compacted by the boot task", 
 });
 
 describe('doctor on the WSL disk', () => {
-  const check = async (): Promise<Record<string, Check>> => {
+  const check = async (now?: number): Promise<Record<string, Check>> => {
     const c = new Checks();
-    await Effect.runPromise(doctorWith().wsl.wslDisk(cfg, c));
+    const doctor = DoctorWslService.make(now === undefined ? util : utilWith({ now: Effect.succeed(now) }), wsl);
+    await Effect.runPromise(doctor.wslDisk(cfg, c));
     return Object.fromEntries(c.items.map((i) => [i.id, i]));
   };
   const compacted = (line: Partial<wslhost.Compaction>): void => {
@@ -487,45 +527,45 @@ describe('doctor on the WSL disk', () => {
   };
 
   test('a disk at the budget passes; a bigger one says the boot task resizes it at the next start', async () => {
-    spyOn(wslhost.host, 'rootDisk').mockReturnValue({ size: 120 * GIB, used: 60 * GIB });
+    machine.disk = { size: 120 * GIB, used: 60 * GIB };
     expect((await check())['wsl-disk']?.ok).toBe(true);
-    spyOn(wslhost.host, 'rootDisk').mockReturnValue({ size: 1024 * GIB, used: 60 * GIB });
+    machine.disk = { size: 1024 * GIB, used: 60 * GIB };
     const got = (await check())['wsl-disk'];
     expect([got?.ok, got?.message]).toEqual([
       false,
       'WSL disk: 1024.0 GiB, 60.0 GiB used; [storage] budget + [wsl] disk_headroom caps it at 120.0 GiB',
     ]);
     expect(got?.fix).toContain('resizes it the next time WSL starts');
-    spyOn(wslhost.host, 'rootDisk').mockReturnValue({ size: 1024 * GIB, used: 115 * GIB });
+    machine.disk = { size: 1024 * GIB, used: 115 * GIB };
     expect((await check())['wsl-disk']?.fix).toContain('not shrinking the WSL disk');
   });
 
   test('the last compaction: none yet, done this week, failed, or too long ago', async () => {
-    spyOn(clock, 'now').mockReturnValue(Date.parse('2026-12-08T12:00:00Z') / 1000);
-    expect((await check())['wsl-compact']?.message).toBe(
+    const now = Date.parse('2026-12-08T12:00:00Z') / 1000;
+    expect((await check(now))['wsl-compact']?.message).toBe(
       'WSL disk not compacted yet: the boot task compacts it weekly at 02:30',
     );
     compacted({ at: '2026-12-08T02:31:00Z', ok: true, detail: '158.0 GiB -> 93.0 GiB' });
-    expect((await check())['wsl-compact']?.ok).toBe(true);
+    expect((await check(now))['wsl-compact']?.ok).toBe(true);
     compacted({ at: '2026-12-08T02:31:00Z', ok: false, detail: 'code 1: in use' });
-    const failed = (await check())['wsl-compact'];
+    const failed = (await check(now))['wsl-compact'];
     expect([failed?.ok, failed?.message]).toEqual([
       false,
       'WSL disk last compacted 2026-12-08T02:31:00Z (weekly): failed: code 1: in use',
     ]);
     compacted({ at: '2026-11-20T02:31:00Z', ok: true });
-    expect((await check())['wsl-compact']?.ok).toBe(false);
+    expect((await check(now))['wsl-compact']?.ok).toBe(false);
   });
 
   test('a fixed disk: passes at the cap, says to match the config otherwise, and is never due a compaction', async () => {
     cfg.wsl = { ...cfg.wsl, disk_type: 'fixed' };
-    spyOn(wslhost.host, 'rootDisk').mockReturnValue({ size: 120 * GIB, used: 83 * GIB });
+    machine.disk = { size: 120 * GIB, used: 83 * GIB };
     const fixed = (await check())['wsl-disk'];
     expect([fixed?.ok, fixed?.message]).toEqual([true, 'WSL disk: a fixed 120.0 GiB, 83.0 GiB used']);
     compacted({ at: '2026-11-01T02:31:00Z', ok: false, detail: 'code 1' });
     const compact = (await check())['wsl-compact'];
     expect([compact?.ok, compact?.message]).toEqual([true, 'WSL disk is fixed-size, so it is never compacted']);
-    spyOn(wslhost.host, 'rootDisk').mockReturnValue({ size: 140 * GIB, used: 83 * GIB });
+    machine.disk = { size: 140 * GIB, used: 83 * GIB };
     const got = (await check())['wsl-disk'];
     expect([got?.ok, got?.message]).toEqual([
       false,

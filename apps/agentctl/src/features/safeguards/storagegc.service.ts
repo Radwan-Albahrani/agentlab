@@ -16,7 +16,7 @@ import { Context, Effect, Layer } from 'effect';
 import type { Cluster } from '@/core/config.ts';
 import { Failed, Util, type Plan, type TimeoutExpired, type UtilApi } from '@/core/util.ts';
 import { images } from '@/features/stacks/index.ts';
-import { disks } from '@/features/storage/index.ts';
+import { StorageDisksService, type StorageDisks } from '@/features/storage/index.ts';
 import { SafeguardsWslhostService, type SafeguardsWslhost } from './wslhost.service.ts';
 import { cacheCap, freshBudget, type Cleaned } from './utils/storagegc.ts';
 
@@ -53,19 +53,19 @@ export interface SafeguardsStoragegc {
 export class SafeguardsStoragegcService extends Context.Service<SafeguardsStoragegcService, SafeguardsStoragegc>()(
   'agentlab/safeguards/SafeguardsStoragegcService',
 ) {
-  static host(): StoragegcHost {
+  static host(disks: Pick<StorageDisks, 'budget'>): StoragegcHost {
     return {
       df: Effect.sync(() => dockerDf()),
       budget: (cfg) => Effect.sync(() => measure(placesOf(publicCluster(cfg)))),
-      measured: (cfg) => Effect.sync(() => disks.budget(cfg)),
+      measured: (cfg) => disks.budget(cfg),
       cache: (cfg, df) => Effect.sync(() => buildCache(publicCluster(cfg), df)),
     };
   }
 
   static make(
     util: UtilApi,
-    wsl: SafeguardsWslhost,
-    host: StoragegcHost = SafeguardsStoragegcService.host(),
+    wsl: Pick<SafeguardsWslhost, 'requestCompaction'>,
+    host: StoragegcHost,
   ): SafeguardsStoragegc {
     // The IDs of the untagged images agentlab built.
     const builtDangling: Effect.Effect<Set<string>, Failure> = Effect.gen(function* listing() {
@@ -178,12 +178,16 @@ export class SafeguardsStoragegcService extends Context.Service<SafeguardsStorag
     return { host, clean, growth, guard };
   }
 
-  static layer: Layer.Layer<SafeguardsStoragegcService, never, Util | SafeguardsWslhostService> = Layer.effect(
-    SafeguardsStoragegcService,
-    Effect.gen(function* made() {
-      return SafeguardsStoragegcService.of(
-        SafeguardsStoragegcService.make(yield* Util, yield* SafeguardsWslhostService),
-      );
-    }),
-  );
+  static layer: Layer.Layer<SafeguardsStoragegcService, never, Util | SafeguardsWslhostService | StorageDisksService> =
+    Layer.effect(
+      SafeguardsStoragegcService,
+      Effect.gen(function* made() {
+        const util = yield* Util;
+        const wsl = yield* SafeguardsWslhostService;
+        const disks = yield* StorageDisksService;
+        return SafeguardsStoragegcService.of(
+          SafeguardsStoragegcService.make(util, wsl, SafeguardsStoragegcService.host(disks)),
+        );
+      }),
+    );
 }
