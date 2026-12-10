@@ -17,9 +17,12 @@ import { join } from 'node:path';
 import { BROKER_FRESH_S, SPOOL_DIR } from '@agentlab/platform/requests/spool';
 import { logger } from '@agentlab/platform/log';
 import { REPO } from '#tests/support/repo.ts';
-import { Peaks } from '#backend/src/features/throttle/repository.ts';
-import { Broker, type Facts } from '#backend/src/features/throttle/utils/broker.ts';
-import { inSpool, present } from '#backend/src/features/throttle/utils/homes.ts';
+import { Effect, Layer } from 'effect';
+import { HostContext } from '#backend/src/entry/host/context.ts';
+import { ThrottleBrokerService } from '#backend/src/features/throttle/broker.service.ts';
+import { ThrottleFactsService } from '#backend/src/features/throttle/facts.service.ts';
+import { ThrottlePeaksService } from '#backend/src/features/throttle/peaks.service.ts';
+import { ThrottleSpoolService } from '#backend/src/features/throttle/spool.service.ts';
 import { toAdmit, type MemoryUse, type ThrottleJob } from '#backend/src/features/throttle/utils/scheduler.ts';
 import {
   ADMIT_GAP_S,
@@ -31,7 +34,12 @@ import {
   PEAK_MARGIN,
 } from '#backend/src/features/throttle/utils/settings.ts';
 import * as handshake from '#backend/src/features/throttle/utils/spool.ts';
-import { clusterIn } from '#tests/backend/support/host/helpers.ts';
+import { clusterIn, fakeHost } from '#tests/backend/support/host/helpers.ts';
+
+const spools = ThrottleSpoolService.make();
+const inSpool = <T>(home: string, work: (dir: handshake.SpoolDir) => T): T =>
+  Effect.runSync(spools.inSpool(home, work));
+const present = (cfg: Parameters<typeof spools.present>[0]) => Effect.runSync(spools.present(cfg));
 
 // the broker's end of the handshake on an agent's spool, by the agent's home
 const spool = {
@@ -54,6 +62,31 @@ const spool = {
     });
   },
 };
+
+// one round of the broker over the agents in `c`, with `facts`' answers and the peaks in `peaksDir`
+const tick = (c: ReturnType<typeof clusterIn>, peaksDir: string, facts: (typeof ThrottleFactsService)['Service']) =>
+  Effect.runPromise(
+    Effect.flatMap(Effect.service(ThrottleBrokerService), (b) => b.tick).pipe(
+      Effect.provide(
+        ThrottleBrokerService.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(HostContext, {
+                ...fakeHost().host,
+                cluster: () => c,
+                log: logger('t', () => undefined),
+              }),
+              Layer.succeed(ThrottlePeaksService, ThrottlePeaksService.make(peaksDir)),
+              Layer.succeed(ThrottleFactsService, facts),
+              Layer.succeed(ThrottleSpoolService, spools),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+type Facts = (typeof ThrottleFactsService)['Service'];
 
 const GB = 1024;
 const POOL: MemoryUse = [2 * GB, 15 * GB];
@@ -130,11 +163,11 @@ describe('admission', () => {
 
 test('peaks are learned and kept in the same file format', () => {
   const dir = mkdtempSync(join(tmpdir(), 'peaks-'));
-  const peaks = new Peaks(dir);
-  expect(peaks.estimateMb('x', 'npm')).toBe(DEFAULT_MB['npm'] ?? 0);
-  peaks.record('x', 1000);
-  peaks.record('x', 2000);
-  expect(new Peaks(dir).estimateMb('x', 'npm')).toBe(Math.round(2000 * PEAK_MARGIN));
+  const peaks = ThrottlePeaksService.make(dir);
+  expect(Effect.runSync(peaks.estimateMb('x', 'npm'))).toBe(DEFAULT_MB['npm'] ?? 0);
+  Effect.runSync(peaks.record('x', 1000));
+  Effect.runSync(peaks.record('x', 2000));
+  expect(Effect.runSync(ThrottlePeaksService.make(dir).estimateMb('x', 'npm'))).toBe(Math.round(2000 * PEAK_MARGIN));
   expect(readFileSync(join(dir, 'peaks.json'), 'utf8')).toBe('{\n "x": [\n  1000,\n  2000\n ]\n}');
   expect(readdirSync(dir)).toEqual(['peaks.json']);
 });
@@ -145,9 +178,9 @@ test('a Python-written peaks.json is read as it is', () => {
     join(dir, 'peaks.json'),
     readFileSync(join(REPO, 'tests', 'backend', 'support', 'host', 'fixtures', 'python', 'peaks.json')),
   );
-  const peaks = new Peaks(dir);
-  expect(peaks.known('npm install @ app')).toBe(true);
-  expect(peaks.estimateMb('npm install @ app', 'npm')).toBe(Math.round(1800 * PEAK_MARGIN));
+  const peaks = ThrottlePeaksService.make(dir);
+  expect(Effect.runSync(peaks.known('npm install @ app'))).toBe(true);
+  expect(Effect.runSync(peaks.estimateMb('npm install @ app', 'npm'))).toBe(Math.round(1800 * PEAK_MARGIN));
 });
 
 describe('the spool', () => {
@@ -241,22 +274,13 @@ describe('the spool', () => {
     utimesSync(join(sara, 'old.job'), stale, stale);
     writeFileSync(join(sara, 'z.done'), JSON.stringify({ signature: 'npm i @ app', peak_mb: 700 }));
     const facts: Facts = {
-      pool: () => [1000, 64_000],
-      agent: async () => {
-        await Promise.resolve();
-        return [500, 12_000];
-      },
-      memoryPressure: () => 0,
-      ioPressure: () => 0,
-      refused: () => new Map(),
+      pool: Effect.succeed([1000, 64_000]),
+      agent: () => Effect.succeed([500, 12_000]),
+      memoryPressure: Effect.succeed(0),
+      ioPressure: Effect.succeed(0),
+      refused: () => Effect.succeed(new Map()),
     };
-    const broker = new Broker(
-      () => c,
-      new Peaks(join(d, 'peaks')),
-      facts,
-      logger('t', () => undefined),
-    );
-    await broker.tick();
+    await tick(c, join(d, 'peaks'), facts);
     expect(JSON.parse(readFileSync(join(sara, 'a.go'), 'utf8'))).toEqual({
       estimate_mb: Math.round(700 * PEAK_MARGIN),
     });
@@ -282,19 +306,14 @@ describe('the disk budget', () => {
       writeFileSync(join(sara ?? '', 'aaaaaaaaaaaa.job'), job('npm run build · shop'));
       writeFileSync(join(omar ?? '', 'bbbbbbbbbbbb.job'), job('npm test · site'));
       const facts: Facts = {
-        pool: () => [1000, 64_000],
-        agent: () => Promise.resolve([500, 12_000]),
-        memoryPressure: () => 0,
-        ioPressure: () => 0,
-        refused: () => new Map([['sara', 'This build or test run refused: the agents disk is 96% full.']]),
+        pool: Effect.succeed([1000, 64_000]),
+        agent: () => Effect.succeed([500, 12_000]),
+        memoryPressure: Effect.succeed(0),
+        ioPressure: Effect.succeed(0),
+        refused: () =>
+          Effect.succeed(new Map([['sara', 'This build or test run refused: the agents disk is 96% full.']])),
       };
-      const broker = new Broker(
-        () => c,
-        new Peaks(join(d, 'peaks')),
-        facts,
-        logger('t', () => undefined),
-      );
-      await broker.tick();
+      await tick(c, join(d, 'peaks'), facts);
       expect(JSON.parse(readFileSync(join(sara ?? '', 'aaaaaaaaaaaa.refused'), 'utf8'))).toEqual({
         reason: 'This build or test run refused: the agents disk is 96% full.',
       });

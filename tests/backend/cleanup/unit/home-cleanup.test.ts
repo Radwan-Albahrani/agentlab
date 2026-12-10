@@ -4,14 +4,26 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { existsSync, linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { CleanupItem } from '@agentlab/core/host';
 import type { WorktreeUse } from '@agentlab/core/runtime';
-import { CACHE_DAYS, trimCaches } from '#backend/src/features/cleanup/utils/caches.ts';
-import { pruneTrees, T3_TREES, tidyHostAgent } from '#backend/src/features/cleanup/utils/hostagent.ts';
-import * as janitor from '#backend/src/features/cleanup/utils/janitor.ts';
+import { Effect } from 'effect';
+import { CleanupCachesService } from '#backend/src/features/cleanup/caches.service.ts';
+import { CleanupHostagentService, type CleanupHostagent } from '#backend/src/features/cleanup/hostagent.service.ts';
+import { CleanupLeftoversService } from '#backend/src/features/cleanup/leftovers.service.ts';
+import { CleanupLogService } from '#backend/src/features/cleanup/log.service.ts';
+import { CleanupScanService } from '#backend/src/features/cleanup/scan.service.ts';
+import { CleanupService } from '#backend/src/features/cleanup/service.ts';
+import { CACHE_DAYS } from '#backend/src/features/cleanup/utils/caches.ts';
+import { T3_TREES } from '#backend/src/features/cleanup/utils/hostagent.ts';
+import { CleanupWalkService } from '#backend/src/features/cleanup/walk.service.ts';
 import { run } from '#backend/src/core/run.ts';
+import type { Host } from '#backend/src/entry/host/context.ts';
 import { accountsAnswer, fakeHost, worktreesAnswer, write } from '#tests/backend/support/host/helpers.ts';
 
 const DAY = 86400;
+const caches = CleanupCachesService.make(CleanupWalkService.make());
+const trimCaches = (...args: Parameters<typeof caches.trim>): Promise<CleanupItem[]> =>
+  Effect.runPromise(caches.trim(...args));
 const made: string[] = [];
 afterAll(() => {
   for (const d of made) rmSync(d, { recursive: true, force: true });
@@ -61,10 +73,10 @@ describe('caches', () => {
     return base;
   }
 
-  test("entries untouched for days go, bun's only when no install links them, versions but the newest", () => {
+  test("entries untouched for days go, bun's only when no install links them, versions but the newest", async () => {
     const base = home();
     const h = join(base, 'home');
-    const dry = trimCaches(base, 'home', 'sara', true, false);
+    const dry = await trimCaches(base, 'home', 'sara', true, false);
     expect(dry.map((i) => i.name)).toEqual([
       '1 entries of ~/.bun/install/cache',
       '1 entries of ~/.cache/pip',
@@ -74,7 +86,7 @@ describe('caches', () => {
     expect(dry[0]?.bytes).toBeGreaterThanOrEqual(8192);
     expect(existsSync(join(h, '.bun/install/cache/old@1.0.0@@@1'))).toBe(true); // a dry run only lists
 
-    const done = trimCaches(base, 'home', 'sara', false, false);
+    const done = await trimCaches(base, 'home', 'sara', false, false);
     expect(done.map((i) => i.name)).toEqual(dry.map((i) => i.name));
     expect(done.every((i) => i.outcome === 'cleaned' && i.agent === 'sara')).toBe(true);
     expect(done[2]?.why).toContain(`untouched ${CACHE_DAYS} days`);
@@ -98,10 +110,10 @@ describe('caches', () => {
     expect(existsSync(join(base, 'outside/keep'))).toBe(true);
   });
 
-  test('past its cap, age does not matter, but what is in use or newest stays', () => {
+  test('past its cap, age does not matter, but what is in use or newest stays', async () => {
     const base = home();
     const h = join(base, 'home');
-    const items = trimCaches(base, 'home', 'sara', false, true);
+    const items = await trimCaches(base, 'home', 'sara', false, true);
     expect(items[0]?.why).toContain('past its storage cap');
     expect(existsSync(join(h, '.bun/install/cache/fresh@1.0.0@@@1'))).toBe(false);
     expect(existsSync(join(h, '.bun/install/cache/used@1.0.0@@@1'))).toBe(true);
@@ -111,12 +123,12 @@ describe('caches', () => {
     expect(existsSync(join(h, '.local/share/claude/versions/2.1.339'))).toBe(true);
   });
 
-  test('a cache that is a link is never walked', () => {
+  test('a cache that is a link is never walked', async () => {
     const base = temp('caches-');
     put(join(base, 'outside/x/a'), 30);
     mkdirSync(join(base, 'home/.cache'), { recursive: true });
     symlinkSync(join(base, 'outside'), join(base, 'home/.cache/pip'));
-    expect(trimCaches(base, 'home', 'sara', false, true)).toEqual([]);
+    expect(await trimCaches(base, 'home', 'sara', false, true)).toEqual([]);
     expect(existsSync(join(base, 'outside/x/a'))).toBe(true);
   });
 });
@@ -131,6 +143,10 @@ describe.skipIf(!hasGit)("the host agent's T3 worktrees", () => {
     return p.stdout.toString();
   }
   const gitRun = (args: string[]): Promise<{ code: number; out: string }> => run(['git', ...args]);
+  const hostagent = (host: Host): CleanupHostagent =>
+    CleanupHostagentService.make(host, caches, CleanupWalkService.make());
+  const pruneTrees = (...args: Parameters<CleanupHostagent['pruneTrees']>): Promise<CleanupItem[]> =>
+    Effect.runPromise(hostagent(fakeHost().host).pruneTrees(...args));
 
   const NAMES = ['archived', 'stale', 'fresh', 'running', 'dirty', 'unpushed', 'orphan-old', 'orphan-new'];
 
@@ -229,10 +245,21 @@ describe.skipIf(!hasGit)("the host agent's T3 worktrees", () => {
       cmd.at(-1)?.endsWith('/api/t3/worktrees')
         ? accountsAnswer({ known: true, trees: Object.fromEntries(uses) })
         : run(cmd, opts);
-    const items = await tidyHostAgent(fake.host, true);
+    const own = hostagent(fake.host);
+    const items = await Effect.runPromise(own.tidy(true));
     expect(items.some((i) => i.agent === 'host' && i.name === 'app/stale' && i.outcome === 'cleaned')).toBe(true);
-    const parts = { tidy: janitor.tidy, trim: () => Promise.resolve([]), leftovers: () => Promise.resolve([]) };
-    const real = await janitor.janitor(fake.host, false, { ...parts, hostAgent: tidyHostAgent });
+    const cleanup = CleanupService.make(
+      fake.host,
+      {
+        tidy: () => Effect.succeed({ lines: [], freed: 0, items: [] }),
+        trim: () => Effect.succeed([]),
+        compact: () => Effect.succeed(''),
+      },
+      own,
+      { ...CleanupLeftoversService.make(fake.host), all: () => Effect.succeed([]) },
+      CleanupLogService.make(fake.host),
+    );
+    const real = await Effect.runPromise(cleanup.run(false));
     expect(real.report).toContain('host agent: removed 3 worktrees, trimmed 0 caches (0.0 GB)');
     expect(existsSync(tree('stale'))).toBe(false);
   });
@@ -247,7 +274,7 @@ describe("an agent's own T3 worktrees", () => {
     write(join(root, 'workspace/worktrees/app/t3-2/.git'), '');
     const done = { '/home/agent/.t3/worktrees/app/t3-1': now - 20 * 3600, '/workspace/worktrees/app/t3-2': null };
     fake.answer = () => worktreesAnswer(done);
-    expect(await janitor.idleWorktrees(fake.host, 'sara', 'c1', root, now)).toEqual([
+    expect(await Effect.runPromise(CleanupScanService.make(fake.host).idleWorktrees('sara', 'c1', root, now))).toEqual([
       '/home/agent/.t3/worktrees/app/t3-1',
     ]);
   });

@@ -9,13 +9,28 @@ import {
   HEADER_SIZE,
   INLINE,
   KEY_SIZE,
-  isBtrfs,
-  walk,
   type Ioctl,
 } from '#backend/src/features/storage/utils/stored.ts';
 import { type Budget, diskOf, levelOf } from '@agentlab/core/storage';
+import { Effect, Layer } from 'effect';
+import { HostContext } from '#backend/src/entry/host/context.ts';
+import { StorageApplierService } from '#backend/src/features/storage/applier.service.ts';
+import { StorageDisksService } from '#backend/src/features/storage/disks.service.ts';
+import { StorageStoredService } from '#backend/src/features/storage/stored.service.ts';
 import * as storage from '#backend/src/features/storage/utils/storage.ts';
 import { fakeHost, write } from '#tests/backend/support/host/helpers.ts';
+
+const disks = StorageDisksService.make();
+const stored = StorageStoredService.make();
+type TestHost = ReturnType<typeof fakeHost>['host'];
+const applying = <A>(host: TestHost, use: (applier: StorageApplierService['Service']) => Effect.Effect<A, unknown>) =>
+  Effect.runPromise(
+    Effect.flatMap(Effect.service(StorageApplierService), use).pipe(
+      Effect.provide(StorageApplierService.layer.pipe(Layer.provide(Layer.succeed(HostContext, host)))),
+    ),
+  );
+const check = (host: TestHost, state: storage.StorageState) => applying(host, (a) => a.check(state));
+const scan = (host: TestHost) => applying(host, (a) => a.scan);
 
 describe('fill alerts', () => {
   test('fire once per level and rearm', () => {
@@ -122,18 +137,18 @@ test('the breakdown counts bytes as stored, and shared ones once', () => {
     view.setUint32(64, n, true);
     return 0;
   };
-  expect(isBtrfs(base, fake)).toBe(true);
-  const sizes = walk(base, 2, new Set(), new Set(), fake);
+  expect(Effect.runSync(stored.isBtrfs(base, fake))).toBe(true);
+  const sizes = Effect.runSync(stored.walk(base, 2, new Set(), new Set(), fake));
   expect(sizes['repo']).toBe(100 + 600);
   expect(sizes['worktrees/one']).toBe(7 + 5); // the shared extent went to repo; the deep file rolls up
   expect('worktrees/one/deep' in sizes).toBe(false);
   expect(sizes['']).toBe(700 + 12 + 30);
-  expect(isBtrfs(base, () => -1)).toBe(false);
+  expect(Effect.runSync(stored.isBtrfs(base, () => -1))).toBe(false);
 });
 
 test('the storage check reports every agent', async () => {
   const { host, calls } = fakeHost();
-  await storage.check(host, {});
+  await check(host, {});
   const usage = host.store.load('usage.json') as { disks: Record<string, unknown>; pool: unknown };
   expect(Object.keys(usage.disks).sort()).toEqual(['omar', 'sara']);
   expect(usage.pool).toBeTruthy();
@@ -168,10 +183,10 @@ describe('the disk budget', () => {
     const { host, calls } = fakeHost();
     // a minute ago: still fresh, and the cleanup below is after it even when both land in one millisecond
     host.store.dump('usage.json', { budget: budgetAt(50, Date.now() / 1000 - 60) });
-    await storage.check(host, {});
+    await check(host, {});
     expect(calls.some((c) => c.cmd.includes('agentlab-watch-budget'))).toBe(false);
     host.events.record('cleanup', 'Cleanup freed 3 GB');
-    await storage.check(host, {});
+    await check(host, {});
     expect(calls.some((c) => c.cmd[0] === 'systemd-run' && c.cmd.includes('agentlab-watch-budget'))).toBe(true);
   });
 
@@ -220,7 +235,7 @@ test('disk conversions reach the hub with whose disk it is', async () => {
   ];
   const fake = fakeHost({ data: host.paths.data });
   fake.answer = () => ({ code: 0, out: 'active' });
-  const got = await storage.converts(fake.host, agents);
+  const got = await Effect.runPromise(disks.converts(fake.host, agents));
   expect(Object.keys(got)).toEqual(['sara-example-com']); // a done one is left out, as is a file it can't read
   expect(got['sara-example-com']).toMatchObject({
     state: 'copying',
@@ -231,7 +246,7 @@ test('disk conversions reach the hub with whose disk it is', async () => {
   });
   expect(fake.calls.map((c) => c.cmd)).toEqual([['systemctl', 'is-active', 'agentlab-convert-sara-example-com']]);
   write(join(host.paths.state, 'convert-pool.json'), JSON.stringify(progress));
-  expect((await storage.converts(host, agents))['pool']?.agents).toEqual(['sara', 'omar']); // the pool holds everyone
+  expect((await Effect.runPromise(disks.converts(host, agents)))['pool']?.agents).toEqual(['sara', 'omar']); // the pool holds everyone
   expect(calls).toBeDefined();
 });
 
@@ -245,14 +260,15 @@ test('each disk says its filesystem, and when it became btrfs', () => {
   );
   write(join(dir, 'convert-omar-example-com.json'), JSON.stringify({ state: 'done', at: 1764600000 }));
   write(join(dir, 'convert-sara-example-com.json'), JSON.stringify({ state: 'copying', at: 5 }));
-  expect(storage.kind('/p/sara-example-com', 'sara-example-com', dir, mounts)).toEqual({ fs: 'ext4' }); // converting
+  const kind = (mount: string, disk: string) => Effect.runSync(disks.kind(mount, disk, dir, mounts));
+  expect(kind('/p/sara-example-com', 'sara-example-com')).toEqual({ fs: 'ext4' }); // converting
   // the btrfs mount over the old one is what is in use
-  expect(storage.kind('/p/omar-example-com', 'omar-example-com', dir, mounts)).toEqual({
+  expect(kind('/p/omar-example-com', 'omar-example-com')).toEqual({
     fs: 'btrfs',
     converted: 1764600000,
   });
-  expect(storage.kind('/p/lina-example-com', 'lina-example-com', dir, mounts)).toEqual({ fs: 'btrfs' }); // made btrfs
-  expect(storage.kind('/p/gone', 'gone', dir, mounts)).toEqual({});
+  expect(kind('/p/lina-example-com', 'lina-example-com')).toEqual({ fs: 'btrfs' }); // made btrfs
+  expect(kind('/p/gone', 'gone')).toEqual({});
 });
 
 test('disk images say their real size and whether an agent uses them', () => {
@@ -266,11 +282,13 @@ test('disk images say their real size and whether an agent uses them', () => {
   const base = cfg.agents[0];
   if (!base) throw new Error('no agent');
   const agents = [{ ...base, id: 'sara', path: '/p/s/sara', storage_unit: '/p/sara-example-com' }];
-  const got = new Map(storage.images(host.paths.disks, agents, true, '').map((i) => [i.person, i]));
+  const images = (perPerson: boolean, pool: string) =>
+    Effect.runSync(disks.images(host.paths.disks, agents, perPerson, pool));
+  const got = new Map(images(true, '').map((i) => [i.person, i]));
   expect([got.get('sara-example-com')?.used, got.get('alex-example-org')?.used]).toEqual([true, false]);
   expect(got.get('alex-example-org')?.size).toBe(10 * 2 ** 30);
   expect(got.get('alex-example-org')?.real ?? 0).toBeLessThan(2 ** 20); // what it takes on the host, not what ls shows
-  const pooled = storage.images(host.paths.disks, agents, false, join(host.paths.disks, 'sara-example-com.img'));
+  const pooled = images(false, join(host.paths.disks, 'sara-example-com.img'));
   expect(pooled.map((i) => i.used)).toEqual([false, true]); // shared storage: only the pool image is in use
 });
 
@@ -283,7 +301,7 @@ test('a scan of folders off btrfs reads du, and keeps the rest of usage.json', a
     cmd[0] === 'du' && cmd.at(-1) === sara
       ? { code: 0, out: `900000000\t${sara}\n300000000\t${sara}/workspace` }
       : { code: 0, out: '' };
-  await storage.scan(host);
+  await scan(host);
   const usage = host.store.load('usage.json') as { at: number; scan: { items: unknown[]; stored: boolean } };
   expect(usage.at).toBe(1);
   expect(usage.scan.stored).toBe(true);

@@ -2,18 +2,29 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  admit,
-  describe,
-  main,
-  ownRoomMb,
-  project,
-  report,
-  runMeasured,
-  treeRssMb,
-  type Options,
-} from '#backend/src/features/throttle/utils/throttle-run.ts';
-import { plainDir, refusedWhy } from '#backend/src/features/throttle/utils/spool.ts';
+import { Effect } from 'effect';
+import { ThrottleProcService } from '#backend/src/features/throttle/proc.service.ts';
+import { ThrottleRunService } from '#backend/src/features/throttle/run.service.ts';
+import { ThrottleSpoolService } from '#backend/src/features/throttle/spool.service.ts';
+import { refusedWhy } from '#backend/src/features/throttle/utils/spool.ts';
+import { describe, type Options } from '#backend/src/features/throttle/utils/throttle-run.ts';
+
+const procs = ThrottleProcService.make();
+const plainDir = ThrottleSpoolService.make().plainDir;
+const project = (cwd: string) => Effect.runSync(procs.project(cwd));
+const ownRoomMb = (cgroup: string) => Effect.runSync(procs.ownRoomMb(cgroup));
+const treeRssMb = (root: number, proc: string) => Effect.runSync(procs.treeRssMb(root, proc));
+const running = <A>(o: Options, use: (run: ThrottleRunService['Service']) => Effect.Effect<A, unknown>) =>
+  Effect.runPromise(
+    Effect.flatMap(Effect.service(ThrottleRunService), use).pipe(Effect.provide(ThrottleRunService.layer(o))),
+  );
+const admit = (o: Options, tool: string, signature: string, label: string, deadline: number) =>
+  running(o, (r) => r.admit(tool, signature, label, deadline));
+const report = (o: Options, id: string, tool: string, signature: string, peak: number) =>
+  running(o, (r) => r.report(id, tool, signature, peak));
+const runMeasured = (o: Options, argv: readonly string[], id: string | undefined) =>
+  running(o, (r) => r.runMeasured(argv, id));
+const main = (argv: readonly string[], o: Options) => running(o, (r) => r.run(argv));
 
 let dir = '';
 let spool = '';
@@ -33,7 +44,7 @@ function options(over: Partial<Options> = {}): Options {
     cgroup: join(dir, 'no-cgroup'), // unknown: as good as unlimited
     proc: '/proc',
     now: () => Date.now() / 1000,
-    sleep: (ms) => Bun.sleep(Math.min(ms, 20)),
+    sleep: (ms) => Effect.sleep(Math.min(ms, 20)),
     ...over,
   };
 }
@@ -46,7 +57,7 @@ test('a command is described by its tool, first two words and the repository it 
   mkdirSync(join(dir, 'shop', '.git'), { recursive: true });
   mkdirSync(join(dir, 'shop', 'web', 'src'), { recursive: true });
   expect(project(join(dir, 'shop', 'web', 'src'))).toBe('shop');
-  expect(describe('bun', ['run', '--watch', 'build', 'extra'], join(dir, 'shop', 'web'))).toEqual([
+  expect(describe('bun', ['run', '--watch', 'build', 'extra'], project(join(dir, 'shop', 'web')))).toEqual([
     'bun run build @ shop',
     'bun run build · shop',
   ]);
@@ -129,15 +140,15 @@ test("a job the broker refuses stops waiting, says the broker's reason and leave
   expect(refusedWhy(plainDir(spool), 'abc123abc123')).toBeUndefined();
 });
 
-test('the report says the peak (none for docker) and clears the job', () => {
+test('the report says the peak (none for docker) and clears the job', async () => {
   for (const f of ['abc123abc123.job', 'abc123abc123.go', 'abc123abc123.run']) writeFileSync(join(spool, f), '{}');
-  report(options(), 'abc123abc123', 'bun', 'bun test @ shop', 812);
+  await report(options(), 'abc123abc123', 'bun', 'bun test @ shop', 812);
   expect(readdirSync(spool)).toEqual(['abc123abc123.done']);
   expect(JSON.parse(readFileSync(join(spool, 'abc123abc123.done'), 'utf8'))).toEqual({
     signature: 'bun test @ shop',
     peak_mb: 812,
   });
-  report(options(), 'def456def456', 'docker', 'docker build @ shop', 812);
+  await report(options(), 'def456def456', 'docker', 'docker build @ shop', 812);
   expect(JSON.parse(readFileSync(join(spool, 'def456def456.done'), 'utf8'))).toEqual({
     signature: 'docker build @ shop',
     peak_mb: null,

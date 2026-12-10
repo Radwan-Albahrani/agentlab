@@ -2,12 +2,11 @@
 // `throttle` (the heavy-job broker), `scan` (the storage breakdown) and `budget` (the disk budget's measurement), each
 // run in a unit of its own by the watcher, `janitor` and `deps-upgrade` (each
 // chore's work, in a process its job starts, ending with its result line) and `janitor --dry` (what a cleanup would remove, for a person at the terminal or the hub's preview).
-import type { ClusterJson } from '@agentlab/platform/cluster';
 import { runMain } from '@agentlab/platform/io/main';
 import type { Logger } from '@agentlab/platform/log';
 import { connection, queueOf, recoverStalled, stopWorkers, workerOf } from '@agentlab/platform/queue';
 import type { Worker } from 'bullmq';
-import { Cause, Effect, Layer, type Scope } from 'effect';
+import { Cause, Effect, Fiber, Layer, type Scope } from 'effect';
 import { app, bind } from '@/entry/host/api.ts';
 import { CleanupService } from '@/features/cleanup/index.ts';
 import { DepsService, SOURCES } from '@/features/deps/index.ts';
@@ -19,16 +18,15 @@ import {
   FAILED,
   handlers,
   HOST,
-  JobsApplier,
+  JobsLoopService,
   NETWORK,
   QUEUES,
   REQUESTS,
   RESULT,
   STEP,
-  watch,
   type HostQueues as Queues,
 } from '@/features/jobs/index.ts';
-import { StorageApplier } from '@/features/storage/index.ts';
+import { StorageApplierService } from '@/features/storage/index.ts';
 import { ThrottleService } from '@/features/throttle/index.ts';
 import { hostRuntime, watchRuntime } from '@/entry/host/layers.ts';
 import { migrate } from '@/core/migrate/host.ts';
@@ -74,9 +72,6 @@ const NO_QUEUE: Enqueue = {
   joinNetworks: () => Promise.reject(new Error('no queue here')),
 };
 
-// The parts of the cluster the schedules follow.
-const scheduleKey = (cfg: ClusterJson): string => JSON.stringify([cfg.timezone, cfg.backups, cfg.updates]);
-
 // The host of a program that needs no queue, once cluster.json is readable: a host service waits for it rather than
 // crash-loops.
 const hostWithoutQueue = Effect.gen(function* quietHost() {
@@ -99,7 +94,7 @@ const mainWatch = Effect.gen(function* watching() {
   const host = hostOf(config, log, enqueue);
   const ran = yield* migrate({ host, hostQueue: queues[HOST], request: enqueue.request });
   if (ran.length) log.info(`carried over from the Python watcher: ${ran.join(', ')}`);
-  const services = watchRuntime(host, queues);
+  const services = watchRuntime(host, queues, enqueue.request);
   const all = handlers(host, {});
   const workers: Worker[] = QUEUES.map((name) =>
     workerOf(
@@ -118,18 +113,9 @@ const mainWatch = Effect.gen(function* watching() {
     const ids = yield* Effect.promise(() => recoverStalled(q)); // each re-attaches to its agentctl run, or runs again
     if (ids.length) log.info(`stopped by a restart, back in line: ${ids.join(', ')}`);
   }
-  let scheduled = '';
-  const onCheck = async (): Promise<void> => {
-    const key = scheduleKey(host.cluster());
-    if (key === scheduled) return;
-    await services.runPromise(Effect.flatMap(Effect.service(JobsApplier), (j) => j.sync));
-    scheduled = key;
-  };
   const server = app(host, queues, services);
-  const stop = new AbortController();
   yield* Effect.addFinalizer(() =>
     Effect.promise(async () => {
-      stop.abort();
       // a job's agentctl runs on in its own unit: its job goes back in line and the next start re-attaches to it
       await stopWorkers(workers);
       await server.close();
@@ -138,21 +124,19 @@ const mainWatch = Effect.gen(function* watching() {
   );
   yield* bind(host, server);
   log.info(`watching; host API on ${host.paths.socket}`);
-  yield* Effect.promise(() => watch(host, Object.values(queues), services, enqueue.request, onCheck, stop.signal));
+  // the loops run until the watcher's scope closes, which interrupts them first
+  const loops = services.runFork(Effect.flatMap(Effect.service(JobsLoopService), (loop) => loop.watch));
+  yield* Effect.addFinalizer(() => Fiber.interrupt(loops));
+  yield* Fiber.join(loops);
 });
 
 const mainThrottle = Effect.gen(function* throttling() {
   const host = yield* hostWithoutQueue;
   const services = hostRuntime(host);
-  const stop = new AbortController();
-  yield* Effect.addFinalizer(() =>
-    Effect.sync(() => {
-      stop.abort();
-    }),
-  );
-  yield* Effect.promise(() =>
-    services.runPromise(Effect.flatMap(Effect.service(ThrottleService), (t) => t.serve(stop.signal))),
-  );
+  // the broker serves until the unit's scope closes, which interrupts it
+  const serving = services.runFork(Effect.flatMap(Effect.service(ThrottleService), (t) => t.serve));
+  yield* Effect.addFinalizer(() => Fiber.interrupt(serving));
+  yield* Fiber.join(serving);
 });
 
 const stdoutLine = (text: string): void => {
@@ -187,7 +171,7 @@ function main(argv: string[]): Effect.Effect<number, unknown> {
         Effect.gen(function* scanning() {
           const services = hostRuntime(yield* hostWithoutQueue);
           yield* Effect.promise(() =>
-            services.runPromise(Effect.flatMap(Effect.service(StorageApplier), (s) => s.scan)),
+            services.runPromise(Effect.flatMap(Effect.service(StorageApplierService), (s) => s.scan)),
           );
         }),
         true,
@@ -198,7 +182,7 @@ function main(argv: string[]): Effect.Effect<number, unknown> {
         Effect.gen(function* budgeting() {
           const services = hostRuntime(yield* hostWithoutQueue);
           yield* Effect.promise(() =>
-            services.runPromise(Effect.flatMap(Effect.service(StorageApplier), (s) => s.budget)),
+            services.runPromise(Effect.flatMap(Effect.service(StorageApplierService), (s) => s.budget)),
           );
         }),
         true,

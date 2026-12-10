@@ -16,25 +16,45 @@ import {
   npmCandidate,
   type Sources,
 } from '#backend/src/features/deps/utils/sources.ts';
+import { DepsTreeService } from '#backend/src/features/deps/tree.service.ts';
+import { DepsUpgradeService, type DepsUpgrade } from '#backend/src/features/deps/upgrade.service.ts';
 import {
-  accept,
   baseTree,
-  candidates,
   capped,
-  copyDepFiles,
   depsTitle,
-  depsUpgrade,
-  prepare,
-  releaseCommit,
   sandboxed,
-  versionsOf,
+  type Candidate,
   type DepsEnv,
   type Report,
 } from '#backend/src/features/deps/utils/upgrade.ts';
-import { CHECKS, pinned, type DepsHold as Held } from '@agentlab/platform/releases/held';
+import { CHECKS, liveHolds, pinned, pinsAt, type DepsHold as Held } from '@agentlab/platform/releases/held';
 import { depsRun, heldUpdates } from '#backend/src/features/deps/utils/held.ts';
+import { HostContext } from '#backend/src/entry/host/context.ts';
 import { fakeHost, rejection, type Fake } from '#tests/backend/support/host/helpers.ts';
 import { REPO } from '#tests/support/repo.ts';
+import { Effect, Layer } from 'effect';
+
+const files = Effect.runSync(DepsTreeService.make);
+const versionsOf = (root: string) => Effect.runSync(files.versionsOf(root));
+const prepare = (env: DepsEnv, set: readonly Candidate[]) => Effect.runSync(files.prepare(env, set));
+const copyDepFiles = (from: string, to: string): void => {
+  Effect.runSync(files.copyDepFiles(from, to));
+};
+const accept = (env: DepsEnv, passing: string): void => {
+  Effect.runSync(files.accept(env, passing));
+};
+const releaseCommit = (release: string) => Effect.runSync(files.releaseCommit(release));
+
+// The upgrade service over a host whose commands a test answers.
+const upgrading = <A, E>(host: Host, use: (u: DepsUpgrade) => Effect.Effect<A, E>) =>
+  Effect.runPromise(
+    Effect.flatMap(Effect.service(DepsUpgradeService), use).pipe(
+      Effect.provide(DepsUpgradeService.layer.pipe(Layer.provide(Layer.succeed(HostContext, host)))),
+    ),
+  );
+const depsUpgrade = (host: Host, env: DepsEnv) => upgrading(host, (u) => u.upgrade(env));
+const candidates = (host: Host, env: DepsEnv, held: Record<string, Held>, release: string) =>
+  upgrading(host, (u) => u.candidates(env, held, release));
 
 const COMMIT = '0123456789abcdef0123456789abcdef01234567';
 const NOW = Date.parse('2026-12-03T00:00:00Z');
@@ -714,7 +734,7 @@ describe('the upgrade, checked on this machine', () => {
     ]);
     expect(statusIn(env)['flakes']).toEqual([{ job: 'tests (tests/arch)', kind: 'base' }]);
     // the hub's one card for the run reads it through the host API
-    expect(depsRun(env.dir)).toMatchObject({
+    expect(depsRun(statusIn(env))).toMatchObject({
       state: 'done',
       upgraded: [{ name: 'bullmq' }, { name: 'zod' }, { name: 'filebrowser' }],
       flakes: [{ job: 'tests (tests/arch)', kind: 'base' }],
@@ -905,7 +925,8 @@ describe('the upgrade, checked on this machine', () => {
       join(env.dir, 'held.json'),
       JSON.stringify({ 'npm:oxlint': { ...by, version: '1.95.0' }, 'npm:zod': { ...by, version: '4.7.0' } }),
     );
-    expect(heldUpdates(env.dir, env.release).map((h) => h.name)).toEqual(['npm:zod']);
+    const live = liveHolds(JSON.parse(readFileSync(join(env.dir, 'held.json'), 'utf8')), env.release);
+    expect(heldUpdates(live, undefined, pinsAt(env.release)).map((h) => h.name)).toEqual(['npm:zod']);
     await reportOf(fake.host, env);
     expect(Object.keys(heldIn(env))).toEqual(['npm:zod']);
   });

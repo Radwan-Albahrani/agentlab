@@ -3,19 +3,16 @@
 // told in their T3). Each incident (a key: 'memory', 'autoheal:<container>', ...) runs
 // its own machine, ok → pressure → alerted → clearing → recovered → ok, persisted in alerts.json; entering alerted or
 // recovered writes one notice there (the hub pushes it) and a line in the activity log. One alert per incident, one
-// recovery note when it clears.
+// recovery note when it clears. These are the rules and what a sensor's reading says; the sensors are in
+// applier.service.ts and files.service.ts.
 import { randomUUID } from 'node:crypto';
-import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 import { AGENT_STACK, COMPANION_STACK, displayName, type ClusterJson } from '@agentlab/platform/cluster';
 import { gigabytes, GIB } from '@agentlab/core/size-rules';
 import type { AlertKind, AlertNotice, Container, Containers, Usage } from '@agentlab/core/host';
-import { runtime } from '@agentlab/core/runtime';
 import * as disk from '@agentlab/core/storage';
-import { askAccounts } from '@/core/accounts-client.ts';
-import type { Host, Tell } from '@/entry/host/context.ts';
+import type { Tell } from '@/entry/host/context.ts';
 import { fresh, KINDS, step, type AlertEvent, type Persisted } from '@/features/alerts/machine.ts';
-import { agentContainer, containersOf } from '@/features/stacks/index.ts';
 import {
   ALERT_BACKLOG_S,
   MEMORY_AVAILABLE_MIN,
@@ -28,8 +25,7 @@ import {
   REARM_BELOW,
 } from '@/entry/host/settings.ts';
 import { now } from '@/core/watch-folder.ts';
-import { hostAgentFolder, sharesOf, usageOf, type Share } from '@/features/storage/index.ts';
-import { errorText } from '@agentlab/platform/utils/text';
+import { sharesOf, type Share } from '@/features/storage/index.ts';
 
 export interface Text {
   title: string;
@@ -55,14 +51,15 @@ export interface AlertsFile {
   names: Record<string, Who>; // by container, worked out when its incident started, kept while it is open
 }
 
-export function load(host: Host): AlertsFile {
-  const raw = host.store.load('alerts.json') as Partial<AlertsFile> | undefined;
+// The file as alerts.json has it (missing parts filled in).
+export function loadFile(raw: unknown): AlertsFile {
+  const file = raw as Partial<AlertsFile> | undefined;
   return {
-    machines: raw?.machines ?? {},
-    notices: raw?.notices ?? [],
-    autoheal: raw?.autoheal ?? { offset: 0 },
-    watchdog: raw?.watchdog ?? { seen: null },
-    names: raw?.names ?? {},
+    machines: file?.machines ?? {},
+    notices: file?.notices ?? [],
+    autoheal: file?.autoheal ?? { offset: 0 },
+    watchdog: file?.watchdog ?? { seen: null },
+    names: file?.names ?? {},
   };
 }
 
@@ -88,8 +85,8 @@ const SERVICE_NAMES: Readonly<Record<string, string>> = { files: 'File Browser' 
 
 const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 const whose = (owner: string): string => (owner.endsWith('s') ? `${owner}'` : `${owner}'s`);
-const plain = (name: string): Who => ({ name, agent: false });
-const foreign = (name: string): Who => ({ name, agent: false, foreign: true });
+export const plain = (name: string): Who => ({ name, agent: false });
+export const foreign = (name: string): Who => ({ name, agent: false, foreign: true });
 
 // An agent as "sara (agent)", a companion by its display name, agentlab's services by name, a Coolify app by its name in
 // Coolify; any other service of those stacks as its owner's ("sara's queue"); anything else keeps its container name.
@@ -119,8 +116,8 @@ export function whoIs(c: ClusterJson, container: string, seen: Seen = {}): Who {
   return labels[COMPOSE_SERVICE] ? plain(container) : foreign(container); // no stack, no compose: a throwaway
 }
 
-async function labelsOf(host: Host, container: string): Promise<Record<string, string>> {
-  const { code, out } = await host.run(['docker', 'inspect', '-f', '{{json .Config.Labels}}', container]);
+// A container's labels from `docker inspect`'s answer ({} when it failed or was not an object).
+export function labelsOf(code: number, out: string): Record<string, string> {
   if (code !== 0) return {};
   try {
     const parsed = JSON.parse(out) as unknown;
@@ -130,28 +127,17 @@ async function labelsOf(host: Host, container: string): Promise<Record<string, s
   }
 }
 
-// The name kept for a container, else worked out now from the containers.json row and its labels, and kept.
-async function named(host: Host, file: AlertsFile, container: string): Promise<Who> {
-  const kept = file.names[container];
-  if (kept) return kept;
-  const row = containersOf(host.store)?.items.find((r) => r.name === container);
-  const seen = { stack: row?.stack ?? '', service: row?.service ?? '', labels: await labelsOf(host, container) };
-  const who = whoIs(host.cluster(), container, seen);
-  file.names[container] = who;
-  return who;
-}
-
 // Names of containers whose incidents have all closed are dropped.
-function forget(file: AlertsFile): void {
+export function forget(file: AlertsFile): void {
   const open = new Set(Object.keys(file.machines).map((k) => k.slice(k.indexOf(':') + 1)));
   for (const container of Object.keys(file.names)) if (!open.has(container)) delete file.names[container];
 }
 
 const AFFECTED = ' Chats in progress may need a nudge.';
-const affected = (who: Who): string => (who.agent ? AFFECTED : '');
+export const affected = (who: Who): string => (who.agent ? AFFECTED : '');
 
 // Feeds the readings to their machines; an incident back at ok is forgotten. The notices it wrote.
-export function apply(host: Host, file: AlertsFile, readings: readonly Reading[], at = now()): AlertNotice[] {
+export function apply(file: AlertsFile, readings: readonly Reading[], at = now()): AlertNotice[] {
   const out: AlertNotice[] = [];
   for (const r of readings) {
     const from = file.machines[r.key] ?? { ...fresh(r.kind), kind: r.kind };
@@ -160,7 +146,7 @@ export function apply(host: Host, file: AlertsFile, readings: readonly Reading[]
     else file.machines[r.key] = { ...to, kind: r.kind };
     if (notice === null || (notice === 'recover' && (!KINDS[r.kind].recoveryNote || r.quiet))) continue;
     const text = notice === 'alert' ? r.alert : r.recovered;
-    const n: AlertNotice = {
+    out.push({
       id: randomUUID(),
       at,
       kind: r.kind,
@@ -168,16 +154,14 @@ export function apply(host: Host, file: AlertsFile, readings: readonly Reading[]
       phase: notice === 'alert' ? 'alert' : 'recovered',
       ...text,
       ...(r.quiet ? { quiet: true } : {}),
-    };
-    out.push(n);
-    host.events.record('alert', text.title, text.body, notice !== 'alert');
+    });
   }
   file.notices = [...file.notices, ...out].slice(-NOTICES_KEPT);
   return out;
 }
 
 // Keys of a kind whose incident is still open: a sensor reports on each, seen or not.
-function open(file: AlertsFile, kind: AlertKind): string[] {
+export function open(file: AlertsFile, kind: AlertKind): string[] {
   return Object.entries(file.machines)
     .filter(([, m]) => m.kind === kind)
     .map(([k]) => k);
@@ -199,7 +183,7 @@ export const MEMORY_FILES: MemoryFiles = {
   cgroup: '/sys/fs/cgroup',
 };
 
-const avg10 = (psi: string, line: 'some' | 'full'): number =>
+export const avg10 = (psi: string, line: 'some' | 'full'): number =>
   Number(new RegExp(`^${line} avg10=([\\d.]+)`, 'm').exec(psi)?.[1] ?? 0);
 
 export interface MemorySample {
@@ -209,19 +193,10 @@ export interface MemorySample {
   total: number;
 }
 
-export function readMemory(files: MemoryFiles = MEMORY_FILES): MemorySample | null {
-  let psi = '';
-  let info: string;
-  try {
-    info = readFileSync(files.meminfo, 'utf8');
-  } catch {
-    return null;
-  }
-  try {
-    psi = readFileSync(files.pressure, 'utf8');
-  } catch {
-    psi = ''; // a kernel without PSI: available memory alone decides
-  }
+// The host's memory from the text of /proc/meminfo (null when it could not be read) and of its pressure file ('' on a
+// kernel without PSI: available memory alone decides).
+export function memoryOf(info: string | null, psi: string): MemorySample | null {
+  if (info === null) return null;
   const kb = (name: string): number => Number(new RegExp(`^${name}:\\s+(\\d+) kB`, 'm').exec(info)?.[1] ?? 0) * 1024;
   const total = kb('MemTotal');
   if (!total) return null;
@@ -243,54 +218,27 @@ export interface Stall {
   cap: Limited | null;
 }
 
-const CGROUP_DEPTH = 6;
+export const CGROUP_DEPTH = 6;
 
-function readText(path: string): string | null {
-  try {
-    return readFileSync(path, 'utf8');
-  } catch {
-    return null;
-  }
+// A cgroup's byte count from the text of one of its files: 'max' or missing is no limit.
+export function bytesOf(text: string | null): number | null {
+  const trimmed = text?.trim();
+  return trimmed && /^\d+$/.test(trimmed) ? Number(trimmed) : null;
 }
 
-function readBytes(path: string): number | null {
-  const text = readText(path)?.trim();
-  return text && /^\d+$/.test(text) ? Number(text) : null; // 'max' or missing: no limit
-}
-
-function limited(dir: string, path: string): Limited | null {
-  const current = readBytes(join(dir, 'memory.current'));
+// The cgroup at `path` as limited, by what its files say (null for a file that is missing or says 'max').
+export function limitedOf(
+  path: string,
+  current: number | null,
+  max: () => number | null,
+  high: () => number | null,
+): Limited | null {
   if (current === null) return null;
-  const max = readBytes(join(dir, 'memory.max'));
-  if (max !== null && current >= max * MEMORY_CAPPED_AT) return { path, current, limit: max };
-  const high = readBytes(join(dir, 'memory.high'));
-  if (high !== null && current > high) return { path, current, limit: high };
+  const maxBytes = max();
+  if (maxBytes !== null && current >= maxBytes * MEMORY_CAPPED_AT) return { path, current, limit: maxBytes };
+  const highBytes = high();
+  if (highBytes !== null && current > highBytes) return { path, current, limit: highBytes };
   return null;
-}
-
-// Every leaf cgroup's stall: a parent's memory.pressure already counts its children's.
-export function readStalls(root: string): Stall[] {
-  const out: Stall[] = [];
-  const walk = (path: string, above: Limited | null, depth: number): void => {
-    const dir = join(root, path);
-    let children: string[];
-    try {
-      children = readdirSync(dir, { withFileTypes: true })
-        .filter((d) => d.isDirectory())
-        .map((d) => d.name);
-    } catch {
-      return;
-    }
-    const cap = (path ? limited(dir, path) : null) ?? above;
-    if (children.length && depth < CGROUP_DEPTH) {
-      for (const c of children) walk(path ? `${path}/${c}` : c, cap, depth + 1);
-      return;
-    }
-    const psi = path ? readText(join(dir, 'memory.pressure')) : null;
-    if (psi !== null) out.push({ path, some: avg10(psi, 'some'), full: avg10(psi, 'full'), cap });
-  };
-  walk('', null, 0);
-  return out;
 }
 
 // Whether the stall is mostly cgroups reclaiming against their own limit, which the host-wide PSI counts too.
@@ -341,80 +289,23 @@ export function cappedReading(key: string, who: Who, cap: Limited | null): Readi
   };
 }
 
-const DOCKER_SCOPE = /(?:^|\/)docker-([0-9a-f]{12,})\.scope$/;
+export const DOCKER_SCOPE = /(?:^|\/)docker-([0-9a-f]{12,})\.scope$/;
 
-// A cgroup's incident name and who it is: a container by its name, a unit by its own.
-async function cgroupWho(host: Host, file: AlertsFile, path: string): Promise<[string, Who]> {
-  const id = DOCKER_SCOPE.exec(path)?.[1];
-  if (id) {
-    const { code, out } = await host.run(['docker', 'inspect', '-f', '{{.Name}}', id]);
-    const container = out.trim().replace(/^\//, '');
-    if (code === 0 && container) return [container, await named(host, file, container)];
-  }
-  const unit = basename(path).replace(/\.(service|scope|slice)$/, '');
-  return [unit, id ? foreign(unit) : plain(unit)]; // a container gone by now was a throwaway
+export function autohealLog(watch: string): string {
+  return join(watch, 'autoheal.jsonl');
 }
 
-// The host's memory, and when it stalls, who is stalling: cgroups at their own limit get a calm notice each, and the
-// host alert stays for what they do not explain or for low available memory.
-export async function memoryReadings(host: Host, file: AlertsFile, files = MEMORY_FILES): Promise<Reading[]> {
-  const s = readMemory(files);
-  if (!s) return [];
-  const stalled = s.some >= MEMORY_SOME_AVG10 || s.full >= MEMORY_FULL_AVG10;
-  const stalls = stalled ? readStalls(files.cgroup) : [];
-  const out: Reading[] = [];
-  const caps = new Map<string, Limited>();
-  for (const st of stalls) if (st.cap && st.some >= MEMORY_STALL_MIN) caps.set(st.cap.path, st.cap);
-  const seen = new Set<string>();
-  for (const cap of caps.values()) {
-    const [name, who] = await cgroupWho(host, file, cap.path);
-    if (who.foreign) continue;
-    seen.add(`memory:${name}`);
-    out.push(cappedReading(`memory:${name}`, who, cap));
-  }
-  for (const key of open(file, 'memory')) {
-    if (key === 'memory' || seen.has(key)) continue;
-    const name = key.slice('memory:'.length);
-    out.push(cappedReading(key, file.names[name] ?? plain(name), null));
-  }
-  const top: string[] = [];
-  for (const st of [...stalls].sort((a, b) => b.some - a.some).slice(0, 3)) {
-    if (st.some < MEMORY_STALL_MIN) break;
-    top.push(`${(await cgroupWho(host, file, st.path))[1].name} (${Math.round(st.some)}%)`);
-  }
-  return [memoryReading(s, { explained: capped(stalls), top }), ...out];
-}
-
-export function autohealLog(host: Host): string {
-  return join(host.paths.watch, 'autoheal.jsonl');
-}
-
-interface Restart {
+export interface Restart {
   at: number;
   container: string;
   streak: number;
   ok: boolean;
 }
 
-// New lines of the autoheal script's log since `offset`; the offset to read from next time.
-export function newRestarts(path: string, offset: number): [Restart[], number] {
-  let size: number;
-  try {
-    size = statSync(path).size;
-  } catch {
-    return [[], 0];
-  }
-  const from = size < offset ? 0 : offset; // the log was trimmed or replaced
-  if (size === from) return [[], from];
-  const fd = openSync(path, 'r');
-  const buf = Buffer.alloc(size - from);
-  try {
-    readSync(fd, buf, 0, buf.length, from);
-  } finally {
-    closeSync(fd);
-  }
-  const text = buf.toString('utf8');
-  const end = text.lastIndexOf('\n') + 1; // a line still being written waits for the next look
+// The restarts in the complete lines of the autoheal script's log text (a line still being written waits for the next
+// look), and how many bytes those lines took.
+export function restartsOf(text: string): [Restart[], number] {
+  const end = text.lastIndexOf('\n') + 1;
   const out: Restart[] = [];
   for (const line of text.slice(0, end).split('\n')) {
     try {
@@ -426,18 +317,11 @@ export function newRestarts(path: string, offset: number): [Restart[], number] {
       continue;
     }
   }
-  return [out, from + Buffer.byteLength(text.slice(0, end))];
+  return [out, Buffer.byteLength(text.slice(0, end))];
 }
 
 // A container's health as Docker has it now: up (healthy, or running with no health check), down, or still starting.
-export async function containerHealth(host: Host, name: string): Promise<'up' | 'down' | 'starting' | 'gone'> {
-  const { code, out } = await host.run([
-    'docker',
-    'inspect',
-    '-f',
-    '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}',
-    name,
-  ]);
+export function healthOf(code: number, out: string): 'up' | 'down' | 'starting' | 'gone' {
   if (code !== 0) return 'gone';
   const [status, health] = out.trim().split(/\s+/);
   if (status !== 'running') return status === 'restarting' || status === 'created' ? 'starting' : 'down';
@@ -445,39 +329,24 @@ export async function containerHealth(host: Host, name: string): Promise<'up' | 
   return health === 'unhealthy' ? 'down' : 'up';
 }
 
-export async function autohealReadings(host: Host, file: AlertsFile, at = now()): Promise<Reading[]> {
-  const [restarts, offset] = newRestarts(autohealLog(host), file.autoheal.offset);
-  file.autoheal.offset = offset;
-  const texts = (who: Who, r?: Restart): Pick<Reading, 'alert' | 'recovered'> => {
-    const failed = `Its health check failed ${r?.streak ? `${r.streak} times in a row` : 'over and over'}`;
-    const alert =
-      r === undefined
-        ? { title: `${who.name} is unhealthy again`, body: 'Its health check is failing again after the restart.' }
-        : r.ok
-          ? { title: `${who.name} restarted by autoheal`, body: `${failed}, so it was restarted.` }
-          : { title: `${who.name} is unhealthy and would not restart`, body: `${failed}, and restarting it failed.` };
-    return {
-      alert: { title: alert.title, body: alert.body + affected(who) },
-      recovered: { title: `${who.name} is healthy again`, body: 'It came back after the restart.' },
-    };
+// What an autoheal incident says: its restart (none: the container is unhealthy again after one) and its recovery.
+export function autohealTexts(who: Who, r?: Restart): Pick<Reading, 'alert' | 'recovered'> {
+  const failed = `Its health check failed ${r?.streak ? `${r.streak} times in a row` : 'over and over'}`;
+  const alert =
+    r === undefined
+      ? { title: `${who.name} is unhealthy again`, body: 'Its health check is failing again after the restart.' }
+      : r.ok
+        ? { title: `${who.name} restarted by autoheal`, body: `${failed}, so it was restarted.` }
+        : { title: `${who.name} is unhealthy and would not restart`, body: `${failed}, and restarting it failed.` };
+  return {
+    alert: { title: alert.title, body: alert.body + affected(who) },
+    recovered: { title: `${who.name} is healthy again`, body: 'It came back after the restart.' },
   };
-  const out: Reading[] = [];
-  const fired = new Set<string>();
-  for (const r of restarts) {
-    if (at - r.at > ALERT_BACKLOG_S) continue;
-    const key = `autoheal:${r.container}`;
-    fired.add(key);
-    out.push({ key, kind: 'autoheal', event: 'fire', ...texts(await named(host, file, r.container), r) });
-  }
-  for (const key of open(file, 'autoheal')) {
-    if (fired.has(key)) continue;
-    const name = key.slice('autoheal:'.length);
-    const health = await containerHealth(host, name);
-    if (health === 'starting') continue;
-    const event = health === 'down' ? 'bad' : 'good';
-    out.push({ key, kind: 'autoheal', event, ...texts(await named(host, file, name)) });
-  }
-  return out;
+}
+
+// The autoheal restarts still worth telling (not older than the backlog), as the readings of their incidents.
+export function recentRestarts(restarts: readonly Restart[], at: number): Restart[] {
+  return restarts.filter((r) => at - r.at <= ALERT_BACKLOG_S);
 }
 
 const CLEAN_STOP = new Set([0, 137, 143]); // exited on its own, or stopped (SIGKILL/SIGTERM) on purpose
@@ -564,31 +433,16 @@ export function firings(text: string): Firing[] {
   return out;
 }
 
-function tail(path: string, bytes = 64 * 1024): string | null {
-  try {
-    const size = statSync(path).size;
-    const fd = openSync(path, 'r');
-    try {
-      const len = Math.min(size, bytes);
-      const buf = Buffer.alloc(len);
-      readSync(fd, buf, 0, len, size - len);
-      return buf.toString('utf8');
-    } finally {
-      closeSync(fd);
-    }
-  } catch {
-    return null;
-  }
-}
+export const TAIL_BYTES = 64 * 1024;
 
 const clock = (at: number): string =>
   new Date(at * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
-export function watchdogReadings(path: string, file: AlertsFile, at = now()): Reading[] {
+// The watchdog's firings in the tail of its log (`text`; null when it has no log).
+export function watchdogReadings(text: string | null, file: AlertsFile, at = now()): Reading[] {
   const seen = file.watchdog.seen ?? at - ALERT_BACKLOG_S;
-  const text = path ? tail(path) : null;
-  const fresh = (text === null ? [] : firings(text)).filter((f) => f.at > seen);
-  const last = fresh.at(-1);
+  const recent = (text === null ? [] : firings(text)).filter((f) => f.at > seen);
+  const last = recent.at(-1);
   if (last) file.watchdog.seen = last.at;
   else file.watchdog.seen ??= seen;
   const texts = {
@@ -596,7 +450,7 @@ export function watchdogReadings(path: string, file: AlertsFile, at = now()): Re
       title: 'The host froze and was restarted',
       body:
         `It stopped answering for about ${last?.minutes ?? '?'} minutes; the watchdog restarted it at ` +
-        `${last ? clock(last.at) : '?'}${fresh.length > 1 ? ` (${fresh.length} times since the last report)` : ''}. ` +
+        `${last ? clock(last.at) : '?'}${recent.length > 1 ? ` (${recent.length} times since the last report)` : ''}. ` +
         'Everything is back up.',
     },
     recovered: { title: 'The host is back', body: '' },
@@ -635,7 +489,7 @@ function levels(file: AlertsFile, key: string, pct: number, warn: Said, block: O
 }
 
 // A subject that crosses both levels in one look gets the BLOCK_AT alert alone.
-function oneCrossing(file: AlertsFile, notices: AlertNotice[]): AlertNotice[] {
+export function oneCrossing(file: AlertsFile, notices: AlertNotice[]): AlertNotice[] {
   const alerted = new Set(notices.filter((n) => n.phase === 'alert').map((n) => n.key));
   const drop = new Set(notices.filter((n) => n.phase === 'alert' && alerted.has(`${n.key}:block`)).map((n) => n.id));
   file.notices = file.notices.filter((n) => !drop.has(n.id));
@@ -790,65 +644,4 @@ export function storageReadings(
     out.push({ key, kind: 'storage', event: 'good', alert: gone, recovered: gone, quiet: true }); // its disk is gone
   }
   return out;
-}
-
-// Which agent's Accounts app to ask, and in which container (none: the host agent's); undefined while it isn't running.
-async function reachOf(host: Host, id: string): Promise<{ agentId: string; cid: string | null } | undefined> {
-  if (id === HOST_AGENT) {
-    const ha = host.cluster().host_agent;
-    return ha && hostAgentFolder(host) ? { agentId: ha.id, cid: null } : undefined;
-  }
-  const agent = host.cluster().agents.find((a) => a.id === id);
-  const cid = agent ? await agentContainer(host, id) : undefined;
-  return cid ? { agentId: id, cid } : undefined;
-}
-
-// The notice in each agent's most recently active T3 chat, through its Accounts app; one that refused is a line in the
-// activity log.
-export async function tellAgents(host: Host, tell: Tell): Promise<void> {
-  for (const id of tell.agents) {
-    const reach = await reachOf(host, id);
-    if (!reach) continue;
-    const why = await askAccounts(host, reach.agentId, reach.cid, runtime.notice, { text: tell.text }).then(
-      () => '',
-      (error: unknown) => errorText(error),
-    );
-    if (why) host.events.record('alert', `Could not tell ${id} in T3`, why, false);
-  }
-}
-
-// One look: every sensor's readings through their machines, the file saved. A sensor that throws is skipped (the
-// loop's guard logs it) only after the others ran.
-export async function check(host: Host, memory: MemoryFiles = MEMORY_FILES, at = now()): Promise<AlertNotice[]> {
-  const file = load(host);
-  const readings: Reading[] = [];
-  const failed: string[] = [];
-  const sense = async (name: string, read: () => Reading[] | Promise<Reading[]>): Promise<void> => {
-    try {
-      readings.push(...(await read()));
-    } catch (error) {
-      failed.push(`${name}: ${(error as Error).message}`);
-    }
-  };
-  await sense('memory', () => memoryReadings(host, file, memory));
-  await sense('autoheal', () => autohealReadings(host, file, at));
-  await sense('services', () => servicesReadings(containersOf(host.store), file, host.cluster(), at));
-  await sense('watchdog', () => watchdogReadings(host.cluster().alerts.watchdog_log, file, at));
-  await sense('storage', () =>
-    storageReadings(usageOf(host.store), file, host.cluster(), hostAgentFolder(host) !== '', at),
-  );
-  const notices = oneCrossing(file, apply(host, file, readings, at));
-  forget(file);
-  host.store.dump('alerts.json', file);
-  for (const n of notices) {
-    const tell = n.phase === 'alert' ? readings.find((r) => r.key === n.key)?.tell : undefined;
-    if (tell) await tellAgents(host, tell);
-  }
-  if (failed.length) throw new Error(failed.join('; '));
-  return notices;
-}
-
-// The notices for the hub, oldest first.
-export function notices(host: Host): AlertNotice[] {
-  return load(host).notices;
 }

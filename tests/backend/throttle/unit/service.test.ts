@@ -4,7 +4,7 @@ import { afterAll, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Effect, Layer } from 'effect';
+import { Effect, Fiber, Layer } from 'effect';
 import { HostContext } from '#backend/src/entry/host/context.ts';
 import { ThrottleRunService, ThrottleService } from '#backend/src/features/throttle/index.ts';
 import { fakeHost } from '#tests/backend/support/host/helpers.ts';
@@ -14,16 +14,14 @@ afterAll(() => {
   rmSync(data, { recursive: true, force: true });
 });
 
-test('the broker serves until the signal says stop', async () => {
+test('the broker serves until it is interrupted', async () => {
   const { host } = fakeHost({ data });
-  const stop = new AbortController();
-  const serving = Effect.flatMap(Effect.service(ThrottleService), (t) => t.serve(stop.signal)).pipe(
+  const serving = Effect.flatMap(Effect.service(ThrottleService), (t) => t.serve).pipe(
     Effect.provide(ThrottleService.layer.pipe(Layer.provide(Layer.succeed(HostContext, host)))),
   );
-  const done = Effect.runPromise(serving);
+  const fiber = Effect.runFork(serving);
   await Bun.sleep(100);
-  stop.abort();
-  await done;
+  await Effect.runPromise(Fiber.interrupt(fiber));
 });
 
 test('the agent runs the command and ends as it ended, with no broker to ask', async () => {
@@ -35,7 +33,7 @@ test('the agent runs the command and ends as it ended, with no broker to ask', a
     cgroup: join(data, 'no-cgroup'), // unknown: as good as unlimited
     proc: '/proc',
     now: () => Date.now() / 1000,
-    sleep: (ms: number) => Bun.sleep(Math.min(ms, 20)),
+    sleep: (ms: number) => Effect.sleep(Math.min(ms, 20)),
   };
   const run = (argv: string[]) =>
     Effect.runPromise(

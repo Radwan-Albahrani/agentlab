@@ -117,7 +117,7 @@ describe.skipIf(!socket)('on Valkey', () => {
       connection(socket),
     );
     open.push(worker);
-    const services = watchRuntime(fake.host, q);
+    const services = watchRuntime(fake.host, q, enqueueOf(q).request);
     const server = app(fake.host, q, services);
     const res = await server.inject({
       method: 'POST',

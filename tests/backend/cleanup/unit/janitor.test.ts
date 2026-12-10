@@ -1,6 +1,6 @@
 // Ported from host/tests/test_host.py: Dedupe, BuildCachesAndTranscripts, Janitor, Trim, CleanupEvent, ScratchBuilds,
 // WorktreeNotice (the agent image's agent-worktree-remove, which the janitor feeds).
-import { afterAll, describe, expect, spyOn, test } from 'bun:test';
+import { afterAll, describe, expect, mock, test } from 'bun:test';
 import {
   chmodSync,
   existsSync,
@@ -17,14 +17,62 @@ import {
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { replaceFile } from '@agentlab/platform/files/safe';
-import * as dedupeModule from '#backend/src/features/cleanup/utils/dedupe.ts';
-import * as janitor from '#backend/src/features/cleanup/utils/janitor.ts';
-import * as walk from '#backend/src/features/cleanup/utils/walk.ts';
+import { Effect } from 'effect';
+import { CleanupCachesService } from '#backend/src/features/cleanup/caches.service.ts';
+import { CleanupDedupeService, type CleanupDedupe } from '#backend/src/features/cleanup/dedupe.service.ts';
+import { CleanupLeftoversService } from '#backend/src/features/cleanup/leftovers.service.ts';
+import { CleanupLogService } from '#backend/src/features/cleanup/log.service.ts';
+import { CleanupProcsService } from '#backend/src/features/cleanup/procs.service.ts';
+import { CleanupScanService } from '#backend/src/features/cleanup/scan.service.ts';
+import { CleanupService } from '#backend/src/features/cleanup/service.ts';
+import { CleanupTidyService } from '#backend/src/features/cleanup/tidy.service.ts';
+import {
+  DOCKER_PRUNE,
+  SCRATCH_DAYS,
+  SCRATCH_FULL_DAYS,
+  TRANSCRIPT_FULL_DAYS,
+} from '#backend/src/features/cleanup/utils/janitor.ts';
+import { CleanupWalkService, type Walk } from '#backend/src/features/cleanup/walk.service.ts';
+import type { Host } from '#backend/src/entry/host/context.ts';
 import { accountsAnswer, fakeHost, worktreesAnswer, write } from '#tests/backend/support/host/helpers.ts';
 import { REPO } from '#tests/support/repo.ts';
 
 const DAY = 86400;
-const { dedupe } = dedupeModule;
+
+// The cleanup's parts over a host, with the walk or the dedupe replaced where a test spies on it.
+function parts(host: Host, over: { walk?: Walk; dedupe?: CleanupDedupe } = {}) {
+  const walk = over.walk ?? CleanupWalkService.make();
+  const scan = CleanupScanService.make(host, walk);
+  const log = CleanupLogService.make(host);
+  const dedupe = over.dedupe ?? CleanupDedupeService.make();
+  const tidy = CleanupTidyService.make(
+    host,
+    CleanupProcsService.make(host),
+    scan,
+    CleanupCachesService.make(walk),
+    dedupe,
+    log,
+  );
+  return { scan, tidy, log, dedupe };
+}
+
+// What the folder walks need no host for.
+const folders = parts({} as Host);
+const scanOf = folders.scan;
+const turboEntries = (...a: Parameters<typeof scanOf.turboEntries>): Promise<string[]> =>
+  Effect.runPromise(scanOf.turboEntries(...a));
+const oldTranscripts = (...a: Parameters<typeof scanOf.oldTranscripts>): Promise<string[]> =>
+  Effect.runPromise(scanOf.oldTranscripts(...a));
+const staleBuilds = (...a: Parameters<typeof scanOf.staleBuilds>): Promise<string[]> =>
+  Effect.runPromise(scanOf.staleBuilds(...a));
+const clear = (...a: Parameters<typeof scanOf.clear>): Promise<[string[], number]> =>
+  Effect.runPromise(scanOf.clear(...a));
+const clearBuilds = (...a: Parameters<typeof scanOf.clearBuilds>): Promise<[string[], number]> =>
+  Effect.runPromise(scanOf.clearBuilds(...a));
+const dedupe = (...a: Parameters<typeof folders.dedupe.dedupe>): Promise<[number, number]> =>
+  Effect.runPromise(folders.dedupe.dedupe(...a));
+const share = (...a: Parameters<typeof folders.dedupe.share>): Promise<boolean> =>
+  Effect.runPromise(folders.dedupe.share(...a));
 
 function put(root: string, rel: string, data: string | Uint8Array, ageS = 7200): string {
   const p = join(root, rel);
@@ -82,30 +130,30 @@ describe('build caches and transcripts', () => {
   const now = Date.now() / 1000;
   const putAged = (root: string, rel: string, days: number): string => put(root, rel, 'x'.repeat(4096), days * DAY);
 
-  test('old Turborepo cache entries go wherever the repo is', () => {
+  test('old Turborepo cache entries go wherever the repo is', async () => {
     const root = mkdtempSync(join(tmpdir(), 'turbo-'));
     const old = putAged(root, 'workspace/platform/.turbo/cache/abc.tar.zst', 5);
     const fresh = putAged(root, 'workspace/platform/.turbo/cache/def.tar.zst', 1);
     const copy = putAged(root, 'home/r3/w1/.turbo/cache/ghi.tar.zst', 4);
     putAged(root, 'workspace/platform/node_modules/pkg/.turbo/cache/zzz.tar.zst', 9); // a package's own: not ours
     putAged(root, 'workspace/platform/.turbo/daemon/log.txt', 9); // only the cache
-    expect(janitor.turboEntries(root, now).sort()).toEqual([old, copy].sort());
-    expect(janitor.turboEntries(root, now, 0)).toContain(fresh); // storage filling: every entry
-    const [gone, freed] = janitor.clear(root, janitor.turboEntries(root, now), false);
+    expect((await turboEntries(root, now)).sort()).toEqual([old, copy].sort());
+    expect(await turboEntries(root, now, 0)).toContain(fresh); // storage filling: every entry
+    const [gone, freed] = await clear(root, await turboEntries(root, now), false);
     expect(gone).toHaveLength(2);
     expect(freed).toBeGreaterThan(0);
     expect(existsSync(old)).toBe(false);
     expect(existsSync(fresh)).toBe(true);
   });
 
-  test('old Claude and Codex sessions go, and nothing else there', () => {
+  test('old Claude and Codex sessions go, and nothing else there', async () => {
     const root = mkdtempSync(join(tmpdir(), 'talk-'));
     const claude = putAged(root, 'home/.claude/projects/-workspace/old.jsonl', 40);
     const codex = putAged(root, 'home/.codex/sessions/2026/10/01/rollout.jsonl', 40);
     const recent = putAged(root, 'home/.claude/projects/-workspace/new.jsonl', 3);
     putAged(root, 'home/.claude/settings.json', 90); // not a session
-    expect(janitor.oldTranscripts(root, now).sort()).toEqual([claude, codex].sort());
-    expect(janitor.oldTranscripts(root, now, janitor.TRANSCRIPT_FULL_DAYS)).not.toContain(recent);
+    expect((await oldTranscripts(root, now)).sort()).toEqual([claude, codex].sort());
+    expect(await oldTranscripts(root, now, TRANSCRIPT_FULL_DAYS)).not.toContain(recent);
   });
 });
 
@@ -122,7 +170,7 @@ describe('idle worktrees', () => {
       utimesSync(join(root, 'workspace/worktrees', old), now - 5 * DAY, now - 5 * DAY);
     const out = typeof o.out === 'function' ? o.out(now) : (o.out ?? '');
     fake.answer = () => ({ code: o.rc ?? 0, out });
-    const got = await janitor.idleWorktrees(fake.host, 'sara', 'c1', root, now);
+    const got = await Effect.runPromise(parts(fake.host).scan.idleWorktrees('sara', 'c1', root, now));
     expect(fake.calls[0]?.cmd.slice(0, 7)).toEqual(['docker', 'exec', '-i', '-u', 'agent', 'c1', 'curl']);
     expect(fake.calls[0]?.cmd.at(-1)).toBe('http://127.0.0.1:8790/api/t3/worktrees');
     return got;
@@ -166,8 +214,8 @@ describe('idle worktrees', () => {
       [`${trees}/live/platform`, null],
       [`${trees}/live-gone/platform`, null],
     ]);
-    const got = await janitor.idleWorktrees(fakeHost().host, 'sara', 'c1', root, now, undefined, undefined, () =>
-      Promise.resolve(chats),
+    const got = await Effect.runPromise(
+      parts(fakeHost().host).scan.idleWorktrees('sara', 'c1', root, now, undefined, undefined, Effect.succeed(chats)),
     );
     expect(got.sort()).toEqual([
       `${trees}/done/hub`,
@@ -192,13 +240,14 @@ test('each mounted disk is trimmed once', async () => {
   const base = fake.cfg.agents[0];
   if (!base) throw new Error('no agent');
   const agents = ['/p/sara', '/p/sara', '/p/omar', ''].map((u, i) => ({ ...base, id: `a${i}`, storage_unit: u }));
-  expect(await janitor.trim(fake.host, { agents }, false, (p) => p === '/p/sara')).toEqual(['/p/sara: 3 GiB trimmed']);
+  const trimmed = await Effect.runPromise(parts(fake.host).tidy.trim({ agents }, false, (p) => p === '/p/sara'));
+  expect(trimmed).toEqual(['/p/sara: 3 GiB trimmed']);
   expect(fake.calls.map((c) => c.cmd)).toEqual([['fstrim', '-v', '/p/sara']]);
 });
 
 test('a cleanup that freed under 10 GiB asks for no WSL disk compaction and trims nothing more', async () => {
   const fake = fakeHost();
-  expect(await janitor.askCompaction(fake.host, 9 * 2 ** 30)).toBe('');
+  expect(await Effect.runPromise(parts(fake.host).tidy.compact(9 * 2 ** 30))).toBe('');
   expect(fake.calls).toEqual([]);
 });
 
@@ -206,26 +255,24 @@ test('a fixed WSL disk is never asked to compact, however much a cleanup freed',
   const fake = fakeHost();
   fake.cfg.wsl_autostart = true;
   fake.cfg.wsl_disk_type = 'fixed';
-  expect(await janitor.askCompaction(fake.host, 50 * 2 ** 30)).toBe('');
+  expect(await Effect.runPromise(parts(fake.host).tidy.compact(50 * 2 ** 30))).toBe('');
   expect(fake.calls).toEqual([]);
 });
 
 test("the cleanup reports on the hub's event feed in the same shape", async () => {
   const { host } = fakeHost();
-  const result = await janitor.janitor(host, false, {
-    tidy: async () => {
-      await Promise.resolve();
-      return { lines: ['sara: removed 2 worktrees'], freed: 2 * 10 ** 9, items: [] };
+  const cleanup = CleanupService.make(
+    host,
+    {
+      tidy: () => Effect.succeed({ lines: ['sara: removed 2 worktrees'], freed: 2 * 10 ** 9, items: [] }),
+      trim: () => Effect.succeed(['/p/sara: 1 GiB trimmed']),
+      compact: () => Effect.succeed(''),
     },
-    trim: async () => {
-      await Promise.resolve();
-      return ['/p/sara: 1 GiB trimmed'];
-    },
-    leftovers: async () => {
-      await Promise.resolve();
-      return [];
-    },
-  });
+    { pruneTrees: () => Effect.succeed([]), tidy: () => Effect.succeed([]) },
+    { ...CleanupLeftoversService.make(host), all: () => Effect.succeed([]) },
+    CleanupLogService.make(host),
+  );
+  const result = await Effect.runPromise(cleanup.run(false));
   expect(result.freed).toBe(4 * 10 ** 9);
   const lines = readFileSync(join(host.paths.watch, 'events.jsonl'), 'utf8').trim().split('\n');
   const line = JSON.parse(lines.at(-1) ?? '{}') as Record<string, unknown>;
@@ -259,11 +306,16 @@ describe('the preview', () => {
       if (line.includes('agent-worktree-remove')) return { code: 0, out: 'would remove 0 worktrees: none' };
       return { code: 0, out: '' };
     };
-    const sized = spyOn(walk, 'removeTree');
-    const shared = spyOn(dedupeModule, 'dedupe');
+    const sized = mock(CleanupWalkService.make().removeTree);
+    const shared = mock(() => Effect.succeed<[number, number]>([0, 0]));
     const steps: string[] = [];
-    try {
-      const got = await janitor.tidy(fake.host, sara, true, (s) => steps.push(s));
+    {
+      const real = parts(fake.host);
+      const { scan, tidy } = parts(fake.host, {
+        walk: { ...CleanupWalkService.make(), removeTree: sized },
+        dedupe: { ...real.dedupe, dedupe: shared },
+      });
+      const got = await Effect.runPromise(tidy.tidy(sara, true, (s) => steps.push(s)));
       expect(sized).not.toHaveBeenCalled();
       expect(shared).not.toHaveBeenCalled();
       expect(got.items.filter((i) => i.kind === 'files').map((i) => [i.name, i.outcome, i.bytes])).toEqual([
@@ -273,14 +325,11 @@ describe('the preview', () => {
       expect(steps).toContain("Checking sara's processes…");
       expect(steps).toContain("Checking sara's worktrees…");
       expect(existsSync(big)).toBe(true);
-      janitor.clear(sara.path, [join(sara.path, 'workspace/a')], false); // the spy sees a real run's walk
+      await Effect.runPromise(scan.clear(sara.path, [join(sara.path, 'workspace/a')], false)); // the spy sees a real run's walk
       expect(sized).toHaveBeenCalledTimes(1);
       // nothing real happened: no prune, no cache clearing
       expect(fake.calls.some((c) => c.cmd.join(' ').includes('prune'))).toBe(false);
       expect(fake.calls.filter((c) => c.cmd.at(-1)?.endsWith('/api/t3/worktrees'))).toHaveLength(1);
-    } finally {
-      sized.mockRestore();
-      shared.mockRestore();
     }
   });
 
@@ -292,25 +341,35 @@ describe('the preview', () => {
     const running = new Set<string>();
     let most = 0;
     let together = false; // a and b at once
-    const tidy: janitor.Parts['tidy'] = async (_h, a) => {
-      running.add(a.id);
-      most = Math.max(most, running.size);
-      together ||= running.has('a') && running.has('b');
-      await Bun.sleep(10);
-      running.delete(a.id);
-      return { lines: [`${a.id}: done`], freed: 1, items: [] };
-    };
-    const parts = { tidy, trim: () => Promise.resolve([]), leftovers: () => Promise.resolve([]) };
-    const dry = await janitor.janitor(fake.host, true, parts);
+    const cleanup = CleanupService.make(
+      fake.host,
+      {
+        tidy: (a) =>
+          Effect.gen(function* tidying() {
+            running.add(a.id);
+            most = Math.max(most, running.size);
+            together ||= running.has('a') && running.has('b');
+            yield* Effect.sleep(10);
+            running.delete(a.id);
+            return { lines: [`${a.id}: done`], freed: 1, items: [] };
+          }),
+        trim: () => Effect.succeed([]),
+        compact: () => Effect.succeed(''),
+      },
+      { pruneTrees: () => Effect.succeed([]), tidy: () => Effect.succeed([]) },
+      { ...CleanupLeftoversService.make(fake.host), all: () => Effect.succeed([]) },
+      CleanupLogService.make(fake.host),
+    );
+    const dry = await Effect.runPromise(cleanup.run(true));
     expect([most, together]).toEqual([2, true]);
     expect(dry.report).toEqual(['a: done', 'b: done', 'c: done', 'd: done']); // in the cluster's order
     [most, together] = [0, false];
-    await janitor.janitor(fake.host, false, parts);
+    await Effect.runPromise(cleanup.run(false));
     expect([most, together]).toEqual([2, false]); // a and b share /pool: one after the other
   });
 });
 
-test('only scratch projects left alone lose their rebuildable folders', () => {
+test('only scratch projects left alone lose their rebuildable folders', async () => {
   const root = mkdtempSync(join(tmpdir(), 'scratch-'));
   const now = Date.now() / 1000;
   for (const [project, when] of [
@@ -337,15 +396,15 @@ test('only scratch projects left alone lose their rebuildable folders', () => {
   }
   mkdirSync(join(root, 'home/.cache/node_modules'), { recursive: true }); // tool folders are not scratch projects
   const built = ['app/node_modules', 'venv', '.venv-kokoro'];
-  const [dry, guessed] = janitor.clearBuilds(root, janitor.SCRATCH_DAYS, true);
-  const [full] = janitor.clearBuilds(root, janitor.SCRATCH_FULL_DAYS, true);
+  const [dry, guessed] = await clearBuilds(root, SCRATCH_DAYS, true);
+  const [full] = await clearBuilds(root, SCRATCH_FULL_DAYS, true);
   const rel = (ps: string[]): string[] => ps.map((p) => relative(root, p)).sort();
   expect(rel(dry)).toEqual(built.map((b) => `home/old-work/${b}`).sort());
   // storage filling up: the weekly project's go too
   expect(rel(full)).toEqual(['old-work', 'weekly'].flatMap((p) => built.map((b) => `home/${p}/${b}`)).sort());
   expect(guessed).toBe(0); // a dry run doesn't walk the folders to size them
   expect(existsSync(join(root, 'home/old-work/venv'))).toBe(true);
-  const [, size] = janitor.clearBuilds(root);
+  const [, size] = await clearBuilds(root);
   expect(size).toBeGreaterThan(0);
   expect(existsSync(join(root, 'home/old-work/.venv-kokoro'))).toBe(false);
   expect(existsSync(join(root, 'home/old-work/notes/venv/how-we-set-it-up.md'))).toBe(true);
@@ -368,7 +427,7 @@ test('old unused Docker volumes go; new and unreadable ones stay', () => {
       'esac\n',
   );
   chmodSync(join(tmp, 'docker'), 0o755);
-  const out = Bun.spawnSync(['sh', '-c', janitor.DOCKER_PRUNE], {
+  const out = Bun.spawnSync(['sh', '-c', DOCKER_PRUNE], {
     env: { ...process.env, PATH: `${tmp}:${process.env['PATH'] ?? ''}` },
   });
   expect(out.exitCode).toBe(0);
@@ -496,46 +555,46 @@ describe('links an agent planted', () => {
     return { root, outside, bait };
   };
 
-  test('a symlinked .claude is not walked, and nothing through it is removed', () => {
+  test('a symlinked .claude is not walked, and nothing through it is removed', async () => {
     const { root, outside, bait } = setup();
     symlinkSync(outside, join(root, 'home/.claude'));
-    expect(janitor.oldTranscripts(root, now)).toEqual([]);
-    janitor.clear(root, [join(root, 'home/.claude/projects/-x/keep.jsonl')], false);
+    expect(await oldTranscripts(root, now)).toEqual([]);
+    await clear(root, [join(root, 'home/.claude/projects/-x/keep.jsonl')], false);
     expect(existsSync(bait)).toBe(true);
   });
 
-  test('a symlinked .turbo/cache is not walked, and nothing through it is removed', () => {
+  test('a symlinked .turbo/cache is not walked, and nothing through it is removed', async () => {
     const { root, outside } = setup();
     mkdirSync(join(root, 'workspace/app/.turbo'), { recursive: true });
     symlinkSync(outside, join(root, 'workspace/app/.turbo/cache'));
-    expect(janitor.turboEntries(root, now, 0)).toEqual([]);
-    janitor.clear(root, [join(root, 'workspace/app/.turbo/cache/node_modules')], false);
+    expect(await turboEntries(root, now, 0)).toEqual([]);
+    await clear(root, [join(root, 'workspace/app/.turbo/cache/node_modules')], false);
     expect(readdirSync(outside).sort()).toEqual(['node_modules', 'projects']);
   });
 
-  test('a folder swapped for a link after the scratch builds were found is not removed through', () => {
+  test('a folder swapped for a link after the scratch builds were found is not removed through', async () => {
     const { root, outside } = setup();
     put(root, 'home/old/node_modules/x/big.js', 'x'.repeat(8192), 30 * DAY);
     for (const d of ['home/old/node_modules/x', 'home/old/node_modules', 'home/old'])
       utimesSync(join(root, d), now - 30 * DAY, now - 30 * DAY);
-    const found = janitor.staleBuilds(root, now);
+    const found = await staleBuilds(root, now);
     expect(found).toEqual([join(root, 'home/old/node_modules')]);
     replaceFile(join(root, 'home/old'), join(root, 'home/moved'));
     symlinkSync(outside, join(root, 'home/old'));
-    expect(janitor.clear(root, found, false)[1]).toBe(0);
+    expect((await clear(root, found, false))[1]).toBe(0);
     expect(existsSync(join(outside, 'node_modules/x/keep.js'))).toBe(true);
   });
 
-  test('a link inside a folder being removed is removed, not followed', () => {
+  test('a link inside a folder being removed is removed, not followed', async () => {
     const { root, outside } = setup();
     put(root, 'home/old/node_modules/x/big.js', 'x'.repeat(8192), 30 * DAY);
     symlinkSync(outside, join(root, 'home/old/node_modules/x/out'));
-    janitor.clear(root, [join(root, 'home/old/node_modules')], false);
+    await clear(root, [join(root, 'home/old/node_modules')], false);
     expect(existsSync(join(root, 'home/old/node_modules'))).toBe(false);
     expect(existsSync(join(outside, 'node_modules/x/keep.js'))).toBe(true);
   });
 
-  test("dedupe never replaces a file it reaches through a link (another agent's)", () => {
+  test("dedupe never replaces a file it reaches through a link (another agent's)", async () => {
     const { root, outside } = setup();
     const tops = [join(root, 'workspace')];
     const kept = put(root, 'workspace/a/node_modules/x/big.js', 'x'.repeat(8192), 2 * DAY);
@@ -544,19 +603,19 @@ describe('links an agent planted', () => {
     // find listed workspace/b/node_modules/x/big.js; since then `b` became a link to the other agent's folder
     symlinkSync(join(outside, 'b'), join(root, 'workspace/b'));
     const via = join(root, 'workspace/b/node_modules/x/big.js');
-    expect(dedupeModule.share(tops, kept, String(ino(kept)), via, String(before))).toBe(false);
+    expect(await share(tops, kept, String(ino(kept)), via, String(before))).toBe(false);
     expect(ino(theirs)).toBe(before);
     expect(readdirSync(join(outside, 'b/node_modules/x'))).toEqual(['big.js']);
   });
 
-  test('dedupe never links a file it reaches through a link into the agent', () => {
+  test('dedupe never links a file it reaches through a link into the agent', async () => {
     const { root, outside } = setup();
     const tops = [join(root, 'workspace')];
     const host = put(outside, 'secret/big.js', 'x'.repeat(8192), 2 * DAY);
     const mine = put(root, 'workspace/a/node_modules/x/big.js', 'x'.repeat(8192), 2 * DAY);
     symlinkSync(join(outside, 'secret'), join(root, 'workspace/s'));
     const via = join(root, 'workspace/s/big.js');
-    expect(dedupeModule.share(tops, via, String(ino(host)), mine, String(ino(mine)))).toBe(false);
+    expect(await share(tops, via, String(ino(host)), mine, String(ino(mine)))).toBe(false);
     expect(ino(mine)).not.toBe(ino(host));
     expect(statSync(host).nlink).toBe(1);
   });

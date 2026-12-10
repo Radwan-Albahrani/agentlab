@@ -3,7 +3,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { KEY_HEADER } from '@agentlab/core/accounts';
-import { accountsT3 } from '#backend/src/features/toolbox/utils/t3server.ts';
+import { Effect } from 'effect';
+import { ToolboxFailed } from '#backend/src/features/toolbox/errors.ts';
+import { ToolboxT3Client } from '#backend/src/features/toolbox/t3.client.ts';
 
 const home = mkdtempSync(join(tmpdir(), 't3server-'));
 let server: ReturnType<typeof Bun.serve>;
@@ -32,23 +34,21 @@ afterAll(async () => {
 });
 
 test("T3's state is asked of the Accounts app with the agent's key", async () => {
-  const t3 = accountsT3(`http://127.0.0.1:${server.port}`, home);
+  const t3 = ToolboxT3Client.make({ base: `http://127.0.0.1:${server.port}`, home });
   busy = true;
-  expect(await t3.busy()).toBe(true);
+  expect(await Effect.runPromise(t3.busy)).toBe(true);
   busy = false;
-  expect(await t3.busy()).toBe(false);
-  expect(await t3.up()).toBe(true);
-  await t3.restart();
+  expect(await Effect.runPromise(t3.busy)).toBe(false);
+  expect(await Effect.runPromise(t3.up)).toBe(true);
+  await Effect.runPromise(t3.restart);
   expect(seen.map((s) => s.path)).toEqual(['/api/t3/busy', '/api/t3/busy', '/api/t3/health', '/api/t3/restart']);
   expect(new Set(seen.map((s) => s.key))).toEqual(new Set(['k3y']));
 });
 
-test('an Accounts app that does not answer is a rejection, not an idle T3', async () => {
+test('an Accounts app that does not answer is a failure, not an idle T3', async () => {
   const gone = Bun.serve({ port: 0, fetch: () => new Response('') });
   const base = `http://127.0.0.1:${gone.port}`;
   await gone.stop(true);
-  const failed = await accountsT3(base, home, 2_000)
-    .busy()
-    .catch((e: unknown) => e);
-  expect(failed).toBeInstanceOf(Error);
+  const failed = await Effect.runPromise(Effect.flip(ToolboxT3Client.make({ base, home, timeoutMs: 2_000 }).busy));
+  expect(failed).toBeInstanceOf(ToolboxFailed);
 });

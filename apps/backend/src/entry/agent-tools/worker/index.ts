@@ -7,8 +7,8 @@ import { connection, defineJob, handle, queueOf, stopWorkers, workerOf } from '@
 import type { ConnectionOptions, Queue, Worker } from 'bullmq';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import { z } from 'zod';
-import { OrphansService } from '@/features/cleanup/index.ts';
-import { ToolboxService } from '@/features/toolbox/index.ts';
+import { CleanupOrphansService } from '@/features/cleanup/index.ts';
+import { ToolboxLayer, ToolboxService } from '@/features/toolbox/index.ts';
 import { migrate } from '@/core/migrate/agent-tools.ts';
 
 // Its own queue in the agent's Valkey: the Accounts app's worker runs the queue `agent`, and a worker fails any job
@@ -90,12 +90,12 @@ export async function start(
 export async function main(): Promise<void> {
   Effect.runSync(migrate(homedir()));
   initWideEvents('agent-worker');
-  const services = ManagedRuntime.make(Layer.mergeAll(ToolboxService.layer, OrphansService.layer));
+  const services = ManagedRuntime.make(Layer.mergeAll(ToolboxLayer, CleanupOrphansService.layer));
   const { queue, worker } = await start(connection(), {
     check: () => services.runPromise(Effect.flatMap(Effect.service(ToolboxService), (t) => t.update)),
     look: () =>
       services.runPromise(
-        Effect.flatMap(Effect.service(OrphansService), (o) => Effect.map(o.look, (stopped) => ({ stopped }))),
+        Effect.flatMap(Effect.service(CleanupOrphansService), (o) => Effect.map(o.look, (stopped) => ({ stopped }))),
       ),
   });
   const stop = (): void => {

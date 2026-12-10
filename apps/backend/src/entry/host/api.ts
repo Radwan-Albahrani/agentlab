@@ -9,14 +9,14 @@ import { serveJobs } from '@agentlab/platform/queue/fastify';
 import { refuse, serve, useContracts } from '@agentlab/platform/rpc/fastify';
 import { Effect, type ManagedRuntime } from 'effect';
 import Fastify, { type FastifyInstance } from 'fastify';
-import { AlertsApplier } from '@/features/alerts/index.ts';
+import { AlertsApplierService } from '@/features/alerts/index.ts';
 import { CleanupService } from '@/features/cleanup/index.ts';
 import { DepsService } from '@/features/deps/index.ts';
-import { DeploysApplier } from '@/features/deploys/index.ts';
+import { DeploysApplierService } from '@/features/deploys/index.ts';
 import { EventsService } from '@/features/events/index.ts';
-import { CHORES, DEFS, JobsApplier, type HostQueues as Queues } from '@/features/jobs/index.ts';
+import { CHORES, DEFS, JobsApplierService, type HostQueues as Queues } from '@/features/jobs/index.ts';
 import { containersOf, knownContainer } from '@/features/stacks/index.ts';
-import { StorageApplier, usageOf } from '@/features/storage/index.ts';
+import { StorageApplierService, usageOf } from '@/features/storage/index.ts';
 import type { WatchServices } from './layers.ts';
 import type { Host } from '@/entry/host/context.ts';
 import { whyOf } from '@/core/errors.ts';
@@ -71,7 +71,7 @@ export function app(
     return { ok: true as const };
   });
   serve(server, calls.alerts, async () => ({
-    notices: await run(Effect.flatMap(Effect.service(AlertsApplier), (a) => a.notices)),
+    notices: await run(Effect.flatMap(Effect.service(AlertsApplierService), (a) => a.notices)),
   }));
   serve(server, calls.restart, async (input) => {
     if (!knownContainer(host, input.container, false)) throw refuse(404, 'unknown container');
@@ -112,7 +112,7 @@ export function app(
   });
   serve(server, calls.convert, async (input) => host.enqueue.convert(input.disk, input.by));
   serve(server, calls.rescan, async () => {
-    await run(Effect.flatMap(Effect.service(StorageApplier), (s) => s.rescan));
+    await run(Effect.flatMap(Effect.service(StorageApplierService), (s) => s.rescan));
     await run(Effect.flatMap(events, (e) => e.record('scan', 'Storage rescan requested from the hub')));
     return { ok: true as const };
   });
@@ -124,19 +124,17 @@ export function app(
     };
   });
   serve(server, calls.jobLog, async (input) => ({
-    text: await run(
-      Effect.flatMap(Effect.service(DeploysApplier), (d) => Effect.sync(() => d.log(input.id, JOB_LOG_TAIL))),
-    ),
+    text: await run(Effect.flatMap(Effect.service(DeploysApplierService), (d) => d.log(input.id, JOB_LOG_TAIL))),
   }));
   serve(server, calls.schedules, async () => ({
-    schedules: await run(Effect.flatMap(Effect.service(JobsApplier), (j) => j.schedules)),
+    schedules: await run(Effect.flatMap(Effect.service(JobsApplierService), (j) => j.schedules)),
   }));
   serve(server, calls.runNow, async (input) =>
-    run(Effect.flatMap(Effect.service(JobsApplier), (j) => j.runNow(input.name))),
+    run(Effect.flatMap(Effect.service(JobsApplierService), (j) => j.runNow(input.name))),
   );
   serve(server, calls.cleanup, async () => run(Effect.flatMap(Effect.service(CleanupService), (c) => c.log)));
   serve(server, calls.cleanupPreview, async () =>
-    run(Effect.flatMap(Effect.service(JobsApplier), (j) => j.previewCleanup)),
+    run(Effect.flatMap(Effect.service(JobsApplierService), (j) => j.previewCleanup)),
   );
   return server;
 }

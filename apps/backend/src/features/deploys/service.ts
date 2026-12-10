@@ -17,14 +17,13 @@ export class DeploysService extends Context.Service<
     readonly address: (hub: Hub, ctx: Ctx, body: Json) => Said;
     readonly stack: (hub: Hub, ctx: Ctx, body: Json) => Said; // deploy a stack
   }
->()('agentlab/deploys/DeploysService') {
-  static readonly layer: Layer.Layer<DeploysService> = Layer.succeed(
-    DeploysService,
-    DeploysService.of({
-      agent: (hub, ctx, what, body) => Effect.tryPromise({ try: () => manage(hub, ctx, what, body), catch: refusing }),
-      disks: (hub, ctx, body) => Effect.tryPromise({ try: () => diskSizes(hub, ctx, body), catch: refusing }),
-      address: (hub, ctx, body) => Effect.tryPromise({ try: () => shortHost(hub, ctx, body), catch: refusing }),
-      stack: (hub, ctx, body) => Effect.tryPromise({ try: () => configDeploy(hub, ctx, body), catch: refusing }),
-    }),
-  );
+>()('agentlab/deploys/DeploysService', {
+  make: Effect.sync(() => ({
+    agent: (hub, ctx, what, body) => Effect.tryPromise({ try: () => manage(hub, ctx, what, body), catch: refusing }),
+    disks: (hub, ctx, body) => Effect.tryPromise({ try: () => diskSizes(hub, ctx, body), catch: refusing }),
+    address: (hub, ctx, body) => Effect.tryPromise({ try: () => shortHost(hub, ctx, body), catch: refusing }),
+    stack: (hub, ctx, body) => Effect.tryPromise({ try: () => configDeploy(hub, ctx, body), catch: refusing }),
+  })),
+}) {
+  static readonly layer = Layer.effect(this, this.make);
 }

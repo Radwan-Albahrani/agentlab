@@ -29,21 +29,20 @@ export class JobsService extends Context.Service<
     readonly hostAgain: (v: View, which: string, body: Json) => Said;
     readonly hostRunNow: (v: View, body: Json) => Said;
   }
->()('agentlab/jobs/JobsService') {
-  static readonly layer: Layer.Layer<JobsService> = Layer.succeed(
-    JobsService,
-    JobsService.of({
-      page: (v) => Effect.tryPromise({ try: () => jobsPage(v), catch: refusing }),
-      detail: (v, source, queue, id) =>
-        Effect.tryPromise({ try: () => jobDetail(v, source, queue, id), catch: refusing }),
-      act: (v, body) => Effect.tryPromise({ try: () => jobAct(v, body), catch: refusing }),
-      bulk: (v, body) => Effect.tryPromise({ try: () => jobBulk(v, body), catch: refusing }),
-      queue: (v, body) => Effect.tryPromise({ try: () => queueAct(v, body), catch: refusing }),
-      schedule: (v, body) => Effect.tryPromise({ try: () => scheduleAct(v, body), catch: refusing }),
-      hostLog: (v, id) => Effect.tryPromise({ try: () => hostLog(v, id), catch: refusing }),
-      hostSchedules: (v) => Effect.tryPromise({ try: () => hostSchedules(v), catch: refusing }),
-      hostAgain: (v, which, body) => Effect.tryPromise({ try: () => hostAgain(v, which, body), catch: refusing }),
-      hostRunNow: (v, body) => Effect.tryPromise({ try: () => hostRunNow(v, body), catch: refusing }),
-    }),
-  );
+>()('agentlab/jobs/JobsService', {
+  make: Effect.sync(() => ({
+    page: (v) => Effect.tryPromise({ try: () => jobsPage(v), catch: refusing }),
+    detail: (v, source, queue, id) =>
+      Effect.tryPromise({ try: () => jobDetail(v, source, queue, id), catch: refusing }),
+    act: (v, body) => Effect.tryPromise({ try: () => jobAct(v, body), catch: refusing }),
+    bulk: (v, body) => Effect.tryPromise({ try: () => jobBulk(v, body), catch: refusing }),
+    queue: (v, body) => Effect.tryPromise({ try: () => queueAct(v, body), catch: refusing }),
+    schedule: (v, body) => Effect.tryPromise({ try: () => scheduleAct(v, body), catch: refusing }),
+    hostLog: (v, id) => Effect.tryPromise({ try: () => hostLog(v, id), catch: refusing }),
+    hostSchedules: (v) => Effect.tryPromise({ try: () => hostSchedules(v), catch: refusing }),
+    hostAgain: (v, which, body) => Effect.tryPromise({ try: () => hostAgain(v, which, body), catch: refusing }),
+    hostRunNow: (v, body) => Effect.tryPromise({ try: () => hostRunNow(v, body), catch: refusing }),
+  })),
+}) {
+  static readonly layer = Layer.effect(this, this.make);
 }

@@ -2,28 +2,35 @@
 // live admission service, not background work. A waiting shim hears back within half a second. The agent's end of the
 // same handshake is run.service.ts.
 import { wide } from '@agentlab/platform/log/wide';
-import { Context, Effect, Layer } from 'effect';
+import { Cause, Context, Effect, Layer } from 'effect';
+import { whyOf } from '@/core/errors.ts';
 import { HostContext } from '@/entry/host/context.ts';
-import { failing, type CheckFailed } from '@/core/errors.ts';
-import { ThrottleRepository } from './repository.ts';
-import { Broker, liveFacts, serveBroker } from './utils/broker.ts';
+import { ThrottleBrokerService } from './broker.service.ts';
+import { ThrottleFactsService } from './facts.service.ts';
+import { ThrottlePeaksService } from './peaks.service.ts';
+import { ThrottleSpoolService } from './spool.service.ts';
+import { POLL_MS } from './utils/settings.ts';
 
 export class ThrottleService extends Context.Service<
   ThrottleService,
-  { readonly serve: (stop: AbortSignal) => Effect.Effect<void, CheckFailed> } // until `stop`
+  { readonly serve: Effect.Effect<void> } // admits until it is interrupted
 >()('agentlab/throttle/ThrottleService') {
-  static readonly layer: Layer.Layer<ThrottleService, never, HostContext> = Layer.effect(
-    ThrottleService,
-    Effect.gen(function* make() {
-      const host = yield* HostContext;
-      const { peaks } = yield* ThrottleRepository;
-      const broker = new Broker(host.cluster, peaks, liveFacts(host.run, host.paths.watch), host.log);
-      return ThrottleService.of({
-        serve: (stop) =>
-          Effect.tryPromise({ try: () => serveBroker(broker, host.log, stop), catch: failing('throttle') }).pipe(
-            wide('host.throttle.serve'),
-          ),
-      });
-    }),
-  ).pipe(Layer.provide(ThrottleRepository.layer));
+  static readonly make = Effect.gen(function* make() {
+    const { log } = yield* Effect.service(HostContext);
+    const broker = yield* ThrottleBrokerService;
+    const tick = broker.tick.pipe(
+      Effect.catchCause((cause) =>
+        Effect.sync(() => {
+          log.error(`tick failed: ${whyOf(Cause.squash(cause))}`); // keep serving
+        }),
+      ),
+    );
+    // being interrupted is how it stops
+    return { serve: Effect.forever(Effect.andThen(tick, Effect.sleep(POLL_MS))).pipe(wide('host.throttle.serve')) };
+  });
+
+  static readonly layer: Layer.Layer<ThrottleService, never, HostContext> = Layer.effect(this, this.make).pipe(
+    Layer.provide(ThrottleBrokerService.layer),
+    Layer.provide(Layer.mergeAll(ThrottlePeaksService.layer, ThrottleFactsService.layer, ThrottleSpoolService.layer)),
+  );
 }

@@ -1,10 +1,8 @@
 // The spool handshake between an agent's throttle shim and the host's broker, both ends over one folder interface:
 //   shim:   <id>.job (touched while it waits) -> <id>.run (its memory, every second) -> <id>.done (its peak)
 //   broker: <id>.go (may start) or <id>.refused (may not, and why), settings.json, broker.alive, status.json
-// The broker reaches the agent's folder through SafeFolder (the folder is the agent's); the shim's own end is plainDir.
-import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
-import { join } from 'node:path';
-import { writeJsonAtomic } from '@agentlab/platform/files';
+// The broker reaches the agent's folder through SafeFolder (the folder is the agent's); the shim's own end is plainDir
+// (spool.service.ts).
 import {
   BROKER_FRESH_S,
   BrokerAlive,
@@ -28,51 +26,6 @@ export interface SpoolDir {
   mtime(name: string): number; // seconds since the epoch, 0 when missing
   exists(name: string): boolean;
   remove(name: string): void;
-}
-
-// The shim's end: the agent's own folder, written whole or not at all.
-export function plainDir(path: string): SpoolDir {
-  const at = (name: string): string => join(path, name);
-  const read = (name: string): string | undefined => {
-    try {
-      return readFileSync(at(name), 'utf8');
-    } catch {
-      return undefined;
-    }
-  };
-  return {
-    read,
-    readJson: (name) => {
-      try {
-        return JSON.parse(read(name) ?? '') as unknown;
-      } catch {
-        return undefined;
-      }
-    },
-    writeJsonFile: (name, value) => {
-      writeJsonAtomic(at(name), value);
-    },
-    names: (suffix) => {
-      try {
-        return readdirSync(path)
-          .filter((n) => n.endsWith(suffix))
-          .sort();
-      } catch {
-        return [];
-      }
-    },
-    mtime: (name) => {
-      try {
-        return statSync(at(name)).mtimeMs / 1000;
-      } catch {
-        return 0;
-      }
-    },
-    exists: (name) => existsSync(at(name)),
-    remove: (name) => {
-      rmSync(at(name), { force: true });
-    },
-  };
 }
 
 function load<S extends z.ZodType>(dir: SpoolDir, name: string, schema: S): z.output<S> | undefined {

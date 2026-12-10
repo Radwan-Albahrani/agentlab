@@ -1,11 +1,21 @@
 // Ported from host/tests/test_host.py: Watch (inventory parts, and the hub's requests, now the host API's checks).
 import { expect, test } from 'bun:test';
-import { tag, extraNetworks, networkFixes, applyFix, stacks } from '#backend/src/features/stacks/utils/inventory.ts';
+import { Effect } from 'effect';
+import { StacksInventoryService } from '#backend/src/features/stacks/inventory.service.ts';
+import { tag, extraNetworks, type NetworkFix } from '#backend/src/features/stacks/utils/inventory.ts';
 import { knownContainer } from '#backend/src/features/stacks/utils/known.ts';
+import type { Container } from '@agentlab/core/host';
 import { fakeHost, rejection, write } from '#tests/backend/support/host/helpers.ts';
 import { join } from 'node:path';
 
 const line = (o: object): string => JSON.stringify(o);
+
+const inventory = StacksInventoryService.make();
+type TestHost = ReturnType<typeof fakeHost>['host'];
+const stacks = (root: string) => inventory.stacks(root);
+const networkFixes = (host: TestHost, rows: readonly Container[]) =>
+  Effect.runPromise(inventory.networkFixes(host, rows));
+const applyFix = (host: TestHost, fix: NetworkFix) => Effect.runPromise(inventory.applyFix(host, fix));
 
 test('extra stacks are shown, and only known stacks are touched', () => {
   const rows = tag(

@@ -143,7 +143,7 @@ export class Queues implements Background {
     const end = Date.now() + STOP_WAIT_MS;
     do {
       if (job && (await job.getState()) === 'completed') return true;
-      await Bun.sleep(200);
+      await Effect.runPromise(Effect.sleep(200));
     } while (Date.now() < end);
     return false;
   }
