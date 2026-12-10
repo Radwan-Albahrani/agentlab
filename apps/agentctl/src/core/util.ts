@@ -62,6 +62,19 @@ export class Output {
   warnings: string[] = [];
   warned = 0; // every warning said so far, however it was shown
   changes: Change[] = [];
+
+  // Back to a fresh process's output (tests put it back after every file).
+  reset(): void {
+    this.json = false;
+    this.quiet = false;
+    this.log = [];
+    this.pause = writeNow;
+    this.warnLine = null;
+    this.messages = [];
+    this.warnings = [];
+    this.warned = 0;
+    this.changes = [];
+  }
 }
 
 export const OUT = new Output();
