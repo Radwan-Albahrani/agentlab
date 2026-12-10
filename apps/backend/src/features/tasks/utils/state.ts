@@ -5,7 +5,7 @@
 import type { JobLink } from '@agentlab/core/jobs';
 import { clip } from '@agentlab/core/text-rules';
 import { itemFromRow, ledgerRow, type LineRow } from '@agentlab/platform/companion';
-import { isRecord } from '@agentlab/platform/utils/json';
+import { isRecord, stableJson } from '@agentlab/platform/utils/json';
 import { stamp } from '@agentlab/platform/utils/time';
 import { useService } from '@/core/companion-runtime.ts';
 import { reviewFromRow, reviewRow, type Review, type ReviewInsert } from '@/features/reviews/index.ts';
@@ -88,17 +88,17 @@ export function showWith(card: (k: string, t: Task) => CardRow): void {
 // `card` to make, its card's too.
 function changes(k: string, t: Record<string, unknown>, card: (() => CardRow) | null, batch: TasksBatch): void {
   const [record, ledger, review] = parts(k, t);
-  const recordText = sorted(record);
+  const recordText = stableJson(record);
   const before = writtenItems.get(k) ?? new Map<string, string>();
-  const now = new Map(ledger.map((i) => [i.id, sorted(i)]));
+  const now = new Map(ledger.map((i) => [i.id, stableJson(i)]));
   const items = ledger.filter((i) => before.get(i.id) !== now.get(i.id));
   const goneItems = [...before.keys()].filter((id) => !now.has(id));
-  const reviewText = review ? sorted(review) : undefined;
+  const reviewText = review ? stableJson(review) : undefined;
   const reviewChanged = writtenTasks.get(`review:${k}`) !== reviewText;
   const recordChanged = writtenTasks.get(`record:${k}`) !== recordText;
   if (!recordChanged && !items.length && !goneItems.length && !reviewChanged) return;
   const shown = card ? card() : null;
-  const cardText = shown ? sorted(shown) : undefined;
+  const cardText = shown ? stableJson(shown) : undefined;
   if (recordChanged || (cardText !== undefined && writtenTasks.get(`card:${k}`) !== cardText)) {
     batch.tasks.push({ id: k, record, createdMs: Date.parse(String(record['start'])) || 0, card: shown });
     writtenTasks.set(`record:${k}`, recordText);
@@ -125,11 +125,11 @@ const noChanges = (): TasksBatch => ({ tasks: [], gone: [], items: [], goneItems
 // with more than its task, a poll or a person's name).
 export function writeCards(cards: readonly CardRow[]): void {
   const changed = cards.filter(
-    (c) => writtenTasks.has(`record:${c.id}`) && writtenTasks.get(`card:${c.id}`) !== sorted(c),
+    (c) => writtenTasks.has(`record:${c.id}`) && writtenTasks.get(`card:${c.id}`) !== stableJson(c),
   );
   if (!changed.length) return;
   useService(TasksService, (r) => r.cards(changed));
-  for (const c of changed) writtenTasks.set(`card:${c.id}`, sorted(c));
+  for (const c of changed) writtenTasks.set(`card:${c.id}`, stableJson(c));
 }
 
 const writtenLines = new Map<string, string>(); // thread line row id -> JSON last written
@@ -137,25 +137,12 @@ const writtenLines = new Map<string, string>(); // thread line row id -> JSON la
 // The thread lines of the cases, those that changed written. `whole`: these are that task's whole conversation, so its
 // other stored lines are gone and removed.
 export function writeLines(rows: readonly LineRow[], whole?: string): void {
-  const changed = rows.filter((r) => writtenLines.get(r.id) !== sorted(r));
+  const changed = rows.filter((r) => writtenLines.get(r.id) !== stableJson(r));
   const keep = whole === undefined ? undefined : { task: whole, keep: rows.map((r) => r.id) };
   if (!changed.length && !keep) return;
   const stale = useService(TasksService, (r) => r.lines(changed, keep));
-  for (const r of changed) writtenLines.set(r.id, sorted(r));
+  for (const r of changed) writtenLines.set(r.id, stableJson(r));
   for (const id of stale) writtenLines.delete(id);
-}
-
-// Python's json.dumps(sort_keys=True), so an unchanged record is recognised whatever its key order.
-function sorted(value: unknown): string {
-  return JSON.stringify(value, (_k, v: unknown) =>
-    isRecord(v)
-      ? Object.fromEntries(
-          Object.keys(v)
-            .sort()
-            .map((k) => [k, v[k]]),
-        )
-      : v,
-  );
 }
 
 // The stored records, checked against State: one that doesn't fit stops the companion here.
@@ -178,7 +165,7 @@ export function load(): State {
   writtenTasks.clear();
   writtenItems.clear();
   writtenLines.clear();
-  for (const [k, v] of mine) written.set(k, sorted(v));
+  for (const [k, v] of mine) written.set(k, stableJson(v));
   for (const [k, t] of Object.entries(stored)) changes(k, t, null, noChanges());
   return s;
 }
@@ -228,7 +215,7 @@ export function save(): void {
   const all = rows(state);
   const changed: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(all)) {
-    const text = sorted(v);
+    const text = stableJson(v);
     if (written.get(k) !== text) {
       changed[k] = v;
       written.set(k, text);

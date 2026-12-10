@@ -2,7 +2,7 @@
 // open pull request's data) as columns of their own, and the one-time steps that move the rows over (recorded in meta as
 // COLUMNS_STEP and POLLS_PULLS_STEP). A field the row has no value for is NULL; a nested value is JSON text in its column.
 import type { Database } from 'bun:sqlite';
-import { isRecord } from '../utils/json.ts';
+import { stableJson } from '../utils/json.ts';
 
 export const COLUMNS_STEP = 'v3-columns';
 export const POLLS_PULLS_STEP = 'v4-polls-pulls';
@@ -200,18 +200,6 @@ export function fromColumns(fields: readonly ColumnField[], row: Row): Row {
   return out;
 }
 
-function canon(value: unknown): string {
-  return JSON.stringify(value, (_k, v: unknown) =>
-    isRecord(v)
-      ? Object.fromEntries(
-          Object.keys(v)
-            .sort()
-            .map((k) => [k, v[k]]),
-        )
-      : v,
-  );
-}
-
 function columnsOf(client: Database, table: string): Set<string> {
   return new Set((client.query(`pragma table_info("${table}")`).all() as { name: string }[]).map((c) => c.name));
 }
@@ -244,7 +232,7 @@ function move(client: Database, { table, old, fields, where, fixed = {}, retired
     const want = Object.fromEntries(Object.entries(record).filter(([k]) => known.has(k)));
     // a null value and no value are one thing for a nullable field
     const nonNull = (row: Row): Row => Object.fromEntries(Object.entries(row).filter(([, v]) => v !== null));
-    if (canon(nonNull(fromColumns(fields, back))) !== canon(nonNull(want)))
+    if (stableJson(nonNull(fromColumns(fields, back))) !== stableJson(nonNull(want)))
       throw new Error(`companion.db: ${table} ${id} does not read back as it was`);
   }
   client.run(`alter table ${table} drop column "${old}"`);

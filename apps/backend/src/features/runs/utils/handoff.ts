@@ -3,9 +3,9 @@
 // done nor moved to a new issue with a why). The completion guard: a run's work is taken only when it covers its
 // plan, so a half-done PR is sent back with what it left, never sent to review.
 import { escalationsOf, type Escalation } from '@agentlab/platform/review/triage';
+import { shortPr } from '@agentlab/core/pull-rules';
 import { z } from 'zod';
 
-const PR = /^([\w.-]+\/[\w.-]+)#(\d+)$/;
 const text = (n: number) => z.string().trim().min(1).max(n);
 const list = (n: number, each: number) =>
   z
@@ -46,7 +46,7 @@ const Covered = z.union([
 export type Covered = z.infer<typeof Covered>;
 
 const WorkFile = z.object({
-  pr: z.string().regex(PR),
+  pr: z.string().refine((s) => shortPr(s) !== undefined),
   pr_url: z.string().max(500).catch(''),
   steps: z.array(z.unknown()).catch([]),
   fixed: z.boolean().optional().catch(undefined),
@@ -122,13 +122,13 @@ export function readWork(
     for (const n of covers) if (!covered.has(n)) missing.push(`${n}. ${plan[n - 1] ?? ''}`.trim());
   } else if (read.success && read.data.fixed !== true) missing.push('"fixed": true once the findings are fixed');
   if (missing.length || !read.success) return { outcome: 'partial', missing };
-  const m = PR.exec(read.data.pr);
+  const pr = shortPr(read.data.pr);
   const moved = [...covered.values()].flatMap((c) =>
     'moved' in c ? [{ step: c.step, issue: c.moved, why: c.why }] : [],
   );
   return {
     outcome: 'complete',
-    pr: { repo: m?.[1] ?? '', number: Number(m?.[2]), url: read.data.pr_url },
+    pr: { repo: pr?.repo ?? '', number: pr?.number ?? Number.NaN, url: read.data.pr_url },
     moved,
   };
 }

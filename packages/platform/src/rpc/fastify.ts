@@ -9,11 +9,14 @@ import {
 } from 'fastify-type-provider-zod';
 import type { z } from 'zod';
 import { CallError, Failure, type Call, type Output } from '@agentlab/core/rpc';
+import { logger } from '../log/index.ts';
 
-// Where an unexpected error is written when the service gives no logger: one line on stderr.
+const log = logger('contracts');
+
+// Where an unexpected error is written when the service gives no logger: one line through the platform's logger.
 export function logUnexpected(where: string, error: unknown): void {
   const text = error instanceof Error ? (error.stack ?? `${error.name}: ${error.message}`) : String(error);
-  process.stderr.write(`${new Date().toISOString()} contracts error ${where} ${text}\n`);
+  log.error(where, text);
 }
 
 // What a zod error found, one `path: message` per issue.

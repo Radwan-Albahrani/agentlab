@@ -6,7 +6,7 @@
 // The rules for what the files say are utils/agent-notes.ts.
 import { ModelsView } from '@agentlab/core/models';
 import { writeErr } from '@agentlab/platform/io/stdio';
-import { errorText } from '@agentlab/platform/utils/text';
+import { errorText } from '@agentlab/core/text-rules';
 import { Context, Effect, Layer } from 'effect';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';

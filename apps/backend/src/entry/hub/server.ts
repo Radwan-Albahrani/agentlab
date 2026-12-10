@@ -11,7 +11,8 @@ import { set, withLogger } from 'evlog/effect';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { readFileSync } from 'node:fs';
 import { GET, POST } from './api.ts';
-import { requestHost, type View } from '@/features/agents/index.ts';
+import { hostOfHeader } from '@agentlab/core/names';
+import type { View } from '@/features/agents/index.ts';
 import { resolveRoute, type Ctx } from '@/features/display/index.ts';
 import { notifyDocket } from '@/features/inbox/index.ts';
 import { changes, screensOf, type Told } from '@/features/overview/index.ts';
@@ -55,7 +56,7 @@ function ctxOf(h: Hub, req: FastifyRequest, viewer: Viewer): Ctx {
   return {
     cluster: h.cluster(),
     viewer,
-    host: requestHost(headerOf(req.headers)('host')),
+    host: hostOfHeader(headerOf(req.headers)('host')),
     display: h.display.load(),
   };
 }

@@ -8,7 +8,8 @@ import { diskOf, summarize } from '@agentlab/core/storage';
 import { addT3 } from '#tests/backend/support/hub/t3db.ts';
 import { agentState, containerNames, domainOf } from '#backend/src/core/utils/stacks.ts';
 import { displaySettings } from '#backend/src/features/display/index.ts';
-import { agent, agents, links, requestHost } from '#backend/src/features/agents/index.ts';
+import { hostOfHeader } from '#packages/core/src/names.ts';
+import { agent, agents, links } from '#backend/src/features/agents/index.ts';
 import { notifications } from '#backend/src/features/push/index.ts';
 import { secrets } from '#backend/src/features/secrets/index.ts';
 import { activity, nav, now, overview, search } from '#backend/src/features/overview/index.ts';
@@ -475,7 +476,7 @@ describe('services and secrets', () => {
         a.id === 'admin' ? { ...a, publish: { t3: 7101, terminal: 7104, files: 7105, browser: 7103 } } : a,
       ),
     };
-    const host = requestHost('HomeBox.tail.ts.net:7190');
+    const host = hostOfHeader('HomeBox.tail.ts.net:7190');
     const mine = links(ported, 'admin', host);
     expect(mine.chat).toBe('http://homebox.tail.ts.net:7101/');
     expect(mine.terminal).toBe('http://homebox.tail.ts.net:7104/_agentlab/terminal/');
@@ -483,7 +484,7 @@ describe('services and secrets', () => {
     expect(mine.browser).toStartWith('http://homebox.tail.ts.net:7103/vnc.html');
     expect(mine.accounts).toBe('/agents/admin/accounts');
     expect(links(ported, 'sara', host).chat).toStartWith('https://agents.example.com/_agentlab/view/sara');
-    for (const odd of ['[::1]:7190', 'a b', 'x/y']) expect([odd, requestHost(odd)]).toEqual([odd, '']);
+    for (const odd of ['[::1]:7190', 'a b', 'x/y']) expect([odd, hostOfHeader(odd)]).toEqual([odd, '']);
   });
 });
 

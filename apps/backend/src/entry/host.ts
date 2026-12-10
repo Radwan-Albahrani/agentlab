@@ -47,7 +47,7 @@ import {
 } from './host/settings.ts';
 import { watchStore } from '@/core/watch-folder.ts';
 import { join } from 'node:path';
-import { errorText } from '@agentlab/platform/utils/text';
+import { errorText } from '@agentlab/core/text-rules';
 
 function hostOf(config: ConfigApi, log: Logger, enqueue: Enqueue): Host {
   const paths = pathsOf(config.cluster().data || dataFallback());

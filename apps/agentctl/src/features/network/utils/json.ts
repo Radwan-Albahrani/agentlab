@@ -1,6 +1,6 @@
 // Reading the Cloudflare API's JSON, and comparing and printing it as the messages always did.
 import { isObject, type Json } from '@/core/util.ts';
-import { sortedJson as sorted } from './gateway.ts';
+import { pyDumps } from '@agentlab/platform/utils/json';
 
 export function obj(v: unknown): Json {
   return isObject(v) ? v : {};
@@ -27,7 +27,7 @@ export function pyRepr(v: unknown): string {
 }
 
 export function sortedJson(v: unknown): string {
-  return sorted(v);
+  return pyDumps(v, { sortKeys: true });
 }
 
 // The include and require rules of an Access policy, each as a sorted list of their JSON.

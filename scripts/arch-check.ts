@@ -135,7 +135,9 @@ function unmergedFeatures(root: string, app: string): Violation[] {
 
 function consoleCalls(root: string, place: string, file: string): Violation[] {
   const text = readFileSync(join(root, file), 'utf8');
-  const streams = /\/src\/(?:features|core)\//.test(file) && text.includes('process.std');
+  const writesDirectly =
+    /\/src\/(?:features|core)\//.test(file) || /^packages\/platform\/src\/(?!io\/stdio|log\/)/.test(file);
+  const streams = writesDirectly && text.includes('process.std');
   if (!text.includes('console.') && !streams) return [];
   // the transpiler drops the comments, so a word in one is not a call
   const lines = transpilerFor(file).transformSync(text).split('\n');

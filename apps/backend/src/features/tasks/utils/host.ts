@@ -2,6 +2,7 @@
 // process that runs them (its settings, folders and database): the companion registers them when it starts (wire), so
 // loading this feature in another service (the hub reads the tasks' tables) never opens the companion's files or database.
 // Each one is a handle that reads the registered module when it is used, so a module's spy or reload is seen at once.
+import { lazy, registry } from '@/core/utils/lazy.ts';
 import type * as Config from '../../../entry/companion/config.ts';
 import type { cases as Cases, errands as Errands, inbox as Inbox } from '../../cases/index.ts';
 import type { gate as Gate, notices as Notices } from '../../outbox/index.ts';
@@ -19,27 +20,9 @@ export interface Host {
   readonly posts: typeof Posts;
 }
 
-let registered: Host | undefined;
-
-export function useHost(host: Host): void {
-  registered = host;
-}
-
-function use(): Host {
-  if (!registered) throw new Error('the tasks are not started: the companion registers what they need at start');
-  return registered;
-}
-
-function lazy<T extends object>(get: () => T): T {
-  return new Proxy({} as T, {
-    get: (_, name) => {
-      const target = get();
-      const value = Reflect.get(target, name) as unknown;
-      return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
-    },
-    has: (_, name) => Reflect.has(get(), name),
-  });
-}
+const host = registry<Host>('the tasks are not started: the companion registers what they need at start');
+export const useHost = host.register;
+const use = host.use;
 
 // The companion's config: its constants by `config.NAME`, the rest by the names it has there.
 export const config = lazy(() => use().config);

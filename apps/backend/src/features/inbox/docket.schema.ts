@@ -1,4 +1,5 @@
 // A person's Docket inbox: the notices Docket keeps for them (mentions, replies, assignments, asks, invitations).
+import { sql } from 'drizzle-orm';
 import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { boards } from '@/features/boards/index.ts';
 import { issues } from '@/features/issues/index.ts';
@@ -20,6 +21,7 @@ export const notices = sqliteTable(
   },
   (t) => [
     index('notices_person').on(t.person, t.read),
+    index('notices_person_at').on(t.person, sql`${t.at} desc`, sql`${t.id} desc`), // a person's list, newest first
     index('notices_issue').on(t.issue),
     index('notices_board').on(t.board),
   ],

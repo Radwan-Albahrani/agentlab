@@ -1,5 +1,5 @@
 // Where people reach this agent's tools: through the edge on the agent's domain, or on host ports when published.
-import { HOST_NAME } from '@agentlab/core/names';
+import { hostOfHeader } from '@agentlab/core/names';
 import type { AgentEnv } from '@/entry/accounts/env.ts';
 
 const PATHS = {
@@ -24,18 +24,10 @@ export function published(env: AgentEnv, app: App): string {
   return /^\d+$/.test(port) ? port : '';
 }
 
-// The bare host name of a Host header ('box:7102' -> 'box'); '' for anything else, IPv6 included.
-export function hostname(host: string): string {
-  const trimmed = host.trim().toLowerCase();
-  const cut = trimmed.lastIndexOf(':');
-  const name = cut === -1 ? trimmed : trimmed.slice(0, cut);
-  return HOST_NAME.test(name) ? name : '';
-}
-
 // The address people reach app at (via the edge, or a published port); '' if unknown.
 export function publicUrl(env: AgentEnv, app: App, host = '', proto = 'https'): string {
   const port = published(env, app);
-  const name = hostname(host);
+  const name = hostOfHeader(host);
   if (port && name) return `http://${name}:${port}${app === 'terminal' ? PATHS.terminal : ''}`;
   if (app === 'hub') return env.hubDomain ? `https://${env.hubDomain}` : '';
   const domain = env.domain || host;

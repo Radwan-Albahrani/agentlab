@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Effect } from 'effect';
+import { splitImage } from '#packages/platform/src/releases/index.ts';
 import {
   images,
   pins,
@@ -408,4 +409,14 @@ describe('pull', () => {
     await Effect.runPromise(service.pullOne('example/agent:1', 'agent', '/nonexistent/docker.sock'));
     expect(calls).toEqual([['docker', 'pull', '-q', 'example/agent:1']]);
   });
+});
+
+test('an image reference is split by one rule: its name, tag and digest', () => {
+  expect(splitImage('registry:5000/agent:1.2@sha256:abc')).toEqual({
+    named: 'registry:5000/agent:1.2',
+    name: 'registry:5000/agent',
+    tag: '1.2',
+    digest: 'sha256:abc',
+  });
+  expect(splitImage('registry:5000/agent').tag).toBe('');
 });

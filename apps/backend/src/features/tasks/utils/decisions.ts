@@ -15,7 +15,7 @@ import { firstSentence } from '@agentlab/platform/chat/text';
 import { say } from '@agentlab/platform/chat/when';
 import type { DecisionRow } from '@agentlab/platform/companion';
 import { pyStr as str } from '@agentlab/platform/utils/json';
-import { errorText } from '@agentlab/platform/utils/text';
+import { errorText } from '@agentlab/core/text-rules';
 import { useService } from '@/core/companion-runtime.ts';
 import { fileText } from '@/core/files.ts';
 import { chat } from '@/features/channels/index.ts';

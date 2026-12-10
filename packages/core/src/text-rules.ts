@@ -53,3 +53,19 @@ export function slugify(text: string, max: number): string {
 export function minutesAgo(seconds: number): string {
   return `${Math.max(0, Math.round(seconds / 60))} min ago`;
 }
+
+/** The package's own name for a held entry: npm:zod -> zod. */
+export function shortName(name: string): string {
+  return name.includes(':') ? name.slice(name.indexOf(':') + 1) : name;
+}
+
+/** An image's tag for a held image reference (gtstef/filebrowser:2.1.0-stable@sha256:... -> 2.1.0-stable). */
+export function shortVersion(version: string): string {
+  const named = version.split('@')[0] ?? version;
+  return named.includes(':') ? named.slice(named.lastIndexOf(':') + 1) : named;
+}
+
+/** Text matched literally inside a RegExp, with or without the u flag. */
+export function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}

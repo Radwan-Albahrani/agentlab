@@ -1,10 +1,10 @@
 // What the gate reads from cluster.json, normalised once per version: hostnames and emails lowercased, a team name
 // that can safely go into a URL, and the decisions every request makes from them.
+import { CLOUDFLARE_TEAM } from '@agentlab/core/names';
 import type { ClusterJson } from '@agentlab/platform/cluster';
 
 export const GATE = 'gate'; // X-Agentlab-Agent for the gate's own pages
 export const NONE = 'none'; // X-Agentlab-Agent with no agent chosen (hub, Coolify)
-const TEAM = /^[a-z0-9][a-z0-9-]{0,62}$/; // ends up in the certs URL
 // X-Agentlab-Site
 const SITES: Readonly<Record<string, Place>> = {
   agent: 'domain',
@@ -76,7 +76,7 @@ export class Config {
     const cf = raw.auth.cloudflare;
     const team = email(cf.team);
     this.mode = raw.auth.mode;
-    this.team = TEAM.test(team) ? team : '';
+    this.team = CLOUDFLARE_TEAM.test(team) ? team : '';
     this.audience = cf.audience.trim();
     this.https = this.mode === 'cloudflare-access' && cf.https;
     this.hubPort = String(raw.auth.hub_port || 8443);
