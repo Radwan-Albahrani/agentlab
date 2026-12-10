@@ -2,10 +2,11 @@
 // the Home Screen): the hub's VAPID key, made once (<data>/push/vapid.pem, 0600, PKCS8 as the Python hub made it), and
 // the push itself, encrypted for one subscription (the subscriptions are in hub.db). A push names who waits and where,
 // never the message.
-import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
+import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
 import { closeSync, mkdirSync, openSync, readFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { Context, Effect, Layer } from 'effect';
+import { sha256Hex } from '@agentlab/platform/utils/hash';
 import { now } from '@/core/utils/shapes.ts';
 import { b64 } from './utils/base64.ts';
 import { encrypt, rawPublic } from './utils/encrypt.ts';
@@ -95,7 +96,7 @@ export class PushWebpushClient extends Context.Service<PushWebpushClient, WebPus
                   'Content-Type': 'application/octet-stream',
                   TTL: '86400',
                   Urgency: 'high',
-                  Topic: createHash('sha256').update(caseKey).digest('hex').slice(0, 32),
+                  Topic: sha256Hex(caseKey, 32),
                 },
                 body: encrypt(sub, Buffer.from(JSON.stringify(message))),
                 signal: AbortSignal.timeout(15_000),

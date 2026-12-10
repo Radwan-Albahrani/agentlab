@@ -1,6 +1,6 @@
 // Text helpers for the Discord transport, with no network or state: agent Markdown -> Discord's Markdown, the small grey
 // line (-# note), cutting text to a message's 2000 characters, and Discord markup -> plain text.
-import { CODE_SPANS, chars, emoji, head, split } from '../text.ts';
+import { CODE_SPANS, chars, cutAtLine, emoji, head, split } from '../text.ts';
 
 export const LIMIT = 2000; // characters per message (counted in UTF-16 units by Discord)
 const ROOM = 1900; // what a piece of a long text may hold in code points: room for a closing fence
@@ -53,8 +53,7 @@ export function chunks(text: string): string[] {
 export function truncate(text: string, limit = ROOM): string {
   if (chars(text) <= limit && text.length <= LIMIT) return text;
   const kept = head(text, Math.min(limit, Math.floor(LIMIT / 2)) - 2);
-  const cut = kept.lastIndexOf('\n');
-  return `${cut > 0 ? kept.slice(0, cut) : kept}\n…`;
+  return cutAtLine(kept, 1, '\n…');
 }
 
 // Discord markup -> plain text: <@id> -> @name, <#id> -> #name, <@&id> -> @role, <:name:id> -> :name:, <url> -> url.

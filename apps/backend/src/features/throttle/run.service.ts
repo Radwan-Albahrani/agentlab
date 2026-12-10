@@ -4,6 +4,7 @@
 import { randomBytes } from 'node:crypto';
 import { utimesSync } from 'node:fs';
 import { join } from 'node:path';
+import { writeErr } from '@agentlab/platform/io/stdio';
 import { spoolFiles } from '@agentlab/platform/requests/spool';
 import { rm, writeFile } from '@agentlab/platform/files/fs';
 import { Context, Effect, Layer } from 'effect';
@@ -136,7 +137,7 @@ export class ThrottleRunService extends Context.Service<ThrottleRunService, Run>
           );
           const refused = id ? spool.refusedWhy(spoolOf(), id) : undefined;
           if (refused !== undefined) {
-            process.stderr.write(`${refused}\n`);
+            writeErr(`${refused}\n`);
             return 1;
           }
           const leader = join(o.spool, `pid-${process.pid}`); // the shim skips the gate below this process

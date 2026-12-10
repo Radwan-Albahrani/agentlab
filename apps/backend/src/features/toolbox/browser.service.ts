@@ -6,6 +6,7 @@ import { appendFileSync, mkdirSync, readFileSync, readlinkSync, realpathSync, st
 import { dirname, join } from 'node:path';
 import { writeJsonAtomicEffect } from '@agentlab/platform/files';
 import { mkdir } from '@agentlab/platform/files/fs';
+import { writeOut } from '@agentlab/platform/io/stdio';
 import { errorText } from '@agentlab/platform/utils/text';
 import { Context, Effect, Layer, Semaphore, Stream } from 'effect';
 import { ToolboxFailed } from './errors.ts';
@@ -38,7 +39,7 @@ export class ToolboxBrowserService extends Context.Service<
 >()('agentlab/toolbox/ToolboxBrowserService') {
   static make(options?: Options) {
     return Effect.gen(function* make() {
-      const o = options ?? defaults((line) => process.stdout.write(line));
+      const o = options ?? defaults(writeOut);
       let real: ChildProcess | null = null;
       let clientInit: Message | null = null; // replayed to each real server
       let lastUse = Date.now();

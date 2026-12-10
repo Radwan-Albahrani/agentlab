@@ -2,6 +2,7 @@
 // issues and runs the pipeline) and the hub (which shows them).
 import { z } from 'zod';
 import { BOARD_ROLES, HANDLE, STATUS_ROLES, STATUS_TYPES } from './docket-rules.ts';
+import { ID } from './names.ts';
 
 export {
   actorKey,
@@ -229,9 +230,8 @@ export const Ask = z.enum(ASKS);
 export type Ask = z.infer<typeof Ask>;
 export const UNDO_MS = 6000; // a merge's yes waits this long for an Undo
 
-export const AGENT_ID = /^[a-z][a-z0-9-]{0,30}$/;
 const Email = z.string().trim().toLowerCase().pipe(z.email());
-const AgentId = z.string().regex(AGENT_ID);
+const AgentId = z.string().regex(ID);
 const Handle = z.string().regex(HANDLE);
 
 // Who did something: a person (from the gate's proof, through the hub) or an agent (from its link, which the Docket

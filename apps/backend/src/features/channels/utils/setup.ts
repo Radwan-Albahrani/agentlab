@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { adapter, isChatApp, sharable } from '@agentlab/core/chat-apps';
 import { SECRETS } from '@agentlab/platform/cluster';
 import { z } from 'zod';
+import { channelSlug } from './slug.ts';
 
 export const READ_WAIT_MS = 30_000;
 export const CHANGE_WAIT_MS = 300_000; // agentctl changes the cluster and applies the stacks it touches
@@ -56,14 +57,7 @@ export function secretsOf(app: string): { key: string; label: string; how: strin
 
 // A new channel's id from its label: a channel id's rules, made unique with a random tail (ids are cluster-wide).
 export function newChannelId(label: string, app: string, tail = randomBytes(2).toString('hex')): string {
-  const slug = label
-    .normalize('NFKD')
-    .replace(/\p{M}/gu, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-  const base = (/^[a-z]/.test(slug) ? slug : `${app}-${slug}`).slice(0, 30).replace(/-+$/, '');
-  return `${base}-${tail}`;
+  return `${channelSlug(label, app, 30)}-${tail}`;
 }
 
 export function shown(c: One): unknown {

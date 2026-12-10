@@ -8,11 +8,11 @@
 // run that leaves anything of its own in `git status` fails.
 // A job never fails: what went wrong in a repository is kept with it (the Sign-ins page's rows, and one count in the
 // agent's summary for the hub's Needs you), and a missing or broken program pauses every build until the setup changes.
-import { createHash } from 'node:crypto';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import type { CodeIndexHealth } from '@agentlab/core/accounts';
 import type { Queue } from 'bullmq';
 import { add, obliterateAll } from '@agentlab/platform/queue';
+import { sha256Hex } from '@agentlab/platform/utils/hash';
 import { readNow } from '@agentlab/t3';
 import { epoch } from '@agentlab/t3/db';
 import { projectsEnded } from '@agentlab/t3/db/chats';
@@ -168,7 +168,7 @@ export async function fingerprint(ctx: Ctx, repo: string): Promise<string | null
   const head = (await git(ctx, repo, 'rev-parse', '--verify', '--quiet', 'HEAD')) ?? '';
   const changed = await git(ctx, repo, 'status', '--porcelain=v1', '-z');
   if (changed === null) return null;
-  return createHash('sha256').update(head).update('\0').update(changed).digest('hex').slice(0, 16);
+  return sha256Hex(`${head}\0${changed}`, 16);
 }
 
 // `git status` paths (untracked ones in full, ignored ones left out).
@@ -301,7 +301,7 @@ export async function due(ctx: Ctx, nightly = false): Promise<IndexData[]> {
 }
 
 export function dedupeId(repo: string): string {
-  return `index-${createHash('sha256').update(repo).digest('hex').slice(0, 16)}`;
+  return `index-${sha256Hex(repo, 16)}`;
 }
 
 export async function enqueue(queue: Queue, list: readonly IndexData[]): Promise<void> {

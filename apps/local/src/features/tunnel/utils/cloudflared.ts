@@ -1,6 +1,5 @@
 // cloudflared, fetched into this program's own folder so nothing has to be installed by hand: a pinned release, each
 // download checked against the SHA-256 pinned here (from the release's own asset digests) before it is kept.
-import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { binDir } from '@/core/utils/paths.ts';
 
@@ -44,8 +43,6 @@ export const releaseBase = (env = process.env): string =>
 
 export const cloudflaredPath = (dir = binDir(), platform = process.platform): string =>
   join(dir, `cloudflared-${CLOUDFLARED_VERSION}${platform === 'win32' ? '.exe' : ''}`);
-
-export const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 
 // the files in the folder an older version left: of no use once the pinned one is in
 export const outdated = (names: string[], dir: string, target: string): string[] =>

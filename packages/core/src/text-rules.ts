@@ -15,3 +15,20 @@ export function ageText(seconds: number): string {
   const day = 24 * 3600;
   return seconds >= day ? `${Math.floor(seconds / day)} d` : `${Math.max(1, Math.round(seconds / 3600))} h`;
 }
+
+/** Text as a slug: accents dropped, lower case, runs of other characters one dash, no dash at either end, cut to `max`. */
+export function slugify(text: string, max: number): string {
+  return text
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, max)
+    .replace(/-+$/, '');
+}
+
+/** How long ago something was, in whole minutes: "5 min ago" (never negative). */
+export function minutesAgo(seconds: number): string {
+  return `${Math.max(0, Math.round(seconds / 60))} min ago`;
+}

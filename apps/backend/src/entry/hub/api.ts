@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { buttonOf, signApproval } from '@agentlab/platform/auth/approval';
 import { ActInput } from '@agentlab/core/watch';
 import { ModelSettings } from '@agentlab/core/models';
+import { CHANNEL_ID } from '@agentlab/core/names';
 import { KeepaliveSave } from '@agentlab/core/keepalive';
 import * as actions from './actions.ts';
 import type { AgentCompanions } from '@agentlab/core/accounts';
@@ -350,7 +351,7 @@ const POSTS: readonly Route[] = [
   route('POST', '/api/channels', 'page.channels', (v, _m, b) => channelAdd(v, b)),
   route(
     'POST',
-    '/api/channels/([a-z][a-z0-9-]{1,40})/(secret|pause|resume|restart|whatsapp-link|remove|attach|detach|move|label)',
+    `/api/channels/(${CHANNEL_ID.source.slice(1, -1)})/(secret|pause|resume|restart|whatsapp-link|remove|attach|detach|move|label)`,
     'page.channels',
     (v, m, b) => channelAct(v, m[0] ?? '', m[1] ?? '', b),
   ),

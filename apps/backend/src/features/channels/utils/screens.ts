@@ -19,6 +19,7 @@ import type { View } from '@/features/agents/index.ts';
 import { mineChannel, mineCompanion, person } from '@/features/display/index.ts';
 import type { Json } from '@/entry/hub/routes.ts';
 import { linkPhone } from './phone.ts';
+import { channelSlug } from './slug.ts';
 import { Refusal } from '@/core/answer.ts';
 import { isFile } from '@/core/files.ts';
 import { asString as str } from '@agentlab/platform/utils/json';
@@ -147,14 +148,7 @@ export function listensOn(v: View, companion: string): Json[] {
 
 // A new channel's id from its label: unique in the cluster, a channel id's rules.
 export function newId(label: string, app: string, taken: ReadonlySet<string>): string {
-  const slug = label
-    .normalize('NFKD')
-    .replace(/\p{M}/gu, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-  let base = /^[a-z]/.test(slug) ? slug : `${app}-${slug}`.replace(/-+$/, '');
-  base = base.slice(0, 36).replace(/-+$/, '');
+  let base = channelSlug(label, app, 36);
   if (!ChannelId.safeParse(base).success) base = app;
   if (!taken.has(base)) return base;
   for (let n = 2; ; n++) if (!taken.has(`${base}-${n}`)) return `${base}-${n}`;
