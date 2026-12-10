@@ -48,7 +48,8 @@ for (const name of ['spawn', 'spawnSync'] as const) {
     const [first, second] = args as [unknown, { env?: Env } | undefined];
     const cmd = Array.isArray(first) ? (first as string[]) : (first as { cmd?: string[] } | undefined)?.cmd;
     const options = Array.isArray(first) ? second : (first as { env?: Env } | undefined);
-    const program = cmd && hostProgram(cmd, options);
+    // an e2e test runs against built images and real Docker, by design (CI runs it only where Docker is meant)
+    const program = cmd && !/\/tests\/[^/]+\/[^/]+\/e2e\//.test(new Error().stack ?? '') && hostProgram(cmd, options);
     if (program) {
       const message =
         `test guard: a test ran \`${cmd.join(' ')}\` on the host (${program}). Give the code a fake Util ` +

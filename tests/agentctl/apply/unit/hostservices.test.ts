@@ -190,10 +190,10 @@ describe('HTTPS', () => {
         cfg,
         new Plan(false),
       );
-    OUT.warnings = [];
+    quiet(); // warnings are collected only in the quiet (--json) output, which a file starts without
     await Effect.runPromise(finishing(new HttpsNotReady({ message: 'the sign-in app is missing' })));
     expect(OUT.warnings).toEqual(['HTTPS is not ready: the sign-in app is missing']);
-    OUT.warnings = [];
+    quiet();
     const refusal = await Effect.runPromise(Effect.flip(finishing(new Failed('cloudflare answered 500'))));
     expect(refusal).toBeInstanceOf(Failed);
     expect(refusal).not.toBeInstanceOf(HttpsNotReady);
