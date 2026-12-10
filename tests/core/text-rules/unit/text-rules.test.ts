@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { agentIdFromEmail } from '#packages/core/src/names.ts';
+import { agentIdFromEmail } from '#packages/core/src/name-rules.ts';
 import { SIZE, sizeOf } from '#packages/core/src/size-rules.ts';
 import { capitalize, clip, errorText, plural } from '#packages/core/src/text-rules.ts';
 

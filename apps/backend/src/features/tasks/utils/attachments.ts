@@ -90,5 +90,5 @@ export function summary(it: Item): string {
 // '2 files: a.xlsx, b.zip'.
 export function described(paths: readonly string[]): string {
   const names = paths.map((p) => basename(p));
-  return `${plural(names.length, 'file')}:${names.join(', ')}`;
+  return `${plural(names.length, 'file')}: ${names.join(', ')}`;
 }

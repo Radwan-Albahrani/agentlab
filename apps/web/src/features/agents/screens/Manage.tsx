@@ -1,7 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { useJobLog, useManage } from '@/shared/api/queries';
-import { LABEL } from '@agentlab/core/name-rules';
-import { agentIdFromEmail } from '@agentlab/core/names';
+import { agentIdFromEmail, LABEL } from '@agentlab/core/name-rules';
 import { emailKey } from '@agentlab/core/person-rules';
 import type { Addresses, Manage as Data, ManagedAgent, ManageJob as Job, PersonDisk } from '@agentlab/core/hub-system';
 import { ago, dockerSize, duration, gb, pct, plural, toneFor } from '@/shared/utils/format';

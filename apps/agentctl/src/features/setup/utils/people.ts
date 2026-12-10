@@ -1,5 +1,6 @@
 // The people and agent names setup reads: emails with a count, names of agents.
-import { agentIdFromEmail, EMAIL, ID, RESERVED } from '@agentlab/core/names';
+import { agentIdFromEmail } from '@agentlab/core/name-rules';
+import { EMAIL, ID, RESERVED } from '@agentlab/core/names';
 import { emailKey } from '@agentlab/core/person-rules';
 import { Failed } from '@/core/errors.ts';
 

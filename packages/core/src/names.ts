@@ -1,5 +1,4 @@
 // What an agent id, a companion name and an email address may be: one rule for agentctl, the host, the hub and the agent.
-import { slugify } from './text-rules.ts';
 
 export const ID = /^[a-z][a-z0-9-]{0,30}[a-z0-9]$|^[a-z]$/; // an agent: its container, network and host names
 export const COMPANION_NAME = /^[a-z0-9][a-z0-9-]{0,28}[a-z0-9]$/; // a companion: its folders, container, requests
@@ -11,12 +10,6 @@ export const HOST_NAME = /^[a-z0-9][a-z0-9.-]*$/; // a host name as a Host heade
 export const MAX_HOST = 253; // the longest host name
 
 // The chat apps a companion can live in (the first of a companion's list is its home app): chat-apps.ts.
-
-// The agent id an email suggests: its name part as a slug, led by a letter, short enough to take a "-2" after it.
-export function agentIdFromEmail(email: string): string {
-  const base = slugify(email.split('@')[0] ?? '', 28) || 'agent';
-  return /^[a-z]/.test(base) ? base : `a-${base}`;
-}
 
 export function isAgentId(value: string): boolean {
   return ID.test(value) && !RESERVED.has(value);
