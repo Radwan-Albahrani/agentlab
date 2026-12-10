@@ -278,7 +278,7 @@ describe("agentlab's leftovers on the host", () => {
           code: 0,
           out: cmd
             .slice(4)
-            .map((id) => `${id} ${iso(finished[id] ?? 0)} ${iso(NOW - 9 * 86400)}`)
+            .map((id) => `${id} ${iso(finished[id] ?? 0)} ${iso(NOW - (id === 'c8' ? H : 9 * 86400))}`)
             .join('\n'),
         };
       }
@@ -295,7 +295,42 @@ describe("agentlab's leftovers on the host", () => {
     ]);
     const removed = fake.calls.filter((c) => c.cmd[1] === 'rm').map((c) => c.cmd.at(-1));
     expect(removed).toEqual(['c1', 'c3', 'c5']);
-    expect(fake.calls.find((c) => c.cmd[1] === 'inspect')?.cmd.slice(4)).toEqual(['c1', 'c2', 'c3', 'c4', 'c5']);
+    expect(fake.calls.find((c) => c.cmd[1] === 'inspect')?.cmd.slice(4)).toEqual(['c1', 'c2', 'c3', 'c4', 'c5', 'c8']);
+  });
+
+  test('a running check goes once it is older than a check can last; a younger one and any unlabelled container stay', async () => {
+    const fake = fakeHost();
+    const created: Record<string, number> = { r1: NOW - 2 * H, r2: NOW - 16 * H, r3: NOW - 16 * H };
+    fake.answer = (cmd) => {
+      if (cmd[1] === 'ps') {
+        return {
+          code: 0,
+          out: ps([
+            { ID: 'r1', Names: 'agentlab-check-tests-1-1', State: 'running', Labels: 'agentlab.check=1' },
+            { ID: 'r2', Names: 'agentlab-check-tests-2-2', State: 'running', Labels: 'agentlab.check=1' },
+            { ID: 'r3', Names: 'valkey', State: 'running', Labels: '' },
+          ]),
+        };
+      }
+      if (cmd[1] === 'inspect') {
+        const zero = '0001-01-01T00:00:00Z';
+        return {
+          code: 0,
+          out: cmd
+            .slice(4)
+            .map((id) => `${id} ${zero} ${iso(created[id] ?? 0)}`)
+            .join('\n'),
+        };
+      }
+      return { code: 0, out: '' };
+    };
+    const items = await Effect.runPromise(CleanupLeftoversService.make(fake.host).containers(false, NOW));
+    expect(items.map((i) => [i.name, i.outcome])).toEqual([
+      ['agentlab-check-tests-1-1', 'skipped'],
+      ['agentlab-check-tests-2-2', 'cleaned'],
+    ]);
+    expect(fake.calls.filter((c) => c.cmd[1] === 'rm').map((c) => c.cmd)).toEqual([['docker', 'rm', '-f', '-v', 'r2']]);
+    expect(fake.calls.find((c) => c.cmd[1] === 'inspect')?.cmd.slice(4)).toEqual(['r1', 'r2']);
   });
 
   test('a dry run removes nothing, and a refusal is reported as failed', async () => {

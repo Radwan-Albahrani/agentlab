@@ -1,11 +1,11 @@
 // What agentlab itself left on the host, found only by agentlab's own labels and names (nothing else on the machine is
-// ever looked at): finished containers of checks (agentlab.check) and stopped containers of rendered stacks
+// ever looked at): finished or long-running containers of checks (agentlab.check) and stopped containers of rendered stacks
 // (agentlab.rendered) that a newer one replaced or whose stack is gone, agent networks (io.agentlab.cluster) of agents
 // no longer in the cluster, agentlab's volumes and images nothing uses, the build cache past its cap, and agentctl's
 // temporary folders. leftovers.service.ts looks and removes; this is how it reads Docker's answers.
 import type { CleanupItem } from '@agentlab/core/host';
 
-export const CHECK_HOURS = 6; // a check run lasts minutes; its finished containers and volumes go after this
+export const CHECK_HOURS = 6; // a check run lasts minutes; its containers (a killed run's still running) and volumes go after this
 export const LEFTOVER_HOURS = 24;
 export const TEMP_DAYS = 2;
 export const CHECK = 'agentlab.check';
