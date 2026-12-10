@@ -254,6 +254,7 @@ function waitingTask(): Task {
 
 test('the rows a publish writes', async () => {
   const t = waitingTask();
+  COMP.db.delete(pollsTable).run(); // polls other test files published into the shared companion.db
   state.state.polls['p1'] = {
     id: 'p1',
     channel: 'C1',
