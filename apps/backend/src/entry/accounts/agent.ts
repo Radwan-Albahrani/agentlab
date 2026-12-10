@@ -10,11 +10,11 @@ import { HALT_CHECK_MS, STALL_S } from '@agentlab/core/docket-model';
 import { add, delayUntil, handle, type JobDef, queueOf, workerOf } from '@agentlab/platform/queue';
 import type { z } from 'zod';
 import { askRung } from '@agentlab/platform/review/triage';
-import { realChats, releaseWorktrees, triage, type Chats } from '@/features/chats/index.ts';
+import { realChats, type Chats } from '@/features/chats/index.ts';
 import { records as companions } from '@/features/companions/index.ts';
 import type { Ctx } from '@/entry/accounts/ctx.ts';
 import type { Db } from '@/core/database.ts';
-import { DocketLink, type SERVED, type ToDocket } from '@/features/agent-link/index.ts';
+import type { DocketLink, SERVED, ToDocket } from '@/features/agent-link/index.ts';
 import { HALT_RETRY_S, NotWaiting, PICKUP_S, type PipelineDeps } from '@/features/runs/index.ts';
 import type { Mention, MentionHostApi } from '@/features/mentions/index.ts';
 import type { Workspace } from '@/features/workspace/index.ts';
@@ -31,11 +31,13 @@ import {
 import { AGENT, DOCKET } from '@/core/queue.ts';
 import { postpone, resume, SCAN_MS } from '@/features/waits/index.ts';
 import {
+  agentLinkOf,
   appFeaturesOf,
   featuresOf,
   mentionsOf,
   runsOf,
   watchesOf,
+  watchPartsOf,
   workspaceOf,
   type AppFeatures,
   type Features,
@@ -44,7 +46,7 @@ import {
 } from './layers.ts';
 import { shQuote } from '@/core/shell.ts';
 import type { SignIns } from '@/features/sign-ins/index.ts';
-import { bullJobs, LOOK, watchWorkers, WATCH, McpPool, specOf } from '@/features/watches/index.ts';
+import { bullJobs, LOOK, watchWorkers, WATCH, specOf } from '@/features/watches/index.ts';
 import type { watchEngine } from '@/features/watches/index.ts';
 import { realWatchChats } from '@/entry/accounts/watch-chats.ts';
 
@@ -99,7 +101,7 @@ export function agentOf(ctx: Ctx, db: Db, connection: ConnectionOptions, chats: 
     },
   });
   const workspace = workspaceOf(ctx.env.workspace, ctx.sh).plain;
-  const link = new DocketLink(ctx, async (client) => {
+  const link = agentLinkOf(ctx, async (client) => {
     await tellCompanions(ctx, client, workspace);
     // reports held while it was down
     for (const p of await Effect.runPromise(runs.pending)) if (p.lane === 'link') await pipe.drain(p.runId, 'link');
@@ -147,10 +149,11 @@ export function agentOf(ctx: Ctx, db: Db, connection: ConnectionOptions, chats: 
     pausedUntil,
     workspace,
     ask: async (prompt) => {
-      const r = await triage(ctx, prompt);
+      const r = await Effect.runPromise(app.chatsTriage.triage(prompt));
       return r.ok ? r.text : '';
     },
-    rung: (prompt, rung) => askRung((p, tier, effort) => triage(ctx, p, tier, effort), prompt, rung),
+    rung: (prompt, rung) =>
+      askRung((p, tier, effort) => Effect.runPromise(app.chatsTriage.triage(p, tier, effort)), prompt, rung),
     modelSettings: () => ctx.t3.modelSettings(),
     pollMs: 5000,
     pickupS: PICKUP_S,
@@ -182,12 +185,14 @@ export function agentOf(ctx: Ctx, db: Db, connection: ConnectionOptions, chats: 
     retryMs: HALT_RETRY_S * 1000,
     stopped: stopping.signal,
   };
+  const { repo, files, mcp } = watchPartsOf(db, (server) => specOf(ctx, server));
   const watch: watchEngine.WatchDeps = {
     ctx,
-    db,
+    repo,
+    files,
     chats,
     t3: realWatchChats(ctx),
-    mcp: new McpPool((server) => specOf(ctx, server)),
+    mcp,
     gh: (args) => pipe.gh(args),
     jobs: bullJobs({ [WATCH]: watchQueue, [LOOK]: lookQueue }),
     workspace,
@@ -209,7 +214,7 @@ export function agentOf(ctx: Ctx, db: Db, connection: ConnectionOptions, chats: 
     watchQueue,
     lookQueue,
     watch,
-    watches: watchesOf(watch),
+    watches: watchesOf(db, watch),
     pipeline: pipe,
     runs,
     mentions: mentionsOf(db, ment),
@@ -305,9 +310,9 @@ export function workers(a: Agent, connection: ConnectionOptions): Worker[] {
     AGENT,
     [
       handle(resume, (data, job) =>
-        Effect.runPromise(a.features.waits.run(data, () => postpone(job), toMs(ctx.now()))),
+        Effect.runPromise(a.features.waitsJobs.resume(data, () => postpone(job), toMs(ctx.now()))),
       ),
-      handle(release, (data) => releaseWorktrees(ctx, data.thread)),
+      handle(release, (data) => Effect.runPromise(a.app.chatsTriage.release(data.thread))),
     ],
     connection,
     { concurrency: 4 },

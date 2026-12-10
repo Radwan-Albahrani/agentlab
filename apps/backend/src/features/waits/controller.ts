@@ -12,22 +12,22 @@ export class WaitsController extends Context.Service<
 >()('agentlab/waits/WaitsController', {
   make: Effect.gen(function* make() {
     const waits = yield* WaitsService;
-    const answered = (why: string) => {
-      if (why) throw refuse(409, why);
-      return { ok: true as const };
-    };
+    // '': done; else why it could not be, as the 409 the hub shows
+    const answered = (why: string) => (why ? Effect.fail(refuse(409, why)) : Effect.succeed({ ok: true as const }));
     return {
       routes: (app, nowMs) => {
-        serve(app, accounts.nudges, async () => ({ nudges: await Effect.runPromise(waits.listing(nowMs())) }));
-        serve(app, accounts.nudgeNow, async (input) =>
-          answered(await Effect.runPromise(waits.nudgeNow(input.run, nowMs()))),
+        serve(app, accounts.nudges, () =>
+          Effect.runPromise(Effect.map(waits.listing(nowMs()), (nudges) => ({ nudges }))),
+        );
+        serve(app, accounts.nudgeNow, (input) =>
+          Effect.runPromise(Effect.flatMap(waits.nudgeNow(input.run, nowMs()), answered)),
         );
         serve(app, accounts.nudgeAll, () => Effect.runPromise(waits.nudgeAll(nowMs())));
-        serve(app, accounts.nudgeCancel, async (input) =>
-          answered(await Effect.runPromise(waits.cancel(input.run, 'the owner', nowMs()))),
+        serve(app, accounts.nudgeCancel, (input) =>
+          Effect.runPromise(Effect.flatMap(waits.cancel(input.run, 'the owner', nowMs()), answered)),
         );
-        serve(app, accounts.nudgeRestore, async (input) =>
-          answered(await Effect.runPromise(waits.restore(input.run, nowMs()))),
+        serve(app, accounts.nudgeRestore, (input) =>
+          Effect.runPromise(Effect.flatMap(waits.restore(input.run, nowMs()), answered)),
         );
       },
     };

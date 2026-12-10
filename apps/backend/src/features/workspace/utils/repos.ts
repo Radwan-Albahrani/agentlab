@@ -1,79 +1,14 @@
-// The repositories in the agent's workspace, and the one a Docket run works in when neither the board nor the issue's
-// project names one. The agent picks then, in order: the only repository there is; what the issue says (files that are
-// in a repository, a repository's name, its GitHub links); the repository the board's earlier runs worked in; the one
-// whose name is closest to the board's; and last a quick model call over the issue and each repository's README. Each
-// pick says why in a line, shown on the issue's Agent card.
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+// How a Docket run's repository is picked in the agent's workspace, as rules over what the workspace reads: the only
+// repository there is; what the issue says (files that are in a repository, a repository's name, its GitHub links);
+// the repository the board's earlier runs worked in; the one whose name is closest to the board's; and last a quick
+// model call over the issue and each repository's README. Each pick says why in a line, shown on the issue's Agent card.
 import { githubName, type WorkspaceRepo } from '@agentlab/core/docket-repo';
 import { namesWord } from '@agentlab/platform/utils/text';
-import type { ShellRunner } from '@/core/shell.ts';
 
 export interface Workspace {
   repos(): Promise<WorkspaceRepo[]>; // folders with a .git, each with its origin's owner/name on GitHub
   files(folder: string): Promise<string[]>; // the files git tracks there
   about(folder: string): string; // its README's first lines and its top-level files, for the model
-}
-
-// The workspace at `root`; a repository's file list is read once per HEAD.
-export function realWorkspace(root: string, sh: ShellRunner): Workspace {
-  const listed = new Map<string, { head: string; files: string[] }>();
-  const git = async (folder: string, args: string[]) => {
-    const r = await sh.exec(['git', '-C', join(root, folder), ...args], { timeoutMs: 30_000 });
-    return r.code === 0 ? r.stdout : '';
-  };
-  return {
-    repos: async () => {
-      let names: string[];
-      try {
-        names = readdirSync(root)
-          .sort()
-          .filter((n) => !n.startsWith('.') && existsSync(join(root, n, '.git')));
-      } catch {
-        return [];
-      }
-      return Promise.all(
-        names.map(async (folder) => ({
-          folder,
-          github: githubName(await git(folder, ['remote', 'get-url', 'origin'])),
-        })),
-      );
-    },
-    files: async (folder) => {
-      const head = (await git(folder, ['rev-parse', 'HEAD'])).trim();
-      const kept = listed.get(folder);
-      if (head && kept?.head === head) return kept.files;
-      const files = (await git(folder, ['ls-files'])).split('\n').filter(Boolean);
-      if (head) listed.set(folder, { head, files });
-      return files;
-    },
-    about: (folder) => {
-      const dir = join(root, folder);
-      let top: string[] = [];
-      try {
-        top = readdirSync(dir)
-          .filter((n) => !n.startsWith('.'))
-          .sort();
-      } catch {
-        return '';
-      }
-      const readme = top.find((n) => /^readme(\.\w+)?$/i.test(n));
-      let lines: string[] = [];
-      if (readme) {
-        try {
-          const text = readFileSync(join(dir, readme), 'utf8').slice(0, 4000);
-          lines = text
-            .split('\n')
-            .map((l) => l.trim().slice(0, 200))
-            .filter(Boolean)
-            .slice(0, 8);
-        } catch {
-          lines = [];
-        }
-      }
-      return [`  Top level: ${top.slice(0, 40).join(', ')}`, ...lines.map((l) => `  | ${l}`)].join('\n');
-    },
-  };
 }
 
 export interface Issue {
@@ -261,4 +196,14 @@ async function fromModel(
   if (!answer) return undefined;
   const repo = repos.find((r) => r.folder.toLowerCase() === answer || r.github.toLowerCase() === answer);
   return repo ? PICKED(repo.folder, "asked the model, which read the issue and each repository's README") : undefined;
+}
+
+// What the model is shown of a repository: its top-level files and the first lines of its README.
+export function aboutText(top: string[], readme: string): string {
+  const lines = readme
+    .split('\n')
+    .map((l) => l.trim().slice(0, 200))
+    .filter(Boolean)
+    .slice(0, 8);
+  return [`  Top level: ${top.slice(0, 40).join(', ')}`, ...lines.map((l) => `  | ${l}`)].join('\n');
 }

@@ -8,7 +8,7 @@ import { RunsRepository } from '@/features/runs/repository.ts';
 import { approvedIn, freshFacts, type Decision, type Dispatch } from './pipeline.ts';
 import { NotWaiting, type T3Unreachable } from '@/features/runs/errors.ts';
 import { set } from './log.ts';
-import { locked, nowS, T3, type Services } from '@/features/runs/layer.ts';
+import { locked, nowS, T3, type Services } from '@/features/runs/utils/services.ts';
 import { resumableOf } from './resume.ts';
 import { applyUnlocked, columnsOf, load, note, noteUnlocked } from './moves.ts';
 

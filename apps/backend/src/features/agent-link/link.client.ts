@@ -5,12 +5,12 @@ import { KEY_HEADER, LINK_PATH, REFUSED, toAgent, toDocket } from '@agentlab/cor
 import { toAgentSteer } from '@agentlab/core/docket-steer';
 import { peer, type Channel, type Handlers } from '@agentlab/platform/rpc/link';
 import type { ClusterJson } from '@agentlab/platform/cluster';
-import { readFileSync } from 'node:fs';
+import { Context, Effect, Fiber, Layer } from 'effect';
+import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { createActor, type Actor as XActor } from 'xstate';
+import { createActor } from 'xstate';
 import type { Ctx } from '@/entry/docket/ctx.ts';
 import { linkMachine } from './machine.ts';
-import { stampOf } from './utils/stamp.ts';
 
 // What an agent serves on the link: the calls of docket-link.ts and the owner's steer of a running issue.
 export const AGENT_CALLS = { ...toAgent, ...toAgentSteer };
@@ -30,117 +30,148 @@ export interface LinkDeps {
   serve: (agent: string) => Handlers<typeof toDocket>;
 }
 
+// One agent's dialled link.
+export interface Dial {
+  // the live link's client; undefined while it is not live
+  readonly client: AgentClient | undefined;
+  readonly state: string;
+  stop(): void;
+}
+
 const KEY_CHECK_MS = 30_000; // a refused link looks for a new key this often
 
-export class Dialer {
-  readonly actor: XActor<typeof linkMachine>;
-  client: AgentClient | undefined;
-  private socket: WebSocket | undefined;
-  private keyStamp = '';
-  private keyTimer: ReturnType<typeof setTimeout> | undefined;
-  private readonly agent: ClusterJson['agents'][number];
-  private readonly deps: LinkDeps;
-
-  constructor(deps: LinkDeps, agent: ClusterJson['agents'][number]) {
-    this.deps = deps;
-    this.agent = agent;
-    this.actor = createActor(linkMachine, { input: { agent: agent.id } });
-    this.actor.subscribe((snap) => {
-      if (snap.value === 'connecting' && !this.socket) this.open();
-      if (snap.value === 'refused') this.watchKey();
-    });
-    this.actor.start();
-    this.actor.send({ type: 'dial' });
-  }
-
-  get state(): string {
-    return String(this.actor.getSnapshot().value);
-  }
-
-  private keyPath(): string {
-    return join(this.deps.opts.secrets, 'links', `${this.agent.id}.key`);
-  }
-
-  private open(): void {
-    let key = '';
-    this.keyStamp = stampOf(this.keyPath());
+// A file's size and time as one string, so a changed key file is seen; '' when there is none.
+const stampOf = (path: string) =>
+  Effect.sync(() => {
     try {
-      key = readFileSync(this.keyPath(), 'utf8').trim();
+      const st = statSync(path);
+      return `${st.mtimeMs}:${st.size}`;
     } catch {
-      key = '';
+      return '';
     }
-    if (!key) {
-      queueMicrotask(() => {
-        this.actor.send({ type: 'refused', reason: 'no link key yet (agentctl apply writes it)' });
-      });
-      return;
-    }
-    const url = this.deps.opts.url?.(this.agent) ?? `ws://${this.agent.hostname}:8790${LINK_PATH}`;
-    const ws = new WebSocket(url, { headers: { [KEY_HEADER]: key } });
-    this.socket = ws;
-    const channel: Channel = {
-      send: (text) => {
-        ws.send(text);
-      },
-      onMessage: (fn) => {
-        ws.addEventListener('message', (e: MessageEvent) => {
-          fn(typeof e.data === 'string' ? e.data : Buffer.from(e.data as ArrayBuffer).toString('utf8'));
-        });
-      },
-      onClose: (fn) => {
-        ws.addEventListener('close', () => {
-          fn();
-        });
-      },
-    };
-    ws.addEventListener('open', () => {
-      this.actor.send({ type: 'opened' });
-      const client = peer(channel, toDocket, this.deps.serve(this.agent.id), AGENT_CALLS, {
-        timeoutMs: this.deps.opts.timeoutMs ?? 120_000,
-        onError: (path, error) => {
-          this.deps.ctx.log.error(`link ${this.agent.id} ${path}:`, error);
-        },
-      });
-      client
-        .hello({})
-        .then((hello) => {
-          if (hello.agent !== this.agent.id) {
-            this.actor.send({ type: 'hello_wrong', reason: `it answered as ${hello.agent}` });
-            ws.close();
-            return;
+  });
+
+export class AgentLinkDialClient extends Context.Service<
+  AgentLinkDialClient,
+  { readonly dial: (deps: LinkDeps, agent: ClusterJson['agents'][number]) => Dial }
+>()('agentlab/agent-link/AgentLinkDialClient', {
+  make: Effect.sync(() => {
+    function dial(deps: LinkDeps, agent: ClusterJson['agents'][number]): Dial {
+      const actor = createActor(linkMachine, { input: { agent: agent.id } });
+      const keyPath = join(deps.opts.secrets, 'links', `${agent.id}.key`);
+      let client: AgentClient | undefined;
+      let socket: WebSocket | undefined;
+      let keyStamp = '';
+      let keyWatch: Fiber.Fiber<void> | undefined;
+      const stateOf = (): string => String(actor.getSnapshot().value);
+
+      const connect = Effect.gen(function* connect() {
+        keyStamp = yield* stampOf(keyPath);
+        const key = yield* Effect.sync(() => {
+          try {
+            return readFileSync(keyPath, 'utf8').trim();
+          } catch {
+            return '';
           }
-          this.client = client;
-          this.actor.send({ type: 'hello_ok' });
-          this.deps.ctx.log.info(`link ${this.agent.id} is live`);
-          this.deps.opts.onLive?.(this.agent.id);
-        })
-        .catch((error: unknown) => {
-          this.actor.send({ type: 'closed', reason: `hello failed: ${String(error)}` });
-          ws.close();
         });
-    });
-    ws.addEventListener('close', (e: CloseEvent) => {
-      this.socket = undefined;
-      this.client = undefined;
-      if (e.code === REFUSED) this.actor.send({ type: 'refused', reason: 'the agent refused the link key' });
-      else this.actor.send({ type: 'closed', reason: e.reason || `closed (${e.code})` });
-    });
-  }
+        if (!key) {
+          queueMicrotask(() => {
+            actor.send({ type: 'refused', reason: 'no link key yet (agentctl apply writes it)' });
+          });
+          return;
+        }
+        const url = deps.opts.url?.(agent) ?? `ws://${agent.hostname}:8790${LINK_PATH}`;
+        const ws = yield* Effect.sync(() => new WebSocket(url, { headers: { [KEY_HEADER]: key } }));
+        socket = ws;
+        const channel: Channel = {
+          send: (text) => {
+            ws.send(text);
+          },
+          onMessage: (fn) => {
+            ws.addEventListener('message', (e: MessageEvent) => {
+              fn(typeof e.data === 'string' ? e.data : Buffer.from(e.data as ArrayBuffer).toString('utf8'));
+            });
+          },
+          onClose: (fn) => {
+            ws.addEventListener('close', () => {
+              fn();
+            });
+          },
+        };
+        ws.addEventListener('open', () => {
+          actor.send({ type: 'opened' });
+          const peerClient = peer(channel, toDocket, deps.serve(agent.id), AGENT_CALLS, {
+            timeoutMs: deps.opts.timeoutMs ?? 120_000,
+            onError: (path, error) => {
+              deps.ctx.log.error(`link ${agent.id} ${path}:`, error);
+            },
+          });
+          peerClient
+            .hello({})
+            .then((hello) => {
+              if (hello.agent !== agent.id) {
+                actor.send({ type: 'hello_wrong', reason: `it answered as ${hello.agent}` });
+                ws.close();
+                return;
+              }
+              client = peerClient;
+              actor.send({ type: 'hello_ok' });
+              deps.ctx.log.info(`link ${agent.id} is live`);
+              deps.opts.onLive?.(agent.id);
+            })
+            .catch((error: unknown) => {
+              actor.send({ type: 'closed', reason: `hello failed: ${String(error)}` });
+              ws.close();
+            });
+        });
+        ws.addEventListener('close', (e: CloseEvent) => {
+          socket = undefined;
+          client = undefined;
+          if (e.code === REFUSED) actor.send({ type: 'refused', reason: 'the agent refused the link key' });
+          else actor.send({ type: 'closed', reason: e.reason || `closed (${e.code})` });
+        });
+      });
 
-  // A refused link is dialled again once its key file changes.
-  private watchKey(): void {
-    clearTimeout(this.keyTimer);
-    this.keyTimer = setTimeout(() => {
-      if (this.state !== 'refused') return;
-      if (stampOf(this.keyPath()) !== this.keyStamp) this.actor.send({ type: 'redial' });
-      else this.watchKey();
-    }, KEY_CHECK_MS);
-  }
+      // A refused link is dialled again once its key file changes.
+      const watchKey = (): Effect.Effect<void> =>
+        Effect.gen(function* watching() {
+          yield* Effect.sleep(KEY_CHECK_MS);
+          if (stateOf() !== 'refused') return;
+          if ((yield* stampOf(keyPath)) !== keyStamp) actor.send({ type: 'redial' });
+          else yield* watchKey();
+        });
+      const stopWatching = (): void => {
+        if (keyWatch) Effect.runFork(Fiber.interrupt(keyWatch));
+        keyWatch = undefined;
+      };
 
-  stop(): void {
-    clearTimeout(this.keyTimer);
-    this.actor.send({ type: 'stop' });
-    this.socket?.close();
-    this.actor.stop();
-  }
+      actor.subscribe((snap) => {
+        if (snap.value === 'connecting' && !socket) Effect.runSync(connect);
+        if (snap.value === 'refused') {
+          stopWatching();
+          keyWatch = Effect.runFork(watchKey());
+        }
+      });
+      actor.start();
+      actor.send({ type: 'dial' });
+
+      return {
+        get client() {
+          return client;
+        },
+        get state() {
+          return stateOf();
+        },
+        stop: () => {
+          stopWatching();
+          actor.send({ type: 'stop' });
+          socket?.close();
+          actor.stop();
+        },
+      };
+    }
+    return { dial };
+  }),
+}) {
+  static readonly layer = Layer.effect(this, this.make);
 }

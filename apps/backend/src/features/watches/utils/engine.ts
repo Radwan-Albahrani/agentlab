@@ -9,10 +9,8 @@
 // connector tool is declined and the turn goes on without it, any other request (a shell command, a file write) is
 // declined and the turn stopped. Triage, the looks into
 // claims and the fix run in the watch's own chat on the standard tier's model, set on each of those turns.
-import { existsSync, mkdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { toMs } from '@agentlab/platform/utils/time';
-import { eq } from 'drizzle-orm';
 import { getDomain } from 'tldts';
 import type { ActInput, Called, Evidence, NoticeButton } from '@agentlab/core/watch';
 import { repoFolder } from '@agentlab/core/docket-repo';
@@ -22,10 +20,9 @@ import { buttonOf } from '@agentlab/platform/auth/approval';
 import { prRef, prUrl as prLink } from '@agentlab/core/pull-rules';
 import { connectors } from '@/features/connectors/index.ts';
 import type { Ctx } from '../../../entry/accounts/ctx.ts';
-import { watchChecks, watchClaims, watches, watchHits } from '@/features/watches/schema.ts';
 import type { Chats } from '../../chats/index.ts';
 import { pulls, records, viewed } from '@/features/github/index.ts';
-import { handovers, handoverOver, moveHandover } from '@/features/reviews/index.ts';
+import { handoverOver, moveHandover } from '@/features/reviews/index.ts';
 import type { Workspace } from '../../workspace/index.ts';
 import { going, pause } from '@/core/stopping.ts';
 import { approvalRefused, CHANGED, signedApproval } from './approval.ts';
@@ -182,24 +179,21 @@ export async function start(d: WatchDeps, input: StartIn) {
   const id = safeId(`${ref.repo.replace('/', '-')}-${ref.number}-${Math.round(d.ctx.now()).toString(36)}`);
   const fresh = freshWatch(hours);
   const now = d.ctx.now();
-  d.db
-    .insert(watches)
-    .values({
-      id,
-      repo: ref.repo,
-      number: ref.number,
-      title: pr.title,
-      url: pr.url,
-      pr: stagesOf(pr),
-      called: input.called ?? null,
-      by: input.by || 'the owner',
-      state: 'mapping',
-      context: fresh.context,
-      config: config ?? null,
-      created: now,
-      updated: now,
-    })
-    .run();
+  d.repo.addWatch({
+    id,
+    repo: ref.repo,
+    number: ref.number,
+    title: pr.title,
+    url: pr.url,
+    pr: stagesOf(pr),
+    called: input.called ?? null,
+    by: input.by || 'the owner',
+    state: 'mapping',
+    context: fresh.context,
+    config: config ?? null,
+    created: now,
+    updated: now,
+  });
   store.log(d, id, input.by || 'the owner', `started a ${hours} h watch`);
   if (pr.state === 'MERGED') store.move(d, id, { type: 'merged', sha: pr.mergeSha });
   store.notify(d, id, 'started', prompts.say.started(must(d, id), hours));
@@ -245,7 +239,7 @@ async function awaitFile(
       await pause(d.stopped, d.pollMs);
       continue;
     }
-    if (existsSync(path)) return readJsonLoose(path) ?? { unreadable: true };
+    if (d.files.exists(path)) return readJsonLoose(path) ?? { unreadable: true };
     if (reminded) return undefined;
     await d.chats.send(thread, `The watch is waiting for ${path} (${o.what}). Write it now, then end your turn.`);
     reminded = true;
@@ -312,8 +306,8 @@ export async function explore(
   let thread = w.thread;
   let since = data.since ?? d.ctx.now();
   if (!data.sent) {
-    mkdirSync(folder(d, w.id), { recursive: true, mode: 0o700 });
-    rmSync(file, { force: true });
+    d.files.make(folder(d, w.id), 0o700);
+    d.files.remove(file);
     const pr = await prInfo(d.gh, w.repo, w.number).catch(() => undefined);
     const body = await prBody(d.gh, w.repo, w.number);
     const prompt = prompts.explorePrompt({
@@ -381,7 +375,7 @@ async function handOver(
   const parsed = Handover.safeParse(got);
   if (!parsed.success) {
     if (!o.reminded) {
-      rmSync(file, { force: true });
+      d.files.remove(file);
       await d.chats.send(
         thread,
         `${file} did not parse: ${parsed.error.message.slice(0, 1500)}\nFix it and write it again, then end your turn.`,
@@ -410,13 +404,10 @@ async function handOver(
     store.notify(d, id, 'needs', prompts.say.noSignal(must(d, id)));
     return;
   }
-  d.db.delete(watchClaims).where(eq(watchClaims.watchId, id)).run();
+  d.repo.dropClaims(id);
   const claim = freshClaim();
   for (const c of h.claims) {
-    d.db
-      .insert(watchClaims)
-      .values({ id: `${id}/${c.id}`, watchId: id, spec: c, state: 'proposed', context: claim.context })
-      .run();
+    d.repo.addClaim({ id: `${id}/${c.id}`, watchId: id, spec: c, state: 'proposed', context: claim.context });
   }
   for (const row of store.claimsOf(d, id)) {
     if (row.spec.cannot_observe) store.moveClaimRow(d, row, { type: 'unobservable', why: row.spec.cannot_observe });
@@ -503,7 +494,7 @@ export async function validate(d: WatchDeps, data: { watchId: string }): Promise
   if (signal && signal !== 'asks') failures.push(signal);
   if (failures.length && w.thread && store.snapshotOf(must(d, w.id)).can({ type: 'repair' })) {
     const file = join(folder(d, w.id), 'watch.json');
-    rmSync(file, { force: true });
+    d.files.remove(file);
     if ((await d.chats.send(w.thread, prompts.repairPrompt(failures, file))).ok) {
       store.move(d, w.id, { type: 'repair' });
       await d.jobs.add(
@@ -760,8 +751,8 @@ async function scheduleSignins(d: WatchDeps): Promise<void> {
 // a watched PR's `.claude` settings, hooks or allow rules (T3 starts Claude with its project settings) can't reach it.
 export function checkFolder(d: WatchDeps, watchId: string): string {
   const folder = join(d.t3.checksRoot(), watchId);
-  rmSync(folder, { recursive: true, force: true });
-  mkdirSync(folder, { recursive: true });
+  d.files.clear(folder);
+  d.files.make(folder);
   return folder;
 }
 
@@ -806,8 +797,8 @@ const swept = new WeakSet<object>();
 
 // Once per process: the check chats still open from before each check settled its own.
 async function settleOpenChecks(d: WatchDeps): Promise<void> {
-  if (swept.has(d.db)) return;
-  swept.add(d.db);
+  if (swept.has(d.repo)) return;
+  swept.add(d.repo);
   const threads = store.allWatches(d, 200).flatMap((w) => store.checksOf(d, w.id).map((r) => r.thread));
   for (const thread of new Set(threads)) if (thread) await d.t3.settle(thread).catch(() => undefined);
 }
@@ -909,9 +900,9 @@ export async function check(
     const from = checks.findLast((r) => r.state === 'done')?.at ?? w.context.releasedAt;
     const id = `${w.id}/${Math.round(now * 1000)}`;
     // its slot taken before anything is awaited, so a check started alongside this one stops above
-    d.db.insert(watchChecks).values({ id, watchId: w.id, thread: '', from, at: now, state: 'running' }).run();
+    d.repo.addCheck({ id, watchId: w.id, thread: '', from, at: now, state: 'running' });
     if (await askAgain(d, w)) {
-      d.db.delete(watchChecks).where(eq(watchChecks.id, id)).run(); // no check ran, so none is missed
+      d.repo.dropCheck(id); // no check ran, so none is missed
       return;
     }
     const chat = await checkChat(d, w);
@@ -976,7 +967,7 @@ async function whenT3Returns(
 ): Promise<void> {
   const n = tried ?? 0;
   if (!T3_DOWN.test(error) || n >= T3_DOWN_MAX) return;
-  d.db.delete(watchChecks).where(eq(watchChecks.id, checkId)).run();
+  d.repo.dropCheck(checkId);
   await checkpoint({ t3Down: n + 1 });
   throw new Later((d.ctx.now() + T3_DOWN_WAIT_S) * 1000);
 }
@@ -1041,22 +1032,18 @@ async function judged(
       store.notify(d, id, 'claim', prompts.say.confirmed(must(d, id), c.spec.text));
     if (state !== 'failing' || c.state === 'failing') continue;
     const hit = `${id}/claim/${c.spec.id}`;
-    const added = d.db
-      .insert(watchHits)
-      .values({
-        id: hit,
-        watchId: id,
-        claim: c.spec.id,
-        isNew: c.spec.kind === 'feature',
-        title: c.spec.text,
-        why: v.why,
-        evidence,
-        first: now,
-        last: now,
-      })
-      .onConflictDoNothing()
-      .run();
-    if (added.changes) fresh.push(hit);
+    const added = d.repo.addHit({
+      id: hit,
+      watchId: id,
+      claim: c.spec.id,
+      isNew: c.spec.kind === 'feature',
+      title: c.spec.text,
+      why: v.why,
+      evidence,
+      first: now,
+      last: now,
+    });
+    if (added) fresh.push(hit);
   }
   for (const b of out.broke) {
     const evidence = links(d, w, b.evidence);
@@ -1064,35 +1051,27 @@ async function judged(
     const known = store.hitsOf(d, id).find((h) => sameIssue(h, key, b.title));
     const hit = known?.id ?? brokeId(id, key || b.title);
     if (known) {
-      d.db
-        .update(watchHits)
-        .set({
-          title: b.title,
-          why: b.why,
-          evidence: evidence.length ? evidence : known.evidence,
-          last: now,
-          severe: known.severe || b.severe,
-        })
-        .where(eq(watchHits.id, hit))
-        .run();
-      continue;
-    }
-    const added = d.db
-      .insert(watchHits)
-      .values({
-        id: hit,
-        watchId: id,
-        isNew: true,
+      d.repo.setHit(hit, {
         title: b.title,
         why: b.why,
-        severe: b.severe,
-        evidence,
-        first: now,
+        evidence: evidence.length ? evidence : known.evidence,
         last: now,
-      })
-      .onConflictDoNothing()
-      .run();
-    if (added.changes) fresh.push(hit); // a check run alongside the scheduled one may have added it first
+        severe: known.severe || b.severe,
+      });
+      continue;
+    }
+    const added = d.repo.addHit({
+      id: hit,
+      watchId: id,
+      isNew: true,
+      title: b.title,
+      why: b.why,
+      severe: b.severe,
+      evidence,
+      first: now,
+      last: now,
+    });
+    if (added) fresh.push(hit); // a check run alongside the scheduled one may have added it first
   }
   // a connector the check says it couldn't reach is looked at here, never taken on its word
   for (const x of out.blocked) {
@@ -1244,20 +1223,15 @@ async function triageIssues(
   if (!data.sent) {
     const held = await d.pausedUntil();
     if (held && held > d.ctx.now()) throw new Later(held * 1000);
-    mkdirSync(folder(d, w.id), { recursive: true, mode: 0o700 });
-    rmSync(file, { force: true });
+    d.files.make(folder(d, w.id), 0o700);
+    d.files.remove(file);
     const claims = store.claimsOf(d, w.id);
     const issues = hits.map((hit) => ({ hit, claim: claims.find((c) => c.spec.id === hit.claim)?.spec ?? null }));
     const sent = await tellStandard(d, w, prompts.wakePrompt({ watch: w, issues, handover: file }));
     if ('error' in sent) throw new Error(`Could not wake the watch's chat: ${sent.error}`);
     thread = sent.thread;
     since = d.ctx.now();
-    for (const hit of hits)
-      d.db
-        .update(watchHits)
-        .set({ models: { ...hit.models, triage: sent.model } })
-        .where(eq(watchHits.id, hit.id))
-        .run();
+    for (const hit of hits) d.repo.setHit(hit.id, { models: { ...hit.models, triage: sent.model } });
     await checkpoint({ sent: true, since });
   }
   const got = await awaitFile(d, thread, file, {
@@ -1403,7 +1377,7 @@ async function draftFix(
     if (!data.sent) {
       const held = await d.pausedUntil();
       if (held && held > d.ctx.now()) throw new Later(held * 1000);
-      rmSync(file, { force: true });
+      d.files.remove(file);
       const also = store
         .hitsOf(d, w.id)
         .filter((h) => h.fixContext?.coveredBy === hit?.id)
@@ -1415,11 +1389,7 @@ async function draftFix(
         return;
       }
       since = d.ctx.now();
-      d.db
-        .update(watchHits)
-        .set({ models: { ...hit.models, fix: told.model } })
-        .where(eq(watchHits.id, hit.id))
-        .run();
+      d.repo.setHit(hit.id, { models: { ...hit.models, fix: told.model } });
       await checkpoint({ sent: true, since });
     }
     const got = await awaitFile(d, w.thread, file, {
@@ -1485,19 +1455,15 @@ async function draftFix(
       return;
     }
     // the companion reviews it as its GitHub App; the review job looks for its answer, so no job waits on it
-    d.db
-      .insert(handovers)
-      .values({
-        id: reviewId(hit.id),
-        runId: `watch-${w.id}`,
-        kind: 'review',
-        repo: pr.repo,
-        number: pr.number,
-        state: 'open',
-        createdMs: toMs(d.ctx.now()),
-      })
-      .onConflictDoNothing()
-      .run();
+    d.repo.addHandover({
+      id: reviewId(hit.id),
+      runId: `watch-${w.id}`,
+      kind: 'review',
+      repo: pr.repo,
+      number: pr.number,
+      state: 'open',
+      createdMs: toMs(d.ctx.now()),
+    });
     await d.jobs.add('watch-review', { watchId: w.id, hitId: hit.id }, reviewJob(d, hit.id));
   }
 }
@@ -1522,8 +1488,8 @@ async function reviewAdopted(
   if (!data.sent) {
     const held = await d.pausedUntil();
     if (held && held > d.ctx.now()) throw new Later(held * 1000);
-    mkdirSync(folder(d, w.id), { recursive: true, mode: 0o700 });
-    rmSync(file, { force: true });
+    d.files.make(folder(d, w.id), 0o700);
+    d.files.remove(file);
     const told = await tellStandard(
       d,
       w,
@@ -1627,7 +1593,7 @@ export async function review(d: WatchDeps, data: { watchId: string; hitId: strin
   const pr = hit?.fixContext?.pr;
   if (hit?.fixState !== 'pr_open' || !pr) return;
   const id = reviewId(hit.id);
-  let row = d.db.select().from(handovers).where(eq(handovers.id, id)).get();
+  let row = d.repo.handover(id);
   if (row && !handoverOver(row.state)) {
     const late =
       row.state === 'open'
@@ -1638,16 +1604,12 @@ export async function review(d: WatchDeps, data: { watchId: string; hitId: strin
       await d.jobs.add('watch-review', data, reviewJob(d, hit.id));
       return;
     }
-    d.db
-      .update(handovers)
-      .set({
-        state: moveHandover(row.state, { type: 'refuse' }),
-        problem: late || ended || '',
-        answeredMs: toMs(d.ctx.now()),
-      })
-      .where(eq(handovers.id, id))
-      .run();
-    row = d.db.select().from(handovers).where(eq(handovers.id, id)).get();
+    d.repo.setHandover(id, {
+      state: moveHandover(row.state, { type: 'refuse' }),
+      problem: late || ended || '',
+      answeredMs: toMs(d.ctx.now()),
+    });
+    row = d.repo.handover(id);
   }
   const verdict = row?.state === 'done' && (row.verdict === 'approve' || row.verdict === 'changes') ? row.verdict : '';
   const sha = verdict && row ? await reviewedCommit(d.gh, pr, row.url) : '';
@@ -1838,8 +1800,8 @@ export async function investigate(
   if (!data.sent) {
     const held = await d.pausedUntil();
     if (held && held > d.ctx.now()) throw new Later(held * 1000);
-    mkdirSync(folder(d, w.id), { recursive: true, mode: 0o700 });
-    rmSync(file, { force: true });
+    d.files.make(folder(d, w.id), 0o700);
+    d.files.remove(file);
     const told = await tellStandard(
       d,
       w,
@@ -1934,14 +1896,15 @@ export async function jobFailed(
 // --- connector sign-ins ----------------------------------------------------------------------------------------------
 
 // The access token's expiry from mcp-remote's sign-in file, epoch s; 0 for a connector without one.
-export function expiryOf(ctx: Ctx, server: string): number {
+export function expiryOf(d: store.Store, server: string): number {
+  const { ctx } = d;
   const s = connectors.load(ctx)[server];
   if (!s?.shared) return 0;
   const file = connectors.tokenFiles(ctx, s.url).find((f) => f.endsWith('_tokens.json'));
   if (!file) return 0;
   const got = readJsonLoose(file) as { expires_at?: unknown; expires_in?: unknown } | undefined;
   if (typeof got?.expires_at === 'number') return got.expires_at > 1e12 ? got.expires_at / 1000 : got.expires_at;
-  if (typeof got?.expires_in === 'number') return statSync(file).mtimeMs / 1000 + got.expires_in;
+  if (typeof got?.expires_in === 'number') return d.files.mtimeS(file) + got.expires_in;
   return 0;
 }
 
@@ -1993,7 +1956,7 @@ export async function checkSignin(d: WatchDeps, server: string): Promise<SigninS
   if (!connected) {
     if (before !== 'not_connected') go({ type: 'disconnected' });
   } else {
-    const exp = expiryOf(d.ctx, server);
+    const exp = expiryOf(d, server);
     const updated = store.signinRows(d).find((r) => r.server === server)?.updated ?? now;
     if (before === 'not_connected') go({ type: 'connected', expiresAt: exp });
     else if (before === 'needs_signin' && (exp > now || (exp === 0 && (await answers(d, server)))))
@@ -2002,7 +1965,7 @@ export async function checkSignin(d: WatchDeps, server: string): Promise<SigninS
     if ((state === 'ok' || state === 'expired') && exp && exp - now < REFRESH_AHEAD_S && go({ type: 'due' })) {
       try {
         await d.mcp.tools(server); // mcp-remote renews the token under its lease on the way
-        go({ type: 'refreshed', expiresAt: expiryOf(d.ctx, server) });
+        go({ type: 'refreshed', expiresAt: expiryOf(d, server) });
       } catch (error) {
         if (error instanceof McpError && error.kind === 'auth') go({ type: 'auth_failed', why: error.message });
         else go({ type: 'refresh_failed', why: why(error), pastExpiry: exp <= now });

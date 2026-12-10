@@ -1,15 +1,16 @@
 // The comment tools: an issue's threads, a comment or a reply under the agent's name, resolving a thread, a reaction;
 // each over the comments service's functions people's routes use.
 import { REACTIONS } from '@agentlab/core/docket-model';
+import { Context, Effect, Layer } from 'effect';
 import { z } from 'zod';
 import { comment, react, resolveThread } from '@/entry/docket/legacy/comments.ts';
 import { identifier } from '@/features/issues/index.ts';
 import { cursorOf, ISSUE, num, str } from './utils/args.ts';
 import { issueOf } from './utils/scope.ts';
-import type { Def } from './utils/tool.ts';
+import { attempt, type Def } from './utils/tool.ts';
 import { threads, tidy, when } from './utils/view.ts';
 
-export const commentTools: Record<string, Def> = {
+const commentTools: Record<string, Def> = {
   list_comments: {
     title: 'List comments',
     description: 'An issue’s comment threads, oldest first, each with its replies and reactions; paged back in time.',
@@ -41,16 +42,19 @@ export const commentTools: Record<string, Def> = {
       body: z.string().describe('Markdown'),
       reply_to: z.string().optional().describe('A comment id: the reply joins its thread'),
     }),
-    run: async (ctx, who, args) => {
-      const { issue, board } = issueOf(ctx, who, args);
-      const { comment: said } = await comment(ctx, who, issue.id, str(args, 'body'), str(args, 'reply_to'));
-      return tidy({
-        comment: said.id,
-        thread: said.parent || said.id,
-        issue: identifier(board, issue),
-        at: when(said.created),
-      });
-    },
+    run: (ctx, who, args) =>
+      Effect.gen(function* createComment() {
+        const { issue, board } = issueOf(ctx, who, args);
+        const { comment: said } = yield* attempt(() =>
+          comment(ctx, who, issue.id, str(args, 'body'), str(args, 'reply_to')),
+        );
+        return tidy({
+          comment: said.id,
+          thread: said.parent || said.id,
+          issue: identifier(board, issue),
+          at: when(said.created),
+        });
+      }),
   },
   resolve_thread: {
     title: 'Resolve a thread',
@@ -61,11 +65,12 @@ export const commentTools: Record<string, Def> = {
       comment: z.string(),
       resolved: z.boolean().optional().describe('false opens it again (default true)'),
     }),
-    run: async (ctx, who, args) => {
-      const on = args['resolved'] !== false;
-      const { row } = await resolveThread(ctx, who, str(args, 'comment'), on);
-      return { thread: row.id, resolved: on };
-    },
+    run: (ctx, who, args) =>
+      Effect.gen(function* resolveComment() {
+        const on = args['resolved'] !== false;
+        const { row } = yield* attempt(() => resolveThread(ctx, who, str(args, 'comment'), on));
+        return { thread: row.id, resolved: on };
+      }),
   },
   react: {
     title: 'React',
@@ -78,3 +83,10 @@ export const commentTools: Record<string, Def> = {
     },
   },
 };
+
+export class DocketMcpCommentsMcp extends Context.Service<
+  DocketMcpCommentsMcp,
+  { readonly tools: Record<string, Def> }
+>()('agentlab/docket-mcp/DocketMcpCommentsMcp', { make: Effect.succeed({ tools: commentTools }) }) {
+  static readonly layer = Layer.effect(this, this.make);
+}

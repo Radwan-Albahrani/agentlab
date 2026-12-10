@@ -6,31 +6,30 @@ import { Database } from '@/core/database.ts';
 import { pulls } from './schema.ts';
 import { pullInsert } from './utils/pull-columns.ts';
 
-export class PullsRepository extends Context.Service<
-  PullsRepository,
+export class ReviewsPullsRepository extends Context.Service<
+  ReviewsPullsRepository,
   {
     // the list now: these rows, every other one gone; nothing is written when it is what was written last
     readonly replace: (rows: readonly PullRow[]) => Effect.Effect<void>;
   }
->()('agentlab/companion/reviews/PullsRepository') {
-  static readonly layer = Layer.effect(
-    PullsRepository,
-    Effect.gen(function* make() {
-      const db = yield* Database;
-      let written = ''; // the list as last written
+>()('agentlab/reviews/ReviewsPullsRepository', {
+  make: Effect.gen(function* make() {
+    const db = yield* Database;
+    let written = ''; // the list as last written
 
-      const replace = (rows: readonly PullRow[]) =>
-        Effect.sync(() => {
-          const text = JSON.stringify(rows);
-          if (text === written) return;
-          written = text;
-          db.transaction((tx) => {
-            tx.delete(pulls).run();
-            if (rows.length) tx.insert(pulls).values(rows.map(pullInsert)).run();
-          });
+    const replace = (rows: readonly PullRow[]) =>
+      Effect.sync(() => {
+        const text = JSON.stringify(rows);
+        if (text === written) return;
+        written = text;
+        db.transaction((tx) => {
+          tx.delete(pulls).run();
+          if (rows.length) tx.insert(pulls).values(rows.map(pullInsert)).run();
         });
+      });
 
-      return PullsRepository.of({ replace });
-    }),
-  );
+    return { replace };
+  }),
+}) {
+  static readonly layer = Layer.effect(this, this.make);
 }

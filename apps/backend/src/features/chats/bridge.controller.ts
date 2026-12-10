@@ -1,121 +1,194 @@
 // The companion bridge into this agent's T3 (contracts' bridge.ts). Each companion has its own key
 // (~/.config/agent/bridge-keys/<name>.key), and the key says which companion calls: it starts chats as itself only,
 // sends to, stops and ends only the chats it started (or Docket granted it), and answers only the hand-overs it took.
-import { Effect } from 'effect';
-import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { bridge, KEY_HEADER } from '@agentlab/core/bridge';
 import { refuse, serve } from '@agentlab/platform/rpc/fastify';
 import { toMs } from '@agentlab/platform/utils/time';
+import { Context, Effect, Layer } from 'effect';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { AgentCtx } from '@/entry/accounts/ctx.ts';
 import type { Answer } from '@/features/reviews/index.ts';
-import { RuntimeController } from './runtime.controller.ts';
-import { bridgeFailure } from './utils/answer.ts';
-import { companionOf, owns, start, type BridgeDeps } from './utils/bridge.ts';
-import { triage } from './utils/triage.ts';
+import { ChatsBridgeService } from './bridge.service.ts';
+import { ChatsRuntimeController } from './runtime.controller.ts';
+import { ChatsTriageService } from './triage.service.ts';
+import { bridgeError } from './utils/answer.ts';
+import type { BridgeDeps } from './utils/bridge.ts';
 
 const WITHDRAWN_SHOWN_S = 3600; // a withdrawn hand-over is listed this long, for its companion to stop the review
 
-export const BridgeController = {
-  serve(app: FastifyInstance, b: BridgeDeps): void {
-    const { ctx } = b;
+export class ChatsBridgeController extends Context.Service<
+  ChatsBridgeController,
+  { readonly routes: (app: FastifyInstance, b: BridgeDeps) => void }
+>()('agentlab/chats/ChatsBridgeController', {
+  make: Effect.gen(function* chatsBridgeController() {
+    const ctx = yield* AgentCtx;
+    const rules = yield* ChatsBridgeService;
+    const model = yield* ChatsTriageService;
+    const runtime = yield* ChatsRuntimeController;
     const t3 = () => ctx.t3.client();
-    const failed = (error: unknown, what?: string): never => bridgeFailure(ctx, error, what);
-    const callers = new WeakMap<FastifyRequest, string>();
-    const caller = (req: FastifyRequest): string => callers.get(req) ?? '';
-    const mine = (req: FastifyRequest, thread: string): void => {
-      if (!owns(b, caller(req), thread)) throw refuse(403, 'not a chat this companion started');
+    // a T3 call that failed, as the companion hears it
+    const failing = (what?: string) => Effect.mapError((error: unknown) => bridgeError(ctx, error, what));
+    return {
+      routes: (app, b) => {
+        const callers = new WeakMap<FastifyRequest, string>();
+        const caller = (req: FastifyRequest): string => callers.get(req) ?? '';
+        const mine = (req: FastifyRequest, thread: string) =>
+          Effect.flatMap(rules.owns(b.features.chats, caller(req), thread), (owns) =>
+            owns ? Effect.void : Effect.fail(refuse(403, 'not a chat this companion started')),
+          );
+        app.register((scope, _opts, done) => {
+          scope.addHook('preHandler', (req, reply, next) => {
+            const given = req.headers[KEY_HEADER];
+            const who = Effect.runSync(rules.companionOf(typeof given === 'string' ? given : ''));
+            if (!who) {
+              void reply.code(403).send({ error: 'not a companion of this agent' });
+              return;
+            }
+            callers.set(req, who);
+            next();
+          });
+          serve(scope, bridge.start, (input, req) =>
+            Effect.runPromise(
+              Effect.gen(function* startChat() {
+                if (input.companion && input.companion !== caller(req))
+                  return yield* Effect.fail(refuse(403, 'a companion starts chats as itself'));
+                return { threadId: yield* rules.start(b.features.chats, caller(req), input) };
+              }),
+            ),
+          );
+          serve(scope, bridge.send, (input, req) =>
+            Effect.runPromise(
+              Effect.gen(function* sendMessage() {
+                yield* mine(req, input.thread);
+                const { delivery } = yield* t3().message(input.thread, input.message).pipe(failing('T3 refused it'));
+                return { ok: true as const, delivery };
+              }),
+            ),
+          );
+          serve(scope, bridge.respond, (input, req) =>
+            Effect.runPromise(
+              Effect.gen(function* respond() {
+                yield* mine(req, input.thread);
+                const answered = yield* t3().answer(input.thread, input.message).pipe(failing());
+                if (!answered) return yield* Effect.fail(refuse(409, 'no pending question'));
+                return { ok: true as const };
+              }),
+            ),
+          );
+          serve(scope, bridge.stop, (input, req) =>
+            Effect.runPromise(
+              Effect.gen(function* stop() {
+                yield* mine(req, input.thread);
+                yield* t3().interrupt(input.thread).pipe(failing());
+                return { ok: true as const };
+              }),
+            ),
+          );
+          serve(scope, bridge.archive, (input, req) =>
+            Effect.runPromise(
+              Effect.gen(function* archive() {
+                yield* mine(req, input.thread);
+                yield* t3().archive(input.thread).pipe(failing());
+                yield* b.features.chats.archived(input.thread, toMs(ctx.now()));
+                return { ok: true as const };
+              }),
+            ),
+          );
+          serve(scope, bridge.release, (input, req) =>
+            Effect.runPromise(
+              Effect.gen(function* release() {
+                yield* mine(req, input.thread);
+                yield* Effect.promise(() => b.releasing(input.thread));
+                return { releasing: input.thread };
+              }),
+            ),
+          );
+          serve(scope, bridge.escalate, (input, req) =>
+            Effect.runPromise(
+              Effect.gen(function* escalate() {
+                yield* mine(req, input.thread);
+                const client = t3();
+                const selection = client.selection.default();
+                if (!selection) return yield* Effect.fail(refuse(409, 'no default model'));
+                yield* client.configure(input.thread, selection).pipe(failing());
+                return { ok: true as const };
+              }),
+            ),
+          );
+          serve(scope, bridge.triage, (input) =>
+            Effect.runPromise(
+              Effect.gen(function* triage() {
+                const r = yield* model.triage(input.message, input.model, input.effort);
+                if (!r.ok) return yield* Effect.fail(refuse(502, r.text || 'no answer'));
+                return { text: r.text };
+              }),
+            ),
+          );
+          serve(scope, bridge.models, () => Effect.runPromise(b.features.models.view));
+          serve(scope, bridge.login, () => Promise.resolve({ changedAt: b.changedAt() }));
+          serve(scope, bridge.restarts, (input, req) =>
+            Effect.runPromise(
+              Effect.gen(function* restarts() {
+                yield* mine(req, input.thread);
+                return { cancelled: yield* b.features.waits.cancelledIn(input.thread, toMs(ctx.now())) };
+              }),
+            ),
+          );
+          // its own taken ones too: a companion that lost its job for one queues it again (one taken before takers were
+          // kept is anyone's); and its own withdrawn in the last WITHDRAWN_SHOWN_S, whose review chats it stops
+          serve(scope, bridge.handovers, (_input, req) =>
+            Effect.runPromise(
+              Effect.gen(function* handovers() {
+                yield* b.features.runReviews.withdrawStranded(ctx.now());
+                const listed = yield* b.features.reviews.listedFor(caller(req), WITHDRAWN_SHOWN_S, ctx.now());
+                const items = listed.map((h) => ({
+                  id: h.id,
+                  kind: h.kind,
+                  repo: h.repo,
+                  number: h.number,
+                  state: h.state as 'open' | 'taken' | 'withdrawn',
+                }));
+                return { items };
+              }),
+            ),
+          );
+          serve(scope, bridge.take, (input, req) =>
+            Effect.runPromise(
+              Effect.gen(function* take() {
+                const took = yield* b.features.reviews.take(input.id, caller(req), ctx.now());
+                if (took === 'elsewhere') return yield* Effect.fail(refuse(409, 'another companion took it'));
+                return { ok: true as const, taken: took === 'taken' };
+              }),
+            ),
+          );
+          serve(scope, bridge.handBack, (input, req) =>
+            Effect.runPromise(
+              Effect.gen(function* handBack() {
+                const answer: Answer =
+                  input.state === 'done'
+                    ? {
+                        state: 'done',
+                        verdict: input.verdict ?? '',
+                        summary: input.summary,
+                        url: input.url,
+                        head: input.head,
+                      }
+                    : { state: input.state, problem: input.problem };
+                const handed = yield* b.features.reviews.handBack(input.id, caller(req), answer, ctx.now());
+                if (handed === 'elsewhere') return yield* Effect.fail(refuse(403, 'another companion took it'));
+                return { ok: true as const };
+              }),
+            ),
+          );
+          b.also?.(scope, caller);
+          runtime.companion(scope);
+          done();
+        });
+      },
     };
-    app.register((scope, _opts, done) => {
-      scope.addHook('preHandler', async (req, reply) => {
-        const given = req.headers[KEY_HEADER];
-        const who = companionOf(ctx, typeof given === 'string' ? given : '');
-        if (!who) return reply.code(403).send({ error: 'not a companion of this agent' });
-        callers.set(req, who);
-      });
-      serve(scope, bridge.start, async (input, req) => {
-        if (input.companion && input.companion !== caller(req)) throw refuse(403, 'a companion starts chats as itself');
-        return { threadId: await start(b, caller(req), input) };
-      });
-      serve(scope, bridge.send, async (input, req) => {
-        mine(req, input.thread);
-        const { delivery } = await Effect.runPromise(t3().message(input.thread, input.message)).catch(
-          (error: unknown) => failed(error, 'T3 refused it'),
-        );
-        return { ok: true as const, delivery };
-      });
-      serve(scope, bridge.respond, async (input, req) => {
-        mine(req, input.thread);
-        const answered = await Effect.runPromise(t3().answer(input.thread, input.message)).catch((error: unknown) =>
-          failed(error),
-        );
-        if (!answered) throw refuse(409, 'no pending question');
-        return { ok: true as const };
-      });
-      serve(scope, bridge.stop, async (input, req) => {
-        mine(req, input.thread);
-        await Effect.runPromise(t3().interrupt(input.thread)).catch((error: unknown) => failed(error));
-        return { ok: true as const };
-      });
-      serve(scope, bridge.archive, async (input, req) => {
-        mine(req, input.thread);
-        await Effect.runPromise(t3().archive(input.thread)).catch((error: unknown) => failed(error));
-        await Effect.runPromise(b.features.chats.archived(input.thread, toMs(ctx.now())));
-        return { ok: true as const };
-      });
-      serve(scope, bridge.release, async (input, req) => {
-        mine(req, input.thread);
-        await b.releasing(input.thread);
-        return { releasing: input.thread };
-      });
-      serve(scope, bridge.escalate, async (input, req) => {
-        mine(req, input.thread);
-        const client = t3();
-        const selection = client.selection.default();
-        if (!selection) throw refuse(409, 'no default model');
-        await Effect.runPromise(client.configure(input.thread, selection)).catch((error: unknown) => failed(error));
-        return { ok: true as const };
-      });
-      serve(scope, bridge.triage, async (input) => {
-        const r = await triage(ctx, input.message, input.model, input.effort);
-        if (!r.ok) throw refuse(502, r.text || 'no answer');
-        return { text: r.text };
-      });
-      serve(scope, bridge.models, () => Effect.runPromise(b.features.models.view));
-      serve(scope, bridge.login, () => Promise.resolve({ changedAt: b.changedAt() }));
-      serve(scope, bridge.restarts, async (input, req) => {
-        mine(req, input.thread);
-        return { cancelled: await Effect.runPromise(b.features.waits.cancelledIn(input.thread, toMs(ctx.now()))) };
-      });
-      // its own taken ones too: a companion that lost its job for one queues it again (one taken before takers were
-      // kept is anyone's); and its own withdrawn in the last WITHDRAWN_SHOWN_S, whose review chats it stops
-      serve(scope, bridge.handovers, async (_input, req) => {
-        await Effect.runPromise(b.features.runReviews.withdrawStranded(ctx.now()));
-        const listed = await Effect.runPromise(b.features.reviews.listedFor(caller(req), WITHDRAWN_SHOWN_S, ctx.now()));
-        const items = listed.map((h) => ({
-          id: h.id,
-          kind: h.kind,
-          repo: h.repo,
-          number: h.number,
-          state: h.state as 'open' | 'taken' | 'withdrawn',
-        }));
-        return { items };
-      });
-      serve(scope, bridge.take, async (input, req) => {
-        const took = await Effect.runPromise(b.features.reviews.take(input.id, caller(req), ctx.now()));
-        if (took === 'elsewhere') throw refuse(409, 'another companion took it');
-        return { ok: true as const, taken: took === 'taken' };
-      });
-      serve(scope, bridge.handBack, async (input, req) => {
-        const answer: Answer =
-          input.state === 'done'
-            ? { state: 'done', verdict: input.verdict ?? '', summary: input.summary, url: input.url, head: input.head }
-            : { state: input.state, problem: input.problem };
-        const handed = await Effect.runPromise(b.features.reviews.handBack(input.id, caller(req), answer, ctx.now()));
-        if (handed === 'elsewhere') throw refuse(403, 'another companion took it');
-        return { ok: true as const };
-      });
-      b.also?.(scope, caller);
-      if (b.run) RuntimeController.companion(scope, b.run);
-      done();
-    });
-  },
-};
+  }),
+}) {
+  static readonly layer = Layer.effect(this, this.make).pipe(
+    Layer.provide(Layer.mergeAll(ChatsBridgeService.layer, ChatsTriageService.layer, ChatsRuntimeController.layer)),
+  );
+}

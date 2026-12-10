@@ -20,7 +20,7 @@ import {
   type ResumeData,
   type Stopped,
 } from '#backend/src/features/waits/index.ts';
-import { featuresOf, type WaitsShape } from '#backend/src/entry/accounts/layers.ts';
+import { featuresOf, type Features, type WaitsShape } from '#backend/src/entry/accounts/layers.ts';
 import { AGENT } from '#backend/src/core/queue.ts';
 import { dig, testCtx, until, type TestCtx } from '#tests/support/accounts/agent.ts';
 import { writeMessages, writeRuns, writeThreads } from '#tests/support/accounts/t3-fixture.ts';
@@ -69,10 +69,13 @@ function t3With(ctx: TestCtx, w: World): T3Client {
   };
 }
 
-function waitsOn(queue: Queue, w: World, ctx = testCtx()): { waits: WaitsShape; db: Db } {
+type JobsShape = Features['waitsJobs'];
+
+function waitsOn(queue: Queue, w: World, ctx = testCtx()): { waits: WaitsShape; jobs: JobsShape; db: Db } {
   const { db, close } = openDatabase(':memory:', MIGRATIONS.accounts);
   closers.push(close);
-  return { waits: featuresOf(db, queue, t3With(ctx, w)).waits, db };
+  const features = featuresOf(db, queue, t3With(ctx, w));
+  return { waits: features.waits, jobs: features.waitsJobs, db };
 }
 
 const run = <A, E>(e: Effect.Effect<A, E>): Promise<A> => Effect.runPromise(e);
@@ -131,34 +134,37 @@ describe('the nudge', () => {
 
   test('is dropped when the chat was started again some other way, and sent while it is still stopped', async () => {
     const w = new World();
-    const { waits, db } = waitsOn({} as Queue, w);
+    const { jobs, db } = waitsOn({} as Queue, w);
     const wait = { t3RunId: 'r1', threadId: 't-r1', stoppedMs: NOW_MS, dueMs: NOW_MS, updatedMs: NOW_MS };
     db.insert(waitRows).values(wait).run();
     w.stopped = [];
-    expect(await run(waits.run(data(), later, NOW_MS))).toEqual({ outcome: 'dropped', note: DROPPED });
+    expect(await run(jobs.resume(data(), later, NOW_MS))).toEqual({ outcome: 'dropped', note: DROPPED });
     expect(db.select().from(waitRows).get()?.state).toBe('dropped');
     w.stopped = [stopped('r1', null)];
-    expect(await run(waits.run(data(), later, NOW_MS))).toEqual({ outcome: 'sent' });
+    expect(await run(jobs.resume(data(), later, NOW_MS))).toEqual({ outcome: 'sent' });
     expect(db.select().from(waitRows).get()?.state).toBe('sent');
     // T3 could not say which chats are stopped: a scheduled one waits, the hub's "Nudge now" is sent
     w.stopped = undefined;
-    expect(run(waits.run(data(), later, NOW_MS))).rejects.toThrow('later');
-    expect(await run(waits.run(data('hub'), later, NOW_MS))).toEqual({ outcome: 'sent' });
+    expect(run(jobs.resume(data(), later, NOW_MS))).rejects.toThrow('later');
+    expect(await run(jobs.resume(data('hub'), later, NOW_MS))).toEqual({ outcome: 'sent' });
     expect(w.sent).toEqual(['t-r1', 't-r1']);
     w.refuse = () => 'server down';
-    expect(run(waits.run(data('hub'), later, NOW_MS))).rejects.toThrow('server down');
+    expect(run(jobs.resume(data('hub'), later, NOW_MS))).rejects.toThrow('server down');
   });
 
   test('is dropped, saying why, when its chat is settled, even from the hub; waits while T3 cannot say', async () => {
     const w = new World();
     w.stopped = [stopped('r1', null)];
-    const { waits } = waitsOn({} as Queue, w);
+    const { jobs } = waitsOn({} as Queue, w);
     for (const why of ['archived', 'marked settled in T3', 'you wrote in it since', 'a later run finished']) {
       w.settled = { r1: why };
-      expect(await run(waits.run(data('hub'), later, NOW_MS))).toEqual({ outcome: 'dropped', note: `settled: ${why}` });
+      expect(await run(jobs.resume(data('hub'), later, NOW_MS))).toEqual({
+        outcome: 'dropped',
+        note: `settled: ${why}`,
+      });
     }
     w.settled = undefined;
-    expect(run(waits.run(data(), later, NOW_MS))).rejects.toThrow('later');
+    expect(run(jobs.resume(data(), later, NOW_MS))).rejects.toThrow('later');
     expect(w.sent).toEqual([]);
   });
 });
@@ -189,10 +195,10 @@ describe.skipIf(!socket)('resume jobs', () => {
   }
 
   // the agent's resume worker, on these waits
-  function worker(waits: WaitsShape, wait = (job: Job) => () => postpone(job)): Worker {
+  function worker(jobs: JobsShape, wait = (job: Job) => () => postpone(job)): Worker {
     const w = workerOf(
       AGENT,
-      [handle(resume, (d, job) => run(waits.run(d, wait(job), NOW_MS)))],
+      [handle(resume, (d, job) => run(jobs.resume(d, wait(job), NOW_MS)))],
       connection(socket ?? ''),
     );
     open.push(w);
@@ -244,7 +250,7 @@ describe.skipIf(!socket)('resume jobs', () => {
 
   test('a chat settled while its nudge waits has its job run now, to be dropped saying why', async () => {
     const w = new World();
-    const { waits } = waitsOn(queue, w);
+    const { waits, jobs } = waitsOn(queue, w);
     w.stopped = [stopped('r1', NOW + 600), stopped('r2', NOW + 600)];
     await run(waits.scan(NOW_MS));
     w.settled = undefined; // T3 can't say: both wait
@@ -254,7 +260,7 @@ describe.skipIf(!socket)('resume jobs', () => {
     await run(waits.scan(NOW_MS));
     expect(await queue.getJob(jobId('r1')).then((j) => j?.isDelayed())).toBe(true);
     expect(await queue.getJob(jobId('r2')).then((j) => j?.isWaiting())).toBe(true);
-    const busy = worker(waits);
+    const busy = worker(jobs);
     const ns = await until(
       () => listing(waits),
       (l) => l.some((n) => n.run === 'r2' && n.state === 'dropped'),
@@ -266,7 +272,7 @@ describe.skipIf(!socket)('resume jobs', () => {
 
   test('a refused "continue" is tried again, then given up with why', async () => {
     const w = new World();
-    const { waits } = waitsOn(queue, w);
+    const { waits, jobs } = waitsOn(queue, w);
     w.stopped = [stopped('r1', NOW - 100)];
     await run(waits.scan(NOW_MS));
     const job = await queue.getJob(jobId('r1'));
@@ -281,7 +287,7 @@ describe.skipIf(!socket)('resume jobs', () => {
       },
     );
     w.refuse = () => 'server down';
-    const busy = worker(waits);
+    const busy = worker(jobs);
     const [n] = await until(
       () => listing(waits),
       (ns) => ns[0]?.state === 'gave_up',
@@ -294,11 +300,11 @@ describe.skipIf(!socket)('resume jobs', () => {
 
   test('while T3 cannot say which chats are stopped, a due job waits for the next scan without using a try', async () => {
     const w = new World();
-    const { waits } = waitsOn(queue, w);
+    const { waits, jobs } = waitsOn(queue, w);
     w.stopped = [stopped('r1', NOW - 100)];
     await run(waits.scan(NOW_MS));
     w.stopped = undefined;
-    const busy = worker(waits);
+    const busy = worker(jobs);
     const job = await until(
       () => queue.getJob(jobId('r1')),
       (j) => j?.delay !== undefined && j.delay > 0,
@@ -311,11 +317,11 @@ describe.skipIf(!socket)('resume jobs', () => {
 
   test("the hub's Nudge now sends a scheduled or failed one at once, and only those", async () => {
     const w = new World();
-    const { waits, db } = waitsOn(queue, w);
+    const { waits, jobs, db } = waitsOn(queue, w);
     w.stopped = [stopped('r1', NOW + 3600)];
     await run(waits.scan(NOW_MS));
     w.stopped = undefined;
-    const busy = worker(waits);
+    const busy = worker(jobs);
     expect(await run(waits.nudgeNow('r1', NOW_MS))).toBe('');
     const [n] = await listing(waits);
     expect([w.sent, n?.state, n?.by]).toEqual([['t-r1'], 'sent', 'hub']);
@@ -327,11 +333,11 @@ describe.skipIf(!socket)('resume jobs', () => {
 
   test("the hub's Nudge now on a settled chat sends nothing and says why", async () => {
     const w = new World();
-    const { waits } = waitsOn(queue, w);
+    const { waits, jobs } = waitsOn(queue, w);
     w.stopped = [stopped('r1', NOW + 3600)];
     await run(waits.scan(NOW_MS));
     w.settled = { r1: 'you wrote in it since' };
-    const busy = worker(waits);
+    const busy = worker(jobs);
     expect(await run(waits.nudgeNow('r1', NOW_MS))).toBe(
       "the chat is settled (you wrote in it since); there's nothing to send",
     );
@@ -341,12 +347,12 @@ describe.skipIf(!socket)('resume jobs', () => {
 
   test("the hub's Nudge all sends every open one at once and says which T3 refused", async () => {
     const w = new World();
-    const { waits } = waitsOn(queue, w);
+    const { waits, jobs } = waitsOn(queue, w);
     w.stopped = [stopped('r1', NOW + 3600), stopped('r2', NOW + 3600), stopped('r3', NOW + 3600)];
     await run(waits.scan(NOW_MS));
     w.stopped = undefined;
     w.refuse = (thread) => (thread === 't-r2' ? 'busy' : '');
-    const busy = worker(waits);
+    const busy = worker(jobs);
     expect(await run(waits.nudgeAll(Date.now(), 45_000))).toEqual({
       continued: 2,
       refused: [{ run: 'r2', title: 'Chat r2', why: 'busy' }],
@@ -358,12 +364,12 @@ describe.skipIf(!socket)('resume jobs', () => {
 
   test("the hub's Nudge all leaves settled and cancelled chats alone", async () => {
     const w = new World();
-    const { waits } = waitsOn(queue, w);
+    const { waits, jobs } = waitsOn(queue, w);
     w.stopped = [stopped('r1', NOW + 3600), stopped('r2', NOW + 3600), stopped('r3', NOW + 3600)];
     await run(waits.scan(NOW_MS));
     expect(await run(waits.cancel('r3', 'the owner', NOW_MS))).toBe('');
     w.settled = { r2: 'marked settled in T3' };
-    const busy = worker(waits);
+    const busy = worker(jobs);
     expect(await run(waits.nudgeAll(Date.now(), 45_000))).toEqual({
       continued: 1,
       refused: [],

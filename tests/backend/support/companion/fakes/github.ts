@@ -67,7 +67,7 @@ export class FakeGitHub implements GitHub {
   private git(path: string, body: Body | undefined): Body {
     if (path.endsWith('/git/blobs')) return { sha: `blob${this.calls.length}` };
     if (path.endsWith('/git/ref/heads/main')) {
-      if (!this.evidence) throw new GitHubError(409, 'Git Repository is empty.');
+      if (!this.evidence) throw new GitHubError({ status: 409, detail: 'Git Repository is empty.' });
       return { object: { sha: this.evidence } };
     }
     if (path.includes('/git/trees/')) return { tree: this.listing };
@@ -120,13 +120,13 @@ export class FakeGitHub implements GitHub {
     this.calls.push([method, path, body]);
     const inline = (body?.['comments'] as unknown[] | undefined) ?? [];
     if (path.endsWith('/reviews') && this.rejectInline && inline.length) {
-      throw new GitHubError(422, 'Line could not be resolved');
+      throw new GitHubError({ status: 422, detail: 'Line could not be resolved' });
     }
     if (path.includes('/git/')) return this.git(path, body);
     const st = /\/stacks\/(\d+)$/.exec(path);
     if (st) {
       const found = this.stacks.get(Number(st[1]));
-      if (!found) throw new GitHubError(404, 'Not Found');
+      if (!found) throw new GitHubError({ status: 404, detail: 'Not Found' });
       return { pull_requests: found.map(([number, state]) => ({ number, state })) };
     }
     if (path.includes('/files?')) {

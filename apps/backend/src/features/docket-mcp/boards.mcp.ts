@@ -1,17 +1,17 @@
 // The board tools: the boards an agent works on and what each holds (statuses, labels, projects, cycles, members), read
 // through the boards and issues services.
 import { ESTIMATES, isClosedType } from '@agentlab/core/docket-model';
-import { and, eq } from 'drizzle-orm';
+import { Context, Effect, Layer } from 'effect';
 import { z } from 'zod';
 import { actorName, countsOf } from '@/entry/docket/legacy/issues.ts';
-import { issues, type IssueRow } from '@/features/issues/index.ts';
+import type { IssueRow } from '@/features/issues/index.ts';
 import { closed } from '@/features/runs/index.ts';
 import { BOARD } from './utils/args.ts';
 import { knownBoards, perBoard } from './utils/scope.ts';
 import type { Def } from './utils/tool.ts';
 import { tidy } from './utils/view.ts';
 
-export const boardTools: Record<string, Def> = {
+const boardTools: Record<string, Def> = {
   list_boards: {
     title: 'List boards',
     description:
@@ -72,7 +72,7 @@ export const boardTools: Record<string, Def> = {
     input: z.object({ board: BOARD }),
     run: (ctx, who, args) =>
       perBoard(ctx, who, args, 'projects', (b) => {
-        const all = ctx.issues.where(and(eq(issues.board, b.id), eq(issues.archived, false)));
+        const all = ctx.issues.live(b.id);
         return ctx.boards.projects(b.id).map((p) => {
           const its = all.filter((i) => i.project === p.id);
           const done = its.filter((i) => closed(ctx, i)).length;
@@ -95,7 +95,7 @@ export const boardTools: Record<string, Def> = {
       perBoard(ctx, who, args, 'cycles', (b) => {
         const today = new Date(ctx.now()).toISOString().slice(0, 10);
         const seen = new Map<string, { cycle: NonNullable<IssueRow['cycle']>; open: number; closed: number }>();
-        for (const i of ctx.issues.where(eq(issues.board, b.id))) {
+        for (const i of ctx.issues.inBoard(b.id)) {
           if (!i.cycle || i.archived) continue;
           const row = seen.get(i.cycle.id) ?? { cycle: i.cycle, open: 0, closed: 0 };
           if (closed(ctx, i)) row.closed++;
@@ -150,7 +150,7 @@ export const boardTools: Record<string, Def> = {
         }
         // the Linear people its synced issues name who are not on the board
         const linear = new Map<string, string>();
-        for (const i of ctx.issues.where(eq(issues.board, b.id))) {
+        for (const i of ctx.issues.inBoard(b.id)) {
           if (!i.assignee && i.linearAssignee) linear.set(i.linearAssignee.id, i.linearAssignee.name);
         }
         for (const name of new Set(linear.values()))
@@ -159,3 +159,10 @@ export const boardTools: Record<string, Def> = {
       }),
   },
 };
+
+export class DocketMcpBoardsMcp extends Context.Service<DocketMcpBoardsMcp, { readonly tools: Record<string, Def> }>()(
+  'agentlab/docket-mcp/DocketMcpBoardsMcp',
+  { make: Effect.succeed({ tools: boardTools }) },
+) {
+  static readonly layer = Layer.effect(this, this.make);
+}

@@ -3,9 +3,8 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { runtime } from '@agentlab/core/runtime';
 import { useContracts } from '@agentlab/platform/rpc/fastify';
-import { ManagedRuntime } from 'effect';
 import Fastify, { type FastifyInstance } from 'fastify';
-import { Runtime, RuntimeController, type Run } from '#backend/src/features/chats/index.ts';
+import { chatsRoutesOf } from '#backend/src/entry/accounts/layers.ts';
 import { testCtx, type TestCtx } from '#tests/support/accounts/agent.ts';
 
 const stops: (() => unknown)[] = [];
@@ -14,17 +13,13 @@ afterEach(async () => {
 });
 
 async function served(ctx: TestCtx) {
-  const rt = ManagedRuntime.make(Runtime.layer(ctx, () => Promise.resolve([])));
-  const run: Run = (work) => rt.runPromise(work);
   const app: FastifyInstance = Fastify();
   useContracts(app);
-  RuntimeController.owner(app, run);
-  RuntimeController.companion(app, run);
+  const { runtime } = chatsRoutesOf(ctx, () => Promise.resolve([]));
+  runtime.owner(app);
+  runtime.companion(app);
   await app.ready();
-  stops.push(
-    () => app.close(),
-    () => rt.dispose(),
-  );
+  stops.push(() => app.close());
   const call = async (method: 'GET' | 'POST', url: string, payload?: Record<string, unknown>) => {
     const res = await app.inject({ method, url, ...(payload ? { payload } : {}) });
     return { status: res.statusCode, body: res.json<Record<string, unknown>>() };

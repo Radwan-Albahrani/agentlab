@@ -34,6 +34,7 @@ import type {
   resumeOf,
   runOf,
   runsOf,
+  RunsController,
   RunViewsApi,
   slotsAhead,
   startWhy,
@@ -94,6 +95,7 @@ export interface Services {
   commentsController: CommentsController['Service'];
   filesController: FilesController['Service'];
   linearController: LinearController['Service'];
+  runsController: RunsController['Service'];
 }
 
 // What the parts that are not on Effect yet work with: the base, their own sides and, for each converted feature that

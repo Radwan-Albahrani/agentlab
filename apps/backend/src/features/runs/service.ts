@@ -3,7 +3,7 @@
 // reaches T3, GitHub and the Docket link goes through the services of layer.ts.
 import { Context, Effect, Layer } from 'effect';
 import type { DocketError, NotWaiting, T3Unreachable } from './errors.ts';
-import { unit, type Services } from './layer.ts';
+import { unit, type Services } from './utils/services.ts';
 import { RunsRepository } from './repository.ts';
 import { drain, pendingRuns } from './utils/effects.ts';
 import { loadedOf } from './utils/moves.ts';

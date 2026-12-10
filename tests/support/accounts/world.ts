@@ -30,6 +30,7 @@ import type { Chats } from '#backend/src/features/chats/index.ts';
 import type { Lane, ReportInput } from '#backend/src/features/runs/utils/owed.ts';
 import { folder, type Dispatch, type Facts, type PipelineDeps } from '#backend/src/features/runs/utils/pipeline.ts';
 import { drain } from '#backend/src/features/runs/utils/effects.ts';
+import { RunsFolderService } from '#backend/src/features/runs/folder.service.ts';
 import { DocketRefused, LinkDown } from '#backend/src/features/runs/errors.ts';
 import { tick } from '#backend/src/features/runs/utils/reconcile.ts';
 import {
@@ -42,7 +43,7 @@ import {
   T3,
   type DocketLink,
   type Services,
-} from '#backend/src/features/runs/layer.ts';
+} from '#backend/src/features/runs/utils/services.ts';
 import { loadedOf } from '#backend/src/features/runs/utils/moves.ts';
 
 export const START_MS = Date.UTC(2026, 11, 7, 9); // the TestClock's start: a real date, so every epoch is past 0
@@ -539,6 +540,7 @@ export class World {
       Layer.succeed(GitHub, this.github.service),
       Layer.succeed(Jobs, this.jobs.service),
       Layer.succeed(Clock.Clock, this.clock),
+      RunsFolderService.layer,
       storageLayer(this.deps.db),
     ) as Layer.Layer<Services>;
   }

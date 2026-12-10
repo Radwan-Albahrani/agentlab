@@ -221,7 +221,7 @@ async function advance(s: ReviewStack, given: pulls.StackPull[] | null = null): 
   if (!members) {
     const a = app();
     try {
-      if (!a) throw new GitHubError(0, 'the GitHub App is not set up');
+      if (!a) throw new GitHubError({ status: 0, detail: 'the GitHub App is not set up' });
       members = await pulls.stack(a, s.repo, s.number);
     } catch (error) {
       if (!(error instanceof GitHubError)) throw error;

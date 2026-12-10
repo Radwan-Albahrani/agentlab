@@ -1,8 +1,8 @@
 // Pull requests via the App: the open list, a review's starting facts, and publishing the result.
-import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import type { Ci, GithubUser, OpenPull } from '@agentlab/platform/companion';
 import { GitHubError, type GitHub } from '@/features/github/index.ts';
+import { boxes } from './host.ts';
 import type { Inline } from './report.ts';
 
 const LIST = `query($q: String!) { search(query: $q, type: ISSUE, first: 100) { nodes { ... on PullRequest {
@@ -234,7 +234,8 @@ export async function people(
 
 async function installed(app: GitHub, repo: string): Promise<number> {
   const inst = await app.installationFor(repo);
-  if (inst === null) throw new GitHubError(404, `the App is not installed on ${repo.split('/')[0]}`);
+  if (inst === null)
+    throw new GitHubError({ status: 404, detail: `the App is not installed on ${repo.split('/')[0]}` });
   return inst;
 }
 
@@ -450,12 +451,12 @@ export async function uploadImages(
   folder: string,
 ): Promise<Record<string, string>> {
   const inst = await app.installationFor(evidence);
-  if (inst === null) throw new GitHubError(404, `the App is not installed on ${evidence}`);
+  if (inst === null) throw new GitHubError({ status: 404, detail: `the App is not installed on ${evidence}` });
   const on = { installation: inst };
   const head = await evidenceHead(app, evidence, inst);
   const tree: Entry[] = [];
   for (const p of paths) {
-    const content = readFileSync(p).toString('base64');
+    const content = boxes.base64(p);
     const blob = await app.call<Sha>('POST', `/repos/${evidence}/git/blobs`, { content, encoding: 'base64' }, on);
     tree.push({ path: `${folder}/${basename(p)}`, mode: '100644', type: 'blob', sha: blob.sha });
   }
@@ -481,7 +482,7 @@ function runTime(path: string): number {
 // Rewrite the evidence branch as one parentless commit without runs older than KEEP_DAYS; returns files dropped.
 export async function pruneEvidence(app: GitHub, evidence: string, now: number): Promise<number> {
   const inst = await app.installationFor(evidence);
-  if (inst === null) throw new GitHubError(404, `the App is not installed on ${evidence}`);
+  if (inst === null) throw new GitHubError({ status: 404, detail: `the App is not installed on ${evidence}` });
   const on = { installation: inst };
   const head = await evidenceHead(app, evidence, inst);
   const base = await treeOf(app, evidence, head, inst);

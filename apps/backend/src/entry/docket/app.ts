@@ -1,6 +1,6 @@
 // The service put together: the HTTP app people reach through the hub, its changes feed, and what each job does.
 import { serveFeed, type Allowed, type FeedApi } from '@agentlab/platform/changes';
-import { invoke } from '@agentlab/core';
+import { CallError, invoke } from '@agentlab/core';
 import { Effect } from 'effect';
 import { useContracts } from '@agentlab/platform/rpc/fastify';
 import { notify } from '@agentlab/core/docket-notify';
@@ -31,7 +31,9 @@ export function buildApp(
 
 // One call to an agent over its live link (none: unreachable, and the job tries again).
 export async function callAgent(ctx: Ctx, links: LinksApi, d: DispatchData): Promise<void> {
-  const agent = links.clientOf(d.agent);
+  const agent = await Effect.runPromise(
+    Effect.mapError(links.clientOf(d.agent), (error) => new CallError(0, error.message, '')),
+  );
   switch (d.call) {
     case 'steer': {
       const { taken } = await agent.steer(d.input);

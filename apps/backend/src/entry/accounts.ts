@@ -15,7 +15,6 @@ import { MIGRATIONS, openDatabase } from '@/core/database.ts';
 import { Http } from '@/core/http.ts';
 import { Log } from '@/core/log.ts';
 import { realShell } from '@/core/shell.ts';
-import { ensureKey, RelayController, register } from '@/features/docket-mcp/index.ts';
 import type { AppFeatures } from '@/entry/accounts/layers.ts';
 import { migrate } from '@/core/migrate/accounts.ts';
 import { FLOWS, Logins, tmuxSessions } from '@/features/sign-ins/index.ts';
@@ -44,7 +43,7 @@ function realCtx(): Ctx {
 // Each rewrites Codex's config, so one after the other.
 async function setupTools(ctx: Ctx, app: AppFeatures): Promise<void> {
   await Effect.runPromise(app.connectors.migrate);
-  const why = await register(ctx);
+  const why = await Effect.runPromise(app.docketMcp.register());
   if (why) ctx.log.warn(why);
   await Effect.runPromise(app.codeIndex.follow);
 }
@@ -60,7 +59,7 @@ const accounts = (ctx: Ctx) =>
     yield* waits.carryOverCancelled; // nudges cancelled before every job had a cancel stay cancelled
     const adopted = yield* waits.adoptJobs(toMs(ctx.now())); // resume jobs from before runs.db kept waits
     if (adopted) ctx.log.info(`${adopted} chats a usage limit stopped keep their wait`);
-    ensureKey(ctx);
+    yield* agent.app.docketMcp.ensureKey;
     yield* Effect.promise(() => clearIndexQueue(agent.indexQueue)); // the index loop queues every build that is due again right away
     const running = workers(agent, queue);
     for (const q of [agent.agentQueue, agent.docketQueue, agent.indexQueue, agent.watchQueue, agent.lookQueue]) {
@@ -94,7 +93,7 @@ const accounts = (ctx: Ctx) =>
     });
     const channels = new ChannelsMcp(tools);
     const relay = Fastify();
-    new RelayController(ctx, agent.features.chats, agent.link, channels).register(relay);
+    yield* agent.app.docketMcpController.register(relay, agent.features.chats, agent.link, channels);
     yield* http.serve(relay, { host: '127.0.0.1', port: RELAY_PORT });
     const app = yield* Effect.promise(() => server(agent));
     yield* http.serve(app, { host: ctx.env.bind, port: PORT });

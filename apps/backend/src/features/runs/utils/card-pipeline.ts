@@ -3,14 +3,13 @@
 // what follows a new assignee, and when a run stops. Each is a request to the agent; the run itself lives there.
 import { canMove, RUNNING, type MoveCause } from '@agentlab/core/docket-model';
 import { priorityRank } from '@agentlab/core/docket-rules';
-import { and, desc, eq, gte } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { DocketError, type Ctx } from '@/entry/docket/ctx.ts';
 import { newId } from '@/core/utils/ids.ts';
 import { ownerOf } from '@/entry/docket/legacy/boards.ts';
 import { whoKey, type BoardRow, type Who } from '@/features/boards/index.ts';
-import { comments } from '@/features/comments/index.ts';
 import { issueBrief, log } from '@/entry/docket/legacy/issues.ts';
-import { history, issues, links, relations, type IssueRow } from '@/features/issues/index.ts';
+import { issues, type IssueRow } from '@/features/issues/index.ts';
 import type { RequestRow } from '@/features/runs/view.repository.ts';
 import type { RequestPayload } from '@/features/runs/view.schema.ts';
 import { askStart, unapprovedBy } from './approval.ts';
@@ -25,33 +24,8 @@ function repoOf(ctx: Ctx, issue: IssueRow, board: BoardRow): string {
   return project?.repo || board.pipeline.repo;
 }
 
-// What may tell the agent the repository when none is set: the issue's latest comments and its links.
-function hintsOf(ctx: Ctx, issueId: string): { comments: string[]; links: string[] } {
-  const said = ctx.db
-    .select({ body: comments.body })
-    .from(comments)
-    .where(and(eq(comments.issue, issueId), eq(comments.deleted, false)))
-    .orderBy(desc(comments.created))
-    .limit(50)
-    .all();
-  const linked = ctx.db
-    .select({ url: links.url })
-    .from(links)
-    .where(and(eq(links.issue, issueId), eq(links.gone, false)))
-    .limit(50)
-    .all();
-  return { comments: said.map((c) => c.body.slice(0, 4000)), links: linked.map((l) => l.url) };
-}
-
 function activeRuns(ctx: Ctx, agent: string, board: string): RunRow[] {
-  const ids = new Set(
-    ctx.db
-      .select({ id: issues.id })
-      .from(issues)
-      .where(eq(issues.board, board))
-      .all()
-      .map((i) => i.id),
-  );
+  const ids = new Set(ctx.runs.issuesOn(board));
   return ctx.runs.ofAgents([agent], RUNNING).filter((r) => ids.has(r.issue));
 }
 
@@ -78,13 +52,9 @@ export async function unblocked(ctx: Ctx, issueId: string): Promise<void> {
 
 // `blocker` closed, was archived or stopped blocking: the issues it blocked may go on.
 export async function released(ctx: Ctx, blocker: string): Promise<void> {
-  const blocked = ctx.db
-    .select({ to: relations.to })
-    .from(relations)
-    .where(and(eq(relations.issue, blocker), eq(relations.type, 'blocks')))
-    .all();
-  for (const { to } of blocked) if (to) await unblocked(ctx, to);
-  const board = ctx.db.select({ board: issues.board }).from(issues).where(eq(issues.id, blocker)).get()?.board;
+  const blocked = ctx.runs.blocking(blocker);
+  for (const to of blocked) if (to) await unblocked(ctx, to);
+  const board = ctx.runs.boardOf(blocker);
   if (blocked.length && board) await pickUp(ctx, board);
 }
 
@@ -109,7 +79,7 @@ async function callStart(
       runId: run.id,
       issue: issueBrief(ctx, issue, board),
       ...(issue.assignee.companion ? { companion: issue.assignee.companion } : {}),
-      hints: hintsOf(ctx, issue.id),
+      hints: ctx.runs.hints(issue.id),
       settings: {
         ...(repo ? { repo } : {}),
         plans: board.pipeline.plans,
@@ -237,15 +207,10 @@ export async function pickUp(ctx: Ctx, boardId: string): Promise<void> {
       .filter((s) => s.role === 'ready')
       .map((s) => s.id),
   );
-  const live = ctx.issues.where(and(eq(issues.board, board.id), eq(issues.archived, false)));
+  const live = ctx.issues.live(board.id);
   const mine = (i: IssueRow) => i.assignee?.kind === 'agent' && i.assignee.agent === agent;
   let busy = activeRuns(ctx, agent, board.id).length + live.filter((i) => mine(i) && i.start).length;
-  const takenSince = (i: IssueRow) =>
-    ctx.db
-      .select({ id: history.id })
-      .from(history)
-      .where(and(eq(history.issue, i.id), eq(history.kind, 'picked'), gte(history.at, i.entered)))
-      .get() !== undefined;
+  const takenSince = (i: IssueRow) => ctx.runs.pickedSince(i.id, i.entered);
   const free = live
     .filter(
       (i) =>

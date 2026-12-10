@@ -3,6 +3,7 @@
 // press) comes out as the Error it threw, with its HTTP status (the controller answers it).
 import type { ActInput, WatchView } from '@agentlab/core/watch';
 import { Context, Effect, Layer } from 'effect';
+import { WatchStepFailed } from './errors.ts';
 import { WatchesRepository, type WaitingNotice } from './repository.ts';
 import { act, asksOf, connectorList, start, type StartIn } from './utils/engine.ts';
 import { WatchHost } from './utils/host.ts';
@@ -11,7 +12,8 @@ import { watchOver } from './watch.machine.ts';
 
 export type Started = Awaited<ReturnType<typeof start>>;
 
-const failed = (error: unknown): Error => (error instanceof Error ? error : new Error(String(error)));
+const failed = (error: unknown): Error =>
+  error instanceof Error ? error : new WatchStepFailed({ message: String(error) });
 
 export class WatchesService extends Context.Service<
   WatchesService,
@@ -50,7 +52,7 @@ export class WatchesService extends Context.Service<
         Effect.gen(function* taken() {
           const n = (yield* repo.waiting()).find((x) => x.id === id);
           if (n && n.called !== null && n.called.companion !== caller) return false;
-          yield* repo.taken(id);
+          yield* repo.taken(id, d.ctx.now());
           return true;
         }),
     };

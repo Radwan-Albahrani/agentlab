@@ -22,7 +22,6 @@ import * as publish from '#backend/src/entry/companion/publish.ts';
 import * as requests from '#backend/src/features/cases/utils/requests.ts';
 import { reviewing as reviews, type Origin, type ReviewEntry } from '#backend/src/features/reviews/index.ts';
 import { NUDGE } from '#backend/src/features/reviews/utils/prompts.ts';
-import * as github from '#backend/src/features/github/index.ts';
 import { GitHubError } from '#backend/src/features/github/index.ts';
 import * as pulls from '#backend/src/features/reviews/utils/pulls.ts';
 import * as report from '#backend/src/features/reviews/utils/report.ts';
@@ -246,7 +245,8 @@ describe('the PR list', () => {
     expect(reviews.heartbeat().repos).toEqual(['example-org/API', 'example-org/qa-evidence']); // private ones only
     const denied = {
       assignees: (repo: string, limit = 300) => {
-        if (repo.endsWith('/a')) return Promise.reject(new GitHubError(403, 'Resource not accessible by integration'));
+        if (repo.endsWith('/a'))
+          return Promise.reject(new GitHubError({ status: 403, detail: 'Resource not accessible by integration' }));
         const users = Array.from({ length: limit }, (_, n) => ({
           login: `user${String(n).padStart(3, '0')}`,
           avatar: '',
@@ -319,7 +319,7 @@ describe('starting a review', () => {
   });
 
   test('a review that cannot start says so once', async () => {
-    spyOn(pulls, 'facts').mockRejectedValue(new GitHubError(404, 'Not Found'));
+    spyOn(pulls, 'facts').mockRejectedValue(new GitHubError({ status: 404, detail: 'Not Found' }));
     await reviews.request(REPO, 5922);
     await poll();
     const done = messages().at(1);
@@ -903,7 +903,9 @@ describe('QA', () => {
 
   test('screenshots that cannot be stored are marked and the thread says why', async () => {
     setSettings({ qa_evidence_repo: EVIDENCE });
-    spyOn(pulls, 'uploadImages').mockRejectedValue(new GitHubError(403, 'Resource not accessible by integration'));
+    spyOn(pulls, 'uploadImages').mockRejectedValue(
+      new GitHubError({ status: 403, detail: 'Resource not accessible by integration' }),
+    );
     const task = await started();
     qaBox(task);
     await finish(task, QA_DONE);
@@ -1008,24 +1010,6 @@ describe('the report', () => {
     expect(reviews.cardOf({ prs: [approved, { ...e, task: 'k', state: 'paused', paused: 0 }] })[0]).toBe(
       'Reviewing 2 pull requests · 1 done · 1 paused for the usage limit',
     );
-  });
-
-  test('a github read cut short is asked again but a write never twice', async () => {
-    const answers: (Error | string)[] = [];
-    spyOn(globalThis, 'fetch').mockImplementation((() => {
-      const got = answers.shift();
-      return got instanceof Error ? Promise.reject(got) : Promise.resolve(new Response(got ?? ''));
-    }) as unknown as typeof fetch);
-    spyOn(github.timing, 'sleep').mockResolvedValue(undefined);
-    const app = new github.App('1', 'key');
-    answers.push(new TypeError('the connection dropped'), '{"ok": true}');
-    expect(await app.call('GET', '/repos/o/r/pulls/1', undefined, { auth: 'token t' })).toEqual({ ok: true });
-    answers.length = 0;
-    answers.push(new TypeError('the connection dropped'), '{"ok": true}');
-    const write = app.call('POST', '/repos/o/r/issues/1/comments', { body: 'x' }, { auth: 'token t' });
-    expect(write).rejects.toThrow('the connection dropped'); // it might have landed
-    await write.catch(() => undefined);
-    expect(answers).toEqual(['{"ok": true}']);
   });
 });
 

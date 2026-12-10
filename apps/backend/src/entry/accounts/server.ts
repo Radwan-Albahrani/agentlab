@@ -3,7 +3,7 @@
 // companion's bridge routes its own key, the jobs API either (the owner's job commands in a companion's chats), the
 // Docket link the agent's link key; health and the two redirects (/ and /browser, which the edge sends behind the
 // gate) need none.
-import { Effect, ManagedRuntime } from 'effect';
+import { Effect } from 'effect';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { accounts, KEY_HEADER } from '@agentlab/core/accounts';
 import { KEY_HEADER as BRIDGE_KEY_HEADER, health } from '@agentlab/core/bridge';
@@ -11,14 +11,8 @@ import { refuse, serve, useContracts } from '@agentlab/platform/rpc/fastify';
 import { serveJobs } from '@agentlab/platform/queue/fastify';
 import type { Agent } from './agent.ts';
 import { tellCompanions } from './agent.ts';
-import {
-  BridgeController,
-  companionOf,
-  Runtime,
-  RuntimeController,
-  useCompanions,
-  type Run,
-} from '@/features/chats/index.ts';
+import { chatsRoutesOf } from './layers.ts';
+import { useCompanions } from '@/features/chats/index.ts';
 import { CompanionInvalid, records as companions } from '@/features/companions/index.ts';
 import { publicUrl } from '@/features/agent-settings/index.ts';
 import { browserUp } from '@/core/browser.ts';
@@ -46,12 +40,10 @@ function bad(error: unknown): never {
 export async function server(a: Agent): Promise<FastifyInstance> {
   const { ctx } = a;
   useCompanions(companions);
-  const runtime = ManagedRuntime.make(
-    Runtime.layer(ctx, (thread) => Effect.runPromise(a.features.waits.cancelledIn(thread, toMs(ctx.now())))),
+  const chats = chatsRoutesOf(ctx, (thread) =>
+    Effect.runPromise(a.features.waits.cancelledIn(thread, toMs(ctx.now()))),
   );
-  const run: Run = (work) => runtime.runPromise(work);
   const app = Fastify({ bodyLimit: 1_048_576 });
-  app.addHook('onClose', () => runtime.dispose());
   useContracts(app);
   app.addHook('onRequest', (_req, reply, done) => {
     reply.header('cache-control', 'no-store');
@@ -84,20 +76,19 @@ export async function server(a: Agent): Promise<FastifyInstance> {
     owner.addHook('onRequest', async (req, reply) => {
       if (!owners(req)) return reply.code(403).send({ error: 'only the hub and the gate call this' });
     });
-    ownerRoutes(owner, a, run);
+    ownerRoutes(owner, a, chats.runtime);
     done();
   });
   // the agent's jobs: the hub's Jobs page, and the owner's job commands in their companions' chats
   app.register((jobs, _opts, done) => {
     jobs.addHook('onRequest', async (req, reply) => {
-      if (!owners(req) && !companionOf(ctx, header(req, BRIDGE_KEY_HEADER)))
+      if (!owners(req) && !Effect.runSync(chats.rules.companionOf(header(req, BRIDGE_KEY_HEADER))))
         return reply.code(403).send({ error: 'only the hub, the gate and its companions call this' });
     });
     serveJobs(jobs, [a.agentQueue, a.docketQueue, a.indexQueue, a.watchQueue, a.lookQueue], [...DEFS, ...WATCH_DEFS]);
     done();
   });
-  BridgeController.serve(app, {
-    ctx,
+  chats.bridge.routes(app, {
     features: a.features,
     releasing: async (thread) => {
       await add(a.agentQueue, release, { thread }, { jobId: `release-${thread.replaceAll(':', '_')}` });
@@ -106,20 +97,19 @@ export async function server(a: Agent): Promise<FastifyInstance> {
     also: (scope, caller) => {
       a.watches.controller.bridge(scope, caller);
     },
-    run,
   });
-  await a.app.linkEndpoint.routes(app, a.link);
+  await Effect.runPromise(a.app.linkEndpoint.routes(app, a.link));
   return app;
 }
 
 // What the hub (for the agent's owner) and the gate ask: sign-ins, pairing and devices, env vars, nudges and companion
 // records. A companion never has their key.
-function ownerRoutes(app: FastifyInstance, a: Agent, run: Run): void {
+function ownerRoutes(app: FastifyInstance, a: Agent, chats: ReturnType<typeof chatsRoutesOf>['runtime']): void {
   const { ctx } = a;
   a.watches.controller.owner(app);
   a.app.signInsController.routes(app);
   a.app.agentsController.routes(app);
-  RuntimeController.owner(app, run);
+  chats.owner(app);
   a.app.pairing.routes(app);
   a.features.waitsController.routes(app, () => toMs(ctx.now()));
   a.features.modelsController.routes(app);

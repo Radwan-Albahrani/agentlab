@@ -2,13 +2,8 @@
 // change, and the status the hub shows of that connection. The agent's own `gh` sign-in is another identity (utils/gh.ts).
 import type { GithubStatus } from '@agentlab/platform/companion';
 import { Context, Effect, Layer } from 'effect';
-import { App, type GitHub } from './app.client.ts';
-
-// The two secrets of the App; '' while one is not set.
-export class GithubSecrets extends Context.Service<
-  GithubSecrets,
-  { readonly appId: () => string; readonly appKey: () => string }
->()('agentlab/github/GithubSecrets') {}
+import { GithubAppClient, type GitHub } from './app.client.ts';
+import { GithubSecrets } from './utils/secrets.ts';
 
 export class GithubService extends Context.Service<
   GithubService,
@@ -21,6 +16,7 @@ export class GithubService extends Context.Service<
 >()('agentlab/github/GithubService', {
   make: Effect.gen(function* make() {
     const secrets = yield* GithubSecrets;
+    const client = yield* GithubAppClient;
     const status: GithubStatus = { ready: false, bot: '', accounts: [], at: 0, error: '' };
     let cached: { with: string; app: GitHub } | undefined;
     const app = Effect.sync((): GitHub | null => {
@@ -31,11 +27,11 @@ export class GithubService extends Context.Service<
         return null;
       }
       const made = `${ident}\n${pem}`;
-      if (cached?.with !== made) cached = { with: made, app: new App(ident, pem) };
+      if (cached?.with !== made) cached = { with: made, app: client.connect(ident, pem).plain };
       return cached.app;
     });
     return { app, status };
   }),
 }) {
-  static readonly layer = Layer.effect(this, this.make);
+  static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(GithubAppClient.layer));
 }

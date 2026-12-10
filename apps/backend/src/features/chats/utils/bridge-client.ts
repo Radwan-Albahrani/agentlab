@@ -17,6 +17,7 @@ import {
 import { say } from '@agentlab/platform/chat/when';
 import { epoch } from '@agentlab/platform/utils/time';
 import type { Logger } from '@agentlab/platform/log';
+import { pause } from '@agentlab/platform/io/time';
 import { errorText } from '@agentlab/platform/utils/text';
 
 export type { Snapshot };
@@ -159,7 +160,7 @@ const AWAY_LOOK_MS = 2_000; // between looks at an agent that is away
 export async function agentBack(): Promise<boolean> {
   while (!(await agentUp(true))) {
     if (awaySince !== null && seconds() - awaySince >= config().restartS) return false;
-    await Bun.sleep(AWAY_LOOK_MS);
+    await pause(AWAY_LOOK_MS);
   }
   return true;
 }
@@ -439,7 +440,7 @@ export async function waitChange(chats: [string, string][], waitS: number): Prom
     return (await api().wait({ chats, waitS })).changed;
   } catch (error) {
     config().log.warn('T3 wait failed:', why(error));
-    await Bun.sleep(WAIT_FALLBACK_S * 1000);
+    await pause(WAIT_FALLBACK_S * 1000);
     return false;
   }
 }

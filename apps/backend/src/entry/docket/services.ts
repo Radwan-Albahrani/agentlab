@@ -1,5 +1,6 @@
 // The features' services over the service's base, and the Ctx the rest of the service works with.
 import { Effect, Layer } from 'effect';
+import { AgentLinkOptions, AgentLinkService, type LinkOptions, type LinksApi } from '@/features/agent-link/index.ts';
 import { Database } from '@/core/database.ts';
 import { Transaction } from '@/core/transaction.ts';
 import { DocketCtx, type Above, type Ctx } from '@/entry/docket/ctx.ts';
@@ -37,7 +38,8 @@ import {
 import { MentionViewLayer, MentionsViewService } from '@/features/mentions/index.ts';
 import { People } from '@/features/people/index.ts';
 import {
-  RunViews,
+  RunsController,
+  RunsViewService,
   archived,
   assigned,
   closed,
@@ -93,7 +95,8 @@ type Needs =
   | Docket
   | People
   | CompanionViewService
-  | RunViews
+  | RunsViewService
+  | RunsController
   | BoardsService
   | BoardsAccessService
   | BoardsEditService
@@ -126,7 +129,7 @@ const contextOf: Effect.Effect<Ctx, never, Needs> = Effect.gen(function* context
     above,
     people: yield* People,
     companions: yield* CompanionViewService,
-    runs: yield* RunViews,
+    runs: yield* RunsViewService,
     services: {
       boards,
       boardsAccess: access,
@@ -147,6 +150,7 @@ const contextOf: Effect.Effect<Ctx, never, Needs> = Effect.gen(function* context
       commentsController: yield* CommentsController,
       filesController: yield* FilesController,
       linearController: yield* LinearController,
+      runsController: yield* RunsController,
     },
     boards: syncOf(boards),
     access: syncOf(access),
@@ -171,7 +175,8 @@ export const docketOf = (base: DocketBase, edge: Layer.Layer<Edge>): Layer.Layer
   const features = Layer.mergeAll(
     People.layer,
     CompanionViewService.layer,
-    RunViews.layer,
+    RunsViewService.layer,
+    RunsController.layer,
     FilesLayer,
     MentionViewLayer,
     LinearLayer,
@@ -192,4 +197,18 @@ export const docketOf = (base: DocketBase, edge: Layer.Layer<Edge>): Layer.Layer
 export function mcpOf(ctx: Ctx): DocketMcpApi {
   const layer = DocketMcpService.layer.pipe(Layer.provide(Layer.succeed(DocketCtx, ctx)));
   return Effect.runSync(Effect.service(DocketMcpService).pipe(Effect.provide(layer)));
+}
+
+// The links to the agents the service dials, over the Ctx and its MCP server.
+export function linksOf(ctx: Ctx, mcp: DocketMcpApi, opts: LinkOptions): LinksApi {
+  const layer = AgentLinkService.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.succeed(DocketCtx, ctx),
+        Layer.succeed(DocketMcpService, mcp),
+        Layer.succeed(AgentLinkOptions, opts),
+      ),
+    ),
+  );
+  return Effect.runSync(Effect.service(AgentLinkService).pipe(Effect.provide(layer)));
 }

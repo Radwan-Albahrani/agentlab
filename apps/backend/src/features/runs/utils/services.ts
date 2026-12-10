@@ -6,15 +6,16 @@ import { CallError } from '@agentlab/core';
 import { Clock, Context, Duration, Effect, Layer, Schedule, Semaphore } from 'effect';
 import { withLogger } from 'evlog/effect';
 import type { T3Client } from '@agentlab/t3';
-import type { Facts, PipelineDeps } from './utils/pipeline.ts';
+import type { Facts, PipelineDeps } from './pipeline.ts';
 import type { ToDocket } from '@/features/agent-link/index.ts';
-import type { Lane } from './utils/owed.ts';
+import type { Lane } from './owed.ts';
 import { Database, type Db } from '@/core/database.ts';
 import { pullState, type PullState } from '@/features/github/index.ts';
 import { ReviewsService } from '@/features/reviews/index.ts';
-import { RunsRepository } from './repository.ts';
-import { DocketRefused, GitHubFailed, LinkDown, type DocketError, type T3Unreachable } from './errors.ts';
-import { failed, type Fields } from './utils/log.ts';
+import { RunsFolderService } from '@/features/runs/folder.service.ts';
+import { RunsRepository } from '@/features/runs/repository.ts';
+import { DocketRefused, GitHubFailed, LinkDown, type DocketError, type T3Unreachable } from '@/features/runs/errors.ts';
+import { failed, type Fields } from './log.ts';
 import { errorText } from '@agentlab/platform/utils/text';
 
 const CALL_TIMEOUT = Duration.seconds(30);
@@ -53,7 +54,7 @@ export interface RunJobs {
 }
 export class Jobs extends Context.Service<Jobs, RunJobs>()('docket/Jobs') {}
 
-export type Services = Deps | T3 | Link | GitHub | Jobs | RunsRepository | ReviewsService;
+export type Services = Deps | T3 | Link | GitHub | Jobs | RunsRepository | ReviewsService | RunsFolderService;
 
 // The runs' and the hand-overs' rows, on runs.db.
 export const storageLayer = (db: Db): Layer.Layer<RunsRepository | ReviewsService> =>
@@ -126,6 +127,7 @@ export function liveLayer(d: PipelineDeps): Layer.Layer<Services> {
       kick: (runId, delayMs) => Effect.promise(() => d.kick(runId, delayMs)),
       drain: (runId, lane, delayMs) => Effect.promise(() => d.drain(runId, lane, delayMs)),
     }),
+    RunsFolderService.layer,
     storageLayer(d.db),
   );
 }

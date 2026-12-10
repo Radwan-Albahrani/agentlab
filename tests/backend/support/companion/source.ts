@@ -46,6 +46,8 @@ const CHATS_OTHER = [
   'runtime.service.ts',
   'runtime.controller.ts',
   'bridge.controller.ts',
+  'bridge.service.ts',
+  'triage.service.ts',
   'utils/answer.ts',
   'utils/bridge.ts',
   'utils/chats.ts',
@@ -58,6 +60,9 @@ const CHATS_OTHER = [
 // chat command (utils/chat-command.ts).
 const WATCHES_OTHER = [
   'cli.ts',
+  'folder.service.ts',
+  'mcp.client.ts',
+  'owner.client.ts',
   'controller.ts',
   'service.ts',
   'repository.ts',

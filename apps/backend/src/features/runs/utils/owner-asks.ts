@@ -11,10 +11,10 @@ import {
   type Resumable,
   type StatusRole,
 } from '@agentlab/core/docket-model';
-import { eq, inArray } from 'drizzle-orm';
+import { inArray } from 'drizzle-orm';
 import { DocketError, type Ctx } from '@/entry/docket/ctx.ts';
 import { ownerOf } from '@/entry/docket/legacy/boards.ts';
-import { boards, whoKey, type BoardRow, type PersonWho, type Who } from '@/features/boards/index.ts';
+import { whoKey, type BoardRow, type PersonWho, type Who } from '@/features/boards/index.ts';
 import { log } from '@/entry/docket/legacy/issues.ts';
 import { identifier, issues, type IssueRow } from '@/features/issues/index.ts';
 import { approve } from './approval.ts';
@@ -100,7 +100,7 @@ export function resumesOf(ctx: Ctx, agents: string[]) {
     const kind = resumeOf(run);
     const issue = issueOf.get(run.issue);
     if (!kind || !issue || current.get(issue.id)?.id !== run.id || issue.archived || closed(ctx, issue)) continue;
-    const board = ctx.db.select().from(boards).where(eq(boards.id, issue.board)).get();
+    const board = ctx.boards.byId(issue.board);
     if (!board) continue;
     const about = { issue: identifier(board, issue), board: board.key, title: issue.title };
     out.push({ ...about, stage: run.stage as 'failed' | 'stopped', kind, agent: run.agent, at: run.updated });
@@ -157,7 +157,7 @@ export async function decide(
     setStart(ctx, issue, null);
     const backlog = ctx.boards.roleStatus(board.id, 'backlog');
     const now = ctx.now();
-    ctx.db.update(issues).set({ status: backlog.id, entered: now, updated: now }).where(eq(issues.id, issue.id)).run();
+    ctx.runs.moveIssue(issue.id, { status: backlog.id, entered: now, updated: now });
     log(ctx, issue.id, 'moved', by, '', backlog.name, 'not started', { cause: 'run' });
     await pushLinear(ctx, board, issue); // else Linear keeps Ready
     return `Moved to ${backlog.name}.`;

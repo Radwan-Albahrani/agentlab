@@ -7,7 +7,7 @@ import { defineErrorCatalog, type EvlogError } from 'evlog';
 
 export type { ChatGone, T3Refused, T3Unreachable };
 
-export const DocketErrors = defineErrorCatalog('docket', {
+const DocketErrors = defineErrorCatalog('docket', {
   OWNER_STOPPED: {
     message: 'The owner stopped the chat in T3',
     status: 409,
@@ -112,8 +112,3 @@ export type DocketError =
   | GitHubFailed
   | RunMissing
   | NotWaiting;
-
-// What a failure says in one line, for a card or a note.
-export function said(error: DocketError): string {
-  return error.why.slice(0, 300);
-}

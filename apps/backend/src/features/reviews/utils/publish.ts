@@ -1,6 +1,5 @@
 // Publishing: a review's review.json becomes a GitHub review as the App, then is recorded: its threads settled, its QA report and
 // screenshots posted, the card and the thread told, the PR's author told once per commit.
-import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
 import type { Counts, Detail } from '@agentlab/platform/companion';
 import { isRecord, pyStr as str } from '@agentlab/platform/utils/json';
@@ -10,7 +9,7 @@ import { GitHubError, type GitHub } from '@/features/github/index.ts';
 import type { Json, Task } from '@/features/tasks/index.ts';
 import { askers, entryOfTask } from './batch.ts';
 import { finish, rerunOf } from './finish.ts';
-import { config, COMP, later, keyOf, reviewOf, save } from './host.ts';
+import { boxes, config, COMP, later, keyOf, reviewOf, save } from './host.ts';
 import { app } from './lookup.ts';
 import { publishing, tellAuthor, verdictFrom } from './posted.ts';
 import * as report from './report.ts';
@@ -36,15 +35,6 @@ export function handOver(task: Task, box: string, data: Json): void {
   });
 }
 
-function readThreads(box: string): Thread[] {
-  try {
-    const v = JSON.parse(readFileSync(join(box, 'threads.json'), 'utf8')) as unknown;
-    return Array.isArray(v) ? (v as Thread[]) : [];
-  } catch {
-    return [];
-  }
-}
-
 // review.json -> GitHub as the App; then recorded. Failures are reported in the thread. Exported for tests.
 export async function publishReview(task: Task, box: string, data: Json): Promise<void> {
   const r = reviewOf(task);
@@ -60,7 +50,8 @@ export async function publishReview(task: Task, box: string, data: Json): Promis
   const findings = report.clean(data['findings']);
   const qa: Json = isRecord(data['qa']) ? data['qa'] : {};
   const mine = new Map(
-    readThreads(box)
+    boxes
+      .threads(box)
       .filter((th) => th.mine && !th.resolved)
       .map((th) => [th.id, th]),
   );
@@ -115,7 +106,7 @@ export async function publishReview(task: Task, box: string, data: Json): Promis
     qa: str(qa['verdict'] ?? ''),
   };
   const detail = detailOf(r.repo ?? '', head, findings, files, qa, qaText, qaUrl, url);
-  rmSync(join(box, '.token'), { force: true });
+  boxes.dropToken(box);
   const verdict = verdictFrom(counts);
   const said = summary + (problems.length ? ` · :warning: trouble with ${problems.join('; ')}` : '');
   const k = keyOf(task);
@@ -220,16 +211,13 @@ async function settleThreads(
 
 // The QA report's text, or null when the file is missing.
 function qaReport(box: string, name: unknown): string | null {
-  const path = join(box, basename(str(name)));
-  if (!existsSync(path)) return null;
-  const real = realpathSync(path);
-  if (!statSync(real).isFile()) return null;
-  return readFileSync(real, 'utf8');
+  return boxes.report(join(box, basename(str(name))));
 }
 
 // Post the QA report comment with its screenshots uploaded to the evidence repository; returns [url, body].
 async function postQa(a: GitHub, f: Target, box: string, text: string, problems: string[]): Promise<[string, string]> {
-  const local = readdirSync(box)
+  const local = boxes
+    .names(box)
     .sort()
     .filter((n) => IMAGES.has(extname(n).toLowerCase()) && report.mentions(text, n));
   let urls: Record<string, string> = {};

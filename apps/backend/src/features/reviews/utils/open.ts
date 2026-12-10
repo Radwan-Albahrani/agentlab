@@ -1,6 +1,5 @@
 // A review's lead chat: the sizing of its models, the PR's facts, the brief, a short-lived token in its outbox folder, and the
 // chat started in T3 with its task.
-import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeFileAtomic, writeJsonAtomic } from '@agentlab/platform/files';
 import { NO_MODELS } from '@agentlab/platform/review/brief';
@@ -12,7 +11,7 @@ import type { Review, ReviewEntry } from './shapes.ts';
 import { REVIEW } from '@/features/reviews/review.machine.ts';
 import { askers, barredEntry, batch, threadOf } from './batch.ts';
 import { show } from './card.ts';
-import { config, key, log, machine, newTask, prompts, reviewOf, save, state, tasks, COMP } from './host.ts';
+import { boxes, config, key, log, machine, newTask, prompts, reviewOf, save, state, tasks, COMP } from './host.ts';
 import { app, latest, now, OFF } from './lookup.ts';
 import * as brief from './prompts.ts';
 import * as pulls from './pulls.ts';
@@ -74,10 +73,14 @@ export async function size(f: pulls.Facts): Promise<triage.Plan | null> {
 // The lead chat of a review, with its brief, PR facts and a short-lived token in its outbox folder; -> the task key.
 export async function openChat(item: Queued, e: ReviewEntry, requestId: string): Promise<string> {
   const a = app();
-  if (!a) throw new GitHubError(0, 'the GitHub App is not set up');
+  if (!a) throw new GitHubError({ status: 0, detail: 'the GitHub App is not set up' });
   const f = await pulls.facts(a, item.repo, item.number);
-  if (f.state !== 'open') throw new GitHubError(0, `the PR is ${f.state}`);
-  if (f.fork) throw new GitHubError(0, 'it comes from a fork; only branches of the repository itself are run here');
+  if (f.state !== 'open') throw new GitHubError({ status: 0, detail: `the PR is ${f.state}` });
+  if (f.fork)
+    throw new GitHubError({
+      status: 0,
+      detail: 'it comes from a fork; only branches of the repository itself are run here',
+    });
   const b = batch();
   const card = b?.card;
   if (!b || !card) throw new Error(`${chat.APP()} refused the batch's message`);
@@ -87,7 +90,7 @@ export async function openChat(item: Queued, e: ReviewEntry, requestId: string):
   const rereview = before ? (reviewOf(before).published ?? '') : '';
   const folder = `review-${f.repo.replaceAll('/', '-')}-${f.number}-${Math.floor(now())}`;
   const box = join(config.FILES, 'outbox', folder);
-  mkdirSync(box, { recursive: true });
+  boxes.make(box);
   writeFileAtomic(join(box, 'pr.md'), brief.prMd(f), { mode: 0o644 });
   writeJsonAtomic(join(box, 'threads.json'), f.threads);
   writeFileAtomic(join(box, '.token'), await a.token(f.installation), { mode: 0o600 });

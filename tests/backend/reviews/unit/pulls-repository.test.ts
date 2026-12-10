@@ -7,8 +7,8 @@ import { join } from 'node:path';
 import { PULL_FIELDS, fromColumns, openCompanionDb, type PullRow } from '@agentlab/platform/companion';
 import { Effect, Layer } from 'effect';
 import { pulls } from '#backend/src/features/reviews/index.ts';
-import { PullsRepository } from '#backend/src/features/reviews/pulls.repository.ts';
-import { PullsService } from '#backend/src/features/reviews/pulls.service.ts';
+import { ReviewsPullsRepository } from '#backend/src/features/reviews/pulls.repository.ts';
+import { ReviewsPullsService } from '#backend/src/features/reviews/pulls.service.ts';
 import { Database } from '#backend/src/core/database.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'reviews-pulls-'));
@@ -21,8 +21,11 @@ let replace: (rows: readonly PullRow[]) => void;
 
 beforeEach(() => {
   opened = openCompanionDb(join(dir, `${crypto.randomUUID()}.db`));
-  const layer = PullsService.layer.pipe(Layer.provide(PullsRepository.layer), Layer.provide(Database.layer(opened.db)));
-  const service = Effect.runSync(Effect.service(PullsService).pipe(Effect.provide(layer)));
+  const layer = ReviewsPullsService.layer.pipe(
+    Layer.provide(ReviewsPullsRepository.layer),
+    Layer.provide(Database.layer(opened.db)),
+  );
+  const service = Effect.runSync(Effect.service(ReviewsPullsService).pipe(Effect.provide(layer)));
   replace = (rows) => {
     Effect.runSync(service.replace(rows));
   };

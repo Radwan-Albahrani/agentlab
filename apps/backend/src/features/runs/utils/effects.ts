@@ -4,13 +4,13 @@
 // seq (the service ignores one it has), and the rest read the state first. A failed try is tried again later (RETRY_S,
 // saved in the row so it outlives a restart), never in a loop here; a message or chat start T3 keeps refusing holds
 // its run (stuck, its owner's Nudge sends it again under the same key), never fails it or opens another chat.
-import { mkdirSync, rmSync } from 'node:fs';
 import { Effect } from 'effect';
 import { CHAT_STAGES, HALT_CHECK_MS } from '@agentlab/core/docket-model';
 import { haltOf, stageOf, stuckOf } from '@/features/runs/machine.ts';
 import { restoreTurn, saveTurn, turnStep } from '@/features/runs/turn.machine.ts';
 import { NO_MODELS } from '@agentlab/platform/review/brief';
 import { modelsLine } from '@agentlab/platform/review/triage';
+import { RunsFolderService } from '@/features/runs/folder.service.ts';
 import { RunsRepository, type EffectRow } from '@/features/runs/repository.ts';
 import { seen } from '@/core/utils/chat-runs.ts';
 import type { ChatRuns } from '@/features/chats/index.ts';
@@ -29,7 +29,7 @@ import { pulls } from '@/features/github/index.ts';
 import { handled, set } from './log.ts';
 import { toMs } from '@agentlab/platform/utils/time';
 import { fail } from './owner-events.ts';
-import { Deps, GitHub, Jobs, Link, locked, nowS, prState, T3, type Services } from '@/features/runs/layer.ts';
+import { Deps, GitHub, Jobs, Link, locked, nowS, prState, T3, type Services } from '@/features/runs/utils/services.ts';
 import { apply, load, note, patch, withdrawReviews } from './moves.ts';
 
 export const RETRY_S = [5, 15, 30, 60, 90, 120]; // between an effect's tries: over 5 minutes, past a T3 restart
@@ -226,10 +226,9 @@ function startPlan(runId: string, run: Loaded, row: Row): Effect.Effect<Outcome,
     const d = yield* Deps;
     const t3 = yield* T3;
     const dir = folder(d, runId);
-    yield* Effect.sync(() => {
-      if (row.tries === 0) rmSync(dir, { recursive: true, force: true });
-      mkdirSync(dir, { recursive: true });
-    });
+    const folders = yield* RunsFolderService;
+    if (row.tries === 0) yield* folders.clear(dir);
+    yield* folders.make(dir);
     let prompt = planPrompt(d, runId, run.dispatch, run.facts, d.role(run.dispatch.companion));
     const attempt = run.snapshot.context.attempt;
     if (attempt > 1)
@@ -294,9 +293,7 @@ function startReview(
       }).pipe(Effect.ignore);
       return DONE;
     }
-    yield* Effect.sync(() => {
-      rmSync(`${folder(d, runId)}/review.json`, { force: true });
-    });
+    yield* (yield* RunsFolderService).remove(`${folder(d, runId)}/review.json`);
     const again = ctx.rounds > 0 && run.facts.reviewThread;
     if (again) {
       const turn = yield* t3.turn(again);

@@ -4,7 +4,8 @@
 import { describe, expect, test } from 'bun:test';
 import { TOOLS, type Tool } from '@agentlab/core/docket-model';
 import { mcpOf } from '#backend/src/entry/docket/services.ts';
-import { DEFS, INSTRUCTIONS, catalogue, type DocketMcpApi } from '#backend/src/features/docket-mcp/index.ts';
+import { Effect } from 'effect';
+import { DocketMcpMcp, INSTRUCTIONS, catalogue, type DocketMcpApi } from '#backend/src/features/docket-mcp/index.ts';
 import { setGrant, setLabels, setMember, setPipeline, setProjects } from '#backend/src/entry/docket/legacy/boards.ts';
 import { comment, react } from '#backend/src/entry/docket/legacy/comments.ts';
 import {
@@ -21,6 +22,8 @@ import { connected, boardOf } from '#tests/backend/support/docket/linear-fake.ts
 import { OMAR, SARA, agentWho, person, teamBoard, world, type World } from '#tests/backend/support/docket/helpers.ts';
 
 type Message = Record<string, unknown>;
+
+const { defs: DEFS } = Effect.runSync(DocketMcpMcp.pipe(Effect.provide(DocketMcpMcp.layer)));
 
 class Chat {
   private id = 0;

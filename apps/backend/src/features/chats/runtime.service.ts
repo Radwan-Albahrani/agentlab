@@ -6,12 +6,11 @@ import type { Activity, Project, WatchAsk, Watched, WorktreeUse } from '@agentla
 import type { ProjectChat, T3Refused, T3Unreachable } from '@agentlab/t3';
 import { asScalarString as str } from '@agentlab/platform/utils/json';
 import { Context, Effect, Layer } from 'effect';
-import type { Ctx } from '@/entry/accounts/ctx.ts';
+import { AgentCtx } from '@/entry/accounts/ctx.ts';
+import { ChatsRuntimeHost } from './utils/hosts.ts';
 import { pauseClosed } from './utils/pause.ts';
 
 export const CHANGED_EVERY_MS = 500; // how often a held `wait` reads the chats it holds for
-
-export type Cancelled = (thread: string) => Promise<string[]>; // the runs of a chat whose restart the owner cancelled
 
 export interface RuntimeApi {
   activity: Effect.Effect<Activity, T3Unreachable>;
@@ -36,11 +35,14 @@ export interface RuntimeApi {
   model: Effect.Effect<string>; // T3's default model, '' with none
 }
 
-export class Runtime extends Context.Service<Runtime, RuntimeApi>()('agentlab/chats/Runtime') {
-  static layer(ctx: Ctx, cancelled: Cancelled): Layer.Layer<Runtime> {
-    return Layer.sync(Runtime, () => {
+export class ChatsRuntimeService extends Context.Service<ChatsRuntimeService, RuntimeApi>()(
+  'agentlab/chats/ChatsRuntimeService',
+  {
+    make: Effect.gen(function* chatsRuntime() {
+      const ctx = yield* AgentCtx;
+      const { cancelled } = yield* ChatsRuntimeHost;
       const t3 = () => ctx.t3.client(); // per call: a test that moves T3 is followed
-      return Runtime.of({
+      const service: RuntimeApi = {
         activity: Effect.suspend(() => t3().live),
         watch: (ask) => t3().watched(ask),
         busy: Effect.suspend(() => t3().busy),
@@ -85,7 +87,10 @@ export class Runtime extends Context.Service<Runtime, RuntimeApi>()('agentlab/ch
             ),
         routing: Effect.suspend(() => t3().routing),
         model: Effect.sync(() => str(t3().selection.default()?.['model'])),
-      });
-    });
-  }
+      };
+      return service;
+    }),
+  },
+) {
+  static readonly layer = Layer.effect(this, this.make);
 }

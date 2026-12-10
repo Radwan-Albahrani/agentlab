@@ -27,10 +27,11 @@ import { T3 } from '@agentlab/t3';
 import { isRecord } from '@agentlab/platform/utils/json';
 import { toMs } from '@agentlab/platform/utils/time';
 import { AgentQueue } from '@/core/queue.ts';
-import { jobId, MAX_TRIES, resume } from './jobs.ts';
 import { WaitsRepository } from './repository.ts';
-import { LISTED, nudgedSaid, nudgeOf, SETTLED, timesOf } from './utils/nudge.ts';
+import { jobId } from './utils/ids.ts';
+import { LISTED, nudgedSaid, nudgeOf, timesOf } from './utils/nudge.ts';
 import { dueMsOf } from './utils/delay.ts';
+import { MAX_TRIES, resume } from './utils/resume.ts';
 import { settledIn, stoppedIn, type Stopped } from './utils/stopped.ts';
 
 // What a stopped chat is told: a bare "continue" let a lead read its helpers' limit errors as failures and redo their
@@ -78,10 +79,6 @@ export class WaitsService extends Context.Service<
     // a stopped chat's wait and its job (attempts: the tries it has left; by: who asked for it)
     readonly keep: (s: Stopped, dueMs: number, nowMs: number, opts?: Kept) => Effect.Effect<void>;
     readonly scan: (nowMs: number) => Effect.Effect<void>;
-    // the job: "continue" when the chat is still stopped and not settled; a refusal fails, so it is tried again.
-    // While T3 can't say which chats are stopped or settled, a scheduled one waits (`later`, without using a try); the
-    // hub's "Nudge now" sends anyway.
-    readonly run: (data: ResumeData, later: () => Promise<never>, nowMs: number) => Effect.Effect<Outcome, Error>;
     readonly listing: (nowMs: number) => Effect.Effect<Nudge[]>;
     // when the agent's usage limit lifts while a wait holds it (ms), else undefined; a cancelled nudge's wait holds too
     readonly pausedUntil: (nowMs: number) => Effect.Effect<number | undefined>;
@@ -228,28 +225,6 @@ export class WaitsService extends Context.Service<
             if (!live.has(w.t3RunId) && cancelled.has(w.t3RunId)) yield* repo.settle(w.t3RunId, 'dropped', nowMs);
           yield* set({ waits: { stopped: stopped.length, settled: Object.keys(why ?? {}).length } });
         }).pipe(withLogger('waits.scan')),
-      run: (data, later, nowMs) =>
-        Effect.gen(function* run() {
-          yield* set({ wait: { run: data.run, by: data.by } });
-          const [stopped, why] = yield* Effect.all([stoppedNow, settledNow([data.run])], { concurrency: 2 });
-          const reason = why?.[data.run];
-          if (reason) {
-            yield* repo.settle(data.run, 'dropped', nowMs);
-            return { outcome: 'dropped' as const, note: `${SETTLED}${reason}` };
-          }
-          if ((!stopped || !why) && data.by === 'schedule') return yield* Effect.promise(later);
-          if (stopped && !stopped.some((s) => s.run === data.run)) {
-            yield* repo.settle(data.run, 'dropped', nowMs);
-            return { outcome: 'dropped' as const, note: DROPPED };
-          }
-          const said = yield* t3.nudge(data.thread, NUDGE).pipe(
-            Effect.as({ ok: true, detail: '' }),
-            Effect.catch((e) => Effect.succeed({ ok: false, detail: e.why })),
-          );
-          if (!said.ok) return yield* Effect.fail(new Error(said.detail.slice(0, 200) || "T3 didn't take it"));
-          yield* repo.settle(data.run, 'sent', nowMs);
-          return { outcome: 'sent' as const };
-        }).pipe(withLogger('waits.resume')),
       listing,
       pausedUntil: (nowMs) => repo.nextDue(nowMs),
       nudgeNow,

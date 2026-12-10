@@ -2,6 +2,7 @@
 import { fresh, IDLE_RECORD } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { LIMITED, readKey, type Snapshot } from '@agentlab/core/bridge';
+import * as time from '@agentlab/platform/io/time';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { aSnapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
 
@@ -139,7 +140,7 @@ test('a triage call that fails while the agent is restarting says so, and the ag
     return Promise.reject(new TypeError('fetch failed'));
   };
   t3.useFetch(fetcher as typeof fetch);
-  spyOn(Bun, 'sleep').mockResolvedValue(undefined);
+  spyOn(time, 'pause').mockResolvedValue(undefined);
   expect(await t3.triage('size it', 'quick')).toMatchObject({ ok: false, away: true });
   expect(await t3.agentBack()).toBe(true);
   expect(health).toBe(3);

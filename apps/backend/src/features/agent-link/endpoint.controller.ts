@@ -8,40 +8,41 @@ import { AgentCtx } from '@/entry/accounts/ctx.ts';
 import { keyMatches } from '@/core/key.ts';
 import type { DocketLink } from './agent.client.ts';
 
-export class LinkEndpoint extends Context.Service<
-  LinkEndpoint,
-  { readonly routes: (app: FastifyInstance, link: DocketLink) => Promise<void> }
->()('agentlab/agent-link/LinkEndpoint', {
+export class AgentLinkEndpointController extends Context.Service<
+  AgentLinkEndpointController,
+  { readonly routes: (app: FastifyInstance, link: DocketLink) => Effect.Effect<void> }
+>()('agentlab/agent-link/AgentLinkEndpointController', {
   make: Effect.gen(function* make() {
     const ctx = yield* AgentCtx;
     return {
-      routes: async (app, link) => {
-        await app.register(websocket);
-        app.get(LINK_PATH, { websocket: true }, (socket, req) => {
-          const given = req.headers[KEY_HEADER];
-          if (!keyMatches(ctx.paths.docketLinkKey, typeof given === 'string' ? given : '')) {
-            socket.close(REFUSED, 'not this agent');
-            return;
-          }
-          const channel: Channel = {
-            send: (text) => {
-              socket.send(text);
-            },
-            onMessage: (fn) => {
-              socket.on('message', (data: Buffer) => {
-                fn(data.toString('utf8'));
-              });
-            },
-            onClose: (fn) => {
-              socket.on('close', fn);
-            },
-          };
-          link.attach(channel, () => {
-            socket.close(1000, 'replaced');
+      routes: (app, link) =>
+        Effect.gen(function* routes() {
+          yield* Effect.promise(() => Promise.resolve(app.register(websocket)));
+          app.get(LINK_PATH, { websocket: true }, (socket, req) => {
+            const given = req.headers[KEY_HEADER];
+            if (!keyMatches(ctx.paths.docketLinkKey, typeof given === 'string' ? given : '')) {
+              socket.close(REFUSED, 'not this agent');
+              return;
+            }
+            const channel: Channel = {
+              send: (text) => {
+                socket.send(text);
+              },
+              onMessage: (fn) => {
+                socket.on('message', (data: Buffer) => {
+                  fn(data.toString('utf8'));
+                });
+              },
+              onClose: (fn) => {
+                socket.on('close', fn);
+              },
+            };
+            link.attach(channel, () => {
+              socket.close(1000, 'replaced');
+            });
+            ctx.log.info('docket link: Docket connected');
           });
-          ctx.log.info('docket link: Docket connected');
-        });
-      },
+        }),
     };
   }),
 }) {

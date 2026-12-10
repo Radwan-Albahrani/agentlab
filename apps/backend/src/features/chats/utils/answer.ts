@@ -24,10 +24,10 @@ const isT3Failure = (error: unknown): error is T3Failure =>
 
 // A T3 call that failed, as the companion hears it: a timeout is 504, a usage limit its own status with the reset
 // time, anything else 502 with T3's reason.
-export function bridgeFailure(ctx: Ctx, error: unknown, what = 'T3'): never {
+export function bridgeError(ctx: Ctx, error: unknown, what = 'T3'): CallError {
   const why = isT3Failure(error) && ['T3Unreachable', 'T3Refused'].includes(error._tag) ? error.why : String(error);
-  if (why.endsWith(TIMED_OUT)) throw refuse(504, TIMED_OUT);
+  if (why.endsWith(TIMED_OUT)) return refuse(504, TIMED_OUT);
   const [limited, resetsAt] = ctx.t3.limit(why);
-  if (limited) throw refuse(LIMITED, `${what}: ${why}`.slice(0, 400), { resets_at: resetsAt });
-  throw refuse(502, `${what}: ${why}`.slice(0, 400));
+  if (limited) return refuse(LIMITED, `${what}: ${why}`.slice(0, 400), { resets_at: resetsAt });
+  return refuse(502, `${what}: ${why}`.slice(0, 400));
 }

@@ -3,21 +3,21 @@
 import type { PullRow } from '@agentlab/platform/companion';
 import { Context, Effect, Layer } from 'effect';
 import { serve } from '@/core/companion-runtime.ts';
-import { PullsRepository } from './pulls.repository.ts';
+import { ReviewsPullsRepository } from './pulls.repository.ts';
 
-export class PullsService extends Context.Service<
-  PullsService,
+export class ReviewsPullsService extends Context.Service<
+  ReviewsPullsService,
   {
     // the list now: these, every other one gone
     readonly replace: (rows: readonly PullRow[]) => Effect.Effect<void>;
   }
->()('agentlab/reviews/PullsService', {
+>()('agentlab/reviews/ReviewsPullsService', {
   make: Effect.gen(function* make() {
-    const repo = yield* PullsRepository;
+    const repo = yield* ReviewsPullsRepository;
     return { replace: repo.replace };
   }),
 }) {
-  static readonly layer = Layer.effect(PullsService, PullsService.make);
+  static readonly layer = Layer.effect(this, this.make);
 }
 
-serve(() => PullsService.layer.pipe(Layer.provide(PullsRepository.layer)));
+serve(() => ReviewsPullsService.layer.pipe(Layer.provide(ReviewsPullsRepository.layer)));
