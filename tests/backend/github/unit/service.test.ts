@@ -1,4 +1,4 @@
-import { afterEach, expect, spyOn, test } from 'bun:test';
+import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { Effect, Exit, Fiber, Layer, ManagedRuntime } from 'effect';
 import { TestClock } from 'effect/testing';
 import { GitHubError, GithubAppClient, GithubSecrets, GithubService } from '#backend/src/features/github/index.ts';
@@ -7,6 +7,7 @@ const KEY = 'not a real key: the client only signs when it calls GitHub';
 const runtimes: ManagedRuntime.ManagedRuntime<GithubService, never>[] = [];
 
 afterEach(async () => {
+  mock.restore();
   for (const runtime of runtimes.splice(0)) await runtime.dispose();
 });
 
