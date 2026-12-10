@@ -10,17 +10,24 @@ export interface StoppingApi {
   pause(stopped: AbortSignal, ms: number): Effect.Effect<void, ReleasedError | CancelledError>;
 }
 
+export const going = (stopped: AbortSignal): void => {
+  if (stopped.aborted) throw new ReleasedError();
+};
+
+export const pause = async (stopped: AbortSignal, ms: number): Promise<void> => {
+  await idle(ms, stopped);
+  going(stopped);
+};
+
 export class Stopping extends Context.Service<Stopping, StoppingApi>()('agentlab/Stopping') {
   static make(): StoppingApi {
-    const going = (stopped: AbortSignal): Effect.Effect<void, ReleasedError> =>
-      stopped.aborted ? Effect.fail(new ReleasedError()) : Effect.void;
     return {
-      going,
+      going: (stopped) => (stopped.aborted ? Effect.fail(new ReleasedError()) : Effect.void),
       pause: (stopped, ms) =>
         Effect.tryPromise({
-          try: () => idle(ms, stopped),
-          catch: (error) => error as ReleasedError | CancelledError, // all `idle` throws
-        }).pipe(Effect.andThen(going(stopped))),
+          try: () => pause(stopped, ms),
+          catch: (error) => error as ReleasedError | CancelledError, // all `idle` and `going` throw
+        }),
     };
   }
 
@@ -47,12 +54,3 @@ export class Shutdown extends Context.Service<Shutdown, ShutdownApi>()('agentlab
 
   static layer: Layer.Layer<Shutdown> = Layer.sync(Shutdown, () => Shutdown.make());
 }
-
-const stopping = Stopping.make();
-
-export const going = (stopped: AbortSignal): void => {
-  Effect.runSync(stopping.going(stopped));
-};
-
-export const pause = (stopped: AbortSignal, ms: number): Promise<void> =>
-  Effect.runPromise(stopping.pause(stopped, ms));
