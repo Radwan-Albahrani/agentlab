@@ -1,8 +1,10 @@
 // Deals work to shards by weight, heaviest first, each to the shard with the least so far: every item lands in exactly
 // one shard, new ones too, and the heavy ones are spread out, never side by side. The browser suite's tests
 // (e2e-shard.ts) and the lint's folders are dealt this way. Usage:
-//   bun scripts/ci/deal.ts <n> <me> [--times <file>] <path...>   prints shard me's paths
-//   bun scripts/ci/deal.ts measure <path...>                     prints each path's lint time, as a times file
+//   bun scripts/ci/deal.ts <n> <me> [--times <file>] <path...>   prints shard me's paths (--units: its units)
+//   bun scripts/ci/deal.ts measure [--config <file>] <path...>   prints each path's lint time, as a times file
+//                                                                (--units: the paths are units already, as dealt)
+// The lint shards on main measure their own units after linting them, and the timings job merges the shards' times.
 // A path's weight: with a times file (main's, from `measure`), its lint time less the fastest path's (the start every
 // oxlint run pays once, whatever it lints), and the median for a path not measured; without one, its TypeScript files
 // and a start per path.
@@ -132,13 +134,14 @@ export function finishedIn(output: string): number | undefined {
   return Math.round(Number(m[1]) * (m[2] === 's' ? 1000 : 1));
 }
 
-function measure(units: string[]): Times {
+function measure(units: string[], config: string[]): Times {
   const ms: Record<string, number> = {};
   for (const unit of units) {
     const ran = Bun.spawnSync(
       [
         'bun',
         './node_modules/.bin/oxlint',
+        ...config,
         '--disable-nested-config',
         '--type-aware',
         '--format=default',
@@ -164,21 +167,32 @@ function split(args: string[]): { max: number; rest: string[] } {
   return { max: Number(args[at + 1]), rest: args.filter((_, i) => i !== at && i !== at + 1) };
 }
 
+// A flag with a value, and the arguments without it.
+function option(args: string[], name: string): { value: string | undefined; rest: string[] } {
+  const at = args.indexOf(name);
+  if (at < 0) return { value: undefined, rest: args };
+  return { value: args[at + 1], rest: args.filter((_, i) => i !== at && i !== at + 1) };
+}
+
 if (import.meta.main) {
   const args = process.argv.slice(2);
   if (args[0] === 'measure') {
     const { max, rest } = split(args.slice(1));
-    console.log(JSON.stringify(measure(rest.flatMap((path) => unitsOf(path, max))), null, 1));
+    const { value: config, rest: more } = option(rest, '--config');
+    const asUnits = more.includes('--units');
+    const paths = more.filter((a) => a !== '--units');
+    const units = asUnits ? paths : paths.flatMap((path) => unitsOf(path, max));
+    console.log(JSON.stringify(measure(units, config ? ['-c', config] : []), null, 1));
   } else {
     const [n = '1', me = '1', ...more] = args;
-    const { max, rest } = split(more);
-    const at = rest.indexOf('--times');
-    const file = at >= 0 ? (rest[at + 1] ?? '') : '';
-    const paths = at >= 0 ? rest.filter((_, i) => i !== at && i !== at + 1) : rest;
+    const { max, rest: unsplit } = split(more);
+    const { value: file = '', rest: others } = option(unsplit, '--times');
+    const asUnits = others.includes('--units');
+    const paths = others.filter((a) => a !== '--units');
     const times = file && existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Times) : undefined;
     const weight = times && Object.keys(times.ms).length ? inheritedWeight(lintWeights(times), tsFiles) : unitFiles;
     const units = paths.flatMap((path) => unitsOf(path, max));
     for (const unit of byWeight(units, weight, Number(n))[Number(me) - 1] ?? [])
-      for (const p of pathsOf(unit)) console.log(p);
+      for (const p of asUnits ? [unit] : pathsOf(unit)) console.log(p);
   }
 }
