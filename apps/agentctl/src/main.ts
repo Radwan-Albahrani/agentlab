@@ -12,7 +12,7 @@ import { cloudflare } from './features/network/index.ts';
 import * as channelops from './features/channels/command.ts';
 import * as companions from './features/companions/command.ts';
 import * as config from '@/core/config.ts';
-import * as sizing from './features/storage/command.ts';
+import { StorageCommand } from './features/storage/command.ts';
 import { convert, diskimages, poolfolders } from './features/storage/index.ts';
 import { doctor } from './features/doctor/index.ts';
 import { hostagent } from './features/host-agent/index.ts';
@@ -101,6 +101,26 @@ const address = {
   show: (cfg: config.Cluster) => edge.sync(addresses().show(cfg)),
   set: (path: string, name: string, dry: boolean) => edge.promise(addresses().set(path, name, dry)),
 };
+
+const sizing = StorageCommand.layer.pipe(
+  Layer.provideMerge(ApplyLayer),
+  Layer.provideMerge(UpdatesLayer),
+  Layer.provideMerge(StacksLayer),
+  Layer.provideMerge(core),
+);
+
+// `agentctl storage set` over the live core.
+const setSizes = (
+  path: string,
+  personSize: string | null,
+  hostReserve: string | null,
+  dry: boolean,
+): Promise<apply.Applied> =>
+  edge.promise(
+    Effect.gen(function* setting() {
+      return yield* (yield* StorageCommand).setSizes(path, personSize, hostReserve, dry);
+    }).pipe(Effect.provide(sizing)),
+  );
 
 const dryRun = { flag: '--dry-run', kind: 'flag' } as const;
 const yes = (help: string) => ({ flag: '--yes', kind: 'flag', help }) as const;
@@ -568,7 +588,7 @@ export async function dispatch(args: Args, argv: string[]): Promise<Result | und
   }
   if (cmd === 'storage' && action === 'clean') return { ...(await storagegc.clean(config.load(path), new Plan(dry))) };
   if (cmd === 'storage') {
-    return { ...(await sizing.setSizes(path, args.value('person_size'), args.value('host_reserve'), dry)) };
+    return { ...(await setSizes(path, args.value('person_size'), args.value('host_reserve'), dry)) };
   }
   if (cmd === 'address' && action === 'set') return { ...(await address.set(path, need(args, 'name'), dry)) };
   if (cmd === 'agent' && action === 'remove') {

@@ -1,6 +1,6 @@
 // Ported from cli/tests/test_cli.py: UnusedDisks (`agentctl disk list | remove`: a person's disk outlives their last
 // agent until someone removes it).
-import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { Effect } from 'effect';
 import {
   closeSync,
@@ -15,13 +15,17 @@ import {
 import * as agents from '#agentctl/src/features/agents/command.ts';
 import * as config from '#agentctl/src/core/config.ts';
 import type { Cluster } from '#agentctl/src/core/config.ts';
-import * as diskimages from '#agentctl/src/features/storage/utils/diskimages.ts';
-import * as disks from '#agentctl/src/features/storage/utils/disks.ts';
+import {
+  StorageDiskimagesService,
+  StorageEventsService,
+  type StorageDisks,
+} from '#agentctl/src/features/storage/index.ts';
 import { Checks } from '#agentctl/src/features/stacks/utils/health.ts';
-import * as util from '#agentctl/src/core/util.ts';
 import { Needs } from '#agentctl/src/core/util.ts';
+import { edge } from '#agentctl/src/core/utils/edge.ts';
 import { doctorWith } from '#tests/agentctl/support/doctor.ts';
 import { hostEvents, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
+import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
 
 let tmp: string;
 let done: () => void;
@@ -40,12 +44,10 @@ beforeEach(() => {
     writeSync(fd, Buffer.alloc(2 ** 20, 'x'), 0, 2 ** 20, 0); // 1 MiB really written
     closeSync(fd);
   }
-  spyOn(util, 'needRoot').mockImplementation(() => undefined);
   quiet();
 });
 
 afterEach(async () => {
-  mock.restore();
   await stopHost();
   done();
   quiet();
@@ -65,26 +67,29 @@ async function remove(
   { mounted = false, attached = null, busy = '', yes = false, dry = false, archive = null }: Remove = {},
 ): Promise<string[]> {
   const calls: string[] = [];
-  const realRun = util.run;
-  spyOn(util, 'run').mockImplementation((cmd, opts) => {
-    if (cmd[0] === 'mv') return realRun(cmd, opts);
+  const real = utilWith();
+  // a real `mv` (it moves the image), every other command answered here and kept in `calls`
+  const run = fakeRun((cmd) => {
     calls.push(cmd.join(' '));
     return cmd[0] === 'fuser' && busy ? [0, busy] : [1, ''];
   });
-  spyOn(disks.io, 'isMount').mockReturnValue(mounted);
-  spyOn(disks, 'loopDevice').mockReturnValue(attached);
-  spyOn(disks, 'unmount').mockImplementation((mnt) => {
-    calls.push(`unmount ${mnt}`);
-    return Promise.resolve();
+  const util = utilWith({
+    run: (cmd, opts) => (cmd[0] === 'mv' ? real.run(cmd, opts) : run(cmd, opts)),
+    isMount: () => Effect.succeed(mounted),
+    needRoot: () => Effect.void,
   });
-  try {
-    await diskimages.remove(cfg, name, yes, dry, archive);
-  } finally {
-    mock.restore();
-    spyOn(util, 'needRoot').mockImplementation(() => undefined);
-  }
+  const disks = {
+    loopDevice: () => Effect.succeed(attached),
+    unmount: (mnt: string) => Effect.sync(() => void calls.push(`unmount ${mnt}`)),
+  } as unknown as StorageDisks;
+  const service = StorageDiskimagesService.make(util, disks, StorageEventsService.make());
+  await edge.promise(service.remove(cfg, name, yes, dry, archive));
   return calls;
 }
+
+// the service over the real files and a util that finds nothing mounted
+const images = (): ReturnType<typeof StorageDiskimagesService.make> =>
+  StorageDiskimagesService.make(utilWith(), {} as StorageDisks, StorageEventsService.make());
 
 function feed(): [string, boolean][] {
   return readFileSync(`${tmp}/hub/watch/events.jsonl`, 'utf8')
@@ -96,12 +101,13 @@ function feed(): [string, boolean][] {
 
 describe('UnusedDisks', () => {
   test('each image says its real size and who uses it', async () => {
-    const rows = Object.fromEntries(diskimages.listing(cfg).map((i) => [i.person, i]));
+    const service = images();
+    const rows = Object.fromEntries((await Effect.runPromise(service.listing(cfg))).map((i) => [i.person, i]));
     expect(rows['sara-example-com']?.agents).toEqual(['sara']);
     expect(rows['alex-example-org']?.agents).toEqual([]); // nobody's: their last agent was removed
     expect(rows['alex-example-org']?.size).toBe(60 * 2 ** 30);
     expect(rows['alex-example-org']?.real ?? Infinity).toBeLessThan(2 * 2 ** 20); // what it takes, not what `ls` says
-    expect(diskimages.orphans(cfg).map((i) => i.person)).toEqual(['alex-example-org']);
+    expect((await Effect.runPromise(service.orphans(cfg))).map((i) => i.person)).toEqual(['alex-example-org']);
     const checks = new Checks();
     const { storage } = doctorWith({ util: { isMount: () => Effect.succeed(true) } });
     await Effect.runPromise(storage.storage(cfg, checks));

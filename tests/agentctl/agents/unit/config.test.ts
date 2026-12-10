@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import * as agents from '#agentctl/src/features/agents/command.ts';
 import * as config from '#agentctl/src/core/config.ts';
 import { deploy, render } from '#agentctl/src/features/stacks/index.ts';
-import * as disks from '#agentctl/src/features/storage/utils/disks.ts';
+import { type Unit, unitsOf } from '#agentctl/src/features/storage/utils/disks.ts';
 import * as install from '#agentctl/src/features/setup/utils/install.ts';
 import * as tomledit from '#agentctl/src/core/utils/tomledit.ts';
 import * as wslhost from '#agentctl/src/features/safeguards/utils/wslhost.ts';
@@ -20,6 +20,9 @@ beforeAll(() => {
 afterEach(() => {
   quiet();
 });
+
+// the disks the config keeps, on a host whose own disk size does not matter here
+const units = (cfg: config.Cluster): Unit[] => unitsOf(cfg, 0);
 
 function example(): config.Cluster {
   return config.resolve(Bun.TOML.parse(readFileSync(EXAMPLE, 'utf8')) as Record<string, unknown>);
@@ -217,33 +220,33 @@ google_client_secret_file = "/s/secret"
     const text = BASE.replace('owner = "omar@example.com"', 'owner = "sara@example.com"');
     const cfg = resolve(text, { storage__mode: 'per-person', storage__person_sizes: { 'sara@example.com': '120G' } });
     expect(cfg.agents[1]?.path).toBe('/srv/agentlab/people/sara-example-com/omar');
-    expect(disks.units(cfg).map((u) => [u.image, u.mount, u.size])).toEqual([
+    expect(units(cfg).map((u) => [u.image, u.mount, u.size])).toEqual([
       ['/srv/agentlab/disks/sara-example-com.img', '/srv/agentlab/people/sara-example-com', '120g'],
     ]);
   });
 
   test("the shared pool's image can be elsewhere", () => {
     const cfg = resolve(BASE, { storage__pool_size: '100G', storage__pool_image: '/opt/lab/agents-pool.img' });
-    expect(disks.units(cfg)[0]?.image).toBe('/opt/lab/agents-pool.img');
-    expect(disks.units(cfg)[0]?.mount).toBe('/srv/agentlab/agents');
-    expect(disks.units(resolve())).toEqual([]);
+    expect(units(cfg)[0]?.image).toBe('/opt/lab/agents-pool.img');
+    expect(units(cfg)[0]?.mount).toBe('/srv/agentlab/agents');
+    expect(units(resolve())).toEqual([]);
   });
 
   test('the shared pool is the whole budget, whatever else lives outside it or pool_size says', () => {
     const at = (budget: string, pool = '100G') =>
-      disks.units(resolve(BASE, { storage__pool_size: pool, storage__budget: budget }))[0]?.size;
+      units(resolve(BASE, { storage__pool_size: pool, storage__budget: budget }))[0]?.size;
     expect(at('100G')).toBe('100g');
     expect(at('100G', '50G')).toBe('100g');
     expect(at('250G')).toBe('250g');
     // 107374182400 bytes, the live pool's image exactly: an apply leaves it as it is
-    expect(disks.units(resolve(BASE, { storage__pool_size: '100G' }))[0]?.size).toBe('100g');
+    expect(units(resolve(BASE, { storage__pool_size: '100G' }))[0]?.size).toBe('100g');
   });
 
   test('an unset or auto budget is the pool size, never a smaller default', () => {
     const budget = (over: Record<string, string>) => resolve(BASE, over).storage.budget;
     expect(budget({ storage__pool_size: '512G' })).toBe('512g');
     expect(budget({ storage__pool_size: '512G', storage__budget: 'auto' })).toBe('512g');
-    expect(disks.units(resolve(BASE, { storage__pool_size: '512G' }))[0]?.size).toBe('512g');
+    expect(units(resolve(BASE, { storage__pool_size: '512G' }))[0]?.size).toBe('512g');
     expect(budget({})).toBe('100g');
     expect(budget({ storage__pool_size: '512G', storage__budget: '600G' })).toBe('600g');
   });
