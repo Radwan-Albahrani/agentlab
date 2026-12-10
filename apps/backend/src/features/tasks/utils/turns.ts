@@ -1,7 +1,7 @@
 // Runs the turn job: a message to T3 for a task, its start or a follow-up, one turn at a time per task.
 import { handle } from '@agentlab/platform/queue';
 import { stamp } from '@agentlab/platform/utils/time';
-import { errorText } from '@agentlab/platform/utils/text';
+import { errorText } from '@agentlab/core/text-rules';
 import { UnrecoverableError, type Job } from 'bullmq';
 import { COMP, cases, config, log } from './host.ts';
 import { chat } from '@/features/channels/index.ts';

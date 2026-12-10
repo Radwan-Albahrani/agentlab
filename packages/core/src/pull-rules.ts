@@ -7,11 +7,18 @@ export interface PrRef {
 
 const LINK = /github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/;
 const SHORT = /^\s*([\w.-]+\/[\w.-]+)#(\d+)\s*$/;
+const SHORT_BARE = /^\s*((?:[\w.-]+\/)?[\w.-]+)#(\d+)\s*$/;
+
+// The whole text as owner/repo#123 (no link); `bare` also takes repo#123, whose `repo` then has no owner.
+export function shortPr(text: string, { bare = false } = {}): PrRef | undefined {
+  const m = (bare ? SHORT_BARE : SHORT).exec(text);
+  return m?.[1] && m[2] ? { repo: m[1], number: Number(m[2]) } : undefined;
+}
 
 // The PR a text names: a link anywhere in it, or the whole text as owner/repo#123.
 export function prRef(text: string): PrRef | undefined {
-  const m = LINK.exec(text) ?? SHORT.exec(text);
-  return m?.[1] && m[2] ? { repo: m[1], number: Number(m[2]) } : undefined;
+  const m = LINK.exec(text);
+  return m?.[1] && m[2] ? { repo: m[1], number: Number(m[2]) } : shortPr(text);
 }
 
 // The link of a pull request: https://github.com/owner/repo/pull/123.

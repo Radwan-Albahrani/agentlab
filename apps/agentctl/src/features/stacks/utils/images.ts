@@ -3,6 +3,7 @@
 // names (.bun-version). Each built image is labelled with what it was built from (a hash of its input files and build
 // arguments), so an update builds only the images its change reaches, and deploys only those. Building and pulling them
 // is images.service.ts; this is what they are named, made of and labelled with.
+import { splitImage } from '@agentlab/platform/releases';
 import { SOURCE_LABEL } from '@agentlab/platform/storage/docker';
 import type { Member } from '@agentlab/platform/workspace';
 import type { Cluster } from '@/core/config.ts';
@@ -245,10 +246,8 @@ export class PullProgress {
 
 // name:tag (or name@digest) as the Engine API takes it.
 export function splitRef(image: string): [string, string] {
-  const at = image.indexOf('@');
-  if (at >= 0) return [image.slice(0, at), image.slice(at + 1)];
-  const colon = image.lastIndexOf(':');
-  return colon > image.lastIndexOf('/') ? [image.slice(0, colon), image.slice(colon + 1)] : [image, 'latest'];
+  const { named, name, tag, digest } = splitImage(image);
+  return digest ? [named, digest] : [name, tag || 'latest'];
 }
 
 // Whether a pull's error is a registry wanting a login (the CLI holds those), which goes through `docker pull`.

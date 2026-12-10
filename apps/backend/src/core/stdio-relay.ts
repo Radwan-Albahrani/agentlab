@@ -9,7 +9,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { CHANNELS_RELAY_URL, KEY_FILE, RELAY_URL, THREAD_HEADER, UNREACHABLE } from '@agentlab/core/mcp';
 import { writeOut } from '@agentlab/platform/io/stdio';
-import { errorText } from '@agentlab/platform/utils/text';
+import { errorText } from '@agentlab/core/text-rules';
 import { Context, Effect, Layer } from 'effect';
 
 export const KEY = join(homedir(), KEY_FILE);

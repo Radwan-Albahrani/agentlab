@@ -7,6 +7,7 @@ import type { HeldUpdate } from '@agentlab/core/host';
 import type { HubJob, JobQueue, JobSchedule, JobsPage } from '@agentlab/core/hub-system';
 import type { JobAction } from '@agentlab/core/jobs';
 import { kindLabel } from '@agentlab/core/jobs-rules';
+import { shortName, shortVersion } from '@agentlab/core/text-rules';
 import { plural } from '@/shared/utils/format';
 import {
   ACTION_LOOK,
@@ -431,9 +432,7 @@ function PausedQueue({ q }: { q: JobQueue }) {
 
 // "oxlint-tsgolint 7.0.2009" from npm:oxlint-tsgolint and its version (an image's tag only)
 function heldName(h: HeldUpdate): string {
-  const name = h.name.includes(':') ? h.name.slice(h.name.indexOf(':') + 1) : h.name;
-  const version = h.version.split('@')[0] ?? h.version;
-  return `${name} ${version.includes(':') ? version.slice(version.lastIndexOf(':') + 1) : version}`;
+  return `${shortName(h.name)} ${shortVersion(h.version)}`;
 }
 
 function heldWhy(h: HeldUpdate, now: number): string {

@@ -1,7 +1,15 @@
 import { expect, test } from 'bun:test';
 import { agentIdFromEmail } from '#packages/core/src/name-rules.ts';
 import { SIZE, sizeOf } from '#packages/core/src/size-rules.ts';
-import { capitalize, clip, errorText, plural } from '#packages/core/src/text-rules.ts';
+import {
+  capitalize,
+  clip,
+  errorText,
+  escapeRegExp,
+  plural,
+  shortName,
+  shortVersion,
+} from '#packages/core/src/text-rules.ts';
 
 test('a size reads the same everywhere: bytes from one parser, one pattern', () => {
   expect(sizeOf('96g')).toBe(96 * 2 ** 30);
@@ -30,4 +38,11 @@ test('text helpers', () => {
   expect(plural(2, 'dependency', 'dependencies')).toBe('2 dependencies');
   expect(errorText(new Error('boom'))).toBe('boom');
   expect(errorText({ a: 1 })).toBe('{"a":1}');
+});
+
+test('a held entry and an image reference are shortened by one rule', () => {
+  expect(shortName('npm:zod')).toBe('zod');
+  expect(shortName('bun')).toBe('bun');
+  expect(shortVersion('gtstef/filebrowser:2.1.0-stable@sha256:abc')).toBe('2.1.0-stable');
+  expect(escapeRegExp('a.b*(c)')).toBe('a\\.b\\*\\(c\\)');
 });

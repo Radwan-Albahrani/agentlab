@@ -1,5 +1,6 @@
 import { ADAPTERS } from '@agentlab/core/chat-apps';
-import { prUrl } from '@agentlab/core/pull-rules';
+import { prUrl, shortPr } from '@agentlab/core/pull-rules';
+import { escapeRegExp } from '@agentlab/core/text-rules';
 import type {
   CaseItem,
   ChannelState,
@@ -200,16 +201,15 @@ export interface Delivery {
   note: string;
 }
 
-const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
-
 /** A delivery read at a glance: where it went, what it was, and a line about it, without the destination said twice. */
 export function delivery(e: Event): Delivery {
   const where = sentTo(e);
   const raw = e.to ?? '';
-  const pr = /^(?:([\w.-]+)\/)?([\w.-]+)#(\d+)$/.exec(raw);
-  const to = where === 'github' && pr ? `${pr[2]}#${pr[3]}` : raw.replace(/ by DM$/, '') || 'a channel';
-  const link = pr?.[1] ? prUrl({ repo: `${pr[1]}/${pr[2]}`, number: Number(pr[3]) }) : '';
-  const title = raw ? e.title.replace(new RegExp(`\\s+(?:to|in|of|for)\\s+${escape(raw)}`), '') : e.title;
+  const pr = shortPr(raw, { bare: true });
+  const to =
+    where === 'github' && pr ? `${pr.repo.split('/').pop()}#${pr.number}` : raw.replace(/ by DM$/, '') || 'a channel';
+  const link = pr?.repo.includes('/') ? prUrl(pr) : '';
+  const title = raw ? e.title.replace(new RegExp(`\\s+(?:to|in|of|for)\\s+${escapeRegExp(raw)}`), '') : e.title;
   const [what = title, summary = ''] = title.split(/:\s+(.*)/s);
   const detail =
     slackPlain(e.detail ?? '')

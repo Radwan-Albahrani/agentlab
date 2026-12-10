@@ -3,6 +3,7 @@
 // Accounts keeps the hand-overs) never opens the companion's files or database. Each is a handle that reads the registered
 // module when it is used, so a module's spy or reload is seen at once.
 import type { GithubStatus } from '@agentlab/platform/companion';
+import { lazy, registry } from '@/core/utils/lazy.ts';
 import type * as Config from '@/entry/companion/config.ts';
 import type { BoxPlain } from '../box.service.ts';
 import type { GitHub } from '@/features/github/index.ts';
@@ -32,29 +33,9 @@ export interface Companion {
   };
 }
 
-let registered: Companion | undefined;
-
-export function useCompanion(companion: Companion): void {
-  registered = companion;
-}
-
-function use(): Companion {
-  if (!registered) throw new Error('the reviews are not started: the companion registers itself with them at start');
-  return registered;
-}
-
-function lazy<T extends object>(get: () => T): T {
-  return new Proxy({} as T, {
-    get: (_, name) => {
-      const target = get();
-      const value = Reflect.get(target, name) as unknown;
-      return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
-    },
-    set: (_, name, value) => Reflect.set(get(), name, value),
-    has: (_, name) => Reflect.has(get(), name),
-    deleteProperty: (_, name) => Reflect.deleteProperty(get(), name),
-  });
-}
+const companion = registry<Companion>('the reviews are not started: the companion registers itself with them at start');
+export const useCompanion = companion.register;
+const use = companion.use;
 
 export const config = lazy(() => use().config);
 export const boxes = lazy(() => use().box);

@@ -180,12 +180,17 @@ export interface ImageRef {
   digest: string;
 }
 
-export function parseImage(ref: string): ImageRef {
+// The one rule for a reference: `name[:tag][@digest]`, where a colon after the last slash starts the tag (not a registry port).
+export function splitImage(ref: string): { named: string; name: string; tag: string; digest: string } {
   const [named = '', digest = ''] = ref.split('@');
   const colon = named.lastIndexOf(':');
   const hasTag = colon > named.lastIndexOf('/');
-  const name = hasTag ? named.slice(0, colon) : named;
-  const tag = hasTag ? named.slice(colon + 1) : 'latest';
+  return { named, name: hasTag ? named.slice(0, colon) : named, tag: hasTag ? named.slice(colon + 1) : '', digest };
+}
+
+export function parseImage(ref: string): ImageRef {
+  const { name, tag: written, digest } = splitImage(ref);
+  const tag = written || 'latest';
   const first = name.split('/')[0] ?? '';
   if (name.includes('/') && (first.includes('.') || first.includes(':') || first === 'localhost')) {
     return { registry: first, repo: name.slice(first.length + 1), tag, digest };
@@ -195,10 +200,7 @@ export function parseImage(ref: string): ImageRef {
 
 // The reference as written, with another tag (and digest, when the original was pinned by one).
 export function withTag(ref: string, tag: string, digest = ''): string {
-  const named = ref.split('@')[0] ?? '';
-  const colon = named.lastIndexOf(':');
-  const name = colon > named.lastIndexOf('/') ? named.slice(0, colon) : named;
-  return `${name}:${tag}${digest ? `@${digest}` : ''}`;
+  return `${splitImage(ref).name}:${tag}${digest ? `@${digest}` : ''}`;
 }
 
 const MANIFESTS = [

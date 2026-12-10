@@ -18,7 +18,7 @@ import { Context, Effect, Layer } from 'effect';
 import type { Ctx } from '@/entry/accounts/ctx.ts';
 import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
 import { writeText } from '@/core/files.ts';
-import { errorText } from '@agentlab/platform/utils/text';
+import { errorText } from '@agentlab/core/text-rules';
 import {
   needsOwner,
   noAnswer,

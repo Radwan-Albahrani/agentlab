@@ -3,7 +3,7 @@
 import { dirname } from 'node:path';
 import { isRecord } from '@agentlab/core/json';
 import { LABEL } from '@agentlab/core/name-rules';
-import { COMPANION_NAME, EMAIL, ID, RESERVED } from '@agentlab/core/names';
+import { CLOUDFLARE_TEAM, COMPANION_NAME, EMAIL, ID, RESERVED } from '@agentlab/core/names';
 import { person } from '@agentlab/core/person-rules';
 import { sizeOf } from '@agentlab/core/size-rules';
 import { ClusterChannel, type Agent, type ClusterJson, type Companion } from './schema.ts';
@@ -666,7 +666,7 @@ function auth(raw: Table, problems: string[]): [Table, Table, Table] {
   if (mode === 'cloudflare-access' && cf['tunnel_idp'] === true && cf['network'] !== 'private' && !cf['require_warp']) {
     problems.push('[auth.cloudflare] tunnel_idp is for network = "private" or require_warp (devices on the client)');
   }
-  if (cf['team'] && !/^[a-z0-9][a-z0-9-]*$/.test(str(cf['team']))) {
+  if (cf['team'] && !CLOUDFLARE_TEAM.test(str(cf['team']))) {
     problems.push('[auth.cloudflare] team must be the <team> of <team>.cloudflareaccess.com');
   }
   if (mode === 'tinyauth') {

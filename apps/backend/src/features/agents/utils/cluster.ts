@@ -10,7 +10,6 @@ import { readText } from '@agentlab/platform/files';
 
 export const ACCOUNTS_PORT = 8790;
 export const ACCOUNTS = { claude: 'Claude', codex: 'Codex', github: 'GitHub' } as const;
-const HOSTNAME = /^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$/;
 
 // The chat apps of the channels a companion is attached to, its default channels' first (its home until the owner picks
 // one).
@@ -62,15 +61,6 @@ export function accountsUrl(c: ClusterJson, agentUrl: string, agentId: string): 
 export function accountsKey(secrets: string, agentId: string): string {
   if (!/^[\w-]+$/.test(agentId)) return '';
   return (readText(join(secrets, KEYS_DIR, `${agentId}.key`)) ?? '').trim();
-}
-
-// The request's host (from its Host header), for published-port links; anything odd reads as ''.
-export function requestHost(raw = ''): string {
-  if (raw.includes(']')) return '';
-  const host = raw.trim().toLowerCase();
-  const colon = host.lastIndexOf(':');
-  const name = colon < 0 ? host : host.slice(0, colon);
-  return HOSTNAME.test(name) ? name : '';
 }
 
 // Opens `path` (on the cluster domain) as the agent, through the gate's view switch.

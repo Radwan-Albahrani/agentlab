@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { Effect } from 'effect';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { stamp } from '#agentctl/src/features/network/utils/gateway.ts';
 import { PERMISSIONS } from '#agentctl/src/features/network/utils/permissions.ts';
 import * as config from '#tests/agentctl/support/config.ts';
 import { Checks } from '#agentctl/src/features/stacks/utils/health.ts';
@@ -208,4 +209,15 @@ describe('Cloudflare', () => {
     await run(net.setup.syncPeople(cfg, new Plan(false)));
     expect(emails(fake.policies[0])).toEqual(['boss@example.com', 'sara@example.com']);
   });
+});
+
+test('a rule spec keeps the stamp it had when it was written as Python wrote it', () => {
+  const identity = 'any(identity.email[*] in {"a@x.io" "é@x.io"})';
+  const spec = {
+    filters: ['l4'],
+    action: 'allow',
+    traffic: 'net.dst.ip == 1.2.3.4 and net.dst.port in {80 443}',
+    identity,
+  };
+  expect(stamp(spec)).toBe('3d238f2006a0');
 });

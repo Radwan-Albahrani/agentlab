@@ -5,6 +5,19 @@ import { isRecord } from '@agentlab/core/json';
 
 export { isRecord };
 
+// JSON.stringify with every object's keys sorted, so equal values give equal text whatever their key order.
+export function stableJson(value: unknown): string {
+  return JSON.stringify(value, (_k, v: unknown) =>
+    isRecord(v)
+      ? Object.fromEntries(
+          Object.keys(v)
+            .sort()
+            .map((k) => [k, v[k]]),
+        )
+      : v,
+  );
+}
+
 // an object as it is, anything else an empty one
 export function asRecord(value: unknown): Record<string, unknown> {
   return isRecord(value) ? value : {};

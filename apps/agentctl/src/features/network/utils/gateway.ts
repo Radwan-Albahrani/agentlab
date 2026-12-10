@@ -4,6 +4,7 @@
 // when there's no room ahead of them. This module plans the rules; cloudflare.ts reads and writes them.
 import { emailKey } from '@agentlab/core/person-rules';
 import { sha256Hex } from '@agentlab/platform/utils/hash';
+import { pyDumps } from '@agentlab/platform/utils/json';
 import { privateNetwork, type Cluster } from '@/core/config.ts';
 import { render } from '@/features/stacks/index.ts';
 import type { Json } from '@/core/util.ts';
@@ -56,30 +57,11 @@ export function wanted(cfg: Cluster): Wanted[] {
   return [{ suffix: 'allow', filters: ['l4'], action: 'allow', traffic: edge, identity: who(emails, domains) }];
 }
 
-// Python's json.dumps(sort_keys=True) of a spec, so the stamps made before stay the same.
-function sortedJson(v: unknown): string {
-  if (Array.isArray(v)) return `[${v.map(sortedJson).join(', ')}]`;
-  if (typeof v === 'object' && v !== null) {
-    const entries = Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-    return `{${entries.map(([k, x]) => `${JSON.stringify(k)}: ${sortedJson(x)}`).join(', ')}}`;
-  }
-  return pyString(v);
-}
-
-// JSON as Python writes it: non-ASCII escaped as \uXXXX.
-function pyString(v: unknown): string {
-  return (v === undefined ? 'null' : JSON.stringify(v)).replace(
-    /[\u007F-￿]/g,
-    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
-  );
-}
-
-// The rule spec's hash, stamped into its description: a rule whose stamp differs is updated.
+// The rule spec's hash, stamped into its description: a rule whose stamp differs is updated. The spec is written as
+// Python's json.dumps(sort_keys=True), so the stamps made before stay the same.
 export function stamp(spec: RuleSpec): string {
-  return sha256Hex(sortedJson(spec), 12);
+  return sha256Hex(pyDumps(spec, { sortKeys: true }), 12);
 }
-
-export { sortedJson };
 
 // What a rule PUT carries; everything else Cloudflare returns is its own bookkeeping.
 export const RULE_FIELDS = [
