@@ -94,9 +94,9 @@ export class HostAgentChecksService extends Context.Service<HostAgentChecksServi
         );
         const applied = yield* state.readApplied(cfg);
         const due = mergeT3(settings, t3Defaults(cfg), applied.t3).set;
-        const live = yield* host.projects(cfg);
+        const inT3 = yield* host.projects(cfg);
         const absent = ha.projects
-          .filter((p) => !applied.projects.includes(p.path) && !live.some((l) => l.path === p.path && !l.deleted))
+          .filter((p) => !applied.projects.includes(p.path) && !inT3.some((l) => l.path === p.path && !l.deleted))
           .map((p) => p.name);
         c.add(
           'host-agent-setup',

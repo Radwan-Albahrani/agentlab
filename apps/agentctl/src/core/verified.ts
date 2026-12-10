@@ -1,13 +1,11 @@
 // What a run found in order, and with which inputs: a later run that sees the same inputs does not look again, for
-// a day at most, so each full check still runs daily and whenever one of its inputs changes. `Verified` is the service;
-// the plain functions below it are what the code that is not on Effect yet calls.
+// a day at most, so each full check still runs daily and whenever one of its inputs changes.
 import { Context, Effect, Layer } from 'effect';
 import { createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Cluster } from './config.ts';
 import { Util, type UtilApi } from './util.ts';
-import { edge } from './utils/edge.ts';
 
 export const MAX_AGE_S = 24 * 3600;
 export const BOOT_ID = '/proc/sys/kernel/random/boot_id';
@@ -56,12 +54,3 @@ export class Verified extends Context.Service<Verified, VerifiedApi>()('agentlab
     }),
   );
 }
-
-const verified = Verified.make(Util.make());
-
-export const keyOf = (...parts: unknown[]): string => edge.sync(verified.keyOf(...parts));
-export const fresh = (cfg: Cluster, name: string, key: string, now?: number): boolean =>
-  edge.sync(verified.fresh(cfg, name, key, now));
-export const record = (cfg: Cluster, name: string, key: string, now?: number): void => {
-  edge.sync(verified.record(cfg, name, key, now));
-};

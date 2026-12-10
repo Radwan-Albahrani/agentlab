@@ -1,7 +1,7 @@
 // Ported from cli/tests/test_preflight.py: the host checks before install, and the host's base packages.
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import { Effect } from 'effect';
-import * as config from '#agentctl/src/core/config.ts';
+import * as config from '#tests/agentctl/support/config.ts';
 import { Needs, OUT, Plan } from '#agentctl/src/core/util.ts';
 import { JRES, type PreflightHost, type Problem } from '#agentctl/src/features/setup/utils/preflight.ts';
 import { fakeRun, type Answer } from '#tests/agentctl/support/layers.ts';

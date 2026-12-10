@@ -7,7 +7,6 @@ import { mkdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, wri
 import { join } from 'node:path';
 import type * as config from '#agentctl/src/core/config.ts';
 import { Failed, OUT, Plan, type UtilApi } from '#agentctl/src/core/util.ts';
-import { edge } from '#agentctl/src/core/utils/edge.ts';
 import * as hostagent from '#agentctl/src/features/host-agent/utils/hostagent.ts';
 import { Checks } from '#agentctl/src/features/stacks/utils/health.ts';
 import {
@@ -67,7 +66,7 @@ const hostAgentOf = (cfg: config.Cluster): PoolFolder => folders(cfg)[0] as Pool
 
 // why a call failed, or '' when it went through
 const failure = (call: Effect.Effect<unknown, unknown>): Promise<string> =>
-  edge.promise(call).then(
+  Effect.runPromise(call).then(
     () => '',
     (e: unknown) => (e instanceof Failed ? e.message : 'not Failed'),
   );
@@ -173,7 +172,7 @@ describe('Which folders, and where', () => {
     const [d, done] = tempDir();
     try {
       const { pools } = poolAt(d);
-      const list = (cfg: config.Cluster): Promise<string> => edge.promise(pools.mountsList(cfg));
+      const list = (cfg: config.Cluster): Promise<string> => Effect.runPromise(pools.mountsList(cfg));
       const cfg = pooled('/d', { storage__pool_image: '/d/pool.img' });
       expect((await list(cfg)).split('\n')).toEqual([
         'image\t/d/pool.img\t/d/agents',
@@ -195,7 +194,7 @@ describe('Which folders, and where', () => {
     const [d, done] = tempDir();
     try {
       const { pools, host } = poolAt(d);
-      const why = (cfg: config.Cluster): Promise<string> => edge.promise(pools.notInPool(cfg));
+      const why = (cfg: config.Cluster): Promise<string> => Effect.runPromise(pools.notInPool(cfg));
       expect(await why(pooled(d))).toBe('');
       expect(await why(pooled(d, { storage__pool_size: '' }))).toBe(
         "the agents' storage is not a shared pool image ([storage] pool_size)",
@@ -230,7 +229,7 @@ describe('A move refused', () => {
       const cfg = holding(d);
       const f = hostAgentOf(cfg);
       const { pools, host } = poolAt(d);
-      const why = (x: PoolFolder, size: number): Promise<string> => edge.promise(pools.refused(cfg, x, size));
+      const why = (x: PoolFolder, size: number): Promise<string> => Effect.runPromise(pools.refused(cfg, x, size));
       expect(await why(f, 13e9)).toBe('');
       expect(await why(f, 50 * GIB)).toBe(
         'the pool has 57 GB free and the copy needs 59 GB: free some of the pool, or raise [storage] budget',
@@ -253,7 +252,7 @@ describe('A move refused', () => {
 
 describe('Apply', () => {
   const ensure = (pool: Pool, cfg: config.Cluster, plan: Plan, config = 'cluster.toml'): Promise<string[]> =>
-    edge.promise(Effect.map(pool.pools.ensure(cfg, plan, config), (moving) => [...moving]));
+    Effect.runPromise(Effect.map(pool.pools.ensure(cfg, plan, config), (moving) => [...moving]));
 
   test('a folder that holds files is handed to its job; an empty one is made in the pool at once', async () => {
     const [d, done] = tempDir();
@@ -378,7 +377,7 @@ describe('The move', () => {
     try {
       const cfg = holding(d);
       const { ran, move } = fakeHost(d, 13e9);
-      await edge.promise(move.job(cfg, 'host-agent'));
+      await Effect.runPromise(move.job(cfg, 'host-agent'));
       const dir = `${d}/hostagent`;
       const sub = `${d}/agents/.agentlab/host-agent`;
       const copy = [...COPY, `${dir}/`, `${sub}.new/`];
@@ -455,7 +454,7 @@ describe('The move', () => {
       const cfg = pooled(d);
       mkdirSync(`${d}/backups/2026-12-01`, { recursive: true });
       const { ran, move } = fakeHost(d, GIB);
-      await edge.promise(move.job(cfg, 'backups'));
+      await Effect.runPromise(move.job(cfg, 'backups'));
       expect(ran.some((c) => c[0] === 'systemctl' && c[1] !== 'daemon-reload' && c[1] !== 'is-active')).toBe(false);
       expect(ran.at(-1)).toEqual(['mount', '--bind', `${d}/agents/.agentlab/backups`, `${d}/backups`]);
     } finally {
@@ -472,7 +471,7 @@ describe('The move', () => {
       writeFileSync(`${d}/queues/hub/dump.rdb`, 'REDIS0011');
       const { ran, move, host } = fakeHost(d, GIB);
       host.holders = ['hub0123', 'docket456'];
-      await edge.promise(move.job(cfg, 'queues'));
+      await Effect.runPromise(move.job(cfg, 'queues'));
       const dir = `${d}/queues`;
       const sub = `${d}/agents/.agentlab/queues`;
       const copy = [...COPY, `${dir}/`, `${sub}.new/`];
@@ -525,7 +524,7 @@ describe('The move', () => {
       const { ran, move, util } = fakeHost(d, GIB);
       mkdirSync(`${d}/opt/releases/abc-partial`, { recursive: true });
       symlinkSync('abc-partial', `${d}/opt/releases/current`);
-      await edge.promise(move.job(cfg, 'releases'));
+      await Effect.runPromise(move.job(cfg, 'releases'));
       expect(ran.some((c) => c[0] === 'systemctl' && c[1] !== 'daemon-reload' && c[1] !== 'is-active')).toBe(false);
       expect(ran.some((c) => c[0] === 'docker')).toBe(false);
       expect(ran).toContainEqual(['mount', '--bind', `${d}/agents/.agentlab/releases`, `${d}/opt/releases`]);
@@ -573,7 +572,7 @@ describe('The move', () => {
         {} as StoragePoolfolders,
         StorageEventsService.make(),
       );
-      const differs = (): Promise<string> => edge.promise(move.copyDiffers(f, f.path, to));
+      const differs = (): Promise<string> => Effect.runPromise(move.copyDiffers(f, f.path, to));
       Bun.spawnSync(['cp', '-a', `${f.path}/.`, `${to}/`]);
       expect(await differs()).toBe('');
       const key = `${to}/home/.ssh/id_ed25519`;
@@ -597,7 +596,7 @@ describe('Doctor', () => {
       const { pools, host } = poolAt(d, 13e9);
       const by = async (): Promise<Map<string, { ok: boolean; severity: string; message: string; fix: string }>> => {
         const c = new Checks();
-        await edge.promise(pools.checks(cfg, c));
+        await Effect.runPromise(pools.checks(cfg, c));
         return new Map(c.items.map((x) => [x.id, x]));
       };
       expect((await by()).get('pool-host-agent')).toMatchObject({

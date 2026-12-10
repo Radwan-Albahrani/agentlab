@@ -6,10 +6,16 @@ import { Failed, Needs, Plan, Util, type UtilApi } from '@/core/util.ts';
 import * as tomledit from '@/core/utils/tomledit.ts';
 import { ApplyCommand, type Apply } from '@/features/apply/command.ts';
 import type { Applied } from '@/features/apply/index.ts';
-import { cloudflare } from '@/features/network/index.ts';
+import {
+  ApiError,
+  NetworkApiService,
+  NetworkSetupService,
+  type NetworkApi,
+  type NetworkSetup,
+} from '@/features/network/index.ts';
 import { StacksDeployService, render, type StacksDeploy } from '@/features/stacks/index.ts';
-import { diskimages, disks } from '@/features/storage/index.ts';
-import { calling, worked, type Fails } from '@/core/utils/calling.ts';
+import { diskimages, StorageDisksService, type StorageDisks } from '@/features/storage/index.ts';
+import { worked, type Fails } from '@/core/utils/calling.ts';
 import { edited, keptDisk, limits, nextPorts, rowLine, rowOf, type AgentRow } from './utils/agents.ts';
 
 export interface Agents {
@@ -45,7 +51,15 @@ export interface Agents {
 }
 
 export class AgentsCommand extends Context.Service<AgentsCommand, Agents>()('agentlab/agents/AgentsCommand') {
-  static make(util: UtilApi, config: ConfigApi, apply: Apply, deploy: StacksDeploy): Agents {
+  static make(
+    util: UtilApi,
+    config: ConfigApi,
+    apply: Apply,
+    deploy: StacksDeploy,
+    api: NetworkApi,
+    setup: NetworkSetup,
+    storageDisks: StorageDisks,
+  ): Agents {
     const listing = (cfg: Cluster): Effect.Effect<AgentRow[]> =>
       Effect.gen(function* listed() {
         const rows = cfg.agents.map(rowOf);
@@ -67,12 +81,12 @@ export class AgentsCommand extends Context.Service<AgentsCommand, Agents>()('age
     const cloudflareNames = (configPath: string): Effect.Effect<void, Fails> =>
       Effect.gen(function* naming() {
         const cfg = yield* config.load(configPath);
-        if (!cloudflare.configured(cfg)) return;
+        if (!(yield* api.configured(cfg))) return;
         if (cfg.auth.ingress !== 'cloudflared' && cfg.auth.mode !== 'cloudflare-access') return;
         yield* util.say('Cloudflare: updating names, routes and who may sign in');
-        yield* calling(() => cloudflare.setup(cfg, new Plan(false, util), configPath)).pipe(
+        yield* setup.setup(cfg, new Plan(false, util), configPath).pipe(
           Effect.catchIf(
-            (error): error is Failed => error instanceof Failed,
+            (error): error is Failed | ApiError => error instanceof Failed || error instanceof ApiError,
             (error) =>
               util.warn(
                 `the agents are up, but Cloudflare was not updated: ${error.message} (agentctl cloudflare setup retries it)`,
@@ -175,7 +189,7 @@ export class AgentsCommand extends Context.Service<AgentsCommand, Agents>()('age
         const next = yield* edited(() => tomledit.removeAgent(text, agentId));
         const nextCfg = yield* config.loads(next);
         const a = yield* worked(() => agentOf(cfg, agentId));
-        const size = (yield* util.isDir(a.path)) ? diskimages.gib(disks.du(a.path)) : 'missing';
+        const size = (yield* util.isDir(a.path)) ? diskimages.gib(yield* storageDisks.du(a.path)) : 'missing';
         const planText = [
           `remove the [[agents]] block for ${agentId} from ${configPath}`,
           `stop and delete the stack agentlab-agent-${agentId} (its containers)`,
@@ -199,18 +213,30 @@ export class AgentsCommand extends Context.Service<AgentsCommand, Agents>()('age
         yield* util.editKeeping(configPath, next);
         yield* apply.apply(nextCfg, configPath);
         yield* cloudflareNames(configPath);
-        if (!keepData) yield* calling(() => disks.removeAgentFiles(a, plan));
+        if (!keepData) yield* storageDisks.removeAgentFiles(a, plan);
         return { plan: planText };
       });
 
     return { listing, adopt, add, cloudflareNames, setLimits, personDisk, remove };
   }
 
-  static layer: Layer.Layer<AgentsCommand, never, Util | Config | ApplyCommand | StacksDeployService> = Layer.effect(
+  static layer: Layer.Layer<
+    AgentsCommand,
+    never,
+    Util | Config | ApplyCommand | StacksDeployService | NetworkApiService | NetworkSetupService | StorageDisksService
+  > = Layer.effect(
     AgentsCommand,
     Effect.gen(function* made() {
       return AgentsCommand.of(
-        AgentsCommand.make(yield* Util, yield* Config, yield* ApplyCommand, yield* StacksDeployService),
+        AgentsCommand.make(
+          yield* Util,
+          yield* Config,
+          yield* ApplyCommand,
+          yield* StacksDeployService,
+          yield* NetworkApiService,
+          yield* NetworkSetupService,
+          yield* StorageDisksService,
+        ),
       );
     }),
   );

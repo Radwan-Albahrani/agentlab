@@ -1,8 +1,10 @@
 // Ported from cli/tests/test_hostagent.py: the host agent's config, rendering, apply and status.
-import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { Effect } from 'effect';
 import {
   chmodSync,
   chownSync,
+  existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -17,42 +19,72 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { accounts } from '@agentlab/core/accounts';
 import * as config from '#agentctl/src/core/config.ts';
-import { Checks, codeIndexVersion, pins, render } from '#agentctl/src/features/stacks/index.ts';
+import { Failed, OUT, Plan, REPO, type RunOptions, type UtilApi } from '#agentctl/src/core/util.ts';
 import { hostagent } from '#agentctl/src/features/host-agent/index.ts';
-import * as util from '#agentctl/src/core/util.ts';
-import { OUT, Plan, REPO, writeIfChanged } from '#agentctl/src/core/util.ts';
+import { Checks, pins as pinned, render } from '#agentctl/src/features/stacks/index.ts';
 import { BASE, ONE, problems, quiet, resolve, type Sections, tempDir } from '#tests/agentctl/support/helpers.ts';
+import { hostAgentWith, stoppedHost, type FakeHost } from '#tests/agentctl/support/hostagent.ts';
 import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
 
-// its code index's cache in a throwaway folder, never /var/cache; codebase-memory-mcp takes it
+// the files it is made of and its code index's cache in a throwaway folder, never /etc or /var
 let cacheRoot = '';
-beforeEach(() => {
+let paths: hostagent.HostPaths;
+let host: FakeHost;
+let ran: string[][];
+let ha: ReturnType<typeof hostAgentWith>;
+let PIN = '';
+
+// the services over the case's host; `util` replaces parts of the Util (every command is kept in `ran`)
+function make(util: Partial<UtilApi> = {}): ReturnType<typeof hostAgentWith> {
+  const base = utilWith();
+  return hostAgentWith(host, {
+    run: (cmd, opts) => {
+      ran.push(cmd);
+      return base.run(cmd, opts);
+    },
+    ...util,
+  });
+}
+
+beforeEach(async () => {
   cacheRoot = mkdtempSync(join(tmpdir(), 'agentctl-cbm-'));
-  hostagent.host.codexRequirements = `${cacheRoot}/requirements.toml`; // never /etc
-  hostagent.host.codeIndexCache = `${cacheRoot}/codebase-memory-mcp`;
-  spyOn(hostagent.host, 'codeIndexCacheRefused').mockReturnValue('');
+  paths = {
+    unit: `${cacheRoot}/unit`,
+    dropIn: `${cacheRoot}/unit.d/10-agents-pool.conf`,
+    codexRequirements: `${cacheRoot}/requirements.toml`,
+    codeIndexCache: `${cacheRoot}/codebase-memory-mcp`,
+  };
+  host = stoppedHost(paths);
+  ran = [];
+  ha = make();
+  PIN = pinned.codeIndexVersion((await Effect.runPromise(ha.pins.versions())).builds);
 });
 
 afterEach(() => {
-  mock.restore();
-  hostagent.host.unitPath = hostagent.UNIT_PATH;
-  hostagent.host.dropInPath = hostagent.DROP_IN_PATH;
-  hostagent.host.codexRequirements = hostagent.CODEX_REQUIREMENTS;
-  hostagent.host.codeIndexCache = hostagent.CODE_INDEX_CACHE;
   rmSync(cacheRoot, { recursive: true, force: true });
   quiet();
 });
 
+const run = <A, E>(effect: Effect.Effect<A, E>): Promise<A> => Effect.runPromise(effect);
+const failure = <A, E>(effect: Effect.Effect<A, E>): Promise<E> => Effect.runPromise(Effect.flip(effect));
+const plan = (dry: boolean): Plan => new Plan(dry, ha.util);
+const writeIfChanged = (path: string, text: string): boolean => Effect.runSync(ha.util.writeIfChanged(path, text));
+
 const POOLED = `/agentlab.slice/${hostagent.UNIT}`;
 
-const PIN = codeIndexVersion(pins.versions().builds);
 const binOf = (cfg: config.Cluster, version: string) => `${hostagent.codeIndexDir(cfg, version)}/codebase-memory-mcp`;
 
 // codebase-memory-mcp as installed: any file in place runs as the pinned version
 function codeIndexRuns(): void {
-  spyOn(hostagent.host, 'codeIndexVersion').mockImplementation((bin) =>
-    util.exists(bin) ? `codebase-memory-mcp ${PIN}` : null,
-  );
+  host.codeIndexVersion = (bin) => Effect.sync(() => (existsSync(bin) ? `codebase-memory-mcp ${PIN}` : null));
+}
+
+// the host agent running in the pool, or as the case says
+function running(active: boolean, cgroup = active ? POOLED : '', inside = false, stale = false): void {
+  host.active = Effect.succeed(active);
+  host.cgroup = Effect.succeed(cgroup);
+  host.insideUnit = Effect.succeed(inside);
+  host.accountsStale = () => Effect.succeed(stale);
 }
 
 function on(sections: Sections = {}): config.Cluster {
@@ -68,9 +100,12 @@ describe('Config', () => {
 
   test("on, it lives in its own folder and is the first admin's in the hub", () => {
     const cfg = on({ cluster__publish_address: '100.64.0.5' });
-    const ha = cfg.host_agent;
-    expect([ha.home, ha.workspace]).toEqual(['/srv/agentlab/hostagent/home', '/srv/agentlab/hostagent/workspace']);
-    expect(ha.address).toBe('100.64.0.5'); // the published ports' address unless it has its own
+    const hostAgent = cfg.host_agent;
+    expect([hostAgent.home, hostAgent.workspace]).toEqual([
+      '/srv/agentlab/hostagent/home',
+      '/srv/agentlab/hostagent/workspace',
+    ]);
+    expect(hostAgent.address).toBe('100.64.0.5'); // the published ports' address unless it has its own
     expect((JSON.parse(config.toJson(cfg)) as Record<string, unknown>)['host_agent']).toEqual({
       id: 'host',
       owner: 'boss@example.com',
@@ -98,8 +133,14 @@ describe('Config', () => {
   });
 
   test('T3 defaults to auto mode in the project folder, with no projects or context of its own', () => {
-    const ha = on().host_agent;
-    expect([ha.model, ha.runtime_mode, ha.thread_mode, ha.projects, ha.context]).toEqual(['', 'auto', 'local', [], '']);
+    const hostAgent = on().host_agent;
+    expect([
+      hostAgent.model,
+      hostAgent.runtime_mode,
+      hostAgent.thread_mode,
+      hostAgent.projects,
+      hostAgent.context,
+    ]).toEqual(['', 'auto', 'local', [], '']);
     expect(hostagent.t3Defaults(on())).toEqual({ defaultRuntimeMode: 'auto', defaultThreadEnvMode: 'local' });
     const set = on({ host_agent__model: 'claude-opus-5-5', host_agent__thread_mode: 'worktree' });
     expect(hostagent.t3Defaults(set)).toEqual({
@@ -190,12 +231,13 @@ describe('Helpers in T3 child threads', () => {
     expect(managed).toContain('^(Agent|Task|TeamCreate)$'); // the same matcher as the agents'
   });
 
-  test("Codex's requirements are the image's with the hook at the host agent's link, and never replace somebody else's", () => {
-    const text = hostagent.codexRequirements(undefined, '/ha/bin/use-t3-threads') ?? '';
+  test("Codex's requirements are the image's with the hook at the host agent's link, and never replace somebody else's", async () => {
+    const hook = '/ha/bin/use-t3-threads';
+    const text = (await run(ha.settings.codexRequirements(undefined, hook))) ?? '';
     expect(text).toContain('multi_agent = false');
     expect(text).toContain('command = "/ha/bin/use-t3-threads"');
-    expect(hostagent.codexRequirements(text, '/ha/bin/use-t3-threads')).toBe(text);
-    expect(hostagent.codexRequirements('allowed_sandbox_modes = []\n', '/ha/bin/use-t3-threads')).toBeUndefined();
+    expect(await run(ha.settings.codexRequirements(text, hook))).toBe(text);
+    expect(await run(ha.settings.codexRequirements('allowed_sandbox_modes = []\n', hook))).toBeUndefined();
   });
 });
 
@@ -213,15 +255,15 @@ describe('The context file', () => {
 });
 
 describe('The trust rule', () => {
-  test("every folder a rendered container writes counts, read-only mounts don't", () => {
-    const writable = render.writableMounts(on());
+  test("every folder a rendered container writes counts, read-only mounts don't", async () => {
+    const writable = await run(ha.render.writableMounts(on()));
     expect(writable).toContain('/srv/agentlab/agents/sara/workspace');
     expect(writable).not.toContain('/srv/agentlab/agents'); // the hub reads no agent's T3, so it holds no root
     expect(writable).toContain('/srv/agentlab/secrets');
     expect(writable).not.toContain('/srv/agentlab/rendered');
   });
 
-  test('a project or context inside one is left out; a folder that only holds one is fine', () => {
+  test('a project or context inside one is left out; a folder that only holds one is fine', async () => {
     const cfg = on({
       host_agent__projects: [
         { name: 'Pool', path: '/srv/agentlab/agents/sara/workspace' },
@@ -229,12 +271,12 @@ describe('The trust rule', () => {
       ],
       host_agent__context: '/srv/agentlab/companions/ctx.md',
     });
-    const writable = [...render.writableMounts(cfg), '/data/coolify'];
-    expect(hostagent.unsafePaths(cfg, writable)).toEqual([
+    const writable = [...(await run(ha.render.writableMounts(cfg))), '/data/coolify'];
+    expect(await run(ha.state.unsafePaths(cfg, writable))).toEqual([
       ['/srv/agentlab/agents/sara/workspace', '/srv/agentlab/agents/sara/workspace'],
       ['/srv/agentlab/companions/ctx.md', '/srv/agentlab/companions'],
     ]);
-    expect(hostagent.insideWritable('/data/coolify-old', ['/data/coolify'])).toBe('');
+    expect(hostagent.insideWritable('/data/coolify-old', ['/data/coolify'], (path) => path)).toBe('');
   });
 });
 
@@ -252,24 +294,19 @@ describe('Setup', () => {
   function mocks(projects: hostagent.LiveProject[] = []): { added: string[] } {
     quiet();
     const added: string[] = [];
-    spyOn(hostagent.host, 'active').mockReturnValue(false);
-    spyOn(hostagent.host, 'cgroup').mockReturnValue('');
-    spyOn(hostagent.host, 'insideUnit').mockReturnValue(false);
-    spyOn(hostagent.host, 'accountsStale').mockReturnValue(false);
-    spyOn(hostagent.host, 'dockerMounts').mockReturnValue([]);
-    spyOn(hostagent.host, 'projects').mockImplementation(() => [
-      ...projects,
-      ...added.map((path) => ({ path, deleted: false })),
-    ]);
-    spyOn(hostagent.host, 'addProject').mockImplementation((_cfg, p) => {
-      added.push(p.path);
-      return Promise.resolve();
-    });
-    spyOn(hostagent.host, 'installCodeIndex').mockImplementation((_cfg, dir) => {
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(`${dir}/codebase-memory-mcp`, '');
-      return '';
-    });
+    running(false);
+    host.dockerMounts = Effect.succeed([]);
+    host.projects = () => Effect.sync(() => [...projects, ...added.map((path) => ({ path, deleted: false }))]);
+    host.addProject = (_cfg, p) =>
+      Effect.sync(() => {
+        added.push(p.path);
+      });
+    host.installCodeIndex = (_cfg, dir) =>
+      Effect.sync(() => {
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(`${dir}/codebase-memory-mcp`, '');
+        return '';
+      });
     codeIndexRuns();
     return { added };
   }
@@ -278,20 +315,19 @@ describe('Setup', () => {
     const [d, done] = tempDir();
     try {
       const cfg = fresh(d);
-      hostagent.host.unitPath = `${d}/unit`;
+      paths.unit = `${d}/unit`;
       mocks();
       const bin = binOf(cfg, PIN);
       mkdirSync(dirname(bin), { recursive: true });
       writeFileSync(bin, '');
       let installed = false;
-      spyOn(hostagent.host, 'installCodeIndex').mockImplementation(() => {
-        installed = true;
-        return '';
-      });
-      spyOn(hostagent.host, 'codeIndexVersion').mockImplementation(() =>
-        installed ? `codebase-memory-mcp ${PIN}` : null,
-      );
-      await hostagent.ensure(cfg, new Plan(false), false);
+      host.installCodeIndex = () =>
+        Effect.sync(() => {
+          installed = true;
+          return '';
+        });
+      host.codeIndexVersion = () => Effect.sync(() => (installed ? `codebase-memory-mcp ${PIN}` : null));
+      await run(ha.ensure.ensure(cfg, plan(false), false));
       expect(OUT.changes.map((c) => c.change)).toContain(
         `install codebase-memory-mcp ${PIN} for the host agent's code index again (it did not run as that version)`,
       );
@@ -299,10 +335,8 @@ describe('Setup', () => {
       // a wrong version is installed again too
       quiet();
       installed = false;
-      spyOn(hostagent.host, 'codeIndexVersion').mockImplementation(() =>
-        installed ? PIN : 'codebase-memory-mcp 0.1.0',
-      );
-      await hostagent.ensure(cfg, new Plan(false), false);
+      host.codeIndexVersion = () => Effect.sync(() => (installed ? PIN : 'codebase-memory-mcp 0.1.0'));
+      await run(ha.ensure.ensure(cfg, plan(false), false));
       expect(installed).toBe(true);
     } finally {
       done();
@@ -313,10 +347,10 @@ describe('Setup', () => {
     const [d, done] = tempDir();
     try {
       const cfg = fresh(d);
-      hostagent.host.unitPath = `${d}/unit`;
+      paths.unit = `${d}/unit`;
       mocks();
-      spyOn(hostagent.host, 'codeIndexVersion').mockReturnValue('codebase-memory-mcp 0.1.0');
-      await hostagent.ensure(cfg, new Plan(false), false);
+      host.codeIndexVersion = () => Effect.succeed('codebase-memory-mcp 0.1.0');
+      await run(ha.ensure.ensure(cfg, plan(false), false));
       expect(OUT.warnings.some((w) => w.includes('installed but does not run as that version'))).toBe(true);
       expect(() => lstatSync(hostagent.codeIndexLink(cfg))).toThrow();
     } finally {
@@ -329,19 +363,19 @@ describe('Setup', () => {
     const [d, done] = tempDir();
     try {
       const cfg = fresh(d);
-      hostagent.host.unitPath = `${d}/unit`;
+      paths.unit = `${d}/unit`;
       mocks();
-      const cache = hostagent.host.codeIndexCache;
-      expect(hostagent.environment(cfg)['CBM_CACHE_DIR']).toBe(cache);
-      expect(hostagent.supervisord(cfg)).toContain(`CBM_CACHE_DIR="${cache}"`);
-      await hostagent.ensure(cfg, new Plan(false), false);
+      const cache = paths.codeIndexCache;
+      expect((await run(ha.environment.environment(cfg)))['CBM_CACHE_DIR']).toBe(cache);
+      expect(await run(ha.environment.supervisord(cfg))).toContain(`CBM_CACHE_DIR="${cache}"`);
+      await run(ha.ensure.ensure(cfg, plan(false), false));
       expect(statSync(cache).mode & 0o777).toBe(0o700);
       expect(OUT.warnings.filter((w) => w.includes('refuses'))).toEqual([]);
       // one it refuses is a warning naming why
       quiet();
       chmodSync(cache, 0o755);
-      spyOn(hostagent.host, 'codeIndexCacheRefused').mockReturnValue(`codebase-memory-mcp refuses its cache ${cache}`);
-      await hostagent.ensure(cfg, new Plan(false), false);
+      host.codeIndexCacheRefused = () => Effect.succeed(`codebase-memory-mcp refuses its cache ${cache}`);
+      await run(ha.ensure.ensure(cfg, plan(false), false));
       expect(statSync(cache).mode & 0o777).toBe(0o700);
       expect(OUT.warnings).toContain(
         `the host agent's code index waits: codebase-memory-mcp refuses its cache ${cache}`,
@@ -351,23 +385,25 @@ describe('Setup', () => {
     }
   });
 
-  test('a cache under a folder another person owns is refused, and the message names that folder', () => {
+  test('a cache under a folder another person owns is refused, and the message names that folder', async () => {
     const [d, done] = tempDir();
     try {
       mkdirSync(`${d}/theirs/home`, { recursive: true });
       // as root the test hands a folder to someone else; otherwise the folders it makes are already someone else's
-      const [theirs, uid] = util.isRoot() ? [`${d}/theirs`, 1000] : [`${d}/theirs/home`, process.getuid?.() ?? -1];
-      if (util.isRoot()) chownSync(theirs, uid, uid);
+      const root = process.getuid?.() === 0;
+      const [theirs, uid] = root ? [`${d}/theirs`, 1000] : [`${d}/theirs/home`, process.getuid?.() ?? -1];
+      if (root) chownSync(theirs, uid, uid);
       const cache = `${d}/theirs/home/.cache/codebase-memory-mcp`;
-      expect(hostagent.foreignOwner(cache)).toEqual({ path: theirs, uid });
-      expect(hostagent.foreignOwner(cache, uid)).toBeNull();
+      const foreign = await run(ha.probe.foreignOwner(cache));
+      expect(foreign).toEqual({ path: theirs, uid });
+      expect(await run(ha.probe.foreignOwner(cache, uid))).toBeNull();
       expect(
-        hostagent.codeIndexCacheProblem(cache, 'codebase-memory-mcp: could not load saved runtime settings\n'),
+        hostagent.codeIndexCacheProblem(cache, 'codebase-memory-mcp: could not load saved runtime settings\n', foreign),
       ).toBe(
         `codebase-memory-mcp refuses its cache ${cache} (codebase-memory-mcp: could not load saved runtime settings): ` +
           `${theirs} is owned by uid ${uid}, and it takes only folders root owns`,
       );
-      expect(hostagent.foreignOwner('/var/cache/agentlab/host-agent/codebase-memory-mcp')).toBeNull();
+      expect(await run(ha.probe.foreignOwner('/var/cache/agentlab/host-agent/codebase-memory-mcp'))).toBeNull();
     } finally {
       done();
     }
@@ -377,11 +413,11 @@ describe('Setup', () => {
     const [d, done] = tempDir();
     try {
       const cfg = fresh(d);
-      hostagent.host.unitPath = `${d}/unit`;
+      paths.unit = `${d}/unit`;
       mocks();
       const bin = binOf(cfg, PIN);
       const link = hostagent.codeIndexLink(cfg);
-      expect(hostagent.environment(cfg)['AGENT_CODEBASE_MEMORY']).toBe(link);
+      expect((await run(ha.environment.environment(cfg)))['AGENT_CODEBASE_MEMORY']).toBe(link);
       // an older version linked, and one older still
       for (const old of ['0.1.0', '0.2.0']) {
         mkdirSync(hostagent.codeIndexDir(cfg, old), { recursive: true });
@@ -389,12 +425,12 @@ describe('Setup', () => {
       }
       mkdirSync(dirname(link), { recursive: true });
       symlinkSync(binOf(cfg, '0.2.0'), link);
-      await hostagent.ensure(cfg, new Plan(false), false);
+      await run(ha.ensure.ensure(cfg, plan(false), false));
       expect(readlinkSync(link)).toBe(bin);
-      expect(util.exists(hostagent.codeIndexDir(cfg, '0.2.0'))).toBe(true); // chats still running its server
-      expect(util.exists(hostagent.codeIndexDir(cfg, '0.1.0'))).toBe(false);
+      expect(existsSync(hostagent.codeIndexDir(cfg, '0.2.0'))).toBe(true); // chats still running its server
+      expect(existsSync(hostagent.codeIndexDir(cfg, '0.1.0'))).toBe(false);
       quiet();
-      await hostagent.ensure(cfg, new Plan(false), false);
+      await run(ha.ensure.ensure(cfg, plan(false), false));
       expect(OUT.changes.filter((c) => c.change.includes('codebase-memory-mcp'))).toEqual([]); // installed once
     } finally {
       done();
@@ -405,16 +441,16 @@ describe('Setup', () => {
     const [d, done] = tempDir();
     try {
       const cfg = fresh(d);
-      hostagent.host.unitPath = `${d}/unit`;
+      paths.unit = `${d}/unit`;
       mocks();
       const [oldLink, oldDir] = hostagent.oldCodeIndex(cfg);
       mkdirSync(`${oldDir}/0.62.0/bin`, { recursive: true });
       writeFileSync(`${oldDir}/0.62.0/bin/repowise`, '');
       mkdirSync(dirname(oldLink ?? ''), { recursive: true });
       symlinkSync(`${oldDir}/0.62.0/bin/repowise`, oldLink ?? '');
-      await hostagent.ensure(cfg, new Plan(false), false);
+      await run(ha.ensure.ensure(cfg, plan(false), false));
       expect(OUT.changes.map((c) => c.change)).toContain('remove repowise, the code index before');
-      expect(util.exists(oldDir ?? '')).toBe(false);
+      expect(existsSync(oldDir ?? '')).toBe(false);
       expect(() => lstatSync(oldLink ?? '')).toThrow();
       expect(readlinkSync(hostagent.codeIndexLink(cfg))).toBe(binOf(cfg, PIN));
     } finally {
@@ -426,10 +462,10 @@ describe('Setup', () => {
     const [d, done] = tempDir();
     try {
       const cfg = fresh(d);
-      hostagent.host.unitPath = `${d}/unit`;
+      paths.unit = `${d}/unit`;
       mocks();
-      spyOn(hostagent.host, 'installCodeIndex').mockReturnValue('exit 1: no network');
-      await hostagent.ensure(cfg, new Plan(false), false);
+      host.installCodeIndex = () => Effect.succeed('exit 1: no network');
+      await run(ha.ensure.ensure(cfg, plan(false), false));
       expect(OUT.warnings.some((w) => w.includes('code index waits') && w.includes('no network'))).toBe(true);
       expect(() => lstatSync(hostagent.codeIndexLink(cfg))).toThrow();
     } finally {
@@ -442,7 +478,7 @@ describe('Setup', () => {
     try {
       const project = `${d}/repo`;
       mkdirSync(`${project}/.git`, { recursive: true });
-      if (util.isRoot()) chownSync(project, 65534, 65534); // a repository root doesn't own
+      if (process.getuid?.() === 0) chownSync(project, 65534, 65534); // a repository root doesn't own
       writeFileSync(`${d}/ctx.md`, 'who you work for\n');
       const cfg = on({
         cluster__data: '/srv/agentlab',
@@ -452,28 +488,27 @@ describe('Setup', () => {
       });
       const root = `${d}/throwaway`;
       const { added } = mocks();
-      const runs = spyOn(util, 'run');
-      const ha = cfg.host_agent;
+      const hostAgent = cfg.host_agent;
       for (const rel of Object.values(hostagent.TOOLS)) {
         // its tools in place where --root puts its home, so no installer runs
-        mkdirSync(dirname(`${root}${ha.home}/${rel}`), { recursive: true });
-        writeFileSync(`${root}${ha.home}/${rel}`, '');
+        mkdirSync(dirname(`${root}${hostAgent.home}/${rel}`), { recursive: true });
+        writeFileSync(`${root}${hostAgent.home}/${rel}`, '');
       }
       const dropIn = `${root}${hostagent.DROP_IN_PATH}`;
       mkdirSync(dirname(dropIn), { recursive: true });
       writeFileSync(dropIn, '[Service]\nSlice=agentlab.slice\n');
       writeFileSync(`${dirname(dropIn)}/20-mine.conf`, '[Service]\nNice=1\n');
-      const got = await hostagent.setup(cfg, { dry: false, root });
-      expect(util.exists(dropIn)).toBe(false); // that one file only
-      expect(util.exists(`${dirname(dropIn)}/20-mine.conf`)).toBe(true);
-      expect(hostagent.host.dropInPath).toBe(hostagent.DROP_IN_PATH);
+      const got = await run(ha.ensure.setup(cfg, { dry: false, root }));
+      expect(existsSync(dropIn)).toBe(false); // that one file only
+      expect(existsSync(`${dirname(dropIn)}/20-mine.conf`)).toBe(true);
+      expect(paths.dropIn).toBe(`${cacheRoot}/unit.d/10-agents-pool.conf`); // the real paths are left as they were
       expect(got.changes).toBeGreaterThan(0);
       expect(added).toEqual([project]);
-      expect(runs.mock.calls.some(([cmd]) => cmd[0] === 'systemctl' || cmd[0] === 'systemd-run')).toBe(false);
-      const home = `${root}${ha.home}`;
+      expect(ran.some((cmd) => cmd[0] === 'systemctl' || cmd[0] === 'systemd-run')).toBe(false);
+      const home = `${root}${hostAgent.home}`;
       const folder = dirname(home);
       expect(readFileSync(`${root}${hostagent.UNIT_PATH}`, 'utf8')).toBe(
-        hostagent.unit({ ...cfg, host_agent: { ...ha, home, workspace: `${root}${ha.workspace}` } }),
+        hostagent.unit({ ...cfg, host_agent: { ...hostAgent, home, workspace: `${root}${hostAgent.workspace}` } }),
       );
       expect(JSON.parse(readFileSync(`${home}/${hostagent.T3_SETTINGS}`, 'utf8'))).toEqual({
         defaultModelSelection: { instanceId: 'claudeAgent', model: 'claude-opus-5-5' },
@@ -482,10 +517,12 @@ describe('Setup', () => {
       });
       expect(readFileSync(`${home}/${hostagent.CLAUDE_MD}`, 'utf8')).toBe(`@${d}/ctx.md\n`);
       expect(readFileSync(`${home}/${hostagent.AGENTS_MD}`, 'utf8')).toContain(`${d}/ctx.md`);
-      const [, safe] = util.run(['git', 'config', '--file', `${home}/.gitconfig`, '--get-all', 'safe.directory']);
+      const safe = Bun.spawnSync(['git', 'config', '--file', `${home}/.gitconfig`, '--get-all', 'safe.directory'])
+        .stdout.toString()
+        .trim();
       expect(safe).toBe(project);
       const mode = (p: string): number => statSync(p).mode & 0o777;
-      for (const f of [home, `${folder}/run`, `${folder}/bin`, `${folder}/queue`, `${root}${ha.workspace}`]) {
+      for (const f of [home, `${folder}/run`, `${folder}/bin`, `${folder}/queue`, `${root}${hostAgent.workspace}`]) {
         expect(mode(f)).toBe(0o700);
       }
       expect(readFileSync(`${folder}/bin/docker`, 'utf8')).toBe(hostagent.dockerShim());
@@ -499,9 +536,9 @@ describe('Setup', () => {
       ]) {
         expect(mode(f)).toBe(0o600);
       }
-      expect(hostagent.host.unitPath).toBe(hostagent.UNIT_PATH); // put back
+      expect(paths.unit).toBe(`${cacheRoot}/unit`); // put back
       quiet();
-      expect((await hostagent.setup(cfg, { dry: false, root })).changes).toBe(0); // idempotent
+      expect((await run(ha.ensure.setup(cfg, { dry: false, root }))).changes).toBe(0); // idempotent
     } finally {
       done();
     }
@@ -512,10 +549,10 @@ describe('Setup', () => {
     try {
       const cfg = fresh(d);
       mocks();
-      hostagent.host.unitPath = `${d}/unit`;
-      hostagent.host.dropInPath = `${d}/10-agents-pool.conf`;
-      writeFileSync(hostagent.host.dropInPath, '[Service]\nSlice=agentlab.slice\n');
-      await hostagent.ensure(cfg, new Plan(true));
+      paths.unit = `${d}/unit`;
+      paths.dropIn = `${d}/10-agents-pool.conf`;
+      writeFileSync(paths.dropIn, '[Service]\nSlice=agentlab.slice\n');
+      await run(ha.ensure.ensure(cfg, plan(true)));
       const said = OUT.messages.join('\n');
       expect(said).toContain(`would set the host agent's T3 defaultModelSelection`);
       expect(said).toContain('+  "defaultRuntimeMode": "auto",');
@@ -523,10 +560,10 @@ describe('Setup', () => {
       expect(said).toContain('+Slice=agentlab.slice\n+CPUWeight=50');
       expect(said).toContain(`+  run|create) cmd=$1; shift; exec /usr/bin/docker "$cmd" ${hostagent.SHIM_CAP} "$@" ;;`);
       expect(said).toContain(`would remove ${d}/10-agents-pool.conf (the unit sets the slice itself now)`);
-      expect(util.exists(hostagent.host.dropInPath)).toBe(true);
-      expect(util.exists(hostagent.dockerShimPath(cfg))).toBe(false);
-      expect(util.exists(`${d}/unit`)).toBe(false);
-      expect(util.exists(`${cfg.host_agent.home}/${hostagent.T3_SETTINGS}`)).toBe(false);
+      expect(existsSync(paths.dropIn)).toBe(true);
+      expect(existsSync(hostagent.dockerShimPath(cfg))).toBe(false);
+      expect(existsSync(`${d}/unit`)).toBe(false);
+      expect(existsSync(`${cfg.host_agent.home}/${hostagent.T3_SETTINGS}`)).toBe(false);
     } finally {
       done();
     }
@@ -537,14 +574,13 @@ describe('Setup', () => {
     try {
       mkdirSync(`${d}/lab`);
       const cfg = fresh(d, { host_agent__projects: [{ name: 'Lab', path: `${d}/lab` }] });
-      hostagent.host.unitPath = `${d}/unit`;
+      paths.unit = `${d}/unit`;
       mocks();
-      await hostagent.ensure(cfg, new Plan(false), false);
+      await run(ha.ensure.ensure(cfg, plan(false), false));
       const settings = `${cfg.host_agent.home}/${hostagent.T3_SETTINGS}`;
       writeFileSync(settings, JSON.stringify({ defaultThreadEnvMode: 'worktree', defaultRuntimeMode: 'full-access' }));
-      mock.restore();
       mocks([{ path: `${d}/lab`, deleted: true }]);
-      await hostagent.ensure(cfg, new Plan(false), false);
+      await run(ha.ensure.ensure(cfg, plan(false), false));
       const after = JSON.parse(readFileSync(settings, 'utf8')) as Record<string, unknown>;
       expect(after['defaultThreadEnvMode']).toBe('worktree');
       expect(after['defaultRuntimeMode']).toBe('auto');
@@ -564,11 +600,11 @@ describe('Setup', () => {
         host_agent__projects: [{ name: 'Sara', path: `${d}/agents/sara/workspace` }],
         host_agent__context: `${d}/companions/ctx.md`,
       });
-      hostagent.host.unitPath = `${d}/unit`;
+      paths.unit = `${d}/unit`;
       const { added } = mocks();
-      await hostagent.ensure(cfg, new Plan(false), false);
+      await run(ha.ensure.ensure(cfg, plan(false), false));
       expect(added).toEqual([]);
-      expect(util.exists(`${cfg.host_agent.home}/${hostagent.CLAUDE_MD}`)).toBe(false);
+      expect(existsSync(`${cfg.host_agent.home}/${hostagent.CLAUDE_MD}`)).toBe(false);
       expect(OUT.warnings.filter((w) => w.includes('a container can write it'))).toHaveLength(2);
     } finally {
       done();
@@ -576,13 +612,8 @@ describe('Setup', () => {
   });
 
   test('setup needs the host agent on', async () => {
-    let error: unknown;
-    try {
-      await hostagent.setup(resolve(ONE), { dry: true, root: '' });
-    } catch (caught) {
-      error = caught;
-    }
-    expect(String(error)).toContain('the host agent is off');
+    const error = await failure(ha.ensure.setup(resolve(ONE), { dry: true, root: '' }));
+    expect(error.message).toContain('the host agent is off');
   });
 });
 
@@ -603,9 +634,9 @@ describe('Rendering', () => {
     );
   });
 
-  test("it runs the image's processes from its own folders only", () => {
+  test("it runs the image's processes from its own folders only", async () => {
     const cfg = on({ cluster__publish_address: '100.64.0.5' });
-    const conf = hostagent.supervisord(cfg);
+    const conf = await run(ha.environment.supervisord(cfg));
     expect(conf).toContain('command=/srv/agentlab/hostagent/home/.local/bin/t3 serve --host 100.64.0.5 --port 7181');
     expect(conf).toContain('/apps/backend/src/entry/accounts.ts');
     expect(conf).toContain('command=/srv/agentlab/hostagent/bin/agent-teamclaude server --headless');
@@ -643,7 +674,10 @@ describe('Rendering', () => {
       chmodSync(`${d}/real`, 0o755);
       writeFileSync(`${d}/docker`, hostagent.dockerShim().replaceAll(hostagent.DOCKER, `${d}/real`));
       chmodSync(`${d}/docker`, 0o755);
-      const docker = (...args: string[]): string => util.run([`${d}/docker`, ...args])[1];
+      const docker = (...args: string[]): string =>
+        Bun.spawnSync([`${d}/docker`, ...args])
+          .stdout.toString()
+          .trim();
       expect(docker('run', '--rm', 'alpine', 'true')).toBe(`run ${hostagent.SHIM_CAP} --rm alpine true`);
       expect(docker('create', 'alpine')).toBe(`create ${hostagent.SHIM_CAP} alpine`);
       expect(docker('container', 'run', '-d', 'x')).toBe(`container run ${hostagent.SHIM_CAP} -d x`);
@@ -657,7 +691,8 @@ describe('Rendering', () => {
 });
 
 describe('Apply', () => {
-  async function plan(
+  // what a dry apply would change, the host agent as the case says (running, inside its own unit, an Accounts behind)
+  async function changesOf(
     cfg: config.Cluster,
     unitPath: string,
     active = false,
@@ -666,23 +701,18 @@ describe('Apply', () => {
     stale = false,
   ): Promise<string[]> {
     quiet();
-    hostagent.host.unitPath = unitPath;
-    hostagent.host.dropInPath = `${unitPath}.d/10-agents-pool.conf`;
-    spyOn(hostagent.host, 'active').mockReturnValue(active);
-    spyOn(hostagent.host, 'cgroup').mockReturnValue(cgroup);
-    spyOn(hostagent.host, 'insideUnit').mockReturnValue(inside);
-    spyOn(hostagent.host, 'accountsStale').mockReturnValue(stale);
-    spyOn(hostagent.host, 'dockerMounts').mockReturnValue([]);
-    spyOn(hostagent.host, 'projects').mockReturnValue([]);
+    paths.unit = unitPath;
+    paths.dropIn = `${unitPath}.d/10-agents-pool.conf`;
+    running(active, cgroup, inside, stale);
     codeIndexRuns();
-    await hostagent.ensure(cfg, new Plan(true));
+    await run(ha.ensure.ensure(cfg, plan(true)));
     return OUT.changes.map((c) => c.change);
   }
 
   test("run from the host agent's own terminal, it restarts the host agent only after agentctl exits", async () => {
     const [d, done] = tempDir();
     try {
-      const changes = await plan(on({ cluster__data: d }), `${d}/unit`, true, true);
+      const changes = await changesOf(on({ cluster__data: d }), `${d}/unit`, true, true);
       expect(changes.at(-1)).toEndWith('once this agentctl exits');
       expect(OUT.changes.at(-1)?.command).toEqual(hostagent.restartAfterExit(process.pid));
       expect(hostagent.restartAfterExit(42)).toContain('Slice=agentlab.slice');
@@ -691,7 +721,13 @@ describe('Apply', () => {
         `while kill -0 42 2>/dev/null; do sleep 1; done; exec systemctl restart ${hostagent.UNIT}`,
       );
       // outside the pool, the same hand-off stops and starts it once agentctl is gone
-      const moving = await plan(on({ cluster__data: d }), `${d}/unit`, true, true, `/system.slice/${hostagent.UNIT}`);
+      const moving = await changesOf(
+        on({ cluster__data: d }),
+        `${d}/unit`,
+        true,
+        true,
+        `/system.slice/${hostagent.UNIT}`,
+      );
       expect(moving.at(-1)).toBe(
         `move the host agent (T3 on ${on().host_agent.address}:7181) into agentlab.slice: stop it, then start it ` +
           'once this agentctl exits',
@@ -709,7 +745,7 @@ describe('Apply', () => {
   test('on, it installs, writes and starts', async () => {
     const [d, done] = tempDir();
     try {
-      const changes = await plan(on({ cluster__data: d }), `${d}/unit`);
+      const changes = await changesOf(on({ cluster__data: d }), `${d}/unit`);
       expect(changes).toContain(`create ${d}/hostagent/home`);
       expect(changes.some((c) => c.startsWith("install the host agent's claude"))).toBe(true);
       expect(changes).toContain("set the host agent's Claude Code to auto mode");
@@ -721,32 +757,32 @@ describe('Apply', () => {
   });
 
   // A host agent under `d` that needs nothing from apply: everything in place, its unit at `${d}/unit`.
-  function settledHost(d: string): config.Cluster {
+  async function settledHost(d: string): Promise<config.Cluster> {
     const cfg = on({ cluster__data: d });
-    const ha = cfg.host_agent;
+    const hostAgent = cfg.host_agent;
     for (const rel of [...Object.values(hostagent.TOOLS), '.claude/settings.json']) {
-      mkdirSync(dirname(`${ha.home}/${rel}`), { recursive: true });
-      writeFileSync(`${ha.home}/${rel}`, '');
+      mkdirSync(dirname(`${hostAgent.home}/${rel}`), { recursive: true });
+      writeFileSync(`${hostAgent.home}/${rel}`, '');
     }
-    for (const f of [ha.workspace, `${d}/hostagent/run`, `${d}/hostagent/bin`, hostagent.queueDir(cfg)]) {
+    for (const f of [hostAgent.workspace, `${d}/hostagent/run`, `${d}/hostagent/bin`, hostagent.queueDir(cfg)]) {
       mkdirSync(f, { recursive: true });
     }
-    mkdirSync(hostagent.host.codeIndexCache, { mode: 0o700 });
+    mkdirSync(paths.codeIndexCache, { mode: 0o700 });
     for (const name of hostagent.WRAPPERS) symlinkSync(join(REPO, 'image', name), `${d}/hostagent/bin/${name}`);
     const program = binOf(cfg, PIN);
     mkdirSync(dirname(program), { recursive: true });
     writeFileSync(program, '');
     symlinkSync(program, hostagent.codeIndexLink(cfg));
-    chmodSync(ha.home, 0o700);
-    writeIfChanged(hostagent.supervisorConf(cfg), hostagent.supervisord(cfg));
+    chmodSync(hostAgent.home, 0o700);
+    writeIfChanged(hostagent.supervisorConf(cfg), await run(ha.environment.supervisord(cfg)));
     writeIfChanged(`${d}/unit`, hostagent.unit(cfg));
     writeIfChanged(
-      hostagent.host.codexRequirements,
-      hostagent.codexRequirements(undefined, `${d}/hostagent/bin/use-t3-threads`) ?? '',
+      paths.codexRequirements,
+      (await run(ha.settings.codexRequirements(undefined, `${d}/hostagent/bin/use-t3-threads`))) ?? '',
     );
     const applied = { t3: hostagent.t3Defaults(cfg), projects: [] };
     writeIfChanged(hostagent.appliedPath(cfg), `${JSON.stringify(applied, null, 2)}\n`);
-    writeIfChanged(`${ha.home}/${hostagent.T3_SETTINGS}`, JSON.stringify(hostagent.t3Defaults(cfg)));
+    writeIfChanged(`${hostAgent.home}/${hostagent.T3_SETTINGS}`, JSON.stringify(hostagent.t3Defaults(cfg)));
     writeIfChanged(hostagent.dockerShimPath(cfg), hostagent.dockerShim());
     chmodSync(hostagent.dockerShimPath(cfg), 0o755);
     return cfg;
@@ -755,44 +791,49 @@ describe('Apply', () => {
   test('settle looks at the host agent once, then leaves it alone while nothing it is made of changed', async () => {
     const [d, done] = tempDir();
     try {
-      const cfg = settledHost(d);
+      const cfg = await settledHost(d);
       quiet();
-      hostagent.host.unitPath = `${d}/unit`;
-      hostagent.host.dropInPath = `${d}/unit.d/10-agents-pool.conf`;
-      spyOn(hostagent.host, 'active').mockReturnValue(true);
-      spyOn(hostagent.host, 'cgroup').mockReturnValue(POOLED);
-      spyOn(hostagent.host, 'insideUnit').mockReturnValue(false);
-      const stale = spyOn(hostagent.host, 'accountsStale').mockReturnValue(false);
-      spyOn(hostagent.host, 'dockerMounts').mockReturnValue([]);
-      const looked = spyOn(hostagent.host, 'projects').mockReturnValue([]);
+      paths.unit = `${d}/unit`;
+      paths.dropIn = `${d}/unit.d/10-agents-pool.conf`;
+      running(true);
+      let stale = false;
+      host.accountsStale = () => Effect.sync(() => stale);
+      let looked = 0;
+      host.projects = () =>
+        Effect.sync(() => {
+          looked++;
+          return [];
+        });
       codeIndexRuns();
-      await hostagent.settle(cfg, new Plan(false), false);
-      expect(looked).toHaveBeenCalledTimes(1);
-      await hostagent.settle(cfg, new Plan(false), false);
-      expect(looked).toHaveBeenCalledTimes(1); // not asked again
+      await run(ha.ensure.settle(cfg, plan(false), false));
+      expect(looked).toBe(1);
+      await run(ha.ensure.settle(cfg, plan(false), false));
+      expect(looked).toBe(1); // not asked again
       expect(OUT.changes).toEqual([]);
       // a file it keeps changed (here by a person): looked at again
       writeFileSync(`${cfg.host_agent.home}/.claude/settings.json`, '{"model":"x"}');
-      await hostagent.settle(cfg, new Plan(false), false);
-      expect(looked).toHaveBeenCalledTimes(2);
-      await hostagent.settle(cfg, new Plan(false), false);
-      expect(looked).toHaveBeenCalledTimes(2);
+      await run(ha.ensure.settle(cfg, plan(false), false));
+      expect(looked).toBe(2);
+      await run(ha.ensure.settle(cfg, plan(false), false));
+      expect(looked).toBe(2);
       // a dry run always looks, and so does one that is not running, whatever was recorded
-      await hostagent.settle(cfg, new Plan(true), false);
-      expect(looked).toHaveBeenCalledTimes(3);
-      const active = spyOn(hostagent.host, 'active').mockReturnValue(false);
-      await hostagent.settle(cfg, new Plan(true), false);
-      expect(looked).toHaveBeenCalledTimes(4);
-      active.mockReturnValue(true);
+      await run(ha.ensure.settle(cfg, plan(true), false));
+      expect(looked).toBe(3);
+      host.active = Effect.succeed(false);
+      await run(ha.ensure.settle(cfg, plan(true), false));
+      expect(looked).toBe(4);
+      host.active = Effect.succeed(true);
       // a release since Accounts started: only Accounts restarts, with nothing else looked at
-      stale.mockReturnValue(true);
-      const ran: string[][] = [];
-      await hostagent.settle(cfg, new Plan(false, utilWith({ run: fakeRun(() => undefined, ran) })), false);
-      expect(looked).toHaveBeenCalledTimes(4);
-      expect(ran).toContainEqual(['supervisorctl', '-c', hostagent.supervisorConf(cfg), 'restart', 'accounts']);
+      stale = true;
+      const asked: string[][] = [];
+      await run(ha.ensure.settle(cfg, new Plan(false, utilWith({ run: fakeRun(() => undefined, asked) })), false));
+      expect(looked).toBe(4);
+      expect(asked).toContainEqual(['supervisorctl', '-c', hostagent.supervisorConf(cfg), 'restart', 'accounts']);
       // a configured project or setting moves the key
-      const key = hostagent.settledKey(cfg);
-      expect(hostagent.settledKey(on({ cluster__data: d, host_agent__model: 'claude-opus-5-5' }))).not.toBe(key);
+      const key = await run(ha.ensure.settledKey(cfg));
+      expect(await run(ha.ensure.settledKey(on({ cluster__data: d, host_agent__model: 'claude-opus-5-5' })))).not.toBe(
+        key,
+      );
     } finally {
       done();
     }
@@ -801,20 +842,21 @@ describe('Apply', () => {
   test('settle records nothing after a warning', async () => {
     const [d, done] = tempDir();
     try {
-      const cfg = settledHost(d);
+      const cfg = await settledHost(d);
       cfg.host_agent.context = `${d}/missing-context.md`; // warned about every apply
       quiet();
-      hostagent.host.unitPath = `${d}/unit`;
-      spyOn(hostagent.host, 'active').mockReturnValue(true);
-      spyOn(hostagent.host, 'cgroup').mockReturnValue(POOLED);
-      spyOn(hostagent.host, 'insideUnit').mockReturnValue(false);
-      spyOn(hostagent.host, 'accountsStale').mockReturnValue(false);
-      spyOn(hostagent.host, 'dockerMounts').mockReturnValue([]);
-      const looked = spyOn(hostagent.host, 'projects').mockReturnValue([]);
+      paths.unit = `${d}/unit`;
+      running(true);
+      let looked = 0;
+      host.projects = () =>
+        Effect.sync(() => {
+          looked++;
+          return [];
+        });
       codeIndexRuns();
-      await hostagent.settle(cfg, new Plan(false), false);
-      await hostagent.settle(cfg, new Plan(false), false);
-      expect(looked).toHaveBeenCalledTimes(2); // the warning is said again, not recorded as settled
+      await run(ha.ensure.settle(cfg, plan(false), false));
+      await run(ha.ensure.settle(cfg, plan(false), false));
+      expect(looked).toBe(2); // the warning is said again, not recorded as settled
     } finally {
       done();
     }
@@ -823,11 +865,11 @@ describe('Apply', () => {
   test('settled does nothing, and off removes only the unit', async () => {
     const [d, done] = tempDir();
     try {
-      const cfg = settledHost(d);
-      const ha = cfg.host_agent;
-      expect(await plan(cfg, `${d}/unit`, true)).toEqual([]);
+      const cfg = await settledHost(d);
+      const hostAgent = cfg.host_agent;
+      expect(await changesOf(cfg, `${d}/unit`, true)).toEqual([]);
       // a new release since Accounts started: only Accounts restarts, T3 keeps running
-      expect(await plan(cfg, `${d}/unit`, true, false, POOLED, true)).toEqual([
+      expect(await changesOf(cfg, `${d}/unit`, true, false, POOLED, true)).toEqual([
         'restart the host agent’s Accounts on the new release',
       ]);
       expect(OUT.changes.at(-1)?.command).toEqual([
@@ -840,13 +882,13 @@ describe('Apply', () => {
       // moved into the pool by hand: only the hand-made drop-in goes, no restart
       mkdirSync(`${d}/unit.d`);
       writeFileSync(`${d}/unit.d/10-agents-pool.conf`, '[Service]\nSlice=agentlab.slice\n');
-      expect(await plan(cfg, `${d}/unit`, true)).toEqual([
+      expect(await changesOf(cfg, `${d}/unit`, true)).toEqual([
         `remove ${d}/unit.d/10-agents-pool.conf (the unit sets the slice itself now)`,
       ]);
       // still outside the pool: a stop and a start, as a restart keeps its slice
-      expect(await plan(cfg, `${d}/unit`, true, false, `/system.slice/${hostagent.UNIT}`)).toEqual([
+      expect(await changesOf(cfg, `${d}/unit`, true, false, `/system.slice/${hostagent.UNIT}`)).toEqual([
         `remove ${d}/unit.d/10-agents-pool.conf (the unit sets the slice itself now)`,
-        `move the host agent (T3 on ${ha.address}:7181) into agentlab.slice: stop it, then start it`,
+        `move the host agent (T3 on ${hostAgent.address}:7181) into agentlab.slice: stop it, then start it`,
       ]);
       expect(OUT.changes.at(-1)?.command).toEqual([
         'sh',
@@ -854,8 +896,8 @@ describe('Apply', () => {
         `systemctl stop ${hostagent.UNIT}; exec systemctl start ${hostagent.UNIT}`,
       ]);
       const off = resolve(ONE, { cluster__data: d });
-      expect(await plan(off, `${d}/unit`)).toEqual([`turn the host agent off (its files stay in ${d}/hostagent)`]);
-      expect(await plan(off, `${d}/none`)).toEqual([]);
+      expect(await changesOf(off, `${d}/unit`)).toEqual([`turn the host agent off (its files stay in ${d}/hostagent)`]);
+      expect(await changesOf(off, `${d}/none`)).toEqual([]);
     } finally {
       done();
     }
@@ -863,53 +905,49 @@ describe('Apply', () => {
 });
 
 describe('Status', () => {
-  test('a pool account counts as a sign-in', () => {
+  test('a pool account counts as a sign-in', async () => {
     const [home, done] = tempDir();
     try {
-      expect(hostagent.signedIn(home)).toEqual({ claude: false, codex: false, gh: false });
+      expect(await run(ha.state.signedIn(home))).toEqual({ claude: false, codex: false, gh: false });
       mkdirSync(`${home}/.config`);
       writeFileSync(
         `${home}/.config/teamclaude.json`,
         JSON.stringify({ accounts: [{ name: 'a' }, { name: 'b', provider: 'codex', disabled: true }] }),
       );
-      expect(hostagent.signedIn(home)).toEqual({ claude: true, codex: false, gh: false });
+      expect(await run(ha.state.signedIn(home))).toEqual({ claude: true, codex: false, gh: false });
     } finally {
       done();
     }
   });
 
-  test('doctor only speaks when it is on or left behind', () => {
+  test('doctor only speaks when it is on or left behind', async () => {
     const c = new Checks();
-    hostagent.host.unitPath = '/nonexistent';
-    hostagent.checks(resolve(ONE), c);
+    paths.unit = '/nonexistent';
+    ha = make({ isRoot: Effect.succeed(false) });
+    await run(ha.checks.checks(resolve(ONE), c));
     expect(c.items).toEqual([]);
-    spyOn(hostagent.host, 'active').mockReturnValue(true);
-    const cgroup = spyOn(hostagent.host, 'cgroup').mockReturnValue(POOLED);
-    spyOn(util, 'isRoot').mockReturnValue(false);
-    hostagent.checks(on(), c);
+    running(true);
+    await run(ha.checks.checks(on(), c));
     expect(c.items.map((x) => x.id)).toEqual(['host-agent', 'host-agent-pool', 'host-agent-home']);
     expect(c.items[0]?.ok).toBe(true);
     expect(c.items[0]?.message).toBe(`host agent: running, T3 on ${on().host_agent.address}:7181`);
     expect(c.items[1]?.ok).toBe(true);
-    cgroup.mockReturnValue(`/system.slice/${hostagent.UNIT}`);
+    host.cgroup = Effect.succeed(`/system.slice/${hostagent.UNIT}`);
     const outside = new Checks();
-    hostagent.checks(on(), outside);
+    await run(ha.checks.checks(on(), outside));
     expect(outside.items[1]?.ok).toBe(false);
     expect(outside.items[1]?.message).toBe(`host agent: outside agentlab.slice (/system.slice/${hostagent.UNIT})`);
   });
 
-  test('doctor flags full access, a T3 behind its config, and paths a container can write', () => {
+  test('doctor flags full access, a T3 behind its config, and paths a container can write', async () => {
     const [d, done] = tempDir();
     try {
       const cfg = on({
         cluster__data: d,
         host_agent__projects: [{ name: 'Lab', path: `${d}/agents/sara/workspace` }],
       });
-      spyOn(hostagent.host, 'active').mockReturnValue(true);
-      spyOn(hostagent.host, 'cgroup').mockReturnValue(POOLED);
-      spyOn(hostagent.host, 'dockerMounts').mockReturnValue([]);
-      spyOn(hostagent.host, 'projects').mockReturnValue([]);
-      spyOn(util, 'isRoot').mockReturnValue(true);
+      running(true);
+      ha = make({ isRoot: Effect.succeed(true) });
       const settings = `${cfg.host_agent.home}/${hostagent.T3_SETTINGS}`;
       mkdirSync(dirname(settings), { recursive: true });
       writeFileSync(
@@ -917,7 +955,7 @@ describe('Status', () => {
         JSON.stringify({ defaultRuntimeMode: 'full-access', providerInstances: { codex: { enabled: false } } }),
       );
       const c = new Checks();
-      hostagent.checks(cfg, c);
+      await run(ha.checks.checks(cfg, c));
       const by = new Map(c.items.map((x) => [x.id, x]));
       expect(by.get('host-agent-paths')?.message).toBe(
         `host agent: left out, a container can write ${d}/agents/sara/workspace (via ${d}/agents/sara/workspace)`,
@@ -934,37 +972,41 @@ describe('Status', () => {
 });
 
 describe('host-agent pair', () => {
-  // why `pair` fails, or '' when it makes a link
+  // why `pair` fails
   async function pairFailure(label: string): Promise<string> {
-    try {
-      await hostagent.pair(on(), label);
-      return '';
-    } catch (error) {
-      return error instanceof util.Failed ? error.message : 'not Failed';
-    }
+    const error = await failure(ha.accounts.pair(on(), label));
+    return error instanceof Failed ? error.message : 'not Failed';
+  }
+
+  // the Accounts app answering a curl with `answer` ([exit code, output]); every command it was run with is kept
+  function answering(answer: [number, string]): { cmd: string[]; opts: RunOptions | undefined }[] {
+    const asked: { cmd: string[]; opts: RunOptions | undefined }[] = [];
+    ha = make({
+      needRoot: () => Effect.void,
+      run: (cmd, opts) =>
+        Effect.sync(() => {
+          asked.push({ cmd, opts });
+          return answer;
+        }),
+    });
+    return asked;
   }
 
   test("the host agent's Accounts app makes the link, asked from the host with its key", async () => {
     quiet();
-    const cfg = on();
-    const ran: { cmd: string[]; opts: util.RunOptions | undefined }[] = [];
-    spyOn(util, 'isRoot').mockReturnValue(true);
-    spyOn(util, 'run').mockImplementation((cmd, opts) => {
-      ran.push({ cmd, opts });
-      const link = {
-        available: true,
-        kind: 'app',
-        url: 'https://t3/pair#token=tok',
-        token: 'tok',
-        expires: 'soon',
-        id: 'p1',
-      };
-      return [0, `${JSON.stringify(link)}\n200`];
-    });
-    const made = await hostagent.pair(cfg, '');
+    const link = {
+      available: true,
+      kind: 'app',
+      url: 'https://t3/pair#token=tok',
+      token: 'tok',
+      expires: 'soon',
+      id: 'p1',
+    };
+    const asked = answering([0, `${JSON.stringify(link)}\n200`]);
+    const made = await run(ha.accounts.pair(on(), ''));
     expect(made).toEqual({ url: 'https://t3/pair#token=tok', expires: 'soon' });
-    expect(ran).toHaveLength(1);
-    const { cmd, opts } = ran[0] ?? { cmd: [], opts: undefined };
+    expect(asked).toHaveLength(1);
+    const { cmd, opts } = asked[0] ?? { cmd: [], opts: undefined };
     expect(cmd[0]).toBe('curl');
     expect(cmd.at(-1)).toBe(`http://10.207.0.1:8790${accounts.pair.path}`);
     expect(cmd.join(' ')).toContain('"label":"host agent"');
@@ -973,19 +1015,14 @@ describe('host-agent pair', () => {
 
   test('a refusal of the Accounts app fails the command with what it said', async () => {
     quiet();
-    spyOn(util, 'isRoot').mockReturnValue(true);
-    spyOn(util, 'run').mockReturnValue([
-      0,
-      `${JSON.stringify({ available: false, reason: 'T3 is not running' })}\n200`,
-    ]);
+    answering([0, `${JSON.stringify({ available: false, reason: 'T3 is not running' })}\n200`]);
     const failed = await pairFailure('phone');
     expect(failed).toBe('T3 could not make a pairing link: T3 is not running');
   });
 
   test('an Accounts app that does not answer fails the command', async () => {
     quiet();
-    spyOn(util, 'isRoot').mockReturnValue(true);
-    spyOn(util, 'run').mockReturnValue([7, 'curl: (7) Failed to connect']);
+    answering([7, 'curl: (7) Failed to connect']);
     const failed = await pairFailure('phone');
     expect(failed).toStartWith('T3 could not make a pairing link: unreachable');
   });
@@ -996,15 +1033,10 @@ describe('Moving into the pool', () => {
     const [d, done] = tempDir();
     try {
       quiet();
-      hostagent.host.unitPath = `${d}/unit`;
-      spyOn(hostagent.host, 'active').mockReturnValue(true);
-      spyOn(hostagent.host, 'cgroup').mockReturnValue(POOLED);
-      spyOn(hostagent.host, 'insideUnit').mockReturnValue(true);
-      spyOn(hostagent.host, 'accountsStale').mockReturnValue(false);
-      spyOn(hostagent.host, 'dockerMounts').mockReturnValue([]);
-      spyOn(hostagent.host, 'projects').mockReturnValue([]);
+      paths.unit = `${d}/unit`;
+      running(true, POOLED, true);
       codeIndexRuns();
-      await hostagent.ensure(on({ cluster__data: d }), new Plan(true), true, true);
+      await run(ha.ensure.ensure(on({ cluster__data: d }), plan(true), true, true));
       const changes = OUT.changes.map((c) => c.change);
       expect(changes).toContain(`write ${d}/unit`);
       expect(changes.some((c) => c.includes('start the host agent'))).toBe(false);

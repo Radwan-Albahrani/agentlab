@@ -1,31 +1,41 @@
 // What apply does about the host's own units: the watcher and throttle restart when they started before their code
 // last changed, or by the reload an update or a full apply runs. Ported from cli/tests/test_updates.py.
-import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import { Effect } from 'effect';
 import { lstatSync, mkdirSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { Config } from '#agentctl/src/core/config.ts';
 import { Steps } from '#agentctl/src/core/steps.ts';
-import * as util from '#agentctl/src/core/util.ts';
-import { OUT, Plan, Util, type UtilApi } from '#agentctl/src/core/util.ts';
-import { edge } from '#agentctl/src/core/utils/edge.ts';
+import { Failed, OUT, Plan } from '#agentctl/src/core/util.ts';
 import { ApplyCommand } from '#agentctl/src/features/apply/command.ts';
-import { ApplyFilesService } from '#agentctl/src/features/apply/files.service.ts';
-import { ApplyHostService } from '#agentctl/src/features/apply/host.service.ts';
-import { ApplyKeysService } from '#agentctl/src/features/apply/keys.service.ts';
-import { storagegc } from '#agentctl/src/features/safeguards/index.ts';
+import type { CompanionsTemplate } from '#agentctl/src/features/companions/index.ts';
+import { HttpsNotReady, type NetworkHosts, type NetworkSetup } from '#agentctl/src/features/network/index.ts';
+import type {
+  SafeguardsEarlyoom,
+  SafeguardsStoragegc,
+  SafeguardsUnits,
+  SafeguardsWslhost,
+} from '#agentctl/src/features/safeguards/index.ts';
+import type { SetupInstall } from '#agentctl/src/features/setup/index.ts';
 import {
   StacksBuilderService,
   StacksChannelsService,
   StacksQueueFoldersService,
 } from '#agentctl/src/features/stacks/index.ts';
-import { CLUSTER } from '#tests/agentctl/support/stack.ts';
-import { quiet, tempDir } from '#tests/agentctl/support/helpers.ts';
+import type { StorageConvert, StorageEnsure, StoragePoolfolders } from '#agentctl/src/features/storage/index.ts';
+import type { HostAgentEnsure } from '#agentctl/src/features/host-agent/index.ts';
+import { applyWith } from '#tests/agentctl/support/applysteps.ts';
+import { CLUSTER } from '#tests/agentctl/support/update-stack.ts';
+import { ONE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
-import { stacksOver, updatesWith } from '#tests/agentctl/support/updates.ts';
+import { stacksOver, updatesWith } from '#tests/agentctl/support/update-parts.ts';
 
 afterEach(() => {
   quiet();
 });
+
+// a service of another feature that answers only what a test names (what it leaves out is never called)
+const partly = <T>(parts: Partial<T>): T => parts as T;
+const nothing = (): Effect.Effect<void> => Effect.void;
 
 describe('HostServices', () => {
   async function restarts(changed: number): Promise<string[]> {
@@ -35,7 +45,7 @@ describe('HostServices', () => {
     const fake = utilWith({
       run: fakeRun((cmd) => [0, cmd[1] === 'show' ? (started[cmd.at(-1) ?? ''] ?? '') : ''], calls),
     });
-    await edge.promise(ApplyHostService.make(fake).hostServices(new Plan(false, fake), changed));
+    await Effect.runPromise(applyWith(fake).host.hostServices(new Plan(false, fake), changed));
     return calls.filter((c) => c[1] === 'restart').map((c) => c.at(-1) ?? '');
   }
 
@@ -60,7 +70,7 @@ describe('HostServices', () => {
         writeFileSync(`${d}/${name}`, '');
         utimesSync(`${d}/${name}`, t, t);
       }
-      expect(edge.sync(ApplyHostService.make(Util.make()).codeChangedAt([d]))).toBe(200);
+      expect(Effect.runSync(applyWith().host.codeChangedAt([d]))).toBe(200);
     } finally {
       done();
     }
@@ -69,74 +79,81 @@ describe('HostServices', () => {
   test('in a release, the switch to it is the code change: git archive gives every file the commit time', () => {
     const [d, done] = tempDir();
     try {
-      const host = ApplyHostService.make(Util.make());
+      const { host } = applyWith();
       mkdirSync(`${d}/rel/abc-none`, { recursive: true });
       symlinkSync('abc-none', `${d}/rel/current`);
       const switched = lstatSync(`${d}/rel/current`).mtimeMs / 1000;
-      expect(edge.sync(host.releaseSwitchedAt(`${d}/rel/current`, `${d}/rel/abc-none`))).toBe(switched);
-      expect(edge.sync(host.releaseSwitchedAt(`${d}/rel/current`, d))).toBeNull(); // a development checkout
-      expect(edge.sync(host.releaseSwitchedAt(`${d}/nowhere`, d))).toBeNull();
+      expect(Effect.runSync(host.releaseSwitchedAt(`${d}/rel/current`, `${d}/rel/abc-none`))).toBe(switched);
+      expect(Effect.runSync(host.releaseSwitchedAt(`${d}/rel/current`, d))).toBeNull(); // a development checkout
+      expect(Effect.runSync(host.releaseSwitchedAt(`${d}/nowhere`, d))).toBeNull();
     } finally {
       done();
     }
   });
 
-  // A dry apply with the host units running since long before the code: what the file times would restart. The code
-  // that is not on Effect yet runs through the core's `run`, so one fake answers all of it.
+  // A dry apply with the host units running since long before the code: what the file times would restart. One fake host
+  // answers every command; the other features' steps answer that they have nothing to do.
   async function dryApply(inPlace: boolean, only: string[] | null, released: boolean): Promise<string[]> {
     const [d, done] = tempDir();
     try {
       quiet();
       const path = `${d}/cluster.toml`;
       writeFileSync(path, CLUSTER.replace('{data}', d));
-      const run = spyOn(util, 'run').mockImplementation((cmd) => {
-        if (cmd[0] !== 'systemctl') return [1, ''];
-        return [0, cmd[1] === 'show' ? '@1' : ''];
+      const fakeHost = utilWith({
+        run: (cmd) =>
+          Effect.succeed<[number, string]>(cmd[0] === 'systemctl' ? [0, cmd[1] === 'show' ? '@1' : ''] : [1, '']),
       });
-      spyOn(storagegc.host, 'df').mockReturnValue(null);
-      try {
-        const live: UtilApi = {
-          ...Util.make(),
-          run: (cmd, opts) =>
-            Effect.try({ try: () => util.run(cmd, opts), catch: (e) => e as util.Failed | util.TimeoutExpired }),
-        };
-        const stacks = stacksOver(live);
-        const update = updatesWith({
-          util: live,
-          deploy: stacks.deploy,
-          health: stacks.health,
-          images: { ...stacks.images, absent: () => Effect.succeed([]) },
-          pins: stacks.pins,
-          layout: stacks.layout,
-          render: stacks.render,
-          reload: {
-            currentRelease: () => Effect.succeed(released ? { dir: d, name: 'abc-none' } : null),
-            reload: () => Effect.succeed({ host: [], restarted: [], recorded: [], containers: [] }),
-          },
-        });
-        const keys = ApplyKeysService.make(live);
-        const apply = ApplyCommand.make(
-          live,
-          Config.make(live),
-          Steps.make(true),
-          ApplyFilesService.make(live, keys),
-          keys,
-          ApplyHostService.make(live),
-          StacksBuilderService.make(live),
-          StacksChannelsService.make(live),
-          stacks.deploy,
-          stacks.health,
-          { ...stacks.images, absent: () => Effect.succeed([]) },
-          StacksQueueFoldersService.make(live),
-          stacks.render,
-          update.reload,
-          update.rollout,
-        );
-        const cfg = await edge.promise(Config.make(live).load(path));
-        await edge.promise(apply.apply(cfg, path, true, null, false, only && new Set(only), false, inPlace));
-      } finally {
-        run.mockRestore();
-      }
+      const stacks = stacksOver(fakeHost);
+      const images = { ...stacks.images, absent: () => Effect.succeed([]) };
+      const update = updatesWith({
+        util: fakeHost,
+        deploy: stacks.deploy,
+        health: stacks.health,
+        images,
+        pins: stacks.pins,
+        layout: stacks.layout,
+        render: stacks.render,
+        reload: {
+          currentRelease: () => Effect.succeed(released ? { dir: d, name: 'abc-none' } : null),
+          reload: () => Effect.succeed({ host: [], restarted: [], recorded: [], containers: [] }),
+        },
+      });
+      const { keys, files, host } = applyWith(fakeHost);
+      const apply = ApplyCommand.make(
+        fakeHost,
+        Config.make(fakeHost),
+        Steps.make(true),
+        files,
+        keys,
+        host,
+        StacksBuilderService.make(fakeHost),
+        StacksChannelsService.make(fakeHost),
+        stacks.deploy,
+        stacks.health,
+        images,
+        StacksQueueFoldersService.make(fakeHost),
+        stacks.render,
+        update.reload,
+        update.rollout,
+        partly<SetupInstall>({ basePackages: nothing, units: nothing, aptInstall: nothing }),
+        partly<SafeguardsEarlyoom>({ ensure: nothing }),
+        partly<SafeguardsUnits>({ ensure: nothing }),
+        partly<SafeguardsWslhost>({ isWsl: Effect.succeed(false), ensure: nothing }),
+        partly<SafeguardsStoragegc>({
+          guard: nothing,
+          growth: () => Effect.succeed(0),
+          clean: () => Effect.succeed({ images: [], volumes: [], build_cache: 0, freed: 0 }),
+        }),
+        partly<NetworkHosts>({ ensure: nothing }),
+        partly<NetworkSetup>({ syncPeople: nothing }),
+        partly<CompanionsTemplate>({ updateAll: () => Effect.succeed({}) }),
+        partly<StorageConvert>({ start: () => Effect.succeed(null) }),
+        partly<StorageEnsure>({ ensure: () => Effect.succeed([]) }),
+        partly<StoragePoolfolders>({ writeMounts: nothing, ensure: () => Effect.succeed(new Set()) }),
+        partly<HostAgentEnsure>({ settle: nothing }),
+      );
+      const cfg = await Effect.runPromise(Config.make(fakeHost).load(path));
+      await Effect.runPromise(apply.apply(cfg, path, true, null, false, only && new Set(only), false, inPlace));
       return OUT.changes.map((c) => c.change).filter((c) => c.startsWith('restart agentlab-'));
     } finally {
       done();
@@ -162,5 +179,25 @@ describe('HostServices', () => {
 
   test("an update's apply leaves the host units to the reload the update runs, whatever it has", async () => {
     expect(await dryApply(false, null, false)).toEqual([]);
+  });
+});
+
+describe('HTTPS', () => {
+  test('apply warns about HTTPS that is not ready, and rethrows any other error from finishing it', async () => {
+    const cfg = resolve(ONE);
+    const finishing = (failure: Failed | HttpsNotReady) =>
+      applyWith(utilWith(), { setup: { finishHttps: () => Effect.fail(failure) } }).host.finishHttps(
+        cfg,
+        new Plan(false),
+      );
+    quiet(); // warnings are collected only in the quiet (--json) output, which a file starts without
+    await Effect.runPromise(finishing(new HttpsNotReady({ message: 'the sign-in app is missing' })));
+    expect(OUT.warnings).toEqual(['HTTPS is not ready: the sign-in app is missing']);
+    quiet();
+    const refusal = await Effect.runPromise(Effect.flip(finishing(new Failed('cloudflare answered 500'))));
+    expect(refusal).toBeInstanceOf(Failed);
+    expect(refusal).not.toBeInstanceOf(HttpsNotReady);
+    expect(refusal.message).toBe('cloudflare answered 500');
+    expect(OUT.warnings).toEqual([]);
   });
 });

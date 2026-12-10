@@ -1,16 +1,17 @@
 // `agentctl agent add | set | remove` over the real config files, with an apply that records what it was asked and no host.
-import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { Effect } from 'effect';
 import { readFileSync, writeFileSync } from 'node:fs';
-import * as config from '#agentctl/src/core/config.ts';
+import * as config from '#tests/agentctl/support/config.ts';
 import { Util } from '#agentctl/src/core/util.ts';
-import { edge } from '#agentctl/src/core/utils/edge.ts';
 import { AgentsCommand } from '#agentctl/src/features/agents/command.ts';
 import { limits } from '#agentctl/src/features/agents/utils/agents.ts';
 import type { Apply } from '#agentctl/src/features/apply/command.ts';
+import type { NetworkApi, NetworkSetup } from '#agentctl/src/features/network/index.ts';
 import type { StacksDeploy } from '#agentctl/src/features/stacks/index.ts';
 import { BASE, quiet, tempDir } from '#tests/agentctl/support/helpers.ts';
 import { utilWith } from '#tests/agentctl/support/layers.ts';
+import { disksWith } from '#tests/agentctl/support/storage.ts';
 
 let tmp: string;
 let done: () => void;
@@ -26,7 +27,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  mock.restore();
   done();
   quiet();
 });
@@ -43,11 +43,16 @@ const deploying: Partial<StacksDeploy> = {
   remove: () => Effect.die('the stack was removed'),
   removeNetwork: () => Effect.die('the network was removed'),
 };
+const util = utilWith({ needRoot: () => Effect.void });
 const agents = AgentsCommand.make(
-  utilWith({ needRoot: () => Effect.void }),
+  util,
   config.Config.make(Util.make()),
   applying as Apply,
   deploying as StacksDeploy,
+  // no Cloudflare token here: its names are left alone
+  { configured: () => Effect.succeed(false) } as unknown as NetworkApi,
+  {} as NetworkSetup,
+  disksWith(util),
 );
 
 describe('Limits', () => {
@@ -61,15 +66,14 @@ describe('Limits', () => {
 
 describe('agent add', () => {
   test('a dry run says what it would add and applies nothing for real', async () => {
-    const out = await edge.promise(agents.add(path, 'kim', 'Kim@Example.com', true));
+    const out = await Effect.runPromise(agents.add(path, 'kim', 'Kim@Example.com', true));
     expect(out.conversions).toEqual([]);
     expect(applied).toEqual([true]);
     expect(readFileSync(path, 'utf8')).not.toContain('kim');
   });
 
   test('a real add writes the agent, with its owner in lower case and the limits asked for, then applies', async () => {
-    // no Cloudflare token here: its names are left alone
-    await edge.promise(agents.add(path, 'kim', 'Kim@Example.com', false, '12G', '2'));
+    await Effect.runPromise(agents.add(path, 'kim', 'Kim@Example.com', false, '12G', '2'));
     const cfg = config.load(path);
     const kim = config.agent(cfg, 'kim');
     expect([kim.owner, kim.memory, kim.cpus]).toEqual(['kim@example.com', '12g', 2]);
@@ -79,18 +83,18 @@ describe('agent add', () => {
 
 describe('agent set', () => {
   test('changes memory or CPUs and applies; with neither it asks for one', async () => {
-    await edge.promise(agents.setLimits(path, 'sara', '10g', '3'));
+    await Effect.runPromise(agents.setLimits(path, 'sara', '10g', '3'));
     const sara = config.agent(config.load(path), 'sara');
     expect([sara.memory, sara.cpus]).toEqual(['10g', 3]);
     expect(applied).toEqual([false]);
-    const error = await edge.promise(Effect.flip(agents.setLimits(path, 'sara')));
+    const error = await Effect.runPromise(Effect.flip(agents.setLimits(path, 'sara')));
     expect(error.message).toContain('nothing to change');
     expect(applied).toHaveLength(1);
   });
 
   test('a dry run changes nothing on disk', async () => {
     const before = readFileSync(path, 'utf8');
-    await edge.promise(agents.setLimits(path, 'sara', '10g', null, true));
+    await Effect.runPromise(agents.setLimits(path, 'sara', '10g', null, true));
     expect(readFileSync(path, 'utf8')).toBe(before);
     expect(applied).toEqual([true]);
   });
@@ -98,10 +102,10 @@ describe('agent set', () => {
 
 describe('agent remove', () => {
   test('a dry run lists what would go; without --yes or --keep-data it refuses', async () => {
-    const out = await edge.promise(agents.remove(path, 'omar', false, false, true));
+    const out = await Effect.runPromise(agents.remove(path, 'omar', false, false, true));
     expect(out.plan[0]).toContain('remove the [[agents]] block for omar');
     expect(out.plan.some((line) => line.startsWith('DELETE '))).toBe(true);
-    const refused = await edge.promise(Effect.flip(agents.remove(path, 'omar')));
+    const refused = await Effect.runPromise(Effect.flip(agents.remove(path, 'omar')));
     expect(refused.message).toContain('re-run with --yes');
     expect(readFileSync(path, 'utf8')).toContain('id = "omar"');
     expect(applied).toEqual([]);
@@ -109,7 +113,7 @@ describe('agent remove', () => {
 
   test('an agent with companions is refused', async () => {
     appendCompanion(path);
-    const refused = await edge.promise(Effect.flip(agents.remove(path, 'sara', true)));
+    const refused = await Effect.runPromise(Effect.flip(agents.remove(path, 'sara', true)));
     expect(refused.message).toContain('has companions (leafy)');
   });
 });

@@ -5,7 +5,7 @@ import { constants } from 'node:fs';
 import * as config from '@/core/config.ts';
 import type { Cluster } from '@/core/config.ts';
 import { sizeBytes, Util, type UtilApi } from '@/core/util.ts';
-import { preflight } from '@/features/setup/index.ts';
+import { SetupPreflightService, type SetupPreflight } from '@/features/setup/index.ts';
 import type { Checks } from '@/features/stacks/index.ts';
 import { DoctorProbeService, type DoctorProbe } from './probe.service.ts';
 import { DoctorStorageService, type DoctorStorage } from './storage.service.ts';
@@ -17,7 +17,7 @@ export interface DoctorHost {
   // OS, kernel, isolation, memory and (on WSL) the Windows side, then the storage checks
   readonly hostChecks: (cfg: Cluster, c: Checks) => Effect.Effect<void, Fails>;
   // what the install steps need on this host, and the base packages
-  readonly prerequisites: (cfg: Cluster, c: Checks) => Effect.Effect<void>;
+  readonly prerequisites: (cfg: Cluster, c: Checks) => Effect.Effect<void, Fails>;
   // Docker and its compose plugin (and Sysbox); false when Docker is not usable, so nothing of the cluster can be checked
   readonly docker: (cfg: Cluster, c: Checks) => Effect.Effect<boolean, Fails>;
   // the Sysbox runtime, and no leftover sysbox-mgr options
@@ -29,7 +29,13 @@ export interface DoctorHost {
 export class DoctorHostService extends Context.Service<DoctorHostService, DoctorHost>()(
   'agentlab/doctor/DoctorHostService',
 ) {
-  static make(util: UtilApi, probe: DoctorProbe, wsl: DoctorWsl, storage: DoctorStorage): DoctorHost {
+  static make(
+    util: UtilApi,
+    probe: DoctorProbe,
+    wsl: DoctorWsl,
+    storage: DoctorStorage,
+    preflight: SetupPreflight,
+  ): DoctorHost {
     const hostChecks = (cfg: Cluster, c: Checks): Effect.Effect<void, Fails> =>
       Effect.gen(function* hosting() {
         const [name, distro, version] = osName(yield* probe.osRelease);
@@ -88,14 +94,14 @@ export class DoctorHostService extends Context.Service<DoctorHostService, Doctor
         yield* storage.storage(cfg, c);
       });
 
-    const prerequisites = (cfg: Cluster, c: Checks): Effect.Effect<void> =>
+    const prerequisites = (cfg: Cluster, c: Checks): Effect.Effect<void, Fails> =>
       Effect.gen(function* preparing() {
-        const blocked = yield* Effect.sync(() => preflight.problems(cfg));
+        const blocked = yield* preflight.problems(cfg);
         for (const [id, message, fix] of blocked) {
           c.add(id, false, message, fix, id === 'host-packages' && message.includes('empty') ? 'warning' : 'error');
         }
         if (!blocked.length) c.add('host-supported', true, 'this host has what the install steps need');
-        const missing = yield* Effect.sync(() => preflight.missingBase());
+        const missing = yield* preflight.missingBase();
         c.add(
           'host-base',
           !missing.length,
@@ -170,7 +176,7 @@ export class DoctorHostService extends Context.Service<DoctorHostService, Doctor
   static layer: Layer.Layer<
     DoctorHostService,
     never,
-    Util | DoctorProbeService | DoctorWslService | DoctorStorageService
+    Util | DoctorProbeService | DoctorWslService | DoctorStorageService | SetupPreflightService
   > = Layer.effect(
     DoctorHostService,
     Effect.gen(function* made() {
@@ -180,6 +186,7 @@ export class DoctorHostService extends Context.Service<DoctorHostService, Doctor
           yield* DoctorProbeService,
           yield* DoctorWslService,
           yield* DoctorStorageService,
+          yield* SetupPreflightService,
         ),
       );
     }),

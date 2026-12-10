@@ -1,5 +1,5 @@
 // Ported from cli/tests/test_template.py: merging the companion template into an agent's checkout.
-import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import { Effect, Exit } from 'effect';
 import {
   cpSync,
@@ -22,10 +22,16 @@ import { deploy, render, type StacksDeploy } from '#agentctl/src/features/stacks
 import type { CompanionsCheckout } from '#agentctl/src/features/companions/checkout.service.ts';
 import { mergeAsk, mountMap, statePath, type Result } from '#agentctl/src/features/companions/utils/template.ts';
 import { Failed, OUT, Plan } from '#agentctl/src/core/util.ts';
-import { applying } from '#tests/agentctl/support/apply.ts';
+import { applyWith } from '#tests/agentctl/support/applysteps.ts';
 import { companionsWith, type CompanionsParts } from '#tests/agentctl/support/companions.ts';
 import { companion, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
+
+// apply's files over a util, with the companions' real template writer
+function applying(run: ReturnType<typeof fakeRun>) {
+  const util = utilWith({ run });
+  return applyWith(util, { build: companionsWith({ util }).build }).files;
+}
 
 const ME = ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false'];
 // What an Effect fails with.
@@ -547,11 +553,12 @@ describe('Reachable', () => {
   });
 
   test('the update runs git in the view, as the checkout owner', async () => {
-    const co = `${tmp}/co`;
+    const cfg = resolve(undefined, { cluster__data: tmp });
+    for (const a of cfg.agents) a.path = tmp; // the checkout is below its agent's folder
+    const co = render.companionCheckout(cfg, companion('digest'));
     const view = `${tmp}/view`;
     for (const p of [co, view]) mkdirSync(`${p}/.git`, { recursive: true });
     const seen: [string, number][] = [];
-    spyOn(render, 'companionCheckout').mockReturnValue(co);
     const gits: string[][] = [];
     const { template } = fake(true, {
       run: { inside: () => Effect.succeed(null) },
@@ -568,8 +575,6 @@ describe('Reachable', () => {
         },
       },
     });
-    const cfg = resolve(undefined, { cluster__data: tmp });
-    for (const a of cfg.agents) a.path = tmp; // the checkout is below its agent's folder
     expect((await failing(template.updateOne(cfg, companion('digest')))).message).toContain('stop here');
     expect(seen).toEqual([[co, lstatSync(co).uid]]);
     expect(gits.length).toBeGreaterThan(0);
@@ -657,7 +662,7 @@ describe('Seed', () => {
       sara.path = `${tmp}/agents/sara`;
       const co = `${sara.path}/workspace/companions/helper`;
       mkdirSync(sara.path, { recursive: true }); // disks.ensure made it
-      await applying(utilWith({ run: fakeRun(() => undefined) })).seedCompanion(cfg, companion('helper'));
+      await Effect.runPromise(applying(fakeRun(() => undefined)).seedCompanion(cfg, companion('helper')));
       expect(existsSync(`${co}/package.json`)).toBe(true);
       expect(existsSync(`${co}/node_modules`)).toBe(false);
       expect(existsSync(`${co}/.git`)).toBe(false); // git init ran through run, mocked here
@@ -677,9 +682,8 @@ describe('Seed', () => {
       mkdirSync(`${tmp}/outside`);
       symlinkSync(`${tmp}/outside`, `${sara.path}/workspace/companions`);
       const calls: string[][] = [];
-      const seeding = applying(utilWith({ run: fakeRun(() => undefined, calls) })).seedCompanion(
-        cfg,
-        companion('helper'),
+      const seeding = Effect.runPromise(
+        applying(fakeRun(() => undefined, calls)).seedCompanion(cfg, companion('helper')),
       );
       const failed = await seeding.then(
         () => null,

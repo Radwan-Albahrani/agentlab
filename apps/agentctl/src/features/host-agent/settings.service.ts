@@ -82,10 +82,10 @@ export class HostAgentSettingsService extends Context.Service<HostAgentSettingsS
 
       projects: (cfg, plan, last) =>
         Effect.gen(function* adding() {
-          const live = yield* probe.host.projects(cfg);
+          const inT3 = yield* probe.host.projects(cfg);
           const added: string[] = [];
           for (const p of cfg.host_agent.projects) {
-            if (live.some((l) => l.path === p.path && !l.deleted)) {
+            if (inT3.some((l) => l.path === p.path && !l.deleted)) {
               added.push(p.path);
               continue;
             }

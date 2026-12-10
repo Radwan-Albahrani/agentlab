@@ -7,12 +7,11 @@ import { Context, Effect, Layer } from 'effect';
 import { chmodSync, chownSync, lstatSync, mkdirSync, readdirSync, statSync, unlinkSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
 import { privateNetwork, type AgentCfg, type Cluster, type CompanionCfg } from '@/core/config.ts';
-import { calling, legacy, swallowing } from '@/core/utils/calling.ts';
 import { AGENT_UID, REPO, stamp, Util, type Plan, type UtilApi } from '@/core/util.ts';
-import { agentDir, NotAFolder, withAgentFolder } from '@/features/agents/index.ts';
-import { cloudflare } from '@/features/network/index.ts';
-import { template } from '@/features/companions/index.ts';
-import { disks } from '@/features/storage/index.ts';
+import { AgentsFolderService, NotAFolder, type AgentsFolder } from '@/features/agents/index.ts';
+import { NetworkGateService, type NetworkGate } from '@/features/network/index.ts';
+import { CompanionsBuildService, type CompanionsBuild } from '@/features/companions/index.ts';
+import { disks, StorageDisksService, type StorageDisks } from '@/features/storage/index.ts';
 import { render } from '@/features/stacks/index.ts';
 import { ApplyKeysService, type ApplyKeys } from './keys.service.ts';
 import {
@@ -24,6 +23,7 @@ import {
   staleKeyIds,
   type ApplyFailure,
 } from './utils/applied.ts';
+import { swallowed } from './utils/steps.ts';
 
 type Step = Effect.Effect<void, ApplyFailure>;
 
@@ -61,13 +61,20 @@ export interface ApplyFiles {
 export class ApplyFilesService extends Context.Service<ApplyFilesService, ApplyFiles>()(
   'agentlab/apply/ApplyFilesService',
 ) {
-  static make(util: UtilApi, keys: ApplyKeys): ApplyFiles {
-    // a step on one agent's files that met a link or a file where a folder belongs: warned, and apply goes on
-    const refusing = <A>(effect: Effect.Effect<A, ApplyFailure>): Effect.Effect<A | undefined, ApplyFailure> =>
-      effect.pipe(
-        Effect.catch((error) =>
-          error instanceof NotAFolder ? Effect.as(util.warn(error.message), undefined) : Effect.fail(error),
-        ),
+  static make(
+    util: UtilApi,
+    keys: ApplyKeys,
+    agentFolders: AgentsFolder,
+    gate: NetworkGate,
+    build: CompanionsBuild,
+    storageDisks: StorageDisks,
+  ): ApplyFiles {
+    // `rel` below `base`, made where missing (the agent's), and closed again
+    const ensureDir = (base: string, rel: string): Effect.Effect<void, NotAFolder> =>
+      Effect.flatMap(agentFolders.dir(base, rel), (dir) =>
+        Effect.sync(() => {
+          dir.close();
+        }),
       );
 
     const owned = (path: string, mode = 0o755, uid = AGENT_UID): Effect.Effect<void> =>
@@ -114,8 +121,11 @@ export class ApplyFilesService extends Context.Service<ApplyFilesService, ApplyF
       });
 
     const mountPoint = (home: string, rel: string): Effect.Effect<string> =>
-      legacy(() => {
-        new SafeFolder(home, rel).close();
+      Effect.try({
+        try: () => {
+          new SafeFolder(home, rel).close();
+        },
+        catch: (error) => error,
       }).pipe(
         Effect.as('ok'),
         Effect.catch((error) => Effect.succeed(mountState(error))),
@@ -164,10 +174,13 @@ export class ApplyFilesService extends Context.Service<ApplyFilesService, ApplyF
 
     // File Browser's config as the folder has it, undefined when it can't be read
     const filesText = (folder: string): Effect.Effect<string | null | undefined> =>
-      swallowing(() => {
-        using f = new SafeFolder(dirname(folder), basename(folder));
-        return f.read('config.yaml');
-      }, undefined);
+      swallowed(
+        Effect.sync(() => {
+          using f = new SafeFolder(dirname(folder), basename(folder));
+          return f.read('config.yaml');
+        }),
+        undefined,
+      );
 
     const agentFiles = (cfg: Cluster, a: AgentCfg, plan: Plan): Step =>
       Effect.gen(function* filing() {
@@ -177,25 +190,13 @@ export class ApplyFilesService extends Context.Service<ApplyFilesService, ApplyF
         // the agent's home is the agent's to change: nothing below is made or changed through a link it put there
         const userdata = 'home/.t3/userdata'; // must exist before deploy, or Docker creates it as root
         if (!(yield* util.isDir(`${a.path}/${userdata}`)))
-          yield* plan.change(
-            `create ${a.path}/${userdata}`,
-            null,
-            refusing(
-              calling(() => {
-                agentDir(a.path, userdata).close();
-              }),
-            ),
-          );
+          yield* plan.change(`create ${a.path}/${userdata}`, null, agentFolders.refused(ensureDir(a.path, userdata)));
         for (const sub of disks.NOCOW) {
-          if (yield* refusing(calling(() => disks.wantsNocow(a.path, sub))))
+          if (yield* agentFolders.refused(storageDisks.wantsNocow(a.path, sub)))
             yield* plan.change(
               `turn off copy-on-write for ${a.path}/${sub} (busy databases)`,
               null,
-              refusing(
-                calling(() => {
-                  disks.nocow(a.path, sub);
-                }),
-              ),
+              agentFolders.refused(storageDisks.nocow(a.path, sub)),
             );
         }
         yield* volumeFolders(cfg, a, plan);
@@ -206,11 +207,18 @@ export class ApplyFilesService extends Context.Service<ApplyFilesService, ApplyF
           yield* plan.change(
             `write the file manager config for ${a.id}`,
             null,
-            refusing(
-              calling(() => {
-                using f = agentDir(dirname(folder), basename(folder));
-                f.write('config.yaml', text, { mode: 0o600 });
-              }),
+            agentFolders.refused(
+              Effect.acquireUseRelease(
+                agentFolders.dir(dirname(folder), basename(folder)),
+                (f) =>
+                  Effect.sync(() => {
+                    f.write('config.yaml', text, { mode: 0o600 });
+                  }),
+                (f) =>
+                  Effect.sync(() => {
+                    f.close();
+                  }),
+              ),
             ),
           );
         }
@@ -266,7 +274,7 @@ export class ApplyFilesService extends Context.Service<ApplyFilesService, ApplyF
             }),
           );
         // the service checks the gate's proofs itself: a copy of the session key it can read (the gate's is its uid's only)
-        const gateKey = yield* calling(() => cloudflare.gateSecret(cfg, 'key'));
+        const gateKey = yield* gate.secret(cfg, 'key');
         const copy = `${secrets}/${render.DOCKET_GATE_KEY}`;
         if (gateKey && (yield* keys.read(copy)) !== gateKey)
           yield* plan.change(
@@ -320,12 +328,12 @@ export class ApplyFilesService extends Context.Service<ApplyFilesService, ApplyF
             );
         }
         if (privateNetwork(cfg)) yield* tunnelTokenCopy(cfg, plan);
-        if (cfg.auth.mode !== 'none' && !(yield* calling(() => cloudflare.gateSecret(cfg, 'key')))) {
+        if (cfg.auth.mode !== 'none' && !(yield* gate.secret(cfg, 'key'))) {
           // before the core deploys: without it the hub lets nobody in; rotating it signs everyone out
           yield* plan.change(
             "create the gate's session key",
             null,
-            Effect.flatMap(keys.token(32), (secret) => calling(() => cloudflare.saveGateSecret(cfg, 'key', secret))),
+            Effect.flatMap(keys.token(32), (secret) => gate.save(cfg, 'key', secret)),
           );
         }
       });
@@ -343,7 +351,7 @@ export class ApplyFilesService extends Context.Service<ApplyFilesService, ApplyF
         const agent = render.agentOf(cfg, comp).path;
         const rel = relative(agent, render.companionCheckout(cfg, comp));
         yield* Effect.acquireUseRelease(
-          calling(() => agentDir(agent, rel, true, 0)),
+          agentFolders.dir(agent, rel, true, 0),
           (dir) =>
             Effect.gen(function* filling() {
               const owner = yield* Effect.sync(() => statSync(dir.proc).uid);
@@ -353,11 +361,9 @@ export class ApplyFilesService extends Context.Service<ApplyFilesService, ApplyF
                 );
               const dst = dir.proc;
               // cpSync takes the fd link itself for a file
-              yield* calling(() => {
-                template.writeTemplate(`${dst}/.`);
-              });
+              yield* build.writeTemplate(`${dst}/.`);
               const git = ['git', '-C', dst, '-c', 'user.name=agentlab', '-c', 'user.email=agentlab@localhost'];
-              const version = yield* calling(() => template.version());
+              const version = yield* build.version();
               const upstream = yield* upstreamRef;
               for (const cmd of [
                 ['init', '-q', '-b', 'main'],
@@ -390,22 +396,14 @@ export class ApplyFilesService extends Context.Service<ApplyFilesService, ApplyF
         // in the agent's files: never made through a link the agent put there
         for (const rel of ['home/.t3/userdata', 'workspace/.companion', 'home/.config/agent', 'workspace/companions']) {
           if (!(yield* util.isDir(`${home}/${rel}`)))
-            yield* plan.change(
-              `create ${home}/${rel}`,
-              null,
-              refusing(
-                calling(() => {
-                  agentDir(home, rel).close();
-                }),
-              ),
-            );
+            yield* plan.change(`create ${home}/${rel}`, null, agentFolders.refused(ensureDir(home, rel)));
         }
         const checkout = render.companionCheckout(cfg, comp);
         if (!(yield* util.exists(checkout))) {
           yield* plan.change(
             `seed ${checkout} from the companion template (once; the agent owns it after)`,
             null,
-            refusing(seedCompanion(cfg, comp)),
+            agentFolders.refused(seedCompanion(cfg, comp)),
           );
         }
         // its own bridge key, which tells the agent which companion calls; one an earlier companion has too (they once
@@ -449,19 +447,15 @@ export class ApplyFilesService extends Context.Service<ApplyFilesService, ApplyF
           const text = companionListText(cfg, a);
           if (!(yield* util.isDir(home))) continue;
           // no folder yet: written below
-          const current = yield* swallowing(
-            () => withAgentFolder(home, '.agentlab', false, (f) => f.read('companions.json')),
+          const current = yield* swallowed(
+            agentFolders.within(home, '.agentlab', false, (f) => f.read('companions.json')),
             undefined,
           );
           if (current === text) continue;
           yield* plan.change(
             `update the companion list of ${a.id}`,
             null,
-            calling(() => {
-              withAgentFolder(home, '.agentlab', true, (f) => {
-                f.write('companions.json', text);
-              });
-            }),
+            agentFolders.within(home, '.agentlab', true, (f) => f.write('companions.json', text)),
           );
         }
       });
@@ -470,12 +464,13 @@ export class ApplyFilesService extends Context.Service<ApplyFilesService, ApplyF
       Effect.gen(function* checking() {
         for (const [folder, name] of SIGN_INS) {
           // no such folder: not signed in this way
-          const found = yield* swallowing(() => withAgentFolder(home, folder, false, (f) => f.read(name)), null);
+          const found = yield* swallowed(
+            agentFolders.within(home, folder, false, (f) => f.read(name)),
+            null,
+          );
           if (found !== null) return true;
         }
-        const text = yield* calling(() =>
-          withAgentFolder(home, '', false, (f) => f.read('.claude.json', 16 * 2 ** 20)),
-        );
+        const text = yield* agentFolders.within(home, '', false, (f) => f.read('.claude.json', 16 * 2 ** 20));
         return claudeJsonSignedIn(text);
       });
 
@@ -484,19 +479,17 @@ export class ApplyFilesService extends Context.Service<ApplyFilesService, ApplyF
         const home = `${a.path}/home`;
         if (!(yield* util.isDir(home)) || !(yield* signedIn(home))) return false;
         // no folder yet: not onboarded
-        const onboarded = yield* swallowing(
-          () => withAgentFolder(home, '.config/agent', false, (f) => f.exists('onboarded')),
+        const onboarded = yield* swallowed(
+          agentFolders.within(home, '.config/agent', false, (f) => f.exists('onboarded')),
           false,
         );
         if (onboarded) return false;
         yield* plan.change(
           `mark ${a.id} onboarded (it already has AI sign-ins)`,
           null,
-          calling(() => {
-            withAgentFolder(home, '.config/agent', true, (f) => {
-              f.write('onboarded', `${JSON.stringify({ at: stamp(true), by: 'agentctl adopt' })}\n`);
-            });
-          }),
+          agentFolders.within(home, '.config/agent', true, (f) =>
+            f.write('onboarded', `${JSON.stringify({ at: stamp(true), by: 'agentctl adopt' })}\n`),
+          ),
         );
         return true;
       });
@@ -519,10 +512,23 @@ export class ApplyFilesService extends Context.Service<ApplyFilesService, ApplyF
     };
   }
 
-  static layer: Layer.Layer<ApplyFilesService, never, Util | ApplyKeysService> = Layer.effect(
+  static layer: Layer.Layer<
+    ApplyFilesService,
+    never,
+    Util | ApplyKeysService | AgentsFolderService | NetworkGateService | CompanionsBuildService | StorageDisksService
+  > = Layer.effect(
     ApplyFilesService,
     Effect.gen(function* made() {
-      return ApplyFilesService.of(ApplyFilesService.make(yield* Util, yield* ApplyKeysService));
+      return ApplyFilesService.of(
+        ApplyFilesService.make(
+          yield* Util,
+          yield* ApplyKeysService,
+          yield* AgentsFolderService,
+          yield* NetworkGateService,
+          yield* CompanionsBuildService,
+          yield* StorageDisksService,
+        ),
+      );
     }),
   );
 }

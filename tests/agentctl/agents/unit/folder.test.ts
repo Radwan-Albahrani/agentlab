@@ -3,7 +3,6 @@ import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:tes
 import { Effect } from 'effect';
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { Util } from '#agentctl/src/core/util.ts';
-import { edge } from '#agentctl/src/core/utils/edge.ts';
 import { AgentsFolderService } from '#agentctl/src/features/agents/folder.service.ts';
 import { NotAFolder } from '#agentctl/src/features/agents/utils/agentfolder.ts';
 import { quiet, tempDir } from '#tests/agentctl/support/helpers.ts';
@@ -26,7 +25,7 @@ afterEach(quiet);
 
 describe('Opening a folder', () => {
   test('makes each missing part when asked, and reads and writes files inside it', () => {
-    const out = edge.sync(
+    const out = Effect.runSync(
       folders.within(base, 'a/b', true, (f) =>
         Effect.gen(function* using() {
           yield* f.write('x.json', '{"k":1}', uid);
@@ -46,15 +45,15 @@ describe('Opening a folder', () => {
   });
 
   test('a missing folder without create fails as the file system does', () => {
-    expect(() => edge.sync(folders.open(base, 'a/b'))).toThrow(/ENOENT/);
+    expect(() => Effect.runSync(folders.open(base, 'a/b'))).toThrow(/ENOENT/);
   });
 
   test('a part that climbs is refused', () => {
-    expect(() => edge.sync(folders.open(base, 'a/../b', true, uid))).toThrow(/bad path part '\.\.'/);
+    expect(() => Effect.runSync(folders.open(base, 'a/../b', true, uid))).toThrow(/bad path part '\.\.'/);
   });
 
   test('removes a file, and a file that is gone is no matter', () => {
-    edge.sync(
+    Effect.runSync(
       folders.within(base, '', false, (f) =>
         Effect.gen(function* using() {
           yield* f.write('gone', 'x', uid);
@@ -68,7 +67,7 @@ describe('Opening a folder', () => {
 
   test('a name with a path in it is refused', () => {
     expect(() => {
-      edge.sync(folders.within(base, '', false, (f) => f.write('../x', 'y', uid)));
+      Effect.runSync(folders.within(base, '', false, (f) => f.write('../x', 'y', uid)));
     }).toThrow(/bad file name/);
   });
 });
@@ -77,7 +76,7 @@ describe('A link or a file where a folder belongs', () => {
   test('a symlink is NotAFolder, naming it', () => {
     mkdirSync(`${tmp}/elsewhere`, { recursive: true });
     symlinkSync(`${tmp}/elsewhere`, `${base}/link`);
-    const error = edge.sync(Effect.flip(folders.dir(base, 'link/inside', true, uid)));
+    const error = Effect.runSync(Effect.flip(folders.dir(base, 'link/inside', true, uid)));
     expect(error).toBeInstanceOf(NotAFolder);
     expect(error.message).toContain(`${base}/link is a symlink`);
   });
@@ -85,12 +84,12 @@ describe('A link or a file where a folder belongs', () => {
   test('a file is NotAFolder too, and refused warns and goes on', () => {
     writeFileSync(`${base}/file`, 'x');
     const attempt = Effect.flatMap(folders.dir(base, 'file/inside', true, uid), () => Effect.succeed('made'));
-    expect(edge.sync(Effect.flip(attempt)).message).toContain('a file, not a folder');
-    expect(edge.sync(folders.refused(attempt))).toBeUndefined();
+    expect(Effect.runSync(Effect.flip(attempt)).message).toContain('a file, not a folder');
+    expect(Effect.runSync(folders.refused(attempt))).toBeUndefined();
   });
 
   test('another error is not NotAFolder', () => {
     const error = new Error('boom');
-    expect(edge.sync(folders.notAFolder(base, 'x', error))).toBe(error);
+    expect(Effect.runSync(folders.notAFolder(base, 'x', error))).toBe(error);
   });
 });

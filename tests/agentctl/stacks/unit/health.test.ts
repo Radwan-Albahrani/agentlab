@@ -5,12 +5,11 @@ import { Effect } from 'effect';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import * as config from '#agentctl/src/core/config.ts';
 import { Failed, OUT, Plan } from '#agentctl/src/core/util.ts';
-import { edge } from '#agentctl/src/core/utils/edge.ts';
 import { Checks, deploy as stackFiles, type Check } from '#agentctl/src/features/stacks/index.ts';
 import { MISSING_GRACE_S } from '#agentctl/src/features/stacks/utils/health.ts';
 import { at, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
-import { stacksOver } from '#tests/agentctl/support/updates.ts';
+import { stacksOver } from '#tests/agentctl/support/stacks.ts';
 
 afterEach(() => {
   quiet();
@@ -55,7 +54,7 @@ describe('State', () => {
       () => inspect,
       () => ids,
     );
-    return edge.sync(health.state(cfg, sara));
+    return Effect.runSync(health.state(cfg, sara));
   };
 
   test('healthy, starting, unhealthy', () => {
@@ -104,7 +103,7 @@ describe('WaitReady', () => {
       },
     );
     try {
-      await edge.promise(health.waitReady(resolve(), timeoutS));
+      await Effect.runPromise(health.waitReady(resolve(), timeoutS));
     } catch (error) {
       if (!(error instanceof Failed)) throw error;
       return [now, OUT.messages.join(' | '), error.message];
@@ -164,7 +163,7 @@ describe('DoctorCheck', () => {
   const checks = (states: Record<string, string>): Record<string, Check> => {
     const { health } = docker((cid) => states[cid.replace('c-agentlab-agent-', '')] ?? '');
     const c = new Checks();
-    edge.sync(health.checks(resolve(), c));
+    Effect.runSync(health.checks(resolve(), c));
     return Object.fromEntries(c.items.map((i) => [i.id, i]));
   };
 
@@ -185,7 +184,7 @@ describe('CoreChecks', () => {
   const checks = (states: Record<string, string>): Record<string, Check> => {
     const { health } = docker((cid) => states[cid] ?? stateJson('running', null));
     const c = new Checks();
-    edge.sync(health.coreChecks(resolve(), c));
+    Effect.runSync(health.coreChecks(resolve(), c));
     return Object.fromEntries(c.items.map((i) => [i.id, i]));
   };
 
@@ -221,7 +220,7 @@ describe('CoreChecks', () => {
     const st =
       '{"Status": "created", "Running": false, "Restarting": false, "ExitCode": 0, "Error": "port is already allocated"}';
     const { health } = docker(() => st);
-    expect(edge.sync(health.coreState(resolve(), 'edge'))).toEqual(['created', 'port is already allocated']);
+    expect(Effect.runSync(health.coreState(resolve(), 'edge'))).toEqual(['created', 'port is already allocated']);
   });
 });
 
@@ -235,7 +234,10 @@ describe('NetworkWait', () => {
       const cfg = resolve();
       cfg.deploy = mode;
       const sara = cfg.agents[0] as config.AgentCfg;
-      const env = at(edge.sync(render.agent(cfg, sara)), 'services', 'agent', 'environment') as Record<string, string>;
+      const env = at(Effect.runSync(render.agent(cfg, sara)), 'services', 'agent', 'environment') as Record<
+        string,
+        string
+      >;
       expect(env['AGENTLAB_WAIT_NETWORK']).toBe(expectWait ? config.agentIp(sara) : '');
     }
   });
@@ -264,7 +266,7 @@ describe('PromptIsolation', () => {
         sleep: () => Effect.void,
       });
       const { deploy } = stacksOver(util);
-      await edge.promise(deploy.deploy(cfg, stack, 'agent', 'sara', new Plan(false, util)));
+      await Effect.runPromise(deploy.deploy(cfg, stack, 'agent', 'sara', new Plan(false, util)));
       // what each docker call was for: the deploy, the settle looking at the stack's rows, the isolation's networks
       const steps = calls
         .map((cmd) => {

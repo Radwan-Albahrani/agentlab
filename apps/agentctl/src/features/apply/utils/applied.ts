@@ -3,7 +3,7 @@ import { createPublicKey } from 'node:crypto';
 import { privateHttps, type AgentCfg, type Cluster } from '@/core/config.ts';
 import type { Failed, TimeoutExpired } from '@/core/errors.ts';
 import { isObject } from '@/core/util.ts';
-import type { template } from '@/features/companions/index.ts';
+import type { Result } from '@/features/companions/index.ts';
 import type { convert } from '@/features/storage/index.ts';
 
 export const FIREWALL_UNIT = 'agentlab-firewall.service';
@@ -23,7 +23,7 @@ export type ApplyFailure = Failed | TimeoutExpired;
 // What `agentctl apply` reports.
 export interface Applied {
   changed_files: string[];
-  companion_templates: Record<string, template.Result>;
+  companion_templates: Record<string, Result>;
   conversions: convert.Launch[]; // the btrfs conversions launched, each with whether it came up
   slow?: string[]; // the phases that took a second or more, "wsl host 4.2s"
 }

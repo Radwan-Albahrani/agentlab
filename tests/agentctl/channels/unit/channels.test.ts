@@ -1,16 +1,30 @@
 // A person's channels stack and the companions on it, as agentctl renders them.
-import { beforeAll, describe, expect, spyOn, test } from 'bun:test';
+import { beforeAll, describe, expect, test } from 'bun:test';
+import { Effect } from 'effect';
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import * as config from '#agentctl/src/core/config.ts';
-import { channels, render } from '#agentctl/src/features/stacks/index.ts';
-import { wslhost } from '#agentctl/src/features/safeguards/index.ts';
+import * as config from '#tests/agentctl/support/config.ts';
+import {
+  channels,
+  render,
+  StacksChannelsService,
+  StacksPinsService,
+  StacksRenderService,
+} from '#agentctl/src/features/stacks/index.ts';
+import { stack } from '#agentctl/src/features/stacks/utils/channels.ts';
 import { OUT } from '#agentctl/src/core/util.ts';
 import { at, BASE, quiet, raw } from '#tests/agentctl/support/helpers.ts';
+import { utilWith } from '#tests/agentctl/support/layers.ts';
+
+const util = utilWith();
+const rendering = StacksRenderService.make(util, StacksPinsService.make(util));
+const channelsService = StacksChannelsService.make(util);
+
+// a person's channels stack, rendered over what the machine says about the images
+const stackOf = (cfg: config.Cluster, who: string) => stack(cfg, Effect.runSync(rendering.reads(cfg)), who);
 
 beforeAll(() => {
-  spyOn(wslhost, 'isWsl').mockReturnValue(false);
   quiet();
 });
 
@@ -46,12 +60,12 @@ function cluster(extra: Rec[] = []): config.Cluster {
 function companionDoc(cfg: config.Cluster, name: string): Rec {
   const c = cfg.companions.find((x) => x.name === name);
   if (!c) throw new Error(`no companion ${name}`);
-  return render.companion(cfg, c);
+  return Effect.runSync(rendering.companion(cfg, c));
 }
 
 describe('Channels stack', () => {
   const cfg = cluster();
-  const doc = channels.stack(cfg, SARA);
+  const doc = stackOf(cfg, SARA);
   const services = rec(doc['services']);
 
   test('each person with channels gets one stack, deployed before their companions', () => {
@@ -111,7 +125,7 @@ describe('Channels stack', () => {
   });
 
   test('the rendered channels file lists the person’s channels as the service reads them', () => {
-    const file = render.allFiles(cfg).get(`channels/${SARA}/channels.json`) ?? '';
+    const file = Effect.runSync(rendering.allFiles(cfg)).get(`channels/${SARA}/channels.json`) ?? '';
     const parsed = JSON.parse(file) as { channels: Rec[] };
     expect(parsed.channels.map((c) => c['id'])).toEqual(['leafy-slack', 'leafy-whatsapp']);
     expect(rec(parsed.channels[0])['attach']).toEqual([attach('leafy', 'Leafy')]);
@@ -274,14 +288,14 @@ describe("The channels queue's users", () => {
   });
 
   test('the queue loads the users from a folder of its own, and starts again when they change', () => {
-    const queue = (c: config.Cluster): Rec => rec(rec(channels.stack(c, SARA)['services'])['queue']);
+    const queue = (c: config.Cluster): Rec => rec(rec(stackOf(c, SARA)['services'])['queue']);
     const q = queue(cfg);
     expect(strings(q['command']).slice(-2)).toEqual(['--aclfile', '/acl/users.acl']);
     expect(strings(q['volumes'])).toContain(`/srv/agentlab/secrets/channels-keys/${SARA}/queue-acl:/acl:ro`);
     const label = (c: config.Cluster): unknown => rec(queue(c)['labels'])['agentlab.queue-acl'];
     expect(label(cfg)).toBe(label(cluster([shared()])));
     expect(label(cfg)).not.toBe(label(cluster()));
-    const service = rec(rec(channels.stack(cfg, SARA)['services'])['channels']);
+    const service = rec(rec(stackOf(cfg, SARA)['services'])['channels']);
     expect(at(service, 'environment', 'CHANNELS_QUEUE_KEY')).toBe('/keys/queue/channels.key');
   });
 });
@@ -296,15 +310,16 @@ describe("A person's channel folders", () => {
       mkdirSync(`${data}/channels`);
       symlinkSync(`${data}/outside`, `${data}/channels/${SARA}`);
       expect(() => {
-        channels.folder(data, `${data}/channels/${SARA}/spool`, me, me, 0o2770);
+        Effect.runSync(channelsService.folder(data, `${data}/channels/${SARA}/spool`, me, me, 0o2770));
       }).toThrow();
       symlinkSync(`${data}/outside`, `${data}/channels/spool`);
       expect(() => {
-        channels.folder(data, `${data}/channels/spool`, me, me, 0o2770);
+        Effect.runSync(channelsService.folder(data, `${data}/channels/spool`, me, me, 0o2770));
       }).toThrow();
       expect(readdirSync(`${data}/outside`)).toEqual([]);
       expect(statSync(`${data}/outside`).mode & 0o7777).toBe(0o755);
-      channels.folder(data, `${data}/secrets/channels/x`, me, me, 0o700); // root's folders above it as needed
+      // root's folders above it as needed
+      Effect.runSync(channelsService.folder(data, `${data}/secrets/channels/x`, me, me, 0o700));
       expect(statSync(`${data}/secrets/channels/x`).mode & 0o7777).toBe(0o700);
     } finally {
       rmSync(data, { recursive: true, force: true });

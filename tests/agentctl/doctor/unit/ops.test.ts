@@ -1,6 +1,6 @@
 // Ported from cli/tests/test_cli.py: Migration's operational cases (isolation, Coolify, backups, the change lock,
 // adopting signed-in agents).
-import { afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import {
   existsSync,
   mkdirSync,
@@ -12,31 +12,50 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { Effect } from 'effect';
-import { ApplyFilesService } from '#agentctl/src/features/apply/files.service.ts';
-import { ApplyKeysService } from '#agentctl/src/features/apply/keys.service.ts';
-import { backup, BackupsCopyService } from '#agentctl/src/features/backups/index.ts';
-import * as lock from '#agentctl/src/core/lock.ts';
-import { oneAtATime, parseArgs } from '#agentctl/src/main.ts';
-import * as util from '#agentctl/src/core/util.ts';
-import { Failed, OUT, Plan } from '#agentctl/src/core/util.ts';
-import { edge } from '#agentctl/src/core/utils/edge.ts';
-import { wslhost } from '#agentctl/src/features/safeguards/index.ts';
+import { Effect, Layer } from 'effect';
+import { Lock } from '#agentctl/src/core/lock.ts';
+import { Failed, OUT, Plan, TimeoutExpired, Util, LOCK_HOLDER_ENV, type UtilApi } from '#agentctl/src/core/util.ts';
+import {
+  backup,
+  BackupsCopyService,
+  BackupsRunService,
+  BackupsSetsService,
+} from '#agentctl/src/features/backups/index.ts';
 import type { StacksDeploy, StacksQueues } from '#agentctl/src/features/stacks/index.ts';
 import type { Fetch } from '#agentctl/src/features/stacks/utils/coolify.ts';
+import { oneAtATime, parseArgs } from '#agentctl/src/main.ts';
+import { applyWith } from '#tests/agentctl/support/applysteps.ts';
 import { BASE, ONE, quiet, REPO, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
-import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
+import { fakeLock, fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
+import { stacksOver } from '#tests/agentctl/support/stacks.ts';
 import { columnValues, holdLock, makeDatabase, walWriter } from '#tests/agentctl/support/sqlite.ts';
-import { stacksOver } from '#tests/agentctl/support/updates.ts';
 
 beforeAll(() => {
-  spyOn(wslhost, 'isWsl').mockReturnValue(false);
   quiet();
 });
 
 afterEach(() => {
   quiet();
 });
+
+// The backups' services over a fake host.
+function backupsOver(util: UtilApi) {
+  const stacks = stacksOver(util);
+  const copy = BackupsCopyService.make(util, stacks.deploy, stacks.queues);
+  const sets = BackupsSetsService.make(util);
+  const run = BackupsRunService.make(util, copy, sets, stacks.deploy);
+  return { copy, sets, run };
+}
+
+const quietHost = (): UtilApi => utilWith({ run: fakeRun(() => undefined) });
+
+// oneAtATime over the real lock file at `path` (the change lock's own flock), with a real clock
+const lockedAt = (argv: string[], waitS: number, path: string) =>
+  Effect.runPromise(
+    oneAtATime(parseArgs(argv), argv, waitS, path).pipe(
+      Effect.provide(Layer.mergeAll(Layer.succeed(Util, Util.make()), Layer.succeed(Lock, Lock.make()))),
+    ),
+  );
 
 describe('Migration (operations)', () => {
   test('apply takes agents off extra networks', async () => {
@@ -49,7 +68,7 @@ describe('Migration (operations)', () => {
         return [0, `running ${JSON.stringify({ 'agentlab-sara': {}, coolifyuuid: {} })}`];
       }),
     });
-    await edge.promise(stacksOver(fake).deploy.isolate(cfg, new Plan(true, fake)));
+    await Effect.runPromise(stacksOver(fake).deploy.isolate(cfg, new Plan(true, fake)));
     expect(OUT.changes.map((c) => c.command)).toEqual([['docker', 'network', 'disconnect', 'coolifyuuid', 'c1']]);
   });
 
@@ -67,7 +86,7 @@ describe('Migration (operations)', () => {
       }),
       sleep: () => Effect.void,
     });
-    expect(await edge.promise(stacksOver(fake).deploy.serviceNetworks(cfg, 'agentlab-core', 'hub'))).toEqual([
+    expect(await Effect.runPromise(stacksOver(fake).deploy.serviceNetworks(cfg, 'agentlab-core', 'hub'))).toEqual([
       ['new', {}],
     ]);
   });
@@ -77,13 +96,13 @@ describe('Migration (operations)', () => {
     try {
       writeFileSync(`${d}/coolify.token`, 't');
       const cfg = resolve(BASE, { coolify__token_file: `${d}/coolify.token` });
-      const { coolify } = stacksOver(utilWith({ run: fakeRun(() => undefined) }));
+      const { coolify } = stacksOver(quietHost());
       const answer =
         (body: string): Fetch =>
         () =>
           Promise.resolve(new Response(body));
-      expect(await edge.promise(coolify.api(cfg, answer('4.5.3')).call('GET', '/version'))).toBe('4.5.3');
-      expect(await edge.promise(coolify.api(cfg, answer('[{"uuid": "u"}]')).call('GET', '/servers'))).toEqual([
+      expect(await Effect.runPromise(coolify.api(cfg, answer('4.5.3')).call('GET', '/version'))).toBe('4.5.3');
+      expect(await Effect.runPromise(coolify.api(cfg, answer('[{"uuid": "u"}]')).call('GET', '/servers'))).toEqual([
         { uuid: 'u' },
       ]);
     } finally {
@@ -101,7 +120,9 @@ describe('Migration (operations)', () => {
       mkdirSync(t3, { recursive: true });
       makeDatabase(`${t3}/statev2.sqlite`, 't', [1]);
       writeFileSync(`${d}/cluster.toml`, ONE);
-      const out = await backup.runBackup(cfg, `${d}/cluster.toml`, new Date(2026, 0, 2));
+      const out = await Effect.runPromise(
+        backupsOver(quietHost()).run.runBackup(cfg, `${d}/cluster.toml`, new Date(2026, 0, 2)),
+      );
       expect(out.databases).toBe(1);
       expect(JSON.parse(readFileSync(`${d}/backups/2026-01-02/hub/notify.json`, 'utf8'))).toEqual({ device: 'x' });
     } finally {
@@ -123,7 +144,7 @@ describe('Migration (operations)', () => {
       }
       symlinkSync('/etc/hostname', `${d}/secrets/link`);
       writeFileSync(`${d}/cluster.toml`, ONE);
-      await backup.runBackup(cfg, `${d}/cluster.toml`, new Date(2026, 0, 2));
+      await Effect.runPromise(backupsOver(quietHost()).run.runBackup(cfg, `${d}/cluster.toml`, new Date(2026, 0, 2)));
       const set = `${d}/backups/2026-01-02`;
       expect(readFileSync(`${set}/secrets/tokens/gate.key`, 'utf8')).toBe('secrets');
       expect(readFileSync(`${set}/state/host.json`, 'utf8')).toBe('state');
@@ -143,23 +164,24 @@ describe('Migration (operations)', () => {
     const [d, done] = tempDir();
     try {
       const cfg = resolve(ONE, { cluster__data: d });
+      const { sets } = backupsOver(quietHost());
       const set = (date: string): void => {
         mkdirSync(`${d}/backups/${date}`, { recursive: true });
         writeFileSync(`${d}/backups/${date}/state.sqlite`, Buffer.alloc(100 * 1024, 1));
       };
       for (const date of ['2026-01-01', '2026-01-02', '2026-01-03']) set(date);
       mkdirSync(`${d}/backups/notes`); // not a set: never counted or removed
-      const one = backup.setSizes(cfg)[0]?.[1] ?? 0;
+      const one = Effect.runSync(sets.setSizes(cfg))[0]?.[1] ?? 0;
       expect(one).toBeGreaterThanOrEqual(100 * 1024);
-      const fits = backup.capBackups(cfg, 2.5 * one);
+      const fits = Effect.runSync(sets.capBackups(cfg, 2.5 * one));
       expect(fits.gone.map(([date]) => date)).toEqual(['2026-01-01']);
       expect(backup.newestTooBig(fits)).toBe('');
       expect(readdirSync(`${d}/backups`).sort()).toEqual(['2026-01-02', '2026-01-03', 'notes']);
-      const tight = backup.capBackups(cfg, one / 2);
+      const tight = Effect.runSync(sets.capBackups(cfg, one / 2));
       expect(tight.gone.map(([date]) => date)).toEqual(['2026-01-02']);
       expect(readdirSync(`${d}/backups`).sort()).toEqual(['2026-01-03', 'notes']);
       expect(backup.newestTooBig(tight)).toContain('the newest backup alone takes');
-      expect(backup.capBackups(cfg, one / 2).gone).toEqual([]);
+      expect(Effect.runSync(sets.capBackups(cfg, one / 2)).gone).toEqual([]);
       expect(backup.backupsCap(cfg)).toBeGreaterThan(0);
     } finally {
       done();
@@ -171,7 +193,7 @@ describe('Migration (operations)', () => {
     try {
       writeFileSync(`${d}/server-owner.sqlite`, ''); // T3's single-instance lock: 0 bytes
       writeFileSync(`${d}/state.sqlite`, 'SQLite format 3\0');
-      expect(backup.databases(d)).toEqual(['state.sqlite']);
+      expect(Effect.runSync(backupsOver(quietHost()).copy.databases(d))).toEqual(['state.sqlite']);
     } finally {
       done();
     }
@@ -186,9 +208,7 @@ describe('Migration (operations)', () => {
       const child = Bun.spawn(['setsid', 'flock', '-x', path, 'sh', '-c', `touch ${d}/held; sleep 30`]);
       try {
         for (let i = 0; i < 250 && !existsSync(`${d}/held`); i++) await Bun.sleep(20);
-        const args = parseArgs(['apply']);
-        const work = (): Promise<void> => Promise.resolve();
-        const err = await oneAtATime(args, ['apply'], 0, work, path).catch((e: unknown) => e);
+        const err = await lockedAt(['apply'], 0, path).catch((e: unknown) => e);
         expect(err).toBeInstanceOf(Failed);
         expect((err as Failed).message).toContain('pid 4242 (agentctl backup run)');
       } finally {
@@ -196,10 +216,10 @@ describe('Migration (operations)', () => {
         await child.exited;
       }
       // the killed group lets go of the lock a moment after the child itself has exited
-      const fd = await oneAtATime(parseArgs(['apply']), ['apply'], 5, (s) => Bun.sleep(s * 1000), path);
+      const fd = await lockedAt(['apply'], 5, path);
       expect(fd).toBeNumber();
       expect(readFileSync(path, 'utf8').startsWith(`${process.pid} `)).toBe(true);
-      lock.letGo();
+      await Effect.runPromise(Lock.make().letGo);
     } finally {
       done();
     }
@@ -209,13 +229,21 @@ describe('Migration (operations)', () => {
     const [d, done] = tempDir();
     try {
       const path = `${d}/lock`;
-      const fd = await oneAtATime(parseArgs(['apply']), ['apply'], 5, (s) => Bun.sleep(s * 1000), path);
+      const fd = await lockedAt(['apply'], 5, path);
       expect(fd).toBeNumber(); // this process holds the lock, as an update does while its pulled code runs
       const main = join(REPO, 'apps', 'agentctl', 'src', 'main.ts');
+      const core = join(REPO, 'apps', 'agentctl', 'src', 'core');
       const script = (path: string): string => `
+        import { Effect, Layer } from 'effect';
         import { oneAtATime, parseArgs } from ${JSON.stringify(main)};
+        import { Lock } from ${JSON.stringify(join(core, 'lock.ts'))};
+        import { Util } from ${JSON.stringify(join(core, 'util.ts'))};
         try {
-          const got = await oneAtATime(parseArgs(['apply']), ['apply'], 0, () => Promise.resolve(), ${JSON.stringify(path)});
+          const got = await Effect.runPromise(
+            oneAtATime(parseArgs(['apply']), ['apply'], 0, ${JSON.stringify(path)}).pipe(
+              Effect.provide(Layer.mergeAll(Layer.succeed(Util, Util.make()), Layer.succeed(Lock, Lock.make()))),
+            ),
+          );
           console.log('took ' + String(got));
         } catch (e) { console.log('failed ' + (e as Error).message.slice(0, 20)); }
       `;
@@ -224,7 +252,7 @@ describe('Migration (operations)', () => {
       writeFileSync(path, `4242 other\n`); // another holder's pid: this child is no run of it
       const asOther = Bun.spawnSync([process.execPath, '-e', script(path)], { stdout: 'pipe' });
       expect(asOther.stdout.toString().trim()).toStartWith('failed gave up after 0 h');
-      lock.letGo();
+      await Effect.runPromise(Lock.make().letGo);
     } finally {
       done();
     }
@@ -234,27 +262,35 @@ describe('Migration (operations)', () => {
     const [d, done] = tempDir();
     try {
       const path = `${d}/lock`;
-      const fd = await oneAtATime(parseArgs(['apply']), ['apply'], 5, (s) => Bun.sleep(s * 1000), path);
+      const fd = await lockedAt(['apply'], 5, path);
       expect(fd).toBeNumber();
       const main = join(REPO, 'apps', 'agentctl', 'src', 'main.ts');
+      const core = join(REPO, 'apps', 'agentctl', 'src', 'core');
       // a grandchild (a rollback's reload under the pulled re-run): its parent is a shell, not the holder
       const script = `
+        import { Effect, Layer } from 'effect';
         import { oneAtATime, parseArgs } from ${JSON.stringify(main)};
+        import { Lock } from ${JSON.stringify(join(core, 'lock.ts'))};
+        import { Util } from ${JSON.stringify(join(core, 'util.ts'))};
         try {
-          const got = await oneAtATime(parseArgs(['reload']), ['reload'], 0, () => Promise.resolve(), ${JSON.stringify(path)});
+          const got = await Effect.runPromise(
+            oneAtATime(parseArgs(['reload']), ['reload'], 0, ${JSON.stringify(path)}).pipe(
+              Effect.provide(Layer.mergeAll(Layer.succeed(Util, Util.make()), Layer.succeed(Lock, Lock.make()))),
+            ),
+          );
           console.log('took ' + String(got));
         } catch (e) { console.log('failed ' + (e as Error).message.slice(0, 20)); }
       `;
       const grandchild = (holder: string): string =>
         Bun.spawnSync(['sh', '-c', `${JSON.stringify(process.execPath)} -e "$SCRIPT"; true`], {
           stdout: 'pipe',
-          env: { ...process.env, SCRIPT: script, [util.LOCK_HOLDER_ENV]: holder },
+          env: { ...process.env, SCRIPT: script, [LOCK_HOLDER_ENV]: holder },
         })
           .stdout.toString()
           .trim();
       expect(grandchild(String(process.pid))).toBe('took undefined');
       expect(grandchild('4242')).toStartWith('failed gave up after 0 h'); // another pid's name for the lock is no pass
-      lock.letGo();
+      await Effect.runPromise(Lock.make().letGo);
     } finally {
       done();
     }
@@ -262,23 +298,29 @@ describe('Migration (operations)', () => {
 
   test('reads and dry runs never wait for the lock', async () => {
     for (const argv of [['status'], ['agent', 'list'], ['apply', '--dry-run'], ['storage', 'convert', 'pool']]) {
-      expect(await oneAtATime(parseArgs(argv), argv, 0, () => Promise.resolve(), '/nonexistent/lock')).toBeUndefined();
+      const got = await Effect.runPromise(
+        oneAtATime(parseArgs(argv), argv, 0, '/nonexistent/lock').pipe(
+          Effect.provide(Layer.mergeAll(Layer.succeed(Util, utilWith()), Layer.succeed(Lock, fakeLock()))),
+        ),
+      );
+      expect(got).toBeUndefined();
     }
   });
 
   test('a locked database fails its copy instead of hanging the backup', () => {
     const [d, done] = tempDir();
     try {
+      const { copy } = backupsOver(utilWith());
       makeDatabase(`${d}/a.db`, 't', [1]);
       const release = holdLock(`${d}/a.db`, 't');
       const started = performance.now();
       expect(() => {
-        backup.copyDb(d, 'a.db', `${d}/out/a.db`, 0.2);
+        Effect.runSync(copy.copyDb(d, 'a.db', `${d}/out/a.db`, 0.2));
       }).toThrow('gave up after 0.2 s');
       expect(performance.now() - started).toBeLessThan(5000);
       expect(readdirSync(`${d}/out`)).toEqual([]); // no half copy left behind
       release();
-      backup.copyDb(d, 'a.db', `${d}/out/a.db`);
+      Effect.runSync(copy.copyDb(d, 'a.db', `${d}/out/a.db`));
       expect(columnValues(`${d}/out/a.db`, 't', 'x')).toEqual([1]);
     } finally {
       done();
@@ -289,6 +331,7 @@ describe('Migration (operations)', () => {
     const [d, done] = tempDir();
     try {
       const cfg = resolve(ONE, { cluster__data: d });
+      const { copy, run } = backupsOver(utilWith());
       const agent = cfg.agents[0]?.path ?? '';
       mkdirSync(`${d}/outside/userdata`, { recursive: true });
       makeDatabase(`${d}/outside/userdata/other.sqlite`, 't', [7]); // a host's or another agent's
@@ -296,19 +339,19 @@ describe('Migration (operations)', () => {
       mkdirSync(`${agent}/home/.t3`, { recursive: true });
       symlinkSync(`${d}/outside/userdata`, `${agent}/home/.t3/userdata`); // a linked folder
       symlinkSync(`${d}/outside/lone.sqlite`, `${agent}/home/.t3/state.sqlite`); // a linked file
-      expect(backup.databases(agent, backup.T3_DIR)).toEqual([]);
+      expect(Effect.runSync(copy.databases(agent, backup.T3_DIR))).toEqual([]);
       expect(() => {
-        backup.copyDb(agent, `${backup.T3_DIR}/state.sqlite`, `${d}/out/state.sqlite`);
+        Effect.runSync(copy.copyDb(agent, `${backup.T3_DIR}/state.sqlite`, `${d}/out/state.sqlite`));
       }).toThrow('not a plain file');
       expect(() => {
-        backup.copyDb(agent, `${backup.T3_DIR}/userdata/other.sqlite`, `${d}/out/other.sqlite`);
+        Effect.runSync(copy.copyDb(agent, `${backup.T3_DIR}/userdata/other.sqlite`, `${d}/out/other.sqlite`));
       }).toThrow();
       expect(readdirSync(`${d}/out`)).toEqual([]);
       // the whole .t3 a link: nothing is backed up from it
       rmSync(`${agent}/home/.t3`, { recursive: true });
       symlinkSync(`${d}/outside`, `${agent}/home/.t3`);
       writeFileSync(`${d}/cluster.toml`, ONE);
-      const out = await backup.runBackup(cfg, `${d}/cluster.toml`, new Date(2026, 0, 2));
+      const out = await Effect.runPromise(run.runBackup(cfg, `${d}/cluster.toml`, new Date(2026, 0, 2)));
       expect(out.databases).toBe(0);
       expect(existsSync(`${d}/backups/2026-01-02/agents`)).toBe(false);
     } finally {
@@ -323,14 +366,14 @@ describe('Migration (operations)', () => {
       run: (cmd, opts) => {
         calls.push({ cmd, ...(opts?.timeout === undefined ? {} : { timeout: opts.timeout }) });
         writeFileSync(`${d}/out/a.db.tmp`, 'half');
-        return Effect.fail(new util.TimeoutExpired(`${cmd.join(' ')} timed out`));
+        return Effect.fail(new TimeoutExpired(`${cmd.join(' ')} timed out`));
       },
     });
     try {
       mkdirSync(`${d}/out`);
       const copy = BackupsCopyService.make(fake, {} as StacksDeploy, {} as StacksQueues);
       expect(() => {
-        edge.sync(copy.copyDb(d, 'a.db', `${d}/out/a.db`, 1));
+        Effect.runSync(copy.copyDb(d, 'a.db', `${d}/out/a.db`, 1));
       }).toThrow(`its copy hung (stopped after ${1 + backup.HANG_S} s)`);
       expect(calls[0]?.timeout).toBe(1 + backup.HANG_S);
       expect(readdirSync(`${d}/out`)).toEqual([]);
@@ -342,11 +385,12 @@ describe('Migration (operations)', () => {
   test('a live database in WAL mode is copied with what its WAL holds', () => {
     const [d, done] = tempDir();
     try {
+      const { copy } = backupsOver(utilWith());
       makeDatabase(`${d}/a.db`, 't', [1]);
       const close = walWriter(`${d}/a.db`, 't', 2);
       try {
         expect(existsSync(`${d}/a.db-wal`)).toBe(true);
-        backup.copyDb(d, 'a.db', `${d}/out/a.db`);
+        Effect.runSync(copy.copyDb(d, 'a.db', `${d}/out/a.db`));
       } finally {
         close();
       }
@@ -359,6 +403,7 @@ describe('Migration (operations)', () => {
   test("a restore never writes through a link in the agent's folder", () => {
     const [d, done] = tempDir();
     try {
+      const { copy } = backupsOver(quietHost());
       const agent = `${d}/agent`;
       mkdirSync(`${d}/outside`, { recursive: true });
       writeFileSync(`${d}/outside/statev2.sqlite`, 'host');
@@ -368,16 +413,16 @@ describe('Migration (operations)', () => {
       mkdirSync(`${agent}/home/.t3`, { recursive: true });
       symlinkSync(`${d}/outside`, `${agent}/home/.t3/userdata`);
       expect(() => {
-        backup.putBack(agent, 'userdata/statev2.sqlite', `${d}/saved.sqlite`);
+        Effect.runSync(copy.putBack(agent, 'userdata/statev2.sqlite', `${d}/saved.sqlite`));
       }).toThrow();
       // a link where the file goes is replaced, never written through
       symlinkSync(`${d}/outside/statev2.sqlite`, `${agent}/home/.t3/state.sqlite`);
-      backup.putBack(agent, 'state.sqlite', `${d}/saved.sqlite`);
+      Effect.runSync(copy.putBack(agent, 'state.sqlite', `${d}/saved.sqlite`));
       expect(readFileSync(`${agent}/home/.t3/state.sqlite`, 'utf8')).toBe('restored');
       mkdirSync(`${agent}/home/.local/state/agent`, { recursive: true });
       symlinkSync(`${d}/outside`, `${agent}/home/${backup.AGENT_QUEUE_DIR}`);
       expect(() => {
-        backup.putBackQueue(agent, `${d}/saved.rdb`, '2026-01-02');
+        Effect.runSync(copy.putBackQueue(agent, `${d}/saved.rdb`, '2026-01-02'));
       }).toThrow();
       expect(readFileSync(`${d}/outside/statev2.sqlite`, 'utf8')).toBe('host');
       expect(readFileSync(`${d}/outside/dump.rdb`, 'utf8')).toBe('host');
@@ -397,16 +442,16 @@ describe('Migration (operations)', () => {
       mkdirSync(`${d}/b/home`, { recursive: true });
       writeFileSync(`${d}/a/home/.codex/auth.json`, '{}');
       writeFileSync(`${d}/b/home/.claude.json`, '{"numStartups": 1}');
-      const fake = utilWith({ run: fakeRun(() => undefined) });
-      const files = ApplyFilesService.make(fake, ApplyKeysService.make(fake));
-      const adopt = (a: typeof signed) => edge.promise(files.adopt(a, new Plan(false, fake)));
+      const fake = quietHost();
+      const { files } = applyWith(fake);
+      const adopt = (a: typeof signed) => Effect.runPromise(files.adopt(a, new Plan(false, fake)));
       expect(await adopt(signed)).toBe(true);
       expect(await adopt(signed)).toBe(false);
       expect(await adopt(fresh)).toBe(false);
       expect(existsSync(`${d}/a/home/.config/agent/onboarded`)).toBe(true);
       expect(existsSync(`${d}/b/home/.config`)).toBe(false);
       writeFileSync(`${d}/b/home/.claude.json`, '{"oauthAccount": {"emailAddress": "sara@example.com"}}');
-      expect(await edge.promise(files.signedIn(`${d}/b/home`))).toBe(true);
+      expect(await Effect.runPromise(files.signedIn(`${d}/b/home`))).toBe(true);
     } finally {
       done();
     }

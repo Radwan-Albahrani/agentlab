@@ -1,10 +1,15 @@
 // What `agentctl status` reads from Docker, the disks and the agents' folders.
 import { Context, Effect, Layer } from 'effect';
-import { person, type AgentCfg, type Cluster, type CompanionCfg } from '@/core/config.ts';
-import { Util, type Json, type UtilApi } from '@/core/util.ts';
-import { withAgentFolder } from '@/features/agents/index.ts';
-import { template } from '@/features/companions/index.ts';
-import { convert, disks } from '@/features/storage/index.ts';
+import { person, type AgentCfg, type Cluster } from '@/core/config.ts';
+import { Util, type UtilApi } from '@/core/util.ts';
+import { AgentsFolderService, type AgentsFolder } from '@/features/agents/index.ts';
+import { CompanionsStateService, type CompanionsState } from '@/features/companions/index.ts';
+import {
+  StorageConvertService,
+  StorageDisksService,
+  type StorageConvert,
+  type StorageDisks,
+} from '@/features/storage/index.ts';
 import { DOCKET_STACK, StacksDeployService, type StacksDeploy } from '@/features/stacks/index.ts';
 import type { Fails } from '@/core/utils/calling.ts';
 import {
@@ -22,14 +27,6 @@ import {
   type Status,
 } from './utils/status.ts';
 
-// The code that is not on Effect yet, which status reads (a test hands its own).
-export interface StatusCollectLegacy {
-  disks: Pick<typeof disks, 'mountFs' | 'stored' | 'usage'>;
-  convert: Pick<typeof convert, 'progress'>;
-  withAgentFolder: typeof withAgentFolder;
-  companionStatus: (cfg: Cluster, comp: CompanionCfg) => Json | null; // the companion's status.json, null when unreadable
-}
-
 export interface StatusCollect {
   // the agent's disk's filesystem as mounted: 'btrfs (converted 2026-12-01)' once its conversion finished
   fsOf(cfg: Cluster, a: AgentCfg): Effect.Effect<string>;
@@ -44,7 +41,14 @@ export interface StatusCollect {
 export class StatusCollectService extends Context.Service<StatusCollectService, StatusCollect>()(
   'agentlab/status/StatusCollectService',
 ) {
-  static make(util: UtilApi, deploy: StacksDeploy, outside: StatusCollectLegacy): StatusCollect {
+  static make(
+    util: UtilApi,
+    deploy: StacksDeploy,
+    disks: StorageDisks,
+    convert: StorageConvert,
+    folders: AgentsFolder,
+    companionState: CompanionsState,
+  ): StatusCollect {
     const stateOf = (cfg: Cluster, stack: string, service: string): Effect.Effect<ContainerState, Fails> =>
       Effect.gen(function* stating() {
         const first = (yield* deploy.containers(cfg, stack, service, true))[0];
@@ -78,26 +82,24 @@ export class StatusCollectService extends Context.Service<StatusCollectService, 
       });
 
     const fsOf = (cfg: Cluster, a: AgentCfg): Effect.Effect<string> =>
-      Effect.sync(() => {
-        const fs = a.storage_unit ? outside.disks.mountFs(a.storage_unit) : '';
+      Effect.gen(function* labelling() {
+        const fs = a.storage_unit ? yield* disks.mountFs(a.storage_unit) : '';
         if (fs !== 'btrfs') return fs;
-        return fsLabel(fs, outside.convert.progress(cfg, cfg.storage.mode === 'per-person' ? person(a.owner) : 'pool'));
+        return fsLabel(fs, yield* convert.progress(cfg, cfg.storage.mode === 'per-person' ? person(a.owner) : 'pool'));
       });
 
     const oldDocket = (cfg: Cluster): Effect.Effect<OldDocket[]> =>
-      Effect.sync(() => {
+      Effect.gen(function* looking() {
         const out: OldDocket[] = [];
         for (const a of cfg.agents) {
           const home = `${a.path}/home`;
           const paths: string[] = [];
           for (const [folder, name] of OLD_DOCKET) {
-            try {
-              if (outside.withAgentFolder(home, folder, false, (f) => f.exists(name))) {
-                paths.push(`${home}/${folder}/${name}`);
-              }
-            } catch {
-              // no such folder (or not readable as this user): nothing to report
-            }
+            // no such folder (or not readable as this user): nothing to report
+            const there = yield* folders
+              .within(home, folder, false, (f) => f.exists(name))
+              .pipe(Effect.catchCause(() => Effect.succeed(false)));
+            if (there) paths.push(`${home}/${folder}/${name}`);
           }
           if (paths.length) out.push({ agent: a.id, paths });
         }
@@ -113,10 +115,10 @@ export class StatusCollectService extends Context.Service<StatusCollectService, 
           const core: Record<string, string> = {};
           for (const svc of ['edge', 'gate', 'hub']) core[svc] = yield* serviceLine(cfg, 'agentlab-core', svc);
           core['docket'] = yield* serviceLine(cfg, DOCKET_STACK, 'docket');
-          const [stored] = outside.disks.stored(cfg);
+          const [stored] = yield* disks.stored(cfg);
           const agents: AgentStatus[] = [];
           for (const a of cfg.agents) {
-            const use = outside.disks.usage(a.storage_unit || a.path);
+            const use = yield* disks.usage(a.storage_unit || a.path);
             const mine = stored.get(a.id);
             agents.push({
               id: a.id,
@@ -137,7 +139,7 @@ export class StatusCollectService extends Context.Service<StatusCollectService, 
               name: c.name,
               agent: c.agent,
               ...(yield* stateOf(cfg, `agentlab-companion-${c.name}`, 'companion')),
-              ...own(outside.companionStatus(cfg, c)),
+              ...own(yield* companionState.status(cfg, c)),
             });
           }
           return { core, agents, companions };
@@ -145,16 +147,27 @@ export class StatusCollectService extends Context.Service<StatusCollectService, 
     };
   }
 
-  static layer: Layer.Layer<StatusCollectService, never, Util | StacksDeployService> = Layer.effect(
+  static layer: Layer.Layer<
+    StatusCollectService,
+    never,
+    | Util
+    | StacksDeployService
+    | StorageDisksService
+    | StorageConvertService
+    | AgentsFolderService
+    | CompanionsStateService
+  > = Layer.effect(
     StatusCollectService,
     Effect.gen(function* made() {
       return StatusCollectService.of(
-        StatusCollectService.make(yield* Util, yield* StacksDeployService, {
-          disks,
-          convert,
-          withAgentFolder,
-          companionStatus: (cfg, comp) => template.status(cfg, comp),
-        }),
+        StatusCollectService.make(
+          yield* Util,
+          yield* StacksDeployService,
+          yield* StorageDisksService,
+          yield* StorageConvertService,
+          yield* AgentsFolderService,
+          yield* CompanionsStateService,
+        ),
       );
     }),
   );

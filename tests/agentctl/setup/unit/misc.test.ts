@@ -1,15 +1,15 @@
 // Ported from cli/tests/test_cli.py: Init, ConfigEdit, RemoveNetwork and HostsFile.
-import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import { Effect } from 'effect';
 import { chmodSync, mkdirSync, readFileSync, readlinkSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { Config } from '#agentctl/src/core/config.ts';
-import { deploy } from '#agentctl/src/features/stacks/index.ts';
-import { hostsfile } from '#agentctl/src/features/network/index.ts';
+import { StacksDeployService, type StacksCoolify, type StacksImages } from '#agentctl/src/features/stacks/index.ts';
+import { NetworkHostsService } from '#agentctl/src/features/network/index.ts';
+import { BEGIN } from '#agentctl/src/features/network/utils/hostsfile.ts';
 import { SetupInitService } from '#agentctl/src/features/setup/init.service.ts';
 import type { EditResult, Group, InitResult } from '#agentctl/src/features/setup/utils/init.ts';
-import * as util from '#agentctl/src/core/util.ts';
-import { LAUNCHER, Needs, OUT, Plan, type Failed } from '#agentctl/src/core/util.ts';
+import { LAUNCHER, Needs, OUT, Plan, type Failed, type TimeoutExpired } from '#agentctl/src/core/util.ts';
 import { BASE, EXAMPLE, quiet, tempDir } from '#tests/agentctl/support/helpers.ts';
 import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
 
@@ -122,7 +122,7 @@ describe('ConfigEdit', () => {
   });
 
   // The editor writes `text` into the file it was given.
-  const edit = (text: string): Effect.Effect<EditResult, Failed | util.TimeoutExpired> =>
+  const edit = (text: string): Effect.Effect<EditResult, Failed | TimeoutExpired> =>
     initWith().edit(path, {
       editor: 'nano',
       isatty: true,
@@ -153,16 +153,20 @@ describe('RemoveNetwork', () => {
       [0, ''],
     ];
     const rms: string[][] = [];
-    spyOn(util, 'run').mockImplementation((cmd) => {
-      if (cmd.slice(0, 3).join(' ') === 'docker network inspect')
-        return [0, JSON.stringify([{ Containers: { abc: {} } }])];
-      if (cmd.slice(0, 3).join(' ') === 'docker network rm') {
-        rms.push(cmd);
-        return answers.shift() ?? [0, ''];
-      }
-      return [0, ''];
+    const fake = utilWith({
+      run: fakeRun((cmd) => {
+        if (cmd.slice(0, 3).join(' ') === 'docker network inspect')
+          return [0, JSON.stringify([{ Containers: { abc: {} } }])];
+        if (cmd.slice(0, 3).join(' ') === 'docker network rm') {
+          rms.push(cmd);
+          return answers.shift() ?? [0, ''];
+        }
+        return [0, ''];
+      }),
+      sleep: () => Effect.void,
     });
-    await deploy.disconnectAndRemove('agentlab-x', 20, () => Promise.resolve());
+    const deploy = StacksDeployService.make(fake, {} as StacksCoolify, {} as StacksImages);
+    await Effect.runPromise(deploy.disconnectAndRemove('agentlab-x', 20));
     expect(rms).toHaveLength(2);
   });
 });
@@ -175,8 +179,8 @@ describe('ConfigKeeping', () => {
       writeFileSync(path, '[cluster]\n');
       chmodSync(path, 0o640);
       const before = statSync(path);
-      expect(util.editKeeping(path, '[cluster]\nname = "x"\n')).toBe(true);
-      expect(util.editKeeping(path, '[cluster]\nname = "x"\n')).toBe(false);
+      expect(Effect.runSync(utilWith().editKeeping(path, '[cluster]\nname = "x"\n'))).toBe(true);
+      expect(Effect.runSync(utilWith().editKeeping(path, '[cluster]\nname = "x"\n'))).toBe(false);
       const after = statSync(path);
       expect([after.mode & 0o7777, after.uid, after.gid]).toEqual([0o640, before.uid, before.gid]);
       expect(after.ino).not.toBe(before.ino); // written atomically, never in place
@@ -194,13 +198,15 @@ describe('HostsFile', () => {
       writeFileSync(path, '127.0.0.1 localhost\n::1 localhost');
       const names = ['agents.example.com', 'agents-hub.example.com'];
       quiet();
-      await hostsfile.ensure(names, new Plan(false), path);
-      await hostsfile.ensure(names, new Plan(false), path);
+      const fake = utilWith();
+      const hosts = NetworkHostsService.make(fake);
+      await Effect.runPromise(hosts.ensure(names, new Plan(false, fake), path));
+      await Effect.runPromise(hosts.ensure(names, new Plan(false, fake), path));
       const text = readFileSync(path, 'utf8');
       expect(text).toStartWith('127.0.0.1 localhost\n::1 localhost\n');
-      expect(text.split(hostsfile.BEGIN)).toHaveLength(2);
+      expect(text.split(BEGIN)).toHaveLength(2);
       expect(text).toContain('127.0.0.1 agents-hub.example.com\n');
-      await hostsfile.ensure([], new Plan(false), path);
+      await Effect.runPromise(hosts.ensure([], new Plan(false, fake), path));
       expect(readFileSync(path, 'utf8')).toBe('127.0.0.1 localhost\n::1 localhost\n');
     } finally {
       done();

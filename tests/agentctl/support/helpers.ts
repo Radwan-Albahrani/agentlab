@@ -2,7 +2,7 @@
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve as resolvePath } from 'node:path';
-import * as config from '#agentctl/src/core/config.ts';
+import * as config from '#tests/agentctl/support/config.ts';
 import { Failed, OUT } from '#agentctl/src/core/util.ts';
 
 export const REPO = resolvePath(import.meta.dir, '..', '..', '..');
@@ -53,24 +53,25 @@ export function raw(text: string = BASE, sections: Sections = {}): Record<string
   return data;
 }
 
-export function resolve(
-  text: string = BASE,
-  sections: Sections = {},
-  previous?: Record<string, number>,
-): config.Cluster {
-  return config.resolve(raw(text, sections), previous);
+// `resolve` (the config resolved) and `problems` (its problems as one message, '' when it resolves) on a machine that
+// answers what `host` names: this machine's RAM and no MagicDNS otherwise.
+export function configOn(host: Partial<config.ConfigHost> = {}) {
+  const plain = config.plainConfig(host);
+  const resolveOn = (text: string = BASE, sections: Sections = {}, previous?: Record<string, number>): config.Cluster =>
+    plain.resolve(raw(text, sections), previous);
+  const problemsOn = (text: string = BASE, sections: Sections = {}): string => {
+    try {
+      resolveOn(text, sections);
+    } catch (error) {
+      if (error instanceof Failed) return error.message;
+      throw error;
+    }
+    return '';
+  };
+  return { resolve: resolveOn, problems: problemsOn };
 }
 
-// The config's problems as one message, '' when it resolves.
-export function problems(text: string = BASE, sections: Sections = {}): string {
-  try {
-    resolve(text, sections);
-  } catch (error) {
-    if (error instanceof Failed) return error.message;
-    throw error;
-  }
-  return '';
-}
+export const { resolve, problems } = configOn();
 
 // One companion as the config resolves it, on BASE's agent `agent`.
 export function companion(name: string, agent = 'sara'): config.CompanionCfg {

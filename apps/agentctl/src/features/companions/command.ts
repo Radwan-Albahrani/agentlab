@@ -10,9 +10,6 @@ import { render, StacksDeployService, type StacksDeploy } from '@/features/stack
 import { CompanionsArchiveService, type CompanionsArchive } from './archive.service.ts';
 import type { Fails } from '@/core/utils/calling.ts';
 
-// for the code that is not on Effect yet (deleted with its last caller): channels archives with the companion's helper
-export { archive } from './index.ts';
-
 export interface CompanionsCommandApi {
   // a companion for the agent: recorded in the state file, then deployed
   readonly create: (

@@ -4,15 +4,18 @@ import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:
 import { Effect } from 'effect';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { PERMISSIONS } from '#agentctl/src/features/network/utils/permissions.ts';
-import * as config from '#agentctl/src/core/config.ts';
+import * as config from '#tests/agentctl/support/config.ts';
 import { Checks } from '#agentctl/src/features/stacks/utils/health.ts';
 import * as tomledit from '#agentctl/src/core/utils/tomledit.ts';
-import { Failed, OUT, Plan, Util } from '#agentctl/src/core/util.ts';
-import { NetworkApiService } from '#agentctl/src/features/network/index.ts';
-import { doctorWith } from '#tests/agentctl/support/doctor.ts';
+import { Failed, OUT, Plan } from '#agentctl/src/core/util.ts';
+import { ApiError, NetworkApiService } from '#agentctl/src/features/network/index.ts';
+import { doctorWith } from '#tests/agentctl/support/doctor-with.ts';
 import { FakeCloudflare } from '#tests/agentctl/support/fake-cloudflare.ts';
 import { PUBLIC, quiet, tempDir } from '#tests/agentctl/support/helpers.ts';
-import { networkWith, run, type Network } from '#tests/agentctl/support/network.ts';
+import { utilWith } from '#tests/agentctl/support/layers.ts';
+import { networkWith, type Network } from '#tests/agentctl/support/network.ts';
+
+const run = Effect.runPromise;
 
 let tmp: string;
 let done: () => void;
@@ -54,7 +57,7 @@ async function failure(fn: () => Promise<unknown>): Promise<string> {
   try {
     await fn();
   } catch (error) {
-    if (error instanceof Failed) return error.message;
+    if (error instanceof Failed || error instanceof ApiError) return error.message;
     throw error;
   }
   throw new Error('it did not fail');
@@ -171,7 +174,7 @@ describe('Cloudflare', () => {
     const cfg = config.load(configPath);
     cfg.auth.cloudflare.team = '';
     // discovery would find the team from the organization
-    const real = NetworkApiService.make(Util.make());
+    const real = NetworkApiService.make(utilWith());
     net = networkWith({ api: { open: () => Effect.succeed(real.client('api-token')) } });
     expect(await run(net.permissions.probe(cfg))).toContainEqual(['org', true]);
     fake.denied = new Set(['/access/organizations']);

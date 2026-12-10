@@ -3,7 +3,7 @@
 import type { UtilApi } from '#agentctl/src/core/util.ts';
 import { Steps } from '#agentctl/src/core/steps.ts';
 import { Treehash, type TreehashApi } from '#agentctl/src/core/treehash.ts';
-import { withAgentFolder } from '#agentctl/src/features/agents/index.ts';
+import { AgentsFolderService } from '#agentctl/src/features/agents/index.ts';
 import { CompanionsArchiveService } from '#agentctl/src/features/companions/archive.service.ts';
 import { CompanionsBuildService, type CompanionsBuild } from '#agentctl/src/features/companions/build.service.ts';
 import {
@@ -11,7 +11,7 @@ import {
   type CompanionsCheckout,
 } from '#agentctl/src/features/companions/checkout.service.ts';
 import { CompanionsRunService, type CompanionsRun } from '#agentctl/src/features/companions/run.service.ts';
-import { CompanionsStateService, type CompanionsStateLegacy } from '#agentctl/src/features/companions/state.service.ts';
+import { CompanionsStateService, type CompanionsState } from '#agentctl/src/features/companions/state.service.ts';
 import { CompanionsTemplateService } from '#agentctl/src/features/companions/template.service.ts';
 import {
   StacksImagesService,
@@ -28,7 +28,7 @@ export interface CompanionsParts {
   build?: Partial<CompanionsBuild>;
   checkouts?: Partial<CompanionsCheckout>;
   run?: Partial<CompanionsRun>;
-  state?: Partial<CompanionsStateLegacy>;
+  state?: Partial<CompanionsState>;
   views?: string;
 }
 
@@ -39,7 +39,10 @@ export function companionsWith(parts: CompanionsParts = {}) {
   const images = StacksImagesService.make(util, Steps.make(false), treehash, {} as StacksPins, {} as StacksBuilder);
   const deploy = (parts.deploy ?? {}) as StacksDeploy;
   const build: CompanionsBuild = { ...CompanionsBuildService.make(util, treehash, images), ...parts.build };
-  const state = CompanionsStateService.make(util, { withAgentFolder, ...parts.state });
+  const state: CompanionsState = {
+    ...CompanionsStateService.make(util, AgentsFolderService.make(util)),
+    ...parts.state,
+  };
   const checkouts: CompanionsCheckout = {
     ...CompanionsCheckoutService.make(util, build, parts.views),
     ...parts.checkouts,

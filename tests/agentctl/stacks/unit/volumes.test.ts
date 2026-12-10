@@ -1,17 +1,17 @@
 // [volumes.<name>]: host folders mounted into agents. What cluster.toml accepts, what each agent's stack mounts, the
 // folders apply makes, and that a writable volume counts as container-writable for the host agent.
-import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
+import { Effect } from 'effect';
 import { mkdirSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
-import { apply } from '#tests/agentctl/support/apply.ts';
-import * as config from '#agentctl/src/core/config.ts';
+import { applyWith } from '#tests/agentctl/support/applysteps.ts';
+import * as config from '#tests/agentctl/support/config.ts';
 import { hostagent } from '#agentctl/src/features/host-agent/index.ts';
-import { render } from '#agentctl/src/features/stacks/index.ts';
 import { OUT, Plan } from '#agentctl/src/core/util.ts';
-import { wslhost } from '#agentctl/src/features/safeguards/index.ts';
 import { BASE, problems, quiet, raw, tempDir } from '#tests/agentctl/support/helpers.ts';
+import { utilWith } from '#tests/agentctl/support/layers.ts';
+import { stacksOver } from '#tests/agentctl/support/stacks.ts';
 
 beforeAll(() => {
-  spyOn(wslhost, 'isWsl').mockReturnValue(false);
   quiet();
 });
 
@@ -21,6 +21,8 @@ afterEach(() => {
 
 const [tmp, cleanup] = tempDir('agentctl-volumes-');
 afterAll(cleanup);
+
+const { files } = applyWith(utilWith());
 
 // BASE (agents sara and omar, two people) with these [volumes] tables
 function withVolumes(volumes: Record<string, unknown>, text = BASE): config.Cluster {
@@ -39,10 +41,13 @@ function problemsOf(volumes: Record<string, unknown>, text = BASE): string {
 function mounts(cfg: config.Cluster, id: string): string[] {
   const a = cfg.agents.find((x) => x.id === id);
   if (!a) throw new Error(`no agent ${id}`);
-  const svc = (render.agent(cfg, a)['services'] as Record<string, Record<string, unknown>>)['agent'];
+  const doc = Effect.runSync(rendering.agent(cfg, a));
+  const svc = (doc['services'] as Record<string, Record<string, unknown>>)['agent'];
   const v = svc?.['volumes'];
   return Array.isArray(v) ? v.map(String) : [];
 }
+
+const rendering = stacksOver(utilWith()).render;
 
 const SARA_ALONE = BASE.replace('owner = "omar@example.com"', 'owner = "sara@example.com"');
 
@@ -165,12 +170,11 @@ describe('Volumes: rendering and apply', () => {
       skills: { target: '~/.agents', source: '/mnt/nas/skills' },
       notes: { target: '~/notes', read_only: false, owners: ['sara@example.com'] },
     });
-    const writable = render.writableMounts(cfg);
+    const writable = Effect.runSync(rendering.writableMounts(cfg));
     expect(writable).toContain('/srv/agentlab/volumes/notes');
     expect(writable).not.toContain('/mnt/nas/skills');
-    expect(hostagent.insideWritable('/srv/agentlab/volumes/notes/CONTEXT.md', writable)).toBe(
-      '/srv/agentlab/volumes/notes',
-    );
+    const inside = hostagent.insideWritable('/srv/agentlab/volumes/notes/CONTEXT.md', writable, (path) => path);
+    expect(inside).toBe('/srv/agentlab/volumes/notes');
   });
 
   test('apply makes agentlab-owned sources and mount points in the home, never a source the admin named', async () => {
@@ -187,7 +191,7 @@ describe('Volumes: rendering and apply', () => {
     mkdirSync(`${tmp}/here`, { recursive: true });
     const sara = cfg.agents.find((a) => a.id === 'sara');
     if (!sara) throw new Error('no sara');
-    await apply.volumeFolders(cfg, sara, new Plan(true));
+    await Effect.runPromise(files.volumeFolders(cfg, sara, new Plan(true)));
     const changes = OUT.changes.map((c) => c.change);
     expect(changes).toEqual([
       `create ${data}/volumes/skills (volume skills)`,
@@ -214,13 +218,15 @@ describe('Volumes: rendering and apply', () => {
     mkdirSync(`${data}/volumes/other`);
     const sara = cfg.agents.find((a) => a.id === 'sara');
     if (!sara) throw new Error('no sara');
-    await apply.volumeFolders(cfg, sara, new Plan(false));
+    await Effect.runPromise(files.volumeFolders(cfg, sara, new Plan(false)));
     expect(OUT.changes).toEqual([]);
     expect(readdirSync(victim)).toEqual([]);
     const warned = OUT.warnings.join('\n');
     expect(warned).toContain("volume skills: ~/tools/skills in sara's home is not a plain folder");
     expect(warned).toContain("volume other: ~/afile/x in sara's home is not a plain folder");
-    expect(await apply.mountPoint(`${data}/agents/sara/home`, 'tools')).toBe('a link or a file is in its path');
-    expect(await apply.mountPoint(`${data}/agents/sara/home`, 'missing/deeper')).toBe('missing');
+    expect(await Effect.runPromise(files.mountPoint(`${data}/agents/sara/home`, 'tools'))).toBe(
+      'a link or a file is in its path',
+    );
+    expect(await Effect.runPromise(files.mountPoint(`${data}/agents/sara/home`, 'missing/deeper'))).toBe('missing');
   });
 });

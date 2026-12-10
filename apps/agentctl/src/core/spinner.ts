@@ -5,7 +5,6 @@
 import { Context, Effect, Layer } from 'effect';
 import { writeSync } from 'node:fs';
 import { activeLine, MIN_WIDTH, PLAIN, type Progress, type Style, width } from '@/core/utils/look.ts';
-import { edge } from './utils/edge.ts';
 
 interface Step {
   label: string;
@@ -81,4 +80,4 @@ export class Spinner extends Context.Service<Spinner, SpinnerApi>()('agentlab/Sp
 
 declare const self: Listener;
 
-if (!Bun.isMainThread) edge.sync(Spinner.make().draw(self));
+if (!Bun.isMainThread) Effect.runSync(Spinner.make().draw(self));

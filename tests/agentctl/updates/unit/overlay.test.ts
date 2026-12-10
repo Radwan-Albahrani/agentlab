@@ -1,17 +1,16 @@
 // The dependency upgrades' accepted overlay taken into a release (launcher/overlay.ts, run by the launcher), and what
 // `agentctl update --dry-run` says it would take.
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { client } from '@agentlab/core';
-import { host } from '@agentlab/core/host';
+import { Effect } from 'effect';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve as resolvePath } from 'node:path';
 import { apply } from '#agentctl/launcher/overlay.ts';
 import { hostSocket, type Cluster } from '#agentctl/src/core/config.ts';
 import * as overlay from '#agentctl/src/core/utils/overlay.ts';
-import { edge } from '#agentctl/src/core/utils/edge.ts';
+import { UpdatesHostService } from '#agentctl/src/features/updates/host.service.ts';
 import { BASE, quiet, REPO, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
-import { updatesWith } from '#tests/agentctl/support/updates.ts';
+import { updatesWith } from '#tests/agentctl/support/update-parts.ts';
 
 // the dry run reads HEAD's files from git: a copy outside a checkout (the deps check's scratch) has none
 const IN_GIT = Bun.spawnSync(['git', '-C', REPO, 'rev-parse', 'HEAD']).exitCode === 0;
@@ -75,17 +74,7 @@ const readPins = (path: string): overlay.Pins => overlay.parsePins(readFileSync(
 const updating = () =>
   updatesWith({
     releases: join(dir, 'releases'),
-    legacy: {
-      runNow: (c) =>
-        client({ runNow: host.runNow }, { base: 'http://host', unix: hostSocket(c), timeoutMs: 10_000 }).runNow({
-          name: 'deps-upgrade',
-        }),
-      deps: {
-        dir: () => join(dir, 'state', 'deps'),
-        read: () => ({ checked_at: 0, upgraded: 0, held: [] }),
-        line: () => '',
-      },
-    },
+    host: UpdatesHostService.make(),
   }).command;
 
 test('applied when made against the release bun.lock: the listed pins merged, one line each', () => {
@@ -138,7 +127,7 @@ test('made against another bun.lock: the pins and Bun still apply, the packages 
   expect(readFileSync(join(release, '.bun-version'), 'utf8')).toBe('1.4.6\n');
   expect(readFileSync(join(release, 'apps/host/package.json'), 'utf8')).toContain('4.6.7');
   expect(readFileSync(join(release, 'bun.lock'), 'utf8')).toBe(LOCK);
-  expect(await edge.promise(updatesWith().overlay.skippedIn(release, over))).toEqual({ zod: '4.7.0' });
+  expect(await Effect.runPromise(updatesWith().overlay.skippedIn(release, over))).toEqual({ zod: '4.7.0' });
 });
 
 test('the commit’s own dependency files are kept in the release, before the overlay goes on', async () => {
@@ -153,7 +142,7 @@ test('the commit’s own dependency files are kept in the release, before the ov
   expect(readFileSync(join(kept, 'apps/host/package.json'), 'utf8')).toContain('4.6.7');
   expect(readFileSync(join(release, 'apps/host/package.json'), 'utf8')).toContain('4.7.0');
   // made against this lock: nothing left out
-  expect(await edge.promise(updatesWith().overlay.skippedIn(release, over))).toEqual({});
+  expect(await Effect.runPromise(updatesWith().overlay.skippedIn(release, over))).toEqual({});
 });
 
 test('packages left out of the release: the watcher is asked to run the deps job now, and nothing fails without it', async () => {
@@ -169,16 +158,16 @@ test('packages left out of the release: the watcher is asked to run the deps job
   });
   const command = updating();
   try {
-    await edge.promise(command.depsAgain(cfg, release)); // no overlay applied: nothing to ask
+    await Effect.runPromise(command.depsAgain(cfg, release)); // no overlay applied: nothing to ask
     expect(asked).toEqual([]);
     accepted({ npm: { zod: '4.7.0' }, images: { traefik: 'traefik:v3.8.0' } }, overlay.lockHash('an older lock'));
     apply(release, over);
-    await edge.promise(command.depsAgain(cfg, release));
+    await Effect.runPromise(command.depsAgain(cfg, release));
     expect(asked).toEqual([['/api/host/schedules/run', { name: 'deps-upgrade' }]]);
   } finally {
     await server.stop(true);
   }
-  await edge.promise(command.depsAgain(cfg, release)); // the watcher is down: never a failure
+  await Effect.runPromise(command.depsAgain(cfg, release)); // the watcher is down: never a failure
   expect(asked).toHaveLength(1);
 });
 
@@ -218,12 +207,12 @@ test('the deps job is asked once for a state of left-out packages, not by every 
   try {
     accepted({ npm: { zod: '4.7.0' } }, overlay.lockHash('an older lock'));
     apply(release, over, { record: true });
-    await edge.promise(command.depsAgain(cfg, release));
-    await edge.promise(command.depsAgain(cfg, release));
+    await Effect.runPromise(command.depsAgain(cfg, release));
+    await Effect.runPromise(command.depsAgain(cfg, release));
     expect(asked).toHaveLength(1);
     accepted({ npm: { zod: '4.8.0' } }, overlay.lockHash('an older lock')); // another state
     apply(release, over, { record: true });
-    await edge.promise(command.depsAgain(cfg, release));
+    await Effect.runPromise(command.depsAgain(cfg, release));
     expect(asked).toHaveLength(2);
   } finally {
     await server.stop(true);
@@ -231,11 +220,11 @@ test('the deps job is asked once for a state of left-out packages, not by every 
   // a start that failed is not marked: the next deploy asks again
   accepted({ npm: { zod: '4.9.0' } }, overlay.lockHash('an older lock'));
   apply(release, over, { record: true });
-  await edge.promise(command.depsAgain(cfg, release)); // the watcher is down
+  await Effect.runPromise(command.depsAgain(cfg, release)); // the watcher is down
   const service = updatesWith().overlay;
-  const key = (await edge.promise(service.staleKeyIn(release, over))) ?? '';
+  const key = (await Effect.runPromise(service.staleKeyIn(release, over))) ?? '';
   expect(key).not.toBe('');
-  expect(await edge.promise(service.said(over, key, 'asked'))).toBe(false);
+  expect(await Effect.runPromise(service.said(over, key, 'asked'))).toBe(false);
 });
 
 test('no overlay: nothing to take', () => {
@@ -251,14 +240,14 @@ test.skipIf(!IN_GIT)('update --dry-run says what the release for HEAD would take
   const command = updating();
   accepted({ images: { traefik: 'traefik:v9.9.9' }, builds: { git: '9.9.9' } }, overlay.lockHash(head('bun.lock')));
   const before = snapshot();
-  expect((await edge.promise(command.preview(cfg, join(dir, 'no-release')))).deps).toEqual([
+  expect((await Effect.runPromise(command.preview(cfg, join(dir, 'no-release')))).deps).toEqual([
     `deps: traefik ${overlay.short(pins.images.traefik)} -> v9.9.9`,
     `deps: git ${pins.builds.git} -> 9.9.9`,
   ]);
   expect(snapshot()).toEqual(before);
 
   accepted({ npm: { zod: '9.9.9' }, images: { traefik: 'traefik:v9.9.9' } }, overlay.lockHash('an older lock'));
-  expect((await edge.promise(command.preview(cfg, join(dir, 'no-release')))).deps).toEqual([
+  expect((await Effect.runPromise(command.preview(cfg, join(dir, 'no-release')))).deps).toEqual([
     overlay.stale({ zod: '9.9.9' }),
     `deps: traefik ${overlay.short(pins.images.traefik)} -> v9.9.9`,
   ]);

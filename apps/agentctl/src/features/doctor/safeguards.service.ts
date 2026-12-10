@@ -4,7 +4,7 @@ import { lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import type { Cluster } from '@/core/config.ts';
 import { Lock, type LockApi } from '@/core/lock.ts';
 import { LOCK, sizeBytes, Util, type UtilApi } from '@/core/util.ts';
-import { deps } from '@/features/deps/index.ts';
+import { deps, DepsService, type Deps } from '@/features/deps/index.ts';
 import { earlyoom, safeguards as guards, storagegc } from '@/features/safeguards/index.ts';
 import type { Checks } from '@/features/stacks/index.ts';
 import { DoctorProbeService, type DoctorProbe } from './probe.service.ts';
@@ -45,7 +45,7 @@ export interface DoctorSafeguards {
 export class DoctorSafeguardsService extends Context.Service<DoctorSafeguardsService, DoctorSafeguards>()(
   'agentlab/doctor/DoctorSafeguardsService',
 ) {
-  static make(util: UtilApi, probe: DoctorProbe, lock: LockApi): DoctorSafeguards {
+  static make(util: UtilApi, probe: DoctorProbe, lock: LockApi, upgrades: Deps): DoctorSafeguards {
     const zram = (c: Checks): Effect.Effect<void, Fails> =>
       Effect.gen(function* swapping() {
         const ours = yield* probe.active(`${guards.ZRAM}.service`);
@@ -83,7 +83,7 @@ export class DoctorSafeguardsService extends Context.Service<DoctorSafeguardsSer
           'agentctl apply',
           'warning',
         );
-        const keep = guards.keepStorage(yield* Effect.sync(() => storagegc.cacheCap(cfg)));
+        const keep = guards.keepStorage(storagegc.cacheCap(cfg));
         let current = false;
         const daemon = yield* probe.read(guards.files.dockerDaemon);
         try {
@@ -162,8 +162,8 @@ export class DoctorSafeguardsService extends Context.Service<DoctorSafeguardsSer
       });
 
     const dependencies = (cfg: Cluster, c: Checks, now: number = Date.now()): Effect.Effect<void> =>
-      Effect.sync(() => {
-        const d = deps.read(cfg);
+      Effect.gen(function* holding() {
+        const d = yield* upgrades.read(cfg);
         if (!d.held.length) {
           c.add('dependencies', true, `dependencies: ${deps.line(d)}`);
           return;
@@ -248,12 +248,13 @@ export class DoctorSafeguardsService extends Context.Service<DoctorSafeguardsSer
     return { safeguards, zram, diskGuards, fstrim, cacheTrim, lockCheck, dependencies, stuck };
   }
 
-  static layer: Layer.Layer<DoctorSafeguardsService, never, Util | DoctorProbeService | Lock> = Layer.effect(
-    DoctorSafeguardsService,
-    Effect.gen(function* made() {
-      return DoctorSafeguardsService.of(
-        DoctorSafeguardsService.make(yield* Util, yield* DoctorProbeService, yield* Lock),
-      );
-    }),
-  );
+  static layer: Layer.Layer<DoctorSafeguardsService, never, Util | DoctorProbeService | Lock | DepsService> =
+    Layer.effect(
+      DoctorSafeguardsService,
+      Effect.gen(function* made() {
+        return DoctorSafeguardsService.of(
+          DoctorSafeguardsService.make(yield* Util, yield* DoctorProbeService, yield* Lock, yield* DepsService),
+        );
+      }),
+    );
 }

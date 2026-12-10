@@ -5,13 +5,11 @@ import { writeFileSync } from 'node:fs';
 import { resolve as resolvePath } from 'node:path';
 import { Config } from '#agentctl/src/core/config.ts';
 import { HelpShown, ParseError } from '#agentctl/src/core/utils/args.ts';
-import { edge } from '#agentctl/src/core/utils/edge.ts';
 import { globalFirst, main, parseArgs } from '#agentctl/src/main.ts';
 import { PrivilegesService } from '#agentctl/src/features/privileges/index.ts';
-import * as util from '#agentctl/src/core/util.ts';
 import { LAUNCHER, NEEDS, Needs, Util } from '#agentctl/src/core/util.ts';
 import { BASE, quiet, tempDir } from '#tests/agentctl/support/helpers.ts';
-import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
+import { fakeLock, fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
 
 let tmp: string;
 let done: () => void;
@@ -60,12 +58,12 @@ afterEach(() => {
 
 const args = (...argv: string[]): ReturnType<typeof parseArgs> => parseArgs(globalFirst(['--config', path, ...argv]));
 
-const needsRoot = (...argv: string[]): boolean => edge.sync(service().needsRoot(args(...argv)));
+const needsRoot = (...argv: string[]): boolean => Effect.runSync(service().needsRoot(args(...argv)));
 
 // elevate with an exec that records the sudo command line instead of running it
 function elevate(...argv: string[]): string[] | null {
   let ran: string[] | null = null;
-  edge.sync(
+  Effect.runSync(
     service().elevate(args(...argv), argv, (cmd) =>
       Effect.sync(() => {
         ran = cmd;
@@ -165,15 +163,20 @@ describe('Privileges', () => {
   });
 
   test('needing sudo is exit 2 JSON from main', async () => {
-    spyOn(util, 'isRoot').mockReturnValue(false);
-    spyOn(util, 'which').mockReturnValue('/usr/bin/sudo');
-    spyOn(util, 'run').mockImplementation(() => [1, '']);
     let printed = '';
     spyOn(process.stdout, 'write').mockImplementation((s) => {
       printed += String(s);
       return true;
     });
-    const code = await main(['--config', path, '--json', 'install']);
+    const seams = {
+      util: utilWith({
+        isRoot: Effect.succeed(false),
+        which: (program: string) => Effect.succeed(`/usr/bin/${program}`),
+        run: fakeRun(() => [1, '']),
+      }),
+      lock: fakeLock(),
+    };
+    const code = await main(['--config', path, '--json', 'install'], seams);
     const data = JSON.parse(printed) as { result: { needs: string }; error: string };
     expect(code).toBe(NEEDS);
     expect(data.result.needs).toBe('sudo');

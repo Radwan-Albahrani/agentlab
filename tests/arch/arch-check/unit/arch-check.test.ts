@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { check, recorded, report, type Rule, type Violation } from '#scripts/arch-check.ts';
+import { check, report, type Rule, type Violation } from '#scripts/arch-check.ts';
 
 const roots: string[] = [];
 
@@ -315,9 +315,4 @@ test('the report groups by app and feature and ends with the rule totals', () =>
       'loose-file: 1',
     ].join('\n'),
   );
-});
-
-test('the recorded count is the file, or 0 when there is none', () => {
-  expect(recorded(tree({}))).toBe(0);
-  expect(recorded(tree({ 'scripts/arch-check.count': '215\n' }))).toBe(215);
 });

@@ -1,5 +1,6 @@
 // What a test hands a service in place of the real commands and files: the real Util with some methods replaced.
 import { Effect } from 'effect';
+import type { LockApi } from '#agentctl/src/core/lock.ts';
 import { Failed, Util, type RunOptions, type UtilApi } from '#agentctl/src/core/util.ts';
 
 // The programs that reach the machine's services, containers and Windows side: a test never runs them for real.
@@ -32,3 +33,16 @@ export function fakeRun(answer: (cmd: string[], opts: RunOptions) => Answer, cal
       return Effect.succeed(got);
     });
 }
+
+// A change lock that is never the host's: free for everyone to take, holding and recording nothing.
+export const fakeLock = (overrides: Partial<LockApi> = {}): LockApi => ({
+  openLock: () => Effect.succeed(99),
+  openRead: () => Effect.succeed(undefined),
+  tryExclusive: () => Effect.succeed(true),
+  tryShared: () => Effect.succeed(true),
+  record: () => Effect.void,
+  close: () => Effect.void,
+  hold: () => Effect.void,
+  letGo: Effect.void,
+  ...overrides,
+});

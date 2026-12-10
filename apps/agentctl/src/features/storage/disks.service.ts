@@ -19,9 +19,9 @@ import {
 import { basename, dirname } from 'node:path';
 import type { AgentCfg, Cluster } from '@/core/config.ts';
 import { Failed, Util, type Plan, type UtilApi } from '@/core/util.ts';
-import { agentDir, notAFolder, refused } from '@/features/agents/index.ts';
+import { AgentsFolderService, type AgentsFolder } from '@/features/agents/index.ts';
 import { StacksDeployService } from '@/features/stacks/index.ts';
-import { attempt, refail, type Fails } from '@/core/utils/calling.ts';
+import type { Fails } from '@/core/utils/calling.ts';
 import type { Deploy } from './utils/deploy.ts';
 import {
   budgetOf,
@@ -77,7 +77,7 @@ export interface StorageDisks {
   // a host that mounts the image from fstab mounts it as btrfs now, compressed, with no boot-time fsck
   fstabBtrfs(img: string, path?: string): Effect.Effect<void>;
   // the agent's folder (its parents root's) or `sub` in it, owned by the agent; never made through a link in its files
-  ownedDir(agentPath: string, sub: string): Effect.Effect<void>;
+  ownedDir(agentPath: string, sub: string): Effect.Effect<void, Fails>;
   // missing parts are made owned by the agent, as Docker would otherwise make them root's
   nocow(base: string, rel: string): Effect.Effect<void, Fails>;
   // `rel` below `base` (an agent's folder) on btrfs, without the no-copy-on-write flag yet (a missing folder is made
@@ -98,7 +98,12 @@ export class StorageDisksService extends Context.Service<StorageDisksService, St
   'agentlab/storage/StorageDisksService',
 ) {
   // `procDir`: where the processes' mounts are read (a test points it at its own)
-  static make(util: UtilApi, deploy: Deploy, procDir = '/proc'): StorageDisks {
+  static make(
+    util: UtilApi,
+    deploy: Deploy,
+    procDir = '/proc',
+    folders: AgentsFolder = AgentsFolderService.make(util),
+  ): StorageDisks {
     const existing = (path: string): Effect.Effect<string> =>
       Effect.gen(function* walking() {
         let p = path;
@@ -250,7 +255,7 @@ export class StorageDisksService extends Context.Service<StorageDisksService, St
       units: (cfg) =>
         Effect.gen(function* listing() {
           const total = usesHostSize(cfg) ? yield* hostBytes(cfg) : 0;
-          return yield* attempt(() => unitsOf(cfg, total));
+          return yield* Effect.try({ try: () => unitsOf(cfg, total), catch: (error) => error as Failed });
         }),
       loopDevice,
       fsType,
@@ -322,17 +327,22 @@ export class StorageDisksService extends Context.Service<StorageDisksService, St
           if (next !== text) yield* util.writeAtomic(path, next);
         }),
       ownedDir: (agentPath, sub) =>
-        Effect.sync(() => {
-          refused(() => {
+        folders.refused(
+          Effect.gen(function* owning() {
             if (!sub) {
-              mkdirSync(dirname(agentPath), { recursive: true });
-              agentDir(dirname(agentPath), basename(agentPath)).close();
-            } else agentDir(agentPath, sub).close();
-          });
-        }),
+              yield* Effect.sync(() => {
+                mkdirSync(dirname(agentPath), { recursive: true });
+              });
+            }
+            const dir = yield* sub ? folders.dir(agentPath, sub) : folders.dir(dirname(agentPath), basename(agentPath));
+            yield* Effect.sync(() => {
+              dir.close();
+            });
+          }),
+        ),
       nocow: (base, rel) =>
         Effect.acquireUseRelease(
-          attempt(() => agentDir(base, rel)),
+          folders.dir(base, rel),
           (dir) => util.run(['chattr', '+C', '.'], { cwd: dir.proc }).pipe(Effect.asVoid),
           (dir) =>
             Effect.sync(() => {
@@ -345,7 +355,9 @@ export class StorageDisksService extends Context.Service<StorageDisksService, St
             Effect.catch((error) =>
               (error as NodeJS.ErrnoException).code === 'ENOENT'
                 ? Effect.succeed(undefined)
-                : refail(notAFolder(base, rel, error)),
+                : Effect.flatMap(folders.notAFolder(base, rel, error), (found) =>
+                    found instanceof Failed ? Effect.fail(found) : Effect.die(found),
+                  ),
             ),
           );
           if (dir === undefined) {
@@ -386,10 +398,13 @@ export class StorageDisksService extends Context.Service<StorageDisksService, St
     };
   }
 
-  static layer: Layer.Layer<StorageDisksService, never, Util | StacksDeployService> = Layer.effect(
-    StorageDisksService,
-    Effect.gen(function* made() {
-      return StorageDisksService.of(StorageDisksService.make(yield* Util, yield* StacksDeployService));
-    }),
-  );
+  static layer: Layer.Layer<StorageDisksService, never, Util | StacksDeployService | AgentsFolderService> =
+    Layer.effect(
+      StorageDisksService,
+      Effect.gen(function* made() {
+        return StorageDisksService.of(
+          StorageDisksService.make(yield* Util, yield* StacksDeployService, '/proc', yield* AgentsFolderService),
+        );
+      }),
+    );
 }

@@ -5,15 +5,14 @@ import { Config, parseToml, type Cluster, type ConfigApi } from '@/core/config.t
 import { Failed, Needs } from '@/core/errors.ts';
 import { OUT, Plan, Util, type UtilApi } from '@/core/util.ts';
 import { ApplyCommand, type Apply } from '@/features/apply/command.ts';
-import { doctor } from '@/features/doctor/index.ts';
-import { cloudflare } from '@/features/network/index.ts';
-import { wslhost } from '@/features/safeguards/index.ts';
-import { secret } from '@/features/secrets/index.ts';
+import type { DoctorProbeService } from '@/features/doctor/index.ts';
+import { NetworkSetupService, type NetworkSetup } from '@/features/network/index.ts';
+import type { SecretsService } from '@/features/secrets/index.ts';
 import { SetupAskService, type SetupAsk } from './ask.service.ts';
-import { SetupConfigService, type SetupConfig, type SetupConfigLegacy } from './config.service.ts';
+import { SetupConfigService, type SetupConfig } from './config.service.ts';
 import { SetupInitService, type SetupInit } from './init.service.ts';
 import { SetupInstallService, type SetupInstall } from './install.service.ts';
-import { calling, type Fails } from '@/core/utils/calling.ts';
+import type { Fails } from '@/core/utils/calling.ts';
 import {
   hasAnswers,
   type Asker,
@@ -24,20 +23,6 @@ import {
   type Where,
 } from './utils/setup.ts';
 import { tomlText, summary } from './utils/toml.ts';
-
-// The code that is not on Effect yet, which setup calls (a test hands its own).
-export interface SetupLegacy {
-  cloudflareSetup: (cfg: Cluster, plan: Plan, configPath: string) => Promise<unknown>;
-}
-
-// What the config service reads of the code that is not on Effect yet.
-const configOutside: SetupConfigLegacy = {
-  tailscaleCli: () => doctor.tailscaleCli(),
-  isWsl: () => wslhost.isWsl(),
-  neededPermissions: (cfg) => cloudflare.neededPermissions(cfg).map((k) => cloudflare.PERMISSIONS[k]),
-  known: (cfg) => secret.known(cfg),
-  setSecret: (cfg, name) => secret.setSecret(cfg, name),
-};
 
 export interface SetupRun {
   // the guided setup: answers (flags, questions or defaults), cluster.toml, then init, install, Cloudflare and apply
@@ -55,7 +40,7 @@ export class SetupCommand extends Context.Service<SetupCommand, SetupRun>()('age
     init: SetupInit,
     install: SetupInstall,
     apply: Apply,
-    outside: SetupLegacy,
+    network: NetworkSetup,
   ): SetupRun {
     // Run a step; when it needs a person, say what and, at a terminal, wait and retry.
     const untilDone = <A>(step: Effect.Effect<A, Fails>, asker: Asker, attempts = 10): Effect.Effect<A, Fails> =>
@@ -90,7 +75,10 @@ export class SetupCommand extends Context.Service<SetupCommand, SetupRun>()('age
           const steps: SetupSteps = opts.steps ?? {
             init: () => init.init(configPath),
             install: (cfg) => install.install(cfg, configPath),
-            cloudflare: (cfg) => calling(() => outside.cloudflareSetup(cfg, new Plan(false, util), configPath)),
+            cloudflare: (cfg) =>
+              network
+                .setup(cfg, new Plan(false, util), configPath)
+                .pipe(Effect.catchTag('ApiError', (error) => Effect.die(error))),
             apply: (cfg) => apply.apply(cfg, configPath, false, null, false),
           };
           let keep = (yield* util.exists(configPath)) && !hasAnswers(flags);
@@ -128,11 +116,19 @@ export class SetupCommand extends Context.Service<SetupCommand, SetupRun>()('age
     };
   }
 
-  // The config service is provided here: it reads doctor and safeguards, which import setup (so the index cannot).
+  // The config service is provided here: it reads the doctor's probe, and the doctor imports setup (so the index cannot).
   static layer: Layer.Layer<
     SetupCommand,
     never,
-    Util | Config | SetupAskService | SetupInitService | SetupInstallService | ApplyCommand
+    | Util
+    | Config
+    | SetupAskService
+    | SetupInitService
+    | SetupInstallService
+    | ApplyCommand
+    | NetworkSetupService
+    | DoctorProbeService
+    | SecretsService
   > = Layer.effect(
     SetupCommand,
     Effect.gen(function* made() {
@@ -145,9 +141,9 @@ export class SetupCommand extends Context.Service<SetupCommand, SetupRun>()('age
           yield* SetupInitService,
           yield* SetupInstallService,
           yield* ApplyCommand,
-          { cloudflareSetup: (cfg, plan, configPath) => cloudflare.setup(cfg, plan, configPath) },
+          yield* NetworkSetupService,
         ),
       );
     }),
-  ).pipe(Layer.provide(SetupConfigService.layer(configOutside)));
+  ).pipe(Layer.provide(SetupConfigService.layer));
 }

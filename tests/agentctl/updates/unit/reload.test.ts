@@ -5,12 +5,11 @@ import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'nod
 import { join } from 'node:path';
 import { parseStatus } from '#agentctl/src/features/updates/utils/agentreload.ts';
 import { units } from '#agentctl/src/features/updates/utils/reload.ts';
-import { Failed, OUT, Plan, REPO, Util, type UtilApi } from '#agentctl/src/core/util.ts';
-import { edge } from '#agentctl/src/core/utils/edge.ts';
+import { Failed, OUT, Plan, REPO, type UtilApi } from '#agentctl/src/core/util.ts';
 import { importedFiles } from '@agentlab/platform/imports';
 import { BASE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
-import { fakeRun } from '#tests/agentctl/support/layers.ts';
-import { stacksOver, updatesWith } from '#tests/agentctl/support/updates.ts';
+import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
+import { stacksOver, updatesWith } from '#tests/agentctl/support/update-parts.ts';
 
 let dir = '';
 let done: () => void = () => undefined;
@@ -103,7 +102,7 @@ function docker(
   const parts = updatesWith({
     util,
     releases: dir,
-    layout: stacksOver({ ...Util.make(), ...util }).layout,
+    layout: stacksOver(utilWith(util)).layout,
     deploy,
   });
   return { calls, ...parts };
@@ -136,7 +135,7 @@ describe('the key of a unit', () => {
     release('f', { 'apps/backend/drizzle/docket/0001_init/migration.sql': 'create table t (id int);' });
     const { codekey } = docker();
     const key = (name: string, id: string, reads: string[] = []): Promise<string> =>
-      edge.promise(codekey.codeKey(join(dir, name), { id, entry: `${ENTRY}/${id}.ts`, reads }));
+      Effect.runPromise(codekey.codeKey(join(dir, name), { id, entry: `${ENTRY}/${id}.ts`, reads }));
     expect(await key('b', 'hub')).not.toBe(await key('a', 'hub'));
     expect(await key('b', 'gate')).toBe(await key('a', 'gate'));
     expect(await key('c', 'docket')).not.toBe(await key('a', 'docket'));
@@ -158,7 +157,7 @@ describe('the key of a unit', () => {
     release('d', { [`${ENTRY}/hub.ts`]: `import '@agentlab/log';\nhub(2);` });
     const { codekey } = docker();
     const key = (name: string): Promise<string> =>
-      edge.promise(codekey.codeKey(join(dir, name), { id: 'host', entry: `${ENTRY}/host.ts`, reads: [] }));
+      Effect.runPromise(codekey.codeKey(join(dir, name), { id: 'host', entry: `${ENTRY}/host.ts`, reads: [] }));
     expect(await key('b')).not.toBe(await key('a'));
     expect(await key('c')).not.toBe(await key('a'));
     expect(await key('d')).toBe(await key('a'));
@@ -180,7 +179,7 @@ describe('the key of a unit', () => {
 describe('reload', () => {
   // the plan runs its commands through the fake host too: never the real systemd
   const go = (host: ReturnType<typeof docker>, c: ReturnType<typeof cfg>, dry = false) =>
-    edge.promise(host.reload.reload(c, new Plan(dry, host.util), dir));
+    Effect.runPromise(host.reload.reload(c, new Plan(dry, host.util), dir));
 
   test('a new release restarts only the services its change reaches, side by side', async () => {
     release('a');
@@ -197,7 +196,7 @@ describe('reload', () => {
     expect(out.restarted).toEqual(['hub']);
     expect(host.calls.restarted).toEqual([['c-agentlab-core-hub']]);
     expect(out.containers).toEqual(['c-agentlab-core-hub']);
-    const recorded = await edge.promise(host.reload.recorded(c));
+    const recorded = await Effect.runPromise(host.reload.recorded(c));
     expect(recorded['hub']?.release).toBe('b');
     expect(recorded['gate']?.release).toBe('a');
   });
@@ -223,7 +222,7 @@ describe('reload', () => {
       units,
     );
     expect(await step('e', { [upgrade]: 'upgrade(2);' })).toEqual(units);
-    const recorded = await edge.promise(docker().reload.recorded(c));
+    const recorded = await Effect.runPromise(docker().reload.recorded(c));
     expect(recorded['host']?.release).toBe('e');
   });
 
@@ -265,7 +264,7 @@ describe('reload', () => {
     const c = cfg();
     expect((await go(host, c)).restarted).toEqual(['gate', 'hub']);
     expect(host.calls.restarted.flat()).not.toContain('c-agentlab-docket-docket');
-    expect((await edge.promise(host.reload.recorded(c)))['docket']).toBeUndefined();
+    expect((await Effect.runPromise(host.reload.recorded(c)))['docket']).toBeUndefined();
   });
 
   test('a service that does not come up healthy fails the reload after the others finished, and is restarted again next time', async () => {
@@ -280,7 +279,7 @@ describe('reload', () => {
     expect(error).toBeInstanceOf(Failed);
     expect((error as Error).message).toContain('hub was unhealthy after 90 s');
     expect(host.calls.restarted.length).toBe(2); // the gate went too, and stayed up
-    const recorded = await edge.promise(host.reload.recorded(c));
+    const recorded = await Effect.runPromise(host.reload.recorded(c));
     expect(recorded['gate']?.release).toBe('b');
     expect(recorded['hub']).toBeUndefined();
     // the release before is back: the hub, whose start is unknown, is restarted onto it; the gate is too, by its key
@@ -341,7 +340,7 @@ describe('the agents', () => {
       .flatMap((r) => r.slice(r.indexOf('restart') + 1));
 
   const go = (host: ReturnType<typeof docker>, c: ReturnType<typeof cfg>) =>
-    edge.promise(host.reload.reload(c, new Plan(false, host.util), dir));
+    Effect.runPromise(host.reload.reload(c, new Plan(false, host.util), dir));
 
   async function first(c: ReturnType<typeof cfg>): Promise<void> {
     agentRelease('a');
@@ -361,7 +360,7 @@ describe('the agents', () => {
     expect(programs(host.calls, 'sara')).toEqual(['agent-worker']);
     expect(programs(host.calls, 'omar')).toEqual(['agent-worker']);
     expect(host.calls.restarted.some((r) => r.includes('c-agentlab-core-hub'))).toBe(false);
-    const recorded = await edge.promise(host.reload.recorded(c));
+    const recorded = await Effect.runPromise(host.reload.recorded(c));
     expect(recorded['agent-sara/agent-worker']?.release).toBe('b');
     expect(recorded['agent-sara/accounts']?.release).toBe('a');
   });

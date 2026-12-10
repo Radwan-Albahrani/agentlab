@@ -1,13 +1,12 @@
 // One agent stack deployed from `text`, with Docker and each agent's T3 faked: the stacks' real services answer from it.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { Effect } from 'effect';
-import * as config from '#agentctl/src/core/config.ts';
+import * as config from '#tests/agentctl/support/config.ts';
 import { Failed, type UtilApi } from '#agentctl/src/core/util.ts';
-import { edge } from '#agentctl/src/core/utils/edge.ts';
 import { IllegalStateError } from '#agentctl/src/core/utils/machine.ts';
 import { deploy as stackFiles } from '#agentctl/src/features/stacks/index.ts';
 import { fakeRun, utilWith, type Answer } from '#tests/agentctl/support/layers.ts';
-import { stacksOver, updatesWith, type UpdatesParts } from '#tests/agentctl/support/updates.ts';
+import { stacksOver, updatesWith, type UpdatesParts } from '#tests/agentctl/support/update-parts.ts';
 
 export const CLUSTER = `
 [cluster]
@@ -47,7 +46,7 @@ export function failure(fn: () => unknown): string {
 // the message of the Failed an Effect ends in
 export async function failureOf(effect: Effect.Effect<unknown, unknown>): Promise<string> {
   try {
-    await edge.promise(effect);
+    await Effect.runPromise(effect);
   } catch (error) {
     if (error instanceof Failed) return error.message;
     throw error;
@@ -79,7 +78,7 @@ export class Stack {
     for (const stack of [this.stack, 'agentlab-agent-omar']) {
       mkdirSync(stackFiles.stackFolder(this.cfg, stack), { recursive: true });
       writeFileSync(stackFiles.composeFile(this.cfg, stack), this.text);
-      edge.sync(this.real.deploy.markDeployed(this.cfg, stack, this.text));
+      Effect.runSync(this.real.deploy.markDeployed(this.cfg, stack, this.text));
     }
   }
 
@@ -113,8 +112,8 @@ export class Stack {
     }
     if (cmd[0] === 'docker' && cmd[1] === 'exec' && cmd.includes('curl')) {
       const id = (cmd[5] ?? '').replace('c-agentlab-agent-', '');
-      const live = (this.t3[id] ?? []).filter(([, , s]) => !SETTLED.has(s)).map(([r, t]) => [r, t]);
-      const body = cmd.at(-1)?.endsWith('/api/t3/busy') ? { busy: live.length > 0 } : { runs: live };
+      const unsettled = (this.t3[id] ?? []).filter(([, , s]) => !SETTLED.has(s)).map(([r, t]) => [r, t]);
+      const body = cmd.at(-1)?.endsWith('/api/t3/busy') ? { busy: unsettled.length > 0 } : { runs: unsettled };
       return [0, `${JSON.stringify(body)}\n200`];
     }
     if (cmd[0] === 'docker' && cmd[1] === 'inspect') return [0, 'agentlab/agent:latest\tsha256:running'];
@@ -125,7 +124,7 @@ export class Stack {
   }
 
   why(text = this.text, force = false): [string, string] {
-    const r = edge.sync(this.real.deploy.whyDeploy(this.cfg, this.stack, text, force));
+    const r = Effect.runSync(this.real.deploy.whyDeploy(this.cfg, this.stack, text, force));
     return [r.kind, r.detail];
   }
 }

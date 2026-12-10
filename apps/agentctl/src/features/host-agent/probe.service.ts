@@ -6,7 +6,7 @@ import { dirname, resolve as resolvePath } from 'node:path';
 import type { Cluster, HostAgentProject } from '@/core/config.ts';
 import { Util, type Failed, type TimeoutExpired, type UtilApi } from '@/core/util.ts';
 import { RELEASE } from '@/features/setup/index.ts';
-import { buildArgs, StacksPinsService, type StacksPins } from '@/features/stacks/index.ts';
+import { pins as pinned, StacksPinsService, type StacksPins } from '@/features/stacks/index.ts';
 import { HostAgentAccountsService, type HostAgentAccounts } from './accounts.service.ts';
 import {
   CODE_INDEX_SCRIPT,
@@ -98,7 +98,7 @@ const liveHost = (util: UtilApi, accounts: HostAgentAccounts, pins: StacksPins):
   projects: (cfg) => accounts.projects(cfg),
   installCodeIndex: (cfg, dir) =>
     Effect.gen(function* installing() {
-      const { CBM_VERSION, CBM_SHA256 } = buildArgs(yield* pins.builds(cfg));
+      const { CBM_VERSION, CBM_SHA256 } = pinned.buildArgs(yield* pins.builds(cfg));
       const env = { ...process.env, CBM_VERSION, CBM_SHA256 };
       const [rc, out] = yield* util.run(['bash', CODE_INDEX_SCRIPT, dir], { check: false, env, cwd: folder(cfg) });
       return rc ? `exit ${rc}: ${out.trim().slice(-300)}` : '';

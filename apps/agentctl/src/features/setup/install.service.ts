@@ -6,10 +6,10 @@ import type { Cluster } from '@/core/config.ts';
 import { Failed, Needs } from '@/core/errors.ts';
 import { OUT, Plan, REPO, Util, type UtilApi } from '@/core/util.ts';
 import { Verified, type VerifiedApi } from '@/core/verified.ts';
-import { cloudflare } from '@/features/network/index.ts';
+import { NetworkSetupService, type NetworkSetup } from '@/features/network/index.ts';
 import { StacksImagesService, type StacksImages } from '@/features/stacks/index.ts';
 import { SetupPreflightService, type SetupPreflight } from './preflight.service.ts';
-import { calling, type Fails } from '@/core/utils/calling.ts';
+import type { Fails } from '@/core/utils/calling.ts';
 import {
   ENABLED,
   isStepFile,
@@ -24,11 +24,6 @@ import {
   unitsAllRunning,
   type InstallTarget,
 } from './utils/install.ts';
-
-// The code that is not on Effect yet, which the install calls (a test hands its own).
-export interface InstallLegacy {
-  cloudflareSetup: (cfg: Cluster, plan: Plan, configPath: string) => Promise<unknown>;
-}
 
 export interface SetupInstall {
   // what the unit steps read and what they left: their scripts and variables, the unit templates, the Valkey pin, and
@@ -62,7 +57,7 @@ export class SetupInstallService extends Context.Service<SetupInstallService, Se
     verified: VerifiedApi,
     preflight: SetupPreflight,
     images: StacksImages,
-    outside: InstallLegacy,
+    network: NetworkSetup,
     target: InstallTarget = TARGET,
   ): SetupInstall {
     const unitsKey = (cfg: Cluster, configPath: string): Effect.Effect<string> =>
@@ -173,7 +168,9 @@ export class SetupInstallService extends Context.Service<SetupInstallService, Se
         if (cfg.auth.ingress !== 'cloudflared' || (yield* util.exists(env['AGENTLAB_TUNNEL_TOKEN'] ?? ''))) return;
         if (!(yield* util.exists(cfg.cloudflare.api_token_file))) return;
         yield* util.say('  creating the Cloudflare tunnel first (agentctl cloudflare setup)');
-        yield* calling(() => outside.cloudflareSetup(cfg, new Plan(false, util), configPath));
+        yield* network
+          .setup(cfg, new Plan(false, util), configPath)
+          .pipe(Effect.catchTag('ApiError', (error) => Effect.die(error)));
       });
 
     return {
@@ -223,19 +220,22 @@ export class SetupInstallService extends Context.Service<SetupInstallService, Se
     };
   }
 
-  static layer: Layer.Layer<SetupInstallService, never, Util | Verified | SetupPreflightService | StacksImagesService> =
-    Layer.effect(
-      SetupInstallService,
-      Effect.gen(function* made() {
-        return SetupInstallService.of(
-          SetupInstallService.make(
-            yield* Util,
-            yield* Verified,
-            yield* SetupPreflightService,
-            yield* StacksImagesService,
-            { cloudflareSetup: (cfg, plan, configPath) => cloudflare.setup(cfg, plan, configPath) },
-          ),
-        );
-      }),
-    );
+  static layer: Layer.Layer<
+    SetupInstallService,
+    never,
+    Util | Verified | SetupPreflightService | StacksImagesService | NetworkSetupService
+  > = Layer.effect(
+    SetupInstallService,
+    Effect.gen(function* made() {
+      return SetupInstallService.of(
+        SetupInstallService.make(
+          yield* Util,
+          yield* Verified,
+          yield* SetupPreflightService,
+          yield* StacksImagesService,
+          yield* NetworkSetupService,
+        ),
+      );
+    }),
+  );
 }

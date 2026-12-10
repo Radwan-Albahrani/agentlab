@@ -1,39 +1,39 @@
 // earlyoom on the host: installed, its settings rendered, enabled; a dry run only says so.
-import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
-import { readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { earlyoom } from '#agentctl/src/features/safeguards/index.ts';
-import * as util from '#agentctl/src/core/util.ts';
-import { OUT, Plan } from '#agentctl/src/core/util.ts';
-import { quiet, tempDir } from '#tests/agentctl/support/helpers.ts';
-
-let done: () => void = () => undefined;
-const original = earlyoom.files.config;
+import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { Effect } from 'effect';
+import { Failed, OUT, Plan } from '#agentctl/src/core/util.ts';
+import { earlyoom, SafeguardsEarlyoomService } from '#agentctl/src/features/safeguards/index.ts';
+import { quiet } from '#tests/agentctl/support/helpers.ts';
+import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
 
 beforeEach(() => {
   quiet();
-  const [d, cleanup] = tempDir();
-  done = cleanup;
-  earlyoom.files.config = join(d, 'earlyoom');
 });
 
 afterEach(() => {
-  mock.restore();
-  earlyoom.files.config = original;
-  done();
+  quiet();
 });
 
-// A host where earlyoom is (or isn't) installed and running; the systemctl and apt calls it got.
-function hostWith(state: { installed: boolean; running: boolean }): string[][] {
+// A host where earlyoom is (or isn't) installed and running, its settings file in memory; the systemctl calls it got.
+function hostWith(state: { installed: boolean; running: boolean }) {
   const calls: string[][] = [];
-  spyOn(earlyoom.host, 'installed').mockImplementation(() => state.installed);
-  spyOn(earlyoom.host, 'enabled').mockImplementation(() => state.running);
-  spyOn(earlyoom.host, 'active').mockImplementation(() => state.running);
-  spyOn(util, 'run').mockImplementation((cmd) => {
-    calls.push(cmd);
-    return [0, ''];
+  const files = new Map<string, string>();
+  const util = utilWith({
+    run: fakeRun(() => undefined, calls),
+    readText: (path) => Effect.succeed(files.get(path)),
+    writeIfChanged: (path, text) =>
+      Effect.sync(() => {
+        const changed = files.get(path) !== text;
+        files.set(path, text);
+        return changed;
+      }),
   });
-  return calls;
+  const service = SafeguardsEarlyoomService.make(util, {
+    installed: Effect.sync(() => state.installed),
+    enabled: Effect.sync(() => state.running),
+    active: Effect.sync(() => state.running),
+  });
+  return { calls, files, plan: (dry: boolean) => new Plan(dry, util), service };
 }
 
 test('its settings: act at 6% free, our tools first, never the host’s services or data stores', () => {
@@ -53,35 +53,38 @@ test('its settings: act at 6% free, our tools first, never the host’s services
 
 test('a host without it gets it installed, configured and enabled', async () => {
   const state = { installed: false, running: false };
-  const calls = hostWith(state);
+  const { calls, files, plan, service } = hostWith(state);
   const installs: string[][] = [];
-  await earlyoom.ensure(new Plan(false), (packages) => {
-    installs.push(packages);
-    state.installed = true;
-  });
+  await Effect.runPromise(
+    service.ensure(plan(false), (packages) =>
+      Effect.sync(() => {
+        installs.push(packages);
+        state.installed = true;
+      }),
+    ),
+  );
   expect(installs).toEqual([['earlyoom']]);
-  expect(readFileSync(earlyoom.files.config, 'utf8')).toBe(earlyoom.render());
+  expect(files.get(earlyoom.files.config)).toBe(earlyoom.render());
   expect(calls).toEqual([['systemctl', 'enable', '--now', 'earlyoom']]);
 });
 
 test('changed settings restart it; the same settings leave it alone', async () => {
-  const calls = hostWith({ installed: true, running: true });
-  writeFileSync(earlyoom.files.config, 'EARLYOOM_ARGS="-m 10"\n');
-  await earlyoom.ensure(new Plan(false), () => undefined);
+  const { calls, files, plan, service } = hostWith({ installed: true, running: true });
+  files.set(earlyoom.files.config, 'EARLYOOM_ARGS="-m 10"\n');
+  await Effect.runPromise(service.ensure(plan(false), () => Effect.void));
   expect(calls).toEqual([['systemctl', 'restart', 'earlyoom']]);
   calls.length = 0;
   OUT.changes = [];
-  await earlyoom.ensure(new Plan(false), () => undefined);
+  await Effect.runPromise(service.ensure(plan(false), () => Effect.void));
   expect(calls).toEqual([]);
   expect(OUT.changes).toEqual([]);
 });
 
 test('a dry run shows what it would do and does nothing', async () => {
-  const calls = hostWith({ installed: false, running: false });
-  await earlyoom.ensure(new Plan(true), () => {
-    throw new Error('installed on a dry run');
-  });
+  const { calls, files, plan, service } = hostWith({ installed: false, running: false });
+  await Effect.runPromise(service.ensure(plan(true), () => Effect.fail(new Failed('installed on a dry run'))));
   expect(calls).toEqual([]);
+  expect(files.size).toBe(0);
   expect(OUT.changes.map((c) => [c.change.split(':')[0], c.done])).toEqual([
     ['install earlyoom (kills a runaway before the host freezes)', false],
     [`write ${earlyoom.files.config}`, false],

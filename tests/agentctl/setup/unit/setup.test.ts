@@ -1,7 +1,7 @@
 // Ported from cli/tests/test_setup.py: setup's answers and run, secrets, Cloudflare discovery, fresh code before setup
 // and update, and the tunnel made before the cloudflared step.
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
-import { Effect } from 'effect';
+import { Effect, Layer } from 'effect';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname } from 'node:path';
@@ -10,24 +10,24 @@ import type { CloudflareApi } from '#agentctl/src/features/network/utils/cloud.t
 import { obj, objs } from '#agentctl/src/features/network/utils/json.ts';
 import { loginMethods } from '#agentctl/src/features/network/utils/reauth.ts';
 import type { Method } from '#agentctl/src/features/network/utils/types.ts';
-import * as config from '#agentctl/src/core/config.ts';
-import * as lock from '#agentctl/src/core/lock.ts';
-import { commands, main, update } from '#agentctl/src/main.ts';
+import * as config from '#tests/agentctl/support/config.ts';
+import { main } from '#agentctl/src/main.ts';
 import type { Apply } from '#agentctl/src/features/apply/command.ts';
-import { privileges } from '#agentctl/src/features/privileges/index.ts';
-import { secret, SecretsService } from '#agentctl/src/features/secrets/index.ts';
+import type { NetworkSetup } from '#agentctl/src/features/network/index.ts';
+import { SecretsService } from '#agentctl/src/features/secrets/index.ts';
+import { UpdatesCommand } from '#agentctl/src/features/updates/command.ts';
 import { SetupAskService } from '#agentctl/src/features/setup/ask.service.ts';
-import { SetupCommand } from '#agentctl/src/features/setup/command.ts';
+import { SetupCommand, type SetupRun } from '#agentctl/src/features/setup/command.ts';
 import { SetupConfigService } from '#agentctl/src/features/setup/config.service.ts';
 import type { SetupInit } from '#agentctl/src/features/setup/init.service.ts';
 import type { SetupInstall } from '#agentctl/src/features/setup/install.service.ts';
 import { agentIds, parsePeople } from '#agentctl/src/features/setup/utils/people.ts';
 import type { Answers, Facts, Flags, SetupResult, SetupSteps } from '#agentctl/src/features/setup/utils/setup.ts';
 import * as toml from '#agentctl/src/features/setup/utils/toml.ts';
-import { AGENT_UID, Failed, NEEDS, Needs, OUT, Plan, writeAtomic, type Json } from '#agentctl/src/core/util.ts';
-import { edge } from '#agentctl/src/core/utils/edge.ts';
+import { AGENT_UID, Failed, NEEDS, Needs, OUT, Plan, type Json } from '#agentctl/src/core/util.ts';
+import { doctorWith } from '#tests/agentctl/support/doctor-with.ts';
 import { at, quiet, tempDir } from '#tests/agentctl/support/helpers.ts';
-import { utilWith } from '#tests/agentctl/support/layers.ts';
+import { fakeLock, utilWith } from '#tests/agentctl/support/layers.ts';
 import { networkWith, run } from '#tests/agentctl/support/network.ts';
 import { setupWith } from '#tests/agentctl/support/setup.ts';
 
@@ -50,16 +50,12 @@ async function failure(fn: () => unknown): Promise<Failed> {
 // What an Effect fails with.
 const failing = <A, E extends Error>(effect: Effect.Effect<A, E>): Promise<E> => Effect.runPromise(Effect.flip(effect));
 
-// The setup services over the real host files (a test's folder) and the real secrets code.
+// The setup services over the real host files (a test's folder) and the real secrets code, on a host with no Tailscale.
 const base = utilWith();
 const asking = SetupAskService.make(base);
-const settings = SetupConfigService.make(base, {
-  tailscaleCli: () => null,
-  isWsl: () => false,
-  neededPermissions: () => [],
-  known: (cfg) => secret.known(cfg),
-  setSecret: (cfg, name) => secret.setSecret(cfg, name),
-});
+const probe = doctorWith({ probe: { tailscaleCli: Effect.succeed(null), isWsl: Effect.succeed(false) } }).probe;
+const nothingTyped = { isatty: Effect.succeed(false), stdin: Effect.succeed(''), prompt: () => Effect.succeed('') };
+const settings = SetupConfigService.make(base, probe, SecretsService.make(base, nothingTyped));
 
 afterEach(() => {
   mock.restore();
@@ -212,7 +208,7 @@ describe('Run', () => {
     {} as SetupInit,
     {} as SetupInstall,
     {} as Apply,
-    { cloudflareSetup: () => Promise.resolve(undefined) },
+    {} as NetworkSetup,
   );
 
   function setupOf(flags: Flags, interactive = false, replies: string[] = []): ReturnType<typeof command.setup> {
@@ -328,18 +324,17 @@ agent = "b"
   // the service over a host that is root, with `value` on stdin (not at a terminal)
   function secretsOn(value = ''): ReturnType<typeof SecretsService.make> {
     return SecretsService.make(utilWith({ needRoot: () => Effect.void }), {
-      isatty: Effect.succeed(false),
+      ...nothingTyped,
       stdin: Effect.succeed(value),
-      prompt: () => Effect.succeed(''),
     });
   }
 
   function put(name: string, value: string): { name: string; path: string } {
     quiet();
-    return edge.sync(secretsOn(value).setSecret(cfg, name));
+    return Effect.runSync(secretsOn(value).setSecret(cfg, name));
   }
 
-  const listing = (): { name: string; about: string; set: boolean }[] => edge.sync(secretsOn().listing(cfg));
+  const listing = (): { name: string; about: string; set: boolean }[] => Effect.runSync(secretsOn().listing(cfg));
 
   test('saved root-only where agentlab reads it', () => {
     const result = put('cloudflare-api', 'value-42\n');
@@ -369,7 +364,7 @@ agent = "b"
     // the file is created 0600 by an atomic write, so it never exists with a wider mode, not even while written
     const saved = put('companion/helper/work-tools.md', 'notes').path;
     const made = `${tmp}/secrets/tinyauth-session`;
-    writeAtomic(made, 'abc', 0o600, { uid: AGENT_UID, gid: AGENT_UID });
+    Effect.runSync(base.writeAtomic(made, 'abc', 0o600, { uid: AGENT_UID, gid: AGENT_UID }));
     for (const p of [saved, made]) {
       const st = statSync(p);
       expect(st.mode & 0o7777).toBe(0o600);
@@ -510,6 +505,20 @@ owner = "b@example.com"
   });
 });
 
+// main over a host that is root, never the host's change lock, and the update's pull and re-run (and setup itself)
+// answered by the test
+const seamsWith = (
+  updates: Partial<typeof UpdatesCommand.Service>,
+  setup: SetupRun['setup'] = () => Effect.succeed({ config: '' }),
+) => ({
+  util: utilWith({ isRoot: Effect.succeed(true) }),
+  lock: fakeLock(),
+  services: Layer.mergeAll(
+    Layer.succeed(UpdatesCommand, { shown: new WeakSet<object>(), ...updates } as typeof UpdatesCommand.Service),
+    Layer.succeed(SetupCommand, { setup } as SetupRun),
+  ),
+});
+
 describe('FreshCode', () => {
   async function runSetup(
     extra: string[] = [],
@@ -518,23 +527,25 @@ describe('FreshCode', () => {
     const pulled: unknown[] = [];
     const reran: unknown[] = [];
     let ran = 0;
-    spyOn(update, 'pull').mockImplementation((branch) => {
-      pulled.push(branch);
-      if (pull instanceof Failed) throw pull;
-      return pull;
-    });
-    spyOn(update, 'rerun').mockImplementation(((argv: string[]) => {
-      reran.push(argv);
-    }) as unknown as typeof update.rerun);
-    spyOn(privileges, 'elevate').mockImplementation(() => undefined);
-    spyOn(lock, 'openLock').mockReturnValue(undefined); // never the host's real change lock
-    spyOn(commands, 'setup').mockImplementation(() => {
-      ran++;
-      return Promise.resolve({ config: '' });
-    });
+    const seams = seamsWith(
+      {
+        pull: (branch) => {
+          pulled.push(branch);
+          return pull instanceof Failed ? Effect.fail(pull) : Effect.succeed(pull);
+        },
+        rerun: (argv) =>
+          Effect.sync(() => {
+            reran.push(argv);
+          }) as Effect.Effect<never>,
+      },
+      () => {
+        ran++;
+        return Effect.succeed({ config: '' });
+      },
+    );
     spyOn(process.stdout, 'write').mockImplementation(() => true);
     spyOn(process.stderr, 'write').mockImplementation(() => true);
-    await main(['--json', 'setup', '--reach', 'me', ...extra]);
+    await main(['--json', 'setup', '--reach', 'me', ...extra], seams);
     return { pulled, reran, ran };
   }
 
@@ -569,25 +580,25 @@ describe('FreshCode', () => {
 describe('UpdateFirstPulls', () => {
   test('a config only newer code understands pulls that code first', async () => {
     class Rerun extends Error {}
-    spyOn(config, 'load').mockImplementation(() => {
-      throw new Failed('cluster.toml has problems');
-    });
-    const pulled = spyOn(update, 'pull').mockReturnValue(['aaa', 'bbb']);
-    const rerun = spyOn(update, 'rerun').mockImplementation(() => {
-      throw new Rerun();
-    });
-    spyOn(privileges, 'elevate').mockImplementation(() => undefined);
-    spyOn(lock, 'openLock').mockReturnValue(undefined); // never the host's real change lock
-    spyOn(process.stdout, 'write').mockImplementation(() => true);
-    let error: unknown;
+    const [tmp, done] = tempDir();
     try {
-      await main(['--json', 'update']);
-    } catch (e) {
-      error = e;
+      const path = `${tmp}/cluster.toml`;
+      writeFileSync(path, '[cluster]\nname = "t"\nnot_an_option = true\n');
+      const pulled = mock((_branch: string) => Effect.succeed<[string, string]>(['aaa', 'bbb']));
+      const rerun = mock(() => Effect.die(new Rerun()));
+      spyOn(process.stdout, 'write').mockImplementation(() => true);
+      let error: unknown;
+      try {
+        await main(['--json', '--config', path, 'update'], seamsWith({ pull: pulled, rerun }));
+      } catch (e) {
+        error = e;
+      }
+      expect(error).toBeInstanceOf(Rerun);
+      expect(pulled).toHaveBeenCalledWith('main');
+      expect(rerun).toHaveBeenCalledTimes(1);
+    } finally {
+      done();
     }
-    expect(error).toBeInstanceOf(Rerun);
-    expect(pulled).toHaveBeenCalledWith('main');
-    expect(rerun).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -615,8 +626,8 @@ describe('TunnelFirst', () => {
 
   async function runIt(): Promise<number> {
     quiet();
-    const cf = mock(() => Promise.resolve(undefined));
-    const { install } = setupWith({ outside: { cloudflareSetup: cf } });
+    const cf = mock(() => Effect.void);
+    const { install } = setupWith({ network: { setup: cf } });
     await Effect.runPromise(install.tunnelFirst(cfg, env, '/etc/agentlab/cluster.toml'));
     return cf.mock.calls.length;
   }

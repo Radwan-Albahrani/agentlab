@@ -50,7 +50,7 @@ export class CompanionsPrebuildCli extends Context.Service<CompanionsPrebuildCli
 }
 
 if (import.meta.main) {
-  const live = CompanionsPrebuildCli.layer.pipe(
+  const layers = CompanionsPrebuildCli.layer.pipe(
     Layer.provide(CompanionsBuildService.layer),
     Layer.provide(StacksLayer),
     Layer.provide(Layer.mergeAll(Util.layer, Treehash.layer, Steps.layer)),
@@ -63,6 +63,6 @@ if (import.meta.main) {
       (text) => process.stderr.write(text),
     );
     process.exit(code);
-  }).pipe(Effect.provide(live));
+  }).pipe(Effect.provide(layers));
   void Effect.runPromise(program);
 }

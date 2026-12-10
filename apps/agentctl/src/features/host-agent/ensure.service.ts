@@ -7,7 +7,7 @@ import { dirname, join, resolve as resolvePath } from 'node:path';
 import type { Cluster } from '@/core/config.ts';
 import { Failed, OUT, Plan, REPO, Util, type TimeoutExpired, type UtilApi } from '@/core/util.ts';
 import { Verified, type VerifiedApi } from '@/core/verified.ts';
-import { codeIndexVersion, StacksPinsService, type StacksPins } from '@/features/stacks/index.ts';
+import { pins as pinned, StacksPinsService, type StacksPins } from '@/features/stacks/index.ts';
 import { HostAgentCodeIndexService, type HostAgentCodeIndex } from './codeindex.service.ts';
 import { HostAgentEnvironmentService, type HostAgentEnvironment } from './environment.service.ts';
 import { HostAgentFilesService, type HostAgentFiles } from './files.service.ts';
@@ -156,7 +156,7 @@ export class HostAgentEnsureService extends Context.Service<HostAgentEnsureServi
           unit(cfg),
           dockerShim(),
           t3Defaults(cfg),
-          codeIndexVersion(yield* pins.builds(cfg)),
+          pinned.codeIndexVersion(yield* pins.builds(cfg)),
           yield* settings.codexRequirements(undefined, hook),
           contents,
           folders,

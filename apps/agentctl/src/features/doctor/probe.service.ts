@@ -9,10 +9,11 @@ import { dirname } from 'node:path';
 import * as config from '@/core/config.ts';
 import type { Cluster } from '@/core/config.ts';
 import { Util, type UtilApi } from '@/core/util.ts';
-import { wslhost } from '@/features/safeguards/index.ts';
-import { disks } from '@/features/storage/index.ts';
+import { SafeguardsWslhostService, type SafeguardsWslhost } from '@/features/safeguards/index.ts';
+import { StorageDisksService, type StorageDisks } from '@/features/storage/index.ts';
 import { SYSBOX_DROPIN, WINDOWS_TAILSCALE } from './utils/constants.ts';
 import type { Fails } from '@/core/utils/calling.ts';
+import { measuring } from '@/core/utils/measuring.ts';
 
 // A filesystem: its device, and bytes used and free as df counts them.
 export interface Filesystem {
@@ -46,7 +47,7 @@ export interface DoctorProbe {
 export class DoctorProbeService extends Context.Service<DoctorProbeService, DoctorProbe>()(
   'agentlab/doctor/DoctorProbeService',
 ) {
-  static make(util: UtilApi): DoctorProbe {
+  static make(util: UtilApi, wslhost: SafeguardsWslhost, disks: StorageDisks): DoctorProbe {
     const can = (path: string, mode: number): Effect.Effect<boolean> =>
       Effect.sync(() => {
         try {
@@ -62,8 +63,8 @@ export class DoctorProbeService extends Context.Service<DoctorProbeService, Doct
       release: Effect.sync(() => release()),
       osRelease: util.readText('/etc/os-release'),
       memTotal: Effect.sync(() => config.ramBytes()),
-      isWsl: Effect.sync(() => wslhost.isWsl()),
-      budget: (cfg) => Effect.sync(() => measure(placesOf(publicCluster(cfg)))),
+      isWsl: wslhost.isWsl,
+      budget: (cfg) => Effect.sync(() => measure(placesOf(publicCluster(cfg)), measuring(util))),
       dockerRoot: Effect.gen(function* rooting() {
         const [rc, out] = yield* util.run(['docker', 'info', '-f', '{{.DockerRootDir}}'], {
           check: false,
@@ -73,7 +74,7 @@ export class DoctorProbeService extends Context.Service<DoctorProbeService, Doct
       }),
       filesystem: (path) =>
         Effect.gen(function* looking() {
-          const fs = (yield* util.isDir(path)) ? yield* Effect.sync(() => disks.usage(path)) : null;
+          const fs = (yield* util.isDir(path)) ? yield* disks.usage(path) : null;
           return fs ? { dev: statSync(path).dev, used: fs.used, avail: fs.avail } : null;
         }),
       active: (unit) =>
@@ -123,16 +124,19 @@ export class DoctorProbeService extends Context.Service<DoctorProbeService, Doct
         }),
       tailscaleCli: Effect.gen(function* finding() {
         if (yield* util.which('tailscale')) return 'tailscale';
-        if (wslhost.isWsl() && (yield* can(WINDOWS_TAILSCALE, constants.X_OK))) return WINDOWS_TAILSCALE;
+        if ((yield* wslhost.isWsl) && (yield* can(WINDOWS_TAILSCALE, constants.X_OK))) return WINDOWS_TAILSCALE;
         return null;
       }),
     };
   }
 
-  static layer: Layer.Layer<DoctorProbeService, never, Util> = Layer.effect(
-    DoctorProbeService,
-    Effect.gen(function* made() {
-      return DoctorProbeService.of(DoctorProbeService.make(yield* Util));
-    }),
-  );
+  static layer: Layer.Layer<DoctorProbeService, never, Util | SafeguardsWslhostService | StorageDisksService> =
+    Layer.effect(
+      DoctorProbeService,
+      Effect.gen(function* made() {
+        return DoctorProbeService.of(
+          DoctorProbeService.make(yield* Util, yield* SafeguardsWslhostService, yield* StorageDisksService),
+        );
+      }),
+    );
 }
