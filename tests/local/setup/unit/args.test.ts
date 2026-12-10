@@ -1,11 +1,12 @@
 // The command line (the hub’s command and the flags that choose what to share) and what it shares by default.
 import { afterAll, describe, expect, test } from 'bun:test';
+import { Effect, Layer } from 'effect';
 import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parse } from '#local/src/main.ts';
-import { shared, type Connect } from '#local/src/features/setup/index.ts';
-import type { Config } from '#local/src/core/config.ts';
+import { CoreLayer, parse } from '#local/src/main.ts';
+import { SetupLayer, SetupService, type Connect } from '#local/src/features/setup/index.ts';
+import type { Config } from '#local/src/core/utils/config.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'local-args-'));
 afterAll(() => {
@@ -13,6 +14,13 @@ afterAll(() => {
 });
 
 const none: Connect = { hub: '', agent: '', code: '', name: '', folders: [], terminal: false };
+
+const shared = (was: Config | undefined, a: Connect, home?: string) =>
+  Effect.runPromise(
+    Effect.gen(function* sharing() {
+      return yield* (yield* SetupService).shared(was, a, home);
+    }).pipe(Effect.provide(SetupLayer.pipe(Layer.provide(CoreLayer)))),
+  );
 
 describe('the command line', () => {
   test('reads the hub’s command, with a flag’s value never taken for a command', () => {
@@ -53,19 +61,19 @@ describe('what it shares', () => {
     ...over,
   });
 
-  test('keeps what was saved, and changes it only when a flag says so', () => {
-    expect(shared(was(), none)).toEqual({ level: 'files', folders: [join(root, 'kept')] });
+  test('keeps what was saved, and changes it only when a flag says so', async () => {
+    expect(await shared(was(), none)).toEqual({ level: 'files', folders: [join(root, 'kept')] });
     const more = join(root, 'more');
-    expect(shared(was(), { ...none, folders: [more] })).toEqual({ level: 'files', folders: [more] });
+    expect(await shared(was(), { ...none, folders: [more] })).toEqual({ level: 'files', folders: [more] });
     expect(statSync(more).isDirectory()).toBe(true); // made when it didn't exist
-    expect(shared(was(), { ...none, terminal: true })).toEqual({ level: 'terminal', folders: [] });
-    expect(shared(was({ level: 'terminal', folders: [] }), none)).toEqual({ level: 'terminal', folders: [] });
+    expect(await shared(was(), { ...none, terminal: true })).toEqual({ level: 'terminal', folders: [] });
+    expect(await shared(was({ level: 'terminal', folders: [] }), none)).toEqual({ level: 'terminal', folders: [] });
   });
 
-  test('with nothing saved and nothing said, files only in a folder of its own, made here', () => {
-    const fresh = shared(undefined, none, root);
+  test('with nothing saved and nothing said, files only in a folder of its own, made here', async () => {
+    const fresh = await shared(undefined, none, root);
     expect(fresh).toEqual({ level: 'files', folders: [join(root, 'agentlab')] });
     expect(statSync(join(root, 'agentlab')).isDirectory()).toBe(true);
-    expect(shared(undefined, { ...none, folders: ['~/code'] }, root).folders).toEqual([join(root, 'code')]);
+    expect((await shared(undefined, { ...none, folders: ['~/code'] }, root)).folders).toEqual([join(root, 'code')]);
   });
 });

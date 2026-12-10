@@ -157,6 +157,8 @@ test("a CLI's main.ts and commands reach another feature's command.ts", () => {
       'apps/agentctl/src/features/doctor/utils/y.ts':
         "import { apply } from '@/features/apply/command.ts';\nexport { apply };\n",
       'apps/agentctl/src/main.ts': "import { apply } from './features/apply/command.ts';\nexport { apply };\n",
+      'apps/local/src/features/status/command.ts': 'export const status = 1;\n',
+      'apps/local/src/main.ts': "import { status } from './features/status/command.ts';\nexport { status };\n",
     }),
   ).toEqual([
     'apps/agentctl/src/features/doctor/utils/y.ts: imports apps/agentctl/src/features/apply/command.ts; another feature is reached only through its index.ts',
@@ -187,6 +189,8 @@ test("a feature's files are its roles; role files keep helpers to one expression
       'apps/hub/src/features/runs/utils/clip.ts': 'export {};\n',
       'apps/hub/src/features/runs/helpers.ts': 'export {};\n',
       'apps/hub/src/features/runs/things/a.ts': 'export {};\n',
+      'apps/local/src/features/status/command.ts':
+        'const one = (x: number) => x + 1;\nconst long = (x: number) => {\n  const y = x + 1;\n  return y;\n};\nexport class StatusCommand {\n  go() {\n    return long(one(1));\n  }\n}\n',
       'apps/web/src/features/docket/screens/Board.tsx': 'export {};\n',
       'apps/web/src/features/docket/Board.tsx': 'export {};\n',
     }),
@@ -194,6 +198,7 @@ test("a feature's files are its roles; role files keep helpers to one expression
     'apps/hub/src/features/runs/helpers.ts: helpers.ts is no role; name it <role>.ts or <qualifier>.<role>.ts, or put it in utils/',
     "apps/hub/src/features/runs/service.ts: a helper longer than one expression; move it to the feature's utils/",
     "apps/hub/src/features/runs/things/a.ts: things/ is not a feature's folder; use utils, migrations",
+    "apps/local/src/features/status/command.ts: a helper longer than one expression; move it to the feature's utils/",
     'apps/web/src/features/docket/Board.tsx: Board.tsx sits loose in the feature; put it in screens, hooks, api, state, utils, components',
   ]);
 });

@@ -180,7 +180,8 @@ function zoneProblem(from: string, to: Target, dynamic: boolean): string | undef
   // the app may load a feature's screen lazily, by its path
   const lazy = dynamic && a.layer === 'app';
   // a CLI's main.ts and a command compose the features' commands, which no index exports (that would loop the indexes)
-  const composes = here.name === 'agentctl' && inner === 'command.ts' && /(?:^|\/)(?:main|command)\.ts$/.test(from);
+  const composes =
+    ['agentctl', 'local'].includes(here.name) && inner === 'command.ts' && /(?:^|\/)(?:main|command)\.ts$/.test(from);
   if (!/^index\.tsx?$/.test(inner) && !lazy && !composes)
     return `imports ${to.rel}; another feature is reached only through its index.ts`;
   return undefined;
@@ -298,7 +299,7 @@ const fileRoles: Rule = {
 
 // Role files that hold one class, its types and constant data; a helper there is a one-liner.
 const CLASS_ROLES =
-  /^apps\/[\w-]+\/src\/features\/[\w-]+\/(?:.+\/)?(?:[\w-]+\.)?(?:service|controller|repository|jobs|mcp|cli|client)\.ts$/;
+  /^apps\/[\w-]+\/src\/features\/[\w-]+\/(?:.+\/)?(?:[\w-]+\.)?(?:service|command|controller|repository|jobs|mcp|cli|client)\.ts$/;
 
 function longFunction(node: Node | null | undefined): boolean {
   if (!node || !['FunctionDeclaration', 'ArrowFunctionExpression', 'FunctionExpression'].includes(node.type))
