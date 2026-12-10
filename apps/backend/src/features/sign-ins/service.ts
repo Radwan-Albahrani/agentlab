@@ -6,6 +6,7 @@ import { Context, Effect, Layer } from 'effect';
 import type { Flow, LoginState, Onboarding, Page, Pool } from '@agentlab/core/accounts';
 import type { z } from 'zod';
 import { connectors } from '@/features/connectors/index.ts';
+import { PairingService } from '@/features/pairing/index.ts';
 import { AgentCtx } from '@/core/agent-ctx.ts';
 import { IndexQueue } from '@/core/queue.ts';
 import { NoSuchSignIn, UnknownAction } from './errors.ts';
@@ -41,6 +42,7 @@ export class SignInsService extends Context.Service<
   make: Effect.gen(function* make() {
     const ctx = yield* AgentCtx;
     const queue = yield* IndexQueue;
+    const pairing = yield* PairingService;
     const signIns = new SignIns(ctx);
     const named = (value: unknown) => (typeof value === 'string' ? value : '');
     const flow = (name: string) =>
@@ -67,7 +69,10 @@ export class SignInsService extends Context.Service<
         freeAt: Effect.promise(() => pool.freeAt(ctx)),
         sync: Effect.promise(() => pool.sync(ctx)),
       },
-      page: Effect.promise(() => page(ctx, signIns, queue)),
+      page: Effect.gen(function* showPage() {
+        const devices = yield* pairing.devices;
+        return yield* Effect.promise(() => page(ctx, signIns, devices, queue));
+      }),
       act: (body) =>
         Effect.gen(function* press() {
           yield* set({ signIns: { action: named(body['action']), target: named(body['p']) } });
@@ -79,5 +84,5 @@ export class SignInsService extends Context.Service<
     };
   }),
 }) {
-  static readonly layer = Layer.effect(this, this.make);
+  static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(PairingService.layer));
 }

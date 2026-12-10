@@ -1,8 +1,22 @@
 import { describe, expect, test } from 'bun:test';
 import * as onboarding from '#backend/src/features/sign-ins/utils/onboarding.ts';
-import { pairing } from '#backend/src/features/pairing/index.ts';
+import { pairing as effects } from '#backend/src/features/pairing/index.ts';
 import { SignIns } from '#backend/src/features/sign-ins/utils/signin.ts';
 import { testCtx, type TestCtx } from '#tests/support/accounts/agent.ts';
+import { Effect } from 'effect';
+
+// the pairing functions as promises
+const pairing = {
+  NO_DEVICE: effects.NO_DEVICE,
+  pair: (...args: Parameters<typeof effects.pair>) => Effect.runPromise(effects.pair(...args)),
+  devices: (...args: Parameters<typeof effects.devices>) => Effect.runPromise(effects.devices(...args)),
+  revoke: (...args: Parameters<typeof effects.revoke>) => Effect.runPromise(effects.revoke(...args)),
+  browserSession: (
+    ctx: TestCtx,
+    browser: Parameters<typeof effects.browserSession>[1],
+    io?: Parameters<typeof effects.browserSession>[3],
+  ) => Effect.runPromise(effects.browserSession(ctx, browser, Effect.runPromise, io)),
+};
 
 describe('onboarding', () => {
   test('finishing needs an AI sign-in, and done needs the finish', async () => {
