@@ -1,5 +1,5 @@
 // A phone number as WhatsApp takes it: for a person's id, or the owner's pairing code.
-import { Refusal } from '@/utils/answer.ts';
+import { Refusal } from '@/core/answer.ts';
 
 const PHONE = /^\+?\d{7,15}$/; // international, digits only once spaces and dashes are gone
 

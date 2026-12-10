@@ -4,7 +4,7 @@ import { and, desc, eq, isNull } from 'drizzle-orm';
 import { partsOf } from '@agentlab/platform/auth/approval';
 import type { NoticeButton, NoticeKind } from '@agentlab/core/watch';
 import type { Ctx } from '../../../entry/accounts/ctx.ts';
-import type { Db } from '../../../utils/database.ts';
+import type { Db } from '@/core/database.ts';
 import {
   watchChecks,
   watchClaims,

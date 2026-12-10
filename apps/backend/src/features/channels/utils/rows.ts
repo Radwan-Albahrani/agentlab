@@ -1,7 +1,7 @@
 // channels.db rows to the contracts' shapes and back: a channel with its attachments, a WhatsApp link, a policy.
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { WhatsappLink, type Attachment, type Channel, type ChannelSetting, type Policy } from '@agentlab/core/channels';
-import type { Db } from '@/utils/database.ts';
+import type { Db } from '@/core/database.ts';
 import {
   attachmentAccess,
   attachments,

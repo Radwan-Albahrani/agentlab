@@ -13,7 +13,7 @@ import { eq } from 'drizzle-orm';
 import { Effect } from 'effect';
 import { chats, handovers, runs } from '#tests/support/accounts/tables.ts';
 import { featuresOf } from '#backend/src/entry/accounts/layers.ts';
-import { MIGRATIONS, openDatabase } from '#backend/src/utils/database.ts';
+import { MIGRATIONS, openDatabase } from '#backend/src/core/database.ts';
 import { fakeT3Mcp, t3Sessions, testCtx, type FakeMcp, type TestCtx } from '#tests/support/accounts/agent.ts';
 import { writeProjects, writeRuns, writeThreads } from '#tests/support/accounts/t3-fixture.ts';
 import { resetTiers } from '#packages/t3/src/tiers.ts';

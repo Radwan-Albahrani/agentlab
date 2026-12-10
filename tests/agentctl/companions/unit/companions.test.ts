@@ -3,17 +3,17 @@ import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import * as apply from '#agentctl/src/features/apply/command.ts';
 import * as companions from '#agentctl/src/features/companions/command.ts';
-import * as config from '#agentctl/src/utils/config.ts';
+import * as config from '#agentctl/src/core/config.ts';
 import * as deploy from '#agentctl/src/features/stacks/utils/deploy.ts';
 import * as disks from '#agentctl/src/features/storage/utils/disks.ts';
 import * as images from '#agentctl/src/features/stacks/utils/images.ts';
-import * as lock from '#agentctl/src/utils/lock.ts';
+import * as lock from '#agentctl/src/core/lock.ts';
 import { main } from '#agentctl/src/main.ts';
 import * as privileges from '#agentctl/src/features/privileges/command.ts';
 import * as storagegc from '#agentctl/src/features/safeguards/utils/storagegc.ts';
 import * as status from '#agentctl/src/features/status/command.ts';
-import * as util from '#agentctl/src/utils/util.ts';
-import { FAILED, Needs, NEEDS, Plan } from '#agentctl/src/utils/util.ts';
+import * as util from '#agentctl/src/core/util.ts';
+import { FAILED, Needs, NEEDS, Plan } from '#agentctl/src/core/util.ts';
 import * as wslhost from '#agentctl/src/features/safeguards/utils/wslhost.ts';
 import { BASE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 

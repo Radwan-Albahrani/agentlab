@@ -3,7 +3,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import { handovers } from '#tests/support/accounts/tables.ts';
 import { RunReviews, RunStages } from '#backend/src/features/reviews/index.ts';
-import { Database, MIGRATIONS, openDatabase } from '#backend/src/utils/database.ts';
+import { Database, MIGRATIONS, openDatabase } from '#backend/src/core/database.ts';
 
 const closers: (() => void)[] = [];
 afterEach(() => {

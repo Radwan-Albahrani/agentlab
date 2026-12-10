@@ -87,7 +87,7 @@ test('every file the repo starts by new URL is reached from the file that starts
   expect(importedFiles(REPO, [`${src}/features/channels/utils/link.ts`])).toContain(
     `${src}/features/channels/utils/lookup-worker.ts`,
   );
-  expect(importedFiles(REPO, ['apps/agentctl/src/utils/steps.ts'])).toContain('apps/agentctl/src/utils/spinner.ts');
+  expect(importedFiles(REPO, ['apps/agentctl/src/core/steps.ts'])).toContain('apps/agentctl/src/core/spinner.ts');
 });
 
 test('a type-only import adds nothing, a data file is hashed and not read as code', () => {
@@ -121,12 +121,12 @@ test('a workspace package that is not installed here counts by its whole folder,
 test("in this repo a command reaches its own files and the packages' files it imports, not its neighbours'", () => {
   const src = 'apps/backend/src';
   const docket = importedFiles(REPO, [`${src}/entry/agent-tools/docket-mcp.ts`]);
-  expect(docket).toContain(`${src}/utils/stdio-relay.ts`);
+  expect(docket).toContain(`${src}/core/stdio-relay.ts`);
   expect(docket).not.toContain(`${src}/entry/agent-tools/worker/index.ts`);
   expect(docket.some((f) => f.startsWith('node_modules/'))).toBe(false);
   const worker = importedFiles(REPO, [`${src}/entry/agent-tools/agent-worker.ts`]);
   expect(worker).toContain(`${src}/entry/agent-tools/worker/index.ts`);
-  expect(worker).not.toContain(`${src}/utils/stdio-relay.ts`);
+  expect(worker).not.toContain(`${src}/core/stdio-relay.ts`);
 });
 
 test('a file left out is not entered, and nothing only it reaches comes in', () => {

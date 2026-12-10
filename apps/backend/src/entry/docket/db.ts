@@ -2,8 +2,8 @@
 // the migrations.
 import { unwatch, watch } from '@agentlab/platform/changes';
 import { indexSearch, unindexSearch } from '@/features/issues/index.ts';
-import { MIGRATIONS, openDatabase, type Db } from '@/utils/database.ts';
-import { WATCHES } from '@/utils/feed.ts';
+import { MIGRATIONS, openDatabase, type Db } from '@/core/database.ts';
+import { WATCHES } from '@/core/utils/feed.ts';
 
 // The database at `path` ('' : in memory, for tests), migrated. `migrations`: tests start from older ones.
 export function openDb(path: string, now = Date.now(), migrations = MIGRATIONS.docket): Db {

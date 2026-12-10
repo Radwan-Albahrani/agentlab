@@ -2,7 +2,7 @@
 // tunnel's address now and then, forget itself. Nothing but the pairing code and the token goes over it.
 import { forgetPath, mcpPath, PAIR_PATH, reportPath } from '@agentlab/core/local-rules';
 import { Paired, type PairRequest, type ReportRequest } from '@agentlab/core/local';
-import type { Config } from '@/utils/config.ts';
+import type { Config } from '@/core/config.ts';
 import { errorText } from '@agentlab/platform/utils/text';
 
 export class HubRefused extends Error {

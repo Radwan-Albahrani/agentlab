@@ -1,19 +1,22 @@
 // How far the code is from the target layout (owner decision "One backend"): apps/web, apps/backend, apps/agentctl and
-// apps/local, every backend feature once in apps/backend/src/features, shared helpers in src/utils and one thin entry per
+// apps/local, every backend feature once in apps/backend/src/features, shared code in src/core and one thin entry per
 // deploy target in src/entry. It prints every violation by app and feature and fails only when the total is above the
 // count recorded in scripts/arch-check.count; a later step records 0, and from then any violation fails.
 // Usage: bun scripts/arch-check.ts [root] [--record]   (--record writes the current total as the new count)
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, normalize, relative, resolve, sep } from 'node:path';
 import { aliasesOf, aliasTarget } from '../packages/platform/src/imports.ts';
+import { effectRules } from './arch-effect.ts';
 import { BACKEND_TARGETS } from './lint/agentlab-plugin.ts';
 
 export type Rule =
   | 'extra-app'
   | 'loose-file'
   | 'unmerged'
-  | 'no-service'
-  | 'not-effect'
+  | 'effect-io'
+  | 'effect-feature'
+  | 'effect-errors'
+  | 'role-shape'
   | 'console'
   | 'entry-import'
   | 'deep-import'
@@ -33,8 +36,8 @@ const CLI_APPS = ['agentctl', 'local'];
 const TARGET_APPS = ['web', 'backend', ...CLI_APPS];
 const FOLDERS: Record<string, string[]> = {
   web: ['app', 'features', 'shared'],
-  backend: ['features', 'utils', 'entry'],
-  cli: ['features', 'utils'], // and main.ts
+  backend: ['features', 'core', 'entry'],
+  cli: ['features', 'core'], // and main.ts
 };
 
 // The features each deploy target's entry composes: what its container or program serves, nothing else.
@@ -54,9 +57,6 @@ export const ENTRIES: Record<string, string[]> = {
   'agent-tools': words('agent-settings cleanup throttle toolbox watches channels companions'),
 };
 
-const SERVICE_FILE = /^(?:[\w-]+\.)?service\.ts$/;
-const REPOSITORY_FILE = /^(?:[\w-]+\.)?repository\.ts$/;
-const EFFECT_SERVICE = /\bextends\s+Context\.Service\s*</;
 const CONSOLE = /\bconsole\.\w+/;
 // code that is backend by what it does: the backend apps and the two packages that serve them
 const BACKEND_PACKAGES = ['packages/platform', 'packages/t3'];
@@ -112,35 +112,23 @@ function layout(app: string, rel: string, src: string): Violation | undefined {
   };
 }
 
-function backendFeatures(root: string, app: string): Violation[] {
+// a folder of one target's own code (features/<f>/<target>/), until the feature is merged for all of them
+function unmergedFeatures(root: string, app: string): Violation[] {
   const out: Violation[] = [];
   const dir = `apps/${app}/src/features`;
   if (!existsSync(join(root, dir))) return out;
   for (const entry of readdirSync(join(root, dir), { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
-    const base = { place: `apps/${app}`, feature: entry.name };
     const folder = `${dir}/${entry.name}`;
-    const inFolder = readdirSync(join(root, folder), { withFileTypes: true });
-    // a folder of one target's own code (features/<f>/<target>/), until the feature is merged for all of them
-    const sides = inFolder.filter((e) => e.isDirectory() && BACKEND_TARGETS.has(e.name)).map((e) => e.name);
-    for (const side of sides)
-      out.push({
-        ...base,
-        rule: 'unmerged',
-        file: `${folder}/${side}`,
-        why: `the ${side} target's code sits beside the feature's; merge it into the feature`,
-      });
-    // the feature itself, and each folder of a target's code as the feature that target had
-    for (const where of [folder, ...sides.map((s) => `${folder}/${s}`)]) {
-      if (where === folder && sides.length > 0) continue;
-      const own = readdirSync(join(root, where), { withFileTypes: true }).filter((e) => e.isFile());
-      if (!own.some((e) => SERVICE_FILE.test(e.name)))
-        out.push({ ...base, rule: 'no-service', file: where, why: 'the feature has no service' });
-      for (const e of own.filter((f) => SERVICE_FILE.test(f.name) || REPOSITORY_FILE.test(f.name))) {
-        const file = `${where}/${e.name}`;
-        if (!EFFECT_SERVICE.test(readFileSync(join(root, file), 'utf8')))
-          out.push({ ...base, rule: 'not-effect', file, why: 'declares no Context.Service class' });
-      }
+    for (const side of readdirSync(join(root, folder), { withFileTypes: true })) {
+      if (side.isDirectory() && BACKEND_TARGETS.has(side.name))
+        out.push({
+          place: `apps/${app}`,
+          feature: entry.name,
+          rule: 'unmerged',
+          file: `${folder}/${side.name}`,
+          why: `the ${side.name} target's code sits beside the feature's; merge it into the feature`,
+        });
     }
   }
   return out;
@@ -238,8 +226,9 @@ export function check(root: string): Violation[] {
       out.push(...imports(root, aliases, app, file));
       if (kindOf(app) === 'backend') out.push(...consoleCalls(root, `apps/${app}`, file));
     }
-    if (kindOf(app) === 'backend') out.push(...backendFeatures(root, app));
+    if (kindOf(app) === 'backend') out.push(...unmergedFeatures(root, app));
   }
+  out.push(...effectRules(root));
   for (const file of sources(root, 'tests')) {
     const folder = file.split('/')[1] ?? '';
     out.push(...relativeImports(root, `tests/${folder}`, '(tests)', file));

@@ -19,7 +19,7 @@ import * as codeindex from '#backend/src/features/code-index/utils/codeindex.ts'
 import * as job from '#backend/src/features/code-index/utils/job.ts';
 import type { Ctx } from '#backend/src/entry/accounts/ctx.ts';
 import { CODE_INDEX, codeIndex } from '#backend/src/features/code-index/jobs.ts';
-import { realShell } from '#backend/src/utils/shell.ts';
+import { realShell } from '#backend/src/core/shell.ts';
 import { testCtx, until } from '#tests/support/accounts/agent.ts';
 import { writeProjects, type FixtureProject } from '#tests/support/accounts/t3-fixture.ts';
 

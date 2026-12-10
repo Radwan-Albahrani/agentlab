@@ -5,7 +5,7 @@
 // serve every task with a colleague, on any chat app, through chat.
 import * as cases from './cases.ts';
 import { chat, slack } from '@/features/channels/index.ts';
-import { COMP, config, dryRun, log, ownerIn } from '@/utils/companion-config.ts';
+import { COMP, config, dryRun, log, ownerIn } from '@/core/companion-config.ts';
 import { gate, notices } from '@/features/outbox/index.ts';
 import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
 import {

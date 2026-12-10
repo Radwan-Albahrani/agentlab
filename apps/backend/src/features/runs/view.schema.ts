@@ -12,7 +12,7 @@ import {
   type StopCause,
 } from '@agentlab/core/docket-model';
 import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
-import { oneOf } from '@/utils/schema.ts';
+import { oneOf } from '@/core/utils/schema.ts';
 import { issues } from '@/features/issues/index.ts';
 
 export interface RunPr {

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from '#local/src/main.ts';
 import { shared, type Connect } from '#local/src/features/setup/index.ts';
-import type { Config } from '#local/src/utils/config.ts';
+import type { Config } from '#local/src/core/config.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'local-args-'));
 afterAll(() => {

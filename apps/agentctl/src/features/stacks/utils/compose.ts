@@ -1,10 +1,10 @@
 // What every stack's compose file is built from (render.ts and channels.ts share it): the queue service, external
 // networks, GOWA's user and events, and a companion's agent.
 import { serverArgs } from '@agentlab/platform/queue';
-import type { AgentCfg, Cluster, CompanionCfg } from '@/utils/config.ts';
+import type { AgentCfg, Cluster, CompanionCfg } from '@/core/config.ts';
 import * as pins from './pins.ts';
 import * as release from './layout.ts';
-import type { Doc } from '@/utils/yaml.ts';
+import type { Doc } from '@/core/utils/yaml.ts';
 
 export const GOWA_UID = 1000; // its storage volume's owner; the image's entrypoint (chown, then su-exec) is skipped
 export const GOWA_EVENTS =

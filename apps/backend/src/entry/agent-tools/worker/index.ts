@@ -9,7 +9,7 @@ import { Effect, Layer, ManagedRuntime } from 'effect';
 import { z } from 'zod';
 import { OrphansService } from '@/features/cleanup/index.ts';
 import { ToolboxService } from '@/features/toolbox/index.ts';
-import { migrate } from '@/utils/migrate/agent-tools.ts';
+import { migrate } from '@/core/migrate/agent-tools.ts';
 
 // Its own queue in the agent's Valkey: the Accounts app's worker runs the queue `agent`, and a worker fails any job
 // it has no handler for.

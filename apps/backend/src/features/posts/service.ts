@@ -2,7 +2,7 @@
 // it is posted, voted on and closed, is utils/polls.ts and utils/posts.ts; this is where it is stored.
 import type { PollRow } from '@agentlab/platform/companion';
 import { Context, Effect, Layer } from 'effect';
-import { serve } from '@/utils/companion-runtime.ts';
+import { serve } from '@/core/companion-runtime.ts';
 import { PostsRepository } from './repository.ts';
 
 export class PostsService extends Context.Service<

@@ -18,8 +18,8 @@ import type { View } from '@/features/agents/index.ts';
 import { mineChannel, mineCompanion, person } from '@/features/display/index.ts';
 import type { Json } from '@/entry/hub/routes.ts';
 import { linkPhone } from './phone.ts';
-import { Refusal } from '@/utils/answer.ts';
-import { isFile } from '@/utils/files.ts';
+import { Refusal } from '@/core/answer.ts';
+import { isFile } from '@/core/files.ts';
 import { asString as str } from '@agentlab/platform/utils/json';
 
 const named = (text: string): boolean => Words.safeParse(text).success;

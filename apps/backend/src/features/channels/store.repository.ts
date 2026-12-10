@@ -1,7 +1,7 @@
 // channels.db's store: the rows a channel's transport keeps (each under its adapter's storeKeys prefix).
 import { and, eq, inArray } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
-import { Database } from '@/utils/database.ts';
+import { Database } from '@/core/database.ts';
 import { store } from './schema.ts';
 
 export class StoreRepository extends Context.Service<

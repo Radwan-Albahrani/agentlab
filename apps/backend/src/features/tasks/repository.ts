@@ -3,7 +3,7 @@
 import type { DecisionRow, LineRow } from '@agentlab/platform/companion';
 import { asc, eq, inArray, ne, notInArray, sql } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
-import { Database } from '@/utils/database.ts';
+import { Database } from '@/core/database.ts';
 import { reviews } from '@/features/reviews/index.ts';
 import { decisions, ledgerItems, tasks, thread, type CardRow } from './schema.ts';
 import { cardColumns, lineInsert, recordColumns, recordOf, type ItemInsert } from './utils/columns.ts';

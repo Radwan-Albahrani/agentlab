@@ -1,7 +1,7 @@
 // runs.db's waits rows: reads and writes only.
 import { and, eq, gt, inArray, min } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
-import { Database } from '@/utils/database.ts';
+import { Database } from '@/core/database.ts';
 import { waits, type Wait, type WaitState } from './schema.ts';
 
 export type NewWait = typeof waits.$inferInsert;

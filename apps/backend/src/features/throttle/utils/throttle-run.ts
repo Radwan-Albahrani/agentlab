@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { SPOOL_DIR, spoolFiles } from '@agentlab/platform/requests/spool';
-import { parseStat } from '@/utils/proc-stat.ts';
+import { parseStat } from '@/core/utils/proc-stat.ts';
 import * as spool from './spool.ts';
 
 const FALLBACK_ESTIMATE_MB = 1500;

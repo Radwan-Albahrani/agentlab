@@ -8,9 +8,9 @@ import * as codeservice from './codeservice.ts';
 import type { Ctx } from '@/entry/accounts/ctx.ts';
 import { readText } from '@agentlab/platform/files';
 import { readSettings, writeSetting } from '@/features/agent-settings/index.ts';
-import { writeText } from '@/utils/files.ts';
-import { shQuote } from '@/utils/shell.ts';
-import { supervise } from '@/utils/supervisor.ts';
+import { writeText } from '@/core/files.ts';
+import { shQuote } from '@/core/shell.ts';
+import { supervise } from '@/core/supervisor.ts';
 
 const NAME = 'code'; // one of connectors.RESERVED
 const SERVICE = 'code-mode';

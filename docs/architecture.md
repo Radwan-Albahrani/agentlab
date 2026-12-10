@@ -724,13 +724,14 @@ packages/
              changes feed, auth and scope, cluster config, file helpers
 apps/
   web/       the hub's frontend: src/app, src/features/<f>/{screens,hooks,api,state,utils,components}, src/shared
-  backend/   every service: src/features/<f>/ (each feature once), src/utils for what several features share, and
-             src/entry/<target>.ts per deploy target (hub, docket, accounts, companion, channels, gate, host, and
+  backend/   every service: src/features/<f>/ (each feature once), src/core for what several features share (the
+             infrastructure as classes with a static layer in core/<concern>.ts, pure helpers in core/utils/<concern>.ts),
+             and src/entry/<target>.ts per deploy target (hub, docket, accounts, companion, channels, gate, host, and
              agent-tools/<command>.ts); docker/ (the services' Dockerfiles), drizzle/<target>/ (their migrations),
              docs/. A target's glue (its server, wiring and layers) is in src/entry/<target>/; the first-start
-             migrations of the Python era are in src/utils/migrate/. scripts/arch-check.ts fails on any violation
+             migrations of the Python era are in src/core/migrate/. scripts/arch-check.ts fails on any violation
   agentctl  local   the two CLIs: src/features/<f>/ (a command is the feature's command.ts, which only main.ts and other
-                    commands import), src/utils, main.ts
+                    commands import), src/core (and src/core/utils), main.ts
 tests/
   <app or package>/<feature>/{unit,integration,e2e,fixtures}, backend/support/<target>, support (the harness), arch (the scripts')
 ```
@@ -742,8 +743,8 @@ tests/
   `Schema.TaggedError`, one `Effect.provide` at `main`, and one evlog wide event per operation.
 - **Imports.** `web` imports only `ui` and `core`; no app imports another app; only the `accounts` entry reaches `t3`, and a deploy target never imports another target's code; a package
   never imports an app; a feature reaches another feature only through its `index.ts` and never its `utils/`; shared
-  `src/utils` sits below the features and a feature never imports the app. Code never imports a path that climbs
-  (`../`): inside an app, `@/` is that app's `src/` (`@/features/watches/index.ts`, `@/utils/database.ts`; each app's
+  `src/core` sits below the features and a feature never imports the app. Code never imports a path that climbs
+  (`../`): inside an app, `@/` is that app's `src/` (`@/features/watches/index.ts`, `@/core/database.ts`; each app's
   `tsconfig.json` and the web app's Vite config map it) and `./x` names a file of the same folder or below. Tests
   import through the root's `package.json` `imports`: `#<app>/src/...`, `#tests/...`, `#packages/...`, `#scripts/...`
   (`#web/*` and `@/` in the web tests); a test reaches only its own app's tests and `tests/support`; none sits beside
@@ -756,7 +757,15 @@ tests/
   `apps/` and `packages/`, with no exception list: `scripts/lint/known-breaks.json` stays empty and `boundaries` fails on an entry.
   `scripts/arch-check.ts` measures the move to the target layout (apps `web`, `backend`, `agentctl` and `local`; every
   backend feature once, on Effect services, with one entry per deploy target): it prints every violation by app and
-  feature and fails when the total is above `scripts/arch-check.count`, which only goes down.
+  feature and fails when the total is above `scripts/arch-check.count`, which only goes down. Besides the layout, the
+  imports and `console`, it counts four rules for "Effect everywhere" (`scripts/arch-effect.ts`): `effect-io` (I/O
+  outside an Effect: sqlite, fs writes, fetch, spawn, BullMQ, sockets, timers; pure functions are fine),
+  `effect-feature` (a service in every feature, each role file one `Context.Service` class with a static layer, a
+  repository on the shared `Database`, controllers and commands running Effects, `core/<concern>.ts` the same),
+  `effect-errors` (a feature's services and repositories fail with tagged errors, never throw) and `role-shape` (role
+  files named by role, one class per file named `<Feature><Side?><Role>` with the tag `agentlab/<feature>/<Class>`, no
+  exported free functions, `index.ts` exporting `<Feature>Layer`, `schema.ts` and `errors.ts` holding only their
+  feature's tables and errors, pure `utils/`).
 
 ## Server layout
 

@@ -20,7 +20,7 @@ import {
   milestones,
 } from '#backend/src/features/issues/index.ts';
 import { runView } from '#backend/src/features/runs/index.ts';
-import { MIGRATIONS, orphans, type Db } from '#backend/src/utils/database.ts';
+import { MIGRATIONS, orphans, type Db } from '#backend/src/core/database.ts';
 import { oldBoard } from '#tests/backend/support/docket/helpers.ts';
 
 const issueById = (db: Db, id: string) => issuesWhere(db, eq(issues.id, id))[0];

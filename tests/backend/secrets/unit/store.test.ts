@@ -7,9 +7,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Secrets, type SecretStore } from '#backend/src/features/secrets/index.ts';
-import { Refusal } from '#backend/src/utils/answer.ts';
-import { HubBase } from '#backend/src/utils/base.ts';
-import { MIGRATIONS, openDatabase } from '#backend/src/utils/database.ts';
+import { Refusal } from '#backend/src/core/answer.ts';
+import { HubBase } from '#backend/src/core/base.ts';
+import { MIGRATIONS, openDatabase } from '#backend/src/core/database.ts';
 
 const dirs: string[] = [];
 const COMPANION = exampleCluster().companions[0]?.name ?? '';

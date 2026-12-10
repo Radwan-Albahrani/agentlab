@@ -5,7 +5,7 @@ import { and, eq } from 'drizzle-orm';
 import type { z } from 'zod';
 import type { toDocket } from '@agentlab/core/docket-link';
 import { DocketError, type Ctx } from '@/entry/docket/ctx.ts';
-import { newId } from '@/utils/ids.ts';
+import { newId } from '@/core/utils/ids.ts';
 import { ownerOf } from '@/features/boards/index.ts';
 import { issues, relations } from '@/features/issues/schema.ts';
 import { log } from './history.ts';

@@ -13,7 +13,7 @@ import { StacksApplier } from '@/features/stacks/index.ts';
 import { StorageApplier, type StorageState } from '@/features/storage/index.ts';
 import type { WatchServices } from '@/entry/host/layers.ts';
 import type { Host } from '@/entry/host/context.ts';
-import { type CheckFailed, failing } from '@/utils/errors.ts';
+import { type CheckFailed, failing } from '@/core/errors.ts';
 import { ALERTS_EVERY_MS, CHECK_EVERY_MS, REQUEST_POLL_MS } from '@/entry/host/settings.ts';
 
 type State = StorageState & SecretsState;

@@ -4,17 +4,17 @@ import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:
 import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import * as apply from '#agentctl/src/features/apply/command.ts';
 import * as cloudflare from '#agentctl/src/features/network/utils/cloudflare.ts';
-import * as config from '#agentctl/src/utils/config.ts';
-import type { Cluster } from '#agentctl/src/utils/config.ts';
+import * as config from '#agentctl/src/core/config.ts';
+import type { Cluster } from '#agentctl/src/core/config.ts';
 import * as doctor from '#agentctl/src/features/doctor/command.ts';
 import { Checks } from '#agentctl/src/features/stacks/utils/health.ts';
 import * as install from '#agentctl/src/features/setup/utils/install.ts';
-import * as machine from '#agentctl/src/utils/machine.ts';
-import { IllegalStateError } from '#agentctl/src/utils/machine.ts';
+import * as machine from '#agentctl/src/core/utils/machine.ts';
+import { IllegalStateError } from '#agentctl/src/core/utils/machine.ts';
 import * as render from '#agentctl/src/features/stacks/utils/render.ts';
 import * as setup from '#agentctl/src/features/setup/command.ts';
-import * as util from '#agentctl/src/utils/util.ts';
-import { OUT, Plan } from '#agentctl/src/utils/util.ts';
+import * as util from '#agentctl/src/core/util.ts';
+import { OUT, Plan } from '#agentctl/src/core/util.ts';
 import { FakeCloudflare } from '#tests/agentctl/support/fake-cloudflare.ts';
 import { at, BASE, problems, PUBLIC, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 

@@ -17,12 +17,12 @@ import { dirname, join, relative } from 'node:path';
 import { runtime } from '@agentlab/core/runtime';
 import { replaceFile } from '@agentlab/platform/files/safe';
 import * as apply from '#agentctl/src/features/apply/command.ts';
-import type { Cluster } from '#agentctl/src/utils/config.ts';
+import type { Cluster } from '#agentctl/src/core/config.ts';
 import * as deploy from '#agentctl/src/features/stacks/utils/deploy.ts';
 import * as render from '#agentctl/src/features/stacks/utils/render.ts';
 import * as template from '#agentctl/src/features/companions/utils/template.ts';
-import * as util from '#agentctl/src/utils/util.ts';
-import { OUT, Plan } from '#agentctl/src/utils/util.ts';
+import * as util from '#agentctl/src/core/util.ts';
+import { OUT, Plan } from '#agentctl/src/core/util.ts';
 import { companion, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 const ME = ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false'];

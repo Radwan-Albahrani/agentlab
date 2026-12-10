@@ -32,7 +32,7 @@ import {
 } from './codeindex.ts';
 import type { Ctx } from '@/entry/accounts/ctx.ts';
 import { readJsonLoose } from '@agentlab/platform/files';
-import { writeText } from '@/utils/files.ts';
+import { writeText } from '@/core/files.ts';
 import { codeIndex, codeIndexNightly } from '@/features/code-index/jobs.ts';
 import { errorText } from '@agentlab/platform/utils/text';
 

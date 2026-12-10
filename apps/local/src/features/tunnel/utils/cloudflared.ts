@@ -4,8 +4,8 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeFileAtomic } from '@agentlab/platform/files';
-import { binDir } from '@/utils/paths.ts';
-import { run } from '@/utils/proc.ts';
+import { binDir } from '@/core/utils/paths.ts';
+import { run } from '@/core/proc.ts';
 
 export const CLOUDFLARED_VERSION = '2026.12.0';
 

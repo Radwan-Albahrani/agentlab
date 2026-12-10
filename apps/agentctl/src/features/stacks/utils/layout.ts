@@ -1,7 +1,7 @@
 // The layout of the release folder, which everything that runs from it reads: where it is, what a release built for
 // containers that mount it holds, and whether a release may be mounted. How a release is built is release.ts.
 import { join } from 'node:path';
-import { loadObject, readText } from '@/utils/util.ts';
+import { loadObject, readText } from '@/core/util.ts';
 
 export const DIR = '/opt/agentlab/releases';
 export const CURRENT = `${DIR}/current`;

@@ -9,7 +9,7 @@ import { Effect, Fiber, Layer, ManagedRuntime } from 'effect';
 import { readFileSync } from 'node:fs';
 import { buildApp, workers } from '@/entry/docket/app.ts';
 import { openDb } from './docket/db.ts';
-import { orphans } from '@/utils/database.ts';
+import { orphans } from '@/core/database.ts';
 import { readEnv, trustOf } from './docket/env.ts';
 import { FileStore } from '@/features/files/index.ts';
 import { bullJobs, docketQueue, promoteFor, startWorker } from './docket/queue.ts';

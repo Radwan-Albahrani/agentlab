@@ -27,7 +27,7 @@ import {
 } from '#backend/src/features/companions/index.ts';
 import { ChannelCommand } from '#backend/src/features/channels/cli.ts';
 import { run as runChannel } from '#backend/src/features/channels/utils/command.ts';
-import { Exit } from '#backend/src/utils/exit.ts';
+import { Exit } from '#backend/src/core/utils/exit.ts';
 
 let home = '';
 let out: string[] = [];

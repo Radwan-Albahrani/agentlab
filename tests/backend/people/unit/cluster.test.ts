@@ -4,8 +4,8 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { exampleCluster } from '@agentlab/platform/cluster/testing';
 import { Effect, Layer } from 'effect';
 import { RowOwnersRepository, peopleOf, rowOwners } from '#backend/src/features/people/index.ts';
-import { HubBase } from '#backend/src/utils/base.ts';
-import { MIGRATIONS, openDatabase } from '#backend/src/utils/database.ts';
+import { HubBase } from '#backend/src/core/base.ts';
+import { MIGRATIONS, openDatabase } from '#backend/src/core/database.ts';
 
 describe('peopleOf', () => {
   test('owners and admins once each, lower-cased, trimmed and in order; nobody without an address', () => {

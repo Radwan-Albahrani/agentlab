@@ -12,8 +12,8 @@ import {
 } from '@agentlab/core/docket-model';
 import { and, eq, notInArray } from 'drizzle-orm';
 import { DocketError, type Ctx } from '@/entry/docket/ctx.ts';
-import type { Writer } from '@/utils/database.ts';
-import { newId } from '@/utils/ids.ts';
+import type { Writer } from '@/core/database.ts';
+import { newId } from '@/core/utils/ids.ts';
 import { LINEAR_OFF } from './linear.ts';
 import {
   boards,

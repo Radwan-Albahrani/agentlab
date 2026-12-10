@@ -9,7 +9,7 @@ import { gate, notices, outbox, useOutboxHost } from '@/features/outbox/index.ts
 import { drafts, polls, posts } from '@/features/posts/index.ts';
 import { startReviews } from '@/features/reviews/index.ts';
 import { watchChat as watches } from '@/features/watches/index.ts';
-import { useCompanionConfig } from '@/utils/companion-config.ts';
+import { useCompanionConfig } from '@/core/companion-config.ts';
 import {
   jobs,
   laters as later,
@@ -20,7 +20,7 @@ import {
   useTasksHost,
 } from '@/features/tasks/index.ts';
 import * as routing from '@/entry/companion/routing.ts';
-import { useService } from '@/utils/companion-runtime.ts';
+import { useService } from '@/core/companion-runtime.ts';
 
 // The reviews get what they need of the companion (and register their jobs); once, before anything asks for a review.
 export function useReviews(): void {

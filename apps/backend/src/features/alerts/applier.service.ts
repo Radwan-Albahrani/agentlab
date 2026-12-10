@@ -4,7 +4,7 @@ import type { AlertNotice } from '@agentlab/core/host';
 import { wide } from '@agentlab/platform/log/wide';
 import { Context, Effect, Layer } from 'effect';
 import { HostContext } from '@/entry/host/context.ts';
-import { failing, type CheckFailed } from '@/utils/errors.ts';
+import { failing, type CheckFailed } from '@/core/errors.ts';
 import { check, notices } from './utils/alerts.ts';
 
 export class AlertsApplier extends Context.Service<

@@ -3,7 +3,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { logger } from '@agentlab/platform/log';
 import { exec, SUPERVISOR, type Exec } from '@/features/toolbox/index.ts';
-import { parseStat } from '@/utils/proc-stat.ts';
+import { parseStat } from '@/core/utils/proc-stat.ts';
 
 const log = logger('janitor');
 

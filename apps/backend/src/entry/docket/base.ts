@@ -3,7 +3,7 @@
 import type { JobState, JobView } from '@agentlab/core/jobs';
 import { Context } from 'effect';
 import type { DispatchData, NotifyData } from '@/entry/docket/defs.ts';
-import type { Base } from '@/utils/base.ts';
+import type { Base } from '@/core/base.ts';
 
 // The queue as the rest of the service sees it (jobs/queue.ts on BullMQ; a recorder in tests).
 export interface Jobs {

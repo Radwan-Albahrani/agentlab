@@ -1,7 +1,7 @@
 // Coolify's API for deploy = "coolify": one service per stack, one environment per agent plus one for the core.
 import { join } from 'node:path';
-import type { Cluster } from '@/utils/config.ts';
-import { clock, Failed, isObject, readText, str, type Sleep } from '@/utils/util.ts';
+import type { Cluster } from '@/core/config.ts';
+import { clock, Failed, isObject, readText, str, type Sleep } from '@/core/util.ts';
 import { writeFileSync } from 'node:fs';
 
 export type StackKind = 'core' | 'bark' | 'docket' | 'agent' | 'channels' | 'companion';

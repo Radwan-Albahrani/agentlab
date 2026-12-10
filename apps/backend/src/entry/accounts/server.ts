@@ -21,8 +21,8 @@ import {
 } from '@/features/chats/index.ts';
 import { CompanionInvalid, records as companions } from '@/features/companions/index.ts';
 import { publicUrl } from '@/features/agent-settings/index.ts';
-import { browserUp } from '@/utils/browser.ts';
-import { keyMatches } from '@/utils/key.ts';
+import { browserUp } from '@/core/browser.ts';
+import { keyMatches } from '@/core/key.ts';
 import { DEFS, release } from '@/entry/accounts/queue.ts';
 import { add } from '@agentlab/platform/queue';
 import { toMs } from '@agentlab/platform/utils/time';

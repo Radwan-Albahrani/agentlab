@@ -19,11 +19,11 @@ import { columnValues, holdLock, makeDatabase, walWriter } from '#agentctl/src/f
 import * as deploy from '#agentctl/src/features/stacks/utils/deploy.ts';
 import * as doctor from '#agentctl/src/features/doctor/command.ts';
 import { type Check, Checks } from '#agentctl/src/features/stacks/utils/health.ts';
-import * as lock from '#agentctl/src/utils/lock.ts';
+import * as lock from '#agentctl/src/core/lock.ts';
 import { oneAtATime, parseArgs } from '#agentctl/src/main.ts';
 import * as preflight from '#agentctl/src/features/setup/utils/preflight.ts';
-import * as util from '#agentctl/src/utils/util.ts';
-import { Failed, OUT, Plan } from '#agentctl/src/utils/util.ts';
+import * as util from '#agentctl/src/core/util.ts';
+import { Failed, OUT, Plan } from '#agentctl/src/core/util.ts';
 import * as wslhost from '#agentctl/src/features/safeguards/utils/wslhost.ts';
 import { BASE, byId, ONE, quiet, REPO, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 

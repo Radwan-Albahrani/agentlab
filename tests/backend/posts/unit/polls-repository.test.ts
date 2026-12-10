@@ -9,7 +9,7 @@ import { Effect, Layer } from 'effect';
 import { PostsRepository } from '#backend/src/features/posts/repository.ts';
 import { pollsTable } from '#backend/src/features/posts/index.ts';
 import { PostsService } from '#backend/src/features/posts/service.ts';
-import { Database } from '#backend/src/utils/database.ts';
+import { Database } from '#backend/src/core/database.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'posts-polls-'));
 afterAll(() => {

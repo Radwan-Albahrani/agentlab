@@ -7,7 +7,7 @@ import { host } from '@agentlab/core/host';
 import { runtime } from '@agentlab/core/runtime';
 import * as apply from '@/features/apply/command.ts';
 import { codeindex } from '@/features/code-index/index.ts';
-import { hostSocket, type AgentCfg, type Cluster } from '@/utils/config.ts';
+import { hostSocket, type AgentCfg, type Cluster } from '@/core/config.ts';
 import type { convert } from '@/features/storage/index.ts';
 import type { StackKind } from '@/features/stacks/index.ts';
 import { deploy, health, images, pins, render } from '@/features/stacks/index.ts';
@@ -15,7 +15,7 @@ import { deps } from '@/features/deps/index.ts';
 import { hostagent } from '@/features/host-agent/index.ts';
 import { install } from '@/features/setup/index.ts';
 import { importedFiles } from '@agentlab/platform/imports';
-import { machine, moveTo, stateOf } from '@/utils/machine.ts';
+import { machine, moveTo, stateOf } from '@/core/utils/machine.ts';
 import * as overlay from './utils/overlay.ts';
 import * as reload from './utils/reload.ts';
 import * as rollout from './utils/rollout.ts';
@@ -23,11 +23,11 @@ import * as safe from './utils/safeupdate.ts';
 import * as privileges from '@/features/privileges/command.ts';
 import { storagegc } from '@/features/safeguards/index.ts';
 import { hubUrls } from '@agentlab/platform/cluster';
-import { elapsed, type NextStep, type Tone } from '@/utils/look.ts';
-import { progress, Steps } from '@/utils/steps.ts';
+import { elapsed, type NextStep, type Tone } from '@/core/utils/look.ts';
+import { progress, Steps } from '@/core/steps.ts';
 import { template } from '@/features/companions/index.ts';
-import { hashTree } from '@/utils/treehash.ts';
-import * as verified from '@/utils/verified.ts';
+import { hashTree } from '@/core/treehash.ts';
+import * as verified from '@/core/verified.ts';
 import {
   CHECKOUT,
   clock,
@@ -47,7 +47,7 @@ import {
   warn,
   writeAtomic,
   writeJson,
-} from '@/utils/util.ts';
+} from '@/core/util.ts';
 import { errorText } from '@agentlab/platform/utils/text';
 
 export const CHECK_EVERY_S = 300;

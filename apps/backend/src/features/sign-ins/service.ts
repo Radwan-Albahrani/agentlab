@@ -7,7 +7,7 @@ import type { Flow, LoginState, Onboarding, Page, Pool } from '@agentlab/core/ac
 import type { z } from 'zod';
 import { connectors } from '@/features/connectors/index.ts';
 import { AgentCtx } from '@/entry/accounts/ctx.ts';
-import { IndexQueue } from '@/utils/queue.ts';
+import { IndexQueue } from '@/core/queue.ts';
 import { NoSuchSignIn, UnknownAction } from './errors.ts';
 import { act } from './utils/actions.ts';
 import * as onboarding from './utils/onboarding.ts';

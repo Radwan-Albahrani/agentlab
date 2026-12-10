@@ -8,7 +8,7 @@
 import { basename } from 'node:path';
 import { stamp } from '@agentlab/platform/utils/time';
 import { chat } from '@/features/channels/index.ts';
-import { COMP, config, log } from '@/utils/companion-config.ts';
+import { COMP, config, log } from '@/core/companion-config.ts';
 import * as mirror from './mirror.ts';
 import {
   ATTACHMENT,

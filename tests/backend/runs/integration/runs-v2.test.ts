@@ -6,7 +6,7 @@ import { cpSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chats, effects, runs } from '#tests/support/accounts/tables.ts';
-import { MIGRATIONS, openDatabase } from '#backend/src/utils/database.ts';
+import { MIGRATIONS, openDatabase } from '#backend/src/core/database.ts';
 
 const V2 = '20261208121102_runs_v2';
 const tmp = mkdtempSync(join(tmpdir(), 'runs-v2-'));

@@ -13,7 +13,7 @@ import {
   type SentApi,
 } from '@/features/push/index.ts';
 import { Secrets, type SecretStore, type SecretsOptions } from '@/features/secrets/index.ts';
-import { HubBase, type Base } from '@/utils/base.ts';
+import { HubBase, type Base } from '@/core/base.ts';
 
 export interface Features {
   display: DisplayApi;

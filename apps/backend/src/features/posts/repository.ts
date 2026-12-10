@@ -3,7 +3,7 @@
 import type { PollRow } from '@agentlab/platform/companion';
 import { sql } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
-import { Database } from '@/utils/database.ts';
+import { Database } from '@/core/database.ts';
 import { polls } from './schema.ts';
 import { pollInsert } from './utils/columns.ts';
 

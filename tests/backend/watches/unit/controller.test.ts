@@ -12,7 +12,7 @@ import { buttonOf, signApproval, type Signer } from '@agentlab/platform/auth/app
 import { watchOwner } from '@agentlab/core/watch';
 import { useContracts } from '@agentlab/platform/rpc/fastify';
 import { watches, watchHits } from '#tests/support/accounts/tables.ts';
-import { MIGRATIONS, openDatabase } from '#backend/src/utils/database.ts';
+import { MIGRATIONS, openDatabase } from '#backend/src/core/database.ts';
 import { testCtx } from '#tests/support/accounts/agent.ts';
 import { watchesOf } from '#backend/src/entry/accounts/layers.ts';
 import type { WatchDeps } from '#backend/src/features/watches/utils/engine.ts';

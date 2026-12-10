@@ -4,10 +4,10 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync } fr
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as channels from '#agentctl/src/features/stacks/utils/channels.ts';
-import * as config from '#agentctl/src/utils/config.ts';
+import * as config from '#agentctl/src/core/config.ts';
 import * as render from '#agentctl/src/features/stacks/utils/render.ts';
 import * as wslhost from '#agentctl/src/features/safeguards/utils/wslhost.ts';
-import { OUT } from '#agentctl/src/utils/util.ts';
+import { OUT } from '#agentctl/src/core/util.ts';
 import { at, BASE, quiet, raw } from '#tests/agentctl/support/helpers.ts';
 
 beforeAll(() => {

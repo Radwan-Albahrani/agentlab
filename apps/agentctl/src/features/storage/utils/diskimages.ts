@@ -4,10 +4,10 @@ import { mkdirSync, mkdtempSync, readdirSync, rmdirSync, statSync, unlinkSync } 
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { gigabytes } from '@agentlab/core/size-rules';
-import { person, type Cluster } from '@/utils/config.ts';
+import { person, type Cluster } from '@/core/config.ts';
 import * as convert from './convert.ts';
 import * as disks from './disks.ts';
-import { clock, errorText, Failed, isDir, Needs, needRoot, run, say, writeJson } from '@/utils/util.ts';
+import { clock, errorText, Failed, isDir, Needs, needRoot, run, say, writeJson } from '@/core/util.ts';
 
 export const ARCHIVE = 'archive'; // <data>/archive: where "archive instead" moves an image
 export const PEEK_DEPTH = 2;

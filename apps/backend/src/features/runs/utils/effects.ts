@@ -12,7 +12,7 @@ import { restoreTurn, saveTurn, turnStep } from '@/features/runs/turn.machine.ts
 import { NO_MODELS } from '@agentlab/platform/review/brief';
 import { modelsLine } from '@agentlab/platform/review/triage';
 import { RunsRepository, type EffectRow } from '@/features/runs/repository.ts';
-import { seen } from '@/utils/chat-runs.ts';
+import { seen } from '@/core/utils/chat-runs.ts';
 import type { ChatRuns } from '@/features/chats/index.ts';
 import type { Lane, Owed } from './owed.ts';
 import { branchOf, CI_WAITS, folder, holdText, planPrompt, reviewPrompt, type Loaded } from './pipeline.ts';

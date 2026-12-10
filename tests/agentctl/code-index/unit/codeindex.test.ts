@@ -3,15 +3,15 @@
 import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import type { CodeIndexHealth } from '@agentlab/core/accounts';
 import * as codeindex from '#agentctl/src/features/code-index/utils/codeindex.ts';
-import type { Cluster } from '#agentctl/src/utils/config.ts';
+import type { Cluster } from '#agentctl/src/core/config.ts';
 import * as deploy from '#agentctl/src/features/stacks/utils/deploy.ts';
 import { Checks } from '#agentctl/src/features/stacks/utils/health.ts';
 import * as hostagent from '#agentctl/src/features/host-agent/utils/hostagent.ts';
 import * as images from '#agentctl/src/features/stacks/utils/images.ts';
 import * as pins from '#agentctl/src/features/stacks/utils/pins.ts';
-import { Steps } from '#agentctl/src/utils/steps.ts';
+import { Steps } from '#agentctl/src/core/steps.ts';
 import * as update from '#agentctl/src/features/updates/command.ts';
-import * as util from '#agentctl/src/utils/util.ts';
+import * as util from '#agentctl/src/core/util.ts';
 import { ONE, quiet, resolve } from '#tests/agentctl/support/helpers.ts';
 
 afterEach(() => {

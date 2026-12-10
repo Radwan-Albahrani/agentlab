@@ -4,9 +4,9 @@ import type { ClusterJson } from '@agentlab/platform/cluster';
 import type { Event, Manage } from '@agentlab/core/host';
 import type { Logger } from '@agentlab/platform/log';
 import { Context } from 'effect';
-import type { Run } from '@/utils/run.ts';
+import type { Run } from '@/core/run.ts';
 import type { Paths } from './settings.ts';
-import type { WatchFolder } from '@/utils/watch-folder.ts';
+import type { WatchFolder } from '@/core/watch-folder.ts';
 
 // The activity log as the parts of the host use it; the events feature is its one writer.
 export interface EventSink {

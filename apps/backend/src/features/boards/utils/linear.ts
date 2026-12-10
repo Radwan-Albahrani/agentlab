@@ -1,7 +1,7 @@
 // A board's Linear settings (board_linear, its teams, its re-sync job) as the rest of the service reads them: the only
 // place that knows how these tables map to a board's `linear`.
 import { and, eq, inArray } from 'drizzle-orm';
-import type { Writer } from '@/utils/database.ts';
+import type { Writer } from '@/core/database.ts';
 import {
   boardLinear,
   boardLinearTeams,

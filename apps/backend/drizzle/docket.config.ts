@@ -13,7 +13,7 @@ export default defineConfig({
     './src/features/mentions/view.schema.ts',
     './src/features/inbox/docket.schema.ts',
     './src/features/companions/view.schema.ts',
-    './src/utils/changes.schema.ts',
+    './src/core/changes.schema.ts',
   ],
   out: './drizzle/docket',
 });

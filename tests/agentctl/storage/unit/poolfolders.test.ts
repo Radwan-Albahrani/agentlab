@@ -4,13 +4,13 @@
 import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type * as config from '#agentctl/src/utils/config.ts';
+import type * as config from '#agentctl/src/core/config.ts';
 import * as disks from '#agentctl/src/features/storage/utils/disks.ts';
 import { Checks } from '#agentctl/src/features/stacks/utils/health.ts';
 import * as hostagent from '#agentctl/src/features/host-agent/utils/hostagent.ts';
 import * as pf from '#agentctl/src/features/storage/utils/poolfolders.ts';
-import * as util from '#agentctl/src/utils/util.ts';
-import { OUT, Plan } from '#agentctl/src/utils/util.ts';
+import * as util from '#agentctl/src/core/util.ts';
+import { OUT, Plan } from '#agentctl/src/core/util.ts';
 import { hostEvents, ONE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 const GIB = 2 ** 30;

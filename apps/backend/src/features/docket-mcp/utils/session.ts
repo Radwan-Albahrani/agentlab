@@ -3,7 +3,7 @@
 import type { Tool } from '@agentlab/core/docket-model';
 import { McpServer, type RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { DocketError, type Ctx } from '@/entry/docket/ctx.ts';
-import { SessionTransport } from '@/utils/mcp-transport.ts';
+import { SessionTransport } from '@/core/mcp-transport.ts';
 import type { AgentWho } from '@/features/boards/index.ts';
 import { DEFS } from '@/features/docket-mcp/mcp.ts';
 import { INSTRUCTIONS } from './instructions.ts';

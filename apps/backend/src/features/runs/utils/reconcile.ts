@@ -15,7 +15,7 @@ import { ladderLine } from '@agentlab/platform/review/triage';
 import { RunsRepository } from '@/features/runs/repository.ts';
 import { readJsonLoose } from '@agentlab/platform/files';
 import { isRecord } from '@agentlab/platform/utils/json';
-import { seen } from '@/utils/chat-runs.ts';
+import { seen } from '@/core/utils/chat-runs.ts';
 import { handoverOver, ReviewsService } from '@/features/reviews/index.ts';
 import {
   chatOf,

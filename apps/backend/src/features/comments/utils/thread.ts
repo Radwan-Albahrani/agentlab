@@ -1,7 +1,7 @@
 // Writing a comment into an issue's threads (one level of replies, like Linear's) and telling the issue's followers.
 import { handlesIn } from '@agentlab/core/docket-model';
 import { DocketError, type Ctx } from '@/entry/docket/ctx.ts';
-import { newId } from '@/utils/ids.ts';
+import { newId } from '@/core/utils/ids.ts';
 import { canRead, type BoardRow } from '@/features/boards/index.ts';
 import { log, subscribe, type IssueRow } from '@/features/issues/index.ts';
 import type { CommentRow } from '@/features/comments/repository.ts';

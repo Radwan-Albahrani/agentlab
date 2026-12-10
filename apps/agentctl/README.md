@@ -64,7 +64,8 @@ features, and no index exports them), which use the features in `src/features/<f
 `agents`, `backups`, `deps`, `secrets`,
 `network`, `setup`, `host-agent`, `companions`, `safeguards`, `code-index`). A feature's modules are in its `utils/`, and
 another feature is reached only through its `index.ts`; the features' graph has no cycles (stacks is the lowest).
-Helpers every feature uses are in `src/utils` (`config`, `util`, `look`, `steps`, `tomledit`, `yaml`, ...). The modules
+What every feature uses is in `src/core` (`config`, `util`, `steps`, `lock`, ...) and its pure helpers in
+`src/core/utils` (`look`, `args`, `tomledit`, `yaml`, ...). The modules
 below keep their names.
 
 | Module                                    | What                                                                                                                                                                                                                                                                                                                                                                                                                                            |

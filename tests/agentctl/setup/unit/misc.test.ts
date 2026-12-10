@@ -5,8 +5,8 @@ import { dirname, join } from 'node:path';
 import * as deploy from '#agentctl/src/features/stacks/utils/deploy.ts';
 import * as hostsfile from '#agentctl/src/features/network/utils/hostsfile.ts';
 import * as init from '#agentctl/src/features/setup/utils/init.ts';
-import * as util from '#agentctl/src/utils/util.ts';
-import { Failed, LAUNCHER, Needs, OUT, Plan } from '#agentctl/src/utils/util.ts';
+import * as util from '#agentctl/src/core/util.ts';
+import { Failed, LAUNCHER, Needs, OUT, Plan } from '#agentctl/src/core/util.ts';
 import { BASE, EXAMPLE, quiet, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 const IS_ROOT = process.getuid?.() === 0;

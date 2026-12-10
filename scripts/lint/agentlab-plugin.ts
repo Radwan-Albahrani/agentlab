@@ -92,11 +92,11 @@ function targetOf(repo: Repo, file: string, spec: string): Target | undefined {
 }
 
 // The app's own feature a path is in (apps/<a>/src/features/<f>/), and its layer: app, shared (src/shared and
-// src/utils, below every feature) or feature.
+// src/core, below every feature) or feature.
 function featureOf(rel: string): { app: string; layer: 'feature' | 'app' | 'shared' | 'other'; feature?: string } {
   // the first-start migrations read the tables of the features they carry data into, so they sit above them
-  if (rel.startsWith('apps/backend/src/utils/migrate/')) return { app: 'backend', layer: 'other' };
-  const m = /^apps\/([\w-]+)\/src\/(?:features\/([\w-]+)\/|(app|shared|utils)\/)?/.exec(rel);
+  if (rel.startsWith('apps/backend/src/core/migrate/')) return { app: 'backend', layer: 'other' };
+  const m = /^apps\/([\w-]+)\/src\/(?:features\/([\w-]+)\/|(app|shared|core)\/)?/.exec(rel);
   if (!m) return { app: '', layer: 'other' };
   if (m[2]) return { app: m[1] ?? '', layer: 'feature', feature: m[2] };
   if (m[3] === 'app') return { app: m[1] ?? '', layer: 'app' };

@@ -3,8 +3,8 @@ import { hubUrls } from '@agentlab/platform/cluster';
 import type { JobView } from '@agentlab/core';
 import { type Budget, gb, type Level, overCap } from '@agentlab/core/storage';
 import { withAgentFolder } from '@/features/agents/index.ts';
-import * as config from '@/utils/config.ts';
-import type { AgentCfg, Cluster } from '@/utils/config.ts';
+import * as config from '@/core/config.ts';
+import type { AgentCfg, Cluster } from '@/core/config.ts';
 import { convert, disks } from '@/features/storage/index.ts';
 import { deploy, queues, DOCKET_STACK } from '@/features/stacks/index.ts';
 import { deps } from '@/features/deps/index.ts';
@@ -12,7 +12,7 @@ import { hostagent } from '@/features/host-agent/index.ts';
 import * as privileges from '@/features/privileges/command.ts';
 import { template } from '@/features/companions/index.ts';
 import * as update from '@/features/updates/command.ts';
-import { isObject, isRoot, loadObject, Needs, run, say, type Json } from '@/utils/util.ts';
+import { isObject, isRoot, loadObject, Needs, run, say, type Json } from '@/core/util.ts';
 
 export interface ContainerState {
   state: string; // Docker's State.Status (running, exited, ...), or 'absent'

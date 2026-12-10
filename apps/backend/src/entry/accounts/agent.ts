@@ -12,7 +12,7 @@ import { askRung } from '@agentlab/platform/review/triage';
 import { realChats, releaseWorktrees, triage, type Chats } from '@/features/chats/index.ts';
 import { records as companions } from '@/features/companions/index.ts';
 import type { Ctx } from '@/entry/accounts/ctx.ts';
-import type { Db } from '@/utils/database.ts';
+import type { Db } from '@/core/database.ts';
 import { DocketLink, type SERVED, type ToDocket } from '@/features/agent-link/index.ts';
 import { HALT_RETRY_S, NotWaiting, PICKUP_S, type PipelineDeps } from '@/features/runs/index.ts';
 import type { Mention, MentionDeps } from '@/features/mentions/index.ts';
@@ -27,7 +27,7 @@ import {
   pipelineStep,
   release,
 } from '@/entry/accounts/queue.ts';
-import { AGENT, DOCKET } from '@/utils/queue.ts';
+import { AGENT, DOCKET } from '@/core/queue.ts';
 import { postpone, resume, SCAN_MS } from '@/features/waits/index.ts';
 import {
   appFeaturesOf,
@@ -41,7 +41,7 @@ import {
   type MentionsShape,
   type RunsShape,
 } from './layers.ts';
-import { shQuote } from '@/utils/shell.ts';
+import { shQuote } from '@/core/shell.ts';
 import type { SignIns } from '@/features/sign-ins/index.ts';
 import { bullJobs, LOOK, watchWorkers, WATCH, McpPool, specOf } from '@/features/watches/index.ts';
 import type { watchEngine } from '@/features/watches/index.ts';

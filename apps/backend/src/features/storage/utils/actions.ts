@@ -1,8 +1,8 @@
 // What the Storage page's buttons ask of the host: a new measure, a cleanup, a conversion tried again, a disk image
 // looked into, archived or deleted. Each answers the toast text; a Refusal carries the reason for the person.
 import type { Manage } from '@agentlab/core/host';
-import { Refusal } from '@/utils/answer.ts';
-import type { Host } from '@/utils/host-client.ts';
+import { Refusal } from '@/core/answer.ts';
+import type { Host } from '@/core/host-client.ts';
 
 export async function rescan(host: Host): Promise<string> {
   await host.call(() => host.api.rescan({}));

@@ -3,9 +3,17 @@
 import { agentKey, shown } from '@/features/display/index.ts';
 import { companions } from '@agentlab/platform/cluster';
 import type { View } from '@/features/agents/index.ts';
-import { Refusal } from '@/utils/answer.ts';
-import { text } from '@/utils/shapes.ts';
-import { byDomain, byStack, containerNames, domainOf, stackLabel, stackRow, type StackRow } from '@/utils/stacks.ts';
+import { Refusal } from '@/core/answer.ts';
+import { text } from '@/core/utils/shapes.ts';
+import {
+  byDomain,
+  byStack,
+  containerNames,
+  domainOf,
+  stackLabel,
+  stackRow,
+  type StackRow,
+} from '@/core/utils/stacks.ts';
 
 type Json = Record<string, unknown>;
 

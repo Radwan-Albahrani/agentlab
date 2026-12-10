@@ -34,7 +34,7 @@ import {
   type Options,
   type Rec,
 } from './utils/command.ts';
-import { Exit } from '@/utils/exit.ts';
+import { Exit } from '@/core/utils/exit.ts';
 import { names } from './utils/live.ts';
 
 export class Command {

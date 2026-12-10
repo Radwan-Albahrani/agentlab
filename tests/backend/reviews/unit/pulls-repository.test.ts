@@ -9,7 +9,7 @@ import { Effect, Layer } from 'effect';
 import { pulls } from '#backend/src/features/reviews/index.ts';
 import { PullsRepository } from '#backend/src/features/reviews/pulls.repository.ts';
 import { PullsService } from '#backend/src/features/reviews/pulls.service.ts';
-import { Database } from '#backend/src/utils/database.ts';
+import { Database } from '#backend/src/core/database.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'reviews-pulls-'));
 afterAll(() => {

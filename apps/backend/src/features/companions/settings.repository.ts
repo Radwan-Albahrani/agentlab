@@ -1,7 +1,7 @@
 // The companion's settings in companion.db: reads and writes, no rules.
 import { inArray, sql } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
-import { Database } from '@/utils/database.ts';
+import { Database } from '@/core/database.ts';
 import { settings } from './schema.ts';
 
 export interface StoredSettings {

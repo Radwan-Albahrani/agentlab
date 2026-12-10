@@ -1,7 +1,7 @@
 // An issue's link to its Linear issue (issue_linear) and the values sent to Linear (linear_pushes), as the rest of the
 // service reads them: the only place that knows how these tables map to an issue's link.
 import { and, desc, eq, notInArray } from 'drizzle-orm';
-import type { Writer } from '@/utils/database.ts';
+import type { Writer } from '@/core/database.ts';
 import type { LinearPerson } from '@/features/boards/index.ts';
 import { issueLinear, linearPushes, type LinearRef, type LinearSync } from '@/features/issues/schema.ts';
 

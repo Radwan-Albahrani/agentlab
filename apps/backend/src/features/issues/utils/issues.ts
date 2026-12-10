@@ -13,7 +13,7 @@ import {
 import { and, desc, eq, inArray, or } from 'drizzle-orm';
 import { DocketError, type Ctx } from '@/entry/docket/ctx.ts';
 import type { Jobs } from '@/entry/docket/base.ts';
-import { newId } from '@/utils/ids.ts';
+import { newId } from '@/core/utils/ids.ts';
 import {
   actorOf,
   agentsOf,

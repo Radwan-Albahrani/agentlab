@@ -6,7 +6,7 @@ import type { Summary } from '@agentlab/core/accounts';
 import type { Ctx } from '@/entry/accounts/ctx.ts';
 import { readJsonLoose, readText } from '@agentlab/platform/files';
 import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
-import { browserUp } from '@/utils/browser.ts';
+import { browserUp } from '@/core/browser.ts';
 
 const MB = 2 ** 20;
 export const CGROUP = '/sys/fs/cgroup';

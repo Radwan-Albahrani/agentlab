@@ -22,7 +22,7 @@ import { ROUTING_ROUTES } from '@/features/routing-rules/index.ts';
 import { SECRETS_ROUTES } from '@/features/secrets/index.ts';
 import { STACKS_ROUTES } from '@/features/stacks/index.ts';
 import { STORAGE_ROUTES } from '@/features/storage/index.ts';
-import { Refusal } from '@/utils/answer.ts';
+import { Refusal } from '@/core/answer.ts';
 import { COMPANION_OWN, OWN, route, NotFound, type Json, type Route } from './routes.ts';
 import {
   companionCases,
@@ -35,7 +35,7 @@ import {
 import { cleanup } from '@/features/cleanup/index.ts';
 import { asString as str } from '@agentlab/platform/utils/json';
 import { channelAct, channelAdd, channelsPage } from '@/features/channels/index.ts';
-import { int } from '@/utils/query.ts';
+import { int } from '@/core/utils/query.ts';
 
 const AGENT = '([\\w-]+)';
 const HUB_OWNER = 'the owner on the hub';

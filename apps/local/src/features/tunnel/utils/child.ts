@@ -1,7 +1,7 @@
 // A tunnel CLI run as this process's child: ready once a line of its output says where it answers, failed when it
 // exits first or says nothing in time. It ends with this process, so nothing outlives a stop.
 import type { ChildProcess } from 'node:child_process';
-import { follow, stopChild } from '@/utils/proc.ts';
+import { follow, stopChild } from '@/core/proc.ts';
 import type { Opened } from '@/features/tunnel/types.ts';
 
 export interface Watch {

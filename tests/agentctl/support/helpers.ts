@@ -2,8 +2,8 @@
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve as resolvePath } from 'node:path';
-import * as config from '#agentctl/src/utils/config.ts';
-import { Failed, OUT, writeNow } from '#agentctl/src/utils/util.ts';
+import * as config from '#agentctl/src/core/config.ts';
+import { Failed, OUT, writeNow } from '#agentctl/src/core/util.ts';
 
 export const REPO = resolvePath(import.meta.dir, '..', '..', '..');
 export const EXAMPLE = join(REPO, 'cluster.example.toml');

@@ -1,15 +1,15 @@
 // Ported from cli/tests/test_health.py: agent readiness, doctor's health and core checks, and companion stacks.
 import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import * as config from '#agentctl/src/utils/config.ts';
+import * as config from '#agentctl/src/core/config.ts';
 import type { StackKind } from '#agentctl/src/features/stacks/utils/coolify.ts';
 import * as deploy from '#agentctl/src/features/stacks/utils/deploy.ts';
 import * as doctor from '#agentctl/src/features/doctor/command.ts';
 import * as health from '#agentctl/src/features/stacks/utils/health.ts';
 import * as render from '#agentctl/src/features/stacks/utils/render.ts';
 import * as template from '#agentctl/src/features/companions/utils/template.ts';
-import * as util from '#agentctl/src/utils/util.ts';
-import { Failed, OUT, Plan } from '#agentctl/src/utils/util.ts';
+import * as util from '#agentctl/src/core/util.ts';
+import { Failed, OUT, Plan } from '#agentctl/src/core/util.ts';
 import { at, companion, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 afterEach(() => {

@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import type { CleanupItem } from '@agentlab/core/host';
 import { runtime, type WorktreeUse } from '@agentlab/core/runtime';
 import { overCap } from '@agentlab/core/storage';
-import { askAccounts } from '@/utils/accounts-client.ts';
+import { askAccounts } from '@/core/accounts-client.ts';
 import type { Host } from '@/entry/host/context.ts';
 import { measuredBudget } from '@/features/storage/index.ts';
 import { DAY } from './age.ts';

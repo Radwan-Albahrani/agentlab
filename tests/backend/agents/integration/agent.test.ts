@@ -8,7 +8,7 @@ import { jobs } from '@agentlab/core/jobs';
 import { connection } from '@agentlab/platform/queue';
 import { agentOf, docketHandlers, type Agent } from '#backend/src/entry/accounts/agent.ts';
 import { server } from '#backend/src/entry/accounts/server.ts';
-import { MIGRATIONS, openDatabase } from '#backend/src/utils/database.ts';
+import { MIGRATIONS, openDatabase } from '#backend/src/core/database.ts';
 import { testCtx } from '#tests/support/accounts/agent.ts';
 
 const socket = process.env['AGENTLAB_TEST_QUEUE'];

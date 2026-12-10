@@ -9,7 +9,7 @@ import { answer, curl } from '@agentlab/platform/rpc/curl';
 import * as channels from './channels.ts';
 import * as coolify from './coolify.ts';
 import type { StackKind } from './coolify.ts';
-import type { AgentCfg, Cluster } from '@/utils/config.ts';
+import type { AgentCfg, Cluster } from '@/core/config.ts';
 import * as images from './images.ts';
 import * as render from './render.ts';
 import {
@@ -26,7 +26,7 @@ import {
   warn,
   type Plan,
   type Sleep,
-} from '@/utils/util.ts';
+} from '@/core/util.ts';
 
 export const LABEL = 'io.agentlab.cluster';
 

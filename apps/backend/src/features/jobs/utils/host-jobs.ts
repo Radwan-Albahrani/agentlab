@@ -2,7 +2,7 @@
 // now. Each goes to the host's own jobs API; a Refusal carries the reason for the person.
 import { asString as str } from '@agentlab/platform/utils/json';
 import type { View } from '@/features/agents/index.ts';
-import { Refusal } from '@/utils/answer.ts';
+import { Refusal } from '@/core/answer.ts';
 
 const SCHEDULES = new Set(['janitor', 'backup', 'update', 'deps-upgrade']);
 

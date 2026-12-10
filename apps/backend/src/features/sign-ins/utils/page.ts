@@ -6,7 +6,7 @@ import { envfile } from '@/features/agent-settings/index.ts';
 import { status as codeIndexStatus } from '@/features/code-index/index.ts';
 import { codemode, connectors } from '@/features/connectors/index.ts';
 import { pairing } from '@/features/pairing/index.ts';
-import { browserUp } from '@/utils/browser.ts';
+import { browserUp } from '@/core/browser.ts';
 import { takeFlash } from './flash.ts';
 import * as onboarding from './onboarding.ts';
 import * as pool from './pool.ts';

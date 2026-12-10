@@ -1,7 +1,7 @@
 // The snoozes table: the Needs-you rows each person put off.
 import { and, eq, gt, lte } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
-import { HubBase } from '@/utils/base.ts';
+import { HubBase } from '@/core/base.ts';
 import { RowOwnersRepository } from '@/features/people/index.ts';
 import { snoozes } from './schema.ts';
 

@@ -2,7 +2,7 @@
 // part of a word of three letters or more is found), kept by triggers in the same transaction as the change. Its rows
 // are the issues' rowids, which a migration's table rebuild may change: after one, it is filled again from scratch.
 import { sql, type SQL } from 'drizzle-orm';
-import type { Db } from '@/utils/database.ts';
+import type { Db } from '@/core/database.ts';
 import { issues } from '@/features/issues/schema.ts';
 
 type Database = Db['$client'];

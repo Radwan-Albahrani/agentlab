@@ -6,12 +6,12 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import * as images from '#agentctl/src/features/stacks/utils/images.ts';
 import { needed } from '#agentctl/src/features/stacks/utils/images.ts';
-import { PLAIN } from '#agentctl/src/utils/look.ts';
+import { PLAIN } from '#agentctl/src/core/utils/look.ts';
 import * as pins from '#agentctl/src/features/stacks/utils/pins.ts';
 import * as reload from '#agentctl/src/features/updates/utils/reload.ts';
-import { Steps } from '#agentctl/src/utils/steps.ts';
-import * as util from '#agentctl/src/utils/util.ts';
-import { Plan } from '#agentctl/src/utils/util.ts';
+import { Steps } from '#agentctl/src/core/steps.ts';
+import * as util from '#agentctl/src/core/util.ts';
+import { Plan } from '#agentctl/src/core/util.ts';
 import { BASE, quiet, resolve } from '#tests/agentctl/support/helpers.ts';
 
 describe('needed', () => {

@@ -4,7 +4,7 @@ import type { Usage } from '@agentlab/core/host';
 import { owners } from '@agentlab/platform/cluster';
 import { converts, type View } from '@/features/agents/index.ts';
 import { shown, shownProfiles } from '@/features/display/index.ts';
-import { peopleDisks } from '@/utils/disks.ts';
+import { peopleDisks } from '@/core/utils/disks.ts';
 
 type Json = Record<string, unknown>;
 

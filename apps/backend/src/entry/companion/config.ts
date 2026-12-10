@@ -18,7 +18,7 @@ import { chat } from '@/features/channels/index.ts';
 import { bridgeClient, projects } from '@/features/chats/index.ts';
 import { SettingsRepository, SettingsService } from '@/features/companions/index.ts';
 import { GithubSecrets, GithubService } from '@/features/github/index.ts';
-import { provide, serve, useService } from '@/utils/companion-runtime.ts';
+import { provide, serve, useService } from '@/core/companion-runtime.ts';
 
 const env = process.env;
 

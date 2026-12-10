@@ -5,8 +5,8 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statS
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { workspaceMembers } from '@agentlab/platform/workspace';
-import { hashTree } from '@/utils/treehash.ts';
-import { Failed, isFile, readText, run } from '@/utils/util.ts';
+import { hashTree } from '@/core/treehash.ts';
+import { Failed, isFile, readText, run } from '@/core/util.ts';
 import * as commands from './commands.ts';
 import { LAYOUT, LAYOUT_FILE, STATIC, WEB_KEY } from './layout.ts';
 import { errorText } from '@agentlab/platform/utils/text';

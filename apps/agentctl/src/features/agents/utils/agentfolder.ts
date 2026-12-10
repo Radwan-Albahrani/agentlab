@@ -16,7 +16,7 @@ import {
   unlinkSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import { AGENT_UID, Failed, warn } from '@/utils/util.ts';
+import { AGENT_UID, Failed, warn } from '@/core/util.ts';
 
 const DIR_FLAGS = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
 

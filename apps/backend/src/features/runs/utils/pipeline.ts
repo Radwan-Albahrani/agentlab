@@ -34,7 +34,7 @@ import type { ModelSettings } from '@agentlab/core/models';
 import type { Models } from '@agentlab/platform/review/brief';
 import type { Plan, Ask as Rung } from '@agentlab/platform/review/triage';
 import type { Ctx } from '@/entry/accounts/ctx.ts';
-import type { Db } from '@/utils/database.ts';
+import type { Db } from '@/core/database.ts';
 import type { Services } from '@/features/runs/layer.ts';
 import type { ToDocket } from '@/features/agent-link/index.ts';
 import type { Lane } from './owed.ts';

@@ -1,8 +1,8 @@
 // What reload.ts and agentreload.ts share: the key of the files something runs in a release, and what a reload restarts.
 import { workspaceMembers } from '@agentlab/platform/workspace';
 import { importedFiles } from '@agentlab/platform/imports';
-import { hashTree } from '@/utils/treehash.ts';
-import type { Sleep } from '@/utils/util.ts';
+import { hashTree } from '@/core/treehash.ts';
+import type { Sleep } from '@/core/util.ts';
 
 export const READY_S = 90; // a restarted unit has this long to come up healthy
 export const STEADY_S = 3; // and must stay up this long, with no restart of its own

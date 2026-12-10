@@ -2,7 +2,7 @@
 // utils/outbox.ts, recording it the ledger's (the tasks feature).
 import { Context, Effect, Layer } from 'effect';
 import { join } from 'node:path';
-import { serve } from '@/utils/companion-runtime.ts';
+import { serve } from '@/core/companion-runtime.ts';
 import { OutboxRepository } from './repository.ts';
 
 export class OutboxService extends Context.Service<

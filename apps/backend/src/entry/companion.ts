@@ -23,7 +23,7 @@ import {
   mode,
   owner,
 } from './companion/config.ts';
-import { migrate } from '@/utils/migrate/companion.ts';
+import { migrate } from '@/core/migrate/companion.ts';
 import { mirror, requests } from '@/features/cases/index.ts';
 import { outbox } from '@/features/outbox/index.ts';
 import { drafts, polls } from '@/features/posts/index.ts';

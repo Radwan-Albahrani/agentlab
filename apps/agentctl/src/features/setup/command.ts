@@ -5,13 +5,13 @@ import { readSync } from 'node:fs';
 import { hostname } from 'node:os';
 import * as apply from '@/features/apply/command.ts';
 import { cloudflare } from '@/features/network/index.ts';
-import * as config from '@/utils/config.ts';
-import type { Cluster } from '@/utils/config.ts';
+import * as config from '@/core/config.ts';
+import type { Cluster } from '@/core/config.ts';
 import * as doctor from '@/features/doctor/command.ts';
 import * as init from './utils/init.ts';
 import * as install from './utils/install.ts';
 import { secret } from '@/features/secrets/index.ts';
-import { exists, Failed, isFile, Needs, OUT, Plan, readText, run, say, writeIfChanged } from '@/utils/util.ts';
+import { exists, Failed, isFile, Needs, OUT, Plan, readText, run, say, writeIfChanged } from '@/core/util.ts';
 import { wslhost } from '@/features/safeguards/index.ts';
 
 type TextKey = 'admin' | 'domain' | 'hub_domain' | 'tinyauth_domain' | 'people' | 'agents' | 'allow_domains';

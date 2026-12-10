@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { sql } from 'drizzle-orm';
 import { join } from 'node:path';
 import { openChannels } from '#backend/src/entry/channels/db.ts';
-import { MIGRATIONS } from '#backend/src/utils/database.ts';
+import { MIGRATIONS } from '#backend/src/core/database.ts';
 
 let dir = '';
 beforeAll(() => {

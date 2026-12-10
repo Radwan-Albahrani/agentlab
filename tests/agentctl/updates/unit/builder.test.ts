@@ -3,8 +3,8 @@
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import * as builder from '#agentctl/src/features/stacks/utils/builder.ts';
-import * as util from '#agentctl/src/utils/util.ts';
-import { OUT, Plan } from '#agentctl/src/utils/util.ts';
+import * as util from '#agentctl/src/core/util.ts';
+import { OUT, Plan } from '#agentctl/src/core/util.ts';
 import { ONE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 afterEach(() => {

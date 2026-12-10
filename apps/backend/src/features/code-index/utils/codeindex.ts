@@ -7,8 +7,8 @@ import { existsSync, statSync } from 'node:fs';
 import { readSettings, writeSetting } from '@/features/agent-settings/index.ts';
 import type { Ctx } from '@/entry/accounts/ctx.ts';
 import { readText } from '@agentlab/platform/files';
-import { writeText } from '@/utils/files.ts';
-import { shQuote } from '@/utils/shell.ts';
+import { writeText } from '@/core/files.ts';
+import { shQuote } from '@/core/shell.ts';
 
 export const NAME = 'codebase-memory';
 export const PROGRAM = 'codebase-memory-mcp';

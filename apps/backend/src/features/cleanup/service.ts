@@ -4,7 +4,7 @@ import type { CleanupItem, CleanupLog } from '@agentlab/core/host';
 import { wide } from '@agentlab/platform/log/wide';
 import { Context, Effect, Layer } from 'effect';
 import { HostContext } from '@/entry/host/context.ts';
-import { failing, type CheckFailed } from '@/utils/errors.ts';
+import { failing, type CheckFailed } from '@/core/errors.ts';
 import { CleanupRepository } from './repository.ts';
 import { janitor, type Step } from './utils/janitor.ts';
 

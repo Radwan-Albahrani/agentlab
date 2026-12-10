@@ -12,7 +12,7 @@ import {
   uniqueIndex,
   type AnySQLiteColumn,
 } from 'drizzle-orm/sqlite-core';
-import { oneOf } from '@/utils/schema.ts';
+import { oneOf } from '@/core/utils/schema.ts';
 import { boards, labels, projects, statuses } from '@/features/boards/index.ts';
 
 export interface Cycle {

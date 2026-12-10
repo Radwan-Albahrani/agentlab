@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Cluster } from '#agentctl/src/utils/config.ts';
+import type { Cluster } from '#agentctl/src/core/config.ts';
 import * as deploy from '#agentctl/src/features/stacks/utils/deploy.ts';
 import * as deps from '#agentctl/src/features/deps/utils/deps.ts';
 import * as health from '#agentctl/src/features/stacks/utils/health.ts';
@@ -11,8 +11,8 @@ import * as images from '#agentctl/src/features/stacks/utils/images.ts';
 import * as pins from '#agentctl/src/features/stacks/utils/pins.ts';
 import * as render from '#agentctl/src/features/stacks/utils/render.ts';
 import * as rollout from '#agentctl/src/features/updates/utils/rollout.ts';
-import * as util from '#agentctl/src/utils/util.ts';
-import { Plan } from '#agentctl/src/utils/util.ts';
+import * as util from '#agentctl/src/core/util.ts';
+import { Plan } from '#agentctl/src/core/util.ts';
 import { BASE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 let dir = '';

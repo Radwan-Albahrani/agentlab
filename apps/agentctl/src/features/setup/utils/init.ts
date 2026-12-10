@@ -13,8 +13,8 @@ import {
   unlinkSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
-import * as config from '@/utils/config.ts';
-import { exists, Failed, LAUNCHER, Needs, Plan, REPO, run, say, writeAtomic, type RunOptions } from '@/utils/util.ts';
+import * as config from '@/core/config.ts';
+import { exists, Failed, LAUNCHER, Needs, Plan, REPO, run, say, writeAtomic, type RunOptions } from '@/core/util.ts';
 
 export const GROUP = 'agentlab';
 

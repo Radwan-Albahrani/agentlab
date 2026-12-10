@@ -2,7 +2,7 @@
 // snapshot), and the host queue's jobs for `status`.
 import { queueOf, viewOf, titleOf } from '@agentlab/platform/queue';
 import type { JobView } from '@agentlab/core';
-import { clock, exists, Failed, type Sleep } from '@/utils/util.ts';
+import { clock, exists, Failed, type Sleep } from '@/core/util.ts';
 
 export const HOST_QUEUE_SOCKET = '/run/agentlab/queue.sock';
 export const HOST_QUEUE = 'host';

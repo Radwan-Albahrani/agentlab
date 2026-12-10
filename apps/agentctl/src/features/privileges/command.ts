@@ -2,10 +2,10 @@
 // goes through the launcher (cli/agentctl), never Bun directly, so the environment is rebuilt the same way.
 import { accessSync, constants, statSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import type { Args } from '@/utils/args.ts';
+import type { Args } from '@/core/utils/args.ts';
 import { backup } from '@/features/backups/index.ts';
-import * as config from '@/utils/config.ts';
-import { isRoot, LAUNCHER, Needs, run, which } from '@/utils/util.ts';
+import * as config from '@/core/config.ts';
+import { isRoot, LAUNCHER, Needs, run, which } from '@/core/util.ts';
 
 export function dockerOk(): boolean {
   if (!which('docker')) return false;

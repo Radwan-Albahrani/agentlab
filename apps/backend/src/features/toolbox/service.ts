@@ -4,7 +4,7 @@
 // line or protocol, so only the update, a job, writes a wide event.
 import { wide } from '@agentlab/platform/log/wide';
 import { Context, Effect, Layer } from 'effect';
-import { failing, type CheckFailed } from '@/utils/errors.ts';
+import { failing, type CheckFailed } from '@/core/errors.ts';
 import { defaults as browserDefaults, LazyServer } from './utils/browser-mcp-lazy.ts';
 import { main as dockerOnDemand } from './utils/docker-on-demand.ts';
 import { main as gitWorktree } from './utils/git-worktree.ts';

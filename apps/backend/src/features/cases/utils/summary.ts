@@ -3,7 +3,7 @@
 // title from its opening (rewritten with each summary). Both show on the hub's case and on the case head.
 import type { LineRow } from '@agentlab/platform/companion';
 import { chat } from '@/features/channels/index.ts';
-import { config, log } from '@/utils/companion-config.ts';
+import { config, log } from '@/core/companion-config.ts';
 import { keyOf, later, machine, prompts, save, type Task } from '@/features/tasks/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { say } from '@agentlab/platform/chat/when';

@@ -14,13 +14,13 @@ import {
 import { sign, verify } from 'node:crypto';
 import * as apply from '#agentctl/src/features/apply/command.ts';
 import * as channels from '#agentctl/src/features/stacks/utils/channels.ts';
-import { HOST_AGENT_ID, type Cluster } from '#agentctl/src/utils/config.ts';
+import { HOST_AGENT_ID, type Cluster } from '#agentctl/src/core/config.ts';
 import * as doctor from '#agentctl/src/features/doctor/command.ts';
 import { Checks, type Check } from '#agentctl/src/features/stacks/utils/health.ts';
 import * as hostagent from '#agentctl/src/features/host-agent/utils/hostagent.ts';
 import * as render from '#agentctl/src/features/stacks/utils/render.ts';
 import * as template from '#agentctl/src/features/companions/utils/template.ts';
-import { Plan } from '#agentctl/src/utils/util.ts';
+import { Plan } from '#agentctl/src/core/util.ts';
 import { BASE, quiet, REPO as REPO_ROOT, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 let tmp: string;

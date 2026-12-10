@@ -4,7 +4,7 @@
 import { wide } from '@agentlab/platform/log/wide';
 import { Context, Effect, Layer } from 'effect';
 import type { T3ActivityApi } from '@/features/chats/index.ts';
-import { whyOf } from '@/utils/errors.ts';
+import { whyOf } from '@/core/errors.ts';
 import type { Ping } from './bark.client.ts';
 import { WatchFailed } from './errors.ts';
 import { PushService } from './service.ts';

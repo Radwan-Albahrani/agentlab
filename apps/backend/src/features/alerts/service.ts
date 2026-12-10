@@ -5,7 +5,7 @@ import type { AlertNotice } from '@agentlab/core/host';
 import { wide } from '@agentlab/platform/log/wide';
 import { Context, Effect, Layer } from 'effect';
 import type { Ping } from '@/features/push/index.ts';
-import { failing, type CheckFailed } from '@/utils/errors.ts';
+import { failing, type CheckFailed } from '@/core/errors.ts';
 import { pingOf, round, type Sources } from './utils/notify.ts';
 
 export class AlertsService extends Context.Service<

@@ -1,7 +1,7 @@
 // What agentlab-local says to the hub's relay, against a fake one served here.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { forget, HubRefused, pair, relayOrigin, report } from '#local/src/features/hub/index.ts';
-import type { Config } from '#local/src/utils/config.ts';
+import type { Config } from '#local/src/core/config.ts';
 
 const TOKEN = 'ab'.repeat(32);
 const calls: { path: string; auth: string | null; body: unknown }[] = [];

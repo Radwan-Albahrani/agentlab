@@ -2,8 +2,8 @@
 // room. A live admission service, not background work: a waiting shim hears back within half a second.
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import type { Logger } from '@agentlab/platform/log';
-import type { Run } from '@/utils/run.ts';
-import { WatchFolder } from '@/utils/watch-folder.ts';
+import type { Run } from '@/core/run.ts';
+import { WatchFolder } from '@/core/watch-folder.ts';
 import { heavyRefusals } from '@/features/storage/index.ts';
 import type { Peaks } from '@/features/throttle/repository.ts';
 import * as facts from './facts.ts';

@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { Effect, Layer } from 'effect';
 import { runs } from '#tests/support/accounts/tables.ts';
 import { RunsRepository } from '#backend/src/features/runs/index.ts';
-import { Database, MIGRATIONS, openDatabase, type Db } from '#backend/src/utils/database.ts';
+import { Database, MIGRATIONS, openDatabase, type Db } from '#backend/src/core/database.ts';
 
 let open: { db: Db; close: () => void } | undefined;
 afterEach(() => {

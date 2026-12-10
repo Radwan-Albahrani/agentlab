@@ -4,7 +4,7 @@ import { Effect } from 'effect';
 import { chats } from '#tests/support/accounts/tables.ts';
 import { ChatsService, START_KEPT_MS } from '#backend/src/features/chats/index.ts';
 import type { ChatsShape } from '#backend/src/entry/accounts/layers.ts';
-import { Database, MIGRATIONS, openDatabase, type Db } from '#backend/src/utils/database.ts';
+import { Database, MIGRATIONS, openDatabase, type Db } from '#backend/src/core/database.ts';
 
 const closers: (() => void)[] = [];
 afterEach(() => {

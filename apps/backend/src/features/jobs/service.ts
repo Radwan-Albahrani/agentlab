@@ -3,7 +3,7 @@
 import type { HubJob, JobsPage } from '@agentlab/core/hub-system';
 import { Context, Effect, Layer } from 'effect';
 import type { View } from '@/features/agents/index.ts';
-import { refusing, type Refusal } from '@/utils/answer.ts';
+import { refusing, type Refusal } from '@/core/answer.ts';
 import { hostAgain, hostLog, hostRunNow, hostSchedules } from './utils/host-jobs.ts';
 import { jobAct, jobBulk, jobDetail, jobsPage, queueAct, scheduleAct } from './utils/screens.ts';
 

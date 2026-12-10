@@ -1,12 +1,12 @@
 // agentctl update's quiet output: a line per step, the details in a log, warnings and failures always in full.
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
-import type { Cluster } from '#agentctl/src/utils/config.ts';
+import type { Cluster } from '#agentctl/src/core/config.ts';
 import { hubUrls } from '@agentlab/platform/cluster';
 import * as deps from '#agentctl/src/features/deps/utils/deps.ts';
 import * as health from '#agentctl/src/features/stacks/utils/health.ts';
-import { line, Steps, verbose, WIDTH, type Sink } from '#agentctl/src/utils/steps.ts';
+import { line, Steps, verbose, WIDTH, type Sink } from '#agentctl/src/core/steps.ts';
 import * as update from '#agentctl/src/features/updates/command.ts';
-import { OUT, say, warn } from '#agentctl/src/utils/util.ts';
+import { OUT, say, warn } from '#agentctl/src/core/util.ts';
 import { BASE, quiet, resolve } from '#tests/agentctl/support/helpers.ts';
 
 function sink(tty = false, now = (): number => 0): Sink & { text: () => string } {

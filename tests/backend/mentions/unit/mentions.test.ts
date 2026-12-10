@@ -13,7 +13,7 @@ import type { Chats, Turn } from '#backend/src/features/chats/index.ts';
 import { ChatsService } from '#backend/src/features/chats/index.ts';
 import type { ChatsShape } from '#backend/src/entry/accounts/layers.ts';
 import { MentionsRepository } from '#backend/src/features/mentions/index.ts';
-import { Database, MIGRATIONS, openDatabase, type Db } from '#backend/src/utils/database.ts';
+import { Database, MIGRATIONS, openDatabase, type Db } from '#backend/src/core/database.ts';
 import { Effect } from 'effect';
 import * as mentions from '#backend/src/features/mentions/utils/run.ts';
 import { stopAll, testCtx, until, within, type TestCtx } from '#tests/support/accounts/agent.ts';

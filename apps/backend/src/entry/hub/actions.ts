@@ -5,10 +5,10 @@ import { APPS, apps } from '@/features/agents/index.ts';
 import { mineCompanion, type Ctx } from '@/features/display/index.ts';
 import { HOLD_MS } from '@/features/jobs/index.ts';
 import type { Hub } from '@/entry/hub/hub.ts';
-import { Refusal } from '@/utils/answer.ts';
+import { Refusal } from '@/core/answer.ts';
 import { whatsappPerson } from '@/features/channels/index.ts';
 import { checked, DMS, type HubAsk } from '@/features/companions/index.ts';
-import { text } from '@/utils/shapes.ts';
+import { text } from '@/core/utils/shapes.ts';
 
 type Json = Record<string, unknown>;
 

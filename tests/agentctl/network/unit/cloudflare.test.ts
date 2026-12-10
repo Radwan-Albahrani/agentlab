@@ -3,11 +3,11 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import * as cloudflare from '#agentctl/src/features/network/utils/cloudflare.ts';
-import * as config from '#agentctl/src/utils/config.ts';
+import * as config from '#agentctl/src/core/config.ts';
 import * as doctor from '#agentctl/src/features/doctor/command.ts';
 import { Checks } from '#agentctl/src/features/stacks/utils/health.ts';
-import * as tomledit from '#agentctl/src/utils/tomledit.ts';
-import { Failed, OUT, Plan } from '#agentctl/src/utils/util.ts';
+import * as tomledit from '#agentctl/src/core/utils/tomledit.ts';
+import { Failed, OUT, Plan } from '#agentctl/src/core/util.ts';
 import { FakeCloudflare } from '#tests/agentctl/support/fake-cloudflare.ts';
 import { PUBLIC, quiet, tempDir } from '#tests/agentctl/support/helpers.ts';
 
