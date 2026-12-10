@@ -655,7 +655,7 @@ function ChecksDetail({ w }: { w: Watch }) {
         {c.model && <Row title="Runs on" detail={modelName(c.model)} />}
         {c.note && <Row title="Last check" detail={<Wraps>{c.note}</Wraps>} wrap />}
         {w.models.explore && <Row title="PR read by" detail={modelName(w.models.explore)} />}
-        {w.budget.wakes > 0 && <Row title="Looks" detail={`${w.budget.wakes} of ${w.budget.maxWakes}`} />}
+        {w.budget.wakes > 0 && <Row title="Looks" detail={String(w.budget.wakes)} />}
       </Group>
       <Group header="Reads">
         {w.plan.reads.map((server) => (

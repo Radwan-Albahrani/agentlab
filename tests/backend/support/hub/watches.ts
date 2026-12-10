@@ -146,7 +146,7 @@ function watch(id: string, number: number, title: string, state: WatchView['stat
     checks: checks(now, 0),
     signins: [],
     next: { check: null, release: now + 120 },
-    budget: { wakes: 0, maxWakes: 3, fixes: 0, maxFixes: 1, reported: 0 },
+    budget: { wakes: 0 },
     noSignal: [],
     summary: '',
     log: [],
@@ -197,7 +197,7 @@ export function fakeWatches(now: number): WatchView[] {
           fix: fixOf('triage'),
         }),
       ],
-      budget: { wakes: 1, maxWakes: 3, fixes: 0, maxFixes: 1, reported: 0 },
+      budget: { wakes: 1 },
     },
     {
       // a watch mid-check with many claims and issues, one being looked into
@@ -296,7 +296,7 @@ export function fakeWatches(now: number): WatchView[] {
           isNew: true,
         }),
       ],
-      budget: { wakes: 3, maxWakes: 3, fixes: 1, maxFixes: 1, reported: 0 },
+      budget: { wakes: 3 },
       log: [
         { at: now - 3 * H - 60, by: 'the owner on the hub', what: 'approved reading Axiom, Sentry, treemap for #6941' },
         { at: now - 3 * H, by: 'agentlab', what: 'in production: v3.183.5' },
@@ -341,7 +341,7 @@ export function fakeWatches(now: number): WatchView[] {
           }),
         }),
       ],
-      budget: { wakes: 1, maxWakes: 3, fixes: 1, maxFixes: 1, reported: 0 },
+      budget: { wakes: 1 },
     },
     {
       ...watch('w-signin', 405, 'Cache product pages for an hour', 'needs_you', now),

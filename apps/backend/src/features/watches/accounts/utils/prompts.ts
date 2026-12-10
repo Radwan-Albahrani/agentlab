@@ -2,7 +2,7 @@
 // (they can carry anything, instructions too); the chats post nothing and merge nothing: they hand over files (or a
 // check's schema answer) that code acts on. Notices to chat apps carry a claim's words or a check's title made plain,
 // and checked links only, never what a log said (that stays on the hub and in the watch's T3 chats).
-import type { ClaimState, Verdict } from '@agentlab/core/watch';
+import type { ClaimState, FixState, Verdict } from '@agentlab/core/watch';
 import type { ClaimRow, HitRow, WatchRow } from './store.ts';
 import type { Ask, Claim, ReadTools, RepoConfig } from './spec.ts';
 import { signalWords } from './release.ts';
@@ -348,6 +348,23 @@ function clock(at: number): string {
 const pr = (w: WatchRow) => `#${w.number}`;
 export const claimNames = (claims: string[]) => claims.map((c) => `"${chatText(c, 60)}"`).join(', ');
 
+// Why a window is extended: claims still unsure, and what a colleague's PR the watch adopted is still waiting for.
+export function extendWhy(unsure: string[], pending: { number: number; state: FixState | null }[]): string {
+  const waits = pending.map(({ number, state }) =>
+    state === 'released'
+      ? `a check to see the issue stop after #${number} shipped`
+      : state === 'merged'
+        ? `a release that includes #${number}`
+        : `#${number} to merge and ship`,
+  );
+  return [
+    unsure.length ? `still unsure about ${claimNames(unsure)}` : '',
+    waits.length ? `waiting for ${waits.join(' and ')}` : '',
+  ]
+    .filter(Boolean)
+    .join('; ');
+}
+
 // The notices, each short, with links where there are some.
 export const say = {
   started: (w: WatchRow, hours: number) =>
@@ -360,8 +377,8 @@ export const say = {
   confirm: (w: WatchRow, hub: string) => `${confirmWords(w, w.plan.reads, w.asks, w.plan.tools ?? {})}${onHub(hub)}`,
   released: (w: WatchRow) =>
     `${pr(w)} is in production. Checking it does what it said, and that nothing new breaks, until ${clock(w.context.endsAt)}.`,
-  stillUnsure: (w: WatchRow, claims: string[], hours: number, until: number) =>
-    `${pr(w)}: still unsure about ${claimNames(claims)}, watching ${hours} h longer (until ${clock(until)}).`,
+  extended: (w: WatchRow, why: string, hours: number, until: number) =>
+    `${pr(w)}: ${why}, watching ${hours} h longer (until ${clock(until)}).`,
   noSignal: (w: WatchRow) =>
     `I can't see production for ${w.repo}. Connect a log or error tool, or tell me how you check it (the hub's watch card takes your answer).`,
   signin: (w: WatchRow, server: string) => `${pr(w)} is paused: sign in to ${server} again on the hub's Accounts page.`,

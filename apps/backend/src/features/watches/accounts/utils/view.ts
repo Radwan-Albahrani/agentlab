@@ -7,7 +7,6 @@ import { verdictFor, type WatchJobs } from './engine.ts';
 import { signalWords } from './release.ts';
 import { planSeen } from './spec.ts';
 import * as store from './store.ts';
-import { LIMITS } from '../watch.machine.ts';
 
 const RUNS_SHOWN = 30; // the checks of a day at 15 minutes then hourly
 
@@ -121,13 +120,7 @@ export async function viewOf(d: store.Store & { jobs: WatchJobs }, w: store.Watc
       check: seconds(await d.jobs.next(`check-${w.id}`)),
       release: seconds(await d.jobs.next(`release-${w.id}`)),
     },
-    budget: {
-      wakes: w.context.wakes,
-      maxWakes: LIMITS.wakes,
-      fixes: w.context.fixes,
-      maxFixes: LIMITS.fixes,
-      reported: w.context.reported,
-    },
+    budget: { wakes: w.context.wakes },
     noSignal: w.noSignal,
     summary: w.summary,
     log: w.log,

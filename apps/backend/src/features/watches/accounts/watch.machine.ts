@@ -7,7 +7,8 @@
 //   them) -> armed (PR open) -> waiting_release (merged) -> watching (in production, checks running) -> hit (a claim
 //   not working or something new broke: one wake triages everything waiting) -> fixing (the fix PR) -> watching ...
 //   -> done when the window is over. A hit that comes while the watch is not watching waits in its row; the next
-//   `hit` (sent once it is watching again) wakes for all of them, or counts them as reported when no wake is left. needs_you holds it on the owner (allow its plan, sign in, connect, nothing can see production, an
+//   `hit` (sent once it is watching again) wakes for all of them: every hit is triaged, there is no cap on wakes or
+//   fixes. needs_you holds it on the owner (allow its plan, sign in, connect, nothing can see production, an
 //   error) and goes back where it was; paused_rollback while production runs a deploy without the PR (noted in hit and
 //   fixing, which pause their checks and go there once over). Ends: done, stopped (the owner), expired (closed unmerged, or never released in
 //   7 days). Every state that isn't over takes stop, and the window's end and the 7 days reach every state they apply to.
@@ -25,7 +26,7 @@ export interface Need {
 const RESUMABLE = ['mapping', 'validating', 'armed', 'watching', 'hit', 'fixing', 'paused_rollback'] as const;
 type Resumable = (typeof RESUMABLE)[number];
 
-export const LIMITS = { wakes: 3, fixes: 1, repairs: 1 };
+export const LIMITS = { repairs: 1 };
 export const FIX_WAIT_S = 24 * 3600; // a fix still not merged or declined this long after the window: the watch ends
 
 export interface WatchContext {
@@ -36,10 +37,8 @@ export interface WatchContext {
   mergeSha: string;
   releasedAt: number; // epoch s, 0 before release
   endsAt: number; // epoch s, 0 before release
-  wakes: number;
-  fixes: number;
+  wakes: number; // triages started; names each one's job and file
   repairs: number;
-  reported: number; // hits seen with no wake left: reported with no model
   windowOver: boolean; // the window ended while a wake or fix ran
   rollbackAt: number; // production runs a deploy without the PR since then; 0 when it runs the PR
   resumedAt: number; // epoch s the watch last left needs_you, 0 if never; missed checks before it are not counted
@@ -117,9 +116,7 @@ export const watchMachine = setup({
     merged: ({ context }) => context.merged,
     notMerged: ({ context }) => !context.merged,
     repairsLeft: ({ context }) => context.repairs < LIMITS.repairs,
-    wakesLeft: ({ context }) => context.wakes < LIMITS.wakes,
-    fixesLeft: ({ context, event }) =>
-      event.type === 'triaged' && event.verdict === 'ours' && context.fixes < LIMITS.fixes,
+    ours: ({ event }) => event.type === 'triaged' && event.verdict === 'ours',
     windowEnded: ({ context, event }) =>
       event.type === 'window_over' && context.endsAt > 0 && event.at >= context.endsAt,
     fixWaitOver: ({ context, event }) =>
@@ -142,8 +139,6 @@ export const watchMachine = setup({
     ),
     repaired: assign({ repairs: ({ context }) => context.repairs + 1 }),
     woke: assign({ wakes: ({ context }) => context.wakes + 1 }),
-    reported: assign({ reported: ({ context }) => context.reported + 1 }),
-    fixed: assign({ fixes: ({ context }) => context.fixes + 1 }),
     extend: assign(({ event }) => (event.type === 'extend' ? { endsAt: event.endsAt, windowOver: false } : {})),
     windowOver: assign({ windowOver: true }),
     rolledBack: assign(({ event }) => (event.type === 'rolled_back' ? { rollbackAt: event.at } : {})),
@@ -173,9 +168,7 @@ export const watchMachine = setup({
     releasedAt: 0,
     endsAt: 0,
     wakes: 0,
-    fixes: 0,
     repairs: 0,
-    reported: 0,
     windowOver: false,
     rollbackAt: 0,
     resumedAt: 0,
@@ -228,7 +221,7 @@ export const watchMachine = setup({
         { guard: 'rolledBack', target: 'paused_rollback' },
       ],
       on: {
-        hit: [{ guard: 'wakesLeft', target: 'hit', actions: 'woke' }, { actions: 'reported' }],
+        hit: { target: 'hit', actions: 'woke' },
         rolled_back: { guard: 'released', target: 'paused_rollback', actions: 'rolledBack' },
         window_over: DONE,
         extend: { guard: 'inWindow', actions: 'extend' },
@@ -237,7 +230,7 @@ export const watchMachine = setup({
     },
     hit: {
       on: {
-        triaged: [{ guard: 'fixesLeft', target: 'fixing', actions: 'fixed' }, { target: 'watching' }],
+        triaged: [{ guard: 'ours', target: 'fixing' }, { target: 'watching' }],
         window_over: { guard: 'windowEnded', actions: 'windowOver' },
         extend: { guard: 'inWindow', actions: 'extend' },
         rolled_back: { actions: 'rolledBack' }, // its checks pause; it goes to paused_rollback once triaged
@@ -283,10 +276,7 @@ export const watchMachine = setup({
         retry: resume(['error']),
         // a triage or fix that was running when it was held ends meanwhile: it goes back to where that one leads
         triaged: [
-          {
-            guard: and([resumeIs('hit'), 'fixesLeft']),
-            actions: ['fixed', { type: 'resumeTo', params: { to: 'fixing' } }],
-          },
+          { guard: and([resumeIs('hit'), 'ours']), actions: { type: 'resumeTo', params: { to: 'fixing' } } },
           { guard: resumeIs('hit'), actions: { type: 'resumeTo', params: { to: 'watching' } } },
         ],
         fix_over: { guard: resumeIs('fixing'), actions: { type: 'resumeTo', params: { to: 'watching' } } },
