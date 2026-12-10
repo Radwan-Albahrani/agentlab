@@ -13,7 +13,7 @@ import type { CompanionsNoCheckout, CompanionsNotPlain } from './errors.ts';
 import { CompanionsRunService, type CompanionsRun } from './run.service.ts';
 import { CompanionsStateService, type CompanionsState } from './state.service.ts';
 import type { Checkout } from './utils/checkout.ts';
-import type { Fails } from './utils/fails.ts';
+import type { Fails } from '@/core/utils/calling.ts';
 import { BRANCH, short, took, type Result } from './utils/template.ts';
 
 type TemplateFailure = Fails | CompanionsNotPlain | CompanionsNoCheckout;

@@ -13,7 +13,7 @@ import { SetupAskService, type SetupAsk } from './ask.service.ts';
 import { SetupConfigService, type SetupConfig, type SetupConfigLegacy } from './config.service.ts';
 import { SetupInitService, type SetupInit } from './init.service.ts';
 import { SetupInstallService, type SetupInstall } from './install.service.ts';
-import { calling, type Fails } from './utils/fails.ts';
+import { calling, type Fails } from '@/core/utils/calling.ts';
 import {
   hasAnswers,
   type Asker,

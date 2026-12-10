@@ -21,7 +21,8 @@ import type { AgentCfg, Cluster } from '@/core/config.ts';
 import { Failed, Util, type Plan, type UtilApi } from '@/core/util.ts';
 import { agentDir, notAFolder, refused } from '@/features/agents/index.ts';
 import { StacksDeployService } from '@/features/stacks/index.ts';
-import { attempt, refail, type Deploy, type Fails } from './utils/calls.ts';
+import { attempt, refail, type Fails } from '@/core/utils/calling.ts';
+import type { Deploy } from './utils/deploy.ts';
 import {
   budgetOf,
   duBytes,

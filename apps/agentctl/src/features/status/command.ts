@@ -11,7 +11,7 @@ import { StacksQueuesService, type StacksQueues } from '@/features/stacks/index.
 import { convert, disks } from '@/features/storage/index.ts';
 import { update } from '@/features/updates/index.ts';
 import { StatusCollectService, type StatusCollect } from './collect.service.ts';
-import type { Fails } from './utils/fails.ts';
+import type { Fails } from '@/core/utils/calling.ts';
 import { agentLine, budgetLine, headline, jobLine, type Status } from './utils/status.ts';
 
 // The code that is not on Effect yet, which status shows (a test hands its own).

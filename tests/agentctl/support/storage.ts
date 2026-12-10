@@ -4,7 +4,7 @@ import { mkdirSync, truncateSync, writeFileSync } from 'node:fs';
 import type { Cluster } from '#agentctl/src/core/config.ts';
 import { Plan, type UtilApi } from '#agentctl/src/core/util.ts';
 import { StorageDisksService, type StorageDisks } from '#agentctl/src/features/storage/index.ts';
-import type { Deploy } from '#agentctl/src/features/storage/utils/calls.ts';
+import type { Deploy } from '#agentctl/src/features/storage/utils/deploy.ts';
 import { resolve } from '#tests/agentctl/support/helpers.ts';
 
 export const GIB = 2 ** 30;

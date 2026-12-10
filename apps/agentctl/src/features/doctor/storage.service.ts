@@ -10,7 +10,7 @@ import { backup } from '@/features/backups/index.ts';
 import type { Checks } from '@/features/stacks/index.ts';
 import { convert, diskimages, disks } from '@/features/storage/index.ts';
 import { DoctorProbeService, type DoctorProbe } from './probe.service.ts';
-import type { CheckError } from './utils/calls.ts';
+import type { Fails } from '@/core/utils/calling.ts';
 import { FREE_SPACE } from './utils/constants.ts';
 import { budgetFix, daysOld, failing, listedParts, newestDay } from './utils/storage.ts';
 
@@ -19,7 +19,7 @@ export interface DoctorStorage {
   readonly storage: (cfg: Cluster, c: Checks) => Effect.Effect<void>;
   // every filesystem holding Docker's data, containerd's or agentlab's has room: a warning from 80% used, a failure from
   // 95% (writes start failing)
-  readonly room: (cfg: Cluster, c: Checks) => Effect.Effect<void, CheckError>;
+  readonly room: (cfg: Cluster, c: Checks) => Effect.Effect<void, Fails>;
   // the disk budget measured now, and on WSL the distro's disk: each a warning from 80%, a failure from 95%, and a
   // warning for each part of the pool past its share
   readonly budget: (cfg: Cluster, c: Checks) => Effect.Effect<void>;
@@ -109,7 +109,7 @@ export class DoctorStorageService extends Context.Service<DoctorStorageService, 
         }
       });
 
-    const room = (cfg: Cluster, c: Checks): Effect.Effect<void, CheckError> =>
+    const room = (cfg: Cluster, c: Checks): Effect.Effect<void, Fails> =>
       Effect.gen(function* rooming() {
         const on = new Map<number, { paths: string[]; used: number; avail: number }>();
         for (const path of [yield* probe.dockerRoot, '/var/lib/containerd', cfg.data]) {

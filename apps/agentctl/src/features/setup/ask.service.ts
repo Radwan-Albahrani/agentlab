@@ -3,7 +3,7 @@ import { Context, Effect, Layer } from 'effect';
 import { readSync } from 'node:fs';
 import { Failed } from '@/core/errors.ts';
 import { Util, type UtilApi } from '@/core/util.ts';
-import type { Fails } from './utils/fails.ts';
+import type { Fails } from '@/core/utils/calling.ts';
 import { agentIds, checkEmail, checkNames, parsePeople, refusal, split } from './utils/people.ts';
 import {
   blank,

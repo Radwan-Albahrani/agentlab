@@ -6,11 +6,12 @@ import { gb } from '@agentlab/core/storage';
 import { SafeFolder } from '@agentlab/platform/files/safe';
 import { errorText } from '@agentlab/platform/utils/text';
 import { Cause, Context, Effect, Layer } from 'effect';
+import type { Fails } from '@/core/utils/calling.ts';
 import { copyFileSync, cpSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import * as config from '@/core/config.ts';
 import type { Cluster } from '@/core/config.ts';
-import { Failed, Needs, Plan, Util, type TimeoutExpired, type UtilApi } from '@/core/util.ts';
+import { Failed, Needs, Plan, Util, type UtilApi } from '@/core/util.ts';
 import { channels, render, StacksDeployService, type StacksDeploy } from '@/features/stacks/index.ts';
 import { BackupsCopyService, type BackupsCopy } from './copy.service.ts';
 import { BackupsSetsService, type BackupsSets } from './sets.service.ts';
@@ -24,8 +25,6 @@ import {
   t3Root,
   type Done,
 } from './utils/backup.ts';
-
-type Fails = Failed | TimeoutExpired;
 
 export interface BackupsRun {
   // tonight's set; fails (after it is all done) when a database or queue could not be copied

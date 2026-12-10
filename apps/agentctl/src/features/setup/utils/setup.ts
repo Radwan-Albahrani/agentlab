@@ -1,7 +1,7 @@
 // What `agentctl setup` is given, asks and returns, and the choices it offers.
 import type { Effect } from 'effect';
 import type { Cluster } from '@/core/config.ts';
-import type { Fails } from './fails.ts';
+import type { Fails } from '@/core/utils/calling.ts';
 
 export type TextKey = 'admin' | 'domain' | 'hub_domain' | 'tinyauth_domain' | 'people' | 'agents' | 'allow_domains';
 export type ChoiceKey = 'reach' | 'network' | 'storage';

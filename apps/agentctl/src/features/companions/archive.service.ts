@@ -4,7 +4,7 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { Util, type Plan, type UtilApi } from '@/core/util.ts';
 import { archived } from './utils/archive.ts';
-import type { Fails } from './utils/fails.ts';
+import type { Fails } from '@/core/utils/calling.ts';
 
 export interface CompanionsArchive {
   // move <folder>/<name> to <folder>/.removed/<name>-<date>, kept like every removed companion's data

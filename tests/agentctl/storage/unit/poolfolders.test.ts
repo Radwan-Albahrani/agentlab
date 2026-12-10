@@ -19,7 +19,7 @@ import {
   type StoragePoolfolders,
   type StoragePoolmove,
 } from '#agentctl/src/features/storage/index.ts';
-import type { Deploy } from '#agentctl/src/features/storage/utils/calls.ts';
+import type { Deploy } from '#agentctl/src/features/storage/utils/deploy.ts';
 import {
   beforePool,
   COPY,

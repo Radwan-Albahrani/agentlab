@@ -6,7 +6,7 @@ import { mkdirSync, rmdirSync, statSync, unlinkSync } from 'node:fs';
 import { Failed, Util, type UtilApi } from '@/core/util.ts';
 import { StorageCopierService, type StorageCopier } from './copier.service.ts';
 import { StorageDisksService, type StorageDisks } from './disks.service.ts';
-import type { Fails } from './utils/calls.ts';
+import type { Fails } from '@/core/utils/calling.ts';
 import { copyCommand, COPY_FOR_S, progressBytes, WATCH_S, type Stage } from './utils/convert.ts';
 import { MOUNT_OPTIONS } from './utils/disks.ts';
 

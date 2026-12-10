@@ -20,7 +20,7 @@ import { StoragePoolfoldersService } from './poolfolders.service.ts';
 import { StoragePoolmoveService } from './poolmove.service.ts';
 import { StorageShrinkService } from './shrink.service.ts';
 import { StorageStagedService } from './staged.service.ts';
-import type { Deploy } from './utils/calls.ts';
+import type { Deploy } from './utils/deploy.ts';
 import * as convertUtils from './utils/convert.ts';
 import * as diskimagesUtils from './utils/diskimages.ts';
 import * as disksUtils from './utils/disks.ts';

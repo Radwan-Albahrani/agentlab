@@ -11,7 +11,7 @@ import { Util, type UtilApi } from '@/core/util.ts';
 import { CompanionsBuildService, type CompanionsBuild } from './build.service.ts';
 import { CompanionsNoCheckout, CompanionsNotPlain } from './errors.ts';
 import type { Checkout, Inside, Scratch } from './utils/checkout.ts';
-import type { Fails } from './utils/fails.ts';
+import type { Fails } from '@/core/utils/calling.ts';
 import { AUTHOR, BRANCH, VIEWS } from './utils/template.ts';
 
 export interface CompanionsCheckout {

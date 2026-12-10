@@ -8,7 +8,7 @@ import { Plan, stamp, Util, type UtilApi } from '@/core/util.ts';
 import { ApplyCommand, type Apply } from '@/features/apply/command.ts';
 import { render, StacksDeployService, type StacksDeploy } from '@/features/stacks/index.ts';
 import { CompanionsArchiveService, type CompanionsArchive } from './archive.service.ts';
-import type { Fails } from './utils/fails.ts';
+import type { Fails } from '@/core/utils/calling.ts';
 
 // for the code that is not on Effect yet (deleted with its last caller): channels archives with the companion's helper
 export { archive } from './index.ts';

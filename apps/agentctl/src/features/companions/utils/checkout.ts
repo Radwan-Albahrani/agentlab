@@ -1,6 +1,6 @@
 // What a companion's checkout is to the template update: git in it as its owner, and the scratch folders git reaches.
 import type { Effect } from 'effect';
-import type { Fails } from './fails.ts';
+import type { Fails } from '@/core/utils/calling.ts';
 
 // The agent's running container, where git runs for its checkout: the agent's git wrote the checkout and may use a
 // repository extension the host's older git refuses (relativeWorktrees from git 2.48).

@@ -1,5 +1,5 @@
 // What the network checks work out from text: image versions, tunnel logs, names and their levels.
-import type { Fact } from './calls.ts';
+import type { Fact } from './fact.ts';
 
 export function tinyauthFixed(image: string): boolean {
   const m = /:v?(\d+)\.(\d+)\.(\d+)$/.exec(image);

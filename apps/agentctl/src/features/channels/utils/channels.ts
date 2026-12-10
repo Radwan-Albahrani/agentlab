@@ -5,10 +5,8 @@ import type { ChannelAttach, ClusterChannel } from '@agentlab/platform/cluster';
 import { ChannelId, collision, triggerProblem } from '@agentlab/core/channels';
 import { ChannelLabel } from '@agentlab/core/host';
 import { COMPANION_PORT } from '@agentlab/core/hub-companion';
-import { Effect } from 'effect';
 import { person, type Cluster } from '@/core/config.ts';
-import { Failed, TimeoutExpired } from '@/core/util.ts';
-import { legacy } from '@/core/utils/legacy.ts';
+import { Failed } from '@/core/util.ts';
 import { channels } from '@/features/stacks/index.ts';
 
 export interface AttachOptions {
@@ -140,17 +138,3 @@ export function listLine(c: ClusterChannel): string {
   const who = c.attach.map((a) => `${a.companion}${a.default ? ' (default)' : ''}`).join(', ') || 'no companion';
   return `${c.id}  ${registered(c.app).name}  ${c.owner}  ${c.label}  -> ${who}`;
 }
-
-// Work out something that fails with a Failed: that is its failure, any other error a crash.
-export const worked = <A>(work: () => A): Effect.Effect<A, Failed> =>
-  Effect.try({ try: work, catch: (error) => error }).pipe(
-    Effect.catch((error) => (error instanceof Failed ? Effect.fail(error) : Effect.die(error))),
-  );
-
-// A call into code that is not on Effect yet: a Failed or TimeoutExpired it throws is the failure, any other a crash.
-export const old = <A>(call: () => A | Promise<A>): Effect.Effect<A, Failed | TimeoutExpired> =>
-  legacy(call).pipe(
-    Effect.catch((error) =>
-      error instanceof Failed || error instanceof TimeoutExpired ? Effect.fail(error) : Effect.die(error),
-    ),
-  );

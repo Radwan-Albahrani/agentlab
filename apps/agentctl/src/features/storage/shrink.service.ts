@@ -8,7 +8,8 @@ import type { Cluster } from '@/core/config.ts';
 import { Failed, Plan, Util, type UtilApi } from '@/core/util.ts';
 import { StacksDeployService } from '@/features/stacks/index.ts';
 import { StorageDisksService, type StorageDisks } from './disks.service.ts';
-import { attempt, type Deploy, type Fails } from './utils/calls.ts';
+import { attempt, type Fails } from '@/core/utils/calling.ts';
+import type { Deploy } from './utils/deploy.ts';
 import { gib0, HEADROOM, superblockBytes, undoFile, type Unit } from './utils/disks.ts';
 
 export interface StorageShrink {

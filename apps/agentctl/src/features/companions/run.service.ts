@@ -6,7 +6,7 @@ import { Util, type Json, type UtilApi } from '@/core/util.ts';
 import { deploy as deployed, render, StacksDeployService, type StacksDeploy } from '@/features/stacks/index.ts';
 import { CompanionsStateService, type CompanionsState } from './state.service.ts';
 import type { Inside } from './utils/checkout.ts';
-import type { Fails } from './utils/fails.ts';
+import type { Fails } from '@/core/utils/calling.ts';
 import { mergeAsk, mountMap, POLL_S, portAsk, SETTLE_S, START_TIMEOUT_S } from './utils/template.ts';
 
 export interface CompanionsRun {

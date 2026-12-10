@@ -2,8 +2,9 @@
 // check per place.
 import { hubUrls } from '@agentlab/platform/cluster';
 import { Context, Effect, Layer } from 'effect';
+import type { Fails } from '@/core/utils/calling.ts';
 import { HOST_AGENT_ID, type AgentCfg, type Cluster } from '@/core/config.ts';
-import { Util, type Failed, type TimeoutExpired, type UtilApi } from '@/core/util.ts';
+import { Util, type UtilApi } from '@/core/util.ts';
 import { hostagent } from '@/features/host-agent/index.ts';
 import {
   StacksDeployService,
@@ -17,8 +18,6 @@ import {
 import { CodeIndexProbeService, type CodeIndexProbe } from './probe.service.ts';
 import { indexOf, judge, placeCheck, PROGRAM, RETRY_S, type Place, type Seen } from './utils/codeindex.ts';
 import type { CodeIndexHealth } from '@agentlab/core/accounts';
-
-type Fails = Failed | TimeoutExpired;
 
 export interface SurveyOptions {
   docker?: boolean; // false: Docker does not answer, so only the host agent

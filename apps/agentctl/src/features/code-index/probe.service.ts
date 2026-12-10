@@ -1,7 +1,8 @@
 // How agentctl reaches each place a coding agent runs (the places are asked side by side).
 import { Context, Effect, Layer } from 'effect';
+import type { Fails } from '@/core/utils/calling.ts';
 import { HOST_AGENT_ADDRESS, type Cluster } from '@/core/config.ts';
-import { Util, type Failed, type TimeoutExpired, type UtilApi } from '@/core/util.ts';
+import { Util, type UtilApi } from '@/core/util.ts';
 import { hostagent } from '@/features/host-agent/index.ts';
 import {
   StacksDeployService,
@@ -11,8 +12,6 @@ import {
   type StacksImages,
 } from '@/features/stacks/index.ts';
 import { curlSummary, hostSummaryScript, keyHeader, parseSummary, PROGRAM, SUMMARY_PATH } from './utils/codeindex.ts';
-
-type Fails = Failed | TimeoutExpired;
 
 export interface CodeIndexProbe {
   // what `codebase-memory-mcp --version` printed there; null when missing or it does not run

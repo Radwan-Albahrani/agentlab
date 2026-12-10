@@ -7,7 +7,7 @@ import type { Cluster } from '@/core/config.ts';
 import { sizeBytes, Util, type Plan, type UtilApi } from '@/core/util.ts';
 import { StorageDisksService, type StorageDisks } from './disks.service.ts';
 import { StorageShrinkService, type StorageShrink } from './shrink.service.ts';
-import type { Fails } from './utils/calls.ts';
+import type { Fails } from '@/core/utils/calling.ts';
 import { SUBDIRS, undoFile, type Unit } from './utils/disks.ts';
 
 export interface StorageEnsure {

@@ -4,10 +4,11 @@ import type { ClusterChannel } from '@agentlab/platform/cluster';
 import { Context, Effect, Layer } from 'effect';
 import { dirname } from 'node:path';
 import { Config, type Cluster, type ConfigApi } from '@/core/config.ts';
-import { Failed, Plan, Util, type TimeoutExpired, type UtilApi } from '@/core/util.ts';
+import { Failed, Plan, Util, type UtilApi } from '@/core/util.ts';
 import { ApplyCommand, type Apply } from '@/features/apply/command.ts';
 import * as companions from '@/features/companions/command.ts';
 import { channels, StacksDeployService, type StacksDeploy } from '@/features/stacks/index.ts';
+import { calling, worked, type Fails } from '@/core/utils/calling.ts';
 import { ChannelsService, type Channels } from './service.ts';
 import {
   attached,
@@ -17,16 +18,12 @@ import {
   listLine,
   moved,
   newChannel,
-  old,
   personFor,
   renamed,
   stacksOf,
-  worked,
   type AttachOptions,
   type Event,
 } from './utils/channels.ts';
-
-type Fails = Failed | TimeoutExpired;
 
 export interface ChannelOps {
   // the person a channel is for: an agent owner's email, an agent (its owner), or the person's name itself
@@ -120,9 +117,9 @@ export class ChannelsCommand extends Context.Service<ChannelsCommand, ChannelOps
         const base = yield* service.serviceBase(cfg, c.owner);
         if (base) yield* service.drop(cfg, c, base);
         const after = yield* change(configPath, cfg, id, null, stacksOf(cfg, c));
-        yield* old(() => companions.archive(dirname(channels.secretsOf(cfg, id)), id, plan));
+        yield* calling(() => companions.archive(dirname(channels.secretsOf(cfg, id)), id, plan));
         if (c.app === 'whatsapp')
-          yield* old(() => companions.archive(dirname(channels.sessionOf(cfg, c.owner, id)), id, plan));
+          yield* calling(() => companions.archive(dirname(channels.sessionOf(cfg, c.owner, id)), id, plan));
         if (!channels.people(after).includes(c.owner)) {
           yield* deploy.remove(after, channels.stackName(c.owner), plan);
           yield* deploy.removeNetwork(channels.networkOf(c.owner), plan);

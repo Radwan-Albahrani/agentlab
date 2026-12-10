@@ -11,7 +11,7 @@ import { hostagent } from '@/features/host-agent/index.ts';
 import { StorageDisksService, type StorageDisks } from './disks.service.ts';
 import { StorageEventsService, type StorageEvents } from './events.service.ts';
 import { StoragePoolfoldersService, type StoragePoolfolders } from './poolfolders.service.ts';
-import type { Fails } from './utils/calls.ts';
+import type { Fails } from '@/core/utils/calling.ts';
 import { NOCOW } from './utils/disks.ts';
 import { beforePool, COPY, COPY_FOR_S, tallyOf, type PoolFolder } from './utils/poolfolders.ts';
 

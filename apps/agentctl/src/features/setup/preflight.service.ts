@@ -4,7 +4,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { machine, release } from 'node:os';
 import type { Cluster } from '@/core/config.ts';
 import { Util, type UtilApi } from '@/core/util.ts';
-import type { Fails } from './utils/fails.ts';
+import type { Fails } from '@/core/utils/calling.ts';
 import { BASE, JRES, kernelOf, older, SYSBOX_ARCH, type PreflightHost, type Problem } from './utils/preflight.ts';
 
 export interface SetupPreflight {

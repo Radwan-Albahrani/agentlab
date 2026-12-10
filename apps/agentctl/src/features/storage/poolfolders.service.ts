@@ -10,7 +10,7 @@ import type { Cluster } from '@/core/config.ts';
 import { sizeBytes, Util, type Plan, type UtilApi } from '@/core/util.ts';
 import type { Checks } from '@/features/stacks/index.ts';
 import { StorageDisksService, type StorageDisks } from './disks.service.ts';
-import type { Fails } from './utils/calls.ts';
+import type { Fails } from '@/core/utils/calling.ts';
 import {
   beforePool,
   dropInPath,

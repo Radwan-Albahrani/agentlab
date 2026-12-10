@@ -2,8 +2,7 @@
 // new agent gets, and how an edit of cluster.toml fails.
 import { Effect } from 'effect';
 import type { Cluster } from '@/core/config.ts';
-import { Failed, Needs, TimeoutExpired } from '@/core/util.ts';
-import { legacy } from '@/core/utils/legacy.ts';
+import { Failed, Needs } from '@/core/util.ts';
 
 export interface AgentRow {
   id: string;
@@ -77,17 +76,3 @@ export function keptDisk(
 // An edit of cluster.toml that fails: what it says is the Failed (an error of its own is said as Failed).
 export const edited = <A>(edit: () => A): Effect.Effect<A, Failed> =>
   Effect.try({ try: edit, catch: (error) => (error instanceof Failed ? error : new Failed((error as Error).message)) });
-
-// Work out something that fails with a Failed or a Needs: that is its failure, any other error a crash.
-export const worked = <A>(work: () => A): Effect.Effect<A, Failed> =>
-  Effect.try({ try: work, catch: (error) => error }).pipe(
-    Effect.catch((error) => (error instanceof Failed ? Effect.fail(error) : Effect.die(error))),
-  );
-
-// A call into code that is not on Effect yet: a Failed or TimeoutExpired it throws is the failure, any other a crash.
-export const old = <A>(call: () => A | Promise<A>): Effect.Effect<A, Failed | TimeoutExpired> =>
-  legacy(call).pipe(
-    Effect.catch((error) =>
-      error instanceof Failed || error instanceof TimeoutExpired ? Effect.fail(error) : Effect.die(error),
-    ),
-  );

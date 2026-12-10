@@ -4,7 +4,7 @@ import { hostname } from 'node:os';
 import type { Cluster } from '@/core/config.ts';
 import { Needs } from '@/core/errors.ts';
 import { Util, type UtilApi } from '@/core/util.ts';
-import { calling, type Fails } from './utils/fails.ts';
+import { calling, type Fails } from '@/core/utils/calling.ts';
 import { tailnetOf, type Asker, type Facts } from './utils/setup.ts';
 
 // The code that is not on Effect yet, which setup calls (a test hands its own).

@@ -10,7 +10,7 @@ import { Failed } from '@/core/errors.ts';
 import { Treehash, type TreehashApi } from '@/core/treehash.ts';
 import { REPO, Util, type UtilApi } from '@/core/util.ts';
 import { StacksImagesService, type StacksImages } from '@/features/stacks/index.ts';
-import type { Fails } from './utils/fails.ts';
+import type { Fails } from '@/core/utils/calling.ts';
 import {
   BACKEND,
   ENTRY,

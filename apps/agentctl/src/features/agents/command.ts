@@ -2,16 +2,15 @@
 import { Context, Effect, Layer } from 'effect';
 import { readFileSync, statSync } from 'node:fs';
 import { agent as agentOf, Config, person, type AgentCfg, type Cluster, type ConfigApi } from '@/core/config.ts';
-import { Failed, Needs, Plan, Util, type TimeoutExpired, type UtilApi } from '@/core/util.ts';
+import { Failed, Needs, Plan, Util, type UtilApi } from '@/core/util.ts';
 import * as tomledit from '@/core/utils/tomledit.ts';
 import { ApplyCommand, type Apply } from '@/features/apply/command.ts';
 import type { Applied } from '@/features/apply/index.ts';
 import { cloudflare } from '@/features/network/index.ts';
 import { StacksDeployService, render, type StacksDeploy } from '@/features/stacks/index.ts';
 import { diskimages, disks } from '@/features/storage/index.ts';
-import { edited, keptDisk, limits, nextPorts, old, rowLine, rowOf, worked, type AgentRow } from './utils/agents.ts';
-
-type Fails = Failed | TimeoutExpired;
+import { calling, worked, type Fails } from '@/core/utils/calling.ts';
+import { edited, keptDisk, limits, nextPorts, rowLine, rowOf, type AgentRow } from './utils/agents.ts';
 
 export interface Agents {
   readonly listing: (cfg: Cluster) => Effect.Effect<AgentRow[]>;
@@ -71,7 +70,7 @@ export class AgentsCommand extends Context.Service<AgentsCommand, Agents>()('age
         if (!cloudflare.configured(cfg)) return;
         if (cfg.auth.ingress !== 'cloudflared' && cfg.auth.mode !== 'cloudflare-access') return;
         yield* util.say('Cloudflare: updating names, routes and who may sign in');
-        yield* old(() => cloudflare.setup(cfg, new Plan(false, util), configPath)).pipe(
+        yield* calling(() => cloudflare.setup(cfg, new Plan(false, util), configPath)).pipe(
           Effect.catchIf(
             (error): error is Failed => error instanceof Failed,
             (error) =>
@@ -200,7 +199,7 @@ export class AgentsCommand extends Context.Service<AgentsCommand, Agents>()('age
         yield* util.editKeeping(configPath, next);
         yield* apply.apply(nextCfg, configPath);
         yield* cloudflareNames(configPath);
-        if (!keepData) yield* old(() => disks.removeAgentFiles(a, plan));
+        if (!keepData) yield* calling(() => disks.removeAgentFiles(a, plan));
         return { plan: planText };
       });
 

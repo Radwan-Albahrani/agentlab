@@ -4,12 +4,12 @@ import { constants } from 'node:fs';
 import * as config from '@/core/config.ts';
 import type { Cluster } from '@/core/config.ts';
 import { errorText, str, Util, type UtilApi } from '@/core/util.ts';
-import { legacy } from '@/core/utils/legacy.ts';
+import { legacy } from '@/core/utils/calling.ts';
 import { cloudflare } from '@/features/network/index.ts';
 import { render, StacksDeployService, StacksPinsService } from '@/features/stacks/index.ts';
 import type { Checks } from '@/features/stacks/index.ts';
 import { DoctorProbeService, type DoctorProbe } from './probe.service.ts';
-import type { CheckError } from './utils/calls.ts';
+import type { Fails } from '@/core/utils/calling.ts';
 import { WINDOWS_TAILSCALE } from './utils/constants.ts';
 import { hostnameOf, oneLabelBelow, parseObject, tinyauthFixed, tunnelQuic } from './utils/network.ts';
 
@@ -18,11 +18,11 @@ type Pins = typeof StacksPinsService.Service;
 
 export interface DoctorNetwork {
   // how people sign in and reach the edge: auth mode, the tunnel, Cloudflare, Tailscale, tinyauth, public ports
-  readonly access: (cfg: Cluster, c: Checks) => Effect.Effect<void, CheckError>;
+  readonly access: (cfg: Cluster, c: Checks) => Effect.Effect<void, Fails>;
   // the tunnel's token and process, its protocol and the names' levels
-  readonly cloudflared: (cfg: Cluster, c: Checks) => Effect.Effect<void, CheckError>;
+  readonly cloudflared: (cfg: Cluster, c: Checks) => Effect.Effect<void, Fails>;
   // the last 10 minutes of cloudflared's log: the core stack's container, or the host unit for public names
-  readonly tunnelLog: (cfg: Cluster) => Effect.Effect<string, CheckError>;
+  readonly tunnelLog: (cfg: Cluster) => Effect.Effect<string, Fails>;
   // a tunnel that keeps failing to dial QUIC and never registers since: outbound UDP 7844 is blocked
   readonly tunnelProtocol: (cfg: Cluster, c: Checks, log: string) => Effect.Effect<void>;
   // phones on the client reach only routed private names: bark_public must be one
@@ -63,7 +63,7 @@ export class DoctorNetworkService extends Context.Service<DoctorNetworkService, 
         }
       });
 
-    const tunnelLog = (cfg: Cluster): Effect.Effect<string, CheckError> =>
+    const tunnelLog = (cfg: Cluster): Effect.Effect<string, Fails> =>
       Effect.gen(function* logging() {
         if (!config.privateNetwork(cfg)) {
           const [, log] = yield* util.run(['journalctl', '-u', 'cloudflared', '--since', '-10min', '-o', 'cat'], {
@@ -82,7 +82,7 @@ export class DoctorNetworkService extends Context.Service<DoctorNetworkService, 
         if (fact) c.add(...fact);
       });
 
-    const cloudflared = (cfg: Cluster, c: Checks): Effect.Effect<void, CheckError> =>
+    const cloudflared = (cfg: Cluster, c: Checks): Effect.Effect<void, Fails> =>
       Effect.gen(function* tunneling() {
         const token = `${cfg.data}/secrets/cloudflare-tunnel.token`;
         const present = yield* probe.privateFile(token);
@@ -201,7 +201,7 @@ export class DoctorNetworkService extends Context.Service<DoctorNetworkService, 
           c.add(id, ok, message, fix, severity === 'info' ? 'warning' : severity);
       });
 
-    const tailscale = (cfg: Cluster, c: Checks): Effect.Effect<void, CheckError> =>
+    const tailscale = (cfg: Cluster, c: Checks): Effect.Effect<void, Fails> =>
       Effect.gen(function* tailing() {
         const cli = yield* probe.tailscaleCli;
         const [rc, out]: [number, string] = cli
@@ -286,7 +286,7 @@ export class DoctorNetworkService extends Context.Service<DoctorNetworkService, 
         c.add('tinyauth', ok, `tinyauth answers on ${t.domain}`, 'agentctl apply; then agentctl status');
       });
 
-    const access = (cfg: Cluster, c: Checks): Effect.Effect<void, CheckError> =>
+    const access = (cfg: Cluster, c: Checks): Effect.Effect<void, Fails> =>
       Effect.gen(function* reaching() {
         const { mode, ingress } = cfg.auth;
         if (mode === 'none' && !config.portsOnly(cfg)) {

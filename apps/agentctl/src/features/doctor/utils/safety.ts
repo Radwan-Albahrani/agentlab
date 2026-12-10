@@ -1,5 +1,5 @@
 // What the safeguard checks work out from what the host said: zram, the trims, hung kernel tasks.
-import type { Fact } from './calls.ts';
+import type { Fact } from './fact.ts';
 import { DUMPING, PF_EXITING } from './constants.ts';
 import { size } from './host.ts';
 

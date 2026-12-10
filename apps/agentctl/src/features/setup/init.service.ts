@@ -16,7 +16,7 @@ import { dirname, join } from 'node:path';
 import { Config, type ConfigApi } from '@/core/config.ts';
 import { Failed, Needs } from '@/core/errors.ts';
 import { LAUNCHER, Plan, REPO, Util, type UtilApi } from '@/core/util.ts';
-import type { Fails } from './utils/fails.ts';
+import type { Fails } from '@/core/utils/calling.ts';
 import {
   GROUP,
   parseGroup,

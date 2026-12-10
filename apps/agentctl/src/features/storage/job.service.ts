@@ -16,7 +16,8 @@ import { StorageConvertService, type StorageConvert } from './convert.service.ts
 import { StorageDisksService, type StorageDisks } from './disks.service.ts';
 import { StorageShrinkService, type StorageShrink } from './shrink.service.ts';
 import { StorageStagedService, type Seen, type StorageStaged } from './staged.service.ts';
-import type { Deploy, Fails } from './utils/calls.ts';
+import type { Fails } from '@/core/utils/calling.ts';
+import type { Deploy } from './utils/deploy.ts';
 import {
   CATCH_UP_S,
   IDLE_POLL_S,

@@ -12,7 +12,7 @@ import { Util, type UtilApi } from '@/core/util.ts';
 import { wslhost } from '@/features/safeguards/index.ts';
 import { disks } from '@/features/storage/index.ts';
 import { SYSBOX_DROPIN, WINDOWS_TAILSCALE } from './utils/constants.ts';
-import type { CheckError } from './utils/calls.ts';
+import type { Fails } from '@/core/utils/calling.ts';
 
 // A filesystem: its device, and bytes used and free as df counts them.
 export interface Filesystem {
@@ -28,11 +28,11 @@ export interface DoctorProbe {
   readonly memTotal: Effect.Effect<number>; // the host's RAM in bytes
   readonly isWsl: Effect.Effect<boolean>; // whether this host is WSL
   readonly budget: (cfg: Cluster) => Effect.Effect<Budget>; // the disk budget, measured now
-  readonly dockerRoot: Effect.Effect<string, CheckError>; // Docker's data folder, '' when Docker doesn't say
+  readonly dockerRoot: Effect.Effect<string, Fails>; // Docker's data folder, '' when Docker doesn't say
   readonly filesystem: (path: string) => Effect.Effect<Filesystem | null>; // the filesystem a path is on
-  readonly active: (unit: string) => Effect.Effect<boolean, CheckError>; // whether a systemd unit is active
+  readonly active: (unit: string) => Effect.Effect<boolean, Fails>; // whether a systemd unit is active
   // a unit's property ('' unit: the service manager's own), '' when systemctl can't say
-  readonly show: (unit: string, prop: string) => Effect.Effect<string, CheckError>;
+  readonly show: (unit: string, prop: string) => Effect.Effect<string, Fails>;
   readonly read: (path: string) => Effect.Effect<string | undefined>; // a file's text, undefined when unreadable
   readonly listening: (port: number, hostname?: string) => Effect.Effect<boolean>; // whether a port answers
   readonly fetchOk: (url: string, headers: Record<string, string>) => Effect.Effect<boolean>; // a GET under 400

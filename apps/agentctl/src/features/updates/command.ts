@@ -10,7 +10,7 @@ import { hostSocket, type AgentCfg, type Cluster } from '@/core/config.ts';
 import { Steps, type StepsApi } from '@/core/steps.ts';
 import { Treehash, type TreehashApi } from '@/core/treehash.ts';
 import { CHECKOUT, errorText, Failed, g, LAUNCHER, OUT, Plan, stamp, Util, type UtilApi } from '@/core/util.ts';
-import { legacy } from '@/core/utils/legacy.ts';
+import { legacy } from '@/core/utils/calling.ts';
 import type { NextStep, Tone } from '@/core/utils/look.ts';
 import { moveTo, stateOf } from '@/core/utils/machine.ts';
 import { Verified, type VerifiedApi } from '@/core/verified.ts';

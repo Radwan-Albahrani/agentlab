@@ -6,7 +6,7 @@ import { withAgentFolder } from '@/features/agents/index.ts';
 import { template } from '@/features/companions/index.ts';
 import { convert, disks } from '@/features/storage/index.ts';
 import { DOCKET_STACK, StacksDeployService, type StacksDeploy } from '@/features/stacks/index.ts';
-import type { Fails } from './utils/fails.ts';
+import type { Fails } from '@/core/utils/calling.ts';
 import {
   containerState,
   fsLabel,
