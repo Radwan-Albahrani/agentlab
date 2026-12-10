@@ -1,6 +1,7 @@
 // Changed secrets applied where they are used, per secrets-map.json's copy / restart / redeploy rules; [hub]
 // extra_secrets (a folder and map outside agentlab) get the narrow restart and copy rules only. The rules, read pure.
 import { readText } from '@agentlab/platform/files';
+import type { Containers } from '@agentlab/core/host';
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import { z } from 'zod';
 
@@ -87,6 +88,20 @@ export function fill(value: string, names: Record<string, string>): string {
 
 export const homesOf = (cfg: Pick<ClusterJson, 'agents'>): string[] =>
   cfg.agents.filter((a) => a.path).map((a) => `${a.path.replace(/\/+$/, '')}/home`);
+
+export const done = (ok: boolean, message: string): Result => [ok, message];
+
+// The rule kinds a secret's map may name, in the order they are looked for.
+export const RULE_KINDS = ['copy', 'restart', 'redeploy'] as const;
+export type RuleKind = (typeof RULE_KINDS)[number];
+
+// The names of the containers of one stack.
+export const stackContainers = (items: Containers['items'], stack: string): string[] =>
+  items.filter((c) => c.stack === stack).map((c) => c.name);
+
+// The names of the containers an extra secret may restart: by name prefix, never the hub's own stack or Coolify's.
+export const restartableContainers = (items: Containers['items'], prefix: string): string[] =>
+  items.filter((c) => c.name.startsWith(prefix) && !['', 'coolify'].includes(c.stack)).map((c) => c.name);
 
 export function detailOf(results: Result[]): string {
   return results.map(([good, msg]) => (good ? '✓ ' : '✗ ') + msg).join(' · ');

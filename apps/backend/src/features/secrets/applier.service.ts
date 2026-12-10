@@ -1,23 +1,25 @@
 // The host's side: changed secret files applied where they are used, by secrets-map.json's rules (and the extra
 // secrets' narrow ones).
-import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
-import { basename, dirname, join, relative, sep } from 'node:path';
-import { writeFileAtomic } from '@agentlab/platform/files';
-import { SafeFolder } from '@agentlab/platform/files/safe';
+import { basename, dirname, join, sep } from 'node:path';
 import { wide } from '@agentlab/platform/log/wide';
 import { Context, Effect, Layer } from 'effect';
-import { HostContext, type Host } from '@/entry/host/context.ts';
-import { AGENT_UID } from '@/entry/host/settings.ts';
-import { failing, type CheckFailed } from '@/core/errors.ts';
+import { HostContext } from '@/core/host-context.ts';
+import { CheckFailed, whyOf } from '@/core/errors.ts';
 import { containersOf } from '@/features/stacks/index.ts';
+import { SecretApplyFailed } from './errors.ts';
+import { SecretsFingerprintsService } from './fingerprints.service.ts';
+import { SecretsInstallService } from './install.service.ts';
 import {
   changes,
   detailOf,
+  done,
   fill,
   homesOf,
   match,
   readMap,
+  restartableContainers,
+  RULE_KINDS,
+  stackContainers,
   type Result,
   type Rule,
   type SecretsMap,
@@ -25,219 +27,174 @@ import {
   withAgent,
 } from './utils/apply.ts';
 
-type Step = (name: string, target: string) => Promise<Result>;
+type Step = (name: string, target: string) => Effect.Effect<Result, SecretApplyFailed>;
 
 export interface SecretsApplier {
   // {relative path: sha256} of every file under root, hidden entries and .tmp files left out
-  readonly fingerprints: (root: string) => Effect.Effect<Record<string, string>>;
+  readonly fingerprints: (root: string) => Effect.Effect<Record<string, string>, SecretApplyFailed>;
   readonly apply: (name: string, rule: Rule, names?: Record<string, string>) => Effect.Effect<Result>;
   readonly checkExtra: (state: SecretsState) => Effect.Effect<void, CheckFailed>;
   readonly check: (state: SecretsState) => Effect.Effect<void, CheckFailed>;
 }
 
+const failed = (cause: unknown): SecretApplyFailed => new SecretApplyFailed({ why: whyOf(cause) });
+const checked = (error: SecretApplyFailed): CheckFailed => new CheckFailed({ check: 'secrets', why: error.why });
+// a failed rule is reported as its result, and the rest run
+const reported = (error: SecretApplyFailed): Effect.Effect<Result> => Effect.succeed(done(false, error.message));
+
 export class SecretsApplierService extends Context.Service<SecretsApplierService, SecretsApplier>()(
   'agentlab/secrets/SecretsApplierService',
-) {
-  static make(host: Host): SecretsApplier {
-    // {relative path: sha256} of every file under root, hidden entries and .tmp files left out.
-    const fingerprintsOf = (root: string): Record<string, string> => {
-      const out: Record<string, string> = {};
-      const walk = (folder: string): void => {
-        let entries: string[];
-        try {
-          entries = readdirSync(folder).sort();
-        } catch {
-          return;
-        }
-        for (const name of entries) {
-          if (name.startsWith('.')) continue;
-          const full = join(folder, name);
-          let dir: boolean;
-          try {
-            const own = lstatSync(full);
-            if (own.isDirectory()) {
-              walk(full);
-              continue;
-            }
-            dir = own.isSymbolicLink() && statSync(full).isDirectory(); // a linked folder is not walked
-          } catch {
-            continue;
-          }
-          if (!dir && !name.endsWith('.tmp')) {
-            out[relative(root, full).split(sep).join('/')] = createHash('sha256')
-              .update(readFileSync(full))
-              .digest('hex');
-          }
-        }
-      };
-      walk(root);
-      return out;
-    };
-
-    // The file installed for the agent: its own, 0600, replaced whole. Inside an agent's home (a folder the agent
-    // controls) it is written through SafeFolder, so a link the agent planted on the way never sends root's write
-    // elsewhere.
-    const install = (from: string, dst: string, homes: readonly string[]): void => {
-      const data = readFileSync(from);
-      const home = homes.find((h) => dst.startsWith(`${h}/`));
-      if (home === undefined) {
-        writeFileAtomic(dst, data, { mode: 0o600, owner: { uid: AGENT_UID, gid: AGENT_UID } });
-        return;
-      }
-      using folder = new SafeFolder(home, relative(home, dirname(dst)));
-      folder.write(basename(dst), data, { mode: 0o600, uid: AGENT_UID });
-    };
-
-    // The path with every link resolved, as far as it exists (a file not installed yet: its folder's real path).
-    const realish = (path: string): string => {
-      try {
-        return realpathSync(path);
-      } catch {
-        try {
-          return join(realpathSync(dirname(path)), basename(path));
-        } catch {
-          return path;
-        }
-      }
-    };
-
-    const steps = (): Record<'copy' | 'restart' | 'redeploy', Step> => ({
-      copy: async (name, dst) => {
-        await Promise.resolve();
-        if (dst.includes('{')) return [false, `no place to install it (${dst})`];
-        if (!existsSync(dirname(dst))) return [false, `${dirname(dst)} missing (agent disk not mounted?)`];
-        install(join(host.paths.secrets, name), dst, homesOf(host.cluster()));
-        return [true, `installed for the agent (${basename(dst)})`];
-      },
-      restart: async (_name, target) => {
-        const stack = `agentlab-${target}`;
-        const names = (containersOf(host.store)?.items ?? []).filter((c) => c.stack === stack).map((c) => c.name);
-        // not created yet (a new companion waiting for its setup): it reads the secret when it starts
-        if (!names.length) return [true, `applies when ${stack} starts`];
-        const { code, out } = await host.run(['docker', 'restart', ...names]);
-        return code === 0 ? [true, `restarted ${stack}`] : [false, `restarting ${stack} failed: ${out.slice(-200)}`];
-      },
-      // a deploy takes minutes: a job of its own, followed on the hub's Jobs list
-      redeploy: async (_name, target) => {
-        const ref = await host.enqueue.manage({ op: 'stack.deploy', stack: `agentlab-${target}` }, 'secrets');
-        return [true, `recreating agentlab-${target} (job ${ref.id})`];
-      },
-    });
-
-    const apply = async (name: string, rule: Rule, names: Record<string, string> = {}): Promise<Result> => {
-      const all = steps();
-      const kind = (['copy', 'restart', 'redeploy'] as const).find((k) => k in rule);
-      if (!kind) return [false, `unknown rule ${JSON.stringify(rule)}`];
-      try {
-        return await all[kind](name, fill(String(rule[kind]), names));
-      } catch (error) {
-        return [false, `${(error as Error).name}: ${(error as Error).message}`]; // one failed rule is reported, the rest run
-      }
-    };
-
-    // check() for [hub] extra_secrets: its map lives outside agentlab, so only narrow restart/copy rules.
-    const checkExtra = async (state: SecretsState): Promise<void> => {
-      const extra = host.cluster().hub.extra_secrets;
-      const folder = extra.folder;
-      if (!folder || !existsSync(folder)) {
-        delete state.extra_secrets;
-        return;
-      }
-      let rules: SecretsMap = {};
-      if (extra.map) {
-        try {
-          rules = readMap(extra.map);
-        } catch (error) {
-          host.events.record('secret', 'extra secrets map unreadable', String(error), false);
-        }
-      }
-      const restart: Step = async (_name, prefix) => {
-        const names = (containersOf(host.store)?.items ?? [])
-          .filter((c) => c.name.startsWith(prefix) && !['', 'coolify'].includes(c.stack))
-          .map((c) => c.name);
-        if (!prefix || !names.length) return [false, `no container ${prefix}* the hub may restart`];
-        const { code, out } = await host.run(['docker', 'restart', ...names]);
-        return code === 0 ? [true, `restarted ${names.join(', ')}`] : [false, out.slice(-200)];
-      };
-      const copy: Step = async (name, dst) => {
-        await Promise.resolve();
-        const homes = host.cluster().agents.flatMap((a) => {
-          try {
-            return [realpathSync(`${a.path}/home`)];
-          } catch {
-            return [];
-          }
+  {
+    make: Effect.gen(function* make() {
+      const host = yield* HostContext;
+      const prints = yield* SecretsFingerprintsService;
+      const files = yield* SecretsInstallService;
+      const read = <A>(work: () => A): Effect.Effect<A, SecretApplyFailed> => Effect.try({ try: work, catch: failed });
+      const run = (cmd: readonly string[]) => Effect.tryPromise({ try: () => host.run(cmd), catch: failed });
+      const note = (
+        kind: string,
+        title: string,
+        detail?: string,
+        ok?: boolean,
+      ): Effect.Effect<void, SecretApplyFailed> =>
+        read(() => {
+          host.events.record(kind, title, detail, ok);
         });
-        const real = realish(dst);
-        if (!homes.some((h) => real.startsWith(h + sep))) return [false, `${dst} is not inside an agent's home`];
-        if (!existsSync(dirname(real))) return [false, `${dirname(dst)} missing`];
-        install(join(folder, name), real, homes);
-        return [true, `installed for the agent (${basename(real)})`];
+
+      const copy: Step = (name, dst) =>
+        Effect.gen(function* copying() {
+          if (dst.includes('{')) return done(false, `no place to install it (${dst})`);
+          if (!(yield* files.present(dirname(dst))))
+            return done(false, `${dirname(dst)} missing (agent disk not mounted?)`);
+          const homes = yield* read(() => homesOf(host.cluster()));
+          yield* files.install(join(host.paths.secrets, name), dst, homes);
+          return done(true, `installed for the agent (${basename(dst)})`);
+        });
+
+      const restart: Step = (_name, target) =>
+        Effect.gen(function* restarting() {
+          const stack = `agentlab-${target}`;
+          const names = stackContainers(yield* read(() => containersOf(host.store)?.items ?? []), stack);
+          // not created yet (a new companion waiting for its setup): it reads the secret when it starts
+          if (!names.length) return done(true, `applies when ${stack} starts`);
+          const { code, out } = yield* run(['docker', 'restart', ...names]);
+          return code === 0
+            ? done(true, `restarted ${stack}`)
+            : done(false, `restarting ${stack} failed: ${out.slice(-200)}`);
+        });
+
+      // a deploy takes minutes: a job of its own, followed on the hub's Jobs list
+      const redeploy: Step = (_name, target) =>
+        Effect.gen(function* redeploying() {
+          const ref = yield* Effect.tryPromise({
+            try: () => host.enqueue.manage({ op: 'stack.deploy', stack: `agentlab-${target}` }, 'secrets'),
+            catch: failed,
+          });
+          return done(true, `recreating agentlab-${target} (job ${ref.id})`);
+        });
+
+      const steps: Record<(typeof RULE_KINDS)[number], Step> = { copy, restart, redeploy };
+
+      const apply = (name: string, rule: Rule, names: Record<string, string> = {}): Effect.Effect<Result> => {
+        const kind = RULE_KINDS.find((k) => k in rule);
+        if (!kind) return Effect.succeed(done(false, `unknown rule ${JSON.stringify(rule)}`));
+        return steps[kind](name, fill(String(rule[kind]), names)).pipe(Effect.catch(reported));
       };
-      const allowed: Record<string, Step> = { restart, copy };
-      const current = fingerprintsOf(folder);
-      const [changed, removed] = changes(state.extra_secrets ?? {}, current);
-      for (const [name, what] of changed) {
-        const results: Result[] = [];
-        for (const rule of rules[name]?.apply ?? []) {
-          const kind = Object.keys(allowed).find((k) => k in rule);
-          const step = kind ? allowed[kind] : undefined;
-          if (!kind || !step) {
-            results.push([false, `rule ${JSON.stringify(rule)} is not allowed for extra secrets`]);
-            continue;
+
+      // check() for [hub] extra_secrets: its map lives outside agentlab, so only narrow restart/copy rules.
+      const checkExtra = (state: SecretsState): Effect.Effect<void, SecretApplyFailed> =>
+        Effect.gen(function* checkingExtra() {
+          const extra = yield* read(() => host.cluster().hub.extra_secrets);
+          const folder = extra.folder;
+          if (!folder || !(yield* files.present(folder))) {
+            delete state.extra_secrets;
+            return;
           }
-          try {
-            results.push(await step(name, String(rule[kind])));
-          } catch (error) {
-            results.push([false, `${(error as Error).name}: ${(error as Error).message}`]);
+          let rules: SecretsMap = {};
+          if (extra.map) {
+            const path = extra.map;
+            rules = yield* read(() => readMap(path)).pipe(
+              Effect.catch((error) =>
+                Effect.as(note('secret', 'extra secrets map unreadable', error.why, false), {} as SecretsMap),
+              ),
+            );
           }
-        }
-        const ok = results.every(([g]) => g);
-        host.events.record(
-          'secret',
-          `extra/${name} ${what}`,
-          detailOf(results) || 'nothing to apply (read when used)',
-          ok,
-        );
-      }
-      for (const name of removed) host.events.record('secret', `extra/${name} removed`);
-      state.extra_secrets = current;
-    };
+          const restartExtra: Step = (_name, prefix) =>
+            Effect.gen(function* restartingExtra() {
+              const names = restartableContainers(yield* read(() => containersOf(host.store)?.items ?? []), prefix);
+              if (!prefix || !names.length) return done(false, `no container ${prefix}* the hub may restart`);
+              const { code, out } = yield* run(['docker', 'restart', ...names]);
+              return code === 0 ? done(true, `restarted ${names.join(', ')}`) : done(false, out.slice(-200));
+            });
+          const copyExtra: Step = (name, dst) =>
+            Effect.gen(function* copyingExtra() {
+              const homes = yield* files.agentHomes(yield* read(() => host.cluster().agents));
+              const real = yield* files.realish(dst);
+              if (!homes.some((h) => real.startsWith(h + sep)))
+                return done(false, `${dst} is not inside an agent's home`);
+              if (!(yield* files.present(dirname(real)))) return done(false, `${dirname(dst)} missing`);
+              yield* files.install(join(folder, name), real, homes);
+              return done(true, `installed for the agent (${basename(real)})`);
+            });
+          const allowed: Record<string, Step> = { restart: restartExtra, copy: copyExtra };
+          const current = yield* prints.of(folder);
+          const [changed, removed] = changes(state.extra_secrets ?? {}, current);
+          for (const [name, what] of changed) {
+            const results: Result[] = [];
+            for (const rule of rules[name]?.apply ?? []) {
+              const kind = Object.keys(allowed).find((k) => k in rule);
+              const step = kind ? allowed[kind] : undefined;
+              if (!kind || !step) {
+                results.push(done(false, `rule ${JSON.stringify(rule)} is not allowed for extra secrets`));
+                continue;
+              }
+              results.push(yield* step(name, String(rule[kind])).pipe(Effect.catch(reported)));
+            }
+            const ok = results.every(([g]) => g);
+            yield* note(
+              'secret',
+              `extra/${name} ${what}`,
+              detailOf(results) || 'nothing to apply (read when used)',
+              ok,
+            );
+          }
+          for (const name of removed) yield* note('secret', `extra/${name} removed`);
+          state.extra_secrets = current;
+        });
 
-    const check = async (state: SecretsState): Promise<void> => {
-      let rules: SecretsMap;
-      try {
-        rules = readMap(host.secretsMap);
-      } catch (error) {
-        host.events.record('secret', 'secrets-map.json unreadable', String(error), false);
-        return;
-      }
-      const current = fingerprintsOf(host.paths.secrets);
-      const [changed, removed] = changes(state.secrets ?? {}, current);
-      for (const [name, what] of changed) {
-        const [entry, found] = match(rules, name);
-        const names = withAgent(found, host.cluster());
-        const results: Result[] = [];
-        for (const rule of entry?.apply ?? []) results.push(await apply(name, rule, names));
-        const ok = results.every(([g]) => g);
-        host.events.record('secret', `${name} ${what}`, detailOf(results) || 'nothing to apply (read when used)', ok);
-      }
-      for (const name of removed) host.events.record('secret', `${name} removed`);
-      state.secrets = current;
-      await checkExtra(state);
-    };
+      const check = (state: SecretsState): Effect.Effect<void, SecretApplyFailed> =>
+        Effect.gen(function* checking() {
+          const rules = yield* read(() => readMap(host.secretsMap)).pipe(
+            Effect.catch((error) =>
+              Effect.as(note('secret', 'secrets-map.json unreadable', error.why, false), undefined),
+            ),
+          );
+          if (rules === undefined) return;
+          const current = yield* prints.of(host.paths.secrets);
+          const [changed, removed] = changes(state.secrets ?? {}, current);
+          for (const [name, what] of changed) {
+            const [entry, found] = match(rules, name);
+            const names = yield* read(() => withAgent(found, host.cluster()));
+            const results: Result[] = [];
+            for (const rule of entry?.apply ?? []) results.push(yield* apply(name, rule, names));
+            const ok = results.every(([g]) => g);
+            yield* note('secret', `${name} ${what}`, detailOf(results) || 'nothing to apply (read when used)', ok);
+          }
+          for (const name of removed) yield* note('secret', `${name} removed`);
+          state.secrets = current;
+          yield* checkExtra(state);
+        });
 
-    return {
-      fingerprints: (root) => Effect.sync(() => fingerprintsOf(root)),
-      apply: (name, rule, names) => Effect.promise(() => apply(name, rule, names)),
-      checkExtra: (state) => Effect.tryPromise({ try: () => checkExtra(state), catch: failing('secrets') }),
-      check: (state) =>
-        Effect.tryPromise({ try: () => check(state), catch: failing('secrets') }).pipe(wide('host.secrets.check')),
-    };
-  }
-
-  static readonly layer: Layer.Layer<SecretsApplierService, never, HostContext> = Layer.effect(
-    SecretsApplierService,
-    Effect.map(HostContext, (host) => SecretsApplierService.make(host)),
+      return {
+        fingerprints: prints.of,
+        apply,
+        checkExtra: (state) => checkExtra(state).pipe(Effect.mapError(checked)),
+        check: (state) => check(state).pipe(Effect.mapError(checked), wide('host.secrets.check')),
+      };
+    }),
+  },
+) {
+  static readonly layer: Layer.Layer<SecretsApplierService, never, HostContext> = Layer.effect(this, this.make).pipe(
+    Layer.provide(Layer.mergeAll(SecretsFingerprintsService.layer, SecretsInstallService.layer)),
   );
 }

@@ -18,6 +18,7 @@ export const DEPLOYS_ROUTES = Effect.runSync(
   Effect.map(DeploysController.make.pipe(Effect.provide(DeploysService.layer)), ({ routes }) => routes),
 );
 
+export { DeploysApplierController } from './applier.controller.ts';
 export { DeploysApplierService, type DeploysApplier } from './applier.service.ts';
 export { DeploysController } from './controller.ts';
 export { UnitLost, UnitNotStarted } from './errors.ts';

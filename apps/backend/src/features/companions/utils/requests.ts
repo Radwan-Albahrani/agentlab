@@ -22,7 +22,7 @@ import {
   type ChannelRequest,
 } from '@agentlab/platform/requests';
 import { makeFolder, pathExists } from '@/core/files.ts';
-import type { Host } from '@/entry/host/context.ts';
+import type { Host } from '@/core/host-context.ts';
 import { dockerReach, reads, type Reach } from '@/features/channels/index.ts';
 import { companionKeys, readMap } from '@/features/secrets/index.ts';
 import { dumps, normalise, type FieldRule } from '@agentlab/platform/companion/settings-rule';

@@ -10,7 +10,7 @@ import { Effect } from 'effect';
 import { AlertsApplierService } from '#backend/src/features/alerts/applier.service.ts';
 import { AlertsFilesService } from '#backend/src/features/alerts/files.service.ts';
 import * as alerts from '#backend/src/features/alerts/utils/alerts.ts';
-import type { Host } from '#backend/src/entry/host/context.ts';
+import type { Host } from '#backend/src/core/host-context.ts';
 import { fresh, step, type AlertEvent, type AlertState, type Persisted } from '#backend/src/features/alerts/machine.ts';
 import { accountsAnswer, container, fakeHost, type Fake } from '#tests/backend/support/host/helpers.ts';
 

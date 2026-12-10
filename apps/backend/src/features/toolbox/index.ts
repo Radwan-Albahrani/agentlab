@@ -43,5 +43,6 @@ export const exec: Exec = (cmd) =>
     Effect.flatMap(Effect.service(ToolboxExecService), (e) => e.run(cmd)).pipe(Effect.provide(running)),
   );
 
+export { ToolboxMigrateService } from './migrate.service.ts';
 export { ToolboxService } from './service.ts';
 export { SUPERVISOR, type Exec } from './utils/exec.ts';

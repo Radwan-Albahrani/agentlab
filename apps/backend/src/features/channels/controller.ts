@@ -7,9 +7,9 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Context, Effect, Layer } from 'effect';
 import { channels as api, ChannelId } from '@agentlab/core/channels';
 import { refuse, serve, useContracts } from '@agentlab/platform/rpc/fastify';
-import type { Keys } from '@/entry/channels/env.ts';
 import { ChannelsService } from './service.ts';
 import { callerOf, controlOnly, refusal, type Caller } from './utils/callers.ts';
+import type { Keys } from './utils/env.ts';
 import { requestOf, sendResponse } from './utils/webhook.ts';
 
 export class ChannelsController extends Context.Service<

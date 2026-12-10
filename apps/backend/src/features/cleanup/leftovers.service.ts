@@ -17,7 +17,7 @@ import {
 import { buildCache } from '@agentlab/platform/storage/measure';
 import { Context, Effect, Layer } from 'effect';
 import { failing, type CheckFailed } from '@/core/errors.ts';
-import { HostContext, type Host } from '@/entry/host/context.ts';
+import { HostContext, type Host } from '@/core/host-context.ts';
 import { labels, stacks } from '@/features/stacks/index.ts';
 import { MOUNTS } from '@/features/storage/index.ts';
 import { DAY } from '@agentlab/platform/utils/time';

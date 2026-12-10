@@ -14,26 +14,30 @@ import type { Worker } from 'bullmq';
 import {
   ChannelsConfigService,
   ChannelsController,
+  ChannelsDatabaseService,
   ChannelsJobs,
+  ChannelsKeysService,
   ChannelsLayer,
   ChannelsRuntimeService,
   ChannelsService,
   ChannelsSpoolService,
   HttpHooks,
   keyApprover,
+  readEnv,
   STAGING_KEPT_MS,
 } from '@/features/channels/index.ts';
 import { Database } from '@/core/database.ts';
 import { Http } from '@/core/http.ts';
 import { Log } from '@/core/log.ts';
-import { openChannels } from './channels/db.ts';
-import { readEnv, readKeys } from './channels/env.ts';
 
 const program = Effect.gen(function* channelsProgram() {
   const log = yield* Log;
   const http = yield* Http;
+  const database = yield* ChannelsDatabaseService;
+  const keyFiles = yield* ChannelsKeysService;
   const env = readEnv();
-  const { db, orphans } = openChannels(join(env.data, 'channels.db'));
+  const readKeys = (dir: string) => Effect.runSync(keyFiles.read(dir));
+  const { db, orphans } = yield* database.open(join(env.data, 'channels.db'));
   for (const line of orphans) log.warn(`channels.db v2 leaves out ${line}`);
   const conn = connection(undefined, {
     username: SERVICE_QUEUE_USER,
@@ -104,4 +108,10 @@ const program = Effect.gen(function* channelsProgram() {
   return yield* Effect.never;
 });
 
-runMain(Effect.scoped(program).pipe(Effect.provide(Layer.mergeAll(Log.layer('channels'), Http.layer))));
+runMain(
+  Effect.scoped(program).pipe(
+    Effect.provide(
+      Layer.mergeAll(Log.layer('channels'), Http.layer, ChannelsDatabaseService.layer, ChannelsKeysService.layer),
+    ),
+  ),
+);

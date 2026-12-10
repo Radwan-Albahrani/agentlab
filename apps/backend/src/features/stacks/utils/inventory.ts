@@ -3,7 +3,7 @@
 // inventory.service.ts.)
 import type { Container } from '@agentlab/core/host';
 import { asStringOrNull as str } from '@agentlab/platform/utils/json';
-import type { NetworkFixData } from '@/entry/host/context.ts';
+import type { NetworkFixData } from '@/core/host-context.ts';
 
 const PROJECT = 'com.docker.compose.project';
 const SERVICE = 'com.docker.compose.service';

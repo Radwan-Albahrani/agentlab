@@ -5,12 +5,12 @@ import { mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { client } from '@agentlab/core';
 import { host as calls } from '@agentlab/core/host';
-import { Effect } from 'effect';
+import { Effect, Layer } from 'effect';
 import type { FastifyInstance } from 'fastify';
-import { app, bind } from '#backend/src/entry/host/api.ts';
+import { HostApi } from '#backend/src/core/host-api.ts';
 import { Http } from '#backend/src/core/http.ts';
+import { hostApp, watchRuntime } from '#backend/src/entry/host.ts';
 import type { Queues } from '#backend/src/features/jobs/utils/enqueue.ts';
-import { watchRuntime } from '#backend/src/entry/host/layers.ts';
 import { fakeHost, me, write, type Fake } from '#tests/backend/support/host/helpers.ts';
 
 const noQueues = { host: {}, 'host-requests': {}, 'host-chores': {}, 'host-network': {} } as unknown as Queues;
@@ -20,7 +20,7 @@ afterAll(async () => {
   await Promise.all(runtimes.map((r) => r.dispose()));
 });
 
-function serverOf(): { fake: Fake; server: FastifyInstance } {
+async function serverOf(): Promise<{ fake: Fake; server: FastifyInstance }> {
   const fake = fakeHost();
   fake.host.store.dump('containers.json', {
     at: 1,
@@ -49,7 +49,7 @@ function serverOf(): { fake: Fake; server: FastifyInstance } {
   });
   const services = watchRuntime(fake.host, noQueues, () => Promise.resolve());
   runtimes.push(services);
-  return { fake, server: app(fake.host, noQueues, services) };
+  return { fake, server: await Effect.runPromise(hostApp(noQueues, services)) };
 }
 
 async function call(server: FastifyInstance, method: 'GET' | 'POST', url: string, body?: object) {
@@ -59,7 +59,7 @@ async function call(server: FastifyInstance, method: 'GET' | 'POST', url: string
 
 describe('the hub asks the host', () => {
   test('health says when the watcher last looked', async () => {
-    const { fake, server } = serverOf();
+    const { fake, server } = await serverOf();
     expect((await call(server, 'GET', '/api/host/health')).body).toEqual({ ok: true, checkedAt: null });
     fake.host.store.dump('usage.json', {
       at: 123,
@@ -74,7 +74,7 @@ describe('the hub asks the host', () => {
   });
 
   test('restart: only a container of a known stack, never Coolify’s own nor a stranger’s', async () => {
-    const { fake, server } = serverOf();
+    const { fake, server } = await serverOf();
     expect(await call(server, 'POST', '/api/host/restart', { container: 'agentlab-hub-1' })).toEqual({
       status: 200,
       body: { ok: true, message: 'hub restarted' },
@@ -87,7 +87,7 @@ describe('the hub asks the host', () => {
   });
 
   test("logs: our stacks' and Coolify's, as text", async () => {
-    const { fake, server } = serverOf();
+    const { fake, server } = await serverOf();
     fake.answer = () => ({ code: 0, out: 'line 1\nline 2' });
     const got = await call(server, 'POST', '/api/host/logs', { container: 'coolify-proxy' });
     expect(got.body['text']).toBe('line 1\nline 2');
@@ -96,7 +96,7 @@ describe('the hub asks the host', () => {
   });
 
   test('manage: a job for what the contract allows; a stack or companion the host does not know is refused', async () => {
-    const { fake, server } = serverOf();
+    const { fake, server } = await serverOf();
     const ok = await call(server, 'POST', '/api/host/manage', {
       by: 'admin@example.com',
       job: { op: 'agent.set', id: 'omar', memory: '8G' },
@@ -139,7 +139,7 @@ describe('the hub asks the host', () => {
   });
 
   test('a conversion retried, a rescan, events by kind, a peek, a job log', async () => {
-    const { fake, server } = serverOf();
+    const { fake, server } = await serverOf();
     expect((await call(server, 'POST', '/api/host/convert', { by: 'a', disk: '../x' })).status).toBe(400);
     expect((await call(server, 'POST', '/api/host/convert', { by: 'a', disk: 'sara' })).status).toBe(200);
     expect(fake.enqueued.at(-1)).toEqual({ kind: 'convert', data: { disk: 'sara', by: 'a' } });
@@ -156,10 +156,14 @@ describe('the hub asks the host', () => {
 });
 
 test("the socket is the hub's group's only, 0660, and a typed client reaches it", async () => {
-  const { fake, server } = serverOf();
+  const { fake, server } = await serverOf();
   mkdirSync(join(fake.host.paths.data, 'hub', 'data'), { recursive: true });
   writeFileSync(fake.host.paths.socket, 'left over');
-  await Effect.runPromise(bind(fake.host, server).pipe(Effect.provide(Http.layer)));
+  await Effect.runPromise(
+    Effect.flatMap(Effect.service(HostApi), (api) => api.bind(fake.host.paths, server)).pipe(
+      Effect.provide(HostApi.layer.pipe(Layer.provide(Http.layer))),
+    ),
+  );
   try {
     const st = statSync(fake.host.paths.socket);
     expect(st.isSocket()).toBe(true);

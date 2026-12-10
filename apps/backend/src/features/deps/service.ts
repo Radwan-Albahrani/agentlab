@@ -4,7 +4,7 @@
 import type { DepsRun, HeldUpdate } from '@agentlab/core/host';
 import { wide } from '@agentlab/platform/log/wide';
 import { Context, Effect, Layer } from 'effect';
-import type { HostContext } from '@/entry/host/context.ts';
+import type { HostContext } from '@/core/host-context.ts';
 import { CheckFailed } from '@/core/errors.ts';
 import { DepsHeldService } from './held.service.ts';
 import { DepsUpgradeService } from './upgrade.service.ts';

@@ -33,6 +33,9 @@ const parts = Layer.mergeAll(
 // The host's side, over the Host (HostContext): the cleanup, made of the parts above.
 export const CleanupLayer = CleanupService.layer.pipe(Layer.provide(parts));
 
+export { CleanupAgentJobs } from './agent.jobs.ts';
+export { CleanupController } from './controller.ts';
 export { CleanupService, type CleanupDone } from './service.ts';
 export { CleanupOrphansService } from './orphans.service.ts';
 export { cleanup } from './hub.page.ts';
+export { CHECK_EVERY_MS, JANITOR_EVERY_MS } from './utils/agent-jobs.ts';

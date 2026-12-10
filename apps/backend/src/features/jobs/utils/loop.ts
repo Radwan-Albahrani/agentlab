@@ -2,7 +2,7 @@
 // the schedules follow.
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import { Effect } from 'effect';
-import type { Host } from '@/entry/host/context.ts';
+import type { Host } from '@/core/host-context.ts';
 import type { CheckFailed } from '@/core/errors.ts';
 
 export const LOG_KEPT_S = 7 * 86400; // a finished job's log, once its job is gone from the queue

@@ -7,7 +7,7 @@ import { mkdir } from '@agentlab/platform/files/fs';
 import type { FsError } from '@agentlab/platform/io/errors';
 import { pyDumps } from '@agentlab/platform/utils/json';
 import { Context, Effect, Layer } from 'effect';
-import { HostContext } from '@/entry/host/context.ts';
+import { HostContext } from '@/core/host-context.ts';
 import { DEFAULT_MB, DEFAULT_OTHER_MB, PEAK_HISTORY, PEAK_MARGIN } from './utils/settings.ts';
 
 interface Peaks {

@@ -2,7 +2,7 @@
 // network fixes a Compose or Coolify recreation made necessary become jobs.
 import { wide } from '@agentlab/platform/log/wide';
 import { Context, Effect, Layer } from 'effect';
-import { HostContext } from '@/entry/host/context.ts';
+import { HostContext } from '@/core/host-context.ts';
 import type { CheckFailed } from '@/core/errors.ts';
 import { StacksInventoryService } from './inventory.service.ts';
 

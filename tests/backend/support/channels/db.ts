@@ -5,6 +5,7 @@ import type { Channel } from '@agentlab/core/channels';
 import {
   ChannelsController,
   ChannelsConversationsService,
+  ChannelsDatabaseService,
   ChannelsPoliciesRepository,
   ChannelsRepository,
   ChannelsRuntimeService,
@@ -14,13 +15,16 @@ import {
   type ActorDeps,
   type Runtime,
 } from '#backend/src/features/channels/index.ts';
-import { openChannels } from '#backend/src/entry/channels/db.ts';
-import { Database, type Db } from '#backend/src/core/database.ts';
+import { Database, MIGRATIONS, type Db } from '#backend/src/core/database.ts';
 
 export interface Memory {
   db: Db;
   close: () => void;
 }
+
+// channels.db at `path` ('' : in memory) as the service opens it; `migrations`: tests start from older ones.
+export const openChannels = (path: string, migrations: string = MIGRATIONS.channels, now: number = Date.now()) =>
+  Effect.runSync(Effect.flatMap(ChannelsDatabaseService.make, (database) => database.open(path, migrations, now)));
 
 // channels.db in memory, at the current schema.
 export function openMemory(): Memory {

@@ -6,7 +6,7 @@ import type { Container, Containers } from '@agentlab/core/host';
 import { Context, Effect, Layer } from 'effect';
 import { failing, type CheckFailed } from '@/core/errors.ts';
 import { now } from '@/core/utils/clock.ts';
-import type { Host } from '@/entry/host/context.ts';
+import type { Host } from '@/core/host-context.ts';
 import { NetworkFixFailed } from './errors.ts';
 import { capitalize } from '@agentlab/core/text-rules';
 import { saveContainers } from './utils/containers.ts';

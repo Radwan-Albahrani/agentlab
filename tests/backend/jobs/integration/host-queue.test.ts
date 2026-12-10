@@ -4,12 +4,12 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { connection, queueOf, workerOf } from '@agentlab/platform/queue';
 import type { Queue, Worker } from 'bullmq';
-import { app } from '#backend/src/entry/host/api.ts';
+import { Effect } from 'effect';
+import { hostApp, watchRuntime } from '#backend/src/entry/host.ts';
 import { CHORES, HOST, NETWORK, REQUESTS } from '#backend/src/features/jobs/utils/defs.ts';
 import { enqueueOf, newId, type Queues } from '#backend/src/features/jobs/utils/enqueue.ts';
 import { listSchedules, runNow, syncSchedules } from '#backend/src/features/jobs/utils/schedules.ts';
 import { handlers } from '#backend/src/features/jobs/utils/worker.ts';
-import { watchRuntime } from '#backend/src/entry/host/layers.ts';
 import { fakeHost, type Fake } from '#tests/backend/support/host/helpers.ts';
 
 const socket = process.env['AGENTLAB_TEST_QUEUE'];
@@ -118,7 +118,7 @@ describe.skipIf(!socket)('on Valkey', () => {
     );
     open.push(worker);
     const services = watchRuntime(fake.host, q, enqueueOf(q).request);
-    const server = app(fake.host, q, services);
+    const server = await Effect.runPromise(hostApp(q, services));
     const res = await server.inject({
       method: 'POST',
       url: '/api/host/manage',

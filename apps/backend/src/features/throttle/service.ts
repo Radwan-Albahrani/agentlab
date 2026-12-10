@@ -4,7 +4,7 @@
 import { wide } from '@agentlab/platform/log/wide';
 import { Cause, Context, Effect, Layer } from 'effect';
 import { whyOf } from '@/core/errors.ts';
-import { HostContext } from '@/entry/host/context.ts';
+import { HostContext } from '@/core/host-context.ts';
 import { ThrottleBrokerService } from './broker.service.ts';
 import { ThrottleFactsService } from './facts.service.ts';
 import { ThrottlePeaksService } from './peaks.service.ts';

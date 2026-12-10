@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Host } from '#backend/src/entry/host/context.ts';
+import type { Host } from '#backend/src/core/host-context.ts';
 import {
   buildCandidate,
   bunCandidate,
@@ -29,7 +29,7 @@ import {
 } from '#backend/src/features/deps/utils/upgrade.ts';
 import { CHECKS, liveHolds, pinned, pinsAt, type DepsHold as Held } from '@agentlab/platform/releases/held';
 import { depsRun, heldUpdates } from '#backend/src/features/deps/utils/held.ts';
-import { HostContext } from '#backend/src/entry/host/context.ts';
+import { HostContext } from '#backend/src/core/host-context.ts';
 import { fakeHost, rejection, type Fake } from '#tests/backend/support/host/helpers.ts';
 import { REPO } from '#tests/support/repo.ts';
 import { Effect, Layer } from 'effect';

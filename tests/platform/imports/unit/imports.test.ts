@@ -122,10 +122,14 @@ test("in this repo a command reaches its own files and the packages' files it im
   const src = 'apps/backend/src';
   const docket = importedFiles(REPO, [`${src}/entry/agent-tools/docket-mcp.ts`]);
   expect(docket).toContain(`${src}/core/stdio-relay.ts`);
-  expect(docket).not.toContain(`${src}/entry/agent-tools/worker/index.ts`);
+  expect(docket).not.toContain(`${src}/features/cleanup/agent.jobs.ts`);
   expect(docket.some((f) => f.startsWith('node_modules/'))).toBe(false);
   const worker = importedFiles(REPO, [`${src}/entry/agent-tools/agent-worker.ts`]);
-  expect(worker).toContain(`${src}/entry/agent-tools/worker/index.ts`);
+  expect(worker).toContain(`${src}/features/cleanup/agent.jobs.ts`);
+  // the toolbox's commands start on every use: none of them loads the worker's queue
+  expect(importedFiles(REPO, [`${src}/entry/agent-tools/agent-git-worktree.ts`])).not.toContain(
+    `${src}/features/cleanup/agent.jobs.ts`,
+  );
   expect(worker).not.toContain(`${src}/core/stdio-relay.ts`);
 });
 

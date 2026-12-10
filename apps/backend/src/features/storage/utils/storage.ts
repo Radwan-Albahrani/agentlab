@@ -6,9 +6,16 @@ import { gigabytes } from '@agentlab/core/size-rules';
 import type { Usage, Use } from '@agentlab/core/host';
 import { BLOCK_AT, Budget, type Disk, gb, type Level, levelOf, refusal, STALE_S, worst } from '@agentlab/core/storage';
 import { measure, placesOf } from '@agentlab/platform/storage/measure';
-import type { Host } from '@/entry/host/context.ts';
+import type { Host } from '@/core/host-context.ts';
 import { unitActive } from '@/core/run.ts';
-import { ALERT_LEVELS, CLUSTER_PATH, JANITOR_AT, MAIN, REARM_BELOW, SCAN_MIN_BYTES } from '@/entry/host/settings.ts';
+import {
+  ALERT_LEVELS,
+  CLUSTER_PATH,
+  JANITOR_AT,
+  MAIN,
+  REARM_BELOW,
+  SCAN_MIN_BYTES,
+} from '@/core/utils/host-settings.ts';
 import { now } from '@/core/utils/clock.ts';
 import type { WatchStore } from '@/core/watch-folder.ts';
 

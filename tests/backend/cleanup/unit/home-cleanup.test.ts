@@ -17,7 +17,7 @@ import { CACHE_DAYS } from '#backend/src/features/cleanup/utils/caches.ts';
 import { T3_TREES } from '#backend/src/features/cleanup/utils/hostagent.ts';
 import { CleanupWalkService } from '#backend/src/features/cleanup/walk.service.ts';
 import { run } from '#backend/src/core/run.ts';
-import type { Host } from '#backend/src/entry/host/context.ts';
+import type { Host } from '#backend/src/core/host-context.ts';
 import { accountsAnswer, fakeHost, worktreesAnswer, write } from '#tests/backend/support/host/helpers.ts';
 
 const DAY = 86400;

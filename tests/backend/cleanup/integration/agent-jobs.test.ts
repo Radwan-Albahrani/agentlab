@@ -1,16 +1,14 @@
 // The agent-worker's schedules on a real Valkey (scripts/check.sh ts starts one and sets AGENTLAB_TEST_QUEUE).
 import { describe, expect, test } from 'bun:test';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { connection } from '@agentlab/platform/queue';
-import { Effect } from 'effect';
-import { migrate as migrating, migrationsFile, STEPS } from '#backend/src/core/migrate/agent-tools.ts';
-import { janitorLook, start, toolsUpdate } from '#backend/src/entry/agent-tools/worker/index.ts';
+import { Effect, type Context } from 'effect';
+import { CleanupAgentJobs } from '#backend/src/features/cleanup/index.ts';
+import { janitorLook, toolsUpdate } from '#backend/src/features/cleanup/utils/agent-jobs.ts';
 
 const socket = process.env['AGENTLAB_TEST_QUEUE'];
-const migrate = (...args: Parameters<typeof migrating>) => Effect.runSync(migrating(...args));
+const start = (...args: Parameters<Context.Service.Shape<typeof CleanupAgentJobs>['start']>) =>
+  Effect.runPromise(Effect.flatMap(CleanupAgentJobs.make, (jobs) => jobs.start(...args)));
 
 test('the jobs repeat on their own: one failure never retries into the next run', () => {
   for (const def of [toolsUpdate, janitorLook]) {
@@ -59,43 +57,4 @@ describe.skipIf(!socket)('on a real queue', () => {
       await queue.close();
     }
   }, 20_000);
-});
-
-describe('the first start', () => {
-  test('drops the Python test venvs once, records it, and keeps every other file', () => {
-    const home = mkdtempSync(join(tmpdir(), 'home-'));
-    try {
-      mkdirSync(join(home, '.cache', 'companion-test', 'helper', 'bin'), { recursive: true });
-      writeFileSync(join(home, '.cache', 'companion-test', 'helper', 'bin', 'python'), '');
-      mkdirSync(join(home, '.config', 'agent'), { recursive: true });
-      writeFileSync(join(home, '.config', 'agent', 't3-update.json'), '{"installed": "0.1.6"}');
-      expect(migrate(home)).toEqual(STEPS.map((s) => s.id));
-      expect(existsSync(join(home, '.cache', 'companion-test'))).toBe(false);
-      expect(readFileSync(join(home, '.config', 'agent', 't3-update.json'), 'utf8')).toBe('{"installed": "0.1.6"}');
-      expect(migrate(home)).toEqual([]); // idempotent
-      expect(JSON.parse(readFileSync(migrationsFile(home), 'utf8'))).toEqual({ done: STEPS.map((s) => s.id) });
-    } finally {
-      rmSync(home, { recursive: true, force: true });
-    }
-  });
-
-  test('a step that fails is not recorded, so the next start runs it again', () => {
-    const home = mkdtempSync(join(tmpdir(), 'home-'));
-    try {
-      let tries = 0;
-      const flaky = {
-        id: 'flaky',
-        run: () =>
-          Effect.sync(() => {
-            tries += 1;
-            if (tries === 1) throw new Error('disk full');
-          }),
-      };
-      expect(() => migrate(home, [flaky])).toThrow('disk full');
-      expect(migrate(home, [flaky])).toEqual(['flaky']);
-      expect(migrate(home, [flaky])).toEqual([]);
-    } finally {
-      rmSync(home, { recursive: true, force: true });
-    }
-  });
 });

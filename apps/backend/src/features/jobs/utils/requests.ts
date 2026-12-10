@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { isChannelRequest, type ChannelRequest, type Request } from '@agentlab/platform/requests';
 import type { Job } from 'bullmq';
 import { Effect } from 'effect';
-import type { Host } from '@/entry/host/context.ts';
+import type { Host } from '@/core/host-context.ts';
 import { containersOf } from '@/features/stacks/index.ts';
 import { answerAgent, channelRefusal, companionsOf, shownOf, type Answer } from '@/features/companions/index.ts';
 import { DeploysApplierService, jsonReply } from '@/features/deploys/index.ts';

@@ -2,7 +2,7 @@
 // one reader and writer.
 import type { CleanupLog, CleanupRun } from '@agentlab/core/host';
 import { Context, Effect, Layer } from 'effect';
-import { HostContext, type Host } from '@/entry/host/context.ts';
+import { HostContext, type Host } from '@/core/host-context.ts';
 import { LOG, parsed, withRun } from './utils/log.ts';
 
 export interface CleanupLogApi {

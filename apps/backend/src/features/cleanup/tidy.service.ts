@@ -6,7 +6,7 @@ import type { ClusterJson } from '@agentlab/platform/cluster';
 import type { CleanupItem } from '@agentlab/core/host';
 import { COMPACT_AFTER, onWsl, writeCompactRequest } from '@agentlab/platform/storage/wsl';
 import { Context, Effect, Layer } from 'effect';
-import { HostContext, type Host } from '@/entry/host/context.ts';
+import { HostContext, type Host } from '@/core/host-context.ts';
 import { agentContainer } from '@/features/stacks/index.ts';
 import { isMount, scannedRows } from '@/features/storage/index.ts';
 import { CleanupCachesService, type CleanupCaches } from './caches.service.ts';

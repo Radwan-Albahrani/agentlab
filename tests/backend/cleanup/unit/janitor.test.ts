@@ -33,7 +33,7 @@ import {
   TRANSCRIPT_FULL_DAYS,
 } from '#backend/src/features/cleanup/utils/janitor.ts';
 import { CleanupWalkService, type Walk } from '#backend/src/features/cleanup/walk.service.ts';
-import type { Host } from '#backend/src/entry/host/context.ts';
+import type { Host } from '#backend/src/core/host-context.ts';
 import { accountsAnswer, fakeHost, worktreesAnswer, write } from '#tests/backend/support/host/helpers.ts';
 import { REPO } from '#tests/support/repo.ts';
 

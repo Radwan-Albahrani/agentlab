@@ -8,8 +8,8 @@ import { exampleCluster } from '@agentlab/platform/cluster/testing';
 import { logger } from '@agentlab/platform/log';
 import type { Job } from 'bullmq';
 import { eventSink } from '#backend/src/features/events/index.ts';
-import type { Enqueue, Host, JobRef } from '#backend/src/entry/host/context.ts';
-import { pathsOf } from '#backend/src/entry/host/settings.ts';
+import type { Enqueue, Host, JobRef } from '#backend/src/core/host-context.ts';
+import { pathsOf } from '#backend/src/core/utils/host-settings.ts';
 import type { Ran, Runner, RunOptions } from '#backend/src/core/run.ts';
 import { watchStore } from '#backend/src/core/watch-folder.ts';
 

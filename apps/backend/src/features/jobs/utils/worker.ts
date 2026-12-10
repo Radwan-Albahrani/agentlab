@@ -3,9 +3,9 @@
 import { handle, idle, jobCancelled, type Handler } from '@agentlab/platform/queue';
 import { UnrecoverableError, type Job } from 'bullmq';
 import { Effect } from 'effect';
-import type { Host } from '@/entry/host/context.ts';
+import type { Host } from '@/core/host-context.ts';
 import { unitActive } from '@/core/run.ts';
-import { MAIN } from '@/entry/host/settings.ts';
+import { MAIN } from '@/core/utils/host-settings.ts';
 import { DeploysApplierService, command, summary } from '@/features/deploys/index.ts';
 import { applyFix } from '@/features/stacks/index.ts';
 import { budgetRefusal } from '@/features/storage/index.ts';

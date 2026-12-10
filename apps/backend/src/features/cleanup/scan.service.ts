@@ -8,7 +8,7 @@ import { MAX_DEPTH, type SafeFolder } from '@agentlab/platform/files/safe';
 import { runtime } from '@agentlab/core/runtime';
 import { Context, Effect, Layer } from 'effect';
 import { askAccounts } from '@/core/accounts-client.ts';
-import { HostContext, type Host } from '@/entry/host/context.ts';
+import { HostContext, type Host } from '@/core/host-context.ts';
 import { DAY } from '@agentlab/platform/utils/time';
 import { T3_TREES } from './utils/hostagent.ts';
 import { ORPHAN_DAYS, SCRATCH_DAYS, SETTLED_HOURS, TRANSCRIPT_DAYS, TRANSCRIPTS, TURBO_DAYS } from './utils/janitor.ts';

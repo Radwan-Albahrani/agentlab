@@ -27,13 +27,16 @@ export const JOBS_ROUTES = Effect.runSync(
   Effect.map(JobsController.make.pipe(Effect.provide(JobsService.layer)), ({ routes }) => routes),
 );
 
+export { JobsApplierController } from './applier.controller.ts';
 export { JobsApplierService } from './applier.service.ts';
 export { JobsController } from './controller.ts';
 export { JobsLoopService } from './loop.service.ts';
+export { JobsMigrateService } from './migrate.service.ts';
 export { JobsService } from './service.ts';
 export * as commands from './utils/commands.ts';
 export { CHORES, CONCURRENCY, DEFS, HOST, manageJob, NETWORK, QUEUES, REQUESTS } from './utils/defs.ts';
 export { enqueueOf, type Queues as HostQueues } from './utils/enqueue.ts';
+export type { Migrator } from './utils/migrate.ts';
 export {
   askJob,
   HOLD_MS,

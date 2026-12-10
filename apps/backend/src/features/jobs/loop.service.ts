@@ -10,9 +10,9 @@ import { CompanionsRequestsService, type QueueRequest } from '@/features/compani
 import { SecretsApplierService, type SecretsState } from '@/features/secrets/index.ts';
 import { StacksApplierService } from '@/features/stacks/index.ts';
 import { StorageApplierService, type StorageState } from '@/features/storage/index.ts';
-import { HostContext } from '@/entry/host/context.ts';
+import { HostContext } from '@/core/host-context.ts';
 import { failing } from '@/core/errors.ts';
-import { ALERTS_EVERY_MS, CHECK_EVERY_MS, REQUEST_POLL_MS } from '@/entry/host/settings.ts';
+import { ALERTS_EVERY_MS, CHECK_EVERY_MS, REQUEST_POLL_MS } from '@/core/utils/host-settings.ts';
 import { JobsApplierService } from './applier.service.ts';
 import type { Queues } from './utils/enqueue.ts';
 import { guarded, LOG_KEPT_S, scheduleKey } from './utils/loop.ts';

@@ -9,7 +9,7 @@ import { runtime } from '@agentlab/core/runtime';
 import { plural } from '@agentlab/platform/utils/text';
 import { Context, Effect, Layer } from 'effect';
 import { askAccounts } from '@/core/accounts-client.ts';
-import { HostContext, type Host } from '@/entry/host/context.ts';
+import { HostContext, type Host } from '@/core/host-context.ts';
 import { ageText } from '@agentlab/core/text-rules';
 import {
   bootOf,
