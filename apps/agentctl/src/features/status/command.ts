@@ -5,7 +5,7 @@ import { Needs } from '@/core/errors.ts';
 import { Util, type UtilApi } from '@/core/util.ts';
 import { deps } from '@/features/deps/index.ts';
 import { hostagent } from '@/features/host-agent/index.ts';
-import * as privileges from '@/features/privileges/command.ts';
+import { privileges } from '@/features/privileges/index.ts';
 import { template } from '@/features/companions/index.ts';
 import { StacksQueuesService, type StacksQueues } from '@/features/stacks/index.ts';
 import { convert, disks } from '@/features/storage/index.ts';

@@ -1,287 +1,260 @@
 // `agentctl channel add|remove|list|attach|detach|move|rename`: each one change to <data>/state/channels.json (the
 // source of truth), then an apply of the stacks it touches. The service picks a changed attachment up from its rendered file.
-import { adapter as registered, isChatApp, sharable } from '@agentlab/core/chat-apps';
-import type { ChannelAttach, ChannelsState, ClusterChannel } from '@agentlab/platform/cluster';
-import { invoke } from '@agentlab/core';
-import { channels as api, CHANNELS_PORT, ChannelId, collision, triggerProblem } from '@agentlab/core/channels';
-import { ChannelLabel } from '@agentlab/core/host';
-import { COMPANION_PORT } from '@agentlab/core/hub-companion';
-import { dirname, join } from 'node:path';
-import * as apply from '@/features/apply/index.ts';
-import { channels, deploy } from '@/features/stacks/index.ts';
+import type { ClusterChannel } from '@agentlab/platform/cluster';
+import { Context, Effect, Layer } from 'effect';
+import { dirname } from 'node:path';
+import { Config, type Cluster, type ConfigApi } from '@/core/config.ts';
+import { Failed, Plan, Util, type TimeoutExpired, type UtilApi } from '@/core/util.ts';
+import { ApplyCommand, type Apply } from '@/features/apply/command.ts';
 import * as companions from '@/features/companions/command.ts';
-import * as config from '@/core/config.ts';
-import type { Cluster } from '@/core/config.ts';
-import { Failed, needRoot, Plan, readText, run, say, warn } from '@/core/util.ts';
+import { channels, StacksDeployService, type StacksDeploy } from '@/features/stacks/index.ts';
+import { ChannelsService, type Channels } from './service.ts';
+import {
+  attached,
+  channelOf,
+  detached,
+  DONE,
+  listLine,
+  moved,
+  newChannel,
+  old,
+  personFor,
+  renamed,
+  stacksOf,
+  worked,
+  type AttachOptions,
+  type Event,
+} from './utils/channels.ts';
 
-// The person's channels service as the host reaches it (its address on their channels network), or '' when it is down.
-export function serviceBase(cfg: Cluster, who: string): string {
-  const cid = deploy.containers(cfg, channels.stackName(who), 'channels')[0];
-  if (!cid) return '';
-  const net = channels.networkOf(who);
-  const [rc, out] = run(['docker', 'inspect', '-f', `{{(index .NetworkSettings.Networks "${net}").IPAddress}}`, cid], {
-    check: false,
-  });
-  const ip = out.trim();
-  return rc === 0 && ip && ip !== '<no value>' ? `http://${ip}:${CHANNELS_PORT}` : '';
+type Fails = Failed | TimeoutExpired;
+
+export interface ChannelOps {
+  // the person a channel is for: an agent owner's email, an agent (its owner), or the person's name itself
+  readonly personFor: (cfg: Cluster, owner: string) => Effect.Effect<string, Failed>;
+  readonly add: (
+    configPath: string,
+    id: string,
+    app: string,
+    owner: string,
+    label?: string,
+  ) => Effect.Effect<{ channel: string; app: string; owner: string }, Fails>;
+  // the service drops the channel first, then it is archived: its secrets and its WhatsApp session, kept like a
+  // removed companion's data
+  readonly remove: (configPath: string, id: string) => Effect.Effect<{ channel: string }, Fails>;
+  readonly attach: (
+    configPath: string,
+    id: string,
+    companion: string,
+    o: AttachOptions,
+  ) => Effect.Effect<{ channel: string; companion: string }, Fails>;
+  readonly detach: (
+    configPath: string,
+    id: string,
+    companion: string,
+  ) => Effect.Effect<{ channel: string; companion: string }, Fails>;
+  readonly move: (
+    configPath: string,
+    id: string,
+    companion: string,
+  ) => Effect.Effect<{ channel: string; from: string; companion: string }, Fails>;
+  // a channel's name on the hub; its WhatsApp bridge, named after it, reconnects with its session
+  readonly rename: (
+    configPath: string,
+    id: string,
+    label: string,
+  ) => Effect.Effect<{ channel: string; label: string }, Fails>;
+  readonly control: (
+    configPath: string,
+    id: string,
+    event: Event,
+  ) => Effect.Effect<{ channel: string; state: string }, Fails>;
+  readonly list: (configPath: string) => Effect.Effect<{ channels: ClusterChannel[] }, Failed>;
 }
 
-// The person a channel is for: an agent owner's email, an agent (its owner), or the person's name itself.
-export function personFor(cfg: Cluster, owner: string): string {
-  const agent = cfg.agents.find((a) => a.id === owner);
-  if (agent) return config.person(agent.owner);
-  const who = config.person(owner);
-  if (cfg.agents.some((a) => config.person(a.owner) === who)) return who;
-  throw new Failed(`${owner} is no agent and owns none: a channel belongs to someone with an agent`);
-}
+export class ChannelsCommand extends Context.Service<ChannelsCommand, ChannelOps>()(
+  'agentlab/channels/ChannelsCommand',
+) {
+  static make(util: UtilApi, config: ConfigApi, apply: Apply, deploy: StacksDeploy, service: Channels): ChannelOps {
+    // write the state with `id`'s record replaced (null: removed), then apply what it touches
+    const change = (
+      configPath: string,
+      cfg: Cluster,
+      id: string,
+      next: ClusterChannel | null,
+      touched: string[],
+    ): Effect.Effect<Cluster, Fails> =>
+      Effect.gen(function* changing() {
+        const state = yield* config.loadChannels(cfg.data);
+        const at = state.channels.findIndex((c) => c['id'] === id);
+        if (next && at >= 0) state.channels[at] = next;
+        else if (next) state.channels.push(next);
+        else if (at >= 0) state.channels.splice(at, 1);
+        yield* config.saveChannels(cfg.data, state);
+        const after = yield* config.load(configPath);
+        yield* apply.apply(after, configPath, false, null, false, new Set(touched));
+        return after;
+      });
 
-function stateOf(cfg: Cluster): ChannelsState {
-  return config.loadChannels(cfg.data);
-}
+    const add = (
+      configPath: string,
+      id: string,
+      app: string,
+      owner: string,
+      label = '',
+    ): Effect.Effect<{ channel: string; app: string; owner: string }, Fails> =>
+      Effect.gen(function* adding() {
+        yield* util.needRoot('agentctl channel add');
+        const cfg = yield* config.load(configPath);
+        const channel = yield* worked(() => newChannel(cfg, id, app, owner, label));
+        yield* change(configPath, cfg, id, channel, [channels.stackName(channel.owner)]);
+        yield* util.say(`channel ${id} added for ${channel.owner}: set its secrets, then attach a companion`);
+        return { channel: id, app, owner: channel.owner };
+      });
 
-function find(cfg: Cluster, id: string): ClusterChannel {
-  const c = cfg.channels.find((x) => x.id === id);
-  if (!c) throw new Failed(`no channel ${id} (agentctl channel list)`);
-  return c;
-}
+    const remove = (configPath: string, id: string): Effect.Effect<{ channel: string }, Fails> =>
+      Effect.gen(function* removing() {
+        yield* util.needRoot('agentctl channel remove');
+        const cfg = yield* config.load(configPath);
+        const c = yield* worked(() => channelOf(cfg, id));
+        const plan = new Plan(false, util);
+        const base = yield* service.serviceBase(cfg, c.owner);
+        if (base) yield* service.drop(cfg, c, base);
+        const after = yield* change(configPath, cfg, id, null, stacksOf(cfg, c));
+        yield* old(() => companions.archive(dirname(channels.secretsOf(cfg, id)), id, plan));
+        if (c.app === 'whatsapp')
+          yield* old(() => companions.archive(dirname(channels.sessionOf(cfg, c.owner, id)), id, plan));
+        if (!channels.people(after).includes(c.owner)) {
+          yield* deploy.remove(after, channels.stackName(c.owner), plan);
+          yield* deploy.removeNetwork(channels.networkOf(c.owner), plan);
+        }
+        yield* util.say(`channel ${id} removed; its secrets and session are archived`);
+        return { channel: id };
+      });
 
-// Write the state with `id`'s record replaced (null: removed), then apply what it touches.
-async function change(
-  configPath: string,
-  cfg: Cluster,
-  id: string,
-  next: ClusterChannel | null,
-  touched: string[],
-): Promise<Cluster> {
-  const state = stateOf(cfg);
-  const at = state.channels.findIndex((c) => c['id'] === id);
-  if (next && at >= 0) state.channels[at] = next;
-  else if (next) state.channels.push(next);
-  else if (at >= 0) state.channels.splice(at, 1);
-  config.saveChannels(cfg.data, state);
-  const after = config.load(configPath);
-  await apply.apply(after, configPath, false, null, false, new Set(touched));
-  return after;
-}
+    const attach = (
+      configPath: string,
+      id: string,
+      companion: string,
+      o: AttachOptions,
+    ): Effect.Effect<{ channel: string; companion: string }, Fails> =>
+      Effect.gen(function* attaching() {
+        yield* util.needRoot('agentctl channel attach');
+        const cfg = yield* config.load(configPath);
+        const c = yield* worked(() => channelOf(cfg, id));
+        const list = yield* worked(() => attached(cfg, c, id, companion, o));
+        yield* change(configPath, cfg, id, { ...c, attach: list }, [
+          channels.stackName(c.owner),
+          `agentlab-companion-${companion}`,
+        ]);
+        yield* util.say(`${companion} listens on ${id}`);
+        return { channel: id, companion };
+      });
 
-const stacksOf = (cfg: Cluster, c: ClusterChannel): string[] => [
-  channels.stackName(c.owner),
-  ...c.attach
-    .filter((a) => cfg.companions.some((x) => x.name === a.companion))
-    .map((a) => `agentlab-companion-${a.companion}`),
-];
+    const detach = (
+      configPath: string,
+      id: string,
+      companion: string,
+    ): Effect.Effect<{ channel: string; companion: string }, Fails> =>
+      Effect.gen(function* detaching() {
+        yield* util.needRoot('agentctl channel detach');
+        const cfg = yield* config.load(configPath);
+        const c = yield* worked(() => channelOf(cfg, id));
+        const list = yield* worked(() => detached(c, id, companion));
+        yield* change(configPath, cfg, id, { ...c, attach: list }, [
+          channels.stackName(c.owner),
+          `agentlab-companion-${companion}`,
+        ]);
+        yield* util.say(`${companion} no longer listens on ${id}`);
+        return { channel: id, companion };
+      });
 
-export async function add(
-  configPath: string,
-  id: string,
-  app: string,
-  owner: string,
-  label = '',
-): Promise<{ channel: string; app: string; owner: string }> {
-  needRoot('agentctl channel add');
-  const cfg = config.load(configPath);
-  if (!ChannelId.safeParse(id).success)
-    throw new Failed(`'${id}': a channel id is 2-41 lowercase letters, digits and dashes, starting with a letter`);
-  if (cfg.channels.some((c) => c.id === id)) throw new Failed(`the channel ${id} exists already`);
-  if (!isChatApp(app)) throw new Failed(`'${app}' is no chat app`);
-  const who = personFor(cfg, owner);
-  const channel: ClusterChannel = {
-    id,
-    app,
-    owner: who,
-    label: labelOf(label || registered(app).name),
-    attach: [],
-  };
-  await change(configPath, cfg, id, channel, [channels.stackName(who)]);
-  say(`channel ${id} added for ${who}: set its secrets, then attach a companion`);
-  return { channel: id, app, owner: who };
-}
+    const move = (
+      configPath: string,
+      id: string,
+      companion: string,
+    ): Effect.Effect<{ channel: string; from: string; companion: string }, Fails> =>
+      Effect.gen(function* moving() {
+        yield* util.needRoot('agentctl channel move');
+        const cfg = yield* config.load(configPath);
+        const c = yield* worked(() => channelOf(cfg, id));
+        const { was, next } = yield* worked(() => moved(cfg, c, id, companion));
+        yield* change(configPath, cfg, id, { ...c, attach: [next] }, [
+          channels.stackName(c.owner),
+          `agentlab-companion-${was.companion}`,
+          `agentlab-companion-${companion}`,
+        ]);
+        yield* util.say(`${id} moved from ${was.companion} to ${companion}`);
+        return { channel: id, from: was.companion, companion };
+      });
 
-// The service drops the channel first (a WhatsApp one logs its device out while its bridge still runs), then it is
-// archived: its secrets and its WhatsApp session, kept like a removed companion's data.
-export async function remove(configPath: string, id: string): Promise<{ channel: string }> {
-  needRoot('agentctl channel remove');
-  const cfg = config.load(configPath);
-  const c = find(cfg, id);
-  const plan = new Plan(false);
-  const base = serviceBase(cfg, c.owner);
-  if (base) {
-    const rest = cfg.channels.filter((x) => x.owner === c.owner && x.id !== id).map(channels.serviceChannel);
-    const control = (readText(join(channels.keysDir(cfg, c.owner), 'control.key')) ?? '').trim();
-    try {
-      await invoke(
-        api.apply,
-        { channels: rest },
-        { base, headers: { authorization: `Bearer ${control}` }, timeoutMs: 30_000 },
+    const rename = (
+      configPath: string,
+      id: string,
+      label: string,
+    ): Effect.Effect<{ channel: string; label: string }, Fails> =>
+      Effect.gen(function* renaming() {
+        yield* util.needRoot('agentctl channel rename');
+        const cfg = yield* config.load(configPath);
+        const c = yield* worked(() => channelOf(cfg, id));
+        const name = yield* worked(() => renamed(cfg, c, id, label));
+        if (name !== c.label) yield* change(configPath, cfg, id, { ...c, label: name }, [channels.stackName(c.owner)]);
+        yield* util.say(`${id} is named ${name}`);
+        return { channel: id, label: name };
+      });
+
+    const control = (
+      configPath: string,
+      id: string,
+      event: Event,
+    ): Effect.Effect<{ channel: string; state: string }, Fails> =>
+      Effect.gen(function* controlling() {
+        yield* util.needRoot(`agentctl channel ${event.toLowerCase()}`);
+        const cfg = yield* config.load(configPath);
+        const c = yield* worked(() => channelOf(cfg, id));
+        const base = yield* service.serviceBase(cfg, c.owner);
+        if (!base) return yield* new Failed(`${c.owner}'s channels service is not running (agentctl apply starts it)`);
+        const state = yield* service.control(cfg, c, base, event);
+        yield* util.say(`${id} is ${DONE[event]}`);
+        return { channel: id, state };
+      });
+
+    const list = (configPath: string): Effect.Effect<{ channels: ClusterChannel[] }, Failed> =>
+      Effect.gen(function* listing() {
+        const cfg = yield* config.load(configPath);
+        if (!cfg.channels.length) yield* util.say('no channels');
+        for (const c of cfg.channels) yield* util.say(listLine(c));
+        return { channels: cfg.channels };
+      });
+
+    return {
+      personFor: (cfg, owner) => worked(() => personFor(cfg, owner)),
+      add,
+      remove,
+      attach,
+      detach,
+      move,
+      rename,
+      control,
+      list,
+    };
+  }
+
+  static layer: Layer.Layer<
+    ChannelsCommand,
+    never,
+    Util | Config | ApplyCommand | StacksDeployService | ChannelsService
+  > = Layer.effect(
+    ChannelsCommand,
+    Effect.gen(function* made() {
+      return ChannelsCommand.of(
+        ChannelsCommand.make(
+          yield* Util,
+          yield* Config,
+          yield* ApplyCommand,
+          yield* StacksDeployService,
+          yield* ChannelsService,
+        ),
       );
-    } catch (error) {
-      warn(`the channels service did not drop ${id} itself (${(error as Error).message}); it stops with its stack`);
-    }
-  }
-  const touched = stacksOf(cfg, c);
-  const after = await change(configPath, cfg, id, null, touched);
-  await companions.archive(dirname(channels.secretsOf(cfg, id)), id, plan);
-  if (c.app === 'whatsapp') await companions.archive(dirname(channels.sessionOf(cfg, c.owner, id)), id, plan);
-  if (!channels.people(after).includes(c.owner)) {
-    await deploy.remove(after, channels.stackName(c.owner), plan);
-    await deploy.removeNetwork(channels.networkOf(c.owner), plan);
-  }
-  say(`channel ${id} removed; its secrets and session are archived`);
-  return { channel: id };
-}
-
-export interface AttachOptions {
-  name: string;
-  default: boolean;
-  triggers: string[];
-  access: string[];
-}
-
-export async function attach(
-  configPath: string,
-  id: string,
-  companion: string,
-  o: AttachOptions,
-): Promise<{ channel: string; companion: string }> {
-  needRoot('agentctl channel attach');
-  const cfg = config.load(configPath);
-  const c = find(cfg, id);
-  const comp = cfg.companions.find((x) => x.name === companion);
-  if (!comp) throw new Failed(`no companion ${companion}`);
-  if (channels.personOf(cfg, comp) !== c.owner) throw new Failed(`${companion} works for someone else than ${c.owner}`);
-  const bad = triggerProblem(o.triggers);
-  if (bad) throw new Failed(bad);
-  const mine: ChannelAttach = {
-    companion,
-    name: (o.name || comp.display_name).slice(0, 60),
-    default: o.default,
-    triggers: o.triggers,
-    access: o.access,
-    hooks: `http://companion-${companion}:${COMPANION_PORT}`,
-    bare_ids: c.attach.find((a) => a.companion === companion)?.bare_ids ?? false, // changing it would rekey its data
-  };
-  const list = [...c.attach.filter((a) => a.companion !== companion), mine];
-  const why = collision(c.app, list);
-  if (why) throw new Failed(`${id}: ${why}`);
-  await change(configPath, cfg, id, { ...c, attach: list }, [
-    channels.stackName(c.owner),
-    `agentlab-companion-${companion}`,
-  ]);
-  say(`${companion} listens on ${id}`);
-  return { channel: id, companion };
-}
-
-export async function detach(
-  configPath: string,
-  id: string,
-  companion: string,
-): Promise<{ channel: string; companion: string }> {
-  needRoot('agentctl channel detach');
-  const cfg = config.load(configPath);
-  const c = find(cfg, id);
-  if (!c.attach.some((a) => a.companion === companion)) throw new Failed(`${companion} is not attached to ${id}`);
-  const next = { ...c, attach: c.attach.filter((a) => a.companion !== companion) };
-  await change(configPath, cfg, id, next, [channels.stackName(c.owner), `agentlab-companion-${companion}`]);
-  say(`${companion} no longer listens on ${id}`);
-  return { channel: id, companion };
-}
-
-// A bot channel's one companion swapped for another of the person's, in one change: the new one keeps the channel's
-// default and access, answers by its own name, and the service hands it the threads' routing and the directory.
-export async function move(
-  configPath: string,
-  id: string,
-  companion: string,
-): Promise<{ channel: string; from: string; companion: string }> {
-  needRoot('agentctl channel move');
-  const cfg = config.load(configPath);
-  const c = find(cfg, id);
-  if (sharable(c.app))
-    throw new Failed(`${id} is shared by its companions: attach and detach them (agentctl channel attach|detach)`);
-  const was = c.attach[0];
-  if (!was) throw new Failed(`no companion is on ${id} yet: attach one (agentctl channel attach)`);
-  if (was.companion === companion) throw new Failed(`${companion} is on ${id} already`);
-  const comp = cfg.companions.find((x) => x.name === companion);
-  if (!comp) throw new Failed(`no companion ${companion}`);
-  if (channels.personOf(cfg, comp) !== c.owner) throw new Failed(`${companion} works for someone else than ${c.owner}`);
-  const next: ChannelAttach = {
-    companion,
-    name: comp.display_name.slice(0, 60),
-    default: was.default,
-    triggers: [],
-    access: was.access,
-    hooks: `http://companion-${companion}:${COMPANION_PORT}`,
-    bare_ids: false,
-  };
-  await change(configPath, cfg, id, { ...c, attach: [next] }, [
-    channels.stackName(c.owner),
-    `agentlab-companion-${was.companion}`,
-    `agentlab-companion-${companion}`,
-  ]);
-  say(`${id} moved from ${was.companion} to ${companion}`);
-  return { channel: id, from: was.companion, companion };
-}
-
-// A channel's name on the hub; its WhatsApp bridge, named after it, reconnects with its session.
-export async function rename(
-  configPath: string,
-  id: string,
-  label: string,
-): Promise<{ channel: string; label: string }> {
-  needRoot('agentctl channel rename');
-  const cfg = config.load(configPath);
-  const c = find(cfg, id);
-  const name = labelOf(label);
-  const taken = cfg.channels.find(
-    (x) => x.owner === c.owner && x.id !== id && x.label.toLowerCase() === name.toLowerCase(),
+    }),
   );
-  if (taken) throw new Failed(`${c.owner} has a channel named ${name} already (${taken.id})`);
-  if (name !== c.label) await change(configPath, cfg, id, { ...c, label: name }, [channels.stackName(c.owner)]);
-  say(`${id} is named ${name}`);
-  return { channel: id, label: name };
-}
-
-function labelOf(label: string): string {
-  const parsed = ChannelLabel.safeParse(label);
-  if (!parsed.success) throw new Failed(`'${label}': a channel name is 1-40 letters, digits and spaces`);
-  return parsed.data;
-}
-
-const DONE = { PAUSE: 'paused', RESUME: 'connecting again', RESTART: 'reconnecting' } as const;
-
-// Pause, resume or restart a channel: its person's service does it now (nothing in the cluster changes).
-export async function control(
-  configPath: string,
-  id: string,
-  event: keyof typeof DONE,
-): Promise<{ channel: string; state: string }> {
-  needRoot(`agentctl channel ${event.toLowerCase()}`);
-  const cfg = config.load(configPath);
-  const c = find(cfg, id);
-  const base = serviceBase(cfg, c.owner);
-  if (!base) throw new Failed(`${c.owner}'s channels service is not running (agentctl apply starts it)`);
-  const key = (readText(join(channels.keysDir(cfg, c.owner), 'control.key')) ?? '').trim();
-  let state: string;
-  try {
-    const out = await invoke(
-      api.control,
-      { channel: id, event },
-      { base, headers: { authorization: `Bearer ${key}` }, timeoutMs: 30_000 },
-    );
-    state = out.state;
-  } catch (error) {
-    throw new Failed(`the channels service did not ${event.toLowerCase()} ${id}: ${(error as Error).message}`);
-  }
-  say(`${id} is ${DONE[event]}`);
-  return { channel: id, state };
-}
-
-export function list(configPath: string): { channels: ClusterChannel[] } {
-  const cfg = config.load(configPath);
-  if (!cfg.channels.length) say('no channels');
-  for (const c of cfg.channels) {
-    const who = c.attach.map((a) => `${a.companion}${a.default ? ' (default)' : ''}`).join(', ') || 'no companion';
-    say(`${c.id}  ${registered(c.app).name}  ${c.owner}  ${c.label}  -> ${who}`);
-  }
-  return { channels: cfg.channels };
 }

@@ -2,14 +2,15 @@
 import { CHAT_APPS } from '@agentlab/core/chat-apps';
 import { initWideEvents } from '@agentlab/platform/log';
 import { Effect, Layer } from 'effect';
-import * as agents from './features/agents/command.ts';
+import { AgentsCommand, type Agents } from './features/agents/command.ts';
+import { AgentsLayer } from './features/agents/index.ts';
 import * as apply from './features/apply/index.ts';
 import { ApplyLayer } from './features/apply/index.ts';
 import { HelpShown, ParseError, parse, type Args, type Command } from '@/core/utils/args.ts';
 import { backup } from './features/backups/index.ts';
 import { NetworkCommand, type NetworkAddress } from './features/network/command.ts';
 import { cloudflare } from './features/network/index.ts';
-import * as channelops from './features/channels/command.ts';
+import { channelops } from './features/channels/index.ts';
 import { CompanionsCommand, type CompanionsCommandApi } from './features/companions/command.ts';
 import { CompanionsLayer } from './features/companions/index.ts';
 import * as config from '@/core/config.ts';
@@ -21,7 +22,7 @@ import { images, StacksLayer, type Check } from './features/stacks/index.ts';
 import { SetupCommand, type SetupRun } from './features/setup/command.ts';
 import { init, install, REACH, SetupLayer, type Flags } from './features/setup/index.ts';
 import * as lock from '@/core/lock.ts';
-import * as privileges from './features/privileges/command.ts';
+import { privileges } from './features/privileges/index.ts';
 import { UpdatesCommand, type UpdatesCommandApi } from './features/updates/command.ts';
 import { reload, UpdatesLayer, type UpdateOptions } from './features/updates/index.ts';
 import { secret } from './features/secrets/index.ts';
@@ -67,7 +68,24 @@ const updating = UpdatesCommand.layer.pipe(
   Layer.provideMerge(core),
 );
 
+const agenting = AgentsCommand.layer.pipe(
+  Layer.provideMerge(AgentsLayer),
+  Layer.provideMerge(ApplyLayer),
+  Layer.provideMerge(UpdatesLayer),
+  Layer.provideMerge(StacksLayer),
+  Layer.provideMerge(core),
+);
+
 let command: UpdatesCommandApi | undefined;
+let agentsCommand: Agents | undefined;
+
+// The agents command over the live core, made on first use.
+const agentOps = (): Agents =>
+  (agentsCommand ??= edge.sync(
+    Effect.gen(function* making() {
+      return yield* AgentsCommand;
+    }).pipe(Effect.provide(agenting)),
+  ));
 
 // The update command over the live core, made on first use.
 const updates = (): UpdatesCommandApi =>
@@ -602,12 +620,19 @@ export async function dispatch(args: Args, argv: string[]): Promise<Result | und
   const path = args.config;
   const dry = args.flag('dry_run');
   if (cmd === 'agent' && action === 'add') {
-    return {
-      ...(await agents.add(path, need(args, 'id'), need(args, 'email'), dry, args.value('memory'), args.value('cpus'))),
-    };
+    const added = agentOps().add(
+      path,
+      need(args, 'id'),
+      need(args, 'email'),
+      dry,
+      args.value('memory'),
+      args.value('cpus'),
+    );
+    return { ...(await edge.promise(added)) };
   }
   if (cmd === 'agent' && action === 'set') {
-    return { ...(await agents.setLimits(path, need(args, 'id'), args.value('memory'), args.value('cpus'), dry)) };
+    const set = agentOps().setLimits(path, need(args, 'id'), args.value('memory'), args.value('cpus'), dry);
+    return { ...(await edge.promise(set)) };
   }
   if (cmd === 'storage' && action === 'convert' && args.flag('start')) {
     const disk = need(args, 'disk');
@@ -629,7 +654,7 @@ export async function dispatch(args: Args, argv: string[]): Promise<Result | und
   }
   if (cmd === 'address' && action === 'set') return { ...(await address.set(path, need(args, 'name'), dry)) };
   if (cmd === 'agent' && action === 'remove') {
-    return agents.remove(path, need(args, 'id'), args.flag('keep_data'), args.flag('yes'), dry);
+    return edge.promise(agentOps().remove(path, need(args, 'id'), args.flag('keep_data'), args.flag('yes'), dry));
   }
   if (cmd === 'companion' && action === 'create') {
     return commands.createCompanion(path, need(args, 'agent'), need(args, 'name'), args.value('display_name') ?? '');
@@ -723,8 +748,8 @@ export async function dispatch(args: Args, argv: string[]): Promise<Result | und
     }
     return { secrets: rows };
   }
-  if (cmd === 'agent' && action === 'adopt') return agents.adopt(cfg, need(args, 'id'));
-  if (cmd === 'agent') return { agents: agents.listing(cfg) };
+  if (cmd === 'agent' && action === 'adopt') return edge.promise(agentOps().adopt(cfg, need(args, 'id')));
+  if (cmd === 'agent') return { agents: await edge.promise(agentOps().listing(cfg)) };
   if (cmd === 'cloudflare') {
     await cloudflare.setup(cfg, new Plan(dry), path, undefined, args.flag('readd_idp'));
     return {};

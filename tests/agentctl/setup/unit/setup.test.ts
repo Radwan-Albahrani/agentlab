@@ -15,7 +15,7 @@ import * as config from '#agentctl/src/core/config.ts';
 import * as lock from '#agentctl/src/core/lock.ts';
 import { commands, main, update } from '#agentctl/src/main.ts';
 import type { Apply } from '#agentctl/src/features/apply/command.ts';
-import * as privileges from '#agentctl/src/features/privileges/command.ts';
+import { privileges } from '#agentctl/src/features/privileges/index.ts';
 import { secret, SecretsService } from '#agentctl/src/features/secrets/index.ts';
 import { SetupAskService } from '#agentctl/src/features/setup/ask.service.ts';
 import { SetupCommand } from '#agentctl/src/features/setup/command.ts';

@@ -23,7 +23,7 @@ import { edge } from '#agentctl/src/core/utils/edge.ts';
 import { disks } from '#agentctl/src/features/storage/index.ts';
 import * as lock from '#agentctl/src/core/lock.ts';
 import { main } from '#agentctl/src/main.ts';
-import * as privileges from '#agentctl/src/features/privileges/command.ts';
+import { privileges } from '#agentctl/src/features/privileges/index.ts';
 import { storagegc, wslhost } from '#agentctl/src/features/safeguards/index.ts';
 import * as util from '#agentctl/src/core/util.ts';
 import { FAILED, Needs, NEEDS, Plan } from '#agentctl/src/core/util.ts';
