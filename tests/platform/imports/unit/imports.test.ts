@@ -148,8 +148,7 @@ test('in this repo apply reaches the code that deploys, not the update that runs
   expect(apply).toContain(`${src}/features/stacks/utils/deploy.ts`);
   expect(apply).not.toContain(`${src}/features/updates/command.ts`);
   expect(apply).not.toContain(`${src}/features/doctor/command.ts`);
-  // how a release is built is the launcher's, no part of what an apply does
+  // the program that builds a release is the launcher's, no part of what an apply does
   expect(apply).toContain(`${src}/features/stacks/utils/layout.ts`);
-  expect(apply).not.toContain(`${src}/features/stacks/utils/release.ts`);
-  expect(apply).not.toContain(`${src}/features/stacks/utils/commands.ts`);
+  expect(apply).not.toContain(`${src}/features/stacks/release.cli.ts`);
 });

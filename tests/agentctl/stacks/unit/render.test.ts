@@ -1,15 +1,20 @@
 // Ported from cli/tests/test_cli.py: Rendering, Yaml, TomlEdits, and Migration's rendering cases (bark, hub mounts).
 import { afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import { mkdirSync, readFileSync } from 'node:fs';
-import * as apply from '#agentctl/src/features/apply/command.ts';
-import * as channels from '#agentctl/src/features/stacks/utils/channels.ts';
+import { companionList } from '#agentctl/src/features/apply/utils/applied.ts';
+import { Effect } from 'effect';
 import * as cloudflare from '#agentctl/src/features/network/utils/cloudflare.ts';
 import * as config from '#agentctl/src/core/config.ts';
-import * as coolify from '#agentctl/src/features/stacks/utils/coolify.ts';
-import * as pins from '#agentctl/src/features/stacks/utils/pins.ts';
-import * as render from '#agentctl/src/features/stacks/utils/render.ts';
+import {
+  channels,
+  coolify,
+  deploy,
+  pins,
+  render,
+  StacksPinsService,
+  StacksRenderService,
+} from '#agentctl/src/features/stacks/index.ts';
 import * as tomledit from '#agentctl/src/core/utils/tomledit.ts';
-import * as deploy from '#agentctl/src/features/stacks/utils/deploy.ts';
 import * as util from '#agentctl/src/core/util.ts';
 import { OUT, Plan } from '#agentctl/src/core/util.ts';
 import * as wslhost from '#agentctl/src/features/safeguards/utils/wslhost.ts';
@@ -26,6 +31,7 @@ import {
   resolve,
   tempDir,
 } from '#tests/agentctl/support/helpers.ts';
+import { utilWith } from '#tests/agentctl/support/layers.ts';
 
 beforeAll(() => {
   spyOn(wslhost, 'isWsl').mockReturnValue(false);
@@ -253,9 +259,14 @@ describe('Rendering', () => {
 
   test('unconfined and android', () => {
     const c = resolve(BASE, { cluster__isolation: 'unconfined', android__enabled: true });
-    const kvm = spyOn(render.host, 'kvmGid').mockReturnValue(993);
-    const svc = rec(at(agentDoc(c, 0), 'services', 'agent'));
-    kvm.mockRestore();
+    const live = utilWith();
+    const withKvm = utilWith({
+      readText: (path) => (path === '/etc/group' ? Effect.succeed('kvm:x:993:\n') : live.readText(path)),
+    });
+    const rendering = StacksRenderService.make(withKvm, StacksPinsService.make(withKvm));
+    const first = c.agents[0];
+    if (!first) throw new Error('no agent');
+    const svc = rec(at(Effect.runSync(rendering.agent(c, first)), 'services', 'agent'));
     expect(svc).not.toHaveProperty('runtime');
     expect(strings(svc['security_opt'])).toContain('seccomp=unconfined');
     expect(at(svc, 'environment', 'AGENTLAB_ISOLATION')).toBe('unconfined');
@@ -359,7 +370,7 @@ google_client_secret_file = "/s/secret"
     expect(svc['user']).toBe('1000:1000');
     const sara = c.agents[0];
     if (!sara) throw new Error('no sara');
-    expect(apply.companionList(c, sara)).toEqual([{ name: 'helper', display_name: 'helper' }]);
+    expect(companionList(c, sara)).toEqual([{ name: 'helper', display_name: 'helper' }]);
   });
 
   test("the containers' environment names", () => {
@@ -443,7 +454,7 @@ google_client_secret_file = "/s/secret"
     }
     const sara = c.agents[0];
     if (!sara) throw new Error('no sara');
-    expect(apply.companionList(c, sara)).toEqual([
+    expect(companionList(c, sara)).toEqual([
       { name: 'slacker', display_name: 'slacker' },
       { name: 'gram', display_name: 'gram' },
     ]);

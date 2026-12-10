@@ -1,0 +1,197 @@
+// Ported from cli/tests/test_cli.py (DoctorHost) and test_health.py (DoctorStacks): doctor's host, disk, safeguard and
+// stack checks, each over a fake host.
+import { beforeAll, describe, expect, spyOn, test } from 'bun:test';
+import { Effect } from 'effect';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import type { StackKind } from '#agentctl/src/features/stacks/utils/coolify.ts';
+import type * as config from '#agentctl/src/core/config.ts';
+import * as preflight from '#agentctl/src/features/setup/utils/preflight.ts';
+import * as render from '#agentctl/src/features/stacks/utils/render.ts';
+import * as template from '#agentctl/src/features/companions/utils/template.ts';
+import * as wslhost from '#agentctl/src/features/safeguards/utils/wslhost.ts';
+import { Checks, type Check } from '#agentctl/src/features/stacks/utils/health.ts';
+import { fakeRun } from '#tests/agentctl/support/layers.ts';
+import { doctorWith } from '#tests/agentctl/support/doctor.ts';
+import { BASE, byId, companion, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
+
+beforeAll(() => {
+  spyOn(wslhost, 'isWsl').mockReturnValue(false);
+  quiet();
+});
+
+describe('DoctorHost', () => {
+  async function host(os: string, kernel: string, isolation = 'sysbox'): Promise<Record<string, Check>> {
+    const cfg = resolve(BASE, { cluster__isolation: isolation });
+    const c = new Checks();
+    const { host: svc } = doctorWith({
+      probe: {
+        osRelease: Effect.succeed(os),
+        release: Effect.succeed(kernel),
+        memTotal: Effect.succeed(256 * 2 ** 30),
+      },
+    });
+    await Effect.runPromise(svc.hostChecks(cfg, c));
+    return byId(c.items);
+  }
+  const ubuntu = 'PRETTY_NAME="Ubuntu 24.04 LTS"\nID=ubuntu\nVERSION_ID="24.04"\n';
+
+  test('Debian 13 with its 6.12 kernel is fine', async () => {
+    const got = await host(
+      'PRETTY_NAME="Debian GNU/Linux 13 (trixie)"\nID=debian\nVERSION_ID="13"\n',
+      '6.12.0-1-amd64',
+    );
+    expect([got['os']?.ok, got['kernel']?.ok]).toEqual([true, true]);
+    expect(got['os']?.message).toBe('OS: Debian GNU/Linux 13 (trixie)');
+  });
+
+  test('kernel thresholds for Sysbox', async () => {
+    expect((await host(ubuntu, '5.15.0'))['kernel']?.severity).toBe('warning');
+    expect((await host(ubuntu, '5.10.0'))['kernel']?.severity).toBe('error');
+    expect((await host(ubuntu, '5.10.0', 'unconfined'))['kernel']?.ok).toBe(true);
+  });
+
+  test("room on each filesystem holding Docker's, containerd's or agentlab's data: 80% warns, 95% fails", async () => {
+    const GB = 1e9;
+    const fs: Record<string, { dev: number; used: number; avail: number }> = {
+      '/var/lib/docker': { dev: 1, used: 85 * GB, avail: 15 * GB },
+      '/var/lib/containerd': { dev: 1, used: 85 * GB, avail: 15 * GB },
+      '/srv/agentlab': { dev: 2, used: 96 * GB, avail: 4 * GB },
+    };
+    const c = new Checks();
+    const { storage } = doctorWith({
+      probe: { dockerRoot: Effect.succeed('/var/lib/docker'), filesystem: (path) => Effect.succeed(fs[path] ?? null) },
+    });
+    await Effect.runPromise(storage.room(resolve(), c));
+    expect(c.items.map((i) => [i.id, i.severity, i.message])).toEqual([
+      [
+        'room-/var/lib/docker',
+        'warning',
+        'disk room for /var/lib/docker, /var/lib/containerd: 85 GB used, 15 GB free (85%)',
+      ],
+      ['room-/srv/agentlab', 'error', 'disk room for /srv/agentlab: 96 GB used, 4.0 GB free (96%)'],
+    ]);
+    expect(c.items[1]?.fix).toStartWith('past 95% writes start failing: free space (sudo agentctl storage clean)');
+  });
+
+  test('a base package added after the install is named with its fix', async () => {
+    const c = new Checks();
+    spyOn(preflight, 'problems').mockReturnValue([]);
+    spyOn(preflight, 'missingBase').mockReturnValue(['btrfs-progs']);
+    await Effect.runPromise(doctorWith().host.prerequisites(resolve(), c));
+    const got = byId(c.items)['host-base'];
+    expect([got?.ok, got?.message]).toEqual([false, 'host packages not installed: btrfs-progs']);
+    expect(got?.fix).toContain('sudo agentctl update');
+    expect(got?.fix).toContain('apt-get install -y btrfs-progs');
+  });
+
+  test('an old Sysbox drop-in is flagged', async () => {
+    const [d, done] = tempDir();
+    try {
+      const dropin = `${d}/agentlab.conf`;
+      writeFileSync(dropin, 'ExecStart=/usr/bin/sysbox-mgr --subid-range-size 262144\n');
+      const c = new Checks();
+      const { host: svc } = doctorWith({
+        util: { run: fakeRun(() => [0, '{"sysbox-runc":{}}']) },
+        probe: { oldSysboxDropin: dropin, active: () => Effect.succeed(true) },
+      });
+      await Effect.runPromise(svc.sysbox(c));
+      const got = byId(c.items);
+      expect(got['sysbox']?.ok).toBe(true);
+      expect(got['sysbox-dropin']?.ok).toBe(false);
+      expect(got['sysbox-dropin']?.fix).toContain('agentctl install --only sysbox');
+    } finally {
+      done();
+    }
+  });
+
+  test('tasks hung dying or dumping core are flagged with their container', async () => {
+    const cid = 'a'.repeat(64);
+    const tasks: Record<string, [string, string, number, string][]> = {
+      '100': [
+        ['100', 'D', 0, 'wait_task_inactive'],
+        ['101', 'D', 0x4, 'do_exit'],
+      ], // the qemu of #31
+      '200': [['200', 'D', 0x4, 'do_exit']], // dying while it flushes, gone on the second look
+      '300': [['300', 'D', 0, 'io_schedule']], // an ordinary disk wait
+      '400': [['400', 'S', 0x4, 'do_wait']],
+    };
+    const [proc, done] = tempDir();
+    try {
+      const c = new Checks();
+      for (const [pid, threads] of Object.entries(tasks)) {
+        for (const [tid, state, flags, wchan] of threads) {
+          mkdirSync(`${proc}/${pid}/task/${tid}`, { recursive: true });
+          writeFileSync(
+            `${proc}/${pid}/task/${tid}/stat`,
+            `${tid} (qemu-system-x86) ${state} 1 1 1 0 -1 ${flags} 0 0\n`,
+          );
+          writeFileSync(`${proc}/${pid}/task/${tid}/wchan`, wchan);
+        }
+        writeFileSync(`${proc}/${pid}/cgroup`, `0::/system.slice/docker-${cid}.scope\n`);
+      }
+      const recover = (): Effect.Effect<void> =>
+        Effect.sync(() => {
+          writeFileSync(`${proc}/200/task/200/stat`, '200 (qemu-system-x86) R 1 1 1 0 -1 4 0 0\n');
+        });
+      const { safeguards } = doctorWith({ util: { run: fakeRun(() => [0, `${cid} agent-demo\n`]), sleep: recover } });
+      await Effect.runPromise(safeguards.stuck(c, proc));
+      expect(c.items.length).toBe(1);
+      const got = c.items[0];
+      expect([got?.id, got?.severity]).toEqual(['stuck-tasks', 'warning']);
+      expect(got?.message).toBe('stuck in the kernel, unkillable: pid 100 qemu-system-x86 (dumping core, agent-demo)');
+      expect(got?.fix).toContain('forced reset');
+    } finally {
+      done();
+    }
+  });
+
+  test('no stuck tasks, no check', async () => {
+    const [proc, done] = tempDir();
+    try {
+      const c = new Checks();
+      const { safeguards } = doctorWith({
+        util: { sleep: () => Effect.die(new Error('no second look without a first find')) },
+      });
+      await Effect.runPromise(safeguards.stuck(c, proc));
+      expect(c.items).toEqual([]);
+    } finally {
+      done();
+    }
+  });
+});
+
+describe('DoctorStacks', () => {
+  test('a companion waiting for its owner to set it up is a warning, not a failure', async () => {
+    const cfg = resolve();
+    const sara = cfg.agents[0] as config.AgentCfg;
+    cfg.companions = [{ ...companion('digest'), display_name: 'Digest' }, companion('sherlock')];
+    const status: Record<string, Record<string, unknown>> = {
+      digest: {
+        state: 'not configured',
+        error: 'not configured: missing owner.txt, bot-token.txt (add them on the hub, then restart)',
+      },
+      sherlock: { state: 'failed', error: 'boom' },
+    };
+    spyOn(render, 'stacks').mockReturnValue(
+      new Map(
+        Object.keys(status).map((n): [string, [StackKind, string]] => [`agentlab-companion-${n}`, ['companion', n]]),
+      ),
+    );
+    spyOn(template, 'status').mockImplementation((_c, comp) => status[comp.name] ?? null);
+    const { stacks } = doctorWith({
+      util: { run: fakeRun(() => [0, '/x']) },
+      deploy: { containers: (_c, _s, _service, allStates) => Effect.succeed(allStates ? ['c1'] : []) },
+    });
+    const c = new Checks();
+    await Effect.runPromise(stacks.stacks(cfg, c));
+    const items = Object.fromEntries(c.items.map((i) => [i.id, i]));
+    const digest = items['stack-agentlab-companion-digest'];
+    const sherlock = items['stack-agentlab-companion-sherlock'];
+    expect(digest?.severity).toBe('warning');
+    expect(digest?.message).toBe(
+      `digest companion (${sara.owner}) is not configured: missing owner.txt, bot-token.txt`,
+    );
+    expect(digest?.fix).toBe(`${sara.owner} adds them on the hub (Companions → Digest), then restarts it`);
+    expect([sherlock?.severity, sherlock?.fix]).toEqual(['error', 'agentctl apply']); // really down
+  });
+});

@@ -1,6 +1,6 @@
 // `agentctl agent add | set | remove | list | adopt`.
 import { readFileSync, statSync } from 'node:fs';
-import * as apply from '@/features/apply/command.ts';
+import * as apply from '@/features/apply/index.ts';
 import { cloudflare } from '@/features/network/index.ts';
 import * as config from '@/core/config.ts';
 import type { AgentCfg, Cluster } from '@/core/config.ts';

@@ -1,5 +1,5 @@
 // Ported from cli/tests/test_cli.py: Migration's operational cases (isolation, Coolify, backups, the change lock,
-// adopting signed-in agents) and DoctorHost.
+// adopting signed-in agents).
 import { afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import {
   existsSync,
@@ -12,20 +12,21 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
-import * as apply from '#agentctl/src/features/apply/command.ts';
+import { Effect } from 'effect';
+import { ApplyFilesService } from '#agentctl/src/features/apply/files.service.ts';
+import { ApplyKeysService } from '#agentctl/src/features/apply/keys.service.ts';
 import * as backup from '#agentctl/src/features/backups/utils/backup.ts';
-import * as coolify from '#agentctl/src/features/stacks/utils/coolify.ts';
 import { columnValues, holdLock, makeDatabase, walWriter } from '#agentctl/src/features/backups/utils/sqlite.ts';
-import * as deploy from '#agentctl/src/features/stacks/utils/deploy.ts';
-import * as doctor from '#agentctl/src/features/doctor/command.ts';
-import { type Check, Checks } from '#agentctl/src/features/stacks/utils/health.ts';
 import * as lock from '#agentctl/src/core/lock.ts';
 import { oneAtATime, parseArgs } from '#agentctl/src/main.ts';
-import * as preflight from '#agentctl/src/features/setup/utils/preflight.ts';
 import * as util from '#agentctl/src/core/util.ts';
 import { Failed, OUT, Plan } from '#agentctl/src/core/util.ts';
+import { edge } from '#agentctl/src/core/utils/edge.ts';
 import * as wslhost from '#agentctl/src/features/safeguards/utils/wslhost.ts';
-import { BASE, byId, ONE, quiet, REPO, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
+import type { Fetch } from '#agentctl/src/features/stacks/utils/coolify.ts';
+import { BASE, ONE, quiet, REPO, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
+import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
+import { stacksOver } from '#tests/agentctl/support/updates.ts';
 
 beforeAll(() => {
   spyOn(wslhost, 'isWsl').mockReturnValue(false);
@@ -39,36 +40,35 @@ afterEach(() => {
 describe('Migration (operations)', () => {
   test('apply takes agents off extra networks', async () => {
     const cfg = resolve(ONE);
-    const run = spyOn(util, 'run').mockImplementation((cmd) => {
-      if (cmd[0] === 'docker' && cmd[1] === 'ps') {
-        return [0, cmd.includes('label=com.docker.compose.project=agentlab-agent-sara') ? 'c1' : ''];
-      }
-      return [0, `running ${JSON.stringify({ 'agentlab-sara': {}, coolifyuuid: {} })}`];
+    const fake = utilWith({
+      run: fakeRun((cmd) => {
+        if (cmd[0] === 'docker' && cmd[1] === 'ps') {
+          return [0, cmd.includes('label=com.docker.compose.project=agentlab-agent-sara') ? 'c1' : ''];
+        }
+        return [0, `running ${JSON.stringify({ 'agentlab-sara': {}, coolifyuuid: {} })}`];
+      }),
     });
-    try {
-      await deploy.isolate(cfg, new Plan(true));
-    } finally {
-      run.mockRestore();
-    }
+    await edge.promise(stacksOver(fake).deploy.isolate(cfg, new Plan(true, fake)));
     expect(OUT.changes.map((c) => c.command)).toEqual([['docker', 'network', 'disconnect', 'coolifyuuid', 'c1']]);
   });
 
   test('a container being removed is waited out, and its successor is the one connected', async () => {
     const cfg = resolve(ONE);
     let replaced = false;
-    const run = spyOn(util, 'run').mockImplementation((cmd) => {
-      if (cmd[0] === 'docker' && cmd[1] === 'ps') return [0, replaced ? 'new' : 'old'];
-      if (cmd.at(-1) === 'old') {
-        replaced = true;
-        return [0, 'removing {}'];
-      }
-      return [0, 'running {}'];
+    const fake = utilWith({
+      run: fakeRun((cmd) => {
+        if (cmd[0] === 'docker' && cmd[1] === 'ps') return [0, replaced ? 'new' : 'old'];
+        if (cmd.at(-1) === 'old') {
+          replaced = true;
+          return [0, 'removing {}'];
+        }
+        return [0, 'running {}'];
+      }),
+      sleep: () => Effect.void,
     });
-    try {
-      expect(await deploy.serviceNetworks(cfg, 'agentlab-core', 'hub', async () => {})).toEqual([['new', {}]]);
-    } finally {
-      run.mockRestore();
-    }
+    expect(await edge.promise(stacksOver(fake).deploy.serviceNetworks(cfg, 'agentlab-core', 'hub'))).toEqual([
+      ['new', {}],
+    ]);
   });
 
   test("Coolify's plain-text answers", async () => {
@@ -76,9 +76,15 @@ describe('Migration (operations)', () => {
     try {
       writeFileSync(`${d}/coolify.token`, 't');
       const cfg = resolve(BASE, { coolify__token_file: `${d}/coolify.token` });
-      const answer = (body: string) => (): Promise<Response> => Promise.resolve(new Response(body));
-      expect(await new coolify.Api(cfg, answer('4.5.3')).call('GET', '/version')).toBe('4.5.3');
-      expect(await new coolify.Api(cfg, answer('[{"uuid": "u"}]')).call('GET', '/servers')).toEqual([{ uuid: 'u' }]);
+      const { coolify } = stacksOver(utilWith({ run: fakeRun(() => undefined) }));
+      const answer =
+        (body: string): Fetch =>
+        () =>
+          Promise.resolve(new Response(body));
+      expect(await edge.promise(coolify.api(cfg, answer('4.5.3')).call('GET', '/version'))).toBe('4.5.3');
+      expect(await edge.promise(coolify.api(cfg, answer('[{"uuid": "u"}]')).call('GET', '/servers'))).toEqual([
+        { uuid: 'u' },
+      ]);
     } finally {
       done();
     }
@@ -388,170 +394,18 @@ describe('Migration (operations)', () => {
       mkdirSync(`${d}/b/home`, { recursive: true });
       writeFileSync(`${d}/a/home/.codex/auth.json`, '{}');
       writeFileSync(`${d}/b/home/.claude.json`, '{"numStartups": 1}');
-      expect(await apply.adopt(signed, new Plan(false))).toBe(true);
-      expect(await apply.adopt(signed, new Plan(false))).toBe(false);
-      expect(await apply.adopt(fresh, new Plan(false))).toBe(false);
+      const fake = utilWith({ run: fakeRun(() => undefined) });
+      const files = ApplyFilesService.make(fake, ApplyKeysService.make(fake));
+      const adopt = (a: typeof signed) => edge.promise(files.adopt(a, new Plan(false, fake)));
+      expect(await adopt(signed)).toBe(true);
+      expect(await adopt(signed)).toBe(false);
+      expect(await adopt(fresh)).toBe(false);
       expect(existsSync(`${d}/a/home/.config/agent/onboarded`)).toBe(true);
       expect(existsSync(`${d}/b/home/.config`)).toBe(false);
       writeFileSync(`${d}/b/home/.claude.json`, '{"oauthAccount": {"emailAddress": "sara@example.com"}}');
-      expect(apply.signedIn(`${d}/b/home`)).toBe(true);
+      expect(await edge.promise(files.signedIn(`${d}/b/home`))).toBe(true);
     } finally {
       done();
     }
-  });
-});
-
-describe('DoctorHost', () => {
-  function host(os: string, kernel: string, isolation = 'sysbox'): Record<string, Check> {
-    const cfg = resolve(BASE, { cluster__isolation: isolation });
-    const c = new Checks();
-    const spies = [
-      spyOn(doctor.host, 'osRelease').mockReturnValue(os),
-      spyOn(doctor.host, 'release').mockReturnValue(kernel),
-      spyOn(doctor.host, 'memTotal').mockReturnValue(256 * 2 ** 30),
-    ];
-    try {
-      doctor.hostChecks(cfg, c);
-    } finally {
-      for (const s of spies) s.mockRestore();
-    }
-    return byId(c.items);
-  }
-  const ubuntu = 'PRETTY_NAME="Ubuntu 24.04 LTS"\nID=ubuntu\nVERSION_ID="24.04"\n';
-
-  test('Debian 13 with its 6.12 kernel is fine', () => {
-    const got = host('PRETTY_NAME="Debian GNU/Linux 13 (trixie)"\nID=debian\nVERSION_ID="13"\n', '6.12.0-1-amd64');
-    expect([got['os']?.ok, got['kernel']?.ok]).toEqual([true, true]);
-    expect(got['os']?.message).toBe('OS: Debian GNU/Linux 13 (trixie)');
-  });
-
-  test('kernel thresholds for Sysbox', () => {
-    expect(host(ubuntu, '5.15.0')['kernel']?.severity).toBe('warning');
-    expect(host(ubuntu, '5.10.0')['kernel']?.severity).toBe('error');
-    expect(host(ubuntu, '5.10.0', 'unconfined')['kernel']?.ok).toBe(true);
-  });
-
-  test("room on each filesystem holding Docker's, containerd's or agentlab's data: 80% warns, 95% fails", () => {
-    const GB = 1e9;
-    const fs: Record<string, { dev: number; used: number; avail: number }> = {
-      '/var/lib/docker': { dev: 1, used: 85 * GB, avail: 15 * GB },
-      '/var/lib/containerd': { dev: 1, used: 85 * GB, avail: 15 * GB },
-      '/srv/agentlab': { dev: 2, used: 96 * GB, avail: 4 * GB },
-    };
-    const c = new Checks();
-    const spies = [
-      spyOn(doctor.host, 'dockerRoot').mockReturnValue('/var/lib/docker'),
-      spyOn(doctor.host, 'filesystem').mockImplementation((path) => fs[path] ?? null),
-    ];
-    try {
-      doctor.room(resolve(), c);
-    } finally {
-      for (const s of spies) s.mockRestore();
-    }
-    expect(c.items.map((i) => [i.id, i.severity, i.message])).toEqual([
-      [
-        'room-/var/lib/docker',
-        'warning',
-        'disk room for /var/lib/docker, /var/lib/containerd: 85 GB used, 15 GB free (85%)',
-      ],
-      ['room-/srv/agentlab', 'error', 'disk room for /srv/agentlab: 96 GB used, 4.0 GB free (96%)'],
-    ]);
-    expect(c.items[1]?.fix).toStartWith('past 95% writes start failing: free space (sudo agentctl storage clean)');
-  });
-
-  test('a base package added after the install is named with its fix', () => {
-    const c = new Checks();
-    const spies = [
-      spyOn(preflight, 'problems').mockReturnValue([]),
-      spyOn(preflight, 'missingBase').mockReturnValue(['btrfs-progs']),
-    ];
-    try {
-      doctor.prerequisites(resolve(), c);
-    } finally {
-      for (const s of spies) s.mockRestore();
-    }
-    const got = byId(c.items)['host-base'];
-    expect([got?.ok, got?.message]).toEqual([false, 'host packages not installed: btrfs-progs']);
-    expect(got?.fix).toContain('sudo agentctl update');
-    expect(got?.fix).toContain('apt-get install -y btrfs-progs');
-  });
-
-  test('an old Sysbox drop-in is flagged', () => {
-    const [d, done] = tempDir();
-    const dropin = `${d}/agentlab.conf`;
-    writeFileSync(dropin, 'ExecStart=/usr/bin/sysbox-mgr --subid-range-size 262144\n');
-    const before = doctor.host.oldSysboxDropin;
-    doctor.host.oldSysboxDropin = dropin;
-    const c = new Checks();
-    const spies = [
-      spyOn(util, 'run').mockReturnValue([0, '{"sysbox-runc":{}}']),
-      spyOn(doctor.host, 'active').mockReturnValue(true),
-    ];
-    try {
-      doctor.sysbox(c);
-    } finally {
-      for (const s of spies) s.mockRestore();
-      doctor.host.oldSysboxDropin = before;
-      done();
-    }
-    const got = byId(c.items);
-    expect(got['sysbox']?.ok).toBe(true);
-    expect(got['sysbox-dropin']?.ok).toBe(false);
-    expect(got['sysbox-dropin']?.fix).toContain('agentctl install --only sysbox');
-  });
-
-  test('tasks hung dying or dumping core are flagged with their container', async () => {
-    const cid = 'a'.repeat(64);
-    const tasks: Record<string, [string, string, number, string][]> = {
-      '100': [
-        ['100', 'D', 0, 'wait_task_inactive'],
-        ['101', 'D', 0x4, 'do_exit'],
-      ], // the qemu of #31
-      '200': [['200', 'D', 0x4, 'do_exit']], // dying while it flushes, gone on the second look
-      '300': [['300', 'D', 0, 'io_schedule']], // an ordinary disk wait
-      '400': [['400', 'S', 0x4, 'do_wait']],
-    };
-    const [proc, done] = tempDir();
-    const c = new Checks();
-    const run = spyOn(util, 'run').mockReturnValue([0, `${cid} agent-demo\n`]);
-    try {
-      for (const [pid, threads] of Object.entries(tasks)) {
-        for (const [tid, state, flags, wchan] of threads) {
-          mkdirSync(`${proc}/${pid}/task/${tid}`, { recursive: true });
-          writeFileSync(
-            `${proc}/${pid}/task/${tid}/stat`,
-            `${tid} (qemu-system-x86) ${state} 1 1 1 0 -1 ${flags} 0 0\n`,
-          );
-          writeFileSync(`${proc}/${pid}/task/${tid}/wchan`, wchan);
-        }
-        writeFileSync(`${proc}/${pid}/cgroup`, `0::/system.slice/docker-${cid}.scope\n`);
-      }
-      const recover = (): Promise<void> => {
-        writeFileSync(`${proc}/200/task/200/stat`, '200 (qemu-system-x86) R 1 1 1 0 -1 4 0 0\n');
-        return Promise.resolve();
-      };
-      await doctor.stuck(c, proc, recover);
-    } finally {
-      run.mockRestore();
-      done();
-    }
-    expect(c.items.length).toBe(1);
-    const got = c.items[0];
-    expect([got?.id, got?.severity]).toEqual(['stuck-tasks', 'warning']);
-    expect(got?.message).toBe('stuck in the kernel, unkillable: pid 100 qemu-system-x86 (dumping core, agent-demo)');
-    expect(got?.fix).toContain('forced reset');
-  });
-
-  test('no stuck tasks, no check', async () => {
-    const [proc, done] = tempDir();
-    const c = new Checks();
-    try {
-      await doctor.stuck(c, proc, () => {
-        throw new Error('no second look without a first find');
-      });
-    } finally {
-      done();
-    }
-    expect(c.items).toEqual([]);
   });
 });

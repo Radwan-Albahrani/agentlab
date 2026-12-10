@@ -13,16 +13,13 @@ import {
   type Channel,
 } from '@agentlab/core/channels';
 import { PREFIX } from '@agentlab/platform/queue';
-import { createHash, randomBytes } from 'node:crypto';
-import { SafeFolder } from '@agentlab/platform/files/safe';
-import { basename, dirname, isAbsolute, relative } from 'node:path';
+import { createHash } from 'node:crypto';
+import { isAbsolute, relative } from 'node:path';
 import { person, type Cluster, type CompanionCfg } from '@/core/config.ts';
 import type { ClusterChannel } from '@agentlab/platform/cluster';
 import * as images from './images.ts';
-import * as pins from './pins.ts';
 import * as compose from './compose.ts';
 import * as release from './layout.ts';
-import { exists, isDir, readText, writeAtomic, type Plan } from '@/core/util.ts';
 import type { Doc } from '@/core/utils/yaml.ts';
 
 export { CHANNELS_UID };
@@ -176,9 +173,9 @@ export function aclFile(acl: [string, string][], password: (user: string) => str
 }
 
 // A WhatsApp channel's bridge: on that channel's own network with the service, nothing else reaches it.
-function gowa(cfg: Cluster, who: string, c: ClusterChannel): Doc {
+function gowa(cfg: Cluster, reads: compose.Reads, who: string, c: ClusterChannel): Doc {
   return {
-    image: pins.image(cfg, 'gowa'),
+    image: reads.images.gowa,
     restart: 'unless-stopped',
     user: `${compose.GOWA_UID}:${compose.GOWA_UID}`,
     entrypoint: ['/app/whatsapp'],
@@ -214,7 +211,7 @@ function gowa(cfg: Cluster, who: string, c: ClusterChannel): Doc {
 }
 
 // The person's channels stack: the service (as 10003, in the companions' group), its queue, and the bridges.
-export function stack(cfg: Cluster, who: string): Doc {
+export function stack(cfg: Cluster, reads: compose.Reads, who: string): Doc {
   const mine = channelsOf(cfg, who);
   const whatsapp = mine.filter((c) => c.app === 'whatsapp');
   // its companions call it `channels`; the hub, on every person's channels network, by the person's own name
@@ -255,7 +252,7 @@ export function stack(cfg: Cluster, who: string): Doc {
     stop_grace_period: '30s',
   };
   // each of its users reaches only its own keys (aclFile); a changed list of users starts it again to load them
-  const queue = compose.queue(cfg, queueName(who), CHANNELS_UID, COMPANION_GID, '770');
+  const queue = compose.queue(cfg, reads, queueName(who), CHANNELS_UID, COMPANION_GID, '770');
   const acl = createHash('sha256')
     .update(JSON.stringify(queueAcl(cfg, who)))
     .digest('hex')
@@ -269,7 +266,7 @@ export function stack(cfg: Cluster, who: string): Doc {
       labels: { 'agentlab.queue-acl': acl },
     },
   };
-  for (const c of whatsapp) services[`gowa-${c.id}`] = gowa(cfg, who, c);
+  for (const c of whatsapp) services[`gowa-${c.id}`] = gowa(cfg, reads, who, c);
   const stackNetworks: Doc = compose.external(networkOf(who));
   for (const c of whatsapp) stackNetworks[`wa-${c.id}`] = {};
   return { services, networks: stackNetworks };
@@ -302,101 +299,52 @@ export function companionShape(
   };
 }
 
-// --- the files apply makes ------------------------------------------------------------------------------------------
+// --- the files apply makes (channels.service.ts makes them) ---------------------------------------------------------
 
-function token(bytes: number): string {
-  return randomBytes(bytes).toString('hex');
-}
-
-// `path` below `data` made (root's folders above it as needed), its owner and mode set through its open handle: the
-// channels service and companions write in some of these folders, and a link swapped in is never followed.
-export function folder(data: string, path: string, uid: number, gid: number, mode: number): void {
+// `path` below `data`, as the path from `data`; throws when it is not below it.
+export function belowData(data: string, path: string): string {
   const rel = relative(data, path);
   if (!rel || rel.startsWith('..') || isAbsolute(rel)) throw new Error(`${path} is not below ${data}`);
-  const up = dirname(rel);
-  using parent = new SafeFolder(data, up === '.' ? '' : up, { create: true, uid: 0 });
-  parent.makeFolder(basename(rel), uid, gid, mode);
+  return rel;
 }
 
-function keyFile(path: string, gid: number): void {
-  const key = (readText(path) ?? '').trim() || token(32);
-  writeAtomic(path, `${key}\n`, 0o640, { uid: CHANNELS_UID, gid });
-}
-
-// A person's channel folders, keys and WhatsApp bridge keys; each made once, owned as the containers need.
-export async function files(cfg: Cluster, plan: Plan): Promise<void> {
-  for (const who of people(cfg)) {
-    const data = dataDir(cfg, who);
-    const keys = keysDir(cfg, who);
-    const mine = channelsOf(cfg, who);
-    const companions = companionsOf(cfg, who);
-    const want: [string, number, number, number][] = [
-      [data, CHANNELS_UID, CHANNELS_UID, 0o700],
-      [spoolDir(cfg, who), CHANNELS_UID, COMPANION_GID, 0o2770],
-      ...companions.map((c): [string, number, number, number] => [
-        `${spoolDir(cfg, who)}/${c}`,
-        COMPANION_GID,
-        COMPANION_GID,
-        0o2770,
+// A person's channel folders as [path, uid, gid, mode], owned as the containers need.
+export function wantedFolders(cfg: Cluster, who: string): [string, number, number, number][] {
+  const data = dataDir(cfg, who);
+  const keys = keysDir(cfg, who);
+  const mine = channelsOf(cfg, who);
+  return [
+    [data, CHANNELS_UID, CHANNELS_UID, 0o700],
+    [spoolDir(cfg, who), CHANNELS_UID, COMPANION_GID, 0o2770],
+    ...companionsOf(cfg, who).map((c): [string, number, number, number] => [
+      `${spoolDir(cfg, who)}/${c}`,
+      COMPANION_GID,
+      COMPANION_GID,
+      0o2770,
+    ]),
+    [`${data}/whatsapp`, 0, 0, 0o755],
+    ...mine
+      .filter((c) => c.app === 'whatsapp')
+      .map((c): [string, number, number, number] => [
+        sessionOf(cfg, who, c.id),
+        compose.GOWA_UID,
+        compose.GOWA_UID,
+        0o700,
       ]),
-      [`${data}/whatsapp`, 0, 0, 0o755],
-      ...mine
-        .filter((c) => c.app === 'whatsapp')
-        .map((c): [string, number, number, number] => [
-          sessionOf(cfg, who, c.id),
-          compose.GOWA_UID,
-          compose.GOWA_UID,
-          0o700,
-        ]),
-      // only the service lists these; a companion and a bridge get their one file bind-mounted
-      [keys, CHANNELS_UID, CHANNELS_UID, 0o700],
-      [`${keys}/companions`, CHANNELS_UID, CHANNELS_UID, 0o700],
-      [`${keys}/queue`, CHANNELS_UID, CHANNELS_UID, 0o700],
-      [aclDir(cfg, who), CHANNELS_UID, CHANNELS_UID, 0o700],
-      ...mine.map((c): [string, number, number, number] => [secretsOf(cfg, c.id), CHANNELS_UID, CHANNELS_UID, 0o700]),
-    ];
-    for (const [path, uid, gid, mode] of want) {
-      if (isDir(path)) continue;
-      await plan.do(`create ${path}`, null, () => {
-        folder(cfg.data, path, uid, gid, mode);
-      });
-    }
-    if (!exists(`${keys}/control.key`)) {
-      await plan.do(`create ${who}'s channels control key`, null, () => {
-        keyFile(`${keys}/control.key`, 0);
-      });
-    }
-    for (const c of companions) {
-      if (exists(companionKey(cfg, who, c))) continue;
-      await plan.do(`create ${c}'s key for ${who}'s channels`, null, () => {
-        keyFile(companionKey(cfg, who, c), COMPANION_GID);
-      });
-    }
-    // the queue's users: the service's password readable by it alone, each companion's by its group (mounted into it)
-    const users: [string, number][] = [
-      [SERVICE_QUEUE_USER, CHANNELS_UID],
-      ...companions.map((c): [string, number] => [companionQueueUser(c), COMPANION_GID]),
-    ];
-    for (const [user, gid] of users) {
-      if (exists(queueKey(cfg, who, user))) continue;
-      await plan.do(`create ${user}'s password on ${who}'s channels queue`, null, () => {
-        keyFile(queueKey(cfg, who, user), gid);
-      });
-    }
-    const acl = `${aclDir(cfg, who)}/users.acl`;
-    const password = (user: string): string => (readText(queueKey(cfg, who, user)) ?? '').trim();
-    if (readText(acl) !== aclFile(queueAcl(cfg, who), password)) {
-      await plan.do(`write ${who}'s channels queue users`, null, () => {
-        writeAtomic(acl, aclFile(queueAcl(cfg, who), password), 0o600, { uid: CHANNELS_UID, gid: CHANNELS_UID });
-      });
-    }
-    for (const c of mine.filter((x) => x.app === 'whatsapp')) {
-      const env = `${secretsOf(cfg, c.id)}/whatsapp-gowa.env`;
-      if (exists(env)) continue;
-      const text = `APP_BASIC_AUTH=channels:${token(16)}\nWHATSAPP_WEBHOOK_SECRET=${token(32)}\n`;
-      await plan.do(`create ${c.id}'s WhatsApp bridge keys`, null, () => {
-        writeAtomic(env, text, 0o640, { uid: CHANNELS_UID, gid: compose.GOWA_UID });
-      });
-    }
-  }
+    // only the service lists these; a companion and a bridge get their one file bind-mounted
+    [keys, CHANNELS_UID, CHANNELS_UID, 0o700],
+    [`${keys}/companions`, CHANNELS_UID, CHANNELS_UID, 0o700],
+    [`${keys}/queue`, CHANNELS_UID, CHANNELS_UID, 0o700],
+    [aclDir(cfg, who), CHANNELS_UID, CHANNELS_UID, 0o700],
+    ...mine.map((c): [string, number, number, number] => [secretsOf(cfg, c.id), CHANNELS_UID, CHANNELS_UID, 0o700]),
+  ];
+}
+
+// The queue's users with the group that reads each one's password: the service's by it alone, each companion's by its
+// group (mounted into it).
+export function queueUsers(cfg: Cluster, who: string): [string, number][] {
+  return [
+    [SERVICE_QUEUE_USER, CHANNELS_UID],
+    ...companionsOf(cfg, who).map((c): [string, number] => [companionQueueUser(c), COMPANION_GID]),
+  ];
 }

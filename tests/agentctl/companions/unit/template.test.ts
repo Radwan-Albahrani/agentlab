@@ -16,14 +16,14 @@ import {
 import { dirname, join, relative } from 'node:path';
 import { runtime } from '@agentlab/core/runtime';
 import { replaceFile } from '@agentlab/platform/files/safe';
-import * as apply from '#agentctl/src/features/apply/command.ts';
 import type { Cluster } from '#agentctl/src/core/config.ts';
-import * as deploy from '#agentctl/src/features/stacks/utils/deploy.ts';
-import * as render from '#agentctl/src/features/stacks/utils/render.ts';
+import { deploy, render } from '#agentctl/src/features/stacks/index.ts';
 import * as template from '#agentctl/src/features/companions/utils/template.ts';
 import * as util from '#agentctl/src/core/util.ts';
 import { OUT, Plan } from '#agentctl/src/core/util.ts';
+import { applying } from '#tests/agentctl/support/apply.ts';
 import { companion, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
+import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
 
 const ME = ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false'];
 const SAVED = { ...template.host };
@@ -605,7 +605,7 @@ describe('AskAgent', () => {
 });
 
 describe('Seed', () => {
-  test('a seeded checkout gets what the template update gets', () => {
+  test('a seeded checkout gets what the template update gets', async () => {
     const [tmp, done] = tempDir();
     try {
       const cfg = resolve(undefined, { cluster__data: tmp });
@@ -614,8 +614,7 @@ describe('Seed', () => {
       sara.path = `${tmp}/agents/sara`;
       const co = `${sara.path}/workspace/companions/helper`;
       mkdirSync(sara.path, { recursive: true }); // disks.ensure made it
-      spyOn(util, 'run').mockReturnValue([0, '']);
-      apply.seedCompanion(cfg, companion('helper'));
+      await applying(utilWith({ run: fakeRun(() => undefined) })).seedCompanion(cfg, companion('helper'));
       expect(existsSync(`${co}/package.json`)).toBe(true);
       expect(existsSync(`${co}/node_modules`)).toBe(false);
       expect(existsSync(`${co}/.git`)).toBe(false); // git init ran through run, mocked here
@@ -624,7 +623,7 @@ describe('Seed', () => {
     }
   });
 
-  test("never written through a link the agent put in the checkout's way", () => {
+  test("never written through a link the agent put in the checkout's way", async () => {
     const [tmp, done] = tempDir();
     try {
       const cfg = resolve(undefined, { cluster__data: tmp });
@@ -634,12 +633,18 @@ describe('Seed', () => {
       mkdirSync(`${sara.path}/workspace`, { recursive: true });
       mkdirSync(`${tmp}/outside`);
       symlinkSync(`${tmp}/outside`, `${sara.path}/workspace/companions`);
-      const run = spyOn(util, 'run').mockReturnValue([0, '']);
-      expect(() => {
-        apply.seedCompanion(cfg, companion('helper'));
-      }).toThrow(`${sara.path}/workspace/companions is a symlink`);
+      const calls: string[][] = [];
+      const seeding = applying(utilWith({ run: fakeRun(() => undefined, calls) })).seedCompanion(
+        cfg,
+        companion('helper'),
+      );
+      const failed = await seeding.then(
+        () => null,
+        (error: unknown) => error,
+      );
+      expect((failed as Error).message).toContain(`${sara.path}/workspace/companions is a symlink`);
       expect(readdirSync(`${tmp}/outside`)).toEqual([]);
-      expect(run).not.toHaveBeenCalled(); // no git, no chown -R
+      expect(calls).toEqual([]); // no git, no chown -R
     } finally {
       done();
     }

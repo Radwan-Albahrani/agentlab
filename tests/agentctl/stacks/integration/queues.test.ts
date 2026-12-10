@@ -8,7 +8,7 @@ import { SERVICE_QUEUE_USER } from '@agentlab/core/channels';
 import * as backup from '#agentctl/src/features/backups/utils/backup.ts';
 import * as channels from '#agentctl/src/features/stacks/utils/channels.ts';
 import * as config from '#agentctl/src/core/config.ts';
-import * as queues from '#agentctl/src/features/stacks/utils/queues.ts';
+import { queues } from '#agentctl/src/features/stacks/index.ts';
 import { BASE, raw, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 const socket = process.env['AGENTLAB_TEST_QUEUE'];

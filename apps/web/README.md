@@ -2,7 +2,7 @@
 
 The hub's React app (React, StyleX, Base UI on [Liquid Glass UI](https://github.com/Radwan-Albahrani/liquid-glass-ui),
 built with Bun and Vite), a member of the one workspace. The backend that serves it is [`apps/backend`](../backend/docs/hub.md);
-a release (`apps/agentctl/src/features/stacks/utils/release.ts`) builds this app into `apps/backend/static` and the hub serves it. Its tests live in `tests/web` (unit and e2e) and
+a release (`apps/agentctl/src/features/stacks/release.service.ts`) builds this app into `apps/backend/static` and the hub serves it. Its tests live in `tests/web` (unit and e2e) and
 `tests/ui` (the design system's).
 
 ## Develop and test

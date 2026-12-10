@@ -1,13 +1,14 @@
 // Ported from cli/tests/test_cli.py's Cloudflare class: `cloudflare setup` against a fake account, token probes and the
 // people policy.
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { Effect } from 'effect';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import * as cloudflare from '#agentctl/src/features/network/utils/cloudflare.ts';
 import * as config from '#agentctl/src/core/config.ts';
-import * as doctor from '#agentctl/src/features/doctor/command.ts';
 import { Checks } from '#agentctl/src/features/stacks/utils/health.ts';
 import * as tomledit from '#agentctl/src/core/utils/tomledit.ts';
 import { Failed, OUT, Plan } from '#agentctl/src/core/util.ts';
+import { doctorWith } from '#tests/agentctl/support/doctor.ts';
 import { FakeCloudflare } from '#tests/agentctl/support/fake-cloudflare.ts';
 import { PUBLIC, quiet, tempDir } from '#tests/agentctl/support/helpers.ts';
 
@@ -177,13 +178,14 @@ describe('Cloudflare', () => {
     fake.token = 'bad';
     expect(await probe()).toBeNull();
     const cfg = config.load(configPath);
+    const { network } = doctorWith();
     let checks = new Checks();
-    await doctor.cloudflareToken(cfg, checks);
+    await Effect.runPromise(network.cloudflareToken(cfg, checks));
     expect(checks.items.map((c) => [c.id, c.ok])).toEqual([['cloudflare-token', false]]);
     fake.token = 'user';
     fake.denied = new Set(['/identity_providers']);
     checks = new Checks();
-    await doctor.cloudflareToken(cfg, checks);
+    await Effect.runPromise(network.cloudflareToken(cfg, checks));
     const failed = checks.items.filter((c) => !c.ok);
     expect(failed).toHaveLength(1);
     expect(failed[0]?.message).toContain('Access: Identity Providers → Read');

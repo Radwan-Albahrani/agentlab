@@ -2,10 +2,10 @@
 // folders apply makes, and that a writable volume counts as container-writable for the host agent.
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import { mkdirSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
-import * as apply from '#agentctl/src/features/apply/command.ts';
+import { apply } from '#tests/agentctl/support/apply.ts';
 import * as config from '#agentctl/src/core/config.ts';
 import * as hostagent from '#agentctl/src/features/host-agent/utils/hostagent.ts';
-import * as render from '#agentctl/src/features/stacks/utils/render.ts';
+import { render } from '#agentctl/src/features/stacks/index.ts';
 import { OUT, Plan } from '#agentctl/src/core/util.ts';
 import * as wslhost from '#agentctl/src/features/safeguards/utils/wslhost.ts';
 import { BASE, problems, quiet, raw, tempDir } from '#tests/agentctl/support/helpers.ts';
@@ -220,7 +220,7 @@ describe('Volumes: rendering and apply', () => {
     const warned = OUT.warnings.join('\n');
     expect(warned).toContain("volume skills: ~/tools/skills in sara's home is not a plain folder");
     expect(warned).toContain("volume other: ~/afile/x in sara's home is not a plain folder");
-    expect(apply.mountPoint(`${data}/agents/sara/home`, 'tools')).toBe('a link or a file is in its path');
-    expect(apply.mountPoint(`${data}/agents/sara/home`, 'missing/deeper')).toBe('missing');
+    expect(await apply.mountPoint(`${data}/agents/sara/home`, 'tools')).toBe('a link or a file is in its path');
+    expect(await apply.mountPoint(`${data}/agents/sara/home`, 'missing/deeper')).toBe('missing');
   });
 });

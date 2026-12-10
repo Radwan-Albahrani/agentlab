@@ -1,18 +1,21 @@
 // Code deploys in place: each service's key in a release, the restarts a new release needs, and what a failed one leaves.
-import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { Effect } from 'effect';
 import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import * as deploy from '#agentctl/src/features/stacks/utils/deploy.ts';
 import { parseStatus } from '#agentctl/src/features/updates/utils/agentreload.ts';
-import * as reload from '#agentctl/src/features/updates/utils/reload.ts';
-import * as util from '#agentctl/src/core/util.ts';
-import { Failed, Plan, REPO } from '#agentctl/src/core/util.ts';
+import { units } from '#agentctl/src/features/updates/utils/reload.ts';
+import { Failed, OUT, Plan, REPO, Util, type UtilApi } from '#agentctl/src/core/util.ts';
+import { edge } from '#agentctl/src/core/utils/edge.ts';
 import { importedFiles } from '@agentlab/platform/imports';
 import { BASE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
+import { fakeRun } from '#tests/agentctl/support/layers.ts';
+import { stacksOver, updatesWith } from '#tests/agentctl/support/updates.ts';
 
 let dir = '';
 let done: () => void = () => undefined;
 let now = 1000;
+const deployed = new Set<string>(); // the stacks this run recreated
 
 const ENTRY = 'apps/backend/src/entry';
 
@@ -48,63 +51,73 @@ function switchTo(name: string): void {
   symlinkSync(name, join(dir, 'current'));
 }
 
+interface Calls {
+  restarted: string[][];
+  systemctl: string[][];
+}
+
 // The host as reload reads it: running containers per stack service, their health, and the restarts asked of Docker.
 function docker(
   opts: { unhealthy?: string[]; down?: string[]; unmounted?: string[]; running?: string[]; stopped?: boolean } = {},
-): {
-  restarted: string[][];
-  systemctl: string[][];
-} {
-  const calls = { restarted: [] as string[][], systemctl: [] as string[][] };
+) {
+  const calls: Calls = { restarted: [], systemctl: [] };
   const state = JSON.stringify({ Running: true, Restarting: false, StartedAt: 't', Health: { Status: 'healthy' } });
-  spyOn(deploy, 'containers').mockImplementation((_cfg, stack, service) =>
-    opts.down?.includes(`${stack}/${service}`) ? [] : [`c-${stack}-${service ?? ''}`],
-  );
-  spyOn(util, 'run').mockImplementation((cmd) => {
-    if (cmd[1] === 'exec' && cmd.includes('status')) {
-      // an agent's supervisor: its programs run for 10 s, but those on demand that are not in `running`
-      const names = cmd.slice(cmd.indexOf('status') + 1);
-      const lines = names.map((n) =>
-        n === 'code-mode' && !opts.running?.includes(n)
-          ? `${n} STOPPED Dec 08 05:14 PM`
-          : `${n} RUNNING pid 9, uptime 0:00:10`,
-      );
-      return [0, lines.join('\n')];
-    }
-    if (cmd[0] === 'systemctl') {
-      calls.systemctl.push(cmd);
-      return [opts.stopped && cmd[1] === 'is-active' ? 3 : 0, ''];
-    }
-    if (cmd[1] === 'exec') return [0, ''];
-    if (cmd[1] !== 'inspect') return [0, ''];
-    if (cmd[3]?.includes('.Mounts'))
-      return [0, opts.unmounted?.some((u) => cmd.at(-1)?.includes(u)) ? '/home ' : '/home /opt/agentlab/releases '];
-    const bad = opts.unhealthy?.some((u) => cmd.at(-1)?.includes(u));
-    return [0, bad ? state.replace('healthy', 'unhealthy') : state];
+  const util: Partial<UtilApi> = {
+    run: fakeRun((cmd) => {
+      if (cmd[1] === 'exec' && cmd.includes('status')) {
+        // an agent's supervisor: its programs run for 10 s, but those on demand that are not in `running`
+        const names = cmd.slice(cmd.indexOf('status') + 1);
+        const lines = names.map((n) =>
+          n === 'code-mode' && !opts.running?.includes(n)
+            ? `${n} STOPPED Dec 08 05:14 PM`
+            : `${n} RUNNING pid 9, uptime 0:00:10`,
+        );
+        return [0, lines.join('\n')];
+      }
+      if (cmd[0] === 'systemctl') {
+        calls.systemctl.push(cmd);
+        return [opts.stopped && cmd[1] === 'is-active' ? 3 : 0, ''];
+      }
+      if (cmd[1] === 'exec') return [0, ''];
+      if (cmd[1] !== 'inspect') return [0, ''];
+      if (cmd[3]?.includes('.Mounts'))
+        return [0, opts.unmounted?.some((u) => cmd.at(-1)?.includes(u)) ? '/home ' : '/home /opt/agentlab/releases '];
+      const bad = opts.unhealthy?.some((u) => cmd.at(-1)?.includes(u));
+      return [0, bad ? state.replace('healthy', 'unhealthy') : state];
+    }),
+    runAsync: (cmd) => {
+      calls.restarted.push(cmd.slice(2));
+      return Effect.succeed([0, '']);
+    },
+    now: Effect.sync(() => now),
+    sleep: (s) =>
+      Effect.sync(() => {
+        now += s;
+      }),
+  };
+  const deploy = {
+    containers: (_cfg: unknown, stack: string, service?: string) =>
+      Effect.succeed(opts.down?.includes(`${stack}/${service}`) ? [] : [`c-${stack}-${service ?? ''}`]),
+    deployedThisRun: (stack: string) => Effect.succeed(deployed.has(stack)),
+  };
+  const parts = updatesWith({
+    util,
+    releases: dir,
+    layout: stacksOver({ ...Util.make(), ...util }).layout,
+    deploy,
   });
-  spyOn(util, 'runAsync').mockImplementation((cmd) => {
-    calls.restarted.push(cmd.slice(2));
-    return Promise.resolve([0, '']);
-  });
-  return calls;
+  return { calls, ...parts };
 }
-
-const sleep = (s: number): Promise<void> => {
-  now += s;
-  return Promise.resolve();
-};
 
 beforeEach(() => {
   quiet();
   [dir, done] = tempDir();
   now = 1000;
-  spyOn(util.clock, 'now').mockImplementation(() => now);
-  deploy.DEPLOYED.clear();
+  deployed.clear();
 });
 
 afterEach(() => {
-  mock.restore();
-  deploy.DEPLOYED.clear();
+  deployed.clear();
   done();
 });
 
@@ -114,39 +127,41 @@ function cfg(): ReturnType<typeof resolve> {
 }
 
 describe('the key of a unit', () => {
-  test('it moves with the files the unit runs and the lock, and with nothing else', () => {
+  test('it moves with the files the unit runs and the lock, and with nothing else', async () => {
     release('a');
     release('b', { [`${ENTRY}/hub.ts`]: `import '@agentlab/log';\nhub(2);` });
     release('c', { 'apps/backend/src/docket/store.ts': 'store(2);' });
     release('d', { 'bun.lock': 'lock 2' });
     release('e', { 'apps/backend/src/docket/unread.ts': 'unread();' });
     release('f', { 'apps/backend/drizzle/docket/0001_init/migration.sql': 'create table t (id int);' });
-    const key = (name: string, id: string, reads: string[] = []): string =>
-      reload.codeKey(join(dir, name), { id, entry: `${ENTRY}/${id}.ts`, reads });
-    expect(key('b', 'hub')).not.toBe(key('a', 'hub'));
-    expect(key('b', 'gate')).toBe(key('a', 'gate'));
-    expect(key('c', 'docket')).not.toBe(key('a', 'docket'));
-    expect(key('c', 'hub')).toBe(key('a', 'hub'));
-    for (const id of ['gate', 'hub']) expect(key('d', id)).not.toBe(key('a', id));
+    const { codekey } = docker();
+    const key = (name: string, id: string, reads: string[] = []): Promise<string> =>
+      edge.promise(codekey.codeKey(join(dir, name), { id, entry: `${ENTRY}/${id}.ts`, reads }));
+    expect(await key('b', 'hub')).not.toBe(await key('a', 'hub'));
+    expect(await key('b', 'gate')).toBe(await key('a', 'gate'));
+    expect(await key('c', 'docket')).not.toBe(await key('a', 'docket'));
+    expect(await key('c', 'hub')).toBe(await key('a', 'hub'));
+    for (const id of ['gate', 'hub']) expect(await key('d', id)).not.toBe(await key('a', id));
     // a file no entry imports is no change, a folder an entry reads is
-    expect(key('e', 'docket')).toBe(key('a', 'docket'));
+    expect(await key('e', 'docket')).toBe(await key('a', 'docket'));
     const migrations = ['apps/backend/drizzle/docket'];
-    expect(key('f', 'docket', migrations)).not.toBe(key('a', 'docket', migrations));
-    expect(key('f', 'docket')).toBe(key('a', 'docket'));
+    expect(await key('f', 'docket', migrations)).not.toBe(await key('a', 'docket', migrations));
+    expect(await key('f', 'docket')).toBe(await key('a', 'docket'));
   });
 
-  test('the host units move with every file the host entry reaches, the worker and the program it starts included', () => {
+  test('the host units move with every file the host entry reaches, the worker and the program it starts included', async () => {
     release('a');
     release('b', {
       'apps/backend/src/features/jobs/worker.ts': `new Worker(new URL('../deps/upgrade.ts', import.meta.url));//`,
     });
     release('c', { 'apps/backend/src/features/deps/upgrade.ts': 'upgrade(2);' });
     release('d', { [`${ENTRY}/hub.ts`]: `import '@agentlab/log';\nhub(2);` });
-    const key = (name: string): string =>
-      reload.codeKey(join(dir, name), { id: 'host', entry: `${ENTRY}/host.ts`, reads: [] });
-    expect(key('b')).not.toBe(key('a'));
-    expect(key('c')).not.toBe(key('a'));
-    expect(key('d')).toBe(key('a'));
+    const { codekey } = docker();
+    const key = (name: string): Promise<string> =>
+      edge.promise(codekey.codeKey(join(dir, name), { id: 'host', entry: `${ENTRY}/host.ts`, reads: [] }));
+    expect(await key('b')).not.toBe(await key('a'));
+    expect(await key('c')).not.toBe(await key('a'));
+    expect(await key('d')).toBe(await key('a'));
   });
 
   test("the host entry's real files include the worker and the upgrade the watcher runs", () => {
@@ -156,48 +171,49 @@ describe('the key of a unit', () => {
   });
 
   test("the services are the gate, the hub, Docket and each person's channels service", () => {
-    expect(reload.units(cfg()).map((u) => u.id)).toEqual(['gate', 'hub', 'docket']);
+    expect(units(cfg()).map((u) => u.id)).toEqual(['gate', 'hub', 'docket']);
     const c = resolve(`${BASE}\n[[companions]]\nname = "leafy"\nagent = "sara"\n`);
-    expect(reload.units(c).map((u) => u.id)).toEqual(['gate', 'hub', 'docket', 'channels-sara-example-com']);
+    expect(units(c).map((u) => u.id)).toEqual(['gate', 'hub', 'docket', 'channels-sara-example-com']);
   });
 });
 
 describe('reload', () => {
+  // the plan runs its commands through the fake host too: never the real systemd
+  const go = (host: ReturnType<typeof docker>, c: ReturnType<typeof cfg>, dry = false) =>
+    edge.promise(host.reload.reload(c, new Plan(dry, host.util), dir));
+
   test('a new release restarts only the services its change reaches, side by side', async () => {
     release('a');
     switchTo('a');
     const first = docker();
     const c = cfg();
-    expect((await reload.reload(c, new Plan(false), sleep, dir)).restarted).toEqual(['docket', 'gate', 'hub']);
-    expect(first.restarted.length).toBe(3);
-    mock.restore();
+    expect((await go(first, c)).restarted).toEqual(['docket', 'gate', 'hub']);
+    expect(first.calls.restarted.length).toBe(3);
     now = 1000;
-    spyOn(util.clock, 'now').mockImplementation(() => now);
     release('b', { [`${ENTRY}/hub.ts`]: `import '@agentlab/log';\nhub(2);` });
     switchTo('b');
-    const calls = docker();
-    const out = await reload.reload(c, new Plan(false), sleep, dir);
+    const host = docker();
+    const out = await go(host, c);
     expect(out.restarted).toEqual(['hub']);
-    expect(calls.restarted).toEqual([['c-agentlab-core-hub']]);
+    expect(host.calls.restarted).toEqual([['c-agentlab-core-hub']]);
     expect(out.containers).toEqual(['c-agentlab-core-hub']);
-    expect(reload.recorded(c)['hub']?.release).toBe('b');
-    expect(reload.recorded(c)['gate']?.release).toBe('a');
+    const recorded = await edge.promise(host.reload.recorded(c));
+    expect(recorded['hub']?.release).toBe('b');
+    expect(recorded['gate']?.release).toBe('a');
   });
 
   test('a change to the watcher worker, or to the program it starts, restarts the host units; no other change does', async () => {
-    const restarts = (calls: { systemctl: string[][] }): string[] =>
+    const restarts = (calls: Calls): string[] =>
       calls.systemctl.filter((c) => c[1] === 'restart').map((c) => c.at(-1) ?? '');
     const worker = 'apps/backend/src/features/jobs/worker.ts';
     const upgrade = 'apps/backend/src/features/deps/upgrade.ts';
     const c = cfg();
     const step = async (name: string, edits: Record<string, string>): Promise<string[]> => {
-      mock.restore();
-      spyOn(util.clock, 'now').mockImplementation(() => now);
       release(name, edits);
       switchTo(name);
-      const calls = docker();
-      await reload.reload(c, new Plan(false), sleep, dir);
-      return restarts(calls);
+      const host = docker();
+      await go(host, c);
+      return restarts(host.calls);
     };
     const units = ['agentlab-watch.service', 'agentlab-throttle.service'];
     expect(await step('a', {})).toEqual(units); // none recorded yet: the units may run an older release
@@ -207,110 +223,98 @@ describe('reload', () => {
       units,
     );
     expect(await step('e', { [upgrade]: 'upgrade(2);' })).toEqual(units);
-    expect(reload.recorded(c)['host']?.release).toBe('e');
+    const recorded = await edge.promise(docker().reload.recorded(c));
+    expect(recorded['host']?.release).toBe('e');
   });
 
   test('a host unit that is not running is not started by a reload', async () => {
     release('a');
     switchTo('a');
-    const calls = docker({ stopped: true });
-    await reload.reload(cfg(), new Plan(false), sleep, dir);
-    expect(calls.systemctl.filter((c) => c[1] === 'restart')).toEqual([]);
+    const host = docker({ stopped: true });
+    await go(host, cfg());
+    expect(host.calls.systemctl.filter((c) => c[1] === 'restart')).toEqual([]);
   });
 
   test('a release nothing of which a service runs changes restarts nothing', async () => {
     release('a');
     switchTo('a');
-    docker();
     const c = cfg();
-    await reload.reload(c, new Plan(false), sleep, dir);
-    mock.restore();
-    spyOn(util.clock, 'now').mockImplementation(() => now);
+    await go(docker(), c);
     release('b', { 'README.md': 'docs' });
     switchTo('b');
-    const calls = docker();
-    expect((await reload.reload(c, new Plan(false), sleep, dir)).restarted).toEqual([]);
-    expect(calls.restarted).toEqual([]);
+    const host = docker();
+    expect((await go(host, c)).restarted).toEqual([]);
+    expect(host.calls.restarted).toEqual([]);
   });
 
   test('a service whose container this run recreated started on the current release: it is recorded, not restarted', async () => {
     release('a');
     switchTo('a');
-    const calls = docker();
-    deploy.DEPLOYED.add('agentlab-core');
-    const c = cfg();
-    const out = await reload.reload(c, new Plan(false), sleep, dir);
+    const host = docker();
+    deployed.add('agentlab-core');
+    const out = await go(host, cfg());
     expect(out.recorded.sort()).toEqual(['gate', 'hub']);
     expect(out.restarted).toEqual(['docket']);
-    expect(calls.restarted).toEqual([['c-agentlab-docket-docket']]);
+    expect(host.calls.restarted).toEqual([['c-agentlab-docket-docket']]);
   });
 
   test('a stopped service stays stopped and unrecorded', async () => {
     release('a');
     switchTo('a');
-    const calls = docker({ down: ['agentlab-docket/docket'] });
+    const host = docker({ down: ['agentlab-docket/docket'] });
     const c = cfg();
-    expect((await reload.reload(c, new Plan(false), sleep, dir)).restarted).toEqual(['gate', 'hub']);
-    expect(calls.restarted.flat()).not.toContain('c-agentlab-docket-docket');
-    expect(reload.recorded(c)['docket']).toBeUndefined();
+    expect((await go(host, c)).restarted).toEqual(['gate', 'hub']);
+    expect(host.calls.restarted.flat()).not.toContain('c-agentlab-docket-docket');
+    expect((await edge.promise(host.reload.recorded(c)))['docket']).toBeUndefined();
   });
 
   test('a service that does not come up healthy fails the reload after the others finished, and is restarted again next time', async () => {
     release('a');
     switchTo('a');
-    docker();
     const c = cfg();
-    await reload.reload(c, new Plan(false), sleep, dir);
-    mock.restore();
-    spyOn(util.clock, 'now').mockImplementation(() => now);
+    await go(docker(), c);
     release('b', { 'packages/log/src/index.ts': 'log(2);' });
     switchTo('b');
-    const calls = docker({ unhealthy: ['hub'] });
-    const error = await reload.reload(c, new Plan(false), sleep, dir).catch((e: unknown) => e);
+    const host = docker({ unhealthy: ['hub'] });
+    const error = await go(host, c).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(Failed);
     expect((error as Error).message).toContain('hub was unhealthy after 90 s');
-    expect(calls.restarted.length).toBe(2); // the gate went too, and stayed up
-    expect(reload.recorded(c)['gate']?.release).toBe('b');
-    expect(reload.recorded(c)['hub']).toBeUndefined();
+    expect(host.calls.restarted.length).toBe(2); // the gate went too, and stayed up
+    const recorded = await edge.promise(host.reload.recorded(c));
+    expect(recorded['gate']?.release).toBe('b');
+    expect(recorded['hub']).toBeUndefined();
     // the release before is back: the hub, whose start is unknown, is restarted onto it; the gate is too, by its key
-    mock.restore();
-    spyOn(util.clock, 'now').mockImplementation(() => now);
     switchTo('a');
     const back = docker();
-    expect((await reload.reload(c, new Plan(false), sleep, dir)).restarted).toEqual(['gate', 'hub']);
-    expect(back.restarted.length).toBe(2);
+    expect((await go(back, c)).restarted).toEqual(['gate', 'hub']);
+    expect(back.calls.restarted.length).toBe(2);
   });
 
   test('a release built before mounts has nothing to restart in place', async () => {
     release('old', {}, null);
     switchTo('old');
-    const calls = docker();
-    const out = await reload.reload(cfg(), new Plan(false), sleep, dir);
-    expect(out).toEqual({ host: [], restarted: [], recorded: [], containers: [] });
-    expect(calls.restarted).toEqual([]);
+    const host = docker();
+    expect(await go(host, cfg())).toEqual({ host: [], restarted: [], recorded: [], containers: [] });
+    expect(host.calls.restarted).toEqual([]);
   });
 
   test('a dry run says what would restart and restarts nothing', async () => {
     release('a');
     switchTo('a');
-    const calls = docker();
-    await reload.reload(cfg(), new Plan(true), sleep, dir);
-    expect(calls.restarted).toEqual([]);
-    expect(util.OUT.changes.map((c) => c.change)).toContain('restart hub onto release a');
+    const host = docker();
+    await go(host, cfg(), true);
+    expect(host.calls.restarted).toEqual([]);
+    expect(OUT.changes.map((c) => c.change)).toContain('restart hub onto release a');
   });
 
   test('the releases some service still runs are listed for the launcher to keep', async () => {
     release('a');
     switchTo('a');
-    docker();
     const c = cfg();
-    await reload.reload(c, new Plan(false), sleep, dir);
-    mock.restore();
-    spyOn(util.clock, 'now').mockImplementation(() => now);
+    await go(docker(), c);
     release('b', { [`${ENTRY}/hub.ts`]: `import '@agentlab/log';\nhub(2);` });
     switchTo('b');
-    docker();
-    await reload.reload(c, new Plan(false), sleep, dir);
+    await go(docker(), c);
     expect(readFileSync(join(dir, '.inuse'), 'utf8')).toBe('a\nb\n');
   });
 });
@@ -331,19 +335,19 @@ function agentRelease(name: string, edits: Record<string, string> = {}): void {
 }
 
 describe('the agents', () => {
-  const programs = (calls: { restarted: string[][] }, agent: string): string[] =>
+  const programs = (calls: Calls, agent: string): string[] =>
     calls.restarted
       .filter((r) => r[0] === `c-agentlab-agent-${agent}-agent`)
       .flatMap((r) => r.slice(r.indexOf('restart') + 1));
 
+  const go = (host: ReturnType<typeof docker>, c: ReturnType<typeof cfg>) =>
+    edge.promise(host.reload.reload(c, new Plan(false, host.util), dir));
+
   async function first(c: ReturnType<typeof cfg>): Promise<void> {
     agentRelease('a');
     switchTo('a');
-    docker();
-    await reload.reload(c, new Plan(false), sleep, dir);
-    mock.restore();
+    await go(docker(), c);
     now = 1000;
-    spyOn(util.clock, 'now').mockImplementation(() => now);
   }
 
   test('a new release restarts only the supervisor programs whose files changed, in every agent, side by side', async () => {
@@ -351,14 +355,15 @@ describe('the agents', () => {
     await first(c);
     agentRelease('b', { 'bin/agent-worker': 'worker 2' });
     switchTo('b');
-    const calls = docker();
-    const out = await reload.reload(c, new Plan(false), sleep, dir);
+    const host = docker();
+    const out = await go(host, c);
     expect(out.restarted).toEqual(['agent-omar', 'agent-sara']);
-    expect(programs(calls, 'sara')).toEqual(['agent-worker']);
-    expect(programs(calls, 'omar')).toEqual(['agent-worker']);
-    expect(calls.restarted.some((r) => r.includes('c-agentlab-core-hub'))).toBe(false);
-    expect(reload.recorded(c)['agent-sara/agent-worker']?.release).toBe('b');
-    expect(reload.recorded(c)['agent-sara/accounts']?.release).toBe('a');
+    expect(programs(host.calls, 'sara')).toEqual(['agent-worker']);
+    expect(programs(host.calls, 'omar')).toEqual(['agent-worker']);
+    expect(host.calls.restarted.some((r) => r.includes('c-agentlab-core-hub'))).toBe(false);
+    const recorded = await edge.promise(host.reload.recorded(c));
+    expect(recorded['agent-sara/agent-worker']?.release).toBe('b');
+    expect(recorded['agent-sara/accounts']?.release).toBe('a');
   });
 
   test('the Accounts app restarts when its files, or a package it uses, change; code mode only while it runs', async () => {
@@ -366,18 +371,16 @@ describe('the agents', () => {
     await first(c);
     agentRelease('b', { [`${ENTRY}/accounts.ts`]: 'accounts(2);' });
     switchTo('b');
-    const calls = docker();
-    await reload.reload(c, new Plan(false), sleep, dir);
-    expect(programs(calls, 'sara')).toEqual(['accounts']); // code-mode is stopped: it starts from the release when asked
-    mock.restore();
-    spyOn(util.clock, 'now').mockImplementation(() => now);
+    const host = docker();
+    await go(host, c);
+    expect(programs(host.calls, 'sara')).toEqual(['accounts']); // code-mode is stopped: it starts from the release when asked
     agentRelease('c', { [`${ENTRY}/accounts.ts`]: 'accounts(3);' });
     switchTo('c');
     const running = docker({ running: ['code-mode'] });
-    await reload.reload(c, new Plan(false), sleep, dir);
-    expect(programs(running, 'sara')).toEqual(['accounts', 'code-mode']);
+    await go(running, c);
+    expect(programs(running.calls, 'sara')).toEqual(['accounts', 'code-mode']);
     // one restart each, asked together: a restart of several stops and starts them one after another
-    const asked = running.restarted.filter((r) => r[0] === 'c-agentlab-agent-sara-agent');
+    const asked = running.calls.restarted.filter((r) => r[0] === 'c-agentlab-agent-sara-agent');
     expect(asked.map((r) => r.slice(r.indexOf('restart')))).toEqual([
       ['restart', 'accounts'],
       ['restart', 'code-mode'],
@@ -389,32 +392,32 @@ describe('the agents', () => {
     await first(c);
     agentRelease('b', { 'bin/agent-worker': 'worker 2' });
     switchTo('b');
-    const calls = docker({ unmounted: ['agent-omar'] });
-    const out = await reload.reload(c, new Plan(false), sleep, dir);
+    const host = docker({ unmounted: ['agent-omar'] });
+    const out = await go(host, c);
     expect(out.restarted).toEqual(['agent-sara']);
-    expect(programs(calls, 'omar')).toEqual([]);
+    expect(programs(host.calls, 'omar')).toEqual([]);
   });
 
   test('a release before the agents mount (layout 2) restarts services only', async () => {
     const c = cfg();
     release('a');
     switchTo('a');
-    const calls = docker();
-    const out = await reload.reload(c, new Plan(false), sleep, dir);
+    const host = docker();
+    const out = await go(host, c);
     expect(out.restarted).toEqual(['docket', 'gate', 'hub']);
-    expect(calls.restarted.some((r) => r.includes('supervisorctl'))).toBe(false);
+    expect(host.calls.restarted.some((r) => r.includes('supervisorctl'))).toBe(false);
   });
 
   test('an agent recreated this run started on the release: recorded, not restarted', async () => {
     const c = cfg();
     agentRelease('a');
     switchTo('a');
-    const calls = docker();
-    deploy.DEPLOYED.add('agentlab-agent-sara');
-    const out = await reload.reload(c, new Plan(false), sleep, dir);
+    const host = docker();
+    deployed.add('agentlab-agent-sara');
+    const out = await go(host, c);
     expect(out.recorded).toEqual(['agent-sara']);
-    expect(programs(calls, 'sara')).toEqual([]);
-    expect(programs(calls, 'omar').length).toBeGreaterThan(0); // never recorded: its programs restart once
+    expect(programs(host.calls, 'sara')).toEqual([]);
+    expect(programs(host.calls, 'omar').length).toBeGreaterThan(0); // never recorded: its programs restart once
   });
 });
 

@@ -1,7 +1,7 @@
 // `agentctl channel` changes as they land in state/channels.json, and the stacks each one applies.
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { writeFileSync } from 'node:fs';
-import * as apply from '#agentctl/src/features/apply/command.ts';
+import * as apply from '#agentctl/src/features/apply/index.ts';
 import * as channelops from '#agentctl/src/features/channels/command.ts';
 import * as config from '#agentctl/src/core/config.ts';
 import * as util from '#agentctl/src/core/util.ts';

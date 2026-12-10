@@ -1,16 +1,8 @@
 // The agent commands a release carries (<release>/bin, one bundle each): the previous release's bundle for each command
 // whose inputs did not change, built for the rest. A command's inputs are the files its entry reaches through its
-// imports, every manifest, the lock and the Bun that bundles it.
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { workspaceMembers } from '@agentlab/platform/workspace';
-import { hashTree } from '@/core/treehash.ts';
-import { importedFiles } from '@agentlab/platform/imports';
-import { Failed, loadObject, readText, run } from '@/core/util.ts';
-import { BIN, COMMANDS_KEY, COMMAND_ENTRIES as ENTRIES } from './layout.ts';
-
-const BUILDER = 'scripts/build-agent-tools.ts';
-const WORKSPACE_FILES = ['package.json', 'bun.lock', 'bunfig.toml'];
+// imports, every manifest, the lock and the Bun that bundles it. Building them is commands.service.ts.
+export const BUILDER = 'scripts/build-agent-tools.ts';
+export const WORKSPACE_FILES = ['package.json', 'bun.lock', 'bunfig.toml'];
 
 export interface Built {
   count: number;
@@ -18,60 +10,12 @@ export interface Built {
   reused: number;
 }
 
-// The commands of a release: one per entry file of the agent tools.
-export function commandNames(release: string): string[] {
-  const folder = join(release, ENTRIES);
-  if (!existsSync(folder)) return [];
-  return readdirSync(folder)
-    .filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts'))
-    .map((f) => f.slice(0, -3))
-    .toSorted();
+// Whether an entry file's name is a command's (a test beside it is not).
+export function isCommandFile(file: string): boolean {
+  return file.endsWith('.ts') && !file.endsWith('.test.ts');
 }
 
-// What each command is bundled from, hashed.
-export function commandKeys(release: string): Record<string, string> {
-  const manifests = workspaceMembers(release).map((m) => `${m.dir}/package.json`);
-  const bun = readText(join(release, '.bun-version'))?.trim() ?? '';
-  const out: Record<string, string> = {};
-  for (const name of commandNames(release)) {
-    const files = importedFiles(release, [`${ENTRIES}/${name}.ts`]);
-    out[name] = hashTree(release, [...WORKSPACE_FILES, ...manifests, ...files], ['command', name, bun]);
-  }
-  return out;
-}
-
-function kept(previous: string | null): Record<string, string> {
-  if (!previous) return {};
-  const got = loadObject(join(previous, COMMANDS_KEY));
+// The keys a release recorded for its bundles, without what is not a key.
+export function recordedKeys(got: Record<string, unknown>): Record<string, string> {
   return Object.fromEntries(Object.entries(got).filter((e): e is [string, string] => typeof e[1] === 'string'));
-}
-
-// The commands into `<release>/bin`: each bundle by the Bun the release runs, with the shebang the agent image's own Bun
-// has; a command whose key is the previous release's takes that release's bundle (and its source map) as it is.
-export function build(release: string, previous: string | null, bun: string): Built {
-  const out = join(release, BIN);
-  const keys = commandKeys(release);
-  const before = kept(previous);
-  rmSync(out, { recursive: true, force: true });
-  mkdirSync(out, { recursive: true });
-  const todo: string[] = [];
-  let reused = 0;
-  for (const [name, key] of Object.entries(keys)) {
-    const old = previous ? join(previous, BIN) : '';
-    if (before[name] === key && existsSync(join(old, name))) {
-      cpSync(join(old, name), join(out, name));
-      if (existsSync(join(old, `${name}.map`))) cpSync(join(old, `${name}.map`), join(out, `${name}.map`));
-      reused++;
-    } else {
-      todo.push(name);
-    }
-  }
-  if (todo.length) run([bun, BUILDER, out, ...todo], { cwd: release });
-  const names = Object.keys(keys);
-  const missing = names.filter((name) => !existsSync(join(out, name)));
-  if (!names.length || missing.length) {
-    throw new Failed(`the agent commands' build left ${missing.join(', ') || 'nothing'} out of ${out}`);
-  }
-  writeFileSync(join(release, COMMANDS_KEY), `${JSON.stringify(keys)}\n`);
-  return { count: names.length, built: todo.length, reused };
 }

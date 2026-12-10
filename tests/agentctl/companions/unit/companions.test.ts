@@ -1,12 +1,24 @@
 // Ported from cli/tests/test_cli.py: AgentCompanions, AgentNative, Revive and StatusOfCompanions.
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
-import * as apply from '#agentctl/src/features/apply/command.ts';
+import * as apply from '#agentctl/src/features/apply/index.ts';
 import * as companions from '#agentctl/src/features/companions/command.ts';
 import * as config from '#agentctl/src/core/config.ts';
-import * as deploy from '#agentctl/src/features/stacks/utils/deploy.ts';
+import { Effect } from 'effect';
+import {
+  deploy,
+  images,
+  StacksBuilderService,
+  StacksCoolifyService,
+  StacksDeployService,
+  StacksImagesService,
+  StacksPinsService,
+  type StacksDeploy,
+} from '#agentctl/src/features/stacks/index.ts';
+import { Steps } from '#agentctl/src/core/steps.ts';
+import { Treehash } from '#agentctl/src/core/treehash.ts';
+import { edge } from '#agentctl/src/core/utils/edge.ts';
 import * as disks from '#agentctl/src/features/storage/utils/disks.ts';
-import * as images from '#agentctl/src/features/stacks/utils/images.ts';
 import * as lock from '#agentctl/src/core/lock.ts';
 import { main } from '#agentctl/src/main.ts';
 import * as privileges from '#agentctl/src/features/privileges/command.ts';
@@ -16,6 +28,7 @@ import * as util from '#agentctl/src/core/util.ts';
 import { FAILED, Needs, NEEDS, Plan } from '#agentctl/src/core/util.ts';
 import * as wslhost from '#agentctl/src/features/safeguards/utils/wslhost.ts';
 import { BASE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
+import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
 
 let tmp: string;
 let done: () => void;
@@ -223,57 +236,58 @@ describe('Revive', () => {
     expect(deploy.containers(resolve(), 'agentlab-core', 'edge')).toEqual([]);
   });
 
+  // the deploy service over a util whose `run` answers by `answer`, and a clock that doesn't wait
+  function deployWith(answer: (cmd: string[]) => [number, string] | undefined): StacksDeploy {
+    const fake = utilWith({ run: fakeRun((cmd) => answer(cmd)), sleep: () => Effect.void });
+    const pinning = StacksPinsService.make(fake);
+    return StacksDeployService.make(
+      fake,
+      StacksCoolifyService.make(fake),
+      StacksImagesService.make(fake, Steps.make(false), Treehash.make(), pinning, StacksBuilderService.make(fake)),
+    );
+  }
+
   test('stopped services start again and one-off containers stay down', async () => {
     const cfg = resolve();
     const states: Record<string, [string, string]> = { hub1: ['hub-x', 'unless-stopped'], job1: ['setup-x', 'no'] };
-    spyOn(deploy, 'containers').mockImplementation((_cfg, stack, _service, allStates) => {
-      if (stack !== 'agentlab-core') return [];
-      return allStates ? ['edge1', 'hub1', 'job1'] : ['edge1'];
-    });
-    spyOn(util, 'run').mockImplementation((cmd) => {
+    const service = deployWith((cmd) => {
+      if (cmd[1] === 'ps') {
+        if (!cmd.includes('label=com.docker.compose.project=agentlab-core')) return [0, ''];
+        return [0, cmd.includes('-a') ? 'edge1\nhub1\njob1' : 'edge1'];
+      }
       const [name, policy] = states[cmd.at(-1) ?? ''] ?? ['', ''];
       return [0, `/${name} ${policy}`];
     });
-    const plan = new Plan(true);
-    const did: [string, string[] | null | undefined][] = [];
-    spyOn(plan, 'do').mockImplementation((what, cmd) => {
-      did.push([what, cmd]);
-      return Promise.resolve(undefined);
-    });
-    await deploy.revive(cfg, plan);
-    expect(did).toEqual([['start hub-x (it was stopped)', ['docker', 'start', 'hub1']]]);
+    util.OUT.changes.length = 0;
+    await edge.promise(service.revive(cfg, new Plan(true)));
+    expect(util.OUT.changes.map((c) => [c.change, c.command])).toEqual([
+      ['start hub-x (it was stopped)', ['docker', 'start', 'hub1']],
+    ]);
   });
 
   test('a container replaced mid-look is read again and its replacement connected', async () => {
     const cfg = resolve();
-    const listed = [['old-hub'], ['new-hub']]; // Coolify was still recreating the hub on the first listing
-    spyOn(deploy, 'containers').mockImplementation((_cfg, _stack, service) =>
-      service === 'hub' ? (listed.shift() ?? []) : [],
-    );
-    spyOn(util, 'run').mockImplementation((cmd) =>
-      cmd.at(-1) === 'old-hub' ? [1, 'Error: no such object: old-hub'] : [0, '{}'],
-    );
-    const plan = new Plan(true);
-    const did: [string, string[] | null | undefined][] = [];
-    spyOn(plan, 'do').mockImplementation((what, cmd) => {
-      did.push([what, cmd]);
-      return Promise.resolve(undefined);
+    const listed = ['old-hub', 'new-hub']; // Coolify was still recreating the hub on the first listing
+    const service = deployWith((cmd) => {
+      if (cmd[1] === 'ps')
+        return [0, cmd.includes('label=com.docker.compose.service=hub') ? (listed.shift() ?? '') : ''];
+      return cmd.at(-1) === 'old-hub' ? [1, 'Error: no such object: old-hub'] : [0, '{}'];
     });
-    await deploy.connect(cfg, plan);
-    const hub = did.filter(([what]) => what.startsWith('connect hub')).map(([, cmd]) => cmd ?? []);
+    util.OUT.changes.length = 0;
+    await edge.promise(service.connect(cfg, new Plan(true)));
+    const hub = util.OUT.changes.filter((c) => c.change.startsWith('connect hub')).map((c) => c.command ?? []);
     expect(hub.length).toBeGreaterThan(0);
     expect(hub.every((cmd) => cmd.at(-1) === 'new-hub')).toBe(true); // never the one that went
   });
 
   test('a stack deployed in this run is left to its deploy', async () => {
     deploy.DEPLOYED.add('agentlab-core');
-    spyOn(deploy, 'containers').mockImplementation(() => {
+    const service = deployWith(() => {
       throw new Error('looked at a stack being deployed');
     });
-    const plan = new Plan(true);
-    const doing = spyOn(plan, 'do');
-    await deploy.revive(resolve(), plan, new Set(['agentlab-core']));
-    expect(doing).not.toHaveBeenCalled();
+    util.OUT.changes.length = 0;
+    await edge.promise(service.revive(resolve(), new Plan(true), new Set(['agentlab-core'])));
+    expect(util.OUT.changes).toEqual([]);
   });
 });
 

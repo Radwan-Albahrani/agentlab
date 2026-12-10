@@ -3,15 +3,44 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
-import * as agentreload from '#agentctl/src/features/updates/utils/agentreload.ts';
-import * as commands from '#agentctl/src/features/stacks/utils/commands.ts';
-import * as layout from '#agentctl/src/features/stacks/utils/layout.ts';
-import * as release from '#agentctl/src/features/stacks/utils/release.ts';
-import { Failed } from '#agentctl/src/core/util.ts';
+import type { Program } from '#agentctl/src/features/updates/utils/agentreload.ts';
+import { Treehash } from '#agentctl/src/core/treehash.ts';
+import { Failed, Util } from '#agentctl/src/core/util.ts';
+import { edge } from '#agentctl/src/core/utils/edge.ts';
+import {
+  release as layout,
+  StacksCommandsService,
+  StacksLayoutService,
+  StacksReleaseService,
+} from '#agentctl/src/features/stacks/index.ts';
 import { tempDir } from '#tests/agentctl/support/helpers.ts';
+import { updatesWith } from '#tests/agentctl/support/updates.ts';
 
 let dir = '';
 let done: () => void = () => undefined;
+
+const live = Util.make();
+const treehash = Treehash.make();
+const commandsService = StacksCommandsService.make(live, treehash);
+const releaseService = StacksReleaseService.make(live, treehash, commandsService);
+const commands = {
+  commandNames: (root: string) => edge.sync(commandsService.commandNames(root)),
+  commandKeys: (root: string) => edge.sync(commandsService.commandKeys(root)),
+  build: (root: string, previous: string | null, bun: string) => edge.sync(commandsService.build(root, previous, bun)),
+};
+const release = {
+  webKey: (root: string) => edge.sync(releaseService.webKey(root)),
+  precompress: (dist: string): void => {
+    edge.sync(releaseService.precompress(dist));
+  },
+  finish: (root: string, previous: string | null, bun?: string) =>
+    edge.sync(releaseService.finish(root, previous, bun)),
+};
+
+const reloading = updatesWith({ layout: StacksLayoutService.make(live) }).agentreload;
+const agentreload = {
+  programKey: (dir: string, program: Program): string => edge.sync(reloading.programKey(dir, program)),
+};
 
 const TOOLS = 'apps/backend/src/agent-tools';
 const BUILDER = 'scripts/build-agent-tools.ts';

@@ -1,11 +1,22 @@
-// Shared helpers: output (--json for agents), running commands, dry runs, atomic writes; nothing prompts.
+// What every command shares: output (--json for agents), running commands, dry runs, atomic writes; nothing prompts.
+// `Util` is the service (every method an Effect); the plain functions below it are what the code that is not on Effect
+// yet calls.
 import { readJsonLoose, writeFileAtomic } from '@agentlab/platform/files';
 import { asRecord, pyDumps } from '@agentlab/platform/utils/json';
-import { runProgram } from '@agentlab/platform/utils/process';
-import { chmodSync, chownSync, mkdirSync, readFileSync, statSync } from 'node:fs';
+import { runProgramEffect } from '@agentlab/platform/utils/process';
+import { Context, Effect, Layer } from 'effect';
+import { chmodSync, chownSync, mkdirSync, readFileSync, statSync, type Stats } from 'node:fs';
 import { dirname, resolve } from 'node:path';
+import { FAILED, Failed, Needs, NEEDS, OK, TimeoutExpired } from './errors.ts';
+import { edge } from './utils/edge.ts';
+import { fixed, g, stamp } from './utils/format.ts';
 
 export { gb, sizeBytes } from '@agentlab/platform/cluster';
+export { errorText } from '@agentlab/platform/utils/text';
+export { Failed, FAILED, Needs, NEEDS, OK, TimeoutExpired };
+export { fixed, g, stamp };
+export { readJsonLoose as loadJson, readText } from '@agentlab/platform/files';
+export { isRecord as isObject, pyStr as str } from '@agentlab/platform/utils/json';
 
 export type Json = Record<string, unknown>; // a parsed JSON object of no fixed shape
 
@@ -17,27 +28,15 @@ export const AGENT_UID = 1000; // the agent user inside the image; host files it
 export const MAIN = resolve(import.meta.dir, '..', 'main.ts');
 // The launcher people and units run (a sh script): it picks the Bun and the release, so a re-run goes through it.
 export const LAUNCHER = resolve(CHECKOUT, 'cli', 'agentctl');
+export const LOCK = '/run/agentlab-agentctl.lock'; // held by the agentctl change running now
+// The env var a holder hands its child commands (a rollback's reload and apply): the pid that holds the lock, so a
+// child further down than its direct child still runs under it.
+export const LOCK_HOLDER_ENV = 'AGENTLAB_LOCK_HOLDER';
 
 // This very agentctl as a command line, on this Bun and this release: for jobs that must not change code under them.
 export function self(): string[] {
   return [process.execPath, MAIN];
 }
-export const OK = 0;
-export const FAILED = 1;
-export const NEEDS = 2;
-
-// A command or check failed in a way the user must fix; printed without a stack trace.
-export class Failed extends Error {
-  code: number = FAILED;
-  result: Json = {}; // the --json result to report with the error
-}
-
-// Stopped before doing anything: re-run with --yes, or do the manual step in the message first.
-export class Needs extends Failed {
-  override code = NEEDS;
-}
-
-export class TimeoutExpired extends Error {}
 
 export interface Change {
   change: string;
@@ -67,24 +66,6 @@ export class Output {
 
 export const OUT = new Output();
 
-export function say(...parts: unknown[]): void {
-  const text = parts.map((p) => (typeof p === 'string' ? p : String(p))).join(' ');
-  if (OUT.json) OUT.messages.push(text.trim());
-  else if (OUT.quiet) OUT.log.push(text);
-  else OUT.pause(() => process.stdout.write(`${text}\n`));
-}
-
-export function warn(msg: string): void {
-  OUT.warned++;
-  if (OUT.json) {
-    OUT.warnings.push(msg);
-    return;
-  }
-  if (OUT.quiet) OUT.log.push(`! ${msg}`);
-  if (OUT.warnLine) OUT.warnLine(msg);
-  else OUT.pause(() => process.stderr.write(`! ${msg}\n`));
-}
-
 export interface RunOptions {
   check?: boolean;
   capture?: boolean;
@@ -94,68 +75,286 @@ export interface RunOptions {
   cwd?: string;
 }
 
-// (exit code, output); throws Failed on non-zero when check is set; a missing program is exit 127.
-export function run(cmd: string[], opts: RunOptions = {}): [number, string] {
-  const check = opts.check ?? true;
-  const capture = opts.capture ?? true;
-  let p: ReturnType<typeof Bun.spawnSync>;
-  try {
-    p = Bun.spawnSync(cmd, {
-      stdin: opts.input === undefined ? (capture ? 'ignore' : 'inherit') : Buffer.from(opts.input),
-      stdout: capture ? 'pipe' : 'inherit',
-      stderr: capture ? 'pipe' : 'inherit',
-      timeout: (opts.timeout ?? 600) * 1000,
-      ...(opts.env ? { env: opts.env } : {}),
-      ...(opts.cwd ? { cwd: opts.cwd } : {}),
-    });
-  } catch {
-    if (check) throw new Failed(`${cmd[0]} is not installed (needed for: ${cmd.join(' ')})`);
-    return [127, `${cmd[0]}: not installed`];
-  }
-  if (p.exitedDueToTimeout) throw new TimeoutExpired(`${cmd.join(' ')} timed out`);
-  const out = capture ? `${p.stdout?.toString() ?? ''}${p.stderr?.toString() ?? ''}`.trim() : '';
-  const code = p.success ? 0 : p.exitCode || 1; // killed by a signal: no exit code of its own
-  if (check && code) throw new Failed(`${cmd.join(' ')} failed (${code}): ${out.slice(-3000)}`);
-  return [code, out];
+export interface AsyncRunOptions extends Pick<RunOptions, 'check' | 'timeout' | 'env' | 'input'> {
+  onLine?: (line: string) => void;
 }
 
-// run, without blocking the process: for long commands that run side by side (image builds). Output is captured, and
-// each line goes to `onLine` while the command runs.
-export async function runAsync(
-  cmd: string[],
-  opts: Pick<RunOptions, 'check' | 'timeout' | 'env' | 'input'> & { onLine?: (line: string) => void } = {},
-): Promise<[number, string]> {
-  const check = opts.check ?? true;
-  const got = await runProgram(cmd, {
-    timeoutMs: (opts.timeout ?? 600) * 1000,
-    ...(opts.env ? { env: opts.env } : {}),
-    ...(opts.input === undefined ? {} : { stdin: opts.input }),
-    ...(opts.onLine ? { onLine: opts.onLine, onStderrLine: opts.onLine } : {}),
-  });
-  if (got.timedOut) throw new TimeoutExpired(`${cmd.join(' ')} timed out`);
-  if (got.missing) {
-    if (check) throw new Failed(`${cmd[0]} is not installed (needed for: ${cmd.join(' ')})`);
-    return [127, `${cmd[0]}: not installed`];
-  }
-  if (check && got.code) throw new Failed(`${cmd.join(' ')} failed (${got.code}): ${got.out.slice(-3000)}`);
-  return [got.code, got.out];
+export interface Owner {
+  uid: number;
+  gid: number;
 }
 
 // Seconds-based time, injectable in tests through spyOn.
 export const clock = {
   now: (): number => Date.now() / 1000,
   monotonic: (): number => performance.now() / 1000,
-  sleep: (seconds: number): Promise<void> => Bun.sleep(seconds * 1000),
+  sleep: (seconds: number): Promise<void> => Effect.runPromise(Effect.sleep(seconds * 1000)),
 };
 
 export type Sleep = (seconds: number) => Promise<void>;
 
+export interface UtilApi {
+  // a line of output: to the terminal, or collected (--json) or logged (quiet)
+  say(...parts: unknown[]): Effect.Effect<void>;
+  warn(msg: string): Effect.Effect<void>;
+  // (exit code, output); fails when the command does and check is set; a missing program is exit 127
+  run(cmd: string[], opts?: RunOptions): Effect.Effect<[number, string], Failed | TimeoutExpired>;
+  // run, without blocking the process: for long commands that run side by side (image builds); each output line goes to
+  // `onLine` while the command runs
+  runAsync(cmd: string[], opts?: AsyncRunOptions): Effect.Effect<[number, string], Failed | TimeoutExpired>;
+  which(program: string): Effect.Effect<string | null>;
+  // text to path whole (a temporary file beside it, renamed over it), so readers never see half a file; the temporary
+  // file gets its mode and owner before it holds anything
+  writeAtomic(path: string, text: string, mode?: number, owner?: Owner): Effect.Effect<void>;
+  // agentctl's files keep text past ASCII as it is (Python's ensure_ascii off)
+  writeJson(path: string, data: unknown, indent?: number, mode?: number): Effect.Effect<void>;
+  // true when the file was (re)written
+  writeIfChanged(path: string, text: string, mode?: number): Effect.Effect<boolean>;
+  // an edit of a file someone set up (cluster.toml: 0640 root:agentlab): written only when it changes, keeping its mode
+  // and owner
+  editKeeping(path: string, text: string): Effect.Effect<boolean>;
+  differs(path: string, text: string): Effect.Effect<boolean>;
+  chown(path: string, uid: number, gid?: number): Effect.Effect<void>;
+  // a JSON object from a file, {} when missing, unreadable or not an object
+  loadObject(path: string): Effect.Effect<Json>;
+  loadJson(path: string): Effect.Effect<unknown>;
+  readText(path: string): Effect.Effect<string | undefined>;
+  exists(path: string): Effect.Effect<boolean>;
+  isDir(path: string): Effect.Effect<boolean>;
+  isFile(path: string): Effect.Effect<boolean>;
+  fileSize(path: string): Effect.Effect<number>;
+  // whether a folder is a mount point (its device differs from its parent's, or it is the root)
+  isMount(path: string): Effect.Effect<boolean>;
+  isRoot: Effect.Effect<boolean>;
+  needRoot(what: string): Effect.Effect<void, Failed>;
+  // the pid the holder wrote into the lock file; 0 when there is none
+  lockPid(path?: string): Effect.Effect<number>;
+  // 'pid N (agentctl …), for 3h' from what the holder wrote into the lock file, or ''
+  lockHolder(path?: string): Effect.Effect<string>;
+  now: Effect.Effect<number>; // seconds
+  monotonic: Effect.Effect<number>; // seconds
+  sleep(seconds: number): Effect.Effect<void>;
+}
+
+const outputLine = (text: string): void => {
+  if (OUT.json) OUT.messages.push(text.trim());
+  else if (OUT.quiet) OUT.log.push(text);
+  else OUT.pause(() => process.stdout.write(`${text}\n`));
+};
+
+const warnLine = (msg: string): void => {
+  OUT.warned++;
+  if (OUT.json) {
+    OUT.warnings.push(msg);
+    return;
+  }
+  if (OUT.quiet) OUT.log.push(`! ${msg}`);
+  if (OUT.warnLine) OUT.warnLine(msg);
+  else OUT.pause(() => process.stderr.write(`! ${msg}\n`));
+};
+
+const stat = (path: string): Stats | undefined => {
+  try {
+    return statSync(path);
+  } catch {
+    return undefined;
+  }
+};
+
+export class Util extends Context.Service<Util, UtilApi>()('agentlab/Util') {
+  static make(): UtilApi {
+    // the command, run to its end here (blocking: agentctl is one step at a time); a missing program is exit 127
+    const spawned = (cmd: string[], opts: RunOptions): Effect.Effect<[number, string], Failed | TimeoutExpired> =>
+      Effect.suspend(() => {
+        const check = opts.check ?? true;
+        const capture = opts.capture ?? true;
+        return Effect.try({
+          try: () =>
+            Bun.spawnSync(cmd, {
+              stdin: opts.input === undefined ? (capture ? 'ignore' : 'inherit') : Buffer.from(opts.input),
+              stdout: capture ? 'pipe' : 'inherit',
+              stderr: capture ? 'pipe' : 'inherit',
+              timeout: (opts.timeout ?? 600) * 1000,
+              ...(opts.env ? { env: opts.env } : {}),
+              ...(opts.cwd ? { cwd: opts.cwd } : {}),
+            }),
+          catch: () => undefined,
+        }).pipe(
+          Effect.catch(() =>
+            check
+              ? Effect.fail(new Failed(`${cmd[0]} is not installed (needed for: ${cmd.join(' ')})`))
+              : Effect.succeed(undefined),
+          ),
+          Effect.flatMap((p): Effect.Effect<[number, string], Failed | TimeoutExpired> => {
+            if (p === undefined) return Effect.succeed([127, `${cmd[0]}: not installed`]);
+            if (p.exitedDueToTimeout) return Effect.fail(new TimeoutExpired(`${cmd.join(' ')} timed out`));
+            const out = capture ? `${p.stdout?.toString() ?? ''}${p.stderr?.toString() ?? ''}`.trim() : '';
+            const code = p.success ? 0 : p.exitCode || 1; // killed by a signal: no exit code of its own
+            if (check && code) return Effect.fail(new Failed(`${cmd.join(' ')} failed (${code}): ${out.slice(-3000)}`));
+            return Effect.succeed([code, out]);
+          }),
+        );
+      });
+
+    const runAsync = (cmd: string[], opts: AsyncRunOptions): Effect.Effect<[number, string], Failed | TimeoutExpired> =>
+      Effect.gen(function* running() {
+        const check = opts.check ?? true;
+        const got = yield* runProgramEffect(cmd, {
+          timeoutMs: (opts.timeout ?? 600) * 1000,
+          ...(opts.env ? { env: opts.env } : {}),
+          ...(opts.input === undefined ? {} : { stdin: opts.input }),
+          ...(opts.onLine ? { onLine: opts.onLine, onStderrLine: opts.onLine } : {}),
+        });
+        if (got.timedOut) return yield* new TimeoutExpired(`${cmd.join(' ')} timed out`);
+        if (got.missing) {
+          if (check) return yield* new Failed(`${cmd[0]} is not installed (needed for: ${cmd.join(' ')})`);
+          return [127, `${cmd[0]}: not installed`] as [number, string];
+        }
+        if (check && got.code)
+          return yield* new Failed(`${cmd.join(' ')} failed (${got.code}): ${got.out.slice(-3000)}`);
+        return [got.code, got.out] as [number, string];
+      });
+
+    const differs = (path: string, text: string): Effect.Effect<boolean> =>
+      Effect.sync(() => {
+        try {
+          return readFileSync(path, 'utf8') !== text;
+        } catch {
+          return true;
+        }
+      });
+
+    const writeAtomic = (path: string, text: string, mode = 0o644, owner?: Owner): Effect.Effect<void> =>
+      Effect.sync(() => {
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileAtomic(path, text, owner ? { mode, owner } : { mode });
+        if ((statSync(path).mode & 0o7777) !== mode) chmodSync(path, mode); // the umask aside
+      });
+
+    const writeIfChanged = (path: string, text: string, mode = 0o644): Effect.Effect<boolean> =>
+      Effect.gen(function* writing() {
+        if (!(yield* differs(path, text))) return false;
+        yield* writeAtomic(path, text, mode);
+        return true;
+      });
+
+    const isRoot = Effect.sync(() => process.geteuid?.() === 0);
+
+    return {
+      say: (...parts) =>
+        Effect.sync(() => {
+          outputLine(parts.map((p) => (typeof p === 'string' ? p : String(p))).join(' '));
+        }),
+      warn: (msg) =>
+        Effect.sync(() => {
+          warnLine(msg);
+        }),
+      run: (cmd, opts = {}) => spawned(cmd, opts),
+      runAsync: (cmd, opts = {}) => runAsync(cmd, opts),
+      which: (program) => Effect.sync(() => Bun.which(program)),
+      writeAtomic,
+      writeJson: (path, data, indent, mode = 0o644) =>
+        writeAtomic(path, pyDumps(data, indent === undefined ? { ascii: false } : { indent, ascii: false }), mode),
+      writeIfChanged,
+      editKeeping: (path, text) =>
+        Effect.gen(function* editing() {
+          if (!(yield* differs(path, text))) return false;
+          const st = statSync(path, { throwIfNoEntry: false });
+          if (!st) return yield* writeIfChanged(path, text);
+          yield* writeAtomic(path, text, st.mode & 0o7777, { uid: st.uid, gid: st.gid });
+          return true;
+        }),
+      differs,
+      chown: (path, uid, gid = uid) =>
+        Effect.sync(() => {
+          chownSync(path, uid, gid);
+        }),
+      loadObject: (path) => Effect.sync(() => asRecord(readJsonLoose(path))),
+      loadJson: (path) => Effect.sync(() => readJsonLoose(path)),
+      readText: (path) =>
+        Effect.sync(() => {
+          try {
+            return readFileSync(path, 'utf8');
+          } catch {
+            return undefined;
+          }
+        }),
+      exists: (path) => Effect.sync(() => stat(path) !== undefined),
+      isDir: (path) => Effect.sync(() => stat(path)?.isDirectory() === true),
+      isFile: (path) => Effect.sync(() => stat(path)?.isFile() === true),
+      fileSize: (path) => Effect.sync(() => stat(path)?.size ?? 0),
+      isMount: (path) =>
+        Effect.sync(() => {
+          const here = stat(path);
+          const up = stat(resolve(path, '..'));
+          return here?.isDirectory() === true && up !== undefined && (here.dev !== up.dev || here.ino === up.ino);
+        }),
+      isRoot,
+      needRoot: (what) =>
+        Effect.flatMap(isRoot, (root) =>
+          root ? Effect.void : Effect.fail(new Failed(`${what} needs root: run it with sudo`)),
+        ),
+      lockPid: (path = LOCK) =>
+        Effect.sync(() => {
+          try {
+            return Number.parseInt(readFileSync(path, 'utf8').trim().split(' ')[0] ?? '', 10) || 0;
+          } catch {
+            return 0;
+          }
+        }),
+      lockHolder: (path = LOCK) =>
+        Effect.sync(() => {
+          let text: string;
+          let age: number;
+          try {
+            text = readFileSync(path, 'utf8').trim();
+            age = clock.now() - statSync(path).mtimeMs / 1000;
+          } catch {
+            return '';
+          }
+          if (!text) return '';
+          const at = text.indexOf(' ');
+          const [pid, cmd] = at < 0 ? [text, ''] : [text.slice(0, at), text.slice(at + 1)];
+          return `pid ${pid} (agentctl ${cmd}), for ${(age / 3600).toFixed(1)} h`;
+        }),
+      now: Effect.sync(() => clock.now()),
+      monotonic: Effect.sync(() => clock.monotonic()),
+      sleep: (seconds) => Effect.promise(() => clock.sleep(seconds)),
+    };
+  }
+
+  static layer: Layer.Layer<Util> = Layer.sync(Util, () => Util.make());
+}
+
+const util = Util.make();
+
 // Runs changes for real, or on a dry run only prints them. Reads always run: a dry run must see the real state.
 export class Plan {
   readonly dry: boolean;
+  private readonly util: UtilApi; // what `change` says and runs commands with
 
-  constructor(dry: boolean) {
+  constructor(dry: boolean, using: UtilApi = util) {
     this.dry = dry;
+    this.util = using;
+  }
+
+  // The change as an Effect: recorded, said, and run (a command, or `effect`) unless this is a dry run.
+  change<A = void, E = never, R = never>(
+    what: string,
+    cmd?: string[] | null,
+    effect?: Effect.Effect<A, E, R>,
+  ): Effect.Effect<A | string | undefined, E | Failed | TimeoutExpired, R> {
+    const { dry, util: u } = this;
+    return Effect.gen(function* changing() {
+      OUT.changes.push({ change: what, command: cmd ?? null, done: !dry });
+      if (dry) {
+        yield* u.say(`  would ${what}${cmd ? `: ${cmd.join(' ')}` : ''}`);
+        return undefined;
+      }
+      yield* u.say(`  ${what}`);
+      if (cmd) return (yield* u.run(cmd))[1];
+      return effect ? yield* effect : undefined;
+    });
   }
 
   async do<T = unknown>(
@@ -174,165 +373,38 @@ export class Plan {
   }
 }
 
-export interface Owner {
-  uid: number;
-  gid: number;
-}
-
-// text to path whole (a temporary file beside it, renamed over it), so readers never see half a file; the temporary
-// file gets its mode and owner before it holds anything.
-export function writeAtomic(path: string, text: string, mode = 0o644, owner?: Owner): void {
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileAtomic(path, text, owner ? { mode, owner } : { mode });
-  if ((statSync(path).mode & 0o7777) !== mode) chmodSync(path, mode); // the umask aside
-}
-
-// agentctl's files keep text past ASCII as it is (Python's ensure_ascii off).
-export function writeJson(path: string, data: unknown, indent?: number, mode = 0o644): void {
-  writeAtomic(path, pyDumps(data, indent === undefined ? { ascii: false } : { indent, ascii: false }), mode);
-}
-
-// True when the file was (re)written.
-export function writeIfChanged(path: string, text: string, mode = 0o644): boolean {
-  if (!differs(path, text)) return false;
-  writeAtomic(path, text, mode);
-  return true;
-}
-
-// An edit of a file someone set up (cluster.toml: 0640 root:agentlab): written only when it changes, keeping its mode
-// and owner.
-export function editKeeping(path: string, text: string): boolean {
-  if (!differs(path, text)) return false;
-  const st = statSync(path, { throwIfNoEntry: false });
-  if (!st) return writeIfChanged(path, text);
-  writeAtomic(path, text, st.mode & 0o7777, { uid: st.uid, gid: st.gid });
-  return true;
-}
-
-export function differs(path: string, text: string): boolean {
-  try {
-    return readFileSync(path, 'utf8') !== text;
-  } catch {
-    return true;
-  }
-}
-
-export { readJsonLoose as loadJson, readText } from '@agentlab/platform/files';
-export { isRecord as isObject, pyStr as str } from '@agentlab/platform/utils/json';
-
-// A JSON object from a file, {} when missing, unreadable or not an object.
-export function loadObject(path: string): Json {
-  return asRecord(readJsonLoose(path));
-}
-
-// Now, to the second, for a 'written at' field: in UTC, or the host's local time with its offset.
-export function stamp(utc = false, at: Date = new Date()): string {
-  if (utc) return at.toISOString().replace(/\.\d{3}Z$/, '+00:00');
-  const off = -at.getTimezoneOffset();
-  const pad = (n: number): string => String(Math.abs(n)).padStart(2, '0');
-  const local = new Date(at.getTime() + off * 60_000).toISOString().slice(0, 19);
-  return `${local}${off >= 0 ? '+' : '-'}${pad(Math.trunc(off / 60))}:${pad(off % 60)}`;
-}
-
-export function isRoot(): boolean {
-  return process.geteuid?.() === 0;
-}
-
-export function needRoot(what: string): void {
-  if (!isRoot()) throw new Failed(`${what} needs root: run it with sudo`);
-}
-
-export function chown(path: string, uid: number, gid = uid): void {
-  chownSync(path, uid, gid);
-}
-
-export function exists(path: string): boolean {
-  try {
-    statSync(path);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export function isDir(path: string): boolean {
-  try {
-    return statSync(path).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
-export function isFile(path: string): boolean {
-  try {
-    return statSync(path).isFile();
-  } catch {
-    return false;
-  }
-}
-
-export function fileSize(path: string): number {
-  try {
-    return statSync(path).size;
-  } catch {
-    return 0;
-  }
-}
-
-// Whether a folder is a mount point (its device differs from its parent's, or it is the root).
-export function isMount(path: string): boolean {
-  try {
-    const here = statSync(path);
-    if (!here.isDirectory()) return false;
-    const up = statSync(resolve(path, '..'));
-    return here.dev !== up.dev || here.ino === up.ino;
-  } catch {
-    return false;
-  }
-}
-
-export function which(program: string): string | null {
-  return Bun.which(program);
-}
-
-// f'{n:g}' for the numbers agentlab prints (hours, CPUs).
-export function g(n: number): string {
-  return Number.isInteger(n) ? String(n) : String(Number(n.toPrecision(6)));
-}
-
-// A number with `digits` decimals, as Python's f'{n:.1f}' prints it.
-export function fixed(n: number, digits: number): string {
-  return n.toFixed(digits);
-}
-
-export const LOCK = '/run/agentlab-agentctl.lock'; // held by the agentctl change running now
-// The env var a holder hands its child commands (a rollback's reload and apply): the pid that holds the lock, so a
-// child further down than its direct child still runs under it.
-export const LOCK_HOLDER_ENV = 'AGENTLAB_LOCK_HOLDER';
-
-// The pid the holder wrote into the lock file; 0 when there is none.
-export function lockPid(path: string = LOCK): number {
-  try {
-    return Number.parseInt(readFileSync(path, 'utf8').trim().split(' ')[0] ?? '', 10) || 0;
-  } catch {
-    return 0;
-  }
-}
-
-// 'pid N (agentctl …), for 3h' from what the holder wrote into the lock file, or ''.
-export function lockHolder(path: string = LOCK): string {
-  let text: string;
-  let age: number;
-  try {
-    text = readFileSync(path, 'utf8').trim();
-    age = clock.now() - statSync(path).mtimeMs / 1000;
-  } catch {
-    return '';
-  }
-  if (!text) return '';
-  const at = text.indexOf(' ');
-  const [pid, cmd] = at < 0 ? [text, ''] : [text.slice(0, at), text.slice(at + 1)];
-  return `pid ${pid} (agentctl ${cmd}), for ${(age / 3600).toFixed(1)} h`;
-}
-
-export { errorText } from '@agentlab/platform/utils/text';
+export const say = (...parts: unknown[]): void => {
+  edge.sync(util.say(...parts));
+};
+export const warn = (msg: string): void => {
+  edge.sync(util.warn(msg));
+};
+export const run = (cmd: string[], opts: RunOptions = {}): [number, string] => edge.sync(util.run(cmd, opts));
+export const runAsync = (cmd: string[], opts: AsyncRunOptions = {}): Promise<[number, string]> =>
+  edge.promise(util.runAsync(cmd, opts));
+export const writeAtomic = (path: string, text: string, mode = 0o644, owner?: Owner): void => {
+  edge.sync(util.writeAtomic(path, text, mode, owner));
+};
+export const writeJson = (path: string, data: unknown, indent?: number, mode = 0o644): void => {
+  edge.sync(util.writeJson(path, data, indent, mode));
+};
+export const writeIfChanged = (path: string, text: string, mode = 0o644): boolean =>
+  edge.sync(util.writeIfChanged(path, text, mode));
+export const editKeeping = (path: string, text: string): boolean => edge.sync(util.editKeeping(path, text));
+export const differs = (path: string, text: string): boolean => edge.sync(util.differs(path, text));
+export const chown = (path: string, uid: number, gid = uid): void => {
+  edge.sync(util.chown(path, uid, gid));
+};
+export const loadObject = (path: string): Json => edge.sync(util.loadObject(path));
+export const exists = (path: string): boolean => edge.sync(util.exists(path));
+export const isDir = (path: string): boolean => edge.sync(util.isDir(path));
+export const isFile = (path: string): boolean => edge.sync(util.isFile(path));
+export const fileSize = (path: string): number => edge.sync(util.fileSize(path));
+export const isMount = (path: string): boolean => edge.sync(util.isMount(path));
+export const which = (program: string): string | null => edge.sync(util.which(program));
+export const isRoot = (): boolean => edge.sync(util.isRoot);
+export const needRoot = (what: string): void => {
+  edge.sync(util.needRoot(what));
+};
+export const lockPid = (path: string = LOCK): number => edge.sync(util.lockPid(path));
+export const lockHolder = (path: string = LOCK): string => edge.sync(util.lockHolder(path));

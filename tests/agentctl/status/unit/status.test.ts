@@ -1,6 +1,7 @@
 // What the TypeScript port adds to status and doctor: the dependency upgrades' line and held packages, the host
 // queue's failed jobs, and the Python Docket's leftovers in agents' homes.
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { Effect } from 'effect';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import type { JobView } from '@agentlab/core';
 import { CHECKS, pinned } from '@agentlab/platform/releases/held';
@@ -9,12 +10,11 @@ import type { Cluster } from '#agentctl/src/core/config.ts';
 import * as convert from '#agentctl/src/features/storage/utils/convert.ts';
 import * as deps from '#agentctl/src/features/deps/utils/deps.ts';
 import * as disks from '#agentctl/src/features/storage/utils/disks.ts';
-import * as doctor from '#agentctl/src/features/doctor/command.ts';
-import { type Check, Checks } from '#agentctl/src/features/stacks/utils/health.ts';
-import * as queues from '#agentctl/src/features/stacks/utils/queues.ts';
+import { type Check, Checks, queues } from '#agentctl/src/features/stacks/index.ts';
 import * as status from '#agentctl/src/features/status/command.ts';
 import * as util from '#agentctl/src/core/util.ts';
 import { OUT } from '#agentctl/src/core/util.ts';
+import { doctorWith } from '#tests/agentctl/support/doctor.ts';
 import { byId, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 const DAY = 86_400_000;
@@ -94,10 +94,11 @@ describe('Dependencies', () => {
     expect(deps.line(deps.read(cfg))).toBe('up to date (tested on this machine)');
   });
 
-  test('doctor: nothing held is ok; held a while is a note, held two weeks a warning', () => {
+  test('doctor: nothing held is ok; held a while is a note, held two weeks a warning', async () => {
+    const { safeguards } = doctorWith();
     writeDeps({ at: NOW, upgraded: [] }, undefined);
     let c = new Checks();
-    doctor.dependencies(cfg, c, NOW);
+    await Effect.runPromise(safeguards.dependencies(cfg, c, NOW));
     expect(c.items.map((i) => [i.id, i.ok, i.message])).toEqual([
       ['dependencies', true, 'dependencies: up to date (tested on this machine)'],
     ]);
@@ -111,7 +112,7 @@ describe('Dependencies', () => {
       },
     });
     c = new Checks();
-    doctor.dependencies(cfg, c, NOW);
+    await Effect.runPromise(safeguards.dependencies(cfg, c, NOW));
     const items = Object.fromEntries(c.items.map((i) => [i.id, i]));
     expect(items['dependency-npm:zod']?.severity).toBe('info');
     expect(items['dependency-npm:zod']?.message).toBe('zod 99.0.0 held back for 3 days: it fails bun test');
@@ -122,24 +123,22 @@ describe('Dependencies', () => {
 
 describe('HostQueue', () => {
   test('a queue that does not answer is a warning', async () => {
-    spyOn(queues, 'hostJobs').mockResolvedValue(null);
+    const { stacks } = doctorWith({ queues: { hostJobs: () => Effect.succeed(null) } });
     const c = new Checks();
-    await doctor.hostQueue(c);
+    await Effect.runPromise(stacks.hostQueue(c));
     expect(c.items.map((i) => [i.id, i.ok, i.severity])).toEqual([['host-queue', false, 'warning']]);
   });
 
   test('failed jobs are named with their reason; running ones are not', async () => {
-    spyOn(queues, 'hostJobs').mockResolvedValue([
-      job('Back up the databases', 'failed', 'disk full'),
-      job('Upgrade dependencies', 'active'),
-    ]);
+    let jobs = [job('Back up the databases', 'failed', 'disk full'), job('Upgrade dependencies', 'active')];
+    const { stacks } = doctorWith({ queues: { hostJobs: () => Effect.succeed(jobs) } });
     let c = new Checks();
-    await doctor.hostQueue(c);
+    await Effect.runPromise(stacks.hostQueue(c));
     expect(c.items[0]?.message).toBe('host jobs failed: Back up the databases (disk full)');
     expect(c.items[0]?.severity).toBe('warning');
-    spyOn(queues, 'hostJobs').mockResolvedValue([job('Upgrade dependencies', 'active')]);
+    jobs = [job('Upgrade dependencies', 'active')];
     c = new Checks();
-    await doctor.hostQueue(c);
+    await Effect.runPromise(stacks.hostQueue(c));
     expect(c.items.map((i) => [i.id, i.ok])).toEqual([['host-jobs', true]]);
   });
 });
@@ -180,16 +179,18 @@ describe('Budget', () => {
   const GB = 1e9;
   const measured = (pool: number, buildCache = 0, wsl: Disk | null = null): Budget =>
     summarize(100 * GB, { pool: pool * GB, images: 8 * GB, 'build-cache': buildCache * GB, logs: GB }, NOW / 1000, wsl);
-  function checks(b: Budget): Record<string, Check> {
-    spyOn(util, 'isRoot').mockReturnValue(true);
-    spyOn(doctor.host, 'budget').mockReturnValue(b);
+  async function checks(b: Budget): Promise<Record<string, Check>> {
+    const { storage } = doctorWith({
+      util: { isRoot: Effect.succeed(true) },
+      probe: { budget: () => Effect.succeed(b) },
+    });
     const c = new Checks();
-    doctor.budget(cfg, c);
+    await Effect.runPromise(storage.budget(cfg, c));
     return byId(c.items);
   }
 
-  test('doctor shows the pool against the budget with its parts, the images outside it apart, ok below 80%', () => {
-    const got = checks(measured(40));
+  test('doctor shows the pool against the budget with its parts, the images outside it apart, ok below 80%', async () => {
+    const got = await checks(measured(40));
     expect(got['budget']?.ok).toBe(true);
     expect(got['budget']?.message).toBe(
       "disk budget (the agents' pool): 40 GB of 100 GB (40%): agents 40 GB; " +
@@ -198,14 +199,12 @@ describe('Budget', () => {
     expect(got['budget-wsl']).toBeUndefined(); // off WSL
   });
 
-  test('doctor warns from 80% and fails from 95%, of the pool and of the WSL disk each', () => {
-    expect(checks(measured(80))['budget']?.severity).toBe('warning');
-    mock.restore();
-    const full = checks(measured(95));
+  test('doctor warns from 80% and fails from 95%, of the pool and of the WSL disk each', async () => {
+    expect((await checks(measured(80)))['budget']?.severity).toBe('warning');
+    const full = await checks(measured(95));
     expect(full['budget']?.severity).toBe('error');
     expect(full['budget']?.fix).toContain('new builds and heavy jobs are refused');
-    mock.restore();
-    const wsl = checks(measured(40, 0, diskOf(120 * GB, 3 * GB)));
+    const wsl = await checks(measured(40, 0, diskOf(120 * GB, 3 * GB)));
     expect(wsl['budget']?.ok).toBe(true);
     expect(wsl['budget-wsl']).toMatchObject({
       severity: 'error',
@@ -213,18 +212,18 @@ describe('Budget', () => {
     });
   });
 
-  test('doctor warns for a part past its share of the pool', () => {
-    const got = checks(measured(10, 9));
+  test('doctor warns for a part past its share of the pool', async () => {
+    const got = await checks(measured(10, 9));
     expect(got['budget']?.ok).toBe(true);
     expect(got['budget-build-cache']?.severity).toBe('warning');
     expect(got['budget-build-cache']?.message).toBe('Build cache: 9.0 GB, past its share of 8.0 GB');
   });
 
-  test('doctor without root says it was not checked, and measures nothing', () => {
-    spyOn(util, 'isRoot').mockReturnValue(false);
-    const measure = spyOn(doctor.host, 'budget');
+  test('doctor without root says it was not checked, and measures nothing', async () => {
+    const measure = mock((): Effect.Effect<Budget> => Effect.succeed(measured(0)));
+    const { storage } = doctorWith({ util: { isRoot: Effect.succeed(false) }, probe: { budget: measure } });
     const c = new Checks();
-    doctor.budget(cfg, c);
+    await Effect.runPromise(storage.budget(cfg, c));
     expect(byId(c.items)['budget']?.message).toStartWith('not checked without root');
     expect(measure).not.toHaveBeenCalled();
   });

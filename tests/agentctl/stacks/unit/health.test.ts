@@ -1,19 +1,18 @@
-// Ported from cli/tests/test_health.py: agent readiness, doctor's health and core checks, and companion stacks.
-import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
+// Ported from cli/tests/test_health.py: agent readiness, doctor's health and core checks, and companion stacks: the
+// stacks' services over a fake Docker.
+import { afterEach, describe, expect, test } from 'bun:test';
+import { Effect } from 'effect';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import * as config from '#agentctl/src/core/config.ts';
-import type { StackKind } from '#agentctl/src/features/stacks/utils/coolify.ts';
-import * as deploy from '#agentctl/src/features/stacks/utils/deploy.ts';
-import * as doctor from '#agentctl/src/features/doctor/command.ts';
-import * as health from '#agentctl/src/features/stacks/utils/health.ts';
-import * as render from '#agentctl/src/features/stacks/utils/render.ts';
-import * as template from '#agentctl/src/features/companions/utils/template.ts';
-import * as util from '#agentctl/src/core/util.ts';
 import { Failed, OUT, Plan } from '#agentctl/src/core/util.ts';
-import { at, companion, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
+import { edge } from '#agentctl/src/core/utils/edge.ts';
+import { Checks, deploy as stackFiles, type Check } from '#agentctl/src/features/stacks/index.ts';
+import { MISSING_GRACE_S } from '#agentctl/src/features/stacks/utils/health.ts';
+import { at, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
+import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
+import { stacksOver } from '#tests/agentctl/support/updates.ts';
 
 afterEach(() => {
-  mock.restore();
   quiet();
 });
 
@@ -23,23 +22,40 @@ function stateJson(status = 'running', healthStatus: string | null = 'healthy', 
   return JSON.stringify(st);
 }
 
-// Docker as seen through deploy.containers and `docker inspect`: agents' containers are `c-<stack>`, core's `c-<service>`.
-function docker(inspect: (id: string) => string, ids: (stack: string) => string[] = (s) => [`c-${s}`]): void {
-  spyOn(deploy, 'containers').mockImplementation((_c, stack, service) =>
-    stack.startsWith('agentlab-agent-') || !service ? ids(stack) : [`c-${service}`],
+// The stacks' services over a fake Docker: `docker ps` lists agents' containers as `c-<stack>` (core's as `c-<service>`),
+// `docker inspect` answers `inspect(<container>)`.
+function docker(
+  inspect: (id: string) => string,
+  ids: (stack: string) => string[] = (s) => [`c-${s}`],
+  util: Parameters<typeof utilWith>[0] = {},
+) {
+  return stacksOver(
+    utilWith({
+      run: fakeRun((cmd) => {
+        if (cmd[1] === 'ps') {
+          const filter = (name: string): string =>
+            cmd.find((c) => c.startsWith(`label=com.docker.compose.${name}=`))?.split('=')[2] ?? '';
+          const stack = filter('project');
+          const service = filter('service');
+          return [0, (stack.startsWith('agentlab-agent-') || !service ? ids(stack) : [`c-${service}`]).join('\n')];
+        }
+        if (cmd[1] === 'inspect') return [0, inspect(cmd.at(-1) ?? '')];
+        return undefined;
+      }),
+      ...util,
+    }),
   );
-  spyOn(util, 'run').mockImplementation((cmd) => [0, inspect(cmd.at(-1) ?? '')]);
 }
 
 describe('State', () => {
   const cfg = resolve();
   const sara = cfg.agents[0] as config.AgentCfg;
   const state = (ids: string[], inspect = ''): [string, string] => {
-    docker(
+    const { health } = docker(
       () => inspect,
       () => ids,
     );
-    return health.state(cfg, sara);
+    return edge.sync(health.state(cfg, sara));
   };
 
   test('healthy, starting, unhealthy', () => {
@@ -75,17 +91,20 @@ describe('WaitReady', () => {
     let now = 0;
     let at = 0;
     const current = (): Poll => sequence[Math.min(at, sequence.length - 1)] ?? {};
-    docker(
+    const { health } = docker(
       (cid) => current()[cid.replace('c-agentlab-agent-', '')] ?? '',
       (stack) => (current()[stack.replace('agentlab-agent-', '')] ? [`c-${stack}`] : []),
+      {
+        sleep: (s) =>
+          Effect.sync(() => {
+            now += s;
+            at++;
+          }),
+        now: Effect.sync(() => now),
+      },
     );
-    const sleep = (s: number): Promise<void> => {
-      now += s;
-      at++;
-      return Promise.resolve();
-    };
     try {
-      await health.waitReady(resolve(), timeoutS, sleep, () => now);
+      await edge.promise(health.waitReady(resolve(), timeoutS));
     } catch (error) {
       if (!(error instanceof Failed)) throw error;
       return [now, OUT.messages.join(' | '), error.message];
@@ -130,7 +149,7 @@ describe('WaitReady', () => {
 
   test('a container that never appears fails after the grace', async () => {
     const [now, message] = await fails([{ sara: '', omar: healthy }]);
-    expect(now).toBeGreaterThanOrEqual(health.MISSING_GRACE_S);
+    expect(now).toBeGreaterThanOrEqual(MISSING_GRACE_S);
     expect(message).not.toContain('restart');
   });
 
@@ -142,10 +161,10 @@ describe('WaitReady', () => {
 });
 
 describe('DoctorCheck', () => {
-  const checks = (states: Record<string, string>): Record<string, health.Check> => {
-    docker((cid) => states[cid.replace('c-agentlab-agent-', '')] ?? '');
-    const c = new health.Checks();
-    health.checks(resolve(), c);
+  const checks = (states: Record<string, string>): Record<string, Check> => {
+    const { health } = docker((cid) => states[cid.replace('c-agentlab-agent-', '')] ?? '');
+    const c = new Checks();
+    edge.sync(health.checks(resolve(), c));
     return Object.fromEntries(c.items.map((i) => [i.id, i]));
   };
 
@@ -162,45 +181,11 @@ describe('DoctorCheck', () => {
   });
 });
 
-describe('DoctorStacks', () => {
-  test('a companion waiting for its owner to set it up is a warning, not a failure', () => {
-    const cfg = resolve();
-    const sara = cfg.agents[0] as config.AgentCfg;
-    cfg.companions = [{ ...companion('digest'), display_name: 'Digest' }, companion('sherlock')];
-    const status: Record<string, Record<string, unknown>> = {
-      digest: {
-        state: 'not configured',
-        error: 'not configured: missing owner.txt, bot-token.txt (add them on the hub, then restart)',
-      },
-      sherlock: { state: 'failed', error: 'boom' },
-    };
-    spyOn(render, 'stacks').mockReturnValue(
-      new Map(
-        Object.keys(status).map((n): [string, [StackKind, string]] => [`agentlab-companion-${n}`, ['companion', n]]),
-      ),
-    );
-    spyOn(deploy, 'containers').mockImplementation((_c, _s, _service, allStates) => (allStates ? ['c1'] : []));
-    spyOn(util, 'run').mockReturnValue([0, '/x']);
-    spyOn(template, 'status').mockImplementation((_c, comp) => status[comp.name] ?? null);
-    const c = new health.Checks();
-    doctor.stacks(cfg, c);
-    const items = Object.fromEntries(c.items.map((i) => [i.id, i]));
-    const digest = items['stack-agentlab-companion-digest'];
-    const sherlock = items['stack-agentlab-companion-sherlock'];
-    expect(digest?.severity).toBe('warning');
-    expect(digest?.message).toBe(
-      `digest companion (${sara.owner}) is not configured: missing owner.txt, bot-token.txt`,
-    );
-    expect(digest?.fix).toBe(`${sara.owner} adds them on the hub (Companions → Digest), then restarts it`);
-    expect([sherlock?.severity, sherlock?.fix]).toEqual(['error', 'agentctl apply']); // really down
-  });
-});
-
 describe('CoreChecks', () => {
-  const checks = (states: Record<string, string>): Record<string, health.Check> => {
-    docker((cid) => states[cid] ?? stateJson('running', null));
-    const c = new health.Checks();
-    health.coreChecks(resolve(), c);
+  const checks = (states: Record<string, string>): Record<string, Check> => {
+    const { health } = docker((cid) => states[cid] ?? stateJson('running', null));
+    const c = new Checks();
+    edge.sync(health.coreChecks(resolve(), c));
     return Object.fromEntries(c.items.map((i) => [i.id, i]));
   };
 
@@ -235,13 +220,14 @@ describe('CoreChecks', () => {
   test("state reads Docker's error for a container that never started", () => {
     const st =
       '{"Status": "created", "Running": false, "Restarting": false, "ExitCode": 0, "Error": "port is already allocated"}';
-    docker(() => st);
-    expect(health.coreState(resolve(), 'edge')).toEqual(['created', 'port is already allocated']);
+    const { health } = docker(() => st);
+    expect(edge.sync(health.coreState(resolve(), 'edge'))).toEqual(['created', 'port is already allocated']);
   });
 });
 
 describe('NetworkWait', () => {
   test('only Coolify agents wait for their own address', () => {
+    const { render } = stacksOver(utilWith({ run: fakeRun(() => undefined) }));
     for (const [mode, expectWait] of [
       ['compose', false],
       ['coolify', true],
@@ -249,7 +235,7 @@ describe('NetworkWait', () => {
       const cfg = resolve();
       cfg.deploy = mode;
       const sara = cfg.agents[0] as config.AgentCfg;
-      const env = at(render.agent(cfg, sara), 'services', 'agent', 'environment') as Record<string, string>;
+      const env = at(edge.sync(render.agent(cfg, sara)), 'services', 'agent', 'environment') as Record<string, string>;
       expect(env['AGENTLAB_WAIT_NETWORK']).toBe(expectWait ? config.agentIp(sara) : '');
     }
   });
@@ -261,24 +247,39 @@ describe('PromptIsolation', () => {
     const stack = 'agentlab-agent-sara';
     try {
       const cfg = resolve(undefined, { cluster__data: tmp });
-      mkdirSync(deploy.stackFolder(cfg, stack), { recursive: true });
-      writeFileSync(deploy.composeFile(cfg, stack), 'services:\n  agent:\n    image: x\n');
-      const calls: unknown[] = [];
-      spyOn(deploy, 'whyDeploy').mockReturnValue(new deploy.Reason('changed'));
-      spyOn(deploy, 'settle').mockImplementation(() => {
-        calls.push('settle');
-        return Promise.resolve();
+      const text =
+        '# agentlab-agent-sara.\nservices:\n  agent:\n    image: agentlab/agent:latest\n    labels:\n      agentlab.rendered: "abc123"\n';
+      mkdirSync(stackFiles.stackFolder(cfg, stack), { recursive: true });
+      writeFileSync(stackFiles.composeFile(cfg, stack), text);
+      const calls: string[][] = [];
+      const util = utilWith({
+        run: fakeRun((cmd) => {
+          if (cmd[1] === 'ps' && cmd.includes('--format')) return [0, 'agent-x\trunning\tUp\tagent\tabc123'];
+          if (cmd[1] === 'ps') return [0, 'c1'];
+          if (cmd[1] === 'inspect' && cmd[3]?.includes('.Config.Image')) return [0, 'agentlab/agent:latest\tnew'];
+          if (cmd[1] === 'inspect') return [0, `running ${JSON.stringify({ [`agentlab-sara`]: {}, extra: {} })}`];
+          if (cmd[1] === 'image' && cmd[3] === '-f') return [0, 'new'];
+          return undefined;
+        }, calls),
+        sleep: () => Effect.void,
       });
-      spyOn(deploy, 'isolate').mockImplementation((_cfg, _plan, agents) => {
-        calls.push(['isolate', (agents ?? []).map((a) => a.id)]);
-        return Promise.resolve();
-      });
-      const plan = new Plan(false);
-      spyOn(plan, 'do').mockResolvedValue(undefined);
-      await deploy.deploy(cfg, stack, 'agent', 'sara', plan);
-      expect(calls).toEqual(['settle', ['isolate', ['sara']]]);
+      const { deploy } = stacksOver(util);
+      await edge.promise(deploy.deploy(cfg, stack, 'agent', 'sara', new Plan(false, util)));
+      // what each docker call was for: the deploy, the settle looking at the stack's rows, the isolation's networks
+      const steps = calls
+        .map((cmd) => {
+          if (cmd[1] === 'compose') return 'deploy';
+          if (cmd[1] === 'ps' && cmd.includes('--format')) return 'settle';
+          if (cmd[1] === 'inspect' && cmd[3]?.includes('NetworkSettings')) return 'isolate';
+          if (cmd[1] === 'network' && cmd[2] === 'disconnect') return `disconnect ${cmd[3] ?? ''}`;
+          return '';
+        })
+        .filter(Boolean);
+      expect(steps.at(0)).toBe('deploy');
+      expect(steps.lastIndexOf('settle')).toBeLessThan(steps.indexOf('isolate'));
+      expect(steps.at(-1)).toBe('disconnect extra');
     } finally {
-      deploy.DEPLOYED.delete(stack);
+      stackFiles.DEPLOYED.delete(stack);
       done();
     }
   });

@@ -1,22 +1,23 @@
 // Ported from cli/tests/test_cli.py: PrivateNetwork, RequireWarp, EnrollmentExposure, HostTunnelCheck and PrivateHttps
 // (the private network through the Cloudflare One client, against a fake account).
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { Effect } from 'effect';
 import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import * as apply from '#agentctl/src/features/apply/command.ts';
 import * as cloudflare from '#agentctl/src/features/network/utils/cloudflare.ts';
 import * as config from '#agentctl/src/core/config.ts';
 import type { Cluster } from '#agentctl/src/core/config.ts';
-import * as doctor from '#agentctl/src/features/doctor/command.ts';
-import { Checks } from '#agentctl/src/features/stacks/utils/health.ts';
+import { Checks, render } from '#agentctl/src/features/stacks/index.ts';
 import * as install from '#agentctl/src/features/setup/utils/install.ts';
 import * as machine from '#agentctl/src/core/utils/machine.ts';
 import { IllegalStateError } from '#agentctl/src/core/utils/machine.ts';
-import * as render from '#agentctl/src/features/stacks/utils/render.ts';
 import * as setup from '#agentctl/src/features/setup/command.ts';
 import * as util from '#agentctl/src/core/util.ts';
 import { OUT, Plan } from '#agentctl/src/core/util.ts';
+import { apply, applying } from '#tests/agentctl/support/apply.ts';
+import { doctorWith } from '#tests/agentctl/support/doctor.ts';
 import { FakeCloudflare } from '#tests/agentctl/support/fake-cloudflare.ts';
 import { at, BASE, problems, PUBLIC, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
+import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
 
 type Json = Record<string, unknown>;
 
@@ -419,8 +420,8 @@ describe('PrivateNetwork', () => {
   test('the tunnel container gets its own copy of the token', async () => {
     const cfg = config.load(configPath);
     writeFileSync(`${cfg.data}/secrets/cloudflare-tunnel.token`, 'tok\n');
-    const chown = spyOn(util, 'chown').mockImplementation(() => undefined);
-    await apply.tunnelTokenCopy(cfg, new Plan(false));
+    const chown = mock((_path: string, _uid: number) => Effect.void);
+    await applying(utilWith({ chown })).tunnelTokenCopy(cfg, new Plan(false));
     const dst = `${cfg.data}/${render.TUNNEL_TOKEN_DIR}/token`;
     expect(readFileSync(dst, 'utf8')).toBe('tok');
     expect(statSync(dst).mode & 0o777).toBe(0o400);
@@ -543,44 +544,49 @@ describe('EnrollmentExposure', () => {
 });
 
 describe('HostTunnelCheck', () => {
-  function ids(text: string): string[] {
+  async function ids(text: string): Promise<string[]> {
     const c = new Checks();
-    spyOn(doctor.host, 'active').mockReturnValue(false);
-    spyOn(doctor, 'domainLevels').mockImplementation(() => undefined);
-    spyOn(doctor, 'tunnelLog').mockReturnValue('');
-    doctor.cloudflared(config.resolve(Bun.TOML.parse(text) as Json), c);
-    mock.restore();
+    const { network } = doctorWith({
+      util: { run: fakeRun(() => [0, '']) },
+      probe: { active: () => Effect.succeed(false) },
+      deploy: { containers: () => Effect.succeed([]) },
+    });
+    await Effect.runPromise(network.cloudflared(config.resolve(Bun.TOML.parse(text) as Json), c));
     return c.items.map((i) => i.id);
   }
 
-  test('private skips the host service', () => {
-    expect(ids(BASE)).not.toContain('cloudflared');
+  test('private skips the host service', async () => {
+    expect(await ids(BASE)).not.toContain('cloudflared');
   });
 
-  test('public still checks it', () => {
-    expect(ids(BASE.replace('team = "example"', 'team = "example"\nnetwork = "public"'))).toContain('cloudflared');
+  test('public still checks it', async () => {
+    expect(await ids(BASE.replace('team = "example"', 'team = "example"\nnetwork = "public"'))).toContain(
+      'cloudflared',
+    );
   });
 
   const QUIC = 'ERR Failed to dial a quic connection error="failed to dial to edge with quic: timeout"\n';
   const REGISTERED = 'INF Registered tunnel connection connIndex=0 protocol=http2\n';
 
-  function quic(log: string, protocol = 'auto'): (typeof Checks.prototype.items)[number] | undefined {
+  async function quic(log: string, protocol = 'auto'): Promise<(typeof Checks.prototype.items)[number] | undefined> {
     const c = new Checks();
-    doctor.tunnelProtocol(resolve(undefined, { cloudflare__protocol: protocol }), c, log);
+    await Effect.runPromise(
+      doctorWith().network.tunnelProtocol(resolve(undefined, { cloudflare__protocol: protocol }), c, log),
+    );
     return c.items[0];
   }
 
-  test('a tunnel stuck dialing QUIC is an error that names http2', () => {
-    const check = quic(`INF Starting tunnel\n${QUIC.repeat(3)}`);
+  test('a tunnel stuck dialing QUIC is an error that names http2', async () => {
+    const check = await quic(`INF Starting tunnel\n${QUIC.repeat(3)}`);
     expect(check?.ok).toBe(false);
     expect(check?.message).toContain('has not registered since');
     expect(check?.fix).toContain('[cloudflare] protocol = "http2"');
-    expect(quic(REGISTERED + QUIC)?.ok).toBe(false); // registered once, then lost it
+    expect((await quic(REGISTERED + QUIC))?.ok).toBe(false); // registered once, then lost it
   });
 
-  test('QUIC that fell back and registered, or never failed, is fine', () => {
-    expect(quic(QUIC + REGISTERED)?.ok).toBe(true);
-    expect(quic(REGISTERED)).toBeUndefined();
+  test('QUIC that fell back and registered, or never failed, is fine', async () => {
+    expect((await quic(QUIC + REGISTERED))?.ok).toBe(true);
+    expect(await quic(REGISTERED)).toBeUndefined();
   });
 
   test('the tunnel runs the configured protocol, http2 by default', () => {

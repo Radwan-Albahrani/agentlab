@@ -7,7 +7,7 @@ import { channels as api, CHANNELS_PORT, ChannelId, collision, triggerProblem } 
 import { ChannelLabel } from '@agentlab/core/host';
 import { COMPANION_PORT } from '@agentlab/core/hub-companion';
 import { dirname, join } from 'node:path';
-import * as apply from '@/features/apply/command.ts';
+import * as apply from '@/features/apply/index.ts';
 import { channels, deploy } from '@/features/stacks/index.ts';
 import * as companions from '@/features/companions/command.ts';
 import * as config from '@/core/config.ts';
