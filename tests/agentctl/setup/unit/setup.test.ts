@@ -8,11 +8,10 @@ import * as cloudflare from '#agentctl/src/features/network/utils/cloudflare.ts'
 import * as config from '#agentctl/src/core/config.ts';
 import * as install from '#agentctl/src/features/setup/utils/install.ts';
 import * as lock from '#agentctl/src/core/lock.ts';
-import { main } from '#agentctl/src/main.ts';
+import { main, update } from '#agentctl/src/main.ts';
 import * as privileges from '#agentctl/src/features/privileges/command.ts';
 import * as secret from '#agentctl/src/features/secrets/utils/secret.ts';
 import * as setup from '#agentctl/src/features/setup/command.ts';
-import * as update from '#agentctl/src/features/updates/command.ts';
 import * as util from '#agentctl/src/core/util.ts';
 import { AGENT_UID, Failed, NEEDS, Needs, OUT, Plan, writeAtomic } from '#agentctl/src/core/util.ts';
 import { at, quiet, tempDir } from '#tests/agentctl/support/helpers.ts';

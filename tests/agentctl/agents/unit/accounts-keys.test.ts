@@ -1,6 +1,7 @@
 // The keys an agent's Accounts app checks: the hub's and the gate's (every route but the companions'), and each
 // companion's own bridge key, which says which companion calls.
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { Effect } from 'effect';
 import {
   chownSync,
   existsSync,
@@ -12,15 +13,15 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { sign, verify } from 'node:crypto';
-import * as apply from '#agentctl/src/features/apply/command.ts';
-import * as channels from '#agentctl/src/features/stacks/utils/channels.ts';
+import { apply } from '#tests/agentctl/support/apply.ts';
+import { channels, render } from '#agentctl/src/features/stacks/index.ts';
 import { HOST_AGENT_ID, type Cluster } from '#agentctl/src/core/config.ts';
-import * as doctor from '#agentctl/src/features/doctor/command.ts';
+import { ApplyKeysService } from '#agentctl/src/features/apply/keys.service.ts';
+import { doctorWith } from '#tests/agentctl/support/doctor.ts';
 import { Checks, type Check } from '#agentctl/src/features/stacks/utils/health.ts';
 import * as hostagent from '#agentctl/src/features/host-agent/utils/hostagent.ts';
-import * as render from '#agentctl/src/features/stacks/utils/render.ts';
 import * as template from '#agentctl/src/features/companions/utils/template.ts';
-import { Plan } from '#agentctl/src/core/util.ts';
+import { Plan, Util } from '#agentctl/src/core/util.ts';
 import { BASE, quiet, REPO as REPO_ROOT, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 let tmp: string;
@@ -175,20 +176,23 @@ describe('the gate', () => {
   test("the next apply gives keys of another group back to the gate's; doctor names them until then", async () => {
     await apply.accountsKeys(cfg, new Plan(false));
     const dir = `${tmp}/${render.ACCOUNTS_KEYS_DIR}`;
-    const ok = (gid: number | null): Check | undefined => {
+    const { command } = doctorWith({ apply: { gateReadable: ApplyKeysService.make(Util.make()).gateReadable } });
+    const ok = async (gid: number | null): Promise<Check | undefined> => {
       const c = new Checks();
-      doctor.gateKeys(cfg, c, gid);
+      await Effect.runPromise(command.gateKeys(cfg, c, gid));
       return c.items[0];
     };
-    expect(ok(render.GATE_UID)?.ok).toBe(true);
-    expect(ok(999)?.message).toBe(`the gate runs as group 999, but the Accounts keys are group ${render.GATE_UID}'s`);
+    expect((await ok(render.GATE_UID))?.ok).toBe(true);
+    expect((await ok(999))?.message).toBe(
+      `the gate runs as group 999, but the Accounts keys are group ${render.GATE_UID}'s`,
+    );
     chownSync(`${dir}/sara.key`, 0, 999);
     chownSync(dir, 0, 999);
-    expect(ok(render.GATE_UID)?.message).toBe(
+    expect((await ok(render.GATE_UID))?.message).toBe(
       `the gate can't read ${dir}, ${dir}/sara.key (not root:${render.GATE_UID} 0750/0640)`,
     );
     await apply.accountsKeys(cfg, new Plan(false));
     for (const p of [dir, `${dir}/sara.key`]) expect(statSync(p).gid).toBe(render.GATE_UID);
-    expect(ok(render.GATE_UID)?.ok).toBe(true);
+    expect((await ok(render.GATE_UID))?.ok).toBe(true);
   });
 });

@@ -1,13 +1,17 @@
 // agentctl update in a terminal: whole runs rendered to strings on a fake terminal at 80 and 60 columns, in color,
 // with 24-bit color, and with NO_COLOR. Escapes show as ⎋ in the snapshots so a change to a frame reads in review.
 import { afterEach, describe, expect, test } from 'bun:test';
+import { Effect } from 'effect';
 import * as look from '#agentctl/src/core/utils/look.ts';
-import { Steps, type Sink } from '#agentctl/src/core/steps.ts';
-import { Failed, OUT, warn } from '#agentctl/src/core/util.ts';
+import { Steps, type Sink, type StepsApi } from '#agentctl/src/core/steps.ts';
+import { Failed, OUT, Util } from '#agentctl/src/core/util.ts';
+import { edge } from '#agentctl/src/core/utils/edge.ts';
 import { quiet } from '#tests/agentctl/support/helpers.ts';
 
 const BASIC: look.Style = { color: true, truecolor: false, light: false };
 const TRUE: look.Style = { color: true, truecolor: true, light: false };
+
+const util = Util.make();
 
 function terminal(columns: number, style: look.Style): Sink & { text: () => string } {
   const out: string[] = [];
@@ -19,79 +23,62 @@ function terminal(columns: number, style: look.Style): Sink & { text: () => stri
 const shown = (text: string): string => text.replaceAll('\u001B', '⎋');
 const plain = (text: string): string => text.replace(look.ANSI, '');
 
-async function success(steps: Steps): Promise<void> {
-  steps.title('agentctl update');
-  await steps.run(
-    'build images',
-    () => ['agent'],
-    () => '6/6 built',
+async function success(steps: StepsApi): Promise<void> {
+  await edge.promise(
+    Effect.gen(function* running() {
+      yield* steps.title('agentctl update');
+      yield* steps.run('build images', Effect.succeed(['agent']), () => '6/6 built');
+      yield* steps.run('apply', Effect.succeed(5), (n) => `${n} stacks deployed`);
+      yield* steps.mark('companion templates', '1 merged');
+      yield* steps.run('agents', Effect.succeed(4), (n) => `${n}/4 healthy`);
+      yield* steps.mark('dependencies', '38 upgraded');
+      yield* steps.done('rolled out in 41s · rollback armed');
+    }),
   );
-  await steps.run(
-    'apply',
-    () => 5,
-    (n) => `${n} stacks deployed`,
-  );
-  steps.mark('companion templates', '1 merged');
-  await steps.run(
-    'agents',
-    () => 4,
-    (n) => `${n}/4 healthy`,
-  );
-  steps.mark('dependencies', '38 upgraded');
-  steps.done('rolled out in 41s · rollback armed');
 }
 
-async function warnings(steps: Steps): Promise<void> {
-  steps.title('agentctl update');
-  await steps.run(
-    'apply',
-    () => {
-      warn('the sara disk conversion did not start: btrfs-progs is missing');
-    },
-    () => '5 stacks deployed',
+async function warnings(steps: StepsApi): Promise<void> {
+  await edge.promise(
+    Effect.gen(function* running() {
+      yield* steps.title('agentctl update');
+      yield* steps.run(
+        'apply',
+        util.warn('the sara disk conversion did not start: btrfs-progs is missing'),
+        () => '5 stacks deployed',
+      );
+      yield* steps.mark('companion templates', '1 agent asked', true, [
+        'pepper: template conflict: apps/companion/src/main.ts; its agent was asked to merge it (sara)',
+      ]);
+      yield* steps.run('agents', Effect.succeed(3), (n) => `${n}/4 healthy, 1 waits (busy)`);
+      yield* steps.note('omar is busy (a T3 turn runs): its update waits for the next run');
+      yield* steps.done('rolled out in 47s · rollback armed', [
+        {
+          what: 'sara was asked to merge its new template for pepper: check it went in',
+          run: 'https://hub.example.com/companions/pepper',
+        },
+        {
+          what: 'omar still busy: the update waits for the next run, or restart now',
+          run: 'agentctl update --resume',
+        },
+      ]);
+    }),
   );
-  steps.mark('companion templates', '1 agent asked', true, [
-    'pepper: template conflict: apps/companion/src/main.ts; its agent was asked to merge it (sara)',
-  ]);
-  await steps.run(
-    'agents',
-    () => 3,
-    (n) => `${n}/4 healthy, 1 waits (busy)`,
-  );
-  steps.note('omar is busy (a T3 turn runs): its update waits for the next run');
-  steps.done('rolled out in 47s · rollback armed', [
-    {
-      what: 'sara was asked to merge its new template for pepper: check it went in',
-      run: 'https://hub.example.com/companions/pepper',
-    },
-    { what: 'omar still busy: the update waits for the next run, or restart now', run: 'agentctl update --resume' },
-  ]);
 }
 
-async function failure(steps: Steps): Promise<boolean> {
-  steps.title('agentctl update');
-  await steps.run(
-    'pull code',
-    () => 0,
-    () => 'bf25bcc → bc4e007',
+async function failure(steps: StepsApi): Promise<boolean> {
+  return await edge.promise(
+    Effect.gen(function* running() {
+      yield* steps.title('agentctl update');
+      yield* steps.run('pull code', Effect.succeed(0), () => 'bf25bcc → bc4e007');
+      const error = new Failed(
+        'docker build --progress=plain -t agentlab/hub:latest . failed (1): #14 [build 5/9] RUN bun install\n' +
+          '#14 2.118 error: lockfile had changes, but lockfile is frozen\n------\n' +
+          'ERROR: failed to solve: process "/bin/sh -c bun install --frozen-lockfile" did not complete successfully',
+      );
+      const failed = yield* Effect.flip(steps.run('build images', Effect.fail(error), () => ''));
+      return yield* steps.failed(failed, '/var/lib/agentlab/state/update.log');
+    }),
   );
-  const error = new Failed(
-    'docker build --progress=plain -t agentlab/hub:latest . failed (1): #14 [build 5/9] RUN bun install\n' +
-      '#14 2.118 error: lockfile had changes, but lockfile is frozen\n------\n' +
-      'ERROR: failed to solve: process "/bin/sh -c bun install --frozen-lockfile" did not complete successfully',
-  );
-  try {
-    await steps.run(
-      'build images',
-      () => {
-        throw error;
-      },
-      () => '',
-    );
-  } catch (e) {
-    return steps.failed(e, '/var/lib/agentlab/state/update.log');
-  }
-  return false;
 }
 
 afterEach(() => {
@@ -108,7 +95,7 @@ describe('frames', () => {
       test(`success at ${columns} columns, ${name}`, async () => {
         OUT.json = false;
         const t = terminal(columns, style);
-        await success(new Steps(true, t));
+        await success(Steps.make(true, t));
         for (const l of t.text().trimEnd().split('\n').slice(1)) expect(look.visible(l)).toBe(columns);
         expect(shown(t.text())).toMatchSnapshot();
       });
@@ -117,7 +104,7 @@ describe('frames', () => {
     test(`warnings and what to do next at ${columns} columns`, async () => {
       OUT.json = false;
       const t = terminal(columns, BASIC);
-      await warnings(new Steps(true, t));
+      await warnings(Steps.make(true, t));
       expect(plain(t.text())).toMatchSnapshot();
       expect(shown(t.text())).toMatchSnapshot();
       for (const l of plain(t.text()).split('\n')) expect(look.visible(l)).toBeLessThanOrEqual(columns);
@@ -126,7 +113,7 @@ describe('frames', () => {
     test(`a failure at ${columns} columns: its panel, and the error not printed again`, async () => {
       OUT.json = false;
       const t = terminal(columns, TRUE);
-      expect(await failure(new Steps(true, t))).toBe(true);
+      expect(await failure(Steps.make(true, t))).toBe(true);
       expect(plain(t.text())).toMatchSnapshot();
       expect(shown(t.text())).toMatchSnapshot();
     });
@@ -135,7 +122,7 @@ describe('frames', () => {
   test('NO_COLOR has no escapes at all; the boxes stay', async () => {
     OUT.json = false;
     const t = terminal(80, look.styleFor({ NO_COLOR: '1', COLORTERM: 'truecolor' }));
-    await warnings(new Steps(true, t));
+    await warnings(Steps.make(true, t));
     expect(t.text()).not.toContain('\u001B');
     expect(t.text()).toContain('╭');
   });
@@ -143,7 +130,7 @@ describe('frames', () => {
   test('not a terminal: the plain lines as before, no title, no panels', async () => {
     OUT.json = false;
     const out: string[] = [];
-    const steps = new Steps(true, { tty: false, write: (x) => out.push(x), style: TRUE, now: () => 0 });
+    const steps = Steps.make(true, { tty: false, write: (x) => out.push(x), style: TRUE, now: () => 0 });
     await success(steps);
     expect(out.join('')).toBe(
       [
@@ -197,19 +184,23 @@ describe('the running step', () => {
 
   test('Steps.frame draws what the spinner thread draws, progress included', async () => {
     OUT.json = false;
-    const steps = new Steps(true, terminal(80, look.PLAIN));
+    const steps = Steps.make(true, terminal(80, look.PLAIN));
     let frame = '';
-    await steps.run(
-      'apply',
-      () => {
-        steps.progress({ done: 2, total: 5, item: 'docket' });
-        frame = steps.frame();
-      },
-      () => 'done',
+    await edge.promise(
+      Effect.gen(function* running() {
+        yield* steps.run(
+          'apply',
+          Effect.gen(function* applying() {
+            yield* steps.progress({ done: 2, total: 5, item: 'docket' });
+            frame = steps.frame();
+          }),
+          () => 'done',
+        );
+        yield* steps.done('ok');
+      }),
     );
     expect(frame).toStartWith('⠋ apply');
     expect(frame).toEndWith('2/5 docket');
-    steps.done('ok');
   });
 });
 

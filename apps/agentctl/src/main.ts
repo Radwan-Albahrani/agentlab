@@ -1,8 +1,10 @@
 // agentctl CLI: exit 0 done, 1 failed, 2 needs --yes, sudo or a manual step.
 import { CHAT_APPS } from '@agentlab/core/chat-apps';
 import { initWideEvents } from '@agentlab/platform/log';
+import { Effect, Layer } from 'effect';
 import * as agents from './features/agents/command.ts';
-import * as apply from './features/apply/command.ts';
+import * as apply from './features/apply/index.ts';
+import { ApplyLayer } from './features/apply/index.ts';
 import { HelpShown, ParseError, parse, type Args, type Command } from '@/core/utils/args.ts';
 import { backup } from './features/backups/index.ts';
 import * as address from './features/network/command.ts';
@@ -12,19 +14,21 @@ import * as companions from './features/companions/command.ts';
 import * as config from '@/core/config.ts';
 import * as sizing from './features/storage/command.ts';
 import { convert, diskimages, poolfolders } from './features/storage/index.ts';
-import * as doctor from './features/doctor/command.ts';
-import type { Check } from './features/stacks/index.ts';
+import { doctor } from './features/doctor/index.ts';
 import { hostagent } from './features/host-agent/index.ts';
-import { images } from './features/stacks/index.ts';
+import { images, StacksLayer, type Check } from './features/stacks/index.ts';
 import * as setup from './features/setup/command.ts';
 import { init, install } from './features/setup/index.ts';
 import * as lock from '@/core/lock.ts';
 import * as privileges from './features/privileges/command.ts';
-import * as update from './features/updates/command.ts';
-import { reload } from './features/updates/index.ts';
+import { UpdatesCommand, type UpdatesCommandApi } from './features/updates/command.ts';
+import { reload, UpdatesLayer, type UpdateOptions } from './features/updates/index.ts';
 import { secret } from './features/secrets/index.ts';
 import * as status from './features/status/command.ts';
 import * as steps from '@/core/steps.ts';
+import { Treehash } from '@/core/treehash.ts';
+import { edge } from '@/core/utils/edge.ts';
+import { Verified } from '@/core/verified.ts';
 import { storagegc, wslhost } from './features/safeguards/index.ts';
 import {
   clock,
@@ -39,12 +43,47 @@ import {
   OUT,
   Plan,
   say,
+  Util,
   warn,
   type Json,
   type Sleep,
 } from '@/core/util.ts';
 
 export type Result = Json; // a command's --json result
+
+const core = Layer.mergeAll(
+  steps.Steps.layer,
+  Verified.layer,
+  Treehash.layer,
+  config.Config.layer,
+  lock.Lock.layer,
+).pipe(Layer.provideMerge(Util.layer));
+const updating = UpdatesCommand.layer.pipe(
+  Layer.provideMerge(ApplyLayer),
+  Layer.provideMerge(UpdatesLayer),
+  Layer.provideMerge(StacksLayer),
+  Layer.provideMerge(core),
+);
+
+let command: UpdatesCommandApi | undefined;
+
+// The update command over the live core, made on first use.
+const updates = (): UpdatesCommandApi =>
+  (command ??= edge.sync(
+    Effect.gen(function* making() {
+      return yield* UpdatesCommand;
+    }).pipe(Effect.provide(updating)),
+  ));
+
+// What the commands call, and what a test replaces to leave the real update alone.
+export const update = {
+  pull: (branch: string): [string, string] => edge.sync(updates().pull(branch)),
+  rerun: (argv: string[]): never => edge.sync(updates().rerun(argv)),
+  preview: (cfg: config.Cluster) => edge.promise(updates().preview(cfg)),
+  runUpdate: (cfg: config.Cluster, path: string, opts: UpdateOptions) =>
+    edge.promise(updates().runUpdate(cfg, path, opts)),
+  shown: (error: object): boolean => updates().shown.has(error),
+};
 
 const dryRun = { flag: '--dry-run', kind: 'flag' } as const;
 const yes = (help: string) => ({ flag: '--yes', kind: 'flag', help }) as const;
@@ -729,7 +768,7 @@ export async function main(given: string[] = process.argv.slice(2)): Promise<num
     code = e.code;
     error = e.message;
     result = e.result;
-    shown = update.shown.has(e);
+    shown = command?.shown.has(e) ?? false;
   }
   if (OUT.json) {
     const report: Report = {

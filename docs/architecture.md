@@ -1159,7 +1159,7 @@ Two layers, both of which never cut off a running T3 turn by default:
   host's daily `deps-upgrade` moves each to its newest release 7 days old (the project's GitHub release date, Node's
   from nodejs.org; git's tag date), in the tag shape it runs (`2.0.2-stable` moves to `2.1.0-stable`, never a beta),
   once its registry has it (pinned by digest when it was); the next `update` deploys them. A stack whose pinned image
-  changed is checked after its deploy (`apps/agentctl/src/features/updates/utils/rollout.ts`): each changed service must come up (healthy,
+  changed is checked after its deploy (`apps/agentctl/src/features/updates/rollout.service.ts`): each changed service must come up (healthy,
   with a health check) and stay up 30 s without a restart. Otherwise the new version is held
   (`<data>/state/deps/rolled-back.json`, while the pin still names it), its data folder (File Browser's database,
   GOWA's store, Bark's) is put back from the copy taken before the deploy, and the stack runs the previous image
@@ -1183,7 +1183,7 @@ Two layers, both of which never cut off a running T3 turn by default:
   - **One base, the deployed release's.** Every run starts from the release the machine runs (agentctl's `current`
     link), read as its commit has it (the dependency files the release build replaced are put back from its
     `.deps-base`), plus this install's pins and the accepted overlay (applied by the release's own
-    `apps/agentctl/src/features/updates/utils/overlay.ts`, as a release would build it). A run stays on the release it started from.
+    `apps/agentctl/launcher/overlay.ts`, as a release would build it). A run stays on the release it started from.
   - **Tested here, never a whole suite at once.** The candidates are applied to a scratch copy of the base and
     checked: when packages or Bun moved, `bun install` (a capped scope: 3 GB, no swap, 30 min) and `bun run
 typecheck` (a sandboxed unit without network, the same cap, 15 min; a failure lists the code it points at,
@@ -1235,7 +1235,7 @@ typecheck` (a sandboxed unit without network, the same cap, 15 min; a failure li
   - **Never losing what was taken.** What passes becomes the accepted overlay (`<data>/state/deps/overlay`, the one
     before kept as `overlay.prev`), whose `overlay.json` lists everything the passing files differ from the commit's
     own by (kept in the base's `.deps-base`), so upgrades accepted before stay; its `baseLock` is the commit's
-    `bun.lock`. The next `update` applies it to the release it builds for HEAD (`overlay.ts`) and deploys it, rolling
+    `bun.lock`. The next `update` applies it to the release it builds for HEAD (`launcher/overlay.ts`) and deploys it, rolling
     back what breaks a service. Made against another `bun.lock` (the pull moved it), the release (`-partial`) still
     takes the image, build and Bun pins (the health-checked rollout holds a failing one) and leaves the packages out,
     naming them; `update` then asks the watcher to run `deps-upgrade`, which makes them again on the new release (or

@@ -1,6 +1,7 @@
 // Ported from cli/tests/test_cli.py: UnusedDisks (`agentctl disk list | remove`: a person's disk outlives their last
 // agent until someone removes it).
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { Effect } from 'effect';
 import {
   closeSync,
   existsSync,
@@ -16,10 +17,10 @@ import * as config from '#agentctl/src/core/config.ts';
 import type { Cluster } from '#agentctl/src/core/config.ts';
 import * as diskimages from '#agentctl/src/features/storage/utils/diskimages.ts';
 import * as disks from '#agentctl/src/features/storage/utils/disks.ts';
-import * as doctor from '#agentctl/src/features/doctor/command.ts';
 import { Checks } from '#agentctl/src/features/stacks/utils/health.ts';
 import * as util from '#agentctl/src/core/util.ts';
 import { Needs } from '#agentctl/src/core/util.ts';
+import { doctorWith } from '#tests/agentctl/support/doctor.ts';
 import { hostEvents, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 let tmp: string;
@@ -94,7 +95,7 @@ function feed(): [string, boolean][] {
 }
 
 describe('UnusedDisks', () => {
-  test('each image says its real size and who uses it', () => {
+  test('each image says its real size and who uses it', async () => {
     const rows = Object.fromEntries(diskimages.listing(cfg).map((i) => [i.person, i]));
     expect(rows['sara-example-com']?.agents).toEqual(['sara']);
     expect(rows['alex-example-org']?.agents).toEqual([]); // nobody's: their last agent was removed
@@ -102,8 +103,8 @@ describe('UnusedDisks', () => {
     expect(rows['alex-example-org']?.real ?? Infinity).toBeLessThan(2 * 2 ** 20); // what it takes, not what `ls` says
     expect(diskimages.orphans(cfg).map((i) => i.person)).toEqual(['alex-example-org']);
     const checks = new Checks();
-    spyOn(util, 'isMount').mockReturnValue(true);
-    doctor.storage(cfg, checks);
+    const { storage } = doctorWith({ util: { isMount: () => Effect.succeed(true) } });
+    await Effect.runPromise(storage.storage(cfg, checks));
     const unused = checks.items.filter((c) => c.id.startsWith('storage-unused'));
     expect(unused.length).toBe(1);
     expect(unused[0]?.severity).toBe('warning');

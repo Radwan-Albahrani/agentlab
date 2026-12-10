@@ -3,7 +3,7 @@
 import { isCompanionName, RESERVED } from '@agentlab/core/names';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import * as apply from '@/features/apply/command.ts';
+import * as apply from '@/features/apply/index.ts';
 import * as config from '@/core/config.ts';
 import type { Cluster } from '@/core/config.ts';
 import { deploy, render } from '@/features/stacks/index.ts';

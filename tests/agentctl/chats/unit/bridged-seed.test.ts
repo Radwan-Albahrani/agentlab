@@ -2,7 +2,8 @@
 import { openCompanionDb } from '@agentlab/platform/companion';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import * as apply from '#agentctl/src/features/apply/command.ts';
+import { BRIDGED_SEED } from '#agentctl/src/features/apply/utils/applied.ts';
+import { apply } from '#tests/agentctl/support/apply.ts';
 import type { Cluster } from '#agentctl/src/core/config.ts';
 import { AGENT_UID, Plan } from '#agentctl/src/core/util.ts';
 import { BASE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
@@ -27,7 +28,7 @@ afterEach(() => {
 });
 
 const home = (i: number): string => `${cfg.agents[i]?.path}/home`;
-const seedOf = (i: number): string => `${home(i)}/.agentlab/${apply.BRIDGED_SEED}`;
+const seedOf = (i: number): string => `${home(i)}/.agentlab/${BRIDGED_SEED}`;
 
 // A companion.db as the companion keeps it: one row per task, '' while its chat hasn't started.
 function companionDb(name: string, threads: string[], first = 0): void {

@@ -394,7 +394,7 @@ export class DepsUpgradeService extends Context.Service<DepsUpgradeService, Deps
           yield* tree.checkoutRelease(env.release, root);
           const overlay = join(env.dir, 'overlay');
           if (!existsSync(join(overlay, 'overlay.json')) && !existsSync(join(env.dir, PINS))) return;
-          const script = join(env.release, 'apps', 'agentctl', 'src', 'features', 'updates', 'utils', 'overlay.ts');
+          const script = join(env.release, 'apps', 'agentctl', 'launcher', 'overlay.ts');
           const ran = yield* sh([env.bun, script, root, overlay]);
           if (ran.code !== 0)
             return yield* new DepsRunFailed({

@@ -1,6 +1,7 @@
 // Ported from cli/tests/test_cli.py: DiskSizes (sizes, shrinking, the ext4 -> btrfs conversion and its job, status and
 // doctor lines of the disks).
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { Effect } from 'effect';
 import {
   existsSync,
   mkdirSync,
@@ -13,18 +14,16 @@ import {
 } from 'node:fs';
 import type { AgentCfg, Cluster } from '#agentctl/src/core/config.ts';
 import * as convert from '#agentctl/src/features/storage/utils/convert.ts';
-import * as deploy from '#agentctl/src/features/stacks/utils/deploy.ts';
+import { Checks, deploy, queues } from '#agentctl/src/features/stacks/index.ts';
 import * as disks from '#agentctl/src/features/storage/utils/disks.ts';
-import * as doctor from '#agentctl/src/features/doctor/command.ts';
-import { Checks } from '#agentctl/src/features/stacks/utils/health.ts';
 import * as lock from '#agentctl/src/core/lock.ts';
 import { IllegalStateError } from '#agentctl/src/core/utils/machine.ts';
-import * as queues from '#agentctl/src/features/stacks/utils/queues.ts';
 import * as status from '#agentctl/src/features/status/command.ts';
 import * as template from '#agentctl/src/features/companions/utils/template.ts';
-import * as update from '#agentctl/src/features/updates/command.ts';
+import { update } from '#agentctl/src/features/updates/index.ts';
 import * as util from '#agentctl/src/core/util.ts';
 import { Failed, OUT, Plan } from '#agentctl/src/core/util.ts';
+import { doctorWith } from '#tests/agentctl/support/doctor.ts';
 import { hostEvents, problems, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 const GIB = 2 ** 30;
@@ -661,7 +660,7 @@ describe('DiskSizes: lines of a conversion', () => {
     );
     const checks = new Checks();
     spyOn(util, 'isMount').mockReturnValue(true);
-    doctor.storage(cfg, checks);
+    await Effect.runPromise(doctorWith({ util: { isMount: () => Effect.succeed(true) } }).storage.storage(cfg, checks));
     spyOn(util, 'isRoot').mockReturnValue(true);
     spyOn(status, 'collect').mockReturnValue({ core: {}, agents: [], companions: [] });
     spyOn(update, 'last').mockReturnValue({});
@@ -677,7 +676,7 @@ describe('DiskSizes: lines of a conversion', () => {
     expect(shown.conversions?.['omar-example-com']).toContain('Paused: the copy ran too long');
   });
 
-  test('status and doctor show what each agent stores, as the hub does', () => {
+  test('status and doctor show what each agent stores, as the hub does', async () => {
     const tmp = temp();
     const cfg = perPerson({}, tmp);
     mkdirSync(`${tmp}/hub/watch`, { recursive: true });
@@ -691,9 +690,8 @@ describe('DiskSizes: lines of a conversion', () => {
     expect(disks.stored(cfg)).toEqual([new Map([['sara', 3 * GIB]]), 5]);
     const checks = new Checks();
     spyOn(disks.io, 'hostBytes').mockReturnValue(1000 * GIB);
-    spyOn(util, 'isMount').mockReturnValue(true);
     spyOn(disks, 'usage').mockReturnValue({ size: 60 * GIB, used: 9 * GIB, avail: 51 * GIB });
-    doctor.storage(cfg, checks);
+    await Effect.runPromise(doctorWith({ util: { isMount: () => Effect.succeed(true) } }).storage.storage(cfg, checks));
     const sara = checks.items.find((c) => c.id === 'storage-sara-example-com')?.message;
     expect(sara).toContain('9.0 of 60 GiB used, its agents store 3.0 GiB (last scan)');
   });

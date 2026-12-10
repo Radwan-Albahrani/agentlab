@@ -2,16 +2,17 @@
 // the services' memory reservation and the watchdog; idempotent, a dry run only says what it would do, and doctor
 // reports what it observed.
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
+import { Effect } from 'effect';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Cluster } from '#agentctl/src/core/config.ts';
-import * as doctor from '#agentctl/src/features/doctor/command.ts';
 import * as earlyoom from '#agentctl/src/features/safeguards/utils/earlyoom.ts';
 import { Checks } from '#agentctl/src/features/stacks/utils/health.ts';
 import * as guards from '#agentctl/src/features/safeguards/utils/safeguards.ts';
 import * as util from '#agentctl/src/core/util.ts';
 import { OUT, Plan } from '#agentctl/src/core/util.ts';
 import * as wslhost from '#agentctl/src/features/safeguards/utils/wslhost.ts';
+import { doctorWith } from '#tests/agentctl/support/doctor.ts';
 import { BASE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 let done: () => void = () => undefined;
@@ -215,7 +216,7 @@ test('a Linux host gets the watchdog (softdog without a device); WSL is left to 
   expect(calls).toEqual([]);
 });
 
-test('doctor checks each safeguard and the nightly backups', () => {
+test('doctor checks each safeguard and the nightly backups', async () => {
   const data = join(dir, 'data');
   const c = {
     ...cfg,
@@ -228,8 +229,6 @@ test('doctor checks each safeguard and the nightly backups', () => {
   writeFileSync(guards.files.dockerDaemon, guards.daemonJson('{}', '8GB') ?? '');
   writeFileSync(guards.files.fstrimLog, `${Math.floor(Date.now() / 1000)} ok; /: 1 GiB trimmed\n`);
   spyOn(wslhost, 'isWsl').mockReturnValue(false);
-  spyOn(doctor.host, 'active').mockImplementation(() => true);
-  spyOn(doctor.host, 'show').mockImplementation((_unit, prop) => (prop === 'MemoryLow' ? '6442450944' : '30s'));
   const read = (path: string): string | undefined =>
     ({
       [earlyoom.files.config]: earlyoom.render(),
@@ -237,9 +236,16 @@ test('doctor checks each safeguard and the nightly backups', () => {
       '/sys/block/zram0/comp_algorithm': 'lzo [lzo-rle] zstd\n',
       '/sys/block/zram0/mm_stat': '283291648 86775968 93200384 0 1572605952 607 111881 365 56587\n',
     })[path] ?? readFileSync(path, 'utf8');
-  spyOn(doctor.host, 'read').mockImplementation(read);
+  const { safeguards, storage } = doctorWith({
+    util: { isRoot: Effect.succeed(true) },
+    probe: {
+      active: () => Effect.succeed(true),
+      show: (_unit, prop) => Effect.succeed(prop === 'MemoryLow' ? '6442450944' : '30s'),
+      read: (path) => Effect.succeed(read(path)),
+    },
+  });
   const checks = new Checks();
-  doctor.safeguards(c, checks);
+  await Effect.runPromise(safeguards.safeguards(c, checks));
   expect(checks.items.filter((i) => !i.ok)).toEqual([]);
   expect(checks.items.map((i) => i.id)).toEqual([
     'earlyoom',
@@ -256,56 +262,59 @@ test('doctor checks each safeguard and the nightly backups', () => {
   );
 
   const today = new Date('2026-12-05T12:00:00Z');
-  spyOn(util, 'isRoot').mockReturnValue(true);
   const none = new Checks();
-  doctor.backups(c, none, today);
+  await Effect.runPromise(storage.backups(c, none, today));
   expect(none.items[0]).toMatchObject({ id: 'backups', ok: false, severity: 'warning' });
   mkdirSync(join(data, 'backups', '2026-12-05'), { recursive: true });
   const fresh = new Checks();
-  doctor.backups(c, fresh, today);
+  await Effect.runPromise(storage.backups(c, fresh, today));
   expect(fresh.items[0]).toMatchObject({ id: 'backups', ok: true });
   expect(fresh.items[0]?.message).toContain('2026-12-05');
   expect(fresh.items[1]).toMatchObject({ id: 'backups-size', ok: true });
   expect(fresh.items[1]?.message).toContain('of their 3.2 GB cap (1 set)');
 });
 
-test('doctor says what it saw: no zram swap, a hand-made one, and the cache trim’s last run and release', () => {
+test('doctor says what it saw: no zram swap, a hand-made one, and the cache trim’s last run and release', async () => {
   const units = new Set(['agentlab-cache-trim.timer']);
-  spyOn(doctor.host, 'active').mockImplementation((unit) => units.has(unit));
   const files: Record<string, string> = { '/proc/swaps': 'Filename Type Size Used Priority\n' };
-  spyOn(doctor.host, 'read').mockImplementation((path) => files[path]);
   const props: Record<string, string> = {};
-  spyOn(doctor.host, 'show').mockImplementation((_unit, prop) => props[prop] ?? '');
-  const check = (run: (c: Checks) => void): { ok: boolean; message: string } => {
+  const { safeguards } = doctorWith({
+    probe: {
+      active: (unit) => Effect.succeed(units.has(unit)),
+      read: (path) => Effect.succeed(files[path]),
+      show: (_unit, prop) => Effect.succeed(props[prop] ?? ''),
+    },
+  });
+  const check = async (run: (c: Checks) => Effect.Effect<void, unknown>): Promise<{ ok: boolean; message: string }> => {
     const c = new Checks();
-    run(c);
+    await Effect.runPromise(run(c));
     return { ok: c.items[0]?.ok ?? false, message: c.items[0]?.message ?? '' };
   };
-  expect(check(doctor.zram)).toEqual({
+  expect(await check(safeguards.zram)).toEqual({
     ok: false,
     message: 'no zram swap is on (agentlab-zram.service is not active)',
   });
   files['/proc/swaps'] += '/zram0 partition 8388604 0 100\n';
-  expect(check(doctor.zram).ok).toBe(false);
-  expect(check(doctor.zram).message).toEndWith('but not from agentlab-zram.service');
+  expect((await check(safeguards.zram)).ok).toBe(false);
+  expect((await check(safeguards.zram)).message).toEndWith('but not from agentlab-zram.service');
   units.add('agentlab-zram.service');
-  expect(check(doctor.zram).ok).toBe(true);
+  expect((await check(safeguards.zram)).ok).toBe(true);
 
   files['/proc/uptime'] = '3600.5 100.0\n';
   props['ExecMainExitTimestampMonotonic'] = String(3000 * 1e6);
   props['ExecMainStatus'] = '0';
   files[guards.files.trimLog] =
     '2026-12-05 01:20:39 cache 8528 MB -> 3336 MB: released 5192 MB\n2026-12-05 01:37:06 cache 15592 MB -> 3667 MB: released 11925 MB\n';
-  expect(check(doctor.cacheTrim)).toEqual({
+  expect(await check(safeguards.cacheTrim)).toEqual({
     ok: true,
     message:
       'agentlab-cache-trim.timer is active: last ran 10 min ago (exit 0); last released 11925 MB at 2026-12-05 01:37:06 (cache 15592 -> 3667 MB)',
   });
   props['ExecMainExitTimestampMonotonic'] = String(600 * 1e6); // 50 minutes ago: the timer stopped firing
-  expect(check(doctor.cacheTrim).ok).toBe(false);
+  expect((await check(safeguards.cacheTrim)).ok).toBe(false);
   props['ExecMainExitTimestampMonotonic'] = '0';
   delete files[guards.files.trimLog];
-  expect(check(doctor.cacheTrim)).toEqual({
+  expect(await check(safeguards.cacheTrim)).toEqual({
     ok: false,
     message: `agentlab-cache-trim.timer is active: has not run since boot (up 60 min; first run 10 min after boot); no release logged yet in ${guards.files.trimLog}`,
   });
@@ -420,10 +429,9 @@ test("the daily trim covers / and agentlab's disks, and logs each run", () => {
   );
 });
 
-test('doctor checks the journal, BuildKit’s GC and that the trim ran ok in the last 2 days', () => {
+test('doctor checks the journal, BuildKit’s GC and that the trim ran ok in the last 2 days', async () => {
   const c = resolve();
   const units = new Set([`${guards.FSTRIM}.timer`]);
-  spyOn(doctor.host, 'active').mockImplementation((unit) => units.has(unit));
   const now = 1_800_000_000;
   spyOn(util.clock, 'now').mockReturnValue(now);
   const files: Record<string, string> = {
@@ -432,17 +440,19 @@ test('doctor checks the journal, BuildKit’s GC and that the trim ran ok in the
     [guards.files.fstrimLog]: `${now - 3600} ok; /: 1 GiB trimmed\n`,
     '/proc/uptime': '7200.0 1.0\n',
   };
-  spyOn(doctor.host, 'read').mockImplementation((path) => files[path]);
-  const checks = (): Record<string, boolean> => {
+  const { safeguards } = doctorWith({
+    probe: { active: (unit) => Effect.succeed(units.has(unit)), read: (path) => Effect.succeed(files[path]) },
+  });
+  const checks = async (): Promise<Record<string, boolean>> => {
     const ch = new Checks();
-    doctor.diskGuards(c, ch);
+    await Effect.runPromise(safeguards.diskGuards(c, ch));
     return Object.fromEntries(ch.items.map((i) => [i.id, i.ok]));
   };
-  expect(checks()).toEqual({ journald: true, 'buildkit-gc': true, fstrim: true });
+  expect(await checks()).toEqual({ journald: true, 'buildkit-gc': true, fstrim: true });
   files[guards.files.dockerDaemon] = '{"builder": {"gc": {"enabled": true, "defaultKeepStorage": "10GB"}}}';
   files[guards.files.fstrimLog] += `${now - 3 * 86400} ok; /: 1 GiB trimmed\n`;
   delete files[guards.files.journald];
-  expect(checks()).toEqual({ journald: false, 'buildkit-gc': false, fstrim: false });
+  expect(await checks()).toEqual({ journald: false, 'buildkit-gc': false, fstrim: false });
   files[guards.files.fstrimLog] = `${now - 60} failed; /: fstrim: the discard operation is not supported\n`;
-  expect(checks()['fstrim']).toBe(false);
+  expect((await checks())['fstrim']).toBe(false);
 });

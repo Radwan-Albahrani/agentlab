@@ -3,6 +3,7 @@
 // In a terminal (look.ts): a title, a spinner and progress bar on the running step (spinner.ts, on its own thread),
 // warnings in amber under their step, a summary panel, a failure panel and what to do next. Elsewhere each step is one
 // plain line, as a log reads best. --verbose, or AGENTLAB_VERBOSE=1, keeps the detailed output.
+import { Cause, Context, Effect, Layer } from 'effect';
 import { writeSync } from 'node:fs';
 import * as look from '@/core/utils/look.ts';
 import { OUT, writeNow } from './util.ts';
@@ -61,7 +62,7 @@ interface Running {
   warnings: string[]; // shown under the step once it ends
 }
 
-const live: { steps: Steps | null } = { steps: null }; // the steps drawing now
+const live: { steps: Drawing | null } = { steps: null }; // the steps drawing now
 
 // What the running step is at: a count (images built, stacks deployed, agents healthy) or bytes (an image pull).
 export function progress(p: look.Progress): void {
@@ -73,7 +74,8 @@ export function interrupted(): void {
   live.steps?.interrupt();
 }
 
-export class Steps {
+// What the terminal shows of the steps: the state of the drawing, which `Steps` hands to Effects.
+class Drawing {
   private readonly sink: Sink;
   private readonly shared = new Int32Array(new SharedArrayBuffer(8)); // [lock, running step id]
   private worker: Worker | null = null;
@@ -121,22 +123,22 @@ export class Steps {
     });
   }
 
-  // Run `fn` as the step `label`; its result line from what it returns. A failure marks the step and goes on up.
-  async run<T>(label: string, fn: () => T | Promise<T>, result: (value: T) => string): Promise<T> {
-    if (!this.on) return await fn();
+  // The step `label` begins.
+  begin(label: string): void {
     const id = this.next++;
     this.running = { id, label, started: this.now(), warnings: [] };
     this.spin(id, label);
-    let value: T;
-    try {
-      value = await fn();
-    } catch (error) {
-      this.failure = { label, error: errorText(error) };
-      this.finish('bad', label, 'failed');
-      throw error;
-    }
-    this.finish('ok', label, result(value));
-    return value;
+  }
+
+  // The step `label` ended well, with its result line.
+  succeed(label: string, result: string): void {
+    this.finish('ok', label, result);
+  }
+
+  // The step `label` failed; its error goes on up.
+  fail(label: string, error: unknown): void {
+    this.failure = { label, error: errorText(error) };
+    this.finish('bad', label, 'failed');
   }
 
   progress(p: look.Progress): void {
@@ -275,7 +277,7 @@ export class Steps {
       process.once('exit', () => {
         writeSync(1, SHOW_CURSOR);
       });
-      this.worker = new Worker(new URL('spinner.ts', import.meta.url).href);
+      this.worker = Effect.runSync(Effect.sync(() => new Worker(new URL('spinner.ts', import.meta.url).href)));
       this.worker.unref();
       this.worker.postMessage({ shared: this.shared.buffer, style: this.style });
     }
@@ -307,4 +309,104 @@ export class Steps {
       Atomics.store(this.shared, 0, 0);
     }
   }
+}
+
+export interface StepsApi {
+  readonly on: boolean; // quiet: the steps print; verbose (or --json): they don't, and the details do
+  readonly fancy: boolean; // a terminal: colors, bars and panels
+  readonly style: look.Style;
+  width(): number;
+  // `$ agentctl update`, bold, above the steps
+  title(command: string): Effect.Effect<void>;
+  // run `effect` as the step `label`; its result line from what it returns; a failure marks the step and goes on up
+  run<A, E, R>(label: string, effect: Effect.Effect<A, E, R>, result: (value: A) => string): Effect.Effect<A, E, R>;
+  progress(p: look.Progress): Effect.Effect<void>;
+  // the running step as the spinner draws it now (what tests look at)
+  frame(tick?: number): string;
+  // a step that didn't run its own code (what another step already did), or a warning step; notes: amber lines under
+  mark(label: string, result: string, ok?: boolean, notes?: string[]): Effect.Effect<void>;
+  // a check after the deploy that failed without undoing it (the code index): a failed line, its notes under it
+  failedCheck(label: string, result: string, notes?: string[]): Effect.Effect<void>;
+  // the closing panel, then what to do next; the detailed output back on
+  done(summary: string, next?: look.NextStep[], tone?: look.Tone): Effect.Effect<void>;
+  // the update failed: what, its last lines, where the details are and how to try again; true when the error was shown
+  // here (in a panel), so the caller doesn't print it again
+  failed(error: unknown, log: string, next?: look.NextStep[]): Effect.Effect<boolean>;
+  // stop drawing without a summary (a failure, or the command handing over to another process)
+  stop: Effect.Effect<void>;
+  interrupt: Effect.Effect<void>;
+  // a warning in a terminal: under the running step once it ends, else at once
+  note(msg: string): Effect.Effect<void>;
+}
+
+export class Steps extends Context.Service<Steps, StepsApi>()('agentlab/Steps') {
+  // `quiet`: the update's own steps print instead of the detailed lines
+  static make(quiet: boolean, sink: Sink = stdout): StepsApi {
+    const d = new Drawing(quiet, sink);
+    return {
+      on: d.on,
+      fancy: d.fancy,
+      get style() {
+        return d.style;
+      },
+      width: () => d.width(),
+      title: (command) =>
+        Effect.sync(() => {
+          d.title(command);
+        }),
+      run: (label, effect, result) =>
+        d.on
+          ? Effect.suspend(() => {
+              d.begin(label);
+              return effect.pipe(
+                Effect.tapCause((cause) =>
+                  Effect.sync(() => {
+                    d.fail(label, Cause.squash(cause));
+                  }),
+                ),
+                Effect.tap((value) =>
+                  Effect.sync(() => {
+                    d.succeed(label, result(value));
+                  }),
+                ),
+              );
+            })
+          : effect,
+      progress: (p) =>
+        Effect.sync(() => {
+          progress(p); // the steps drawing now, whichever Steps the caller holds
+        }),
+      frame: (tick = 0) => d.frame(tick),
+      mark: (label, result, ok = true, notes = []) =>
+        Effect.sync(() => {
+          d.mark(label, result, ok, notes);
+        }),
+      failedCheck: (label, result, notes = []) =>
+        Effect.sync(() => {
+          d.failedCheck(label, result, notes);
+        }),
+      done: (summary, next = [], tone = 'ok') =>
+        Effect.sync(() => {
+          d.done(summary, next, tone);
+        }),
+      failed: (error, log, next = []) => Effect.sync(() => d.failed(error, log, next)),
+      stop: Effect.sync(() => {
+        d.stop();
+      }),
+      interrupt: Effect.sync(() => {
+        d.interrupt();
+      }),
+      note: (msg) =>
+        Effect.sync(() => {
+          d.note(msg);
+        }),
+    };
+  }
+
+  // the steps of one command, over the terminal (or `sink`)
+  static layerFor = (quiet: boolean, sink?: Sink): Layer.Layer<Steps> =>
+    Layer.sync(Steps, () => Steps.make(quiet, sink));
+
+  // no steps drawn: what a command that is not the update runs on
+  static layer: Layer.Layer<Steps> = Steps.layerFor(false);
 }

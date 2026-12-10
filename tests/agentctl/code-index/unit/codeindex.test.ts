@@ -4,15 +4,13 @@ import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import type { CodeIndexHealth } from '@agentlab/core/accounts';
 import * as codeindex from '#agentctl/src/features/code-index/utils/codeindex.ts';
 import type { Cluster } from '#agentctl/src/core/config.ts';
-import * as deploy from '#agentctl/src/features/stacks/utils/deploy.ts';
-import { Checks } from '#agentctl/src/features/stacks/utils/health.ts';
+import { Checks, deploy, images, pins } from '#agentctl/src/features/stacks/index.ts';
 import * as hostagent from '#agentctl/src/features/host-agent/utils/hostagent.ts';
-import * as images from '#agentctl/src/features/stacks/utils/images.ts';
-import * as pins from '#agentctl/src/features/stacks/utils/pins.ts';
 import { Steps } from '#agentctl/src/core/steps.ts';
-import * as update from '#agentctl/src/features/updates/command.ts';
 import * as util from '#agentctl/src/core/util.ts';
+import { edge } from '#agentctl/src/core/utils/edge.ts';
 import { ONE, quiet, resolve } from '#tests/agentctl/support/helpers.ts';
+import { updatesWith } from '#tests/agentctl/support/updates.ts';
 
 afterEach(() => {
   mock.restore();
@@ -159,26 +157,29 @@ describe('The update line', () => {
     const cfg = resolve(ONE);
     const out: string[] = [];
     util.OUT.json = false;
-    const steps = new Steps(true, { tty: false, write: (t) => out.push(t) });
+    const { command } = updatesWith();
+    const steps = Steps.make(true, { tty: false, write: (t) => out.push(t) });
     const places = [codeindex.judge(seen({ version: null }), PIN, HUB)];
     spyOn(codeindex, 'survey').mockResolvedValue(places);
-    const r = await update.codeIndex(cfg, steps);
-    steps.done('');
+    const r = await edge.promise(command.codeIndex(cfg, steps));
+    await edge.promise(steps.done(''));
     // the step's time ends its line
     expect(out.join('')).toMatch(
       /✗ code index {11}0\/1 environments · 3 projects indexed · \d+(\.\d+)?m?s\n {2}! sara: no working/,
     );
-    expect(update.nextSteps(cfg, { result: 'ok', ...(r ? { code_index: r } : {}) })).toContainEqual({
+    expect(
+      await edge.promise(command.nextSteps(cfg, { result: 'ok', ...(r ? { code_index: r } : {}) })),
+    ).toContainEqual({
       what: `code index, sara: no working codebase-memory-mcp ${PIN}`,
       run: 'agentctl update --resume',
     });
     out.length = 0;
-    const steps2 = new Steps(true, { tty: false, write: (t) => out.push(t) });
+    const steps2 = Steps.make(true, { tty: false, write: (t) => out.push(t) });
     spyOn(codeindex, 'survey').mockResolvedValue([
       codeindex.judge(seen({ index: health({ indexed: 2, notIndexed: 1 }) }), PIN, HUB),
     ]);
-    await update.codeIndex(cfg, steps2);
-    steps2.done('');
+    await edge.promise(command.codeIndex(cfg, steps2));
+    await edge.promise(steps2.done(''));
     expect(out[0]).toStartWith('! code index           1/1 environments · 2 projects indexed, 1 not indexed');
   });
 });

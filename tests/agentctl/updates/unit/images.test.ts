@@ -4,15 +4,26 @@ import { afterAll, afterEach, beforeEach, describe, expect, mock, spyOn, test } 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import * as images from '#agentctl/src/features/stacks/utils/images.ts';
-import { needed } from '#agentctl/src/features/stacks/utils/images.ts';
+import { Effect } from 'effect';
+import {
+  images,
+  pins,
+  StacksBuilderService,
+  StacksImagesService,
+  StacksPinsService,
+} from '#agentctl/src/features/stacks/index.ts';
 import { PLAIN } from '#agentctl/src/core/utils/look.ts';
-import * as pins from '#agentctl/src/features/stacks/utils/pins.ts';
 import * as reload from '#agentctl/src/features/updates/utils/reload.ts';
 import { Steps } from '#agentctl/src/core/steps.ts';
+import { Treehash } from '#agentctl/src/core/treehash.ts';
 import * as util from '#agentctl/src/core/util.ts';
 import { Plan } from '#agentctl/src/core/util.ts';
+import { edge } from '#agentctl/src/core/utils/edge.ts';
 import { BASE, quiet, resolve } from '#tests/agentctl/support/helpers.ts';
+import { utilWith } from '#tests/agentctl/support/layers.ts';
+import { updatesWith } from '#tests/agentctl/support/updates.ts';
+
+const { needed } = images;
 
 describe('needed', () => {
   test("a companion gets the channels image built: it talks through its person's channels service", () => {
@@ -178,15 +189,34 @@ describe('build when stale', () => {
     const names = images.needed(cfg);
     docker(new Map());
     util.OUT.json = false;
-    const steps = new Steps(true, { tty: true, write: () => undefined, columns: () => 80, style: PLAIN });
+    const drawn = Steps.make(true, { tty: true, write: () => undefined, columns: () => 80, style: PLAIN });
     const seen: string[] = [];
-    spyOn(steps, 'progress').mockImplementation((p) => seen.push(`${p.done}/${p.total} ${p.item ?? ''}`));
-    await steps.run(
-      'build images',
-      () => images.build(cfg, new Plan(false), undefined, 'stale'),
-      () => '',
+    const steps = {
+      ...drawn,
+      progress: (p: { done: number; total: number; item?: string }) =>
+        Effect.sync(() => {
+          seen.push(`${p.done}/${p.total} ${p.item ?? ''}`);
+        }),
+    };
+    const bridged = utilWith({
+      run: (cmd, opts) =>
+        Effect.try({ try: () => util.run(cmd, opts), catch: (e) => e as util.Failed | util.TimeoutExpired }),
+      runAsync: (cmd, opts) =>
+        Effect.tryPromise({
+          try: () => util.runAsync(cmd, opts),
+          catch: (e) => e as util.Failed | util.TimeoutExpired,
+        }),
+    });
+    const pinning = StacksPinsService.make(bridged);
+    const building = StacksImagesService.make(
+      bridged,
+      steps,
+      Treehash.make(),
+      pinning,
+      StacksBuilderService.make(bridged),
     );
-    steps.done('');
+    await edge.promise(steps.run('build images', building.build(cfg, new Plan(false), undefined, 'stale'), () => ''));
+    await edge.promise(steps.done(''));
     expect(seen[0]).toBe(`0/${names.length} ${names[0]}`);
     expect(seen.at(-1)).toStartWith(`${names.length}/${names.length} `);
   });
@@ -277,8 +307,11 @@ describe('the code key of a service in a release', () => {
   }
 
   // the services as reload runs them: each one's entry and what it reads, keyed over the temporary workspace
+  const { codekey } = updatesWith();
   const keys = (): Record<string, string> =>
-    Object.fromEntries(reload.units(resolve(BASE)).map((unit) => [unit.id, reload.codeKey(repo, unit)] as const));
+    Object.fromEntries(
+      reload.units(resolve(BASE)).map((unit) => [unit.id, edge.sync(codekey.codeKey(repo, unit))] as const),
+    );
 
   test('a change to one entry restarts its service alone', () => {
     workspace();

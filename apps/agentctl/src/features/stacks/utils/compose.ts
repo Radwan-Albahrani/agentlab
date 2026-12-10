@@ -2,9 +2,16 @@
 // networks, GOWA's user and events, and a companion's agent.
 import { serverArgs } from '@agentlab/platform/queue';
 import type { AgentCfg, Cluster, CompanionCfg } from '@/core/config.ts';
-import * as pins from './pins.ts';
+import type { PinnedImage } from './pins.ts';
 import * as release from './layout.ts';
 import type { Doc } from '@/core/utils/yaml.ts';
+
+// What rendering reads off the machine: the images the stacks run (the pins, less what a rollback holds back) and the
+// group id of kvm (null without it).
+export interface Reads {
+  images: Record<PinnedImage, string>;
+  kvm: number | null;
+}
 
 export const GOWA_UID = 1000; // its storage volume's owner; the image's entrypoint (chown, then su-exec) is skipped
 export const GOWA_EVENTS =
@@ -34,9 +41,9 @@ export function queueDir(cfg: Cluster, name: string): string {
 
 // The queue service of a stack: Valkey as `uid`:`gid`, with no network, its folder at /queue; a socket open to the
 // group when other stacks' services (in that group) use it too.
-export function queue(cfg: Cluster, name: string, uid: number, gid = uid, socketMode = '700'): Doc {
+export function queue(cfg: Cluster, reads: Reads, name: string, uid: number, gid = uid, socketMode = '700'): Doc {
   return {
-    image: pins.image(cfg, 'valkey'),
+    image: reads.images.valkey,
     restart: 'unless-stopped',
     user: `${uid}:${gid}`,
     network_mode: 'none',

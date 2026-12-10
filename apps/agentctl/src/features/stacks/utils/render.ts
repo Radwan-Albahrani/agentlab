@@ -3,8 +3,6 @@ import { hubAddress } from '@agentlab/platform/cluster';
 import { KEYS_DIR as ACCOUNTS_KEYS } from '@agentlab/core/accounts';
 import { RELAY_PATH_PATTERN } from '@agentlab/core/local-rules';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import {
   agentIp,
   HOST_AGENT_ADDRESS,
@@ -27,16 +25,16 @@ import {
   queueDir,
   QUEUE_SOCKET,
   RELEASES_MOUNT,
+  type Reads,
 } from './compose.ts';
 import type { StackKind } from './coolify.ts';
 import * as images from './images.ts';
-import * as pins from './pins.ts';
-import { differs, writeIfChanged, type Plan } from '@/core/util.ts';
 import { dump, type Doc } from '@/core/utils/yaml.ts';
 
-export { agentOf, external, GOWA_EVENTS, GOWA_UID, queue, QUEUE_MOUNT, queueDir, QUEUE_SOCKET };
+export { agentOf, external, GOWA_EVENTS, GOWA_UID, queue, QUEUE_MOUNT, queueDir, QUEUE_SOCKET, type Reads };
 
-// Third-party images (Traefik, cloudflared, File Browser, Bark, GOWA, Valkey, Tinyauth) come from versions.json (pins.ts).
+// Third-party images (Traefik, cloudflared, File Browser, Bark, GOWA, Valkey, Tinyauth) come from versions.json (pins.ts),
+// and reach these functions as `reads.images`; the machine's kvm group as `reads.kvm` (render.service.ts reads both).
 export const PORTS = { t3: 3773, accounts: 8790, browser: 6080, terminal: 7681 } as const;
 export const FILES_BASE = '/_agentlab/files';
 export const SDK_IN_AGENT = '/opt/android-sdk';
@@ -192,7 +190,7 @@ export function wildcard(host: string): string {
   return parent.includes('.') ? `*.${parent}` : '';
 }
 
-export function edgeService(cfg: Cluster): Doc {
+export function edgeService(cfg: Cluster, reads: Reads): Doc {
   const { data, auth } = cfg;
   const priv = privateNetwork(cfg);
   // No host ports: the tunnel container reaches the edge directly (Coolify's proxy may hold 80).
@@ -240,7 +238,7 @@ export function edgeService(cfg: Cluster): Doc {
     volumes.push(`${data}/edge-acme:/acme`, `${cfg.cloudflare.acme_token_file}:${ACME_TOKEN}:ro`);
   }
   const out: Doc = {
-    image: pins.image(cfg, 'traefik'),
+    image: reads.images.traefik,
     restart: 'unless-stopped',
     command,
     ports,
@@ -266,9 +264,9 @@ export function edgeService(cfg: Cluster): Doc {
 }
 
 // The tunnel container for private names; its token comes from a file, never the compose text.
-export function cloudflaredService(cfg: Cluster): Doc {
+export function cloudflaredService(cfg: Cluster, reads: Reads): Doc {
   return {
-    image: pins.image(cfg, 'cloudflared'),
+    image: reads.images.cloudflared,
     restart: 'unless-stopped',
     command: [
       'tunnel',
@@ -309,10 +307,10 @@ export function tinyauthWhitelist(cfg: Cluster): string {
   return [...people(cfg), ...domains].join(',');
 }
 
-export function tinyauthService(cfg: Cluster): Doc {
+export function tinyauthService(cfg: Cluster, reads: Reads): Doc {
   const t = cfg.tinyauth;
   return {
-    image: t.image || pins.image(cfg, 'tinyauth'),
+    image: t.image || reads.images.tinyauth,
     restart: 'unless-stopped',
     environment: {
       APP_URL: `https://${t.domain}`,
@@ -333,7 +331,7 @@ export function tinyauthService(cfg: Cluster): Doc {
   };
 }
 
-export function core(cfg: Cluster): Doc & { services: Record<string, Doc> } {
+export function core(cfg: Cluster, reads: Reads): Doc & { services: Record<string, Doc> } {
   const data = cfg.data;
   const mounts = [`${data}/rendered:/etc/agentlab:ro`];
   const none = cfg.auth.mode === 'none';
@@ -380,7 +378,7 @@ export function core(cfg: Cluster): Doc & { services: Record<string, Doc> } {
     ...QUEUED,
   };
   const services: Record<string, Doc> = {
-    edge: edgeService(cfg),
+    edge: edgeService(cfg, reads),
     gate: {
       ...image(cfg, 'gate'),
       ...fromRelease('gate'),
@@ -393,7 +391,7 @@ export function core(cfg: Cluster): Doc & { services: Record<string, Doc> } {
       mem_limit: '128m',
     },
     hub,
-    queue: queue(cfg, 'hub', HUB_QUEUE_UID),
+    queue: queue(cfg, reads, 'hub', HUB_QUEUE_UID),
   };
   if (cfg.bark.url) {
     hub.environment['BARK_URL'] = cfg.bark.url;
@@ -422,15 +420,15 @@ export function core(cfg: Cluster): Doc & { services: Record<string, Doc> } {
     hub.environment['HUB_PUBLISHED_PORT'] = String(HUB_PUBLISHED_PORT);
     hub.environment['HUB_DOCKET_PUBLISHED_URL'] = `http://${DOCKET_PUBLISHED_IP}:${DOCKET_PUBLISHED_PORT}`;
   }
-  if (cfg.auth.mode === 'tinyauth') services['tinyauth'] = tinyauthService(cfg);
-  if (privateNetwork(cfg)) services['cloudflared'] = cloudflaredService(cfg);
+  if (cfg.auth.mode === 'tinyauth') services['tinyauth'] = tinyauthService(cfg, reads);
+  if (privateNetwork(cfg)) services['cloudflared'] = cloudflaredService(cfg, reads);
   const networks = [EDGE_NETWORK, DOCKET_NETWORK, ...(cfg.hub.publish ? [HUB_PUBLISHED_NETWORK] : [])];
   return { services, networks: external(...networks) };
 }
 
 // Docket: the cluster's issue tracker and its queue. It reaches people through the hub (their shared network) and
 // agents by dialling into theirs (apply connects it to every agent network, as it does the gate and the hub).
-export function docket(cfg: Cluster): Doc {
+export function docket(cfg: Cluster, reads: Reads): Doc {
   const data = cfg.data;
   return {
     services: {
@@ -471,30 +469,23 @@ export function docket(cfg: Cluster): Doc {
         mem_limit: '512m',
         ...QUEUED,
       },
-      queue: queue(cfg, 'docket', DOCKET_UID),
+      queue: queue(cfg, reads, 'docket', DOCKET_UID),
     },
     networks: external(DOCKET_NETWORK),
   };
 }
 
-export function kvmGid(): number | null {
-  try {
-    const line = readFileSync('/etc/group', 'utf8')
-      .split('\n')
-      .find((l) => l.startsWith('kvm:'));
-    return line ? Number(line.split(':')[2]) : null;
-  } catch {
-    return null;
-  }
+// The group id of kvm out of /etc/group's text (undefined: not readable), or null without that group.
+export function kvmGidOf(groups: string | undefined): number | null {
+  const line = groups?.split('\n').find((l) => l.startsWith('kvm:'));
+  return line ? Number(line.split(':')[2]) : null;
 }
-
-export const host = { kvmGid };
 
 function g(n: number): string {
   return Number.isInteger(n) ? String(n) : String(Number(n.toPrecision(6)));
 }
 
-export function agent(cfg: Cluster, a: AgentCfg): Doc {
+export function agent(cfg: Cluster, reads: Reads, a: AgentCfg): Doc {
   const { data } = cfg;
   const aid = a.id;
   const home = a.path;
@@ -564,13 +555,13 @@ export function agent(cfg: Cluster, a: AgentCfg): Doc {
     devices.push('/dev/kvm');
     volumes.push(`${data}/shared/android-sdk:${SDK_IN_AGENT}:ro`);
     env['ANDROID_SDK_ROOT'] = SDK_IN_AGENT;
-    const gid = host.kvmGid();
+    const gid = reads.kvm;
     if (cfg.isolation === 'unconfined' && gid !== null) svc['group_add'] = [String(gid)]; // Sysbox: a udev rule instead
   }
   // Bind mounts, not Compose volumes: one name in every agent's stack, and writableMounts (the host agent's trust
   // rule) sees the writable ones.
   for (const v of volumesOf(cfg, a)) volumes.push(`${v.source}:${v.target}${v.read_only ? ':ro' : ''}`);
-  return { services: { agent: svc, files: files(cfg, a) }, networks: external(network(aid)) };
+  return { services: { agent: svc, files: files(cfg, reads, a) }, networks: external(network(aid)) };
 }
 
 // The [volumes.<name>] this agent mounts.
@@ -584,9 +575,9 @@ export function filesData(cfg: Cluster, a: AgentCfg): string {
 }
 
 // The agent's File Browser at /_agentlab/files/; no login of its own, the gate already authorized.
-export function files(cfg: Cluster, a: AgentCfg): Doc {
+export function files(cfg: Cluster, reads: Reads, a: AgentCfg): Doc {
   const svc: Doc = {
-    image: pins.image(cfg, 'filebrowser'),
+    image: reads.images.filebrowser,
     restart: 'unless-stopped',
     user: '1000:1000',
     environment: {
@@ -637,11 +628,11 @@ export function filesConfig(): string {
 
 // The Bark push server the hub sends phone notifications through. No password: a device key is the secret. Phones reach
 // it on its private name through the edge (network = "private": its port is loopback only), else on its port.
-export function bark(cfg: Cluster): Doc {
+export function bark(cfg: Cluster, reads: Reads): Doc {
   const priv = Boolean(cfg.bark.hostname);
   const portText = priv ? `127.0.0.1:${cfg.bark.port}` : String(cfg.bark.port);
   const svc: Doc = {
-    image: pins.image(cfg, 'bark'),
+    image: reads.images.bark,
     restart: 'unless-stopped',
     ports: [`${portText}:8080`],
     volumes: [`${cfg.data}/bark:/data`, '/etc/ssl/certs:/etc/ssl/certs:ro'],
@@ -666,7 +657,7 @@ export function companionCheckout(cfg: Cluster, comp: CompanionCfg): string {
 
 // The companion runs its agent's checkout read-only, as uid 1000, with its own queue beside it, and talks to its chat
 // apps through its person's channels service.
-export function companion(cfg: Cluster, comp: CompanionCfg): Doc {
+export function companion(cfg: Cluster, reads: Reads, comp: CompanionCfg): Doc {
   const { data } = cfg;
   const { name, agent: aid } = comp;
   const agentHome = agentOf(cfg, comp).path;
@@ -706,7 +697,7 @@ export function companion(cfg: Cluster, comp: CompanionCfg): Doc {
       },
       ...QUEUED,
     },
-    queue: queue(cfg, `companion-${name}`, 1000),
+    queue: queue(cfg, reads, `companion-${name}`, 1000),
   };
   return { services, networks: { ...external(network(aid)), ...external(shape.network) } };
 }
@@ -953,7 +944,7 @@ export function firewall(cfg: Cluster): string {
   );
 }
 
-export function allFiles(cfg: Cluster): Map<string, string> {
+export function allFiles(cfg: Cluster, reads: Reads): Map<string, string> {
   const out = new Map<string, string>([
     ['cluster.json', toJson(cfg)],
     ['edge/dynamic.yml', dump(edge(cfg), GENERATED)],
@@ -962,30 +953,18 @@ export function allFiles(cfg: Cluster): Map<string, string> {
   for (const [stack, [kind, key]] of stacks(cfg)) {
     out.set(
       `compose/${stack}/docker-compose.yml`,
-      dump(stamped(rotated(body(cfg, stack, kind, key))), `${stack}. ${GENERATED}`),
+      dump(stamped(rotated(body(cfg, reads, stack, kind, key))), `${stack}. ${GENERATED}`),
     );
   }
   for (const who of channels.people(cfg)) out.set(`channels/${who}/channels.json`, channels.channelsFile(cfg, who));
   return out;
 }
 
-// Writes each rendered file that differs from what's on disk; the paths changed.
-export async function writeRendered(cfg: Cluster, plan: Plan): Promise<string[]> {
-  const changed: string[] = [];
-  for (const [rel, text] of allFiles(cfg)) {
-    const path = join(cfg.data, 'rendered', rel);
-    if (!differs(path, text)) continue;
-    changed.push(rel);
-    await plan.do(`write rendered/${rel}`, null, () => writeIfChanged(path, text));
-  }
-  return changed;
-}
-
 // The host folders and files any rendered container mounts writable (named volumes aside).
-export function writableMounts(cfg: Cluster): string[] {
+export function writableMounts(cfg: Cluster, reads: Reads): string[] {
   const out = new Set<string>();
   for (const [stack, [kind, key]] of stacks(cfg)) {
-    const services = body(cfg, stack, kind, key)['services'];
+    const services = body(cfg, reads, stack, kind, key)['services'];
     for (const svc of Object.values(services && typeof services === 'object' ? services : {})) {
       const volumes: unknown = (svc as Doc)['volumes'];
       for (const v of Array.isArray(volumes) ? volumes : []) {
@@ -997,26 +976,26 @@ export function writableMounts(cfg: Cluster): string[] {
   return [...out].sort();
 }
 
-function body(cfg: Cluster, stack: string, kind: StackKind, key: string | null): Doc {
+function body(cfg: Cluster, reads: Reads, stack: string, kind: StackKind, key: string | null): Doc {
   switch (kind) {
     case 'core':
-      return core(cfg);
+      return core(cfg, reads);
     case 'bark':
-      return bark(cfg);
+      return bark(cfg, reads);
     case 'docket':
-      return docket(cfg);
+      return docket(cfg, reads);
     case 'agent': {
       const a = cfg.agents.find((x) => x.id === key);
       if (!a) throw new Error(`${stack}: no agent ${String(key)}`);
-      return agent(cfg, a);
+      return agent(cfg, reads, a);
     }
     case 'channels':
       if (key === null) throw new Error(`${stack}: no person`);
-      return channels.stack(cfg, key);
+      return channels.stack(cfg, reads, key);
     case 'companion': {
       const c = cfg.companions.find((x) => x.name === key);
       if (!c) throw new Error(`${stack}: no companion ${String(key)}`);
-      return companion(cfg, c);
+      return companion(cfg, reads, c);
     }
   }
 }

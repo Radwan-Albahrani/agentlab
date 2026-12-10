@@ -11,7 +11,7 @@ import { deps } from '@/features/deps/index.ts';
 import { hostagent } from '@/features/host-agent/index.ts';
 import * as privileges from '@/features/privileges/command.ts';
 import { template } from '@/features/companions/index.ts';
-import * as update from '@/features/updates/command.ts';
+import { update, type UpdateRecord } from '@/features/updates/index.ts';
 import { isObject, isRoot, loadObject, Needs, run, say, type Json } from '@/core/util.ts';
 
 export interface ContainerState {
@@ -53,7 +53,7 @@ export interface Status {
   companions: CompanionStatus[];
   conversions?: Record<string, string>; // disk -> its btrfs conversion line, while one is under way
   budget?: Budget | null; // the disk budget as the watcher last measured it
-  update?: update.UpdateRecord;
+  update?: UpdateRecord;
   companion_templates?: Json; // template's state file: companion name -> its template record
   host_agent?: hostagent.HostAgentStatus;
   dependencies?: deps.Dependencies & { line: string };

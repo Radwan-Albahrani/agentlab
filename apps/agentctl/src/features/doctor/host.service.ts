@@ -1,0 +1,187 @@
+// The checks of the machine itself: OS, kernel, isolation, memory, what the install steps need, Docker, Sysbox, Android.
+import { gigabytes } from '@agentlab/core/size-rules';
+import { Context, Effect, Layer } from 'effect';
+import { constants } from 'node:fs';
+import * as config from '@/core/config.ts';
+import type { Cluster } from '@/core/config.ts';
+import { sizeBytes, Util, type UtilApi } from '@/core/util.ts';
+import { preflight } from '@/features/setup/index.ts';
+import type { Checks } from '@/features/stacks/index.ts';
+import { DoctorProbeService, type DoctorProbe } from './probe.service.ts';
+import { DoctorStorageService, type DoctorStorage } from './storage.service.ts';
+import { DoctorWslService, type DoctorWsl } from './wsl.service.ts';
+import type { CheckError } from './utils/calls.ts';
+import { atLeast, kernel, osName, osSupported } from './utils/host.ts';
+
+export interface DoctorHost {
+  // OS, kernel, isolation, memory and (on WSL) the Windows side, then the storage checks
+  readonly hostChecks: (cfg: Cluster, c: Checks) => Effect.Effect<void, CheckError>;
+  // what the install steps need on this host, and the base packages
+  readonly prerequisites: (cfg: Cluster, c: Checks) => Effect.Effect<void>;
+  // Docker and its compose plugin (and Sysbox); false when Docker is not usable, so nothing of the cluster can be checked
+  readonly docker: (cfg: Cluster, c: Checks) => Effect.Effect<boolean, CheckError>;
+  // the Sysbox runtime, and no leftover sysbox-mgr options
+  readonly sysbox: (c: Checks) => Effect.Effect<void, CheckError>;
+  // /dev/kvm and the Android SDK, when [android] is enabled
+  readonly android: (cfg: Cluster, c: Checks) => Effect.Effect<void>;
+}
+
+export class DoctorHostService extends Context.Service<DoctorHostService, DoctorHost>()(
+  'agentlab/doctor/DoctorHostService',
+) {
+  static make(util: UtilApi, probe: DoctorProbe, wsl: DoctorWsl, storage: DoctorStorage): DoctorHost {
+    const hostChecks = (cfg: Cluster, c: Checks): Effect.Effect<void, CheckError> =>
+      Effect.gen(function* hosting() {
+        const [name, distro, version] = osName(yield* probe.osRelease);
+        c.add(
+          'os',
+          osSupported(distro, version),
+          `OS: ${name}`,
+          'agentlab is built on Ubuntu 24.04 and runs on Ubuntu 22.04 and Debian 12 and 13; others may work',
+          'warning',
+        );
+        // Sysbox needs ID-mapped mounts (Linux 5.12+).
+        const release = yield* probe.release;
+        const k = kernel(release);
+        const usable = atLeast(k, [5, 12]);
+        c.add(
+          'kernel',
+          atLeast(k, [5, 19]) || cfg.isolation !== 'sysbox',
+          `kernel ${release}`,
+          usable
+            ? 'Sysbox works on Linux 5.12+ but runs best on 5.19+: upgrade the kernel'
+            : 'Sysbox needs Linux 5.12+ (ID-mapped mounts): upgrade the kernel',
+          usable ? 'warning' : 'error',
+        );
+        const onWsl = yield* probe.isWsl;
+        if (cfg.isolation === 'sysbox' && onWsl) {
+          c.add(
+            'wsl-sysbox',
+            false,
+            'isolation = "sysbox" on WSL',
+            'Sysbox cannot run on WSL: set isolation = "unconfined" (one person only) or use a Linux server',
+          );
+        }
+        if (onWsl && cfg.wsl_autostart) {
+          yield* wsl.wslTasks(cfg, c);
+          yield* wsl.wslDisk(cfg, c);
+        }
+        const owners = new Set(cfg.agents.map((a) => a.owner));
+        c.add(
+          'isolation',
+          cfg.isolation === 'sysbox' || owners.size <= 1,
+          `isolation = ${cfg.isolation} with ${owners.size} people`,
+          'unconfined containers are not a boundary between people: agentctl install (Sysbox), then set ' +
+            'isolation = "sysbox"',
+          'warning',
+        );
+        const total = yield* probe.memTotal;
+        const want = sizeBytes(cfg.limits.total_memory);
+        const reserve = cfg.limits.host_reserve || 'auto';
+        c.add(
+          'memory',
+          total && want <= total - config.reserved(reserve, total),
+          `limits.total_memory ${cfg.limits.total_memory} of ${gigabytes(total, 0)} GiB RAM`,
+          `leave [limits] host_reserve (${reserve}) to the host: lower total_memory, or set it to "auto"`,
+          want > total ? 'error' : 'warning',
+        );
+        yield* storage.storage(cfg, c);
+      });
+
+    const prerequisites = (cfg: Cluster, c: Checks): Effect.Effect<void> =>
+      Effect.gen(function* preparing() {
+        const blocked = yield* Effect.sync(() => preflight.problems(cfg));
+        for (const [id, message, fix] of blocked) {
+          c.add(id, false, message, fix, id === 'host-packages' && message.includes('empty') ? 'warning' : 'error');
+        }
+        if (!blocked.length) c.add('host-supported', true, 'this host has what the install steps need');
+        const missing = yield* Effect.sync(() => preflight.missingBase());
+        c.add(
+          'host-base',
+          !missing.length,
+          missing.length ? `host packages not installed: ${missing.join(', ')}` : 'host packages installed',
+          `sudo agentctl update (or apply) installs them; by hand: sudo apt-get install -y ${missing.join(' ')}`,
+        );
+      });
+
+    const sysbox = (c: Checks): Effect.Effect<void, CheckError> =>
+      Effect.gen(function* boxing() {
+        const [, runtimes] = yield* util.run(['docker', 'info', '--format', '{{json .Runtimes}}'], { check: false });
+        c.add(
+          'sysbox',
+          runtimes.includes('sysbox-runc') && (yield* probe.active('sysbox')),
+          'Sysbox runtime',
+          'agentctl install (installs Sysbox CE and registers sysbox-runc)',
+        );
+        c.add(
+          'sysbox-dropin',
+          !(yield* util.exists(probe.oldSysboxDropin)),
+          'no leftover sysbox-mgr options',
+          'agentctl install --only sysbox (removes an earlier agentlab drop-in that stops sysbox-mgr from starting)',
+        );
+      });
+
+    const docker = (cfg: Cluster, c: Checks): Effect.Effect<boolean, CheckError> =>
+      Effect.gen(function* dockering() {
+        const has = (yield* util.which('docker')) !== null;
+        const [rc, version]: [number, string] = has
+          ? yield* util.run(['docker', 'version', '--format', '{{.Server.Version}}'], { check: false })
+          : [1, ''];
+        if (rc && has && !(yield* util.isRoot) && version.toLowerCase().includes('permission denied')) {
+          c.sudo('docker', 'Docker and everything running in it (this user cannot reach the Docker socket)');
+          return false;
+        }
+        c.add('docker', rc === 0, rc === 0 ? `Docker ${version}` : 'Docker not running', 'agentctl install');
+        if (rc) return false;
+        c.add(
+          'compose',
+          (yield* util.run(['docker', 'compose', 'version'], { check: false }))[0] === 0,
+          'docker compose plugin',
+          'agentctl install',
+        );
+        if (cfg.isolation === 'sysbox') yield* sysbox(c);
+        return true;
+      });
+
+    const android = (cfg: Cluster, c: Checks): Effect.Effect<void> =>
+      Effect.gen(function* droiding() {
+        if (!cfg.android.enabled) return;
+        const kvm =
+          (yield* util.exists('/dev/kvm')) &&
+          (!(yield* util.isRoot) || (yield* probe.can('/dev/kvm', constants.R_OK | constants.W_OK)));
+        c.add(
+          'kvm',
+          kvm,
+          '/dev/kvm usable',
+          'enable virtualization (VT-x/AMD-V) in the BIOS, then agentctl install; or set [android] enabled = false',
+        );
+        const sdk = `${cfg.data}/shared/android-sdk`;
+        c.add(
+          'android-sdk',
+          yield* util.exists(`${sdk}/emulator/emulator`),
+          `Android SDK in ${sdk}`,
+          'agentctl install',
+        );
+      });
+
+    return { hostChecks, prerequisites, docker, sysbox, android };
+  }
+
+  static layer: Layer.Layer<
+    DoctorHostService,
+    never,
+    Util | DoctorProbeService | DoctorWslService | DoctorStorageService
+  > = Layer.effect(
+    DoctorHostService,
+    Effect.gen(function* made() {
+      return DoctorHostService.of(
+        DoctorHostService.make(
+          yield* Util,
+          yield* DoctorProbeService,
+          yield* DoctorWslService,
+          yield* DoctorStorageService,
+        ),
+      );
+    }),
+  );
+}

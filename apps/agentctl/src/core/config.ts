@@ -1,21 +1,37 @@
 // cluster.toml on disk -> the resolved cluster (resolution itself is @agentlab/platform/cluster's toml.ts); the companions'
-// state file; helpers every command reads the cluster through.
+// and channels' state files. `Config` is the service (every method an Effect); the plain functions below it are what the
+// code that is not on Effect yet calls. What a cluster says about itself is utils/cluster.ts.
 import {
   ConfigProblems,
   previousSubnets,
-  publicCluster,
   resolveCluster,
-  type Agent,
-  type ClusterConfig,
   type ChannelsState,
   type CompanionState,
 } from '@agentlab/platform/cluster';
+import { Context, Effect, Layer } from 'effect';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { Failed, isObject, loadJson, run, stamp, warn, writeIfChanged } from './util.ts';
+import { Failed, isObject, run, stamp, Util, type UtilApi } from './util.ts';
+import { channelsFile, dataOf, DEFAULT_PATH, parseToml, stateFile, type Cluster } from './utils/cluster.ts';
+import { edge } from './utils/edge.ts';
 
-export type Cluster = ClusterConfig;
-export type AgentCfg = Agent;
+export {
+  agent,
+  agentIp,
+  channelsFile,
+  DEFAULT_DATA,
+  DEFAULT_PATH,
+  gateway,
+  hostSocket,
+  parseToml,
+  portsOnly,
+  privateHttps,
+  privateNetwork,
+  stateFile,
+  toJson,
+  type AgentCfg,
+  type Cluster,
+} from './utils/cluster.ts';
 export type { Companion as CompanionCfg } from '@agentlab/platform/cluster';
 export {
   HOST_AGENT_ADDRESS,
@@ -26,25 +42,6 @@ export {
   type HostAgentCfg,
   type HostAgentProject,
 } from '@agentlab/platform/cluster';
-
-export const DEFAULT_PATH = process.env['AGENTLAB_CONFIG'] ?? '/etc/agentlab/cluster.toml';
-
-// The host API's unix socket (the watcher makes it again on each start).
-export const hostSocket = (cfg: Cluster): string => join(cfg.data, 'hub', 'host.sock');
-export const DEFAULT_DATA = '/srv/agentlab';
-
-export function load(path: string = DEFAULT_PATH): Cluster {
-  let text: string;
-  try {
-    text = readFileSync(path, 'utf8');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      throw new Failed(`${path} not found: copy cluster.example.toml there and edit it`);
-    }
-    throw error;
-  }
-  return loads(text, path);
-}
 
 export function ramBytes(): number {
   try {
@@ -77,122 +74,142 @@ export function tailnetShort(domain: string): string {
 
 export const host = { ramBytes, tailnetShort };
 
-export function parseToml(text: string, where = 'cluster.toml'): Record<string, unknown> {
-  try {
-    const raw: unknown = Bun.TOML.parse(text);
-    return isObject(raw) ? raw : {};
-  } catch (error) {
-    throw new Failed(`${where}: ${(error as Error).message}`);
+export interface ConfigApi {
+  // the cluster.toml at `path`, resolved with the state files beside its data folder
+  load(path?: string): Effect.Effect<Cluster, Failed>;
+  loads(text: string, where?: string): Effect.Effect<Cluster, Failed>;
+  resolve(
+    raw: Record<string, unknown>,
+    previous?: Record<string, number>,
+    state?: CompanionState,
+    channels?: ChannelsState,
+  ): Effect.Effect<Cluster, Failed>;
+  // {companions: [...], seeded: [names]}; seeded remembers which cluster.toml entries were already taken over
+  loadState(data: string): Effect.Effect<CompanionState>;
+  saveState(data: string, state: CompanionState): Effect.Effect<void>;
+  // {channels: [...]}
+  loadChannels(data: string): Effect.Effect<ChannelsState>;
+  saveChannels(data: string, state: ChannelsState): Effect.Effect<void>;
+  // record the cluster.toml companions this apply takes over (call only when really applying)
+  persistSeeds(cfg: Cluster): Effect.Effect<void>;
+}
+
+const list = (v: unknown): unknown[] => (Array.isArray(v) ? (v as unknown[]) : []);
+
+// a failure the person fixes is a Failed; anything else is a bug and stays a defect
+const failedOrDie = (error: unknown): Effect.Effect<never, Failed> =>
+  error instanceof Failed ? Effect.fail(error) : Effect.die(error);
+
+export class Config extends Context.Service<Config, ConfigApi>()('agentlab/Config') {
+  static make(util: UtilApi): ConfigApi {
+    const loadState = (data: string): Effect.Effect<CompanionState> =>
+      Effect.map(util.loadJson(stateFile(data)), (loaded) => {
+        const state = Array.isArray(loaded) ? { companions: loaded } : loaded;
+        const s = isObject(state) ? state : {};
+        return { companions: list(s['companions']).filter(isObject), seeded: list(s['seeded']).map(String) };
+      });
+
+    const loadChannels = (data: string): Effect.Effect<ChannelsState> =>
+      Effect.map(util.loadJson(channelsFile(data)), (state) => ({
+        channels: list(isObject(state) ? state['channels'] : undefined).filter(isObject),
+      }));
+
+    const saved = (path: string, state: unknown): Effect.Effect<void> =>
+      Effect.gen(function* saving() {
+        yield* Effect.sync(() => {
+          mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+        });
+        yield* util.writeIfChanged(path, `${JSON.stringify(state, null, 1)}\n`, 0o600);
+      });
+
+    const resolve = (
+      raw: Record<string, unknown>,
+      previous: Record<string, number> = {},
+      state?: CompanionState,
+      channels?: ChannelsState,
+    ): Effect.Effect<Cluster, Failed> =>
+      Effect.try({
+        try: () =>
+          resolveCluster(raw, {
+            previous,
+            ...(state ? { state } : {}),
+            ...(channels ? { channels } : {}),
+            ramBytes: () => host.ramBytes(),
+            shortHost: (domain) => host.tailnetShort(domain),
+            warn: (msg) => {
+              edge.sync(util.warn(msg));
+            },
+          }),
+        catch: (error) => (error instanceof ConfigProblems ? new Failed(error.message) : error),
+      }).pipe(Effect.catch(failedOrDie));
+
+    const loads = (text: string, where = 'cluster.toml'): Effect.Effect<Cluster, Failed> =>
+      Effect.gen(function* loading() {
+        const raw = yield* Effect.try({ try: () => parseToml(text, where), catch: (e) => e }).pipe(
+          Effect.catch(failedOrDie),
+        );
+        const data = dataOf(raw);
+        const previous = previousSubnets(yield* util.loadJson(join(data, 'rendered', 'cluster.json')));
+        return yield* resolve(raw, previous, yield* loadState(data), yield* loadChannels(data));
+      });
+
+    return {
+      load: (path = DEFAULT_PATH) =>
+        Effect.flatMap(
+          Effect.try({
+            try: () => readFileSync(path, 'utf8'),
+            catch: (error) =>
+              (error as NodeJS.ErrnoException).code === 'ENOENT'
+                ? new Failed(`${path} not found: copy cluster.example.toml there and edit it`)
+                : error,
+          }).pipe(Effect.catch(failedOrDie)),
+          (text) => loads(text, path),
+        ),
+      loads,
+      resolve,
+      loadState,
+      saveState: (data, state) => saved(stateFile(data), state),
+      loadChannels,
+      saveChannels: (data, state) => saved(channelsFile(data), state),
+      persistSeeds: (cfg) =>
+        Effect.gen(function* seeding() {
+          if (!cfg.seed.length) return;
+          const state = yield* loadState(cfg.data);
+          for (const c of cfg.companions) {
+            if (cfg.seed.includes(c.name)) state.companions.push({ ...c, created_at: stamp(true) });
+          }
+          state.seeded = [...new Set([...state.seeded, ...cfg.seed])].sort();
+          yield* saved(stateFile(cfg.data), state);
+        }),
+    };
   }
+
+  static layer: Layer.Layer<Config, never, Util> = Layer.effect(
+    Config,
+    Effect.gen(function* made() {
+      return Config.of(Config.make(yield* Util));
+    }),
+  );
 }
 
-export function loads(text: string, where = 'cluster.toml'): Cluster {
-  const raw = parseToml(text, where);
-  const section = raw['cluster'];
-  const given = isObject(section) && typeof section['data'] === 'string' ? section['data'] : '';
-  const data = (given || DEFAULT_DATA).replace(/\/+$/, '');
-  const previous = previousSubnets(loadJson(join(data, 'rendered', 'cluster.json')));
-  return resolve(raw, previous, loadState(data), loadChannels(data));
-}
+const config = Config.make(Util.make());
 
-export function resolve(
+export const load = (path: string = DEFAULT_PATH): Cluster => edge.sync(config.load(path));
+export const loads = (text: string, where = 'cluster.toml'): Cluster => edge.sync(config.loads(text, where));
+export const resolve = (
   raw: Record<string, unknown>,
   previous: Record<string, number> = {},
   state?: CompanionState,
   channels?: ChannelsState,
-): Cluster {
-  try {
-    return resolveCluster(raw, {
-      previous,
-      ...(state ? { state } : {}),
-      ...(channels ? { channels } : {}),
-      ramBytes: () => host.ramBytes(),
-      shortHost: (domain) => host.tailnetShort(domain),
-      warn,
-    });
-  } catch (error) {
-    if (error instanceof ConfigProblems) throw new Failed(error.message);
-    throw error;
-  }
-}
-
-export function stateFile(data: string): string {
-  return join(data, 'state', 'companions.json');
-}
-
-// {companions: [...], seeded: [names]}; seeded remembers which cluster.toml entries were already taken over
-export function loadState(data: string): CompanionState {
-  let state = loadJson(stateFile(data));
-  if (Array.isArray(state)) state = { companions: state };
-  const s = isObject(state) ? state : {};
-  const list = (v: unknown): unknown[] => (Array.isArray(v) ? (v as unknown[]) : []);
-  return {
-    companions: list(s['companions']).filter(isObject),
-    seeded: list(s['seeded']).map(String),
-  };
-}
-
-export function saveState(data: string, state: CompanionState): void {
-  const path = stateFile(data);
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  writeIfChanged(path, `${JSON.stringify(state, null, 1)}\n`, 0o600);
-}
-
-export function channelsFile(data: string): string {
-  return join(data, 'state', 'channels.json');
-}
-
-// {channels: [...]}
-export function loadChannels(data: string): ChannelsState {
-  const state = loadJson(channelsFile(data));
-  const s = isObject(state) ? state : {};
-  return { channels: (Array.isArray(s['channels']) ? (s['channels'] as unknown[]) : []).filter(isObject) };
-}
-
-export function saveChannels(data: string, state: ChannelsState): void {
-  const path = channelsFile(data);
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  writeIfChanged(path, `${JSON.stringify(state, null, 1)}\n`, 0o600);
-}
-
-// Record the cluster.toml companions this apply takes over (call only when really applying)
-export function persistSeeds(cfg: Cluster): void {
-  if (!cfg.seed.length) return;
-  const state = loadState(cfg.data);
-  for (const c of cfg.companions) {
-    if (cfg.seed.includes(c.name)) state.companions.push({ ...c, created_at: stamp(true) });
-  }
-  state.seeded = [...new Set([...state.seeded, ...cfg.seed])].sort();
-  saveState(cfg.data, state);
-}
-
-export function toJson(cfg: Cluster): string {
-  return `${JSON.stringify(publicCluster(cfg), null, 2)}\n`;
-}
-
-export function privateNetwork(cfg: Cluster): boolean {
-  return cfg.auth.mode === 'cloudflare-access' && cfg.auth.cloudflare.network === 'private';
-}
-
-export function privateHttps(cfg: Cluster): boolean {
-  return privateNetwork(cfg) && cfg.auth.cloudflare.https;
-}
-
-// One-person setup reached on published ports, not through tailscale serve or the edge's ingress
-export function portsOnly(cfg: Cluster): boolean {
-  return Boolean(cfg.hub.publish) && cfg.agents.length > 0 && cfg.agents.every((a) => 't3' in a.publish);
-}
-
-export function agent(cfg: Cluster, agentId: string): AgentCfg {
-  const found = cfg.agents.find((a) => a.id === agentId);
-  if (!found) throw new Failed(`no agent '${agentId}' in the config (agentctl agent list)`);
-  return found;
-}
-
-export function agentIp(a: AgentCfg): string {
-  return a.subnet.replace('.0/24', '.2');
-}
-
-export function gateway(subnet: string): string {
-  return subnet.replace('.0/24', '.1');
-}
+): Cluster => edge.sync(config.resolve(raw, previous, state, channels));
+export const loadState = (data: string): CompanionState => edge.sync(config.loadState(data));
+export const saveState = (data: string, state: CompanionState): void => {
+  edge.sync(config.saveState(data, state));
+};
+export const loadChannels = (data: string): ChannelsState => edge.sync(config.loadChannels(data));
+export const saveChannels = (data: string, state: ChannelsState): void => {
+  edge.sync(config.saveChannels(data, state));
+};
+export const persistSeeds = (cfg: Cluster): void => {
+  edge.sync(config.persistSeeds(cfg));
+};
