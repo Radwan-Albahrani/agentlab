@@ -1,6 +1,6 @@
 // The companion's own source, for the tests that read it: the backend files its entry reaches, named as they were
 // when the companion was an app of its own (companion/chat/slack.ts is chat/slack.ts, entry/companion.ts is main.ts).
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { importGraph } from '#packages/platform/src/imports.ts';
 
@@ -83,10 +83,27 @@ const WATCHES_OTHER = [
   'utils/watch-jobs.ts',
 ].map((f) => `${SRC}/features/watches/${f}`);
 
+// The host's features (alerts, stacks, storage, deploys, jobs): the companion only has the `jobs` chat commands
+// (features/jobs/utils/commands.ts); their other files serve the host and the hub.
+const HOST_FEATURES = ['alerts', 'deploys', 'jobs', 'stacks', 'storage'];
+const HOST_KEPT = [`${SRC}/features/jobs/index.ts`, `${SRC}/features/jobs/utils/commands.ts`];
+const HOST_OTHER = HOST_FEATURES.flatMap((f) =>
+  readdirSync(join(REPO, SRC, 'features', f), { recursive: true, withFileTypes: true })
+    .filter((e) => e.isFile() && e.name.endsWith('.ts'))
+    .map((e) =>
+      join(e.parentPath, e.name)
+        .slice(REPO.length + 1)
+        .replaceAll('\\', '/'),
+    ),
+).filter((f) => !HOST_KEPT.includes(f));
+
 // The names of the companion's source files, sorted.
 export function companionFiles(): string[] {
   return importGraph(REPO)
-    .reach([`${SRC}/entry/companion.ts`], [...OTHER_TARGETS, ...COMPANIONS_OTHER, ...CHATS_OTHER, ...WATCHES_OTHER])
+    .reach(
+      [`${SRC}/entry/companion.ts`],
+      [...OTHER_TARGETS, ...COMPANIONS_OTHER, ...CHATS_OTHER, ...WATCHES_OTHER, ...HOST_OTHER],
+    )
     .filter((f) => f.startsWith(`${SRC}/`) && f.endsWith('.ts'))
     .map((f) => f.slice(SRC.length + 1))
     .map((n) => (n === 'entry/companion.ts' ? 'main.ts' : n.startsWith(OWN) ? n.slice(OWN.length) : n))
