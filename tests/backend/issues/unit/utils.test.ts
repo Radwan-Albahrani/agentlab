@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test';
 import { SQLiteDialect } from 'drizzle-orm/sqlite-core';
 import { Effect } from 'effect';
 import { HeldJobs, heldJobs } from '#backend/src/features/issues/utils/held-jobs.ts';
-import type { Jobs } from '#backend/src/entry/docket/base.ts';
+import type { Jobs } from '#backend/src/core/docket-queue.ts';
 import type { IssueRow } from '#backend/src/features/issues/utils/types.ts';
 import {
   CLOSED_DAYS,

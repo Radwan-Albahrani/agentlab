@@ -4,12 +4,15 @@
 // waits its Undo window, Linear pushes collapse, and failed jobs are counted, retried and dismissed.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { CallError } from '@agentlab/core';
+import { logger } from '@agentlab/platform/log';
 import { cancelledJob, connection, obliterateAll } from '@agentlab/platform/queue';
-import type { ConnectionOptions, Queue, Worker } from 'bullmq';
-import type { DispatchData } from '#backend/src/entry/docket/defs.ts';
-import type { Jobs } from '#backend/src/entry/docket/base.ts';
-import { bullJobs, docketQueue, promoteFor, startWorker } from '#backend/src/entry/docket/queue.ts';
-import { world } from '#tests/backend/support/docket/helpers.ts';
+import type { ConnectionOptions, Queue } from 'bullmq';
+import { Effect, Exit, Scope } from 'effect';
+import { Database } from '#backend/src/core/database.ts';
+import { DocketQueue, type DocketQueueApi, type Jobs, type Workers } from '#backend/src/core/docket-queue.ts';
+import { Log } from '#backend/src/core/log.ts';
+import type { DispatchData } from '#backend/src/core/utils/docket-jobs.ts';
+import { openDb } from '#tests/backend/support/docket/database.ts';
 
 const socket = process.env['AGENTLAB_TEST_QUEUE'];
 
@@ -33,9 +36,11 @@ const stop = (runId: string, agent = 'omar'): DispatchData => ({
 
 describe.skipIf(!socket)('on a real queue', () => {
   let conn: ConnectionOptions;
+  let docket: DocketQueueApi;
   let queue: Queue;
-  let worker: Worker;
   let jobs: Jobs;
+  let suite: Scope.Closeable; // the queue lives as long as the suite
+  let workerScope: Scope.Closeable; // each test's worker lives as long as the test
   const reachable = new Set<string>();
   const refusing = new Set<string>();
   const called: DispatchData[] = [];
@@ -50,10 +55,18 @@ describe.skipIf(!socket)('on a real queue', () => {
   let repairing = Promise.resolve();
   let pushing = Promise.resolve(); // a push runs until this settles
 
-  beforeAll(() => {
+  beforeAll(async () => {
     conn = { ...connection(socket), db: 9 };
-    queue = docketQueue(conn);
-    jobs = bullJobs(queue);
+    suite = await Effect.runPromise(Scope.make());
+    docket = await Effect.runPromise(
+      DocketQueue.make(conn).pipe(
+        Effect.provideService(Log, logger('docket-test')),
+        Effect.provideService(Database, openDb('')),
+        Effect.provideService(Scope.Scope, suite),
+      ),
+    );
+    queue = docket.queue;
+    jobs = docket.jobs;
   });
 
   // each test starts on an empty queue, a worker of its own and nothing recorded
@@ -63,7 +76,8 @@ describe.skipIf(!socket)('on a real queue', () => {
     repairing = new Promise<void>((done) => (release = done)); // a repair runs until the test ends
     pushing = Promise.resolve();
     await obliterateAll(queue);
-    worker = startWorker(conn, world().ctx, {
+    workerScope = await Effect.runPromise(Scope.make());
+    const handlers: Workers = {
       call: (d) => {
         if (refusing.has(d.agent)) return Promise.reject(new CallError(404, `No run ${idOf(d)}.`, ''));
         if (!reachable.has(d.agent)) return Promise.reject(new CallError(0, `${d.agent} is not reachable`, ''));
@@ -100,17 +114,18 @@ describe.skipIf(!socket)('on a real queue', () => {
       runStuck: (runId) => {
         stuckLooks.push(runId);
       },
-    });
+    };
+    await Effect.runPromise(docket.work(handlers).pipe(Effect.provideService(Scope.Scope, workerScope)));
   });
 
   afterEach(async () => {
     release();
-    await worker.close();
+    await Effect.runPromise(Scope.close(workerScope, Exit.void));
     await obliterateAll(queue);
   });
 
   afterAll(async () => {
-    await queue.close();
+    await Effect.runPromise(Scope.close(suite, Exit.void));
   });
 
   test('a call to an agent that is not reachable retries with that reason, and goes once its link is live', async () => {
@@ -123,7 +138,7 @@ describe.skipIf(!socket)('on a real queue', () => {
     expect(retrying).toMatchObject({ state: 'retrying', attempt: 1, failedReason: 'omar isn’t reachable right now' });
     expect((await jobs.ofIssue('issue-r1')).map((v) => v.id)).toEqual(['stop-r1']);
     reachable.add('omar');
-    await promoteFor(queue, 'omar');
+    await Effect.runPromise(docket.promote('omar'));
     await until(
       async () => (await jobs.find('stop-r1'))?.view.state,
       (s) => s === 'completed',

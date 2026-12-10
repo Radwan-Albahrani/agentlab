@@ -2,7 +2,6 @@
 // for the hub.
 import { ChangesFeed, record, serveFeed, type Allowed, type FeedApi } from '@agentlab/platform/changes';
 import { ClusterFile } from '@agentlab/platform/cluster';
-import { connection, recoverStalled, stopWorkers } from '@agentlab/platform/queue';
 import { runMain } from '@agentlab/platform/io/main';
 import { every } from '@agentlab/platform/io/time';
 import { fromHost, keyBytes, type Trust } from '@agentlab/platform/auth';
@@ -15,17 +14,17 @@ import { Effect, Fiber, Layer, ManagedRuntime } from 'effect';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { readFileSync } from 'node:fs';
 import { Database, MIGRATIONS } from '@/core/database.ts';
+import { DocketQueue, type JobInfo, type Workers } from '@/core/docket-queue.ts';
 import { Http } from '@/core/http.ts';
 import { Log } from '@/core/log.ts';
 import { Transaction } from '@/core/transaction.ts';
-import { Docket, type DocketBase, type JobInfo } from '@/entry/docket/base.ts';
+import { DispatchData } from '@/core/utils/docket-jobs.ts';
+import { Docket, type DocketBase } from '@/entry/docket/base.ts';
 import { DocketCtx, DocketError, guarded, type Above, type Ctx } from '@/entry/docket/ctx.ts';
-import { DispatchData } from '@/entry/docket/defs.ts';
 import { agentsOf, canRead, need } from '@/entry/docket/legacy/boards.ts';
 import { acted, issueFor, log } from '@/entry/docket/legacy/issues.ts';
 import { syncOf } from '@/entry/docket/legacy/run.ts';
 import { Outside } from '@/entry/docket/outside.ts';
-import { bullJobs, docketQueue, promoteFor, startWorker, type Workers } from '@/entry/docket/queue.ts';
 import {
   AgentLinkOptions,
   AgentLinkService,
@@ -500,9 +499,9 @@ const program = Effect.gen(function* docketProgram() {
   );
   for (const o of yield* Database.orphans(db))
     log.warn(`a ${o.table} row (${o.rowid}) points at a missing ${o.parent}`);
-  const conn = connection();
-  const queue = docketQueue(conn);
-  const base = { db, now: Date.now, cluster: () => cluster.get(), jobs: bullJobs(queue), log };
+  // the queue and its worker are closed with this scope, after what is stopped in the finalizer below
+  const queue = yield* DocketQueue.make().pipe(Effect.provideService(Log, log), Effect.provideService(Database, db));
+  const base = { db, now: Date.now, cluster: () => cluster.get(), jobs: queue.jobs, log };
   // the changes feed and the features' services live as long as the service: closed by the finalizer below
   const runtime = ManagedRuntime.make(
     Layer.mergeAll(ChangesFeed.layer(db.$client), docketOf(base, edgeOf(env.files, env.secrets))),
@@ -513,13 +512,19 @@ const program = Effect.gen(function* docketProgram() {
   const links = linksOf(ctx, mcp, {
     secrets: env.secrets,
     onLive: (agent) => {
-      void promoteFor(queue, agent).catch((error: unknown) => {
-        log.warn(`promoting ${agent}'s calls failed:`, error);
-      });
+      Effect.runFork(
+        queue.promote(agent).pipe(
+          Effect.catchTag('QueueError', (error) =>
+            Effect.sync(() => {
+              log.warn(`promoting ${agent}'s calls failed:`, error.cause);
+            }),
+          ),
+        ),
+      );
     },
   });
-  const worker = startWorker(conn, ctx, workers(ctx, links, env.hub));
-  const recovered = yield* Effect.promise(() => recoverStalled(queue));
+  yield* queue.work(workers(ctx, links, env.hub));
+  const recovered = yield* queue.recover;
   if (recovered.length) log.info(`stopped by a restart, back in line: ${recovered.join(', ')}`);
   const { linear } = ctx.services;
   for (const board of yield* linear.syncedBoards()) yield* Effect.promise(() => ctx.jobs.linearSchedule(board, true));
@@ -548,8 +553,6 @@ const program = Effect.gen(function* docketProgram() {
       links.stop();
       await published?.close();
       await app.close();
-      await stopWorkers([worker]);
-      await queue.close();
     }),
   );
   yield* http.serve(app, { host: '0.0.0.0', port: env.port });

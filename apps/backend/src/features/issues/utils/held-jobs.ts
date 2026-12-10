@@ -1,7 +1,7 @@
 // The service's jobs with the ones that change something held until `send` (after a commit; never after a rollback).
 // A held call answers at once, so a change in a transaction never waits on the queue: nothing else runs inside it.
 import { Context } from 'effect';
-import type { Jobs } from '@/entry/docket/base.ts';
+import type { Jobs } from '@/core/docket-queue.ts';
 
 // The held jobs the work in this fiber queues through (undefined: the queue itself).
 export const HeldJobs = Context.Reference<Jobs | undefined>('agentlab/issues/HeldJobs', {

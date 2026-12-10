@@ -7,7 +7,7 @@ import type { Context } from 'effect';
 import type { z } from 'zod';
 import type { Ctx } from '@/core/agent-ctx.ts';
 import type { mentionRun } from '@/features/mentions/utils/defs.ts';
-import type { DispatchData } from '@/entry/docket/defs.ts';
+import type { DispatchData } from '@/core/utils/docket-jobs.ts';
 import type { Chats, ChatsService } from '@/features/chats/index.ts';
 import type { records } from '@/features/companions/index.ts';
 import type { MentionHostUnreachable, MentionRefused } from '@/features/mentions/errors.ts';

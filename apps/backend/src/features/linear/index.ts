@@ -12,15 +12,7 @@ export const LinearLayer = Layer.mergeAll(LinearService.layer, LinearController.
 
 export { LinearController } from './controller.ts';
 export { LinearNotFound, LinearRefused, LinearUnreachable } from './errors.ts';
-export {
-  linearImport,
-  LinearJobs,
-  linearPush,
-  linearRepair,
-  linearResync,
-  linearSync,
-  RESYNC_PATTERN,
-} from './jobs.ts';
+export { LinearJobs } from './jobs.ts';
 export { LinearKeysService } from './keys.service.ts';
 export { LinearClient } from './linear.client.ts';
 export { LinearService, type LinearOps } from './service.ts';

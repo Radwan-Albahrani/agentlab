@@ -15,7 +15,7 @@ import type { FastifyInstance } from 'fastify';
 import { createServer } from 'node:http';
 import { buildApp } from '#backend/src/entry/docket.ts';
 import type { Ctx } from '#backend/src/entry/docket/ctx.ts';
-import type { JobInfo } from '#backend/src/entry/docket/base.ts';
+import type { JobInfo } from '#backend/src/core/docket-queue.ts';
 import { FilesConfig } from '#backend/src/features/files/index.ts';
 import { issues } from '#backend/src/features/issues/index.ts';
 import {

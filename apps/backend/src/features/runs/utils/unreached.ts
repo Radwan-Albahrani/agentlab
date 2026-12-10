@@ -3,7 +3,7 @@
 import { DocketError, type Ctx } from '@/entry/docket/ctx.ts';
 import { ownerOf } from '@/entry/docket/legacy/boards.ts';
 import { log } from '@/entry/docket/legacy/issues.ts';
-import type { DispatchData } from '@/entry/docket/defs.ts';
+import type { DispatchData } from '@/core/utils/docket-jobs.ts';
 import { isRunning } from './current.ts';
 import { boardRow } from './follow.ts';
 import { requestRefused, requestRetried } from './requests.ts';

@@ -2,7 +2,7 @@
 // agent's reports show of it (done).
 import { RUNNING } from '@agentlab/core/docket-model';
 import type { Ctx } from '@/entry/docket/ctx.ts';
-import type { DispatchData } from '@/entry/docket/defs.ts';
+import type { DispatchData } from '@/core/utils/docket-jobs.ts';
 import type { RequestRow } from '@/features/runs/view.repository.ts';
 import type { RunRow } from './rows.ts';
 

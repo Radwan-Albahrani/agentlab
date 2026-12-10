@@ -3,9 +3,10 @@
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import type { JobView } from '@agentlab/core/jobs';
 import { Effect, Layer } from 'effect';
-import type { DispatchData, NotifyData } from '#backend/src/entry/docket/defs.ts';
+import type { JobInfo, Jobs } from '#backend/src/core/docket-queue.ts';
+import type { DispatchData, NotifyData } from '#backend/src/core/utils/docket-jobs.ts';
 import { docketOf, type Edge } from '#backend/src/entry/docket.ts';
-import type { DocketBase, JobInfo, Jobs } from '#backend/src/entry/docket/base.ts';
+import type { DocketBase } from '#backend/src/entry/docket/base.ts';
 import { DocketCtx, type Ctx } from '#backend/src/entry/docket/ctx.ts';
 import { FilesConfig } from '#backend/src/features/files/index.ts';
 import { LinearClient, LinearKeysService, type LinearApi } from '#backend/src/features/linear/index.ts';
