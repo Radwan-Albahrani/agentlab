@@ -6,8 +6,10 @@
 // settings and history), inbox/<person>.json (snoozes), display.json, the secrets, and each companion's settings.json.
 // Changed: each companion's config.db gains drizzle's journal (its tables are the Python hub's, unchanged), a copy of
 // the Python file kept first in <companions>/<name>/.pre-ts-hub/<step>/config.db.
-import { writeFileAtomic } from '@agentlab/platform/files';
-import { mkdirSync, readdirSync, statSync } from 'node:fs';
+import { writeFileAtomicEffect } from '@agentlab/platform/files';
+import { mkdir } from '@agentlab/platform/files/fs';
+import type { FsError } from '@agentlab/platform/io/errors';
+import { readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import { RoutingRulesRepository, RoutingRulesService } from '@/features/routing-rules/index.ts';
@@ -28,11 +30,12 @@ function done(env: MigrateEnv): Record<string, unknown> {
   return readObject(migrationsFile(env));
 }
 
-function record(env: MigrateEnv, step: string): void {
-  const steps = { ...done(env), [step]: new Date().toISOString() };
-  mkdirSync(env.data, { recursive: true });
-  writeFileAtomic(migrationsFile(env), `${JSON.stringify(steps, null, 2)}\n`);
-}
+const record = (env: MigrateEnv, step: string): Effect.Effect<void, FsError> =>
+  Effect.gen(function* recording() {
+    const steps = { ...done(env), [step]: new Date().toISOString() };
+    yield* mkdir(env.data, { recursive: true });
+    yield* writeFileAtomicEffect(migrationsFile(env), `${JSON.stringify(steps, null, 2)}\n`);
+  });
 
 // The companions' folders that hold a config.db.
 function configFolders(companions: string): string[] {
@@ -55,17 +58,16 @@ function configFolders(companions: string): string[] {
 }
 
 // Runs the steps not done yet; returns the ones it ran.
-export function migrate(env: MigrateEnv): string[] {
-  const ran: string[] = [];
-  if (!(CONFIG_STEP in done(env))) {
-    const rules = Effect.runSync(
-      Effect.service(RoutingRulesService).pipe(
+export const migrate = (env: MigrateEnv): Effect.Effect<string[], FsError> =>
+  Effect.gen(function* migrating() {
+    const ran: string[] = [];
+    if (!(CONFIG_STEP in done(env))) {
+      const rules = yield* Effect.service(RoutingRulesService).pipe(
         Effect.provide(RoutingRulesService.layer.pipe(Layer.provide(RoutingRulesRepository.layer))),
-      ),
-    );
-    for (const folder of configFolders(env.companions)) rules.upgrade(folder);
-    record(env, CONFIG_STEP);
-    ran.push(CONFIG_STEP);
-  }
-  return ran;
-}
+      );
+      for (const folder of configFolders(env.companions)) rules.upgrade(folder);
+      yield* record(env, CONFIG_STEP);
+      ran.push(CONFIG_STEP);
+    }
+    return ran;
+  });

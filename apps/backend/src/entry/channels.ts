@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import { Effect, Layer } from 'effect';
 import Fastify from 'fastify';
 import { SERVICE_QUEUE_USER, WEBHOOK_PORT } from '@agentlab/core/channels';
-import { initWideEvents, logger } from '@agentlab/platform/log';
+import { runMain } from '@agentlab/platform/io/main';
+import { every } from '@agentlab/platform/io/time';
 import { connection, stopWorkers } from '@agentlab/platform/queue';
 import type { Worker } from 'bullmq';
 import {
@@ -23,13 +24,15 @@ import {
   STAGING_KEPT_MS,
 } from '@/features/channels/index.ts';
 import { Database } from '@/core/database.ts';
+import { Http } from '@/core/http.ts';
+import { Log } from '@/core/log.ts';
 import { openChannels } from './channels/db.ts';
 import { readEnv, readKeys } from './channels/env.ts';
 
-async function main(): Promise<void> {
-  initWideEvents('channels');
+const program = Effect.gen(function* channelsProgram() {
+  const log = yield* Log;
+  const http = yield* Http;
   const env = readEnv();
-  const log = logger('channels');
   const { db, orphans } = openChannels(join(env.data, 'channels.db'));
   for (const line of orphans) log.warn(`channels.db v2 leaves out ${line}`);
   const conn = connection(undefined, {
@@ -44,9 +47,9 @@ async function main(): Promise<void> {
     if (names.length) log.info(`cleared ${names.length} staging copies left over`);
   };
   cleared(clearStaging(spool, 0));
-  const clearing = setInterval(() => {
+  const clearing = every(STAGING_KEPT_MS / 6, () => {
     cleared(clearStaging(spool, STAGING_KEPT_MS));
-  }, STAGING_KEPT_MS / 6);
+  });
   // a companion's hooks know the service by that companion's own key
   const hookHeaders = (base: string): Record<string, string> => {
     const companion = [...service.actors.values()]
@@ -70,33 +73,33 @@ async function main(): Promise<void> {
   const layer = Layer.mergeAll(ChannelsService.layer, ChannelsController.layer, ConfigService.layer(env.config)).pipe(
     Layer.provide(Layer.mergeAll(Database.layer(db), runtime)),
   );
-  const { service, controller, config } = await Effect.runPromise(
-    Effect.all({ service: ChannelsService, controller: ChannelsController, config: ConfigService }).pipe(
-      Effect.provide(layer),
-    ),
-  );
-  await Effect.runPromise(service.start());
-  await Effect.runPromise(config.check());
-  await Effect.runPromise(config.watch());
+  const { service, controller, config } = yield* Effect.all({
+    service: ChannelsService,
+    controller: ChannelsController,
+    config: ConfigService,
+  }).pipe(Effect.provide(layer));
+  yield* service.start();
+  yield* config.check();
+  yield* config.watch();
   const app = Fastify({ logger: false, bodyLimit: 1 << 20 });
   controller.routes(app, () => readKeys(env.keys));
-  await app.listen({ host: '0.0.0.0', port: env.port });
   const hooks = Fastify({ logger: false, bodyLimit: 1 << 20 });
   controller.webhooks(hooks);
-  await hooks.listen({ host: '0.0.0.0', port: WEBHOOK_PORT });
+  yield* Effect.addFinalizer(() =>
+    Effect.gen(function* stopChannels() {
+      yield* config.stop();
+      clearing.cancel();
+      yield* Effect.promise(() => hooks.close());
+      yield* Effect.promise(() => app.close());
+      yield* Effect.promise(() => stopWorkers(workers.filter((w) => !w.closing)));
+      yield* service.stop();
+      yield* Effect.promise(() => sink.close());
+    }).pipe(Effect.orDie),
+  );
+  yield* http.serve(app, { host: '0.0.0.0', port: env.port });
+  yield* http.serve(hooks, { host: '0.0.0.0', port: WEBHOOK_PORT });
   log.info(`listening on ${env.port} (webhooks on ${WEBHOOK_PORT}) with ${service.actors.size} channel(s)`);
-  const stop = async (): Promise<void> => {
-    await Effect.runPromise(config.stop());
-    clearInterval(clearing);
-    await hooks.close();
-    await app.close();
-    await stopWorkers(workers.filter((w) => !w.closing));
-    await Effect.runPromise(service.stop());
-    await sink.close();
-    process.exit(0);
-  };
-  process.on('SIGTERM', () => void stop());
-  process.on('SIGINT', () => void stop());
-}
+  return yield* Effect.never;
+});
 
-await main();
+runMain(Effect.scoped(program).pipe(Effect.provide(Layer.mergeAll(Log.layer('channels'), Http.layer))));

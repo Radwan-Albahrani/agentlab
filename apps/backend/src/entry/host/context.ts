@@ -4,9 +4,9 @@ import type { ClusterJson } from '@agentlab/platform/cluster';
 import type { Event, Manage } from '@agentlab/core/host';
 import type { Logger } from '@agentlab/platform/log';
 import { Context } from 'effect';
-import type { Run } from '@/core/run.ts';
+import type { Runner } from '@/core/run.ts';
 import type { Paths } from './settings.ts';
-import type { WatchFolder } from '@/core/watch-folder.ts';
+import type { WatchStore } from '@/core/watch-folder.ts';
 
 // The activity log as the parts of the host use it; the events feature is its one writer.
 export interface EventSink {
@@ -44,10 +44,10 @@ export interface Tell {
 
 export interface Host {
   readonly paths: Paths;
-  readonly store: WatchFolder;
+  readonly store: WatchStore;
   readonly events: EventSink;
   readonly cluster: () => ClusterJson; // re-read when cluster.json changes; a broken file keeps the last good one
-  readonly run: Run;
+  readonly run: Runner;
   readonly log: Logger;
   readonly agentctl: string; // the launcher, cli/agentctl
   readonly secretsMap: string; // secrets-map.json

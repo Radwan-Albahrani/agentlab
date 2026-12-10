@@ -15,7 +15,7 @@ import { COMPACT_AFTER, onWsl, writeCompactRequest } from '@agentlab/platform/st
 import { runtime } from '@agentlab/core/runtime';
 import { askAccounts } from '@/core/accounts-client.ts';
 import type { Host } from '@/entry/host/context.ts';
-import type { WatchFolder } from '@/core/watch-folder.ts';
+import type { WatchStore } from '@/core/watch-folder.ts';
 import { agentContainer } from '@/features/stacks/index.ts';
 import { isMount, scannedRows } from '@/features/storage/index.ts';
 import { DAY } from './age.ts';
@@ -259,14 +259,14 @@ export function clearBuilds(root: string, days = SCRATCH_DAYS, dry = false): [st
 }
 
 // The storage page's last breakdown of the agent's folders (only those of SCAN_MIN_BYTES or more), by full path.
-export function scannedSizes(store: WatchFolder, agent: string, root: string): (path: string) => number | undefined {
+export function scannedSizes(store: WatchStore, agent: string, root: string): (path: string) => number | undefined {
   const sizes = new Map<string, number>();
   for (const [who, path, bytes] of scannedRows(store)) if (who === agent) sizes.set(join(root, path), bytes);
   return (path) => sizes.get(path);
 }
 
 // What the last real run said of the agent's identical package files: a dry run doesn't read them all.
-function lastShared(store: WatchFolder, agent: string): string {
+function lastShared(store: WatchStore, agent: string): string {
   const last = cleanupLog(store).runs[0];
   if (!last) return 'no run has yet';
   const got = last.items.find((i) => i.agent === agent && i.name.endsWith(' identical package files'));

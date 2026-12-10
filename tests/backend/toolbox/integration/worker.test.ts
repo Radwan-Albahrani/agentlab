@@ -5,10 +5,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { connection } from '@agentlab/platform/queue';
-import { migrate, migrationsFile, STEPS } from '#backend/src/core/migrate/agent-tools.ts';
+import { Effect } from 'effect';
+import { migrate as migrating, migrationsFile, STEPS } from '#backend/src/core/migrate/agent-tools.ts';
 import { janitorLook, start, toolsUpdate } from '#backend/src/entry/agent-tools/worker/index.ts';
 
 const socket = process.env['AGENTLAB_TEST_QUEUE'];
+const migrate = (...args: Parameters<typeof migrating>) => Effect.runSync(migrating(...args));
 
 test('the jobs repeat on their own: one failure never retries into the next run', () => {
   for (const def of [toolsUpdate, janitorLook]) {
@@ -83,10 +85,11 @@ describe('the first start', () => {
       let tries = 0;
       const flaky = {
         id: 'flaky',
-        run: () => {
-          tries += 1;
-          if (tries === 1) throw new Error('disk full');
-        },
+        run: () =>
+          Effect.sync(() => {
+            tries += 1;
+            if (tries === 1) throw new Error('disk full');
+          }),
       };
       expect(() => migrate(home, [flaky])).toThrow('disk full');
       expect(migrate(home, [flaky])).toEqual(['flaky']);

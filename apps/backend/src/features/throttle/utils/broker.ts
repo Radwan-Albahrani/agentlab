@@ -2,8 +2,8 @@
 // room. A live admission service, not background work: a waiting shim hears back within half a second.
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import type { Logger } from '@agentlab/platform/log';
-import type { Run } from '@/core/run.ts';
-import { WatchFolder } from '@/core/watch-folder.ts';
+import type { Runner } from '@/core/run.ts';
+import { watchStore } from '@/core/watch-folder.ts';
 import { heavyRefusals } from '@/features/storage/index.ts';
 import type { Peaks } from '@/features/throttle/repository.ts';
 import * as facts from './facts.ts';
@@ -21,9 +21,9 @@ export interface Facts {
 }
 
 // `watch`: the watcher's folder, whose usage.json has the disk budget and the agents' shares as last measured.
-export function liveFacts(run: Run, watch: string): Facts {
+export function liveFacts(run: Runner, watch: string): Facts {
   const scopes = new facts.Scopes(run);
-  const store = new WatchFolder(watch);
+  const store = watchStore(watch);
   return {
     pool: facts.poolMb,
     agent: (agent, homes) => scopes.agentMb(agent, homes),

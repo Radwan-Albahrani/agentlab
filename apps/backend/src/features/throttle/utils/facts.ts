@@ -1,6 +1,6 @@
 // Live memory, memory-pressure and disk-pressure facts the throttle admits against.
 import { existsSync, readFileSync } from 'node:fs';
-import type { Run } from '@/core/run.ts';
+import type { Runner } from '@/core/run.ts';
 import type { MemoryUse } from './scheduler.ts';
 import { POOL_CGROUP } from './settings.ts';
 
@@ -35,9 +35,9 @@ export function pressure(kind: 'io' | 'memory'): number {
 export class Scopes {
   private scopes = new Map<string, string>();
   private resolvedAt = 0;
-  private readonly run: Run;
+  private readonly run: Runner;
 
-  constructor(run: Run) {
+  constructor(run: Runner) {
     this.run = run;
   }
 

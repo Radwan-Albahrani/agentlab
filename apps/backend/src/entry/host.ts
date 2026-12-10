@@ -2,12 +2,13 @@
 // `throttle` (the heavy-job broker), `scan` (the storage breakdown) and `budget` (the disk budget's measurement), each
 // run in a unit of its own by the watcher, `janitor` and `deps-upgrade` (each
 // chore's work, in a process its job starts, ending with its result line) and `janitor --dry` (what a cleanup would remove, for a person at the terminal or the hub's preview).
-import { ClusterFile, type ClusterJson } from '@agentlab/platform/cluster';
-import { initWideEvents, logger, type Logger } from '@agentlab/platform/log';
+import type { ClusterJson } from '@agentlab/platform/cluster';
+import { runMain } from '@agentlab/platform/io/main';
+import type { Logger } from '@agentlab/platform/log';
 import { connection, queueOf, recoverStalled, stopWorkers, workerOf } from '@agentlab/platform/queue';
 import type { Worker } from 'bullmq';
-import { Effect } from 'effect';
-import { app, listen } from '@/entry/host/api.ts';
+import { Cause, Effect, Layer, type Scope } from 'effect';
+import { app, bind } from '@/entry/host/api.ts';
 import { CleanupService } from '@/features/cleanup/index.ts';
 import { DepsService, SOURCES } from '@/features/deps/index.ts';
 import { eventSink } from '@/features/events/index.ts';
@@ -32,6 +33,9 @@ import { ThrottleService } from '@/features/throttle/index.ts';
 import { hostRuntime, watchRuntime } from '@/entry/host/layers.ts';
 import { migrate } from '@/core/migrate/host.ts';
 import type { Enqueue, Host } from './host/context.ts';
+import { Config, type ConfigApi } from '@/core/config.ts';
+import { Http } from '@/core/http.ts';
+import { Log } from '@/core/log.ts';
 import { run } from '@/core/run.ts';
 import {
   AGENTCTL,
@@ -43,32 +47,17 @@ import {
   QUEUE_SOCKET,
   SECRETS_MAP,
 } from './host/settings.ts';
-import { WatchFolder } from '@/core/watch-folder.ts';
+import { watchStore } from '@/core/watch-folder.ts';
 import { join } from 'node:path';
 import { errorText } from '@agentlab/platform/utils/text';
 
-// cluster.json once it is readable: a host service waits for it rather than crash-looping.
-async function clusterOf(log: Logger): Promise<ClusterFile> {
-  const file = new ClusterFile(CLUSTER_PATH, (why) => {
-    log.warn(why);
-  });
-  for (;;) {
-    try {
-      file.get();
-      return file;
-    } catch {
-      await Bun.sleep(5000);
-    }
-  }
-}
-
-function hostOf(file: ClusterFile, log: Logger, enqueue: Enqueue): Host {
-  const paths = pathsOf(file.get().data || dataFallback());
+function hostOf(config: ConfigApi, log: Logger, enqueue: Enqueue): Host {
+  const paths = pathsOf(config.cluster().data || dataFallback());
   return {
     paths,
-    store: new WatchFolder(paths.watch),
+    store: watchStore(paths.watch),
     events: eventSink(paths.watch),
-    cluster: () => file.get(),
+    cluster: () => config.cluster(),
     run,
     log,
     agentctl: AGENTCTL,
@@ -88,8 +77,17 @@ const NO_QUEUE: Enqueue = {
 // The parts of the cluster the schedules follow.
 const scheduleKey = (cfg: ClusterJson): string => JSON.stringify([cfg.timezone, cfg.backups, cfg.updates]);
 
-async function mainWatch(log: Logger): Promise<void> {
-  const file = await clusterOf(log);
+// The host of a program that needs no queue, once cluster.json is readable: a host service waits for it rather than
+// crash-loops.
+const hostWithoutQueue = Effect.gen(function* quietHost() {
+  const [log, config] = [yield* Log, yield* Config];
+  yield* config.ready;
+  return hostOf(config, log, NO_QUEUE);
+});
+
+const mainWatch = Effect.gen(function* watching() {
+  const [log, config] = [yield* Log, yield* Config];
+  yield* config.ready;
   const conn = connection(QUEUE_SOCKET);
   const queues: Queues = {
     [HOST]: queueOf(HOST, conn),
@@ -98,8 +96,8 @@ async function mainWatch(log: Logger): Promise<void> {
     [NETWORK]: queueOf(NETWORK, conn),
   };
   const enqueue = enqueueOf(queues);
-  const host = hostOf(file, log, enqueue);
-  const ran = await migrate({ host, hostQueue: queues[HOST], request: enqueue.request });
+  const host = hostOf(config, log, enqueue);
+  const ran = yield* migrate({ host, hostQueue: queues[HOST], request: enqueue.request });
   if (ran.length) log.info(`carried over from the Python watcher: ${ran.join(', ')}`);
   const services = watchRuntime(host, queues);
   const all = handlers(host, {});
@@ -117,7 +115,7 @@ async function mainWatch(log: Logger): Promise<void> {
     });
   }
   for (const q of Object.values(queues)) {
-    const ids = await recoverStalled(q); // each re-attaches to its agentctl run, or runs again
+    const ids = yield* Effect.promise(() => recoverStalled(q)); // each re-attaches to its agentctl run, or runs again
     if (ids.length) log.info(`stopped by a restart, back in line: ${ids.join(', ')}`);
   }
   let scheduled = '';
@@ -128,117 +126,148 @@ async function mainWatch(log: Logger): Promise<void> {
     scheduled = key;
   };
   const server = app(host, queues, services);
-  await listen(host, server);
   const stop = new AbortController();
-  const shutdown = (): void => {
-    stop.abort();
-    // a job's agentctl runs on in its own unit: its job goes back in line and the next start re-attaches to it
-    void stopWorkers(workers).finally(() => {
-      void server.close();
-      void services.dispose();
-      process.exit(0);
-    });
-  };
-  process.on('SIGTERM', shutdown);
-  process.on('SIGINT', shutdown);
+  yield* Effect.addFinalizer(() =>
+    Effect.promise(async () => {
+      stop.abort();
+      // a job's agentctl runs on in its own unit: its job goes back in line and the next start re-attaches to it
+      await stopWorkers(workers);
+      await server.close();
+      await services.dispose();
+    }),
+  );
+  yield* bind(host, server);
   log.info(`watching; host API on ${host.paths.socket}`);
-  await watch(host, Object.values(queues), services, enqueue.request, onCheck, stop.signal);
-}
+  yield* Effect.promise(() => watch(host, Object.values(queues), services, enqueue.request, onCheck, stop.signal));
+});
 
-async function mainThrottle(log: Logger): Promise<void> {
-  const host = hostOf(await clusterOf(log), log, NO_QUEUE);
+const mainThrottle = Effect.gen(function* throttling() {
+  const host = yield* hostWithoutQueue;
   const services = hostRuntime(host);
   const stop = new AbortController();
-  process.on('SIGTERM', () => {
-    stop.abort();
-  });
-  await services.runPromise(Effect.flatMap(Effect.service(ThrottleService), (t) => t.serve(stop.signal)));
-}
+  yield* Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      stop.abort();
+    }),
+  );
+  yield* Effect.promise(() =>
+    services.runPromise(Effect.flatMap(Effect.service(ThrottleService), (t) => t.serve(stop.signal))),
+  );
+});
 
 const stdoutLine = (text: string): void => {
   process.stdout.write(`${text}\n`);
 };
 
-async function main(argv: string[]): Promise<number> {
-  const [command, ...rest] = argv;
-  switch (command) {
-    case 'watch':
-      initWideEvents('host-watch');
-      await mainWatch(logger('host-watch'));
-      return 0;
-    case 'throttle':
-      initWideEvents('host-throttle');
-      await mainThrottle(logger('host-throttle'));
-      return 0;
-    case 'scan': {
-      initWideEvents('host-scan', { quietInTerminal: true });
-      const log = logger('host-scan');
-      const services = hostRuntime(hostOf(await clusterOf(log), log, NO_QUEUE));
-      await services.runPromise(Effect.flatMap(Effect.service(StorageApplier), (s) => s.scan));
-      return 0;
-    }
-    case 'budget': {
-      initWideEvents('host-budget', { quietInTerminal: true });
-      const log = logger('host-budget');
-      const services = hostRuntime(hostOf(await clusterOf(log), log, NO_QUEUE));
-      await services.runPromise(Effect.flatMap(Effect.service(StorageApplier), (s) => s.budget));
-      return 0;
-    }
-    case 'janitor': {
-      const dry = rest[0] === '--dry';
-      const [flag, why, ...extra] = dry ? rest.slice(1) : rest;
-      if (extra.length || (flag !== undefined && (flag !== '--why' || !why))) break;
-      initWideEvents('host-janitor', { quietInTerminal: true });
-      const log = logger('host-janitor');
-      const services = hostRuntime(hostOf(await clusterOf(log), log, NO_QUEUE));
-      const done = await services.runPromise(
-        Effect.flatMap(Effect.service(CleanupService), (c) =>
-          c.run(dry, why, (text) => {
-            stdoutLine(`${STEP}${text}`);
-          }),
-        ),
-      );
-      stdoutLine(done.report.join('\n'));
-      stdoutLine(`${RESULT}${JSON.stringify({ report: done.report, freed: done.freed })}`);
-      return 0;
-    }
-    case 'deps-upgrade': {
-      if (rest.length) break;
-      initWideEvents('host-deps', { quietInTerminal: true });
-      const log = logger('host-deps');
-      const host = hostOf(await clusterOf(log), log, NO_QUEUE);
-      const env = {
-        release: CURRENT_RELEASE,
-        dir: join(host.paths.state, 'deps'),
-        sources: SOURCES,
-        bun: process.execPath,
-        valkey: HOST_VALKEY,
-        step: (text: string): void => {
-          stdoutLine(`${STEP}${text}`);
-        },
-      };
-      const advanced = await hostRuntime(host).runPromise(
-        Effect.flatMap(Effect.service(DepsService), (d) => d.upgrade(env)),
-      );
-      stdoutLine(`${RESULT}${JSON.stringify(advanced)}`);
-      return 0;
-    }
-    case undefined:
-    default:
-      break;
-  }
+// One unit's program on its own log (named after it) and its Http, Config and Scope.
+const inUnit = <A, E>(name: string, work: Effect.Effect<A, E, Log | Config | Http | Scope.Scope>, quiet = false) => {
+  const log = Log.layer(name, { quietInTerminal: quiet });
+  const services = Layer.mergeAll(log, Http.layer, Config.layer(CLUSTER_PATH).pipe(Layer.provide(log)));
+  return Effect.scoped(work).pipe(Effect.provide(services));
+};
+
+const usage = Effect.sync(() => {
   process.stderr.write(
     'usage: host watch | throttle | scan | budget | janitor [--dry] [--why <reason>] | deps-upgrade\n',
   );
   return 2;
+});
+
+// What each command does, as the exit code it ends with.
+function main(argv: string[]): Effect.Effect<number, unknown> {
+  const [command, ...rest] = argv;
+  switch (command) {
+    case 'watch':
+      return inUnit('host-watch', mainWatch).pipe(Effect.as(0));
+    case 'throttle':
+      return inUnit('host-throttle', mainThrottle).pipe(Effect.as(0));
+    case 'scan':
+      return inUnit(
+        'host-scan',
+        Effect.gen(function* scanning() {
+          const services = hostRuntime(yield* hostWithoutQueue);
+          yield* Effect.promise(() =>
+            services.runPromise(Effect.flatMap(Effect.service(StorageApplier), (s) => s.scan)),
+          );
+        }),
+        true,
+      ).pipe(Effect.as(0));
+    case 'budget':
+      return inUnit(
+        'host-budget',
+        Effect.gen(function* budgeting() {
+          const services = hostRuntime(yield* hostWithoutQueue);
+          yield* Effect.promise(() =>
+            services.runPromise(Effect.flatMap(Effect.service(StorageApplier), (s) => s.budget)),
+          );
+        }),
+        true,
+      ).pipe(Effect.as(0));
+    case 'janitor': {
+      const dry = rest[0] === '--dry';
+      const [flag, why, ...extra] = dry ? rest.slice(1) : rest;
+      if (extra.length || (flag !== undefined && (flag !== '--why' || !why))) return usage;
+      return inUnit(
+        'host-janitor',
+        Effect.gen(function* cleaning() {
+          const services = hostRuntime(yield* hostWithoutQueue);
+          const done = yield* Effect.promise(() =>
+            services.runPromise(
+              Effect.flatMap(Effect.service(CleanupService), (c) =>
+                c.run(dry, why, (text) => {
+                  stdoutLine(`${STEP}${text}`);
+                }),
+              ),
+            ),
+          );
+          stdoutLine(done.report.join('\n'));
+          stdoutLine(`${RESULT}${JSON.stringify({ report: done.report, freed: done.freed })}`);
+        }),
+        true,
+      ).pipe(Effect.as(0));
+    }
+    case 'deps-upgrade': {
+      if (rest.length) return usage;
+      return inUnit(
+        'host-deps',
+        Effect.gen(function* upgrading() {
+          const host = yield* hostWithoutQueue;
+          const env = {
+            release: CURRENT_RELEASE,
+            dir: join(host.paths.state, 'deps'),
+            sources: SOURCES,
+            bun: process.execPath,
+            valkey: HOST_VALKEY,
+            step: (text: string): void => {
+              stdoutLine(`${STEP}${text}`);
+            },
+          };
+          const advanced = yield* Effect.promise(() =>
+            hostRuntime(host).runPromise(Effect.flatMap(Effect.service(DepsService), (d) => d.upgrade(env))),
+          );
+          stdoutLine(`${RESULT}${JSON.stringify(advanced)}`);
+        }),
+        true,
+      ).pipe(Effect.as(0));
+    }
+    case undefined:
+    default:
+      return usage;
+  }
 }
 
 if (import.meta.main) {
-  const code = await main(process.argv.slice(2)).catch((error: unknown) => {
-    // a chore's job reads why from this line (jobs/worker.ts), never from Bun's crash report
-    process.stderr.write(`${FAILED}${errorText(error).replaceAll('\n', ' ')}\n`);
-    if (error instanceof Error && error.stack) process.stderr.write(`${error.stack}\n`);
-    return 1;
-  });
-  process.exit(code);
+  runMain(
+    main(process.argv.slice(2)).pipe(
+      Effect.catchCause((cause) => {
+        if (Cause.hasInterruptsOnly(cause)) return Effect.failCause(cause);
+        // a chore's job reads why from this line (jobs/worker.ts), never from Bun's crash report
+        const error = Cause.squash(cause);
+        process.stderr.write(`${FAILED}${errorText(error).replaceAll('\n', ' ')}\n`);
+        if (error instanceof Error && error.stack) process.stderr.write(`${error.stack}\n`);
+        return Effect.succeed(1);
+      }),
+      Effect.flatMap((code) => (code === 0 ? Effect.void : Effect.sync(() => process.exit(code)))),
+    ),
+  );
 }

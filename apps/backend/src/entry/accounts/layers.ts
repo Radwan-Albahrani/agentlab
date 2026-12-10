@@ -19,7 +19,7 @@ import { liveLayer, runStagesLayer, RunsService, type PipelineDeps } from '@/fea
 import { WaitsController, WaitsService } from '@/features/waits/index.ts';
 import { WatchesController, WatchesService, WatchHost, type WatchDeps } from '@/features/watches/index.ts';
 import { WorkspaceHost, WorkspaceService } from '@/features/workspace/index.ts';
-import type { Shell } from '@/core/shell.ts';
+import type { ShellRunner } from '@/core/shell.ts';
 import { AgentCardLive } from '@/entry/accounts/card.ts';
 import { AgentCtx, type Ctx } from '@/entry/accounts/ctx.ts';
 import { Database, type Db } from '@/core/database.ts';
@@ -135,7 +135,7 @@ export function appFeaturesOf(ctx: Ctx, indexQueue?: Queue): AppFeatures {
 }
 
 // The agent's workspace: the folder its repositories are cloned in, read through the shell.
-export function workspaceOf(root: string, sh: Shell): WorkspaceShape {
+export function workspaceOf(root: string, sh: ShellRunner): WorkspaceShape {
   const workspace = Effect.gen(function* workspace() {
     return yield* WorkspaceService;
   });

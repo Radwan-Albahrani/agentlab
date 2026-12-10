@@ -88,7 +88,7 @@ export async function start(
 }
 
 export async function main(): Promise<void> {
-  migrate(homedir());
+  Effect.runSync(migrate(homedir()));
   initWideEvents('agent-worker');
   const services = ManagedRuntime.make(Layer.mergeAll(ToolboxService.layer, OrphansService.layer));
   const { queue, worker } = await start(connection(), {

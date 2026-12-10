@@ -81,12 +81,14 @@ export function makeHub(env: Env, parts: Parts): Hub {
     return out;
   };
   const store = openDatabase(join(env.data, 'hub.db'), MIGRATIONS.hub);
-  importHubFiles({
-    db: store.db,
-    data: env.data,
-    people: () => peopleOf(cluster()),
-    log,
-  });
+  Effect.runSync(
+    importHubFiles({
+      db: store.db,
+      data: env.data,
+      people: () => peopleOf(cluster()),
+      log,
+    }),
+  );
   const features = featuresOf(
     { db: store.db, now: Date.now, cluster, log },
     {

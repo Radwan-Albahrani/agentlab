@@ -2,7 +2,7 @@
 // that stays open after it finishes, so the page can read the link, the code and the result from its screen. A
 // session's life (idle, running, finished) and how it was started (Codex's browser sign-in) are one machine per flow.
 import { assign, createActor, setup, type Actor } from 'xstate';
-import type { Shell } from '@/core/shell.ts';
+import type { ShellRunner } from '@/core/shell.ts';
 
 export interface Sessions {
   active(flow: string): Promise<boolean>;
@@ -17,7 +17,7 @@ export function sessionName(flow: string): string {
   return `login-${flow}`;
 }
 
-export function tmuxSessions(sh: Shell): Sessions {
+export function tmuxSessions(sh: ShellRunner): Sessions {
   const tmux = (...args: string[]) => sh.exec(['tmux', ...args]);
   return {
     active: async (flow) => (await tmux('has-session', '-t', sessionName(flow))).code === 0,

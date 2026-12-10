@@ -1,7 +1,8 @@
 // The host API for the hub: contracts/host.ts and the jobs API of the host's queues, on a unix socket only the hub's
 // group may open. Nothing here takes a command line or a path; every name is checked against what the host knows.
 // A call is checked, handed to its feature's service, and its failure said as a 502.
-import { chmodSync, chownSync, existsSync, rmSync, statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
+import { chmod, chown, rm } from '@agentlab/platform/files/fs';
 import { join } from 'node:path';
 import { host as calls, Usage, type Containers } from '@agentlab/core/host';
 import { serveJobs } from '@agentlab/platform/queue/fastify';
@@ -19,6 +20,7 @@ import { StorageApplier, usageOf } from '@/features/storage/index.ts';
 import type { WatchServices } from './layers.ts';
 import type { Host } from '@/entry/host/context.ts';
 import { whyOf } from '@/core/errors.ts';
+import { Http } from '@/core/http.ts';
 import { JOB_LOG_TAIL, LOG_TAIL_LINES } from '@/entry/host/settings.ts';
 
 const EMPTY_USAGE: Usage = { at: 0, disks: {}, people: {}, units: {}, pool: null, converts: {}, images: [] };
@@ -139,14 +141,16 @@ export function app(
   return server;
 }
 
-// Listens on the socket: 0660, root's, in the group of the hub's own data folder (agentctl gives it the hub's uid);
+// Serves on the socket: 0660, root's, in the group of the hub's own data folder (agentctl gives it the hub's uid);
 // a socket left from a run before is replaced.
-export async function listen(host: Host, server: FastifyInstance): Promise<void> {
-  const socket = host.paths.socket;
-  rmSync(socket, { force: true });
-  await server.listen({ path: socket });
-  const hubData = join(host.paths.data, 'hub', 'data');
-  const group = statSync(existsSync(hubData) ? hubData : join(host.paths.data, 'hub')).gid;
-  chownSync(socket, 0, group);
-  chmodSync(socket, 0o660);
-}
+export const bind = (host: Host, server: FastifyInstance) =>
+  Effect.gen(function* binding() {
+    const http = yield* Http;
+    const socket = host.paths.socket;
+    yield* rm(socket, { force: true });
+    yield* http.serve(server, { path: socket });
+    const hubData = join(host.paths.data, 'hub', 'data');
+    const group = statSync(existsSync(hubData) ? hubData : join(host.paths.data, 'hub')).gid;
+    yield* chown(socket, 0, group);
+    yield* chmod(socket, 0o660);
+  });

@@ -7,7 +7,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { githubName, type WorkspaceRepo } from '@agentlab/core/docket-repo';
 import { namesWord } from '@agentlab/platform/utils/text';
-import type { Shell } from '@/core/shell.ts';
+import type { ShellRunner } from '@/core/shell.ts';
 
 export interface Workspace {
   repos(): Promise<WorkspaceRepo[]>; // folders with a .git, each with its origin's owner/name on GitHub
@@ -16,7 +16,7 @@ export interface Workspace {
 }
 
 // The workspace at `root`; a repository's file list is read once per HEAD.
-export function realWorkspace(root: string, sh: Shell): Workspace {
+export function realWorkspace(root: string, sh: ShellRunner): Workspace {
   const listed = new Map<string, { head: string; files: string[] }>();
   const git = async (folder: string, args: string[]) => {
     const r = await sh.exec(['git', '-C', join(root, folder), ...args], { timeoutMs: 30_000 });

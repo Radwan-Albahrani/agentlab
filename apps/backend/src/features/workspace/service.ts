@@ -2,11 +2,11 @@
 // picked).
 import { Context, Effect, Layer } from 'effect';
 import type { WorkspaceRepo } from '@agentlab/core/docket-repo';
-import type { Shell } from '@/core/shell.ts';
+import type { ShellRunner } from '@/core/shell.ts';
 import { pick, realWorkspace, type Clues, type Picked, type Workspace } from './utils/repos.ts';
 
 // Where the workspace is, and the shell that reads its repositories.
-export class WorkspaceHost extends Context.Service<WorkspaceHost, { root: string; sh: Shell }>()(
+export class WorkspaceHost extends Context.Service<WorkspaceHost, { root: string; sh: ShellRunner }>()(
   'agentlab/workspace/WorkspaceHost',
 ) {}
 

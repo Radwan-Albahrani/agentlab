@@ -7,9 +7,9 @@ import type { Ctx } from '#backend/src/entry/accounts/ctx.ts';
 import { agentEnv, pathsOf, type AgentEnv } from '#backend/src/entry/accounts/env.ts';
 import { t3Access } from '#backend/src/entry/accounts/t3.ts';
 import { Logins, type Sessions } from '#backend/src/features/sign-ins/utils/logins.ts';
-import type { Exec, ExecOptions, Ran, Shell } from '#backend/src/core/shell.ts';
+import type { Exec, ExecOptions, Ran, ShellRunner } from '#backend/src/core/shell.ts';
 
-export class FakeShell implements Shell {
+export class FakeShell implements ShellRunner {
   ran: string[] = [];
   execs: { argv: string[]; opts: ExecOptions }[] = [];
   replies = new Map<string, Ran>(); // command prefix -> what it prints

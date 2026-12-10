@@ -2,11 +2,15 @@
 // the queue's workers and schedules, the hub's API, then the sensing pass: each time a followed chat changes (the agent
 // says so; at least every IDLE seconds) each followed task's outbox and turn, reviews, polls, drafts and requests are
 // looked at; what they decide to do runs as jobs. What changed is written when the work that changed it ends (flush.ts).
-import { mkdirSync } from 'node:fs';
-import { initWideEvents } from '@agentlab/platform/log';
+import { Effect, Layer } from 'effect';
+import { mkdir } from '@agentlab/platform/files/fs';
+import { runMain } from '@agentlab/platform/io/main';
+import { every } from '@agentlab/platform/io/time';
 import { connection, defineJob, handle, recoverStalled, stopWorkers } from '@agentlab/platform/queue';
 import type { Worker } from 'bullmq';
 import { z } from 'zod';
+import { Http } from '@/core/http.ts';
+import { Log } from '@/core/log.ts';
 import { chat, remotes as channels } from '@/features/channels/index.ts';
 import {
   AGENT,
@@ -170,60 +174,63 @@ async function checkSetup(): Promise<void> {
   for (const [problem, fix] of await chat.checkSetup()) COMP.event('failed', problem, { detail: fix, ok: false });
 }
 
-export async function run(): Promise<void> {
+const program = Effect.gen(function* companionProgram() {
+  const http = yield* Http;
   useHosts(); // before the folders and the migration: both reach for the tasks and the outbox
-  for (const d of [DATA, FILES, drafts.draftsFolder(), outbox.outboxFolder()]) mkdirSync(d, { recursive: true });
+  for (const d of [DATA, FILES, drafts.draftsFolder(), outbox.outboxFolder()]) yield* mkdir(d, { recursive: true });
   jobs.useQueues(connection());
-  await channels.learnSettings(); // which channel is home and which are off, before they plug in
+  yield* Effect.promise(() => channels.learnSettings()); // which channel is home and which are off, before they plug in
   channels.plug(); // before the migration: what it carries over speaks through them
   useReviews(); // before the migration: it carries over the Python companion's queued reviews
-  await migrate();
+  yield* Effect.promise(() => migrate());
   decisions.restore();
   machine.prepareAll(Object.values(state.tasks));
   log.info(
     `${NAME} for ${AGENT}: owner ${owner()}, bridge ${BRIDGE}, ${Object.keys(state.tasks).length} known threads, mode ${mode()}`,
   );
-  await chat.connect();
-  await channels.connected();
-  await wire();
+  yield* Effect.promise(() => chat.connect());
+  yield* Effect.promise(() => channels.connected());
+  yield* Effect.promise(() => wire());
   COMP.event('live', `${NAME} started`, { detail: `mode: ${mode()}` });
-  await checkSetup();
+  yield* Effect.promise(() => checkSetup());
   // reviews: enough for the most "Reviews at a time" allows; the queue-wide limit (useSlots) is what holds them
   const workers: Worker[] = jobs.startWorkers({ reviews: 8 });
-  await reviews.useSlots();
+  yield* Effect.promise(() => reviews.useSlots());
   for (const q of jobs.queues()) {
-    const ids = await recoverStalled(q, reviews.resumable);
+    const ids = yield* Effect.promise(() => recoverStalled(q, reviews.resumable));
     if (ids.length) log.info(`stopped by a restart, back in line: ${ids.join(', ')}`);
   }
-  await schedule();
-  const api = (await import('./companion/api.ts')).build();
-  await api.listen({ host: '0.0.0.0', port: API_PORT });
+  yield* Effect.promise(() => schedule());
+  const api = (yield* Effect.promise(() => import('./companion/api.ts'))).build();
+  yield* http.serve(api, { host: '0.0.0.0', port: API_PORT });
   void guarded('case conversations', () => mirror.backfill());
   writeWith(write);
   // not through guarded: a write that ended with a write would never stop
-  const beat = setInterval(() => {
+  const beat = every(BEAT * 1000, () => {
     void write().catch((error: unknown) => {
       log.warn('heartbeat failed:', error);
     });
-  }, BEAT * 1000);
-  void poll();
-  const stop = async (): Promise<void> => {
-    clearInterval(beat);
-    writeWith(undefined);
-    await api.close();
-    await stopWorkers(workers); // a review's job goes back in line and follows the same chat after the restart
-    await jobs.closeQueues();
-    await channels.close();
-    await chat.close();
-    process.exit(0);
-  };
-  process.on('SIGTERM', () => void stop());
-  process.on('SIGINT', () => void stop());
-  channels.listen();
-  await chat.serve();
-}
+  });
+  yield* Effect.forkScoped(Effect.promise(poll));
+  yield* Effect.addFinalizer(() =>
+    Effect.promise(async () => {
+      beat.cancel();
+      writeWith(undefined);
+      await api.close();
+      await stopWorkers(workers); // a review's job goes back in line and follows the same chat after the restart
+      await jobs.closeQueues();
+      await channels.close();
+      await chat.close();
+    }),
+  );
+  yield* Effect.sync(() => {
+    channels.listen();
+  });
+  yield* Effect.promise(() => chat.serve());
+  return yield* Effect.never;
+});
 
 if (import.meta.main) {
-  initWideEvents('companion'); // its T3 calls' wide events
-  await run();
+  // `Log` starts the wide events of its T3 calls
+  runMain(Effect.scoped(program).pipe(Effect.provide(Layer.mergeAll(Log.layer('companion'), Http.layer))));
 }

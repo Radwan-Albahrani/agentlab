@@ -1,5 +1,8 @@
 // Start the gate; auth.mode "none" needs GATE_ALLOW_NONE=1 so a test config can't open a real server.
-import { initWideEvents, logger, type Logger } from '@agentlab/platform/log';
+import { logger, type Logger } from '@agentlab/platform/log';
+import { runMain } from '@agentlab/platform/io/main';
+import { Http } from '@/core/http.ts';
+import { Log } from '@/core/log.ts';
 import { Effect, Layer } from 'effect';
 import type { FastifyInstance } from 'fastify';
 import { askBrowserSession, PairingClient, type BrowserSession } from '@/features/pairing/index.ts';
@@ -86,23 +89,20 @@ export function buildGate(parts: Parts): Promise<FastifyInstance> {
   return Effect.runPromise(make.pipe(Effect.provide(layerOf(parts))));
 }
 
-export async function main(): Promise<number> {
+// Runs until stopped; the exit code it refuses to start with ends the process at once.
+export const main = Effect.gen(function* gateProgram() {
+  const http = yield* Http;
   const parts = fromEnv();
-  if (typeof parts === 'number') return parts;
+  if (typeof parts === 'number') return yield* Effect.sync(() => process.exit(parts));
   const port = Number(process.env['GATE_PORT'] || 8080);
-  const app = await buildGate(parts);
-  await app.listen({ host: '0.0.0.0', port });
+  const app = yield* Effect.promise(() => buildGate(parts));
+  yield* Effect.addFinalizer(() => Effect.promise(() => app.close()));
+  yield* http.serve(app, { host: '0.0.0.0', port });
   parts.log.info(`gate listening on :${port}`);
-  const stop = (): void => {
-    void app.close().then(() => process.exit(0));
-  };
-  process.once('SIGTERM', stop);
-  process.once('SIGINT', stop);
-  return 0;
-}
+  return yield* Effect.never;
+});
 
 if (import.meta.main) {
-  initWideEvents('gate'); // one wide event per request
-  const code = await main();
-  if (code !== 0) process.exit(code);
+  // `Log` starts the wide events, one per request
+  runMain(Effect.scoped(main).pipe(Effect.provide(Layer.mergeAll(Log.layer('gate'), Http.layer))));
 }

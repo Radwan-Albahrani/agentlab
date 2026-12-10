@@ -19,7 +19,7 @@ import {
   SCAN_EVERY_S,
   SCAN_MIN_BYTES,
 } from '@/entry/host/settings.ts';
-import { now, type WatchFolder } from '@/core/watch-folder.ts';
+import { now, type WatchStore } from '@/core/watch-folder.ts';
 import { isBtrfs, walk } from './stored.ts';
 
 export const SCAN_UNIT = 'agentlab-watch-scan';
@@ -244,18 +244,18 @@ export function hostAgentFolder(host: Host): string {
 }
 
 // usage.json as it was last written: this feature owns the file, and everyone else reads it through these.
-export function usageOf(store: WatchFolder): Partial<Usage> | undefined {
+export function usageOf(store: WatchStore): Partial<Usage> | undefined {
   return store.load('usage.json') as Partial<Usage> | undefined;
 }
 
 // The disk budget as last measured, however old; undefined before the first measure.
-export function measuredBudget(store: WatchFolder): Budget | undefined {
+export function measuredBudget(store: WatchStore): Budget | undefined {
   const got = Budget.safeParse(usageOf(store)?.budget);
   return got.success ? got.data : undefined;
 }
 
 // The storage page's last breakdown of the agents' folders: [agent, path below its folder, bytes].
-export function scannedRows(store: WatchFolder): [string, string, number][] {
+export function scannedRows(store: WatchStore): [string, string, number][] {
   const items = usageOf(store)?.scan?.items;
   const rows = Array.isArray(items) ? (items as { agent?: unknown; path?: unknown; bytes?: unknown }[]) : [];
   return rows.flatMap((r): [string, string, number][] =>
@@ -272,13 +272,13 @@ export function measureBudget(host: Host): void {
 }
 
 // The disk budget as last measured, while it is fresh; undefined otherwise (a hot path never measures).
-export function lastBudget(store: WatchFolder, at = now()): Budget | undefined {
+export function lastBudget(store: WatchStore, at = now()): Budget | undefined {
   const got = measuredBudget(store);
   return got && at - got.at <= STALE_S ? got : undefined;
 }
 
 // Why `what` may not start now: the budget, as last measured, is at its block level; null when it may.
-export function budgetRefusal(store: WatchFolder, what: string, at = now()): string | null {
+export function budgetRefusal(store: WatchStore, what: string, at = now()): string | null {
   const b = lastBudget(store, at);
   return b ? refusal(b, what) : null;
 }
@@ -316,7 +316,7 @@ export function sharesOf(usage: Partial<Usage> | undefined, cluster: Placed, at 
 }
 
 // Why each agent's heavy jobs may not start now, by agent: the budget or its share at the block level.
-export function heavyRefusals(store: WatchFolder, cluster: Placed, what: string, at = now()): Map<string, string> {
+export function heavyRefusals(store: WatchStore, cluster: Placed, what: string, at = now()): Map<string, string> {
   const whole = budgetRefusal(store, what, at);
   if (whole) return new Map(cluster.agents.map((a) => [a.id, whole]));
   const out = new Map<string, string>();

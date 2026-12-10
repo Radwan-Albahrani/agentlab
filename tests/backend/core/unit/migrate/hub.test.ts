@@ -9,13 +9,15 @@ import { dirname, join } from 'node:path';
 import { b64 } from '#backend/src/features/push/index.ts';
 import { makeHub, type Hub } from '#backend/src/entry/hub/hub.ts';
 import { KEPT_FOLDER } from '#backend/src/core/migrate/hub-files.ts';
-import { CONFIG_STEP, migrate, migrationsFile } from '#backend/src/core/migrate/hub.ts';
+import { Effect } from 'effect';
+import { CONFIG_STEP, migrate as migrating, migrationsFile } from '#backend/src/core/migrate/hub.ts';
 import { rowsOf } from '#tests/backend/support/hub/companion-db.ts';
 import { testHub, type TestHub } from '#tests/backend/support/hub/harness.ts';
 import { REPO } from '#tests/support/repo.ts';
 
 const PYTHON = join(REPO, 'tests', 'backend', 'support', 'hub', 'fixtures', 'python');
 const PERSON = 'admin@example.com';
+const migrate = (env: Parameters<typeof migrating>[0]) => Effect.runSync(migrating(env));
 
 let t: TestHub;
 let started: Hub[];

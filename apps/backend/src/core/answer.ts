@@ -1,7 +1,8 @@
 // How a route answers: a feature's operation as one wide event with its refusals told to the person, and a refusal's
-// own class.
+// own class. `Answer` is the service; `settled`, `answered` and `answeredWith` are the promise forms the routes call.
+import type { CallError } from '@agentlab/core';
 import { refuse } from '@agentlab/platform/rpc/fastify';
-import { Effect } from 'effect';
+import { Context, Effect, Layer } from 'effect';
 import { withLogger, type EvlogLogger } from 'evlog/effect';
 
 // What the person did can't be done, and why, in words for them (the hub answers 400 with it).
@@ -23,39 +24,59 @@ interface Tagged extends Refused {
   readonly _tag: string;
 }
 
-// Runs `work` as the wide event `action`: its value, or the failure it ended with.
-export async function settled<A, E>(
-  action: string,
-  work: Effect.Effect<A, E, EvlogLogger>,
-): Promise<{ ok: true; value: A } | { ok: false; e: E }> {
-  return Effect.runPromise(
-    work.pipe(
-      withLogger(action),
-      Effect.match({
-        onFailure: (e: E) => ({ ok: false as const, e }),
-        onSuccess: (value: A) => ({ ok: true as const, value }),
-      }),
-    ),
-  );
+export type Settled<A, E> = { ok: true; value: A } | { ok: false; e: E };
+
+export interface AnswerApi {
+  // `work` as the wide event `action`: its value, or the failure it ended with
+  settled<A, E>(action: string, work: Effect.Effect<A, E, EvlogLogger>): Effect.Effect<Settled<A, E>>;
+  // the hub's: a refusal `work` fails with reaches the person in words (a Refusal, which the hub answers with 400)
+  answered<A, E extends Refused>(action: string, work: Effect.Effect<A, E, EvlogLogger>): Effect.Effect<A, Refusal>;
+  // Docket's: a refusal answers with its status (`statuses`, by tag)
+  answeredWith<A, E extends Tagged>(
+    action: string,
+    work: Effect.Effect<A, E, EvlogLogger>,
+    statuses: Readonly<Record<E['_tag'], number>>,
+  ): Effect.Effect<A, CallError>;
 }
 
-// The hub's: a refusal `work` fails with reaches the person in words (as a Refusal, which the hub answers with 400).
-export async function answered<A, E extends Refused>(
-  action: string,
-  work: Effect.Effect<A, E, EvlogLogger>,
-): Promise<A> {
-  const out = await settled(action, work);
-  if (out.ok) return out.value;
-  throw new Refusal(out.e.message);
+export class Answer extends Context.Service<Answer, AnswerApi>()('agentlab/Answer') {
+  static make(): AnswerApi {
+    const settled = <A, E>(action: string, work: Effect.Effect<A, E, EvlogLogger>): Effect.Effect<Settled<A, E>> =>
+      work.pipe(
+        withLogger(action),
+        Effect.match({
+          onFailure: (e: E): Settled<A, E> => ({ ok: false, e }),
+          onSuccess: (value: A): Settled<A, E> => ({ ok: true, value }),
+        }),
+      );
+    return {
+      settled,
+      answered: (action, work) =>
+        Effect.flatMap(settled(action, work), (out) =>
+          out.ok ? Effect.succeed(out.value) : Effect.fail(new Refusal(out.e.message)),
+        ),
+      answeredWith: (action, work, statuses) =>
+        Effect.flatMap(settled(action, work), (out) =>
+          out.ok
+            ? Effect.succeed(out.value)
+            : Effect.fail(refuse(statuses[out.e._tag as keyof typeof statuses], out.e.message)),
+        ),
+    };
+  }
+
+  static layer: Layer.Layer<Answer> = Layer.sync(Answer, () => Answer.make());
 }
 
-// Docket's: a refusal answers with its status (`statuses`, by tag).
-export async function answeredWith<A, E extends Tagged>(
+const answer = Answer.make();
+
+export const settled = <A, E>(action: string, work: Effect.Effect<A, E, EvlogLogger>): Promise<Settled<A, E>> =>
+  Effect.runPromise(answer.settled(action, work));
+
+export const answered = <A, E extends Refused>(action: string, work: Effect.Effect<A, E, EvlogLogger>): Promise<A> =>
+  Effect.runPromise(answer.answered(action, work));
+
+export const answeredWith = <A, E extends Tagged>(
   action: string,
   work: Effect.Effect<A, E, EvlogLogger>,
   statuses: Readonly<Record<E['_tag'], number>>,
-): Promise<A> {
-  const out = await settled(action, work);
-  if (out.ok) return out.value;
-  throw refuse(statuses[out.e._tag as E['_tag']], out.e.message);
-}
+): Promise<A> => Effect.runPromise(answer.answeredWith(action, work, statuses));

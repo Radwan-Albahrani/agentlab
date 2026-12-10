@@ -1,6 +1,8 @@
 // The hub's asks (contracts' hubCompanion.ask): each is an `ask` job on the asks queue, its id the hub's, so an ask the
 // hub sends again is taken once; a task ask starts the agent in the owner's DM with the companion.
-import { readdirSync, readFileSync, rmSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
+import { Effect } from 'effect';
+import { rm } from '@agentlab/platform/files/fs';
 import { prUrl } from '@agentlab/core/pull-rules';
 import { join } from 'node:path';
 import { HubAsk } from '@agentlab/core/hub-companion';
@@ -260,12 +262,12 @@ export async function migrateAsks(dir: string = join(COMP.dir, 'asks')): Promise
       ask = HubAsk.parse(shaped);
     } catch (error) {
       COMP.event('failed', `Could not read the hub ask ${name}`, { detail: String(error), ok: false });
-      rmSync(path, { force: true });
+      await Effect.runPromise(rm(path, { force: true }));
       continue;
     }
     await take(id, ask); // a queue that can't take it fails the step: the file stays for the next start
     queued++;
-    rmSync(path, { force: true });
+    await Effect.runPromise(rm(path, { force: true }));
   }
   return queued;
 }

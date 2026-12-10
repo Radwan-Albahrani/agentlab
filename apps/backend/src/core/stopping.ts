@@ -1,13 +1,37 @@
 // Docket's loops (pipeline steps, mention runs) end once the service stops: they let go of their job, which goes back
 // in line under a worker to follow its chat after the restart, and read nothing more.
-import { idle, ReleasedError } from '@agentlab/platform/queue';
+import { type CancelledError, idle, ReleasedError } from '@agentlab/platform/queue';
+import { Context, Effect, Layer } from 'effect';
 
-export function going(stopped: AbortSignal): void {
-  if (stopped.aborted) throw new ReleasedError();
+export interface StoppingApi {
+  // lets go of the job (a ReleasedError) once the service has stopped
+  going(stopped: AbortSignal): Effect.Effect<void, ReleasedError>;
+  // waits ms, cut short when the service stops; a job a person cancels ends with a CancelledError
+  pause(stopped: AbortSignal, ms: number): Effect.Effect<void, ReleasedError | CancelledError>;
 }
 
-// Waits ms, cut short when the service stops.
-export async function pause(stopped: AbortSignal, ms: number): Promise<void> {
-  await idle(ms, stopped);
-  going(stopped);
+export class Stopping extends Context.Service<Stopping, StoppingApi>()('agentlab/Stopping') {
+  static make(): StoppingApi {
+    const going = (stopped: AbortSignal): Effect.Effect<void, ReleasedError> =>
+      stopped.aborted ? Effect.fail(new ReleasedError()) : Effect.void;
+    return {
+      going,
+      pause: (stopped, ms) =>
+        Effect.tryPromise({
+          try: () => idle(ms, stopped),
+          catch: (error) => error as ReleasedError | CancelledError, // all `idle` throws
+        }).pipe(Effect.andThen(going(stopped))),
+    };
+  }
+
+  static layer: Layer.Layer<Stopping> = Layer.sync(Stopping, () => Stopping.make());
 }
+
+const stopping = Stopping.make();
+
+export const going = (stopped: AbortSignal): void => {
+  Effect.runSync(stopping.going(stopped));
+};
+
+export const pause = (stopped: AbortSignal, ms: number): Promise<void> =>
+  Effect.runPromise(stopping.pause(stopped, ms));

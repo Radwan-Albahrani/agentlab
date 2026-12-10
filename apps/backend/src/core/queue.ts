@@ -1,16 +1,24 @@
 // The queues the targets share names and wrappers for: each target's own Valkey, never one across people.
 import type { Queue } from 'bullmq';
-import { Context } from 'effect';
+import { Context, Layer } from 'effect';
 
 export const AGENT = 'agent'; // an agent's own queue (Valkey inside its container)
 export const DOCKET = 'docket'; // the Docket service's queue, and the Accounts app's jobs for its runs
 export const ASKS = 'asks'; // what the hub asks a companion
 
 // The agent queue: chores of the agent itself (a stopped chat's resume, a review's worktrees released).
-export class AgentQueue extends Context.Service<AgentQueue, Queue>()('agentlab/accounts/AgentQueue') {}
+export class AgentQueue extends Context.Service<AgentQueue, Queue>()('agentlab/accounts/AgentQueue') {
+  static layer(queue: Queue): Layer.Layer<AgentQueue> {
+    return Layer.succeed(AgentQueue, queue);
+  }
+}
 
 // The code index queue: its running job is what the Accounts page and the hub card show of the index.
-export class IndexQueue extends Context.Service<IndexQueue, Queue | undefined>()('agentlab/accounts/IndexQueue') {}
+export class IndexQueue extends Context.Service<IndexQueue, Queue | undefined>()('agentlab/accounts/IndexQueue') {
+  static layer(queue: Queue | undefined): Layer.Layer<IndexQueue> {
+    return Layer.succeed(IndexQueue, queue);
+  }
+}
 
 // A failed job as one log line. An upstream that answers with an HTTP error says its status (and the host the request
 // went to, which the call that made it put on the error): never the page it answered with, which can be a whole
