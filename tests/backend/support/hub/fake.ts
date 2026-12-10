@@ -658,7 +658,13 @@ export class Upstream {
     );
     serve(app, watchOwner.needs, () => {
       const list = this.watches[agent] ?? [];
-      const needs = list.filter((w) => w.state === 'needs_you' && w.need).length;
+      // a batch's one Allow is asked once, by the member that leads it
+      const needs = list.filter(
+        (w) =>
+          w.state === 'needs_you' &&
+          w.need &&
+          (w.need.kind !== 'confirm' || !w.batch || (w.batch.ready && w.batch.lead)),
+      ).length;
       const fixes = list.flatMap((w) => w.hits).filter((h) => h.fix?.state === 'waiting_owner').length;
       return Promise.resolve({ asks: needs + fixes });
     });
