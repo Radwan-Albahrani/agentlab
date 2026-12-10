@@ -3,7 +3,7 @@
 import { chmodSync, existsSync, unlinkSync } from 'node:fs';
 import { connect, createServer, type Server, type Socket } from 'node:net';
 import { logger } from '@agentlab/platform/log';
-import { exec, SUPERVISOR, type Exec } from './updater.ts';
+import { exec, SUPERVISOR, type Exec } from './exec.ts';
 
 const log = logger('docker-proxy');
 

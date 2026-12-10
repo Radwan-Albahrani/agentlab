@@ -1,3 +1,6 @@
-import { exitAs, main } from '@/features/throttle/agent-tools/index.ts';
+import { Effect } from 'effect';
+import { exitAs, ThrottleRunService } from '@/features/throttle/index.ts';
 
-exitAs(await main(process.argv.slice(2)));
+const argv = process.argv.slice(2);
+const throttle = Effect.flatMap(Effect.service(ThrottleRunService), (t) => t.run(argv));
+exitAs(await Effect.runPromise(throttle.pipe(Effect.provide(ThrottleRunService.layer()))));

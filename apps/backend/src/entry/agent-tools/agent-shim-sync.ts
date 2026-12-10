@@ -1,3 +1,5 @@
-import { shimSync } from '@/features/toolbox/index.ts';
+import { Effect } from 'effect';
+import { ToolboxService } from '@/features/toolbox/index.ts';
 
-await shimSync();
+const toolbox = Effect.flatMap(Effect.service(ToolboxService), (t) => t.shims);
+await Effect.runPromise(toolbox.pipe(Effect.provide(ToolboxService.layer)));

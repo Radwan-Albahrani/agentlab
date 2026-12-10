@@ -14,6 +14,7 @@ let dir = '';
 let done: () => void = () => undefined;
 
 const TOOLS = 'apps/backend/src/agent-tools';
+const BUILDER = 'scripts/build-agent-tools.ts';
 const COMMANDS = 'apps/backend/src/entry/agent-tools';
 const HUB = 'apps/backend/src/entry/hub.ts';
 const BACKEND_MANIFEST = 'apps/backend/package.json';
@@ -57,11 +58,9 @@ function fakeBun(fails = false, commandsFail = false): string {
   const commands = commandsFail
     ? 'echo "bundle: boom" >&2; exit 1'
     : 'out="$2"; shift 2; mkdir -p "$out"; for c in "$@"; do echo "command $c" > "$out/$c"; echo map > "$out/$c.map"; done';
-  writeFileSync(
-    path,
-    `#!/bin/sh\ncase "$1" in\n  --bun) ${build} ;;\n  ${TOOLS}/build.ts) ${commands} ;;\nesac\nexit 0\n`,
-    { mode: 0o755 },
-  );
+  writeFileSync(path, `#!/bin/sh\ncase "$1" in\n  --bun) ${build} ;;\n  ${BUILDER}) ${commands} ;;\nesac\nexit 0\n`, {
+    mode: 0o755,
+  });
   return path;
 }
 
@@ -216,7 +215,7 @@ describe('the agent commands bundled by the real Bun, release after release', ()
   // the commands as the agent's programs run them: a real bundle each, from the real build script
   const real = (name: string, edits: Record<string, string> = {}): string =>
     tree(name, {
-      [`${TOOLS}/build.ts`]: readFileSync(join(import.meta.dir, '../../../..', TOOLS, 'build.ts'), 'utf8'),
+      [BUILDER]: readFileSync(join(import.meta.dir, '../../../..', BUILDER), 'utf8'),
       [`${COMMANDS}/agent-worker.ts`]: 'import "../../agent-tools/worker.ts";\nconsole.log("worker");',
       [`${COMMANDS}/watch.ts`]: 'import "../../agent-tools/helper.ts";\nconsole.log("watch");',
       [`${TOOLS}/worker.ts`]: 'console.log("w1");',

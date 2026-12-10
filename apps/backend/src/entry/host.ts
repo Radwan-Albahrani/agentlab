@@ -8,7 +8,7 @@ import { connection, queueOf, recoverStalled, stopWorkers, workerOf } from '@age
 import type { Worker } from 'bullmq';
 import { Effect } from 'effect';
 import { app, listen } from '@/host/api.ts';
-import { CleanupService } from '@/features/cleanup/host/index.ts';
+import { CleanupService } from '@/features/cleanup/index.ts';
 import { DepsService, SOURCES } from '@/features/deps/index.ts';
 import { eventSink } from '@/features/events/index.ts';
 import {
@@ -28,7 +28,7 @@ import {
   type HostQueues as Queues,
 } from '@/features/jobs/index.ts';
 import { StorageApplier } from '@/features/storage/index.ts';
-import { ThrottleService } from '@/features/throttle/host/index.ts';
+import { ThrottleService } from '@/features/throttle/index.ts';
 import { hostRuntime, watchRuntime } from '@/host/layers.ts';
 import { migrate } from '@/host/migrate.ts';
 import type { Enqueue, Host } from './host/context.ts';

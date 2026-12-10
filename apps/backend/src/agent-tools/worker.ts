@@ -2,13 +2,14 @@
 // /run/agent/queue.sock): keeping the tools and T3 current (`tools-update`) and stopping idle orphans (`janitor`).
 // Its own supervisord program, so a hung update never blocks the Accounts app.
 import { homedir } from 'node:os';
-import { logger } from '@agentlab/platform/log';
+import { initWideEvents, logger } from '@agentlab/platform/log';
 import { connection, defineJob, handle, queueOf, stopWorkers, workerOf } from '@agentlab/platform/queue';
 import type { ConnectionOptions, Queue, Worker } from 'bullmq';
+import { Effect, Layer, ManagedRuntime } from 'effect';
 import { z } from 'zod';
-import { idleSeconds, Janitor, orphans, supervised } from '@/features/cleanup/agent-tools/index.ts';
+import { OrphansService } from '@/features/cleanup/index.ts';
+import { ToolboxService } from '@/features/toolbox/index.ts';
 import { migrate } from './migrate.ts';
-import { check, settingsFrom, Waiter } from '@/features/toolbox/index.ts';
 
 // Its own queue in the agent's Valkey: the Accounts app's worker runs the queue `agent`, and a worker fails any job
 // it has no handler for.
@@ -88,16 +89,19 @@ export async function start(
 
 export async function main(): Promise<void> {
   migrate(homedir());
-  const settings = settingsFrom();
-  const waiter = new Waiter(settings);
-  const janitor = new Janitor(idleSeconds());
+  initWideEvents('agent-worker');
+  const services = ManagedRuntime.make(Layer.mergeAll(ToolboxService.layer, OrphansService.layer));
   const { queue, worker } = await start(connection(), {
-    check: () => check(settings, undefined, waiter),
-    look: async () => ({ stopped: janitor.look(orphans(), await supervised()) }),
+    check: () => services.runPromise(Effect.flatMap(Effect.service(ToolboxService), (t) => t.update)),
+    look: () =>
+      services.runPromise(
+        Effect.flatMap(Effect.service(OrphansService), (o) => Effect.map(o.look, (stopped) => ({ stopped }))),
+      ),
   });
   const stop = (): void => {
     void stopWorkers([worker])
       .then(() => queue.close())
+      .then(() => services.dispose())
       .then(() => process.exit(0));
   };
   process.on('SIGTERM', stop);

@@ -11,13 +11,12 @@ import {
   noteWaiting,
   runningT3,
   settingsFrom,
-  SUPERVISOR,
   updateTools,
   version,
   Waiter,
-  type Exec,
   type Settings,
 } from '#backend/src/features/toolbox/utils/updater.ts';
+import { SUPERVISOR, type Exec } from '#backend/src/features/toolbox/utils/exec.ts';
 
 const PS_015 = 'bash -lc exec t3 serve\n/home/agent/.t3/runtime/versions/0.1.5/t3 serve --host 0.0.0.0 --port 3773\n';
 

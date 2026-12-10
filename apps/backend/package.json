@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build:agent-tools": "bun src/agent-tools/build.ts",
+    "build:agent-tools": "bun ../../scripts/build-agent-tools.ts",
     "db:generate:hub": "drizzle-kit generate --config drizzle/hub.config.ts",
     "db:generate:docket": "drizzle-kit generate --config drizzle/docket.config.ts",
     "db:generate:accounts": "drizzle-kit generate --config drizzle/accounts.config.ts",

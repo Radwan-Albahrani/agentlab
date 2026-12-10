@@ -9,8 +9,8 @@ import { refuse, serve, useContracts } from '@agentlab/platform/rpc/fastify';
 import { Effect, type ManagedRuntime } from 'effect';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { AlertsApplier } from '@/features/alerts/index.ts';
-import { CleanupService } from '@/features/cleanup/host/index.ts';
-import { depsRun, heldUpdates } from '@/features/deps/index.ts';
+import { CleanupService } from '@/features/cleanup/index.ts';
+import { DepsService } from '@/features/deps/index.ts';
 import { DeploysApplier } from '@/features/deploys/index.ts';
 import { EventsService } from '@/features/events/index.ts';
 import { CHORES, DEFS, JobsApplier, type HostQueues as Queues } from '@/features/jobs/index.ts';
@@ -19,7 +19,7 @@ import { StorageApplier, usageOf } from '@/features/storage/index.ts';
 import type { WatchServices } from './layers.ts';
 import type { Host } from '@/entry/host/context.ts';
 import { whyOf } from '@/utils/errors.ts';
-import { CURRENT_RELEASE, JOB_LOG_TAIL, LOG_TAIL_LINES } from '@/entry/host/settings.ts';
+import { JOB_LOG_TAIL, LOG_TAIL_LINES } from '@/entry/host/settings.ts';
 
 const EMPTY_USAGE: Usage = { at: 0, disks: {}, people: {}, units: {}, pool: null, converts: {}, images: [] };
 const EMPTY_CONTAINERS: Containers = { at: 0, items: [], stacks: [] };
@@ -55,8 +55,7 @@ export function app(
   });
   serve(server, calls.held, async () => {
     const next = (await queues[CHORES].getJobScheduler('deps-upgrade'))?.next ?? null;
-    const dir = join(host.paths.state, 'deps');
-    return { held: heldUpdates(dir, CURRENT_RELEASE, next), run: depsRun(dir) };
+    return run(Effect.flatMap(Effect.service(DepsService), (d) => d.held(next)));
   });
   serve(server, calls.events, async (input) => {
     const kinds = input.kinds

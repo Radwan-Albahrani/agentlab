@@ -1,5 +1,5 @@
-export { defaults, LazyServer } from './utils/browser-mcp-lazy.ts';
-export { main as dockerOnDemand } from './utils/docker-on-demand.ts';
-export { main as gitWorktree } from './utils/git-worktree.ts';
-export { main as shimSync } from './utils/shim-sync.ts';
-export { check, exec, type Exec, settingsFrom, SUPERVISOR, Waiter } from './utils/updater.ts';
+// The agent's toolbox: its tools kept current, T3 moved onto new versions only while no chat runs, the browser MCP
+// server started on first use, Docker on demand, cloned worktrees and the throttle's shim links. One service
+// (service.ts); each program is a command of its own that dispatches to it.
+export { ToolboxService } from './service.ts';
+export { exec, SUPERVISOR, type Exec } from './utils/exec.ts';

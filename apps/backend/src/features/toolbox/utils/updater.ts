@@ -9,6 +9,7 @@ import { readJson, writeJsonAtomic } from '@agentlab/platform/files';
 import { logger } from '@agentlab/platform/log';
 import { FEEDS, type Feeds } from '@agentlab/platform/releases';
 import { z } from 'zod';
+import { exec, SUPERVISOR, type Exec } from './exec.ts';
 import { accountsT3, type T3Server } from './t3server.ts';
 import { holdT3, STATE, TOOLS, updateAll, version, type Tool } from './tools.ts';
 
@@ -17,7 +18,6 @@ export const STAMP = join(HOME, '.config', 'agent', 'tools-updated');
 export const WAITING = join(HOME, '.config', 'agent', 't3-update.json'); // read by the hub (through the summary)
 export const WAITER = join(HOME, '.local', 'state', 'agent', 'tools', 'waiter.json');
 export const POOL_VERSION = '/tmp/pool-version'; // written by the pool program as it starts
-export const SUPERVISOR = ['supervisorctl', '-c', '/etc/agent-supervisord.conf'];
 
 const log = logger('updater');
 
@@ -34,18 +34,6 @@ export function settingsFrom(env: Record<string, string | undefined> = process.e
     onBusy: env['AGENTLAB_ON_BUSY'] === 'resume' ? 'resume' : 'defer',
   };
 }
-
-export interface Ran {
-  code: number;
-  stdout: string;
-}
-export type Exec = (cmd: readonly string[]) => Promise<Ran>;
-
-export const exec: Exec = async (cmd) => {
-  const proc = Bun.spawn([...cmd], { stdout: 'pipe', stderr: 'inherit', stdin: 'ignore' });
-  const stdout = await new Response(proc.stdout).text();
-  return { code: await proc.exited, stdout };
-};
 
 // Where a new version stands: a restart only from busy to idle; deferred to the next cycle after waitHours busy.
 export type Aligned = 'current' | 'restarted' | 'busy' | 'unknown';
