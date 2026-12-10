@@ -45,6 +45,12 @@ const styles = stylex.create({
     scrollPaddingInline: space.lg,
   },
   chipsWrap: { flexWrap: 'wrap', overflowX: 'visible', marginInline: 0, paddingInline: 0, scrollSnapType: 'none' },
+  // on a page (a 16px gutter) the row scrolls to the screen's edge, and comes to rest a gutter from it
+  chipsBleed: {
+    marginInline: `calc(-1 * ${space.xl})`,
+    paddingInline: space.xl,
+    scrollPaddingInline: space.xl,
+  },
   foot: {
     display: 'flex',
     alignItems: 'center',
@@ -156,10 +162,21 @@ export function FormatBar<K extends string>({
 }
 
 /** Chips named by `label` in one line that scrolls sideways under a thumb and comes to rest with a chip whole at its
- * start (`wrap`: lines that wrap instead). Its chips are the ones that snap (SheetChip, ToggleChip). */
-export function ChipRow({ label, wrap, children }: { label: string; wrap?: boolean; children: ReactNode }) {
+ * start (`wrap`: lines that wrap instead; `bleed`: on a page, not in a sheet). Its chips are the ones that snap
+ * (SheetChip, ToggleChip, ChipMenu, RowChipGroup). */
+export function ChipRow({
+  label,
+  wrap,
+  bleed,
+  children,
+}: {
+  label: string;
+  wrap?: boolean;
+  bleed?: boolean;
+  children: ReactNode;
+}) {
   return (
-    <fieldset aria-label={label} {...stylex.props(styles.chips, wrap && styles.chipsWrap)}>
+    <fieldset aria-label={label} {...stylex.props(styles.chips, bleed && styles.chipsBleed, wrap && styles.chipsWrap)}>
       {children}
     </fieldset>
   );

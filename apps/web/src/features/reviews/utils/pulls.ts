@@ -232,7 +232,8 @@ export function metaLine(p: Pull): string {
 }
 
 /** A phone's meta line, short: its size goes under it. */
-export const metaShort = (p: Pull) => [`#${p.number}`, p.author, ago(Date.parse(p.updated) / 1000)].join(' · ');
+export const metaShort = (p: Pull) =>
+  [`#${p.number}`, p.author, ago(Date.parse(p.updated) / 1000).replaceAll(' ', ' ')].join(' · ');
 
 /** How much changed: "+910 −245". */
 export const changeSize = (p: Pull) => `+${thousands(p.additions)} −${thousands(p.deletions)}`;

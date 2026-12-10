@@ -26,7 +26,7 @@ import {
   type PullSort,
 } from '@/features/reviews/utils/pulls';
 import {
-  ChipGroup,
+  ChipRow,
   EmptyState,
   Footnote,
   Group,
@@ -41,10 +41,10 @@ import {
   ChipMenu,
   Console,
   GlyphTile,
-  Inline,
   link,
   PageSheet,
   press,
+  RowChipGroup,
   type RowAction,
   Screen,
   Stack,
@@ -475,8 +475,9 @@ export function PullRequests({ d }: { d: Companion }) {
             else e.currentTarget.blur();
           }}
         />
-        <Inline gap="sm" wrap>
-          <ChipGroup
+        {/* on a phone one row scrolls sideways (the sort its last chip); on a desktop the chips wrap */}
+        <ChipRow label="Filter and sort" wrap={wide} bleed>
+          <RowChipGroup
             aria-label="Show"
             options={lenses}
             value={[lens]}
@@ -493,7 +494,7 @@ export function PullRequests({ d }: { d: Companion }) {
             }}
           />
           <ChipMenu label="Sort" icon="filter" value={sort} options={SORTS} onChange={setSort} />
-        </Inline>
+        </ChipRow>
       </Stack>
       {sections.length ? (
         <>

@@ -176,7 +176,7 @@ describe('pull requests', () => {
   it('keeps the meta line calm and the label chips few', () => {
     const p = pull({ number: 6958, additions: 910, deletions: 245, updated: new Date().toISOString() });
     expect(metaLine(p)).toBe('app · #6958 · example-admin · just now · +910 −245');
-    expect(metaShort(p)).toBe('#6958 · example-admin · just now');
+    expect(metaShort(p)).toBe('#6958 · example-admin · just now');
     const many = pull({ labels: ['lane:red', 'agent', 'draft', 'infra', 'docs'].map((name) => ({ name, color: '' })) });
     expect(chipLabels(many)).toEqual({ shown: ['lane:red', 'agent', 'infra'], more: 1 });
     expect(chipLabels(pull({ labels: [] }))).toEqual({ shown: [], more: 0 });

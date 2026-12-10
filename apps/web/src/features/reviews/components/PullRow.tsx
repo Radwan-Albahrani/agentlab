@@ -12,6 +12,9 @@ import { Button, ContextActions, Icon, PersonMark, RowMenu, Status, SwipeRow, Ta
 
 const MARK = 30;
 const INSET = `calc(${space.xl} + ${MARK}px + ${space.lg})`;
+// the widths of the review's and the watch's slots grow with the screen; a longer state is clipped, its title says it whole
+const REVIEW_SLOT = 'clamp(9.5rem, 18vw, 17rem)';
+const WATCH_SLOT = 'clamp(8rem, 14vw, 12.5rem)';
 
 const styles = stylex.create({
   item: { listStyle: 'none', minWidth: 0 },
@@ -84,7 +87,12 @@ const styles = stylex.create({
     lineHeight: 1.35,
     color: colors.faint,
   },
-  metaText: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  metaText: {
+    minWidth: 0,
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: { default: 'normal', [media.desktop]: 'nowrap' },
+  },
   noShrink: { flexShrink: 0 },
   chips: { display: 'flex', alignItems: 'center', gap: space.xs, flexShrink: 0 },
   // a phone's second line: where the review and the watch stand, then the labels
@@ -99,6 +107,9 @@ const styles = stylex.create({
     color: colors.muted,
   },
   trail: { position: 'relative', zIndex: 1, display: 'flex', alignItems: 'center', gap: space.sm },
+  // a desktop's end of the row: the review's slot, the watch's slot, then the menu, the same width in every row
+  slots: { display: 'grid', gridTemplateColumns: `${REVIEW_SLOT} ${WATCH_SLOT} auto`, gap: space.md },
+  slot: { display: 'flex', alignItems: 'center', gap: space.sm, minWidth: 0 },
   // Review and Watch wait for a hover or focus in the row (a finger has no hover: it sees them always)
   offer: {
     display: 'flex',
@@ -119,6 +130,8 @@ const styles = stylex.create({
     alignItems: 'center',
     gap: space.xs,
     height: 28,
+    minWidth: 0,
+    maxWidth: '100%',
     paddingInline: space.md,
     borderRadius: radius.pill,
     borderWidth: 1,
@@ -138,37 +151,43 @@ const styles = stylex.create({
   // a state with nowhere to go (a review just asked for) is no button
   still: { cursor: 'default', backgroundColor: 'transparent' },
   detail: { color: colors.muted },
+  // in a chip the detail gives way to the slot's width
+  clipped: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  keepWord: { flexShrink: 0 },
 });
 
-/** A state of the row, drawn as a dot and its words. */
-function StateText({ s }: { s: StateWord }) {
+/** A state of the row, drawn as a dot and its words; `clip`: the words stay, the detail is cut with an ellipsis. */
+function StateText({ s, clip }: { s: StateWord; clip?: boolean }) {
   return (
     <>
-      <Status tone={s.tone} live={s.live} toned={s.toned}>
-        {s.word}
-      </Status>
-      {s.detail && <span {...stylex.props(styles.detail)}>{` · ${s.detail}`}</span>}
+      <span {...stylex.props(clip && styles.keepWord)}>
+        <Status tone={s.tone} live={s.live} toned={s.toned}>
+          {s.word}
+        </Status>
+      </span>
+      {s.detail && <span {...stylex.props(styles.detail, clip && styles.clipped)}>{` · ${s.detail}`}</span>}
     </>
   );
 }
 
 /** A state that opens where it is told: the review, or the watch's page. */
 function StateChip({ s, title, to, onPress }: { s: StateWord; title: string; to?: string; onPress?: () => void }) {
+  const whole = `${title}: ${[s.word, s.detail].filter(Boolean).join(' · ')}`;
   if (to)
     return (
-      <Link to={to} title={title} {...stylex.props(styles.chip)}>
-        <StateText s={s} />
+      <Link to={to} title={whole} {...stylex.props(styles.chip)}>
+        <StateText s={s} clip />
       </Link>
     );
   if (!onPress)
     return (
-      <span title={title} {...stylex.props(styles.chip, styles.still)}>
-        <StateText s={s} />
+      <span title={whole} {...stylex.props(styles.chip, styles.still)}>
+        <StateText s={s} clip />
       </span>
     );
   return (
-    <button type="button" title={title} onClick={onPress} {...stylex.props(styles.chip)}>
-      <StateText s={s} />
+    <button type="button" title={whole} onClick={onPress} {...stylex.props(styles.chip)}>
+      <StateText s={s} clip />
     </button>
   );
 }
@@ -275,40 +294,48 @@ export function PullRow(row: PullRowProps) {
           </span>
         )}
       </span>
-      <span {...stylex.props(styles.trail)}>
-        {wide && review && <StateChip s={review} title={`#${p.number}: the review`} onPress={onOpen} />}
-        {wide && reviewLabel && (
-          <Offer>
-            <Button
-              variant="gray"
-              size="sm"
-              loading={busy}
-              data-pull-review=""
-              title={`${reviewLabel} (R)`}
-              aria-label={`#${p.number}: ${reviewLabel}`}
-              onClick={row.onReview}
-            >
-              <Icon name="checklist" />
-              {reviewLabel === 'Review' ? 'Review' : 'Review again'}
-            </Button>
-          </Offer>
+      <span {...stylex.props(styles.trail, wide && styles.slots)}>
+        {wide && (
+          <span {...stylex.props(styles.slot)}>
+            {review && <StateChip s={review} title={`#${p.number}: the review`} onPress={onOpen} />}
+            {reviewLabel && (
+              <Offer>
+                <Button
+                  variant="gray"
+                  size="sm"
+                  loading={busy}
+                  data-pull-review=""
+                  title={`${reviewLabel} (R)`}
+                  aria-label={`#${p.number}: ${reviewLabel}`}
+                  onClick={row.onReview}
+                >
+                  <Icon name={review ? 'restart' : 'checklist'} />
+                  {!review && 'Review'}
+                </Button>
+              </Offer>
+            )}
+          </span>
         )}
-        {wide && watch && <StateChip s={watch} title={`#${p.number}: the watch`} to={watchTo} />}
-        {wide && !watch && canWatch && (
-          <Offer>
-            <Button
-              variant="gray"
-              size="sm"
-              loading={busy}
-              data-pull-watch=""
-              title="Watch to production (W)"
-              aria-label={`#${p.number}: Watch to production`}
-              onClick={row.onWatch}
-            >
-              <Icon name="eye" />
-              Watch
-            </Button>
-          </Offer>
+        {wide && (
+          <span {...stylex.props(styles.slot)}>
+            {watch && <StateChip s={watch} title={`#${p.number}: the watch`} to={watchTo} />}
+            {!watch && canWatch && (
+              <Offer>
+                <Button
+                  variant="gray"
+                  size="sm"
+                  loading={busy}
+                  data-pull-watch=""
+                  title="Watch to production (W)"
+                  aria-label={`#${p.number}: Watch to production`}
+                  onClick={row.onWatch}
+                >
+                  <Icon name="eye" />
+                  Watch
+                </Button>
+              </Offer>
+            )}
+          </span>
         )}
         <RowMenu label={`#${p.number}: actions`} actions={actions} />
       </span>
