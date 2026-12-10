@@ -6,6 +6,7 @@
 import type { Database } from 'bun:sqlite';
 import { Context, Effect, Layer, PubSub, type Scope } from 'effect';
 import type { Change, ChangeEvent, Changes } from '@agentlab/core/changes';
+import { after as later, type Timer } from '../io/time.ts';
 
 export const TABLE = 'changes';
 export const KEEP = 10_000; // rows kept: a reader further behind refetches everything it shows (a reset)
@@ -129,11 +130,11 @@ export function openFeed(sqlite: Database): FeedApi {
   // rows a transaction still holds open may be rolled back, and their seqs written again: never read past `published`
   const committed = () => (sqlite.inTransaction ? published : top());
 
-  let flushing: ReturnType<typeof setTimeout> | null = null;
+  let flushing: Timer | null = null;
   const flush = (): void => {
     flushing = null;
     if (sqlite.inTransaction) {
-      flushing = setTimeout(flush, IN_TRANSACTION_RETRY_MS);
+      flushing = later(IN_TRANSACTION_RETRY_MS, flush);
       return;
     }
     const fresh = (after.all(published) as Row[]).map(eventOf);
@@ -142,7 +143,7 @@ export function openFeed(sqlite: Database): FeedApi {
     Effect.runSync(PubSub.publishAll(pubsub, fresh));
   };
   sqlite.onInsert = (_db, table) => {
-    if (table === TABLE && !flushing) flushing = setTimeout(flush, 0); // after the statement, and its transaction
+    if (table === TABLE && !flushing) flushing = later(0, flush); // after the statement, and its transaction
   };
 
   const window = (from: number) => {
@@ -176,7 +177,7 @@ export function openFeed(sqlite: Database): FeedApi {
     subscribe: PubSub.subscribe(pubsub),
     close: () => {
       sqlite.onInsert = null;
-      if (flushing) clearTimeout(flushing);
+      flushing?.cancel();
       Effect.runSync(PubSub.shutdown(pubsub));
     },
   };

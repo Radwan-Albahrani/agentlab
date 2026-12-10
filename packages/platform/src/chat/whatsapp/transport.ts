@@ -22,11 +22,16 @@
 // Ids: a chat is its JID; ts are minted here (WhatsApp's message ids are not numbers) and mapped to (chat, message id);
 // a thread is the ts of a reply chain's root. GOWA keeps its own store; what the companion took as a call and what it
 // sent are logged here, capped, under `wa:` in the companion store; nothing else is kept.
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
 import type { Server } from 'bun';
+import { Effect } from 'effect';
 import { GowaLink, WhatsAppError, type Fetcher, type Files } from './link.ts';
 import type { Channel } from '../../companion/index.ts';
+import * as fs from '../../files/fs.ts';
+import { edge } from '../../io/edge.ts';
+import { ListenError } from '../../io/errors.ts';
+import { after, every, pause, type Timer } from '../../io/time.ts';
 import { CALL_STATUS, STATUS_DUE, type CallStatusState, type StatusDueState } from './machines.ts';
 import * as background from '../later.ts';
 import { EMOJI } from '../text.ts';
@@ -272,7 +277,7 @@ export class WhatsappTransport implements WebhookTransport {
   loaded = false;
   private readonly watchers: OnChange[] = [];
   private paced = new Map<string, number>();
-  private saved = new Map<string, string>(); // '<folder>/<message id>/<kind>' -> where fetch() saved that media
+  private saved = new Map<string, string>(); // '<folder>/<message id>/<kind>' -> where fetchFile() saved that media
   private minute: number[] = [];
   private flushed = 0;
   private failedWhy = '';
@@ -280,7 +285,7 @@ export class WhatsappTransport implements WebhookTransport {
   private stopped = false;
   private up = false; // paired and connected at the last read
   private server: Server<undefined> | null = null;
-  private beat: ReturnType<typeof setInterval> | null = null;
+  private beat: Timer | null = null;
 
   constructor(
     ctx: ChannelContext,
@@ -301,11 +306,11 @@ export class WhatsappTransport implements WebhookTransport {
       ...(opts.fetcher ? { fetcher: opts.fetcher } : {}),
     });
     this.comp = opts.comp ?? this.ctx.store;
-    this.sleep = opts.sleep ?? ((s) => Bun.sleep(s * 1000));
+    this.sleep = opts.sleep ?? ((s) => pause(s * 1000));
     this.schedule = (seconds, fn, arg) => {
-      setTimeout(() => {
+      after(seconds * 1000, () => {
         background.later(this.log, 'whatsapp status', () => fn(arg));
-      }, seconds * 1000);
+      });
     };
     const start = fresh();
     this.meta = start.meta;
@@ -651,8 +656,13 @@ export class WhatsappTransport implements WebhookTransport {
   }
 
   // The webhook GOWA posts to, on `port` (0: any free one; tests).
-  listen(port = PORT): Server<undefined> {
-    return Bun.serve({ port, hostname: port ? '0.0.0.0' : '127.0.0.1', fetch: (req) => this.webhook(req) });
+  openWebhook(port = PORT): Server<undefined> {
+    return edge.sync(
+      Effect.try({
+        try: () => Bun.serve({ port, hostname: port ? '0.0.0.0' : '127.0.0.1', fetch: (req) => this.webhook(req) }),
+        catch: (cause) => new ListenError({ port, cause }),
+      }),
+    );
   }
 
   // One read of the link: once it is up (at start, or after GOWA was down) the calls missed meanwhile are replayed.
@@ -668,17 +678,17 @@ export class WhatsappTransport implements WebhookTransport {
   async serve(): Promise<void> {
     this.load();
     this.stopped = false;
-    if (this.ctx.connection?.webhook !== 'host') this.server = this.listen();
+    if (this.ctx.connection?.webhook !== 'host') this.server = this.openWebhook();
     await background.guarded(this.log, 'whatsapp status', () => this.heartbeat());
-    this.beat = setInterval(
-      () => void background.guarded(this.log, 'whatsapp status', () => this.heartbeat()),
+    this.beat = every(
       STATUS_EVERY * 1000,
+      () => void background.guarded(this.log, 'whatsapp status', () => this.heartbeat()),
     );
   }
 
   async close(): Promise<void> {
     this.stopped = true;
-    if (this.beat) clearInterval(this.beat);
+    this.beat?.cancel();
     this.beat = null;
     await this.server?.stop(true);
     this.server = null;
@@ -804,7 +814,7 @@ export class WhatsappTransport implements WebhookTransport {
     return CHATS.some((s) => chat.endsWith(s)) ? chat : '';
   }
 
-  // Descriptors of a call's media, for fetch(): GOWA downloads one only when asked.
+  // Descriptors of a call's media, for fetchFile(): GOWA downloads one only when asked.
   private filesOf(p: Json, chat: string, wid: string): Json[] {
     const out: Json[] = [];
     for (const [kind, [ext]] of Object.entries(MEDIA)) {
@@ -816,7 +826,7 @@ export class WhatsappTransport implements WebhookTransport {
     return out;
   }
 
-  // The descriptor of a stored message's media (GOWA's store: media_type, filename, file_length), for fetch().
+  // The descriptor of a stored message's media (GOWA's store: media_type, filename, file_length), for fetchFile().
   private storedFiles(m: Json, chat: string): Json[] {
     const kind = str(m['media_type']);
     const known = MEDIA[kind];
@@ -1390,9 +1400,9 @@ export class WhatsappTransport implements WebhookTransport {
     const first = await this.postBody(chat, thread, `${start}\n\n_(the whole answer is in the file)_`);
     if (first) {
       const folder = join(this.ctx.files, 'whatsapp');
-      mkdirSync(folder, { recursive: true });
+      edge.sync(fs.mkdir(folder, { recursive: true }));
       const path = join(folder, `answer-${first.replace('.', '')}.md`);
-      writeFileSync(path, body, 'utf8');
+      edge.sync(fs.writeFile(path, body, 'utf8'));
       await this.sendFile(chat, thread, path, `${fmt.signature(writer(this.ctx))}The whole answer`);
     }
     return first;
@@ -1748,7 +1758,7 @@ export class WhatsappTransport implements WebhookTransport {
 
   // [path here, ''] of one file of a message, saved under ctx.files/<folder> (once: a message read again keeps its copy),
   // else ['', why not].
-  async fetch(file: Json, folder: string): Promise<[string, string]> {
+  async fetchFile(file: Json, folder: string): Promise<[string, string]> {
     const key = `${folder}/${str(file['wa_id'])}/${str(file['kind'])}`;
     const had = this.saved.get(key);
     if (had && existsSync(had)) return [had, ''];
@@ -1768,7 +1778,7 @@ export class WhatsappTransport implements WebhookTransport {
       return ['', `couldn't download it: ${error.message}`];
     }
     const dest = join(this.ctx.files, folder);
-    mkdirSync(dest, { recursive: true });
+    edge.sync(fs.mkdir(dest, { recursive: true }));
     let fname = (str(file['name']) || str(file['wa_id'])).replace(/[^\p{L}\p{N}_.-]+/gu, '_').slice(0, 80);
     // a file named before its kind was known (a replied-to message) takes the extension GOWA saved it with
     if (!extname(fname))
@@ -1779,8 +1789,7 @@ export class WhatsappTransport implements WebhookTransport {
     const stem = ext ? fname.slice(0, -ext.length) : fname;
     let path = join(dest, fname);
     for (let n = 2; existsSync(path); n++) path = join(dest, `${stem}_${n}${ext}`);
-    writeFileSync(path, data);
-    chmodSync(path, 0o644);
+    edge.sync(fs.writeReadable(path, data));
     this.saved.set(key, path);
     if (this.saved.size > IDS_MAX) this.saved.delete(this.saved.keys().next().value ?? '');
     return [path, ''];
@@ -1790,7 +1799,7 @@ export class WhatsappTransport implements WebhookTransport {
   async download(files: readonly Json[], folder: string): Promise<string[]> {
     const out: string[] = [];
     for (const f of files) {
-      const [p] = await this.fetch(f, folder);
+      const [p] = await this.fetchFile(f, folder);
       if (p) out.push(`${this.ctx.agentFiles}/${folder}/${basename(p)}`);
     }
     return out;
@@ -1848,7 +1857,7 @@ export class WhatsappTransport implements WebhookTransport {
     }
   }
 
-  // One message of GOWA's store, its media as files for fetch(): read for this turn only, never kept.
+  // One message of GOWA's store, its media as files for fetchFile(): read for this turn only, never kept.
   private fromStore(channel: string, m: Json): ThreadMessage {
     const mid = str(m['id']);
     const raw = str(m['content']);
@@ -1983,7 +1992,7 @@ export class WhatsappTransport implements WebhookTransport {
       const got: string[] = [];
       for (const f of m.files) {
         const word = MEDIA[str(f['kind'])]?.[1] ?? 'attachment';
-        const [path, why] = await this.fetch(f, folder);
+        const [path, why] = await this.fetchFile(f, folder);
         if (path) {
           files.push(`${this.ctx.agentFiles}/${folder}/${basename(path)}`);
           got.push(`${basename(path)} (${word})`);

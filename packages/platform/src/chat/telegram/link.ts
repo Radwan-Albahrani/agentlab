@@ -1,6 +1,8 @@
 // Telegram's raw connection: the Bot API over HTTPS with the bot token (flood control waited out), file bytes, and the
 // long poll's getUpdates. No handling: what an update means and what to answer is the transport's (the companion's).
 import { randomUUID } from 'node:crypto';
+import { fetched } from '../../io/http.ts';
+import { pause } from '../../io/time.ts';
 import type { Logger } from '../../log/index.ts';
 import { asRecord as rec, asString as str } from '../../utils/json.ts';
 import { errorText } from '../../utils/text.ts';
@@ -76,8 +78,8 @@ export class TelegramLink {
     this.token = opts.token;
     this.log = opts.log;
     this.api = opts.api ?? API;
-    this.http = opts.fetch ?? ((url, init) => fetch(url, init));
-    this.sleep = opts.sleep ?? ((s) => Bun.sleep(s * 1000));
+    this.http = opts.fetch ?? fetched;
+    this.sleep = opts.sleep ?? ((s) => pause(s * 1000));
   }
 
   // Text for a log line or an error, never holding the bot token.

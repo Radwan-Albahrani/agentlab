@@ -2,6 +2,7 @@
 // and which one to take: the newest published at least GRACE_MS ago (a supply-chain rule: a bad release is usually
 // pulled within days). Used by the host's dependency upgrade and each agent's tools updater.
 import { z } from 'zod';
+import { fetched } from '../io/http.ts';
 
 export const GRACE_MS = 7 * 24 * 3600 * 1000;
 
@@ -20,7 +21,7 @@ export const FEEDS: Feeds = {
   github: 'https://api.github.com',
   node: 'https://nodejs.org/dist',
   pypi: 'https://pypi.org/pypi',
-  fetch: (url, init) => fetch(url, init),
+  fetch: fetched,
 };
 
 export interface Published {

@@ -19,6 +19,7 @@ import { chat, useSlack } from '#backend/src/features/channels/index.ts';
 import { channelContext } from '#backend/src/features/channels/utils/companion-context.ts';
 import { App } from '@slack/bolt';
 import { WebClient } from '@slack/web-api';
+import * as time from '@agentlab/platform/io/time';
 import { resendWhenReady, type SocketSender } from '@agentlab/platform/chat/slack/link';
 import { SlackTransport } from '@agentlab/platform/chat/slack/transport';
 import { TelegramTransport } from '@agentlab/platform/chat/telegram/transport';
@@ -461,7 +462,7 @@ test('an upload finds its message only for a top-level video, when asked', async
     calls.push(file);
     return Promise.resolve({ ok: true, file: { shares: {} } });
   });
-  spyOn(Bun, 'sleep').mockResolvedValue(undefined);
+  spyOn(time, 'pause').mockResolvedValue(undefined);
   const shot = join(COMPANION_DIR, 'a.png');
   const clip = join(COMPANION_DIR, 'b.mp4');
   writeFileSync(shot, 'x');

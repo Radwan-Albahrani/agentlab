@@ -190,7 +190,7 @@ export interface Transport {
   ): Promise<string | null>;
   updateCaption(channel: string, ts: string, md: string): Promise<void>;
   findUpload(channel: string, since: string | number): Promise<string | null>;
-  fetch(file: Json, folder: string): Promise<[string, string]>;
+  fetchFile(file: Json, folder: string): Promise<[string, string]>;
   download(files: readonly Json[], folder: string): Promise<string[]>;
   replies(channel: string, thread: string): Promise<ThreadMessage[] | null>;
   keep(channel: string, thread: string): void;

@@ -1,5 +1,7 @@
 // The one way to run a program: its argument list (never a shell line), its exit code and its output, with a timeout,
 // an abort signal, stdin and a reader for each line. Apps wrap it only to put the result in their own error type.
+import { Effect } from 'effect';
+import { SpawnError } from '../io/errors.ts';
 import { errorText } from './text.ts';
 
 export const TIMED_OUT = 124; // the code of a command that ran past its timeout (as timeout(1) says it)
@@ -29,8 +31,11 @@ export interface Ran {
   aborted: Ending | undefined; // an abort: it exited on SIGTERM, only on SIGKILL, or not at all
 }
 
-const exitsWithin = async (exited: Promise<number>, ms: number): Promise<boolean> =>
-  Promise.race([exited.then(() => true), Bun.sleep(ms).then(() => false)]);
+const exitsWithin = (exited: Promise<number>, ms: number): Effect.Effect<boolean> =>
+  Effect.promise(() => exited).pipe(
+    Effect.as(true),
+    Effect.timeoutOrElse({ duration: ms, orElse: () => Effect.succeed(false) }),
+  );
 
 // A stream's whole text, each finished line of it handed to `onLine` on the way.
 async function read(stream: ReadableStream<Uint8Array>, onLine?: (line: string) => void): Promise<string> {
@@ -72,53 +77,83 @@ function kill(proc: Bun.Subprocess, signal: 'SIGTERM' | 'SIGKILL', group: boolea
 }
 
 const start = (argv: readonly string[], opts: RunOptions) =>
-  Bun.spawn([...argv], {
-    stdin: opts.stdin === undefined ? 'ignore' : new TextEncoder().encode(opts.stdin),
-    stdout: 'pipe',
-    stderr: 'pipe',
-    ...(opts.env ? { env: opts.env } : {}),
-    ...(opts.cwd ? { cwd: opts.cwd } : {}),
-    ...(opts.group ? { detached: true } : {}),
+  Effect.try({
+    try: () =>
+      Bun.spawn([...argv], {
+        stdin: opts.stdin === undefined ? 'ignore' : new TextEncoder().encode(opts.stdin),
+        stdout: 'pipe',
+        stderr: 'pipe',
+        ...(opts.env ? { env: opts.env } : {}),
+        ...(opts.cwd ? { cwd: opts.cwd } : {}),
+        ...(opts.group ? { detached: true } : {}),
+      }),
+    catch: (cause) => new SpawnError({ argv, cause }),
   });
 
-export async function runProgram(argv: readonly string[], opts: RunOptions = {}): Promise<Ran> {
-  const group = opts.group ?? false;
-  let proc: ReturnType<typeof start>;
-  try {
-    proc = start(argv, opts);
-  } catch (error) {
-    const why = errorText(error);
-    return ended(MISSING, '', why, { out: why, missing: true });
-  }
-  const limit = opts.timeoutMs ?? 120_000;
-  const reading = Promise.all([read(proc.stdout, opts.onLine), read(proc.stderr, opts.onStderrLine), proc.exited]);
-  let timer: Timer | undefined;
-  // on a timeout the command is killed and not waited for further: a child it left behind may hold its output open
-  const timedOut = new Promise<'timeout'>((resolve) => {
-    timer = setTimeout(() => {
-      kill(proc, 'SIGKILL', group);
-      resolve('timeout');
-    }, limit);
-  });
-  let onAbort = (): void => undefined;
-  const aborted = new Promise<'aborted'>((resolve) => {
-    onAbort = () => {
+type Proc = Effect.Success<ReturnType<typeof start>>;
+
+// The command killed once `limit` ms pass; it is not waited for further: a child it left behind may hold its output open.
+const timeout = (proc: Proc, limit: number, group: boolean) =>
+  Effect.sleep(limit).pipe(
+    Effect.andThen(
+      Effect.sync(() => {
+        kill(proc, 'SIGKILL', group);
+        return 'timeout' as const;
+      }),
+    ),
+  );
+
+// The command stopped (SIGTERM) once `signal` aborts; no listener is left behind when another end wins.
+const abort = (proc: Proc, signal: AbortSignal | undefined, group: boolean) =>
+  Effect.callback<'aborted'>((resume) => {
+    const onAbort = (): void => {
       kill(proc, 'SIGTERM', group);
-      resolve('aborted');
+      resume(Effect.succeed('aborted'));
     };
-    if (opts.signal?.aborted) onAbort();
-    else opts.signal?.addEventListener('abort', onAbort, { once: true });
+    if (signal?.aborted) {
+      onAbort();
+      return;
+    }
+    signal?.addEventListener('abort', onAbort, { once: true });
+    return Effect.sync(() => {
+      signal?.removeEventListener('abort', onAbort);
+    });
   });
-  const got = await Promise.race([reading, timedOut, aborted]);
-  clearTimeout(timer);
-  opts.signal?.removeEventListener('abort', onAbort);
-  if (got === 'timeout') return ended(TIMED_OUT, '', '', { timedOut: true });
-  if (got === 'aborted') {
-    if (await exitsWithin(proc.exited, STOP_WAIT_MS)) return ended(1, '', '', { aborted: 'stopped' });
-    kill(proc, 'SIGKILL', group);
-    const dead = await exitsWithin(proc.exited, STOP_WAIT_MS);
-    return ended(1, '', '', { aborted: dead ? 'killed' : 'stuck' });
-  }
-  const [stdout, stderr, code] = got;
-  return ended(code, stdout, stderr);
+
+const supervise = (proc: Proc, opts: RunOptions): Effect.Effect<Ran> =>
+  Effect.gen(function* running() {
+    const group = opts.group ?? false;
+    const reading = Effect.promise(() =>
+      Promise.all([read(proc.stdout, opts.onLine), read(proc.stderr, opts.onStderrLine), proc.exited]),
+    );
+    const got = yield* Effect.raceAllFirst([
+      reading,
+      timeout(proc, opts.timeoutMs ?? 120_000, group),
+      abort(proc, opts.signal, group),
+    ]);
+    if (got === 'timeout') return ended(TIMED_OUT, '', '', { timedOut: true });
+    if (got === 'aborted') {
+      if (yield* exitsWithin(proc.exited, STOP_WAIT_MS)) return ended(1, '', '', { aborted: 'stopped' });
+      kill(proc, 'SIGKILL', group);
+      const dead = yield* exitsWithin(proc.exited, STOP_WAIT_MS);
+      return ended(1, '', '', { aborted: dead ? 'killed' : 'stuck' });
+    }
+    const [stdout, stderr, code] = got;
+    return ended(code, stdout, stderr);
+  });
+
+// A program that could not be started is a result (MISSING), never a failure.
+export const runProgramEffect = (argv: readonly string[], opts: RunOptions = {}): Effect.Effect<Ran> =>
+  start(argv, opts).pipe(
+    Effect.matchEffect({
+      onFailure: (failed) => {
+        const why = errorText(failed.cause);
+        return Effect.succeed(ended(MISSING, '', why, { out: why, missing: true }));
+      },
+      onSuccess: (proc) => supervise(proc, opts),
+    }),
+  );
+
+export function runProgram(argv: readonly string[], opts: RunOptions = {}): Promise<Ran> {
+  return Effect.runPromise(runProgramEffect(argv, opts));
 }

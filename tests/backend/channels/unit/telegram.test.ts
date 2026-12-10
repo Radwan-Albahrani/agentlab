@@ -1257,20 +1257,20 @@ test('sentAt is when it was sent, not the message id', async () => {
 
 test('fetch saves one file and says why when it cannot', async () => {
   api.files['F9'] = enc('nine');
-  const [path, why] = await tg.fetch({ file_id: 'F9', name: 'a b.pdf', size: 4 }, 'mirror/x');
+  const [path, why] = await tg.fetchFile({ file_id: 'F9', name: 'a b.pdf', size: 4 }, 'mirror/x');
   expect(why).toBe('');
   expect(path).toEndWith('mirror/x/a_b.pdf');
   expect(readFileSync(path, 'utf8')).toBe('nine');
-  expect((await tg.fetch({ file_id: 'F9', name: 'a b.pdf', size: 4 }, 'mirror/x'))[0]).toBe(path); // the same file
+  expect((await tg.fetchFile({ file_id: 'F9', name: 'a b.pdf', size: 4 }, 'mirror/x'))[0]).toBe(path); // the same file
   api.files['F8'] = enc('eight');
-  const [other] = await tg.fetch({ file_id: 'F8', name: 'a b.pdf', size: 5 }, 'mirror/x');
+  const [other] = await tg.fetchFile({ file_id: 'F8', name: 'a b.pdf', size: 5 }, 'mirror/x');
   expect(other).toEndWith('a_b_2.pdf'); // another of that name: a suffix
   expect(readFileSync(path, 'utf8')).toBe('nine');
-  expect(await tg.fetch({ name: 'x' }, 'f')).toEqual(['', 'Telegram gave no file id for it']);
+  expect(await tg.fetchFile({ name: 'x' }, 'f')).toEqual(['', 'Telegram gave no file id for it']);
   api.fileSizes['BIG'] = 30 * 1024 * 1024;
-  expect((await tg.fetch({ file_id: 'BIG', name: 'big' }, 'f'))[1]).toContain('over the 20 MB');
+  expect((await tg.fetchFile({ file_id: 'BIG', name: 'big' }, 'f'))[1]).toContain('over the 20 MB');
   api.fail['getFile'] = [apiError(400, 'Bad Request: file is too big')];
-  const [none, reason] = await tg.fetch({ file_id: 'F9', name: 'z' }, 'f');
+  const [none, reason] = await tg.fetchFile({ file_id: 'F9', name: 'z' }, 'f');
   expect(none).toBe('');
   expect(reason).toContain("couldn't download it");
   expect(reason).toContain('too big');

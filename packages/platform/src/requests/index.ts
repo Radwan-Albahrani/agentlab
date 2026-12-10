@@ -3,12 +3,14 @@
 // removes it and writes ~/.agentlab/results/<id>.json. Ownership is the path: an agent only names its own companions,
 // and its owner's channels.
 import { randomBytes } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { CHAT_APPS } from '@agentlab/core/chat-apps';
 import { COMPANION_NAME } from '@agentlab/core/names';
 import { ChannelId, Triggers } from '@agentlab/core/channels';
-import { writeFileAtomic } from '../files/index.ts';
+import { Effect } from 'effect';
+import { writeFileAtomicEffect } from '../files/index.ts';
+import * as fs from '../files/fs.ts';
+import { edge } from '../io/edge.ts';
 import { z } from 'zod';
 
 export const REQUESTS_DIR = '.agentlab/requests'; // under the agent's home
@@ -109,9 +111,12 @@ export function resultFile(id: string): string {
 export function writeRequest(home: string, request: Request): string {
   const checked = Request.parse(request);
   const dir = join(home, REQUESTS_DIR);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
   const path = join(dir, requestFile(checked.id));
-  writeFileAtomic(path, JSON.stringify(checked), { mode: 0o600 });
+  edge.sync(
+    fs
+      .mkdir(dir, { recursive: true, mode: 0o700 })
+      .pipe(Effect.andThen(writeFileAtomicEffect(path, JSON.stringify(checked), { mode: 0o600 }))),
+  );
   return path;
 }
 

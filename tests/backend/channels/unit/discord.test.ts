@@ -644,14 +644,14 @@ test('download saves attachments for the agent, naming clashes apart', async () 
 });
 
 test('fetch says why it could not: too big, no link, a host that is not Discord', async () => {
-  const big = await dc.fetch(
+  const big = await dc.fetchFile(
     { discord_attachment: 'https://cdn.discordapp.com/x/y.bin', name: 'y.bin', size: 200 * 1024 * 1024 },
     'f',
   );
   expect(big[0]).toBe('');
   expect(big[1]).toContain('MB limit');
-  expect((await dc.fetch({}, 'f'))[1]).toContain('no link');
-  const evil = await dc.fetch({ discord_attachment: 'https://evil.example/x', name: 'x', size: 1 }, 'f');
+  expect((await dc.fetchFile({}, 'f'))[1]).toContain('no link');
+  const evil = await dc.fetchFile({ discord_attachment: 'https://evil.example/x', name: 'x', size: 1 }, 'f');
   expect(evil[0]).toBe('');
   expect(evil[1]).toContain("couldn't download");
   expect(existsSync(join(tmp, 'files', 'f', 'x'))).toBe(false);

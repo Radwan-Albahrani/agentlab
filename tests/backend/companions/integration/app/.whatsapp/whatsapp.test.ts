@@ -510,7 +510,7 @@ test('only the listed endpoints', async () => {
 
 test('a signature is required', async () => {
   const log = agent();
-  const server = wa.listen(0);
+  const server = wa.openWebhook(0);
   const url = `http://127.0.0.1:${server.port}/whatsapp`;
   const post = async (body: string, sig: string) =>
     (await fetch(url, { method: 'POST', body, headers: { 'X-Hub-Signature-256': sig } })).status;

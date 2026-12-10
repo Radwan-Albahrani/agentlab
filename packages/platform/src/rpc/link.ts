@@ -4,6 +4,7 @@
 import { z } from 'zod';
 import { logUnexpected } from './fastify.ts';
 import { CallError, type Calls, type Client } from '@agentlab/core/rpc';
+import { after, type Timer } from '../io/time.ts';
 
 export const Frame = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('call'), id: z.string().min(1), path: z.string(), input: z.unknown() }),
@@ -31,7 +32,7 @@ export interface PeerOptions {
 interface Pending {
   resolve: (value: unknown) => void;
   reject: (error: CallError) => void;
-  timer: ReturnType<typeof setTimeout>;
+  timer: Timer;
 }
 
 // Serves `mine` with `handlers` and returns a client for `theirs`. Calls still waiting when the channel closes fail
@@ -87,7 +88,7 @@ export function peer<Mine extends Calls, Theirs extends Calls>(
     const waiting = pending.get(frame.id);
     if (!waiting) return; // answered after its timeout
     pending.delete(frame.id);
-    clearTimeout(waiting.timer);
+    waiting.timer.cancel();
     if (frame.kind === 'result') waiting.resolve(frame.output);
     else waiting.reject(new CallError(frame.status, frame.error, ''));
   });
@@ -95,7 +96,7 @@ export function peer<Mine extends Calls, Theirs extends Calls>(
   channel.onClose(() => {
     closed = true;
     for (const waiting of pending.values()) {
-      clearTimeout(waiting.timer);
+      waiting.timer.cancel();
       waiting.reject(new CallError(0, 'unreachable: the link closed', ''));
     }
     pending.clear();
@@ -106,10 +107,10 @@ export function peer<Mine extends Calls, Theirs extends Calls>(
     const body: unknown = spec.input.parse(input);
     const id = crypto.randomUUID();
     const raw = await new Promise<unknown>((resolve, reject) => {
-      const timer = setTimeout(() => {
+      const timer = after(opts.timeoutMs ?? 120_000, () => {
         pending.delete(id);
         reject(new CallError(0, 'unreachable: no answer in time', path));
-      }, opts.timeoutMs ?? 120_000);
+      });
       pending.set(id, { resolve, reject, timer });
       channel.send(JSON.stringify({ kind: 'call', id, path, input: body }));
     });

@@ -8,9 +8,12 @@
 // same way. replies() and threadMessages() read that log. Persisted rows live in the companion store under `tg:`, in
 // the Python companion's exact shapes (an upgrade carries the offset, logs and button values over as they are).
 import { createHash, randomUUID } from 'node:crypto';
-import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
 import type { Channel } from '../../companion/index.ts';
+import * as fs from '../../files/fs.ts';
+import { edge } from '../../io/edge.ts';
+import { after, every, pause, type Timer } from '../../io/time.ts';
 import { z } from 'zod';
 import { POLL_SECONDS, TelegramError, TelegramLink, type CallOptions, type Fetcher } from './link.ts';
 import { GUEST, type GuestState } from './machines.ts';
@@ -353,7 +356,7 @@ export class TelegramTransport implements Transport {
   readonly chats = new Map<string, ChatRow>(); // chat id -> the group, trusted when the owner added the bot
   readonly values = new Map<string, [string, string]>(); // button id -> [action, value]
   readonly groups = new Map<string, Message>(); // 'chat album' -> the album's first message, while it collects
-  private readonly timers = new Set<ReturnType<typeof setTimeout>>();
+  private readonly timers = new Set<Timer>();
   private readonly saved = new Map<string, string>(); // downloaded path -> its file_id
   private readonly looking = new Set<string>(); // chats whose details are being fetched
   private readonly dirty = new Set<string>(); // 'meta', 'people', 'values', 'idx <chat>', 'log <chat> <thread>'
@@ -370,7 +373,7 @@ export class TelegramTransport implements Transport {
   private readonly admins = new Map<string, [number, Set<string>]>(); // group -> [fetched at, its admins' ids]
   private readonly asks = new Map<string, string>(); // 'chat:thread' -> the newest message that addressed the bot there
   private liveIds = (Math.floor(Date.now() / 1000) % 1_000_000) * 1000;
-  private liveLoop: ReturnType<typeof setInterval> | null = null;
+  private liveLoop: Timer | null = null;
   private lineOf: (ts: string) => { thread: string | null } | null = () => null; // a task still showing this line
   // Seconds a guest query is held for the answer itself; past it a bare "…" answers it and the answer replaces that.
   // Telegram does not say how long a query stays answerable (policy.guestHold). A test holds it until the answer.
@@ -396,7 +399,7 @@ export class TelegramTransport implements Transport {
     this.store = opts.store ?? this.ctx.store;
     this.files = opts.files ?? this.ctx.files;
     this.groupWait = opts.groupWait ?? GROUP_WAIT;
-    this.sleeper = opts.sleep ?? ((s) => Bun.sleep(s * 1000));
+    this.sleeper = opts.sleep ?? ((s) => pause(s * 1000));
   }
 
   // Forget everything but the registered handlers (a test's fresh start); the next use reads the store again.
@@ -411,7 +414,7 @@ export class TelegramTransport implements Transport {
     this.guests.clear();
     this.guestLines.clear();
     this.guestChain = Promise.resolve();
-    for (const t of this.timers) clearTimeout(t);
+    for (const t of this.timers) t.cancel();
     this.timers.clear();
     this.saved.clear();
     this.cbs.length = 0;
@@ -811,9 +814,9 @@ export class TelegramTransport implements Transport {
   // Wait `seconds`, or less when close() stops the loop.
   async stopWait(seconds: number): Promise<void> {
     await new Promise<void>((resolve) => {
-      const t = setTimeout(resolve, seconds * 1000);
+      const t = after(seconds * 1000, resolve);
       this.wake = () => {
-        clearTimeout(t);
+        t.cancel();
         resolve();
       };
     });
@@ -906,7 +909,7 @@ export class TelegramTransport implements Transport {
     this.liveIdle();
     this.bot.stop();
     this.wake?.();
-    for (const t of this.timers) clearTimeout(t);
+    for (const t of this.timers) t.cancel();
     this.timers.clear();
     this.flush(true);
     return Promise.resolve();
@@ -998,10 +1001,10 @@ export class TelegramTransport implements Transport {
       return;
     }
     this.groups.set(key, msg);
-    const t = setTimeout(() => {
+    const t = after(this.groupWait * 1000, () => {
       this.timers.delete(t);
       this.release(key);
-    }, this.groupWait * 1000);
+    });
     this.timers.add(t);
   }
 
@@ -1670,10 +1673,10 @@ export class TelegramTransport implements Transport {
         next: '',
       });
       if (this.guestHold >= 0) {
-        const t = setTimeout(() => {
+        const t = after(this.guestHold * 1000, () => {
           this.timers.delete(t);
           background.later(this.log, 'telegram guest hold', () => this.guestHoldOver(channel, qid));
-        }, this.guestHold * 1000);
+        });
         this.timers.add(t);
       }
       this.store.storePut({
@@ -2464,8 +2467,7 @@ export class TelegramTransport implements Transport {
     };
     this.live.set(id, entry);
     if (!this.stopped) {
-      this.liveLoop ??= setInterval(() => void this.liveTick(), 1000);
-      this.liveLoop.unref();
+      this.liveLoop ??= every(1000, () => void this.liveTick());
     }
     await this.liveSend(entry);
     return id;
@@ -2473,7 +2475,7 @@ export class TelegramTransport implements Transport {
 
   // Nothing is live (or the transport stopped): the keep-alive loop stops until a status starts again.
   private liveIdle(): void {
-    if (this.liveLoop) clearInterval(this.liveLoop);
+    this.liveLoop?.cancel();
     this.liveLoop = null;
   }
 
@@ -2734,11 +2736,11 @@ export class TelegramTransport implements Transport {
   }
 
   // [path here, ''] of one file of a message saved under ctx.files/<folder>, else ['', why not].
-  async fetch(file: Json, folder: string): Promise<[string, string]> {
+  async fetchFile(file: Json, folder: string): Promise<[string, string]> {
     return this.save(file, folder, new Set());
   }
 
-  // fetch(), where `used` holds the names this download already took (added to).
+  // fetchFile(), where `used` holds the names this download already took (added to).
   private async save(file: Json, folder: string, used: Set<string>): Promise<[string, string]> {
     if (!file['file_id']) return ['', 'Telegram gave no file id for it'];
     const fid = idOf(file['file_id']);
@@ -2753,15 +2755,14 @@ export class TelegramTransport implements Transport {
         return ['', 'it is over the 20 MB a bot can download'];
       }
       const data = await this.fetchBytes(str(info['file_path']));
-      mkdirSync(dest, { recursive: true });
+      edge.sync(fs.mkdir(dest, { recursive: true }));
       // the same file again keeps its name; another of that name gets a suffix
       const taken = new Set([...used, ...readdirSync(dest).filter((n) => this.saved.get(join(dest, n)) !== fid)]);
       fname = freeName(fname, taken);
       used.add(fname);
       path = join(dest, fname);
       this.saved.set(path, fid);
-      writeFileSync(path, data);
-      chmodSync(path, 0o644);
+      edge.sync(fs.writeReadable(path, data));
     } catch (error) {
       this.log.warn('telegram: file download failed:', fname, this.scrub(error).slice(0, 80));
       return ['', `couldn't download it: ${this.scrub(error).slice(0, 100)}`];

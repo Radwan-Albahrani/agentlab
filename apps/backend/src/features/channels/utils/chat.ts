@@ -526,7 +526,7 @@ export async function findUpload(channel: string, since: string | number): Promi
 }
 
 export async function fetchFile(file: Json, folder: string): Promise<[string, string]> {
-  return on(null, keyOfFile(file)).fetch(file, folder);
+  return on(null, keyOfFile(file)).fetchFile(file, folder);
 }
 
 // Save a message's files under FILES/<folder>; the paths as the agent sees them.
