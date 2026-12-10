@@ -523,6 +523,17 @@ scheduled checks then judge them, each a turn of the watch's read-only check cha
   claim working, not working or unclear with why and evidence links, what new broke, and a connector it couldn't reach.
   A check judges production only (the release that carries the PR and later, no preview or staging environment, no
   commit-hash release) and says which filter it used.
+- **Only production counts** (`production.ts`): the exploration finds how each source names production (a Sentry
+  environment, an Axiom field and value, a deploy environment like `1-api-prod`, how its release shows) and hands it
+  over as structured `production` entries `{source, field, value, release}` (an empty `value`: the source doesn't tag
+  it), kept on the watch's plan and on the repository's config for its next watch. Every check is told to filter its
+  queries on them and on the release version, never to raise a local, preview, staging, dev or test environment, nor
+  events with no environment or version where production is tagged, and to say for each claim and each thing that broke
+  which `source` and `environment` it saw it in. What it hands back anyway is dropped before it moves a claim or
+  becomes a hit, so it never costs a wake: where the source tags production the environment must be that tag (none at
+  all is not production); where nothing tags it, only a plainly other name (local, preview, staging, dev, test, PR...)
+  is dropped and an unknown one stays. The watch's log says once per check what was skipped ("skipped 3 issues from
+  non-production environments"), and triage calls any issue from another environment noise without digging.
   Two working in a row confirm a claim, one not working fails it (and wakes triage), three unclear in a row make it
   can't be checked; three checks in a row that don't come back hold the watch on the owner. A check chat is settled for
   a fresh one after 12 checks, a day, or a compaction, so one is visible at a time. Evidence links are kept only on

@@ -34,6 +34,7 @@ import { APPROVAL_REQUIRED, checksRoot, type Pending, type WatchChats } from './
 import { claimChecked, freshClaim } from '../claim.machine.ts';
 import { brokeBy, verdictOf } from './claims.ts';
 import { isReadTool, McpError, readTools, specOf, trustOf, type Mcp, type Tool } from './mcp-pool.ts';
+import { onlyProduction, skippedWords } from './production.ts';
 import * as prompts from './prompts.ts';
 import { prDiff, prInfo, releaseSeen, SignalRefused, type Gh, type PrInfo } from './release.ts';
 import type { Adopted } from '../fix.machine.ts';
@@ -395,11 +396,13 @@ async function handOver(
   const w = must(d, id);
   // the signal that worked for this repository stays; the exploration proposes one only when there is none
   const config: RepoConfig | null =
-    w.config ?? (h.release ? { release: h.release, hours: w.context.hours, learned: '' } : null);
+    w.config ?? (h.release ? { release: h.release, hours: w.context.hours, learned: '', production: [] } : null);
+  // how production is named: this exploration's word, else what the repository's earlier watches learned
+  const production = h.production.length ? h.production : (config?.production ?? []);
   store.patchWatch(d, id, {
     noSignal: h.no_signal,
-    config: config ? { ...config, learned: h.learned || config.learned } : null,
-    plan: { reads: readsOf([...h.claims, ...h.watch_for]), watchFor: h.watch_for },
+    config: config ? { ...config, learned: h.learned || config.learned, production } : null,
+    plan: { reads: readsOf([...h.claims, ...h.watch_for]), watchFor: h.watch_for, production },
   });
   if (!h.claims.some((c) => !c.cannot_observe) && !h.watch_for.length) {
     const detail = h.cannot_see || 'no connected tool shows this service in production';
@@ -524,7 +527,7 @@ export async function validate(d: WatchDeps, data: { watchId: string }): Promise
   }
   const followed = store.claimsOf(d, w.id).filter((c) => c.state === 'proposed');
   const reads = readsOf([...followed.map((c) => c.spec), ...watchFor]);
-  store.patchWatch(d, w.id, { plan: { reads, watchFor } });
+  store.patchWatch(d, w.id, { plan: { ...w.plan, reads, watchFor } });
   if (!followed.length && !watchFor.length) {
     store.move(d, w.id, {
       type: 'no_signal',
@@ -544,7 +547,8 @@ export async function validate(d: WatchDeps, data: { watchId: string }): Promise
   }
   if (!w.config) {
     const release = { kind: 'github-deployment' as const, environment: 'production' };
-    store.patchWatch(d, w.id, { config: { release, hours: w.context.hours, learned: '' } });
+    const production = w.plan.production ?? [];
+    store.patchWatch(d, w.id, { config: { release, hours: w.context.hours, learned: '', production } });
   }
   const s = w.config?.release;
   const asks: Ask[] = signal === 'asks' && s?.kind === 'mcp' ? [{ server: s.server, tool: s.tool, args: s.args }] : [];
@@ -552,7 +556,7 @@ export async function validate(d: WatchDeps, data: { watchId: string }): Promise
   // that isn't read-only
   const readable = await readToolsOf(d, reads);
   const confirm = asks.length > 0 || reads.some((r) => unallowed(store.approvedRead(d, w.repo, r), readable[r] ?? []));
-  store.patchWatch(d, w.id, { asks, plan: { reads, watchFor, tools: readable } });
+  store.patchWatch(d, w.id, { asks, plan: { ...w.plan, reads, watchFor, tools: readable } });
   const after = must(d, w.id);
   if (!confirm && after.config) store.keepConfig(d, w.repo, after.config, 'its last watch');
   const state = store.move(d, w.id, { type: 'validated', confirm });
@@ -1015,9 +1019,18 @@ function links(d: store.Store, w: store.WatchRow, evidence: Evidence[]): Evidenc
 // A check's answer applied: each claim it judged moves (a claim just confirmed is told, one just failing is a hit),
 // what broke is a hit (or updates the one it already is), and a connector it couldn't reach holds the watch. `check`:
 // when the check began and whether it read everything it was to.
-async function judged(d: WatchDeps, id: string, out: CheckOut, check: { at: number; whole: boolean }): Promise<void> {
+async function judged(
+  d: WatchDeps,
+  id: string,
+  answer: CheckOut,
+  check: { at: number; whole: boolean },
+): Promise<void> {
   const now = d.ctx.now();
   const w = must(d, id);
+  // what a check saw in another environment than production never moves a claim or becomes a hit
+  const { out, skipped } = onlyProduction(answer, w.plan.production ?? []);
+  const skippedLine = skippedWords(skipped);
+  if (skippedLine) store.log(d, id, 'agentlab', skippedLine);
   const fresh: string[] = [];
   for (const v of out.claims) {
     const c = store.claimsOf(d, id).find((x) => x.spec.id === v.id);

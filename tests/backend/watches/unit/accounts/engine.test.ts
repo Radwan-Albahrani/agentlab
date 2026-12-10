@@ -92,6 +92,10 @@ const WATCH_FOR = {
   how: 'api errors by message, new since the release',
   reads: ['logs'],
 };
+const PRODUCTION = [
+  { source: 'logs', field: 'environment', value: 'production' },
+  { source: 'github', field: 'deployment', value: '1-api-prod' },
+];
 const GITHUB = { kind: 'github-deployment' };
 const PLAN = { claims: [CLAIM], watch_for: [WATCH_FOR], release: GITHUB };
 const FROM_SLACK = { companion: 'sprout', app: 'slack', channel: 'C1', thread: null };
@@ -738,11 +742,9 @@ describe('the checks', () => {
     expect(second).toContain('last check: working (payment_failed is flat)');
     // production only: no preview or staging environment, no commit-hash release, and the answer says its filter
     expect(primer).toContain('Judge production only.');
-    expect(primer).toContain('In "filter", say which environments and');
+    expect(primer).toContain('In "filter", say which');
     expect(first).toContain('Production only: the PR merged as commit m1');
-    expect(first).toContain(
-      'Leave out\npreview, staging and development environments and releases named by a commit hash.',
-    );
+    expect(first).toContain('Never raise an issue or a verdict for local, preview, staging, dev or test environments');
     expect(JSON.stringify(checkSchema())).toContain('"filter"');
     const view = await viewOf(rig.d, row(id));
     expect(view.checks).toEqual({
@@ -1164,6 +1166,80 @@ describe('the checks', () => {
     await checked(id, { broke: [{ ...BROKE, title: title.toUpperCase(), why: 'still', severe: false }] });
     expect([store.hitsOf(rig.d, id).length, store.hitsOf(rig.d, id)[0]?.why]).toEqual([1, 'still']);
     expect(rig.jobs.added.filter((j) => j.name === 'watch-wake')).toHaveLength(1);
+  });
+
+  test('what a check saw in a local or preview environment is no hit, no wake and no verdict; production still is', async () => {
+    const id = await released({ ...PLAN, production: PRODUCTION });
+    const seen = (title: string, environment: string, source = 'logs') => ({ ...BROKE, title, environment, source });
+    await checked(id, {
+      claims: [{ ...verdict('not_working').claims[0], environment: 'preview', source: 'logs' }],
+      broke: [
+        seen('Redis ECONNREFUSED', 'local'),
+        seen('EPIPE', 'preview'),
+        seen('auth 500s', ''), // production is tagged in logs: an event with no environment isn't production
+        seen('Staging only', 'Staging'),
+      ],
+    });
+    expect([store.hitsOf(rig.d, id).length, state(id), claim(id)?.state]).toEqual([0, 'watching', 'watching']);
+    expect(rig.jobs.added.some((j) => j.name === 'watch-wake')).toBe(false);
+    expect(
+      row(id)
+        .log.filter((l) => l.what.startsWith('skipped'))
+        .map((l) => [l.by, l.what]),
+    ).toEqual([['agentlab', 'skipped 4 issues and 1 claim verdict from non-production environments']]);
+    // a production issue in the same answer as a local one: only the production one is a hit and wakes triage
+    await checked(id, { broke: [seen('Redis ECONNREFUSED', 'local'), seen('Card declines', 'production')] });
+    expect(store.hitsOf(rig.d, id).map((h) => h.title)).toEqual(['Card declines']);
+    expect(state(id)).toBe('hit');
+    expect(rig.jobs.added.filter((j) => j.name === 'watch-wake')).toHaveLength(1);
+    expect(row(id).log.some((l) => l.what === 'skipped 1 issue from non-production environments')).toBe(true);
+  });
+
+  test('a source that doesn’t tag production keeps what it can’t tell, and drops what is plainly another environment', async () => {
+    const id = await released(); // the hand-over names no production
+    expect(row(id).plan.production).toEqual([]);
+    const seen = (title: string, environment: string) => ({ ...BROKE, title, environment, source: 'logs' });
+    await checked(id, { broke: [seen('Unknown env', ''), seen('Odd env', 'blue'), seen('Local', 'local')] });
+    expect(
+      store
+        .hitsOf(rig.d, id)
+        .map((h) => h.title)
+        .sort(),
+    ).toEqual(['Odd env', 'Unknown env']);
+  });
+
+  test('how each source names production is kept as data on the watch and the repository, and survives validation', async () => {
+    const id = await armed({ ...PLAN, production: PRODUCTION });
+    const tags = PRODUCTION.map((t) => ({ release: '', ...t }));
+    expect([row(id).plan.production, row(id).config?.production]).toEqual([tags, tags]);
+  });
+
+  test('the prompts count production only: explore asks how it is named, a check filters on it, triage calls the rest noise', async () => {
+    const id = await armed({ ...PLAN, production: PRODUCTION });
+    const exploring = rig.sent.find((m) => m.includes('You are setting up a watch'));
+    expect(exploring).toContain('"production": [...]');
+    expect(exploring).toContain('A watch counts only production.');
+    expect(exploring).toContain('1-api-prod and 1-treemap-prod');
+    deployed();
+    await engine.release(rig.d, { watchId: id });
+    await checked(id);
+    const check = rig.t3.asked.at(-1)?.message ?? '';
+    expect(check).toContain('- logs: environment = "production"');
+    expect(check).toContain('- github: deployment = "1-api-prod"');
+    expect(check).toContain('filter every query on that environment, and on the release version when you know it');
+    expect(check).toContain('Never raise an issue or a verdict for local, preview, staging, dev or test environments');
+    expect(check).toContain('set "source" and "environment" on every claim and every broke');
+    expect(rig.t3.opened[0]?.primer).toContain('filter every query on the production environment the message names');
+    await checked(id, { broke: [{ ...BROKE, environment: 'production', source: 'logs' }] });
+    triage(id, [store.hitsOf(rig.d, id)[0]?.id ?? '', 'noise', 'x']);
+    await engine.wake(rig.d, { watchId: id }, noop);
+    expect(rig.sent.at(-1)).toContain('is noise. Say noise for it without digging further.');
+  });
+
+  test('a watch whose sources are not known to name production tells its checks to filter on the production environment', async () => {
+    const id = await released(PLAN);
+    await checked(id);
+    expect(rig.t3.asked.at(-1)?.message).toContain('No source is known to name production');
   });
 
   test('three checks in a row that didn’t come back hold the watch on the owner', async () => {
