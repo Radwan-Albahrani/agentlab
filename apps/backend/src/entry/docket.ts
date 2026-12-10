@@ -378,9 +378,5 @@ const program = Effect.gen(function* docketProgram() {
 });
 
 if (import.meta.main) {
-  runMain(
-    Effect.scoped(program).pipe(
-      Effect.provide(Layer.mergeAll(Log.layer('docket'), Http.layer.pipe(Layer.provide(Runner.layer(Effect))))),
-    ),
-  );
+  runMain(Effect.scoped(program).pipe(Effect.provide(Layer.mergeAll(Log.layer('docket'), Http.layer))));
 }

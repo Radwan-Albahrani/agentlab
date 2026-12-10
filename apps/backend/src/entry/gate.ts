@@ -104,9 +104,5 @@ export const main = Effect.gen(function* gateProgram() {
 
 if (import.meta.main) {
   // `Log` starts the wide events, one per request
-  runMain(
-    Effect.scoped(main).pipe(
-      Effect.provide(Layer.mergeAll(Log.layer('gate'), Http.layer.pipe(Layer.provide(Runner.layer(Effect))))),
-    ),
-  );
+  runMain(Effect.scoped(main).pipe(Effect.provide(Layer.mergeAll(Log.layer('gate'), Http.layer))));
 }

@@ -283,13 +283,7 @@ export const assemble = (env: Env, parts: Parts): Effect.Effect<Hub, unknown, Sc
     });
     const base: Base = { db: store.db, now: Date.now, cluster, log };
     const runner = Runner.layer(Effect);
-    const needs = Layer.mergeAll(
-      HubBase.layer(base),
-      Database.layer(store.db),
-      runner,
-      Http.layer.pipe(Layer.provide(runner)),
-      Answer.layer,
-    );
+    const needs = Layer.mergeAll(HubBase.layer(base), Database.layer(store.db), runner, Http.layer, Answer.layer);
 
     // the services over hub.db and the files, made once; the rest of the layers are built over these
     const core = Layer.mergeAll(
@@ -393,6 +387,8 @@ export const assemble = (env: Env, parts: Parts): Effect.Effect<Hub, unknown, Sc
       };
     }).pipe(Effect.provide(Layer.succeedContext(rest)));
 
+    const answer = Answer.make();
+    const runApi = Runner.make(Effect);
     const services: ViewServices = {
       env,
       log,
@@ -401,6 +397,7 @@ export const assemble = (env: Env, parts: Parts): Effect.Effect<Hub, unknown, Sc
         { base: 'http://host', unix: env.hostSocket, ...(parts.fetch ? { fetch: parts.fetch } : {}) },
         Runner.make(Effect),
       ),
+      answered: (action, work) => runApi.promise(answer.answered(action, work)),
       agents,
       changes: r.changes,
       secrets,
@@ -643,9 +640,5 @@ const program = Effect.gen(function* hubProgram() {
 });
 
 if (import.meta.main) {
-  runMain(
-    Effect.scoped(program).pipe(
-      Effect.provide(Layer.mergeAll(Log.layer('hub'), Http.layer.pipe(Layer.provide(Runner.layer(Effect))))),
-    ),
-  );
+  runMain(Effect.scoped(program).pipe(Effect.provide(Layer.mergeAll(Log.layer('hub'), Http.layer))));
 }

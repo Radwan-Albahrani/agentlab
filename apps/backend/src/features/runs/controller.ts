@@ -3,7 +3,8 @@ import { docket } from '@agentlab/core/docket';
 import { serve } from '@agentlab/platform/rpc/fastify';
 import { Context, Effect, Layer } from 'effect';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { answeredWith } from '@/core/answer.ts';
+import { Answer } from '@/core/answer.ts';
+import { Runner } from '@/core/runner.ts';
 import {
   BoardsAccessService,
   type BoardForbidden,
@@ -44,6 +45,8 @@ export class RunsController extends Context.Service<
     const issues = yield* IssuesService;
     const reads = yield* IssuesReadService;
     const ask = yield* RunsAskService;
+    const answer = yield* Answer;
+    const runner = yield* Runner;
     // an owner's action on the issue as the viewer, answered with its message and the issue's card
     const acting =
       (viewer: (req: FastifyRequest) => PersonWho, action: string) =>
@@ -55,7 +58,7 @@ export class RunsController extends Context.Service<
           const message = yield* fn(who, issue, i);
           return yield* reads.acted(who, message, issue);
         });
-        return answeredWith(action, work, REFUSED);
+        return runner.promise(answer.answeredWith(action, work, REFUSED));
       };
     const withBoard = (
       issue: IssueRow,
@@ -106,5 +109,7 @@ export class RunsController extends Context.Service<
     } satisfies RunsController['Service'];
   });
 
-  static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(RunsAskService.layer));
+  static readonly layer = Layer.effect(this, this.make).pipe(
+    Layer.provide(Layer.mergeAll(RunsAskService.layer, Answer.layer)),
+  );
 }

@@ -268,7 +268,7 @@ const inUnit = <A, E>(
   quiet = false,
 ) => {
   const log = Log.layer(name, { quietInTerminal: quiet });
-  const http = Http.layer.pipe(Layer.provide(Runner.layer(Effect)));
+  const http = Http.layer;
   const services = Layer.mergeAll(
     log,
     http,

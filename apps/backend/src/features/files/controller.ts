@@ -4,7 +4,8 @@ import { refuse } from '@agentlab/platform/rpc/fastify';
 import { Context, Effect, Layer } from 'effect';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { answeredWith } from '@/core/answer.ts';
+import { Answer } from '@/core/answer.ts';
+import { Runner } from '@/core/runner.ts';
 import type { PersonWho } from '@/features/boards/index.ts';
 import { FilesService } from './service.ts';
 import { fileHeaders, type Served } from './utils/serve.ts';
@@ -30,6 +31,8 @@ export class FilesController extends Context.Service<
 >()('agentlab/files/FilesController') {
   static readonly make = Effect.gen(function* make() {
     const files = yield* FilesService;
+    const answer = yield* Answer;
+    const run = yield* Runner;
     const queryOf = <S extends z.ZodType>(schema: S, req: FastifyRequest): z.output<S> => {
       const parsed = schema.safeParse(req.query);
       if (!parsed.success) throw refuse(400, z.prettifyError(parsed.error));
@@ -45,13 +48,13 @@ export class FilesController extends Context.Service<
           const who = viewer(req);
           const i = queryOf(docketFiles.linear.input, req);
           const work = Effect.map(files.linearFile(who, i.board, i.url), (f) => send(reply, f));
-          return answeredWith('docket.files.linear', work, REFUSED);
+          return run.promise(answer.answeredWith('docket.files.linear', work, REFUSED));
         });
         app.get(docketFiles.attachment.path, (req, reply) => {
           const who = viewer(req);
           const i = queryOf(docketFiles.attachment.input, req);
           const work = Effect.map(files.attachment(who, i.id), (f) => send(reply, f));
-          return answeredWith('docket.files.attachment', work, REFUSED);
+          return run.promise(answer.answeredWith('docket.files.attachment', work, REFUSED));
         });
         app.post(docketFiles.upload.path, { bodyLimit: UPLOAD_MAX }, (req) => {
           const who = viewer(req);
@@ -60,11 +63,13 @@ export class FilesController extends Context.Service<
           const work = Effect.map(files.upload(who, i, new Uint8Array(req.body)), (up) =>
             docketFiles.upload.output.parse(up),
           );
-          return answeredWith('docket.files.upload', work, REFUSED);
+          return run.promise(answer.answeredWith('docket.files.upload', work, REFUSED));
         });
       },
     } satisfies FilesController['Service'];
   });
 
-  static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(FilesService.layer));
+  static readonly layer = Layer.effect(this, this.make).pipe(
+    Layer.provide(Layer.mergeAll(FilesService.layer, Answer.layer)),
+  );
 }

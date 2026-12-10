@@ -6,7 +6,6 @@ import { fetched } from '@agentlab/platform/io/http';
 import { Context, Effect, Layer } from 'effect';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { NoKeys } from './errors.ts';
-import { Runner, type RunApi } from './runner.ts';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { extname, join, sep } from 'node:path';
@@ -203,10 +202,6 @@ export interface HttpApi {
   isRefused: typeof isRefused;
   sameOrigin: typeof sameOrigin;
   unchanged: typeof unchanged;
-  // a request's Effect as the promise Fastify answers with (the entry's Runner)
-  run<A, E>(work: Effect.Effect<A, E>): Promise<A>;
-  // `work` on its own fiber (a stream a request leaves open); what it returns interrupts it
-  fork<A, E>(work: Effect.Effect<A, E>): () => void;
   getJson(url: string): Effect.Effect<unknown, Failed>;
   postForm(url: string, form: Record<string, string>, headers: Record<string, string>): Effect.Effect<unknown, Failed>;
   // the public keys Cloudflare Access signs the team's tokens with
@@ -221,7 +216,7 @@ export interface Listening {
 }
 
 export class Http extends Context.Service<Http, HttpApi>()('agentlab/Http') {
-  static make(runner: RunApi): HttpApi {
+  static make(): HttpApi {
     return {
       send,
       json,
@@ -229,8 +224,6 @@ export class Http extends Context.Service<Http, HttpApi>()('agentlab/Http') {
       isRefused,
       sameOrigin,
       unchanged,
-      run: (work) => runner.promise(work),
-      fork: (work) => runner.fork(work),
       getJson: (url) => Effect.tryPromise({ try: () => getJson(url), catch: failedWith(url) }),
       postForm: (url, form, headers) =>
         Effect.tryPromise({ try: () => postForm(url, form, headers), catch: failedWith(url) }),
@@ -250,8 +243,5 @@ export class Http extends Context.Service<Http, HttpApi>()('agentlab/Http') {
     };
   }
 
-  static layer: Layer.Layer<Http, never, Runner> = Layer.effect(
-    Http,
-    Effect.map(Effect.service(Runner), (runner) => Http.make(runner)),
-  );
+  static layer: Layer.Layer<Http> = Layer.sync(Http, () => Http.make());
 }

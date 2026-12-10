@@ -6,6 +6,7 @@ import { Cause, Context, Effect, Exit, Layer } from 'effect';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { Refusal } from '@/core/answer.ts';
 import { Http, type Shell } from '@/core/http.ts';
+import { Runner } from '@/core/runner.ts';
 import { HubForbidden, HubNotFound } from './errors.ts';
 import { resolveRoute } from './utils/resolve.ts';
 import type { Json, Route } from './utils/routes.ts';
@@ -26,6 +27,7 @@ export class DisplayApiController extends Context.Service<
 >()('agentlab/display/DisplayApiController', {
   make: Effect.gen(function* make() {
     const http = yield* Http;
+    const run = yield* Runner;
     const viewer = yield* DisplayViewerService;
     return {
       mount: (app, { routes, published, shell, log }) => {
@@ -63,7 +65,7 @@ export class DisplayApiController extends Context.Service<
               ? (out as Effect.Effect<unknown, unknown>)
               : Effect.promise(() => Promise.resolve(out));
           });
-          return http.run(
+          return run.promise(
             Effect.map(Effect.exit(answer), (exit): FastifyReply => {
               if (Exit.isSuccess(exit))
                 return http.json(shell, req, reply, method === 'GET' ? exit.value : { ok: true, message: exit.value });

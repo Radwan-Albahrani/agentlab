@@ -8,7 +8,7 @@ import { PairRequest, ReportRequest } from '@agentlab/core/local';
 import { Context, Effect, Layer } from 'effect';
 import type { FastifyInstance } from 'fastify';
 import { Answer, Refusal } from '@/core/answer.ts';
-import { Http } from '@/core/http.ts';
+import { Runner } from '@/core/runner.ts';
 import { OWN, route, type Route } from '@/features/display/index.ts';
 import { ComputersService } from './service.ts';
 import { bodyOf, callOf, refuse, relayAddress, turnedDown } from './utils/relay.ts';
@@ -24,7 +24,7 @@ export class ComputersController extends Context.Service<
   make: Effect.gen(function* make() {
     const computers = yield* ComputersService;
     const answer = yield* Answer;
-    const http = yield* Http;
+    const run = yield* Runner;
     const settled: Answer['Service']['settled'] = (action, work) => answer.settled(action, work);
     return {
       routes: [
@@ -47,7 +47,7 @@ export class ComputersController extends Context.Service<
         app.post(PAIR_PATH, (req, reply) => {
           const parsed = PairRequest.safeParse(bodyOf(req));
           if (!parsed.success) return refuse(reply, 400, 'That is not a pairing request.');
-          return http.run(
+          return run.promise(
             Effect.map(settled('hub.computers.redeem', computers.redeem(parsed.data)), (out) =>
               out.ok ? reply.header('Cache-Control', 'no-store').send(out.value) : turnedDown(reply, out.e),
             ),
@@ -59,7 +59,7 @@ export class ComputersController extends Context.Service<
           const parsed = ReportRequest.safeParse(bodyOf(req));
           if (!parsed.success) return refuse(reply, 400, 'That is not a report.');
           const work = computers.report(id, req.headers.authorization ?? '', parsed.data);
-          return http.run(
+          return run.promise(
             Effect.map(settled('hub.computers.report', work), (out) =>
               out.ok ? reply.header('Cache-Control', 'no-store').send({ ok: true }) : turnedDown(reply, out.e),
             ),
@@ -71,7 +71,7 @@ export class ComputersController extends Context.Service<
           const work = computers
             .reach(id, req.headers.authorization ?? '')
             .pipe(Effect.flatMap((computer) => computers.forget(computer.agent)));
-          return http.run(
+          return run.promise(
             Effect.map(settled('hub.computers.forget', work), (out) =>
               out.ok ? reply.header('Cache-Control', 'no-store').send({ ok: true }) : turnedDown(reply, out.e),
             ),
@@ -86,7 +86,7 @@ export class ComputersController extends Context.Service<
           const work = computers
             .reach(id, req.headers.authorization ?? '')
             .pipe(Effect.flatMap((computer) => computers.forward(computer, callOf(req))));
-          return http.run(
+          return run.promise(
             Effect.map(settled('hub.computers.relay', work), (out) => {
               if (!out.ok) return turnedDown(reply, out.e);
               reply.code(out.value.status).header('Cache-Control', 'no-store');
@@ -99,5 +99,5 @@ export class ComputersController extends Context.Service<
     };
   }),
 }) {
-  static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(Layer.mergeAll(Answer.layer, Http.layer)));
+  static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(Answer.layer));
 }

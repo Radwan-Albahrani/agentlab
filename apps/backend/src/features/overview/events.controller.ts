@@ -8,6 +8,7 @@ import { Context, Effect, Layer, PubSub } from 'effect';
 import { set, withLogger } from 'evlog/effect';
 import type { FastifyInstance } from 'fastify';
 import { Http, type Shell } from '@/core/http.ts';
+import { Runner } from '@/core/runner.ts';
 import { DisplayViewerService } from '@/features/display/index.ts';
 import { OverviewChangesService } from './changes.service.ts';
 import { changes } from './utils/screens.ts';
@@ -32,6 +33,7 @@ export class OverviewEventsController extends Context.Service<
 >()('agentlab/overview/OverviewEventsController', {
   make: Effect.gen(function* make() {
     const http = yield* Http;
+    const run = yield* Runner;
     const viewer = yield* DisplayViewerService;
     const feeds = yield* OverviewChangesService;
     return {
@@ -91,7 +93,7 @@ export class OverviewEventsController extends Context.Service<
             Effect.ensuring(Effect.suspend(() => set({ events: { told, looked } }))),
             withLogger('hub.events'),
           );
-          const stop = http.fork(
+          const stop = run.fork(
             Effect.ensuring(
               stream,
               Effect.sync(() => raw.end()),

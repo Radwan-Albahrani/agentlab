@@ -3,7 +3,7 @@ import type { ChatApp } from '@agentlab/core/chat-apps';
 import { companions, displayName } from '@agentlab/platform/cluster';
 import { APPS, apps } from '@/features/agents/index.ts';
 import { mineCompanion, type Ctx, type ViewServices } from '@/features/display/index.ts';
-import { answered, Refusal } from '@/core/answer.ts';
+import { Refusal } from '@/core/answer.ts';
 import { whatsappPerson } from '@/features/channels/index.ts';
 import type { HubAsk } from '@/features/companions/asks.client.ts';
 import { text } from '@/core/utils/shapes.ts';
@@ -58,7 +58,7 @@ export async function companion(h: ViewServices, ctx: Ctx, name: string, what: s
     case 'whatsapp-deny': {
       const on = what === 'whatsapp-allow';
       const who = on ? whatsappPerson(str(b['phone'])) : str(b['person']);
-      await answered('companion.whatsapp-access', h.companions.setWhatsappAccess(name, who, on));
+      await h.answered('companion.whatsapp-access', h.companions.setWhatsappAccess(name, who, on));
       return on
         ? `+${who.split('@')[0] ?? ''} can call ${nice} in your WhatsApp chat with them.`
         : `Taken back: they can no longer call ${nice}.`;
@@ -126,7 +126,7 @@ export async function companion(h: ViewServices, ctx: Ctx, name: string, what: s
       return `Reviewing #${str(pr['number'])}. ${nice} posts the result on the pull request.`;
     }
     case 'secret': {
-      const changed = await answered(
+      const changed = await h.answered(
         'companion.secret',
         h.companions.saveSecret(name, str(b['file']), str(b['value'])),
       );
@@ -157,7 +157,7 @@ export async function companion(h: ViewServices, ctx: Ctx, name: string, what: s
       return `Sent. ${nice} is on it; follow along in your ${DMS[app ?? ''] ?? DMS['slack'] ?? ''}.`;
     }
     case 'settings': {
-      const f = await answered(
+      const f = await h.answered(
         'companion.setting',
         b['person']
           ? h.companions.setPerson(name, str(b['key']), str(b['person']), b['on'] === true)

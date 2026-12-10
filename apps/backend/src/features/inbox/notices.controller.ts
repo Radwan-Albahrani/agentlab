@@ -3,7 +3,8 @@ import { docket } from '@agentlab/core/docket';
 import { serve } from '@agentlab/platform/rpc/fastify';
 import { Context, Effect, Layer } from 'effect';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { answeredWith } from '@/core/answer.ts';
+import { Answer } from '@/core/answer.ts';
+import { Runner } from '@/core/runner.ts';
 import { BoardsAccessService, type PersonWho } from '@/features/boards/index.ts';
 import { IssuesService } from '@/features/issues/index.ts';
 import { RunsAskService } from '@/features/runs/index.ts';
@@ -23,10 +24,12 @@ export class InboxNoticesController extends Context.Service<
     const issues = yield* IssuesService;
     const notices = yield* InboxNoticesService;
     const runs = yield* RunsAskService;
+    const answer = yield* Answer;
+    const run = yield* Runner;
     return {
       routes: (app, viewer) => {
         serve(app, docket.inbox, (_i, req) =>
-          answeredWith('docket.inbox.list', notices.docketInbox(viewer(req).email), REFUSED),
+          run.promise(answer.answeredWith('docket.inbox.list', notices.docketInbox(viewer(req).email), REFUSED)),
         );
         serve(app, docket.needs, (_i, req) => {
           const email = viewer(req).email;
@@ -34,7 +37,7 @@ export class InboxNoticesController extends Context.Service<
             const found = yield* notices.docketNeeds(email);
             return { ...found, resumes: yield* runs.resumesOf(yield* access.agentsOf(email)) };
           });
-          return answeredWith('docket.inbox.needs', work, REFUSED);
+          return run.promise(answer.answeredWith('docket.inbox.needs', work, REFUSED));
         });
         serve(app, docket.readInbox, (i, req) => {
           const email = viewer(req).email;
@@ -44,7 +47,7 @@ export class InboxNoticesController extends Context.Service<
             if (!i.issue || issue) yield* notices.readInbox(email, issue?.id);
             return { message: '', issue: null };
           });
-          return answeredWith('docket.inbox.read', work, REFUSED);
+          return run.promise(answer.answeredWith('docket.inbox.read', work, REFUSED));
         });
         serve(app, docket.markNotice, (i, req) => {
           const work = Effect.flatMap(notices.markNotice(viewer(req).email, i.notice, i.read), (marked) =>
@@ -52,7 +55,7 @@ export class InboxNoticesController extends Context.Service<
               ? Effect.succeed({ message: i.read ? 'Marked read' : 'Marked unread', issue: null })
               : Effect.fail(new NoticeNotFound({ message: 'No such notice in your inbox.' })),
           );
-          return answeredWith('docket.inbox.mark', work, REFUSED);
+          return run.promise(answer.answeredWith('docket.inbox.mark', work, REFUSED));
         });
         serve(app, docket.dismissNotice, (i, req) => {
           const work = Effect.flatMap(notices.dismissNotice(viewer(req).email, i.notice), (gone) =>
@@ -60,13 +63,13 @@ export class InboxNoticesController extends Context.Service<
               ? Effect.succeed({ message: 'Dismissed', issue: null })
               : Effect.fail(new NoticeNotFound({ message: 'No such notice in your inbox.' })),
           );
-          return answeredWith('docket.inbox.dismiss', work, REFUSED);
+          return run.promise(answer.answeredWith('docket.inbox.dismiss', work, REFUSED));
         });
       },
     };
   }),
 }) {
   static readonly layer = Layer.effect(this, this.make).pipe(
-    Layer.provide(Layer.mergeAll(InboxNoticesService.layer, RunsAskService.layer)),
+    Layer.provide(Layer.mergeAll(InboxNoticesService.layer, RunsAskService.layer, Answer.layer)),
   );
 }

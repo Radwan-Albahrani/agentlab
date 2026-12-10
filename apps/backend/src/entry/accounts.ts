@@ -428,7 +428,7 @@ if (import.meta.main) {
     const { db } = openDatabase(ctx.paths.runsDb, MIGRATIONS.accounts);
     runMain(
       Effect.scoped(accountsProgram(valkey, queues).pipe(Effect.provide(accountsLayer(ctx, db, queues)))).pipe(
-        Effect.provide(Layer.mergeAll(Log.layer('accounts'), Http.layer.pipe(Layer.provide(Runner.layer(Effect))))),
+        Effect.provide(Layer.mergeAll(Log.layer('accounts'), Http.layer)),
       ),
     );
   } else {

@@ -6,7 +6,7 @@ import { fromHost } from '@agentlab/platform/auth';
 import { serve, useContracts } from '@agentlab/platform/rpc/fastify';
 import { Context, Effect, Layer } from 'effect';
 import type { FastifyInstance } from 'fastify';
-import { Http } from '@/core/http.ts';
+import { Runner } from '@/core/runner.ts';
 import type { ViewServices } from '@/features/display/index.ts';
 import { notifyDocket } from './utils/docket.ts';
 
@@ -15,7 +15,7 @@ export class InboxInternalController extends Context.Service<
   { readonly mount: (app: FastifyInstance, services: ViewServices, docketHost?: string) => void }
 >()('agentlab/inbox/InboxInternalController', {
   make: Effect.gen(function* make() {
-    const http = yield* Http;
+    const run = yield* Runner;
     return {
       mount: (app, services, docketHost) => {
         useContracts(app);
@@ -24,7 +24,7 @@ export class InboxInternalController extends Context.Service<
           app.addHook('onRequest', (req, reply) =>
             req.url === '/health'
               ? Promise.resolve()
-              : http.run(
+              : run.promise(
                   Effect.map(
                     Effect.promise(() => fromHost(req.socket.remoteAddress, docketHost)),
                     (heard) =>
@@ -36,7 +36,7 @@ export class InboxInternalController extends Context.Service<
           );
         }
         serve(app, docketNotify, (input) =>
-          http.run(
+          run.promise(
             Effect.as(
               Effect.promise(() => notifyDocket(services, input)),
               { ok: true as const },
@@ -47,5 +47,5 @@ export class InboxInternalController extends Context.Service<
     };
   }),
 }) {
-  static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(Http.layer));
+  static readonly layer = Layer.effect(this, this.make);
 }

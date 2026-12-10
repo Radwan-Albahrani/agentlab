@@ -9,7 +9,6 @@ import { Effect, Layer } from 'effect';
 import type { FastifyInstance } from 'fastify';
 import { HostApi } from '#backend/src/core/host-api.ts';
 import { Http } from '#backend/src/core/http.ts';
-import { Runner } from '#backend/src/core/runner.ts';
 import { hostApp, watchRuntime } from '#backend/src/entry/host.ts';
 import type { Queues } from '#backend/src/features/jobs/utils/enqueue.ts';
 import { fakeHost, me, write, type Fake } from '#tests/backend/support/host/helpers.ts';
@@ -162,7 +161,7 @@ test("the socket is the hub's group's only, 0660, and a typed client reaches it"
   writeFileSync(fake.host.paths.socket, 'left over');
   await Effect.runPromise(
     Effect.flatMap(Effect.service(HostApi), (api) => api.bind(fake.host.paths, server)).pipe(
-      Effect.provide(HostApi.layer.pipe(Layer.provide(Http.layer.pipe(Layer.provide(Runner.layer(Effect)))))),
+      Effect.provide(HostApi.layer.pipe(Layer.provide(Http.layer))),
     ),
   );
   try {
