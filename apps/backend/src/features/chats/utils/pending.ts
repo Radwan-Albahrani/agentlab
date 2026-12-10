@@ -1,6 +1,7 @@
 // A chat's pending request as a person reads it: its question and options, or what the approval is for.
 import { text } from '@/core/utils/shapes.ts';
 import { pyDumps } from '@agentlab/platform/utils/json';
+import { oneLine } from '@agentlab/core/text-rules';
 import { short, lastQuestion, plain } from '@/core/utils/text.ts';
 
 export type Json = Record<string, unknown>;
@@ -36,10 +37,10 @@ export function describeQuestion(item: Json): [string, string] {
       if (desc && desc !== o['label']) lines.push(`${String.fromCodePoint(9312 + i)} ${short(desc, 80)}`);
     });
     if (q['multiSelect']) lines.push('(pick one or more)');
-    const asked = text(q['question']).replace(/\s+/g, ' ').trim();
+    const asked = oneLine(text(q['question']));
     const question = lastQuestion(asked).replace(/…+$/, '');
     const rest = asked.includes(question) ? asked.replace(question, ' ').trim() : '';
-    if (rest.length > 3) context.push(rest.replace(/\s+/g, ' '));
+    if (rest.length > 3) context.push(oneLine(rest));
   }
   if (context.length) lines.push(`ℹ︎ ${context.join(' ')}`);
   return [head.join('\n'), lines.join('\n')];

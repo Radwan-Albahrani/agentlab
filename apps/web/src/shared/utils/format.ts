@@ -70,7 +70,7 @@ export const pct = (part: number, whole: number) => (whole ? (100 * part) / whol
 
 export const toneFor = (p: number) => (p >= 90 ? 'bad' : p >= 75 ? 'warn' : 'ok');
 
-export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+export { plural } from '@agentlab/core/text-rules';
 
 /** "Migrate billing to th… +2": the first name, cut short, and how many more (a phone's line is short). */
 export function named(names: readonly string[], max = 26): string {

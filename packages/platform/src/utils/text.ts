@@ -11,10 +11,7 @@ export function errorText(error: unknown): string {
   }
 }
 
-// A count and its noun: "1 file", "3 files"; `many` is the plural when adding an s is wrong ("1 process", "2 processes").
-export function plural(n: number, word: string, many = `${word}s`): string {
-  return `${n} ${n === 1 ? word : many}`;
-}
+export { plural } from '@agentlab/core/text-rules';
 
 // The first 7 characters of a commit SHA, as people read them.
 export const shortSha = (sha: string): string => sha.slice(0, 7);

@@ -1,7 +1,9 @@
 // The cluster's people as Docket knows them: agent owners and admins, each with an @handle (the address's name unless
 // taken; their own choice once they set one) and a display name. Docket has no accounts of its own. People who left
 // keep their row, so history reads well and nobody else takes their handle.
-import { HANDLE } from '@agentlab/core/docket-model';
+import { HANDLE, handleOf } from '@agentlab/core/docket-model';
+import { emailKey } from '@agentlab/core/person-rules';
+import { oneLine } from '@agentlab/core/text-rules';
 import { Context, Effect, Layer } from 'effect';
 import { Docket } from '@/entry/docket/base.ts';
 import { BadHandle, HandleTaken, NotInCluster, type HandleRefused } from './errors.ts';
@@ -54,11 +56,11 @@ export class PeopleService extends Context.Service<
         yield* syncPeople();
         return yield* repo.byHandle(handle.toLowerCase());
       });
-    const inCluster = (email: string) => Effect.map(emailsOf(), (all) => all.includes(email.toLowerCase()));
+    const inCluster = (email: string) => Effect.map(emailsOf(), (all) => all.includes(emailKey(email)));
     const person = (email: string) =>
       Effect.gen(function* finding() {
         yield* syncPeople();
-        return yield* shown(yield* repo.byEmail(email.toLowerCase()));
+        return yield* shown(yield* repo.byEmail(emailKey(email)));
       });
     return {
       emailsOf,
@@ -74,9 +76,9 @@ export class PeopleService extends Context.Service<
       setHandle: (email, handle, name) =>
         Effect.gen(function* setHandle() {
           yield* syncPeople();
-          const me = yield* repo.byEmail(email.toLowerCase()); // as stored, not shown
+          const me = yield* repo.byEmail(emailKey(email)); // as stored, not shown
           if (!me) return yield* new NotInCluster({ message: 'You are not one of this cluster’s people.' });
-          const wanted = handle.trim().replace(/^@/, '').toLowerCase();
+          const wanted = handleOf(handle);
           if (!HANDLE.test(wanted))
             return yield* new BadHandle({
               message: 'A handle is 2 to 30 letters, digits, - or _, starting with a letter.',
@@ -85,7 +87,7 @@ export class PeopleService extends Context.Service<
           const agent = cluster().agents.some((a) => a.id === wanted && a.owner !== email);
           if ((other && other.email !== me.email) || agent)
             return yield* new HandleTaken({ message: `@${wanted} is taken.` });
-          const display = name === undefined ? me.name : name.trim().replace(/\s+/g, ' ') || me.name;
+          const display = name === undefined ? me.name : oneLine(name) || me.name;
           const set = { handle: wanted, name: display, handleSet: true };
           yield* repo.update(me.email, set);
           return { ...me, ...set };

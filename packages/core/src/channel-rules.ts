@@ -29,6 +29,16 @@ export const MAX_TRIGGERS = 5; // per attachment
 export const TOO_MANY_TRIGGERS = 'Five trigger words at most.';
 export const badTrigger = (word: string): string => `${word}: a trigger is a / and up to 30 letters, digits, - or _.`;
 
+// The other channel of the same owner that already has this name in any case (`id` is the channel being named).
+export function labelTaken<C extends { id: string; owner: string; label: string }>(
+  channels: readonly C[],
+  owner: string,
+  id: string,
+  label: string,
+): C | undefined {
+  return channels.find((c) => c.owner === owner && c.id !== id && c.label.toLowerCase() === label.toLowerCase());
+}
+
 // Why these trigger words can't be saved, as the channels service would refuse them; '' when they can.
 export function triggerProblem(triggers: readonly string[]): string {
   if (triggers.length > MAX_TRIGGERS) return TOO_MANY_TRIGGERS;

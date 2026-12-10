@@ -3,6 +3,7 @@
 // admin sees everyone else's app and state only. Adding, removing, attaching and detaching are host jobs (agentctl
 // changes the cluster's channels and applies them); pausing, resuming, restarting and linking WhatsApp ask the service.
 import { adapter, ADAPTERS, isChatApp, sharable } from '@agentlab/core/chat-apps';
+import { labelTaken } from '@agentlab/core/channel-rules';
 import { companions, displayName, person as personOf, type ClusterChannel } from '@agentlab/platform/cluster';
 import {
   ChannelId,
@@ -173,10 +174,8 @@ async function job(v: View, m: Manage): Promise<void> {
 function checkLabel(v: View, owner: string, label: string, id: string): void {
   if (!ChannelLabel.safeParse(label).success)
     throw new Refusal('Name it with letters, digits and spaces (40 at most).');
-  const taken = v.ctx.cluster.channels.some(
-    (c) => c.owner === owner && c.id !== id && c.label.toLowerCase() === label.toLowerCase(),
-  );
-  if (taken) throw new Refusal(`You have a channel named ${label} already.`);
+  if (labelTaken(v.ctx.cluster.channels, owner, id, label))
+    throw new Refusal(`You have a channel named ${label} already.`);
 }
 
 export async function channelAdd(v: View, b: Json): Promise<string> {

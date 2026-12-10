@@ -9,7 +9,8 @@ import { askAccounts } from '@/core/accounts-client.ts';
 import { HostContext, type Host } from '@/entry/host/context.ts';
 import { measuredBudget } from '@/features/storage/index.ts';
 import { DAY } from '@agentlab/platform/utils/time';
-import { ago, IDLE_DAYS, T3_TREES, type Git } from './utils/hostagent.ts';
+import { ageText } from '@agentlab/core/text-rules';
+import { IDLE_DAYS, T3_TREES, type Git } from './utils/hostagent.ts';
 import { CleanupCachesService, type CleanupCaches } from './caches.service.ts';
 import { CleanupWalkService, type Walk } from './walk.service.ts';
 
@@ -50,7 +51,7 @@ export class CleanupHostagentService extends Context.Service<CleanupHostagentSer
       Effect.gen(function* keeping() {
         const ask = (args: string[]) => Effect.promise(() => git(args));
         if (use?.running) return 'its chat is running';
-        if (use && use.open > 0 && now - use.last < days * DAY) return `its chat ran ${ago(now - use.last)} ago`;
+        if (use && use.open > 0 && now - use.last < days * DAY) return `its chat ran ${ageText(now - use.last)} ago`;
         if (!use) {
           // no chat knows it: idle once git last changed it (its index, HEAD or reflog) IDLE_DAYS ago
           const dir = yield* ask(['-C', wt, 'rev-parse', '--absolute-git-dir']);
@@ -61,7 +62,7 @@ export class CleanupHostagentService extends Context.Service<CleanupHostagentSer
               (f) => (statSync(join(gitDir, f), { throwIfNoEntry: false })?.mtimeMs ?? 0) / 1000,
             ),
           );
-          if (now - changed < days * DAY) return `no chat knows it, and git changed it ${ago(now - changed)} ago`;
+          if (now - changed < days * DAY) return `no chat knows it, and git changed it ${ageText(now - changed)} ago`;
         }
         const status = yield* ask(['--no-optional-locks', '-C', wt, 'status', '--porcelain']); // a look writes nothing
         if (status.code !== 0) return 'git cannot read its changes';

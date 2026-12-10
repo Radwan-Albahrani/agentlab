@@ -18,6 +18,7 @@ import { z } from 'zod';
 import { POLL_SECONDS, TelegramError, TelegramLink, type CallOptions, type Fetcher } from './link.ts';
 import { GUEST, type GuestState } from './machines.ts';
 import * as background from '../later.ts';
+import { OUTBOX_FILE_MAX, OUTBOX_FILE_MAX_MB } from '../limits.ts';
 import { cap, emoji, freeName, head, split } from '../text.ts';
 import { asRecord as rec, asRecords as arr, asString as str } from '../../utils/json.ts';
 import { say } from '../when.ts';
@@ -51,7 +52,6 @@ export const HTML_LIMIT = 3900; // 4096 per sendMessage
 export const PLAIN_LIMIT = 4000;
 export const CAPTION_LIMIT = 1024; // per photo/video/document caption
 export const MAX_DOWNLOAD = 20 * 1024 * 1024; // what getFile serves bots
-export const MAX_UPLOAD = 50 * 1024 * 1024;
 export const GROUPS_PER_PERSON = 20;
 export const GROUP_WAIT = 1; // seconds to collect the photos of an album into one message
 export const ALLOWED_UPDATES = ['message', 'edited_message', 'callback_query', 'my_chat_member', 'guest_message'];
@@ -1537,8 +1537,8 @@ export class TelegramTransport implements Transport {
     for (const p of paths) {
       let r: Json;
       try {
-        if (statSync(p).size > MAX_UPLOAD) {
-          this.log.warn('telegram: file too big to send (50 MB limit):', basename(p));
+        if (statSync(p).size > OUTBOX_FILE_MAX) {
+          this.log.warn(`telegram: file too big to send (${OUTBOX_FILE_MAX_MB} MB limit):`, basename(p));
           continue;
         }
         const kind = kindOf(p);
@@ -2646,8 +2646,8 @@ export class TelegramTransport implements Transport {
     };
     for (const p of paths) {
       try {
-        if (statSync(p).size > MAX_UPLOAD) {
-          this.log.warn('telegram: file too big to send (50 MB limit):', basename(p));
+        if (statSync(p).size > OUTBOX_FILE_MAX) {
+          this.log.warn(`telegram: file too big to send (${OUTBOX_FILE_MAX_MB} MB limit):`, basename(p));
           continue;
         }
         groups[kindOf(p)].push([p, new Uint8Array(readFileSync(p))]);

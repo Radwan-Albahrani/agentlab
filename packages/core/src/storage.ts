@@ -5,6 +5,7 @@
 // same levels: 80% warns, 95% blocks new builds and heavy jobs. The host's watcher measures it, agentctl and the hub
 // read it.
 import { z } from 'zod';
+import { gigabytes } from './size-rules.ts';
 
 export const WARN_AT = 80; // % of the pool, the WSL disk or an agent's share: the owner is pushed, the agent told in its T3
 export const BLOCK_AT = 95; // %: builds, deploys and heavy jobs are refused until space is freed
@@ -136,8 +137,7 @@ export function overCap(b: Budget): Part[] {
 }
 
 export function gb(bytes: number): string {
-  const g = bytes / 1e9;
-  return `${g >= 10 ? g.toFixed(0) : g.toFixed(1)} GB`;
+  return `${gigabytes(bytes, bytes >= 1e10 ? 0 : 1, 'decimal')} GB`;
 }
 
 // The biggest parts in the pool, as "agents 30 GB, host agent 12 GB, build cache 2.0 GB".

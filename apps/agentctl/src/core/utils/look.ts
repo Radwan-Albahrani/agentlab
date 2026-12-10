@@ -1,6 +1,7 @@
 // How agentctl update looks in a terminal (steps.ts draws it, spinner.ts draws the running line): a title, a line per
 // step with its result on the right, a progress bar on the running one, a summary panel, and what to do next. Pure
 // functions of a Style and a width, so tests render frames to strings. Plain ANSI, no library: it runs as root.
+import { bytesText } from '@agentlab/core/size-rules';
 
 export interface Style {
   color: boolean; // NO_COLOR, TERM=dumb: none
@@ -142,15 +143,9 @@ export function elapsed(seconds: number): string {
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`;
 }
 
-export function size(bytes: number): string {
-  if (bytes < 1e6) return `${Math.round(bytes / 1e3)} kB`;
-  if (bytes < 1e9) return `${(bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0)} MB`;
-  return `${(bytes / 1e9).toFixed(2)} GB`;
-}
-
 // "59/90 MB", the unit once when both share it; else "980 MB/1.20 GB".
 export function sizes(done: number, total: number): string {
-  const [d, t] = [size(done), size(total)];
+  const [d, t] = [bytesText(done), bytesText(total)];
   const [dn, du] = d.split(' ');
   return du === t.split(' ')[1] ? `${dn}/${t}` : `${d}/${t}`;
 }

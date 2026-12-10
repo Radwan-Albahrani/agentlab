@@ -21,7 +21,7 @@ import { HostContext, type Host } from '@/entry/host/context.ts';
 import { labels, stacks } from '@/features/stacks/index.ts';
 import { MOUNTS } from '@/features/storage/index.ts';
 import { DAY } from '@agentlab/platform/utils/time';
-import { hours } from './utils/age.ts';
+import { ageText } from '@agentlab/core/text-rules';
 import {
   CHECK,
   CHECK_HOURS,
@@ -121,9 +121,13 @@ export class CleanupLeftoversService extends Context.Service<CleanupLeftoversSer
                     'container',
                     c.name,
                     'skipped',
-                    `a check's, finished ${hours(age)} ago; goes after ${CHECK_HOURS} h`,
+                    `a check's, finished ${ageText(age)} ago; goes after ${CHECK_HOURS} h`,
                   )
-                : yield* remove(dry, rm, item('container', c.name, 'cleaned', `a check's, finished ${hours(age)} ago`)),
+                : yield* remove(
+                    dry,
+                    rm,
+                    item('container', c.name, 'cleaned', `a check's, finished ${ageText(age)} ago`),
+                  ),
             );
             continue;
           }
@@ -132,10 +136,14 @@ export class CleanupLeftoversService extends Context.Service<CleanupLeftoversSer
           if (!replaced && known.has(project)) {
             out.push(item('container', c.name, 'skipped', "a stopped service of the cluster's; apply starts it again"));
           } else if (age < LEFTOVER_HOURS * 3600) {
-            out.push(item('container', c.name, 'skipped', `stopped ${hours(age)} ago; goes after ${LEFTOVER_HOURS} h`));
+            out.push(
+              item('container', c.name, 'skipped', `stopped ${ageText(age)} ago; goes after ${LEFTOVER_HOURS} h`),
+            );
           } else {
             const why = replaced ? 'a newer container replaced it' : 'its stack is no longer in the cluster';
-            out.push(yield* remove(dry, rm, item('container', c.name, 'cleaned', `${why}; stopped ${hours(age)} ago`)));
+            out.push(
+              yield* remove(dry, rm, item('container', c.name, 'cleaned', `${why}; stopped ${ageText(age)} ago`)),
+            );
           }
         }
         for (const c of listed.filter((x) => CHECK in x.labels && x.state === 'running')) {
@@ -168,7 +176,7 @@ export class CleanupLeftoversService extends Context.Service<CleanupLeftoversSer
           if (!Number.isFinite(users) || users > 0)
             out.push(item('network', n.name, 'skipped', `${why}, but containers still use it`));
           else if (now - n.created < grace)
-            out.push(item('network', n.name, 'skipped', `${why}; made ${hours(now - n.created)} ago`));
+            out.push(item('network', n.name, 'skipped', `${why}; made ${ageText(now - n.created)} ago`));
           else
             out.push(yield* remove(dry, ['docker', 'network', 'rm', n.name], item('network', n.name, 'cleaned', why)));
         }
@@ -193,7 +201,7 @@ export class CleanupLeftoversService extends Context.Service<CleanupLeftoversSer
           const age = now - (created.get(name) ?? now);
           out.push(
             age < CHECK_HOURS * 3600
-              ? item('volume', name, 'skipped', `agentlab's, unused; made ${hours(age)} ago`)
+              ? item('volume', name, 'skipped', `agentlab's, unused; made ${ageText(age)} ago`)
               : yield* remove(
                   dry,
                   ['docker', 'volume', 'rm', name],
@@ -265,12 +273,12 @@ export class CleanupLeftoversService extends Context.Service<CleanupLeftoversSer
           }
           const age = now - walk.newest(e.path);
           if (age < TEMP_DAYS * DAY) {
-            out.push(item('temp', e.name, 'skipped', `in use ${hours(age)} ago; goes after ${TEMP_DAYS} days`));
+            out.push(item('temp', e.name, 'skipped', `in use ${ageText(age)} ago; goes after ${TEMP_DAYS} days`));
             continue;
           }
           const bytes = walk.size(e.path);
           if (!dry) yield* rm(e.path, { recursive: true, force: true }).pipe(Effect.mapError(failing('cleanup')));
-          out.push({ ...item('temp', e.name, 'cleaned', `agentctl's, untouched ${hours(age)}`), bytes });
+          out.push({ ...item('temp', e.name, 'cleaned', `agentctl's, untouched ${ageText(age)}`), bytes });
         }
         return out;
       });
