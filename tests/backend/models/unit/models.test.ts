@@ -36,7 +36,7 @@ function setup() {
   const layer = ModelsLayer(files, () => {
     refreshed.count += 1;
     return Promise.resolve();
-  }).pipe(Layer.provide(Layer.mergeAll(Layer.succeed(T3, t3), Runner.layer(Effect.runPromise))));
+  }).pipe(Layer.provide(Layer.mergeAll(Layer.succeed(T3, t3), Runner.layer(Effect))));
   const run = <A>(effect: Effect.Effect<A, never, ModelsService | ModelsController>) =>
     Effect.runPromise(effect.pipe(Effect.provide(layer)));
   return { files, now, refreshed, run, layer };

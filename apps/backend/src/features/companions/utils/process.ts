@@ -28,7 +28,7 @@ export function attach(config: CompanionConfigApi): void {
   serve((opts) =>
     GithubService.layer.pipe(
       Layer.provide(Layer.succeed(GithubSecrets, opts.github)),
-      Layer.provide(Runner.layer(Effect.runPromise)),
+      Layer.provide(Runner.layer(Effect)),
     ),
   );
   bridgeClient.configure({

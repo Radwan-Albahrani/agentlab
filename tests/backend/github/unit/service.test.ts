@@ -5,7 +5,7 @@ import { Runner } from '#backend/src/core/runner.ts';
 import { GitHubError, GithubAppClient, GithubSecrets, GithubService } from '#backend/src/features/github/index.ts';
 
 const KEY = 'not a real key: the client only signs when it calls GitHub';
-const run = Runner.layer(Effect.runPromise);
+const run = Runner.layer(Effect);
 const client = GithubAppClient.layer.pipe(Layer.provide(run));
 const runtimes: ManagedRuntime.ManagedRuntime<GithubService, never>[] = [];
 

@@ -14,9 +14,7 @@ const serviceAt = (root: string) =>
     Effect.service(WorkspaceService).pipe(
       Effect.provide(
         WorkspaceService.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(Layer.succeed(WorkspaceHost, { root, sh: realShell }), Runner.layer(Effect.runPromise)),
-          ),
+          Layer.provide(Layer.mergeAll(Layer.succeed(WorkspaceHost, { root, sh: realShell }), Runner.layer(Effect))),
         ),
       ),
     ),
