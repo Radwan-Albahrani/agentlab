@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import type * as config from '#agentctl/src/core/config.ts';
 import * as disks from '#agentctl/src/features/storage/utils/disks.ts';
 import { Checks } from '#agentctl/src/features/stacks/utils/health.ts';
-import * as hostagent from '#agentctl/src/features/host-agent/utils/hostagent.ts';
+import { hostagent } from '#agentctl/src/features/host-agent/index.ts';
 import * as pf from '#agentctl/src/features/storage/utils/poolfolders.ts';
 import * as util from '#agentctl/src/core/util.ts';
 import { OUT, Plan } from '#agentctl/src/core/util.ts';

@@ -8,7 +8,7 @@ import type * as config from '#agentctl/src/core/config.ts';
 import * as preflight from '#agentctl/src/features/setup/utils/preflight.ts';
 import * as render from '#agentctl/src/features/stacks/utils/render.ts';
 import * as template from '#agentctl/src/features/companions/utils/template.ts';
-import * as wslhost from '#agentctl/src/features/safeguards/utils/wslhost.ts';
+import { wslhost } from '#agentctl/src/features/safeguards/index.ts';
 import { Checks, type Check } from '#agentctl/src/features/stacks/utils/health.ts';
 import { fakeRun } from '#tests/agentctl/support/layers.ts';
 import { doctorWith } from '#tests/agentctl/support/doctor.ts';

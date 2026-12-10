@@ -6,12 +6,10 @@ import { Effect } from 'effect';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Cluster } from '#agentctl/src/core/config.ts';
-import * as earlyoom from '#agentctl/src/features/safeguards/utils/earlyoom.ts';
+import { earlyoom, safeguards as guards, wslhost } from '#agentctl/src/features/safeguards/index.ts';
 import { Checks } from '#agentctl/src/features/stacks/utils/health.ts';
-import * as guards from '#agentctl/src/features/safeguards/utils/safeguards.ts';
 import * as util from '#agentctl/src/core/util.ts';
 import { OUT, Plan } from '#agentctl/src/core/util.ts';
-import * as wslhost from '#agentctl/src/features/safeguards/utils/wslhost.ts';
 import { doctorWith } from '#tests/agentctl/support/doctor.ts';
 import { BASE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 

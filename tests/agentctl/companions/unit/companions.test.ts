@@ -22,11 +22,10 @@ import * as disks from '#agentctl/src/features/storage/utils/disks.ts';
 import * as lock from '#agentctl/src/core/lock.ts';
 import { main } from '#agentctl/src/main.ts';
 import * as privileges from '#agentctl/src/features/privileges/command.ts';
-import * as storagegc from '#agentctl/src/features/safeguards/utils/storagegc.ts';
+import { storagegc, wslhost } from '#agentctl/src/features/safeguards/index.ts';
 import * as status from '#agentctl/src/features/status/command.ts';
 import * as util from '#agentctl/src/core/util.ts';
 import { FAILED, Needs, NEEDS, Plan } from '#agentctl/src/core/util.ts';
-import * as wslhost from '#agentctl/src/features/safeguards/utils/wslhost.ts';
 import { BASE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
 

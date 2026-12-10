@@ -17,7 +17,7 @@ import {
 import * as tomledit from '#agentctl/src/core/utils/tomledit.ts';
 import * as util from '#agentctl/src/core/util.ts';
 import { OUT, Plan } from '#agentctl/src/core/util.ts';
-import * as wslhost from '#agentctl/src/features/safeguards/utils/wslhost.ts';
+import { wslhost } from '#agentctl/src/features/safeguards/index.ts';
 import * as yaml from '#agentctl/src/core/utils/yaml.ts';
 import {
   at,

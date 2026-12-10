@@ -5,7 +5,7 @@ import type { CodeIndexHealth } from '@agentlab/core/accounts';
 import * as codeindex from '#agentctl/src/features/code-index/utils/codeindex.ts';
 import type { Cluster } from '#agentctl/src/core/config.ts';
 import { Checks, deploy, images, pins } from '#agentctl/src/features/stacks/index.ts';
-import * as hostagent from '#agentctl/src/features/host-agent/utils/hostagent.ts';
+import { hostagent } from '#agentctl/src/features/host-agent/index.ts';
 import { Steps } from '#agentctl/src/core/steps.ts';
 import * as util from '#agentctl/src/core/util.ts';
 import { edge } from '#agentctl/src/core/utils/edge.ts';

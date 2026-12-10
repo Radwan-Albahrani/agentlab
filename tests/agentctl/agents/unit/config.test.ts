@@ -9,7 +9,7 @@ import { deploy, render } from '#agentctl/src/features/stacks/index.ts';
 import * as disks from '#agentctl/src/features/storage/utils/disks.ts';
 import * as install from '#agentctl/src/features/setup/utils/install.ts';
 import * as tomledit from '#agentctl/src/core/utils/tomledit.ts';
-import * as wslhost from '#agentctl/src/features/safeguards/utils/wslhost.ts';
+import { wslhost } from '#agentctl/src/features/safeguards/index.ts';
 import { at, BASE, EXAMPLE, ONE, PUBLIC, problems, quiet, REPO, resolve } from '#tests/agentctl/support/helpers.ts';
 
 beforeAll(() => {

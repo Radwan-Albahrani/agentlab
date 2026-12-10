@@ -12,7 +12,7 @@ import { ApplyCommand } from '#agentctl/src/features/apply/command.ts';
 import { ApplyFilesService } from '#agentctl/src/features/apply/files.service.ts';
 import { ApplyHostService } from '#agentctl/src/features/apply/host.service.ts';
 import { ApplyKeysService } from '#agentctl/src/features/apply/keys.service.ts';
-import * as storagegc from '#agentctl/src/features/safeguards/utils/storagegc.ts';
+import { storagegc } from '#agentctl/src/features/safeguards/index.ts';
 import {
   StacksBuilderService,
   StacksChannelsService,
