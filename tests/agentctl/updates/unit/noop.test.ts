@@ -182,7 +182,7 @@ describe('an apply that already saw the same inputs', () => {
     write(`${src}/features/updates/agentreload.service.ts`, 'export const g = 1;'); // and another
     write(`${src}/features/updates/utils/reload.ts`, 'export const p = 1;');
     write(`${src}/features/updates/utils/agentreload.ts`, 'export const q = 1;');
-    write(`${src}/features/companions/utils/template.ts`, 'export const t = 1;'); // and another
+    write(`${src}/features/companions/index.ts`, 'export const t = 1;'); // and another
     write('packages/core/src/c.ts', 'export const c = 1;');
     write('apps/backend/src/h.ts', 'export const h = 1;');
     const before = await sameKey(cfg);
@@ -193,7 +193,7 @@ describe('an apply that already saw the same inputs', () => {
       [`${src}/features/updates/agentreload.service.ts`, 'export const g = 2;'],
       [`${src}/features/updates/utils/reload.ts`, 'export const p = 2;'],
       [`${src}/features/updates/utils/agentreload.ts`, 'export const q = 2;'],
-      [`${src}/features/companions/utils/template.ts`, 'export const t = 2;'],
+      [`${src}/features/companions/index.ts`, 'export const t = 2;'],
     ] as const) {
       write(path, text);
       expect(await sameKey(cfg)).toBe(before);

@@ -1,13 +1,17 @@
 // Ported from cli/tests/test_cli.py: Init, ConfigEdit, RemoveNetwork and HostsFile.
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { Effect } from 'effect';
 import { chmodSync, mkdirSync, readFileSync, readlinkSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { Config } from '#agentctl/src/core/config.ts';
 import { deploy } from '#agentctl/src/features/stacks/index.ts';
 import * as hostsfile from '#agentctl/src/features/network/utils/hostsfile.ts';
-import * as init from '#agentctl/src/features/setup/utils/init.ts';
+import { SetupInitService } from '#agentctl/src/features/setup/init.service.ts';
+import type { EditResult, Group, InitResult } from '#agentctl/src/features/setup/utils/init.ts';
 import * as util from '#agentctl/src/core/util.ts';
-import { Failed, LAUNCHER, Needs, OUT, Plan } from '#agentctl/src/core/util.ts';
+import { LAUNCHER, Needs, OUT, Plan, type Failed } from '#agentctl/src/core/util.ts';
 import { BASE, EXAMPLE, quiet, tempDir } from '#tests/agentctl/support/helpers.ts';
+import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
 
 const IS_ROOT = process.getuid?.() === 0;
 
@@ -16,14 +20,14 @@ afterEach(() => {
   quiet();
 });
 
-async function failure(fn: () => unknown): Promise<Failed> {
-  try {
-    await fn();
-  } catch (error) {
-    if (error instanceof Failed) return error;
-    throw error;
-  }
-  throw new Error('it did not fail');
+// The init service over a util whose commands `run` answers.
+const initWith = (run?: ReturnType<typeof fakeRun>) => {
+  const fake = utilWith(run ? { run } : {});
+  return SetupInitService.make(fake, Config.make(fake));
+};
+
+async function failure<A, E extends Error>(effect: Effect.Effect<A, E>): Promise<E> {
+  return Effect.runPromise(Effect.flip(effect));
 }
 
 describe('Init', () => {
@@ -31,8 +35,9 @@ describe('Init', () => {
   let done: () => void;
   let etc: string;
   let bin: string;
-  let groups: Record<string, init.Group>;
+  let groups: Record<string, Group>;
   let ran: string[][];
+  let init: ReturnType<typeof initWith>;
 
   beforeEach(() => {
     [tmp, done] = tempDir();
@@ -40,20 +45,23 @@ describe('Init', () => {
     bin = `${tmp}/bin`;
     groups = {};
     ran = [];
-    spyOn(util, 'run').mockImplementation((cmd) => {
-      ran.push(cmd);
-      if (cmd[0] === 'groupadd') groups[cmd.at(-1) ?? ''] = { gid: 1234, members: [] };
-      if (cmd[0] === 'usermod') groups[cmd[2] ?? '']?.members.push(cmd[3] ?? '');
-      return [0, ''];
-    });
+    init = initWith(
+      fakeRun((cmd) => {
+        if (cmd[0] === 'groupadd') groups[cmd.at(-1) ?? ''] = { gid: 1234, members: [] };
+        if (cmd[0] === 'usermod') groups[cmd[2] ?? '']?.members.push(cmd[3] ?? '');
+        return [0, ''];
+      }, ran),
+    );
     quiet();
   });
   afterEach(() => {
     done();
   });
 
-  const runInit = (): Promise<init.InitResult> =>
-    init.init(etc, { binDir: bin, user: 'sam', get: (name) => groups[name] ?? null });
+  const runInit = (): Promise<InitResult> =>
+    Effect.runPromise(
+      init.init(etc, { binDir: bin, user: 'sam', get: (name) => Effect.succeed(groups[name] ?? null) }),
+    );
 
   test.skipIf(!IS_ROOT)('the first run links, makes the group and starts the config', async () => {
     const result = await runInit();
@@ -92,7 +100,7 @@ describe('Init', () => {
   test('it refuses to replace a real file on PATH', async () => {
     mkdirSync(bin);
     writeFileSync(`${bin}/agentctl`, 'something else');
-    await failure(runInit);
+    await failure(init.init(etc, { binDir: bin, user: 'sam', get: (name) => Effect.succeed(groups[name] ?? null) }));
   });
 });
 
@@ -114,26 +122,27 @@ describe('ConfigEdit', () => {
   });
 
   // The editor writes `text` into the file it was given.
-  const edit = (text: string): init.EditResult =>
-    init.edit(path, {
+  const edit = (text: string): Effect.Effect<EditResult, Failed | util.TimeoutExpired> =>
+    initWith().edit(path, {
       editor: 'nano',
       isatty: true,
-      runner: (cmd) => {
-        writeFileSync(cmd.at(-1) ?? '', text);
-        return [0, ''];
-      },
+      runner: (cmd) =>
+        Effect.sync((): [number, string] => {
+          writeFileSync(cmd.at(-1) ?? '', text);
+          return [0, ''];
+        }),
     });
 
-  test('a valid edit is checked', () => {
-    expect(edit(good).agents).toBe(2);
+  test('a valid edit is checked', async () => {
+    expect((await Effect.runPromise(edit(good))).agents).toBe(2);
   });
 
   test('an invalid edit fails with the error', async () => {
-    expect((await failure(() => edit(`${good}\n[mystery]\n`))).message).toContain('unknown section [mystery]');
+    expect((await failure(edit(`${good}\n[mystery]\n`))).message).toContain('unknown section [mystery]');
   });
 
   test('it needs a terminal', async () => {
-    expect(await failure(() => init.edit(path, { isatty: false }))).toBeInstanceOf(Needs);
+    expect(await failure(initWith().edit(path, { isatty: false }))).toBeInstanceOf(Needs);
   });
 });
 

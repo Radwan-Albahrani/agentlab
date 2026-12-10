@@ -20,7 +20,7 @@ import { ApplyKeysService } from '#agentctl/src/features/apply/keys.service.ts';
 import { doctorWith } from '#tests/agentctl/support/doctor.ts';
 import { Checks, type Check } from '#agentctl/src/features/stacks/utils/health.ts';
 import * as hostagent from '#agentctl/src/features/host-agent/utils/hostagent.ts';
-import * as template from '#agentctl/src/features/companions/utils/template.ts';
+import { template } from '#agentctl/src/features/companions/index.ts';
 import { Plan, Util } from '#agentctl/src/core/util.ts';
 import { BASE, quiet, REPO as REPO_ROOT, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 

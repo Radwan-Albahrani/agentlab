@@ -14,16 +14,16 @@ import {
 } from 'node:fs';
 import type { AgentCfg, Cluster } from '#agentctl/src/core/config.ts';
 import * as convert from '#agentctl/src/features/storage/utils/convert.ts';
-import { Checks, deploy, queues } from '#agentctl/src/features/stacks/index.ts';
+import { Checks, deploy } from '#agentctl/src/features/stacks/index.ts';
 import * as disks from '#agentctl/src/features/storage/utils/disks.ts';
 import * as lock from '#agentctl/src/core/lock.ts';
 import { IllegalStateError } from '#agentctl/src/core/utils/machine.ts';
-import * as status from '#agentctl/src/features/status/command.ts';
-import * as template from '#agentctl/src/features/companions/utils/template.ts';
+import { template } from '#agentctl/src/features/companions/index.ts';
 import { update } from '#agentctl/src/features/updates/index.ts';
 import * as util from '#agentctl/src/core/util.ts';
 import { Failed, OUT, Plan } from '#agentctl/src/core/util.ts';
 import { doctorWith } from '#tests/agentctl/support/doctor.ts';
+import { statusWith } from '#tests/agentctl/support/status.ts';
 import { hostEvents, problems, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 const GIB = 2 ** 30;
@@ -626,7 +626,7 @@ describe('DiskSizes: lines of a conversion', () => {
     );
   });
 
-  test("status says each disk's filesystem as mounted, and when it became btrfs", () => {
+  test("status says each disk's filesystem as mounted, and when it became btrfs", async () => {
     const tmp = temp();
     writeFileSync(
       `${tmp}/mounts`,
@@ -638,10 +638,12 @@ describe('DiskSizes: lines of a conversion', () => {
     saveProgress(cfg, 'omar-example-com', { state: 'done', at, why: '', data: 0, started: 0 });
     const omar = { owner: 'omar@example.com', storage_unit: '/p/omar' } as AgentCfg;
     const fs = spyOn(disks, 'mountFs').mockReturnValue('btrfs');
-    expect(status.fsOf(cfg, omar)).toBe('btrfs (converted 2026-12-01)');
-    expect(status.fsOf(cfg, { ...omar, owner: 'sara@example.com' })).toBe('btrfs'); // made btrfs
+    const { collect } = statusWith();
+    const fsOf = (a: AgentCfg): Promise<string> => Effect.runPromise(collect.fsOf(cfg, a));
+    expect(await fsOf(omar)).toBe('btrfs (converted 2026-12-01)');
+    expect(await fsOf({ ...omar, owner: 'sara@example.com' })).toBe('btrfs'); // made btrfs
     fs.mockReturnValue('ext4');
-    expect(status.fsOf(cfg, omar)).toBe('ext4');
+    expect(await fsOf(omar)).toBe('ext4');
   });
 
   test("status and doctor print each disk's conversion", async () => {
@@ -661,12 +663,14 @@ describe('DiskSizes: lines of a conversion', () => {
     const checks = new Checks();
     spyOn(util, 'isMount').mockReturnValue(true);
     await Effect.runPromise(doctorWith({ util: { isMount: () => Effect.succeed(true) } }).storage.storage(cfg, checks));
-    spyOn(util, 'isRoot').mockReturnValue(true);
-    spyOn(status, 'collect').mockReturnValue({ core: {}, agents: [], companions: [] });
     spyOn(update, 'last').mockReturnValue({});
     spyOn(template, 'summary').mockReturnValue([]);
-    spyOn(queues, 'hostJobs').mockResolvedValue([]);
-    const shown = await status.show({ ...cfg, name: 'lab', domain: 'x', hub_domain: 'y' });
+    const { command } = statusWith({
+      util: { isRoot: Effect.succeed(true) },
+      collect: { collect: () => Effect.succeed({ core: {}, agents: [], companions: [] }) },
+      queues: { hostJobs: () => Effect.succeed([]) },
+    });
+    const shown = await Effect.runPromise(command.show({ ...cfg, name: 'lab', domain: 'x', hub_domain: 'y' }));
     const converts = Object.fromEntries(
       checks.items.filter((c) => c.id.startsWith('convert')).map((c) => [c.id, c.severity]),
     );

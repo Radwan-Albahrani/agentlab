@@ -1,20 +1,20 @@
 // What the TypeScript port adds to status and doctor: the dependency upgrades' line and held packages, the host
 // queue's failed jobs, and the Python Docket's leftovers in agents' homes.
-import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import { Effect } from 'effect';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import type { JobView } from '@agentlab/core';
 import { CHECKS, pinned } from '@agentlab/platform/releases/held';
 import { type Budget, type Disk, diskOf, summarize } from '@agentlab/core/storage';
 import type { Cluster } from '#agentctl/src/core/config.ts';
-import * as convert from '#agentctl/src/features/storage/utils/convert.ts';
 import * as deps from '#agentctl/src/features/deps/utils/deps.ts';
 import * as disks from '#agentctl/src/features/storage/utils/disks.ts';
-import { type Check, Checks, queues } from '#agentctl/src/features/stacks/index.ts';
-import * as status from '#agentctl/src/features/status/command.ts';
+import { type Check, Checks } from '#agentctl/src/features/stacks/index.ts';
+import { budgetLine, headline } from '#agentctl/src/features/status/utils/status.ts';
 import * as util from '#agentctl/src/core/util.ts';
 import { OUT } from '#agentctl/src/core/util.ts';
 import { doctorWith } from '#tests/agentctl/support/doctor.ts';
+import { statusWith } from '#tests/agentctl/support/status.ts';
 import { byId, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 
 const DAY = 86_400_000;
@@ -62,10 +62,10 @@ function job(title: string, state: JobView['state'], failedReason: string | null
 
 describe('Headline', () => {
   test('a published hub on the short tailnet name, the full one beside it; HTTPS stays on its own name', () => {
-    expect(status.headline(cfg)).toBe('test  https://agents.example.com  hub https://agents-hub.example.com');
+    expect(headline(cfg)).toBe('test  https://agents.example.com  hub https://agents-hub.example.com');
     const one = { ...cfg, domain: 'box.tail1234.ts.net', short_host: 'box', hub: { ...cfg.hub, publish: 7190 } };
-    expect(status.headline(one)).toBe('test  hub http://box:7190  (full name http://box.tail1234.ts.net:7190)');
-    expect(status.headline({ ...one, short_host: '' })).toBe('test  hub http://box.tail1234.ts.net:7190');
+    expect(headline(one)).toBe('test  hub http://box:7190  (full name http://box.tail1234.ts.net:7190)');
+    expect(headline({ ...one, short_host: '' })).toBe('test  hub http://box.tail1234.ts.net:7190');
   });
 });
 
@@ -144,14 +144,14 @@ describe('HostQueue', () => {
 });
 
 describe('OldDocket', () => {
-  test("the Python Docket's files are listed per agent, and only where they are", () => {
+  test("the Python Docket's files are listed per agent, and only where they are", async () => {
     const sara = `${tmp}/agents/sara/home`;
     mkdirSync(`${sara}/.local/state/agent/docket`, { recursive: true });
     mkdirSync(`${sara}/.config/agent`, { recursive: true });
     writeFileSync(`${sara}/.config/agent/linear-key`, 'lin_api_x');
     writeFileSync(`${sara}/.config/agent/bridge-key`, 'kept'); // not Docket's
     mkdirSync(`${tmp}/agents/omar/home`, { recursive: true });
-    expect(status.oldDocket(cfg)).toEqual([
+    expect(await Effect.runPromise(statusWith().collect.oldDocket(cfg))).toEqual([
       { agent: 'sara', paths: [`${sara}/.local/state/agent/docket`, `${sara}/.config/agent/linear-key`] },
     ]);
   });
@@ -160,11 +160,13 @@ describe('OldDocket', () => {
     mkdirSync(`${tmp}/agents/sara/home/.config/agent`, { recursive: true });
     writeFileSync(`${tmp}/agents/sara/home/.config/agent/docket.json`, '{}');
     writeDeps({ at: NOW, upgraded: [] }, undefined);
-    spyOn(util, 'isRoot').mockReturnValue(true);
-    spyOn(status, 'collect').mockReturnValue({ core: {}, agents: [], companions: [] });
-    spyOn(convert, 'lines').mockReturnValue(new Map());
-    spyOn(queues, 'hostJobs').mockResolvedValue([job('Back up the databases', 'failed', 'disk full')]);
-    const s = await status.show(cfg);
+    const { command } = statusWith({
+      util: { isRoot: Effect.succeed(true) },
+      collect: { collect: () => Effect.succeed({ core: {}, agents: [], companions: [] }) },
+      outside: { conversions: { lines: () => new Map() } },
+      queues: { hostJobs: () => Effect.succeed([job('Back up the databases', 'failed', 'disk full')]) },
+    });
+    const s = await Effect.runPromise(command.show(cfg));
     expect(s.dependencies?.line).toBe('up to date (tested on this machine)');
     expect(s.jobs?.map((j) => j.title)).toEqual(['Back up the databases']);
     expect(s.old_docket).toEqual([{ agent: 'sara', paths: [`${tmp}/agents/sara/home/.config/agent/docket.json`] }]);
@@ -234,10 +236,10 @@ describe('Budget', () => {
     writeFileSync(`${tmp}/hub/watch/usage.json`, JSON.stringify({ budget: measured(95) }));
     const b = disks.budget(cfg);
     expect(b?.level).toBe('block');
-    expect(status.budgetLine(b as Budget, NOW / 1000 + 240)).toBe(
+    expect(budgetLine(b as Budget, NOW / 1000 + 240)).toBe(
       '95 GB of 100 GB (95%, new builds and heavy jobs paused), measured 4 min ago; past their share: agents',
     );
-    expect(status.budgetLine(measured(10, 9, diskOf(120 * GB, 20 * GB)), NOW / 1000)).toBe(
+    expect(budgetLine(measured(10, 9, diskOf(120 * GB, 20 * GB)), NOW / 1000)).toBe(
       '19 GB of 100 GB (19%); WSL disk 20 GB free of 120 GB, nearly full, measured 0 min ago; past their share: ' +
         'build cache',
     );
