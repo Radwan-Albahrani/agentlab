@@ -1,8 +1,8 @@
 // The Manage page's routes and the stacks' Deploy: add, resize or remove an agent, resize the disks, set the short
 // address, deploy a stack.
 import { Context, Effect, Layer } from 'effect';
-import { route, type Route } from '@/entry/hub/routes.ts';
-import { answered } from '@/core/answer.ts';
+import { Answer } from '@/core/answer.ts';
+import { route, type Route } from '@/features/display/index.ts';
 import { DeploysService } from './service.ts';
 import { manage } from './utils/page.ts';
 
@@ -11,25 +11,26 @@ export class DeploysController extends Context.Service<DeploysController, { read
   {
     make: Effect.gen(function* make() {
       const deploys = yield* DeploysService;
+      const answer = yield* Answer;
       return {
         routes: [
           route('GET', '/api/manage', 'page.manage', (v) => manage(v)),
           route('POST', '/api/manage/(add|resize|remove)', 'page.manage', (v, m, b) =>
-            answered('hub.deploys.agent', deploys.agent(v.hub, v.ctx, m[0] ?? '', b)),
+            answer.answered('hub.deploys.agent', deploys.agent(v.services, v.ctx, m[0] ?? '', b)),
           ),
           route('POST', '/api/manage/disks', 'page.manage', (v, _m, b) =>
-            answered('hub.deploys.disks', deploys.disks(v.hub, v.ctx, b)),
+            answer.answered('hub.deploys.disks', deploys.disks(v.services, v.ctx, b)),
           ),
           route('POST', '/api/manage/address', 'page.manage', (v, _m, b) =>
-            answered('hub.deploys.address', deploys.address(v.hub, v.ctx, b)),
+            answer.answered('hub.deploys.address', deploys.address(v.services, v.ctx, b)),
           ),
           route('POST', '/api/config/deploy', 'page.config', (v, _m, b) =>
-            answered('hub.deploys.stack', deploys.stack(v.hub, v.ctx, b)),
+            answer.answered('hub.deploys.stack', deploys.stack(v.services, v.ctx, b)),
           ),
         ],
       };
     }),
   },
 ) {
-  static readonly layer = Layer.effect(this, this.make);
+  static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(Answer.layer));
 }

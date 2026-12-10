@@ -2,19 +2,18 @@
 import type { ChatApp } from '@agentlab/core/chat-apps';
 import { companions, displayName } from '@agentlab/platform/cluster';
 import { APPS, apps } from '@/features/agents/index.ts';
-import { mineCompanion, type Ctx } from '@/features/display/index.ts';
-import { HOLD_MS } from '@/features/jobs/index.ts';
-import type { Hub } from '@/entry/hub/hub.ts';
+import { mineCompanion, type Ctx, type ViewServices } from '@/features/display/index.ts';
 import { answered, Refusal } from '@/core/answer.ts';
 import { whatsappPerson } from '@/features/channels/index.ts';
-import { checked, DMS, type HubAsk } from '@/features/companions/index.ts';
+import type { HubAsk } from '@/features/companions/asks.client.ts';
 import { text } from '@/core/utils/shapes.ts';
+import { checked, DMS } from './view.ts';
 
 type Json = Record<string, unknown>;
 
 const str = text;
 
-async function restartCompanion(h: Hub, name: string): Promise<boolean> {
+async function restartCompanion(h: ViewServices, name: string): Promise<boolean> {
   const snapshot = await h.host.snapshot();
   const c = snapshot.containers.items.find(
     (r) => r.stack === `agentlab-companion-${name}` || r.name === `companion-${name}`,
@@ -25,7 +24,7 @@ async function restartCompanion(h: Hub, name: string): Promise<boolean> {
 }
 
 // What the owner asks of their companion (or, for a restart, an admin of anyone's).
-export async function companion(h: Hub, ctx: Ctx, name: string, what: string, b: Json): Promise<string> {
+export async function companion(h: ViewServices, ctx: Ctx, name: string, what: string, b: Json): Promise<string> {
   const c = ctx.cluster;
   if (!companions(c).has(name)) throw new Refusal('Unknown companion.');
   const nice = displayName(c, name);
@@ -173,7 +172,7 @@ export async function companion(h: Hub, ctx: Ctx, name: string, what: string, b:
 
 // The owner's yes or no on a decision still waiting: the companion runs it like its card's button. A yes waits
 // HOLD_MS in the hub's queue first, so it can be undone; the latest answer replaces one still held.
-async function decide(h: Hub, name: string, nice: string, what: string, b: Json): Promise<string> {
+async function decide(h: ViewServices, name: string, nice: string, what: string, b: Json): Promise<string> {
   const id = str(b['id']);
   if (what === 'undo') {
     if (!(await h.background.unhold(name, id))) throw new Refusal('Too late to undo: it has gone to the companion.');
@@ -198,20 +197,10 @@ async function decide(h: Hub, name: string, nice: string, what: string, b: Json)
   if (row?.state !== 'waiting')
     throw new Refusal('That is not waiting any more: it was decided, replaced or withdrawn.');
   if (b['approve'] === true) {
-    await h.background.hold(name, id);
-    return `${row.yes}: ${nice} acts in ${(HOLD_MS / 1000).toFixed(0)} s.`;
+    const heldMs = await h.background.hold(name, id);
+    return `${row.yes}: ${nice} acts in ${(heldMs / 1000).toFixed(0)} s.`;
   }
   await h.background.unhold(name, id);
   await h.background.ask(name, { type: 'decide', decision: id, approve: false });
   return `${row.no}: ${nice} is on it.`;
-}
-
-// The Cleanup page's: a cleanup now, or a dry one that only says what it would do.
-export async function cleanup(h: Hub, what: string): Promise<string> {
-  if (what === 'preview') {
-    await h.host.call(() => h.host.api.cleanupPreview({}));
-    return 'Looking; the preview shows here in a minute or two.';
-  }
-  await h.host.call(() => h.host.api.runNow({ name: 'janitor' }));
-  return 'Cleanup started.';
 }

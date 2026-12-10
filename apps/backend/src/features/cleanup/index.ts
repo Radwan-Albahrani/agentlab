@@ -5,6 +5,7 @@ import { Layer } from 'effect';
 import { CleanupCachesService } from './caches.service.ts';
 import { CleanupDedupeService } from './dedupe.service.ts';
 import { CleanupHostagentService } from './hostagent.service.ts';
+import { CleanupHubController } from './hub.controller.ts';
 import { CleanupLeftoversService } from './leftovers.service.ts';
 import { CleanupLogService } from './log.service.ts';
 import { CleanupProcsService } from './procs.service.ts';
@@ -39,3 +40,7 @@ export { CleanupService, type CleanupDone } from './service.ts';
 export { CleanupOrphansService } from './orphans.service.ts';
 export { cleanup } from './hub.page.ts';
 export { CHECK_EVERY_MS, JANITOR_EVERY_MS } from './utils/agent-jobs.ts';
+export { CleanupHubController } from './hub.controller.ts';
+
+// The hub's side: the Cleanup page's routes.
+export const CleanupHubLayer = CleanupHubController.layer;

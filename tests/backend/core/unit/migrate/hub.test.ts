@@ -7,12 +7,11 @@ import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, statSync, write
 import { createPublicKey } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { b64 } from '#backend/src/features/push/index.ts';
-import { makeHub, type Hub } from '#backend/src/entry/hub/hub.ts';
-import { KEPT_FOLDER } from '#backend/src/core/migrate/hub-files.ts';
+import { KEPT_FOLDER } from '#backend/src/features/overview/index.ts';
 import { Effect } from 'effect';
-import { CONFIG_STEP, migrate as migrating, migrationsFile } from '#backend/src/core/migrate/hub.ts';
+import { CONFIG_STEP, migrate as migrating, migrationsFile } from '#backend/src/features/routing-rules/index.ts';
 import { rowsOf } from '#tests/backend/support/hub/companion-db.ts';
-import { testHub, type TestHub } from '#tests/backend/support/hub/harness.ts';
+import { startHub, testHub, type TestHub, type TestServices } from '#tests/backend/support/hub/harness.ts';
 import { REPO } from '#tests/support/repo.ts';
 
 const PYTHON = join(REPO, 'tests', 'backend', 'support', 'hub', 'fixtures', 'python');
@@ -20,7 +19,7 @@ const PERSON = 'admin@example.com';
 const migrate = (env: Parameters<typeof migrating>[0]) => Effect.runSync(migrating(env));
 
 let t: TestHub;
-let started: Hub[];
+let started: TestServices[];
 let warned: string[];
 beforeEach(() => {
   t = testHub();
@@ -54,11 +53,11 @@ function pythonFiles(): void {
 }
 
 // The hub's start: it opens hub.db and imports what the old files hold.
-function start(): Hub {
+function start(): TestServices {
   const said = (...parts: unknown[]): void => {
     warned.push(parts.map(String).join(' '));
   };
-  const hub = makeHub(t.env, {
+  const hub = startHub(t.env, {
     background: t.background,
     fetch: t.up.fetch,
     log: { info: () => {}, warn: said, error: said },

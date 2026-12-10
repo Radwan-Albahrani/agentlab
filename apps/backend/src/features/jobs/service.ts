@@ -2,7 +2,7 @@
 // (the controller names each call as a wide event). The host's schedules are applier.service.ts's side.
 import type { HubJob, JobsPage } from '@agentlab/core/hub-system';
 import { Context, Effect, Layer } from 'effect';
-import type { View } from '@/features/agents/index.ts';
+import type { View } from '@/features/display/index.ts';
 import { refusing, type Refusal } from '@/core/answer.ts';
 import { hostAgain, hostLog, hostRunNow, hostSchedules } from './utils/host-jobs.ts';
 import { jobAct, jobBulk, jobDetail, jobsPage, queueAct, scheduleAct } from './utils/screens.ts';

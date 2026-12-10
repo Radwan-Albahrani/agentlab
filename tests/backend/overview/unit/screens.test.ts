@@ -18,7 +18,7 @@ import { manage } from '#backend/src/features/deploys/utils/page.ts';
 import { config, configs, services } from '#backend/src/features/stacks/utils/screens.ts';
 import { biggest, reconcile, storage } from '#backend/src/features/storage/utils/screens.ts';
 import { cleanup } from '#backend/src/features/cleanup/index.ts';
-import { buildId } from '#backend/src/entry/hub/hub.ts';
+import { buildId } from '#backend/src/core/http.ts';
 import { GB } from '#tests/backend/support/hub/fixtures.ts';
 import {
   get,
@@ -104,8 +104,9 @@ describe('home', () => {
     expect(buildId(dir)).toBe('b1c2');
     writeFileSync(join(dir, 'index.html'), '<head></head>'); // an older build without the tag: its hash
     expect(buildId(dir)).toMatch(/^[0-9a-f]{12}$/);
-    t.hub.build = 'b1c2';
-    expect((await get(t, '/api/nav', ADMIN)).headers['x-hub-build']).toBe('b1c2');
+    writeFileSync(join(dir, 'index.html'), '<head><meta name="hub-build" content="b1c2" /></head>');
+    const built = testHub({ HUB_STATIC: dir });
+    expect((await get(built, '/api/nav', ADMIN)).headers['x-hub-build']).toBe('b1c2');
   });
 
   test("a snoozed inbox row is the person's own and comes back", async () => {

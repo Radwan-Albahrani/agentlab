@@ -9,7 +9,6 @@ import { shortHost } from '#backend/src/features/deploys/utils/actions.ts';
 import { accountsUrl, agent, agents } from '#backend/src/features/agents/index.ts';
 import { nav, overview } from '#backend/src/features/overview/index.ts';
 import { manage } from '#backend/src/features/deploys/utils/page.ts';
-import { buildServer } from '#backend/src/entry/hub/server.ts';
 import {
   editCluster,
   GATE_KEY,
@@ -105,7 +104,7 @@ describe('access', () => {
   test("a published port's one owner needs no headers, and takes none", async () => {
     const hub = testHub({ HUB_PUBLISHED_OWNER: 'Sara@example.com' });
     useMode(hub, 'cloudflare-access');
-    const one = { ...hub, app: buildServer(hub.hub, { published: true }) };
+    const one = { ...hub, app: hub.hub.hub.server({ published: true }) };
     const answer = await get(one, '/api/nav');
     // they run the setup (an admin's view), and their own agents are the ones they own
     const listed = (answer.json as { agents: { name: string; mine: boolean }[] }).agents;

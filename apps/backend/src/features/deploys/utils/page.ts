@@ -3,8 +3,8 @@
 import { hubUrls, isHostAgent, owners, type ClusterJson } from '@agentlab/platform/cluster';
 import type { JobView } from '@agentlab/core/jobs';
 import { emailKey } from '@agentlab/core/person-rules';
-import { anyPublished, fixedOwner, type View } from '@/features/agents/index.ts';
-import type { Ctx } from '@/features/display/index.ts';
+import { anyPublished, fixedOwner } from '@/features/agents/index.ts';
+import type { Ctx, View } from '@/features/display/index.ts';
 import { peopleDisks } from '@/core/utils/disks.ts';
 import { watcherAlive } from '@/core/host-client.ts';
 import { AGENT_STACK, healthy } from '@/core/utils/stacks.ts';
@@ -31,7 +31,7 @@ function manageJob(j: JobView): Json {
 // The admin's agent management: every agent with its limits and disk, disk sizing, and the host's jobs.
 export async function manage(v: View): Promise<Json> {
   const c = v.ctx.cluster;
-  const snapshot = await v.hub.host.snapshot();
+  const snapshot = await v.services.host.snapshot();
   const u = snapshot.usage;
   const perPerson = c.storage.mode === 'per-person';
   const items = snapshot.containers.items;

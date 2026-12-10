@@ -7,45 +7,47 @@ import { PAIR_PATH } from '@agentlab/core/local-rules';
 import { PairRequest, ReportRequest } from '@agentlab/core/local';
 import { Context, Effect, Layer } from 'effect';
 import type { FastifyInstance } from 'fastify';
-import { OWN, route, type Route } from '@/entry/hub/routes.ts';
-import { Answer, answered, Refusal } from '@/core/answer.ts';
+import { Answer, Refusal } from '@/core/answer.ts';
+import { Http } from '@/core/http.ts';
+import { OWN, route, type Route } from '@/features/display/index.ts';
 import { ComputersService } from './service.ts';
 import { bodyOf, callOf, refuse, relayAddress, turnedDown } from './utils/relay.ts';
 
 const AGENT = '([\\w-]+)';
 
-export const COMPUTERS_ROUTES: readonly Route[] = [
-  route('GET', `/api/agents/${AGENT}/computer`, OWN(), (v, m) =>
-    answered('hub.computers.page', v.hub.computers.page(m[0] ?? '', relayAddress(v.ctx.cluster.hooks_domain))),
-  ),
-  route('POST', `/api/agents/${AGENT}/computer/pair`, OWN(), (v, m) => {
-    const relay = relayAddress(v.ctx.cluster.hooks_domain);
-    if (!relay) throw new Refusal('This hub has no public address for computers yet.');
-    return answered(
-      'hub.computers.pair',
-      v.hub.computers.startPairing(m[0] ?? '').pipe(Effect.andThen(v.hub.computers.page(m[0] ?? '', relay))),
-    );
-  }),
-  route('POST', `/api/agents/${AGENT}/computer/forget`, OWN(), (v, m) =>
-    answered('hub.computers.forget', v.hub.computers.forget(m[0] ?? '').pipe(Effect.as('Computer forgotten'))),
-  ),
-];
-
-// The relay: no sign-in, a computer's own credentials, and every failure answers alike.
+// The sheet's routes (the hub's own, for the agent's owner), and the relay: no sign-in, a computer's own credentials,
+// and every failure answers alike.
 export class ComputersController extends Context.Service<
   ComputersController,
-  { readonly relay: (app: FastifyInstance) => void }
+  { readonly routes: readonly Route[]; readonly relay: (app: FastifyInstance) => void }
 >()('agentlab/computers/ComputersController', {
   make: Effect.gen(function* make() {
     const computers = yield* ComputersService;
     const answer = yield* Answer;
+    const http = yield* Http;
     const settled: Answer['Service']['settled'] = (action, work) => answer.settled(action, work);
     return {
+      routes: [
+        route('GET', `/api/agents/${AGENT}/computer`, OWN(), (v, m) =>
+          answer.answered('hub.computers.page', computers.page(m[0] ?? '', relayAddress(v.ctx.cluster.hooks_domain))),
+        ),
+        route('POST', `/api/agents/${AGENT}/computer/pair`, OWN(), (v, m) => {
+          const relay = relayAddress(v.ctx.cluster.hooks_domain);
+          if (!relay) throw new Refusal('This hub has no public address for computers yet.');
+          return answer.answered(
+            'hub.computers.pair',
+            computers.startPairing(m[0] ?? '').pipe(Effect.andThen(computers.page(m[0] ?? '', relay))),
+          );
+        }),
+        route('POST', `/api/agents/${AGENT}/computer/forget`, OWN(), (_v, m) =>
+          answer.answered('hub.computers.forget', computers.forget(m[0] ?? '').pipe(Effect.as('Computer forgotten'))),
+        ),
+      ],
       relay: (app) => {
         app.post(PAIR_PATH, (req, reply) => {
           const parsed = PairRequest.safeParse(bodyOf(req));
           if (!parsed.success) return refuse(reply, 400, 'That is not a pairing request.');
-          return Effect.runPromise(
+          return http.run(
             Effect.map(settled('hub.computers.redeem', computers.redeem(parsed.data)), (out) =>
               out.ok ? reply.header('Cache-Control', 'no-store').send(out.value) : turnedDown(reply, out.e),
             ),
@@ -57,7 +59,7 @@ export class ComputersController extends Context.Service<
           const parsed = ReportRequest.safeParse(bodyOf(req));
           if (!parsed.success) return refuse(reply, 400, 'That is not a report.');
           const work = computers.report(id, req.headers.authorization ?? '', parsed.data);
-          return Effect.runPromise(
+          return http.run(
             Effect.map(settled('hub.computers.report', work), (out) =>
               out.ok ? reply.header('Cache-Control', 'no-store').send({ ok: true }) : turnedDown(reply, out.e),
             ),
@@ -69,7 +71,7 @@ export class ComputersController extends Context.Service<
           const work = computers
             .reach(id, req.headers.authorization ?? '')
             .pipe(Effect.flatMap((computer) => computers.forget(computer.agent)));
-          return Effect.runPromise(
+          return http.run(
             Effect.map(settled('hub.computers.forget', work), (out) =>
               out.ok ? reply.header('Cache-Control', 'no-store').send({ ok: true }) : turnedDown(reply, out.e),
             ),
@@ -84,7 +86,7 @@ export class ComputersController extends Context.Service<
           const work = computers
             .reach(id, req.headers.authorization ?? '')
             .pipe(Effect.flatMap((computer) => computers.forward(computer, callOf(req))));
-          return Effect.runPromise(
+          return http.run(
             Effect.map(settled('hub.computers.relay', work), (out) => {
               if (!out.ok) return turnedDown(reply, out.e);
               reply.code(out.value.status).header('Cache-Control', 'no-store');
@@ -97,5 +99,5 @@ export class ComputersController extends Context.Service<
     };
   }),
 }) {
-  static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(Answer.layer));
+  static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(Layer.mergeAll(Answer.layer, Http.layer)));
 }

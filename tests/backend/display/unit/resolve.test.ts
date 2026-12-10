@@ -3,8 +3,16 @@
 import { describe, expect, test } from 'bun:test';
 import { viewerOf } from '@agentlab/platform/auth';
 import { exampleCluster } from '@agentlab/platform/cluster/testing';
-import { resolveRoute, shown, type Ctx } from '#backend/src/features/display/index.ts';
-import { Forbidden, NotFound, OWN, route, type Route } from '#backend/src/entry/hub/routes.ts';
+import {
+  HubForbidden,
+  HubNotFound,
+  OWN,
+  resolveRoute,
+  route,
+  shown,
+  type Ctx,
+  type Route,
+} from '#backend/src/features/display/index.ts';
 
 const cluster = exampleCluster();
 const [first] = cluster.agents;
@@ -33,14 +41,16 @@ describe('resolveRoute', () => {
   });
 
   test("another person's agent is forbidden, an agent that does not exist is not found", () => {
-    expect(() => resolveRoute(table, ctx(owner), 'GET', `/api/agents/${theirs}/files`)).toThrow(Forbidden);
-    expect(() => resolveRoute(table, ctx(owner), 'GET', '/api/agents/nobody/files')).toThrow(NotFound);
-    expect(() => resolveRoute(table, ctx(owner), 'POST', `/api/agents/${mine}/files`)).toThrow(NotFound);
+    expect(() => resolveRoute(table, ctx(owner), 'GET', `/api/agents/${theirs}/files`)).toThrow(HubForbidden);
+    expect(() => resolveRoute(table, ctx(owner), 'GET', '/api/agents/nobody/files')).toThrow(HubNotFound);
+    expect(() => resolveRoute(table, ctx(owner), 'POST', `/api/agents/${mine}/files`)).toThrow(HubNotFound);
   });
 
   test('what the page hides is not found, and what only admins see is forbidden to the rest', () => {
-    expect(() => resolveRoute(table, ctx(admin, { 'page.secrets': 'hide' }), 'GET', '/api/secrets')).toThrow(NotFound);
-    expect(() => resolveRoute(table, ctx(owner), 'GET', '/api/secrets')).toThrow(Forbidden);
+    expect(() => resolveRoute(table, ctx(admin, { 'page.secrets': 'hide' }), 'GET', '/api/secrets')).toThrow(
+      HubNotFound,
+    );
+    expect(() => resolveRoute(table, ctx(owner), 'GET', '/api/secrets')).toThrow(HubForbidden);
     expect(resolveRoute(table, ctx(admin), 'GET', '/api/secrets')[1]).toEqual([]);
   });
 

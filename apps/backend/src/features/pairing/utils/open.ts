@@ -3,8 +3,8 @@ import type { Input } from '@agentlab/core';
 import type { accounts } from '@agentlab/core/accounts';
 import { urlQuote } from '@agentlab/platform/utils/quote';
 import { agents, isHostAgent } from '@agentlab/platform/cluster';
-import { link, type View } from '@/features/agents/index.ts';
-import { mine } from '@/features/display/index.ts';
+import { link } from '@/features/agents/index.ts';
+import { mine, type View } from '@/features/display/index.ts';
 
 const PATH = /^\/(?![/\\])[\w\-.~%/!$&'()*+,;=:@?]*$/; // a path on T3, never another host
 
@@ -34,7 +34,7 @@ export async function openT3(v: View, agentId: string, to: string, browser: Brow
       location: `https://${c.domain}/_agentlab/t3/${urlQuote(agentId, '')}?next=${urlQuote(path, '')}`,
       cookies: [],
     };
-  return { location: plain, cookies: await v.hub.agents.t3Session(agentId, browser) };
+  return { location: plain, cookies: await v.services.agents.t3Session(agentId, browser) };
 }
 
 // The viewer's own agents with the T3 apps paired to them: where the web app may open a chat in an app first.
@@ -44,9 +44,9 @@ export async function t3Apps(
   const ids = [...agents(v.ctx.cluster).keys()].filter((id) => mine(v.ctx, id));
   const rows = await Promise.all(
     ids.map(async (agent) => {
-      const environment = (await v.hub.t3.fresh(agent))?.environment ?? '';
+      const environment = (await v.services.t3.fresh(agent))?.environment ?? '';
       const devices = environment
-        ? await v.hub.agents.get(agent, 'devices', {}).then(
+        ? await v.services.agents.get(agent, 'devices', {}).then(
             (out) => out.devices,
             () => [],
           )

@@ -1,8 +1,7 @@
 // The hub's side: the changes an admin asks of the machine, each a job on the host's queue (agentctl in its own unit
 // with a memory cap, run by applier.service.ts's side). The controller names each one as a wide event.
 import { Context, Effect, Layer } from 'effect';
-import type { Ctx } from '@/features/display/index.ts';
-import type { Hub } from '@/entry/hub/hub.ts';
+import type { Ctx, ViewServices } from '@/features/display/index.ts';
 import { refusing, type Refusal } from '@/core/answer.ts';
 import { configDeploy, diskSizes, manage, shortHost } from './utils/actions.ts';
 
@@ -12,10 +11,10 @@ type Json = Record<string, unknown>;
 export class DeploysService extends Context.Service<
   DeploysService,
   {
-    readonly agent: (hub: Hub, ctx: Ctx, what: string, body: Json) => Said; // add, resize or remove an agent
-    readonly disks: (hub: Hub, ctx: Ctx, body: Json) => Said;
-    readonly address: (hub: Hub, ctx: Ctx, body: Json) => Said;
-    readonly stack: (hub: Hub, ctx: Ctx, body: Json) => Said; // deploy a stack
+    readonly agent: (hub: ViewServices, ctx: Ctx, what: string, body: Json) => Said; // add, resize or remove an agent
+    readonly disks: (hub: ViewServices, ctx: Ctx, body: Json) => Said;
+    readonly address: (hub: ViewServices, ctx: Ctx, body: Json) => Said;
+    readonly stack: (hub: ViewServices, ctx: Ctx, body: Json) => Said; // deploy a stack
   }
 >()('agentlab/deploys/DeploysService', {
   make: Effect.sync(() => ({

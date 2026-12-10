@@ -8,13 +8,13 @@ import type { FastifyInstance } from 'fastify';
 import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Ctx } from '#backend/src/features/display/index.ts';
-import { readEnv, type Env } from '#backend/src/entry/hub/env.ts';
-import { makeHub, type Hub } from '#backend/src/entry/hub/hub.ts';
-import type { Background, Whose } from '#backend/src/features/jobs/index.ts';
-import type { Ping, WebPushData } from '#backend/src/features/push/index.ts';
-import type { View } from '#backend/src/features/agents/index.ts';
-import { buildInternal, buildServer } from '#backend/src/entry/hub/server.ts';
+import { Effect, Exit, Scope, type Layer } from 'effect';
+import type { Ctx, View, ViewServices } from '#backend/src/features/display/index.ts';
+import { readEnv, type Env } from '#backend/src/core/hub-env.ts';
+import { assemble, type Hub, type Parts } from '#backend/src/entry/hub.ts';
+import type { DocketApi } from '#backend/src/features/inbox/index.ts';
+import { HOLD_MS, type Background, type Whose } from '#backend/src/features/jobs/index.ts';
+import type { Ping, PushSentService, PushService, WebPushData } from '#backend/src/features/push/index.ts';
 import type { HubAsk } from '#backend/src/features/companions/asks.client.ts';
 import { AGENT_URL, DOCKET_URL, Upstream } from './fake.ts';
 import { makeFixtures } from './fixtures.ts';
@@ -56,9 +56,9 @@ export class MemoryBackground implements Background {
     return Promise.resolve(!this.unreachable);
   }
 
-  hold(companion: string, decision: string): Promise<void> {
+  hold(companion: string, decision: string): Promise<number> {
     this.held.set(`${companion}|${decision}`, companion);
-    return Promise.resolve();
+    return Promise.resolve(HOLD_MS);
   }
 
   unhold(companion: string, decision: string): Promise<boolean> {
@@ -83,10 +83,35 @@ export class MemoryBackground implements Background {
   }
 }
 
+// The hub's services as the tests call them, with what a test closes and reads besides.
+export type TestServices = ViewServices & {
+  readonly hub: Hub;
+  readonly docket: DocketApi;
+  readonly publishedDocket: DocketApi | null;
+  readonly pushLayer: Layer.Layer<PushService | PushSentService>;
+  close(): void; // hub.db
+};
+
+// A hub made in its own scope, which `close` ends.
+export function startHub(env: Env, parts: Parts): TestServices {
+  const scope = Effect.runSync(Scope.make());
+  const hub = Effect.runSync(Scope.provide(assemble(env, parts), scope));
+  return {
+    ...hub.services,
+    hub,
+    docket: hub.docket.main,
+    publishedDocket: hub.docket.published,
+    pushLayer: hub.pushed,
+    close: () => {
+      Effect.runSync(Scope.close(scope, Exit.void));
+    },
+  };
+}
+
 export interface TestHub {
   root: string;
   env: Env;
-  hub: Hub;
+  hub: TestServices;
   up: Upstream;
   background: MemoryBackground;
   logged: string[]; // the hub's error lines
@@ -131,8 +156,8 @@ export function testHub(more: Record<string, string> = {}): TestHub {
       logged.push(parts.map(String).join(' '));
     },
   };
-  const hub = makeHub(env, { background, fetch: up.fetch, log: silent });
-  const made = { root, env, hub, up, background, logged, app: buildServer(hub), internal: buildInternal(hub) };
+  const hub = startHub(env, { background, fetch: up.fetch, log: silent });
+  const made = { root, env, hub, up, background, logged, app: hub.hub.server(), internal: hub.hub.internal() };
   open.push(made);
   while (open.length > OPEN_HUBS) retire(open.shift());
   return made;
@@ -164,7 +189,7 @@ export function viewAs(t: TestHub, email = ''): View {
   const cluster = t.hub.cluster();
   const viewer: Viewer = email ? viewerOf(cluster, email) : LOCAL;
   const ctx: Ctx = { cluster, viewer, host: '', display: t.hub.display.load() };
-  return { hub: t.hub, ctx, identity: email ? proved(email) : {}, docket: t.hub.docket };
+  return { services: t.hub, ctx, identity: email ? proved(email) : {}, docket: t.hub.docket };
 }
 
 export interface Answer {

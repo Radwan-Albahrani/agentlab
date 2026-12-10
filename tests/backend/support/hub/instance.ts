@@ -4,12 +4,10 @@
 import { logger } from '@agentlab/platform/log';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { makeHub } from '#backend/src/entry/hub/hub.ts';
-import { buildServer } from '#backend/src/entry/hub/server.ts';
 import { REPO } from '#tests/support/repo.ts';
 import { Upstream } from './fake.ts';
 import { makeFixtures } from './fixtures.ts';
-import { GATE_KEY_TEXT, MemoryBackground, testEnv } from './harness.ts';
+import { GATE_KEY_TEXT, MemoryBackground, startHub, testEnv } from './harness.ts';
 
 const root = process.argv[2];
 if (!root) throw new Error('usage: bun tests/backend/support/hub/instance.ts <folder>');
@@ -39,6 +37,6 @@ const fetcher = ((input: string | URL | Request, init?: RequestInit) => {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
   return docket && url.startsWith(docket) ? fetch(input, init) : up.fetch(input, init);
 }) as typeof fetch;
-const hub = makeHub(env, { background: new MemoryBackground(), fetch: fetcher, log: logger('hub') });
-await buildServer(hub).listen({ host: '127.0.0.1', port: env.port });
+const hub = startHub(env, { background: new MemoryBackground(), fetch: fetcher, log: logger('hub') });
+await hub.hub.server().listen({ host: '127.0.0.1', port: env.port });
 console.log(`throwaway hub on http://127.0.0.1:${env.port}`);

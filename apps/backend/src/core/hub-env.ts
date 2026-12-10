@@ -1,5 +1,6 @@
 // What the hub reads from its environment: the folders agentctl mounts into its container, and its few switches.
 import { COMPANION_PORT } from '@agentlab/core/hub-companion';
+import { Context, Layer } from 'effect';
 import { join } from 'node:path';
 
 export interface Env {
@@ -41,7 +42,7 @@ export function readEnv(env: Record<string, string | undefined> = process.env): 
     secrets: env['SECRETS_DIR'] ?? '/secrets',
     agents: env['AGENTS_DIR'] ?? '',
     data,
-    static: env['HUB_STATIC'] ?? join(import.meta.dir, '..', '..', '..', 'static'),
+    static: env['HUB_STATIC'] ?? join(import.meta.dir, '..', '..', 'static'),
     gateKey: env['HUB_GATE_KEY'] ?? '/secrets/gate/session.key',
     extraSecrets: env['HUB_EXTRA_SECRETS'] ?? '',
     extraSecretsMap: env['HUB_EXTRA_SECRETS_MAP'] ?? '',
@@ -62,4 +63,10 @@ export function readEnv(env: Record<string, string | undefined> = process.env): 
     internalPort: Number(env['HUB_INTERNAL_PORT'] ?? '8081'),
     queue: env['AGENTLAB_QUEUE'] ?? '',
   };
+}
+
+export class HubEnv extends Context.Service<HubEnv, Env>()('agentlab/HubEnv') {
+  static layer(env: Env): Layer.Layer<HubEnv> {
+    return Layer.succeed(HubEnv, env);
+  }
 }

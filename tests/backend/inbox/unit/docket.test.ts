@@ -6,7 +6,6 @@ import { Effect } from 'effect';
 import { createECDH } from 'node:crypto';
 import { overview } from '#backend/src/features/overview/index.ts';
 import { b64 } from '#backend/src/features/push/index.ts';
-import { buildInternal, buildServer } from '#backend/src/entry/hub/server.ts';
 import { DOCKET_PUBLISHED_HOST } from '#tests/backend/support/hub/fake.ts';
 import { get, proved, testHub, useMode, viewAs, type TestHub } from '#tests/backend/support/hub/harness.ts';
 
@@ -117,7 +116,7 @@ describe('forwarding', () => {
       HUB_DOCKET_PUBLISHED_URL: `http://${DOCKET_PUBLISHED_HOST}`,
     });
     useMode(hub, 'tailscale');
-    const published = { ...hub, app: buildServer(hub.hub, { published: true }) };
+    const published = { ...hub, app: hub.hub.hub.server({ published: true }) };
     expect((await get(published, '/api/docket/boards')).status).toBe(200);
     expect((await get(hub, '/api/docket/boards')).status).toBe(403); // the listener companions and the edge reach
     expect((await get(hub, '/api/docket/boards', proved('sara@example.com'))).status).toBe(200);
@@ -379,12 +378,12 @@ describe("Docket's notices", () => {
   test("only Docket's own address is heard: an agent on the same network pushes to nobody", async () => {
     Effect.runSync(t.hub.push.subscribe('sara@example.com', subscription()));
     const notice = { person: 'sara@example.com', kind: 'mention', issue: 'ENG-12', board: 'eng', unread: 1 };
-    const elsewhere = buildInternal(t.hub, '192.0.2.10');
+    const elsewhere = t.hub.hub.internal('192.0.2.10');
     const refused = await elsewhere.inject({ method: 'POST', url: '/api/docket-notify', payload: notice });
     expect(refused.statusCode).toBe(403);
     expect((await elsewhere.inject({ method: 'GET', url: '/health' })).statusCode).toBe(200);
     expect(t.background.pushes).toEqual([]);
-    const docket = buildInternal(t.hub, '127.0.0.1');
+    const docket = t.hub.hub.internal('127.0.0.1');
     const heard = await docket.inject({ method: 'POST', url: '/api/docket-notify', payload: notice });
     expect(heard.statusCode).toBe(200);
     const mapped = {

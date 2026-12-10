@@ -12,6 +12,6 @@ export const ComputersLayer = (data: string, options: ComputersOptions = {}) =>
     Layer.provide(ComputersFilesService.layer(data)),
   );
 
-export { COMPUTERS_ROUTES, ComputersController } from './controller.ts';
+export { ComputersController } from './controller.ts';
 export { ComputersFilesService } from './files.service.ts';
 export { ComputersService, type ComputersApi, type ComputersOptions } from './service.ts';

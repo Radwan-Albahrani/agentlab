@@ -5,8 +5,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { importGraph } from '#packages/platform/src/imports.ts';
 import { REPO } from '#tests/support/repo.ts';
-import * as actions from '#backend/src/entry/hub/actions.ts';
-import { GET, POST } from '#backend/src/entry/hub/api.ts';
+import * as actions from '#backend/src/features/companions/utils/actions.ts';
 import { emptyCompanionDb } from '#tests/backend/support/hub/companion-db.ts';
 import { LINES_SHOWN, TASKS_SHOWN } from '#backend/src/features/companions/utils/companion-db.ts';
 import { companionCases, outcome, type Outcome } from '#backend/src/features/companions/utils/screens.ts';
@@ -234,7 +233,7 @@ describe('how screens read', () => {
   });
 
   test("every route but the shell's needs a display key", () => {
-    const open = [...GET, ...POST].filter((r) => r.keys.length === 0).map((r) => r.pattern.source);
+    const open = t.hub.hub.routes.filter((r) => r.keys.length === 0).map((r) => r.pattern.source);
     // search is the shell's too: it reads only what each companion's own scope shows; chat-apps is the registry's facts;
     // t3-apps lists only the viewer's own agents
     const shell = [

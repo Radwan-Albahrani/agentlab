@@ -1,7 +1,9 @@
 // The inbox feature: what needs the person (Home's Needs you), the rows they put off for later (the hub's side), and the
 // notices Docket keeps for them (Docket's side, in docket.db).
-import { Effect, Layer } from 'effect';
+import { Layer } from 'effect';
 import { InboxController } from './controller.ts';
+import { InboxDocketController } from './docket.controller.ts';
+import { InboxInternalController } from './internal.controller.ts';
 import { InboxNoticesController } from './notices.controller.ts';
 import { InboxNoticesService } from './notices.service.ts';
 import { InboxService } from './service.ts';
@@ -12,9 +14,18 @@ export const InboxLayer = Layer.mergeAll(InboxService.layer, InboxController.lay
 // Docket's side: the notices over docket.db (it needs the database).
 export const InboxNoticesLayer = Layer.mergeAll(InboxNoticesService.layer, InboxNoticesController.layer);
 
-// The hub's routes for the snoozes: where the hub's api lists them.
-export const INBOX_ROUTES = Effect.runSync(Effect.map(InboxController.make, ({ routes }) => routes));
+// The hub's side over Docket: its API forwarded, and the listener for its notices (they need the display's viewer).
+export const InboxDocketLayer = Layer.mergeAll(InboxDocketController.layer, InboxInternalController.layer);
 
+export {
+  InboxDocketClient,
+  type DocketApi,
+  type DocketListeners,
+  type DocketNeeds,
+  type Forwarded,
+} from './docket.client.ts';
+export { InboxDocketController, type DocketForwardOptions } from './docket.controller.ts';
+export { InboxInternalController } from './internal.controller.ts';
 export { snoozedSeconds } from './utils/snoozed.ts';
 export { notifyDocket } from './utils/docket.ts';
 export { WhichRow } from './errors.ts';

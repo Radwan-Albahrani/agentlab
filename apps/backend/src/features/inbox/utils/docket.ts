@@ -3,7 +3,7 @@
 // them) is also a Bark push to their iPhone, as every other thing waiting on them is.
 import type { Input } from '@agentlab/core';
 import type { notify } from '@agentlab/core/docket-notify';
-import type { Hub } from '@/entry/hub/hub.ts';
+import type { ViewServices } from '@/features/display/index.ts';
 import { ping } from '@/features/push/index.ts';
 
 type Notice = Input<typeof notify>;
@@ -17,7 +17,7 @@ const SAID: Record<Notice['kind'], string> = {
   status: 'An issue you follow is closed',
 };
 
-export async function notifyDocket(h: Hub, n: Notice): Promise<void> {
+export async function notifyDocket(h: ViewServices, n: Notice): Promise<void> {
   const person = n.person.trim().toLowerCase();
   const message = {
     title: `Docket · ${n.issue || n.board}`,
@@ -33,7 +33,7 @@ export async function notifyDocket(h: Hub, n: Notice): Promise<void> {
 }
 
 // No phone linked, muted, or one Bark has no push token for: nothing to send.
-async function pingAsk(h: Hub, person: string, title: string, body: string): Promise<void> {
+async function pingAsk(h: ViewServices, person: string, title: string, body: string): Promise<void> {
   const s = h.push.settings(person);
   if (s.muted || !s.device_key || s.reregister) return;
   await h.background.bark(

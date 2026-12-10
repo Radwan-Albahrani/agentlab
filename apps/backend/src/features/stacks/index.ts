@@ -2,8 +2,7 @@
 // once by the watcher and read through containersOf) and joins the networks a recreation lost; the hub's side lists the
 // rendered compose files and shows each stack's containers and compose file (their grouping by agent is
 // src/core/utils/stacks.ts, which the other screens read the same way).
-import { Effect, Exit, Layer } from 'effect';
-import { Refusal } from '@/core/answer.ts';
+import { Effect, Layer } from 'effect';
 import type { Host } from '@/core/host-context.ts';
 import { StacksController } from './controller.ts';
 import { StacksInventoryService } from './inventory.service.ts';
@@ -18,23 +17,11 @@ export const StacksLayer = (rendered: string) =>
     Layer.provideMerge(StacksRenderedService.layer(rendered)),
   );
 
-// The hub's routes for it: where the hub's api lists them.
-export const STACKS_ROUTES = Effect.runSync(Effect.map(StacksController.make, ({ routes }) => routes));
-
 // The rendered stacks as the hub's screens read them: a stack with no compose file is a Refusal.
 export interface StacksApi {
   list(): Stack[];
   read(sid: string): string;
 }
-
-export const stacksApiOf = (service: Effect.Success<typeof StacksService.make>): StacksApi => ({
-  list: () => Effect.runSync(service.list),
-  read: (sid) => {
-    const read = Effect.runSyncExit(service.read(sid));
-    if (Exit.isSuccess(read)) return read.value;
-    throw new Refusal('Unknown stack.');
-  },
-});
 
 // The inventory as the code that is not on Effect yet calls it.
 const inventory = StacksInventoryService.make();

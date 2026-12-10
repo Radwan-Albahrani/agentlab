@@ -68,8 +68,8 @@ export interface Background extends PushBackground {
   // a stop of a task, tried again every few seconds while the companion can't take it; false when it had not taken it
   // after a few seconds (it is restarting)
   stop(companion: string, task: string): Promise<boolean>;
-  // an approval held HOLD_MS before it goes; a newer answer to the same decision replaces it
-  hold(companion: string, decision: string): Promise<void>;
+  // an approval held HOLD_MS before it goes (returned, in ms); a newer answer to the same decision replaces it
+  hold(companion: string, decision: string): Promise<number>;
   // takes back a held approval; false when there was none (or it has gone to the companion)
   unhold(companion: string, decision: string): Promise<boolean>;
   // the asks to this companion that ran out of tries, as UIs see them
@@ -148,10 +148,11 @@ export class Queues implements Background {
     return false;
   }
 
-  async hold(companion: string, decision: string): Promise<void> {
+  async hold(companion: string, decision: string): Promise<number> {
     await this.unhold(companion, decision);
     const ask: HubAsk = { type: 'decide', decision, approve: true };
     await add(this.asks, askJob, { companion, ask }, { jobId: holdId(companion, decision), delay: HOLD_MS });
+    return HOLD_MS;
   }
 
   async unhold(companion: string, decision: string): Promise<boolean> {

@@ -1,18 +1,12 @@
 // The push feature: how the hub reaches a person. Web push to their browsers, Bark pings to their iPhone, what has been
 // sent (so a restart repeats nothing), the queue that carries both, and the Notifications page.
-import { Effect, Layer } from 'effect';
-import { Answer } from '@/core/answer.ts';
+import { Layer } from 'effect';
 import { PushController } from './controller.ts';
 import { PushService } from './service.ts';
 import { PushSentService } from './sent.service.ts';
 
 // What push needs from the hub: its database (hub.db) and the hub's base.
 export const PushLayer = Layer.mergeAll(PushService.layer, PushSentService.layer, PushController.layer);
-
-// The hub's routes for it: where the hub's api lists them.
-export const PUSH_ROUTES = Effect.runSync(
-  Effect.map(PushController.make, ({ routes }) => routes).pipe(Effect.provide(Answer.layer)),
-);
 
 export { PushController } from './controller.ts';
 export { notification, notifications } from './utils/notifications.ts';

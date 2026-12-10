@@ -9,14 +9,6 @@ import { StorageService } from './service.ts';
 // What the hub's side needs.
 export const StorageLayer = Layer.mergeAll(StorageService.layer, StorageController.layer);
 
-// The hub's routes for it: where the hub's api lists them.
-export const STORAGE_ROUTES = Effect.runSync(
-  Effect.provide(
-    Effect.map(StorageController.make, ({ routes }) => routes),
-    StorageService.layer,
-  ),
-);
-
 const disks = StorageDisksService.make();
 
 // Whether a path is a mount point, as the code that is not on Effect yet asks.

@@ -2,7 +2,7 @@
 // workers, the schedules, and the sensing loops whose every fix is a job (loop.service.ts); the hub's side is the Jobs
 // center across every stack's queues with its controls, and the hub's own queue (pushes and asks to companions); the
 // companion's side is the `jobs` commands in chat (the companions feature's utils/job-commands.ts).
-import { Effect, Layer } from 'effect';
+import { Layer } from 'effect';
 import type { QueueRequest } from '@/features/companions/index.ts';
 import { JobsApplierService } from './applier.service.ts';
 import { JobsController } from './controller.ts';
@@ -21,11 +21,6 @@ export const JobsLayer = (queues: HostQueues, queueRequest: QueueRequest) => {
     JobsLoopService.layer(queues, queueRequest).pipe(Layer.provide(applier)),
   );
 };
-
-// The hub's routes for it: where the hub's api lists them.
-export const JOBS_ROUTES = Effect.runSync(
-  Effect.map(JobsController.make.pipe(Effect.provide(JobsService.layer)), ({ routes }) => routes),
-);
 
 export { JobsApplierController } from './applier.controller.ts';
 export { JobsApplierService } from './applier.service.ts';

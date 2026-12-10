@@ -2,8 +2,8 @@
 // keep (stored, on-disk sizes, and one "used" figure that adds up).
 import type { Usage } from '@agentlab/core/host';
 import { owners } from '@agentlab/platform/cluster';
-import { converts, type View } from '@/features/agents/index.ts';
-import { shown, shownProfiles } from '@/features/display/index.ts';
+import { converts } from '@/features/agents/index.ts';
+import { shown, shownProfiles, type View } from '@/features/display/index.ts';
 import { peopleDisks } from '@/core/utils/disks.ts';
 
 type Json = Record<string, unknown>;
@@ -27,7 +27,7 @@ async function diskImages(v: View, usage: Usage | null): Promise<Json[]> {
     const row: Json = { ...i };
     if (!i.used) {
       try {
-        row['peek'] = (await v.hub.host.api.peek({ disk: i.person })).peek;
+        row['peek'] = (await v.services.host.api.peek({ disk: i.person })).peek;
       } catch {
         row['peek'] = null;
       }
@@ -38,7 +38,7 @@ async function diskImages(v: View, usage: Usage | null): Promise<Json[]> {
 }
 
 export async function storage(v: View): Promise<Json> {
-  const snapshot = await v.hub.host.snapshot();
+  const snapshot = await v.services.host.snapshot();
   const u = snapshot.usage;
   const mode = v.ctx.cluster.storage.mode;
   const manage = shown(v.ctx, 'storage.manage');

@@ -1,7 +1,8 @@
 // Which route a request may use: its display keys must be on the page and in the viewer's scope.
 import { agentIds, companions } from '@agentlab/platform/cluster';
-import { Forbidden, NotFound, type Handler, type Method, type Route } from '@/entry/hub/routes.ts';
+import { HubForbidden, HubNotFound } from '@/features/display/errors.ts';
 import { visible } from './items.ts';
+import type { Handler, Method, Route } from './routes.ts';
 import { inScope, type Ctx } from './scope.ts';
 
 function known(ctx: Ctx, key: string, groups: string[]): boolean {
@@ -20,10 +21,11 @@ export function resolveRoute(table: readonly Route[], ctx: Ctx, method: Method, 
     const groups = m.slice(1).map((g: string | undefined) => g ?? '');
     for (const key of r.keys) {
       const k = key.replace(/\{(\d)\}/g, (_, i: string) => groups[Number(i)] ?? '');
-      if (!known(ctx, key, groups) || !visible(ctx.cluster, k, ctx.display)) throw new NotFound();
-      if (!inScope(ctx, k)) throw new Forbidden();
+      if (!known(ctx, key, groups) || !visible(ctx.cluster, k, ctx.display))
+        throw new HubNotFound({ message: 'not found' });
+      if (!inScope(ctx, k)) throw new HubForbidden({ message: 'not yours' });
     }
     return [r.handler, groups];
   }
-  throw new NotFound();
+  throw new HubNotFound({ message: 'not found' });
 }

@@ -21,6 +21,7 @@ export { ChannelsController } from './controller.ts';
 export { ChannelsDatabaseService, type OpenedChannels } from './database.service.ts';
 export { ChannelsKeysService } from './keys.service.ts';
 export { readEnv, type Env, type Keys } from './utils/env.ts';
+export { ChannelsHubController } from './hub.controller.ts';
 export { ChannelsConfigService, CHECK_EVERY_MS, ChannelsFile } from './config.service.ts';
 export { ChannelsActorService } from './actor.service.ts';
 export {

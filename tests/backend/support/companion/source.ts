@@ -103,12 +103,21 @@ const HOST_OTHER = HOST_FEATURES.flatMap((f) =>
     ),
 );
 
+// The clients of the hub, the agent's Accounts and Docket: the feature indexes the companion imports re-export them, the
+// companion never calls them (its own calls to the agent are chats/utils/bridge-client.ts).
+const HUB_CLIENTS = [
+  'core/host-client.ts',
+  'features/agents/client.ts',
+  'features/inbox/docket.client.ts',
+  'features/runs/utils/services.ts',
+].map((f) => `${SRC}/${f}`);
+
 // The names of the companion's source files, sorted.
 export function companionFiles(): string[] {
   return importGraph(REPO)
     .reach(
       [`${SRC}/entry/companion.ts`],
-      [...OTHER_TARGETS, ...COMPANIONS_OTHER, ...CHATS_OTHER, ...WATCHES_OTHER, ...HOST_OTHER],
+      [...OTHER_TARGETS, ...COMPANIONS_OTHER, ...CHATS_OTHER, ...WATCHES_OTHER, ...HOST_OTHER, ...HUB_CLIENTS],
     )
     .filter((f) => f.startsWith(`${SRC}/`) && f.endsWith('.ts'))
     .map((f) => f.slice(SRC.length + 1))
