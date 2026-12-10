@@ -6,7 +6,7 @@ import type { ClusterJson } from '@agentlab/platform/cluster';
 import { Context, Effect, Layer } from 'effect';
 import type { Runner } from '@/core/run.ts';
 import { watchStore } from '@/core/watch-folder.ts';
-import { HostContext } from '@/entry/host/context.ts';
+import { HostContext } from '@/core/host-context.ts';
 import { heavyRefusals } from '@/features/storage/index.ts';
 import { pressureOf, scopeOf, usageOf } from './utils/facts.ts';
 import type { MemoryUse } from './utils/scheduler.ts';

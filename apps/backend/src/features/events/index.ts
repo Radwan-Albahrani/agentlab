@@ -6,6 +6,7 @@ import { EventsService } from './service.ts';
 // Over the activity log in `dir` (the watcher's folder).
 export const EventsLayer = (dir: string) => EventsService.layer.pipe(Layer.provide(EventsLogService.layer(dir)));
 
+export { EventsApplierController } from './applier.controller.ts';
 export { EventsLogService, type NewEvent } from './log.service.ts';
 export { EventsService } from './service.ts';
 export { eventSink } from './utils/sink.ts';

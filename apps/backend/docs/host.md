@@ -69,22 +69,21 @@ signature checked with `cli/bun-release-key.asc` from the release. `status.json`
 
 ## Files
 
-| File                                  | What                                                                                                                                 |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `src/entry/host.ts`                   | the commands above; `watch` migrates, starts workers, the API and the loops                                                          |
-| `src/core/`                           | paths and intervals (`settings.ts`), what every part works with (`context.ts`), commands as argument lists, the watcher's JSON files |
-| `src/api.ts`, `src/loop.ts`           | `contracts/host.ts` and the jobs API on the unix socket (0660, the hub's group); the watcher's loops                                 |
-| `src/layers.ts`                       | the Effect services each process runs on                                                                                             |
-| `src/features/events/`                | the one writer of the activity log (`events.jsonl`); agentctl posts its lines through the API                                        |
-| `src/features/jobs/`                  | job definitions, adding them, the agentctl units, each job's worker, the schedules                                                   |
-| `src/features/storage/`               | usage, conversions, the scan, btrfs stored sizes                                                                                     |
-| `src/features/alerts/`                | the alert machine and its state                                                                                                      |
-| `src/features/{stacks,secrets}/`      | inventory, containers and network fixes; secrets                                                                                     |
-| `src/features/{channels,companions}/` | reads for the channels service; agents' requests                                                                                     |
-| `src/features/cleanup/`               | the cleanup (its record in `cleanup.json`), orphaned processes in agents, agentlab's leftovers on the host, the package-file dedupe  |
-| `src/features/throttle/`              | the broker, its scheduler, learned peaks, live facts, the spool                                                                      |
-| `src/features/deps/`                  | the dependency upgrade and where versions come from                                                                                  |
-| `src/migrate.ts`                      | the first start after the Python watcher                                                                                             |
+| File                                   | What                                                                                                                                |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `src/entry/host.ts`                    | the commands above; `watch` migrates, starts workers, the API and the loops; composes the Effect services each process runs on      |
+| `src/core/`                            | paths and intervals (`utils/host-settings.ts`), what every part works with (`host-context.ts`), the API's socket (`host-api.ts`)    |
+| `src/features/*/applier.controller.ts` | each feature's routes of `contracts/host.ts` (the unix socket is 0660, the hub's group), mounted by the entry; the loops are jobs's |
+| `src/features/events/`                 | the one writer of the activity log (`events.jsonl`); agentctl posts its lines through the API                                       |
+| `src/features/jobs/`                   | job definitions, adding them, the agentctl units, each job's worker, the schedules                                                  |
+| `src/features/storage/`                | usage, conversions, the scan, btrfs stored sizes                                                                                    |
+| `src/features/alerts/`                 | the alert machine and its state                                                                                                     |
+| `src/features/{stacks,secrets}/`       | inventory, containers and network fixes; secrets                                                                                    |
+| `src/features/{channels,companions}/`  | reads for the channels service; agents' requests                                                                                    |
+| `src/features/cleanup/`                | the cleanup (its record in `cleanup.json`), orphaned processes in agents, agentlab's leftovers on the host, the package-file dedupe |
+| `src/features/throttle/`               | the broker, its scheduler, learned peaks, live facts, the spool                                                                     |
+| `src/features/deps/`                   | the dependency upgrade and where versions come from                                                                                 |
+| `src/migrate.ts`                       | the first start after the Python watcher                                                                                            |
 
 ## Upgrading from the Python watcher
 

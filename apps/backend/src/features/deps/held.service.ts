@@ -6,8 +6,8 @@ import { join } from 'node:path';
 import type { DepsRun, HeldUpdate } from '@agentlab/core/host';
 import { liveHolds, pinsAt } from '@agentlab/platform/releases/held';
 import { Context, Effect, Layer } from 'effect';
-import { HostContext } from '@/entry/host/context.ts';
-import { CURRENT_RELEASE } from '@/entry/host/settings.ts';
+import { HostContext } from '@/core/host-context.ts';
+import { CURRENT_RELEASE } from '@/core/utils/host-settings.ts';
 import { depsRun, heldUpdates } from './utils/held.ts';
 
 // A file's JSON, undefined when it is missing or damaged.

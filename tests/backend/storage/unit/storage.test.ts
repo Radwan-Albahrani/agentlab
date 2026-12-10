@@ -13,7 +13,7 @@ import {
 } from '#backend/src/features/storage/utils/stored.ts';
 import { type Budget, diskOf, levelOf } from '@agentlab/core/storage';
 import { Effect, Layer } from 'effect';
-import { HostContext } from '#backend/src/entry/host/context.ts';
+import { HostContext } from '#backend/src/core/host-context.ts';
 import { StorageApplierService } from '#backend/src/features/storage/applier.service.ts';
 import { StorageDisksService } from '#backend/src/features/storage/disks.service.ts';
 import { StorageStoredService } from '#backend/src/features/storage/stored.service.ts';

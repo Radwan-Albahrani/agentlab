@@ -10,7 +10,7 @@ import { channels, CHANNELS_PORT, Person, type ChannelStatus } from '@agentlab/c
 import { z } from 'zod';
 import type { ChannelRequest } from '@agentlab/platform/requests';
 import { fileText } from '@/core/files.ts';
-import type { Host } from '@/entry/host/context.ts';
+import type { Host } from '@/core/host-context.ts';
 import { readMap } from '@/features/secrets/index.ts';
 
 export type Read = [ok: boolean, message: string, data?: unknown];

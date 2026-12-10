@@ -3,26 +3,34 @@ import { expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Effect } from 'effect';
-import type { Host } from '#backend/src/entry/host/context.ts';
+import { Effect, type Context } from 'effect';
+import { HostContext, type Host } from '#backend/src/core/host-context.ts';
 import { SecretsApplierService } from '#backend/src/features/secrets/index.ts';
 import * as secrets from '#backend/src/features/secrets/utils/apply.ts';
 import { container, fakeHost, FIXTURES, write } from '#tests/backend/support/host/helpers.ts';
 
 const map = secrets.readMap(join(FIXTURES, 'secrets-map.json'));
 
-const apply = (host: Host, name: string, rule: secrets.Rule, names?: Record<string, string>) =>
-  Effect.runPromise(SecretsApplierService.make(host).apply(name, rule, names));
-const check = (host: Host, state: secrets.SecretsState) =>
-  Effect.runPromise(SecretsApplierService.make(host).check(state));
-const checkExtra = (host: Host, state: secrets.SecretsState) =>
-  Effect.runPromise(SecretsApplierService.make(host).checkExtra(state));
-const fingerprints = (root: string) => Effect.runSync(SecretsApplierService.make(fakeHost().host).fingerprints(root));
+type Applier = Context.Service.Shape<typeof SecretsApplierService>;
 
-test('secret fingerprints cover subfolders and leave hidden ones out', () => {
+// An effect of the applier, over the given host.
+const applying = <A, E>(host: Host, work: (applier: Applier) => Effect.Effect<A, E>) =>
+  Effect.runPromise(
+    Effect.flatMap(Effect.service(SecretsApplierService), work).pipe(
+      Effect.provide(SecretsApplierService.layer),
+      Effect.provide(HostContext.layer(host)),
+    ),
+  );
+const apply = (host: Host, name: string, rule: secrets.Rule, names?: Record<string, string>) =>
+  applying(host, (s) => s.apply(name, rule, names));
+const check = (host: Host, state: secrets.SecretsState) => applying(host, (s) => s.check(state));
+const checkExtra = (host: Host, state: secrets.SecretsState) => applying(host, (s) => s.checkExtra(state));
+const fingerprints = (root: string) => applying(fakeHost().host, (s) => s.fingerprints(root));
+
+test('secret fingerprints cover subfolders and leave hidden ones out', async () => {
   const d = mkdtempSync(join(tmpdir(), 'fp-'));
   for (const p of ['a.txt', 'companions/helper/bot-token.txt', '.versions/old', 'b.txt.tmp']) write(join(d, p), p);
-  expect(Object.keys(fingerprints(d)).sort()).toEqual(['a.txt', 'companions/helper/bot-token.txt']);
+  expect(Object.keys(await fingerprints(d)).sort()).toEqual(['a.txt', 'companions/helper/bot-token.txt']);
 });
 
 test('secret rules match templates; the first look only records', () => {

@@ -7,7 +7,7 @@ import type { Manage } from '@agentlab/core/host';
 import { CancelledError, idle, ReleasedError } from '@agentlab/platform/queue';
 import type { Job } from 'bullmq';
 import { Context, Effect, Layer } from 'effect';
-import { HostContext, type Host } from '@/entry/host/context.ts';
+import { HostContext, type Host } from '@/core/host-context.ts';
 import { unitActive } from '@/core/run.ts';
 import { now } from '@/core/utils/clock.ts';
 import { UnitLost, UnitNotStarted } from './errors.ts';

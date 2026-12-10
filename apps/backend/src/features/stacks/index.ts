@@ -4,7 +4,7 @@
 // src/core/utils/stacks.ts, which the other screens read the same way).
 import { Effect, Exit, Layer } from 'effect';
 import { Refusal } from '@/core/answer.ts';
-import type { Host } from '@/entry/host/context.ts';
+import type { Host } from '@/core/host-context.ts';
 import { StacksController } from './controller.ts';
 import { StacksInventoryService } from './inventory.service.ts';
 import { StacksRenderedService } from './rendered.service.ts';
@@ -45,6 +45,7 @@ export const agentContainer = (host: Host, agentId: string): Promise<string | un
 export const applyFix = (host: Host, fix: NetworkFix): Promise<void> =>
   Effect.runPromise(inventory.applyFix(host, fix));
 
+export { StacksApplierController } from './applier.controller.ts';
 export { StacksApplierService } from './applier.service.ts';
 export { StacksController } from './controller.ts';
 export { NetworkFixFailed, UnknownStack } from './errors.ts';

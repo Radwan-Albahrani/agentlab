@@ -4,7 +4,7 @@
 // of starting a second one.
 import { join } from 'node:path';
 import { z } from 'zod';
-import type { Host } from '@/entry/host/context.ts';
+import type { Host } from '@/core/host-context.ts';
 
 export const LOST_AFTER_S = 15; // a unit gone this long after its start with no exit code
 export const RUN_AND_KEEP_EXIT = '"$@"; echo $? > "$0"'; // sh -c: run agentctl, then write its exit code to the file in $0

@@ -6,7 +6,7 @@ import { runtime, type WorktreeUse } from '@agentlab/core/runtime';
 import { overCap } from '@agentlab/core/storage';
 import { Context, Effect, Layer } from 'effect';
 import { askAccounts } from '@/core/accounts-client.ts';
-import { HostContext, type Host } from '@/entry/host/context.ts';
+import { HostContext, type Host } from '@/core/host-context.ts';
 import { measuredBudget } from '@/features/storage/index.ts';
 import { DAY } from '@agentlab/platform/utils/time';
 import { ageText } from '@agentlab/core/text-rules';

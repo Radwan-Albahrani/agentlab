@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect, Layer } from 'effect';
-import { HostContext } from '#backend/src/entry/host/context.ts';
+import { HostContext } from '#backend/src/core/host-context.ts';
 import { DepsService } from '#backend/src/features/deps/index.ts';
 import { fakeHost } from '#tests/backend/support/host/helpers.ts';
 

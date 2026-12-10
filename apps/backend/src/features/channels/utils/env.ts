@@ -1,6 +1,4 @@
 // The service's settings, from its environment (to be rendered by agentctl into the person's channels container).
-import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { CHANNELS_PORT } from '@agentlab/core/channels';
 
 export interface Keys {
@@ -28,25 +26,4 @@ export function readEnv(env: Record<string, string | undefined> = process.env): 
     config: env['CHANNELS_CONFIG'] ?? '/config/channels.json',
     approvalKey: env['CHANNELS_APPROVAL_KEY'] ?? '/keys/approval.key',
   };
-}
-
-function read(path: string): string {
-  try {
-    return readFileSync(path, 'utf8').trim();
-  } catch {
-    return '';
-  }
-}
-
-// The keys as they are on disk now (read at each call, so a new companion's key works without a restart).
-export function readKeys(dir: string): Keys {
-  const companions = new Map<string, string>();
-  let names: string[] = [];
-  try {
-    names = readdirSync(join(dir, 'companions'));
-  } catch {
-    names = [];
-  }
-  for (const f of names) if (f.endsWith('.key')) companions.set(f.slice(0, -4), read(join(dir, 'companions', f)));
-  return { control: read(join(dir, 'control.key')), companions };
 }

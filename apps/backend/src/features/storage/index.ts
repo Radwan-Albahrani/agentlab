@@ -22,6 +22,7 @@ const disks = StorageDisksService.make();
 // Whether a path is a mount point, as the code that is not on Effect yet asks.
 export const isMount = (path: string, mounts?: string): boolean => Effect.runSync(disks.isMount(path, mounts));
 
+export { StorageApplierController } from './applier.controller.ts';
 export { StorageApplierService } from './applier.service.ts';
 export { StorageController } from './controller.ts';
 export { StorageDisksService } from './disks.service.ts';

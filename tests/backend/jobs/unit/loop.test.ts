@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect, Fiber } from 'effect';
 import { JobsLoopService, type HostQueues } from '#backend/src/features/jobs/index.ts';
-import { watchRuntime } from '#backend/src/entry/host/layers.ts';
+import { watchRuntime } from '#backend/src/entry/host.ts';
 import { fakeHost } from '#tests/backend/support/host/helpers.ts';
 
 const noQueues = { host: {}, 'host-requests': {}, 'host-chores': {}, 'host-network': {} } as unknown as HostQueues;

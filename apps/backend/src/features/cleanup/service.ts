@@ -6,7 +6,7 @@ import type { ClusterJson } from '@agentlab/platform/cluster';
 import { wide } from '@agentlab/platform/log/wide';
 import { Context, Effect, Layer } from 'effect';
 import { failing, type CheckFailed } from '@/core/errors.ts';
-import { HostContext, type Host } from '@/entry/host/context.ts';
+import { HostContext, type Host } from '@/core/host-context.ts';
 import { CleanupHostagentService, type CleanupHostagent } from './hostagent.service.ts';
 import { CleanupLeftoversService, type CleanupLeftovers } from './leftovers.service.ts';
 import { CleanupLogService, type CleanupLogApi } from './log.service.ts';

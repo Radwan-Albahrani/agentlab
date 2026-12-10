@@ -17,9 +17,8 @@ import {
   type Channel,
   type ChannelStatus,
 } from '@agentlab/core/channels';
-import { openChannels } from '#backend/src/entry/channels/db.ts';
 import { Lifecycle } from '#backend/src/features/channels/machine.ts';
-import { reposOf } from '#tests/backend/support/channels/db.ts';
+import { openChannels, reposOf } from '#tests/backend/support/channels/db.ts';
 import { REPO as ROOT } from '#tests/support/repo.ts';
 import { SLACK_HOST, SLACK_PORT } from './fakes.ts';
 

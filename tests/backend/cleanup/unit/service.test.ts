@@ -7,7 +7,7 @@ import type { CleanupRun } from '@agentlab/core/host';
 import { Effect, Layer } from 'effect';
 import { CleanupLayer, CleanupService } from '#backend/src/features/cleanup/index.ts';
 import { CleanupLogService } from '#backend/src/features/cleanup/log.service.ts';
-import { HostContext } from '#backend/src/entry/host/context.ts';
+import { HostContext } from '#backend/src/core/host-context.ts';
 import { fakeHost } from '#tests/backend/support/host/helpers.ts';
 
 const data = mkdtempSync(join(tmpdir(), 'cleanup-service-'));

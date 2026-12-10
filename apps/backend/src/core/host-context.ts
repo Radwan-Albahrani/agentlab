@@ -1,12 +1,12 @@
 // What every part of the host works with: the cluster as it is now, its folders, a command runner, the activity log
-// and the host queue.
+// and the host queue. The entry provides it once for every feature's layer.
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import type { Event, Manage } from '@agentlab/core/host';
 import type { Logger } from '@agentlab/platform/log';
-import { Context } from 'effect';
-import type { Runner } from '@/core/run.ts';
-import type { Paths } from './settings.ts';
-import type { WatchStore } from '@/core/watch-folder.ts';
+import { Context, Layer } from 'effect';
+import type { Runner } from './run.ts';
+import type { Paths } from './utils/host-settings.ts';
+import type { WatchStore } from './watch-folder.ts';
 
 // The activity log as the parts of the host use it; the events feature is its one writer.
 export interface EventSink {
@@ -20,7 +20,7 @@ export interface JobRef {
   id: string;
 }
 
-// Work handed to the host queue from the checks and the API (jobs/enqueue.ts).
+// Work handed to the host queue from the checks and the API (jobs/utils/enqueue.ts).
 export interface Enqueue {
   manage: (job: Manage, by: string) => Promise<JobRef>;
   convert: (disk: string, by: string) => Promise<JobRef>;
@@ -55,7 +55,11 @@ export interface Host {
 }
 
 // The host as an Effect service, provided once at main for every feature's layer.
-export class HostContext extends Context.Service<HostContext, Host>()('agentlab/host/HostContext') {}
+export class HostContext extends Context.Service<HostContext, Host>()('agentlab/host/HostContext') {
+  static layer(host: Host): Layer.Layer<HostContext> {
+    return Layer.succeed(HostContext, host);
+  }
+}
 
 // The cluster's agents that have a folder, as the checks use them.
 export function agentsOf(host: Host): ClusterJson['agents'] {

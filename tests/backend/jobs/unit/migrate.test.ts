@@ -15,12 +15,20 @@ import { join } from 'node:path';
 import { subjectOf, type Request } from '@agentlab/platform/requests';
 import type { Queue } from 'bullmq';
 import { Effect } from 'effect';
-import { migrate as migrating, manageOf, type Migrator } from '#backend/src/core/migrate/host.ts';
+import { HostContext, type Host } from '#backend/src/core/host-context.ts';
 import { requestOf } from '#backend/src/features/companions/utils/requests.ts';
+import { JobsMigrateService, type Migrator } from '#backend/src/features/jobs/index.ts';
+import { manageOf } from '#backend/src/features/jobs/utils/migrate.ts';
 import { fakeHost, FIXTURES, type Fake } from '#tests/backend/support/host/helpers.ts';
 
 const PY = join(FIXTURES, 'python');
-const migrate = (m: Migrator) => Effect.runPromise(migrating(m));
+const migrate = (host: Host, m: Migrator) =>
+  Effect.runPromise(
+    Effect.flatMap(Effect.service(JobsMigrateService), (service) => service.migrate(m)).pipe(
+      Effect.provide(JobsMigrateService.layer),
+      Effect.provide(HostContext.layer(host)),
+    ),
+  );
 
 interface Added {
   name: string;
@@ -57,8 +65,7 @@ beforeEach(() => {
 });
 
 const run = () =>
-  migrate({
-    host: fake.host,
+  migrate(fake.host, {
     hostQueue: hostQueue.queue,
     request: async (agent, request, legacy) => {
       await Promise.resolve();
@@ -231,8 +238,7 @@ test("the Python job forms map onto the contract's", () => {
 
 test('nothing to carry over is fine', async () => {
   const empty = fakeHost();
-  const got = await migrate({
-    host: empty.host,
+  const got = await migrate(empty.host, {
     hostQueue: fakeQueue().queue,
     request: () => Promise.reject(new Error('no')),
   });

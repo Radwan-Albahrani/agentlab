@@ -3,7 +3,7 @@
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import { Cause, Context, Effect, Layer } from 'effect';
 import { whyOf } from '@/core/errors.ts';
-import { HostContext } from '@/entry/host/context.ts';
+import { HostContext } from '@/core/host-context.ts';
 import { ThrottleFactsService } from './facts.service.ts';
 import { ThrottlePeaksService } from './peaks.service.ts';
 import { ThrottleSpoolService } from './spool.service.ts';

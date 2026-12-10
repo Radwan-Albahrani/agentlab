@@ -12,7 +12,7 @@ import { gigabytes, GIB } from '@agentlab/core/size-rules';
 import type { AlertKind, AlertNotice, Container, Containers, Usage } from '@agentlab/core/host';
 import * as disk from '@agentlab/core/storage';
 import { capitalize } from '@agentlab/core/text-rules';
-import type { Tell } from '@/entry/host/context.ts';
+import type { Tell } from '@/core/host-context.ts';
 import { fresh, KINDS, step, type AlertEvent, type Persisted } from '@/features/alerts/machine.ts';
 import {
   ALERT_BACKLOG_S,
@@ -24,7 +24,7 @@ import {
   MEMORY_STALL_MIN,
   NOTICES_KEPT,
   REARM_BELOW,
-} from '@/entry/host/settings.ts';
+} from '@/core/utils/host-settings.ts';
 import { now } from '@/core/utils/clock.ts';
 import { sharesOf, type Share } from '@/features/storage/index.ts';
 

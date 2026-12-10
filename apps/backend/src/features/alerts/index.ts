@@ -12,6 +12,7 @@ export const AlertsLayer = AlertsApplierService.layer.pipe(Layer.provide(AlertsF
 // The hub's side, over where it gets the notices and what it sends them with.
 export const AlertsHubLayer = (from: Sources) => AlertsService.layer(from);
 
+export { AlertsApplierController } from './applier.controller.ts';
 export { AlertsApplierService } from './applier.service.ts';
 export { AlertsFilesService } from './files.service.ts';
 export { AlertsService } from './service.ts';

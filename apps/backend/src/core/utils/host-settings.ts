@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 
 export const CLUSTER_PATH = process.env['AGENTLAB_CLUSTER'] ?? '/srv/agentlab/rendered/cluster.json';
 export const RELEASE = join(import.meta.dir, '..', '..', '..', '..', '..'); // the release folder this runs from (the repo's tree)
-export const MAIN = join(import.meta.dir, '..', 'host.ts'); // this program, which a chore's unit runs again
+export const MAIN = join(import.meta.dir, '..', '..', 'entry', 'host.ts'); // the host program, which a chore's unit runs again
 export const AGENTCTL = process.env['AGENTLAB_AGENTCTL'] ?? join(RELEASE, 'cli', 'agentctl');
 export const QUEUE_SOCKET = process.env['AGENTLAB_QUEUE'] ?? '/run/agentlab/queue.sock';
 // the release the dependency upgrade starts from (agentctl's `current` link)

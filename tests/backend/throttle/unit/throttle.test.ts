@@ -18,7 +18,7 @@ import { BROKER_FRESH_S, SPOOL_DIR } from '@agentlab/platform/requests/spool';
 import { logger } from '@agentlab/platform/log';
 import { REPO } from '#tests/support/repo.ts';
 import { Effect, Layer } from 'effect';
-import { HostContext } from '#backend/src/entry/host/context.ts';
+import { HostContext } from '#backend/src/core/host-context.ts';
 import { ThrottleBrokerService } from '#backend/src/features/throttle/broker.service.ts';
 import { ThrottleFactsService } from '#backend/src/features/throttle/facts.service.ts';
 import { ThrottlePeaksService } from '#backend/src/features/throttle/peaks.service.ts';

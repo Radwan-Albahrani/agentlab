@@ -6,7 +6,7 @@ import { appendLine, trimLines } from '@agentlab/platform/files';
 import { Event } from '@agentlab/core/host';
 import { Context, Effect, Layer } from 'effect';
 import { join } from 'node:path';
-import { EVENTS_KEPT } from '@/entry/host/settings.ts';
+import { EVENTS_KEPT } from '@/core/utils/host-settings.ts';
 import { now } from '@/core/utils/clock.ts';
 
 export interface NewEvent {

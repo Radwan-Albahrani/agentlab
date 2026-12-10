@@ -19,7 +19,7 @@ import { firstError } from '@agentlab/platform/releases';
 import { CHECKS, pinned, type DepsHold as Held } from '@agentlab/platform/releases/held';
 import { errorText, shortSha } from '@agentlab/platform/utils/text';
 import { Context, Effect, Layer } from 'effect';
-import { HostContext } from '@/entry/host/context.ts';
+import { HostContext } from '@/core/host-context.ts';
 import type { Ran, RunOptions } from '@/core/run.ts';
 import { DepsRunFailed } from './errors.ts';
 import { DepsTreeService } from './tree.service.ts';

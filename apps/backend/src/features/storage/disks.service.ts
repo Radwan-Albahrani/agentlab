@@ -7,7 +7,7 @@ import type { Usage, Use } from '@agentlab/core/host';
 import { emailKey } from '@agentlab/core/person-rules';
 import { Context, Effect, Layer } from 'effect';
 import { unitActive } from '@/core/run.ts';
-import type { Host } from '@/entry/host/context.ts';
+import type { Host } from '@/core/host-context.ts';
 import { MOUNTS, parseMounts } from './utils/storage.ts';
 
 type Agent = ClusterJson['agents'][number];
