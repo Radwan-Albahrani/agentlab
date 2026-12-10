@@ -105,6 +105,7 @@ export const toDocket = {
     path: 'mention',
     input: z.object({
       mentionId: Id,
+      seq: z.number().int().min(1).optional(), // the run's report number (started 1, then answered or failed 2); none: an older agent
       state: z.enum(['started', 'answered', 'failed']),
       thread: z.string().optional(),
       reason: z.string().max(2000).optional(),

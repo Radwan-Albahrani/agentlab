@@ -21,6 +21,7 @@ export const mentionRuns = sqliteTable(
     by: text().notNull(), // the person who asked
     state: text().$type<'queued' | 'started' | 'answered' | 'failed'>().notNull(),
     thread: text().notNull().default(''),
+    seq: integer().notNull().default(0), // the newest report taken from the agent: an older or repeated one is ignored
     reason: text().notNull().default(''),
     reply: text().notNull().default(''),
     asked: integer().notNull(),

@@ -35,11 +35,14 @@ export class MentionsReportService extends Context.Service<
           return yield* new MentionNotFound({ message: `No mention run ${input.mentionId} of ${agent}.` });
         }
         if (run.state === 'answered' || run.state === 'failed') return; // a report sent again
+        // the agent numbers its reports: one sent again, or one a newer report overtook, changes nothing
+        if (input.seq !== undefined && input.seq <= run.seq) return;
+        const seq = input.seq ?? run.seq;
         const issue = yield* issues.byId(run.issue);
         const board = issue ? yield* boards.byId(issue.board) : undefined;
         const actor = actorOfRun(agent, run.companion);
         if (input.state === 'started') {
-          yield* repo.save(run.id, { state: 'started', thread: input.thread ?? '' });
+          yield* repo.save(run.id, { state: 'started', seq, thread: input.thread ?? '' });
           return;
         }
         const ended = now();
@@ -47,6 +50,7 @@ export class MentionsReportService extends Context.Service<
           const reply = replyTo(run, yield* comments.ofIssue(run.issue));
           yield* repo.save(run.id, {
             state: 'answered',
+            seq,
             ended,
             reply: reply ?? '',
             ...(input.thread ? { thread: input.thread } : {}),
@@ -57,7 +61,7 @@ export class MentionsReportService extends Context.Service<
           return;
         }
         const why = (input.reason ?? 'the chat ended without an answer').slice(0, 300);
-        yield* repo.save(run.id, { state: 'failed', ended, reason: why });
+        yield* repo.save(run.id, { state: 'failed', seq, ended, reason: why });
         if (issue && board && !issue.archived) {
           // its text is never empty and it gives no id, so the comment is never refused
           const said = yield* Effect.orDie(

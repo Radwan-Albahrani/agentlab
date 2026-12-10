@@ -20,7 +20,9 @@ export const notices = sqliteTable(
     read: integer({ mode: 'boolean' }).notNull().default(false),
   },
   (t) => [
-    index('notices_person').on(t.person, t.read),
+    index('notices_unread')
+      .on(t.person, t.kind)
+      .where(sql`${t.read} = 0`), // the unread counts, which the person's badge asks for
     index('notices_person_at').on(t.person, sql`${t.at} desc`, sql`${t.id} desc`), // a person's list, newest first
     index('notices_issue').on(t.issue),
     index('notices_board').on(t.board),

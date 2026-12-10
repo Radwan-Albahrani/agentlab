@@ -1,5 +1,6 @@
 // runs.db's runs and effects rows: reads and writes only.
-import { and, asc, desc, eq, inArray, ne, notInArray, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, ne, notExists, notInArray, or, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/sqlite-core';
 import { Context, Effect, Layer } from 'effect';
 import { Database } from '@/core/database.ts';
 import type { Lane } from './utils/owed.ts';
@@ -88,23 +89,33 @@ export class RunsRepository extends Context.Service<
               .limit(1)
               .get() !== undefined,
         ),
+      // a run is its issue's newest when no run of the issue is later (a tie goes to the larger id), by runs_issue_key
       newestPerIssue: () =>
-        Effect.sync(() =>
-          db
+        Effect.sync(() => {
+          const later = alias(runs, 'later');
+          return db
             .select(summary)
             .from(runs)
             .where(
-              sql`${runs.runId} in (select run_id from (select run_id, row_number() over (
-                partition by coalesce(issue_id, board || '/' || identifier) order by updated_ms desc) as n from runs)
-                where n = 1)`,
+              notExists(
+                db
+                  .select({ one: sql`1` })
+                  .from(later)
+                  .where(
+                    and(
+                      eq(later.issueKey, runs.issueKey),
+                      sql`(${later.updatedMs}, ${later.runId}) > (${runs.updatedMs}, ${runs.runId})`,
+                    ),
+                  ),
+              ),
             )
             .orderBy(desc(runs.updatedMs))
-            .all(),
-        ),
+            .all();
+        }),
       projectsOnBoard: (runId, board) =>
         Effect.sync(() =>
           db
-            .select({ project: sql<string | null>`json_extract(${runs.facts}, '$.project')` })
+            .select({ project: runs.project })
             .from(runs)
             .where(and(ne(runs.runId, runId), eq(runs.board, board)))
             .orderBy(desc(runs.updatedMs))

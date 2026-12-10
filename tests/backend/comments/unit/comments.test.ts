@@ -320,6 +320,23 @@ describe('mentions of companions', () => {
     expect(mentionsOf(w.ctx, issue.id)[0]?.state).toBe('answered');
   });
 
+  test('a numbered report that was seen already changes nothing, and a retry starts the numbers again', async () => {
+    const { w, board, issue } = await setup();
+    await setGrant(w.ctx, person(SARA), board.id, 'sara', 'read');
+    await comment(w.ctx, person(SARA), issue.id, '@reviewer check');
+    const call = w.jobs.calls('runMention')[0];
+    if (!call) throw new Error('no mention call');
+    const [m] = mentionsOf(w.ctx, issue.id);
+    const id = m?.id ?? '';
+    await mentionReport(w.ctx, 'sara', { mentionId: id, seq: 1, state: 'started', thread: 't-1' });
+    await mentionReport(w.ctx, 'sara', { mentionId: id, seq: 1, state: 'started', thread: 't-2' }); // sent again
+    expect(mentionsOf(w.ctx, issue.id)[0]).toMatchObject({ state: 'started', thread: 't-1' });
+    await mentionReport(w.ctx, 'sara', { mentionId: id, seq: 2, state: 'failed', reason: 'usage limit' });
+    await retrying(w.ctx, call);
+    await mentionReport(w.ctx, 'sara', { mentionId: id, seq: 1, state: 'started', thread: 't-3' });
+    expect(mentionsOf(w.ctx, issue.id)[0]).toMatchObject({ state: 'started', thread: 't-3' });
+  });
+
   test('a run that failed says so in the thread, in the companion’s name', async () => {
     const { w, board, issue } = await setup();
     await setGrant(w.ctx, person(SARA), board.id, 'sara', 'read');
