@@ -25,7 +25,9 @@ import { makeFolder, pathExists } from '@/core/files.ts';
 import type { Host } from '@/core/host-context.ts';
 import { dockerReach, reads, type Reach } from '@/features/channels/index.ts';
 import { companionKeys, readMap } from '@/features/secrets/index.ts';
-import { dumps, normalise, type FieldRule } from '@agentlab/platform/companion/settings-rule';
+import { normalise, type FieldRule } from '@agentlab/platform/companion/settings-rule';
+import { errorText } from '@agentlab/core/text-rules';
+import { settingsCall, type SettingsCall } from './settings-call.ts';
 
 export type Answer = [ok: boolean, message: string, data?: unknown];
 
@@ -150,13 +152,16 @@ export function saveSecret(host: Host, name: string, key: string, value: string)
 }
 
 // Each value checked by the settings rule; with the companion's settings-schema.json (written once it ran), only its
-// keys are taken. A key with anything refused is left as it was and named in the answer.
-export function saveSettings(
+// keys are taken. A key with anything refused is left as it was and named in the answer. What is taken goes to the
+// companion's API, which keeps it in its settings table; a companion that is not running takes nothing.
+export async function saveSettings(
   host: Host,
   name: string,
   apps: readonly string[],
   payload: Record<string, unknown>,
-): Answer {
+  call: SettingsCall,
+  agent: string,
+): Promise<Answer> {
   const first = apps[0] ?? 'slack';
   const homeApp = isChatApp(first) ? adapter(first).name : first; // 'whatsapp' -> 'WhatsApp', as the hub names it
   makeFolder(host.paths.companions);
@@ -180,12 +185,13 @@ export function saveSettings(
     if (why.length) refused.push(`${key} (${why[0] ?? ''})`);
     else taken[key] = kept;
   }
-  const current = folder.readJson('settings.json');
-  const merged = {
-    ...(typeof current === 'object' && current !== null && !Array.isArray(current) ? current : {}),
-    ...taken,
-  };
-  folder.write('settings.json', dumps(merged));
+  if (Object.keys(taken).length) {
+    try {
+      await call(host, name, { values: taken, by: `agent:${agent}` });
+    } catch (error) {
+      return [false, `settings of ${name} not changed: ${errorText(error)}`];
+    }
+  }
   const message = `settings of ${name} updated: ${Object.keys(taken).sort().join(', ') || 'nothing'}`;
   return [!refused.length, refused.length ? `${message}; refused: ${refused.join(', ')}` : message];
 }
@@ -212,6 +218,7 @@ export async function take(
   queue: (request: Request) => Promise<unknown>,
   legacy?: string,
   reach: Reach = dockerReach,
+  settings: SettingsCall = settingsCall(),
 ): Promise<void> {
   if (isChannelRequest(request)) {
     const cfg = host.cluster();
@@ -240,7 +247,8 @@ export async function take(
   let answer: Answer | undefined;
   if (request.action !== 'create' && !apps) answer = [false, `${request.companion} is not one of your companions`];
   else if (request.action === 'secret') answer = saveSecret(host, request.companion, request.key, request.value);
-  else if (request.action === 'settings') answer = saveSettings(host, request.companion, apps ?? [], request.settings);
+  else if (request.action === 'settings')
+    answer = await saveSettings(host, request.companion, apps ?? [], request.settings, settings, agent);
   if (!answer) {
     await queue(request);
     return;
@@ -258,9 +266,10 @@ async function takeFile(
   queue: (request: Request) => Promise<unknown>,
   legacy?: string,
   reach: Reach = dockerReach,
+  settings: SettingsCall = settingsCall(),
 ): Promise<void> {
   try {
-    await take(host, agent, home, request, queue, legacy, reach);
+    await take(host, agent, home, request, queue, legacy, reach, settings);
   } catch (error) {
     const failed: Answer = [false, `${request.action} failed: ${(error as Error).name}`];
     answerAgent(host, agent, home, shownOf(request), failed, legacy);
@@ -349,6 +358,7 @@ export async function intake(
   host: Host,
   queue: (agent: string, request: Request, legacy?: string) => Promise<unknown>,
   reach: Reach = dockerReach,
+  settings: SettingsCall = settingsCall(),
 ): Promise<void> {
   for (const a of host.cluster().agents) {
     const home = join(a.path, 'home');
@@ -388,7 +398,7 @@ export async function intake(
         }
         continue;
       }
-      await takeFile(host, a.id, home, parsed.request, (r) => queue(a.id, r), undefined, reach);
+      await takeFile(host, a.id, home, parsed.request, (r) => queue(a.id, r), undefined, reach, settings);
     }
   }
 }

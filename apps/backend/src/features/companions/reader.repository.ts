@@ -10,6 +10,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { Database } from '@/core/database.ts';
 import { Runner } from '@/core/runner.ts';
+import { settings as settingsTable } from './schema.ts';
 import { pollsTable as polls } from '@/features/posts/index.ts';
 import { pulls } from '@/features/reviews/index.ts';
 import { schema, TasksReaderRepository } from '@/features/tasks/index.ts';
@@ -45,6 +46,8 @@ const { decisions, tasks, thread } = schema;
 // What the hub reads of one companion's database, each read on a connection of its own.
 export interface CompanionReads {
   readonly path: string;
+  // the companion's settings as stored (its settings table), with their version; none for a companion that never ran
+  settings(): { values: Record<string, unknown>; version: number };
   // everything list screens need (with `detail`, each task's ledger and conversation too)
   board(detail: boolean): Board;
   // what waits for the owner's yes or no (and how the hub's answers turned out), oldest first
@@ -140,6 +143,19 @@ export class CompanionsReaderRepository extends Context.Service<
       const path = join(folder, 'companion.db');
       return {
         path,
+        settings: () =>
+          read(
+            path,
+            { values: {}, version: 0 },
+            Effect.gen(function* settingsOf() {
+              const db = yield* Database;
+              const rows = db.select().from(settingsTable).all();
+              return {
+                values: Object.fromEntries(rows.map((r) => [r.key, r.value])),
+                version: Math.max(0, ...rows.map((r) => r.version)),
+              };
+            }),
+          ),
         board: (detail) =>
           read(
             path,

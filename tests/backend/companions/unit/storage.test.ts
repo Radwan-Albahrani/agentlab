@@ -1,5 +1,5 @@
 import { COMPANION_DIR, ROUTE, fresh, setSettings } from '#tests/backend/support/companion/harness.ts';
-import { readFileSync, statSync, utimesSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { ITEM_FIELDS, POLL_FIELDS, TASK_FIELDS, fromColumns, store } from '@agentlab/platform/companion';
@@ -365,11 +365,9 @@ test('a paused app is paused from the start', () => {
   }
 });
 
-test('settings.json and receipts.json keep their bytes', () => {
+test('receipts.json keeps its bytes, and no settings.json is written', () => {
   config.setSettings({ org: 'Café Ölmüller' });
-  expect(readFileSync(join(COMPANION_DIR, 'settings.json'), 'utf8')).toBe(
-    '{\n "org": "Caf\\u00e9 \\u00d6lm\\u00fcller"\n}\n',
-  );
+  expect(existsSync(join(COMPANION_DIR, 'settings.json'))).toBe(false);
   const t = state.newTask('C1', '9.2', 'T9', 'x', 'f92', '9.2', null, ROUTE);
   machine.beginTurn(t, 'owner', 'thread');
   const it = ledger.add(t, 'message', null, { to: 'colleague', label: 'Alex', text: 'Merci, ça marche' });

@@ -9,6 +9,7 @@ import { DM_LINES, RECENT, RECENT_DM } from '@agentlab/platform/chat'; // a new 
 import { secretsIn } from '@agentlab/platform/chat/secret';
 import { CompanionStore, normalise, type ConfigSnapshot, type GithubPair } from '@agentlab/platform/companion';
 import type { ChannelSetting } from '@agentlab/core/channels';
+import type { SettingsPatch } from '@agentlab/core/hub-companion';
 import { adapter, isChatApp } from '@agentlab/core/chat-apps';
 import { logger } from '@agentlab/platform/log';
 import { Context, Layer } from 'effect';
@@ -22,6 +23,8 @@ export interface CompanionConfigOptions {
   settings: {
     value(key: string): unknown; // a setting's value as the settings rule reads it (else its default)
     set(values: Record<string, unknown>): void; // the companion's own change of its settings
+    // the hub's or the host's change (contracts' hubCompanion.settings): -> the new version; throws a refusal's reason
+    patch(change: SettingsPatch): number;
   };
 }
 
@@ -99,6 +102,9 @@ function build({ env, settings: kept }: CompanionConfigOptions) {
   const setSettings = (values: Record<string, unknown>): void => {
     kept.set(values);
   };
+
+  // The hub's or the host's change of its settings, checked first.
+  const patchSettings = (change: SettingsPatch): number => kept.patch(change);
 
   const text = (key: string): string => {
     const v = api.setting(key);
@@ -258,6 +264,7 @@ function build({ env, settings: kept }: CompanionConfigOptions) {
     log,
     setting,
     setSettings,
+    patchSettings,
     mode,
     config,
     useSettings,

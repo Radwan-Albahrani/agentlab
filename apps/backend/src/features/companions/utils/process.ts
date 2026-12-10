@@ -1,6 +1,8 @@
 // What the companion process tells the features it runs: the settings service it reads its settings through, the GitHub
 // App's, the bridge client and routing of the agent's chats, and the chat apps (channels' chat), each on what its config
 // says. Once, when the companion starts, after its config is made.
+import { adapter, isChatApp } from '@agentlab/core/chat-apps';
+import { refuse } from '@agentlab/platform/rpc/fastify';
 import { Effect, Layer } from 'effect';
 import { useService, serve } from '@/core/companion-runtime.ts';
 import { Runner } from '@/core/runner.ts';
@@ -17,11 +19,26 @@ export const settingsAccess: CompanionConfigOptions['settings'] = {
   set: (values) => {
     useService(CompanionsSettingsService, (s) => s.set(values, 'companion'));
   },
+  patch: (change) => {
+    const done = useService(CompanionsSettingsService, (s) =>
+      s.patch(change).pipe(
+        Effect.match({
+          onSuccess: (version) => ({ version }) as const,
+          onFailure: (error) => ({ error }) as const,
+        }),
+      ),
+    );
+    if ('version' in done) return done.version;
+    throw refuse(done.error._tag === 'CompanionSettingsChanged' ? 409 : 422, done.error.message);
+  },
 };
 
 export function attach(config: CompanionConfigApi): void {
+  // the chat app the settings' refusals name: its first channel's
+  const first = config.appOfKey(config.KEYS[0] ?? '');
+  const app = isChatApp(first) ? adapter(first).name : undefined;
   serve((opts) =>
-    CompanionsSettingsService.layer({ dir: opts.dir, schema: opts.schema }).pipe(
+    CompanionsSettingsService.layer({ dir: opts.dir, schema: opts.schema, ...(app ? { app } : {}) }).pipe(
       Layer.provide(CompanionsSettingsRepository.layer),
     ),
   );

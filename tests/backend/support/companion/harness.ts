@@ -1,9 +1,7 @@
 // The companion under test (tests/conftest.py): fake secrets and folders (env.ts, first), the real Slack transport on
 // a recording fake Slack, T3 reached only through spies, and a fresh state before every test. Each test file imports
 // this first and calls fresh() in its beforeEach; what a module of its own keeps between tests it resets there too.
-import { COMPANION_DIR, OWNERS, config } from './env.ts';
-import { writeFileSync, utimesSync } from 'node:fs';
-import { join } from 'node:path';
+import { OWNERS, config } from './env.ts';
 import { mock, spyOn } from 'bun:test';
 import type { ChatRecord } from '@agentlab/core/bridge';
 import { App } from '@slack/bolt';
@@ -197,10 +195,8 @@ export function storedTasks(records: Record<string, Json>): void {
   reload();
 }
 
-// Write settings.json with a moved mtime so it is read again at once.
+// The settings are exactly `values` (every other setting at its default), as the hub's page would leave them.
 export function setSettings(values: Json): void {
-  const path = join(COMPANION_DIR, 'settings.json');
-  writeFileSync(path, JSON.stringify(values));
-  const at = Date.now() / 1000 + 1000 + JSON.stringify(values).length;
-  utimesSync(path, at, at);
+  const defaults = Object.fromEntries(config.SCHEMA.map((f) => [f.key, f.default]));
+  config.setSettings({ ...defaults, ...values });
 }

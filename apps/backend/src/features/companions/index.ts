@@ -29,7 +29,13 @@ export * as publish from './utils/publish.ts';
 export * as routing from './utils/routing.ts';
 export * as sensing from './utils/pass.ts';
 export * as wiring from './utils/wiring.ts';
-export { CompanionInvalid, CompanionRefused, UnknownCompanionSetting } from './errors.ts';
+export {
+  CompanionInvalid,
+  CompanionRefused,
+  CompanionSettingsChanged,
+  CompanionSettingsRefused,
+  UnknownCompanionSetting,
+} from './errors.ts';
 export { CompanionsAsksClient, HubAsk, type AskBox, type CompanionAsksApi } from './asks.client.ts';
 export { CompanionsCli } from './cli.ts';
 export { CompanionsHubController } from './hub.controller.ts';
@@ -38,7 +44,12 @@ export { CompanionsHubService, type HubCompanionsApi, type HubCompanionsOptions 
 export { CompanionsReaderRepository, type CompanionReads } from './reader.repository.ts';
 export { CompanionsRecordsClient } from './records.client.ts';
 export { CompanionsRequestsService, type QueueRequest } from './requests.service.ts';
-export { FROM_FILE, CompanionsSettingsService, type SettingsOptions } from './settings.service.ts';
+export {
+  CompanionsSettingsService,
+  LEFTOVER_FILE,
+  type SettingsChange,
+  type SettingsOptions,
+} from './settings.service.ts';
 export { CompanionsSettingsRepository, type StoredSettings } from './settings.repository.ts';
 export {
   CompanionsViewRepository,

@@ -1,18 +1,17 @@
-// What a companion publishes (its folder in <data>/companions: heartbeat, companion.db, settings) and what the hub
-// writes for it (settings.json, config.db), as one view per companion.
+// What a companion publishes (its folder in <data>/companions: heartbeat, companion.db with its settings) and what the hub
+// writes for it (its settings through the companion's API, config.db), as one view per companion.
 import { adapter } from '@agentlab/core/chat-apps';
+import type { SettingsPatch } from '@agentlab/core/hub-companion';
 import { errorText } from '@agentlab/core/text-rules';
 import { isPersonJid } from '@agentlab/platform/chat/whatsapp/transport';
 import { companions, displayName, type ClusterJson } from '@agentlab/platform/cluster';
 import {
-  dumps,
   normalise,
   type ChannelData,
   type Field,
   type Heartbeat,
   type RunnerStatus,
 } from '@agentlab/platform/companion';
-import { writeFileAtomic } from '@agentlab/platform/files';
 import { asRecord } from '@agentlab/platform/utils/json';
 import { Context, Effect, Layer } from 'effect';
 import { join } from 'node:path';
@@ -44,6 +43,8 @@ export interface HubCompanionsOptions {
   secrets: SecretStore;
   channelSettings: ChannelsSettingsClientApi;
   rendered: string; // agentctl's rendered folder
+  // changes a companion's settings through its API (the only way they are written); -> their new version
+  patchSettings: (name: string, change: SettingsPatch) => Promise<number | 'changed'>;
 }
 
 export interface HubCompanionsApi {
@@ -69,11 +70,12 @@ export interface HubCompanionsApi {
   // conversation, the bulk of the database
   readonly companion: (name: string, detail?: boolean) => Companion;
   readonly url: (name: string) => string;
-  // [(field, current value)] from settings-schema.json and settings.json, without what its chat apps can't do
+  // [(field, current value)] from settings-schema.json and the companion's settings table, without what its chat apps
+  // can't do
   readonly settings: (name: string) => Setting[];
-  // validates against the schema and writes settings.json; the field
+  // validates against the schema and sends the change to the companion; the field
   readonly setSetting: (name: string, key: string, value: unknown) => Effect.Effect<Field, CompanionRefused>;
-  // adds one person to a people setting, or takes them off, in the file as it is now
+  // adds one person to a people setting, or takes them off, in the list as the companion has it now
   readonly setPerson: (
     name: string,
     key: string,
@@ -199,7 +201,7 @@ export class CompanionsHubService extends Context.Service<CompanionsHubService, 
       const settings = (name: string): Setting[] => {
         const raw: unknown = readJson(join(folder(name), 'settings-schema.json'), []);
         let schema = (Array.isArray(raw) ? raw : []) as Field[];
-        const current = readObject(join(folder(name), 'settings.json'));
+        const current = reader.open(folder(name)).settings().values;
         if (!appsOf(name).some((a) => adapter(a).workspace)) {
           // with a workspace app among its apps, its owner-acting modes work there
           schema = schema.map(withoutWorkspaceModes);
@@ -208,34 +210,63 @@ export class CompanionsHubService extends Context.Service<CompanionsHubService, 
         return schema.map((f) => [f, Object.hasOwn(current, f.key) ? current[f.key] : f.default]);
       };
 
-      const setSetting = (name: string, key: string, value: unknown): Effect.Effect<Field, CompanionRefused> =>
-        Effect.gen(function* setting() {
+      // The setting's field, for a companion the cluster has; refused otherwise.
+      const fieldOf = (name: string, key: string): Effect.Effect<Field, CompanionRefused> =>
+        Effect.gen(function* fielding() {
           if (!companions(cluster()).has(name)) return yield* Effect.fail(CompanionRefused.of('Unknown companion.'));
           const field = settings(name).find(([f]) => f.key === key)?.[0];
           if (!field) return yield* Effect.fail(CompanionRefused.of('Unknown setting.'));
-          const path = join(folder(name), 'settings.json');
-          const current = readObject(path);
-          // the settings rule refuses a value that is not one of the field's with its reason
-          current[key] = yield* Effect.try({
-            try: () => checked(field, value, APPS[app(cluster(), name)] ?? 'Slack'),
-            catch: (error) => CompanionRefused.of(errorText(error)),
-          });
-          writeFileAtomic(path, dumps(current));
+          return field;
+        });
+
+      // The settings rule refuses a value that is not one of the field's, with its reason; the companion checks it again.
+      const send = (name: string, field: Field, value: (current: unknown) => unknown, tries = 1) =>
+        Effect.tryPromise({
+          try: async () => {
+            for (let attempt = 1; attempt <= tries; attempt += 1) {
+              const { values, version } = reader.open(folder(name)).settings();
+              const kept = checked(field, value(values[field.key]), APPS[app(cluster(), name)] ?? 'Slack');
+              const done = await opts.patchSettings(name, {
+                values: { [field.key]: kept },
+                by: 'hub',
+                ifVersion: version,
+              });
+              if (done !== 'changed') return;
+            }
+            return 'changed' as const;
+          },
+          catch: (error) => CompanionRefused.of(errorText(error)),
+        }).pipe(
+          Effect.flatMap((left) =>
+            left === 'changed'
+              ? Effect.fail(CompanionRefused.of('The settings changed meanwhile; try again.'))
+              : Effect.void,
+          ),
+        );
+
+      const setSetting = (name: string, key: string, value: unknown): Effect.Effect<Field, CompanionRefused> =>
+        Effect.gen(function* setting() {
+          const field = yield* fieldOf(name, key);
+          yield* send(name, field, () => value);
           return field;
         });
 
       // the companion changes it too (the owner's "/allow" on WhatsApp), so a page shown before brings no one back and
-      // drops no one it didn't show
+      // drops no one it didn't show: the person is added to or taken off the list as the companion has it now, and tried
+      // again over its newer version if it changed meanwhile
       const setPerson = (
         name: string,
         key: string,
         person: string,
         on: boolean,
-      ): Effect.Effect<Field, CompanionRefused> => {
-        const stored = readObject(join(folder(name), 'settings.json'))[key];
-        const people: unknown[] = Array.isArray(stored) ? stored.filter((p: unknown) => p !== person) : [];
-        return setSetting(name, key, on ? [...people, person] : people);
-      };
+      ): Effect.Effect<Field, CompanionRefused> =>
+        Effect.gen(function* setting() {
+          const field = yield* fieldOf(name, key);
+          const people = (stored: unknown): unknown[] =>
+            Array.isArray(stored) ? stored.filter((p: unknown) => p !== person) : [];
+          yield* send(name, field, (stored) => (on ? [...people(stored), person] : people(stored)), 3);
+          return field;
+        });
 
       const api: HubCompanionsApi = {
         root,

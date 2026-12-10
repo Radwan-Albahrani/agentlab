@@ -317,6 +317,11 @@ export const assemble = (env: Env, parts: Parts): Effect.Effect<Hub, unknown, Sc
       (id) => accountsKey(env.secrets, id),
       parts.fetch,
     );
+    const companionApi = CompanionsAsksClient.make(
+      (name) => env.companionUrl.replaceAll('{name}', name),
+      (name) => companionKey(env.secrets, name),
+      parts.fetch,
+    );
     const channels = ChannelsClient.make(env.secrets, parts.fetch);
     const settings = ChannelsSettingsClient.make(channels, cluster, s.rules, (name) => join(env.companions, name), log);
     const docket = InboxDocketClient.make(env.docketUrl, env.docketPublishedUrl, parts.fetch);
@@ -347,6 +352,7 @@ export const assemble = (env: Env, parts: Parts): Effect.Effect<Hub, unknown, Sc
         secrets,
         channelSettings: settings,
         rendered: env.rendered,
+        patchSettings: (name, change) => companionApi.settings(name, change),
       }).pipe(Layer.provide(CompanionsReaderRepository.layer.pipe(Layer.provide(runnerLayer)))),
       ChatsActivityService.layer.pipe(
         Layer.provide(
@@ -412,11 +418,7 @@ export const assemble = (env: Env, parts: Parts): Effect.Effect<Hub, unknown, Sc
       webpush: webPushApiOf(PushWebpushClient.make(env.data)),
       t3: r.t3,
       background: parts.background,
-      companionApi: CompanionsAsksClient.make(
-        (name) => env.companionUrl.replaceAll('{name}', name),
-        (name) => companionKey(env.secrets, name),
-        parts.fetch,
-      ),
+      companionApi,
       channels,
       settings,
       build: shell.build,

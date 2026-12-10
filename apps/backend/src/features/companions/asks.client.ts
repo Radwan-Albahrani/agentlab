@@ -3,7 +3,7 @@
 // (queue.ts), so one the companion can't take now is retried, and fails with its reason when out of tries.
 import { Context, Layer } from 'effect';
 import { client, CallError, type Client, type ClientOptions } from '@agentlab/core';
-import { hubCompanion, type HubAsk } from '@agentlab/core/hub-companion';
+import { hubCompanion, type HubAsk, type SettingsPatch } from '@agentlab/core/hub-companion';
 import { jobs, type JobState, type JobView } from '@agentlab/core/jobs';
 import { Refusal } from '@/core/answer.ts';
 
@@ -15,6 +15,9 @@ export interface AskBox {
 }
 
 export interface CompanionAsksApi extends AskBox {
+  // Changes the companion's settings (a refusal says why, or that the companion is not reachable); -> their new version,
+  // or 'changed' when they changed since the caller read them (its `ifVersion`).
+  settings(companion: string, change: SettingsPatch): Promise<number | 'changed'>;
   // The companion's jobs API (the Jobs page's list and controls); the caller scopes it to the companion's owner first.
   jobsApi(companion: string): Client<typeof jobs>;
   // The companion's background jobs as it serves them; none when it doesn't answer.
@@ -39,6 +42,16 @@ export class CompanionsAsksClient extends Context.Service<CompanionsAsksClient, 
     });
 
     return {
+      settings: async (companion, change) => {
+        try {
+          return (await client(hubCompanion, options(companion, 10_000)).settings(change)).version;
+        } catch (error) {
+          if (error instanceof CallError && error.status === 409) return 'changed';
+          if (error instanceof CallError && error.status >= 400 && error.status < 500)
+            throw new Refusal(error.message, { cause: error });
+          throw new Refusal(`${companion} is not reachable right now.`, { cause: error });
+        }
+      },
       // Throws while the companion can't take it (the job then tries again).
       give: async (companion, id, ask) => {
         await client(hubCompanion, options(companion, 15_000)).ask({ id, ask });

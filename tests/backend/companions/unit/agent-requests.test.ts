@@ -17,6 +17,9 @@ import { join } from 'node:path';
 import { newRequestId, type Request } from '@agentlab/platform/requests';
 import { requestJobRun as run } from '#backend/src/features/jobs/utils/requests.ts';
 import { intake } from '#backend/src/features/companions/utils/requests.ts';
+import { NOT_RUNNING, type SettingsCall } from '#backend/src/features/companions/utils/settings-call.ts';
+import { patchCompanionSettings, seedSettings, storedSettings } from '#tests/backend/support/hub/companion-settings.ts';
+import { Database } from 'bun:sqlite';
 import type { RunOptions } from '#backend/src/core/run.ts';
 import { fakeHost, fakeJob, readFixture, rejection, testRun, type Fake } from '#tests/backend/support/host/helpers.ts';
 import type { Job } from 'bullmq';
@@ -26,7 +29,7 @@ const requestJobRun = (host: Fake['host'], job: Job, agent: string, request: Req
 
 const table = JSON.parse(readFixture('settings_table.json')) as {
   fields: Record<string, unknown>[];
-  rows: { key: string; value: unknown; host: unknown }[];
+  rows: { key: string; value: unknown; hub: unknown }[];
   file: { values: Record<string, unknown>; text: string };
 };
 
@@ -46,10 +49,20 @@ export function agentctlReplies(fake: Fake, reply: (argv: string[]) => object): 
 
 let fake: Fake;
 let jobs: { agent: string; request: Request }[];
+let settingsUp: boolean; // whether the companion's API answers
+
+// The settings call the host makes, served as the companion serves it: over the companion.db in its folder.
+const companionSettings: SettingsCall = async (host, name, change) => {
+  if (!settingsUp) throw new Error(`${name} ${NOT_RUNNING}`);
+  const done = await patchCompanionSettings(join(host.paths.companions, name), change);
+  if (done.refused) throw new Error(done.refused.message);
+  return done.version ?? 0;
+};
 
 beforeEach(() => {
   fake = fakeHost();
   jobs = [];
+  settingsUp = true;
   agentctlReplies(fake, () => ({ ok: true, error: '', messages: ['done'] }));
   const docker = fake.answer;
   fake.answer = (cmd, opts) =>
@@ -67,10 +80,15 @@ async function ask(agent: string, request: Record<string, unknown>): Promise<{ o
   mkdirSync(dir, { recursive: true });
   const path = join(dir, `${id}.json`);
   writeFileSync(path, JSON.stringify({ ...request, id, at: Date.now() }), { mode: 0o600 }); // as written, valid or not
-  await intake(fake.host, async (a, r) => {
-    jobs.push({ agent: a, request: r });
-    await requestJobRun(fake.host, fakeJob(`request-${a}-${r.id}`), a, r);
-  });
+  await intake(
+    fake.host,
+    async (a, r) => {
+      jobs.push({ agent: a, request: r });
+      await requestJobRun(fake.host, fakeJob(`request-${a}-${r.id}`), a, r);
+    },
+    undefined,
+    companionSettings,
+  );
   expect(existsSync(path)).toBe(false); // request files are deleted
   return JSON.parse(readFileSync(join(home(agent), '.agentlab/results', `${id}.json`), 'utf8')) as {
     ok: boolean;
@@ -175,28 +193,59 @@ describe('secrets', () => {
 });
 
 describe('settings', () => {
-  test('merged into what is there', async () => {
+  test('sent to the companion, merged into what it has', async () => {
     const folder = join(fake.host.paths.companions, 'helper');
     mkdirSync(folder, { recursive: true });
-    writeFileSync(join(folder, 'settings.json'), JSON.stringify({ tone: 'calm', keep: 1 }));
-    expect((await ask('sara', { action: 'settings', companion: 'helper', settings: { tone: 'brief' } })).ok).toBe(true);
-    expect(JSON.parse(readFileSync(join(folder, 'settings.json'), 'utf8'))).toEqual({ tone: 'brief', keep: 1 });
+    writeFileSync(join(folder, 'settings-schema.json'), JSON.stringify(table.fields));
+    seedSettings(folder, { org: 'Initech', mode: 'tag' });
+    const result = await ask('sara', { action: 'settings', companion: 'helper', settings: { mode: 'team' } });
+    expect(result.ok).toBe(true);
+    expect(storedSettings(folder)).toEqual({ org: 'Initech', mode: 'team' });
+    expect(existsSync(join(folder, 'settings.json'))).toBe(false);
+    expect(
+      new Map(
+        (
+          new Database(join(folder, 'companion.db'), { readonly: true })
+            .query('select key, by from settings')
+            .all() as { key: string; by: string }[]
+        ).map((r) => [r.key, r.by]),
+      ),
+    ).toEqual(
+      new Map([
+        ['org', 'companion'],
+        ['mode', 'agent:sara'],
+      ]),
+    );
   });
 
-  test("checked by the companion's own schema, each refusal named, the file in the hub's bytes", async () => {
+  test('a companion that is not running takes nothing, and the agent is told', async () => {
+    const folder = join(fake.host.paths.companions, 'helper');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, 'settings-schema.json'), JSON.stringify(table.fields));
+    settingsUp = false;
+    const result = await ask('sara', { action: 'settings', companion: 'helper', settings: { org: 'Acme' } });
+    expect(result).toMatchObject({
+      ok: false,
+      message: 'settings of helper not changed: helper is not running right now; try again in a minute',
+    });
+    expect(existsSync(join(folder, 'companion.db'))).toBe(false);
+  });
+
+  test("checked by the companion's own schema, each refusal named, kept in the companion's table", async () => {
     const folder = join(fake.host.paths.companions, 'helper');
     mkdirSync(folder, { recursive: true });
     writeFileSync(join(folder, 'settings-schema.json'), JSON.stringify(table.fields));
     for (const row of table.rows) {
-      rmSync(join(folder, 'settings.json'), { force: true });
+      for (const f of ['companion.db', 'companion.db-wal', 'companion.db-shm'])
+        rmSync(join(folder, f), { force: true });
       const result = await ask('sara', { action: 'settings', companion: 'helper', settings: { [row.key]: row.value } });
-      const stored = JSON.parse(readFileSync(join(folder, 'settings.json'), 'utf8')) as Record<string, unknown>;
-      expect([row.key, result.ok]).toEqual([row.key, row.host !== null]);
-      if (row.host === null) {
+      const stored = storedSettings(folder);
+      expect([row.key, result.ok]).toEqual([row.key, row.hub !== null]);
+      if (row.hub === null) {
         expect(row.key in stored).toBe(false);
         expect(result.message).toContain(`refused: ${row.key} (`);
       } else {
-        expect(stored[row.key]).toEqual(row.host);
+        expect(stored[row.key]).toEqual(row.hub);
       }
     }
     const result = await ask('sara', {
@@ -225,9 +274,9 @@ describe('settings', () => {
     };
     const telegram = await ask('sara', { action: 'settings', companion: 'helper', settings: { access: ['bad id'] } });
     expect(telegram.message).toContain('Not a Telegram person'); // the reason names the companion's home app
-    rmSync(join(folder, 'settings.json'));
+    for (const f of ['companion.db', 'companion.db-wal', 'companion.db-shm']) rmSync(join(folder, f), { force: true });
     await ask('sara', { action: 'settings', companion: 'helper', settings: table.file.values });
-    expect(readFileSync(join(folder, 'settings.json'), 'utf8')).toBe(table.file.text);
+    expect(storedSettings(folder)).toEqual(table.file.values);
   });
 });
 
@@ -288,7 +337,7 @@ test("an agent's broken results folder never stops another agent's requests, nor
   const feed = fake.host.events.list(['companion']).map((e) => [e.title, e.detail]);
   expect(feed).toContainEqual([
     'sara: settings helper',
-    'settings of helper updated: tone (result not written: ENOTDIR)',
+    'settings of helper not changed: tone is not one of its settings (result not written: ENOTDIR)',
   ]);
   const request: Request = { id: newRequestId(), at: 1, action: 'restart', companion: 'helper' };
   expect(await requestJobRun(fake.host, fakeJob('r2', {}, 0, 5), 'sara', request)).toEqual([
