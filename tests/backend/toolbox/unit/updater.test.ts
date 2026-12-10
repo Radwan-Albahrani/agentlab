@@ -3,20 +3,16 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FEEDS } from '@agentlab/platform/releases';
-import type { T3Server } from '#backend/src/features/toolbox/utils/t3server.ts';
-import {
-  alignPool,
-  alignT3,
-  due,
-  noteWaiting,
-  runningT3,
-  settingsFrom,
-  updateTools,
-  version,
-  Waiter,
-  type Settings,
-} from '#backend/src/features/toolbox/utils/updater.ts';
-import { SUPERVISOR, type Exec } from '#backend/src/features/toolbox/utils/exec.ts';
+import { Effect, Layer } from 'effect';
+import { ToolboxFailed } from '#backend/src/features/toolbox/errors.ts';
+import { ToolboxExecService } from '#backend/src/features/toolbox/exec.service.ts';
+import { ToolboxT3Client } from '#backend/src/features/toolbox/t3.client.ts';
+import { ToolboxToolsService } from '#backend/src/features/toolbox/tools.service.ts';
+import { ToolboxUpdaterService } from '#backend/src/features/toolbox/updater.service.ts';
+import { SUPERVISOR, type Ran } from '#backend/src/features/toolbox/utils/exec.ts';
+import { version } from '#backend/src/features/toolbox/utils/tools.ts';
+import { runningT3, settingsFrom, type Settings } from '#backend/src/features/toolbox/utils/updater.ts';
+import { ToolboxWaiterService } from '#backend/src/features/toolbox/waiter.service.ts';
 
 const PS_015 = 'bash -lc exec t3 serve\n/home/agent/.t3/runtime/versions/0.1.5/t3 serve --host 0.0.0.0 --port 3773\n';
 
@@ -31,7 +27,7 @@ afterEach(() => {
 });
 
 // The agent's T3 as its Accounts app says: whether a run is going, and what a restart leaves.
-class FakeT3 implements T3Server {
+class FakeT3 {
   restarts = 0;
   running: boolean;
   answers: boolean;
@@ -41,18 +37,20 @@ class FakeT3 implements T3Server {
     this.answers = answers;
     this.unreadable = unreadable;
   }
-  busy(): Promise<boolean> {
-    return this.unreadable
-      ? Promise.reject(new Error('the Accounts app does not answer'))
-      : Promise.resolve(this.running);
-  }
-  restart(): Promise<void> {
-    this.restarts += 1;
-    return Promise.resolve();
-  }
-  up(): Promise<boolean> {
-    return Promise.resolve(this.answers);
-  }
+  layer = Layer.succeed(
+    ToolboxT3Client,
+    ToolboxT3Client.of({
+      busy: Effect.suspend(() =>
+        this.unreadable
+          ? Effect.fail(new ToolboxFailed({ step: 'accounts', why: 'the Accounts app does not answer' }))
+          : Effect.succeed(this.running),
+      ),
+      restart: Effect.sync(() => {
+        this.restarts += 1;
+      }),
+      up: Effect.sync(() => this.answers),
+    }),
+  );
 }
 
 // Stands in for running commands: answers `t3 --version`, records everything else.
@@ -62,10 +60,43 @@ class Runner {
   constructor(t3 = 't3 v0.1.6') {
     this.t3 = t3;
   }
-  run: Exec = (cmd) => {
-    this.calls.push([...cmd]);
-    return Promise.resolve({ code: 0, stdout: cmd.at(-1) === 't3 --version' ? this.t3 : '' });
-  };
+  run = (cmd: readonly string[]): Effect.Effect<Ran> =>
+    Effect.sync(() => {
+      this.calls.push([...cmd]);
+      return { code: 0, stdout: cmd.at(-1) === 't3 --version' ? this.t3 : '' };
+    });
+}
+
+const SIX: Settings = { hours: 6, waitHours: 4, onBusy: 'defer' };
+
+class Clock {
+  t = 1_000_000;
+  now = (): number => this.t;
+}
+
+// The updater and waiter over a fake's commands and T3, run once.
+function world<A, E>(
+  r: { run: (cmd: readonly string[]) => Effect.Effect<Ran> },
+  t3: FakeT3,
+  body: (s: {
+    updater: ToolboxUpdaterService['Service'];
+    waiter: ToolboxWaiterService['Service'];
+  }) => Effect.Effect<A, E>,
+  clock: Clock = new Clock(),
+  waiterPath = join(dir, 'waiter.json'),
+  settings: Settings = SIX,
+): Promise<A> {
+  const exec = Layer.succeed(ToolboxExecService, ToolboxExecService.of({ run: r.run }));
+  const base = Layer.mergeAll(exec, t3.layer, ToolboxToolsService.layer.pipe(Layer.provide(exec)));
+  const updater = ToolboxUpdaterService.layer({ pollMs: 0 }).pipe(Layer.provide(base));
+  const waiter = ToolboxWaiterService.layer(settings, { path: waiterPath, clock: clock.now }).pipe(
+    Layer.provide(updater),
+  );
+  return Effect.runPromise(
+    Effect.gen(function* running() {
+      return yield* body({ updater: yield* ToolboxUpdaterService, waiter: yield* ToolboxWaiterService });
+    }).pipe(Effect.provide(Layer.mergeAll(updater, waiter))),
+  );
 }
 
 test('reads the running version from the server binary path', () => {
@@ -74,9 +105,8 @@ test('reads the running version from the server binary path', () => {
 });
 
 test('restarts T3 when a newer one is installed and nothing runs', async () => {
-  const r = new Runner();
   const t3 = new FakeT3();
-  expect(await alignT3(r.run, PS_015, t3, waiting)).toBe('restarted');
+  expect(await world(new Runner(), t3, ({ updater }) => updater.alignT3(PS_015, waiting))).toBe('restarted');
   expect(t3.restarts).toBe(1);
 });
 
@@ -84,7 +114,7 @@ test('a T3 that does not answer after its restart goes back to the version befor
   const r = new Runner();
   const t3 = new FakeT3(false, false);
   const state = join(dir, 'tools.json');
-  expect(await alignT3(r.run, PS_015, t3, waiting, state, () => Promise.resolve())).toBe('restarted');
+  expect(await world(r, t3, ({ updater }) => updater.alignT3(PS_015, waiting, state))).toBe('restarted');
   expect(r.calls.some((c) => c.at(-1)?.endsWith('install_t3 0.1.5'))).toBe(true);
   expect(t3.restarts).toBe(2);
   const held = JSON.parse(readFileSync(state, 'utf8')) as { held: Record<string, unknown> };
@@ -93,26 +123,29 @@ test('a T3 that does not answer after its restart goes back to the version befor
 
 test('never restarts mid-turn', async () => {
   const t3 = new FakeT3(true);
-  expect(await alignT3(new Runner().run, PS_015, t3, waiting)).toBe('busy');
+  expect(await world(new Runner(), t3, ({ updater }) => updater.alignT3(PS_015, waiting))).toBe('busy');
   expect(t3.restarts).toBe(0);
 });
 
 test('a long wait is written down for the hub and cleared on restart', async () => {
   const t3 = new FakeT3(true);
-  await alignT3(new Runner().run, PS_015, t3, waiting);
+  const align = () => world(new Runner(), t3, ({ updater }) => updater.alignT3(PS_015, waiting));
+  await align();
   const first = JSON.parse(readFileSync(waiting, 'utf8')) as { installed: string; running: string; since: number };
   expect([first.installed, first.running]).toEqual(['0.1.6', '0.1.5']);
-  await alignT3(new Runner().run, PS_015, t3, waiting);
+  await align();
   expect((JSON.parse(readFileSync(waiting, 'utf8')) as { since: number }).since).toBe(first.since);
   t3.running = false;
-  expect(await alignT3(new Runner().run, PS_015, t3, waiting)).toBe('restarted');
+  expect(await align()).toBe('restarted');
   expect(existsSync(waiting)).toBe(false);
 });
 
-test("the Python updater's waiting file keeps its since", () => {
+test("the Python updater's waiting file keeps its since", async () => {
   // as agent-updater wrote it: json.dump, no spaces after the separators it leaves out, a float since
   writeFileSync(join(dir, 'w.json'), '{"installed": "0.1.6", "running": "0.1.5", "since": 1794000000.25}');
-  noteWaiting('0.1.5', '0.1.6', join(dir, 'w.json'), 1795000000);
+  await world(new Runner(), new FakeT3(), ({ updater }) =>
+    updater.noteWaiting('0.1.5', '0.1.6', join(dir, 'w.json'), 1795000000),
+  );
   expect(JSON.parse(readFileSync(join(dir, 'w.json'), 'utf8'))).toEqual({
     installed: '0.1.6',
     running: '0.1.5',
@@ -122,30 +155,32 @@ test("the Python updater's waiting file keeps its since", () => {
 
 test('an Accounts app that cannot say counts as busy', async () => {
   const t3 = new FakeT3(false, true, true);
-  expect(await alignT3(new Runner().run, PS_015, t3, waiting)).toBe('busy');
+  expect(await world(new Runner(), t3, ({ updater }) => updater.alignT3(PS_015, waiting))).toBe('busy');
   expect(t3.restarts).toBe(0);
 });
 
 test('the same version or an unknown one leaves T3 alone', async () => {
   const t3 = new FakeT3();
-  expect(await alignT3(new Runner('t3 v0.1.5').run, PS_015, t3, waiting)).toBe('current');
-  expect(await alignT3(new Runner().run, 'no t3 here\n', t3, waiting)).toBe('unknown');
+  expect(await world(new Runner('t3 v0.1.5'), t3, ({ updater }) => updater.alignT3(PS_015, waiting))).toBe('current');
+  expect(await world(new Runner(), t3, ({ updater }) => updater.alignT3('no t3 here\n', waiting))).toBe('unknown');
   expect(t3.restarts).toBe(0);
 });
 
-const SIX: Settings = { hours: 6, waitHours: 4, onBusy: 'defer' };
-
 test('installs only when due and never when off', async () => {
   const stamp = join(dir, 'stamp');
-  expect(due(SIX, Date.now() / 1000, stamp)).toBe(true);
   const r = new Runner();
-  await updateTools(r.run, stamp, FEEDS, [], join(dir, 'tools.json'));
-  expect(r.calls[0]?.at(-1)).toContain('tidy_tools');
-  expect(r.calls[0]?.slice(0, 2)).toEqual(['nice', '-n']);
-  expect(due(SIX, Date.now() / 1000, stamp)).toBe(false);
-  expect(due(SIX, Date.now() / 1000 + 6 * 3600 + 1, stamp)).toBe(true);
-  rmSync(stamp);
-  expect(due({ ...SIX, hours: 0 }, Date.now() / 1000, stamp)).toBe(false);
+  await world(r, new FakeT3(), ({ updater }) =>
+    Effect.gen(function* checking() {
+      expect(yield* updater.due(SIX, Date.now() / 1000, stamp)).toBe(true);
+      yield* updater.updateTools(stamp, FEEDS, [], join(dir, 'tools.json'));
+      expect(r.calls[0]?.at(-1)).toContain('tidy_tools');
+      expect(r.calls[0]?.slice(0, 2)).toEqual(['nice', '-n']);
+      expect(yield* updater.due(SIX, Date.now() / 1000, stamp)).toBe(false);
+      expect(yield* updater.due(SIX, Date.now() / 1000 + 6 * 3600 + 1, stamp)).toBe(true);
+      rmSync(stamp);
+      expect(yield* updater.due({ ...SIX, hours: 0 }, Date.now() / 1000, stamp)).toBe(false);
+    }),
+  );
 });
 
 test.each([
@@ -162,21 +197,16 @@ test('settings come from the environment with their defaults', () => {
   expect(settingsFrom({ AGENTLAB_UPDATE_HOURS: '12' }).hours).toBe(12);
 });
 
-class Clock {
-  t = 1_000_000;
-  now = (): number => this.t;
-}
-
 test('waits while busy, then restarts once idle', async () => {
   const t3 = new FakeT3(true);
   const clock = new Clock();
   const r = new Runner();
-  const waiter = new Waiter(SIX, join(dir, 'waiter.json'), clock.now);
-  expect(await waiter.step(r.run, PS_015, t3, waiting)).toBe('busy');
+  const step = () => world(r, t3, ({ waiter }) => waiter.step(PS_015, waiting), clock);
+  expect(await step()).toBe('busy');
   clock.t += 3600;
-  expect(await waiter.step(r.run, PS_015, t3, waiting)).toBe('busy');
+  expect(await step()).toBe('busy');
   t3.running = false;
-  expect(await waiter.step(r.run, PS_015, t3, waiting)).toBe('restarted');
+  expect(await step()).toBe('restarted');
   expect(t3.restarts).toBe(1);
 });
 
@@ -184,12 +214,12 @@ test('defers at the end of the window, also across restarts of the worker', asyn
   const t3 = new FakeT3(true);
   const clock = new Clock();
   const r = new Runner();
-  const state = join(dir, 'waiter.json');
-  expect(await new Waiter(SIX, state, clock.now).step(r.run, PS_015, t3, waiting)).toBe('busy');
+  const step = () => world(r, t3, ({ waiter }) => waiter.step(PS_015, waiting), clock); // a new service each time
+  expect(await step()).toBe('busy');
   clock.t += 4 * 3600;
-  expect(await new Waiter(SIX, state, clock.now).step(r.run, PS_015, t3, waiting)).toBe('deferred');
+  expect(await step()).toBe('deferred');
   clock.t += 60;
-  expect(await new Waiter(SIX, state, clock.now).step(r.run, PS_015, t3, waiting)).toBe('deferred');
+  expect(await step()).toBe('deferred');
   expect(t3.restarts).toBe(0);
 });
 
@@ -197,28 +227,34 @@ test('resume restarts and leaves the cut-off turns to T3', async () => {
   const t3 = new FakeT3(true);
   const clock = new Clock();
   const r = new Runner();
-  const waiter = new Waiter({ ...SIX, onBusy: 'resume' }, join(dir, 'waiter.json'), clock.now);
-  expect(await waiter.step(r.run, PS_015, t3, waiting)).toBe('busy');
+  const step = () =>
+    world(r, t3, ({ waiter }) => waiter.step(PS_015, waiting), clock, join(dir, 'waiter.json'), {
+      ...SIX,
+      onBusy: 'resume',
+    });
+  expect(await step()).toBe('busy');
   clock.t += 4 * 3600;
-  expect(await waiter.step(r.run, PS_015, t3, waiting)).toBe('resumed');
+  expect(await step()).toBe('resumed');
   expect(t3.restarts).toBe(1);
   expect(r.calls.some((c) => c.includes('send'))).toBe(false); // nothing is said to the chats
 });
 
 test('the pool moves to a newer TeamClaude only while idle, and is left alone when not running', async () => {
   const started = join(dir, 'pool-version');
-  const pool: Exec = (cmd) =>
-    Promise.resolve({ code: 0, stdout: cmd.at(-1) === 'teamclaude --version' ? 'teamclaude 2.1.0' : '' });
-  expect(await alignPool(pool, new FakeT3(), started)).toBe('unknown');
-  writeFileSync(started, 'teamclaude 2.0.9\n');
   const calls: string[][] = [];
-  const recording: Exec = (cmd) => {
-    calls.push([...cmd]);
-    return pool(cmd);
+  const pool = {
+    run: (cmd: readonly string[]): Effect.Effect<Ran> =>
+      Effect.sync(() => {
+        calls.push([...cmd]);
+        return { code: 0, stdout: cmd.at(-1) === 'teamclaude --version' ? 'teamclaude 2.1.0' : '' };
+      }),
   };
-  expect(await alignPool(recording, new FakeT3(true), started)).toBe('busy');
-  expect(await alignPool(recording, new FakeT3(), started)).toBe('restarted');
+  const align = (t3: FakeT3) => world(pool, t3, ({ updater }) => updater.alignPool(started));
+  expect(await align(new FakeT3())).toBe('unknown');
+  writeFileSync(started, 'teamclaude 2.0.9\n');
+  expect(await align(new FakeT3(true))).toBe('busy');
+  expect(await align(new FakeT3())).toBe('restarted');
   expect(calls.at(-1)).toEqual([...SUPERVISOR, 'restart', 'pool']);
   writeFileSync(started, 'teamclaude 2.1.0\n');
-  expect(await alignPool(pool, new FakeT3(), started)).toBe('current');
+  expect(await align(new FakeT3())).toBe('current');
 });

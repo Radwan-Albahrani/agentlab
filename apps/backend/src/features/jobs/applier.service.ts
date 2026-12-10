@@ -8,39 +8,40 @@ import { failing, type CheckFailed } from '@/core/errors.ts';
 import type { Queues } from './utils/enqueue.ts';
 import { listSchedules, previewCleanup, runNow, syncSchedules, type ScheduleName } from './utils/schedules.ts';
 
-export class JobsApplier extends Context.Service<
-  JobsApplier,
+export class JobsApplierService extends Context.Service<
+  JobsApplierService,
   {
     readonly sync: Effect.Effect<void, CheckFailed>;
     readonly schedules: Effect.Effect<{ name: ScheduleName; pattern: string; next: number | null }[], CheckFailed>;
     readonly runNow: (name: ScheduleName) => Effect.Effect<JobRef, CheckFailed>;
     readonly previewCleanup: Effect.Effect<JobRef, CheckFailed>;
   }
->()('agentlab/jobs/JobsApplier') {
-  static layer(queues: Queues): Layer.Layer<JobsApplier, never, HostContext> {
-    return Layer.effect(
-      JobsApplier,
-      Effect.gen(function* make() {
-        const host = yield* HostContext;
-        return JobsApplier.of({
-          sync: Effect.tryPromise({
-            try: () => syncSchedules(queues, host.cluster()),
-            catch: failing('schedules'),
-          }).pipe(wide('host.jobs.sync')),
-          schedules: Effect.tryPromise({
-            try: () => listSchedules(queues, host.cluster()),
-            catch: failing('schedules'),
-          }),
-          runNow: (name) =>
-            Effect.tryPromise({ try: () => runNow(queues, host.cluster(), name), catch: failing('run now') }).pipe(
-              wide('host.jobs.run-now', { job: { schedule: name } }),
-            ),
-          previewCleanup: Effect.tryPromise({
-            try: () => previewCleanup(queues),
-            catch: failing('cleanup preview'),
-          }).pipe(wide('host.jobs.preview-cleanup')),
-        });
-      }),
-    );
+>()('agentlab/jobs/JobsApplierService') {
+  static make(queues: Queues) {
+    return Effect.gen(function* make() {
+      const host = yield* HostContext;
+      return {
+        sync: Effect.tryPromise({
+          try: () => syncSchedules(queues, host.cluster()),
+          catch: failing('schedules'),
+        }).pipe(wide('host.jobs.sync')),
+        schedules: Effect.tryPromise({
+          try: () => listSchedules(queues, host.cluster()),
+          catch: failing('schedules'),
+        }),
+        runNow: (name: ScheduleName) =>
+          Effect.tryPromise({ try: () => runNow(queues, host.cluster(), name), catch: failing('run now') }).pipe(
+            wide('host.jobs.run-now', { job: { schedule: name } }),
+          ),
+        previewCleanup: Effect.tryPromise({
+          try: () => previewCleanup(queues),
+          catch: failing('cleanup preview'),
+        }).pipe(wide('host.jobs.preview-cleanup')),
+      };
+    });
+  }
+
+  static layer(queues: Queues): Layer.Layer<JobsApplierService, never, HostContext> {
+    return Layer.effect(this, this.make(queues));
   }
 }

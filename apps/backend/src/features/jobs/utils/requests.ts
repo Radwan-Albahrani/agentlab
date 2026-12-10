@@ -4,10 +4,11 @@
 import { join } from 'node:path';
 import { isChannelRequest, type ChannelRequest, type Request } from '@agentlab/platform/requests';
 import type { Job } from 'bullmq';
+import { Effect } from 'effect';
 import type { Host } from '@/entry/host/context.ts';
 import { containersOf } from '@/features/stacks/index.ts';
 import { answerAgent, channelRefusal, companionsOf, shownOf, type Answer } from '@/features/companions/index.ts';
-import { agentctlRun, jsonReply } from '@/features/deploys/index.ts';
+import { DeploysApplierService, jsonReply } from '@/features/deploys/index.ts';
 
 // The companion's containers: Docker first (the snapshot may miss a new companion), then the inventory (Coolify's
 // uuid-named stacks).
@@ -28,7 +29,7 @@ export async function companionContainers(host: Host, name: string): Promise<str
 }
 
 async function agentctl(host: Host, job: Job, argv: string[]): Promise<Answer> {
-  const ended = await agentctlRun(host, job, ['--json', ...argv]);
+  const ended = await Effect.runPromise(DeploysApplierService.make(host).run(job, ['--json', ...argv]));
   const reply = jsonReply(ended.output);
   if (!reply) throw new Error(ended.output.trim().split('\n').at(-1)?.slice(-300) || `agentctl exited ${ended.code}`);
   return [reply.ok, reply.message];

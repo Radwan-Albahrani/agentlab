@@ -3,7 +3,11 @@ import { afterAll, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { testUnits } from '#backend/src/features/deps/utils/upgrade.ts';
+import { Effect } from 'effect';
+import { DepsTreeService } from '#backend/src/features/deps/tree.service.ts';
+
+const files = Effect.runSync(DepsTreeService.make);
+const testUnits = (dir: string, folders: readonly string[]) => Effect.runSync(files.testUnits(dir, folders));
 
 const root = mkdtempSync(join(tmpdir(), 'deps-units-'));
 afterAll(() => {

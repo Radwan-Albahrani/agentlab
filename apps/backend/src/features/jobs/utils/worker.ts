@@ -1,13 +1,12 @@
 // What runs each host job. A job that runs agentctl follows its unit to the end; agentctl saying no is the job's answer
 // (failed at once with agentctl's reason), a run that never started or was lost is tried again.
-import { appendFileSync, existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { handle, idle, jobCancelled, type Handler } from '@agentlab/platform/queue';
 import { UnrecoverableError, type Job } from 'bullmq';
+import { Effect } from 'effect';
 import type { Host } from '@/entry/host/context.ts';
 import { unitActive } from '@/core/run.ts';
 import { MAIN } from '@/entry/host/settings.ts';
-import { agentctlRun, command, logPath, summary, writeLog } from '@/features/deploys/index.ts';
+import { DeploysApplierService, command, summary } from '@/features/deploys/index.ts';
 import { applyFix } from '@/features/stacks/index.ts';
 import { budgetRefusal } from '@/features/storage/index.ts';
 import {
@@ -51,7 +50,7 @@ async function agentctlJob(
   pollMs: number | undefined,
   props: readonly string[] = [],
 ): Promise<string> {
-  const ended = await agentctlRun(host, job, argv, pollMs, props);
+  const ended = await Effect.runPromise(DeploysApplierService.make(host).run(job, argv, pollMs, props));
   const ok = ended.code === 0;
   const message = summary(ended.output, ok);
   if (!ok) throw new UnrecoverableError(message || `agentctl exited ${ended.code}`);
@@ -69,12 +68,14 @@ export async function inChild(
 ): Promise<unknown> {
   const program = [process.execPath, env.main ?? MAIN, ...argv];
   // its steps, as the page's log shows them; a job delayed and run again (a wait for CI) adds to its log
-  if (job?.id && !existsSync(logPath(host, job.id))) writeLog(host, job.id, '');
+  const deploys = DeploysApplierService.make(host);
+  if (job?.id && !(await Effect.runPromise(deploys.hasLog(job.id))))
+    await Effect.runPromise(deploys.writeLog(job.id, ''));
   const onLine = (line: string): void => {
     if (!job?.id || !line.startsWith(STEP)) return;
     const step = line.slice(STEP.length).trim();
     job.updateProgress({ step }).catch(() => undefined); // only a hint for the page
-    appendFileSync(logPath(host, job.id), `${new Date().toLocaleTimeString('en-GB')} ${step}\n`);
+    Effect.runSync(deploys.appendLog(job.id, `${new Date().toLocaleTimeString('en-GB')} ${step}\n`));
   };
   const { code, out } = await host.run(['nice', '-n', '10', 'ionice', '-c', '3', ...program], {
     timeoutMs,
@@ -122,16 +123,10 @@ function unlessBudgetFull(host: Host, what: string): void {
 
 // A conversion's state, from agentctl's file: done, still going, or stopped with why.
 function conversion(host: Host, disk: string): { state: string; why: string; progress: Record<string, unknown> } {
-  try {
-    const got = JSON.parse(readFileSync(join(host.paths.state, `convert-${disk}.json`), 'utf8')) as Record<
-      string,
-      unknown
-    >;
-    const text = (v: unknown): string => (typeof v === 'string' ? v : '');
-    return { state: text(got['state']), why: text(got['why']), progress: got };
-  } catch {
-    return { state: '', why: '', progress: {} };
-  }
+  const got = Effect.runSync(DeploysApplierService.make(host).conversionState(disk));
+  if (!got) return { state: '', why: '', progress: {} };
+  const text = (v: unknown): string => (typeof v === 'string' ? v : '');
+  return { state: text(got['state']), why: text(got['why']), progress: got };
 }
 
 export function handlers(host: Host, env: WorkerEnv): Handler[] {

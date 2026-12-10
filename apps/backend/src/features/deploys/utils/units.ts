@@ -1,17 +1,13 @@
-// agentctl as a job runs it: in a transient systemd unit of its own, so a watcher restart, an update of the host app or
-// a crash never cuts it off. The job keeps where its run is (unit, log, exit-code file) in its data, so a job picked up
-// again after its worker died follows the same run instead of starting a second one.
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync, appendFileSync } from 'node:fs';
+// What agentctl as a job needs, apart from running it (applier.service.ts runs it in a transient systemd unit of its
+// own, so a watcher restart, an update of the host app or a crash never cuts it off). The job keeps where its run is
+// (unit, log, exit-code file) in its data, so a job picked up again after its worker died follows the same run instead
+// of starting a second one.
 import { join } from 'node:path';
-import { CancelledError, idle, ReleasedError } from '@agentlab/platform/queue';
-import type { Job } from 'bullmq';
 import { z } from 'zod';
 import type { Host } from '@/entry/host/context.ts';
-import { unitActive } from '@/core/run.ts';
-import { now } from '@/core/watch-folder.ts';
 
 export const LOST_AFTER_S = 15; // a unit gone this long after its start with no exit code
-const RUN_AND_KEEP_EXIT = '"$@"; echo $? > "$0"'; // sh -c: run agentctl, then write its exit code to the file in $0
+export const RUN_AND_KEEP_EXIT = '"$@"; echo $? > "$0"'; // sh -c: run agentctl, then write its exit code to the file in $0
 
 // A run under way, kept in the job's data.
 export const UnitRun = z.object({
@@ -45,108 +41,10 @@ export function agentctlEnv(env: Record<string, string | undefined> = process.en
 // Every agentctl run sits in the agents' pool, capped: an update's install or a backup's archive never takes the host.
 export const AGENTCTL_LIMITS = ['Slice=agentlab.slice', 'MemoryHigh=3G', 'MemoryMax=4G', 'MemorySwapMax=0'];
 
-// Starts `agentctl <argv>` in its unit (with `props`, systemd properties); throws when systemd-run refused (the job
-// tries again later).
-export async function startAgentctl(
-  host: Host,
-  job: Job,
-  argv: readonly string[],
-  props: readonly string[] = [],
-): Promise<UnitRun> {
-  const id = job.id ?? '';
-  const dir = join(host.paths.watch, 'jobs');
-  mkdirSync(dir, { recursive: true });
-  const log = logPath(host, id);
-  const rc = join(dir, `${id}.rc`);
-  rmSync(rc, { force: true });
-  appendFileSync(log, ''); // so its size is where this run's output starts
-  const from = statSync(log).size;
-  appendFileSync(log, `$ agentctl ${argv.join(' ')}\n`);
-  const unit = unitName(id, job.attemptsMade + 1);
-  await host.run(['systemctl', 'reset-failed', unit]);
-  const { code, out } = await host.run([
-    'systemd-run',
-    '--unit',
-    unit,
-    '--collect',
-    ...agentctlEnv(),
-    '-p',
-    `StandardOutput=append:${log}`,
-    '-p',
-    `StandardError=append:${log}`,
-    ...[...AGENTCTL_LIMITS, ...props].flatMap((p) => ['-p', p]),
-    '/bin/sh',
-    '-c',
-    RUN_AND_KEEP_EXIT,
-    rc,
-    host.agentctl,
-    ...argv,
-  ]);
-  if (code !== 0) {
-    appendFileSync(log, `could not start: ${out.slice(-300)}\n`);
-    throw new Error(`could not start: ${out.slice(-300)}`);
-  }
-  return { unit, rc, log, from, startedAt: now() };
-}
-
-function output(run: UnitRun): string {
-  try {
-    return readFileSync(run.log).subarray(run.from).toString('utf8');
-  } catch {
-    return '';
-  }
-}
-
-// Waits for the run's exit code; throws when the unit went away without one (the host restarted mid-run).
-export async function follow(host: Host, run: UnitRun, pollMs = 2000): Promise<Ended> {
-  for (;;) {
-    if (existsSync(run.rc)) {
-      const code = Number(readFileSync(run.rc, 'utf8').trim());
-      rmSync(run.rc, { force: true });
-      return { code: Number.isInteger(code) ? code : 1, output: output(run) };
-    }
-    if (!(await unitActive(host.run, run.unit)) && now() - run.startedAt >= LOST_AFTER_S) {
-      // the exit code may have landed between the two looks
-      if (existsSync(run.rc)) continue;
-      throw new Error('stopped without an exit code (did the host restart?); check the log, then try again');
-    }
-    await idle(pollMs);
-  }
-}
-
-// One run of agentctl for a job: started, or re-attached to after the job's worker died, then followed to its end.
-// The job's data holds the run while it lasts, under `run`.
-export async function agentctlRun(
-  host: Host,
-  job: Job,
-  argv: readonly string[],
-  pollMs = 2000,
-  props: readonly string[] = [],
-): Promise<Ended> {
-  const kept = UnitRun.safeParse((job.data as { run?: unknown }).run);
-  let run: UnitRun;
-  if (kept.success) {
-    run = kept.data;
-  } else {
-    run = await startAgentctl(host, job, argv, props);
-    await job.updateData({ ...(job.data as object), run });
-  }
-  let ended: Ended;
-  try {
-    ended = await follow(host, run, pollMs);
-  } catch (error) {
-    if (error instanceof ReleasedError) throw error; // a restart: the run goes on, and the job follows it again after
-    if (error instanceof CancelledError) await host.run(['systemctl', 'stop', run.unit]);
-    await forget(job);
-    throw error;
-  }
-  await forget(job);
-  return ended;
-}
-
-async function forget(job: Job): Promise<void> {
-  const { run: _done, ...rest } = job.data as { run?: unknown };
-  await job.updateData(rest);
+// The exit code a run's file holds; anything that is not a whole number is a failure.
+export function exitCodeOf(text: string): number {
+  const code = Number(text.trim());
+  return Number.isInteger(code) ? code : 1;
 }
 
 export const DETAIL_LINES = 10; // how many of an error's indented lines a summary keeps
@@ -186,19 +84,4 @@ export function jsonReply(text: string): { ok: boolean; message: string } | unde
   } catch {
     return undefined;
   }
-}
-
-// The tail of a job's log, for the hub.
-export function logTail(host: Host, jobId: string, bytes: number): string {
-  try {
-    const all = readFileSync(logPath(host, jobId));
-    return all.subarray(Math.max(0, all.length - bytes)).toString('utf8');
-  } catch {
-    return '';
-  }
-}
-
-export function writeLog(host: Host, jobId: string, text: string): void {
-  mkdirSync(join(host.paths.watch, 'jobs'), { recursive: true });
-  writeFileSync(logPath(host, jobId), text);
 }

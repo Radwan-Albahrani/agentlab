@@ -12,7 +12,12 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
-import { main, type Options } from '#backend/src/features/toolbox/utils/git-worktree.ts';
+import { Effect } from 'effect';
+import { ToolboxWorktreeService } from '#backend/src/features/toolbox/worktree.service.ts';
+import type { Options } from '#backend/src/features/toolbox/utils/worktree.ts';
+
+const main = (argv: readonly string[], opts: Options): number =>
+  Effect.runSync(Effect.flatMap(ToolboxWorktreeService.make(opts), (s) => s.run(argv)));
 
 const GIT = Bun.which('git');
 const IMAGE = join(import.meta.dir, '..', '..', '..', '..', 'image');

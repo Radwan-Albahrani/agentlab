@@ -3,14 +3,22 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { appendFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Container } from '@agentlab/core/host';
+import type { AlertNotice, Container } from '@agentlab/core/host';
 import { HOST_AGENT_ADDRESS } from '@agentlab/platform/cluster';
 import { type Budget, type Disk, diskOf, levelOf, worst } from '@agentlab/core/storage';
+import { Effect } from 'effect';
+import { AlertsApplierService } from '#backend/src/features/alerts/applier.service.ts';
+import { AlertsFilesService } from '#backend/src/features/alerts/files.service.ts';
 import * as alerts from '#backend/src/features/alerts/utils/alerts.ts';
+import type { Host } from '#backend/src/entry/host/context.ts';
 import { fresh, step, type AlertEvent, type AlertState, type Persisted } from '#backend/src/features/alerts/machine.ts';
 import { accountsAnswer, container, fakeHost, type Fake } from '#tests/backend/support/host/helpers.ts';
 
 const NO_MEMORY: alerts.MemoryFiles = { pressure: '/none', meminfo: '/none', cgroup: '/none' };
+// One look of the host's checks, over the memory files given.
+const check = (host: Host, files: alerts.MemoryFiles, at: number): Promise<AlertNotice[]> =>
+  Effect.runPromise(AlertsApplierService.make(host, AlertsFilesService.make(files)).look(at));
+const load = (host: Host): alerts.AlertsFile => alerts.loadFile(host.store.load('alerts.json'));
 const FILES_ID = 'ab12cd34ef56ab12cd34ef56';
 const MI = 2 ** 20;
 
@@ -196,7 +204,7 @@ describe('what an alert calls a container', () => {
 });
 
 describe('sensors', () => {
-  test('memory from PSI and meminfo', () => {
+  test('memory from PSI and meminfo', async () => {
     const { host } = fakeHost();
     const dir = join(host.paths.data, 'proc');
     mkdirSync(dir, { recursive: true });
@@ -206,7 +214,7 @@ describe('sensors', () => {
       'some avg10=31.50 avg60=10.00 avg300=2.00 total=1\nfull avg10=1.00 avg60=0 avg300=0 total=1\n',
     );
     writeFileSync(files.meminfo, 'MemTotal:       16000000 kB\nMemFree: 1 kB\nMemAvailable:    4000000 kB\n');
-    const s = alerts.readMemory(files);
+    const s = await Effect.runPromise(AlertsFilesService.make(files).memory);
     expect(s).toEqual({ some: 31.5, full: 1, available: 4_096_000_000, total: 16_384_000_000 });
     if (!s) throw new Error('no sample');
     expect(alerts.memoryReading(s).event).toBe('bad');
@@ -223,8 +231,8 @@ describe('sensors', () => {
     const fake = fakeHost();
     const files = memoryOn(fake, { some: 25, full: 6, availablePct: 82 }, CAPPED_FILES);
     const t = 1_000_000;
-    expect(await alerts.check(fake.host, files, t)).toEqual([]);
-    const notices = await alerts.check(fake.host, files, t + 130);
+    expect(await check(fake.host, files, t)).toEqual([]);
+    const notices = await check(fake.host, files, t + 130);
     expect(notices.map((n) => [n.key, n.phase, n.title, n.body, n.quiet])).toEqual([
       [
         'memory:files-sara',
@@ -234,17 +242,17 @@ describe('sensors', () => {
         true,
       ],
     ]);
-    expect(await alerts.check(fake.host, files, t + 145)).toEqual([]); // the same episode
-    expect(alerts.load(fake.host).machines['memory']).toBeUndefined();
+    expect(await check(fake.host, files, t + 145)).toEqual([]); // the same episode
+    expect(load(fake.host).machines['memory']).toBeUndefined();
     writeFileSync(
       files.pressure,
       'some avg10=0.00 avg60=0 avg300=0 total=1\nfull avg10=0.00 avg60=0 avg300=0 total=1\n',
     );
-    await alerts.check(fake.host, files, t + 160);
-    expect(await alerts.check(fake.host, files, t + 500)).toEqual([]); // recovered, quietly
-    await alerts.check(fake.host, files, t + 515);
-    expect(alerts.load(fake.host).machines).toEqual({});
-    expect(alerts.load(fake.host).names).toEqual({});
+    await check(fake.host, files, t + 160);
+    expect(await check(fake.host, files, t + 500)).toEqual([]); // recovered, quietly
+    await check(fake.host, files, t + 515);
+    expect(load(fake.host).machines).toEqual({});
+    expect(load(fake.host).names).toEqual({});
   });
 
   test("a check's container, a throwaway docker run and one already gone never get a memory-limit alert", async () => {
@@ -274,8 +282,8 @@ describe('sensors', () => {
       return own(cmd, opts);
     };
     const t = 1_000_000;
-    await alerts.check(fake.host, files, t);
-    const notices = await alerts.check(fake.host, files, t + 130);
+    await check(fake.host, files, t);
+    const notices = await check(fake.host, files, t + 130);
     expect(notices.map((n) => n.key)).toEqual(['memory:files-sara']); // agentlab's own container still alerts
   });
 
@@ -283,8 +291,8 @@ describe('sensors', () => {
     const fake = fakeHost();
     const files = memoryOn(fake, { some: 25, full: 6, availablePct: 4 }, CAPPED_FILES);
     const t = 1_000_000;
-    await alerts.check(fake.host, files, t);
-    const notices = await alerts.check(fake.host, files, t + 130);
+    await check(fake.host, files, t);
+    const notices = await check(fake.host, files, t + 130);
     const host = notices.find((n) => n.key === 'memory');
     expect(host?.quiet).toBeUndefined();
     expect(host?.title).toBe('Memory pressure high');
@@ -306,8 +314,8 @@ describe('sensors', () => {
       },
     );
     const t = 1_000_000;
-    await alerts.check(fake.host, files, t);
-    const notices = await alerts.check(fake.host, files, t + 130);
+    await check(fake.host, files, t);
+    const notices = await check(fake.host, files, t + 130);
     expect(notices.map((n) => [n.key, n.quiet ?? false])).toEqual([
       ['memory', false],
       ['memory:files-sara', true],
@@ -315,7 +323,7 @@ describe('sensors', () => {
     expect(notices[0]?.body).toContain("Most stalled: postgres (18%), session-1 (9%), sara's File Browser (3%).");
   });
 
-  test('stalls only count against a limit when the cgroup or a parent is at it', () => {
+  test('stalls only count against a limit when the cgroup or a parent is at it', async () => {
     const fake = fakeHost();
     const files = memoryOn(
       fake,
@@ -325,7 +333,8 @@ describe('sensors', () => {
         'system.slice/b.service': { some: 4, current: 200 * MI, max: 256 * MI }, // 78% of its max
       },
     );
-    const stalls = alerts.readStalls(files.cgroup).sort((a, b) => a.path.localeCompare(b.path));
+    const read = await Effect.runPromise(AlertsFilesService.make(files).stalls);
+    const stalls = read.sort((a, b) => a.path.localeCompare(b.path));
     expect(stalls.map((s) => [s.path, s.cap?.limit ?? null])).toEqual([
       ['agentlab.slice/a.service', 90 * MI],
       ['system.slice/b.service', null],
@@ -338,23 +347,24 @@ describe('sensors', () => {
   test('autoheal restarts alert once per container, recover when it is healthy, ignore old lines', async () => {
     const fake = fakeHost();
     const { host } = fake;
-    const log = alerts.autohealLog(host);
+    const log = alerts.autohealLog(host.paths.watch);
     mkdirSync(host.paths.watch, { recursive: true });
     const t = 1_000_000;
     appendFileSync(log, `${JSON.stringify({ at: t - 7200, container: 'old', streak: 6, ok: true })}\n`);
     appendFileSync(log, `${JSON.stringify({ at: t, container: 'jellyfin', streak: 7, ok: true })}\n`);
     let health = 'running starting';
     fake.answer = (cmd) => (cmd[1] === 'inspect' ? { code: 0, out: health } : { code: 0, out: '' });
-    const first = await alerts.check(host, NO_MEMORY, t + 10);
+    const first = await check(host, NO_MEMORY, t + 10);
     expect(first.map((n) => [n.key, n.phase, n.title])).toEqual([
       ['autoheal:jellyfin', 'alert', 'jellyfin restarted by autoheal'],
     ]);
-    expect(await alerts.check(host, NO_MEMORY, t + 25)).toEqual([]); // still starting
+    expect(await check(host, NO_MEMORY, t + 25)).toEqual([]); // still starting
     health = 'running healthy';
-    expect(await alerts.check(host, NO_MEMORY, t + 40)).toEqual([]);
-    const back = await alerts.check(host, NO_MEMORY, t + 200);
+    expect(await check(host, NO_MEMORY, t + 40)).toEqual([]);
+    const back = await check(host, NO_MEMORY, t + 200);
     expect(back.map((n) => [n.key, n.phase])).toEqual([['autoheal:jellyfin', 'recovered']]);
-    expect(alerts.notices(host).map((n) => n.phase)).toEqual(['alert', 'recovered']);
+    const kept = await Effect.runPromise(AlertsApplierService.make(host, AlertsFilesService.make()).notices);
+    expect(kept.map((n) => n.phase)).toEqual(['alert', 'recovered']);
     expect(host.events.list(['alert']).map((e) => e.title)).toEqual([
       'jellyfin is healthy again',
       'jellyfin restarted by autoheal',
@@ -376,22 +386,22 @@ describe('sensors', () => {
     };
     host.store.dump('containers.json', { at: t, items: [{ name: 'agent-q9', ...row }], stacks: [] });
     appendFileSync(
-      alerts.autohealLog(host),
+      alerts.autohealLog(host.paths.watch),
       `${JSON.stringify({ at: t, container: 'agent-q9', streak: 7, ok: true })}\n`,
     );
     fake.answer = () => ({ code: 1, out: 'No such object: agent-q9' });
-    const [first] = await alerts.check(host, NO_MEMORY, t + 10);
+    const [first] = await check(host, NO_MEMORY, t + 10);
     expect(first?.title).toBe('lab (agent) restarted by autoheal');
     expect(first?.body).toBe(
       'Its health check failed 7 times in a row, so it was restarted. Chats in progress may need a nudge.',
     );
     expect(first?.key).toBe('autoheal:agent-q9');
     host.store.dump('containers.json', { at: t + 20, items: [], stacks: [] });
-    expect(await alerts.check(host, NO_MEMORY, t + 20)).toEqual([]);
-    const [back] = await alerts.check(host, NO_MEMORY, t + 200);
+    expect(await check(host, NO_MEMORY, t + 20)).toEqual([]);
+    const [back] = await check(host, NO_MEMORY, t + 200);
     expect(back?.title).toBe('lab (agent) is healthy again');
-    await alerts.check(host, NO_MEMORY, t + 215);
-    expect(alerts.load(host).names).toEqual({}); // its incident closed
+    await check(host, NO_MEMORY, t + 215);
+    expect(load(host).names).toEqual({}); // its incident closed
   });
 
   test('autoheal names a Coolify app from its labels', async () => {
@@ -400,7 +410,7 @@ describe('sensors', () => {
     mkdirSync(host.paths.watch, { recursive: true });
     const t = 1_000_000;
     appendFileSync(
-      alerts.autohealLog(host),
+      alerts.autohealLog(host.paths.watch),
       `${JSON.stringify({ at: t, container: 'tv-abc', streak: 3, ok: false })}\n`,
     );
     const labels = { 'coolify.type': 'service', 'coolify.serviceName': 'sonarr', 'coolify.resourceName': 'arr' };
@@ -408,7 +418,7 @@ describe('sensors', () => {
       code: 0,
       out: cmd.includes('{{json .Config.Labels}}') ? JSON.stringify(labels) : 'running unhealthy',
     });
-    const [n] = await alerts.check(host, NO_MEMORY, t + 10);
+    const [n] = await check(host, NO_MEMORY, t + 10);
     expect([n?.title, n?.body]).toEqual([
       'Sonarr is unhealthy and would not restart',
       'Its health check failed 3 times in a row, and restarting it failed.',
@@ -431,7 +441,7 @@ describe('sensors', () => {
     expect(alerts.down(c({ state: 'exited', status: 'Exited (143) 3 minutes ago' }))).toBe(false);
     expect(alerts.down(c({ state: 'exited', status: 'Exited (1) 3 minutes ago', stack: 'coolify' }))).toBe(false);
     expect(alerts.down(c({}))).toBe(false);
-    const file = alerts.load(fakeHost().host);
+    const file = load(fakeHost().host);
     const cluster = fakeHost().cfg;
     const at = 5000;
     const snap = { at, items: [c({ name: 'hub', state: 'restarting' }), c({ name: 'fine' })] };
@@ -443,7 +453,7 @@ describe('sensors', () => {
   test('services: an agent down says what it touches; once removed it keeps the name it was given', () => {
     const fake = fakeHost();
     const { host } = fake;
-    const file = alerts.load(host);
+    const file = load(host);
     const agent: Container = {
       name: 'agent-x1',
       service: 'agent',
@@ -454,9 +464,8 @@ describe('sensors', () => {
       created: null,
     };
     const t = 10_000;
-    alerts.apply(host, file, alerts.servicesReadings({ at: t, items: [agent] }, file, fake.cfg, t), t);
+    alerts.apply(file, alerts.servicesReadings({ at: t, items: [agent] }, file, fake.cfg, t), t);
     const [down] = alerts.apply(
-      host,
       file,
       alerts.servicesReadings({ at: t + 300, items: [agent] }, file, fake.cfg, t + 300),
       t + 300,
@@ -469,7 +478,7 @@ describe('sensors', () => {
     expect(gone.map((r) => [r.key, r.recovered.title])).toEqual([['services:agent-x1', 'sara (agent) is back']]);
   });
 
-  test('the watchdog: each new firing once, none from long ago, no recovery push', () => {
+  test('the watchdog: each new firing once, none from long ago, no recovery push', async () => {
     const fake = fakeHost();
     const { host } = fake;
     const path = join(host.paths.data, 'watchdog.jsonl');
@@ -487,19 +496,20 @@ describe('sensors', () => {
       line(t - 86400, 'restart', 6) + line(t - 600, 'recovered', 6) + line(t - 300, 'restart', 6) + '{"at": "20',
     );
     fake.cfg = { ...fake.cfg, alerts: { watchdog_log: path } };
-    const file = alerts.load(host);
-    const first = alerts.apply(host, file, alerts.watchdogReadings(path, file, t), t);
+    const file = load(host);
+    const readFor = async (at: number): Promise<alerts.Reading[]> =>
+      alerts.watchdogReadings(await Effect.runPromise(AlertsFilesService.make().tail(path)), file, at);
+    const first = alerts.apply(file, await readFor(t), t);
     expect(first.map((n) => [n.kind, n.phase, n.title])).toEqual([
       ['watchdog', 'alert', 'The host froze and was restarted'],
     ]);
     expect(first[0]?.body).toContain('about 6 minutes');
-    const later = [t + 15, t + 30, t + 45].flatMap((at) =>
-      alerts.apply(host, file, alerts.watchdogReadings(path, file, at), at),
-    );
+    const later: AlertNotice[] = [];
+    for (const at of [t + 15, t + 30, t + 45]) later.push(...alerts.apply(file, await readFor(at), at));
     expect(later).toEqual([]);
     expect(file.machines).toEqual({});
     appendFileSync(path, `\r\n${line(t + 50, 'restart', 8)}`);
-    const again = alerts.apply(host, file, alerts.watchdogReadings(path, file, t + 60), t + 60);
+    const again = alerts.apply(file, await readFor(t + 60), t + 60);
     expect(again.map((n) => n.phase)).toEqual(['alert']);
   });
 });
@@ -535,7 +545,7 @@ describe('the disk budget and agents disks', () => {
 
   test('the WSL disk filling alerts and blocks on its own, at the same levels, by % or by what is left', () => {
     const fake = storageHost();
-    const file = alerts.load(fake.host);
+    const file = load(fake.host);
     const t = 2_000_000;
     const at = (free: number) =>
       alerts.storageReadings({ budget: budgetAt(40, t, diskOf(120 * GB, free)) }, file, fake.cfg, false, t);
@@ -560,16 +570,11 @@ describe('the disk budget and agents disks', () => {
 
   test('80% alerts once, 95% alerts again, repeats stay quiet, one recovery note once it is well under', () => {
     const fake = storageHost();
-    const file = alerts.load(fake.host);
+    const file = load(fake.host);
     const t = 1_000_000;
     const look = (pct: number, i: number): string[] =>
       alerts
-        .apply(
-          fake.host,
-          file,
-          alerts.storageReadings({ budget: budgetAt(pct, t + i) }, file, fake.cfg, false, t + i),
-          t + i,
-        )
+        .apply(file, alerts.storageReadings({ budget: budgetAt(pct, t + i) }, file, fake.cfg, false, t + i), t + i)
         .map((n) => `${n.key} ${n.phase}: ${n.title}`);
     expect(look(70, 0)).toEqual([]);
     expect(look(82, 1)).toEqual(['storage:budget alert: Disk budget 82% used']);
@@ -586,7 +591,7 @@ describe('the disk budget and agents disks', () => {
 
   test('the alert names what fills the budget; a stale measurement says nothing', () => {
     const fake = storageHost();
-    const file = alerts.load(fake.host);
+    const file = load(fake.host);
     const [warn, block] = alerts.budgetReadings(budgetAt(96, 0), file, ['sara']);
     expect(warn?.alert.body).toContain("Largest: agents' storage 58 GB, host agent 38 GB.");
     expect(block?.alert.body).toContain('New builds and heavy jobs are blocked until space is freed.');
@@ -601,7 +606,7 @@ describe('the disk budget and agents disks', () => {
       storage: { ...fake.cfg.storage, mode: 'per-person' },
       agents: fake.cfg.agents.map((a) => ({ ...a, storage_unit: '/srv/pool' })),
     };
-    const file = alerts.load(fake.host);
+    const file = load(fake.host);
     const t = 2_000_000;
     const usage = {
       at: t,
@@ -619,7 +624,7 @@ describe('the disk budget and agents disks', () => {
         ],
       },
     };
-    const got = alerts.apply(fake.host, file, alerts.storageReadings(usage, file, fake.cfg, false, t), t);
+    const got = alerts.apply(file, alerts.storageReadings(usage, file, fake.cfg, false, t), t);
     expect(got.map((n) => [n.key, n.title])).toEqual([['storage:/srv/pool', 'The pool disk is 86% full']]);
     expect(got[0]?.body).toBe(
       '14 GB left. Most of it: sara home/.cache 40 GB, omar folder 20 GB. Agents on it: sara, omar.',
@@ -629,13 +634,13 @@ describe('the disk budget and agents disks', () => {
   test("on a shared pool the agents' share is the budget's agents part, blocked at 95% of its cap", () => {
     const fake = storageHost();
     fake.cfg = { ...fake.cfg, storage: { ...fake.cfg.storage, mode: 'shared' } };
-    const file = alerts.load(fake.host);
+    const file = load(fake.host);
     const t = 3_000_000;
     const budget: Budget = {
       ...budgetAt(70, t),
       parts: [{ key: 'pool', label: 'Agents', bytes: 59 * GB, cap: 62 * GB, inPool: true }],
     };
-    const got = alerts.apply(fake.host, file, alerts.storageReadings({ budget }, file, fake.cfg, false, t), t);
+    const got = alerts.apply(file, alerts.storageReadings({ budget }, file, fake.cfg, false, t), t);
     expect(got.map((n) => [n.key, n.title])).toEqual([
       ['storage:pool', "The agents' storage is 95% full"],
       ['storage:pool:block', "The agents' storage is 95% full: new builds blocked"],
@@ -653,7 +658,7 @@ describe('the disk budget and agents disks', () => {
         ? { code: 0, out: cmd.some((c) => c.endsWith('agentlab-agent-sara')) ? 'c-sara\n' : 'c-omar\n' }
         : accountsAnswer({ chat: 'newest' });
     host.store.dump('usage.json', { budget: budgetAt(97, t) });
-    const first = await alerts.check(host, NO_MEMORY, t);
+    const first = await check(host, NO_MEMORY, t);
     expect(first.map((n) => n.key)).toEqual(['storage:budget:block']); // past both levels at once: one push
     const told = fake.calls.filter((c) => c.cmd.at(-1)?.endsWith('/api/t3/notice'));
     expect(told.map((c) => [c.cmd.slice(0, 6).join(' '), c.cmd.at(-1)])).toEqual([
@@ -665,7 +670,7 @@ describe('the disk budget and agents disks', () => {
     const body = JSON.parse(told[0]?.cmd[at + 1] ?? '{}') as { text: string };
     expect(body.text).toStartWith("Notice from agentlab: the machine's disk budget is 97% used,");
     expect(told.every((c) => c.opts.stdin?.startsWith('x-accounts-key: '))).toBe(true); // the key never in argv
-    expect(await alerts.check(host, NO_MEMORY, t + 15)).toEqual([]);
+    expect(await check(host, NO_MEMORY, t + 15)).toEqual([]);
     expect(fake.calls.filter((c) => c.cmd.at(-1)?.endsWith('/api/t3/notice'))).toHaveLength(3);
   });
 });

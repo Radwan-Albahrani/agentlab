@@ -4,6 +4,7 @@ import { agentKey, shown } from '@/features/display/index.ts';
 import { companions } from '@agentlab/platform/cluster';
 import type { View } from '@/features/agents/index.ts';
 import { Refusal } from '@/core/answer.ts';
+import { NotFound } from '@/entry/hub/routes.ts';
 import { text } from '@/core/utils/shapes.ts';
 import {
   byDomain,
@@ -52,11 +53,11 @@ export function configs(v: View): Json {
   return out;
 }
 
-// One stack's compose file and its recent deploys; undefined when there is none the viewer may see.
-export async function config(v: View, sid: string): Promise<Json | undefined> {
-  if (!v.hub.stacks.list().some((s) => s.id === sid)) return undefined;
+// One stack's compose file and its recent deploys; a NotFound when there is none the viewer may see.
+export async function config(v: View, sid: string): Promise<Json> {
+  if (!v.hub.stacks.list().some((s) => s.id === sid)) throw new NotFound();
   const [prof, role] = domainOf(v.ctx.cluster, sid);
-  if (prof && !shown(v.ctx, agentKey(prof))) return undefined;
+  if (prof && !shown(v.ctx, agentKey(prof))) throw new NotFound();
   const events = (await v.hub.host.snapshot()).events.filter((e) => e.kind === 'deploy').slice(0, 50);
   return {
     id: sid,

@@ -1,25 +1,15 @@
 // Keeps T3, Claude Code, Codex and the other CLIs current: every AGENTLAB_UPDATE_HOURS each moves to its newest
-// release past the grace period, checked and rolled back on failure (tools.ts); T3 (and the account pool) restart onto
-// a newer installed version only while no chat is running, and a T3 that doesn't answer after it goes back. Run as
-// the agent-worker's `tools-update` job.
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+// release past the grace period; T3 (and the account pool) restart onto a newer installed version only while no chat
+// is running. The settings, the files it keeps, and the decisions that read no file.
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { readJson, writeJsonAtomic } from '@agentlab/platform/files';
-import { logger } from '@agentlab/platform/log';
-import { FEEDS, type Feeds } from '@agentlab/platform/releases';
+import { join } from 'node:path';
 import { z } from 'zod';
-import { exec, SUPERVISOR, type Exec } from './exec.ts';
-import { accountsT3, type T3Server } from './t3server.ts';
-import { holdT3, STATE, TOOLS, updateAll, version, type Tool } from './tools.ts';
 
 const HOME = homedir();
 export const STAMP = join(HOME, '.config', 'agent', 'tools-updated');
 export const WAITING = join(HOME, '.config', 'agent', 't3-update.json'); // read by the hub (through the summary)
 export const WAITER = join(HOME, '.local', 'state', 'agent', 'tools', 'waiter.json');
 export const POOL_VERSION = '/tmp/pool-version'; // written by the pool program as it starts
-
-const log = logger('updater');
 
 export interface Settings {
   hours: number; // between tools updates; 0 turns them off
@@ -39,44 +29,10 @@ export function settingsFrom(env: Record<string, string | undefined> = process.e
 export type Aligned = 'current' | 'restarted' | 'busy' | 'unknown';
 export type Step = Aligned | 'resumed' | 'deferred';
 
-export function due(settings: Settings, now = Date.now() / 1000, stamp = STAMP): boolean {
+// Whether the tools are due, from when the stamp was last touched (seconds; undefined: never).
+export function dueAt(settings: Settings, now: number, stampedAt: number | undefined): boolean {
   if (settings.hours <= 0) return false;
-  try {
-    return now - statSync(stamp).mtimeMs / 1000 >= settings.hours * 3600;
-  } catch {
-    return true;
-  }
-}
-
-export async function updateTools(
-  run: Exec = exec,
-  stamp = STAMP,
-  feeds: Feeds = FEEDS,
-  tools: readonly Tool[] = TOOLS,
-  state = STATE,
-): Promise<void> {
-  log.info('updating tools');
-  const outcomes = await updateAll(run, feeds, tools, state);
-  log.info(
-    Object.entries(outcomes)
-      .map(([k, o]) => `${k} ${o}`)
-      .join(', '),
-  );
-  mkdirSync(dirname(stamp), { recursive: true });
-  if (!existsSync(stamp)) writeFileSync(stamp, '');
-  const now = new Date();
-  utimesSync(stamp, now, now);
-}
-
-export { version };
-
-export async function installedT3(run: Exec = exec): Promise<string> {
-  const p = await run(['bash', '-lc', 't3 --version']);
-  return p.code === 0 ? version(p.stdout) : '';
-}
-
-export async function processes(run: Exec = exec): Promise<string> {
-  return (await run(['ps', '-eo', 'args'])).stdout;
+  return stampedAt === undefined || now - stampedAt >= settings.hours * 3600;
 }
 
 // The running T3 server's version, from its binary's path; '' when not running.
@@ -85,163 +41,7 @@ export function runningT3(ps: string): string {
   return found.toSorted().at(-1) ?? '';
 }
 
-// No T3 run in progress. An Accounts app that cannot say counts as busy.
-export async function idle(t3: T3Server): Promise<boolean> {
-  try {
-    return !(await t3.busy());
-  } catch {
-    return false;
-  }
-}
+export const Waiting = z.object({ installed: z.string(), running: z.string(), since: z.number() });
 
-const Waiting = z.object({ installed: z.string(), running: z.string(), since: z.number() });
-
-// Records since when `want` waits behind `have`; the hub warns when that gets long. No `want` clears it.
-export function noteWaiting(have: string, want: string, path = WAITING, now = Date.now() / 1000): void {
-  if (!want) {
-    rmSync(path, { force: true });
-    return;
-  }
-  let old: z.infer<typeof Waiting> | undefined;
-  try {
-    old = readJson(path, Waiting);
-  } catch {
-    old = undefined;
-  }
-  const since = old?.installed === want && old.since ? old.since : now;
-  mkdirSync(dirname(path), { recursive: true });
-  writeJsonAtomic(path, { installed: want, running: have, since });
-}
-
-export async function alignT3(
-  run: Exec,
-  ps: string,
-  t3: T3Server,
-  waiting = WAITING,
-  state = STATE,
-  sleep: (ms: number) => Promise<void> = Bun.sleep,
-): Promise<Aligned> {
-  const have = runningT3(ps);
-  const want = await installedT3(run);
-  if (!have || !want) return 'unknown';
-  if (have === want) {
-    noteWaiting('', '', waiting);
-    return 'current';
-  }
-  if (!(await idle(t3))) {
-    log.info(`T3 ${want} is installed but ${have} is running and a turn is in progress; trying again later`);
-    noteWaiting(have, want, waiting);
-    return 'busy';
-  }
-  log.info(`restarting T3 ${have} -> ${want} (idle)`);
-  await t3.restart();
-  noteWaiting('', '', waiting);
-  if (!(await t3Answers(t3, sleep))) {
-    log.warn(`T3 ${want} does not answer after the restart; going back to ${have} and holding ${want}`);
-    await holdT3(run, want, have, state);
-    await t3.restart();
-  }
-  return 'restarted';
-}
-
-// T3's server answers on its port within a minute of a restart.
-export async function t3Answers(t3: T3Server, sleep: (ms: number) => Promise<void> = Bun.sleep): Promise<boolean> {
-  for (let i = 0; i < 12; i++) {
-    if (await t3.up().catch(() => false)) return true;
-    await sleep(5000);
-  }
-  return false;
-}
-
-// Restarts t3 mid-turn; T3 resumes cut-off turns itself, so nothing is sent to them.
-export async function resumeT3(t3: T3Server, waiting = WAITING): Promise<void> {
-  log.info('restarting T3 although a turn is running; T3 resumes it after the restart');
-  await t3.restart();
-  noteWaiting('', '', waiting);
-}
-
-// Restarts a running account pool onto a newer TeamClaude while idle (a restart cuts requests in flight).
-export async function alignPool(
-  run: Exec = exec,
-  t3: T3Server = accountsT3(),
-  started = POOL_VERSION,
-): Promise<Aligned> {
-  let have: string;
-  try {
-    have = version(readFileSync(started, 'utf8'));
-  } catch {
-    return 'unknown'; // not running
-  }
-  const p = await run(['bash', '-lc', 'teamclaude --version']);
-  const want = p.code === 0 ? version(p.stdout) : '';
-  if (!have || !want || have === want) return have && have === want ? 'current' : 'unknown';
-  if (!(await idle(t3))) return 'busy';
-  log.info(`restarting the account pool ${have} -> ${want} (idle)`);
-  await run([...SUPERVISOR, 'restart', 'pool']);
-  return 'restarted';
-}
-
-const WaiterState = z.object({ since: z.number().nullable(), until: z.number() });
-type WaiterState = z.infer<typeof WaiterState>;
-
-// Waits for T3 to be idle before moving it to a new version; kept on disk, since each check is a job of its own.
-export class Waiter {
-  private readonly path: string;
-  private readonly clock: () => number;
-  private readonly settings: Settings;
-
-  constructor(settings: Settings, path = WAITER, clock: () => number = () => Date.now() / 1000) {
-    this.settings = settings;
-    this.path = path;
-    this.clock = clock;
-  }
-
-  private load(): WaiterState {
-    try {
-      return readJson(this.path, WaiterState) ?? { since: null, until: 0 };
-    } catch {
-      return { since: null, until: 0 };
-    }
-  }
-
-  private save(state: WaiterState): void {
-    mkdirSync(dirname(this.path), { recursive: true });
-    writeJsonAtomic(this.path, state);
-  }
-
-  async step(run: Exec, ps: string, t3: T3Server, waiting = WAITING): Promise<Step> {
-    const state = this.load();
-    if (this.clock() < state.until) return 'deferred';
-    const aligned = await alignT3(run, ps, t3, waiting);
-    if (aligned !== 'busy') {
-      this.save({ ...state, since: null });
-      return aligned;
-    }
-    const since = state.since ?? this.clock();
-    if (this.clock() - since < this.settings.waitHours * 3600) {
-      this.save({ ...state, since });
-      return 'busy';
-    }
-    if (this.settings.onBusy === 'resume') {
-      await resumeT3(t3, waiting);
-      this.save({ ...state, since: null });
-      return 'resumed';
-    }
-    log.info(`T3 busy for ${this.settings.waitHours} h; the new version waits for the next cycle`);
-    this.save({ since: null, until: this.clock() + Math.max(this.settings.hours, 1) * 3600 });
-    return 'deferred';
-  }
-}
-
-// One check: update the tools when due, then move T3 and the pool onto what is installed.
-export async function check(
-  settings: Settings,
-  run: Exec = exec,
-  waiter = new Waiter(settings),
-  t3: T3Server = accountsT3(),
-): Promise<Step> {
-  if (due(settings)) await updateTools(run);
-  const state = await waiter.step(run, await processes(run), t3);
-  await alignPool(run, t3);
-  return state;
-}
+export const WaiterState = z.object({ since: z.number().nullable(), until: z.number() });
+export type WaiterState = z.infer<typeof WaiterState>;

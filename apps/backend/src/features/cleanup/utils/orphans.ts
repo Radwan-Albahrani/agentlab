@@ -1,8 +1,7 @@
 // Stops orphans (processes re-parented to init, not supervisord's) that used no CPU for JANITOR_IDLE_MINUTES. Each
-// look is the agent-worker's `janitor` job; what it saw stays in the worker between looks.
-import { readdirSync, readFileSync } from 'node:fs';
+// look is the agent-worker's `janitor` job; what it saw stays in the worker between looks (orphans.service.ts reads
+// /proc; this is what a look decides).
 import { logger } from '@agentlab/platform/log';
-import { exec, SUPERVISOR, type Exec } from '@/features/toolbox/index.ts';
 import { parseStat } from '@/core/utils/proc-stat.ts';
 
 const log = logger('janitor');
@@ -14,33 +13,16 @@ export interface Proc {
   cmd: string;
 }
 
-// A process's parent, start time, CPU ticks and command line; undefined for a kernel thread (no command line).
-export function readProc(pid: string, proc = '/proc'): Proc | undefined {
-  const stat = readFileSync(`${proc}/${pid}/stat`, 'utf8');
-  const cmd = readFileSync(`${proc}/${pid}/cmdline`).toString('utf8').replaceAll('\0', ' ').trim();
+// A process from the text of its /proc/<pid>/stat and cmdline; undefined for a kernel thread (no command line).
+export function procOf(pid: string, stat: string, cmdline: string): Proc | undefined {
+  const cmd = cmdline.replaceAll('\0', ' ').trim();
   if (!cmd) return undefined;
   const { parent, start, cpu } = parseStat(stat, `/proc/${pid}/stat`);
   return { parent, start, cpu, cmd };
 }
 
-// Processes whose parent is init, other than init itself.
-export function orphans(proc = '/proc'): Map<number, Proc> {
-  const out = new Map<number, Proc>();
-  for (const name of readdirSync(proc)) {
-    if (!/^\d+$/.test(name) || name === '1') continue;
-    let info: Proc | undefined;
-    try {
-      info = readProc(name, proc);
-    } catch {
-      continue; // gone, or unreadable
-    }
-    if (info?.parent === 1) out.set(Number(name), info);
-  }
-  return out;
-}
-
-export async function supervised(run: Exec = exec): Promise<Set<number>> {
-  const out = (await run([...SUPERVISOR, 'pid', 'all'])).stdout;
+// The pids `supervisorctl pid all` printed, and the worker's own.
+export function supervisedOf(out: string): Set<number> {
   const pids = out
     .split(/\s+/)
     .filter((x) => /^\d+$/.test(x))

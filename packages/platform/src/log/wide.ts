@@ -13,7 +13,8 @@ export function wide(action: string, fields: Record<string, unknown> = {}) {
         Effect.provideService(EvlogLogger, logger),
         Effect.onExit((exit) =>
           Effect.sync(() => {
-            if (Exit.isFailure(exit)) logger.error(Cause.squash(exit.cause) as Error);
+            // a loop that is stopped by interruption ends normally
+            if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) logger.error(Cause.squash(exit.cause) as Error);
             logger.emit({ _durationMs: Date.now() - start });
           }),
         ),

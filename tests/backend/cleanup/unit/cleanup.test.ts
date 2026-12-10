@@ -5,10 +5,16 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, wr
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CleanupItem } from '@agentlab/core/host';
-import * as janitor from '#backend/src/features/cleanup/utils/janitor.ts';
-import { containers, epoch, images, networks, temps, volumes } from '#backend/src/features/cleanup/utils/leftovers.ts';
-import { cleanupLog, RUNS_KEPT } from '#backend/src/features/cleanup/utils/log.ts';
-import { kindOf, readProcs, sweepProcesses } from '#backend/src/features/cleanup/utils/procs.ts';
+import { Effect } from 'effect';
+import { CleanupLeftoversService } from '#backend/src/features/cleanup/leftovers.service.ts';
+import { CleanupLogService } from '#backend/src/features/cleanup/log.service.ts';
+import { CleanupProcsService } from '#backend/src/features/cleanup/procs.service.ts';
+import { CleanupScanService } from '#backend/src/features/cleanup/scan.service.ts';
+import { CleanupService } from '#backend/src/features/cleanup/service.ts';
+import { worktreeItems } from '#backend/src/features/cleanup/utils/janitor.ts';
+import { epoch } from '#backend/src/features/cleanup/utils/leftovers.ts';
+import { RUNS_KEPT } from '#backend/src/features/cleanup/utils/log.ts';
+import { kindOf } from '#backend/src/features/cleanup/utils/procs.ts';
 import { accountsAnswer, fakeHost, worktreesAnswer, write, type Fake } from '#tests/backend/support/host/helpers.ts';
 
 const NOW = 1_800_000_000; // epoch s
@@ -73,17 +79,18 @@ async function sweep(
   ignores: number[] = [],
 ): Promise<[CleanupItem[], number[]]> {
   const killed: number[] = [];
-  const { chatsDone } = janitor;
-  const items = await sweepProcesses(fake.host, 'sara', 'cid', dry, {
-    chats: () => chatsDone(fake.host, 'sara', 'cid'),
-    proc,
-    now: NOW,
-    kill: (pid) => {
-      killed.push(pid);
-      if (!ignores.includes(pid)) rmSync(join(proc, String(pid)), { recursive: true });
-    },
-    waitMs: 50,
-  });
+  const items = await Effect.runPromise(
+    CleanupProcsService.make(fake.host).sweep('sara', 'cid', dry, {
+      chats: CleanupScanService.make(fake.host).chatsDone('sara', 'cid'),
+      proc,
+      now: NOW,
+      kill: (pid) => {
+        killed.push(pid);
+        if (!ignores.includes(pid)) rmSync(join(proc, String(pid)), { recursive: true });
+      },
+      waitMs: 50,
+    }),
+  );
   return [items, killed];
 }
 
@@ -99,16 +106,13 @@ describe('processes in an agent', () => {
     expect(kindOf(['python3', 'x.py'])).toBeUndefined();
   });
 
-  test("only the container's own processes are read", () => {
+  test("only the container's own processes are read", async () => {
     const proc = fakeProc([
       ...BASE,
       { pid: 900, inner: 900, parent: 1, argv: ['bun', 'test'], ns: 'pid:[4026531836]' },
     ]);
-    expect(
-      readProcs(INIT, proc)
-        .map((p) => p.pid)
-        .toSorted((a, b) => a - b),
-    ).toEqual([500, 501, 502, 503]);
+    const read = await Effect.runPromise(CleanupProcsService.make(fakeHost().host).readProcs(INIT, proc));
+    expect(read.map((p) => p.pid).toSorted((a, b) => a - b)).toEqual([500, 501, 502, 503]);
   });
 
   test("an old orphaned test run goes with what it started; live sessions' processes never do", async () => {
@@ -280,7 +284,7 @@ describe("agentlab's leftovers on the host", () => {
       }
       return { code: 0, out: '' };
     };
-    const items = await containers(fake.host, false, NOW);
+    const items = await Effect.runPromise(CleanupLeftoversService.make(fake.host).containers(false, NOW));
     expect(items.map((i) => [i.name, i.outcome])).toEqual([
       ['agentlab-hub-test-3', 'cleaned'],
       ['busy_snyder', 'skipped'],
@@ -302,9 +306,10 @@ describe("agentlab's leftovers on the host", () => {
       if (cmd[1] === 'inspect') return { code: 0, out: `c1 ${iso(NOW - 86400)} ${iso(NOW - 86400)}` };
       return { code: 1, out: 'Error: conflict: in use' };
     };
-    expect((await containers(fake.host, true, NOW)).map((i) => i.outcome)).toEqual(['cleaned']);
+    const leftovers = CleanupLeftoversService.make(fake.host);
+    expect((await Effect.runPromise(leftovers.containers(true, NOW))).map((i) => i.outcome)).toEqual(['cleaned']);
     expect(fake.calls.some((c) => c.cmd[1] === 'rm')).toBe(false);
-    const [failed] = await containers(fake.host, false, NOW);
+    const [failed] = await Effect.runPromise(leftovers.containers(false, NOW));
     expect([failed?.outcome, failed?.why]).toEqual(['failed', 'Error: conflict: in use']);
   });
 
@@ -337,7 +342,7 @@ describe("agentlab's leftovers on the host", () => {
       }
       return { code: 0, out: '' };
     };
-    const items = await networks(fake.host, false, NOW);
+    const items = await Effect.runPromise(CleanupLeftoversService.make(fake.host).networks(false, NOW));
     expect(items.map((i) => [i.name, i.outcome])).toEqual([
       ['agentlab-gone', 'cleaned'],
       ['agentlab-busy', 'skipped'],
@@ -369,7 +374,7 @@ describe("agentlab's leftovers on the host", () => {
       }
       return { code: 0, out: '' };
     };
-    const items = await volumes(fake.host, false, NOW);
+    const items = await Effect.runPromise(CleanupLeftoversService.make(fake.host).volumes(false, NOW));
     expect(items.map((i) => [i.name, i.outcome])).toEqual([
       ['agentlab-check-tests-12-345', 'cleaned'],
       ['fresh', 'skipped'],
@@ -409,14 +414,15 @@ describe("agentlab's leftovers on the host", () => {
       if (cmd[1] === 'builder') return { code: 0, out: 'Total:\t4.9GB' };
       return { code: 0, out: '' };
     };
-    const dry = await images(fake.host, true);
+    const leftovers = CleanupLeftoversService.make(fake.host);
+    const dry = await Effect.runPromise(leftovers.images(true));
     expect(dry.map((i) => [i.name, i.outcome])).toEqual([
       ['agentlab/hub:test-1', 'cleaned'],
       ['sha256:old', 'cleaned'],
       ['build cache', 'cleaned'],
     ]);
     expect(fake.calls.filter((c) => ['rmi', 'builder'].includes(c.cmd[1] ?? ''))).toEqual([]);
-    const items = await images(fake.host, false);
+    const items = await Effect.runPromise(leftovers.images(false));
     expect(fake.calls.filter((c) => ['rmi', 'builder'].includes(c.cmd[1] ?? '')).map((c) => c.cmd.slice(1, 4))).toEqual(
       [
         ['rmi', 'agentlab/hub:test-1'],
@@ -427,7 +433,7 @@ describe("agentlab's leftovers on the host", () => {
     expect(items.at(-1)?.bytes).toBe(4.9e9);
   });
 
-  test("agentctl's old temporary folders go; fresh ones, mounted ones and others' stay", () => {
+  test("agentctl's old temporary folders go; fresh ones, mounted ones and others' stay", async () => {
     const dir = mkdtempSync(join(tmpdir(), 'tmp-'));
     const now = Date.now() / 1000;
     const old = (rel: string): void => {
@@ -442,7 +448,7 @@ describe("agentlab's leftovers on the host", () => {
     write(join(dir, 'agentlab-template-c3/file'), 'new');
     const mounts = join(dir, 'mounts');
     writeFileSync(mounts, `/dev/loop1 ${join(dir, 'agentlab-peek-sara-b2')} ext4 ro 0 0\n`);
-    const items = temps(false, now, dir, mounts);
+    const items = await Effect.runPromise(CleanupLeftoversService.make(fakeHost().host).temps(false, now, dir, mounts));
     expect(items.map((i) => [i.name, i.outcome])).toEqual([
       ['agentlab-merge-a1', 'cleaned'],
       ['agentlab-peek-sara-b2', 'skipped'],
@@ -458,29 +464,36 @@ describe('the record', () => {
   test("agent-worktree-remove's line becomes one item per worktree", () => {
     const line =
       'removed 2 worktrees: app/a app/b (3 uncommitted; saved as refs/agentlab/removed/app-b); kept: app/c (2 uncommitted; removed Dec-05 if untouched)';
-    expect(janitor.worktreeItems('sara', line).map((i) => [i.name, i.outcome, i.why])).toEqual([
+    expect(worktreeItems('sara', line).map((i) => [i.name, i.outcome, i.why])).toEqual([
       ['app/a', 'cleaned', 'its chats are done'],
       ['app/b', 'cleaned', '3 uncommitted; saved as refs/agentlab/removed/app-b'],
       ['app/c', 'skipped', '2 uncommitted; removed Dec-05 if untouched'],
     ]);
-    expect(janitor.worktreeItems('sara', 'would remove 0 worktrees: none')).toEqual([]);
+    expect(worktreeItems('sara', 'would remove 0 worktrees: none')).toEqual([]);
   });
 
   test('real runs are kept newest first, a dry run is the preview', async () => {
     const { host } = fakeHost();
     const item: CleanupItem = { kind: 'temp', agent: '', name: 't', outcome: 'cleaned', why: '', bytes: 7 };
-    const parts: janitor.Parts = {
-      tidy: () => Promise.resolve({ lines: [], freed: 0, items: [] }),
-      trim: () => Promise.resolve([]),
-      leftovers: () => Promise.resolve([item]),
-    };
-    await janitor.janitor(host, true, parts, 'preview');
-    expect(cleanupLog(host.store)).toMatchObject({
+    const store = CleanupLogService.make(host);
+    const cleanup = CleanupService.make(
+      host,
+      {
+        tidy: () => Effect.succeed({ lines: [], freed: 0, items: [] }),
+        trim: () => Effect.succeed([]),
+        compact: () => Effect.succeed(''),
+      },
+      { pruneTrees: () => Effect.succeed([]), tidy: () => Effect.succeed([]) },
+      { ...CleanupLeftoversService.make(host), all: () => Effect.succeed([item]) },
+      store,
+    );
+    await Effect.runPromise(cleanup.run(true, 'preview'));
+    expect(await Effect.runPromise(store.read)).toMatchObject({
       runs: [],
       preview: { dry: true, freed: 7, why: 'preview' },
     });
-    for (let i = 0; i < RUNS_KEPT + 2; i++) await janitor.janitor(host, false, parts, `run ${i}`);
-    const log = cleanupLog(host.store);
+    for (let i = 0; i < RUNS_KEPT + 2; i++) await Effect.runPromise(cleanup.run(false, `run ${i}`));
+    const log = await Effect.runPromise(store.read);
     expect(log.runs.length).toBe(RUNS_KEPT);
     expect(log.runs[0]).toMatchObject({
       why: `run ${RUNS_KEPT + 1}`,

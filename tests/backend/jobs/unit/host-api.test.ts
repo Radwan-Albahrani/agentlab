@@ -47,7 +47,7 @@ function serverOf(): { fake: Fake; server: FastifyInstance } {
     ],
     stacks: [],
   });
-  const services = watchRuntime(fake.host, noQueues);
+  const services = watchRuntime(fake.host, noQueues, () => Promise.resolve());
   runtimes.push(services);
   return { fake, server: app(fake.host, noQueues, services) };
 }

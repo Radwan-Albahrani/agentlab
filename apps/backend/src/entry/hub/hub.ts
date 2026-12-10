@@ -40,7 +40,7 @@ import {
   ComputersService,
   type ComputersApi,
 } from '@/features/computers/index.ts';
-import { StacksRepository, StacksService, type StacksApi } from '@/features/stacks/index.ts';
+import { StacksRenderedService, StacksService, stacksApiOf, type StacksApi } from '@/features/stacks/index.ts';
 import { OverviewChangesService, type ChangesApi } from '@/features/overview/index.ts';
 import { Docket } from '@/entry/hub/docket.ts';
 import { Effect, Layer, type Context } from 'effect';
@@ -166,9 +166,11 @@ export function makeHub(env: Env, parts: Parts): Hub {
     rules,
     computers: computers.service,
     computersController: computers.controller,
-    stacks: Effect.runSync(
-      Effect.service(StacksService).pipe(
-        Effect.provide(StacksService.layer.pipe(Layer.provide(StacksRepository.layer(env.rendered)))),
+    stacks: stacksApiOf(
+      Effect.runSync(
+        Effect.service(StacksService).pipe(
+          Effect.provide(StacksService.layer.pipe(Layer.provide(StacksRenderedService.layer(env.rendered)))),
+        ),
       ),
     ),
     ...features,

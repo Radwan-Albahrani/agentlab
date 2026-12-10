@@ -4,13 +4,14 @@ import { describe, expect, test } from 'bun:test';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Manage } from '@agentlab/core/host';
-import { UnrecoverableError } from 'bullmq';
+import { UnrecoverableError, type Job } from 'bullmq';
+import { Effect } from 'effect';
+import { DeploysApplierService } from '#backend/src/features/deploys/index.ts';
 import { manageJob, requestJob } from '#backend/src/features/jobs/utils/defs.ts';
 import { command } from '#backend/src/features/deploys/utils/manage.ts';
 import { daily, plans } from '#backend/src/features/jobs/utils/schedules.ts';
 import {
   agentctlEnv,
-  agentctlRun,
   DETAIL_LINES,
   jsonReply,
   LOST_AFTER_S,
@@ -25,6 +26,8 @@ import { fakeHost, fakeJob, rejection, type Fake } from '#tests/backend/support/
 
 const argv = (raw: unknown): string[] => command(Manage.parse(raw))[0];
 const live = new AbortController().signal; // a run nobody cancels
+const agentctlRun = (host: Fake['host'], job: Job, args: string[], pollMs?: number) =>
+  Effect.runPromise(DeploysApplierService.make(host).run(job, args, pollMs));
 
 describe('commands', () => {
   test('are checked and never options', () => {

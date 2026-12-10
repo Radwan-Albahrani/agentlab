@@ -2,14 +2,11 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  idleSeconds,
-  Janitor,
-  orphans,
-  readProc,
-  supervised,
-  type Proc,
-} from '#backend/src/features/cleanup/utils/orphans.ts';
+import { Effect } from 'effect';
+import { CleanupOrphansService } from '#backend/src/features/cleanup/orphans.service.ts';
+import { idleSeconds, Janitor, type Proc } from '#backend/src/features/cleanup/utils/orphans.ts';
+
+const { readProc, orphans, supervised } = CleanupOrphansService.make();
 
 let proc = '';
 beforeEach(() => {
@@ -97,7 +94,9 @@ test('a process gone between looks is forgotten, and one already gone at the kil
 });
 
 test("supervisord's programs and the worker itself are kept", async () => {
-  const keep = await supervised(() => Promise.resolve({ code: 0, stdout: '101\n102\nnot running\n0\n' }));
+  const keep = await Effect.runPromise(
+    supervised(() => Promise.resolve({ code: 0, stdout: '101\n102\nnot running\n0\n' })),
+  );
   expect(keep).toEqual(new Set([101, 102, 0, process.pid]));
 });
 

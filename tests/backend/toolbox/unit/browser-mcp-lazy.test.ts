@@ -2,7 +2,21 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { LazyServer, type Options } from '#backend/src/features/toolbox/utils/browser-mcp-lazy.ts';
+import { Effect } from 'effect';
+import { ToolboxBrowserService } from '#backend/src/features/toolbox/browser.service.ts';
+import type { Options } from '#backend/src/features/toolbox/utils/browser.ts';
+
+// The service as a session of promises, which is how these tests drive it.
+function lazy(o: Options) {
+  const s = Effect.runSync(ToolboxBrowserService.make(o));
+  return {
+    line: (text: string) => Effect.runPromise(s.line(text)),
+    running: () => Effect.runSync(s.running),
+    ensureReal: () => Effect.runPromise(s.ensureReal),
+    stopReal: (why: string) => Effect.runPromise(s.stopReal(why)),
+    stopIfIdle: (now?: number) => Effect.runPromise(s.stopIfIdle(now)),
+  };
+}
 
 // A stand-in Playwright MCP: notes each start (its arguments) and answers initialize, tools/list and tools/call.
 const FAKE = `
@@ -74,7 +88,7 @@ const startsSoFar = (): string[][] =>
 const INIT = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25' } };
 
 test('the handshake starts the real server once for the tool list, then comes from the cache', async () => {
-  const server = new LazyServer(options());
+  const server = lazy(options());
   await server.line(JSON.stringify(INIT));
   expect(sent[0]).toEqual({
     jsonrpc: '2.0',
@@ -85,7 +99,7 @@ test('the handshake starts the real server once for the tool list, then comes fr
   await server.line(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }));
   await server.line(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }));
   expect(sent[1]).toEqual({ jsonrpc: '2.0', id: 2, result: { tools: [{ name: 'browser_navigate' }] } });
-  const again = new LazyServer(options()); // the next chat
+  const again = lazy(options()); // the next chat
   await again.line(JSON.stringify(INIT));
   await again.line(JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'ping' }));
   expect(startsSoFar()).toHaveLength(1);
@@ -93,7 +107,7 @@ test('the handshake starts the real server once for the tool list, then comes fr
 });
 
 test('a browser call starts the real server, which then answers everything until it idles out', async () => {
-  const server = new LazyServer(options());
+  const server = lazy(options());
   await server.line(JSON.stringify(INIT));
   sent = [];
   await server.line(
@@ -123,7 +137,7 @@ test('a browser call starts the real server, which then answers everything until
 test("a profile another chat's browser holds gets a private window, from a config without the profile", async () => {
   mkdirSync(join(dir, 'profile'));
   symlinkSync(`agent-host-${process.pid}`, join(dir, 'profile', 'SingletonLock')); // a live process holds it
-  const server = new LazyServer(options());
+  const server = lazy(options());
   await server.ensureReal();
   const args = startsSoFar().at(-1) ?? [];
   expect(args.at(-1)).toBe('--isolated');
@@ -133,7 +147,7 @@ test("a profile another chat's browser holds gets a private window, from a confi
 });
 
 test('a cache the Python stand-in wrote is used as is', async () => {
-  const server = new LazyServer(options());
+  const server = lazy(options());
   const mtime = Bun.file(join(dir, 'playwright-mcp.json')).lastModified / 1000;
   mkdirSync(join(dir, 'cache'));
   writeFileSync(
@@ -155,7 +169,7 @@ test('a cache the Python stand-in wrote is used as is', async () => {
 });
 
 test('without a real server, other requests get an empty answer, and broken lines none', async () => {
-  const server = new LazyServer(options());
+  const server = lazy(options());
   await server.line('not json');
   await server.line(JSON.stringify({ jsonrpc: '2.0', id: 9, method: 'resources/list' }));
   await server.line(JSON.stringify({ jsonrpc: '2.0', id: 'x', result: {} })); // a reply to a server that's gone
@@ -163,7 +177,7 @@ test('without a real server, other requests get an empty answer, and broken line
 });
 
 test("a real server that can't start answers the request with an error", async () => {
-  const server = new LazyServer({ ...options(), command: [join(dir, 'missing')] });
+  const server = lazy({ ...options(), command: [join(dir, 'missing')] });
   await server.line(
     JSON.stringify({
       jsonrpc: '2.0',
@@ -178,7 +192,7 @@ test("a real server that can't start answers the request with an error", async (
 
 test('a start that failed is tried again on the next browser call', async () => {
   const opts = options();
-  const server = new LazyServer({ ...opts, command: [join(dir, 'later')] });
+  const server = lazy({ ...opts, command: [join(dir, 'later')] });
   const call = (id: number): string =>
     JSON.stringify({
       jsonrpc: '2.0',
