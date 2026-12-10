@@ -150,6 +150,33 @@ describe('idle worktrees', () => {
     ]);
   });
 
+  test('a project of several repos keeps one folder per thread, with a worktree per repo', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'wt-multi-'));
+    const now = Date.now() / 1000;
+    const base = join(root, 'home/.t3/worktrees/workspace');
+    const trees = '/home/agent/.t3/worktrees/workspace';
+    for (const thread of ['done', 'live', 'orphan', 'orphan-new'])
+      for (const repo of ['platform', 'hub']) write(join(base, thread, repo, '.git'), '');
+    write(join(base, 'live-gone/hub/.git'), ''); // its chat's own repo folder is gone; the chat is still live
+    for (const worktree of ['orphan/platform', 'orphan/hub', 'live-gone/hub'])
+      utimesSync(join(base, worktree), now - 5 * DAY, now - 5 * DAY);
+    // T3 records the repo a chat works in (platform), never its sibling worktrees (hub)
+    const chats = new Map<string, number | null>([
+      [`${trees}/done/platform`, now - 20 * 3600],
+      [`${trees}/live/platform`, null],
+      [`${trees}/live-gone/platform`, null],
+    ]);
+    const got = await janitor.idleWorktrees(fakeHost().host, 'sara', 'c1', root, now, undefined, undefined, () =>
+      Promise.resolve(chats),
+    );
+    expect(got.sort()).toEqual([
+      `${trees}/done/hub`,
+      `${trees}/done/platform`,
+      `${trees}/orphan/hub`,
+      `${trees}/orphan/platform`,
+    ]);
+  });
+
   test('an agent that cannot say keeps every worktree', async () => {
     expect(await idle({ out: accountsAnswer({ known: false, trees: {} }).out })).toEqual([]); // no T3 database yet
     expect(await idle({ rc: 7, out: 'curl: (7) Failed to connect' })).toEqual([]);

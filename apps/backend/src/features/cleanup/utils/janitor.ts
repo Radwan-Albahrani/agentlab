@@ -99,27 +99,35 @@ export async function idleWorktrees(
     [`${root}/workspace/worktrees`, '/workspace/worktrees'],
     [`${root}/home/${T3_TREES}`, `/home/agent/${T3_TREES}`],
   ] as const;
-  const found: [string, string][] = []; // T3 makes <repo>/<name>; a chat's own `git worktree add` may make <name>
+  // [path, agent-side path, thread folder]: T3 makes <repo>/<name>, or <project>/<thread>/<repo> for a project of several
+  // repos (the thread folder then holds one worktree per repo); a chat's own `git worktree add` may make <name>
+  const found: [string, string, string?][] = [];
+  const isTree = (path: string): boolean => existsSync(`${path}/.git`) && statSync(`${path}/.git`).isFile();
   for (const [base, inside] of places) {
     for (const repo of entries(base)) {
-      if (existsSync(`${repo.path}/.git`) && statSync(`${repo.path}/.git`).isFile()) {
+      if (isTree(repo.path)) {
         found.push([repo.path, `${inside}/${repo.name}`]);
       } else if (repo.dir) {
         for (const n of entries(repo.path)) {
-          const git = `${n.path}/.git`;
-          if (existsSync(git) && statSync(git).isFile()) found.push([n.path, `${inside}/${repo.name}/${n.name}`]);
+          const at = `${inside}/${repo.name}/${n.name}`;
+          if (isTree(n.path)) found.push([n.path, at]);
+          else if (n.dir)
+            for (const r of entries(n.path)) if (isTree(r.path)) found.push([r.path, `${at}/${r.name}`, at]);
         }
       }
     }
   }
   const out: string[] = [];
-  for (const [path, wt] of found) {
-    if (!doneSince.has(wt)) {
+  for (const [path, wt, thread] of found) {
+    // A chat records the one repo it works in; the thread's other repos have no chat of their own and follow it.
+    const uses = doneSince.has(wt)
+      ? [doneSince.get(wt)]
+      : thread
+        ? [...doneSince].filter(([w]) => w.startsWith(`${thread}/`)).map(([, since]) => since)
+        : [];
+    if (!uses.length) {
       if (now - statSync(path).mtimeMs / 1000 > days * DAY) out.push(wt); // orphan: no chat knows it
-    } else {
-      const since = doneSince.get(wt);
-      if (since !== null && since !== undefined && now - since > hours * 3600) out.push(wt);
-    }
+    } else if (uses.every((since) => typeof since === 'number' && now - since > hours * 3600)) out.push(wt);
   }
   return out;
 }
