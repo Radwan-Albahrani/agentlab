@@ -1,17 +1,17 @@
 // [volumes.<name>]: host folders mounted into agents. What cluster.toml accepts, what each agent's stack mounts, the
 // folders apply makes, and that a writable volume counts as container-writable for the host agent.
-import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
+import { Effect } from 'effect';
 import { mkdirSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { apply } from '#tests/agentctl/support/apply.ts';
 import * as config from '#agentctl/src/core/config.ts';
 import { hostagent } from '#agentctl/src/features/host-agent/index.ts';
-import { render } from '#agentctl/src/features/stacks/index.ts';
 import { OUT, Plan } from '#agentctl/src/core/util.ts';
-import { wslhost } from '#agentctl/src/features/safeguards/index.ts';
 import { BASE, problems, quiet, raw, tempDir } from '#tests/agentctl/support/helpers.ts';
+import { utilWith } from '#tests/agentctl/support/layers.ts';
+import { stacksOver } from '#tests/agentctl/support/stacks.ts';
 
 beforeAll(() => {
-  spyOn(wslhost, 'isWsl').mockReturnValue(false);
   quiet();
 });
 
@@ -39,10 +39,13 @@ function problemsOf(volumes: Record<string, unknown>, text = BASE): string {
 function mounts(cfg: config.Cluster, id: string): string[] {
   const a = cfg.agents.find((x) => x.id === id);
   if (!a) throw new Error(`no agent ${id}`);
-  const svc = (render.agent(cfg, a)['services'] as Record<string, Record<string, unknown>>)['agent'];
+  const doc = Effect.runSync(rendering.agent(cfg, a));
+  const svc = (doc['services'] as Record<string, Record<string, unknown>>)['agent'];
   const v = svc?.['volumes'];
   return Array.isArray(v) ? v.map(String) : [];
 }
+
+const rendering = stacksOver(utilWith()).render;
 
 const SARA_ALONE = BASE.replace('owner = "omar@example.com"', 'owner = "sara@example.com"');
 
@@ -165,7 +168,7 @@ describe('Volumes: rendering and apply', () => {
       skills: { target: '~/.agents', source: '/mnt/nas/skills' },
       notes: { target: '~/notes', read_only: false, owners: ['sara@example.com'] },
     });
-    const writable = render.writableMounts(cfg);
+    const writable = Effect.runSync(rendering.writableMounts(cfg));
     expect(writable).toContain('/srv/agentlab/volumes/notes');
     expect(writable).not.toContain('/mnt/nas/skills');
     expect(hostagent.insideWritable('/srv/agentlab/volumes/notes/CONTEXT.md', writable)).toBe(

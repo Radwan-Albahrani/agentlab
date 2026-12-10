@@ -5,7 +5,6 @@ import { Effect } from 'effect';
 import { writeFileSync } from 'node:fs';
 import type * as config from '#agentctl/src/core/config.ts';
 import { OUT, Plan } from '#agentctl/src/core/util.ts';
-import { edge } from '#agentctl/src/core/utils/edge.ts';
 import {
   coolify as coolifyNames,
   deploy as stackFiles,
@@ -16,7 +15,7 @@ import {
 import { at, quiet, tempDir } from '#tests/agentctl/support/helpers.ts';
 import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
 import { cluster, failure, failureOf, Stack } from '#tests/agentctl/support/stack.ts';
-import { stacksOver } from '#tests/agentctl/support/updates.ts';
+import { stacksOver } from '#tests/agentctl/support/stacks.ts';
 
 afterEach(() => {
   stackFiles.DEPLOYED.clear();
@@ -30,7 +29,7 @@ describe('Config', () => {
     expect(cfg.updates.on_busy).toBe('defer');
     const { render } = stacksOver(utilWith());
     const env = at(
-      edge.sync(render.agent(cfg, cfg.agents[0] as config.AgentCfg)),
+      Effect.runSync(render.agent(cfg, cfg.agents[0] as config.AgentCfg)),
       'services',
       'agent',
       'environment',
@@ -63,7 +62,7 @@ describe('ImageRedeploy', () => {
     done();
   });
 
-  const whyNow = (text = s.text, force = false) => edge.sync(s.real.deploy.whyDeploy(s.cfg, s.stack, text, force));
+  const whyNow = (text = s.text, force = false) => Effect.runSync(s.real.deploy.whyDeploy(s.cfg, s.stack, text, force));
 
   test('a newer image redeploys an idle agent', () => {
     s.runs(s.sara, [['r1', 't1', 'completed']]);
@@ -103,7 +102,7 @@ describe('ImageRedeploy', () => {
   test('a dry run plans it with the reason', async () => {
     quiet();
     s.runs(s.sara, []);
-    await edge.promise(s.real.deploy.deploy(s.cfg, s.stack, 'agent', 'sara', new Plan(true, s.util)));
+    await Effect.runPromise(s.real.deploy.deploy(s.cfg, s.stack, 'agent', 'sara', new Plan(true, s.util)));
     expect(OUT.changes[0]?.change).toBe(`deploy ${s.stack} (newer image: agentlab/agent:latest)`);
   });
 });
@@ -202,7 +201,7 @@ describe('Settle', () => {
   }
 
   const settle = (kind?: StackKind, timeoutS?: number, onStuck?: (names: string[]) => Effect.Effect<void>) =>
-    edge.promise(settling(kind, timeoutS, onStuck));
+    Effect.runPromise(settling(kind, timeoutS, onStuck));
 
   // the names a replacement was asked for
   const replacing = (replaced: string[][]) => (names: string[]) =>
@@ -307,7 +306,7 @@ describe('Settle', () => {
         }),
       }),
     );
-    expect(edge.sync(real.deploy.staleImages(cfg, 'agentlab-agent-sara'))).toEqual(['img:latest']);
+    expect(Effect.runSync(real.deploy.staleImages(cfg, 'agentlab-agent-sara'))).toEqual(['img:latest']);
   });
 
   test('a container whose image is gone fails at once when the image its service wants is gone too', async () => {
@@ -420,7 +419,7 @@ describe('Settle', () => {
         }, calls),
       }),
     );
-    edge.sync(real.deploy.forceRemove('agent-x'));
+    Effect.runSync(real.deploy.forceRemove('agent-x'));
     expect(calls).toContainEqual(['kill', '-9', '4242']);
     expect(calls.find((c) => c[0] === 'pgrep')?.join(' ')).toContain(`-id ${cid}`);
     expect(OUT.warnings.at(-1)).toContain('reboot');
@@ -455,7 +454,8 @@ describe('Settle', () => {
   });
 
   test('every rendered service is stamped with its render', () => {
-    const text = edge.sync(host().render.allFiles(cfg)).get('compose/agentlab-agent-sara/docker-compose.yml') ?? '';
+    const text =
+      Effect.runSync(host().render.allFiles(cfg)).get('compose/agentlab-agent-sara/docker-compose.yml') ?? '';
     const digest = renderNames.renderedDigest(text);
     expect(digest).toMatch(/^[0-9a-f]{16}$/);
     const stamps = [...text.matchAll(/agentlab\.rendered: "?(\w+)/g)].map((m) => m[1]);
@@ -489,7 +489,7 @@ describe('CoolifyWait', () => {
 
   test('waits for the queued deployment', async () => {
     const { coolify, a, slept } = api({ status: 'queued' }, { status: 'in_progress' }, { status: 'finished' });
-    await edge.promise(coolify.wait(a, 'agentlab-core', 'd1', 600));
+    await Effect.runPromise(coolify.wait(a, 'agentlab-core', 'd1', 600));
     expect(slept).toHaveLength(2);
   });
 
@@ -507,10 +507,12 @@ describe('CoolifyWait', () => {
       writeFileSync(coolifyNames.uuidFile(d), 'svc1');
       const cfg = cluster();
       const waits = api({}, { deployments: [{ deployment_uuid: 'd1' }] }, { status: 'finished' });
-      await edge.promise(waits.coolify.deploy(waits.a, cfg, 'agentlab-core', 'core', null, d, 'services: {}\n'));
+      await Effect.runPromise(waits.coolify.deploy(waits.a, cfg, 'agentlab-core', 'core', null, d, 'services: {}\n'));
       expect(waits.calls.at(-1)).toBe('GET /deployments/d1');
       const started = api({}, { message: 'Service deployment started.' });
-      await edge.promise(started.coolify.deploy(started.a, cfg, 'agentlab-core', 'core', null, d, 'services: {}\n'));
+      await Effect.runPromise(
+        started.coolify.deploy(started.a, cfg, 'agentlab-core', 'core', null, d, 'services: {}\n'),
+      );
       expect(started.calls.some((c) => c.startsWith('GET /deployments/'))).toBe(false);
     } finally {
       done();
