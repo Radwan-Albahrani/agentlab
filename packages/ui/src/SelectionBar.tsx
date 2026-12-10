@@ -42,6 +42,8 @@ const styles = stylex.create({
 interface SelectionAction {
   label: string;
   icon: string;
+  /** Shown beside its icon, for the change the bar is mostly for: "Watch 3". */
+  text?: string;
   /** Its key on a desktop: "S". */
   keys?: string;
   onPress: () => unknown;
@@ -68,7 +70,7 @@ export function SelectionBar({
           {actions.map((a) => (
             <ToolbarButton
               key={a.label}
-              circle
+              circle={!a.text}
               size="sm"
               aria-label={a.label}
               title={a.keys ? `${a.label} (${a.keys})` : a.label}
@@ -78,6 +80,7 @@ export function SelectionBar({
               }}
             >
               <Icon name={a.icon} />
+              {a.text}
             </ToolbarButton>
           ))}
           <ToolbarButton

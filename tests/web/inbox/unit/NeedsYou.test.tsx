@@ -100,6 +100,7 @@ function show(needs: NeedItem[]) {
             newIssue: () => undefined,
             decisions,
             sheetUp: () => undefined,
+            picking: () => undefined,
             pageFoot: () => undefined,
           }}
         >

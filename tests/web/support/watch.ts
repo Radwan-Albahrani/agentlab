@@ -13,6 +13,7 @@ export function watch(state: WatchState, extra: Partial<Watch> = {}): Watch {
     title: 'A change',
     url: '',
     by: '',
+    batch: null,
     app: '',
     state,
     need: null,

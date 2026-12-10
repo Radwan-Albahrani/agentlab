@@ -1,6 +1,6 @@
 // The fake agent's PR watches: one in each state a watch card shows (one of each need, each claim kind, state and
 // verdict, each watch verdict), for the hub's tests and its throwaway instance's screenshots.
-import type { ClaimView, HitView, WatchView } from '@agentlab/core/watch';
+import type { ClaimView, GroupView, HitView, WatchView } from '@agentlab/core/watch';
 
 const H = 3600;
 const QUICK = 'claude-haiku-4-5';
@@ -120,6 +120,7 @@ function watch(id: string, number: number, title: string, state: WatchView['stat
     title,
     url: `https://github.com/acme/shop/pull/${number}`,
     by: 'the owner in Slack',
+    batch: null,
     app: 'slack',
     state,
     need: null,
@@ -472,6 +473,8 @@ export function fakeWatches(now: number): WatchView[] {
     {
       ...watch('w-validating', 395, 'Wishlist sharing', 'validating', now),
     },
+    // three PRs started together: two wait on one Allow, the third found nothing it could follow and is left out of it
+    ...batched(now),
     {
       ...watch('w-done', 390, 'Checkout button copy', 'done', now),
       ...ended(26),
@@ -533,6 +536,76 @@ export function fakeWatches(now: number): WatchView[] {
       ...watch('w-expired', 385, 'Promo code limits', 'expired', now),
       created: now - 80 * H,
       why: 'it was never released within 3 days',
+    },
+  ];
+}
+
+// The one check chat the running watches share: what the agent page's group card shows.
+export function fakeGroup(watches: WatchView[], now: number): GroupView {
+  const running = watches.filter((w) => w.state === 'watching' || w.state === 'hit').map((w) => w.id);
+  return {
+    running,
+    thread: running.length ? 'check-group-thread' : '',
+    model: running.length ? QUICK : '',
+    turns: running.length ? 4 : 0,
+    last: running.length ? now - 140 : 0,
+    next: running.length ? now + 760 : null,
+    covered: running,
+  };
+}
+
+// The batch the sheet shows: what each of two PRs reads, and the one left out.
+function batched(now: number): WatchView[] {
+  const member = (id: string, number: number, title: string) => ({
+    id,
+    number,
+    repo: 'acme/shop',
+    title,
+    reads: ['errors', 'logs'],
+    tools: { errors: ['get_issue_details', 'search_issues'], logs: ['query_logs'] },
+    asks: [],
+  });
+  const pending = [
+    member('w-batch-a', 431, 'Round cart totals to the cent'),
+    member('w-batch-b', 432, 'Tax lines on the order email'),
+  ];
+  const sheet = (lead: boolean): NonNullable<WatchView['batch']> => ({
+    id: 'batch-1',
+    pending,
+    waiting: 0,
+    left: [
+      {
+        id: 'w-batch-c',
+        number: 434,
+        title: 'Dark mode for the invoice',
+        why: 'nothing it could follow in production',
+      },
+    ],
+    ready: true,
+    lead,
+  });
+  const confirm = (id: string, number: number, title: string, lead: boolean): WatchView => ({
+    ...watch(id, number, title, 'needs_you', now),
+    batch: sheet(lead),
+    pr: { openedAt: now - 5 * H, mergedAt: 0, review: 'approved', checks: 'passing' },
+    release: 'a GitHub deployment to production succeeds',
+    plan: {
+      reads: ['errors', 'logs'],
+      tools: { errors: ['get_issue_details', 'search_issues'], logs: ['query_logs'] },
+      watchFor: [{ title: 'New errors on the cart', how: 'errors: new issues tagged cart since release' }],
+    },
+    seen: 'batch-seen-1',
+    need: { kind: 'confirm', server: '', detail: '' },
+    next: { check: null, release: null },
+  });
+  return [
+    confirm('w-batch-a', 431, 'Round cart totals to the cent', true),
+    confirm('w-batch-b', 432, 'Tax lines on the order email', false),
+    {
+      ...watch('w-batch-c', 434, 'Dark mode for the invoice', 'needs_you', now),
+      batch: sheet(false),
+      need: { kind: 'no_signal', server: '', detail: 'no connected tool lists this service' },
+      plan: { reads: [], tools: {}, watchFor: [] },
     },
   ];
 }

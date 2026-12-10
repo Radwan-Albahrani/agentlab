@@ -696,10 +696,12 @@ function* failedJobs(f: FailedJobs, comps: Companion[]): Generator<Need> {
 // stay counts and the PR's own title: a watch's evidence is on its card.
 const WATCH_NEED: Record<NeedKind, (w: WatchView) => [title: string, detail: string]> = {
   confirm: (w) => [
-    `Allow #${w.number}’s watch?`,
-    w.asks.length
-      ? `It calls ${w.asks.map((a) => `${a.server}/${a.tool}`).join(', ')}, which isn’t marked read-only. It waits for you.`
-      : `Its checks will read ${w.plan.reads.join(', ') || 'GitHub'} with the read tools it names. It waits for you.`,
+    w.batch && w.batch.pending.length > 1 ? `Allow ${w.batch.pending.length} watches?` : `Allow #${w.number}’s watch?`,
+    w.batch && w.batch.pending.length > 1
+      ? `${w.batch.pending.map((p) => `#${p.number}`).join(', ')} share one Allow. It waits for you.`
+      : w.asks.length
+        ? `It calls ${w.asks.map((a) => `${a.server}/${a.tool}`).join(', ')}, which isn’t marked read-only. It waits for you.`
+        : `Its checks will read ${w.plan.reads.join(', ') || 'GitHub'} with the read tools it names. It waits for you.`,
   ],
   signin: (w) => [
     `Sign in to ${w.need?.server || 'a connector'} again`,
@@ -713,8 +715,12 @@ const WATCH_NEED: Record<NeedKind, (w: WatchView) => [title: string, detail: str
   error: (w) => [`#${w.number}’s watch stopped on an error`, 'Open it to see why, and retry.'],
 };
 
-// A watch asks its owner twice over: held on a need, and for each fix ready to merge; each is one Needs-you row.
-const heldOnNeed = (w: WatchView) => w.state === 'needs_you' && Boolean(w.need);
+// A watch asks its owner twice over: held on a need, and for each fix ready to merge; each is one Needs-you row. A
+// batch's one Allow is asked once, by the member that leads it, when its sheet is complete.
+const heldOnNeed = (w: WatchView) =>
+  w.state === 'needs_you' &&
+  Boolean(w.need) &&
+  !(w.need?.kind === 'confirm' && w.batch && !(w.batch.ready && w.batch.lead));
 const fixesToMerge = (w: WatchView) => w.hits.filter((h) => h.fix?.state === 'waiting_owner');
 
 // How many asks the watches put to their owner, as Needs you lists them.

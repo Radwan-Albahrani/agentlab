@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { group, guard, menuItem, settled, shots, toast } from '#tests/web/support/e2e.ts';
+import { group, guard, isPhone, menuItem, settled, shotName, shots, still, toast } from '#tests/web/support/e2e.ts';
 
 // a handler passing a request through to the hub may still run as the test ends: let it finish before the page goes
 test.afterEach(({ page }) => page.unrouteAll({ behavior: 'wait' }));
@@ -369,6 +369,104 @@ test('pull requests: Review and Watch are one click or key from a row, and the l
   await expect(main.getByRole('listitem').filter({ hasText: 'feat: one' })).toHaveCount(0);
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
+
+const pickable = (n: number) => ({
+  ...PULL,
+  id: `example/app#${n}`,
+  number: n,
+  url: `https://github.com/example/app/pull/${n}`,
+  title: `feat: change ${n}`,
+  author: 'example-dev',
+  updated: `2026-11-0${n}T10:00:00Z`,
+  labels: [],
+});
+
+const GITHUB = { ready: true, bot: 'scout-example', accounts: ['example'], at: Date.now() / 1000, error: '' };
+
+test('pull requests: pick several with the box, shift and X, then watch them together (intercepted) @one-theme', async ({
+  page,
+}, info) => {
+  test.skip(isPhone(info));
+  await guard(page);
+  const watched: unknown[] = [];
+  await page.route(/\/api\/agents\/admin\/watches\/start$/, async (route) => {
+    watched.push(route.request().postDataJSON());
+    await route.fulfill({ json: { ok: true, message: 'Watching 3 pull requests to production.' } });
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await withPulls(page, GITHUB, [pickable(1), pickable(2), pickable(3), pickable(4)]);
+  await page.goto('/companions/scout/pulls');
+  await settled(page);
+  const main = page.getByRole('main');
+  const bar = page.getByRole('toolbar', { name: 'Pull requests to watch' });
+  await expect(bar).toBeHidden();
+  if (shots) await page.screenshot({ path: shotName(info, '/companions/scout/pulls#pick-none'), fullPage: true });
+  // the box waits for a hover, then a click picks and shift reaches the other end
+  await main.getByRole('listitem').filter({ hasText: 'feat: change 1' }).hover();
+  await page.getByRole('checkbox', { name: /^Select #1 / }).click();
+  await expect(bar).toContainText('1 selected');
+  await page.getByRole('checkbox', { name: /^Select #3 / }).click({ modifiers: ['Shift'] });
+  await expect(bar).toContainText('3 selected');
+  if (shots) {
+    await still(page.locator('body'));
+    await page.screenshot({ path: shotName(info, '/companions/scout/pulls#pick-three') });
+  }
+  // X toggles the row the keys are in; Escape lets go of them all
+  await page.locator('[data-pull-open="example/app#4"]').focus();
+  await page.keyboard.press('x');
+  await expect(bar).toContainText('4 selected');
+  await page.keyboard.press('x');
+  await expect(bar).toContainText('3 selected');
+  await page.keyboard.press('Escape');
+  await expect(bar).toBeHidden();
+  await page.getByRole('checkbox', { name: /^Select #1 / }).click();
+  await page.getByRole('checkbox', { name: /^Select #2 / }).click();
+  await bar.getByRole('button', { name: 'Watch 2 pull requests to production' }).click();
+  await expect
+    .poll(() => watched)
+    .toEqual([{ prs: ['https://github.com/example/app/pull/1', 'https://github.com/example/app/pull/2'] }]);
+  await expect(toast(page, 'Watching 3 pull requests')).toBeVisible();
+  await expect(bar).toBeHidden();
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+for (const width of [390, 320])
+  test(`pull requests on a phone at ${width}: Select turns the rows into a pick list, Watch N starts them together @phone`, async ({
+    page,
+  }, info) => {
+    test.skip(!isPhone(info));
+    await guard(page);
+    await page.setViewportSize({ width, height: 700 });
+    const watched: unknown[] = [];
+    await page.route(/\/api\/agents\/admin\/watches\/start$/, async (route) => {
+      watched.push(route.request().postDataJSON());
+      await route.fulfill({ json: { ok: true, message: 'Watching 2 pull requests to production.' } });
+    });
+    await withPulls(page, GITHUB, [pickable(1), pickable(2), pickable(3)]);
+    await page.goto('/companions/scout/pulls');
+    await settled(page);
+    const main = page.getByRole('main');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await page.getByRole('button', { name: 'Select', exact: true }).tap();
+    // nothing picked yet: the hint says what the mode is for
+    await expect(main.getByText('Pick the pull requests to watch together')).toBeVisible();
+    if (shots) await page.screenshot({ path: shotName(info, `/companions/scout/pulls#select-empty-${width}`) });
+    await main.getByRole('button', { name: /^feat: change 1/ }).tap();
+    await main.getByRole('button', { name: /^feat: change 3/ }).tap();
+    const bar = page.getByRole('toolbar', { name: 'Pull requests to watch' });
+    await expect(bar).toContainText('2 selected');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    if (shots) {
+      await still(page.locator('body'));
+      await page.screenshot({ path: shotName(info, `/companions/scout/pulls#select-two-${width}`) });
+    }
+    await bar.getByRole('button', { name: 'Watch 2 pull requests to production' }).tap();
+    await expect
+      .poll(() => watched)
+      .toEqual([{ prs: ['https://github.com/example/app/pull/1', 'https://github.com/example/app/pull/3'] }]);
+    await expect(bar).toBeHidden();
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+  });
 
 test('pull requests: without a GitHub App the page says how to connect one @one-theme', async ({ page }) => {
   await guard(page);

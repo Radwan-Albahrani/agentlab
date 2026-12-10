@@ -4,7 +4,18 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import type { Pull } from '@agentlab/core/hub-companions';
 import { changeSize, chipLabels, metaLine, metaShort, type StateWord } from '@/features/reviews/utils/pulls';
-import { Button, ContextActions, Icon, PersonMark, RowMenu, Status, SwipeRow, Tag, type RowAction } from '@agentlab/ui';
+import {
+  Button,
+  Checkbox,
+  ContextActions,
+  Icon,
+  PersonMark,
+  RowMenu,
+  Status,
+  SwipeRow,
+  Tag,
+  type RowAction,
+} from '@agentlab/ui';
 
 // A pull request as a row: its author, title, a meta line and chips for labels. On a desktop Review and Watch wait at
 // the row's end for a hover or the keys (a state, once there is one, takes their place and opens it); a phone's row
@@ -48,7 +59,42 @@ const styles = stylex.create({
       backgroundColor: colors.separator,
     },
   },
-  mark: { alignSelf: 'start', display: 'flex', paddingBlockStart: 2 },
+  mark: { alignSelf: 'start', display: 'grid', placeItems: 'center', paddingBlockStart: 2 },
+  // the author's face and the row's selection box share the mark's place: the box takes it on a hover, a focus, and
+  // always once picking has begun
+  face: {
+    gridRow: 1,
+    gridColumn: 1,
+    display: 'flex',
+    transitionProperty: 'opacity',
+    transitionDuration: duration.quick,
+  },
+  // a row that can be picked gives its face up to the box under a pointer's hover or a key's focus (a finger has no hover)
+  faceYields: {
+    opacity: {
+      default: 1,
+      [stylex.when.ancestor(':hover')]: 0,
+      [stylex.when.ancestor(':has([data-pull-pick]:focus-visible)')]: 0,
+      [media.coarse]: 1,
+    },
+  },
+  faceGone: { opacity: 0 },
+  picker: {
+    gridRow: 1,
+    gridColumn: 1,
+    position: 'relative',
+    zIndex: 1,
+    display: 'flex',
+    opacity: {
+      default: 0,
+      [stylex.when.ancestor(':hover')]: 1,
+      ':focus-within': 1,
+      [media.coarse]: 0,
+    },
+    transitionProperty: 'opacity',
+    transitionDuration: duration.quick,
+  },
+  pickerShown: { opacity: 1 },
   text: { display: 'grid', gap: space.xxs, minWidth: 0 },
   // the title opens the review (or the pull request); its ::after stretches over the row so a click anywhere does
   title: {
@@ -234,27 +280,44 @@ export interface PullRowProps {
   onOpen: (() => void) | undefined;
   onReview: () => void;
   onWatch: () => void;
+  /** Null when the row can't be picked (no agent to watch it, or it is watched already). `picking`: a pick is under
+   * way on the page, so the row shows its box, and a tap on it picks instead of opening. */
+  pick: { picked: boolean; picking: boolean; onPick: (shift: boolean) => void } | null;
 }
 
 export function PullRow(row: PullRowProps) {
-  const { p, wide, first, ci, review, watch, watchTo, reviewLabel, canWatch, busy, actions, onOpen } = row;
+  const { p, wide, first, ci, review, watch, watchTo, reviewLabel, canWatch, busy, actions, onOpen, pick } = row;
   const { shown, more } = chipLabels(p);
-  const title = onOpen ? (
-    <button type="button" data-pull-open={p.id} onClick={onOpen} {...stylex.props(styles.title)}>
-      {p.title}
-    </button>
-  ) : (
-    <a
-      data-pull-open={p.id}
-      href={p.url}
-      target="_blank"
-      rel="noreferrer"
-      aria-label={`${p.title} (opens on GitHub)`}
-      {...stylex.props(styles.title)}
-    >
-      {p.title}
-    </a>
-  );
+  const picking = pick?.picking === true;
+  const title =
+    pick && picking ? (
+      <button
+        type="button"
+        data-pull-open={p.id}
+        aria-pressed={pick.picked}
+        onClick={(e) => {
+          pick.onPick(e.shiftKey);
+        }}
+        {...stylex.props(styles.title)}
+      >
+        {p.title}
+      </button>
+    ) : onOpen ? (
+      <button type="button" data-pull-open={p.id} onClick={onOpen} {...stylex.props(styles.title)}>
+        {p.title}
+      </button>
+    ) : (
+      <a
+        data-pull-open={p.id}
+        href={p.url}
+        target="_blank"
+        rel="noreferrer"
+        aria-label={`${p.title} (opens on GitHub)`}
+        {...stylex.props(styles.title)}
+      >
+        {p.title}
+      </a>
+    );
   const hasChips = shown.length > 0 || more > 0;
   const chips = hasChips && (
     <span {...stylex.props(styles.chips)}>
@@ -267,7 +330,22 @@ export function PullRow(row: PullRowProps) {
   const body = (
     <div {...stylex.props(styles.row, !first && styles.divided)}>
       <span {...stylex.props(styles.mark)}>
-        <PersonMark name={p.author} src={p.avatar} />
+        <span {...stylex.props(styles.face, pick && styles.faceYields, picking && styles.faceGone)}>
+          <PersonMark name={p.author} src={p.avatar} />
+        </span>
+        {pick && (
+          <span {...stylex.props(styles.picker, picking && styles.pickerShown)}>
+            <Checkbox
+              checked={pick.picked}
+              data-pull-pick=""
+              aria-label={`Select #${p.number} ${p.title}`}
+              onClick={(e) => {
+                e.preventDefault();
+                pick.onPick(e.shiftKey);
+              }}
+            />
+          </span>
+        )}
       </span>
       <span {...stylex.props(styles.text)}>
         {wide ? (
@@ -373,7 +451,7 @@ export function PullRow(row: PullRowProps) {
   return (
     <li data-pull={p.id} {...stylex.props(styles.item, stylex.defaultMarker())}>
       <ContextActions actions={actions}>
-        {!wide && (swipe.leading.length > 0 || swipe.trailing.length > 0) ? (
+        {!wide && !picking && (swipe.leading.length > 0 || swipe.trailing.length > 0) ? (
           <SwipeRow leading={swipe.leading} trailing={swipe.trailing} hover={false}>
             {body}
           </SwipeRow>

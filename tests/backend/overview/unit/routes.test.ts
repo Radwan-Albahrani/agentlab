@@ -242,6 +242,9 @@ describe('routes', () => {
       ['Allow #403’s watch?', 1],
       ['Tell me how you check #402 in production', 1],
       ['#401’s watch stopped on an error', 1],
+      // three PRs started together: one Allow for the two that wait on it, counted once, and the one left out
+      ['Allow 2 watches?', 1],
+      ['Tell me how you check #434 in production', 1],
     ]);
     expect(await titles('sara@example.com')).toEqual([]);
     t.up.down.add('admin'); // an agent that doesn't answer: Home goes on without its watches

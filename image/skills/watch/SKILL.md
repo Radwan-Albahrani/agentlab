@@ -22,6 +22,7 @@ hub and in its own T3 chat):
 
 ```
 watch https://github.com/acme/api/pull/123 4h   # start (or owner/repo#123)
+watch acme/api#123 acme/api#124 acme/web#9 4h   # several at once: one Allow, one shared check chat
 watch list                                      # every watch, its state and claims
 watch stop acme/api#123                         # stop it
 watch extend acme/api#123 2                     # 2 hours longer
@@ -44,9 +45,11 @@ companion's message.
   on the hub's watch card or with its button in their chat app; later watches reading the same connectors run with no
   confirm. Their merge and undo are theirs the same way. You can't approve any of it, and never try to: Accounts takes
   only the hub's or their chat app's signed approval.
-- **Checks**: once it's in production, a check chat in T3 on the quick model reads the claims' signals every 15 minutes
-  for 2 hours, then hourly to 24 hours, then every 6 hours, and says per claim working, not working or unclear, with
-  evidence. It may only read: any other tool is declined and its turn stopped.
+- **Checks**: once it's in production, one shared check chat in T3 on the quick model (the same chat for every PR
+  watch running, so one turn checks all that are due) reads each watch's signals every 15 minutes for 2 hours, then
+  hourly to 24 hours, then every 6 hours, and says per watch and per claim working, not working or unclear, with
+  evidence. It may only read, and only the connectors some running watch was allowed: any other tool is declined and
+  its turn stopped. Several PRs started together are allowed with one Allow, and stopping one leaves the rest going.
 - **A failing claim or something new broken**: the watch's chat is told, on the standard tier's model, triages it
   and, if this PR caused it, opens a draft fix PR. A claim not confirmed is looked into and reported. Nothing is
   merged, deployed or rolled back without the person.

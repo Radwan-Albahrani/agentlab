@@ -38,16 +38,15 @@ import {
   roleAtLeast,
   sameFilters,
   savedFilters,
-  selectRange,
   stepFocus,
   targetsOf,
-  toggleIn,
   viewFilters,
   withOlder,
   type BulkValues,
   type Filters,
 } from '@/features/docket/utils/docket';
 import { keepBoard, lastBoard, useDisplay, usePref } from '@/features/docket/utils/docketPrefs';
+import { selectRange, toggleIn } from '@/shared/utils/selection';
 import { useFeedback } from '@/shared/hooks/feedback';
 import { plural } from '@/shared/utils/format';
 import { agentRunning, handOff, handOffAll, todoSections } from '@/features/docket/utils/todo';
@@ -343,7 +342,7 @@ function BoardView({
   // the past week Done and To do show; cards keep their own times, so a tick draws none of them
   const now = useNow(600_000);
   const navigate = useNavigate();
-  const { newIssue } = useShell();
+  const { newIssue, picking: barUp } = useShell();
   const key = d.board.key;
   const act = useDocketAct(key);
   const { undoable, confirm } = useFeedback();
@@ -496,6 +495,13 @@ function BoardView({
   const [commanding, setCommanding] = useState(false);
   const shownIds = useMemo(() => new Set(cards.map((c) => c.id)), [cards]);
   const picked = useMemo(() => selected.filter((id) => shownIds.has(id)), [selected, shownIds]);
+  const bar = canEdit && picked.length > 0;
+  useEffect(() => {
+    barUp(bar);
+    return () => {
+      barUp(false);
+    };
+  }, [bar, barUp]);
   const select = (id: string, shift: boolean) => {
     setSelected(shift ? selectRange(shownOrder(), picked, anchor, id) : toggleIn(picked, id));
     setAnchor(id);

@@ -7,9 +7,10 @@ import { watchOver, type ActInput, type watchOwner, type Verdict, type WatchView
 import { prRef } from '@agentlab/core/pull-rules';
 import { errorText, minutesAgo } from '@agentlab/core/text-rules';
 
-export type WatchCalls = Pick<Client<typeof watchOwner>, 'list' | 'start' | 'act'>;
+export type WatchCalls = Pick<Client<typeof watchOwner>, 'list' | 'start' | 'startMany' | 'act'>;
 
-export const USAGE = `watch <PR link or owner/repo#N> [hours]   watch a PR to production, then check it there (default 4 h)
+export const USAGE = `watch <PR link or owner/repo#N> [hours]    watch a PR to production, then check it there (default 4 h)
+watch <PR> <PR> ... [hours]               several PRs at once: one Allow, one shared check
 watch list                                show the watches and what each is doing
 watch stop|check|retry <watch>            stop it, check now, retry after an error
 watch extend <watch> <hours>              watch longer (until 24 h after release at most)
@@ -90,6 +91,15 @@ export async function watchOf(api: WatchCalls, args: string[], now: number): Pro
       input = { id, action: 'answer', text: rest.join(' '), by: BY };
     } else input = { id, action: verb as (typeof simple)[number], by: BY };
     return (await api.act(input)).message;
+  }
+  // `watch <PR> <PR> ... [hours]`: several PRs are one batch under one shared check
+  const prs = args.filter((a) => prRef(a));
+  if (prs.length > 1) {
+    const hours = hoursOf(args.slice(prs.length)[0]);
+    const r = await api.startMany({ prs, by: BY, ...(hours !== undefined && { hours }) });
+    const fresh = r.started.filter((s) => !s.again);
+    const left = r.left.map((l) => `\n  left out: ${l.pr} (${l.why})`).join('');
+    return `Watching ${fresh.map((s) => `${s.repo}#${s.number}`).join(', ')} to production under one shared check, ${fresh[0]?.hours ?? 4} h each; the owner allows them together. watch list or the hub's agent page shows them.${left}`;
   }
   const hours = hoursOf(target || undefined);
   const r = await api.start({ pr: verb, by: BY, ...(hours !== undefined && { hours }) });

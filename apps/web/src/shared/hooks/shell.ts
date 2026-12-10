@@ -20,6 +20,8 @@ export interface ShellApi {
   decisions: Decisions;
   /** A sheet of a screen's own is up: the tab bar steps aside. */
   sheetUp: (up: boolean) => void;
+  /** A selection bar floats where the live pin sits: the pin steps aside while something is picked. */
+  picking: (up: boolean) => void;
   /** A screen's own foot (a pinned composer) on a phone: the tab bar gives it its place, and the live pin steps aside
    * (it would cover the page's own parts). Each `owner` holds its own claim, and 'none' gives back only that one, so an
    * old screen letting go late never takes the place from the screen now showing. */

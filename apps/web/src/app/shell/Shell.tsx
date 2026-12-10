@@ -131,6 +131,7 @@ export function Shell() {
   const [palette, setPalette] = useState(false);
   const [issue, setIssue] = useState<{ open: boolean; preset: IssuePreset }>({ open: false, preset: {} });
   const [ownSheet, setOwnSheet] = useState(false);
+  const [picking, setPicking] = useState(false);
   const [foot, setFoot] = useState<PageFoot>('none');
   const keyboard = useKeyboardUp();
   const now = useNow();
@@ -159,7 +160,7 @@ export function Shell() {
     setFoot([...feet.current.values()].at(-1) ?? 'none');
   }, []);
   const shell = useMemo<ShellApi>(
-    () => ({ openPalette, newIssue, decisions, sheetUp: setOwnSheet, pageFoot }),
+    () => ({ openPalette, newIssue, decisions, sheetUp: setOwnSheet, picking: setPicking, pageFoot }),
     [openPalette, newIssue, decisions, pageFoot],
   );
   useNewVersion(
@@ -299,7 +300,7 @@ export function Shell() {
                       onOpen: pinned.open ? openT3(pinned.open) : undefined,
                     }}
                     more={live.length - 1}
-                    away={away || foot !== 'none'}
+                    away={away || foot !== 'none' || picking}
                   />
                 )}
                 <Tabs

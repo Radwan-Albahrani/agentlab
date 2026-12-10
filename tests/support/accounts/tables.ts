@@ -6,6 +6,8 @@ export { handovers } from '#backend/src/features/reviews/index.ts';
 export { WAIT_STATES, waits, type Wait } from '#backend/src/features/waits/index.ts';
 export {
   watchApprovals,
+  watchBatches,
+  watchCheckChats,
   watchChecks,
   watchClaims,
   watchHits,

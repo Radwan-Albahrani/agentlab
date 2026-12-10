@@ -9,6 +9,7 @@ import type { Ctx } from '../../../entry/accounts/ctx.ts';
 import * as engine from './engine.ts';
 
 export const WATCH = engine.WATCH;
+const STEP_SLOTS = 16; // the watch queue's concurrency: the jobs running at once, not a limit on watches
 export const LOOK = 'watch-look'; // the looks into claims, on their own lane
 
 const Id = z.object({ watchId: z.string().min(1) });
@@ -46,12 +47,17 @@ export const release = defineJob({
   title: (d) => `See whether ${short(d.watchId)} is in production`,
   options: { ...opts, removeOnComplete: true, removeOnFail: { age: 86400 } },
 });
-// one turn of the watch's read-only check chat; checkId: the check it sent, followed again after a crash; t3Down: the
-// times it waited for T3's server to run again
+// one turn of the shared read-only check chat, begun by this watch's schedule (or its owner's "check now": `now`), also
+// covering the running watches due soon; checkId: the check it sent, followed again after a crash; t3Down: the times it
+// waited for T3's server to run again
 export const check = defineJob({
   queue: WATCH,
   name: 'watch-check',
-  schema: Id.extend({ checkId: z.string().optional(), t3Down: z.number().optional() }),
+  schema: Id.extend({
+    checkId: z.string().optional(),
+    t3Down: z.number().optional(),
+    now: z.boolean().optional(),
+  }),
   title: (d) => `Check ${short(d.watchId)} in production`,
   options: { ...opts, attempts: 2, removeOnComplete: { count: 200 } },
 });
@@ -249,7 +255,7 @@ function watchWorker(d: engine.WatchDeps, connection: ConnectionOptions): Worker
       handle(signin, (data) => engine.signin(d, data)),
     ],
     connection,
-    // a watch runs one chat step at a time (exploring, triaging, fixing) besides its check, so checks always have 3
-    { concurrency: engine.MAX_ACTIVE + 3 },
+    // steps of the watches' own chats run side by side; one check at a time (they share a chat) always finds a slot
+    { concurrency: STEP_SLOTS },
   );
 }

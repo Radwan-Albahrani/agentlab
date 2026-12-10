@@ -27,6 +27,9 @@ export class WatchesController extends Context.Service<
         serve(app, watchOwner.start, (input) =>
           run(watches.start({ ...input, by: input.by || 'the owner on the hub' })),
         );
+        serve(app, watchOwner.startMany, (input) =>
+          run(watches.startMany({ ...input, by: input.by || 'the owner on the hub' })),
+        );
         serve(app, watchOwner.act, (input) => run(Effect.map(watches.act(input), (message) => ({ message }))));
       },
       bridge: (scope, caller) => {
@@ -34,6 +37,11 @@ export class WatchesController extends Context.Service<
           if (input.called && input.called.companion !== caller(req))
             throw refuse(403, 'a companion starts watches as itself');
           return run(watches.start({ ...input, by: input.by || 'the owner' }));
+        });
+        serve(scope, watchBridge.startMany, (input, req) => {
+          if (input.called && input.called.companion !== caller(req))
+            throw refuse(403, 'a companion starts watches as itself');
+          return run(watches.startMany({ ...input, by: input.by || 'the owner' }));
         });
         serve(scope, watchBridge.notices, (_input, req) =>
           run(

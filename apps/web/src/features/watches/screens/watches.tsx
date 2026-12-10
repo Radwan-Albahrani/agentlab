@@ -2,24 +2,27 @@ import { useState } from 'react';
 import { usePost } from '@/shared/api/actions';
 import { useWatches } from '@/shared/api/queries';
 import { useOpenT3 } from '@/shared/api/t3';
-import type { AgentWatch as Watch } from '@agentlab/core/hub-agents';
-import { prRef } from '@agentlab/core/pull-rules';
+import type { AgentWatch as Watch, WatchesPage } from '@agentlab/core/hub-agents';
 import type { ClaimView as WatchClaim, HitView as WatchHit } from '@agentlab/core/watch';
 import { useFeedback } from '@/shared/hooks/feedback';
-import { capitalize, exact, ago, timeOfDay } from '@/shared/utils/format';
+import { capitalize, exact, ago, plural, timeOfDay } from '@/shared/utils/format';
 import {
   activityOf,
   checksLine,
   claimChip,
   claimLine,
   FIX_STATE,
+  groupLine,
   headLine,
   isOpenIssue,
   issueChip,
   modelName,
   NEED,
+  pullsOf,
+  sharedSheet,
   stagesOf,
   summaryOf,
+  toolsLine,
   watchLine,
   watchOver,
   watchPill,
@@ -45,7 +48,6 @@ import {
   sayError,
   Stack,
   Text,
-  TextField,
   Wraps,
 } from '@agentlab/ui';
 import { StageTrack } from '@/features/watches/components/StageTrack';
@@ -118,14 +120,21 @@ export function Watches({ agent }: { agent: string }) {
         {sheets}
       </>
     );
+  // each batch started together whose one Allow is still to give, once (its sheet is the same on every member)
+  const batches = [...new Set(live.flatMap((w) => (sharedSheet(w) ? [w.batch?.id ?? ''] : [])))];
   return (
     <>
       {add}
+      {batches.map((id) => (
+        <BatchPlan key={id} agent={agent} members={live.filter((w) => w.batch?.id === id)} />
+      ))}
+      {live.length > 1 && read.data && <GroupCard agent={agent} live={live} group={read.data.group} />}
       {live.map((w) => (
         <WatchCard
           key={w.id}
           agent={agent}
           w={w}
+          together={live.length > 1}
           onAnswer={(why) => {
             setAnswering({ watch: w, why });
           }}
@@ -167,7 +176,153 @@ type Run = (
 // What a tap opened: a claim, an issue, one line of the activity (by its key), or the checks' settings.
 type Detail = { kind: 'claim' | 'issue' | 'entry'; id: string } | { kind: 'checks' };
 
-function WatchCard({ agent, w, onAnswer }: { agent: string; w: Watch; onAnswer: (why: 'how' | 'change') => void }) {
+// The PRs watched at once, as one card: each with its own state, and the one chat their checks run in. Stopping one
+// leaves the rest going; its full card is below.
+function GroupCard({ agent, live, group }: { agent: string; live: Watch[]; group: WatchesPage['group'] }) {
+  const openT3 = useOpenT3();
+  const act = useAct();
+  return (
+    <Group
+      header={`Watching together · ${live.length}`}
+      footer="Their checks run in one chat, a turn for every PR that is due. Stopping one leaves the rest going."
+    >
+      {live.map((w) => {
+        const pill = watchPill(w);
+        const head = headLine(w);
+        return (
+          <Row
+            key={w.id}
+            icon={<GlyphTile icon={pill.icon} tone={pill.tone === 'idle' ? undefined : pill.tone} />}
+            title={`#${w.number} ${w.title}`}
+            wrap
+            detail={
+              <Wraps>
+                <Status tone={pill.tone} live={pill.live} toned={w.state === 'needs_you'}>
+                  {pill.label}
+                </Status>
+                {head && ` · ${head}`}
+              </Wraps>
+            }
+            accessory={
+              <CardMenu
+                w={w}
+                together
+                run={(body, how) => act(`/api/agents/${agent}/watches/act`, { id: w.id, ...body }, how)}
+              />
+            }
+          />
+        );
+      })}
+      <Row
+        icon={<GlyphTile icon="eye" />}
+        title="Check chat"
+        detail={<Wraps>{groupLine(group)}</Wraps>}
+        wrap
+        chevron={!!group.link}
+        render={group.link ? press(openT3(group.link)) : undefined}
+      />
+    </Group>
+  );
+}
+
+// Several PRs started together are allowed once: what each reads, any call not marked read-only, the PRs still being
+// read and the ones left out, then the Allow (given on the PR that leads the sheet, signed for the sheet as shown).
+function BatchPlan({ agent, members }: { agent: string; members: Watch[] }) {
+  const act = useAct();
+  const w = members.find((m) => m.batch?.lead) ?? members[0];
+  const b = w ? sharedSheet(w) : null;
+  if (!w || !b) return null;
+  const run: Run = (body, how) => act(`/api/agents/${agent}/watches/act`, { id: w.id, ...body }, how);
+  const asks = b.pending.flatMap((p) => p.asks.map((a) => ({ ...a, number: p.number })));
+  return (
+    <Group
+      header={b.ready ? `Allow ${plural(b.pending.length, 'watch', 'watches')}?` : 'Reading the pull requests'}
+      footer={
+        b.ready
+          ? 'One Allow covers them all, and only the read tools shown. They check in one chat on a quick model.'
+          : 'The Allow shows once every pull request has been read.'
+      }
+    >
+      {b.pending.map((p) => (
+        <Row
+          key={p.id}
+          icon={<GlyphTile icon="eye" tone="info" />}
+          title={`#${p.number} ${p.title}`}
+          wrap
+          detail={<Wraps>{toolsLine(p.reads, p.tools) || 'Reads GitHub only'}</Wraps>}
+        />
+      ))}
+      {asks.map((a) => (
+        <Row
+          key={`${a.number}/${a.server}/${a.tool}/${a.args}`}
+          icon={<GlyphTile icon="alert" tone="warn" />}
+          title={`#${a.number} calls ${a.server}/${a.tool}`}
+          detail={<CodeText text={a.args} />}
+          wrap
+        />
+      ))}
+      {b.waiting > 0 && (
+        <Row
+          icon={<GlyphTile icon="clock" tone="info" />}
+          title={`${plural(b.waiting, 'pull request')} still being read`}
+          detail={<Wraps>They join this Allow when they are through.</Wraps>}
+          wrap
+        />
+      )}
+      {b.left.map((l) => (
+        <Row
+          key={l.id}
+          icon={<GlyphTile icon="close" />}
+          title={`#${l.number} ${l.title}`}
+          detail={<Wraps>{`Left out of this Allow: ${l.why}`}</Wraps>}
+          wrap
+        />
+      ))}
+      {b.ready && (
+        <Row
+          icon={<GlyphTile icon="check" tone="accent" />}
+          title={`Allow ${b.pending.length === 1 ? 'it' : `all ${b.pending.length}`}`}
+          detail="Only the tools shown above"
+          variant="action"
+          render={press(() => void run({ action: 'confirm', seen: w.seen }))}
+        />
+      )}
+      {members.length > 1 && (
+        <Row
+          icon={<GlyphTile icon="close" />}
+          title="Stop watching them all"
+          variant="action"
+          render={press(
+            () =>
+              void run(
+                { action: 'stop', all: true },
+                {
+                  confirm: {
+                    title: `Stop watching ${members.length} pull requests?`,
+                    text: 'Their checks stop. A fix already opened stays open.',
+                    confirm: 'Stop all',
+                    danger: true,
+                  },
+                },
+              ),
+          )}
+        />
+      )}
+    </Group>
+  );
+}
+
+function WatchCard({
+  agent,
+  w,
+  together,
+  onAnswer,
+}: {
+  agent: string;
+  w: Watch;
+  together: boolean;
+  onAnswer: (why: 'how' | 'change') => void;
+}) {
   const act = useAct();
   const pill = watchPill(w);
   const run: Run = (body, how = {}) => act(`/api/agents/${agent}/watches/act`, { id: w.id, ...body }, how);
@@ -200,7 +355,7 @@ function WatchCard({ agent, w, onAnswer }: { agent: string; w: Watch; onAnswer: 
               {head && ` · ${head}`}
             </Wraps>
           }
-          accessory={<CardMenu w={w} run={run} />}
+          accessory={<CardMenu w={w} together={together} run={run} />}
         />
         <StageTrack stages={stagesOf(w)} label={`#${w.number} on its way to production`} />
         {w.releasedAt > 0 && (
@@ -336,7 +491,7 @@ function Chip({ chip }: { chip: { label: string; tone: 'idle' | 'info' | 'ok' | 
   );
 }
 
-function CardMenu({ w, run }: { w: Watch; run: Run }) {
+function CardMenu({ w, together, run }: { w: Watch; together?: boolean; run: Run }) {
   const openT3 = useOpenT3();
   return (
     <RowMenu
@@ -361,7 +516,9 @@ function CardMenu({ w, run }: { w: Watch; run: Run }) {
               {
                 confirm: {
                   title: `Stop watching #${w.number}?`,
-                  text: 'Its checks stop. A fix already opened stays open.',
+                  text: together
+                    ? 'Its checks stop; the other pull requests keep going. A fix already opened stays open.'
+                    : 'Its checks stop. A fix already opened stays open.',
                   confirm: 'Stop',
                   danger: true,
                 },
@@ -390,6 +547,16 @@ function NeedRows({
   const accounts = page(`/agents/${agent}/accounts`);
   if (need.kind === 'signin' || need.kind === 'connect')
     return <Row icon={<GlyphTile icon="key" tone="warn" />} title={words.action} variant="action" render={accounts} />;
+  // the sheet above holds this PR's Allow with the others'
+  if (need.kind === 'confirm' && sharedSheet(w))
+    return (
+      <Row
+        icon={<GlyphTile icon="check" />}
+        title="Allowed with the pull requests above"
+        detail="One Allow covers them all"
+        wrap
+      />
+    );
   if (need.kind === 'confirm')
     return (
       <>
@@ -700,24 +867,24 @@ function StartSheet({
   onOpenChange: (open: boolean) => void;
 }) {
   const act = useAct();
-  const [pr, setPr] = useState('');
+  const [text, setText] = useState('');
   const [hours, setHours] = useState('4');
   const [busy, setBusy] = useState(false);
-  const given = pr.trim();
+  const prs = pullsOf(text);
   return (
     <FormSheet
       open={open}
       onOpenChange={onOpenChange}
       title="Watch a PR"
-      submit="Watch"
+      submit={prs.length > 1 ? `Watch ${prs.length}` : 'Watch'}
       busy={busy}
-      canSubmit={prRef(given) !== undefined}
+      canSubmit={prs.length > 0}
       onSubmit={() => {
         setBusy(true);
-        void act(`/api/agents/${agent}/watches/start`, { pr: given, hours: Number(hours) })
+        void act(`/api/agents/${agent}/watches/start`, { prs, hours: Number(hours) })
           .then((ok) => {
             if (ok) {
-              setPr('');
+              setText('');
               onOpenChange(false);
             }
           })
@@ -726,24 +893,27 @@ function StartSheet({
           });
       }}
     >
-      <Group footer="Followed to production, then checked there: does it do what it says, and is anything new broken.">
-        <Row
-          title="PR"
-          trailing={
-            <TextField
-              aria-label="Pull request"
-              placeholder="Link or owner/repo#123"
-              inputMode="url"
-              autoCapitalize="off"
-              autoCorrect="off"
-              spellCheck={false}
-              value={pr}
-              onChange={(e) => {
-                setPr(e.target.value);
-              }}
-            />
-          }
+      <Group
+        footer={
+          prs.length > 1
+            ? `${prs.length} pull requests: one Allow for them, and their checks share one chat.`
+            : 'Followed to production, then checked there: does it do what it says, and is anything new broken. Several, one per line, are watched together.'
+        }
+      >
+        <BodyField
+          aria-label="Pull requests"
+          placeholder={'Link or owner/repo#123\nOne per line to watch several together'}
+          inputMode="url"
+          autoCapitalize="off"
+          autoCorrect="off"
+          spellCheck={false}
+          value={text}
+          onChange={(e) => {
+            setText(e.target.value);
+          }}
         />
+      </Group>
+      <Group>
         <Row
           title="Check for"
           trailing={<ChipMenu label="Check for" value={hours} options={HOURS} onChange={setHours} />}
