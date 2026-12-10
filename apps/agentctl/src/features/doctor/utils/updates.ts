@@ -1,5 +1,5 @@
 // What the last update says as checks.
-import type { Fact } from './calls.ts';
+import type { Fact } from './fact.ts';
 
 // The parts of state/update.json a check reads.
 export interface LastUpdate {

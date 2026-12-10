@@ -2,29 +2,38 @@
 import { CHAT_APPS } from '@agentlab/core/chat-apps';
 import { initWideEvents } from '@agentlab/platform/log';
 import { Effect, Layer } from 'effect';
-import * as agents from './features/agents/command.ts';
+import { AgentsCommand, type Agents } from './features/agents/command.ts';
+import { AgentsLayer } from './features/agents/index.ts';
 import * as apply from './features/apply/index.ts';
 import { ApplyLayer } from './features/apply/index.ts';
 import { HelpShown, ParseError, parse, type Args, type Command } from '@/core/utils/args.ts';
 import { backup } from './features/backups/index.ts';
-import * as address from './features/network/command.ts';
+import { NetworkCommand, type NetworkAddress } from './features/network/command.ts';
 import { cloudflare } from './features/network/index.ts';
-import * as channelops from './features/channels/command.ts';
-import * as companions from './features/companions/command.ts';
+import { ChannelsCommand, type ChannelOps } from './features/channels/command.ts';
+import { ChannelsLayer } from './features/channels/index.ts';
+import { CompanionsCommand, type CompanionsCommandApi } from './features/companions/command.ts';
+import { CompanionsLayer } from './features/companions/index.ts';
 import * as config from '@/core/config.ts';
-import * as sizing from './features/storage/command.ts';
+import { StorageCommand } from './features/storage/command.ts';
 import { convert, diskimages, poolfolders } from './features/storage/index.ts';
 import { doctor } from './features/doctor/index.ts';
 import { hostagent } from './features/host-agent/index.ts';
 import { images, StacksLayer, type Check } from './features/stacks/index.ts';
-import * as setup from './features/setup/command.ts';
-import { init, install } from './features/setup/index.ts';
+import { SetupCommand, type SetupRun } from './features/setup/command.ts';
+import { init, install, REACH, SetupLayer, type Flags } from './features/setup/index.ts';
 import * as lock from '@/core/lock.ts';
-import * as privileges from './features/privileges/command.ts';
+import { privileges } from './features/privileges/index.ts';
 import { UpdatesCommand, type UpdatesCommandApi } from './features/updates/command.ts';
-import { reload, UpdatesLayer, type UpdateOptions } from './features/updates/index.ts';
+import {
+  UpdatesLayer,
+  UpdatesReloadService,
+  type UpdateOptions,
+  type UpdatesReload,
+} from './features/updates/index.ts';
 import { secret } from './features/secrets/index.ts';
-import * as status from './features/status/command.ts';
+import { StatusCommand, type StatusRun } from './features/status/command.ts';
+import { StatusLayer } from './features/status/index.ts';
 import * as steps from '@/core/steps.ts';
 import { Treehash } from '@/core/treehash.ts';
 import { edge } from '@/core/utils/edge.ts';
@@ -65,7 +74,49 @@ const updating = UpdatesCommand.layer.pipe(
   Layer.provideMerge(core),
 );
 
+const agenting = AgentsCommand.layer.pipe(
+  Layer.provideMerge(AgentsLayer),
+  Layer.provideMerge(ApplyLayer),
+  Layer.provideMerge(UpdatesLayer),
+  Layer.provideMerge(StacksLayer),
+  Layer.provideMerge(core),
+);
+
+const channeling = ChannelsLayer.pipe(
+  Layer.provideMerge(ApplyLayer),
+  Layer.provideMerge(UpdatesLayer),
+  Layer.provideMerge(StacksLayer),
+  Layer.provideMerge(core),
+);
+
 let command: UpdatesCommandApi | undefined;
+let agentsCommand: Agents | undefined;
+let channelsCommand: ChannelOps | undefined;
+let reloading: UpdatesReload | undefined;
+
+// The channels command over the live core, made on first use.
+const channelOps = (): ChannelOps =>
+  (channelsCommand ??= edge.sync(
+    Effect.gen(function* making() {
+      return yield* ChannelsCommand;
+    }).pipe(Effect.provide(channeling)),
+  ));
+
+// The reload over the live core, made on first use.
+const reloads = (): UpdatesReload =>
+  (reloading ??= edge.sync(
+    Effect.gen(function* making() {
+      return yield* UpdatesReloadService;
+    }).pipe(Effect.provide(updating)),
+  ));
+
+// The agents command over the live core, made on first use.
+const agentOps = (): Agents =>
+  (agentsCommand ??= edge.sync(
+    Effect.gen(function* making() {
+      return yield* AgentsCommand;
+    }).pipe(Effect.provide(agenting)),
+  ));
 
 // The update command over the live core, made on first use.
 const updates = (): UpdatesCommandApi =>
@@ -74,6 +125,41 @@ const updates = (): UpdatesCommandApi =>
       return yield* UpdatesCommand;
     }).pipe(Effect.provide(updating)),
   ));
+
+const hostingLayer = Layer.mergeAll(SetupCommand.layer, CompanionsCommand.layer, StatusCommand.layer).pipe(
+  Layer.provideMerge(Layer.mergeAll(SetupLayer, CompanionsLayer, StatusLayer)),
+  Layer.provideMerge(ApplyLayer),
+  Layer.provideMerge(UpdatesLayer),
+  Layer.provideMerge(StacksLayer),
+  Layer.provideMerge(core),
+);
+
+interface Hosting {
+  setup: SetupRun;
+  companions: CompanionsCommandApi;
+  status: StatusRun;
+}
+
+let hosted: Hosting | undefined;
+
+// The setup, companion and status commands over the live core, made on first use.
+const hosting = (): Hosting =>
+  (hosted ??= edge.sync(
+    Effect.gen(function* making() {
+      return { setup: yield* SetupCommand, companions: yield* CompanionsCommand, status: yield* StatusCommand };
+    }).pipe(Effect.provide(hostingLayer)),
+  ));
+
+// What the commands call, and what a test replaces to leave the real setup alone.
+export const commands = {
+  setup: (path: string, flags: Flags) => edge.promise(hosting().setup.setup(path, flags)),
+  createCompanion: (path: string, agent: string, name: string, displayName: string) =>
+    edge.promise(hosting().companions.create(path, agent, name, displayName)),
+  removeCompanion: (path: string, agent: string, name: string) =>
+    edge.promise(hosting().companions.remove(path, agent, name)),
+  ownerOf: (cfg: config.Cluster, name: string): string => edge.sync(hosting().companions.ownerOf(cfg, name)),
+  status: (cfg: config.Cluster) => edge.promise(hosting().status.show(cfg)),
+};
 
 // What the commands call, and what a test replaces to leave the real update alone.
 export const update = {
@@ -84,6 +170,43 @@ export const update = {
     edge.promise(updates().runUpdate(cfg, path, opts)),
   shown: (error: object): boolean => updates().shown.has(error),
 };
+
+const addressing = NetworkCommand.layer.pipe(Layer.provide(updating));
+
+let addressCommand: NetworkAddress | undefined;
+
+// The address command over the live core, made on first use (the network feature's index cannot import the command).
+const addresses = (): NetworkAddress =>
+  (addressCommand ??= edge.sync(
+    Effect.gen(function* making() {
+      return yield* NetworkCommand;
+    }).pipe(Effect.provide(addressing)),
+  ));
+
+const address = {
+  show: (cfg: config.Cluster) => edge.sync(addresses().show(cfg)),
+  set: (path: string, name: string, dry: boolean) => edge.promise(addresses().set(path, name, dry)),
+};
+
+const sizing = StorageCommand.layer.pipe(
+  Layer.provideMerge(ApplyLayer),
+  Layer.provideMerge(UpdatesLayer),
+  Layer.provideMerge(StacksLayer),
+  Layer.provideMerge(core),
+);
+
+// `agentctl storage set` over the live core.
+const setSizes = (
+  path: string,
+  personSize: string | null,
+  hostReserve: string | null,
+  dry: boolean,
+): Promise<apply.Applied> =>
+  edge.promise(
+    Effect.gen(function* setting() {
+      return yield* (yield* StorageCommand).setSizes(path, personSize, hostReserve, dry);
+    }).pipe(Effect.provide(sizing)),
+  );
 
 const dryRun = { flag: '--dry-run', kind: 'flag' } as const;
 const yes = (help: string) => ({ flag: '--yes', kind: 'flag', help }) as const;
@@ -98,7 +221,7 @@ export const CLI: Command = {
     setup: {
       help: 'guided setup: asks a few questions, then installs and starts everything',
       opts: [
-        { flag: '--reach', kind: 'value', choices: Object.keys(setup.REACH), help: 'how people reach the agents' },
+        { flag: '--reach', kind: 'value', choices: Object.keys(REACH), help: 'how people reach the agents' },
         { flag: '--no-pull', kind: 'flag', help: "don't fetch the latest agentlab first" },
         { flag: '--pulled', kind: 'flag', hidden: true }, // the re-run after a pull
         { flag: '--admin', kind: 'value', help: 'your email (the admin)' },
@@ -528,12 +651,19 @@ export async function dispatch(args: Args, argv: string[]): Promise<Result | und
   const path = args.config;
   const dry = args.flag('dry_run');
   if (cmd === 'agent' && action === 'add') {
-    return {
-      ...(await agents.add(path, need(args, 'id'), need(args, 'email'), dry, args.value('memory'), args.value('cpus'))),
-    };
+    const added = agentOps().add(
+      path,
+      need(args, 'id'),
+      need(args, 'email'),
+      dry,
+      args.value('memory'),
+      args.value('cpus'),
+    );
+    return { ...(await edge.promise(added)) };
   }
   if (cmd === 'agent' && action === 'set') {
-    return { ...(await agents.setLimits(path, need(args, 'id'), args.value('memory'), args.value('cpus'), dry)) };
+    const set = agentOps().setLimits(path, need(args, 'id'), args.value('memory'), args.value('cpus'), dry);
+    return { ...(await edge.promise(set)) };
   }
   if (cmd === 'storage' && action === 'convert' && args.flag('start')) {
     const disk = need(args, 'disk');
@@ -551,47 +681,59 @@ export async function dispatch(args: Args, argv: string[]): Promise<Result | und
   }
   if (cmd === 'storage' && action === 'clean') return { ...(await storagegc.clean(config.load(path), new Plan(dry))) };
   if (cmd === 'storage') {
-    return { ...(await sizing.setSizes(path, args.value('person_size'), args.value('host_reserve'), dry)) };
+    return { ...(await setSizes(path, args.value('person_size'), args.value('host_reserve'), dry)) };
   }
   if (cmd === 'address' && action === 'set') return { ...(await address.set(path, need(args, 'name'), dry)) };
   if (cmd === 'agent' && action === 'remove') {
-    return agents.remove(path, need(args, 'id'), args.flag('keep_data'), args.flag('yes'), dry);
+    return edge.promise(agentOps().remove(path, need(args, 'id'), args.flag('keep_data'), args.flag('yes'), dry));
   }
   if (cmd === 'companion' && action === 'create') {
-    return companions.create(path, need(args, 'agent'), need(args, 'name'), args.value('display_name') ?? '');
+    return commands.createCompanion(path, need(args, 'agent'), need(args, 'name'), args.value('display_name') ?? '');
   }
-  if (cmd === 'channel' && action === 'add')
-    return channelops.add(path, need(args, 'id'), need(args, 'app'), need(args, 'owner'), args.value('label') ?? '');
-  if (cmd === 'channel' && action === 'remove') return channelops.remove(path, need(args, 'id'));
-  if (cmd === 'channel' && action === 'list') return channelops.list(path);
+  if (cmd === 'channel' && action === 'add') {
+    const added = channelOps().add(
+      path,
+      need(args, 'id'),
+      need(args, 'app'),
+      need(args, 'owner'),
+      args.value('label') ?? '',
+    );
+    return edge.promise(added);
+  }
+  if (cmd === 'channel' && action === 'remove') return edge.promise(channelOps().remove(path, need(args, 'id')));
+  if (cmd === 'channel' && action === 'list') return edge.sync(channelOps().list(path));
   if (cmd === 'channel' && action === 'attach') {
-    return channelops.attach(path, need(args, 'id'), need(args, 'companion'), {
+    const attached = channelOps().attach(path, need(args, 'id'), need(args, 'companion'), {
       name: args.value('name') ?? '',
       default: args.flag('default'),
       triggers: args.list('trigger'),
       access: args.list('access'),
     });
+    return edge.promise(attached);
   }
-  if (cmd === 'channel' && action === 'detach')
-    return channelops.detach(path, need(args, 'id'), need(args, 'companion'));
-  if (cmd === 'channel' && action === 'move') return channelops.move(path, need(args, 'id'), need(args, 'companion'));
-  if (cmd === 'channel' && action === 'rename') return channelops.rename(path, need(args, 'id'), need(args, 'label'));
-  if (cmd === 'channel' && (action === 'pause' || action === 'resume' || action === 'restart'))
-    return channelops.control(
-      path,
-      need(args, 'id'),
-      action === 'pause' ? 'PAUSE' : action === 'resume' ? 'RESUME' : 'RESTART',
-    );
+  if (cmd === 'channel' && action === 'detach') {
+    return edge.promise(channelOps().detach(path, need(args, 'id'), need(args, 'companion')));
+  }
+  if (cmd === 'channel' && action === 'move') {
+    return edge.promise(channelOps().move(path, need(args, 'id'), need(args, 'companion')));
+  }
+  if (cmd === 'channel' && action === 'rename') {
+    return edge.promise(channelOps().rename(path, need(args, 'id'), need(args, 'label')));
+  }
+  if (cmd === 'channel' && (action === 'pause' || action === 'resume' || action === 'restart')) {
+    const event = action === 'pause' ? 'PAUSE' : action === 'resume' ? 'RESUME' : 'RESTART';
+    return edge.promise(channelOps().control(path, need(args, 'id'), event));
+  }
   if (cmd === 'companion') {
     const name = need(args, 'name');
     const agent = need(args, 'agent');
     // the hub's remove: the companion's own agent
-    return companions.remove(path, agent === '-' ? companions.ownerOf(config.load(path), name) : agent, name);
+    return commands.removeCompanion(path, agent === '-' ? commands.ownerOf(config.load(path), name) : agent, name);
   }
   if (cmd === 'init') return { ...(await init.init(path)) };
   if (cmd === 'setup') {
     if (!(args.flag('pulled') || args.flag('no_pull'))) freshCodeThenRerun(argv);
-    const flags: setup.Flags = {
+    const flags: Flags = {
       reach: args.value('reach'),
       admin: args.value('admin'),
       domain: args.value('domain'),
@@ -610,7 +752,7 @@ export async function dispatch(args: Args, argv: string[]): Promise<Result | und
       yes: args.flag('yes'),
       config_only: args.flag('config_only'),
     };
-    return { ...(await setup.setup(path, flags)) };
+    return { ...(await commands.setup(path, flags)) };
   }
   if (cmd === 'config' && action === 'edit') return { ...init.edit(path) };
   if (cmd === 'update' && dry) return update.preview(config.load(path));
@@ -640,7 +782,7 @@ export async function dispatch(args: Args, argv: string[]): Promise<Result | und
       ...(await apply.apply(cfg, path, dry, args.value('stack'), args.flag('build'), null, args.flag('force'))),
     };
   }
-  if (cmd === 'reload') return { ...(await reload.reload(cfg, new Plan(dry))) };
+  if (cmd === 'reload') return { ...(await edge.promise(reloads().reload(cfg, new Plan(dry)))) };
   if (cmd === 'secret' && action === 'set') return secret.setSecret(cfg, need(args, 'name'));
   if (cmd === 'secret') {
     const rows = secret.listing(cfg);
@@ -649,8 +791,8 @@ export async function dispatch(args: Args, argv: string[]): Promise<Result | und
     }
     return { secrets: rows };
   }
-  if (cmd === 'agent' && action === 'adopt') return agents.adopt(cfg, need(args, 'id'));
-  if (cmd === 'agent') return { agents: agents.listing(cfg) };
+  if (cmd === 'agent' && action === 'adopt') return edge.promise(agentOps().adopt(cfg, need(args, 'id')));
+  if (cmd === 'agent') return { agents: await edge.promise(agentOps().listing(cfg)) };
   if (cmd === 'cloudflare') {
     await cloudflare.setup(cfg, new Plan(dry), path, undefined, args.flag('readd_idp'));
     return {};
@@ -688,7 +830,7 @@ export async function dispatch(args: Args, argv: string[]): Promise<Result | und
       })),
     };
   }
-  if (cmd === 'status') return { ...(await status.show(cfg)) };
+  if (cmd === 'status') return { ...(await commands.status(cfg)) };
   if (cmd === 'address') return { ...address.show(cfg) };
   if (cmd === 'host-agent' && action === 'setup') {
     return { ...(await hostagent.setup(cfg, { dry, root: args.value('root') ?? '' })) };

@@ -3,12 +3,11 @@ import { Context, Effect, Layer } from 'effect';
 import { lstatSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Cluster } from '@/core/config.ts';
-import { legacy } from '@/core/utils/legacy.ts';
+import { legacy, refail } from '@/core/utils/calling.ts';
 import { REPO, Util, type Plan, type UtilApi } from '@/core/util.ts';
 import { cloudflare } from '@/features/network/index.ts';
 import { install } from '@/features/setup/index.ts';
 import { FIREWALL_UNIT, HOST_SERVICES, type ApplyFailure } from './utils/applied.ts';
-import { refail } from './utils/calling.ts';
 
 type Step = Effect.Effect<void, ApplyFailure>;
 

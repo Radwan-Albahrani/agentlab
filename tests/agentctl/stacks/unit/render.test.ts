@@ -3,7 +3,7 @@ import { afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { companionList } from '#agentctl/src/features/apply/utils/applied.ts';
 import { Effect } from 'effect';
-import * as cloudflare from '#agentctl/src/features/network/utils/cloudflare.ts';
+import { privateHosts } from '#agentctl/src/features/network/utils/names.ts';
 import * as config from '#agentctl/src/core/config.ts';
 import {
   channels,
@@ -17,7 +17,7 @@ import {
 import * as tomledit from '#agentctl/src/core/utils/tomledit.ts';
 import * as util from '#agentctl/src/core/util.ts';
 import { OUT, Plan } from '#agentctl/src/core/util.ts';
-import * as wslhost from '#agentctl/src/features/safeguards/utils/wslhost.ts';
+import { wslhost } from '#agentctl/src/features/safeguards/index.ts';
 import * as yaml from '#agentctl/src/core/utils/yaml.ts';
 import {
   at,
@@ -612,7 +612,7 @@ describe('Migration (rendering)', () => {
     expect(cfg.bark.public).toBe('https://bark.example.com');
     expect(cfg.bark.url).toBe('http://bark:8080');
     expect(render.privateNames(cfg)).toContain('bark.example.com');
-    expect(cloudflare.privateHosts(cfg)).not.toContain('bark.example.com');
+    expect(privateHosts(cfg)).not.toContain('bark.example.com');
     expect(render.publicHosts(cfg)).not.toContain('bark.example.com');
     expect(strings(at(render.core(cfg).services, 'cloudflared', 'extra_hosts'))).toContain(
       `bark.example.com:${render.EDGE_IP}`,

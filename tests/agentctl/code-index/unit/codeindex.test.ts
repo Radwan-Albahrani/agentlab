@@ -2,14 +2,26 @@
 // the host agent, as agentctl update's line, its next steps and doctor's checks show them.
 import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import type { CodeIndexHealth } from '@agentlab/core/accounts';
+import { Effect } from 'effect';
+import { CodeIndexProbeService, type CodeIndexProbe } from '#agentctl/src/features/code-index/probe.service.ts';
+import { CodeIndexService } from '#agentctl/src/features/code-index/service.ts';
 import * as codeindex from '#agentctl/src/features/code-index/utils/codeindex.ts';
 import type { Cluster } from '#agentctl/src/core/config.ts';
-import { Checks, deploy, images, pins } from '#agentctl/src/features/stacks/index.ts';
-import * as hostagent from '#agentctl/src/features/host-agent/utils/hostagent.ts';
+import {
+  Checks,
+  images,
+  pins,
+  StacksPinsService,
+  type StacksDeploy,
+  type StacksImages,
+} from '#agentctl/src/features/stacks/index.ts';
+import { hostagent } from '#agentctl/src/features/host-agent/index.ts';
 import { Steps } from '#agentctl/src/core/steps.ts';
 import * as util from '#agentctl/src/core/util.ts';
+import { Util } from '#agentctl/src/core/util.ts';
 import { edge } from '#agentctl/src/core/utils/edge.ts';
 import { ONE, quiet, resolve } from '#tests/agentctl/support/helpers.ts';
+import { utilWith } from '#tests/agentctl/support/layers.ts';
 import { updatesWith } from '#tests/agentctl/support/updates.ts';
 
 afterEach(() => {
@@ -157,10 +169,12 @@ describe('The update line', () => {
     const cfg = resolve(ONE);
     const out: string[] = [];
     util.OUT.json = false;
-    const { command } = updatesWith();
+    // what the survey found, as the update's step is told it
+    const surveyed = (places: codeindex.Place[]) =>
+      updatesWith({ legacy: { codeindex: { survey: () => Promise.resolve(places), report: codeindex.report } } })
+        .command;
+    const command = surveyed([codeindex.judge(seen({ version: null }), PIN, HUB)]);
     const steps = Steps.make(true, { tty: false, write: (t) => out.push(t) });
-    const places = [codeindex.judge(seen({ version: null }), PIN, HUB)];
-    spyOn(codeindex, 'survey').mockResolvedValue(places);
     const r = await edge.promise(command.codeIndex(cfg, steps));
     await edge.promise(steps.done(''));
     // the step's time ends its line
@@ -175,64 +189,76 @@ describe('The update line', () => {
     });
     out.length = 0;
     const steps2 = Steps.make(true, { tty: false, write: (t) => out.push(t) });
-    spyOn(codeindex, 'survey').mockResolvedValue([
-      codeindex.judge(seen({ index: health({ indexed: 2, notIndexed: 1 }) }), PIN, HUB),
-    ]);
-    await edge.promise(command.codeIndex(cfg, steps2));
+    const warned = surveyed([codeindex.judge(seen({ index: health({ indexed: 2, notIndexed: 1 }) }), PIN, HUB)]);
+    await edge.promise(warned.codeIndex(cfg, steps2));
     await edge.promise(steps2.done(''));
     expect(out[0]).toStartWith('! code index           1/1 environments · 2 projects indexed, 1 not indexed');
   });
 });
 
 describe('Finding each place', () => {
-  // the host agent on, two agents (sara on our image, omar on one of its own), Docker and the Accounts apps faked
-  function faked(): { cfg: Cluster; asked: string[] } {
+  const pinsService = StacksPinsService.make(Util.make());
+
+  // the places' pins and containers: sara on our image, omar on one of its own
+  const answers: Partial<StacksDeploy> = {
+    containers: (_cfg, stack) => Effect.succeed([`${stack}-c1`]),
+    imageLag: () => Effect.succeed('runs an older agentlab/agent:latest'),
+  };
+  const deployed = answers as StacksDeploy;
+
+  // the host agent on, two agents, Docker and the Accounts apps faked
+  function faked(root = true): {
+    cfg: Cluster;
+    asked: string[];
+    probe: CodeIndexProbe;
+    pin: string;
+    slept: number[];
+    service: typeof CodeIndexService.Service;
+  } {
     const base = resolve(ONE, { host_agent__enabled: true, host_agent__port: 7181 });
     const cfg: Cluster = {
       ...base,
       agents: base.agents.map((a) => (a.id === 'omar' ? { ...a, image: 'example/agent:1' } : a)),
     };
     const asked: string[] = [];
-    const pin = pins.codeIndexVersion(pins.builds(cfg));
-    spyOn(deploy, 'containers').mockImplementation((_c, stack) => [`${stack}-c1`]);
-    spyOn(deploy, 'imageLag').mockReturnValue('runs an older agentlab/agent:latest');
-    spyOn(codeindex.probe, 'image').mockResolvedValue(`codebase-memory-mcp ${pin}`);
-    spyOn(codeindex.probe, 'container').mockImplementation((id) =>
-      Promise.resolve(id.includes('sara') ? 'codebase-memory-mcp 0.1.0' : null),
-    );
-    spyOn(codeindex.probe, 'host').mockReturnValue(`codebase-memory-mcp ${pin}`);
-    spyOn(codeindex.probe, 'hostCache').mockReturnValue('');
-    spyOn(codeindex.probe, 'key').mockImplementation((_c, id) => `key-${id}`);
-    spyOn(codeindex.probe, 'containerSummary').mockImplementation((id, key) => {
-      asked.push(`${id} ${key}`);
-      return Promise.resolve({ codeIndex: health() });
+    const slept: number[] = [];
+    const pin = pins.codeIndexVersion(edge.sync(pinsService.builds(cfg)));
+    const probe: CodeIndexProbe = {
+      image: () => Effect.succeed(`codebase-memory-mcp ${pin}`),
+      container: (id) => Effect.succeed(id.includes('sara') ? 'codebase-memory-mcp 0.1.0' : null),
+      host: () => Effect.succeed(`codebase-memory-mcp ${pin}`),
+      hostCache: () => Effect.succeed(''),
+      key: (_cfg, id) => Effect.succeed(`key-${id}`),
+      containerSummary: (id, key) =>
+        Effect.sync(() => {
+          asked.push(`${id} ${key}`);
+          return { codeIndex: health() };
+        }),
+      hostSummary: (_cfg, key) =>
+        Effect.sync(() => {
+          asked.push(`host ${key}`);
+          return asked.filter((a) => a.startsWith('host')).length < 2 ? null : { codeIndex: health({ building: 1 }) };
+        }),
+    };
+    const fake = utilWith({
+      isRoot: Effect.succeed(root),
+      sleep: (seconds) =>
+        Effect.sync(() => {
+          slept.push(seconds);
+        }),
     });
-    spyOn(codeindex.probe, 'hostSummary').mockImplementation((_cfg, key) => {
-      asked.push(`host ${key}`);
-      return Promise.resolve(
-        asked.filter((a) => a.startsWith('host')).length < 2 ? null : { codeIndex: health({ building: 1 }) },
-      );
-    });
-    return { cfg, asked };
+    return { cfg, asked, probe, pin, slept, service: CodeIndexService.make(fake, probe, deployed, pinsService) };
   }
 
   test('the image, every agent and the host agent, each with its own key, asked again while one does not answer', async () => {
-    const { cfg, asked } = faked();
-    const slept: number[] = [];
-    const places = await codeindex.survey(cfg, {
-      tries: 3,
-      sleep: (s) => {
-        slept.push(s);
-        return Promise.resolve();
-      },
-    });
+    const { cfg, asked, pin, slept, service } = faked();
+    const places = await edge.promise(service.survey(cfg, { tries: 3 }));
     expect(places.map((p) => [p.id, p.verdict])).toEqual([
       ['code-index-image', 'ok'],
       ['code-index-sara', 'bad'],
       ['code-index-omar', 'bad'],
       ['host-agent-code-index', 'ok'],
     ]);
-    const pin = pins.codeIndexVersion(pins.builds(cfg));
     expect(places[1]?.problem).toBe(
       `runs codebase-memory-mcp 0.1.0, not codebase-memory-mcp ${pin} (it runs an older agent image)`,
     );
@@ -249,20 +275,30 @@ describe('Finding each place', () => {
   });
 
   test('the image and every agent are asked at once, not one after the other', async () => {
-    const { cfg } = faked();
-    const pin = pins.codeIndexVersion(pins.builds(cfg));
+    const { cfg, probe, pin } = faked();
     // each answers only once all three have been asked: one at a time, none would
-    let asked = 0;
+    let count = 0;
     const all = Promise.withResolvers<undefined>();
-    const answer = async (version: string): Promise<string> => {
-      if (++asked === 3) all.resolve(undefined);
-      await all.promise;
-      return version;
-    };
-    spyOn(codeindex.probe, 'image').mockImplementation(() => answer(`codebase-memory-mcp ${pin}`));
-    spyOn(codeindex.probe, 'container').mockImplementation(() => answer(`codebase-memory-mcp ${pin}`));
-    const sleep = (): Promise<void> => Promise.resolve();
-    const got = await Promise.race([codeindex.survey(cfg, { tries: 3, sleep }), Bun.sleep(3000).then(() => 'serial')]);
+    const answer = (version: string): Effect.Effect<string> =>
+      Effect.promise(async () => {
+        if (++count === 3) all.resolve(undefined);
+        await all.promise;
+        return version;
+      });
+    const together = CodeIndexService.make(
+      utilWith(),
+      {
+        ...probe,
+        image: () => answer(`codebase-memory-mcp ${pin}`),
+        container: () => answer(`codebase-memory-mcp ${pin}`),
+      },
+      deployed,
+      pinsService,
+    );
+    const got = await Promise.race([
+      edge.promise(together.survey(cfg, { tries: 3, sleep: () => Effect.void })),
+      Bun.sleep(3000).then(() => 'serial'),
+    ]);
     expect(got).not.toBe('serial');
     expect((got as codeindex.Place[]).map((p) => p.id)).toEqual([
       'code-index-image',
@@ -273,18 +309,26 @@ describe('Finding each place', () => {
   });
 
   test("doctor says why the host agent's code index fails when codebase-memory-mcp refuses its cache", async () => {
-    const { cfg } = faked();
-    spyOn(util, 'isRoot').mockReturnValue(true);
+    const { cfg, probe } = faked();
     const why =
       'codebase-memory-mcp refuses its cache /srv/x/.cache/codebase-memory-mcp (could not load saved runtime settings): ' +
       '/srv/x is owned by uid 1000, and it takes only folders root owns';
     const asked: string[] = [];
-    spyOn(codeindex.probe, 'hostCache').mockImplementation((_cfg, bin) => {
-      asked.push(bin);
-      return why;
-    });
+    const refusing = CodeIndexService.make(
+      utilWith({ isRoot: Effect.succeed(true) }),
+      {
+        ...probe,
+        hostCache: (_cfg, bin) =>
+          Effect.sync(() => {
+            asked.push(bin);
+            return why;
+          }),
+      },
+      deployed,
+      pinsService,
+    );
     const c = new Checks();
-    await codeindex.checks(cfg, c, false);
+    await edge.promise(refusing.checks(cfg, c, false));
     expect(asked).toEqual([hostagent.codeIndexLink(cfg)]);
     expect(c.items.find((x) => x.id === 'host-agent-code-index')).toMatchObject({
       ok: false,
@@ -304,10 +348,11 @@ describe('Finding each place', () => {
       calls.push([cmd, opts?.env?.['CBM_CACHE_DIR'], opts?.env?.['HOME']]);
       return [1, 'codebase-memory-mcp: could not load saved runtime settings\n'];
     });
+    const probe = CodeIndexProbeService.make(Util.make(), deployed, {} as StacksImages);
     const saved = process.env['HOME'];
     delete process.env['HOME']; // as under agentctl's own service, which has none
     try {
-      expect(codeindex.probe.hostCache(cfg, '/srv/agentlab/hostagent/bin/codebase-memory-mcp')).toStartWith(
+      expect(edge.sync(probe.hostCache(cfg, '/srv/agentlab/hostagent/bin/codebase-memory-mcp'))).toStartWith(
         `codebase-memory-mcp refuses its cache ${cache} (codebase-memory-mcp: could not load saved runtime settings)`,
       );
     } finally {
@@ -320,18 +365,16 @@ describe('Finding each place', () => {
   });
 
   test('without Docker only the host agent is checked', async () => {
-    const { cfg } = faked();
-    const places = await codeindex.survey(cfg, { docker: false, tries: 2, sleep: () => Promise.resolve() });
+    const { cfg, service } = faked();
+    const places = await edge.promise(service.survey(cfg, { docker: false, tries: 2 }));
     expect(places.map((p) => p.name)).toEqual(['host agent']);
   });
 
   test('doctor: a check per place, each with its fix; without root it says so', async () => {
-    const { cfg } = faked();
-    spyOn(util, 'isRoot').mockReturnValue(true);
+    const { cfg, pin, service } = faked();
     const c = new Checks();
-    await codeindex.checks(cfg, c, true);
+    await edge.promise(service.checks(cfg, c, true));
     const by = new Map(c.items.map((x) => [x.id, x]));
-    const pin = pins.codeIndexVersion(pins.builds(cfg));
     expect(by.get('code-index-image')).toMatchObject({
       ok: true,
       message: `code index: agent image runs codebase-memory-mcp ${pin}`,
@@ -340,29 +383,33 @@ describe('Finding each place', () => {
     expect(by.get('host-agent-code-index')?.message).toBe(
       `code index: host agent: its Accounts app did not answer about its code index`,
     );
-    spyOn(util, 'isRoot').mockReturnValue(false);
     const plain = new Checks();
-    await codeindex.checks(cfg, plain, true);
+    await edge.promise(faked(false).service.checks(cfg, plain, true));
     expect(plain.items.map((x) => [x.id, x.severity])).toEqual([['code-index', 'warning']]);
   });
 
   test('the Accounts key goes in on stdin, never on a command line; the host agent is asked from the hub', async () => {
     const cfg = resolve(ONE);
     const calls: [string[], string | undefined][] = [];
-    spyOn(util, 'run').mockImplementation((cmd) => (cmd[1] === 'ps' ? [0, 'hub1\n'] : [1, '']));
-    spyOn(util, 'runAsync').mockImplementation((cmd, opts) => {
-      calls.push([cmd, opts?.input]);
-      return Promise.resolve([0, JSON.stringify({ codeIndex: health() })]);
-    });
-    expect(codeindex.indexOf(await codeindex.probe.containerSummary('c1', 'secret'))).toEqual(health());
-    expect(codeindex.indexOf(await codeindex.probe.hostSummary(cfg, 'secret'))).toEqual(health());
+    const probe = CodeIndexProbeService.make(
+      utilWith({
+        runAsync: (cmd, opts) => {
+          calls.push([cmd, opts?.input]);
+          return Effect.succeed<[number, string]>([0, JSON.stringify({ codeIndex: health() })]);
+        },
+      }),
+      { containers: () => Effect.succeed(['hub1']) } as unknown as StacksDeploy,
+      {} as StacksImages,
+    );
+    expect(codeindex.indexOf(await edge.promise(probe.containerSummary('c1', 'secret')))).toEqual(health());
+    expect(codeindex.indexOf(await edge.promise(probe.hostSummary(cfg, 'secret')))).toEqual(health());
     for (const [cmd] of calls) expect(cmd.join(' ')).not.toContain('secret');
     expect(calls.map(([, input]) => input)).toEqual(['x-accounts-key: secret\n', 'secret']);
     expect(calls[0]?.[0].slice(0, 7)).toEqual(['docker', 'exec', '-i', '-u', 'agent', 'c1', 'curl']);
     // its firewall lets in the edge network only, so the hub's container asks it
     expect(calls[1]?.[0].slice(0, 5)).toEqual(['docker', 'exec', '-i', 'hub1', 'bun']);
     expect(calls[1]?.[0].join(' ')).toContain('http://10.207.0.1:8790/api/summary');
-    expect(await codeindex.probe.hostSummary(cfg, '')).toBeNull(); // no key yet: nothing asked
+    expect(await edge.promise(probe.hostSummary(cfg, ''))).toBeNull(); // no key yet: nothing asked
     expect(images.CODE_INDEX_IN_IMAGE).toBe('/usr/local/bin/codebase-memory-mcp');
   });
 });

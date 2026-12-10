@@ -16,7 +16,7 @@ import { DoctorProbeService, type DoctorProbe } from './probe.service.ts';
 import { DoctorSafeguardsService, type DoctorSafeguards } from './safeguards.service.ts';
 import { DoctorStacksService, type DoctorStacks } from './stacks.service.ts';
 import { DoctorStorageService, type DoctorStorage } from './storage.service.ts';
-import { old, type CheckError } from './utils/calls.ts';
+import { crashing, type Fails } from '@/core/utils/calling.ts';
 import { UNITS } from './utils/constants.ts';
 import { updateFacts } from './utils/updates.ts';
 
@@ -27,11 +27,11 @@ type Updates = typeof UpdatesCommand.Service;
 
 export interface DoctorRun {
   // every check, in order: the host, what it needs, the disk, then (when Docker is up) the cluster, the access, and the rest
-  readonly runAll: (cfg: Cluster) => Effect.Effect<Check[], CheckError>;
+  readonly runAll: (cfg: Cluster) => Effect.Effect<Check[], Fails>;
   // the cluster's own checks: agent folders, the host's units, backups, safeguards, updates, the firewall, networks, stacks
-  readonly cluster: (cfg: Cluster, c: Checks) => Effect.Effect<void, CheckError>;
+  readonly cluster: (cfg: Cluster, c: Checks) => Effect.Effect<void, Fails>;
   // the gate reads each agent's Accounts key through its group; `gid` is the running gate's group (looked up when not given)
-  readonly gateKeys: (cfg: Cluster, c: Checks, gid?: number | null) => Effect.Effect<void, CheckError>;
+  readonly gateKeys: (cfg: Cluster, c: Checks, gid?: number | null) => Effect.Effect<void, Fails>;
   // the last update's outcome, and whether nightly updates are on
   readonly updates: (cfg: Cluster, c: Checks) => Effect.Effect<void>;
 }
@@ -51,7 +51,7 @@ export class DoctorCommand extends Context.Service<DoctorCommand, DoctorRun>()('
     updates: Updates,
   ): DoctorRun {
     // The running gate's group id, or null when no gate runs.
-    const gateGid = (cfg: Cluster): Effect.Effect<number | null, CheckError> =>
+    const gateGid = (cfg: Cluster): Effect.Effect<number | null, Fails> =>
       Effect.gen(function* grouping() {
         const id = (yield* deploy.containers(cfg, 'agentlab-core', 'gate'))[0];
         if (!id) return null;
@@ -59,7 +59,7 @@ export class DoctorCommand extends Context.Service<DoctorCommand, DoctorRun>()('
         return rc === 0 && /^\d+$/.test(out.trim()) ? Number(out.trim()) : null;
       });
 
-    const gateKeys = (cfg: Cluster, c: Checks, given?: number | null): Effect.Effect<void, CheckError> =>
+    const gateKeys = (cfg: Cluster, c: Checks, given?: number | null): Effect.Effect<void, Fails> =>
       Effect.gen(function* keying() {
         const gid = given === undefined ? yield* gateGid(cfg) : given;
         if (!(yield* util.isRoot)) {
@@ -91,7 +91,7 @@ export class DoctorCommand extends Context.Service<DoctorCommand, DoctorRun>()('
         for (const fact of updateFacts(cfg.updates.agentlab, last)) c.add(...fact);
       });
 
-    const cluster = (cfg: Cluster, c: Checks): Effect.Effect<void, CheckError> =>
+    const cluster = (cfg: Cluster, c: Checks): Effect.Effect<void, Fails> =>
       Effect.gen(function* clustering() {
         for (const a of cfg.agents) {
           c.add(
@@ -141,7 +141,7 @@ export class DoctorCommand extends Context.Service<DoctorCommand, DoctorRun>()('
         yield* gateKeys(cfg, c);
       });
 
-    const runAll = (cfg: Cluster): Effect.Effect<Check[], CheckError> =>
+    const runAll = (cfg: Cluster): Effect.Effect<Check[], Fails> =>
       Effect.gen(function* running() {
         const c = new Checks();
         yield* host.hostChecks(cfg, c);
@@ -163,7 +163,7 @@ export class DoctorCommand extends Context.Service<DoctorCommand, DoctorRun>()('
         yield* Effect.sync(() => {
           poolfolders.checks(cfg, c);
         });
-        yield* old(() => codeindex.checks(cfg, c, up));
+        yield* crashing(() => codeindex.checks(cfg, c, up));
         yield* stacks.coolifyCheck(cfg, c);
         return c.items;
       });

@@ -1,8 +1,9 @@
 // Agent readiness: each container's own health check, not just "running". What their state means is utils/health.ts.
 import { Context, Effect, Layer } from 'effect';
+import type { Fails } from '@/core/utils/calling.ts';
 import type { AgentCfg, Cluster } from '@/core/config.ts';
 import { Steps, type StepsApi } from '@/core/steps.ts';
-import { Failed, Util, type TimeoutExpired, type UtilApi } from '@/core/util.ts';
+import { Failed, Util, type UtilApi } from '@/core/util.ts';
 import { StacksDeployService, type StacksDeploy } from './deploy.service.ts';
 import { StacksRenderService, type StacksRender } from './render.service.ts';
 import {
@@ -17,8 +18,6 @@ import {
   type Checks,
 } from './utils/health.ts';
 import { DOCKET_STACK } from './utils/render.ts';
-
-type Fails = Failed | TimeoutExpired;
 
 export interface StacksHealth {
   // [state, detail]: healthy, starting, unhealthy, exited or missing; detail is the last health-check output

@@ -7,7 +7,7 @@ import { Context, Effect, Layer } from 'effect';
 import { chmodSync, chownSync, lstatSync, mkdirSync, readdirSync, statSync, unlinkSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
 import { privateNetwork, type AgentCfg, type Cluster, type CompanionCfg } from '@/core/config.ts';
-import { legacy } from '@/core/utils/legacy.ts';
+import { calling, legacy, swallowing } from '@/core/utils/calling.ts';
 import { AGENT_UID, REPO, stamp, Util, type Plan, type UtilApi } from '@/core/util.ts';
 import { agentDir, NotAFolder, withAgentFolder } from '@/features/agents/index.ts';
 import { cloudflare } from '@/features/network/index.ts';
@@ -24,7 +24,6 @@ import {
   staleKeyIds,
   type ApplyFailure,
 } from './utils/applied.ts';
-import { calling, swallowing } from './utils/calling.ts';
 
 type Step = Effect.Effect<void, ApplyFailure>;
 

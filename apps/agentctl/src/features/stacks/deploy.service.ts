@@ -5,10 +5,11 @@ import { KEY_HEADER } from '@agentlab/core/accounts';
 import { runtime } from '@agentlab/core/runtime';
 import { answer, curl } from '@agentlab/platform/rpc/curl';
 import { Context, Effect, Layer } from 'effect';
+import type { Fails } from '@/core/utils/calling.ts';
 import { readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AgentCfg, Cluster } from '@/core/config.ts';
-import { Failed, isObject, str, Util, type Plan, type TimeoutExpired, type UtilApi } from '@/core/util.ts';
+import { Failed, isObject, str, Util, type Plan, type UtilApi } from '@/core/util.ts';
 import { StacksCoolifyService, type StacksCoolify } from './coolify.service.ts';
 import { StacksImagesService, type StacksImages } from './images.service.ts';
 import * as channels from './utils/channels.ts';
@@ -48,8 +49,6 @@ import {
 } from './utils/deploy.ts';
 import { builtHere } from './utils/images.ts';
 import * as render from './utils/render.ts';
-
-type Fails = Failed | TimeoutExpired;
 
 export interface SettleOptions {
   timeoutS?: number;

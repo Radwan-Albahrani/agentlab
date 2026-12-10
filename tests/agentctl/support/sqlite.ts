@@ -1,22 +1,7 @@
-// Consistent copies of live SQLite databases for backups: VACUUM INTO from a read-only connection, waiting a while for a
-// writer's lock before it gives up.
+// Small SQLite databases for the backups' tests: made, written to mid-transaction and read back.
 import { Database } from 'bun:sqlite';
 
-// A consistent copy of `src` at `dst` (which must not exist yet); throws when it can't be made within busyS. `opened`
-// runs once the connection has opened its files (the database, its WAL and shared memory), before anything is copied.
-export function vacuumInto(src: string, dst: string, busyS: number, opened: () => void = () => undefined): void {
-  const db = new Database(src, { readonly: true });
-  try {
-    db.run(`PRAGMA busy_timeout = ${Math.round(busyS * 1000)}`);
-    db.query('SELECT count(*) FROM sqlite_schema').get();
-    opened();
-    db.run('VACUUM INTO ?', [dst]);
-  } finally {
-    db.close();
-  }
-}
-
-// The values of one column of a table, for checks and tests.
+// The values of one column of a table.
 export function columnValues(path: string, table: string, column: string): unknown[] {
   const db = new Database(path, { readonly: true });
   try {
@@ -29,7 +14,7 @@ export function columnValues(path: string, table: string, column: string): unkno
   }
 }
 
-// A small database with one table of integers, for tests.
+// A small database with one table of integers.
 export function makeDatabase(path: string, table: string, values: number[]): void {
   const db = new Database(path, { create: true });
   try {
@@ -41,7 +26,7 @@ export function makeDatabase(path: string, table: string, values: number[]): voi
   }
 }
 
-// A writer that switched such a database to WAL and added `value`, still only in the WAL, for tests; -> its close.
+// A writer that switched such a database to WAL and added `value`, still only in the WAL; -> its close.
 export function walWriter(path: string, table: string, value: number): () => void {
   const db = new Database(path);
   db.run('PRAGMA journal_mode = WAL');
@@ -52,7 +37,7 @@ export function walWriter(path: string, table: string, value: number): () => voi
   };
 }
 
-// A writer mid-transaction on such a database, holding its lock, for tests; -> what rolls it back and lets go.
+// A writer mid-transaction on such a database, holding its lock; -> what rolls it back and lets go.
 export function holdLock(path: string, table: string): () => void {
   const db = new Database(path);
   db.run('BEGIN EXCLUSIVE');

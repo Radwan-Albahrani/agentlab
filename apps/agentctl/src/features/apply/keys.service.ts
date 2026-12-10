@@ -18,7 +18,7 @@ import {
   stepRecorded,
   type ApplyFailure,
 } from './utils/applied.ts';
-import { calling, swallowing } from './utils/calling.ts';
+import { calling, swallowing } from '@/core/utils/calling.ts';
 
 type Step = Effect.Effect<void, ApplyFailure>;
 

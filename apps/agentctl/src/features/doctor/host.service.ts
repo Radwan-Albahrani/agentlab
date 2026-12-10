@@ -10,18 +10,18 @@ import type { Checks } from '@/features/stacks/index.ts';
 import { DoctorProbeService, type DoctorProbe } from './probe.service.ts';
 import { DoctorStorageService, type DoctorStorage } from './storage.service.ts';
 import { DoctorWslService, type DoctorWsl } from './wsl.service.ts';
-import type { CheckError } from './utils/calls.ts';
+import type { Fails } from '@/core/utils/calling.ts';
 import { atLeast, kernel, osName, osSupported } from './utils/host.ts';
 
 export interface DoctorHost {
   // OS, kernel, isolation, memory and (on WSL) the Windows side, then the storage checks
-  readonly hostChecks: (cfg: Cluster, c: Checks) => Effect.Effect<void, CheckError>;
+  readonly hostChecks: (cfg: Cluster, c: Checks) => Effect.Effect<void, Fails>;
   // what the install steps need on this host, and the base packages
   readonly prerequisites: (cfg: Cluster, c: Checks) => Effect.Effect<void>;
   // Docker and its compose plugin (and Sysbox); false when Docker is not usable, so nothing of the cluster can be checked
-  readonly docker: (cfg: Cluster, c: Checks) => Effect.Effect<boolean, CheckError>;
+  readonly docker: (cfg: Cluster, c: Checks) => Effect.Effect<boolean, Fails>;
   // the Sysbox runtime, and no leftover sysbox-mgr options
-  readonly sysbox: (c: Checks) => Effect.Effect<void, CheckError>;
+  readonly sysbox: (c: Checks) => Effect.Effect<void, Fails>;
   // /dev/kvm and the Android SDK, when [android] is enabled
   readonly android: (cfg: Cluster, c: Checks) => Effect.Effect<void>;
 }
@@ -30,7 +30,7 @@ export class DoctorHostService extends Context.Service<DoctorHostService, Doctor
   'agentlab/doctor/DoctorHostService',
 ) {
   static make(util: UtilApi, probe: DoctorProbe, wsl: DoctorWsl, storage: DoctorStorage): DoctorHost {
-    const hostChecks = (cfg: Cluster, c: Checks): Effect.Effect<void, CheckError> =>
+    const hostChecks = (cfg: Cluster, c: Checks): Effect.Effect<void, Fails> =>
       Effect.gen(function* hosting() {
         const [name, distro, version] = osName(yield* probe.osRelease);
         c.add(
@@ -104,7 +104,7 @@ export class DoctorHostService extends Context.Service<DoctorHostService, Doctor
         );
       });
 
-    const sysbox = (c: Checks): Effect.Effect<void, CheckError> =>
+    const sysbox = (c: Checks): Effect.Effect<void, Fails> =>
       Effect.gen(function* boxing() {
         const [, runtimes] = yield* util.run(['docker', 'info', '--format', '{{json .Runtimes}}'], { check: false });
         c.add(
@@ -121,7 +121,7 @@ export class DoctorHostService extends Context.Service<DoctorHostService, Doctor
         );
       });
 
-    const docker = (cfg: Cluster, c: Checks): Effect.Effect<boolean, CheckError> =>
+    const docker = (cfg: Cluster, c: Checks): Effect.Effect<boolean, Fails> =>
       Effect.gen(function* dockering() {
         const has = (yield* util.which('docker')) !== null;
         const [rc, version]: [number, string] = has

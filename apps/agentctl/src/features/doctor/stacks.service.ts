@@ -12,7 +12,7 @@ import {
   type Checks,
 } from '@/features/stacks/index.ts';
 import { DoctorProbeService, type DoctorProbe } from './probe.service.ts';
-import type { CheckError } from './utils/calls.ts';
+import type { Fails } from '@/core/utils/calling.ts';
 import { missingSecrets } from './utils/stacks.ts';
 
 type Coolify = typeof StacksCoolifyService.Service;
@@ -21,7 +21,7 @@ type Queues = typeof StacksQueuesService.Service;
 
 export interface DoctorStacks {
   // every stack up, each of its containers running; a companion stopped until its owner sets it up is a warning
-  readonly stacks: (cfg: Cluster, c: Checks) => Effect.Effect<void, CheckError>;
+  readonly stacks: (cfg: Cluster, c: Checks) => Effect.Effect<void, Fails>;
   // what a companion that stopped as "not configured" misses; '' when it is not in that state
   readonly unconfigured: (cfg: Cluster, comp: CompanionCfg) => Effect.Effect<string>;
   // the Coolify API answers with its token
@@ -40,7 +40,7 @@ export class DoctorStacksService extends Context.Service<DoctorStacksService, Do
         missingSecrets,
       );
 
-    const stacks = (cfg: Cluster, c: Checks): Effect.Effect<void, CheckError> =>
+    const stacks = (cfg: Cluster, c: Checks): Effect.Effect<void, Fails> =>
       Effect.gen(function* stacking() {
         const companions = new Map(cfg.companions.map((comp) => [`agentlab-companion-${comp.name}`, comp]));
         for (const stack of render.stacks(cfg).keys()) {

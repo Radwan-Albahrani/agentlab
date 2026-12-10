@@ -1,22 +1,37 @@
 // Ported from cli/tests/test_setup.py: setup's answers and run, secrets, Cloudflare discovery, fresh code before setup
 // and update, and the tunnel made before the cloudflared step.
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { Effect } from 'effect';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname } from 'node:path';
-import * as cloudflare from '#agentctl/src/features/network/utils/cloudflare.ts';
+import { ApiError } from '#agentctl/src/features/network/errors.ts';
+import type { CloudflareApi } from '#agentctl/src/features/network/utils/cloud.ts';
+import { obj, objs } from '#agentctl/src/features/network/utils/json.ts';
+import { loginMethods } from '#agentctl/src/features/network/utils/reauth.ts';
+import type { Method } from '#agentctl/src/features/network/utils/types.ts';
 import * as config from '#agentctl/src/core/config.ts';
-import * as install from '#agentctl/src/features/setup/utils/install.ts';
 import * as lock from '#agentctl/src/core/lock.ts';
-import { main, update } from '#agentctl/src/main.ts';
-import * as privileges from '#agentctl/src/features/privileges/command.ts';
-import * as secret from '#agentctl/src/features/secrets/utils/secret.ts';
-import * as setup from '#agentctl/src/features/setup/command.ts';
-import * as util from '#agentctl/src/core/util.ts';
-import { AGENT_UID, Failed, NEEDS, Needs, OUT, Plan, writeAtomic } from '#agentctl/src/core/util.ts';
+import { commands, main, update } from '#agentctl/src/main.ts';
+import type { Apply } from '#agentctl/src/features/apply/command.ts';
+import { privileges } from '#agentctl/src/features/privileges/index.ts';
+import { secret, SecretsService } from '#agentctl/src/features/secrets/index.ts';
+import { SetupAskService } from '#agentctl/src/features/setup/ask.service.ts';
+import { SetupCommand } from '#agentctl/src/features/setup/command.ts';
+import { SetupConfigService } from '#agentctl/src/features/setup/config.service.ts';
+import type { SetupInit } from '#agentctl/src/features/setup/init.service.ts';
+import type { SetupInstall } from '#agentctl/src/features/setup/install.service.ts';
+import { agentIds, parsePeople } from '#agentctl/src/features/setup/utils/people.ts';
+import type { Answers, Facts, Flags, SetupResult, SetupSteps } from '#agentctl/src/features/setup/utils/setup.ts';
+import * as toml from '#agentctl/src/features/setup/utils/toml.ts';
+import { AGENT_UID, Failed, NEEDS, Needs, OUT, Plan, writeAtomic, type Json } from '#agentctl/src/core/util.ts';
+import { edge } from '#agentctl/src/core/utils/edge.ts';
 import { at, quiet, tempDir } from '#tests/agentctl/support/helpers.ts';
+import { utilWith } from '#tests/agentctl/support/layers.ts';
+import { networkWith, run } from '#tests/agentctl/support/network.ts';
+import { setupWith } from '#tests/agentctl/support/setup.ts';
 
-const MACHINE: setup.Facts = { name: 'box', tailnet: '', kvm: false, wsl: false };
+const MACHINE: Facts = { name: 'box', tailnet: '', kvm: false, wsl: false };
 
 function resolve(text: string, data: string): config.Cluster {
   return config.resolve(config.parseToml(text.replace('[cluster]\n', `[cluster]\ndata = "${data}"\n`)));
@@ -32,61 +47,76 @@ async function failure(fn: () => unknown): Promise<Failed> {
   throw new Error('it did not fail');
 }
 
+// What an Effect fails with.
+const failing = <A, E extends Error>(effect: Effect.Effect<A, E>): Promise<E> => Effect.runPromise(Effect.flip(effect));
+
+// The setup services over the real host files (a test's folder) and the real secrets code.
+const base = utilWith();
+const asking = SetupAskService.make(base);
+const settings = SetupConfigService.make(base, {
+  tailscaleCli: () => null,
+  isWsl: () => false,
+  neededPermissions: () => [],
+  known: (cfg) => secret.known(cfg),
+  setSecret: (cfg, name) => secret.setSecret(cfg, name),
+});
+
 afterEach(() => {
   mock.restore();
   quiet();
 });
 
 describe('Answers', () => {
-  function ask(
-    flags: setup.Flags,
+  async function ask(
+    flags: Flags,
     interactive = false,
     replies: string[] = [],
-    machine: setup.Facts = MACHINE,
-  ): [setup.Answers, string[]] {
+    machine: Facts = MACHINE,
+  ): Promise<[Answers, string[]]> {
     quiet();
-    const asker = new setup.Asker(flags, interactive, () => replies.shift() ?? '');
-    return [setup.answers(flags, asker, machine), asker.missing];
+    const asker = asking.asker(flags, interactive, () => Effect.succeed(replies.shift() ?? ''));
+    const got = await Effect.runPromise(asking.answers(flags, asker, machine));
+    return [got, asker.missing];
   }
 
   test('people and their agent ids', async () => {
-    const people = setup.parsePeople('sara@example.com=2, Omar@Example.com');
+    const people = parsePeople('sara@example.com=2, Omar@Example.com');
     expect(people).toEqual([
       ['sara@example.com', 2],
       ['omar@example.com', 1],
     ]);
-    expect(setup.agentIds(people).map(([, i]) => i)).toEqual(['sara', 'sara-2', 'omar']);
-    expect(setup.agentIds([['9x@example.com', 1]])[0]?.[1]).toBe('a-9x');
-    await failure(() => setup.parsePeople('not-an-email'));
+    expect(agentIds(people).map(([, i]) => i)).toEqual(['sara', 'sara-2', 'omar']);
+    expect(agentIds([['9x@example.com', 1]])[0]?.[1]).toBe('a-9x');
+    await failure(() => parsePeople('not-an-email'));
   });
 
-  test('just me needs only an email', () => {
-    const [a, missing] = ask({ admin: 'me@example.com' });
+  test('just me needs only an email', async () => {
+    const [a, missing] = await ask({ admin: 'me@example.com' });
     expect(missing).toEqual([]);
     expect([a.reach, a.domain, a.agents.map(([, i]) => i)]).toEqual(['me', 'box', ['main']]);
-    const cfg = resolve(setup.tomlText(a), tmpdir());
+    const cfg = resolve(toml.tomlText(a), tmpdir());
     expect(cfg.auth.mode).toBe('none');
     expect(cfg.agents[0]?.publish).toEqual({ t3: 7101, accounts: 7102, browser: 7103, terminal: 7104, files: 7105 });
     expect(cfg.hub.publish).toBe(7190);
     expect(config.portsOnly(cfg)).toBe(true);
   });
 
-  test('just me on a tailnet uses its name', () => {
-    const [a] = ask({ admin: 'me@example.com', agents: 'work, personal' }, false, [], {
+  test('just me on a tailnet uses its name', async () => {
+    const [a] = await ask({ admin: 'me@example.com', agents: 'work, personal' }, false, [], {
       ...MACHINE,
       tailnet: 'box.tail1234.ts.net',
     });
-    const cfg = resolve(setup.tomlText(a), tmpdir());
+    const cfg = resolve(toml.tomlText(a), tmpdir());
     expect([cfg.auth.mode, cfg.domain]).toEqual(['tailscale', 'box']);
     expect(cfg.agents.map((x) => x.publish['t3'])).toEqual([7101, 7111]);
   });
 
-  test('shared setups say what is missing', () => {
-    expect(ask({ reach: 'cloudflare' })[1]).toEqual(['--admin', '--domain', '--people']);
+  test('shared setups say what is missing', async () => {
+    expect((await ask({ reach: 'cloudflare' }))[1]).toEqual(['--admin', '--domain', '--people']);
   });
 
-  test('Cloudflare answers make a valid config', () => {
-    const [a, missing] = ask({
+  test('Cloudflare answers make a valid config', async () => {
+    const [a, missing] = await ask({
       reach: 'cloudflare',
       admin: 'boss@example.com',
       domain: 'agents.example.com',
@@ -94,7 +124,7 @@ describe('Answers', () => {
       allow_domains: 'example.com',
     });
     expect(missing).toEqual([]);
-    const cfg = resolve(setup.tomlText(a), tmpdir());
+    const cfg = resolve(toml.tomlText(a), tmpdir());
     expect(cfg.auth.mode).toBe('cloudflare-access');
     expect(cfg.hub_domain).toBe('agents-hub.example.com');
     expect(cfg.storage.mode).toBe('per-person');
@@ -103,18 +133,18 @@ describe('Answers', () => {
     expect(cfg.deploy).toBe('compose');
   });
 
-  test('tinyauth and tailnet configs are valid', () => {
-    let [a] = ask({ reach: 'tinyauth', admin: 'b@example.com', domain: 'agents.example.com' });
-    expect(resolve(setup.tomlText(a), tmpdir()).tinyauth.domain).toBe('agents-auth.example.com');
-    [a] = ask({ reach: 'tailnet', admin: 'b@example.com', people: 'b@example.com, c@example.com' }, false, [], {
+  test('tinyauth and tailnet configs are valid', async () => {
+    let [a] = await ask({ reach: 'tinyauth', admin: 'b@example.com', domain: 'agents.example.com' });
+    expect(resolve(toml.tomlText(a), tmpdir()).tinyauth.domain).toBe('agents-auth.example.com');
+    [a] = await ask({ reach: 'tailnet', admin: 'b@example.com', people: 'b@example.com, c@example.com' }, false, [], {
       ...MACHINE,
       tailnet: 'box.tail1234.ts.net',
     });
-    const cfg = resolve(setup.tomlText(a), tmpdir());
+    const cfg = resolve(toml.tomlText(a), tmpdir());
     expect([cfg.domain, cfg.auth.mode]).toEqual(['box.tail1234.ts.net', 'tailscale']);
   });
 
-  test('questions at a terminal', () => {
+  test('questions at a terminal', async () => {
     const replies = [
       '3',
       'boss@example.com',
@@ -125,21 +155,23 @@ describe('Answers', () => {
       'boss@example.com=1, sara@example.com',
       '',
     ];
-    const [a, missing] = ask({}, true, replies);
+    const [a, missing] = await ask({}, true, replies);
     expect(missing).toEqual([]);
     expect([a.reach, a.domain, a.hub_domain]).toEqual(['cloudflare', 'agents.example.com', 'agents-hub.example.com']);
     expect(a.agents.map(([, i]) => i)).toEqual(['boss', 'sara']);
     expect(a.network).toBe('private');
   });
 
-  test('a bad reply is asked again', () => {
-    expect(ask({}, true, ['1', 'nope', 'me@example.com', '', ''])[0].admin).toBe('me@example.com');
+  test('a bad reply is asked again', async () => {
+    expect((await ask({}, true, ['1', 'nope', 'me@example.com', '', '']))[0].admin).toBe('me@example.com');
   });
 
-  test('Android only where KVM is', () => {
-    expect(ask({ admin: 'me@example.com' }, false, [], { ...MACHINE, kvm: true })[0].android).toBe(true);
-    expect(ask({ admin: 'me@example.com' })[0].android).toBe(false);
-    expect(ask({ admin: 'me@example.com' }, false, [], { ...MACHINE, wsl: true })[0].isolation).toBe('unconfined');
+  test('Android only where KVM is', async () => {
+    expect((await ask({ admin: 'me@example.com' }, false, [], { ...MACHINE, kvm: true }))[0].android).toBe(true);
+    expect((await ask({ admin: 'me@example.com' }))[0].android).toBe(false);
+    expect((await ask({ admin: 'me@example.com' }, false, [], { ...MACHINE, wsl: true }))[0].isolation).toBe(
+      'unconfined',
+    );
   });
 });
 
@@ -148,34 +180,53 @@ describe('Run', () => {
   let done: () => void;
   let path: string;
   let ran: string[];
-  let steps: setup.Steps;
+  let steps: SetupSteps;
 
   beforeEach(() => {
     [tmp, done] = tempDir();
     path = `${tmp}/cluster.toml`;
     ran = [];
+    const did = (step: string): Effect.Effect<void> =>
+      Effect.sync(() => {
+        ran.push(step);
+      });
     steps = {
-      init: () => ran.push('init'),
-      install: () => ran.push('install'),
-      cloudflare: () => ran.push('cloudflare'),
-      apply: () => ran.push('apply'),
+      init: () => did('init'),
+      install: () => did('install'),
+      cloudflare: () => did('cloudflare'),
+      apply: () => did('apply'),
     };
-    const real = setup.tomlText;
-    spyOn(setup, 'tomlText').mockImplementation((a) => real(a).replace('[cluster]\n', `[cluster]\ndata = "${tmp}"\n`));
+    const real = toml.tomlText;
+    spyOn(toml, 'tomlText').mockImplementation((a) => real(a).replace('[cluster]\n', `[cluster]\ndata = "${tmp}"\n`));
   });
   afterEach(() => {
     done();
   });
 
-  function runSetup(flags: setup.Flags, interactive = false, replies: string[] = []): Promise<setup.SetupResult> {
+  // setup over the real config and files, with its steps (init, install, Cloudflare, apply) the test's
+  const command = SetupCommand.make(
+    base,
+    config.Config.make(base),
+    asking,
+    settings,
+    {} as SetupInit,
+    {} as SetupInstall,
+    {} as Apply,
+    { cloudflareSetup: () => Promise.resolve(undefined) },
+  );
+
+  function setupOf(flags: Flags, interactive = false, replies: string[] = []): ReturnType<typeof command.setup> {
     quiet();
-    return setup.setup(path, flags, {
-      ask: () => replies.shift() ?? '',
+    return command.setup(path, flags, {
+      ask: () => Effect.succeed(replies.shift() ?? ''),
       interactive,
       steps,
       facts: () => MACHINE,
     });
   }
+
+  const runSetup = (flags: Flags, interactive = false, replies: string[] = []): Promise<SetupResult> =>
+    Effect.runPromise(setupOf(flags, interactive, replies));
 
   test('just me runs everything in order', async () => {
     const result = await runSetup({ admin: 'me@example.com' });
@@ -186,7 +237,7 @@ describe('Run', () => {
 
   test('Cloudflare stops for the token, then carries on', async () => {
     const flags = { reach: 'cloudflare', admin: 'b@example.com', domain: 'agents.example.com' };
-    const e = await failure(() => runSetup(flags));
+    const e = await failing(setupOf(flags));
     expect(e).toBeInstanceOf(Needs);
     expect(e.message).toContain('agentctl secret set cloudflare-api');
     expect(ran).toEqual(['init']);
@@ -198,7 +249,7 @@ describe('Run', () => {
   });
 
   test('missing answers without a terminal', async () => {
-    const e = await failure(() => runSetup({ reach: 'tailnet' }));
+    const e = await failing(setupOf({ reach: 'tailnet' }));
     expect(e).toBeInstanceOf(Needs);
     expect(e.message).toContain('--admin');
     expect(existsSync(path)).toBe(false);
@@ -207,7 +258,7 @@ describe('Run', () => {
   test('an existing config is replaced only with --yes', async () => {
     await runSetup({ admin: 'me@example.com' });
     const first = readFileSync(path, 'utf8');
-    const e = await failure(() => runSetup({ admin: 'me@example.com', agents: 'work, play' }));
+    const e = await failing(setupOf({ admin: 'me@example.com', agents: 'work, play' }));
     expect(e).toBeInstanceOf(Needs);
     expect(e.message).toContain('--yes');
     await runSetup({ admin: 'me@example.com', agents: 'work, play', yes: true });
@@ -224,11 +275,13 @@ describe('Run', () => {
 
   test('a step that needs a person waits at a terminal', async () => {
     let tries = 0;
-    steps.install = () => {
-      tries++;
-      if (tries === 1) throw new Needs('open https://login.tailscale.com/a/x to sign in');
-      ran.push('install');
-    };
+    steps.install = () =>
+      Effect.suspend(() => {
+        tries++;
+        if (tries === 1) return Effect.fail(new Needs('open https://login.tailscale.com/a/x to sign in'));
+        ran.push('install');
+        return Effect.void;
+      });
     await runSetup({ admin: 'me@example.com' }, true, ['', '', '', '', '']);
     expect(tries).toBe(2);
     expect(ran).toContain('apply');
@@ -267,18 +320,26 @@ name = "tg"
 agent = "b"
 `),
     );
-    spyOn(util, 'needRoot').mockImplementation(() => undefined);
   });
   afterEach(() => {
     done();
   });
 
+  // the service over a host that is root, with `value` on stdin (not at a terminal)
+  function secretsOn(value = ''): ReturnType<typeof SecretsService.make> {
+    return SecretsService.make(utilWith({ needRoot: () => Effect.void }), {
+      isatty: Effect.succeed(false),
+      stdin: Effect.succeed(value),
+      prompt: () => Effect.succeed(''),
+    });
+  }
+
   function put(name: string, value: string): { name: string; path: string } {
     quiet();
-    spyOn(secret.input, 'isatty').mockReturnValue(false);
-    spyOn(secret.input, 'stdin').mockReturnValue(value);
-    return secret.setSecret(cfg, name);
+    return edge.sync(secretsOn(value).setSecret(cfg, name));
   }
+
+  const listing = (): { name: string; about: string; set: boolean }[] => edge.sync(secretsOn().listing(cfg));
 
   test('saved root-only where agentlab reads it', () => {
     const result = put('cloudflare-api', 'value-42\n');
@@ -297,8 +358,8 @@ agent = "b"
     expect((await failure(() => put('companion/tg/telegram-bot-token.txt', 'x'))).message).toContain(
       "a chat app's are its channel's",
     );
-    expect(new Set(secret.listing(cfg).map((r) => r.name))).not.toContain('companion/helper/bot-token.txt');
-    expect(new Set(secret.listing(cfg).map((r) => r.name))).toContain('companion/tg/work-tools.md');
+    expect(new Set(listing().map((r) => r.name))).not.toContain('companion/helper/bot-token.txt');
+    expect(new Set(listing().map((r) => r.name))).toContain('companion/tg/work-tools.md');
     expect((await failure(() => put('companion/other/bot-token.txt', 'x'))).message).toContain("no companion 'other'");
     expect((await failure(() => put('github', 'x'))).message).toContain('unknown secret');
     expect((await failure(() => put('coolify', '\n'))).message).toContain('no value');
@@ -319,41 +380,53 @@ agent = "b"
 
   test('the listing says what is saved', () => {
     put('coolify', 'c');
-    const rows = Object.fromEntries(secret.listing(cfg).map((r) => [r.name, r.set]));
+    const rows = Object.fromEntries(listing().map((r) => [r.name, r.set]));
     expect(rows['coolify']).toBe(true);
     expect(rows['cloudflare-api']).toBe(false);
   });
 });
 
 // A Cloudflare account as discovery reads it.
-class FakeAccount extends cloudflare.Api {
+class FakeAccount implements CloudflareApi {
+  readonly token = 'token';
   readonly calls: [string, string][] = [];
   readonly idps: Record<string, unknown>[];
   readonly orgStatus: number; // HTTP status the organization read fails with (0: it works)
 
   constructor(idps: Record<string, unknown>[] = [{ id: 'o1', name: 'One-time PIN' }], orgStatus = 0) {
-    super('token');
     this.idps = idps;
     this.orgStatus = orgStatus;
   }
 
-  override call(method: cloudflare.Method, path: string): Promise<unknown> {
+  call(method: Method, path: string): Effect.Effect<unknown, ApiError> {
     this.calls.push([method, path]);
     if (path.endsWith('/access/organizations') && this.orgStatus) {
-      return Promise.reject(new cloudflare.ApiError(`Cloudflare GET ${path}: HTTP ${this.orgStatus}`, this.orgStatus));
+      return Effect.fail(
+        new ApiError({ message: `Cloudflare GET ${path}: HTTP ${this.orgStatus}`, status: this.orgStatus }),
+      );
     }
     if (path === '/zones?name=example.com') {
-      return Promise.resolve([{ id: 'z1', name: 'example.com', account: { id: 'acc1' } }]);
+      return Effect.succeed([{ id: 'z1', name: 'example.com', account: { id: 'acc1' } }]);
     }
-    if (path.startsWith('/zones?name=')) return Promise.resolve([]);
-    if (path === '/accounts') return Promise.resolve([{ id: 'acc1' }]);
-    if (path.endsWith('/access/organizations')) return Promise.resolve({ auth_domain: 'acme.cloudflareaccess.com' });
-    if (path.endsWith('/identity_providers')) return Promise.resolve(this.idps);
-    return Promise.reject(new Error(`unexpected ${method} ${path}`));
+    if (path.startsWith('/zones?name=')) return Effect.succeed([]);
+    if (path === '/accounts') return Effect.succeed([{ id: 'acc1' }]);
+    if (path.endsWith('/access/organizations')) return Effect.succeed({ auth_domain: 'acme.cloudflareaccess.com' });
+    if (path.endsWith('/identity_providers')) return Effect.succeed(this.idps);
+    return Effect.die(new Error(`unexpected ${method} ${path}`));
+  }
+
+  list(method: Method, path: string): Effect.Effect<Json[], ApiError> {
+    return Effect.map(this.call(method, path), objs);
+  }
+
+  object(method: Method, path: string): Effect.Effect<Json, ApiError> {
+    return Effect.map(this.call(method, path), obj);
   }
 }
 
 describe('Discover', () => {
+  const net = networkWith();
+
   function cfg(extra = ''): config.Cluster {
     return config.resolve(
       config.parseToml(`[cluster]
@@ -373,28 +446,28 @@ owner = "b@example.com"
 
   test('only the token is needed', async () => {
     const c = cfg();
-    await cloudflare.discover(c, new FakeAccount());
+    await run(net.api.discover(c, new FakeAccount()));
     expect([c.cloudflare.zone, c.cloudflare.account_id]).toEqual(['example.com', 'acc1']);
     expect(c.auth.cloudflare.team).toBe('acme');
   });
 
   test("a token that can't read the organization asks for the permission or the team", async () => {
-    const e = await failure(() => cloudflare.discover(cfg(), new FakeAccount(undefined, 403)));
+    const e = await failure(() => run(net.api.discover(cfg(), new FakeAccount(undefined, 403))));
     expect(e.message).toContain('Access: Organizations → Edit');
     expect(e.message).toContain('[auth.cloudflare] team');
     expect(e.code).toBe(NEEDS);
   });
 
   test('other organization errors stay errors', async () => {
-    const e = await failure(() => cloudflare.discover(cfg(), new FakeAccount(undefined, 500)));
-    expect(e).toBeInstanceOf(cloudflare.ApiError);
-    expect((e as cloudflare.ApiError).status).toBe(500);
+    const e = await Effect.runPromise(Effect.flip(net.api.discover(cfg(), new FakeAccount(undefined, 500))));
+    expect(e).toBeInstanceOf(ApiError);
+    expect((e as ApiError).status).toBe(500);
   });
 
   test('a set team never reads the organization', async () => {
     const c = cfg('[auth.cloudflare]\nteam = "acme"');
     const api = new FakeAccount(undefined, 403);
-    await cloudflare.discover(c, api);
+    await run(net.api.discover(c, api));
     expect(api.calls.some(([, p]) => p.endsWith('/access/organizations'))).toBe(false);
     expect(c.cloudflare.zone).toBe('example.com');
   });
@@ -402,15 +475,15 @@ owner = "b@example.com"
   test('explicit keys win', async () => {
     const c = cfg('[auth.cloudflare]\nteam = "other"\n[cloudflare]\naccount_id = "acc9"\nzone = "example.com"');
     const api = new FakeAccount();
-    await cloudflare.discover(c, api);
+    await run(net.api.discover(c, api));
     expect([c.cloudflare.account_id, c.auth.cloudflare.team]).toEqual(['acc9', 'other']);
     expect(api.calls).toEqual([]);
   });
 
   test('one login method is used straight away', () => {
     const c = cfg();
-    expect(cloudflare.loginMethods(c, [{ id: 'g1', name: 'Google' }])).toEqual(['g1']);
-    expect(cloudflare.loginMethods(c, [{ id: 'g1' }, { id: 'o1' }])).toEqual([]);
+    expect(loginMethods(c, [{ id: 'g1', name: 'Google' }])).toEqual(['g1']);
+    expect(loginMethods(c, [{ id: 'g1' }, { id: 'o1' }])).toEqual([]);
   });
 
   test('setup writes what it found into the config', async () => {
@@ -419,13 +492,15 @@ owner = "b@example.com"
       const path = `${tmp}/cluster.toml`;
       writeFileSync(path, '[cluster]\nname = "t"\n\n[auth]\nadmins = ["b@example.com"]   # me\n');
       const c = cfg();
-      await cloudflare.discover(c, new FakeAccount());
+      await run(net.api.discover(c, new FakeAccount()));
       quiet();
-      const s = new cloudflare.Setup(c, new FakeAccount(), new Plan(false));
-      await s.remember(path, [
-        ['cloudflare', 'zone', 'example.com'],
-        ['auth.cloudflare', 'team', 'acme'],
-      ]);
+      const cloud = net.api.session(c, new FakeAccount(), new Plan(false));
+      await run(
+        net.setup.remember(cloud, path, [
+          ['cloudflare', 'zone', 'example.com'],
+          ['auth.cloudflare', 'team', 'acme'],
+        ]),
+      );
       const written = config.parseToml(readFileSync(path, 'utf8')) as Record<string, Record<string, unknown>>;
       expect(written['cloudflare']?.['zone']).toBe('example.com');
       expect(at(written, 'auth', 'cloudflare', 'team')).toBe('acme');
@@ -453,7 +528,7 @@ describe('FreshCode', () => {
     }) as unknown as typeof update.rerun);
     spyOn(privileges, 'elevate').mockImplementation(() => undefined);
     spyOn(lock, 'openLock').mockReturnValue(undefined); // never the host's real change lock
-    spyOn(setup, 'setup').mockImplementation(() => {
+    spyOn(commands, 'setup').mockImplementation(() => {
       ran++;
       return Promise.resolve({ config: '' });
     });
@@ -540,11 +615,10 @@ describe('TunnelFirst', () => {
 
   async function runIt(): Promise<number> {
     quiet();
-    const cf = spyOn(cloudflare, 'setup').mockResolvedValue(undefined);
-    await install.tunnelFirst(cfg, env, '/etc/agentlab/cluster.toml');
-    const n = cf.mock.calls.length;
-    cf.mockRestore();
-    return n;
+    const cf = mock(() => Promise.resolve(undefined));
+    const { install } = setupWith({ outside: { cloudflareSetup: cf } });
+    await Effect.runPromise(install.tunnelFirst(cfg, env, '/etc/agentlab/cluster.toml'));
+    return cf.mock.calls.length;
   }
 
   test('creates the tunnel when the API token is saved', async () => {

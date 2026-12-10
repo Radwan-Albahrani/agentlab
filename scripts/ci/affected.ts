@@ -179,7 +179,7 @@ export function select(
     companion: (f) =>
       f === dockerfile('companion') ||
       f === `${BACKEND}/docker/companion-launcher.ts` ||
-      f === 'apps/agentctl/src/features/companions/utils/prebuild.ts',
+      f === 'apps/agentctl/src/features/companions/prebuild.cli.ts',
     channels: (f) => f === dockerfile('channels'),
   };
   // the channels image is also run against its far ends (tests/backend/channels/e2e), over a release built from the

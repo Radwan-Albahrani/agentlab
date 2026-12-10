@@ -3,23 +3,27 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { Effect } from 'effect';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import * as cloudflare from '#agentctl/src/features/network/utils/cloudflare.ts';
+import { PERMISSIONS } from '#agentctl/src/features/network/utils/permissions.ts';
 import * as config from '#agentctl/src/core/config.ts';
 import { Checks } from '#agentctl/src/features/stacks/utils/health.ts';
 import * as tomledit from '#agentctl/src/core/utils/tomledit.ts';
-import { Failed, OUT, Plan } from '#agentctl/src/core/util.ts';
+import { Failed, OUT, Plan, Util } from '#agentctl/src/core/util.ts';
+import { NetworkApiService } from '#agentctl/src/features/network/index.ts';
 import { doctorWith } from '#tests/agentctl/support/doctor.ts';
 import { FakeCloudflare } from '#tests/agentctl/support/fake-cloudflare.ts';
 import { PUBLIC, quiet, tempDir } from '#tests/agentctl/support/helpers.ts';
+import { networkWith, run, type Network } from '#tests/agentctl/support/network.ts';
 
 let tmp: string;
 let done: () => void;
 let configPath: string;
 let fake: FakeCloudflare;
 let text: string;
+let net: Network;
 
 beforeEach(() => {
   [tmp, done] = tempDir();
+  net = networkWith();
   mkdirSync(`${tmp}/secrets`);
   writeFileSync(`${tmp}/secrets/cf.token`, 'api-token');
   configPath = `${tmp}/cluster.toml`;
@@ -42,7 +46,7 @@ afterEach(() => {
 
 async function runSetup(dry = false): Promise<config.Cluster> {
   const cfg = config.load(configPath);
-  await cloudflare.setup(cfg, new Plan(dry), configPath);
+  await run(net.setup.setup(cfg, new Plan(dry), configPath));
   return cfg;
 }
 
@@ -142,7 +146,7 @@ describe('Cloudflare', () => {
     expect(fake.writes).toHaveLength(writes);
   });
 
-  const probe = (): ReturnType<typeof cloudflare.probeToken> => cloudflare.probeToken(config.load(configPath));
+  const probe = (): Promise<[string, boolean][] | null> => run(net.permissions.probe(config.load(configPath)));
   const lacking = async (): Promise<string[]> => ((await probe()) ?? []).filter(([, ok]) => !ok).map(([n]) => n);
 
   test('token probes report what it lacks', async () => {
@@ -166,12 +170,15 @@ describe('Cloudflare', () => {
   test('the organization is probed only when the team is unknown', async () => {
     const cfg = config.load(configPath);
     cfg.auth.cloudflare.team = '';
-    spyOn(cloudflare, 'discover').mockResolvedValue(undefined); // discovery would find the team from the organization
-    expect(await cloudflare.probeToken(cfg)).toContainEqual(['org', true]);
+    // discovery would find the team from the organization
+    const real = NetworkApiService.make(Util.make());
+    net = networkWith({ api: { open: () => Effect.succeed(real.client('api-token')) } });
+    expect(await run(net.permissions.probe(cfg))).toContainEqual(['org', true]);
     fake.denied = new Set(['/access/organizations']);
-    expect(await cloudflare.probeToken(cfg)).toContainEqual(['org', false]);
+    expect(await run(net.permissions.probe(cfg))).toContainEqual(['org', false]);
+    net = networkWith();
     expect(Object.keys(Object.fromEntries((await probe()) ?? []))).not.toContain('org');
-    expect(cloudflare.PERMISSIONS.org).toContain('Access: Organizations');
+    expect(PERMISSIONS.org).toContain('Access: Organizations');
   });
 
   test('a refused token is one clear problem', async () => {
@@ -195,7 +202,7 @@ describe('Cloudflare', () => {
   test('the people policy follows the agents', async () => {
     await runSetup();
     const cfg = config.loads(tomledit.removeAgent(readFileSync(configPath, 'utf8'), 'omar'));
-    await cloudflare.syncPeople(cfg, new Plan(false));
+    await run(net.setup.syncPeople(cfg, new Plan(false)));
     expect(emails(fake.policies[0])).toEqual(['boss@example.com', 'sara@example.com']);
   });
 });

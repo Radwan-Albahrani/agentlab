@@ -1,41 +1,56 @@
 // The release's prebuilt companion template: the previous release's when nothing it is made of changed.
-import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { Effect } from 'effect';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import * as template from '#agentctl/src/features/companions/utils/template.ts';
-import * as util from '#agentctl/src/core/util.ts';
+import { companionsWith } from '#tests/agentctl/support/companions.ts';
 import { tempDir } from '#tests/agentctl/support/helpers.ts';
+import { utilWith } from '#tests/agentctl/support/layers.ts';
 
 let dir = '';
 let done: () => void = () => undefined;
+let runs = 0;
+
+// the template's build over the real commands, which counts the ones it runs
+const { build } = companionsWith({
+  util: {
+    run: (cmd, opts) => {
+      runs++;
+      return utilWith().run(cmd, opts);
+    },
+  },
+});
+const prebuild = (dst: string, previous: string | null): Promise<'built' | 'reused'> =>
+  Effect.runPromise(build.prebuild(dst, previous));
+const templateKey = (repo?: string): Promise<string> => Effect.runPromise(build.templateKey(repo));
 
 beforeEach(() => {
   [dir, done] = tempDir();
+  runs = 0;
 });
 afterEach(() => {
-  mock.restore();
   done();
 });
 
-test('a template made under the same key is copied from the previous release, never assembled or locked again', () => {
+test('a template made under the same key is copied from the previous release, never assembled or locked again', async () => {
   const first = join(dir, 'first', 'companion-template');
   const second = join(dir, 'second', 'companion-template');
-  expect(template.prebuild(first, null)).toBe('built');
-  expect(readFileSync(`${first}.key`, 'utf8').trim()).toBe(template.templateKey());
+  expect(await prebuild(first, null)).toBe('built');
+  expect(readFileSync(`${first}.key`, 'utf8').trim()).toBe(await templateKey());
   expect(existsSync(join(first, 'bun.lock'))).toBe(true);
-  const ran = spyOn(util, 'run');
-  expect(template.prebuild(second, first)).toBe('reused');
-  expect(ran).not.toHaveBeenCalled(); // no `bun install --lockfile-only`
+  runs = 0;
+  expect(await prebuild(second, first)).toBe('reused');
+  expect(runs).toBe(0); // no `bun install --lockfile-only`
   expect(readFileSync(join(second, 'bun.lock'), 'utf8')).toBe(readFileSync(join(first, 'bun.lock'), 'utf8'));
   expect(readFileSync(`${second}.key`, 'utf8')).toBe(readFileSync(`${first}.key`, 'utf8'));
 });
 
-test('a previous template made under another key, or none, is built again', () => {
+test('a previous template made under another key, or none, is built again', async () => {
   const first = join(dir, 'first', 'companion-template');
-  template.prebuild(first, null);
+  await prebuild(first, null);
   writeFileSync(`${first}.key`, 'an older key\n');
-  expect(template.prebuild(join(dir, 'second', 'companion-template'), first)).toBe('built');
-  expect(template.prebuild(join(dir, 'third', 'companion-template'), join(dir, 'missing'))).toBe('built');
+  expect(await prebuild(join(dir, 'second', 'companion-template'), first)).toBe('built');
+  expect(await prebuild(join(dir, 'third', 'companion-template'), join(dir, 'missing'))).toBe('built');
 });
 
 // A small repo: the backend with the companion's entry, a package it imports, one it does not, and the hub's entry.
@@ -64,15 +79,15 @@ function repo(name: string, edits: Record<string, string> = {}): string {
   return root;
 }
 
-test('the key moves with the companion, its tests, the packages it imports and the lock, and with nothing else', () => {
-  const key = template.templateKey(repo('a'));
-  expect(template.templateKey(repo('hub', { 'apps/backend/src/hub/main.ts': 'main(2);' }))).toBe(key); // another target's
-  expect(template.templateKey(repo('ui', { 'packages/ui/src/index.ts': 'ui(2);' }))).toBe(key); // not imported by it
+test('the key moves with the companion, its tests, the packages it imports and the lock, and with nothing else', async () => {
+  const key = await templateKey(repo('a'));
+  expect(await templateKey(repo('hub', { 'apps/backend/src/hub/main.ts': 'main(2);' }))).toBe(key); // another target's
+  expect(await templateKey(repo('ui', { 'packages/ui/src/index.ts': 'ui(2);' }))).toBe(key); // not imported by it
   expect(
-    template.templateKey(repo('code', { 'apps/backend/src/companion/main.ts': `import '@agentlab/core';\nmain(2);` })),
+    await templateKey(repo('code', { 'apps/backend/src/companion/main.ts': `import '@agentlab/core';\nmain(2);` })),
   ).not.toBe(key);
-  expect(template.templateKey(repo('tests', { 'tests/backend/companion/a.test.ts': 'test(2);' }))).not.toBe(key);
-  expect(template.templateKey(repo('core', { 'packages/core/src/index.ts': 'core(2);' }))).not.toBe(key);
-  expect(template.templateKey(repo('lock', { 'bun.lock': 'lock 2' }))).not.toBe(key);
-  expect(template.templateKey(repo('bunfig', { 'bunfig.toml': 'x' }))).not.toBe(key);
+  expect(await templateKey(repo('tests', { 'tests/backend/companion/a.test.ts': 'test(2);' }))).not.toBe(key);
+  expect(await templateKey(repo('core', { 'packages/core/src/index.ts': 'core(2);' }))).not.toBe(key);
+  expect(await templateKey(repo('lock', { 'bun.lock': 'lock 2' }))).not.toBe(key);
+  expect(await templateKey(repo('bunfig', { 'bunfig.toml': 'x' }))).not.toBe(key);
 });

@@ -2,19 +2,24 @@
 // gets in). The WSL host's Windows tasks are in wslhost.test.ts.
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import * as cloudflare from '#agentctl/src/features/network/utils/cloudflare.ts';
+import { Effect } from 'effect';
+import { ApiError } from '#agentctl/src/features/network/errors.ts';
+import { refused } from '#agentctl/src/features/network/utils/permissions.ts';
 import * as config from '#agentctl/src/core/config.ts';
 import { Needs, Plan } from '#agentctl/src/core/util.ts';
 import { FakeCloudflare } from '#tests/agentctl/support/fake-cloudflare.ts';
 import { BASE, quiet, tempDir } from '#tests/agentctl/support/helpers.ts';
+import { networkWith, run, type Network } from '#tests/agentctl/support/network.ts';
 
 type Json = Record<string, unknown>;
 
 let tmp: string;
 let done: () => void;
+let net: Network;
 
 beforeEach(() => {
   [tmp, done] = tempDir();
+  net = networkWith();
   quiet();
 });
 
@@ -32,7 +37,7 @@ describe('SafeSwitch', () => {
 
   async function go(text: string, dry = false): Promise<void> {
     writeFileSync(configPath, text);
-    await cloudflare.setup(config.load(configPath), new Plan(dry), configPath);
+    await run(net.setup.setup(config.load(configPath), new Plan(dry), configPath));
   }
 
   async function needs(text: string, dry = false): Promise<string> {
@@ -146,8 +151,10 @@ describe('SafeSwitch', () => {
 
   test("Cloudflare's 12130 anyway is exit 2, not a failure", async () => {
     delete fake.org['warp_auth_session_duration'];
-    spyOn(cloudflare.Setup.prototype, 'preflight').mockResolvedValue([]);
-    spyOn(cloudflare.Setup.prototype, 'prerequisites').mockResolvedValue(undefined);
+    net = networkWith({
+      permissions: { preflight: () => Effect.succeed([]) },
+      client: { prerequisites: () => Effect.void },
+    });
     expect(await needs(privateText)).toContain('session duration');
     publicStillWorks();
   });
@@ -158,7 +165,7 @@ describe('SafeSwitch', () => {
     await go(privateText);
     expect(peopleApp()['allow_authenticate_via_warp']).toBeFalsy();
     const checks = Object.fromEntries(
-      (await cloudflare.clientOnlyChecks(config.load(configPath))).map((c) => [c[0], c[1]]),
+      (await run(net.checks.clientOnly(config.load(configPath)))).map((c) => [c[0], c[1]]),
     );
     expect(checks['client-sign-in']).toBe(true);
   });
@@ -170,11 +177,11 @@ describe('SafeSwitch', () => {
   });
 
   test('an invalid request is not mistaken for the session duration', () => {
-    const e = new cloudflare.ApiError(
-      'HTTP 400 [{"code": 12130, "message": "access.api.error.invalid_request: x"}]',
-      400,
-    );
-    expect(cloudflare.refused(e, 'update Access application')).toBeNull();
+    const e = new ApiError({
+      message: 'HTTP 400 [{"code": 12130, "message": "access.api.error.invalid_request: x"}]',
+      status: 400,
+    });
+    expect(refused(e, 'update Access application')).toBeNull();
   });
 
   test("a refusal shows Cloudflare's own words", async () => {

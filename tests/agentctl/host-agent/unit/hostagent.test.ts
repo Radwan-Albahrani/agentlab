@@ -18,10 +18,11 @@ import { dirname, join } from 'node:path';
 import { accounts } from '@agentlab/core/accounts';
 import * as config from '#agentctl/src/core/config.ts';
 import { Checks, codeIndexVersion, pins, render } from '#agentctl/src/features/stacks/index.ts';
-import * as hostagent from '#agentctl/src/features/host-agent/utils/hostagent.ts';
+import { hostagent } from '#agentctl/src/features/host-agent/index.ts';
 import * as util from '#agentctl/src/core/util.ts';
 import { OUT, Plan, REPO, writeIfChanged } from '#agentctl/src/core/util.ts';
 import { BASE, ONE, problems, quiet, resolve, type Sections, tempDir } from '#tests/agentctl/support/helpers.ts';
+import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
 
 // its code index's cache in a throwaway folder, never /var/cache; codebase-memory-mcp takes it
 let cacheRoot = '';
@@ -785,10 +786,10 @@ describe('Apply', () => {
       active.mockReturnValue(true);
       // a release since Accounts started: only Accounts restarts, with nothing else looked at
       stale.mockReturnValue(true);
-      const ran = spyOn(util, 'run').mockReturnValue([0, '']);
-      await hostagent.settle(cfg, new Plan(false), false);
+      const ran: string[][] = [];
+      await hostagent.settle(cfg, new Plan(false, utilWith({ run: fakeRun(() => undefined, ran) })), false);
       expect(looked).toHaveBeenCalledTimes(4);
-      expect(ran).toHaveBeenCalledWith(['supervisorctl', '-c', hostagent.supervisorConf(cfg), 'restart', 'accounts']);
+      expect(ran).toContainEqual(['supervisorctl', '-c', hostagent.supervisorConf(cfg), 'restart', 'accounts']);
       // a configured project or setting moves the key
       const key = hostagent.settledKey(cfg);
       expect(hostagent.settledKey(on({ cluster__data: d, host_agent__model: 'claude-opus-5-5' }))).not.toBe(key);

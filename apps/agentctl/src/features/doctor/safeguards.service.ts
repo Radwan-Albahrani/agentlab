@@ -8,7 +8,7 @@ import { deps } from '@/features/deps/index.ts';
 import { earlyoom, safeguards as guards, storagegc } from '@/features/safeguards/index.ts';
 import type { Checks } from '@/features/stacks/index.ts';
 import { DoctorProbeService, type DoctorProbe } from './probe.service.ts';
-import type { CheckError } from './utils/calls.ts';
+import type { Fails } from '@/core/utils/calling.ts';
 import { LOCK_HOURS } from './utils/constants.ts';
 import {
   cacheTrimFact,
@@ -25,28 +25,28 @@ import {
 export interface DoctorSafeguards {
   // the host's safeguards apply owns (earlyoom, autoheal, the services' memory reservation, zram, on WSL the cache trim,
   // elsewhere the watchdog): each as observed on the host
-  readonly safeguards: (cfg: Cluster, c: Checks) => Effect.Effect<void, CheckError>;
+  readonly safeguards: (cfg: Cluster, c: Checks) => Effect.Effect<void, Fails>;
   // the zram swap the kernel has on, and what it holds
-  readonly zram: (c: Checks) => Effect.Effect<void, CheckError>;
+  readonly zram: (c: Checks) => Effect.Effect<void, Fails>;
   // the disk budget's safeguards: the journal's size cap, BuildKit's GC in daemon.json, and the daily trim
-  readonly diskGuards: (cfg: Cluster, c: Checks) => Effect.Effect<void, CheckError>;
+  readonly diskGuards: (cfg: Cluster, c: Checks) => Effect.Effect<void, Fails>;
   // when the daily trim last ran and how it went
-  readonly fstrim: (c: Checks) => Effect.Effect<void, CheckError>;
+  readonly fstrim: (c: Checks) => Effect.Effect<void, Fails>;
   // WSL: when the cache trim last ran and the last release in its log
-  readonly cacheTrim: (c: Checks) => Effect.Effect<void, CheckError>;
+  readonly cacheTrim: (c: Checks) => Effect.Effect<void, Fails>;
   // a change holding agentctl's lock for hours is likely stuck, and every other change waits behind it
   readonly lockCheck: (c: Checks, path?: string, hours?: number) => Effect.Effect<void>;
   // dependencies the upgrade job held back: a note, and a warning once one has been held for two weeks
   readonly dependencies: (cfg: Cluster, c: Checks, now?: number) => Effect.Effect<void>;
   // a task hung in the kernel can't be killed, and a normal reboot tends to hang waiting on it (#31)
-  readonly stuck: (c: Checks, proc?: string) => Effect.Effect<void, CheckError>;
+  readonly stuck: (c: Checks, proc?: string) => Effect.Effect<void, Fails>;
 }
 
 export class DoctorSafeguardsService extends Context.Service<DoctorSafeguardsService, DoctorSafeguards>()(
   'agentlab/doctor/DoctorSafeguardsService',
 ) {
   static make(util: UtilApi, probe: DoctorProbe, lock: LockApi): DoctorSafeguards {
-    const zram = (c: Checks): Effect.Effect<void, CheckError> =>
+    const zram = (c: Checks): Effect.Effect<void, Fails> =>
       Effect.gen(function* swapping() {
         const ours = yield* probe.active(`${guards.ZRAM}.service`);
         const swap = zramSwap(yield* probe.read('/proc/swaps'));
@@ -55,7 +55,7 @@ export class DoctorSafeguardsService extends Context.Service<DoctorSafeguardsSer
         c.add(...zramFact(guards.ZRAM, ours, swap, algo, mmStat));
       });
 
-    const fstrim = (c: Checks): Effect.Effect<void, CheckError> =>
+    const fstrim = (c: Checks): Effect.Effect<void, Fails> =>
       Effect.gen(function* trimming() {
         const timer = yield* probe.active(`${guards.FSTRIM}.timer`);
         const log = yield* probe.read(guards.files.fstrimLog);
@@ -63,7 +63,7 @@ export class DoctorSafeguardsService extends Context.Service<DoctorSafeguardsSer
         c.add(...fstrimFact(guards.FSTRIM, timer, guards.files.fstrimLog, log, uptimeS, yield* util.now));
       });
 
-    const cacheTrim = (c: Checks): Effect.Effect<void, CheckError> =>
+    const cacheTrim = (c: Checks): Effect.Effect<void, Fails> =>
       Effect.gen(function* caching() {
         const unit = `${guards.CACHE_TRIM}.service`;
         const timer = yield* probe.active(`${guards.CACHE_TRIM}.timer`);
@@ -74,7 +74,7 @@ export class DoctorSafeguardsService extends Context.Service<DoctorSafeguardsSer
         c.add(...cacheTrimFact(guards.CACHE_TRIM, timer, ranUs, status, uptimeS, guards.files.trimLog, log));
       });
 
-    const diskGuards = (cfg: Cluster, c: Checks): Effect.Effect<void, CheckError> =>
+    const diskGuards = (cfg: Cluster, c: Checks): Effect.Effect<void, Fails> =>
       Effect.gen(function* guarding() {
         c.add(
           'journald',
@@ -101,7 +101,7 @@ export class DoctorSafeguardsService extends Context.Service<DoctorSafeguardsSer
         yield* fstrim(c);
       });
 
-    const safeguards = (cfg: Cluster, c: Checks): Effect.Effect<void, CheckError> =>
+    const safeguards = (cfg: Cluster, c: Checks): Effect.Effect<void, Fails> =>
       Effect.gen(function* safeguarding() {
         c.add(
           'earlyoom',
@@ -220,7 +220,7 @@ export class DoctorSafeguardsService extends Context.Service<DoctorSafeguardsSer
       return out;
     };
 
-    const stuck = (c: Checks, proc = '/proc'): Effect.Effect<void, CheckError> =>
+    const stuck = (c: Checks, proc = '/proc'): Effect.Effect<void, Fails> =>
       Effect.gen(function* sticking() {
         let found = stuckTasks(proc);
         if (found.size) {

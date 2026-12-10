@@ -19,12 +19,10 @@ import { StacksQueueFoldersService } from './queuefolders.service.ts';
 import { StacksQueuesService } from './queues.service.ts';
 import { StacksReleaseService } from './release.service.ts';
 import { StacksRenderService } from './render.service.ts';
-import * as builderUtils from './utils/builder.ts';
 import * as channelsUtils from './utils/channels.ts';
 import * as composeUtils from './utils/compose.ts';
 import * as coolifyUtils from './utils/coolify.ts';
 import * as deployUtils from './utils/deploy.ts';
-import * as healthUtils from './utils/health.ts';
 import * as imagesUtils from './utils/images.ts';
 import * as layoutUtils from './utils/layout.ts';
 import * as pinsUtils from './utils/pins.ts';
@@ -110,7 +108,6 @@ const channelsService = StacksChannelsService.make(legacyUtil);
 const imagesService = StacksImagesService.make(legacyUtil, Steps.make(false), treehash, pinsService, builderService);
 const deployService = StacksDeployService.make(legacyUtil, coolifyService, imagesService);
 const renderService = StacksRenderService.make(legacyUtil, pinsService);
-const healthService = StacksHealthService.make(legacyUtil, Steps.make(false), deployService, renderService);
 
 // the util with the clock a caller handed in (the old functions took `sleep` and `now` for their tests)
 const clocked = (sleep?: Sleep, now?: () => number): UtilApi => ({
@@ -120,14 +117,6 @@ const clocked = (sleep?: Sleep, now?: () => number): UtilApi => ({
 });
 
 const reads = (cfg: Cluster): composeUtils.Reads => edge.sync(renderService.reads(cfg));
-
-export const builder = {
-  ...builderUtils,
-  made: (cfg: Cluster): boolean => edge.sync(builderService.made(cfg)),
-  env: (cfg: Cluster): Record<string, string> => edge.sync(builderService.env(cfg)),
-  buildEnv: (cfg: Cluster): Record<string, string | undefined> => edge.sync(builderService.buildEnv(cfg)),
-  ensure: (cfg: Cluster, plan: Plan): Promise<void> => edge.promise(builderService.ensure(cfg, plan)),
-};
 
 export const channels = {
   ...channelsUtils,
@@ -297,32 +286,6 @@ export const deploy = {
 export declare namespace deploy {
   type ContainerRow = deployUtils.ContainerRow;
   type Reason = deployUtils.Reason;
-}
-
-export const health = {
-  ...healthUtils,
-  state: (cfg: Cluster, agent: AgentCfg): [healthUtils.AgentState, string] =>
-    edge.sync(healthService.state(cfg, agent)),
-  waitReady: (cfg: Cluster, timeoutS = healthUtils.READY_S, sleep?: Sleep, now?: () => number): Promise<void> =>
-    edge.promise(
-      StacksHealthService.make(clocked(sleep, now), Steps.make(false), deployService, renderService).waitReady(
-        cfg,
-        timeoutS,
-      ),
-    ),
-  serviceState: (cfg: Cluster, stack: string, service: string): [string, string] =>
-    edge.sync(healthService.serviceState(cfg, stack, service)),
-  coreState: (cfg: Cluster, service: string): [string, string] => edge.sync(healthService.coreState(cfg, service)),
-  coreChecks: (cfg: Cluster, c: healthUtils.Checks): void => {
-    edge.sync(healthService.coreChecks(cfg, c));
-  },
-  checks: (cfg: Cluster, c: healthUtils.Checks): void => {
-    edge.sync(healthService.checks(cfg, c));
-  },
-};
-// oxlint-disable-next-line typescript/no-namespace -- the types the old `health` namespace held, beside the object
-export declare namespace health {
-  type Check = healthUtils.Check;
 }
 
 export const images = {

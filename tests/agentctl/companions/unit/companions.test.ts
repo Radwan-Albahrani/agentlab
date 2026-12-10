@@ -2,7 +2,9 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { appendFileSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import * as apply from '#agentctl/src/features/apply/index.ts';
-import * as companions from '#agentctl/src/features/companions/command.ts';
+import type { Apply } from '#agentctl/src/features/apply/command.ts';
+import { CompanionsArchiveService } from '#agentctl/src/features/companions/archive.service.ts';
+import { CompanionsCommand } from '#agentctl/src/features/companions/command.ts';
 import * as config from '#agentctl/src/core/config.ts';
 import { Effect } from 'effect';
 import {
@@ -18,17 +20,19 @@ import {
 import { Steps } from '#agentctl/src/core/steps.ts';
 import { Treehash } from '#agentctl/src/core/treehash.ts';
 import { edge } from '#agentctl/src/core/utils/edge.ts';
-import * as disks from '#agentctl/src/features/storage/utils/disks.ts';
+import { disks } from '#agentctl/src/features/storage/index.ts';
 import * as lock from '#agentctl/src/core/lock.ts';
 import { main } from '#agentctl/src/main.ts';
-import * as privileges from '#agentctl/src/features/privileges/command.ts';
-import * as storagegc from '#agentctl/src/features/safeguards/utils/storagegc.ts';
-import * as status from '#agentctl/src/features/status/command.ts';
+import { privileges } from '#agentctl/src/features/privileges/index.ts';
+import { storagegc, wslhost } from '#agentctl/src/features/safeguards/index.ts';
 import * as util from '#agentctl/src/core/util.ts';
 import { FAILED, Needs, NEEDS, Plan } from '#agentctl/src/core/util.ts';
-import * as wslhost from '#agentctl/src/features/safeguards/utils/wslhost.ts';
 import { BASE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
+import { statusWith } from '#tests/agentctl/support/status.ts';
+
+// What an Effect fails with.
+const failing = <A, E extends Error>(effect: Effect.Effect<A, E>): Promise<E> => Effect.runPromise(Effect.flip(effect));
 
 let tmp: string;
 let done: () => void;
@@ -49,6 +53,7 @@ afterEach(() => {
 describe('AgentCompanions', () => {
   let path: string;
   let applied: (ReadonlySet<string> | null)[];
+  let companions: ReturnType<typeof CompanionsCommand.make>;
 
   beforeEach(() => {
     path = `${tmp}/cluster.toml`;
@@ -59,12 +64,28 @@ describe('AgentCompanions', () => {
         '\n[[companions]]\nname = "seeded-bot"\nagent = "omar"\n',
     );
     applied = [];
-    spyOn(util, 'needRoot').mockImplementation(() => undefined);
-    spyOn(apply, 'apply').mockImplementation((_cfg, _path, _dry, _stack, _build, only) => {
-      applied.push(only ?? null);
-      return Promise.resolve({ changed_files: [], companion_templates: {}, conversions: [] });
-    });
-    spyOn(deploy, 'remove').mockResolvedValue(undefined);
+    const fake = utilWith({ needRoot: () => Effect.void });
+    const applying = {
+      apply: (
+        _cfg: unknown,
+        _path: unknown,
+        _dry: unknown,
+        _stack: unknown,
+        _build: unknown,
+        only?: ReadonlySet<string>,
+      ) =>
+        Effect.sync(() => {
+          applied.push(only ?? null);
+          return { changed_files: [], companion_templates: {}, conversions: [] };
+        }),
+    } as unknown as Apply;
+    companions = CompanionsCommand.make(
+      fake,
+      config.Config.make(fake),
+      applying,
+      { remove: () => Effect.void } as unknown as StacksDeploy,
+      CompanionsArchiveService.make(fake),
+    );
   });
 
   const names = (): string[] =>
@@ -74,7 +95,7 @@ describe('AgentCompanions', () => {
       .sort();
 
   test('create records it and deploys only that stack', async () => {
-    await companions.create(path, 'sara', 'helper', 'Helper');
+    await Effect.runPromise(companions.create(path, 'sara', 'helper', 'Helper'));
     const cfg = config.load(path);
     const helper = cfg.companions.find((c) => c.name === 'helper');
     expect([helper?.agent, helper?.display_name]).toEqual(['sara', 'Helper']);
@@ -84,24 +105,25 @@ describe('AgentCompanions', () => {
   });
 
   test('names, the cap and the policy', async () => {
-    expect(companions.create(path, 'sara', 'seeded-bot')).rejects.toThrow(/taken/);
-    expect(companions.create(path, 'sara', 'X')).rejects.toThrow(/2-30/);
-    await companions.create(path, 'sara', 'one');
-    await companions.create(path, 'sara', 'two');
-    expect(companions.create(path, 'sara', 'three')).rejects.toThrow(/limit is 2/);
-    await companions.create(path, 'omar', 'three-b');
-    expect(companions.create(path, 'omar', 'three-c')).rejects.toThrow(/limit is 2/);
+    const create = (agent: string, name: string) => Effect.runPromise(companions.create(path, agent, name));
+    expect((await failing(companions.create(path, 'sara', 'seeded-bot'))).message).toMatch(/taken/);
+    expect((await failing(companions.create(path, 'sara', 'X'))).message).toMatch(/2-30/);
+    await create('sara', 'one');
+    await create('sara', 'two');
+    expect((await failing(companions.create(path, 'sara', 'three'))).message).toMatch(/limit is 2/);
+    await create('omar', 'three-b');
+    expect((await failing(companions.create(path, 'omar', 'three-c'))).message).toMatch(/limit is 2/);
     const text = readFileSync(path, 'utf8').replace('max_per_agent = 2', 'max_per_agent = 0');
     writeFileSync(path, text);
-    await companions.create(path, 'sara', 'three');
+    await create('sara', 'three');
     writeFileSync(path, text.replace('max_per_agent = 0', 'max_per_agent = 0\nself_service = false'));
-    expect(companions.create(path, 'omar', 'four')).rejects.toBeInstanceOf(Needs);
+    expect(await failing(companions.create(path, 'omar', 'four'))).toBeInstanceOf(Needs);
   });
 
   test("only the companion's own agent removes it, and it stays removed", async () => {
-    expect(companions.remove(path, 'sara', 'seeded-bot')).rejects.toThrow(/has no companion/);
+    expect((await failing(companions.remove(path, 'sara', 'seeded-bot'))).message).toMatch(/has no companion/);
     mkdirSync(`${tmp}/companions/seeded-bot`, { recursive: true });
-    await companions.remove(path, 'omar', 'seeded-bot');
+    await Effect.runPromise(companions.remove(path, 'omar', 'seeded-bot'));
     expect(names()).toEqual([]);
     const archived = readdirSync(`${tmp}/companions/.removed`);
     expect(archived[0]).toStartWith('seeded-bot-');
@@ -212,19 +234,21 @@ describe('AgentNative', () => {
 
   test("a dry-run apply lists an ext4 disk's conversion once, after mounting it", async () => {
     noHost();
-    const img = `${tmp}/sara.img`;
-    writeFileSync(img, '');
-    const u: disks.Unit = { name: 'sara', image: img, mount: `${tmp}/mnt`, size: '1g', stacks: [] };
-    spyOn(disks, 'units').mockReturnValue([u]);
-    spyOn(disks, 'fsType').mockReturnValue('ext4');
+    appendFileSync(path, '\n[storage]\nmode = "per-person"\nperson_size = "1g"\n');
+    mkdirSync(`${tmp}/disks`);
+    writeFileSync(`${tmp}/disks/sara-example-com.img`, '');
+    // blkid finds ext4 on it; every other command is for a bare machine
+    spyOn(util, 'run').mockImplementation((cmd) => (cmd[0] === 'blkid' ? [0, 'ext4\n'] : [1, '']));
     const [code, out] = await runCli('--config', path, '--json', 'apply', '--dry-run');
     const data = JSON.parse(out) as Report;
     expect(data.error).toBe('');
     expect(code).toBe(0);
     const changes = data.changes.map((c) => c.change);
-    const converts = changes.flatMap((c, i) => (c.startsWith('convert the sara disk to btrfs') ? [i] : []));
+    const converts = changes.flatMap((c, i) => (c.startsWith('convert the sara-example-com disk to btrfs') ? [i] : []));
     expect(converts.length).toBe(1);
-    expect(changes.indexOf(`mount the sara disk at ${tmp}/mnt`)).toBeLessThan(converts[0] ?? -1);
+    expect(changes.indexOf(`mount the sara-example-com disk at ${tmp}/people/sara-example-com`)).toBeLessThan(
+      converts[0] ?? -1,
+    );
   });
 });
 
@@ -292,7 +316,7 @@ describe('Revive', () => {
 });
 
 describe('StatusOfCompanions', () => {
-  test('each companion shows its own state, and its error when readable', () => {
+  test('each companion shows its own state, and its error when readable', async () => {
     const cfg = resolve(
       `${BASE}\n[[companions]]\nname = "helper"\nagent = "sara"\n` +
         '\n[[companions]]\nname = "quiet"\nagent = "sara"\n\n[[companions]]\nname = "linked"\nagent = "sara"\n',
@@ -304,11 +328,13 @@ describe('StatusOfCompanions', () => {
     writeFileSync(`${own}/helper/status.json`, JSON.stringify({ state: 'failed', error: 'bad token', updated: 1 }));
     writeFileSync(`${tmp}/elsewhere.json`, JSON.stringify({ state: 'running' }));
     symlinkSync(`${tmp}/elsewhere.json`, `${own}/linked/status.json`); // an agent's link: never followed
-    spyOn(deploy, 'containers').mockReturnValue([]);
     spyOn(disks, 'usage').mockReturnValue(null);
-    spyOn(util, 'run').mockReturnValue([0, '']);
+    const { collect } = statusWith({
+      util: { run: fakeRun(() => undefined) },
+      deploy: { containers: () => Effect.succeed([]) },
+    });
     const absent = { state: 'absent', health: '', container: '' };
-    expect(status.collect(cfg).companions).toEqual([
+    expect((await Effect.runPromise(collect.collect(cfg))).companions).toEqual([
       { name: 'helper', agent: 'sara', ...absent, status: 'failed', error: 'bad token' },
       { name: 'quiet', agent: 'sara', ...absent },
       { name: 'linked', agent: 'sara', ...absent },

@@ -2,7 +2,20 @@
 import { Effect } from 'effect';
 import { Failed, Util, type RunOptions, type UtilApi } from '#agentctl/src/core/util.ts';
 
-export const utilWith = (overrides: Partial<UtilApi> = {}): UtilApi => ({ ...Util.make(), ...overrides });
+// The programs that reach the machine's services, containers and Windows side: a test never runs them for real.
+const HOST_PROGRAMS = new Set(['systemctl', 'systemd-run', 'journalctl', 'docker', 'wsl', 'wsl.exe', 'powershell.exe']);
+
+const real = Util.make();
+
+// The real `run`, except that a host program answers as on a bare machine (not running, no output) and is never run.
+const run: UtilApi['run'] = (cmd, opts = {}) => {
+  if (!HOST_PROGRAMS.has(cmd[0] ?? '')) return real.run(cmd, opts);
+  return (opts.check ?? true)
+    ? Effect.fail(new Failed(`${cmd.join(' ')} failed (1): not run in a test`))
+    : Effect.succeed<[number, string]>([1, '']);
+};
+
+export const utilWith = (overrides: Partial<UtilApi> = {}): UtilApi => ({ ...real, run, ...overrides });
 
 export type Answer = [number, string] | undefined;
 

@@ -10,15 +10,15 @@ const PRIVILEGES = join(
   'src',
   'features',
   'privileges',
-  'command.ts',
+  'index.ts',
 );
 
 test('a variable set (or removed) after start reaches the command it hands over to', () => {
   const script = `
-    import { exec } from ${JSON.stringify(PRIVILEGES)};
+    import { privileges } from ${JSON.stringify(PRIVILEGES)};
     process.env['EXEC_ENV_SET'] = 'later';
     delete process.env['EXEC_ENV_GONE'];
-    exec(['sh', '-c', 'echo set=$EXEC_ENV_SET gone=[$EXEC_ENV_GONE]']);
+    privileges.exec(['sh', '-c', 'echo set=$EXEC_ENV_SET gone=[$EXEC_ENV_GONE]']);
   `;
   const p = Bun.spawnSync([process.execPath, '-e', script], {
     env: { ...process.env, EXEC_ENV_GONE: 'before' },
