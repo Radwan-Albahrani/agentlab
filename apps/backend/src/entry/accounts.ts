@@ -20,6 +20,7 @@ import type { ConnectionOptions, Queue, Worker } from 'bullmq';
 import { Cause, Effect, Layer } from 'effect';
 import Fastify, { type FastifyRequest } from 'fastify';
 import { AgentCtx, type Ctx } from '@/core/agent-ctx.ts';
+import { AgentBots } from '@/core/bots.ts';
 import { agentEnv, pathsOf } from '@/core/utils/agent-env.ts';
 import { Database, MIGRATIONS, openDatabase, type Db } from '@/core/database.ts';
 import { Http } from '@/core/http.ts';
@@ -139,6 +140,7 @@ const processLayer = (ctx: Ctx, db: Db, queues: Queues) =>
     Layer.provideMerge(
       Layer.mergeAll(
         AgentCtx.layer(ctx),
+        AgentBots.layer({ has: () => records.hasBot(ctx) }),
         Database.layer(db),
         Runner.layer(Effect.runPromise),
         Shutdown.layer,

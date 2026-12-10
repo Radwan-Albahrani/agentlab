@@ -2,11 +2,11 @@
 // the watch queue and workspace (utils/engine.ts WatchDeps). Tests give theirs.
 import { Context, Effect, Layer } from 'effect';
 import { AgentCtx } from '@/core/agent-ctx.ts';
+import { AgentBots } from '@/core/bots.ts';
 import { Pause } from '@/core/pause.ts';
 import { WatchQueue, LookQueue } from '@/core/queue.ts';
 import { Shutdown } from '@/core/stopping.ts';
 import { realChats } from '@/features/chats/index.ts';
-import { records as companions } from '@/features/companions/index.ts';
 import { GithubGhClient } from '@/features/github/index.ts';
 import { WorkspaceService } from '@/features/workspace/index.ts';
 import { WatchesChatsClient } from './chats.client.ts';
@@ -22,6 +22,7 @@ export class WatchesHostService extends Context.Service<WatchesHostService, Watc
   {
     make: Effect.gen(function* make() {
       const ctx = yield* AgentCtx;
+      const bots = yield* AgentBots;
       const repository = yield* WatchesRepository;
       const folders = yield* WatchesFolderService;
       const mcp = yield* WatchesMcpClient;
@@ -42,7 +43,7 @@ export class WatchesHostService extends Context.Service<WatchesHostService, Watc
         gh: gh.promise,
         jobs: bullJobs({ [WATCH]: watchQueue, [LOOK]: lookQueue }),
         workspace: workspace.plain,
-        hasBot: () => companions.hasBot(ctx),
+        hasBot: bots.has,
         pausedUntil: pause.promise,
         pollMs: 5000,
         stopped: stopping.signal,
