@@ -3,11 +3,12 @@
 import { existsSync } from 'node:fs';
 import { basename } from 'node:path';
 import type { Use } from '@agentlab/core/host';
+import { emailKey } from '@agentlab/core/person-rules';
 import { wide } from '@agentlab/platform/log/wide';
 import { Context, Effect, Layer } from 'effect';
 import { agentsOf, HostContext } from '@/entry/host/context.ts';
 import { failing, type CheckFailed } from '@/core/errors.ts';
-import { now } from '@/core/watch-folder.ts';
+import { now } from '@/core/utils/clock.ts';
 import { BUDGET_EVERY_S, SCAN_DEPTH, SCAN_EVERY_S, SCAN_MIN_BYTES } from '@/entry/host/settings.ts';
 import { StorageDisksService } from './disks.service.ts';
 import { StorageStoredService } from './stored.service.ts';
@@ -59,7 +60,7 @@ export class StorageApplierService extends Context.Service<StorageApplierService
         for (const a of agents)
           usage[a.id] = a.storage_unit ? (units[a.storage_unit] ?? null) : yield* disks.hostUsage(a.path);
         const people: Record<string, Use | null> = {};
-        if (perPerson) for (const a of agents) if (a.owner) people[a.owner.toLowerCase()] = usage[a.id] ?? null;
+        if (perPerson) for (const a of agents) if (a.owner) people[emailKey(a.owner)] = usage[a.id] ?? null;
         const pool =
           perPerson || !Object.keys(units).length
             ? yield* disks.hostUsage(host.paths.data)

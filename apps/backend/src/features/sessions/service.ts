@@ -2,6 +2,7 @@
 // pass 2 (`page`) serves the gate's own pages from the headers pass 1 set. Anything it doesn't recognise is a 403.
 import { Context, Effect, Layer } from 'effect';
 import { set } from 'evlog/effect';
+import { emailKey } from '@agentlab/core/person-rules';
 import { wide } from '@agentlab/platform/log/wide';
 import { PairingClient } from '@/features/pairing/index.ts';
 import { SessionsConfigService } from './config.service.ts';
@@ -43,7 +44,7 @@ export class SessionsService extends Context.Service<
       );
 
     const headerEmail = (value: string | undefined, name: string): Effect.Effect<string, TokenError> => {
-      const email = (value ?? '').trim().toLowerCase();
+      const email = emailKey(value ?? '');
       return email.includes('@') ? Effect.succeed(email) : Effect.fail(new TokenError({ why: `no ${name}` }));
     };
 
@@ -63,7 +64,7 @@ export class SessionsService extends Context.Service<
             const token = (h['cf-access-jwt-assertion'] ?? '').trim() || cookie(h.cookie, 'CF_Authorization');
             const email = yield* tokens.emailOf(token, cfg.team, cfg.audience);
             const said = h['cf-access-authenticated-user-email'];
-            if (said !== undefined && onDomain && said.trim().toLowerCase() !== email) {
+            if (said !== undefined && onDomain && emailKey(said) !== email) {
               return yield* new TokenError({ why: 'email header does not match the token' });
             }
             return email;
@@ -239,7 +240,7 @@ export class SessionsService extends Context.Service<
     const page = (h: Headers, url: string): Effect.Effect<Answer> =>
       Effect.gen(function* serving() {
         const host = h.host;
-        const email = (h['x-agentlab-user'] ?? '').trim().toLowerCase();
+        const email = emailKey(h['x-agentlab-user'] ?? '');
         if (!email) return yield* deny(h, host, '-', 'page request without pass 1 headers');
         const cfg = config.current();
         if (!cfg) return yield* deny(h, host, email, 'no cluster.json yet');

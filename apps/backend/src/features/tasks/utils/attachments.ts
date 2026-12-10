@@ -4,6 +4,7 @@
 // Incoming: fetched() downloads the files on a message in a colleague's thread: ready, or held when the app wouldn't
 // give them; the case's copy of the message then carries them to the owner: sent or failed.
 import { basename } from 'node:path';
+import { plural } from '@agentlab/core/text-rules';
 import { pyStr as str } from '@agentlab/platform/utils/json';
 import { chat } from '@/features/channels/index.ts';
 import { gate, log } from './host.ts';
@@ -89,5 +90,5 @@ export function summary(it: Item): string {
 // '2 files: a.xlsx, b.zip'.
 export function described(paths: readonly string[]): string {
   const names = paths.map((p) => basename(p));
-  return `${names.length} file${names.length !== 1 ? 's' : ''}: ${names.join(', ')}`;
+  return `${plural(names.length, 'file')}:${names.join(', ')}`;
 }

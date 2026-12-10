@@ -1,6 +1,7 @@
 // What a companion publishes (its folder in <data>/companions: heartbeat, companion.db, settings) and what the hub
 // writes for it (settings.json, config.db), as one view per companion.
 import { adapter } from '@agentlab/core/chat-apps';
+import { errorText } from '@agentlab/core/text-rules';
 import { isPersonJid } from '@agentlab/platform/chat/whatsapp/transport';
 import { companions, displayName, type ClusterJson } from '@agentlab/platform/cluster';
 import {
@@ -217,7 +218,7 @@ export class CompanionsHubService extends Context.Service<CompanionsHubService, 
           // the settings rule refuses a value that is not one of the field's with its reason
           current[key] = yield* Effect.try({
             try: () => checked(field, value, APPS[app(cluster(), name)] ?? 'Slack'),
-            catch: (error) => CompanionRefused.of(error instanceof Error ? error.message : String(error)),
+            catch: (error) => CompanionRefused.of(errorText(error)),
           });
           writeFileAtomic(path, dumps(current));
           return field;

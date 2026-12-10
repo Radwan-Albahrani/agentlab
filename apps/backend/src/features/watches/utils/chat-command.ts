@@ -4,6 +4,7 @@
 // companion only starts them and carries their notices.
 import { CallError, type Client } from '@agentlab/core';
 import { buttonOf, partsOf } from '@agentlab/platform/auth/approval';
+import { prRef } from '@agentlab/core/pull-rules';
 import { watchBridge, type Notice, type NoticeButton } from '@agentlab/core/watch';
 import type { Action as ChatAction, Button } from '@agentlab/platform/chat';
 import { chat } from '@/features/channels/index.ts';
@@ -33,13 +34,12 @@ export interface Command {
 }
 
 const WATCH = /^watch\s+(\S+)(?:\s+(?:for\s+)?(\d{1,2}(?:\.\d)?)\s*(?:h|hrs?|hours?))?[.!]?$/i;
-const PR = /^(?:<?https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+[^\s>]*>?|[\w.-]+\/[\w.-]+#\d+)$/;
 
 // `watch <PR link or owner/repo#N> [4h]` in the owner's words, else null (anything else is asked of the companion).
 export function parse(words: string): Command | null {
   const m = WATCH.exec(words.trim());
   const pr = m?.[1]?.replace(/^<|>$/g, '').split('|')[0] ?? '';
-  if (!m || !PR.test(pr)) return null;
+  if (!m || !prRef(pr)) return null;
   return { pr, hours: m[2] ? Number(m[2]) : undefined };
 }
 

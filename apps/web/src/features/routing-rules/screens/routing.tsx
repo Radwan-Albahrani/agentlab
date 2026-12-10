@@ -44,12 +44,12 @@ import {
   TextField,
 } from '@agentlab/ui';
 import { useAct } from '@/shared/hooks/act';
+import { capitalize } from '@/shared/utils/format';
 
 // Where its notices to you go, the rules that decide for some work, and an example to try them on. Answers always
 // stay in the conversation they were asked in.
 
 const labelOf = (options: Choice[], value: string) => options.find((o) => o.value === value)?.label ?? value;
-const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** Its name, or its place ("Rule 2"). */
 const nameOf = (rule: Pick<Rule, 'note'>, n: number) => rule.note || `Rule ${n + 1}`;
@@ -116,7 +116,7 @@ function Notices({ d, r }: { d: Companion; r: Routing }) {
             <ChipMenu
               label={`Where ${NOTICE_KINDS[kind].label.toLowerCase()} go`}
               value={r.notices[kind]}
-              options={destChoices(r).map((c) => ({ value: c.value, label: cap(c.label) }))}
+              options={destChoices(r).map((c) => ({ value: c.value, label: capitalize(c.label) }))}
               onChange={(dest) => void act(`/api/companions/${d.name}/notice`, { kind, dest }, { quiet: true })}
             />
           }
@@ -322,7 +322,7 @@ function RuleSheet({
     <ChipMenu
       label={label}
       value={value}
-      options={options.map((o) => ({ value: o.value, label: cap(o.label) }))}
+      options={options.map((o) => ({ value: o.value, label: capitalize(o.label) }))}
       onChange={set}
     />
   );
@@ -391,7 +391,7 @@ function RuleSheet({
         {WORK.map((w) => (
           <Row
             key={w.value}
-            title={cap(w.label)}
+            title={capitalize(w.label)}
             detail={w.about}
             trailing={work.includes(w.value) ? <Icon name="check" /> : undefined}
             render={press(() => {
@@ -529,7 +529,7 @@ function TryIt({ d, r }: { d: Companion; r: Routing }) {
             <ChipMenu
               label="What kind of work"
               value={work}
-              options={WORK.map((w) => ({ value: w.value, label: cap(w.label) }))}
+              options={WORK.map((w) => ({ value: w.value, label: capitalize(w.label) }))}
               onChange={setWork}
             />
           }
@@ -540,7 +540,7 @@ function TryIt({ d, r }: { d: Companion; r: Routing }) {
             <ChipMenu
               label="Who asked"
               value={by}
-              options={ASKERS.map((w) => ({ value: w.value, label: cap(w.label) }))}
+              options={ASKERS.map((w) => ({ value: w.value, label: capitalize(w.label) }))}
               onChange={setBy}
             />
           }
@@ -585,7 +585,7 @@ function TryIt({ d, r }: { d: Companion; r: Routing }) {
               key={kind}
               title={NOTICE_KINDS[kind].label}
               detail={w && tried.data ? reason(w, tried.data.first.notify, r.rules, kind) : undefined}
-              value={w ? cap(whereText(w)) : '…'}
+              value={w ? capitalize(whereText(w)) : '…'}
               wrap
             />
           );

@@ -1,6 +1,6 @@
 import type { HubJob } from '@agentlab/core/hub-system';
 import type { JobAction, JobView } from '@agentlab/core/jobs';
-import { ago, clock, plural, timeOfDay } from './format';
+import { ago, capitalize, clock, plural, timeOfDay } from './format';
 
 /** A time to come (ms): the clock within the next 20 hours, else with its weekday. */
 export const when = (ms: number, now = Date.now()) =>
@@ -84,7 +84,7 @@ export function stateWords(j: JobView, now = Date.now()): string {
     case 'waiting':
       return 'Waiting its turn';
     case 'paused':
-      return j.why ? capital(j.why) : 'Paused';
+      return j.why ? capitalize(j.why) : 'Paused';
     case 'delayed':
       if (j.why) return `Waiting for ${j.why}${j.nextTryAt ? ` · until ${at(j.nextTryAt)}` : ''}`;
       return 'Set to start later';
@@ -98,8 +98,6 @@ export function stateWords(j: JobView, now = Date.now()): string {
       return 'Done';
   }
 }
-
-const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** A job that ran out of tries, from its title: "Couldn’t start admin’s work". */
 export function couldNot(j: Pick<JobView, 'title'>): string {

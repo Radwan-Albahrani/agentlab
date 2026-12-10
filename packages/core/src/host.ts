@@ -8,9 +8,10 @@ import { Budget } from './storage.ts';
 import { z } from 'zod';
 import { ChannelId, Triggers } from './channels.ts';
 import { call, Done } from './rpc.ts';
+import { SIZE_PATTERN } from './size-rules.ts';
 
 // Values that end up on agentctl's command line: each fully matched, so none can be read as an option.
-export const RESERVE = /^(\d{1,2}%|\d+(\.\d+)?[kmgt]?b?)$/i;
+export const RESERVE = new RegExp(`^(\\d{1,2}%|${SIZE_PATTERN})$`, 'i');
 export const CPUS = /^\d{1,3}(\.\d{1,2})?$/;
 export const DISK = /^[a-z0-9][a-z0-9-]{0,99}$/; // a storage disk: 'pool' or an owner's slug
 export const STACK = /^agentlab-[a-z0-9-]+$/;
@@ -22,7 +23,7 @@ const lower = (re: RegExp, why: string) =>
     .trim()
     .transform((s) => s.toLowerCase())
     .refine((s) => re.test(s), why);
-const Memory = lower(/^(default|auto|\d+(\.\d+)?[kmgt]?b?)$/, 'memory is a size such as 8g, default or auto');
+const Memory = lower(new RegExp(`^(default|auto|${SIZE_PATTERN})$`), 'memory is a size such as 8g, default or auto');
 const Cpus = z
   .union([z.string(), z.number()])
   .transform((v) => String(v).trim().toLowerCase())
@@ -55,7 +56,10 @@ export const Manage = z.discriminatedUnion('op', [
   z
     .object({
       op: z.literal('storage.set'),
-      personSize: lower(/^(auto|\d+(\.\d+)?[kmgt]?b?)$/, 'the disk size is auto or a size such as 80g').optional(),
+      personSize: lower(
+        new RegExp(`^(auto|${SIZE_PATTERN})$`),
+        'the disk size is auto or a size such as 80g',
+      ).optional(),
       hostReserve: lower(RESERVE, 'the host reserve is a share such as 15% or a size such as 64g').optional(),
     })
     .refine((m) => m.personSize !== undefined || m.hostReserve !== undefined, 'nothing to change'),

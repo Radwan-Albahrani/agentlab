@@ -1,5 +1,6 @@
 // Each person's snoozed Needs-you rows: out of their inbox until then, still waiting (the counts keep them). Only
 // snoozing: nothing here answers a decision.
+import { emailKey } from '@agentlab/core/person-rules';
 import { Context, Effect, Layer } from 'effect';
 import { HubBase } from '@/core/base.ts';
 import { WhichRow } from './errors.ts';
@@ -21,11 +22,11 @@ export class InboxService extends Context.Service<
     const { now } = yield* HubBase;
     const repo = yield* InboxRepository;
     return {
-      snoozed: (email) => repo.snoozed(email.toLowerCase(), now()),
+      snoozed: (email) => repo.snoozed(emailKey(email), now()),
       snooze: (email, key, untilMs) =>
         Effect.gen(function* snooze() {
           if (!key || key.length > 300) return yield* new WhichRow({ message: 'Which row?' });
-          const who = email.toLowerCase();
+          const who = emailKey(email);
           const at = Math.min(untilMs, now() + MAX_DAYS * DAY_MS);
           if (at > now()) yield* repo.put(who, key, at);
           else yield* repo.remove(who, key);

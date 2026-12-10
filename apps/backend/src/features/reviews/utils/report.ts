@@ -126,7 +126,11 @@ export function clean(raw: unknown): Finding[] {
   return out.sort((a, b) => Number(a.severity !== 'blocking') - Number(b.severity !== 'blocking'));
 }
 
-export function permalink(repo: string, head: string, f: Finding): string {
+export function permalink(
+  repo: string,
+  head: string,
+  f: { path: string; line: number | null; start_line?: number | null },
+): string {
   const lines = f.start_line ? `#L${f.start_line}-L${f.line}` : f.line ? `#L${f.line}` : '';
   return `https://github.com/${repo}/blob/${head}/${f.path}${lines}`;
 }

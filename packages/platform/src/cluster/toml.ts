@@ -5,6 +5,7 @@ import { isRecord } from '@agentlab/core/json';
 import { LABEL } from '@agentlab/core/name-rules';
 import { COMPANION_NAME, EMAIL, ID, RESERVED } from '@agentlab/core/names';
 import { person } from '@agentlab/core/person-rules';
+import { sizeOf } from '@agentlab/core/size-rules';
 import { ClusterChannel, type Agent, type ClusterJson, type Companion } from './schema.ts';
 
 type Table = Record<string, unknown>;
@@ -293,14 +294,11 @@ const SECTIONS = new Set([
   'volumes',
 ]);
 
-const SIZE = /^(\d+(?:\.\d+)?)([kmgt]?)b?$/i;
-const UNITS: Record<string, number> = { '': 1, k: 2 ** 10, m: 2 ** 20, g: 2 ** 30, t: 2 ** 40 };
-
 // '12g', '60G', '512m' -> bytes; throws on anything else
 export function sizeBytes(text: unknown): number {
-  const m = SIZE.exec(String(text).trim());
-  if (!m) throw new Error(`not a size: ${repr(text)} (use e.g. 12g or 60G)`);
-  return Math.floor(Number(m[1]) * (UNITS[(m[2] ?? '').toLowerCase()] ?? 1));
+  const bytes = sizeOf(text);
+  if (bytes === undefined) throw new Error(`not a size: ${repr(text)} (use e.g. 12g or 60G)`);
+  return bytes;
 }
 
 export function gb(text: unknown): number {

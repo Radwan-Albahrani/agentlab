@@ -1,5 +1,6 @@
 // What several screens read the same way: the viewer's agents and companions, their states, chat links, disks.
 import type { Usage } from '@agentlab/core/host';
+import { emailKey } from '@agentlab/core/person-rules';
 import type { WatchView } from '@agentlab/core/watch';
 import { companions, isHostAgent } from '@agentlab/platform/cluster';
 import { mine, mineCompanion, shown, shownCompanion, shownProfiles, type Ctx } from '@/features/display/index.ts';
@@ -88,10 +89,7 @@ export function converts(v: View, usage: Usage | null, agent?: string): Record<s
   for (const [disk, c] of list) {
     if (agent !== undefined && !c.agents.includes(agent)) continue;
     const viewer = v.ctx.viewer;
-    if (
-      agent === undefined &&
-      !(viewer.admin || c.owners.some((o) => viewer.admin || o.toLowerCase() === viewer.email))
-    )
+    if (agent === undefined && !(viewer.admin || c.owners.some((o) => viewer.admin || emailKey(o) === viewer.email)))
       continue;
     const row: Record<string, unknown> = { disk };
     for (const k of CONVERT_FIELDS) if (Object.hasOwn(c, k)) row[k] = (c as Record<string, unknown>)[k];

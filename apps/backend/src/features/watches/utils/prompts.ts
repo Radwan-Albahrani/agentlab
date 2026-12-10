@@ -3,6 +3,7 @@
 // check's schema answer) that code acts on. Notices to chat apps carry a claim's words or a check's title made plain,
 // and checked links only, never what a log said (that stays on the hub and in the watch's T3 chats).
 import type { ClaimState, FixState, Verdict } from '@agentlab/core/watch';
+import { clip, plural } from '@agentlab/core/text-rules';
 import { shortSha } from '@agentlab/platform/utils/text';
 import type { ClaimRow, HitRow, WatchRow } from './store.ts';
 import type { Ask, Claim, ReadTools, RepoConfig } from './spec.ts';
@@ -345,7 +346,7 @@ export function chatText(s: string, max = 80): string {
 // A call's arguments for a chat app: one line of code, without what could mention, link or close the code span.
 export function chatCode(args: unknown, max = 160): string {
   const one = (args === undefined ? '' : JSON.stringify(args)).replace(/[`<>@\p{Cc}]/gu, ' ');
-  return `\`${one.length > max ? `${one.slice(0, max - 1)}…` : one}\``;
+  return `\`${clip(one, max)}\``;
 }
 
 const hitWords = (h: ChatHit) => (h.claim ? `"${chatText(h.claim)}" isn’t working` : 'something new broke');
@@ -403,9 +404,7 @@ export const say = {
     `Watching ${pr(w)} to production, then ${hours} h of checks that it does what it says. Reading it now. ${w.url}`,
   again: (w: WatchRow) => `Already watching ${pr(w)}. ${w.url}`,
   armed: (w: WatchRow, usable: number, dropped: number, hub: string) =>
-    dropped
-      ? `${pr(w)}: ${usable} claim${usable === 1 ? '' : 's'} to check, ${dropped} a check can’t follow.${onHub(hub)}`
-      : '',
+    dropped ? `${pr(w)}: ${plural(usable, 'claim')} to check, ${dropped} a check can’t follow.${onHub(hub)}` : '',
   confirm: (w: WatchRow, hub: string) => `${confirmWords(w, w.plan.reads, w.asks, w.plan.tools ?? {})}${onHub(hub)}`,
   released: (w: WatchRow) =>
     `${pr(w)} is in production. Checking it does what it said, and that nothing new breaks, until ${clock(w.context.endsAt)}.`,
@@ -481,7 +480,7 @@ export function summaryText(o: Summary): string {
 export function chatSummary(o: Summary, hub: string): string {
   const claims = o.claims.map((c) => `"${chatText(c.text)}": ${CLAIM_WORDS[c.state]}`);
   const broke = o.broke.length
-    ? `${o.broke.length} new issue${o.broke.length === 1 ? '' : 's'} (${o.broke.map((b) => b.outcome).join('; ')})`
+    ? `${plural(o.broke.length, 'new issue')} (${o.broke.map((b) => b.outcome).join('; ')})`
     : quiet(o);
   const more = o.claims.some((c) => c.detail) || o.broke.length ? onHub(hub) : '';
   return `#${o.number}: ${VERDICT_WORDS[o.verdict]}. ${[...claims, broke].join('; ')}.${more}`;

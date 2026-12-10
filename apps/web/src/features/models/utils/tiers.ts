@@ -1,4 +1,5 @@
 import type { Chosen, ModelSettings, Resolved, Tier, Use } from '@agentlab/core/models';
+import { capitalize } from '@/shared/utils/format';
 
 export const TIER_WORDS: Record<Tier, { title: string; detail: string }> = {
   quick: { title: 'Quick', detail: 'Sorting, classifying, short checks' },
@@ -13,8 +14,6 @@ export const USE_WORDS: Record<Use, { title: string; detail: string }> = {
   docket: { title: 'Docket runs', detail: 'Issues the agent works on' },
   reviews: { title: 'Reviews', detail: 'Pull request reviews' },
 };
-
-const capitalize = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 
 /** The level a tier runs at: the pinned one, else the model's own default; '' for a model without efforts. */
 const levelOf = (c: Chosen) => (c.effort ? (c.level ?? c.effort.default) : '');

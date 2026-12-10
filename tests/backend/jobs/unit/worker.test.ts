@@ -21,7 +21,7 @@ import {
 } from '#backend/src/features/deploys/utils/units.ts';
 import { failure, handlers } from '#backend/src/features/jobs/utils/worker.ts';
 import { run } from '#backend/src/core/run.ts';
-import { now } from '#backend/src/core/watch-folder.ts';
+import { now } from '#backend/src/core/utils/clock.ts';
 import { fakeHost, fakeJob, rejection, type Fake } from '#tests/backend/support/host/helpers.ts';
 
 const argv = (raw: unknown): string[] => command(Manage.parse(raw))[0];

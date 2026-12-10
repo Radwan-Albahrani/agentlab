@@ -15,6 +15,7 @@ import {
   type Ref,
 } from 'react';
 import type { Board as DocketBoard } from '@agentlab/core/docket';
+import { errorText } from '@agentlab/core/text-rules';
 import {
   insertMention,
   matchMentions,
@@ -280,7 +281,7 @@ export function Editor({
         },
         (e: unknown) => {
           change(endUpload(latest.current, mark, ''));
-          sent(id, { error: e instanceof Error ? e.message : String(e) });
+          sent(id, { error: errorText(e) });
         },
       );
     }

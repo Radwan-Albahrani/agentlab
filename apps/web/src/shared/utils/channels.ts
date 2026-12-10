@@ -4,6 +4,7 @@ import {
   type ChannelState as ChannelLife,
 } from '@agentlab/core/channel-rules';
 import type { Companion } from '@agentlab/core/hub-companions';
+import { plural } from '@agentlab/core/text-rules';
 import type { Tone } from '@agentlab/core/hub-parts';
 import type { ChannelApp, ChannelAttach, ChannelsPage, MyChannel } from '@agentlab/core/hub-system';
 
@@ -66,7 +67,7 @@ export const accountOf = (app: Pick<ChannelApp, 'account'> | undefined): Channel
 /** A list row's line after the state: tokens still to set, else what the service says, else who listens there. */
 export function channelDetail(c: Pick<MyChannel, 'secrets' | 'state' | 'detail' | 'reason' | 'attach'>): string {
   const missing = missingSecrets(c);
-  if (missing) return `${String(missing)} token${missing === 1 ? '' : 's'} to set`;
+  if (missing) return `${plural(missing, 'token')} to set`;
   if (c.state !== 'live' && lifeLine(c)) return lifeLine(c);
   return c.attach.length ? c.attach.map((a) => a.display).join(', ') : 'No companion';
 }

@@ -1,11 +1,10 @@
 // The admin's Manage screens' jobs: each one agentctl command, its arguments only ever values the contract checked.
 import type { Manage } from '@agentlab/core/host';
+import { capitalize } from '@agentlab/core/text-rules';
 
 function limits(m: { memory?: string | undefined; cpus?: string | undefined }): string[] {
   return [...(m.memory ? ['--memory', m.memory] : []), ...(m.cpus ? ['--cpus', m.cpus] : [])];
 }
-
-const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
 // [agentctl arguments, title] for a job.
 export function command(m: Manage): [argv: string[], title: string] {
@@ -46,7 +45,7 @@ export function command(m: Manage): [argv: string[], title: string] {
     case 'channel.add':
       return [
         ['channel', 'add', m.id, '--app', m.app, '--owner', m.owner, '--label', m.label],
-        `Add the ${capital(m.app)} channel ${m.label}`,
+        `Add the ${capitalize(m.app)} channel ${m.label}`,
       ];
     case 'channel.remove':
       return [['channel', 'remove', m.id], `Remove the channel ${m.id}`];

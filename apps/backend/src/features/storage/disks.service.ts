@@ -4,6 +4,7 @@ import { existsSync, readFileSync, readdirSync, statSync, statfsSync } from 'nod
 import { basename, join, resolve } from 'node:path';
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import type { Usage, Use } from '@agentlab/core/host';
+import { emailKey } from '@agentlab/core/person-rules';
 import { Context, Effect, Layer } from 'effect';
 import { unitActive } from '@/core/run.ts';
 import type { Host } from '@/entry/host/context.ts';
@@ -132,7 +133,7 @@ export class StorageDisksService extends Context.Service<StorageDisksService, Di
               ...record,
               state: record['state'],
               agents: on.map((a) => a.id),
-              owners: [...new Set(on.filter((a) => a.owner).map((a) => a.owner.toLowerCase()))].sort(),
+              owners: [...new Set(on.filter((a) => a.owner).map((a) => emailKey(a.owner)))].sort(),
               running,
             };
           }

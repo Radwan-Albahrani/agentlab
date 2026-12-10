@@ -3,6 +3,7 @@
 // Errands themselves are Slack-only (chat.actsAsOwner: the owner's user token finds them; start, closeHead and
 // sendToRequester use the Slack transport, slack-ref.ts). The owner's cards here (approvals, replies, credentials)
 // serve every task with a colleague, on any chat app, through chat.
+import { plural } from '@agentlab/core/text-rules';
 import * as cases from './cases.ts';
 import { chat, slack } from '@/features/channels/index.ts';
 import { COMP, config, dryRun, log, ownerIn } from '@/core/companion-config.ts';
@@ -240,7 +241,7 @@ export async function askApproval(task: Task, it: Item, box: string | null = nul
         ch,
         tts,
         ok,
-        `:mag: Preview: ${ok.length} file${ok.length !== 1 ? 's' : ''} that will go out if you approve` +
+        `:mag: Preview: ${plural(ok.length, 'file')} that will go out if you approve` +
           (refused.length ? ` (${refused.length} would be held back: ${refused.join(', ')})` : ''),
       );
     }
@@ -416,11 +417,11 @@ export async function sendToRequester(task: Task, it: Item): Promise<void> {
   });
   ledger.move(task, it, 'sent');
   log.info('sent to requester', req, files.length, 'files');
-  COMP.event(
-    'sent',
-    `Message to ${who}` + (files.length ? ` with ${files.length} file${files.length !== 1 ? 's' : ''}` : ''),
-    { task: keyOf(task), to: who, detail: text },
-  );
+  COMP.event('sent', `Message to ${who}` + (files.length ? ` with ${plural(files.length, 'file')}` : ''), {
+    task: keyOf(task),
+    to: who,
+    detail: text,
+  });
   await closeHead(task, `:white_check_mark: Done · sent to ${who} at ${say()}`, 'white_check_mark');
 }
 

@@ -5,7 +5,7 @@
 import { CallError, type Client } from '@agentlab/core';
 import { watchOver, type ActInput, type watchOwner, type Verdict, type WatchView } from '@agentlab/core/watch';
 import { prRef } from '@agentlab/core/pull-rules';
-import { minutesAgo } from '@agentlab/core/text-rules';
+import { errorText, minutesAgo } from '@agentlab/core/text-rules';
 
 export type WatchCalls = Pick<Client<typeof watchOwner>, 'list' | 'start' | 'act'>;
 
@@ -66,7 +66,7 @@ export const BY = 'the owner in T3';
 export function failure(error: unknown): string {
   if (error instanceof CallError && error.status === 0)
     return `the Accounts app does not answer (${error.message}); its log is ~/logs/accounts.log`;
-  return error instanceof Error ? error.message : String(error);
+  return errorText(error);
 }
 
 // What `watch <args>` prints; throws with what went wrong.

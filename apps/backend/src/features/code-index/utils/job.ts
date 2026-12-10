@@ -23,6 +23,7 @@ import { readJsonLoose } from '@agentlab/platform/files';
 import { fileText, folderNames, pathExists, removeTree, writeText } from '@/core/files.ts';
 import { codeIndex, codeIndexNightly } from './defs.ts';
 import { errorText, plural } from '@agentlab/platform/utils/text';
+import { capitalize } from '@agentlab/core/text-rules';
 import { short } from '@/core/utils/text.ts';
 
 export const DEBOUNCE_S = 600; // a repository is updated at most this often after chat turns
@@ -356,7 +357,7 @@ export async function status(ctx: Ctx, queue: Queue | undefined): Promise<Status
   if (!on(ctx))
     return { on: false, detail: 'Chats find their way around repositories by reading files.', notIndexed: [] };
   const why = await paused(ctx);
-  if (why) return { on: true, detail: 'Indexing is paused', paused: `${capital(why)}. ${FIX}`, notIndexed: [] };
+  if (why) return { on: true, detail: 'Indexing is paused', paused: `${capitalize(why)}. ${FIX}`, notIndexed: [] };
   const all = current(ctx).toSorted(([a], [b]) => nameOf(a).localeCompare(nameOf(b)));
   const notIndexed = all.flatMap(([repo, s]) => (s.ok ? [] : [{ name: nameOf(repo), why: whyNot(s) }]));
   const [job] = queue ? await queue.getActive(0, 0) : [];
@@ -413,10 +414,6 @@ export function pausedLine(why: string): string {
   if (why.startsWith('the code index (') && why.endsWith(' does not start'))
     return 'the code index does not start; agentctl update reinstalls it';
   return `${why.replace(/ at \/\S+/g, '').slice(0, 80)}; agentctl doctor says how to fix it`;
-}
-
-function capital(text: string): string {
-  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 function nameOf(repo: string): string {

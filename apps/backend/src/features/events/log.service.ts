@@ -7,7 +7,7 @@ import { Event } from '@agentlab/core/host';
 import { Context, Effect, Layer } from 'effect';
 import { join } from 'node:path';
 import { EVENTS_KEPT } from '@/entry/host/settings.ts';
-import { now } from '@/core/watch-folder.ts';
+import { now } from '@/core/utils/clock.ts';
 
 export interface NewEvent {
   kind: string;

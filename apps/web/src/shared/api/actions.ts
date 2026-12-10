@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { DECISION, DECLINE_WAIT, HOLD, type DecisionState } from '@/shared/utils/decision';
 import { api, post } from './client';
 import type { Companion, Decision } from '@agentlab/core/hub-companions';
+import { errorText } from '@agentlab/core/text-rules';
 import type { Overview } from '@agentlab/core/hub';
 
 // What the hub's pages change, optimistically: the page shows the change at once and the hub is told after.
@@ -64,7 +65,7 @@ export function useDecisions(
   );
   const fail = useCallback(
     (id: string, e: unknown) => {
-      const why = e instanceof Error ? e.message : String(e);
+      const why = errorText(e);
       setErrors((x) => ({ ...x, [id]: why }));
       move(id, 'failed');
       onFailed(why);

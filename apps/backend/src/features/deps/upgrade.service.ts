@@ -9,6 +9,7 @@
 // lines) is tried again once the release moves on or a newer version appears. The run is a machine saved in run.json;
 // a job started while another process moves the run joins it instead of starting another.
 import { createHash } from 'node:crypto';
+import { plural } from '@agentlab/core/text-rules';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { flakeWords } from '@agentlab/core/host';
@@ -331,7 +332,7 @@ export class DepsUpgradeService extends Context.Service<DepsUpgradeService, Deps
             if (typed.code !== 0) {
               const found = problems(typed.out);
               const said = found.length
-                ? `${found.length} code change${found.length === 1 ? '' : 's'} needed:\n${found.slice(0, 20).join('\n')}\n\n`
+                ? `${plural(found.length, 'code change')} needed:\n${found.slice(0, 20).join('\n')}\n\n`
                 : '';
               return { ok: false, check: 'typecheck', log: `${said}${why(typed)}` };
             }

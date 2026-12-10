@@ -737,9 +737,7 @@ function StatusesEditor({ d, act }: { d: DocketBoard; act: DocketAct }) {
   const remove = async (r: StatusRow) => {
     const to = movesTo(rows, r.key)?.name ?? 'another status';
     const n = r.id ? count(r.id) : 0;
-    const where = n
-      ? `Its ${n} issue${n === 1 ? '' : 's'} move to ${to} when you save.`
-      : `Issues in it would move to ${to}.`;
+    const where = n ? `Its ${plural(n, 'issue')} move to ${to} when you save.` : `Issues in it would move to ${to}.`;
     if (await confirm(`Delete ${r.name || 'this status'}? ${where}`, { action: 'Delete', danger: true }))
       edit(removeStatus(rows, r.key));
   };

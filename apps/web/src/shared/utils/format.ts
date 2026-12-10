@@ -1,4 +1,5 @@
 import { gigabytes } from '@agentlab/core/size-rules';
+import { clip } from '@agentlab/core/text-rules';
 
 // every clock time follows the reader's locale (12 or 24 h), never seconds
 const TIME = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
@@ -70,16 +71,14 @@ export const pct = (part: number, whole: number) => (whole ? (100 * part) / whol
 
 export const toneFor = (p: number) => (p >= 90 ? 'bad' : p >= 75 ? 'warn' : 'ok');
 
-export { plural } from '@agentlab/core/text-rules';
+export { capitalize, plural } from '@agentlab/core/text-rules';
 
 /** "Migrate billing to th… +2": the first name, cut short, and how many more (a phone's line is short). */
 export function named(names: readonly string[], max = 26): string {
   const [first = '', ...rest] = names;
-  const cut = first.length > max ? `${first.slice(0, max - 1).trimEnd()}…` : first;
+  const cut = clip(first, max);
   return rest.length ? `${cut} +${rest.length}` : cut;
 }
-
-export const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** 20261028-144742 -> 2026-10-28 14:47 */
 export const versionLabel = (v: string) => v.replace(/^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)\d\d$/, '$1-$2-$3 $4:$5');

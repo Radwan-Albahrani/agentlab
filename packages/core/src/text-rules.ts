@@ -5,6 +5,27 @@ export function plural(n: number, word: string, many = `${word}s`): string {
   return `${n} ${n === 1 ? word : many}`;
 }
 
+/** What went wrong, in words: an error's message, a plain value as text, an object as JSON. */
+export function errorText(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error !== 'object' || error === null) return String(error);
+  try {
+    return JSON.stringify(error);
+  } catch {
+    return 'an object that refers to itself'; // a cycle: no JSON
+  }
+}
+
+/** Text with its first letter in capitals: "pipeline step" -> "Pipeline step". */
+export function capitalize(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** Text cut to `max` characters, the last of them an ellipsis when something was left out. */
+export function clip(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
+}
+
 /** Text as one line: trimmed, with each run of white space made one space. */
 export function oneLine(text: string): string {
   return text.trim().replace(/\s+/g, ' ');

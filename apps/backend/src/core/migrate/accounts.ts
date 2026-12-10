@@ -29,6 +29,7 @@ import { isRecord } from '@agentlab/platform/utils/json';
 import { toMs } from '@agentlab/platform/utils/time';
 import { writeText } from '@/core/files.ts';
 import { MigrationFailed } from '@/core/errors.ts';
+import { capitalize } from '@agentlab/core/text-rules';
 import { jobId, MAX_TRIES } from '@/features/waits/index.ts';
 import type { WaitsShape } from '@/entry/accounts/layers.ts';
 
@@ -253,7 +254,7 @@ export function botRecords(ctx: Ctx, did: Record<string, string>): string[] {
     if (did[step]) continue;
     if (!companions.ofContainer(ctx, name) && !companions.find(ctx, name)) {
       try {
-        const display = names[name] || name.charAt(0).toUpperCase() + name.slice(1);
+        const display = names[name] || capitalize(name);
         companions.save(ctx, { name: display, handle: name, container: name, tools: [...READ_TOOLS] });
         made.push(name);
       } catch (error) {

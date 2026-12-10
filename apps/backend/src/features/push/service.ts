@@ -143,7 +143,7 @@ export class PushService extends Context.Service<
         repo
           .addLog(
             {
-              email: p.person.toLowerCase(),
+              email: emailKey(p.person),
               atMs: now(),
               kind: p.kind,
               profile: p.profile,
