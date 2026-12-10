@@ -4,8 +4,7 @@ import { Effect } from 'effect';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { SecretsService } from '#backend/src/features/sessions/index.ts';
-import { Secrets } from '#backend/src/features/sessions/secrets.service.ts';
+import { SessionsSecretsService } from '#backend/src/features/sessions/index.ts';
 
 const dirs: string[] = [];
 let folder: string;
@@ -17,12 +16,14 @@ afterAll(() => {
   for (const d of dirs) rmSync(d, { recursive: true, force: true });
 });
 
-const through = <A>(secrets: Secrets | undefined, use: (s: SecretsService['Service']) => A): A =>
-  Effect.runSync(Effect.map(Effect.service(SecretsService), use).pipe(Effect.provide(SecretsService.layer(secrets))));
+const through = <A>(folder: string | undefined, use: (s: SessionsSecretsService['Service']) => A): A =>
+  Effect.runSync(
+    Effect.map(Effect.service(SessionsSecretsService), use).pipe(Effect.provide(SessionsSecretsService.layer(folder))),
+  );
 
 describe('gate secrets', () => {
   test('a secret is read trimmed and again when its file changes; ready needs all three', () => {
-    const secrets = new Secrets(folder);
+    const secrets = SessionsSecretsService.make(folder);
     expect(secrets.get('key')).toBe('');
     writeFileSync(join(folder, 'session.key'), 'one\n');
     expect(secrets.get('key')).toBe('one');
@@ -39,7 +40,7 @@ describe('gate secrets', () => {
 
   test('the service answers from the folder, and without one nothing is set', () => {
     writeFileSync(join(folder, 'session.key'), 'k');
-    expect(through(new Secrets(folder), (s) => [s.get('key'), s.ready(), s.live()])).toEqual(['k', false, false]);
+    expect(through(folder, (s) => [s.get('key'), s.ready(), s.live()])).toEqual(['k', false, false]);
     expect(through(undefined, (s) => [s.get('key'), s.ready(), s.live()])).toEqual(['', false, false]);
   });
 });

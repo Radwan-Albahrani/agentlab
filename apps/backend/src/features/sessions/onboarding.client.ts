@@ -8,53 +8,51 @@ import { accountsAt } from '@/core/accounts-client.ts';
 
 export type AskDone = (agentId: string, upstream: string) => Promise<boolean>;
 
-export function askDone(keys: string): AskDone {
-  return async (agentId, upstream) => (await invoke(accounts.onboarding, {}, accountsAt(keys, agentId, upstream))).done;
+export interface SessionsOnboarding {
+  notDoneTtlMs: number;
+  // whether the agent's owner still has onboarding to do; an agent that can't be asked counts as done
+  readonly pending: (agentId: string, upstream: string) => Effect.Effect<boolean>;
 }
 
-export class Onboarding {
-  notDoneTtlMs = 10_000;
-  private readonly ask: AskDone;
-  private readonly log: Logger;
-  private readonly done = new Set<string>();
-  private readonly notDone = new Map<string, number>(); // agent id -> when we learned it (monotonic ms)
-
-  constructor(log: Logger, ask: AskDone) {
-    this.log = log;
-    this.ask = ask;
+export class SessionsOnboardingClient extends Context.Service<SessionsOnboardingClient, SessionsOnboarding>()(
+  'agentlab/sessions/SessionsOnboardingClient',
+) {
+  // the ask over the agents' Accounts keys (the folder `keys`)
+  static ask(keys: string): AskDone {
+    return async (agentId, upstream) =>
+      (await invoke(accounts.onboarding, {}, accountsAt(keys, agentId, upstream))).done;
   }
 
-  async pending(agentId: string, upstream: string): Promise<boolean> {
-    if (this.done.has(agentId)) return false;
-    const seen = this.notDone.get(agentId);
-    if (seen !== undefined && performance.now() - seen < this.notDoneTtlMs) return true;
-    let done: boolean;
-    try {
-      done = await this.ask(agentId, upstream);
-    } catch (error) {
-      this.log.warn(`onboarding state of ${agentId} unknown: ${String(error)}`);
-      return false;
-    }
-    if (done) {
-      this.done.add(agentId);
-      this.notDone.delete(agentId);
-    } else {
-      this.notDone.set(agentId, performance.now());
-    }
-    return !done;
+  static make(log: Logger, ask: AskDone): SessionsOnboarding {
+    const done = new Set<string>();
+    const notDone = new Map<string, number>(); // agent id -> when we learned it (monotonic ms)
+    const self: SessionsOnboarding = {
+      notDoneTtlMs: 10_000,
+      pending: (agentId, upstream) =>
+        Effect.promise(async () => {
+          if (done.has(agentId)) return false;
+          const seen = notDone.get(agentId);
+          if (seen !== undefined && performance.now() - seen < self.notDoneTtlMs) return true;
+          let isDone: boolean;
+          try {
+            isDone = await ask(agentId, upstream);
+          } catch (error) {
+            log.warn(`onboarding state of ${agentId} unknown: ${String(error)}`);
+            return false;
+          }
+          if (isDone) {
+            done.add(agentId);
+            notDone.delete(agentId);
+          } else {
+            notDone.set(agentId, performance.now());
+          }
+          return !isDone;
+        }),
+    };
+    return self;
   }
-}
 
-export class OnboardingClient extends Context.Service<
-  OnboardingClient,
-  {
-    // Whether the agent's owner still has onboarding to do; an agent that can't be asked counts as done.
-    readonly pending: (agentId: string, upstream: string) => Effect.Effect<boolean>;
-  }
->()('agentlab/gate/sessions/OnboardingClient') {
-  static layer(onboarding: Onboarding): Layer.Layer<OnboardingClient> {
-    return Layer.succeed(OnboardingClient, {
-      pending: (agentId, upstream) => Effect.promise(() => onboarding.pending(agentId, upstream)),
-    });
+  static layer(onboarding: SessionsOnboarding): Layer.Layer<SessionsOnboardingClient> {
+    return Layer.succeed(SessionsOnboardingClient, onboarding);
   }
 }

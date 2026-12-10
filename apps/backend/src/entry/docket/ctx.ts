@@ -8,6 +8,7 @@ import type {
   BoardsController,
   BoardsEditService,
   BoardsService,
+  BoardRow,
 } from '@/features/boards/index.ts';
 import type { CommentsController, CommentsEditService, CommentsService } from '@/features/comments/index.ts';
 import type { CompanionViewApi } from '@/features/companions/index.ts';
@@ -19,10 +20,11 @@ import type {
   IssuesEditService,
   IssuesReadService,
   IssuesService,
+  IssueRow,
 } from '@/features/issues/index.ts';
 import type { LinearController, LinearJobs, LinearService } from '@/features/linear/index.ts';
 import type { MentionsViewService } from '@/features/mentions/index.ts';
-import type { PeopleApi } from '@/features/people/index.ts';
+import type { PeopleController, PeopleService } from '@/features/people/index.ts';
 import type {
   archived,
   assigned,
@@ -44,18 +46,18 @@ import type {
   waitingOnAll,
   waitsOn,
 } from '@/features/runs/index.ts';
-import type { addNotice, followers, tellClosed } from '@/features/inbox/index.ts';
+import type { InboxNoticesController, InboxNoticesService, NewNoticeInput } from '@/features/inbox/index.ts';
 import type { DocketBase } from './base.ts';
 import type { Sync } from './legacy/run.ts';
 
 // What a feature calls in one above it (a run's rules, a notice, a thread): handed over here so that no feature imports
 // one above it. Each is the function it stands for.
 export interface Above {
-  addNotice: typeof addNotice;
+  addNotice: (ctx: Ctx, n: NewNoticeInput) => Promise<void>;
   archived: typeof archived;
   assigned: typeof assigned;
   closed: typeof closed;
-  followers: typeof followers;
+  followers: (ctx: Ctx, issue: string) => string[];
   isRunning: typeof isRunning;
   moved: typeof moved;
   pickUp: typeof pickUp;
@@ -66,7 +68,14 @@ export interface Above {
   slotsAhead: typeof slotsAhead;
   startWhy: typeof startWhy;
   stopRun: typeof stopRun;
-  tellClosed: typeof tellClosed;
+  tellClosed: (
+    ctx: Ctx,
+    issue: IssueRow,
+    board: BoardRow,
+    from: { type: string } | undefined,
+    to: { type: string },
+    by: string,
+  ) => Promise<void>;
   textOf: typeof textOf;
   unblocked: typeof unblocked;
   waitingOnAll: typeof waitingOnAll;
@@ -89,6 +98,10 @@ export interface Services {
   linearJobs: LinearJobs['Service'];
   mentionViews: MentionsViewService['Service'];
   // the routes each feature serves
+  people: PeopleService['Service'];
+  peopleController: PeopleController['Service'];
+  inboxNotices: InboxNoticesService['Service'];
+  inboxNoticesController: InboxNoticesController['Service'];
   boardsController: BoardsController['Service'];
   issuesController: IssuesController['Service'];
   boardReadController: IssuesBoardReadController['Service'];
@@ -102,7 +115,7 @@ export interface Services {
 // reads at once, its reads as plain calls (`boards`, `access`, `issues`, `comments`) beside the services themselves.
 export interface Ctx extends DocketBase {
   above: Above;
-  people: PeopleApi;
+  people: Sync<PeopleService['Service']>;
   companions: CompanionViewApi;
   runs: RunViewsApi;
   services: Services;

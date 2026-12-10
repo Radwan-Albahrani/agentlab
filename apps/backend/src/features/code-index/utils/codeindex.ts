@@ -3,11 +3,10 @@
 // repositories over MCP, so the model asks where-is and who-calls questions instead of reading files to find out. This
 // module owns the switch: the setting, the `codebase-memory` server in Claude Code and Codex, and the notes that tell
 // the model to use it. Indexing is codeindex-job.ts.
-import { existsSync, statSync } from 'node:fs';
 import { readSettings, writeSetting } from '@/features/agent-settings/index.ts';
 import type { Ctx } from '@/entry/accounts/ctx.ts';
 import { readText } from '@agentlab/platform/files';
-import { writeText } from '@/core/files.ts';
+import { pathExists, statOf, writeText } from '@/core/files.ts';
 import { shQuote } from '@/core/shell.ts';
 
 export const NAME = 'codebase-memory';
@@ -58,7 +57,7 @@ export function on(ctx: Ctx): boolean {
 
 // Whether it is there to run (the host agent's comes with agentctl's setup, and may not have installed yet).
 export function installed(ctx: Ctx): boolean {
-  return existsSync(ctx.env.codebaseMemory);
+  return pathExists(ctx.env.codebaseMemory);
 }
 
 const versions = new Map<string, string | null>(); // the binary's path, size and time -> what --version printed
@@ -68,7 +67,7 @@ const versions = new Map<string, string | null>(); // the binary's path, size an
 export async function version(ctx: Ctx): Promise<string | null> {
   let key;
   try {
-    const s = statSync(ctx.env.codebaseMemory);
+    const s = statOf(ctx.env.codebaseMemory);
     key = `${ctx.env.codebaseMemory}\0${s.size}\0${s.mtimeMs}`;
   } catch {
     return null;
@@ -151,7 +150,7 @@ export function followInstalled(ctx: Ctx): () => Promise<void> {
 }
 
 export function writeCodex(ctx: Ctx, want: boolean): void {
-  if (!want && !existsSync(ctx.paths.codexConfig)) return;
+  if (!want && !pathExists(ctx.paths.codexConfig)) return;
   let text = readText(ctx.paths.codexConfig) ?? '';
   for (const ours of CODEX_OURS) text = text.replace(ours, '\n');
   text = text.replace(/\n{3,}/g, '\n\n').trim();

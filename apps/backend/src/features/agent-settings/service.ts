@@ -5,8 +5,8 @@ import { Context, Effect, Layer } from 'effect';
 import { AgentCtx } from '@/entry/accounts/ctx.ts';
 import { importText, load, masked, remove, set as setVar, type Applied } from './utils/envfile.ts';
 
-export class SettingsService extends Context.Service<
-  SettingsService,
+export class AgentSettingsService extends Context.Service<
+  AgentSettingsService,
   {
     readonly value: (key: string) => Effect.Effect<string | null>;
     readonly masked: Effect.Effect<ReturnType<typeof masked>>;
@@ -15,7 +15,7 @@ export class SettingsService extends Context.Service<
     readonly remove: (key: string) => Effect.Effect<Applied>;
     readonly importText: (text: string) => Effect.Effect<Applied>;
   }
->()('agentlab/agent-settings/SettingsService', {
+>()('agentlab/agent-settings/AgentSettingsService', {
   make: Effect.gen(function* make() {
     const file = (yield* AgentCtx).paths.envFile;
     const applied = (action: string, key: string, done: Applied) =>

@@ -5,8 +5,7 @@ import { check, keyBytes } from '@agentlab/platform/auth';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Provider, SignIn } from '#backend/src/features/sessions/index.ts';
-import { cluster, DOMAIN, Harness, quiet, token } from '#tests/backend/support/gate/harness.ts';
+import { cluster, DOMAIN, Harness, signingIn, token } from '#tests/backend/support/gate/harness.ts';
 
 const HOOKS = 'agents-hooks.example.com';
 const KEY = 'ab'.repeat(32);
@@ -23,7 +22,7 @@ async function signing(): Promise<void> {
   const folder = join(g.dir, 'gate-secrets');
   mkdirSync(folder);
   writeFileSync(join(folder, 'session.key'), KEY);
-  await g.use({ signin: new SignIn(folder, new Provider(quiet)) });
+  await g.use({ oidc: signingIn(folder) });
 }
 
 describe('webhooks', () => {

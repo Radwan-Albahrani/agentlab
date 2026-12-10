@@ -2,11 +2,11 @@
 // service is down.
 import { defineJob, handle, workerOf, type JobDef } from '@agentlab/platform/queue';
 import type { ConnectionOptions, Worker } from 'bullmq';
+import { Context, Effect, Layer } from 'effect';
 import { z } from 'zod';
-import type { Bark, Ping } from './bark.client.ts';
-import type { PushApi } from './service.ts';
-import type { WebPush } from './webpush.client.ts';
+import type { BarkApi, PushApi, WebPushApi } from './utils/api.ts';
 import { sendBark, sendWebPush } from './utils/senders.ts';
+import type { Ping } from './utils/types.ts';
 
 export const PUSH = 'push';
 
@@ -63,16 +63,30 @@ export interface PushBackground {
 
 export interface PushSenders {
   push: PushApi;
-  webpush: WebPush;
-  bark: Bark;
+  webpush: WebPushApi;
+  bark: BarkApi;
   fetch?: typeof fetch;
 }
 
-export function pushWorker(connection: ConnectionOptions, s: PushSenders): Worker {
-  return workerOf(
-    PUSH,
-    [handle(webPushJob, (d) => sendWebPush(s, d)), handle(barkJob, (d, job) => sendBark(s, d, job))],
-    connection,
-    { concurrency: 8 },
-  );
+export class PushJobs extends Context.Service<
+  PushJobs,
+  { readonly worker: (connection: ConnectionOptions) => Effect.Effect<Worker> }
+>()('agentlab/push/PushJobs') {
+  static make(s: PushSenders) {
+    return {
+      worker: (connection: ConnectionOptions) =>
+        Effect.sync(() =>
+          workerOf(
+            PUSH,
+            [handle(webPushJob, (d) => sendWebPush(s, d)), handle(barkJob, (d, job) => sendBark(s, d, job))],
+            connection,
+            { concurrency: 8 },
+          ),
+        ),
+    };
+  }
+
+  static layer(s: PushSenders): Layer.Layer<PushJobs> {
+    return Layer.succeed(PushJobs, PushJobs.make(s));
+  }
 }

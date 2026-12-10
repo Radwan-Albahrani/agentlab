@@ -3,12 +3,8 @@
 import type { ModelSettings, ModelsView } from '@agentlab/core/models';
 import { T3 } from '@agentlab/t3';
 import { Context, Effect, Layer } from 'effect';
-import { ModelsRepository } from './repository.ts';
-
-// Rewrites the agent's CLAUDE.md and AGENTS.md notes (agent-config notes); a failure is only logged by the caller.
-export class ModelsNotes extends Context.Service<ModelsNotes, { readonly refresh: Effect.Effect<void> }>()(
-  'agentlab/models/ModelsNotes',
-) {}
+import { ModelsFilesService } from './files.service.ts';
+import { ModelsNotesService } from './notes.service.ts';
 
 export class ModelsService extends Context.Service<
   ModelsService,
@@ -23,8 +19,8 @@ export class ModelsService extends Context.Service<
 >()('agentlab/models/ModelsService', {
   make: Effect.gen(function* make() {
     const t3 = yield* T3;
-    const repo = yield* ModelsRepository;
-    const notes = yield* ModelsNotes;
+    const repo = yield* ModelsFilesService;
+    const notes = yield* ModelsNotesService;
     const view = Effect.gen(function* view() {
       return { tiers: (yield* t3.tiers) ?? null, settings: yield* repo.settings };
     });
@@ -47,5 +43,5 @@ export class ModelsService extends Context.Service<
     };
   }),
 }) {
-  static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(ModelsRepository.layer));
+  static readonly layer = Layer.effect(this, this.make);
 }

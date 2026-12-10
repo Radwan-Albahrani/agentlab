@@ -2,14 +2,14 @@
 // reactions toggled per person, people mentioned told (or invited), companions mentioned run on the writer's own agent,
 // and the hub hearing counts and identifiers only.
 import { describe, expect, test } from 'bun:test';
+import { excerptOf } from '#backend/src/features/inbox/index.ts';
 import {
   dismissNotice,
   docketInbox as inbox,
   docketNeeds as needs,
-  excerptOf,
   markNotice,
   readInbox,
-} from '#backend/src/features/inbox/index.ts';
+} from '#tests/backend/support/docket/inbox.ts';
 import { DocketError } from '#backend/src/entry/docket/ctx.ts';
 import { setGrant, setMember } from '#backend/src/entry/docket/legacy/boards.ts';
 import {

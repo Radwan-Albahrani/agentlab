@@ -4,14 +4,13 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { useContracts } from '@agentlab/platform/rpc/fastify';
 import { Effect } from 'effect';
 import Fastify from 'fastify';
-import { PeopleController } from '#backend/src/features/people/index.ts';
 import { ADA, OMAR, SARA, world, type World } from '#tests/backend/support/docket/helpers.ts';
 import { connected, ME } from '#tests/backend/support/docket/linear-fake.ts';
 
 const handle = (w: World, email: string, wanted: string, name?: string) =>
-  Effect.runSync(w.ctx.people.setHandle(email, wanted, name));
+  Effect.runSync(w.ctx.services.people.setHandle(email, wanted, name));
 const refusal = (w: World, email: string, wanted: string) =>
-  Effect.runSync(Effect.flip(w.ctx.people.setHandle(email, wanted)));
+  Effect.runSync(Effect.flip(w.ctx.services.people.setHandle(email, wanted)));
 
 describe('people', () => {
   test('each gets a free handle from their address; their own choice is unique and never an agent’s id', () => {
@@ -67,7 +66,7 @@ describe('the handle route', () => {
     const w = world();
     let viewer = OMAR;
     useContracts(app);
-    new PeopleController(w.ctx.people, () => ({ email: viewer })).register(app);
+    w.ctx.services.peopleController.routes(app, () => ({ email: viewer }));
     const set = (h: string) => app.inject({ method: 'POST', url: '/api/docket/set-handle', payload: { handle: h } });
     const done = await set('om');
     expect(done.statusCode).toBe(200);

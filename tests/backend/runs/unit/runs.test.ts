@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test';
 import { QUEUED_STUCK_MS, type Halt, type Stage } from '@agentlab/core/docket-model';
 import { toDocket } from '@agentlab/core/docket-link';
 import { Effect } from 'effect';
-import { docketInbox as inbox, docketNeeds as needs } from '#backend/src/features/inbox/index.ts';
+import { docketInbox as inbox, docketNeeds as needs } from '#tests/backend/support/docket/inbox.ts';
 import { setGrant, setPipeline, setProjects } from '#backend/src/entry/docket/legacy/boards.ts';
 import { comment } from '#backend/src/entry/docket/legacy/comments.ts';
 import {
@@ -697,11 +697,11 @@ describe('whose words a run works on', () => {
     const { w, board, role } = await setup();
     const a = await createIssue(w.ctx, person(SARA), board, { title: 'Sara’s', body: 'Do X', assignee: OMARS });
     await moveIssue(w.ctx, person(OMAR), a.id, role('ready'));
-    Effect.runSync(w.ctx.people.setHandle(SARA, 'sara-b')); // no name chosen: she keeps her name, never goes by her handle
+    w.ctx.people.setHandle(SARA, 'sara-b'); // no name chosen: she keeps her name, never goes by her handle
     expect(card(w.ctx, w.ctx.issues.get(a.id), board, OMAR).ask?.text).toBe(
       'Sara wrote it: it runs on this text, as it is now.',
     );
-    Effect.runSync(w.ctx.people.setHandle(SARA, 'sara-b', 'Sara B.'));
+    w.ctx.people.setHandle(SARA, 'sara-b', 'Sara B.');
     expect(card(w.ctx, w.ctx.issues.get(a.id), board, OMAR).ask?.text).toBe(
       'Sara B. wrote it: it runs on this text, as it is now.',
     );

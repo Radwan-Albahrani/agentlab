@@ -5,41 +5,39 @@ import { Http } from '@/core/http.ts';
 import { Log } from '@/core/log.ts';
 import { Effect, Layer } from 'effect';
 import type { FastifyInstance } from 'fastify';
-import { askBrowserSession, PairingClient, type BrowserSession } from '@/features/pairing/index.ts';
+import { PairingClient, type BrowserSession } from '@/features/pairing/index.ts';
 import {
-  AccessKeys,
-  askDone,
-  ConfigService,
-  GateConfig,
   LOCAL,
   noneAllowed,
-  Onboarding,
-  OnboardingClient,
-  OidcService,
-  Provider,
+  SessionsConfigService,
   SessionsController,
-  SecretsService,
-  SessionsService,
-  SignIn,
-  TokensService,
+  SessionsLayer,
+  SessionsOidcService,
+  SessionsOnboardingClient,
+  SessionsSecretsService,
+  SessionsTokensService,
+  type SessionsConfig,
+  type SessionsOidc,
+  type SessionsOnboarding,
+  type SessionsTokens,
 } from '@/features/sessions/index.ts';
 
 export const DEFAULT_CONFIG = '/etc/agentlab/cluster.json';
 
 // What the gate is made of: each part is a service's layer below, so a test swaps it for a fake.
 export interface Parts {
-  config: GateConfig;
-  keys: AccessKeys;
-  onboarding: Onboarding;
+  config: SessionsConfig;
+  keys: SessionsTokens;
+  onboarding: SessionsOnboarding;
   pairing: BrowserSession; // asks the agent's Accounts app to sign a browser in to T3
-  signin: SignIn | undefined; // undefined without GATE_SECRETS: no proofs, no HTTPS sign-in
+  oidc: SessionsOidc; // without GATE_SECRETS: no proofs, no HTTPS sign-in
   log: Logger;
 }
 
 // The gate as configured by its environment, or the exit code it refuses to start with.
 export function fromEnv(env: Record<string, string | undefined> = process.env): Parts | number {
   const log = logger('gate');
-  const config = new GateConfig(env['GATE_CONFIG'] || DEFAULT_CONFIG, log);
+  const config = SessionsConfigService.make(env['GATE_CONFIG'] || DEFAULT_CONFIG, log);
   const cfg = config.current();
   if (cfg?.mode === 'none') {
     if (!noneAllowed()) {
@@ -51,40 +49,40 @@ export function fromEnv(env: Record<string, string | undefined> = process.env): 
     log.warn('auth.cloudflare.team / audience missing: every request will be denied until cluster.json has them');
   }
   const folder = env['GATE_SECRETS'] ?? '';
-  const signin = folder ? new SignIn(folder, new Provider(log)) : undefined;
-  if (cfg?.mode !== 'none' && !signin?.secrets.get('key')) {
+  const secrets = folder ? SessionsSecretsService.make(folder) : undefined;
+  if (cfg?.mode !== 'none' && !secrets?.get('key')) {
     log.warn('no session key in GATE_SECRETS: the hub trusts no answer of the gate until agentctl apply ran');
   }
-  if (cfg?.https && !signin?.ready()) {
+  if (cfg?.https && !secrets?.ready()) {
     log.warn('HTTPS sign-in has no client yet: HTTPS requests are refused until agentctl cloudflare setup ran');
   }
   const accountsKeys = env['GATE_ACCOUNTS_KEYS'] ?? '';
-  const onboarding = new Onboarding(log, askDone(accountsKeys));
+  const onboarding = SessionsOnboardingClient.make(log, SessionsOnboardingClient.ask(accountsKeys));
   return {
     config,
-    keys: new AccessKeys(log),
+    keys: SessionsTokensService.make(log),
     onboarding,
-    pairing: askBrowserSession(accountsKeys),
-    signin,
+    pairing: PairingClient.ask(accountsKeys),
+    oidc: SessionsOidcService.make(secrets, log),
     log,
   };
 }
 
 // The one place the services are put together.
-export function layerOf(parts: Parts): Layer.Layer<SessionsService> {
+export function layerOf(parts: Parts): Layer.Layer<SessionsController> {
   const around = Layer.mergeAll(
-    ConfigService.layer(parts.config),
-    TokensService.layer({ keys: parts.keys }),
-    OidcService.layer(parts.signin).pipe(Layer.provide(SecretsService.layer(parts.signin?.secrets))),
-    OnboardingClient.layer(parts.onboarding),
+    SessionsConfigService.layer(parts.config),
+    SessionsTokensService.layer(parts.keys),
+    SessionsOidcService.layer(parts.oidc),
+    SessionsOnboardingClient.layer(parts.onboarding),
     PairingClient.layer(parts.pairing),
   );
-  return SessionsService.layer.pipe(Layer.provide(around));
+  return SessionsLayer.pipe(Layer.provide(around));
 }
 
 export function buildGate(parts: Parts): Promise<FastifyInstance> {
   const make = Effect.gen(function* building() {
-    return new SessionsController(yield* SessionsService).build();
+    return (yield* SessionsController).build();
   });
   return Effect.runPromise(make.pipe(Effect.provide(layerOf(parts))));
 }

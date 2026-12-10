@@ -6,9 +6,7 @@ import { createDecipheriv, createECDH, createPublicKey, hkdfSync, verify } from 
 import type { Senders } from '#backend/src/features/jobs/index.ts';
 import { overview, waitingCases } from '#backend/src/features/overview/index.ts';
 import {
-  Pusher,
-  PushService,
-  SentService,
+  PushPusherService,
   b64,
   encrypt,
   ping,
@@ -47,10 +45,10 @@ beforeEach(() => {
 // The pusher over the hub's own settings and record of what was sent, looking at these cases
 const pusherOf = (waiting: () => Cases) =>
   Effect.runSync(
-    Effect.service(Pusher).pipe(
+    Effect.service(PushPusherService).pipe(
       Effect.provide(
-        Pusher.layer({ background: t.background, cases: () => Promise.resolve(waiting()) }).pipe(
-          Layer.provide(Layer.mergeAll(Layer.succeed(PushService, t.hub.push), Layer.succeed(SentService, t.hub.sent))),
+        PushPusherService.layer({ background: t.background, cases: () => Promise.resolve(waiting()) }).pipe(
+          Layer.provide(t.hub.pushLayer),
         ),
       ),
     ),

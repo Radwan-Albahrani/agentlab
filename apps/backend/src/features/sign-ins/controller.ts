@@ -15,26 +15,29 @@ export class SignInsController extends Context.Service<
     return {
       routes: (app) => {
         serve(app, accounts.page, () => Effect.runPromise(signIns.page));
-        serve(app, accounts.act, async (input) => {
-          const done = await Effect.runPromise(
-            signIns.act(input).pipe(Effect.catchTag('UnknownAction', (refused) => Effect.succeed(refused))),
-          );
-          if (typeof done !== 'string') throw refuse(400, done.message);
-          return { message: done };
-        });
-        serve(app, accounts.state, async (input) => {
-          const state = await Effect.runPromise(
-            signIns.stateOf(input.p).pipe(Effect.catchTag('NoSuchSignIn', () => Effect.succeed(undefined))),
-          );
-          if (!state) throw refuse(404, 'no such sign-in');
-          return state;
-        });
+        serve(app, accounts.act, (input) =>
+          Effect.runPromise(
+            signIns.act(input).pipe(
+              Effect.map((message) => ({ message })),
+              Effect.catchTag('UnknownAction', (refused) => Effect.fail(refuse(400, refused.message))),
+            ),
+          ),
+        );
+        serve(app, accounts.state, (input) =>
+          Effect.runPromise(
+            signIns
+              .stateOf(input.p)
+              .pipe(Effect.catchTag('NoSuchSignIn', () => Effect.fail(refuse(404, 'no such sign-in')))),
+          ),
+        );
         serve(app, accounts.onboarding, () => Effect.runPromise(signIns.onboarding));
-        serve(app, accounts.finishOnboarding, async () => {
-          const why = await Effect.runPromise(signIns.finishOnboarding);
-          if (why) throw refuse(409, why);
-          return Effect.runPromise(signIns.onboarding);
-        });
+        serve(app, accounts.finishOnboarding, () =>
+          Effect.runPromise(
+            Effect.flatMap(signIns.finishOnboarding, (why) =>
+              why ? Effect.fail(refuse(409, why)) : signIns.onboarding,
+            ),
+          ),
+        );
       },
     };
   }),

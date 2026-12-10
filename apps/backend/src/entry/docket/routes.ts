@@ -12,8 +12,6 @@ import { viewerOf } from '@/entry/docket/viewer.ts';
 import { retrying } from '@/features/agent-link/index.ts';
 import type { PersonWho } from '@/features/boards/index.ts';
 import { catalogue } from '@/features/docket-mcp/index.ts';
-import { PeopleController } from '@/features/people/index.ts';
-import { NoticesController } from '@/features/inbox/index.ts';
 
 import { agentsOf, canRead, need } from './legacy/boards.ts';
 import { acted, issueFor } from './legacy/issues.ts';
@@ -29,7 +27,7 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
   // the features' routes
   services.boardReadController.routes(app, viewer, catalogue);
   services.boardsController.routes(app, viewer);
-  new PeopleController(ctx.people, viewer).register(app);
+  services.peopleController.routes(app, viewer);
   services.linearController.routes(app, viewer);
   services.filesController.routes(app, viewer);
   services.issuesController.routes(app, viewer);
@@ -38,7 +36,7 @@ export function registerRoutes(app: FastifyInstance, ctx: Ctx, deps: RouteDeps):
   // the run
   services.runsController.routes(app, viewer, (who, message, issue) => acted(ctx, who, message, issue), issueFor);
 
-  new NoticesController(ctx, viewer).register(app);
+  services.inboxNoticesController.routes(app, ctx, viewer);
   serve(app, docket.retryJob, async (i, req) =>
     guarded(async () => {
       const who = viewerOf(ctx, deps, req);

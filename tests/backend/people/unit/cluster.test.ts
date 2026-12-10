@@ -3,9 +3,8 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { exampleCluster } from '@agentlab/platform/cluster/testing';
 import { Effect, Layer } from 'effect';
-import { RowOwnersRepository, peopleOf, rowOwners } from '#backend/src/features/people/index.ts';
-import { HubBase } from '#backend/src/core/base.ts';
-import { MIGRATIONS, openDatabase } from '#backend/src/core/database.ts';
+import { PeopleOwnersRepository, peopleOf, rowOwners } from '#backend/src/features/people/index.ts';
+import { Database, MIGRATIONS, openDatabase } from '#backend/src/core/database.ts';
 
 describe('peopleOf', () => {
   test('owners and admins once each, lower-cased, trimmed and in order; nobody without an address', () => {
@@ -31,13 +30,11 @@ describe('hub.db row owners', () => {
   test('a person is added once, however often a row of theirs is written', () => {
     const store = openDatabase('', MIGRATIONS.hub);
     opened.push(store);
-    const quiet = { info: () => undefined, warn: () => undefined, error: () => undefined };
-    const base = { db: store.db, now: Date.now, cluster: exampleCluster, log: quiet };
-    const layer = RowOwnersRepository.layer.pipe(Layer.provide(Layer.succeed(HubBase, base)));
-    const owners = Effect.runSync(Effect.service(RowOwnersRepository).pipe(Effect.provide(layer)));
-    owners.ensure('sara@example.com');
-    owners.ensure('sara@example.com');
-    owners.ensure('ada@example.com');
+    const layer = PeopleOwnersRepository.layer.pipe(Layer.provide(Database.layer(store.db)));
+    const owners = Effect.runSync(Effect.service(PeopleOwnersRepository).pipe(Effect.provide(layer)));
+    Effect.runSync(owners.ensure('sara@example.com'));
+    Effect.runSync(owners.ensure('sara@example.com'));
+    Effect.runSync(owners.ensure('ada@example.com'));
     expect(
       store.db
         .select()

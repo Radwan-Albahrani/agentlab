@@ -19,6 +19,7 @@ import {
 } from '@agentlab/platform/queue';
 import type { ConnectionOptions, Queue, Worker } from 'bullmq';
 import { createHash } from 'node:crypto';
+import { Effect } from 'effect';
 import { z } from 'zod';
 import { HubAsk, type AskBox } from '@/features/companions/index.ts';
 import { ASKS } from '@/core/queue.ts';
@@ -26,7 +27,7 @@ import {
   barkJob,
   PUSH,
   PUSH_DEFS,
-  pushWorker,
+  PushJobs,
   webPushJob,
   type Ping,
   type PushBackground,
@@ -194,7 +195,7 @@ export interface Senders extends PushSenders {
 
 export function workers(connection: ConnectionOptions, s: Senders): Worker[] {
   return [
-    pushWorker(connection, s),
+    Effect.runSync(PushJobs.make(s).worker(connection)),
     workerOf(
       ASKS,
       [

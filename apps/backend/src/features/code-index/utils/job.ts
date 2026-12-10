@@ -8,9 +8,7 @@
 // run that leaves anything of its own in `git status` fails.
 // A job never fails: what went wrong in a repository is kept with it (the Sign-ins page's rows, and one count in the
 // agent's summary for the hub's Needs you), and a missing or broken program pauses every build until the setup changes.
-import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { createHash } from 'node:crypto';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import type { CodeIndexHealth } from '@agentlab/core/accounts';
 import type { Queue } from 'bullmq';
@@ -19,21 +17,11 @@ import { readNow } from '@agentlab/t3';
 import { epoch } from '@agentlab/t3/db';
 import { projectsEnded } from '@agentlab/t3/db/chats';
 import { z } from 'zod';
-import {
-  cacheDir,
-  configure,
-  followInstalled,
-  on,
-  problem,
-  PROGRAM,
-  projectName,
-  serverEnv,
-  version,
-} from './codeindex.ts';
+import { cacheDir, configure, on, problem, PROGRAM, projectName, version } from './codeindex.ts';
 import type { Ctx } from '@/entry/accounts/ctx.ts';
 import { readJsonLoose } from '@agentlab/platform/files';
-import { writeText } from '@/core/files.ts';
-import { codeIndex, codeIndexNightly } from '@/features/code-index/jobs.ts';
+import { fileText, folderNames, pathExists, removeTree, writeText } from '@/core/files.ts';
+import { codeIndex, codeIndexNightly } from './defs.ts';
 import { errorText } from '@agentlab/platform/utils/text';
 
 export const DEBOUNCE_S = 600; // a repository is updated at most this often after chat turns
@@ -93,7 +81,7 @@ export async function paused(ctx: Ctx): Promise<string> {
   const held = Pause.safeParse(readJsonLoose(ctx.paths.codeIndexPause));
   if (!held.success) return '';
   if (held.data.setup === (await setup(ctx))) return held.data.why;
-  rmSync(ctx.paths.codeIndexPause, { force: true });
+  removeTree(ctx.paths.codeIndexPause);
   return '';
 }
 
@@ -104,7 +92,7 @@ async function pause(ctx: Ctx, why: string): Promise<void> {
 // The most a build may use: MEMORY_CEILING_MB, or MEMORY_SHARE of the agent's own limit when that is lower.
 export function memoryCeilingMb(cgroup = '/sys/fs/cgroup'): number {
   try {
-    const limit = readFileSync(join(cgroup, 'memory.max'), 'utf8').trim();
+    const limit = fileText(join(cgroup, 'memory.max')).trim();
     if (/^\d+$/.test(limit)) return Math.min(MEMORY_CEILING_MB, Math.floor((Number(limit) / 2 ** 20) * MEMORY_SHARE));
   } catch {
     // no limit to read
@@ -116,11 +104,11 @@ export function memoryCeilingMb(cgroup = '/sys/fs/cgroup'): number {
 // that leave the build's process group and session, so the group alone would miss them.
 export function runPids(run: string, proc = '/proc'): number[] {
   const mark = `${MARK}=${run}`;
-  return readdirSync(proc)
+  return folderNames(proc)
     .filter((d) => /^\d+$/.test(d))
     .flatMap((pid) => {
       try {
-        return readFileSync(join(proc, pid, 'environ'), 'utf8')
+        return fileText(join(proc, pid, 'environ'))
           .split('\0')
           .includes(mark)
           ? [Number(pid)]
@@ -137,7 +125,7 @@ export function runMemoryMb(pids: readonly number[], proc = '/proc'): number {
   let kb = 0;
   for (const pid of pids) {
     try {
-      const rollup = readFileSync(join(proc, String(pid), 'smaps_rollup'), 'utf8');
+      const rollup = fileText(join(proc, String(pid), 'smaps_rollup'));
       for (const kind of ['Anon', 'Shmem'])
         kb += Number(new RegExp(`^Pss_${kind}:\\s+(\\d+)`, 'm').exec(rollup)?.[1] ?? 0);
     } catch {
@@ -148,7 +136,7 @@ export function runMemoryMb(pids: readonly number[], proc = '/proc'): number {
 }
 
 export function hasIndex(ctx: Ctx, repo: string): boolean {
-  return existsSync(join(cacheDir(ctx), `${projectName(repo)}.db`));
+  return pathExists(join(cacheDir(ctx), `${projectName(repo)}.db`));
 }
 
 export interface Project {
@@ -158,7 +146,7 @@ export interface Project {
 
 // The agent's T3 projects, by their folder, with when a chat turn last ended in each.
 export function projects(ctx: Ctx): Project[] {
-  if (!existsSync(ctx.paths.t3Db)) return [];
+  if (!pathExists(ctx.paths.t3Db)) return [];
   const rows = readNow({ userdata: ctx.t3.userdata(), db: ctx.paths.t3Db }, 'its projects', projectsEnded);
   return rows.flatMap((r) =>
     r.root && isAbsolute(r.root) ? [{ repo: resolve(r.root), turnEnded: r.ended ? epoch(r.ended) : 0 }] : [],
@@ -212,79 +200,12 @@ export interface Limits {
   watchMs?: number; // how often its memory is read
 }
 
-// A runner of `command` (codebase-memory-mcp, or a stand-in in tests) that is stopped at its limits. Each run gets a
-// daemon of its own (CBM_RUNTIME_DIR): a chat's daemon would build it outside our priority and memory watch.
-export const spawnRunner =
-  (command: readonly string[], limits: () => Limits, env: Record<string, string> = {}): Runner =>
-  async (argv, cancelled) => {
-    const { limitMs, memoryMb, watchMs = WATCH_MS } = limits();
-    const run = randomUUID();
-    const runtime = mkdtempSync(join(tmpdir(), 'code-index-'));
-    let proc;
-    try {
-      proc = Bun.spawn([...command, ...argv], {
-        env: { ...process.env, ...env, CBM_RUNTIME_DIR: runtime, [MARK]: run },
-        stdin: 'ignore',
-        stdout: 'ignore',
-        stderr: 'pipe',
-        detached: true, // its own process group: a cancel, the time limit or our exit ends all of it
-      });
-    } catch (error) {
-      rmSync(runtime, { recursive: true, force: true });
-      return { code: EXIT_MISSING, out: errorText(error) };
-    }
-    const stop = (): void => {
-      for (const pid of [-proc.pid, ...runPids(run)]) {
-        try {
-          process.kill(pid, 'SIGKILL');
-        } catch {
-          // already gone
-        }
-      }
-    };
-    cancelled.addEventListener('abort', stop, { once: true });
-    process.once('exit', stop);
-    const late = { timedOut: false, oom: false };
-    const timer = setTimeout(() => {
-      late.timedOut = true;
-      stop();
-    }, limitMs);
-    // the container's cgroup is read-only and its own budget setting is no ceiling, so the memory is watched from here
-    const watch = setInterval(() => {
-      if (runMemoryMb(runPids(run)) <= memoryMb) return;
-      late.oom = true;
-      stop();
-    }, watchMs);
-    const stderr = await new Response(proc.stderr).text();
-    const code = await proc.exited;
-    clearTimeout(timer);
-    clearInterval(watch);
-    if (late.oom || late.timedOut || cancelled.aborted) stop(); // its daemon and worker too
-    cancelled.removeEventListener('abort', stop);
-    process.removeListener('exit', stop);
-    rmSync(runtime, { recursive: true, force: true });
-    const tail = stderr.trim().split('\n').slice(-20).join('\n');
-    const why = late.oom
-      ? `killed over its ${memoryMb} MB memory ceiling`
-      : late.timedOut
-        ? `stopped after ${Math.round(limitMs / 1000)} s, still running`
-        : '';
-    return { code, out: `${why}\n${tail}`.trim(), oom: late.oom };
-  };
-
 // The indexer at the lowest priority: nice 19 and idle I/O, in an agent through agent-throttle-run (the host broker's
 // memory admission); the host agent runs beside the broker, not under it, so nice alone
 export function lowest(program: string, throttle: string | null = Bun.which('agent-throttle-run')): string[] {
   const nice = throttle ? [throttle, PROGRAM] : ['nice', '-n', '19'];
   return [...nice, 'ionice', '-c3', program];
 }
-
-export const realRunner = (ctx: Ctx): Runner =>
-  spawnRunner(
-    lowest(ctx.env.codebaseMemory),
-    () => ({ limitMs: RUN_LIMIT_MS, memoryMb: memoryCeilingMb() }),
-    serverEnv(ctx),
-  );
 
 // One repository's build or update: the same call, which only redoes what changed.
 export function indexArgs(repo: string): string[] {
@@ -298,12 +219,7 @@ export interface IndexData {
 
 // One repository's index built or updated; what it did, for the job's result. It never throws: a repository's failure
 // is kept with it (its row on the Sign-ins page), a missing program pauses the index, so no job fails or retries.
-export async function runIndex(
-  ctx: Ctx,
-  data: IndexData,
-  cancelled: AbortSignal,
-  runner: Runner = realRunner(ctx),
-): Promise<string> {
+export async function runIndex(ctx: Ctx, data: IndexData, cancelled: AbortSignal, runner: Runner): Promise<string> {
   if (!on(ctx)) return 'the code index is off';
   const why = await paused(ctx);
   if (why) return `paused: ${why}`;
@@ -389,25 +305,6 @@ export function dedupeId(repo: string): string {
 
 export async function enqueue(queue: Queue, list: readonly IndexData[]): Promise<void> {
   for (const d of list) await add(queue, codeIndex, d, { deduplication: { id: dedupeId(d.repo) } });
-}
-
-// Each minute: the repositories due get their job (a repository already waiting is not added twice), and the server
-// follows the program appearing or going (the host agent's installs after its Accounts app started).
-export function indexLoop(ctx: Ctx, queue: Queue): () => void {
-  const followInstall = followInstalled(ctx);
-  const tick = async (): Promise<void> => {
-    try {
-      await followInstall();
-      await enqueue(queue, await due(ctx));
-    } catch (error) {
-      ctx.log.warn('code index: finding the repositories to index failed:', error);
-    }
-  };
-  void tick();
-  const timer = setInterval(() => void tick(), LOOP_MS);
-  return () => {
-    clearInterval(timer);
-  };
 }
 
 // At start, before its worker: the code-index queue emptied (failed jobs, ones waiting on a retry, a build the restart

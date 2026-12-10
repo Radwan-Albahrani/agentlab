@@ -30,7 +30,8 @@ import {
   type StatusRow,
 } from '#backend/src/features/boards/index.ts';
 import { comments, reactions } from '#backend/src/features/comments/index.ts';
-import { docketInbox as inbox, notices } from '#backend/src/features/inbox/index.ts';
+import { notices } from '#backend/src/features/inbox/index.ts';
+import { docketInbox as inbox } from '#tests/backend/support/docket/inbox.ts';
 import { history, issues, relations, subscribers } from '#backend/src/features/issues/index.ts';
 import { runView } from '#backend/src/features/runs/index.ts';
 import { clusterOf } from '#tests/backend/support/docket/memory.ts';

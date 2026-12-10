@@ -1,5 +1,12 @@
 // The sign-ins feature: the agent's sign-ins (each official CLI's login in a tmux session), onboarding, the account
 // pool, and the hub's Accounts page with its buttons.
+import { Layer } from 'effect';
+import { SignInsController } from './controller.ts';
+import { SignInsService } from './service.ts';
+
+// What the Accounts entry needs: the agent's context and its index queue.
+export const SignInsLayer = SignInsController.layer.pipe(Layer.provideMerge(SignInsService.layer));
+
 export { SignInsController } from './controller.ts';
 export { NoSuchSignIn, UnknownAction } from './errors.ts';
 export { SignInsService } from './service.ts';

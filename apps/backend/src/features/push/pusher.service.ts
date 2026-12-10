@@ -9,8 +9,8 @@ import { whyOf } from '@/core/errors.ts';
 import { PushFailed } from './errors.ts';
 import type { PushBackground } from './jobs.ts';
 import { PushService } from './service.ts';
-import { SentService } from './sent.service.ts';
-import type { Message } from './webpush.client.ts';
+import { PushSentService } from './sent.service.ts';
+import type { Message } from './utils/types.ts';
 
 export const SWEEP = 30; // s between looks nothing prompted
 
@@ -27,50 +27,55 @@ export interface PusherApi {
   check(person: string): Effect.Effect<void, PushFailed>;
 }
 
-export class Pusher extends Context.Service<Pusher, PusherApi>()('agentlab/push/Pusher') {
-  static layer(options: PusherOptions): Layer.Layer<Pusher, never, PushService | SentService> {
-    return Layer.effect(
-      Pusher,
-      Effect.gen(function* pusher() {
-        const { background, cases } = options;
-        const push = yield* PushService;
-        const sent = yield* SentService;
-        const looked = new Set<string>(); // the people looked at since the hub started
+export class PushPusherService extends Context.Service<PushPusherService, PusherApi>()(
+  'agentlab/push/PushPusherService',
+) {
+  static make(options: PusherOptions): Effect.Effect<PusherApi, never, PushService | PushSentService> {
+    return Effect.gen(function* pusher() {
+      const { background, cases } = options;
+      const push = yield* PushService;
+      const sent = yield* PushSentService;
+      const looked = new Set<string>(); // the people looked at since the hub started
 
-        // one notification to each of the person's devices
-        const send = (person: string, key: string, message: Message): Effect.Effect<void, PushFailed> =>
-          Effect.forEach(
-            push.subscriptions(person),
+      // one notification to each of the person's devices
+      const send = (person: string, key: string, message: Message): Effect.Effect<void, PushFailed> =>
+        Effect.gen(function* sending() {
+          const subscriptions = yield* push.subscriptions(person);
+          yield* Effect.forEach(
+            subscriptions,
             (sub) =>
               Effect.tryPromise({
                 try: () => background.webPush({ person, endpoint: sub.endpoint, case: key, message }),
                 catch: (error) => new PushFailed({ message: whyOf(error) }),
               }),
             { discard: true },
-          ).pipe(wide('hub.push.case', { person, case: key }));
+          );
+        }).pipe(wide('hub.push.case', { person, case: key }));
 
-        const check = (person: string): Effect.Effect<void, PushFailed> =>
-          Effect.gen(function* checking() {
-            const now = yield* Effect.tryPromise({
-              try: () => cases(person),
-              catch: (error) => new PushFailed({ message: whyOf(error) }),
-            });
-            const keys = Object.keys(now);
-            const kept = sent.webPushSeen(person);
-            const first = !looked.has(person) && kept.length === 0;
-            const before = first ? new Set(keys) : new Set(kept);
-            looked.add(person);
-            for (const key of keys.filter((k) => !before.has(k))) {
-              yield* send(person, key, { ...now[key], tag: key, badge: keys.length });
-            }
-            sent.setWebPushSeen(person, keys);
+      const check = (person: string): Effect.Effect<void, PushFailed> =>
+        Effect.gen(function* checking() {
+          const now = yield* Effect.tryPromise({
+            try: () => cases(person),
+            catch: (error) => new PushFailed({ message: whyOf(error) }),
           });
+          const keys = Object.keys(now);
+          const kept = yield* sent.webPushSeen(person);
+          const first = !looked.has(person) && kept.length === 0;
+          const before = first ? new Set(keys) : new Set(kept);
+          looked.add(person);
+          for (const key of keys.filter((k) => !before.has(k))) {
+            yield* send(person, key, { ...now[key], tag: key, badge: keys.length });
+          }
+          yield* sent.setWebPushSeen(person, keys);
+        });
 
-        return Pusher.of({
-          check,
-          round: (onError) =>
-            Effect.forEach(
-              push.people(),
+      return {
+        check,
+        round: (onError) =>
+          Effect.gen(function* looking() {
+            const people = yield* push.people;
+            yield* Effect.forEach(
+              people,
               (person) =>
                 check(person).pipe(
                   Effect.catch((error) =>
@@ -80,9 +85,13 @@ export class Pusher extends Context.Service<Pusher, PusherApi>()('agentlab/push/
                   ),
                 ),
               { discard: true },
-            ),
-        });
-      }),
-    );
+            );
+          }),
+      };
+    });
+  }
+
+  static layer(options: PusherOptions): Layer.Layer<PushPusherService, never, PushService | PushSentService> {
+    return Layer.effect(PushPusherService, PushPusherService.make(options));
   }
 }

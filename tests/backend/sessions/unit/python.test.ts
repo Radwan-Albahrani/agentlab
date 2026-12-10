@@ -5,16 +5,17 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { Effect } from 'effect';
 import {
   CALLBACK,
   PENDING,
-  Provider,
   SESSION,
   SESSION_TTL,
-  SignIn,
+  SessionsSecretsService,
   type Post,
+  type SessionsOidc,
 } from '#backend/src/features/sessions/index.ts';
-import { cluster, DOMAIN, Harness, HUB, jwt, KEY1, quiet, TEAM } from '#tests/backend/support/gate/harness.ts';
+import { cluster, DOMAIN, Harness, HUB, jwt, KEY1, signingIn, TEAM } from '#tests/backend/support/gate/harness.ts';
 import { REPO } from '#tests/support/repo.ts';
 
 const FIXTURES = join(REPO, 'tests', 'backend', 'sessions', 'fixtures', 'migrate', 'python');
@@ -64,14 +65,14 @@ const idpPost: Post = (_url, form) => {
 };
 
 describe("the Python gate's files and cookies", () => {
-  const at = (offset: number): SignIn =>
-    new SignIn(SECRETS, new Provider(quiet, idpGet, idpPost, 0), () => py.time + offset);
+  const at = (offset: number): SessionsOidc =>
+    signingIn(SECRETS, { fetch: idpGet, post: idpPost, gap: 0, now: () => py.time + offset });
 
   test('the secrets folder agentctl wrote is read as it is', () => {
     const signin = at(0);
     expect(signin.ready()).toBe(true);
     expect(signin.live()).toBe(true);
-    expect(signin.secrets.get('key')).toBe(py.key);
+    expect(SessionsSecretsService.make(SECRETS).get('key')).toBe(py.key);
   });
 
   test('a session cookie it minted names the same person, on its own host only', () => {
@@ -89,13 +90,13 @@ describe("the Python gate's files and cookies", () => {
     expect(signin.pending(value(py.pending), HUB)).toBeUndefined();
     expect(at(601).pending(value(py.pending), DOMAIN)).toBeUndefined();
     const query = new URLSearchParams({ code: 'c1', state: py.state });
-    expect(await signin.finish(TEAM, DOMAIN, query, pending)).toBe('sara@example.com');
+    expect(await Effect.runPromise(signin.finish(TEAM, DOMAIN, query, pending))).toBe('sara@example.com');
   });
 
   test('the cookies it sets look the same as the Python ones', async () => {
     const signin = at(0);
     expect(layout(signin.sessionCookie('sara@example.com', DOMAIN))).toBe(layout(py.session));
-    const started = await signin.start(TEAM, DOMAIN, '/somewhere?x=1');
+    const started = await Effect.runPromise(signin.start(TEAM, DOMAIN, '/somewhere?x=1'));
     expect(layout(started.cookie)).toBe(layout(py.pending));
     expect(started.cookie.startsWith(`${PENDING}=`)).toBe(true);
     const url = new URL(started.location);
@@ -109,7 +110,7 @@ describe("the Python gate's files and cookies", () => {
       const data = cluster();
       data.auth.cloudflare = { ...data.auth.cloudflare, https: true };
       g.write(data);
-      await g.use({ signin: at(60) });
+      await g.use({ oidc: at(60) });
     });
     afterEach(async () => {
       await g.close();
@@ -124,7 +125,7 @@ describe("the Python gate's files and cookies", () => {
       });
       expect(r.status).toBe(200);
       expect(r.header('x-agentlab-user')).toBe('sara@example.com');
-      await g.use({ signin: at(0) });
+      await g.use({ oidc: at(0) });
       const again = await g.http('/verify', {
         'X-Forwarded-Host': DOMAIN,
         'X-Forwarded-Uri': '/chat/1',

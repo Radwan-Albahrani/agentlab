@@ -14,16 +14,18 @@ export class PairingController extends Context.Service<
     const pairing = yield* PairingService;
     return {
       routes: (app) => {
-        serve(app, accounts.devices, async () => ({ devices: await Effect.runPromise(pairing.devices) }));
-        serve(app, accounts.revokeDevice, async (input) => {
-          const why = await Effect.runPromise(pairing.revoke(input.id));
-          if (why) throw refuse(why === NO_DEVICE ? 404 : 502, why);
-          return { ok: true as const };
-        });
+        serve(app, accounts.devices, () => Effect.runPromise(Effect.map(pairing.devices, (devices) => ({ devices }))));
+        serve(app, accounts.revokeDevice, (input) =>
+          Effect.runPromise(
+            Effect.flatMap(pairing.revoke(input.id), (why) =>
+              why ? Effect.fail(refuse(why === NO_DEVICE ? 404 : 502, why)) : Effect.succeed({ ok: true as const }),
+            ),
+          ),
+        );
         serve(app, accounts.pair, (input) => Effect.runPromise(pairing.pair(input.kind, input.label, input.host)));
-        serve(app, accounts.browserSession, async (input) => ({
-          cookies: await Effect.runPromise(pairing.browserSession(input)),
-        }));
+        serve(app, accounts.browserSession, (input) =>
+          Effect.runPromise(Effect.map(pairing.browserSession(input), (cookies) => ({ cookies }))),
+        );
       },
     };
   }),

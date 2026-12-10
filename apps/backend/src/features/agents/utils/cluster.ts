@@ -4,8 +4,8 @@ import { agents, shortened, type ClusterJson } from '@agentlab/platform/cluster'
 import { urlQuote as quote } from '@agentlab/platform/utils/quote';
 import { KEYS_DIR } from '@agentlab/core/accounts';
 import type { ChatAppInfo } from '@agentlab/core/hub';
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { readText } from '@agentlab/platform/files';
 
 export const ACCOUNTS_PORT = 8790;
 export const ACCOUNTS = { claude: 'Claude', codex: 'Codex', github: 'GitHub' } as const;
@@ -60,11 +60,7 @@ export function accountsUrl(c: ClusterJson, agentUrl: string, agentId: string): 
 // The key the hub calls an agent's Accounts app with (agentctl's); '' when it has none yet.
 export function accountsKey(secrets: string, agentId: string): string {
   if (!/^[\w-]+$/.test(agentId)) return '';
-  try {
-    return readFileSync(join(secrets, KEYS_DIR, `${agentId}.key`), 'utf8').trim();
-  } catch {
-    return '';
-  }
+  return (readText(join(secrets, KEYS_DIR, `${agentId}.key`)) ?? '').trim();
 }
 
 // The request's host (from its Host header), for published-port links; anything odd reads as ''.

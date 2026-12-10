@@ -9,7 +9,7 @@ import { errorText } from '@agentlab/platform/utils/text';
 import { Context, Effect, Layer } from 'effect';
 import { set, type EvlogLogger } from 'evlog/effect';
 import { TooManyTries, UnknownComputer, Unreachable, WrongCode, WrongToken } from './errors.ts';
-import { ComputersRepository } from './repository.ts';
+import { ComputersFilesService } from './files.service.ts';
 import type { Stored } from './schema.ts';
 import { forwarded, type Call, type Forwarded } from './utils/forward.ts';
 import { newComputer, pageOf, pairingCode, Strikes } from './utils/pairing.ts';
@@ -39,93 +39,89 @@ export interface ComputersOptions {
 export class ComputersService extends Context.Service<ComputersService, ComputersApi>()(
   'agentlab/computers/ComputersService',
 ) {
-  static layer(options: ComputersOptions = {}): Layer.Layer<ComputersService, never, ComputersRepository> {
-    return Layer.effect(
-      ComputersService,
-      Effect.gen(function* computers() {
-        const repo = yield* ComputersRepository;
-        const now = options.now ?? (() => Date.now() / 1000);
-        const strikes = new Strikes(now);
-        const reach = (id: string, authorization: string): Effect.Effect<Stored, NotReached> =>
-          Effect.gen(function* reached() {
+  static make(options: ComputersOptions = {}) {
+    return Effect.gen(function* computers() {
+      const repo = yield* ComputersFilesService;
+      const now = options.now ?? (() => Date.now() / 1000);
+      const strikes = new Strikes(now);
+      const reach = (id: string, authorization: string): Effect.Effect<Stored, NotReached> =>
+        Effect.gen(function* reached() {
+          if (strikes.throttled()) return yield* new TooManyTries({ message: TOO_MANY });
+          const c = yield* repo.byId(id);
+          if (!c?.paired) return yield* new UnknownComputer({ message: UNKNOWN });
+          if (!bearerIs(authorization, c.token)) {
+            strikes.add();
+            return yield* new WrongToken({ message: REFUSED });
+          }
+          return c;
+        });
+      return ComputersService.of({
+        startPairing: (agent) =>
+          Effect.gen(function* startPairing() {
+            const c = (yield* repo.get(agent)) ?? newComputer(agent);
+            if (c.pairing && c.pairing.expires > now()) return c;
+            const next = { ...c, pairing: { code: pairingCode(), expires: now() + PAIRING_TTL_S } };
+            yield* repo.save(next);
+            return next;
+          }),
+        redeem: (request) =>
+          Effect.gen(function* redeem() {
             if (strikes.throttled()) return yield* new TooManyTries({ message: TOO_MANY });
-            const c = repo.byId(id);
-            if (!c?.paired) return yield* new UnknownComputer({ message: UNKNOWN });
-            if (!bearerIs(authorization, c.token)) {
+            const c = yield* repo.get(request.agent);
+            const waiting = c?.pairing;
+            if (
+              !c ||
+              !waiting ||
+              waiting.expires <= now() ||
+              !PAIRING_CODE.test(request.code) ||
+              !sameKey(request.code, waiting.code)
+            ) {
               strikes.add();
-              return yield* new WrongToken({ message: REFUSED });
+              return yield* new WrongCode({ message: WRONG_CODE });
             }
-            return c;
-          });
-        return ComputersService.of({
-          startPairing: (agent) =>
-            Effect.sync(() => {
-              const c = repo.get(agent) ?? newComputer(agent);
-              if (c.pairing && c.pairing.expires > now()) return c;
-              const next = { ...c, pairing: { code: pairingCode(), expires: now() + PAIRING_TTL_S } };
-              repo.save(next);
-              return next;
-            }),
-          redeem: (request) =>
-            Effect.gen(function* redeem() {
-              if (strikes.throttled()) return yield* new TooManyTries({ message: TOO_MANY });
-              const c = repo.get(request.agent);
-              const waiting = c?.pairing;
-              if (
-                !c ||
-                !waiting ||
-                waiting.expires <= now() ||
-                !PAIRING_CODE.test(request.code) ||
-                !sameKey(request.code, waiting.code)
-              ) {
-                strikes.add();
-                return yield* new WrongCode({ message: WRONG_CODE });
-              }
-              const token = request.token ?? c.token;
-              repo.save({
-                ...c,
-                paired: true,
-                name: request.name,
-                token,
-                url: '',
-                seen: now(),
-                why: '',
-                pairing: null,
-              });
-              return { id: c.id, token };
-            }),
-          reach,
-          report: (id, authorization, request) =>
-            reach(id, authorization).pipe(
-              Effect.flatMap((c) =>
-                Effect.sync(() => {
-                  repo.save({ ...c, url: request.url, why: request.why, seen: now(), token: request.token ?? c.token });
+            const token = request.token ?? c.token;
+            yield* repo.save({
+              ...c,
+              paired: true,
+              name: request.name,
+              token,
+              url: '',
+              seen: now(),
+              why: '',
+              pairing: null,
+            });
+            return { id: c.id, token };
+          }),
+        reach,
+        report: (id, authorization, request) =>
+          reach(id, authorization).pipe(
+            Effect.flatMap((c) =>
+              repo.save({ ...c, url: request.url, why: request.why, seen: now(), token: request.token ?? c.token }),
+            ),
+          ),
+        forget: (agent) => repo.remove(agent),
+        page: (agent, relay) => Effect.map(repo.get(agent), (c) => pageOf(c, relay, now())),
+        forward: (computer, call) =>
+          Effect.gen(function* forward() {
+            // only a quick tunnel's address was ever stored (the report is checked), and checked again before it is called
+            if (!QUICK_TUNNEL.test(computer.url)) return yield* new Unreachable({ message: NO_ADDRESS });
+            return yield* Effect.tryPromise({
+              try: () => forwarded(options.fetch ?? fetch, computer.url, call),
+              catch: (error) => error,
+            }).pipe(
+              Effect.catch((error) =>
+                Effect.gen(function* unreachable() {
+                  yield* set({ computer: computer.id, unreachable: errorText(error) });
+                  return yield* new Unreachable({ message: NOT_ANSWERING });
                 }),
               ),
-            ),
-          forget: (agent) =>
-            Effect.sync(() => {
-              repo.remove(agent);
-            }),
-          page: (agent, relay) => Effect.sync(() => pageOf(repo.get(agent), relay, now())),
-          forward: (computer, call) =>
-            Effect.gen(function* forward() {
-              // only a quick tunnel's address was ever stored (the report is checked), and checked again before it is called
-              if (!QUICK_TUNNEL.test(computer.url)) return yield* new Unreachable({ message: NO_ADDRESS });
-              return yield* Effect.tryPromise({
-                try: () => forwarded(options.fetch ?? fetch, computer.url, call),
-                catch: (error) => error,
-              }).pipe(
-                Effect.catch((error) =>
-                  Effect.gen(function* unreachable() {
-                    yield* set({ computer: computer.id, unreachable: errorText(error) });
-                    return yield* new Unreachable({ message: NOT_ANSWERING });
-                  }),
-                ),
-              );
-            }),
-        });
-      }),
-    );
+            );
+          }),
+      });
+    });
+  }
+
+  static layer(options: ComputersOptions = {}): Layer.Layer<ComputersService, never, ComputersFilesService> {
+    return Layer.effect(ComputersService, ComputersService.make(options));
   }
 }

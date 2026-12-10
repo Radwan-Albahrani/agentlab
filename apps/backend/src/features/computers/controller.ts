@@ -5,11 +5,11 @@
 // tunnel can't stream, so the MCP endpoint is plain JSON per request: the GET stream is refused (405).
 import { PAIR_PATH } from '@agentlab/core/local-rules';
 import { PairRequest, ReportRequest } from '@agentlab/core/local';
-import { Effect } from 'effect';
+import { Context, Effect, Layer } from 'effect';
 import type { FastifyInstance } from 'fastify';
 import { OWN, route, type Route } from '@/entry/hub/routes.ts';
-import { answered, Refusal, settled } from '@/core/answer.ts';
-import type { ComputersApi } from './service.ts';
+import { Answer, answered, Refusal } from '@/core/answer.ts';
+import { ComputersService } from './service.ts';
 import { bodyOf, callOf, refuse, relayAddress, turnedDown } from './utils/relay.ts';
 
 const AGENT = '([\\w-]+)';
@@ -32,58 +32,70 @@ export const COMPUTERS_ROUTES: readonly Route[] = [
 ];
 
 // The relay: no sign-in, a computer's own credentials, and every failure answers alike.
-export class RelayController {
-  private readonly computers: ComputersApi;
+export class ComputersController extends Context.Service<
+  ComputersController,
+  { readonly relay: (app: FastifyInstance) => void }
+>()('agentlab/computers/ComputersController', {
+  make: Effect.gen(function* make() {
+    const computers = yield* ComputersService;
+    const answer = yield* Answer;
+    const settled: Answer['Service']['settled'] = (action, work) => answer.settled(action, work);
+    return {
+      relay: (app) => {
+        app.post(PAIR_PATH, (req, reply) => {
+          const parsed = PairRequest.safeParse(bodyOf(req));
+          if (!parsed.success) return refuse(reply, 400, 'That is not a pairing request.');
+          return Effect.runPromise(
+            Effect.map(settled('hub.computers.redeem', computers.redeem(parsed.data)), (out) =>
+              out.ok ? reply.header('Cache-Control', 'no-store').send(out.value) : turnedDown(reply, out.e),
+            ),
+          );
+        });
 
-  constructor(computers: ComputersApi) {
-    this.computers = computers;
-  }
+        app.post('/local/:id/report', (req, reply) => {
+          const { id } = req.params as { id: string };
+          const parsed = ReportRequest.safeParse(bodyOf(req));
+          if (!parsed.success) return refuse(reply, 400, 'That is not a report.');
+          const work = computers.report(id, req.headers.authorization ?? '', parsed.data);
+          return Effect.runPromise(
+            Effect.map(settled('hub.computers.report', work), (out) =>
+              out.ok ? reply.header('Cache-Control', 'no-store').send({ ok: true }) : turnedDown(reply, out.e),
+            ),
+          );
+        });
 
-  register(app: FastifyInstance): void {
-    const { computers } = this;
-    app.post(PAIR_PATH, async (req, reply) => {
-      const parsed = PairRequest.safeParse(bodyOf(req));
-      if (!parsed.success) return refuse(reply, 400, 'That is not a pairing request.');
-      const out = await settled('hub.computers.redeem', computers.redeem(parsed.data));
-      if (!out.ok) return turnedDown(reply, out.e);
-      return reply.header('Cache-Control', 'no-store').send(out.value);
-    });
+        app.post('/local/:id/forget', (req, reply) => {
+          const { id } = req.params as { id: string };
+          const work = computers
+            .reach(id, req.headers.authorization ?? '')
+            .pipe(Effect.flatMap((computer) => computers.forget(computer.agent)));
+          return Effect.runPromise(
+            Effect.map(settled('hub.computers.forget', work), (out) =>
+              out.ok ? reply.header('Cache-Control', 'no-store').send({ ok: true }) : turnedDown(reply, out.e),
+            ),
+          );
+        });
 
-    app.post('/local/:id/report', async (req, reply) => {
-      const { id } = req.params as { id: string };
-      const parsed = ReportRequest.safeParse(bodyOf(req));
-      if (!parsed.success) return refuse(reply, 400, 'That is not a report.');
-      const out = await settled(
-        'hub.computers.report',
-        computers.report(id, req.headers.authorization ?? '', parsed.data),
-      );
-      if (!out.ok) return turnedDown(reply, out.e);
-      return reply.header('Cache-Control', 'no-store').send({ ok: true });
-    });
-
-    app.post('/local/:id/forget', async (req, reply) => {
-      const { id } = req.params as { id: string };
-      const work = computers
-        .reach(id, req.headers.authorization ?? '')
-        .pipe(Effect.flatMap((computer) => computers.forget(computer.agent)));
-      const out = await settled('hub.computers.forget', work);
-      if (!out.ok) return turnedDown(reply, out.e);
-      return reply.header('Cache-Control', 'no-store').send({ ok: true });
-    });
-
-    app.all('/local/:id/mcp', async (req, reply) => {
-      if (req.method === 'GET')
-        return refuse(reply.header('Allow', 'POST, DELETE'), 405, 'No event stream here: POST instead.');
-      if (req.method !== 'POST' && req.method !== 'DELETE') return refuse(reply, 405, 'POST or DELETE.');
-      const { id } = req.params as { id: string };
-      const work = computers
-        .reach(id, req.headers.authorization ?? '')
-        .pipe(Effect.flatMap((computer) => computers.forward(computer, callOf(req))));
-      const out = await settled('hub.computers.relay', work);
-      if (!out.ok) return turnedDown(reply, out.e);
-      reply.code(out.value.status).header('Cache-Control', 'no-store');
-      for (const [name, value] of Object.entries(out.value.headers)) void reply.header(name, value);
-      return reply.send(out.value.body);
-    });
-  }
+        app.all('/local/:id/mcp', (req, reply) => {
+          if (req.method === 'GET')
+            return refuse(reply.header('Allow', 'POST, DELETE'), 405, 'No event stream here: POST instead.');
+          if (req.method !== 'POST' && req.method !== 'DELETE') return refuse(reply, 405, 'POST or DELETE.');
+          const { id } = req.params as { id: string };
+          const work = computers
+            .reach(id, req.headers.authorization ?? '')
+            .pipe(Effect.flatMap((computer) => computers.forward(computer, callOf(req))));
+          return Effect.runPromise(
+            Effect.map(settled('hub.computers.relay', work), (out) => {
+              if (!out.ok) return turnedDown(reply, out.e);
+              reply.code(out.value.status).header('Cache-Control', 'no-store');
+              for (const [name, value] of Object.entries(out.value.headers)) void reply.header(name, value);
+              return reply.send(out.value.body);
+            }),
+          );
+        });
+      },
+    };
+  }),
+}) {
+  static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(Answer.layer));
 }

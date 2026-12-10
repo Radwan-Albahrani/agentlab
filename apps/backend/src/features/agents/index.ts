@@ -1,9 +1,21 @@
 // The agents feature: the cluster's agents as the hub reads them (where each one's Accounts app is, links, the
 // viewer's agents), each agent's card made by its Accounts app and kept by the hub, and the hub's agent pages.
+import { Effect, Layer } from 'effect';
+import { AgentsController } from './controller.ts';
+import { AgentsHubController } from './hub.controller.ts';
+import { AgentsService } from './service.ts';
+
+// The Accounts side: the agent's card (it needs the agent's context and the card's parts).
+export const AgentsLayer = Layer.mergeAll(AgentsService.layer, AgentsController.layer);
+
+// The hub's routes for it: where the hub's api lists them.
+export const AGENTS_ROUTES = Effect.runSync(Effect.map(AgentsHubController.make, ({ routes }) => routes));
+
 export { AgentsController } from './controller.ts';
-export { Agents, ASKS_TIMEOUT, SUMMARY_FRESH, SUMMARY_KEEP, type Summary } from './client.ts';
-export { AGENTS_ROUTES } from './hub.controller.ts';
-export { AgentCard, AgentsService } from './service.ts';
+export { AgentsClient, ASKS_TIMEOUT, SUMMARY_FRESH, SUMMARY_KEEP, type AgentsApi, type Summary } from './client.ts';
+export { AgentsCardService, type Card } from './card.service.ts';
+export { AgentsHubController } from './hub.controller.ts';
+export { AgentsService } from './service.ts';
 export {
   ACCOUNTS,
   ACCOUNTS_PORT,

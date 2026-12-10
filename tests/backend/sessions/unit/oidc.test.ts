@@ -4,7 +4,8 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { check, keyBytes, proof } from '@agentlab/platform/auth';
-import { PENDING, Provider, SESSION, SignIn, type Post } from '#backend/src/features/sessions/index.ts';
+import { Effect } from 'effect';
+import { PENDING, SESSION, type Post } from '#backend/src/features/sessions/index.ts';
 import {
   cluster,
   DOMAIN,
@@ -13,7 +14,7 @@ import {
   jwt,
   KEY1,
   KEY2,
-  quiet,
+  signingIn,
   TEAM,
   token,
   type Reply,
@@ -91,7 +92,7 @@ beforeEach(async () => {
   codes = new Map();
   overrides = {};
   signing = [KEY1.priv, 'k1'];
-  await g.use({ signin: new SignIn(folder, new Provider(quiet, idpGet, idpPost, 0)) });
+  await g.use({ oidc: signingIn(folder, { fetch: idpGet, post: idpPost, gap: 0 }) });
 });
 
 afterEach(async () => {
@@ -240,7 +241,7 @@ describe('HTTPS sign-in', () => {
       expect((await call('/', { [SESSION]: value }, { navigate: false })).status).toBe(401);
     }
     expect((await call('/', { [SESSION]: good }, { host: HUB, navigate: false })).status).toBe(401);
-    const other = new SignIn(folder, new Provider(quiet));
+    const other = signingIn(folder);
     writeSecret('session.key', 'cd'.repeat(32));
     const sealed = other.sessionCookie('sara@example.com', DOMAIN).split(';')[0]?.split('=').slice(1).join('=') ?? '';
     writeSecret('session.key', 'ab'.repeat(32));
@@ -248,7 +249,7 @@ describe('HTTPS sign-in', () => {
   });
 
   test('an expired session signs in again', async () => {
-    const old = new SignIn(folder, new Provider(quiet), () => Date.now() / 1000 - 13 * 3600);
+    const old = signingIn(folder, { now: () => Date.now() / 1000 - 13 * 3600 });
     const value = old.sessionCookie('sara@example.com', DOMAIN).split(';')[0]?.split('=').slice(1).join('=') ?? '';
     const r = await call('/', { [SESSION]: value });
     expect(r.status).toBe(302);
@@ -276,7 +277,7 @@ describe('HTTPS sign-in', () => {
     expect((await call('/')).status).toBe(503);
     discovery['token_endpoint'] = `${ISSUER}/token`;
     discovery['issuer'] = 'https://evil.example.com';
-    g.gate.signin?.provider.forget();
+    g.gate.oidc.provider.forget();
     expect((await call('/')).status).toBe(503);
   });
 
@@ -301,7 +302,7 @@ describe('HTTPS sign-in', () => {
       seen.push({ ...form, auth: headers['Authorization'] ?? '' });
       return Promise.resolve({});
     };
-    await g.use({ signin: new SignIn(folder, new Provider(quiet, idpGet, post, 0)) });
+    await g.use({ oidc: signingIn(folder, { fetch: idpGet, post, gap: 0 }) });
     const r = await signIn();
     expect(r.status).toBe(403); // no ID token in that answer
     expect(seen[0]?.['client_secret']).toBe(SECRET);
@@ -316,10 +317,12 @@ describe("the sign-in's keys", () => {
       release = resolve;
     });
     let fetched = 0;
-    const provider = new Provider(quiet, async (url) => {
-      fetched += 1;
-      await keysReady;
-      return { keys: url.endsWith('/jwks') ? [KEY1.jwk] : [] };
+    const { provider } = signingIn(folder, {
+      fetch: async (url) => {
+        fetched += 1;
+        await keysReady;
+        return { keys: url.endsWith('/jwks') ? [KEY1.jwk] : [] };
+      },
     });
     const conf = {
       issuer: ISSUER,
@@ -334,8 +337,8 @@ describe("the sign-in's keys", () => {
       'k1',
     );
     const both = Promise.all([
-      provider.verify(conf, CLIENT, idToken, 'n'),
-      provider.verify(conf, CLIENT, idToken, 'n'),
+      Effect.runPromise(provider.verify(conf, CLIENT, idToken, 'n')),
+      Effect.runPromise(provider.verify(conf, CLIENT, idToken, 'n')),
     ]);
     await Bun.sleep(20);
     release();

@@ -2,7 +2,7 @@
 import type { Job } from 'bullmq';
 import { UnrecoverableError } from 'bullmq';
 import type { z } from 'zod';
-import type { Ping } from '@/features/push/bark.client.ts';
+import type { Ping } from './types.ts';
 import { refused } from './bark.ts';
 import type { PushSenders, webPushJob } from '@/features/push/jobs.ts';
 

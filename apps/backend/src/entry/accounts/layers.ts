@@ -6,7 +6,7 @@ import { Effect, Layer, type Context } from 'effect';
 import { T3, type T3Client } from '@agentlab/t3';
 import { AgentLinkAgentClient, AgentLinkEndpointController, type ToDocket } from '@/features/agent-link/index.ts';
 import { AgentsController } from '@/features/agents/index.ts';
-import { SettingsController } from '@/features/agent-settings/index.ts';
+import { AgentSettingsController } from '@/features/agent-settings/index.ts';
 import {
   ChatsBridgeController,
   ChatsBridgeService,
@@ -22,7 +22,7 @@ import { DocketMcpController, DocketMcpRegisterService } from '@/features/docket
 import { PairingController } from '@/features/pairing/index.ts';
 import { SignInsController, SignInsService } from '@/features/sign-ins/index.ts';
 import { MentionHost, MentionsService, type MentionHostApi } from '@/features/mentions/index.ts';
-import { ModelsController, ModelsFiles, ModelsNotes, ModelsService } from '@/features/models/index.ts';
+import { ModelsController, ModelsLayer, ModelsService } from '@/features/models/index.ts';
 import { ReviewsService, ReviewsRunService } from '@/features/reviews/index.ts';
 import { liveLayer, runStagesLayer, RunsService, type PipelineDeps } from '@/features/runs/index.ts';
 import { WaitsController, WaitsJobs, WaitsService } from '@/features/waits/index.ts';
@@ -72,16 +72,9 @@ export interface ModelsEnv {
 const NO_MODELS: ModelsEnv = { models: '', agent: '', notes: '', refreshNotes: () => Promise.resolve() };
 
 export function featuresLayer(db: Db, agentQueue: Queue, t3: T3Client, models: ModelsEnv = NO_MODELS) {
-  const modelsLayer = Layer.mergeAll(
-    ModelsService.layer,
-    ModelsController.layer.pipe(Layer.provide(ModelsService.layer)),
-  ).pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        Layer.succeed(ModelsFiles, { models: models.models, agent: models.agent, notes: models.notes }),
-        Layer.succeed(ModelsNotes, { refresh: Effect.promise(models.refreshNotes) }),
-      ),
-    ),
+  const modelsLayer = ModelsLayer(
+    { models: models.models, agent: models.agent, notes: models.notes },
+    models.refreshNotes,
   );
   return Layer.mergeAll(
     ChatsService.layer,
@@ -117,7 +110,7 @@ export function featuresOf(db: Db, agentQueue: Queue, t3: T3Client, models?: Mod
 // The agent's own settings, sign-ins, connectors, code index, pairing and card, built once from its Ctx and the code
 // index queue (none: no index job is shown).
 export interface AppFeatures {
-  settings: Context.Service.Shape<typeof SettingsController>;
+  settings: Context.Service.Shape<typeof AgentSettingsController>;
   pairing: Context.Service.Shape<typeof PairingController>;
   signIns: Context.Service.Shape<typeof SignInsService>;
   signInsController: Context.Service.Shape<typeof SignInsController>;
@@ -138,7 +131,7 @@ export function appFeaturesOf(ctx: Ctx, indexQueue?: Queue): AppFeatures {
     ChatsTriageService.layer,
   );
   const layer = Layer.mergeAll(
-    SettingsController.layer,
+    AgentSettingsController.layer,
     PairingController.layer,
     SignInsController.layer,
     AgentsController.layer,
@@ -152,7 +145,7 @@ export function appFeaturesOf(ctx: Ctx, indexQueue?: Queue): AppFeatures {
   );
   const built = Effect.gen(function* built() {
     return {
-      settings: yield* SettingsController,
+      settings: yield* AgentSettingsController,
       pairing: yield* PairingController,
       signIns: yield* SignInsService,
       signInsController: yield* SignInsController,
