@@ -5,7 +5,7 @@ import type { BoardRole, StatusRole } from '@agentlab/core/docket-model';
 import { compareStatuses } from '@agentlab/core/docket-rules';
 import { Context, Effect, Layer } from 'effect';
 import { newId } from '@/core/utils/ids.ts';
-import { Docket } from '@/entry/docket/base.ts';
+import { DocketBase } from '@/core/docket-base.ts';
 import { StatusMissing } from './errors.ts';
 import { BoardsRepository, type GrantRow, type InviteRow, type ProjectRow, type ViewRow } from './repository.ts';
 import { ownerIn } from './utils/access.ts';
@@ -64,7 +64,7 @@ export class BoardsService extends Context.Service<
   }
 >()('agentlab/boards/BoardsService') {
   static readonly make = Effect.gen(function* make() {
-    const { cluster } = yield* Docket;
+    const { cluster } = yield* DocketBase;
     const repo = yield* BoardsRepository;
     const roleOn = (board: BoardRow, email: string) =>
       board.kind === 'private'

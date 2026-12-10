@@ -3,7 +3,7 @@
 // edits and deletes of one's own, reactions, resolved threads and sharing with Linear.
 import { REACTIONS, handlesIn, type Actor } from '@agentlab/core/docket-model';
 import { Context, Effect, Layer } from 'effect';
-import { Docket } from '@/entry/docket/base.ts';
+import { DocketBase } from '@/core/docket-base.ts';
 import { Outside } from '@/entry/docket/outside.ts';
 import { Transaction } from '@/core/transaction.ts';
 import { newId } from '@/core/utils/ids.ts';
@@ -93,7 +93,7 @@ export class CommentsEditService extends Context.Service<
   }
 >()('agentlab/comments/CommentsEditService') {
   static readonly make = Effect.gen(function* make() {
-    const { now, jobs } = yield* Docket;
+    const { now, jobs } = yield* DocketBase;
     const outside = yield* Outside;
     const tx = yield* Transaction;
     const repo = yield* CommentsRepository;

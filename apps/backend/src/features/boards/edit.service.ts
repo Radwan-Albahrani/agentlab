@@ -5,7 +5,7 @@ import { namesBoard } from '@agentlab/core/docket-rules';
 import { emailKey } from '@agentlab/core/person-rules';
 import { roleAtLeast, type BoardKind, type BoardRole, type EstimateScale } from '@agentlab/core/docket-model';
 import { Context, Effect, Layer } from 'effect';
-import { Docket } from '@/entry/docket/base.ts';
+import { DocketBase } from '@/core/docket-base.ts';
 import { Outside } from '@/entry/docket/outside.ts';
 import { Transaction } from '@/core/transaction.ts';
 import { newId } from '@/core/utils/ids.ts';
@@ -97,7 +97,7 @@ export class BoardsEditService extends Context.Service<
   }
 >()('agentlab/boards/BoardsEditService') {
   static readonly make = Effect.gen(function* make() {
-    const { now, jobs, log } = yield* Docket;
+    const { now, jobs, log } = yield* DocketBase;
     const outside = yield* Outside;
     const tx = yield* Transaction;
     const repo = yield* BoardsRepository;

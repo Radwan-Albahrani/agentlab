@@ -2,7 +2,7 @@
 // asked of it shown over it (utils/view.ts), and the requests Docket makes. The rules of the pipeline are in utils/.
 import type { Stage } from '@agentlab/core/docket-model';
 import { Effect, Context, Layer } from 'effect';
-import { Docket } from '@/entry/docket/base.ts';
+import { DocketBase } from '@/core/docket-base.ts';
 import { newId } from '@/core/utils/ids.ts';
 import type { RequestPayload, REQUEST_CAUSES, REQUEST_KINDS } from './view.schema.ts';
 import {
@@ -60,7 +60,7 @@ export interface RunViewsApi {
 
 export class RunsViewService extends Context.Service<RunsViewService, RunViewsApi>()('agentlab/runs/RunsViewService', {
   make: Effect.gen(function* runViews() {
-    const { now } = yield* Docket;
+    const { now } = yield* DocketBase;
     const repo = yield* RunsViewRepository;
     const shownAll = (rows: RunRow[]) => {
       const requests = repo.pending(rows.map((r) => r.id));

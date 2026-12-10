@@ -2,7 +2,7 @@
 import type { BoardKind } from '@agentlab/core/docket-model';
 import type { JobView } from '@agentlab/core/jobs';
 import { Context, Effect, Layer } from 'effect';
-import { Docket } from '@/entry/docket/base.ts';
+import { DocketBase } from '@/core/docket-base.ts';
 import {
   BoardsAccessService,
   BoardsEditService,
@@ -47,7 +47,7 @@ export class LinearSettingsService extends Context.Service<LinearSettingsService
   'agentlab/linear/LinearSettingsService',
 ) {
   static readonly make = Effect.gen(function* make() {
-    const { jobs } = yield* Docket;
+    const { jobs } = yield* DocketBase;
     const boards = yield* BoardsService;
     const access = yield* BoardsAccessService;
     const edit = yield* BoardsEditService;

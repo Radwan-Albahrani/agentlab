@@ -1,6 +1,6 @@
 // Pushing to Linear: an issue as it is here, made in Linear when it is not there yet, then its links and comments.
 import { Cause, Context, Effect, Layer } from 'effect';
-import { Docket } from '@/entry/docket/base.ts';
+import { DocketBase } from '@/core/docket-base.ts';
 import { BoardsAccessService, BoardsService } from '@/features/boards/index.ts';
 import { IssuesService, type IssueRow } from '@/features/issues/index.ts';
 import { LinearBoardService } from './board.service.ts';
@@ -21,7 +21,7 @@ export class LinearPushService extends Context.Service<LinearPushService, Linear
   'agentlab/linear/LinearPushService',
 ) {
   static readonly make = Effect.gen(function* make() {
-    const { now } = yield* Docket;
+    const { now } = yield* DocketBase;
     const boards = yield* BoardsService;
     const access = yield* BoardsAccessService;
     const issues = yield* IssuesService;

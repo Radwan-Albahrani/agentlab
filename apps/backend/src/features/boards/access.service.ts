@@ -3,7 +3,7 @@
 // to it. Admins see how much is on a board they are not on, never what.
 import { roleAtLeast, type Actor, type BoardRole } from '@agentlab/core/docket-model';
 import { Context, Effect, Layer } from 'effect';
-import { Docket } from '@/entry/docket/base.ts';
+import { DocketBase } from '@/core/docket-base.ts';
 import type { IssueRow } from '@/features/issues/index.ts';
 import { BoardForbidden, BoardNotFound } from './errors.ts';
 import { BoardsService } from './service.ts';
@@ -43,7 +43,7 @@ export class BoardsAccessService extends Context.Service<
   }
 >()('agentlab/boards/BoardsAccessService') {
   static readonly make = Effect.gen(function* make() {
-    const { cluster } = yield* Docket;
+    const { cluster } = yield* DocketBase;
     const boards = yield* BoardsService;
     const boardOf = (issue: IssueRow) =>
       Effect.flatMap(boards.byId(issue.board), (board) =>

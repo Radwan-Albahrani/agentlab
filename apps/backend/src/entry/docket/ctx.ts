@@ -47,7 +47,7 @@ import type {
   waitsOn,
 } from '@/features/runs/index.ts';
 import type { InboxNoticesController, InboxNoticesService, NewNoticeInput } from '@/features/inbox/index.ts';
-import type { DocketBase } from './base.ts';
+import type { DocketBaseApi } from '@/core/docket-base.ts';
 import type { Sync } from './legacy/run.ts';
 
 // What a feature calls in one above it (a run's rules, a notice, a thread): handed over here so that no feature imports
@@ -114,7 +114,7 @@ export interface Services {
 
 // What the parts that are not on Effect yet work with: the base, their own sides and, for each converted feature that
 // reads at once, its reads as plain calls (`boards`, `access`, `issues`, `comments`) beside the services themselves.
-export interface Ctx extends DocketBase {
+export interface Ctx extends DocketBaseApi {
   above: Above;
   people: Sync<PeopleService['Service']>;
   companions: CompanionViewApi;

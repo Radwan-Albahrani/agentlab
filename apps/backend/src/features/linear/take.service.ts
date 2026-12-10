@@ -3,7 +3,7 @@
 import type { Assignee } from '@agentlab/core/docket-model';
 import { Context, Effect, Layer } from 'effect';
 import { newId } from '@/core/utils/ids.ts';
-import { Docket } from '@/entry/docket/base.ts';
+import { DocketBase } from '@/core/docket-base.ts';
 import { Outside } from '@/entry/docket/outside.ts';
 import {
   BoardsAccessService,
@@ -39,7 +39,7 @@ export class LinearTakeService extends Context.Service<LinearTakeService, Linear
   'agentlab/linear/LinearTakeService',
 ) {
   static readonly make = Effect.gen(function* make() {
-    const { now } = yield* Docket;
+    const { now } = yield* DocketBase;
     const outside = yield* Outside;
     const boards = yield* BoardsService;
     const access = yield* BoardsAccessService;

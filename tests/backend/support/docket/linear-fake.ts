@@ -7,7 +7,7 @@ import { Effect, Layer } from 'effect';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Docket } from '#backend/src/entry/docket/base.ts';
+import { DocketBase } from '#backend/src/core/docket-base.ts';
 import type { Ctx } from '#backend/src/entry/docket/ctx.ts';
 import { goAsync } from '#backend/src/entry/docket/legacy/run.ts';
 import { Outside } from '#backend/src/entry/docket/outside.ts';
@@ -304,7 +304,7 @@ function promised<S extends object>(service: S): Promised<S> {
 // The services Linear works with, as the world has them.
 const worldServices = (ctx: Ctx) =>
   Layer.mergeAll(
-    Layer.succeed(Docket, ctx),
+    Layer.succeed(DocketBase, ctx),
     Outside.layer(() => ctx),
     Layer.succeed(BoardsService, ctx.services.boards),
     Layer.succeed(BoardsAccessService, ctx.services.boardsAccess),

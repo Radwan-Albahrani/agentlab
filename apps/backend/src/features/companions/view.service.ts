@@ -4,7 +4,7 @@
 import { TOOLS, type Tool } from '@agentlab/core/docket-model';
 import type { WorkspaceRepo } from '@agentlab/core/docket-repo';
 import { Effect, Context, Layer } from 'effect';
-import { Docket } from '@/entry/docket/base.ts';
+import { DocketBase } from '@/core/docket-base.ts';
 import { CompanionsViewRepository } from './view.repository.ts';
 
 export interface CompanionInput {
@@ -38,7 +38,7 @@ export class CompanionsViewService extends Context.Service<CompanionsViewService
   'agentlab/companions/CompanionsViewService',
   {
     make: Effect.gen(function* view() {
-      const { now } = yield* Docket;
+      const { now } = yield* DocketBase;
       const repo = yield* CompanionsViewRepository;
       return {
         setCompanions: (agent, own, list, repos = []) => {

@@ -2,7 +2,7 @@
 // went (a failed one is told in the thread) and the runs an issue shows. The agent's side of it is service.ts.
 import { Context, Effect, Layer } from 'effect';
 import { newId } from '@/core/utils/ids.ts';
-import { Docket } from '@/entry/docket/base.ts';
+import { DocketBase } from '@/core/docket-base.ts';
 import { Outside } from '@/entry/docket/outside.ts';
 import { BoardsService, type BoardRow } from '@/features/boards/index.ts';
 import { CommentsEditService, CommentsService, type CommentRow } from '@/features/comments/index.ts';
@@ -40,7 +40,7 @@ export class MentionsViewService extends Context.Service<
   }
 >()('agentlab/mentions/MentionsViewService') {
   static readonly make = Effect.gen(function* make() {
-    const { now, jobs } = yield* Docket;
+    const { now, jobs } = yield* DocketBase;
     const outside = yield* Outside;
     const repo = yield* MentionsViewRepository;
     const issues = yield* IssuesService;

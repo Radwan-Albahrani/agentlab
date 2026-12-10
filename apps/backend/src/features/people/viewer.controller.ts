@@ -3,7 +3,7 @@ import { headerOf, identify, type Trust } from '@agentlab/platform/auth';
 import { refuse } from '@agentlab/platform/rpc/fastify';
 import { Context, Effect, Layer } from 'effect';
 import type { FastifyRequest } from 'fastify';
-import { Docket } from '@/entry/docket/base.ts';
+import { DocketBase } from '@/core/docket-base.ts';
 import type { PersonWho } from '@/features/boards/index.ts';
 
 export class PeopleViewerController extends Context.Service<
@@ -14,7 +14,7 @@ export class PeopleViewerController extends Context.Service<
   }
 >()('agentlab/people/PeopleViewerController', {
   make: Effect.gen(function* make() {
-    const { cluster } = yield* Docket;
+    const { cluster } = yield* DocketBase;
     return {
       viewerOf: (trust, req) => {
         const found = identify(cluster(), headerOf(req.headers), trust());

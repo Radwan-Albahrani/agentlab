@@ -5,7 +5,7 @@ import { HANDLE, handleOf } from '@agentlab/core/docket-model';
 import { emailKey } from '@agentlab/core/person-rules';
 import { oneLine } from '@agentlab/core/text-rules';
 import { Context, Effect, Layer } from 'effect';
-import { Docket } from '@/entry/docket/base.ts';
+import { DocketBase } from '@/core/docket-base.ts';
 import { BadHandle, HandleTaken, NotInCluster, type HandleRefused } from './errors.ts';
 import { PeopleRepository, type PersonRow } from './repository.ts';
 import { peopleOf } from './utils/cluster.ts';
@@ -27,7 +27,7 @@ export class PeopleService extends Context.Service<
   }
 >()('agentlab/people/PeopleService', {
   make: Effect.gen(function* make() {
-    const { cluster } = yield* Docket;
+    const { cluster } = yield* DocketBase;
     const repo = yield* PeopleRepository;
     let synced = ''; // the people the table was last brought up to date with
     const emailsOf = () => Effect.sync(() => peopleOf(cluster()));

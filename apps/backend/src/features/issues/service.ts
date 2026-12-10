@@ -5,7 +5,7 @@ import { actorKey, identifierOf, type Actor, type MoveCause } from '@agentlab/co
 import { hubUrls } from '@agentlab/platform/cluster';
 import type { SQL } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
-import { Docket } from '@/entry/docket/base.ts';
+import { DocketBase } from '@/core/docket-base.ts';
 import { Outside } from '@/entry/docket/outside.ts';
 import {
   BoardsAccessService,
@@ -161,7 +161,7 @@ export class IssuesService extends Context.Service<
 >()('agentlab/issues/IssuesService') {
   // not in the base expression: the Ctx the services reach each other through names this class
   static readonly make = Effect.gen(function* make() {
-    const { now, cluster } = yield* Docket;
+    const { now, cluster } = yield* DocketBase;
     const outside = yield* Outside;
     const repo = yield* IssuesRepository;
     const boards = yield* BoardsService;

@@ -14,12 +14,12 @@ import { Effect, Fiber, Layer, ManagedRuntime } from 'effect';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import { readFileSync } from 'node:fs';
 import { Database, MIGRATIONS } from '@/core/database.ts';
+import { DocketBase, type DocketBaseApi } from '@/core/docket-base.ts';
 import { DocketQueue, type JobInfo, type Workers } from '@/core/docket-queue.ts';
 import { Http } from '@/core/http.ts';
 import { Log } from '@/core/log.ts';
 import { Transaction } from '@/core/transaction.ts';
 import { DispatchData } from '@/core/utils/docket-jobs.ts';
-import { Docket, type DocketBase } from '@/entry/docket/base.ts';
 import { DocketCtx, DocketError, guarded, type Above, type Ctx } from '@/entry/docket/ctx.ts';
 import { agentsOf, canRead, need } from '@/entry/docket/legacy/boards.ts';
 import { acted, issueFor, log } from '@/entry/docket/legacy/issues.ts';
@@ -168,7 +168,7 @@ export const edgeOf = (files: string, secrets: string): Layer.Layer<Edge> =>
   Layer.mergeAll(FilesConfig.layer(files), LinearKeysService.layer(secrets), LinearClient.layer);
 
 type Needs =
-  | Docket
+  | DocketBase
   | PeopleService
   | PeopleController
   | PeopleViewerController
@@ -198,7 +198,7 @@ type Needs =
   | MentionsViewService;
 
 const contextOf: Effect.Effect<Ctx, never, Needs> = Effect.gen(function* context() {
-  const base = yield* Docket;
+  const base = yield* DocketBase;
   const boards = yield* BoardsService;
   const access = yield* BoardsAccessService;
   const issues = yield* IssuesService;
@@ -249,14 +249,14 @@ const contextOf: Effect.Effect<Ctx, never, Needs> = Effect.gen(function* context
 
 // The Ctx as a service, made over the features below. The features reach it (and so each other, across the layers)
 // through Outside, which resolves it when used.
-export const docketOf = (base: DocketBase, edge: Layer.Layer<Edge>): Layer.Layer<DocketCtx> => {
+export const docketOf = (base: DocketBaseApi, edge: Layer.Layer<Edge>): Layer.Layer<DocketCtx> => {
   let made: Ctx | undefined;
   const outside = Outside.layer(() => {
     if (!made) throw new Error('the Docket context is used before it is made');
     return made;
   });
   const shared = Layer.mergeAll(Transaction.layer, outside, edge).pipe(
-    Layer.provideMerge(Layer.mergeAll(Layer.succeed(Docket, base), Layer.succeed(Database, base.db))),
+    Layer.provideMerge(Layer.mergeAll(DocketBase.layer(base), Layer.succeed(Database, base.db))),
   );
   // each feature is built over the ones below it: files, mentions and Linear over comments, over issues, over boards
   const features = Layer.mergeAll(

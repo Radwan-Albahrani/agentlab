@@ -6,7 +6,7 @@ import { Effect, Layer } from 'effect';
 import type { JobInfo, Jobs } from '#backend/src/core/docket-queue.ts';
 import type { DispatchData, NotifyData } from '#backend/src/core/utils/docket-jobs.ts';
 import { docketOf, type Edge } from '#backend/src/entry/docket.ts';
-import type { DocketBase } from '#backend/src/entry/docket/base.ts';
+import type { DocketBaseApi } from '#backend/src/core/docket-base.ts';
 import { DocketCtx, type Ctx } from '#backend/src/entry/docket/ctx.ts';
 import { FilesConfig } from '#backend/src/features/files/index.ts';
 import { LinearClient, LinearKeysService, type LinearApi } from '#backend/src/features/linear/index.ts';
@@ -26,7 +26,7 @@ export const bareEdge = (files = FilesConfig.layer('/nonexistent/docket-files'))
   );
 
 // The service's Ctx over `base`, its features' services built as main builds them.
-export function contextFor(base: DocketBase, edge: Layer.Layer<Edge> = bareEdge()): Ctx {
+export function contextFor(base: DocketBaseApi, edge: Layer.Layer<Edge> = bareEdge()): Ctx {
   return Effect.runSync(Effect.service(DocketCtx).pipe(Effect.provide(docketOf(base, edge))));
 }
 

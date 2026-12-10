@@ -2,7 +2,7 @@
 import type { Issue, IssueCard } from '@agentlab/core/docket';
 import { actorKey } from '@agentlab/core/docket-model';
 import { Context, Effect, Layer } from 'effect';
-import { Docket } from '@/entry/docket/base.ts';
+import { DocketBase } from '@/core/docket-base.ts';
 import { Outside } from '@/entry/docket/outside.ts';
 import {
   BoardsAccessService,
@@ -50,7 +50,7 @@ export class IssuesReadService extends Context.Service<
 >()('agentlab/issues/IssuesReadService') {
   // not in the base expression: the Ctx the services reach each other through names this class
   static readonly make = Effect.gen(function* make() {
-    const { jobs } = yield* Docket;
+    const { jobs } = yield* DocketBase;
     const outside = yield* Outside;
     const issues = yield* IssuesService;
     const boards = yield* BoardsService;

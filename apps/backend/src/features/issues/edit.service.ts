@@ -14,7 +14,7 @@ import { Context, Effect, Layer } from 'effect';
 import type { z } from 'zod';
 import { Transaction } from '@/core/transaction.ts';
 import { newId } from '@/core/utils/ids.ts';
-import { Docket } from '@/entry/docket/base.ts';
+import { DocketBase } from '@/core/docket-base.ts';
 import type { Ctx } from '@/entry/docket/ctx.ts';
 import { Outside } from '@/entry/docket/outside.ts';
 import {
@@ -117,7 +117,7 @@ export class IssuesEditService extends Context.Service<
 >()('agentlab/issues/IssuesEditService') {
   // not in the base expression: the Ctx the services reach each other through names this class
   static readonly make = Effect.gen(function* make() {
-    const { now, jobs } = yield* Docket;
+    const { now, jobs } = yield* DocketBase;
     const outside = yield* Outside;
     const tx = yield* Transaction;
     const repo = yield* IssuesRepository;
