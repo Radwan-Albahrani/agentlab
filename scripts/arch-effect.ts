@@ -216,6 +216,7 @@ export function featuresOf(root: string, app: string): Feature[] {
   if (!existsSync(join(root, base))) return [];
   return readdirSync(join(root, base), { withFileTypes: true })
     .filter((e) => e.isDirectory())
+    .toSorted((a, b) => a.name.localeCompare(b.name))
     .map((e) => {
       const dir = `${base}/${e.name}`;
       const inside = readdirSync(join(root, dir), { withFileTypes: true });
