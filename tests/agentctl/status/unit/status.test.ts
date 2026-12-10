@@ -8,7 +8,7 @@ import { CHECKS, pinned } from '@agentlab/platform/releases/held';
 import { type Budget, type Disk, diskOf, summarize } from '@agentlab/core/storage';
 import type { Cluster } from '#agentctl/src/core/config.ts';
 import { deps } from '#agentctl/src/features/deps/index.ts';
-import { convert, disks } from '#agentctl/src/features/storage/index.ts';
+import { disks } from '#agentctl/src/features/storage/index.ts';
 import { type Check, Checks } from '#agentctl/src/features/stacks/index.ts';
 import { budgetLine, headline } from '#agentctl/src/features/status/utils/status.ts';
 import * as util from '#agentctl/src/core/util.ts';

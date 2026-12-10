@@ -6,7 +6,6 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync,
 import { tmpdir } from 'node:os';
 import { dirname } from 'node:path';
 import { ApiError } from '#agentctl/src/features/network/errors.ts';
-import { cloudflare } from '#agentctl/src/features/network/index.ts';
 import type { CloudflareApi } from '#agentctl/src/features/network/utils/cloud.ts';
 import { obj, objs } from '#agentctl/src/features/network/utils/json.ts';
 import { loginMethods } from '#agentctl/src/features/network/utils/reauth.ts';

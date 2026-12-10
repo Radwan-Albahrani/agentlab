@@ -4,7 +4,7 @@ import type { UtilApi } from '#agentctl/src/core/util.ts';
 import { template } from '#agentctl/src/features/companions/index.ts';
 import { deps } from '#agentctl/src/features/deps/index.ts';
 import { hostagent } from '#agentctl/src/features/host-agent/index.ts';
-import * as privileges from '#agentctl/src/features/privileges/command.ts';
+import { privileges } from '#agentctl/src/features/privileges/index.ts';
 import type { StacksDeployService, StacksQueuesService } from '#agentctl/src/features/stacks/index.ts';
 import { convert, disks } from '#agentctl/src/features/storage/index.ts';
 import { withAgentFolder } from '#agentctl/src/features/agents/index.ts';

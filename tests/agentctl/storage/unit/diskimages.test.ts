@@ -24,8 +24,7 @@ import {
   type StorageDisks,
 } from '#agentctl/src/features/storage/index.ts';
 import { Checks } from '#agentctl/src/features/stacks/utils/health.ts';
-import { Needs } from '#agentctl/src/core/util.ts';
-import { edge } from '#agentctl/src/core/utils/edge.ts';
+import { Needs, Util } from '#agentctl/src/core/util.ts';
 import { doctorWith } from '#tests/agentctl/support/doctor.ts';
 import { hostEvents, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
@@ -154,8 +153,8 @@ describe('UnusedDisks', () => {
   test("removing a person's last agent says their disk stays, and how to remove it", () => {
     const sara = config.agent(cfg, 'sara');
     const agents = AgentsCommand.make(
-      util.Util.make(),
-      config.Config.make(util.Util.make()),
+      Util.make(),
+      config.Config.make(Util.make()),
       {} as Apply,
       {} as StacksDeploy,
     );
