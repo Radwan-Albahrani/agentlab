@@ -15,6 +15,7 @@ import {
 import type { Output } from '@agentlab/core';
 import { docket } from '@agentlab/core/docket';
 import { DEFAULT_SETTINGS, type ModelSettings } from '@agentlab/core/models';
+import type { KeepaliveView } from '@agentlab/core/keepalive';
 import { modelsView } from './models.ts';
 import { diskOf, summarize } from '@agentlab/core/storage';
 import {
@@ -293,6 +294,7 @@ export class Upstream {
   docketNeedsAsked = 0; // Home's counts, asked
   accountsKeys: [string, string][] = []; // each call on an agent's Accounts app: the agent and the key it carried
   modelSettings: Record<string, ModelSettings> = {}; // each agent's saved model settings (Token efficiency mode on by default)
+  keepalive: Record<string, boolean> = {}; // whether each agent keeps its usage windows running (off by default)
   docketListeners: string[] = []; // which of Docket's listeners each call reached
 
   onboarding(agent: string): Page['onboarding'] {
@@ -452,6 +454,35 @@ export class Upstream {
     return { db: join(userdata, 'statev2.sqlite'), environment };
   }
 
+  // The usage window pings as an agent reports them: Claude not pinged yet, Codex pinged a while ago.
+  private keepaliveView(agent: string): KeepaliveView {
+    const enabled = this.keepalive[agent] ?? false;
+    const now = Date.now();
+    return {
+      enabled,
+      providers: [
+        {
+          instance: 'claudeAgent',
+          driver: 'claudeAgent',
+          model: 'claude-haiku-5-5',
+          last: null,
+          next: enabled ? now : null,
+          signedIn: true,
+          tries: 0,
+        },
+        {
+          instance: 'codex',
+          driver: 'codex',
+          model: 'gpt-daybreak-red-latest',
+          last: enabled ? { at: now - 12 * 60_000, ok: true, reason: null } : null,
+          next: enabled ? now + 4.8 * 3600_000 : null,
+          signedIn: true,
+          tries: 0,
+        },
+      ],
+    };
+  }
+
   private agentApp(agent: string): FastifyInstance {
     const made = this.agentApps.get(agent);
     if (made) return made;
@@ -472,6 +503,12 @@ export class Upstream {
       did('/api/models', input);
       this.modelSettings[agent] = input;
       return Promise.resolve(modelsView(this.modelSettings[agent] ?? DEFAULT_SETTINGS));
+    });
+    serve(app, accounts.keepalive, () => Promise.resolve(this.keepaliveView(agent)));
+    serve(app, accounts.saveKeepalive, (input) => {
+      did('/api/keepalive', input);
+      this.keepalive[agent] = input.enabled;
+      return Promise.resolve(this.keepaliveView(agent));
     });
     serve(app, accounts.onboarding, () => Promise.resolve(this.onboarding(agent)));
     serve(app, accounts.finishOnboarding, () => {

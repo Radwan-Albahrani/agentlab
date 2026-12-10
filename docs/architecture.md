@@ -60,6 +60,14 @@ lists every job a person may see (theirs whole; an admin others' status only, ne
 each control to the stack that owns the job in their name; a companion's owner does the same from any chat with plain
 words read by code (`jobs`, `cancel 2`, `cancel all reviews` then `yes`), which works when the agent is out of usage.
 
+Usage windows (opt-in, per agent, the Models page): a subscription's rolling window starts on its first request, so with
+`usage_keepalive` on each provider T3 lists and that is signed in gets one `usage-ping` job on the agent's queue
+(`features/keepalive`), one per instance under its id so a redeploy adds none. The job asks the provider's quick tier
+(`T3Client.providers`, Token efficiency mode counted as on) for one word through the headless call, no tools and no
+saved session, so nothing reaches a T3 chat list, then delays itself to just after the reset the account pool's usage
+data names, else a window later (a provider's window and sign-in are a row of data in `plan.ts`, 5 h when unlisted). A
+failed ping is recorded and retried after a backoff doubling to an hour; turning the switch off removes the jobs.
+
 Recovery is BullMQ's and Valkey's: every queue's Valkey keeps an append-only file synced each second
 (`--appendonly yes --appendfsync everysec`), so a crash loses at most a second of queue changes; a worker that dies
 mid-job leaves it active until stalled-job recovery hands it to the next worker (a planned stop releases its jobs at

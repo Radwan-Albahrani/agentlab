@@ -3,8 +3,10 @@ import { useParams } from 'react-router';
 import { useNav } from '@/shared/api/queries';
 import { agentName } from '@/shared/utils/hostAgent';
 import { LADDER_NOTE, TIERS, USES, type Tier, type Use } from '@agentlab/core/model-rules';
+import type { KeepaliveProvider } from '@agentlab/core/keepalive';
 import type { Chosen, ModelSettings, Resolved } from '@agentlab/core/models';
 import {
+  BrandTile,
   ChipMenu,
   EmptyState,
   FormSheet,
@@ -19,8 +21,11 @@ import {
   Status,
   Wraps,
   SwitchRow,
+  useNow,
 } from '@agentlab/ui';
 import { useModels, useSaveModels } from '@/features/models/api/models';
+import { useKeepalive, useSaveKeepalive } from '@/features/models/api/keepalive';
+import { lastPing, nextPing, providerOf } from '@/features/models/utils/keepalive';
 import {
   effortOptions,
   nameOf,
@@ -84,9 +89,69 @@ export default function Models() {
               />
             </Group>
           )}
+          <Keepalive agent={name} />
         </>
       )}
     </Screen>
+  );
+}
+
+/** One switch for the agent: a tiny ping to each signed-in provider just after its usage window resets, so the next
+ * window is always already running; then each provider's last and next ping. */
+function Keepalive({ agent }: { agent: string }) {
+  const read = useKeepalive(agent);
+  const save = useSaveKeepalive(agent);
+  const now = useNow(30_000);
+  const d = read.data;
+  if (!d) return null;
+  return (
+    <>
+      <Group
+        header="Usage windows"
+        footer="Sends one tiny message to each signed-in provider’s quickest model, just after its usage window resets, so the next window is always already running."
+      >
+        <SwitchRow
+          icon={<GlyphTile icon="clock" />}
+          title="Keep usage windows running"
+          wrap
+          checked={d.enabled}
+          onCheckedChange={(enabled) => void save(enabled)}
+        />
+      </Group>
+      {d.enabled && (
+        <Group header="Providers">
+          {d.providers.length ? (
+            d.providers.map((p) => <PingRow key={p.instance} p={p} now={now * 1000} />)
+          ) : (
+            <Row
+              icon={<GlyphTile icon="key" />}
+              title="No signed-in provider"
+              detail="Sign in to Claude or Codex first."
+            />
+          )}
+        </Group>
+      )}
+    </>
+  );
+}
+
+function PingRow({ p, now }: { p: KeepaliveProvider; now: number }) {
+  const { name, brand } = providerOf(p.driver);
+  const lines = [lastPing(p, now), p.signedIn ? nextPing(p, now) : 'Signed out, so no ping'].filter(Boolean);
+  return (
+    <Row
+      icon={brand ? <BrandTile name={brand} label={name} /> : <GlyphTile icon="clock" />}
+      title={name}
+      detail={<Wraps>{`${lines.join(' · ')} · ${p.model}`}</Wraps>}
+      wrap
+      trailing={
+        !p.signedIn ? (
+          <Status tone="warn">Signed out</Status>
+        ) : p.tries > 0 ? (
+          <Status tone="warn">Retrying</Status>
+        ) : undefined
+      }
+    />
   );
 }
 

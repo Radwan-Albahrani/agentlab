@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { buttonOf, signApproval } from '@agentlab/platform/auth/approval';
 import { ActInput } from '@agentlab/core/watch';
 import { ModelSettings } from '@agentlab/core/models';
+import { KeepaliveSave } from '@agentlab/core/keepalive';
 import * as actions from './actions.ts';
 import type { AgentCompanions } from '@agentlab/core/accounts';
 import { companions, displayName } from '@agentlab/platform/cluster';
@@ -108,6 +109,8 @@ const GETS: readonly Route[] = [
   route('GET', `/api/agents/${AGENT}/onboarding`, OWN(), (v, m) => v.hub.agents.get(m[0] ?? '', 'onboarding', {})),
   // the model tiers as T3 reports them and the owner's model settings (Token efficiency mode)
   route('GET', `/api/agents/${AGENT}/models`, OWN(), (v, m) => v.hub.agents.get(m[0] ?? '', 'models', {})),
+  // keeping each signed-in provider's usage window running: its switch and each provider's last and next ping
+  route('GET', `/api/agents/${AGENT}/keepalive`, OWN(), (v, m) => v.hub.agents.get(m[0] ?? '', 'keepalive', {})),
   route('GET', `/api/agents/${AGENT}/devices`, OWN(['agent.pairing']), (v, m) =>
     v.hub.agents.get(m[0] ?? '', 'devices', {}),
   ),
@@ -254,6 +257,11 @@ const POSTS: readonly Route[] = [
   route('POST', `/api/agents/${AGENT}/nudges/restore`, OWN(), (v, m, b) =>
     agentPost(() => v.hub.agents.post(m[0] ?? '', 'nudgeRestore', { run: str(b['run']) }), 'Scheduled again.'),
   ),
+  route('POST', `/api/agents/${AGENT}/keepalive`, OWN(), (v, m, b) => {
+    const saved = KeepaliveSave.safeParse(b);
+    if (!saved.success) throw new Refusal('That setting is not valid.');
+    return v.hub.agents.post(m[0] ?? '', 'saveKeepalive', saved.data);
+  }),
   // the owner's model settings saved whole
   route('POST', `/api/agents/${AGENT}/models`, OWN(), (v, m, b) => {
     const settings = ModelSettings.safeParse(b);

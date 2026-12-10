@@ -3,7 +3,15 @@
 import { logger } from '@agentlab/platform/log';
 import { runMain } from '@agentlab/platform/io/main';
 import { connection, recoverStalled, stopWorkers } from '@agentlab/platform/queue';
-import { agentOf, docketSweep, modelsLoop, reposLoop, scanLoop, workers } from '@/entry/accounts/agent.ts';
+import {
+  agentOf,
+  docketSweep,
+  keepaliveLoop,
+  modelsLoop,
+  reposLoop,
+  scanLoop,
+  workers,
+} from '@/entry/accounts/agent.ts';
 import { ChannelsMcp, ChannelTools, fileAsk } from '@/features/channels/index.ts';
 import { records } from '@/features/companions/index.ts';
 import { clearIndexQueue, indexLoop, scheduleNightly } from '@/features/code-index/index.ts';
@@ -76,6 +84,7 @@ const accounts = (ctx: Ctx) =>
     );
     scanLoop(agent); // chats a usage limit stopped go on after the reset
     modelsLoop(agent); // the model tiers follow T3, and the agent's instructions follow them
+    keepaliveLoop(agent); // the usage window pings follow their switch
     reposLoop(agent); // the workspace's repositories, for the board settings' Repository menu
     indexLoop(ctx, agent.indexQueue); // the T3 projects' repositories indexed, and updated after chat turns change them
     const background = (label: string, work: Promise<unknown>) => {
