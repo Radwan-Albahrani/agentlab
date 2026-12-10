@@ -157,11 +157,14 @@ describe('idle worktrees', () => {
     const trees = '/home/agent/.t3/worktrees/workspace';
     for (const thread of ['done', 'live', 'orphan', 'orphan-new'])
       for (const repo of ['platform', 'hub']) write(join(base, thread, repo, '.git'), '');
-    for (const repo of ['platform', 'hub']) utimesSync(join(base, 'orphan', repo), now - 5 * DAY, now - 5 * DAY);
+    write(join(base, 'live-gone/hub/.git'), ''); // its chat's own repo folder is gone; the chat is still live
+    for (const worktree of ['orphan/platform', 'orphan/hub', 'live-gone/hub'])
+      utimesSync(join(base, worktree), now - 5 * DAY, now - 5 * DAY);
     // T3 records the repo a chat works in (platform), never its sibling worktrees (hub)
     const chats = new Map<string, number | null>([
       [`${trees}/done/platform`, now - 20 * 3600],
       [`${trees}/live/platform`, null],
+      [`${trees}/live-gone/platform`, null],
     ]);
     const got = await janitor.idleWorktrees(fakeHost().host, 'sara', 'c1', root, now, undefined, undefined, () =>
       Promise.resolve(chats),

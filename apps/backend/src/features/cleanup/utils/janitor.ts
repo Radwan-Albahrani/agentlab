@@ -122,7 +122,9 @@ export async function idleWorktrees(
     // A chat records the one repo it works in; the thread's other repos have no chat of their own and follow it.
     const uses = doneSince.has(wt)
       ? [doneSince.get(wt)]
-      : found.filter(([, w, t]) => thread && t === thread && doneSince.has(w)).map(([, w]) => doneSince.get(w));
+      : thread
+        ? [...doneSince].filter(([w]) => w.startsWith(`${thread}/`)).map(([, since]) => since)
+        : [];
     if (!uses.length) {
       if (now - statSync(path).mtimeMs / 1000 > days * DAY) out.push(wt); // orphan: no chat knows it
     } else if (uses.every((since) => typeof since === 'number' && now - since > hours * 3600)) out.push(wt);
