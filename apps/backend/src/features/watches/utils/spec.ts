@@ -92,15 +92,17 @@ export const Handover = z.object({
 export type Handover = z.output<typeof Handover>;
 
 // Each connector's read tools by name: the ones a check may call (mcp-pool.ts readTools).
-export type ReadTools = Record<string, string[]>;
+export const ReadTools = z.record(z.string(), z.array(z.string()));
+export type ReadTools = z.infer<typeof ReadTools>;
 
 // What a watch's checks read and look for, kept on the watch from its hand-over.
-export interface Plan {
-  reads: string[]; // every connector its checks read, sorted
-  watchFor: WatchFor[];
-  tools?: ReadTools | undefined; // their read tools as validation listed them; absent before then
-  production?: ProductionTag[] | undefined; // how its sources name production; absent on a plan from before
-}
+export const Plan = z.object({
+  reads: z.array(z.string()), // every connector its checks read, sorted
+  watchFor: z.array(WatchFor),
+  tools: ReadTools.optional(), // their read tools as validation listed them; absent before then
+  production: z.array(ProductionTag).optional(), // how its sources name production; absent on a plan from before
+});
+export type Plan = z.infer<typeof Plan>;
 
 // What a check saw its events in, so code can drop what isn't production (production.ts).
 const Where = {
@@ -209,11 +211,12 @@ export const AdoptReview = z.object({
 });
 
 // A call the release signal makes that the owner approves: a tool not marked read-only, with its exact arguments.
-export interface Ask {
-  server: string;
-  tool: string;
-  args: Record<string, unknown>;
-}
+export const Ask = z.object({
+  server: z.string(),
+  tool: z.string(),
+  args: z.record(z.string(), z.unknown()),
+});
+export type Ask = z.infer<typeof Ask>;
 
 // The same JSON whatever order its keys came in.
 function canonical(v: unknown): string {
@@ -233,21 +236,23 @@ export function askKey(repo: string, a: Ask): string {
 }
 
 // One watch's plan as an Allow shows it.
-export interface PlanShown {
-  repo: string;
-  reads: string[];
-  asks: Ask[];
-  tools?: ReadTools | undefined;
-}
+export const PlanShown = z.object({
+  repo: z.string(),
+  reads: z.array(z.string()),
+  asks: z.array(Ask),
+  tools: ReadTools.optional(),
+});
+export type PlanShown = z.infer<typeof PlanShown>;
 
 // What an Allow showed, as kept with the rows it approved.
-export interface Shown {
-  reads: string[];
-  asks: Ask[];
-  tools?: ReadTools | undefined; // absent on an Allow signed before the tools were listed: it allows no read
+export const Shown = z.object({
+  reads: z.array(z.string()),
+  asks: z.array(Ask),
+  tools: ReadTools.optional(), // absent on an Allow signed before the tools were listed: it allows no read
   // the plans of every PR a batch's one Allow showed together (this one among them); absent for a watch started alone
-  batch?: PlanShown[] | undefined;
-}
+  batch: z.array(PlanShown).optional(),
+});
+export type Shown = z.infer<typeof Shown>;
 
 // What an Allow was shown: a hash of the repository, the connectors its checks read with the read tools of each, and
 // every exact call it asks for, whatever their order. Without tools it is the hash of an Allow from before they were listed.

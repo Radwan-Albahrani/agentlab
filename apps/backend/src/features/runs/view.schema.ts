@@ -11,7 +11,9 @@ import {
   type RunWait,
   type StopCause,
 } from '@agentlab/core/docket-model';
+import { jsonColumn } from '@agentlab/platform/utils/json-column';
 import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { z } from 'zod';
 import { oneOf } from '@/core/utils/schema.ts';
 import { issues } from '@/features/issues/index.ts';
 
@@ -72,14 +74,15 @@ export const runView = sqliteTable(
 
 // What a request carries besides its kind: a decide's ask and the text of the ask it answered, a stop that waits for
 // its owner's yes, a steer's comment.
-export interface RequestPayload {
-  ask?: Ask;
-  askText?: string;
-  yes?: boolean;
-  text?: string;
-  waitsOwner?: boolean;
-  comment?: string;
-}
+export const RequestPayload = z.looseObject({
+  ask: Ask.optional(),
+  askText: z.string().optional(),
+  yes: z.boolean().optional(),
+  text: z.string().optional(),
+  waitsOwner: z.boolean().optional(),
+  comment: z.string().optional(),
+});
+export type RequestPayload = z.infer<typeof RequestPayload>;
 
 // What Docket asks of a run, a row each, by run id: its only write about a run's execution. The stage stays what the
 // agent reported, and "stopping" on a card is an open stop shown over it. queued: waiting to be sent (a stop: to be
@@ -95,7 +98,7 @@ export const runRequests = sqliteTable(
     kind: text().$type<(typeof REQUEST_KINDS)[number]>().notNull(),
     cause: text().$type<(typeof REQUEST_CAUSES)[number]>().notNull(),
     by: text().notNull(), // the actor key of whoever asked
-    payload: text({ mode: 'json' }).$type<RequestPayload>().notNull(),
+    payload: jsonColumn('payload', RequestPayload).notNull(),
     state: text().$type<(typeof REQUEST_STATES)[number]>().notNull(),
     why: text().notNull().default(''),
     createdMs: integer('created_ms').notNull(),

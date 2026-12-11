@@ -1,10 +1,16 @@
 // An issue's comments and the reactions on them.
-import type { Actor } from '@agentlab/core/docket-model';
+import { Actor } from '@agentlab/core/docket-model';
+import { jsonColumn } from '@agentlab/platform/utils/json-column';
 import { sql } from 'drizzle-orm';
 import { index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { z } from 'zod';
 import { issues } from '@/features/issues/index.ts';
 
-export type CommentAuthor = Actor | { kind: 'linear'; id: string; name: string };
+export const CommentAuthor = z.union([
+  Actor,
+  z.object({ kind: z.literal('linear'), id: z.string(), name: z.string() }),
+]);
+export type CommentAuthor = z.infer<typeof CommentAuthor>;
 
 export const comments = sqliteTable(
   'comments',
@@ -15,7 +21,7 @@ export const comments = sqliteTable(
       .references(() => issues.id, { onDelete: 'cascade' }),
     parent: text().notNull().default(''), // the thread's first comment ('' : it starts one); one level
     body: text().notNull(),
-    author: text({ mode: 'json' }).$type<CommentAuthor>().notNull(),
+    author: jsonColumn('author', CommentAuthor).notNull(),
     // what the author says, read out of it for queries: an agent's comment is found by these
     authorKind: text('author_kind').generatedAlwaysAs(sql`json_extract(author, '$.kind')`, { mode: 'virtual' }),
     authorAgent: text('author_agent').generatedAlwaysAs(sql`json_extract(author, '$.agent')`, { mode: 'virtual' }),
@@ -28,7 +34,7 @@ export const comments = sqliteTable(
     created: integer('created_ms').notNull(),
     edited: integer('edited_ms').notNull().default(0),
     deleted: integer({ mode: 'boolean' }).notNull().default(false),
-    mentions: text({ mode: 'json' }).$type<string[]>().notNull(),
+    mentions: jsonColumn('mentions', z.array(z.string())).notNull(),
     linearId: text().notNull().default(''),
     linearPending: text().$type<'' | 'update' | 'delete'>().notNull().default(''), // a change Linear lacks yet
     shared: integer({ mode: 'boolean' }).notNull().default(false), // an agent's words its owner sent to Linear

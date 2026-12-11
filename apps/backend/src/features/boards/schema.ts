@@ -1,8 +1,10 @@
 // Docket's boards and what a board holds as a whole: its pipeline settings, statuses, labels, projects, saved views,
 // members, invitations and the agents its members gave it.
 import type { BoardKind, BoardRole, EstimateScale, StatusRole, StatusType } from '@agentlab/core/docket-model';
+import { jsonColumn } from '@agentlab/platform/utils/json-column';
 import { sql } from 'drizzle-orm';
 import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import { z } from 'zod';
 import { oneOf } from '@/core/utils/schema.ts';
 
 export interface PipelineSettings {
@@ -101,7 +103,7 @@ export const views = sqliteTable(
     person: text().notNull(), // who made it
     shared: integer({ mode: 'boolean' }).notNull().default(false),
     name: text().notNull(),
-    filters: text({ mode: 'json' }).$type<Record<string, unknown>>().notNull(),
+    filters: jsonColumn('filters', z.record(z.string(), z.unknown())).notNull(),
     group: text().notNull().default(''),
     sort: text().notNull().default(''),
     layout: text().$type<'board' | 'list'>().notNull().default('board'),

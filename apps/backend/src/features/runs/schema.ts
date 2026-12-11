@@ -1,7 +1,11 @@
 // runs.db's Docket runs: each run's record and the effects its moves owe (the agent owns a run's execution).
+import { toAgent } from '@agentlab/core/docket-link';
+import { jsonColumn } from '@agentlab/platform/utils/json-column';
 import { sql } from 'drizzle-orm';
 import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
-import { EFFECT_LANES, EFFECT_STATES, type Owed } from './utils/owed.ts';
+import { SavedRun } from './machine.ts';
+import { StoredFacts } from './utils/facts.ts';
+import { EFFECT_LANES, EFFECT_STATES, Owed } from './utils/owed.ts';
 
 // A Docket pipeline run in this agent: the service's dispatch and the machine's persisted snapshot. What is read from
 // them (its stage, issue, board and project) is a generated column of the JSON that holds it, so each fact is stored
@@ -11,9 +15,9 @@ export const runs = sqliteTable(
   'runs',
   {
     runId: text('run_id').primaryKey(),
-    dispatch: text('dispatch', { mode: 'json' }).$type<unknown>().notNull(), // toAgent.startRun's input
-    saved: text('saved', { mode: 'json' }).$type<unknown>().notNull(), // the machine's stage and context
-    facts: text('facts', { mode: 'json' }).$type<unknown>().notNull(), // its chats, plan, pull request, notes
+    dispatch: jsonColumn('dispatch', toAgent.startRun.input).notNull(), // toAgent.startRun's input
+    saved: jsonColumn('saved', SavedRun).notNull(), // the machine's stage and context
+    facts: jsonColumn('facts', StoredFacts).notNull(), // its pull request, plan, notes (a row may lack a fact: factsFrom)
     stage: text('stage')
       .notNull()
       .generatedAlwaysAs(sql`json_extract(saved, '$.stage')`, { mode: 'virtual' }),
@@ -53,7 +57,7 @@ export const effects = sqliteTable(
       .references(() => runs.runId, { onDelete: 'cascade' }),
     key: text('key').notNull().unique(), // the effect's own: T3's command and message ids, Docket's report seq
     lane: text('lane', { enum: EFFECT_LANES }).notNull(),
-    effect: text('effect', { mode: 'json' }).$type<Owed>().notNull(),
+    effect: jsonColumn('effect', Owed).notNull(),
     state: text('state', { enum: EFFECT_STATES }).notNull(),
     tries: integer('tries').notNull().default(0),
     dueMs: integer('due_ms').notNull().default(0), // not before

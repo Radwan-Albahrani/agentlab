@@ -2,9 +2,12 @@
 // handed to the owner's companion to review, kept by the agent's Accounts) and companion.db's reviews (the pull request
 // a review task reviews and what it published) and pulls (the open ones), kept by the companion. All are made by their
 // database's migrations.
-import type { Json } from '@agentlab/platform/companion/tables';
+import { Plan } from '@agentlab/platform/review/triage';
+import { jsonColumn } from '@agentlab/platform/utils/json-column';
 import { index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { z } from 'zod';
 import { HANDOVER_STATES } from './handover.machine.ts';
+import { Counts, Detail } from './utils/shapes.ts';
 
 // The pull request a review task reviews and what it published: one per review task (its task's row, which it goes with,
 // is in the migration's foreign key).
@@ -19,12 +22,12 @@ export const reviews = sqliteTable('reviews', {
   rereview: text('rereview'),
   author: text('author'),
   title: text('title'),
-  askedBy: text('asked_by', { mode: 'json' }).$type<string[]>(),
+  askedBy: jsonColumn('asked_by', z.array(z.string())),
   published: text('published'),
   summary: text('summary'),
-  plan: text('plan', { mode: 'json' }).$type<Json>(),
-  counts: text('counts', { mode: 'json' }).$type<Json>(),
-  detail: text('detail', { mode: 'json' }).$type<Json>(),
+  plan: jsonColumn('plan', Plan),
+  counts: jsonColumn('counts', Counts),
+  detail: jsonColumn('detail', Detail),
 });
 
 // An open pull request the companion can review: the list is replaced on each re-read. A column of the PULL_FIELDS list of

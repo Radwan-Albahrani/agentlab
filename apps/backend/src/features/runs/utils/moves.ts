@@ -14,7 +14,6 @@ import {
   type Effect as Owes,
   type PipelineEvent,
   type PipelineSnapshot,
-  type SavedRun,
 } from '@/features/runs/machine.ts';
 import { restoreTurn, saveTurn, turnStep } from '@/features/runs/turn.machine.ts';
 import { CHAT_STAGES, type Hold, type Stage } from '@agentlab/core/docket-model';
@@ -30,8 +29,6 @@ import {
   HALT_RETRY_S,
   messageOf,
   type Change,
-  type Dispatch,
-  type Facts,
   type Loaded,
   type PipelineDeps,
   type Report,
@@ -45,13 +42,13 @@ const OWNER_NOTES = new Set(['the owner stopped the chat', 'the owner stopped th
 
 // The run a row of runs.db keeps.
 export function loadedOf(row: StoredRun): Loaded {
-  const facts = factsFrom(row.facts as Partial<Facts>);
-  const saved = row.saved as SavedRun;
+  const facts = factsFrom(row.facts);
+  const saved = row.saved;
   // a run held before holds were kept says why in its note
   if (saved.stuck && !saved.context.hold && OWNER_NOTES.has(facts.note)) saved.context.hold = 'owner';
   if (saved.stuck && !facts.heldMs) facts.heldMs = row.updatedMs; // held before it was kept when: no later than its save
 
-  return { dispatch: row.dispatch as Dispatch, snapshot: restore(saved), facts, chats: row.chats };
+  return { dispatch: row.dispatch, snapshot: restore(saved), facts, chats: row.chats };
 }
 
 // The run's issue, for people reading its jobs ('' for a run that is not there).

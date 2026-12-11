@@ -2,11 +2,16 @@
 // hub writes, the companion reads), with the shapes of their JSON columns. Folder <data>/companions/<name>/.
 import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import type { DecisionKind, DecisionState } from '@agentlab/core/companion-model';
+import { z } from 'zod';
+import { jsonColumn, jsonValue } from '../utils/json-column.ts';
 import { secondsMs } from '../utils/seconds-column.ts';
 
-export type TaskStatus = 'working' | 'waiting' | 'paused' | 'done' | 'failed' | 'stopped';
+const TASK_STATUSES = ['working', 'waiting', 'paused', 'done', 'failed', 'stopped'] as const;
+export type TaskStatus = (typeof TASK_STATUSES)[number];
 
-export type Json = Record<string, unknown>;
+// A JSON object of no fixed shape.
+export const Json = z.record(z.string(), z.unknown());
+export type Json = z.infer<typeof Json>;
 
 // --- companion.db -----------------------------------------------------------------------------------------------
 
@@ -29,7 +34,7 @@ export const events = sqliteTable(
 // The companion's own state, one JSON document per key; the hub ignores it.
 export const store = sqliteTable('store', {
   key: text('key').primaryKey(),
-  value: text('value', { mode: 'json' }).$type<unknown>().notNull(),
+  value: jsonColumn('value', jsonValue).notNull(),
   updated: secondsMs('updated_ms'),
 });
 
@@ -55,8 +60,9 @@ export const routingRules = sqliteTable('routing_rules', {
   id: text('id').primaryKey(),
   position: integer('position').notNull(),
   enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
-  match: text('match', { mode: 'json' }).$type<Json>().notNull(),
-  action: text('action', { mode: 'json' }).$type<Json>().notNull(),
+  // a saved rule that no longer fits policy.ts is read as it is, to show it as broken
+  match: jsonColumn('match', Json).notNull(),
+  action: jsonColumn('action', Json).notNull(),
   note: text('note').notNull().default(''),
   updated: secondsMs('updated_ms').notNull(),
   by: text('by').notNull().default(''),
@@ -179,74 +185,69 @@ export interface OpenPull {
   ci: Ci;
 }
 
-export interface Counts {
-  findings: number;
-  blocking: number;
-  open: number;
-  open_blocking: number;
-  qa: string;
-}
+export const Counts = z.object({
+  findings: z.number(),
+  blocking: z.number(),
+  open: z.number(),
+  open_blocking: z.number(),
+  qa: z.string(),
+});
+export type Counts = z.infer<typeof Counts>;
 
-export interface ShownFinding {
-  title: string;
-  severity: string;
-  lane: string;
-  path: string;
-  line: number | null;
-  start_line: number | null;
-  body: string;
-  link: string;
-  excerpt?: string;
-}
+export const ShownFinding = z.object({
+  title: z.string(),
+  severity: z.string(),
+  lane: z.string(),
+  path: z.string(),
+  line: z.number().nullable(),
+  start_line: z.number().nullable(),
+  body: z.string(),
+  link: z.string(),
+  excerpt: z.string().optional(),
+});
+export type ShownFinding = z.infer<typeof ShownFinding>;
 
-export interface ShownQa {
-  verdict: string;
-  text: string;
-  url: string;
-}
+export const ShownQa = z.object({ verdict: z.string(), text: z.string(), url: z.string() });
+export type ShownQa = z.infer<typeof ShownQa>;
 
-export interface Detail {
-  findings: ShownFinding[];
-  qa: ShownQa;
-  review_url: string;
-}
+export const Detail = z.object({ findings: z.array(ShownFinding), qa: ShownQa, review_url: z.string() });
+export type Detail = z.infer<typeof Detail>;
 
-export interface RunPos {
-  n: number;
-  of: number;
-  done: boolean;
-}
+export const RunPos = z.object({ n: z.number(), of: z.number(), done: z.boolean() });
+export type RunPos = z.infer<typeof RunPos>;
 
 // How a review was sized: its size, who sized it, the lead's model, how often Opus advised it and how many finding lanes
 // ran (0: one pass, no children).
-export interface ShownPlan {
-  complexity: string;
-  risk: boolean;
-  guard: boolean;
-  sized: string; // the tier that sized it (quick, standard, deep), fixed when the owner fixed one, or none when none could
-  reviewer: string;
-  advised?: number;
-  escalations?: string[]; // each climb to deep or the top model, with who asked and why
-  lanes: number;
-  models: string; // "lead low · Haiku/low context · lanes Haiku/low c, Sonnet/low a d · Sonnet/low verify"
-}
+export const ShownPlan = z.object({
+  complexity: z.string(),
+  risk: z.boolean(),
+  guard: z.boolean(),
+  sized: z.string(), // the tier that sized it (quick, standard, deep), fixed when the owner fixed one, or none when none could
+  reviewer: z.string(),
+  advised: z.number().optional(),
+  escalations: z.array(z.string()).optional(), // each climb to deep or the top model, with who asked and why
+  lanes: z.number(),
+  models: z.string(), // "lead low · Haiku/low context · lanes Haiku/low c, Sonnet/low a d · Sonnet/low verify"
+});
+export type ShownPlan = z.infer<typeof ShownPlan>;
 
 // A PR's latest review on the hub's list; queued/reviewing come from its review job.
-export interface PullReview {
-  plan?: ShownPlan;
-  status?: TaskStatus | 'queued';
-  outcome?: string;
-  task?: string;
-  head?: string;
-  at?: string;
-  url?: string;
-  counts?: Counts;
-  resumes_at?: number | null;
-  signin?: boolean; // paused until the agent's model sign-in works again, not for a usage limit
-  detail?: Detail;
-  run?: RunPos;
-  job?: string; // its review job's id: the hub reads its state (waiting, retrying, failed) from the jobs API
-}
+export const PullReview = z.object({
+  plan: ShownPlan.optional(),
+  status: z.enum([...TASK_STATUSES, 'queued']).optional(),
+  outcome: z.string().optional(),
+  task: z.string().optional(),
+  head: z.string().optional(),
+  at: z.string().optional(),
+  url: z.string().optional(),
+  counts: Counts.optional(),
+  resumes_at: z.number().nullable().optional(), // epoch seconds
+  signin: z.boolean().optional(), // paused until the agent's model sign-in works again, not for a usage limit
+  detail: Detail.optional(),
+  run: RunPos.optional(),
+  job: z.string().optional(), // its review job's id: the hub reads its state (waiting, retrying, failed) from the jobs API
+});
+export type PullReview = z.infer<typeof PullReview>;
 
 export interface PullRow extends OpenPull {
   review: PullReview | null;

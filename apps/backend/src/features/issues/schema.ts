@@ -1,6 +1,7 @@
 // Docket's issues and what hangs on one: its labels, relations, links, followers, history, and the Linear cycles and
 // milestones it is in. Times are epoch milliseconds.
-import { MOVE_CAUSES, type Actor, type MoveCause, type Priority } from '@agentlab/core/docket-model';
+import { Actor, MOVE_CAUSES, type MoveCause, type Priority } from '@agentlab/core/docket-model';
+import { jsonColumn } from '@agentlab/platform/utils/json-column';
 import { sql } from 'drizzle-orm';
 import {
   index,
@@ -12,6 +13,7 @@ import {
   uniqueIndex,
   type AnySQLiteColumn,
 } from 'drizzle-orm/sqlite-core';
+import { z } from 'zod';
 import { oneOf } from '@/core/utils/schema.ts';
 import { boards, labels, projects, statuses } from '@/features/boards/index.ts';
 
@@ -23,11 +25,23 @@ export interface Cycle {
   ends: string;
 }
 
-export interface LinkPr {
-  repo: string;
-  number: number;
-  state: string; // open, draft, merged, closed ('' : not known)
-}
+export const LinkPr = z.object({
+  repo: z.string(),
+  number: z.number(),
+  state: z.string(), // open, draft, merged, closed ('' : not known)
+});
+export type LinkPr = z.infer<typeof LinkPr>;
+
+// An issue of Linear's that is not on the board, as a relation or a parent shows it.
+export const LinearRef = z.object({
+  id: z.string(),
+  identifier: z.string(),
+  title: z.string(),
+  url: z.string(),
+  state: z.string(), // the state's name
+  type: z.string(), // the state's type
+});
+export type LinearRef = z.infer<typeof LinearRef>;
 
 // ask: its agent's owner says Start first (the board says so, or someone else readied it);
 // wip: the agent already runs as many as the board allows, so it starts when one ends;
@@ -42,10 +56,11 @@ export interface PendingStart {
 }
 
 // The title and description as a person last wrote or OK'd them: an agent runs an issue unasked only on its owner's.
-export interface Approved {
-  by: string; // the person's email
-  text: string; // the title, a newline, the description
-}
+export const Approved = z.object({
+  by: z.string(), // the person's email
+  text: z.string(), // the title, a newline, the description
+});
+export type Approved = z.infer<typeof Approved>;
 
 const board = () =>
   text()
@@ -98,7 +113,7 @@ export const issues = sqliteTable(
     assigneePerson: text('assignee_person').notNull().default(''),
     assigneeAgent: text('assignee_agent').notNull().default(''),
     assigneeCompanion: text('assignee_companion').notNull().default(''),
-    creator: text({ mode: 'json' }).$type<Actor>().notNull(),
+    creator: jsonColumn('creator', Actor).notNull(),
     part: text().notNull().default(''), // the later part of a run's plan it holds ("<run>-part-<n>", '' : none)
     // a run not started yet: why it waits ('' : nothing waits), who readied it and when
     startState: text('start_state').$type<(typeof START_STATES)[number]>().notNull().default(''),
@@ -107,7 +122,7 @@ export const issues = sqliteTable(
     startWhy: text('start_why').notNull().default(''),
     startAbout: text('start_about').$type<(typeof START_ABOUTS)[number]>().notNull().default(''),
     startAboutWho: text('start_about_who').notNull().default(''),
-    approved: text({ mode: 'json' }).$type<Approved>(),
+    approved: jsonColumn('approved', Approved),
     archived: integer({ mode: 'boolean' }).notNull().default(false),
     created: integer('created_ms').notNull(),
     updated: integer('updated_ms').notNull(),
@@ -166,7 +181,7 @@ export const relations = sqliteTable(
     issue: text().notNull(), // the one that blocks, or is the duplicate; '' when only Linear has it
     type: text().$type<'blocks' | 'related' | 'duplicate'>().notNull(),
     to: text().notNull(),
-    ref: text({ mode: 'json' }).$type<LinearRef>(),
+    ref: jsonColumn('ref', LinearRef),
     linearId: text().notNull().default(''),
     gone: integer({ mode: 'boolean' }).notNull().default(false), // removed here; Linear's goes on the next push
   },
@@ -181,7 +196,7 @@ export const links = sqliteTable(
     issue: ofIssue(),
     url: text().notNull(),
     title: text().notNull().default(''),
-    pr: text({ mode: 'json' }).$type<LinkPr>(), // a GitHub pull request
+    pr: jsonColumn('pr', LinkPr), // a GitHub pull request
     by: text().notNull(), // an actor key, or linear
     at: integer('at_ms').notNull(),
     linearId: text().notNull().default(''),
@@ -218,16 +233,6 @@ export const history = sqliteTable(
 );
 
 // --- the issue's Linear link and the ledger of what was sent -------------------------------------------------------
-
-// An issue of Linear's that is not on the board, as a relation or a parent shows it.
-export interface LinearRef {
-  id: string;
-  identifier: string;
-  title: string;
-  url: string;
-  state: string; // the state's name
-  type: string; // the state's type
-}
 
 export interface LinearSync {
   state: '' | 'ok' | 'pending' | 'error';

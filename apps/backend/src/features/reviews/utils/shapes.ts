@@ -23,7 +23,7 @@ const ShownFinding = z.strictObject({
   link: z.string(),
   excerpt: z.string().optional(),
 });
-const Detail = z.strictObject({
+export const Detail = z.strictObject({
   findings: z.array(ShownFinding),
   qa: z.strictObject({ verdict: z.string(), text: z.string(), url: z.string() }),
   review_url: z.string(),
