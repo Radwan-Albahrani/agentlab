@@ -104,6 +104,7 @@ export async function start(
   const task = newTask(channel, threadTs, '', title, folder, triggerTs, status, whereTo, {
     audit: how,
     party: machine.partyOf(guest, null, owner),
+    sending_rules: prompts.sendingFingerprint(),
   });
   if (notices.needsApproval(notices.event(task))) task.preview = true; // a routing rule: every post waits for the owner
   task.model = tier;

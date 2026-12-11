@@ -232,6 +232,7 @@ export async function start(ask: TaskAsk, data: AskData, job: Job): Promise<void
     preview: review,
     audit: tasks.audit(owner, 'from the hub'),
     party: machine.partyOf(null, null, owner),
+    sending_rules: prompts.sendingFingerprint(),
   });
   machine.beginTurn(t, 'owner', 'thread');
   log.info('ask started', tid);

@@ -1,4 +1,5 @@
 // Every message the companion writes for the agent or the triage model.
+import { createHash } from 'node:crypto';
 import { RULE, say } from '@agentlab/platform/chat/when';
 import type { Channel } from '@agentlab/platform/companion';
 import { DAY_MS, MINUTE_MS } from '@agentlab/platform/utils/time';
@@ -314,14 +315,21 @@ function onAnotherApp(owner: string): string {
 }
 
 // The outbox: one file, typed items, an explicit "to", and receipts to check.
-export function sending(box: string, owner: string, recipients: Iterable<string>, more = ''): string {
+export function sending(
+  box: string,
+  owner: string,
+  recipients: Iterable<string>,
+  more = '',
+  today = say(null, 'date'),
+): string {
   const allowed = [...gate.TYPES].map((t) => t.replace(/^\./, '')).sort();
+  const who = [...recipients];
   return (
     `\n\n## Sending\nYou never post, send, email or upload anything yourself: ${config.NAME} does, from ${box}/send.json` +
     ' (one item object, or a JSON list of them; never wrapped in another object). Every item has one of the' +
     ' "type"s below, and a message says who it is "to".' +
     '\n- {"type": "message", "to": "<who>", "text": "<standard markdown>", "files": ["<names>"]}. "to" is one of:' +
-    [...recipients].map((r) => `\n  - ${r}`).join('') +
+    (who.length ? who.map((r) => `\n  - ${r}`).join('') : '\n  - the recipients you were told at the start') +
     `\n"thread" and "owner" post only to ${owner}, here, in this thread, and never reach anyone else: to message` +
     ' someone else, "to" is their name, id, @mention or email address. A mention in a message you read comes with' +
     ' its id, "@Omar Hejazi (U087YF7QHKR)": write that id (or the @mention) as "to" to reach exactly that person.' +
@@ -335,7 +343,7 @@ export function sending(box: string, owner: string, recipients: Iterable<string>
     ' back (zip other file types). receipts.json gives each file of a message its state: sent, held (and why),' +
     ' failed (the upload) or withheld (the message never went).' +
     '\nWrite messages the way people talk there:' +
-    ` short, clear, friendly. ${RULE} That goes for your final message too. It is ${say(null, 'date')}` +
+    ` short, clear, friendly. ${RULE} That goes for your final message too. It is ${today}` +
     ' now.' +
     more +
     '\n- {"type": "review", "prs": ["<pull request or stack links>"]}: when someone asks for pull requests to be' +
@@ -346,6 +354,21 @@ export function sending(box: string, owner: string, recipients: Iterable<string>
     ` ${box}/receipts.json, by "id", and "reached" says who can see a message that was sent. Check it before you say` +
     ' something went out, say only what "reached" says, and fix what was refused.'
   );
+}
+
+// A short hash of the sending rules with the per-task and per-turn values (outbox, owner, recipients, date) left out: it
+// changes only when the rules do.
+export function sendingFingerprint(): string {
+  return createHash('sha256')
+    .update(sending('<outbox>', '<owner>', [], '', '<date>'))
+    .digest('hex')
+    .slice(0, 12);
+}
+
+// The sending rules again, for a turn of a task told an older version of them ('' when it has the current one).
+export function sendingUpdate(told: string | undefined, box: string, owner: string): string {
+  if (told === sendingFingerprint()) return '';
+  return `\n\n---\n${sending(box, owner, []).replace('\n\n## Sending', '## How to send (updated)\nThe rules for sending changed; these replace the ones you were given earlier.\n')}`;
 }
 
 export function elsewhere(owner: string, channels: Channels, rule: string): string[] {

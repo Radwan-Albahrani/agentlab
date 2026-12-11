@@ -184,6 +184,7 @@ export const Task = z.strictObject({
   // who stopped its last turn: agentlab (the owner's Stop on the hub, a held review: no restart's cut) or the person in
   // T3; cleared by the next turn
   stop_cause: z.enum(['agentlab', 'person']).optional(),
+  sending_rules: z.string().optional(), // the fingerprint of the sending rules the agent was last told (none: an old task)
   pause_closed: z.string().optional(), // why its last usage-limit wait ended cancelled: restart cancelled or settled
 });
 export type Task = z.infer<typeof Task>;

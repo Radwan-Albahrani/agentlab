@@ -98,6 +98,7 @@ export const tasks = sqliteTable(
     escalated: text('escalated'),
     stop_cause: text('stop_cause'),
     pause_closed: text('pause_closed'),
+    sending_rules: text('sending_rules'), // NULL: the agent was told no version of the sending rules (before 0007)
   },
   (t) => [
     index('tasks_created').on(t.createdMs, t.id),
