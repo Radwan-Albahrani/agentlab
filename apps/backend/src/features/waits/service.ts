@@ -29,8 +29,10 @@ import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { AgentQueue } from '@/core/queue.ts';
 import { WaitsRepository } from './repository.ts';
 import { jobId } from './utils/ids.ts';
+import { moveWait } from './utils/moves.ts';
 import { LISTED, nudgedSaid, nudgeOf, timesOf } from './utils/nudge.ts';
 import { dueMsOf } from './utils/delay.ts';
+import { isOpen } from './machine.ts';
 import { MAX_TRIES, resume } from './utils/resume.ts';
 import { settledIn, stoppedIn, type Stopped } from './utils/stopped.ts';
 
@@ -135,7 +137,7 @@ export class WaitsService extends Context.Service<
           updatedMs: nowMs,
         });
         const wait = yield* repo.get(s.run);
-        if (wait?.state !== 'waiting') return; // sent or dropped already
+        if (!wait || !isOpen(wait.state)) return; // resumed or cancelled already
         const data = { run: s.run, thread: s.thread, title: s.title, by };
         const delay = Math.max(0, wait.dueMs - nowMs);
         yield* Effect.promise(() =>
@@ -222,8 +224,9 @@ export class WaitsService extends Context.Service<
           }
           const why = waiting.length ? yield* settledNow(waiting.map(([, run]) => run)) : {};
           for (const [job, run] of waiting) if (why?.[run]) yield* Effect.promise(() => job.promote());
-          for (const w of yield* repo.waiting())
-            if (!live.has(w.t3RunId) && cancelled.has(w.t3RunId)) yield* repo.settle(w.t3RunId, 'dropped', nowMs);
+          for (const w of yield* repo.open())
+            if (!live.has(w.t3RunId) && cancelled.has(w.t3RunId))
+              yield* moveWait(repo, w.t3RunId, { type: 'dropped' }, nowMs);
           yield* set({ waits: { stopped: stopped.length, settled: Object.keys(why ?? {}).length } });
         }).pipe(withLogger('waits.scan')),
       listing,

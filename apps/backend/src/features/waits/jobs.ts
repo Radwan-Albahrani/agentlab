@@ -9,6 +9,7 @@ import { every } from '@/core/utils/loop.ts';
 import { NudgeRefused } from './errors.ts';
 import { WaitsRepository } from './repository.ts';
 import { DROPPED, WaitsService, type Outcome, type ResumeData } from './service.ts';
+import { moveWait } from './utils/moves.ts';
 import { SETTLED } from './utils/nudge.ts';
 import { SCAN_MS } from './utils/delay.ts';
 import { postpone } from './utils/postpone.ts';
@@ -45,20 +46,25 @@ export class WaitsJobs extends Context.Service<
         const [stopped, why] = yield* Effect.all([waits.stoppedNow, waits.settledNow([data.run])], {
           concurrency: 2,
         });
+        const wait = yield* repo.get(data.run);
+        // a job that runs again for a wait already over (a stalled one picked up again) says nothing twice
+        if (wait?.state === 'resumed') return { outcome: 'sent' as const };
+        if (wait?.state === 'cancelled') return { outcome: 'dropped' as const, note: DROPPED };
         const reason = why?.[data.run];
         if (reason) {
-          yield* repo.settle(data.run, 'dropped', nowMs);
+          yield* moveWait(repo, data.run, { type: 'dropped' }, nowMs);
           return { outcome: 'dropped' as const, note: `${SETTLED}${reason}` };
         }
         if ((!stopped || !why) && data.by === 'schedule') return yield* Effect.promise(later);
         if (stopped && !stopped.some((s) => s.run === data.run)) {
-          yield* repo.settle(data.run, 'dropped', nowMs);
+          yield* moveWait(repo, data.run, { type: 'dropped' }, nowMs);
           return { outcome: 'dropped' as const, note: DROPPED };
         }
+        if (wait?.state === 'waiting') yield* moveWait(repo, data.run, { type: 'due' }, nowMs);
         const said = yield* waits.sayContinue(data.thread);
         if (!said.ok)
           return yield* Effect.fail(new NudgeRefused({ message: said.detail.slice(0, 200) || "T3 didn't take it" }));
-        yield* repo.settle(data.run, 'sent', nowMs);
+        yield* moveWait(repo, data.run, { type: 'continued' }, nowMs);
         return { outcome: 'sent' as const };
       }).pipe(withLogger('waits.resume'));
     return {

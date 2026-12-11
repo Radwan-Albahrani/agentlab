@@ -16,7 +16,8 @@ export const WaitsLayer = Layer.mergeAll(
 export { WaitsPauseService };
 export { WaitsRuntimeHostService } from './runtime-host.service.ts';
 
-export { waits, WAIT_STATES, type Wait, type WaitState } from './schema.ts';
+export { waits, type Wait } from './schema.ts';
+export { isOpen, waitMachine, WAIT_STATES, type WaitEvent, type WaitState } from './machine.ts';
 export { NudgeRefused } from './errors.ts';
 export { WaitsRepository } from './repository.ts';
 export {
@@ -34,6 +35,7 @@ export { MAX_TRIES, resume, WaitsJobs } from './jobs.ts';
 export * as migrateAccounts from './migrations/accounts.ts';
 export { dueMsOf, SCAN_MS } from './utils/delay.ts';
 export { jobId } from './utils/ids.ts';
+export { moveWait } from './utils/moves.ts';
 export { postpone } from './utils/postpone.ts';
 export type { Stopped } from './utils/stopped.ts';
 export { SETTLED } from './utils/nudge.ts';

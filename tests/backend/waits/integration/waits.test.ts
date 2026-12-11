@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:tes
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Job, Queue, Worker } from 'bullmq';
+import { eq } from 'drizzle-orm';
 import { Effect } from 'effect';
 import { CANCELLED_KEEP_MS, connection, handle, obliterateAll, queueOf, workerOf } from '@agentlab/platform/queue';
 import { SECOND_MS } from '@agentlab/platform/utils/time';
@@ -140,24 +141,66 @@ describe('the nudge', () => {
     expect(await run(waits.settledNow(['r1']))).toBeUndefined();
   });
 
-  test('is dropped when the chat was started again some other way, and sent while it is still stopped', async () => {
+  const waitOf = (db: Db, runId: string) => db.select().from(waitRows).where(eq(waitRows.t3RunId, runId)).get();
+  const addWait = (db: Db, runId: string) =>
+    db
+      .insert(waitRows)
+      .values({ t3RunId: runId, threadId: `t-${runId}`, stoppedMs: NOW_MS, dueMs: NOW_MS, updatedMs: NOW_MS })
+      .run();
+  const dataOf = (runId: string, by: ResumeData['by'] = 'schedule'): ResumeData => ({
+    run: runId,
+    thread: `t-${runId}`,
+    title: '',
+    by,
+  });
+
+  test('is cancelled when the chat was started again some other way, and resumed while it is still stopped', async () => {
     const w = new World();
     const { jobs, db } = waitsOn({} as Queue, w);
-    const wait = { t3RunId: 'r1', threadId: 't-r1', stoppedMs: NOW_MS, dueMs: NOW_MS, updatedMs: NOW_MS };
-    db.insert(waitRows).values(wait).run();
+    addWait(db, 'r1');
+    addWait(db, 'r2');
     w.stopped = [];
-    expect(await run(jobs.resume(data(), later, NOW_MS))).toEqual({ outcome: 'dropped', note: DROPPED });
-    expect(db.select().from(waitRows).get()?.state).toBe('dropped');
-    w.stopped = [stopped('r1', null)];
-    expect(await run(jobs.resume(data(), later, NOW_MS))).toEqual({ outcome: 'sent' });
-    expect(db.select().from(waitRows).get()?.state).toBe('sent');
+    expect(await run(jobs.resume(dataOf('r1'), later, NOW_MS))).toEqual({ outcome: 'dropped', note: DROPPED });
+    expect(waitOf(db, 'r1')?.state).toBe('cancelled');
+    w.stopped = [stopped('r2', null)];
+    expect(await run(jobs.resume(dataOf('r2'), later, NOW_MS))).toEqual({ outcome: 'sent' });
+    expect(waitOf(db, 'r2')?.state).toBe('resumed');
     // T3 could not say which chats are stopped: a scheduled one waits, the hub's "Nudge now" is sent
+    addWait(db, 'r3');
     w.stopped = undefined;
-    expect(run(jobs.resume(data(), later, NOW_MS))).rejects.toThrow('later');
-    expect(await run(jobs.resume(data('hub'), later, NOW_MS))).toEqual({ outcome: 'sent' });
-    expect(w.sent).toEqual(['t-r1', 't-r1']);
+    expect(run(jobs.resume(dataOf('r3'), later, NOW_MS))).rejects.toThrow('later');
+    expect(waitOf(db, 'r3')?.state).toBe('waiting');
+    expect(await run(jobs.resume(dataOf('r3', 'hub'), later, NOW_MS))).toEqual({ outcome: 'sent' });
+    expect(w.sent).toEqual(['t-r2', 't-r3']);
+  });
+
+  test('a refused "continue" leaves the wait resetting, and the next try resumes it', async () => {
+    const w = new World();
+    const { jobs, db } = waitsOn({} as Queue, w);
+    addWait(db, 'r1');
+    w.stopped = [stopped('r1', null)];
     w.refuse = () => 'server down';
     expect(run(jobs.resume(data('hub'), later, NOW_MS))).rejects.toThrow('server down');
+    expect(waitOf(db, 'r1')?.state).toBe('resetting');
+    w.refuse = () => '';
+    expect(await run(jobs.resume(data(), later, NOW_MS))).toEqual({ outcome: 'sent' });
+    expect(waitOf(db, 'r1')?.state).toBe('resumed');
+  });
+
+  test('a job run again for a wait that is over says nothing and never moves it', async () => {
+    const w = new World();
+    const { jobs, db } = waitsOn({} as Queue, w);
+    addWait(db, 'r1');
+    addWait(db, 'r2');
+    w.stopped = [stopped('r1', null), stopped('r2', null)];
+    await run(jobs.resume(dataOf('r1'), later, NOW_MS));
+    w.stopped = [];
+    await run(jobs.resume(dataOf('r2'), later, NOW_MS));
+    w.stopped = [stopped('r1', null), stopped('r2', null)];
+    expect(await run(jobs.resume(dataOf('r1'), later, NOW_MS))).toEqual({ outcome: 'sent' });
+    expect(await run(jobs.resume(dataOf('r2'), later, NOW_MS))).toEqual({ outcome: 'dropped', note: DROPPED });
+    expect([waitOf(db, 'r1')?.state, waitOf(db, 'r2')?.state]).toEqual(['resumed', 'cancelled']);
+    expect(w.sent).toEqual(['t-r1']);
   });
 
   test('is dropped, saying why, when its chat is settled, even from the hub; waits while T3 cannot say', async () => {
@@ -333,7 +376,7 @@ describe.skipIf(!socket)('resume jobs', () => {
     expect(await run(waits.nudgeNow('r1', NOW_MS))).toBe('');
     const [n] = await listing(waits);
     expect([w.sent, n?.state, n?.by]).toEqual([['t-r1'], 'sent', 'hub']);
-    expect(db.select().from(waitRows).get()).toMatchObject({ dueMs: NOW_MS, state: 'sent' });
+    expect(db.select().from(waitRows).get()).toMatchObject({ dueMs: NOW_MS, state: 'resumed' });
     expect(await run(waits.nudgeNow('r1', NOW_MS))).toBe('nothing is waiting to be nudged there');
     expect(await run(waits.nudgeNow('nope', NOW_MS))).toBe('nothing is waiting to be nudged there');
     await busy.close();
@@ -427,7 +470,7 @@ describe.skipIf(!socket)('resume jobs', () => {
         .from(waitRows)
         .all()
         .find((r) => r.t3RunId === 'r1')?.state,
-    ).toBe('dropped');
+    ).toBe('cancelled');
     // kept as long as the queue keeps a cancelled job from coming back, then forgotten
     expect((await run(waits.cancelledOf(NOW_MS + CANCELLED_KEEP_MS - 1000))).size).toBe(1);
     expect((await run(waits.cancelledOf(NOW_MS + CANCELLED_KEEP_MS))).size).toBe(0);

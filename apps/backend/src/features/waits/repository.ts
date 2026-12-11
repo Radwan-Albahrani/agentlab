@@ -2,19 +2,27 @@
 import { and, eq, gt, inArray, min } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
 import { Database } from '@/core/database.ts';
-import { waits, type Wait, type WaitState } from './schema.ts';
+import { waits, type Wait } from './schema.ts';
 
 export type NewWait = typeof waits.$inferInsert;
+type State = Wait['state'];
 
 export class WaitsRepository extends Context.Service<
   WaitsRepository,
   {
     readonly get: (t3RunId: string) => Effect.Effect<Wait | undefined>;
     readonly some: (t3RunIds: readonly string[]) => Effect.Effect<Map<string, Wait>>;
-    readonly waiting: () => Effect.Effect<Wait[]>;
+    // the waits not over: waiting, or resetting (due, "continue" being said)
+    readonly open: () => Effect.Effect<Wait[]>;
     // a new wait; one already kept for that run stays as it is
     readonly add: (wait: NewWait) => Effect.Effect<void>;
-    readonly settle: (t3RunId: string, state: WaitState, atMs: number) => Effect.Effect<void>;
+    // The only write of a wait's state, for utils/moves.ts: `next` (the machine's move) is given the state the wait is in,
+    // and the state it returns is saved, in one transaction (undefined: no such wait). What `next` throws leaves it as it was.
+    readonly changeState: (
+      t3RunId: string,
+      atMs: number,
+      next: (state: State) => State,
+    ) => Effect.Effect<State | undefined>;
     readonly dueAt: (t3RunId: string, dueMs: number, atMs: number) => Effect.Effect<void>;
     // the soonest due of the waits still waiting after `nowMs`
     readonly nextDue: (nowMs: number) => Effect.Effect<number | undefined>;
@@ -36,10 +44,25 @@ export class WaitsRepository extends Context.Service<
                 .map((w) => [w.t3RunId, w]),
             ),
         ),
-      waiting: () => Effect.sync(() => db.select().from(waits).where(eq(waits.state, 'waiting')).all()),
+      open: () =>
+        Effect.sync(() =>
+          db
+            .select()
+            .from(waits)
+            .where(inArray(waits.state, ['waiting', 'resetting']))
+            .all(),
+        ),
       add: (wait) => Effect.sync(() => db.insert(waits).values(wait).onConflictDoNothing().run()),
-      settle: (t3RunId, state, atMs) =>
-        Effect.sync(() => db.update(waits).set({ state, updatedMs: atMs }).where(eq(waits.t3RunId, t3RunId)).run()),
+      changeState: (t3RunId, atMs, next) =>
+        Effect.sync(() =>
+          db.transaction((tx) => {
+            const row = tx.select().from(waits).where(eq(waits.t3RunId, t3RunId)).get();
+            if (!row) return undefined;
+            const state = next(row.state);
+            tx.update(waits).set({ state, updatedMs: atMs }).where(eq(waits.t3RunId, t3RunId)).run();
+            return state;
+          }),
+        ),
       dueAt: (t3RunId, dueMs, atMs) =>
         Effect.sync(() => db.update(waits).set({ dueMs, updatedMs: atMs }).where(eq(waits.t3RunId, t3RunId)).run()),
       nextDue: (nowMs) =>
