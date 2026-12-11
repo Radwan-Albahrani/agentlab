@@ -3,9 +3,9 @@
 // else, an admin included, is ever given it.
 import { z } from 'zod';
 
-// How an app's identity joined its person: by the same number or email (certain), by the same full name (auto), or by
-// the owner (owner); '' for one that is alone.
-export const IdentityLink = z.enum(['', 'certain', 'auto', 'owner']);
+// How an app's identity joined its person: by the same phone number, the same email, the same full name, or by the
+// owner; '' for one that is alone.
+export const IdentityLink = z.enum(['', 'phone', 'email', 'name', 'owner']);
 
 // One identity of a person: who they are on one app.
 export const PersonApp = z.object({

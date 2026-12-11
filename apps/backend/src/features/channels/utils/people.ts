@@ -39,6 +39,7 @@ export class PeopleList {
   private readonly repo: Repo;
   private readonly any = new Map<string, string>(); // channel + an id or alias -> the identity's own id
   private readonly apps = new Map<string, ChatApp>(); // channel -> its app
+  private ambiguous: number | null = null; // names the last match found shared on one app; null until it ran
 
   constructor(repo: Repo) {
     this.repo = repo;
@@ -135,6 +136,7 @@ export class PeopleList {
   recompute(nowMs = Date.now()): Matched {
     return this.repo.transaction(() => {
       const { matched, all } = this.run();
+      this.ambiguous = matched.ambiguous.length;
       const current = new Map(all.map((i) => [rowKey(i), i.personId]));
       const created = new Map(this.repo.peopleIds().map((p) => [p.id, p.createdMs]));
       const unkey = (key: string): [string, string] => key.split('\u0001') as [string, string];
@@ -214,7 +216,9 @@ export class PeopleList {
           const other = a === mine ? b : b === mine ? a : '';
           if (other && keys.has(other) && (!best || rank[l.source] < rank[best.source])) best = l;
         }
-        return best && best.source !== 'suggested' ? best.source : '';
+        if (!best || best.source === 'suggested') return '';
+        if (best.source === 'certain') return best.reason === 'email' ? 'email' : 'phone';
+        return best.source === 'auto' ? 'name' : 'owner';
       };
       const apps = members
         .map((i): PersonApp => ({
@@ -241,7 +245,8 @@ export class PeopleList {
   }
 
   page(): PeopleView {
-    const { matched, all, links } = this.run();
+    const all = this.repo.identities();
+    const links = this.repo.links();
     const people = this.rowsOf(all, links);
     const byId = new Map(people.map((p) => [p.id, p]));
     const personOf = new Map(all.map((i) => [rowKey(i), i.personId]));
@@ -265,7 +270,7 @@ export class PeopleList {
     return {
       people,
       suggestions: [...best.values()].sort((a, b) => a.a.name.localeCompare(b.a.name)),
-      ambiguous: matched.ambiguous.length,
+      ambiguous: (this.ambiguous ??= this.run().matched.ambiguous.length),
     };
   }
 

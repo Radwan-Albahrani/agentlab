@@ -72,10 +72,20 @@ describe('reading the apps', () => {
     const [one] = page().people;
     expect(page().people).toHaveLength(1);
     expect(one?.apps.map((a) => [a.app, a.link])).toEqual([
-      ['slack', 'certain'],
-      ['whatsapp', 'certain'],
+      ['slack', 'phone'],
+      ['whatsapp', 'phone'],
     ]);
     expect(one?.name).toBe('Rami Haddad'); // the fullest of their names
+  });
+
+  test('the same email across apps is one person, told apart from a phone match', () => {
+    sync(SLACK, [entry('U1', 'Rami Haddad', { email: 'rami@example.test' })]);
+    sync(TELEGRAM, [entry('7', 'Ram', { email: 'rami@example.test' })]);
+    expect(page().people).toHaveLength(1);
+    expect(page().people[0]?.apps.map((a) => [a.app, a.link])).toEqual([
+      ['slack', 'email'],
+      ['telegram', 'email'],
+    ]);
   });
 
   test('an Arabic name and its Latin spelling are one person, auto, once each is alone in its app', () => {
@@ -83,8 +93,8 @@ describe('reading the apps', () => {
     sync(WHATSAPP, [wa('491700000001', 'محمد الخليل'), wa('491700000002', 'Lena')]);
     const p = personOf('محمد الخليل');
     expect(p.apps.map((a) => [a.app, a.link])).toEqual([
-      ['slack', 'auto'],
-      ['whatsapp', 'auto'],
+      ['slack', 'name'],
+      ['whatsapp', 'name'],
     ]);
     // Lena and Lena Park are a suggestion, not a link
     expect(page().suggestions.map((s) => [[s.a.name, s.b.name].toSorted(), s.reason])).toEqual([
@@ -134,7 +144,7 @@ describe('reading the apps', () => {
     sync(SLACK, [entry('U1', 'Kai Berg', { phone: '0171 7654321' })]);
     sync(WHATSAPP, [wa('491717654321', 'K Berg')]);
     expect(page().people).toHaveLength(1);
-    expect(personOf('Kai Berg').apps.map((a) => a.link)).toEqual(['auto', 'auto']);
+    expect(personOf('Kai Berg').apps.map((a) => a.link)).toEqual(['name', 'name']);
   });
 });
 
@@ -366,5 +376,27 @@ describe('the counts', () => {
       wa('491700000004', 'Omar Haddad'),
     ]);
     expect(list.counts()).toEqual({ identities: 7, people: 5, certain: 1, auto: 1, suggested: 0, ambiguous: 1 });
+  });
+});
+
+describe('a long list', () => {
+  test('2,500 made-up contacts are listed, the same ones across two apps joined by their number', () => {
+    const first = ['Aya', 'Bader', 'Cem', 'Dina', 'Eli', 'Farah', 'Gus', 'Hana', 'Ivo', 'Jun'];
+    const last = ['Alder', 'Birch', 'Cedar', 'Dune', 'Elm', 'Fern', 'Glen', 'Heath', 'Iris', 'Juniper'];
+    const number = (i: number) => `4915100${String(i).padStart(5, '0')}`;
+    const name = (i: number) => `${first[i % 10]} ${last[Math.floor(i / 10) % 10]} ${i}`;
+    sync(
+      WHATSAPP,
+      Array.from({ length: 2460 }, (_, i) => wa(number(i), name(i))),
+    );
+    sync(
+      SLACK,
+      Array.from({ length: 40 }, (_, i) => entry(`U${i}`, `Slack ${name(i * 50)}`, { phone: `+${number(i * 50)}` })),
+    );
+    const { people } = page();
+    expect(people).toHaveLength(2460);
+    const linked = people.filter((p) => p.apps.length > 1);
+    expect(linked).toHaveLength(40);
+    expect(linked.every((p) => p.apps.every((a) => a.link === 'phone'))).toBe(true);
   });
 });
