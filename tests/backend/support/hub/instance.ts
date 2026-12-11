@@ -38,5 +38,6 @@ const fetcher = ((input: string | URL | Request, init?: RequestInit) => {
   return docket && url.startsWith(docket) ? fetch(input, init) : up.fetch(input, init);
 }) as typeof fetch;
 const hub = startHub(env, { background: new MemoryBackground(), fetch: fetcher, log: logger('hub') });
+await hub.settings.refreshStates(); // the entry's loop that asks the channels service isn't run here
 await hub.hub.server().listen({ host: '127.0.0.1', port: env.port });
 console.log(`throwaway hub on http://127.0.0.1:${env.port}`);
