@@ -3,6 +3,7 @@
 import { basename, join } from 'node:path';
 import { pause } from '@agentlab/platform/io/time';
 import { errorText } from '@agentlab/platform/utils/text';
+import { MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { fileText, folderNames, mtimeNsOf, pathExists, statOf } from '@/core/files.ts';
 import { chat } from '@/features/channels/index.ts';
 import { COMP, config, log, owner, publishChannel } from '@/core/companion-config.ts';
@@ -37,11 +38,10 @@ function isFile(p: string): boolean {
   }
 }
 
-// A file's mtime as Python's os.path.getmtime reads it (seconds, from the nanoseconds), so a draft Python previewed
-// isn't previewed again.
+// A file's mtime in whole ms (cut from the nanoseconds): a draft already previewed, whose mtime was kept rounded, isn't
+// previewed again.
 function mtimeOf(p: string): number {
-  const ns = mtimeNsOf(p);
-  return Number(ns / 1_000_000_000n) + Number(ns % 1_000_000_000n) * 1e-9;
+  return Number(mtimeNsOf(p) / 1_000_000n);
 }
 
 function readMeta(d: string): Json {
@@ -94,7 +94,7 @@ async function send(
   if (images.length) {
     const problem = tooBig(images);
     if (problem) throw new Error(problem);
-    const since = Date.now() / 1000 - 5;
+    const since = Date.now() - 5 * SECOND_MS;
     const landed = await chat.upload(channel, threadTs, images, textMd, !threadTs); // a video: processed
     const ts = threadTs ? null : landed || (await findUpload(channel, since));
     return { channel, ts, files: true };
@@ -120,7 +120,7 @@ async function edit(st: Draft, textMd: string): Promise<string> {
   const p: Posted = st.posted ?? { channel: publishChannel(), ts: null, files: true };
   if (!p.ts) {
     const thread = st.thread;
-    p.ts = thread ? await findUpload(p.channel, Number(thread), 1) : null;
+    p.ts = thread ? await findUpload(p.channel, Number(thread) * SECOND_MS, 1) : null; // a thread ts counts seconds
     if (!p.ts) throw new Error(`couldn't find the posted message in ${chat.channelRef(p.channel)}`);
     st.posted = p;
   }
@@ -250,11 +250,11 @@ async function preview(key: string): Promise<void> {
 
 // tick(), but not for 5 minutes after one failed (state._drafts_retry).
 export async function tickDue(): Promise<void> {
-  if (Date.now() / 1000 < (state._drafts_retry ?? 0)) return;
+  if (Date.now() < (state._drafts_retry ?? 0)) return;
   try {
     await tick();
   } catch (error) {
-    state._drafts_retry = Date.now() / 1000 + 300;
+    state._drafts_retry = Date.now() + 5 * MINUTE_MS;
     throw error;
   }
 }

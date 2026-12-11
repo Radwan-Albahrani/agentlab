@@ -2,6 +2,7 @@
 // once per finished top-level chat or pending request. It senses; each ping it decides on is a `bark` job in the hub's
 // queue, which delivers it.
 import { wide } from '@agentlab/platform/log/wide';
+import { HOUR_MS } from '@agentlab/platform/utils/time';
 import { Context, Effect, Layer } from 'effect';
 import type { T3ActivityApi } from '@/features/chats/index.ts';
 import { whyOf } from '@/core/errors.ts';
@@ -10,7 +11,15 @@ import { PushService } from './service.ts';
 import { PushSentService } from './sent.service.ts';
 import type { BarkSettings } from './utils/settings.ts';
 import type { Ping } from './utils/types.ts';
-import { HOURLY_CAP, PER_THREAD_GAP, finishedRuns, newRequests, pingFor, type Found, type Job } from './utils/watch.ts';
+import {
+  HOURLY_CAP,
+  PER_THREAD_GAP_MS,
+  finishedRuns,
+  newRequests,
+  pingFor,
+  type Found,
+  type Job,
+} from './utils/watch.ts';
 
 export interface WatcherOptions {
   t3: T3ActivityApi;
@@ -43,10 +52,13 @@ export class PushWatcherService extends Context.Service<PushWatcherService, Watc
           const person = owner(p);
           // no phone linked, or one Bark has no push token for: nothing to send, nothing logged
           if (s.muted || !s.device_key || s.reregister || !person) return;
-          const recent = (hour.get(person) ?? []).filter((t) => at - t < 3600);
+          const recent = (hour.get(person) ?? []).filter((t) => at - t < HOUR_MS);
           hour.set(person, recent);
           if (recent.length >= HOURLY_CAP) return;
-          if ((f.kind === 'done' || f.kind === 'stopped') && at - ((yield* sent.pingedAt(f.tid)) ?? 0) < PER_THREAD_GAP)
+          if (
+            (f.kind === 'done' || f.kind === 'stopped') &&
+            at - ((yield* sent.pingedAt(f.tid)) ?? 0) < PER_THREAD_GAP_MS
+          )
             return;
           yield* sent.setPingedAt(f.tid, at);
           recent.push(at);
@@ -56,7 +68,7 @@ export class PushWatcherService extends Context.Service<PushWatcherService, Watc
           }).pipe(wide('hub.push.ping', { agent: p, kind: f.kind }));
         });
 
-      const check = (p: string, at = Date.now() / 1000): Effect.Effect<void, WatchFailed> =>
+      const check = (p: string, at = Date.now()): Effect.Effect<void, WatchFailed> =>
         Effect.gen(function* checking() {
           const mark = yield* sent.pingMark(p, at);
           const mine = jobs.get(p) ?? new Map<string, Job>();

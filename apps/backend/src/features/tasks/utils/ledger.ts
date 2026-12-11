@@ -80,7 +80,7 @@ export function add(task: Task, kind: ItemKind, state?: ItemState | null, fields
   } catch (error) {
     throw new IllegalStateError(`${kind} cannot start as ${state ?? ''}: ${String(error)}`);
   }
-  const now = Date.now() / 1000;
+  const now = Date.now();
   const defined = Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined)) as ItemData;
   const it: Item = {
     id: String(items(task).length + 1),
@@ -108,7 +108,7 @@ export function move(task: Task, it: Item, state: ItemState, note = '', fields: 
     throw new IllegalStateError(`${it.kind} ${it.id}: sent while its files are still waiting to go`);
   }
   if (NEVER_WENT.includes(state)) attachments.settle(it, 'withheld', LABELS[state]);
-  const now = Date.now() / 1000;
+  const now = Date.now();
   it.state = state;
   it.updated = now;
   Object.assign(it, Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined)));

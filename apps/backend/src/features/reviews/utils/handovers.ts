@@ -4,7 +4,7 @@
 // App, or when the review ends without publishing, it answers refused and the agent reviews in its own chat. Only
 // reviews are handed over: a companion never merges as its App; merges run as the owner, in their own agent.
 import { handle } from '@agentlab/platform/queue';
-import { stamp } from '@agentlab/platform/utils/time';
+import { SECOND_MS, stamp } from '@agentlab/platform/utils/time';
 import { DelayedError, type Job } from 'bullmq';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { HANDOVERS_QUEUE, handoverJob, type HandoverData } from '@/features/reviews/jobs.ts';
@@ -14,7 +14,7 @@ import { jobs, log, machine, reviewOf, tasks } from './host.ts';
 import { unqueue } from './join.ts';
 import { headOf, latest } from './lookup.ts';
 
-export const FOLLOW_EVERY = 15; // seconds between looks at a handed-over review that is still going
+export const FOLLOW_EVERY_MS = 15 * SECOND_MS; // between looks at a handed-over review that is still going
 
 // The job id of a hand-over: its own id, without ':'.
 export function jobIdOf(id: string): string {
@@ -120,7 +120,7 @@ async function run(data: HandoverData, job: Job): Promise<void> {
   if (await follow(data, asked)) return;
   if (jobs.queues().length && job.token) {
     // look again later, without using up a try
-    await job.moveToDelayed(Date.now() + FOLLOW_EVERY * 1000, job.token);
+    await job.moveToDelayed(Date.now() + FOLLOW_EVERY_MS, job.token);
     throw new DelayedError('the review is still going');
   }
 }

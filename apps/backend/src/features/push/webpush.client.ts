@@ -7,7 +7,8 @@ import { closeSync, mkdirSync, openSync, readFileSync, writeSync } from 'node:fs
 import { join } from 'node:path';
 import { Context, Effect, Layer } from 'effect';
 import { sha256Hex } from '@agentlab/platform/utils/hash';
-import { now } from '@/core/utils/shapes.ts';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
+import { now } from '@/core/utils/clock.ts';
 import { b64 } from './utils/base64.ts';
 import { encrypt, rawPublic } from './utils/encrypt.ts';
 import type { Message, Subscription } from './utils/types.ts';
@@ -69,7 +70,12 @@ export class PushWebpushClient extends Context.Service<PushWebpushClient, WebPus
         const head = b64(Buffer.from(JSON.stringify({ typ: 'JWT', alg: 'ES256' })));
         const claims = b64(
           Buffer.from(
-            JSON.stringify({ aud: `${u.protocol}//${u.host}`, exp: Math.trunc(at) + 12 * 3600, sub: CONTACT }),
+            // a JWT's exp counts seconds
+            JSON.stringify({
+              aud: `${u.protocol}//${u.host}`,
+              exp: Math.trunc(at / SECOND_MS) + 12 * 3600,
+              sub: CONTACT,
+            }),
           ),
         );
         const signature = sign('sha256', Buffer.from(`${head}.${claims}`), {

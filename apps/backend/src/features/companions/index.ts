@@ -133,7 +133,7 @@ export {
 export {
   checked,
   DMS,
-  LIVE_WITHIN,
+  LIVE_WITHIN_MS,
   LOG_TAIL,
   stateOf,
   withoutWorkspaceModes,

@@ -175,7 +175,7 @@ export function forPrompt(channel = '', threadTs = ''): string {
     (p) =>
       `- ${p.id}: "${p.question}" in channel ${p.channel}, ` +
       (p.multiple ? 'multiple choice' : 'single choice') +
-      `, closes ${say(p.closes, 'date')} (${isoMinutes(new Date(p.closes * 1000)).replace(/:(\d\d)$/, '$1')})` +
+      `, closes ${say(p.closes, 'date')} (${isoMinutes(new Date(p.closes)).replace(/:(\d\d)$/, '$1')})` +
       (p.channel === channel && p.ts === threadTs ? ' (THIS thread is under it)' : ''),
   );
   return `\n\nOpen polls the companion is running:\n${lines.join('\n')}`;
@@ -190,7 +190,7 @@ function threadFor(poll: Poll): [string, string | null] {
 function parseTime(value: unknown): number {
   if (typeof value === 'number') return value;
   const ms = Date.parse(String(value));
-  return Number.isNaN(ms) ? 0 : ms / 1000;
+  return Number.isNaN(ms) ? 0 : ms;
 }
 
 // Apply a poll change from the agent (a ledger poll_change) or the hub (task null): choice mode, closing time, close
@@ -210,8 +210,8 @@ export async function change(c: Readonly<Record<string, unknown>>, task: Task | 
   }
   let closes: number | null = null;
   if (c['closes']) {
-    closes = parseTime(c['closes']); // epoch from the hub, ISO 8601 from the agent
-    if (closes <= Date.now() / 1000) {
+    closes = parseTime(c['closes']); // epoch ms from the hub, ISO 8601 from the agent
+    if (closes <= Date.now()) {
       await chat.post(ch, tts, 'Poll not changed', { md: ':warning: The new closing time must be in the future.' });
       return 'the new closing time must be in the future';
     }
@@ -330,7 +330,7 @@ export function result(poll: Poll): string {
 export async function close(poll: Poll, by = ''): Promise<void> {
   if (!isOpen(poll)) return;
   poll.state = POLL.to(poll.state, 'closed');
-  poll.closed = Date.now() / 1000;
+  poll.closed = Date.now();
   save();
   await show(poll);
   const text = result(poll);
@@ -375,7 +375,7 @@ export function summary(poll: Poll): string {
 
 // Close every poll whose time came (the `polls` scheduler).
 export async function tick(): Promise<void> {
-  const now = Date.now() / 1000;
+  const now = Date.now();
   for (const poll of Object.values(state.polls)) if (isOpen(poll) && now >= poll.closes) await close(poll);
 }
 

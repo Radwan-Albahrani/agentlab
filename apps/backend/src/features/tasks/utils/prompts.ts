@@ -1,6 +1,7 @@
 // Every message the companion writes for the agent or the triage model.
 import { RULE, say } from '@agentlab/platform/chat/when';
 import type { Channel } from '@agentlab/platform/companion';
+import { DAY_MS, MINUTE_MS } from '@agentlab/platform/utils/time';
 import { chat } from '@/features/channels/index.ts';
 import { config, gate, org, workTools } from './host.ts';
 
@@ -61,8 +62,8 @@ export function task(t: TaskPrompt): string {
       ' other tasks with their own T3 chats, so leave them alone unless this one points to them.';
   } else if (t.fresh) {
     const span = !t.channel
-      ? `${Math.floor(config.RECENT_DM / 86400)} days`
-      : `${Math.floor(config.RECENT / 60)} minutes`;
+      ? `${Math.floor(config.RECENT_DM_MS / DAY_MS)} days`
+      : `${Math.floor(config.RECENT_MS / MINUTE_MS)} minutes`;
     p =
       t.ask +
       `\n\n---\n${who} wrote this in a new message in ${t.where}. For context, the messages there in the ${span}` +

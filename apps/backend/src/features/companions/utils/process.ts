@@ -53,7 +53,7 @@ export function attach(config: CompanionConfigApi): void {
     id: config.ID,
     key: () => config.secret('agent-key.txt'),
     log: config.log,
-    restartS: config.AGENT_RESTART_S,
+    restartMs: config.AGENT_RESTART_MS,
   });
   projects.configure({ name: config.NAME, defaultProject: () => config.defaultProject() });
   // the companion lives in its chat apps (channels' chat) on what its config says; each function is called through it
@@ -65,7 +65,7 @@ export function attach(config: CompanionConfigApi): void {
     FILES: config.FILES,
     AGENT_FILES: config.AGENT_FILES,
     COMP: config.COMP,
-    GUEST_HOLD: config.GUEST_HOLD,
+    GUEST_HOLD_MS: config.GUEST_HOLD_MS,
     CHANNELS: config.CHANNELS,
     CHANNELS_URL: config.CHANNELS_URL,
     CHANNELS_KEY: config.CHANNELS_KEY,

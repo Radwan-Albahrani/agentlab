@@ -6,16 +6,16 @@ import { RunStages } from './utils/stages.ts';
 
 export class ReviewsRunService extends Context.Service<
   ReviewsRunService,
-  { readonly withdrawStranded: (nowS: number) => Effect.Effect<void> }
+  { readonly withdrawStranded: (nowMs: number) => Effect.Effect<void> }
 >()('agentlab/reviews/ReviewsRunService', {
   make: Effect.gen(function* make() {
     const stages = yield* RunStages;
     const reviews = yield* ReviewsService;
     return {
-      withdrawStranded: (nowS: number) =>
+      withdrawStranded: (nowMs: number) =>
         Effect.gen(function* withdrawStranded() {
           for (const h of yield* reviews.openAll()) {
-            if (yield* stages.over(h.runId)) yield* reviews.withdraw(h, nowS);
+            if (yield* stages.over(h.runId)) yield* reviews.withdraw(h, nowMs);
           }
         }),
     };

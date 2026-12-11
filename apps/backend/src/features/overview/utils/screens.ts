@@ -29,8 +29,9 @@ import {
   type View,
 } from '@/features/display/index.ts';
 import { AGENT_STACK, byDomain, byStack, healthy, stackRow } from '@/core/utils/stacks.ts';
-import { count, needs, snoozedSeconds, waiting } from '@/features/inbox/index.ts';
-import { now as nowSeconds, text as asText } from '@/core/utils/shapes.ts';
+import { count, needs, waiting } from '@/features/inbox/index.ts';
+import { now as clockNow } from '@/core/utils/clock.ts';
+import { text as asText } from '@/core/utils/shapes.ts';
 import type { Companion } from '@/features/companions/index.ts';
 import type { Snapshot } from '@/core/host-client.ts';
 import { reviewSummary } from '@/features/companions/index.ts';
@@ -153,7 +154,7 @@ export async function overview(v: View): Promise<Json> {
     const phone = who ? v.services.push.reregister(who) : null;
     const chats = askingChats(v);
     out['needs'] = needs(v.ctx, { summaries: sums, comps, chats, snapshot, docket, failed, phone, watches });
-    out['snoozed'] = snoozedSeconds(v.services.inbox.snoozed(v.ctx.viewer.email)); // the rows this person put off for later
+    out['snoozed'] = v.services.inbox.snoozed(v.ctx.viewer.email); // the rows this person put off for later
   }
   if (shown(v.ctx, 'overview.activity')) out['activity'] = feed(v, comps, snapshot, 40).slice(0, 14);
   if (shown(v.ctx, 'companion.pulls')) out['reviews'] = comps.map(reviewSummary).filter((r) => r !== null);
@@ -276,7 +277,7 @@ export async function now(v: View): Promise<Json> {
     const chats = live.chats.map((c) => ({ ...c, link: v.services.t3.threadLink(p, c.thread) || chat }));
     return { name: p, chat, ...live, chats };
   });
-  return { agents, at: nowSeconds() };
+  return { agents, at: clockNow() };
 }
 
 // The decisions waiting on this person at their own companions, one per case (its task, else the decision itself), as

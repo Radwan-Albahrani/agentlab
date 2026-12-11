@@ -20,6 +20,7 @@ import {
 } from '@/features/tasks/index.ts';
 import { firstSentence, quote } from '@agentlab/platform/chat/text';
 import { pyStr as str } from '@agentlab/platform/utils/json';
+import { DAY_MS } from '@agentlab/platform/utils/time';
 import { say } from '@agentlab/platform/chat/when';
 
 export const MAX_OPTIONS = 10;
@@ -106,9 +107,9 @@ function pollOf(p: Json): [PollSpec | null, string] {
   }
   const ms = Date.parse(String(p['closes']));
   if (Number.isNaN(ms)) return [null, 'the poll\'s "closes" is not an ISO 8601 time'];
-  const closes = ms / 1000;
-  const ahead = closes - Date.now() / 1000;
-  if (!(ahead > 0 && ahead < 30 * 86400)) return [null, 'the poll must close in the future, within 30 days'];
+  const closes = ms;
+  const ahead = closes - Date.now();
+  if (!(ahead > 0 && ahead < 30 * DAY_MS)) return [null, 'the poll must close in the future, within 30 days'];
   return [{ question, options, closes, multiple: Boolean(p['multiple']) }, ''];
 }
 

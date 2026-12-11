@@ -1,5 +1,5 @@
 // How the hub reaches a person: their browsers' web push subscriptions, their iPhone's Bark settings and the log of what
-// went to it. Times that reach the page are seconds, as the page counts them; hub.db keeps ms.
+// went to it. Times are epoch ms.
 import { ALERT_KINDS } from '@agentlab/core/host';
 import { emailKey } from '@agentlab/core/person-rules';
 import { Context, Effect, Layer } from 'effect';
@@ -24,7 +24,7 @@ const settingsOf = (row: BarkRow, off: ReadonlySet<string>): BarkSettings => ({
   alerts: Object.fromEntries(ALERT_KINDS.map((k) => [k, !off.has(k)])) as BarkSettings['alerts'],
   reregister:
     row.deviceKey && row.reregisterAtMs !== null
-      ? { at: Math.trunc(row.reregisterAtMs / 1000), reason: row.reregisterReason ?? '' }
+      ? { at: row.reregisterAtMs, reason: row.reregisterReason ?? '' }
       : null,
 });
 
@@ -60,7 +60,7 @@ export class PushService extends Context.Service<
           encrypt: s.encrypt,
           encKey: s.enc_key,
           encIv: s.enc_iv,
-          reregisterAtMs: mark ? mark.at * 1000 : null,
+          reregisterAtMs: mark ? mark.at : null,
           reregisterReason: mark ? mark.reason : null,
         },
         ALERT_KINDS.filter((kind) => s.alerts[kind] !== ALERTS_ON[kind]).map((kind) => ({
@@ -128,7 +128,7 @@ export class PushService extends Context.Service<
       history: (email) =>
         Effect.map(repo.log(emailKey(email), HISTORY), (rows) =>
           rows.map((r) => ({
-            at: Math.trunc(r.atMs / 1000),
+            at: r.atMs,
             kind: r.kind,
             profile: r.profile,
             title: r.title,
@@ -160,7 +160,7 @@ export class PushService extends Context.Service<
         Effect.gen(function* noting() {
           const who = emailKey(email);
           if (tokenless(result)) {
-            yield* update(who, { reregister: { at: Math.trunc(now() / 1000), reason: result[1] } });
+            yield* update(who, { reregister: { at: now(), reason: result[1] } });
           } else if (result[0] && (yield* reregister(who))) {
             yield* update(who, { reregister: null });
           }

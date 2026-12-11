@@ -7,12 +7,13 @@ import { wide } from '@agentlab/platform/log/wide';
 import { Context, Effect, Layer } from 'effect';
 import { whyOf } from '@/core/errors.ts';
 import { PushFailed } from './errors.ts';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import type { PushBackground } from './jobs.ts';
 import { PushService } from './service.ts';
 import { PushSentService } from './sent.service.ts';
 import type { Message } from './utils/types.ts';
 
-export const SWEEP = 30; // s between looks nothing prompted
+export const SWEEP_MS = 30 * SECOND_MS; // between looks nothing prompted
 
 export type Cases = Record<string, Message>; // {case key: {title, body, url}}
 

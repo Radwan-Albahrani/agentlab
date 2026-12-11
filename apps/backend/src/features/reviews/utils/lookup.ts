@@ -6,7 +6,7 @@ import { github, reviewOf, state } from './host.ts';
 import * as pulls from './pulls.ts';
 
 export function now(): number {
-  return Date.now() / 1000;
+  return Date.now();
 }
 
 // The GitHub App's client; null while its secrets are not set.

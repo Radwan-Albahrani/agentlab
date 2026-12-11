@@ -35,7 +35,7 @@ export class TasksReaderRepository extends Context.Service<
             seq: row.seq,
             kind: row.kind,
             state: row.state,
-            at: row.atMs / 1000,
+            at: row.atMs,
           });
           out.set(row.taskId, mine);
         }

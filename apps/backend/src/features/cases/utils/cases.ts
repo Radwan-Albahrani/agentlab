@@ -385,7 +385,7 @@ export async function ask(task: Task, text: string, files: Json[] | null, ts: st
     last_status_at: 0,
   });
   const line = await chat.noteOnly(c[0], c[1], THINKING);
-  task.line = line ? { ch: c[0], ts: line, since: Date.now() / 1000 } : null;
+  task.line = line ? { ch: c[0], ts: line, since: Date.now() } : null;
   save();
 }
 

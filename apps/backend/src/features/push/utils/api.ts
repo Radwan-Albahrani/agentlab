@@ -28,12 +28,12 @@ export interface Mark {
 export interface SentApi {
   webPushSeen(email: string): string[]; // the cases that waited at the person's last look
   setWebPushSeen(email: string, cases: readonly string[]): void;
-  pingMark(agent: string, nowS: number): Mark | undefined; // undefined: none, or too old to catch up from
+  pingMark(agent: string, nowMs: number): Mark | undefined; // undefined: none, or too old to catch up from
   setPingMark(agent: string, mark: Mark): void;
-  pingedAt(thread: string): number | undefined; // seconds
-  setPingedAt(thread: string, seconds: number): void;
-  alertsSent(): { at: number | undefined; ids: Set<string> }; // `at`: the newest notice sent (seconds)
-  addAlerts(sent: readonly { id: string; at: number }[]): void; // notice ids with their times (seconds)
+  pingedAt(thread: string): number | undefined; // epoch ms
+  setPingedAt(thread: string, atMs: number): void;
+  alertsSent(): { at: number | undefined; ids: Set<string> }; // `at`: the newest notice sent (epoch ms)
+  addAlerts(sent: readonly { id: string; at: number }[]): void; // notice ids with their times (epoch ms)
 }
 
 export interface BarkApi {

@@ -1,7 +1,8 @@
-// The sensing pass: each time a followed chat changes (the agent says so; at least every IDLE seconds) each followed
+// The sensing pass: each time a followed chat changes (the agent says so; at least every IDLE_MS) each followed
 // task's outbox and turn, reviews, polls, drafts and requests are looked at; what they decide to do runs as jobs. What
 // changed is written when the work that changed it ends (flush.ts). And the periodic work that isn't the pass.
 import { defineJob, handle } from '@agentlab/platform/queue';
+import { MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { z } from 'zod';
 import { config, COMP, log } from '@/core/companion-config.ts';
 import { chat, remotes as channels } from '@/features/channels/index.ts';
@@ -14,7 +15,9 @@ import { guarded, jobs, machine, save, state, tasking as tasks } from '@/feature
 import { watchChat as watches } from '@/features/watches/index.ts';
 import * as publish from './publish.ts';
 
-// One pass's clock: seconds per step (the tasks' steps summed) and the slowest task, so a slow pass says where its
+const secs = (ms: number): string => (ms / SECOND_MS).toFixed(1);
+
+// One pass's clock: ms per step (the tasks' steps summed) and the slowest task, so a slow pass says where its
 // time went.
 export class Pass {
   readonly took = new Map<string, number>();
@@ -25,7 +28,7 @@ export class Pass {
     const began = performance.now();
     // an agent away for a restart is no failure: the next pass tries again (t3.restarting says it once, at info)
     await guarded(label || name, fn);
-    const took = (performance.now() - began) / 1000;
+    const took = performance.now() - began;
     this.took.set(name, (this.took.get(name) ?? 0) + took);
     return took;
   }
@@ -39,16 +42,16 @@ export class Pass {
   summary(): string {
     const [k, worst] = this.slowest;
     return [...this.took]
-      .filter(([, t]) => t >= 0.1)
+      .filter(([, t]) => t >= 100)
       .sort((a, b) => b[1] - a[1])
-      .map(([n, t]) => `${n} ${t.toFixed(1)} s${n === 'tasks' ? ` (slowest ${k}: ${worst.toFixed(1)} s)` : ''}`)
+      .map(([n, t]) => `${n} ${secs(t)} s${n === 'tasks' ? ` (slowest ${k}: ${secs(worst)} s)` : ''}`)
       .join(', ');
   }
 }
 
 // The chats of the running followed tasks, as [thread, since].
 export function runningChats(): [string, string][] {
-  const now = Date.now() / 1000;
+  const now = Date.now();
   return Object.values(state.tasks)
     .filter((task) => tasks.followed(task, now) && task.thread && machine.running(task))
     .map((task): [string, string] => [task.thread, task.seen]);
@@ -57,7 +60,7 @@ export function runningChats(): [string, string][] {
 // One pass: each followed task's outbox (before its turn) and turn, then reviews, polls, requests, drafts.
 export async function pollOnce(): Promise<Pass> {
   const p = new Pass();
-  const now = Date.now() / 1000;
+  const now = Date.now();
   const followed = Object.entries(state.tasks).filter(([, task]) => tasks.followed(task, now));
   // the running chats' reads, all at once by the agent: a slow disk never stalls the event loop
   await p.step('read', () => t3.prefetch(runningChats()));
@@ -88,17 +91,17 @@ export async function write(): Promise<void> {
   await publish.now();
 }
 
-// Passes, for as long as the companion runs: each waits for a change in a running chat (or IDLE seconds).
+// Passes, for as long as the companion runs: each waits for a change in a running chat (or IDLE_MS).
 export async function poll(): Promise<never> {
   for (;;) {
-    await t3.waitChange(runningChats(), config.IDLE);
+    await t3.waitChange(runningChats(), config.IDLE_MS);
     const began = performance.now();
     const p = await pollOnce();
-    const took = (performance.now() - began) / 1000;
-    if (took > config.SLOW_POLL) {
+    const took = performance.now() - began;
+    if (took > config.SLOW_POLL_MS) {
       // every answer waits for the pass that sees its turn end
       const n = Object.keys(state.tasks).length;
-      log.info(`slow poll: ${took.toFixed(1)} s for ${p.tasks} of ${n} tasks: ${p.summary()}`);
+      log.info(`slow poll: ${secs(took)} s for ${p.tasks} of ${n} tasks: ${p.summary()}`);
     }
   }
 }
@@ -107,16 +110,20 @@ export async function poll(): Promise<never> {
 // a run it missed while down runs once when it is back.
 export const SCHEDULES = {
   // the hub's PR list never waits on GitHub
-  pulls: { every: reviews.PULLS_EVERY, run: () => reviews.refreshPulls(), title: 'Refresh the PR list from GitHub' },
+  pulls: {
+    everyMs: reviews.PULLS_EVERY_MS,
+    run: () => reviews.refreshPulls(),
+    title: 'Refresh the PR list from GitHub',
+  },
   mirrors: {
-    every: mirror.SWEEP_EVERY,
+    everyMs: mirror.SWEEP_EVERY_MS,
     run: () => mirror.sweep(),
     title: "Catch chat changes the apps' events missed",
   },
   // a hand-over is rare and the agent waits minutes for it to be picked up: once a minute is soon enough
-  handovers: { every: 60, run: () => handovers.tick(), title: 'Pick up PRs Docket cards hand over' },
+  handovers: { everyMs: MINUTE_MS, run: () => handovers.tick(), title: 'Pick up PRs Docket cards hand over' },
   // a watch's hit or fix waits on the owner: soon, but the agent holds the notice until it is taken
-  watches: { every: watches.NOTICES_EVERY, run: () => watches.tick(), title: "Post the agent's PR watch notices" },
+  watches: { everyMs: watches.NOTICES_EVERY_MS, run: () => watches.tick(), title: "Post the agent's PR watch notices" },
 } as const;
 type Schedule = keyof typeof SCHEDULES;
 
@@ -140,7 +147,7 @@ export async function schedule(): Promise<void> {
   for (const [step, s] of Object.entries(SCHEDULES)) {
     await q.upsertJobScheduler(
       `every-${step}`,
-      { every: s.every * 1000 },
+      { every: s.everyMs },
       { name: scheduled.name, data: { step }, opts: scheduled.options },
     );
   }

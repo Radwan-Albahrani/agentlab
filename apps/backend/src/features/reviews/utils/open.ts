@@ -2,6 +2,7 @@
 // chat started in T3 with its task.
 import { join } from 'node:path';
 import { shortSha } from '@agentlab/platform/utils/text';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { writeFileAtomic, writeJsonAtomic } from '@agentlab/platform/files';
 import { modelsOf } from '@agentlab/platform/review/brief';
 import * as triage from '@agentlab/platform/review/triage';
@@ -89,7 +90,7 @@ export async function openChat(item: Queued, e: ReviewEntry, requestId: string):
   const tts = threadOf(b) ?? card;
   const [, before] = latest(`${f.repo}#${f.number}`);
   const rereview = before ? (reviewOf(before).published ?? '') : '';
-  const folder = `review-${f.repo.replaceAll('/', '-')}-${f.number}-${Math.floor(now())}`;
+  const folder = `review-${f.repo.replaceAll('/', '-')}-${f.number}-${Math.floor(now() / SECOND_MS)}`;
   const box = join(config.FILES, 'outbox', folder);
   boxes.make(box);
   writeFileAtomic(join(box, 'pr.md'), brief.prMd(f), { mode: 0o644 });

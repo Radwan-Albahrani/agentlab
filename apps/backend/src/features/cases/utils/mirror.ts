@@ -34,12 +34,13 @@ import * as summary from './summary.ts';
 import { firstSentence, quote } from '@agentlab/platform/chat/text';
 import { say } from '@agentlab/platform/chat/when';
 import { errorText } from '@agentlab/platform/utils/text';
+import { DAY_MS, MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 
-export const SWEEP_EVERY = 60;
-export const ALIVE = 24 * 3600; // a thread quiet this long is no longer swept; its next message syncs it again
-export const EDIT_SETTLE = 20; // a copy follows an edit once it has held this long (apps stream an answer by edits)
-export const RUNAWAY_POSTS = 150; // at most this many new copies per case in RUNAWAY_WINDOW seconds
-export const RUNAWAY_WINDOW = 600;
+export const SWEEP_EVERY_MS = MINUTE_MS;
+export const ALIVE_MS = DAY_MS; // a thread quiet this long is no longer swept; its next message syncs it again
+export const EDIT_SETTLE_MS = 20 * SECOND_MS; // a copy follows an edit once it has held this long (apps stream an answer by edits)
+export const RUNAWAY_POSTS = 150; // at most this many new copies per case in RUNAWAY_WINDOW_MS
+export const RUNAWAY_WINDOW_MS = 10 * MINUTE_MS;
 
 // The Slack layout of copies (slack-mirror.ts), set while Slack runs.
 export interface SlackCopies {
@@ -103,12 +104,12 @@ export function changed(channel: string, ts: string): void {
 
 // Sync every live mirrored thread, and resume the deletion of old copies a restart stopped.
 export async function sweep(): Promise<void> {
-  const now = Date.now() / 1000;
+  const now = Date.now();
   for (const t of Object.values(state.tasks)) {
     const m = t.mirror;
     if (!m) continue;
     const [done, all] = progress(t);
-    if (follows(t) && (machine.running(t) || done < all || now - m.latest < ALIVE)) await sync(t);
+    if (follows(t) && (machine.running(t) || done < all || now - m.latest < ALIVE_MS)) await sync(t);
     if (m.clearing && !clearing.has(keyOf(t))) later('clear old copies', () => clear(t));
   }
 }
@@ -302,23 +303,23 @@ function line(task: Task, ch: string, there: string, msg: ThreadMessage, side: L
   return { id: `${keyOf(task)}|${msg.ts}`, task: keyOf(task), at: chat.sentAt(msg), data };
 }
 
-// Is the message changed from its copy and done changing (unchanged for EDIT_SETTLE)?
+// Is the message changed from its copy and done changing (unchanged for EDIT_SETTLE_MS)?
 function settled(c: CopyRecord, signature: string): boolean {
   if (signature === c.sig) return false;
-  const now = Date.now() / 1000;
+  const now = Date.now();
   if (c.seen !== signature) {
     c.seen = signature;
     c.seen_at = now;
   }
-  return now - (c.seen_at ?? now) >= EDIT_SETTLE;
+  return now - (c.seen_at ?? now) >= EDIT_SETTLE_MS;
 }
 
 // Room for one more new copy in this case; records it when there is.
 function mayPost(task: Task): boolean {
   const m = task.mirror;
   if (!m) return false;
-  const now = Date.now() / 1000;
-  const recent = (m.posted ?? []).filter((t) => now - t < RUNAWAY_WINDOW);
+  const now = Date.now();
+  const recent = (m.posted ?? []).filter((t) => now - t < RUNAWAY_WINDOW_MS);
   if (recent.length >= RUNAWAY_POSTS) {
     m.posted = recent;
     return false;
@@ -405,7 +406,7 @@ async function post(
 ): Promise<string> {
   if (!mayPost(task)) {
     log.warn('mirror held: too many copies lately in', keyOf(task));
-    throw new Error(`held: over ${RUNAWAY_POSTS} copies in ${RUNAWAY_WINDOW / 60} min`);
+    throw new Error(`held: over ${RUNAWAY_POSTS} copies in ${RUNAWAY_WINDOW_MS / MINUTE_MS} min`);
   }
   const ch = task.channel;
   const name = whoWrote(msg, ch);

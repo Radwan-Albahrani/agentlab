@@ -167,7 +167,7 @@ export class TasksRepository extends Context.Service<
               taskId: sql<string | null>`(select ${tasks.id} from ${tasks} where ${tasks.id} = ${r.task})`,
               kind: r.kind,
               state: r.state,
-              atMs: Math.round(r.at * 1000),
+              atMs: r.at,
               title: r.title,
               body: r.body,
               who: r.who,
@@ -195,7 +195,7 @@ export class TasksRepository extends Context.Service<
           id: r.id,
           kind: r.kind,
           state: r.state,
-          at: r.atMs / 1000,
+          at: r.atMs,
           title: r.title,
           body: r.body,
           who: r.who,
@@ -211,7 +211,7 @@ export class TasksRepository extends Context.Service<
     // (the ids removed come back).
     const lines = (rows: readonly LineRow[], whole?: LinesWhole) =>
       Effect.sync((): string[] => {
-        const at = now() / 1000;
+        const at = now();
         return db.transaction((tx) => {
           for (const r of rows) {
             const { id: _id, ...rest } = lineInsert(r, at);

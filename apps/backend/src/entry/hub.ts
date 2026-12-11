@@ -21,7 +21,7 @@ import { readEnv, type Env } from '@/core/hub-env.ts';
 import { buildId, Http, type Shell } from '@/core/http.ts';
 import { Log } from '@/core/log.ts';
 import { Runner } from '@/core/runner.ts';
-import { AlertsHubLayer, AlertsService, ALERTS_POLL } from '@/features/alerts/index.ts';
+import { AlertsHubLayer, AlertsService, ALERTS_POLL_MS } from '@/features/alerts/index.ts';
 import {
   accountsKey,
   accountsUrl,
@@ -70,7 +70,7 @@ import {
 import { PairingHubController, PairingOpenController } from '@/features/pairing/index.ts';
 import { peopleOf } from '@/features/people/index.ts';
 import {
-  PING_POLL,
+  PING_POLL_MS,
   PushBarkClient,
   PushController,
   PushPusherService,
@@ -78,7 +78,7 @@ import {
   PushSentService,
   PushWatcherService,
   PushWebpushClient,
-  SWEEP,
+  SWEEP_MS,
   type BarkApi,
   type BarkClient,
   type PushApi,
@@ -178,13 +178,13 @@ const sentApiOf = (s: PushSentService['Service']): SentApi => ({
   setWebPushSeen: (email, cases) => {
     run(s.setWebPushSeen(email, cases));
   },
-  pingMark: (agent, nowS) => run(s.pingMark(agent, nowS)),
+  pingMark: (agent, nowMs) => run(s.pingMark(agent, nowMs)),
   setPingMark: (agent, mark) => {
     run(s.setPingMark(agent, mark));
   },
   pingedAt: (thread) => run(s.pingedAt(thread)),
-  setPingedAt: (thread, seconds) => {
-    run(s.setPingedAt(thread, seconds));
+  setPingedAt: (thread, atMs) => {
+    run(s.setPingedAt(thread, atMs));
   },
   alertsSent: () => run(s.alertsSent),
   addAlerts: (sent) => {
@@ -557,7 +557,7 @@ const program = Effect.gen(function* hubProgram() {
       ),
     );
     services.watcher = watcher satisfies WatcherApi;
-    yield* loop('phone pings', PING_POLL * 1000, () => Effect.runPromise(watcher.round(agentIds(services.cluster()))));
+    yield* loop('phone pings', PING_POLL_MS, () => Effect.runPromise(watcher.round(agentIds(services.cluster()))));
     const alerts = yield* Effect.service(AlertsService).pipe(
       Effect.provide(
         AlertsHubLayer({
@@ -569,7 +569,7 @@ const program = Effect.gen(function* hubProgram() {
         }),
       ),
     );
-    yield* loop('homelab alerts', ALERTS_POLL * 1000, async () => {
+    yield* loop('homelab alerts', ALERTS_POLL_MS, async () => {
       await Effect.runPromise(alerts.round());
     });
   }
@@ -601,7 +601,7 @@ const program = Effect.gen(function* hubProgram() {
     );
     return looking;
   };
-  yield* loop('web push', SWEEP * 1000, look);
+  yield* loop('web push', SWEEP_MS, look);
 
   // a change of Docket's looks again at once (a burst is one look); the sweep covers the sources that tell nothing yet
   let kicked = false;

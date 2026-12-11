@@ -63,7 +63,6 @@ export {
 } from './docket.client.ts';
 export { InboxDocketController, type DocketForwardOptions } from './docket.controller.ts';
 export { InboxInternalController } from './internal.controller.ts';
-export { snoozedSeconds } from './utils/snoozed.ts';
 export { notifyDocket } from './utils/docket.ts';
 export { NoticeNotFound, WhichRow } from './errors.ts';
 export { InboxController } from './controller.ts';

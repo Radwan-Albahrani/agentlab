@@ -1,16 +1,15 @@
 // The posts feature's tables in companion.db (kept by the companion, read by the hub): the polls it runs, each with its
 // options and the people who voted for each. A column of the POLL_FIELDS list of @agentlab/platform/companion holds a
 // poll's field; the migrations make the tables, which these describe.
-import { secondsMs } from '@agentlab/platform/utils/seconds-column';
 import { foreignKey, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
 export const polls = sqliteTable('polls', {
   id: text('id').primaryKey(),
   task: text('task').notNull(),
   open: integer('open', { mode: 'boolean' }).notNull(),
-  closes: secondsMs('closes_ms'),
-  updated: secondsMs('updated_ms'),
-  closed_ms: integer('closed_ms'), // POLL_FIELDS' (columns.ts), which turns the record's seconds into ms
+  closes: integer('closes_ms'),
+  updated: integer('updated_ms'),
+  closed_ms: integer('closed_ms'), // POLL_FIELDS' (columns.ts)
   question: text('question'),
   channel: text('channel'),
   link: text('link'),

@@ -2,7 +2,6 @@
 // hub writes, the companion reads), with the shapes of their JSON columns. Folder <data>/companions/<name>/.
 import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import type { DecisionKind, DecisionState } from '@agentlab/core/companion-model';
-import { secondsMs } from '../utils/seconds-column.ts';
 
 export type TaskStatus = 'working' | 'waiting' | 'paused' | 'done' | 'failed' | 'stopped';
 
@@ -15,7 +14,7 @@ export const events = sqliteTable(
   'events',
   {
     id: integer('id').primaryKey(),
-    at: secondsMs('at_ms').notNull(),
+    at: integer('at_ms').notNull(),
     kind: text('kind'),
     title: text('title'),
     task: text('task'),
@@ -30,14 +29,14 @@ export const events = sqliteTable(
 export const store = sqliteTable('store', {
   key: text('key').primaryKey(),
   value: text('value', { mode: 'json' }).$type<unknown>().notNull(),
-  updated: secondsMs('updated_ms'),
+  updated: integer('updated_ms'),
 });
 
 // What this database's TS migrations did (one row per one-time step), beside Drizzle's own table.
 export const meta = sqliteTable('meta', {
   key: text('key').primaryKey(),
   value: text('value').notNull(),
-  at: secondsMs('at_ms').notNull(),
+  at: integer('at_ms').notNull(),
 });
 
 // --- config.db (the hub writes, the companion reads; rollback journal, so a read-only reader needs no -shm) ----------
@@ -46,7 +45,7 @@ export const meta = sqliteTable('meta', {
 export const noticePrefs = sqliteTable('notice_prefs', {
   kind: text('kind').primaryKey(),
   dest: text('dest').notNull(),
-  updated: secondsMs('updated_ms').notNull(),
+  updated: integer('updated_ms').notNull(),
   by: text('by').notNull().default(''),
 });
 
@@ -58,7 +57,7 @@ export const routingRules = sqliteTable('routing_rules', {
   match: text('match', { mode: 'json' }).$type<Json>().notNull(),
   action: text('action', { mode: 'json' }).$type<Json>().notNull(),
   note: text('note').notNull().default(''),
-  updated: secondsMs('updated_ms').notNull(),
+  updated: integer('updated_ms').notNull(),
   by: text('by').notNull().default(''),
 });
 
@@ -66,7 +65,7 @@ export const routingRules = sqliteTable('routing_rules', {
 export const instructions = sqliteTable('instructions', {
   scope: text('scope').primaryKey(),
   text: text('text').notNull().default(''),
-  updated: secondsMs('updated_ms').notNull(),
+  updated: integer('updated_ms').notNull(),
   by: text('by').notNull().default(''),
 });
 
@@ -252,7 +251,7 @@ export interface PullRow extends OpenPull {
   review: PullReview | null;
 }
 
-// A decision as the companion and the hub handle it: at in epoch seconds; task: its task's id, '' when none.
+// A decision as the companion and the hub handle it: at in epoch ms; task: its task's id, '' when none.
 export interface DecisionRow {
   id: string;
   kind: DecisionKind;

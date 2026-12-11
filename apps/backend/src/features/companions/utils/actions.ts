@@ -39,14 +39,14 @@ export async function companion(h: ViewServices, ctx: Ctx, name: string, what: s
       await h.host.manage(ctx.viewer.email, { op: 'companion.remove', companion: name });
       return `Removing ${nice}; it stops within a minute.`;
     case 'poll': {
-      // multiple choice, a closing time (epoch), or close now
+      // multiple choice, a closing time (epoch ms), or close now
       const poll = str(b['poll']);
       if (!db.pollOpen(poll)) throw new Refusal('That poll is not open.');
       const change: Extract<HubAsk, { type: 'poll' }> = { type: 'poll', poll };
       if ('multiple' in b) change.multiple = Boolean(b['multiple']);
       if (b['closes']) {
         const closes = Number(b['closes']);
-        if (!(closes > Date.now() / 1000)) throw new Refusal('Pick a closing time in the future.');
+        if (!(closes > Date.now())) throw new Refusal('Pick a closing time in the future.');
         change.closes = closes;
       }
       if (b['close']) change.close = true;

@@ -4,7 +4,7 @@ import * as policy from '@agentlab/core/policy';
 import { firstSentence, mins, noEmoji } from '@agentlab/platform/chat/text';
 import { pyStr as str } from '@agentlab/platform/utils/json';
 import { errorText } from '@agentlab/platform/utils/text';
-import { epoch } from '@agentlab/platform/utils/time';
+import { MINUTE_MS, epochMs } from '@agentlab/platform/utils/time';
 import { chat } from '@/features/channels/index.ts';
 import type { bridgeClient as t3 } from '@/features/chats/index.ts';
 import * as attachments from './attachments.ts';
@@ -40,9 +40,9 @@ export function questionText(item: Json): [string, Record<string, string>] {
 
 // Text of the live 'thinking' line.
 export function workingLine(task: Task, s: t3.Snapshot, at: number): string {
-  const elapsed = at - epoch(task.burst_start);
+  const elapsed = at - epochMs(task.burst_start);
   const running = s.workers.filter(([, , r]) => r).length;
-  const bits = elapsed >= 60 ? [mins(elapsed)] : [];
+  const bits = elapsed >= MINUTE_MS ? [mins(elapsed)] : [];
   if (running) bits.push(`${running} worker${running > 1 ? 's' : ''} running`);
   const step = (task.step_from || '') < task.seen ? firstSentence(task.latest ?? '') : '';
   return `:seedling: ${step || 'thinking…'}` + (bits.length ? `  ·  ${bits.join(' · ')}` : '');
@@ -56,7 +56,7 @@ export async function closeLine(task: Task, end: string): Promise<void> {
     const n = task.workers_said || 0;
     const bits = [
       'Picked this up',
-      elapsed >= 60 ? `worked ${mins(elapsed)}` : '',
+      elapsed >= MINUTE_MS ? `worked ${mins(elapsed)}` : '',
       n ? `${n} worker${n > 1 ? 's' : ''}` : '',
       end,
     ];

@@ -22,7 +22,7 @@ export class PostsRepository extends Context.Service<
       Effect.sync(() => {
         const changed = rows.filter((p) => written.get(p.id) !== JSON.stringify(p));
         if (!changed.length) return;
-        const at = Date.now() / 1000;
+        const at = Date.now();
         db.transaction((tx) => {
           tx.insert(polls)
             .values(changed.map((p) => pollInsert(p, at)))

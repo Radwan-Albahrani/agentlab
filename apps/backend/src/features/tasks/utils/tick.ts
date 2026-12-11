@@ -2,7 +2,7 @@
 // asks and reaches, and ends the turn when the chat's run is over.
 import { mins } from '@agentlab/platform/chat/text';
 import { pyStr as str } from '@agentlab/platform/utils/json';
-import { epoch, stamp } from '@agentlab/platform/utils/time';
+import { DAY_MS, MINUTE_MS, SECOND_MS, epochMs, stamp } from '@agentlab/platform/utils/time';
 import { chat } from '@/features/channels/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { now } from '@/core/utils/clock.ts';
@@ -15,14 +15,14 @@ import { closeLine, howToAnswer, questionText, reply, workingLine } from './prog
 import type { Json, Task } from './shapes.ts';
 import { heldLine, holdForLimit, holdForSignIn, retryTransient, sayLine, unpause } from './waits.ts';
 
-export const LINE_STALE = 5 * 60; // seconds a turn's line may stand unchanged before the watchdog says what is going on
+export const LINE_STALE_MS = 5 * MINUTE_MS; // how long a turn's line may stand unchanged before the watchdog says what is going on
 
-// The watchdog: a running turn's line unchanged for LINE_STALE says what is actually happening (waiting out the
+// The watchdog: a running turn's line unchanged for LINE_STALE_MS says what is actually happening (waiting out the
 // usage limit, a chat not started yet, the agent down, or simply still working), so no line says "thinking…" forever.
 export async function watchLine(task: Task, at: number): Promise<void> {
   const line = task.line;
   if (!line || quiet(task) || !machine.running(task) || machine.asking(task)) return; // a question says it all
-  if (at - Math.max(line.since, task.last_status_at) < LINE_STALE) return;
+  if (at - Math.max(line.since, task.last_status_at) < LINE_STALE_MS) return;
   const p = machine.paused(task);
   let said: [string, string];
   if (p) said = [heldLine(task), ':double_vertical_bar:'];
@@ -42,20 +42,20 @@ export async function watchLine(task: Task, at: number): Promise<void> {
   await sayLine(task, words, emoji);
 }
 
-export const FOLLOW_FOR = 3 * 86400; // seconds a finished task's chat is watched for a turn started in T3
+export const FOLLOW_FOR_MS = 3 * DAY_MS; // how long a finished task's chat is watched for a turn started in T3
 
-// The sensing pass looks at this task: its turn runs, or it began or ended within FOLLOW_FOR. Older finished tasks
+// The sensing pass looks at this task: its turn runs, or it began or ended within FOLLOW_FOR_MS. Older finished tasks
 // are left alone; a new turn of theirs (cases.ask, followUp) makes them running again.
 export function followed(task: Task, at: number): boolean {
   const start = task.start || '';
   const ended = task.ended || '';
   const last = start > ended ? start : ended;
-  return machine.running(task) || at - epoch(last) < FOLLOW_FOR;
+  return machine.running(task) || at - epochMs(last) < FOLLOW_FOR_MS;
 }
 
 // Reactivate a finished task (under 3 days old) whose chat is running again.
 async function resumeIfRunning(task: Task): Promise<boolean> {
-  if (!task.thread || now() - epoch(task.start) > FOLLOW_FOR || !(await t3.hasOpenRun(task.thread))) return false;
+  if (!task.thread || now() - epochMs(task.start) > FOLLOW_FOR_MS || !(await t3.hasOpenRun(task.thread))) return false;
   const stamped = stamp();
   machine.beginTurn(task, 't3', 't3'); // answered in T3 only (machine.inT3)
   Object.assign(task, {
@@ -96,7 +96,7 @@ export async function tick(task: Task): Promise<void> {
     if (quiet(task)) return;
     task.line ??= await postLine(...where(task), THINKING);
     const line = workingLine(task, s, at);
-    if (task.line && line !== task.last_status && at - task.last_status_at >= config.STATUS_EVERY) {
+    if (task.line && line !== task.last_status && at - task.last_status_at >= config.STATUS_EVERY_MS) {
       await setLine(task, 'thinking…', line);
       Object.assign(task, { last_status: line, last_status_at: at });
     }
@@ -104,7 +104,7 @@ export async function tick(task: Task): Promise<void> {
   }
   if (machine.paused(task)?.why === 'slot') return; // held over "Reviews at a time": the reviews pass resumes it
   if (!task.quiet_since) task.quiet_since = at;
-  if (task.workers_said && at - task.quiet_since < config.SETTLE) return; // orchestrators may start more workers
+  if (task.workers_said && at - task.quiet_since < config.SETTLE_MS) return; // orchestrators may start more workers
   if (handingOn(task, s, at)) return;
   if (await restarting(task, s, at)) return;
   if (await holdForSignIn(task, s, at)) return;
@@ -137,14 +137,14 @@ async function takenToT3(task: Task, s: t3.Snapshot): Promise<void> {
   log.info('the owner took the turn over in T3', task.thread);
 }
 
-export const ESCALATE_GRACE = 90; // seconds an escalated chat's next run gets to start before its turn ends as it stands
+export const ESCALATE_GRACE_MS = 90 * SECOND_MS; // how long an escalated chat's next run gets to start before its turn ends as it stands
 
 // The standard model handed the task on and the default model's run has yet to start: the turn is not over, and the
 // standard model's last words are never its answer.
 function handingOn(task: Task, s: t3.Snapshot, at: number): boolean {
   const since = task.escalated;
   const started = Boolean(since && s.requested && s.requested > since); // a run was asked for after the hand-over
-  return Boolean(since) && !started && at - epoch(since) < ESCALATE_GRACE;
+  return Boolean(since) && !started && at - epochMs(since) < ESCALATE_GRACE_MS;
 }
 
 // Post the agent's new questions with numbered options.
@@ -199,24 +199,24 @@ async function postMilestones(task: Task, s: t3.Snapshot): Promise<void> {
   }
 }
 
-export const CANCEL_GRACE = 90; // seconds a cancelled run gets to be carried on (T3 restarted) before it counts stopped
+export const CANCEL_GRACE_MS = 90 * SECOND_MS; // how long a cancelled run gets to be carried on (T3 restarted) before it counts stopped
 
 // The agent is restarting or T3 has yet to resume what a restart cut off: nothing is over yet.
 async function restarting(task: Task, s: t3.Snapshot, at: number): Promise<boolean> {
   if (!(await t3.agentUp())) {
     task.down_since ??= at;
-    if (at - task.down_since < config.AGENT_DOWN_LIMIT) return true;
+    if (at - task.down_since < config.AGENT_DOWN_LIMIT_MS) return true;
   } else {
     delete task.down_since;
   }
   if (task.stop_cause) return false; // somebody's stop, not a restart's cut
   // a cut is a T3 restart's unless the agent judged it its owner's stop (`unsure`: a restart not yet written)
-  if (s.last_status === 'cancelled' && at - epoch(s.last_done) < CANCEL_GRACE && s.last_cut !== 'owner') {
+  if (s.last_status === 'cancelled' && at - epochMs(s.last_done) < CANCEL_GRACE_MS && s.last_cut !== 'owner') {
     return true; // T3 carries on soon
   }
   const cut = s.interrupted_at;
   if (!cut || s.interrupted_cut === 'owner') return false;
   // the lead ended well after the cut: T3 had its time to resume what was cut, and did not
-  if (s.last_done && epoch(s.last_done) - epoch(cut) >= CANCEL_GRACE) return false;
-  return at - epoch(cut) < config.RESUME_GRACE;
+  if (s.last_done && epochMs(s.last_done) - epochMs(cut) >= CANCEL_GRACE_MS) return false;
+  return at - epochMs(cut) < config.RESUME_GRACE_MS;
 }
