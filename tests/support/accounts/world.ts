@@ -10,7 +10,7 @@ import { initLogger } from 'evlog';
 import { createMemoryDrain, readMemoryLogs } from 'evlog/memory';
 import { STALL_S, type Stage } from '@agentlab/core/docket-model';
 import { DEFAULT_SETTINGS, type Resolved } from '@agentlab/core/models';
-import { stageOf } from '#backend/src/features/runs/machine.ts';
+import { begin, save, stageOf, type SavedRun } from '#backend/src/features/runs/machine.ts';
 import type { WorkspaceRepo } from '@agentlab/core/docket-repo';
 import {
   endedHow,
@@ -458,6 +458,11 @@ export function dispatch(over: Partial<Dispatch> = {}, settings: Partial<Dispatc
     earlier: [],
     ...over,
   };
+}
+
+// What a run's row keeps of its machine, at `stage` (a new run's context; its table checks what is written).
+export function savedAt(stage: Stage): SavedRun {
+  return { ...save(begin(dispatch().settings)), stage };
 }
 
 export class World {

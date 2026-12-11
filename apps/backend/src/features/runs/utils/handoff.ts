@@ -33,10 +33,8 @@ export const PlanFile = z.object({
     .catch(undefined),
 });
 export type PlanFile = z.infer<typeof PlanFile>;
-export interface Part {
-  title: string;
-  steps: number[];
-}
+export const Part = z.object({ title: z.string(), steps: z.array(z.number()) });
+export type Part = z.infer<typeof Part>;
 
 // One plan step in a work hand-over: done, or moved to a new Docket issue (its identifier) with why.
 const Covered = z.union([
@@ -52,7 +50,7 @@ const WorkFile = z.object({
   fixed: z.boolean().optional().catch(undefined),
 });
 
-const Finding = z.object({
+export const Finding = z.object({
   title: z.string().catch(''),
   path: z.string().catch(''),
   line: z.union([z.string(), z.number()]).transform(String).catch(''),

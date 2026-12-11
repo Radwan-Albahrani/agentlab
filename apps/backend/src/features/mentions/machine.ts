@@ -9,6 +9,7 @@
 //   refused) that did not settle it leave it stuck (its owner stops it in T3). failed: it could not go on, with why.
 import { HALT_CHECKS, HALT_TRIES } from '@agentlab/core/docket-model';
 import { assign, initialTransition, setup, transition, type SnapshotFrom } from 'xstate';
+import { z } from 'zod';
 
 export const MENTION_STATES = [
   'dispatched',
@@ -23,15 +24,16 @@ export const MENTION_STATES = [
 ] as const;
 export type MentionState = (typeof MENTION_STATES)[number];
 
-export interface MentionContext {
-  thread: string;
-  started: number; // when its chat started, for GIVE_UP_S
-  reply: string;
-  why: string; // why it failed, is being stopped, or is stuck
-  halts?: number; // stops sent to T3 (or that it refused) since it was stopping; none on a row from before them
-  checks?: number; // reads of T3 since the last stop was sent
-  haltWhy?: string; // what the last stop step saw: T3's refusal, its run still going, or settled
-}
+export const MentionContext = z.looseObject({
+  thread: z.string(),
+  started: z.number(), // when its chat started, for GIVE_UP_S; epoch seconds
+  reply: z.string(),
+  why: z.string(), // why it failed, is being stopped, or is stuck
+  halts: z.number().optional(), // stops sent to T3 (or that it refused) since it was stopping; none on a row from before them
+  checks: z.number().optional(), // reads of T3 since the last stop was sent
+  haltWhy: z.string().optional(), // what the last stop step saw: T3's refusal, its run still going, or settled
+});
+export type MentionContext = z.infer<typeof MentionContext>;
 
 export type MentionEvent =
   | { type: 'chat'; thread: string; at: number } // its chat started, or the thread's earlier chat took the follow-up

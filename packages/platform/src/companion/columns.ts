@@ -2,7 +2,25 @@
 // open pull request's data) as columns of their own, and the one-time steps that move the rows over (recorded in meta as
 // COLUMNS_STEP and POLLS_PULLS_STEP). A field the row has no value for is NULL; a nested value is JSON text in its column.
 import type { Database } from 'bun:sqlite';
+import { z } from 'zod';
 import { stableJson } from '../utils/json.ts';
+import { PullReview } from './tables.ts';
+import {
+  Any,
+  Attachment,
+  Audit,
+  Card,
+  Case,
+  ItemHistory,
+  Line,
+  LineFiles,
+  Mirror,
+  Phases,
+  Post,
+  Queued,
+  RawTo,
+  Turn,
+} from './shapes.ts';
 
 export const COLUMNS_STEP = 'v3-columns';
 export const POLLS_PULLS_STEP = 'v4-polls-pulls';
@@ -14,6 +32,7 @@ export interface ColumnField {
   col: string; // its column
   kind: ColumnKind;
   nullable?: boolean; // the record holds null for it (NULL in its column), not only no value
+  schema?: z.ZodType; // a json field's shape: checked on write, parsed on read (the one-time moves leave it out)
 }
 export type Cell = string | number | null;
 type Row = Record<string, unknown>;
@@ -110,20 +129,23 @@ const V3_ITEM_FIELDS: ColumnField[] = [
 ];
 
 // A message of a case's thread as the chat app has it, but its id, task and time.
-export const LINE_FIELDS: ColumnField[] = [
-  f('ts', 'text'),
-  f('who', 'text'),
-  f('kind', 'text'),
-  f('avatar', 'text'),
-  f('app', 'text'),
-  f('where', 'text'),
-  f('text', 'text'),
-  f('files', 'json'),
-  f('state', 'text'),
-  f('link', 'text'),
-  f('side', 'text'),
-  f('markup', 'text'),
-];
+export const LINE_FIELDS: ColumnField[] = typed(
+  [
+    f('ts', 'text'),
+    f('who', 'text'),
+    f('kind', 'text'),
+    f('avatar', 'text'),
+    f('app', 'text'),
+    f('where', 'text'),
+    f('text', 'text'),
+    f('files', 'json'),
+    f('state', 'text'),
+    f('link', 'text'),
+    f('side', 'text'),
+    f('markup', 'text'),
+  ],
+  { files: LineFiles },
+);
 
 // A poll but its id, task, open and closes (the row's other columns): when it closed, what it asks, where it was posted.
 const V4_POLL_FIELDS: ColumnField[] = [
@@ -155,32 +177,67 @@ const V4_PULL_FIELDS: ColumnField[] = [
 const without = (fields: readonly ColumnField[], keys: readonly string[]): ColumnField[] =>
   fields.filter((x) => !keys.includes(x.key));
 
+// The fields with each json one's schema; a json field with none is a mistake.
+function typed(fields: readonly ColumnField[], schemas: Record<string, z.ZodType>): ColumnField[] {
+  return fields.map((x) => {
+    if (x.kind !== 'json') return x;
+    const schema = schemas[x.key];
+    if (!schema) throw new Error(`companion.db: json field "${x.key}" has no schema`);
+    return { ...x, schema };
+  });
+}
+
 // A task's record fields that are one column each. The rest (thread, route, party, phase, source, summary, paused, retry,
 // ended, poll, prs) share the card's columns or have columns and rows of their own: the tasks feature maps them.
-export const TASK_FIELDS: ColumnField[] = without(V3_TASK_FIELDS, [
-  'thread',
-  'route',
-  'party',
-  'phase',
-  'source',
-  'summary',
-  'paused',
-  'retry',
-  'ended',
-  'poll',
-  'prs',
-  'title',
-  'key',
-]).concat([f('title', 'text'), f('key', 'text')]);
+export const TASK_FIELDS: ColumnField[] = typed(
+  without(V3_TASK_FIELDS, [
+    'thread',
+    'route',
+    'party',
+    'phase',
+    'source',
+    'summary',
+    'paused',
+    'retry',
+    'ended',
+    'poll',
+    'prs',
+    'title',
+    'key',
+  ]).concat([f('title', 'text'), f('key', 'text')]),
+  {
+    line: Line.nullable(),
+    asked: z.array(z.string()),
+    options: z.record(z.string(), z.string()),
+    audit: Audit,
+    case: Case,
+    turn: Turn,
+    phases: Phases,
+    queue: z.array(Queued),
+    source_thread: z.string().nullable(),
+    mirror: Mirror,
+  },
+);
 
 // A ledger item's fields that are one column each (the messages it posted are rows of ledger_item_msgs).
-export const ITEM_FIELDS: ColumnField[] = without(V3_ITEM_FIELDS, ['msgs']);
+export const ITEM_FIELDS: ColumnField[] = typed(without(V3_ITEM_FIELDS, ['msgs']), {
+  files: z.array(z.string()),
+  card: Card,
+  attachments: z.array(Attachment),
+  post: Post,
+  poll: Any,
+  raw_to: RawTo,
+  change: Any,
+  history: ItemHistory,
+});
 
 // A poll's fields that are one column each (its options and voters are rows of poll_options and poll_voters).
 export const POLL_FIELDS: ColumnField[] = without(V4_POLL_FIELDS, ['options']);
 
 // A pull request's fields that are one column each (its labels are rows of pull_labels).
-export const PULL_FIELDS: ColumnField[] = without(V4_PULL_FIELDS, ['labels']);
+export const PULL_FIELDS: ColumnField[] = typed(without(V4_PULL_FIELDS, ['labels']), {
+  review: PullReview.nullable(),
+});
 
 export const SQL_TYPE: Record<ColumnKind, string> = {
   text: 'TEXT',
@@ -207,14 +264,17 @@ function encode(field: ColumnField, value: unknown): Cell {
     case 'bool':
       return typeof value === 'boolean' ? Number(value) : bad();
     case 'json':
-      return JSON.stringify(value);
+      return JSON.stringify(field.schema ? field.schema.parse(value) : value);
   }
 }
 
 function decode(field: ColumnField, cell: unknown): unknown {
   if (field.kind === 'bool') return Boolean(cell);
   if (field.kind === 'seconds') return Number(cell) / 1000;
-  if (field.kind === 'json') return JSON.parse(String(cell)) as unknown;
+  if (field.kind === 'json') {
+    const value = JSON.parse(String(cell)) as unknown;
+    return field.schema ? field.schema.parse(value) : value;
+  }
   return cell;
 }
 

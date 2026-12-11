@@ -4,7 +4,8 @@
 // offline channel connects at once with its retries reset.
 import { backoffMs as backoff } from '@agentlab/platform/utils/backoff';
 import { assign, createActor, setup, type SnapshotFrom } from 'xstate';
-import type { ChannelState, FailReason } from '@agentlab/core/channels';
+import { FailReason, type ChannelState } from '@agentlab/core/channels';
+import { z } from 'zod';
 
 export const RETRY_CAP = 8;
 export const MAX_BACKOFF_MS = 5 * 60_000;
@@ -29,10 +30,21 @@ export type ChannelEvent =
   | { type: 'REMOVE' }
   | { type: 'CLEANED' };
 
-export interface ChannelContext {
-  retries: number; // retries since it was last live
-  reason: FailReason | null; // why it is `failed`
-}
+export const ChannelContext = z.looseObject({
+  retries: z.number(), // retries since it was last live
+  reason: FailReason.nullable(), // why it is `failed`
+});
+export type ChannelContext = z.infer<typeof ChannelContext>;
+
+// What channels.db keeps of a channel's machine (XState's persisted snapshot).
+export const ChannelPersisted = z.looseObject({
+  status: z.string(),
+  value: z.string(),
+  context: ChannelContext,
+  historyValue: z.record(z.string(), z.unknown()),
+  children: z.record(z.string(), z.unknown()),
+});
+export type ChannelPersisted = z.infer<typeof ChannelPersisted>;
 
 const PAUSE = { target: 'paused', actions: 'clear' } as const;
 const REMOVE = { target: 'removing' } as const;
@@ -107,9 +119,9 @@ export class IllegalMove extends Error {
 // A channel's machine, from its persisted snapshot (or new), with each move checked and persisted.
 export class Lifecycle {
   private readonly actor;
-  private readonly onMove: (persisted: unknown) => void;
+  private readonly onMove: (persisted: ChannelPersisted) => void;
 
-  constructor(persisted: unknown, onMove: (persisted: unknown) => void = () => undefined) {
+  constructor(persisted: unknown, onMove: (persisted: ChannelPersisted) => void = () => undefined) {
     this.actor = createActor(channelMachine, persisted ? { snapshot: persisted as ChannelSnapshot } : {});
     this.actor.start();
     this.onMove = onMove;
@@ -130,7 +142,7 @@ export class Lifecycle {
   send(event: ChannelEvent): ChannelState {
     if (!this.can(event)) throw new IllegalMove(this.state, event.type);
     this.actor.send(event);
-    this.onMove(this.actor.getPersistedSnapshot());
+    this.onMove(ChannelPersisted.parse(this.actor.getPersistedSnapshot()));
     return this.state;
   }
 

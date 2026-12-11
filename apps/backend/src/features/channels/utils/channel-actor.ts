@@ -57,7 +57,13 @@ import {
   answers,
   directoryOf,
 } from '@/features/channels/utils/lookups.ts';
-import { backoffMs, Lifecycle, RETRY_CAP, type ChannelEvent } from '@/features/channels/machine.ts';
+import {
+  backoffMs,
+  Lifecycle,
+  RETRY_CAP,
+  type ChannelEvent,
+  type ChannelPersisted,
+} from '@/features/channels/machine.ts';
 import { route, type Incoming } from '@/features/channels/utils/routing.ts';
 
 export const WATCH_MS = 5_000; // how often the transport's connection is looked at
@@ -107,7 +113,7 @@ export class ChannelActor {
     if (isDownish(this.life.state)) this.graceUntilMs = this.sinceMs + DOWN_AFTER_MS;
   }
 
-  private save(snapshot: unknown): void {
+  private save(snapshot: ChannelPersisted): void {
     this.deps.channels.saveSnapshot(this.channel.id, snapshot, Date.now());
   }
 

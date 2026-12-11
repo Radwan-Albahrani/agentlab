@@ -28,12 +28,11 @@ import {
   type Stage,
 } from '@agentlab/core/docket-model';
 import { stageOf, type Effect as Owes, type PipelineSnapshot } from '@/features/runs/machine.ts';
-import type { Finding, Part } from './handoff.ts';
-import type { SavedTurn } from '@/features/runs/turn.machine.ts';
+import { Facts, type StoredFacts } from './facts.ts';
 import type { ModelSettings } from '@agentlab/core/models';
 import { capitalize, slugify } from '@agentlab/core/text-rules';
 import type { Models } from '@agentlab/platform/review/brief';
-import type { Plan, Ask as Rung } from '@agentlab/platform/review/triage';
+import type { Ask as Rung } from '@agentlab/platform/review/triage';
 import type { Ctx } from '@/core/agent-ctx.ts';
 import type { Db } from '@/core/database.ts';
 import type { Services } from '@/features/runs/utils/services.ts';
@@ -57,41 +56,7 @@ export const HALT_RETRY_S = 15; // a stop T3 refused is sent again after this, d
 export const PICKUP_S = 300; // the companion looks for hand-overs every minute: five minutes is it being down
 const LEGACY_REFUSED = 'T3 did not take the go-ahead.'; // how a run from before `approved` failed once its plan was OK'd
 
-export interface Facts {
-  project: string; // the workspace folder of the board's repository, or the one the agent picked
-  picked: string; // why the agent picked it ('' : the settings named it, or it is the only one)
-  approved: boolean; // the plan in its plan chat is OK'd (by the owner, or the board needs none)
-  resumed: boolean; // this attempt went back to an earlier run's chat
-  reviewBy: '' | 'agent' | 'companion';
-  reviewPlan: Plan | null; // the ladder's sizing of the PR for the agent's own review chat (null: not sized)
-  pr: { repo: string; number: number; url: string } | null;
-  branch: string;
-  plan: string[];
-  parts: Part[]; // a plan split into PRs: part 1 is this run's, the others become sub-issues on the OK
-  subIssues: string[]; // the later parts' issues, once Docket made them
-  handed: '' | 'complete'; // the work was handed over whole (its plan steps done or moved), so a Resume reviews again
-  moved: { step: number; issue: string; why: string }[]; // plan steps the work moved to new issues
-  risk: 'low' | 'normal' | 'high';
-  reasons: string[];
-  touches: string[];
-  // url: the companion's review on GitHub, where its findings are; head: the commit it reviewed, the one a merge pins
-  review: { summary: string; findings: Finding[]; url: string; head: string };
-  ci: '' | 'passing' | 'failing' | 'running';
-  note: string;
-  ended: string; // what stopped or failed it, as its card says while its chats halt
-  reports: number; // how many reports it has made: the next one's seq
-  owed: number; // how many effects it has owed, for their keys
-  turns: Record<string, SavedTurn>; // its chats' turns, as it follows them
-  read: Record<string, string>; // per chat, the newest settled run whose hand-over was read (or found missing)
-  activeMs: number; // when it last entered a chat stage or was nudged (epoch ms): its stall watch counts from then
-  heldMs: number; // when it was last stuck (epoch ms)
-  wait: string; // the wait last told to Docket: a queued run's, or a usage limit holding a chat stage ('' : none)
-  limitHeld: number; // seconds a usage limit held the companion's review: they do not count toward companionWaitS
-  limitLookedMs: number; // the last look at the limit while the companion reviews (epoch ms)
-  haltReadMs: number; // a halting run's next read of T3 (epoch ms)
-  mergeLooks: number; // looks at a merge's running CI
-  autoTried: boolean; // the low_risk rule was checked for this approval
-}
+export type { Facts };
 
 export function freshFacts(): Facts {
   return {
@@ -131,9 +96,9 @@ export function freshFacts(): Facts {
 }
 
 // The facts of a run saved before the outbox: its step counter becomes its report counter.
-export function factsFrom(saved: Partial<Facts> & { seq?: number }): Facts {
+export function factsFrom(saved: StoredFacts): Facts {
   const fresh = freshFacts();
-  const facts = { ...fresh, ...saved, review: { ...fresh.review, ...saved.review } };
+  const facts = Facts.parse({ ...fresh, ...saved, review: { ...fresh.review, ...saved.review } });
   if (saved.reports === undefined) facts.reports = saved.seq ?? 0;
   // a run from before hand-overs were kept had its PR only once its work was taken: it was handed over whole
   if (saved.handed === undefined && saved.pr) facts.handed = 'complete';

@@ -5,7 +5,9 @@ import { Database } from 'bun:sqlite';
 import { cpSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { Stage } from '@agentlab/core/docket-model';
 import { chats, effects, runs } from '#tests/support/accounts/tables.ts';
+import { dispatch, savedAt } from '#tests/support/accounts/world.ts';
 import { MIGRATIONS, openDatabase } from '#backend/src/core/database.ts';
 
 const V2 = '20261208121102_runs_v2';
@@ -30,10 +32,12 @@ function oldDb(path: string): void {
   db.run(`insert into bridged_threads values ('t-bot', 'leafy', 2), ('t-plain', 'stray', 4)`);
   db.run(`insert into starts values ('leafy/r1', 't-bot', 2), ('stray/r2', 't-plain', 4), ('gone/r3', 't-lost', 6)`);
   const run = db.query('insert into runs values (?, ?, ?, ?, ?, ?)');
-  run.run('going', '{}', '{}', facts(''), 'working', 10.25);
-  run.run('stopped', '{}', '{}', facts('stopped by owner@example.com'), 'stopped', 11);
-  run.run('declined', '{}', '{}', facts('plan declined'), 'stopped', 12);
-  run.run('failed', '{}', '{}', facts('T3 is gone'), 'failed', 13);
+  const asked = (runId: string) => JSON.stringify(dispatch({ runId }));
+  const saved = (stage: Stage) => JSON.stringify(savedAt(stage));
+  run.run('going', asked('going'), saved('working'), facts(''), 'working', 10.25);
+  run.run('stopped', asked('stopped'), saved('stopped'), facts('stopped by owner@example.com'), 'stopped', 11);
+  run.run('declined', asked('declined'), saved('stopped'), facts('plan declined'), 'stopped', 12);
+  run.run('failed', asked('failed'), saved('failed'), facts('T3 is gone'), 'failed', 13);
   const effect = db.query('insert into effects (run_id, key, lane, effect, state, at) values (?, ?, ?, ?, ?, ?)');
   effect.run('going', 'k1', 't3', '{"effect":"nudge"}', 'pending', 10);
   effect.run('nobody', 'k2', 't3', '{"effect":"nudge"}', 'pending', 10); // its run is gone
