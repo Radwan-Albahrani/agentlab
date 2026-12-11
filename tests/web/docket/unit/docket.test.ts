@@ -37,6 +37,8 @@ import {
   insertMention,
   matches,
   matchMentions,
+  headerCounts,
+  headerLine,
   mentionables,
   mentionQuery,
   moveCard,
@@ -420,6 +422,34 @@ describe('docket', () => {
     const qa = { kind: 'agent' as const, agent: 'admin', companion: 'qa' };
     expect(bulkShown(cards, ['c'], { assignee: qa }, 50).find((c) => c.id === 'c')?.assignee).toEqual(qa);
     expect(bulkShown(cards, ['a'], { archive: true }, 50).map((c) => c.id)).toEqual(['b', 'c']);
+  });
+
+  it('counts the header from what the groups show, and says the whole board when a filter narrows it', () => {
+    const cards = [
+      card({ id: 'a', status: 'working', assignee: casey }),
+      card({ id: 'b', status: 'working', assignee: sam }),
+      card({ id: 'c', status: 'ready', assignee: casey }),
+      card({ id: 'd', status: 'ready', assignee: sam }),
+      card({ id: 'e', status: 'done', closed: true, assignee: casey }),
+      card({ id: 'f', status: 'canceled', closed: true, assignee: sam }),
+    ];
+    const all = headerCounts(cards, cards, STATUSES);
+    expect(all).toEqual({ open: 4, total: 4, started: 2 });
+    expect(headerLine(all)).toBe('4 open · 2 in progress');
+    const mine = cards.filter((c) => matches(c, MINE, ME));
+    const narrowed = headerCounts(cards, mine, STATUSES);
+    expect(narrowed).toEqual({ open: 2, total: 4, started: 1 });
+    expect(headerLine(narrowed)).toBe('2 of 4 open · 1 in progress');
+    const searched = cards.filter((c) => matches(c, { ...NO_FILTERS, q: 'nothing' }, ME));
+    expect(headerLine(headerCounts(cards, searched, STATUSES))).toBe('0 of 4 open · 0 in progress');
+    // the open ones all load: closed ones paged in or left out never change the open counts
+    expect(
+      headerCounts(
+        cards.filter((c) => !c.closed),
+        cards.filter((c) => !c.closed),
+        STATUSES,
+      ),
+    ).toEqual(all);
   });
 
   it('finds the labels every picked card has, and what a pick over them adds and takes off', () => {

@@ -28,6 +28,8 @@ import {
   matches,
   MINE,
   moveCard,
+  headerCounts,
+  headerLine,
   homeBoard,
   myAgent,
   MY_ISSUES,
@@ -813,9 +815,10 @@ function BoardView({
         ]
       : []),
   ];
-  const type = new Map(d.statuses.map((s) => [s.id, s.type]));
-  const openCount = d.issues.filter((c) => !c.closed).length;
-  const started = d.issues.filter((c) => !c.closed && type.get(c.status) === 'started').length;
+  // To do lists only the person's own issues out of the filtered ones: the header counts what the layout lists
+  const listed =
+    shownView === 'todo' ? todoSections(cards, d.statuses, d.me, failed, now).flatMap((s) => s.cards) : cards;
+  const counts = headerCounts(d.issues, listed, d.statuses);
   const needs = d.issues.filter((c) => c.waitsOn === 'you').length;
   const resyncing = resyncLine(d.board.linear);
 
@@ -826,7 +829,7 @@ function BoardView({
       status={
         <>
           <span>{kindLine(d)}</span>
-          {d.issues.length > 0 && <StatusPart>{`${openCount} open · ${started} in progress`}</StatusPart>}
+          {d.issues.length > 0 && <StatusPart>{headerLine(counts)}</StatusPart>}
           {running.size > 0 && (
             // a tap narrows the board to exactly those issues, by name
             <ToggleChip icon="bolt" on={runningOnly} onChange={setRunningOnly}>
