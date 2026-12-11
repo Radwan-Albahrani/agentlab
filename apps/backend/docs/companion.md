@@ -235,8 +235,8 @@ WhatsApp transport (`whatsapp/transport.ts` in `@agentlab/platform/chat`) keeps 
   gives access by sending `/leafy /allow` in that person's chat and takes it back with `/leafy /deny` (or `/remove`);
   it answers there (✅ on the command and one line, such as "Alex can now call me here") and logs it in the self
   chat, and in a group the commands do nothing. The hub's Settings → "Who can use it on WhatsApp" lists them, adds by
-  number and removes. They are WhatsApp ids in the one `access` setting (settings.json, which both the hub and the bot
-  write; ids name their app). Nobody else's message is read, answered or refused;
+  number and removes. They are WhatsApp ids in the one `access` setting (the settings table of companion.db, which the bot
+  writes itself and the hub through the companion's API; ids name their app). Nobody else's message is read, answered or refused;
 - it writes only in the self chat, or in a chat the owner called it in during the last 24 hours (each call renews it),
   or in a person's chat within 24 hours of their own call while they still have access. An answer for them that comes
   after that goes to the owner's self chat instead, saying why.
@@ -372,8 +372,8 @@ The launcher is baked into the image: editing it here changes nothing.
 
 ## The first start after the Python companion
 
-Secrets, `settings.json`, the GOWA session, companion.db's rows (tasks, cases, ledger items, polls, drafts, pulls),
-Telegram's `tg:*` rows (its update offset among them) and WhatsApp's `wa:*` rows are read as Python left them:
+Secrets, the GOWA session, companion.db's rows (tasks, cases, ledger items, polls, drafts, pulls),
+a leftover `settings.json` (taken into the settings table at the first start, then removed), Telegram's `tg:*` rows (its update offset among them) and WhatsApp's `wa:*` rows are read as Python left them:
 nobody signs in, pairs or links again. companion.db gets the new tables from `@agentlab/platform/companion`'s baseline
 (a copy kept in `<data>/.pre-ts/0000_baseline/`). Then `src/migrate.ts` runs each step once (a `meta` row each, a copy
 of companion.db in `<data>/.pre-ts/<step>/` first, 0600):

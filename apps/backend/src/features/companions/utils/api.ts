@@ -44,6 +44,7 @@ export function build(): FastifyInstance {
     if (!answered) throw refuse(404, `${ask.hook} is not served here`);
     return answered;
   });
+  serve(app, hubCompanion.settings, (change) => Promise.resolve({ version: config.patchSettings(change) }));
   serve(app, hubCompanion.ask, async ({ id, ask }) => {
     await asks.take(id, ask);
     return { ok: true as const };

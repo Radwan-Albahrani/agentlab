@@ -34,7 +34,25 @@ export const HubAsk = z.discriminatedUnion('type', [
 ]);
 export type HubAsk = z.infer<typeof HubAsk>;
 
+// A change of the companion's settings, from the hub (the owner's page) or the host (an agent's request): the one way a
+// setting is written but by the companion itself. `ifVersion`: the settings' version the caller read; a newer one
+// refuses the change (409), so a person added to a list is never lost to the companion's own change in between.
+export const SettingsPatch = z.object({
+  values: z.record(z.string(), z.unknown()),
+  by: z.string().min(1).max(200),
+  ifVersion: z.number().int().min(0).optional(),
+});
+export type SettingsPatch = z.infer<typeof SettingsPatch>;
+
 export const hubCompanion = {
+  // each value checked by the settings rule: a refused one (or a key that is not one of its settings) refuses the whole
+  // change (422) with why; the answer is the settings' new version
+  settings: call({
+    method: 'POST',
+    path: '/api/hub/settings',
+    input: SettingsPatch,
+    output: z.object({ version: z.number().int() }),
+  }),
   // id: the hub's job id, so an ask the hub sends again (a retry after a timeout) is taken once
   ask: call({
     method: 'POST',

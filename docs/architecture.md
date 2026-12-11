@@ -483,8 +483,8 @@ connect | disconnect | manifest | remove | secret | settings | restart | stop | 
     `bot-token.txt`, `app-token.txt`, `user-token.txt`, `github-app-id.txt`, `github-app-key.pem`,
     `work-tools.md`, `telegram-*.txt`, `discord-*.txt`; Telegram and Discord companions have no `app-token.txt` or `user-token.txt`): writes it 0600 into that companion's secrets dir. The request file is deleted right after
     reading, and the value never appears in results or logs. Secrets can't be read back, only replaced.
-  - `settings~companion~<name>`: the payload is the settings object, merged into its settings.json (the same
-    settings the hub edits).
+  - `settings~companion~<name>`: the payload is the settings object, merged into its settings through the companion's API
+    (the same settings the hub edits; the companion's settings table is the only store).
   - `restart` / `stop` / `start` / `remove` carry `{at}`. Every action works only on companions of the requesting agent.
 - **Slack app creation needs the person** (Slack has no API for it without an existing app token): `companion manifest`
   prints a prefilled "create app from manifest" link (manifest from the checkout's `packages/platform/src/chat/slack/manifest.yml` with the display

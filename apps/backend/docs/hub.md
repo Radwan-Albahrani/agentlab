@@ -68,7 +68,8 @@ recorded, then the file moves to `<data>/.pre-redesign/` with its path kept. A f
 is logged. The VAPID key (`push/vapid.pem`) stays as it is, so browsers' subscriptions stay bound to it. Each companion's
 `config.db` gains Drizzle's journal on the first start (`src/migrate.ts`, recorded in `<data>/.migrations.json`), its
 tables unchanged and the Python file copied first to `<companions>/<name>/.pre-ts-hub/<step>/config.db` (the companion's
-own `.pre-ts` is its to write). The secrets and each companion's `settings.json` keep the Python hub's bytes.
+own `.pre-ts` is its to write). The secrets keep the Python hub's bytes. A companion's settings live only in its companion.db; the hub reads them there
+and changes them through the companion's API (`POST /api/hub/settings`, with the version it read).
 
 Web push to a person is looked at when Docket tells a change, and by a 30 s sweep for the sources that tell nothing yet;
 the phone-ping loop keeps its 4 s poll until the Accounts apps serve a `chat` changes topic.

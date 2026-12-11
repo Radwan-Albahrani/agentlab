@@ -47,6 +47,33 @@ test('a call that fails unexpectedly is logged with its route before the 500', a
   await app.close();
 });
 
+test("the hub's settings call: refused with why (422, or 409 over newer settings), taken with the version", async () => {
+  writeFileSync(KEY, 'k'.repeat(64));
+  const app = hubApi.build();
+  const call = (payload: unknown) =>
+    app.inject({
+      method: 'POST',
+      url: '/api/hub/settings',
+      headers: { authorization: `Bearer ${'k'.repeat(64)}` },
+      payload: payload as never,
+    });
+  const unauthorised = await app.inject({
+    method: 'POST',
+    url: '/api/hub/settings',
+    payload: { values: {}, by: 'hub' },
+  });
+  expect(unauthorised.statusCode).toBe(401);
+  const refused = await call({ values: { nope: 1 }, by: 'hub' });
+  expect([refused.statusCode, refused.json()]).toEqual([422, { error: 'nope is not one of its settings' }]);
+  const taken = await call({ values: { mode: 'tag' }, by: 'hub' });
+  expect(taken.statusCode).toBe(200);
+  const version = taken.json<{ version: number }>().version;
+  const stale = await call({ values: { mode: 'tag' }, by: 'hub', ifVersion: version + 1 });
+  expect(stale.statusCode).toBe(409);
+  expect((await call({ values: { mode: 'tag' }, by: 'hub', ifVersion: version })).statusCode).toBe(200);
+  await app.close();
+});
+
 test('without a key nothing gets in, not even an empty one', () => {
   expect(hubApi.fromHub('Bearer ')).toBe(false);
   expect(hubApi.fromHub('')).toBe(false);

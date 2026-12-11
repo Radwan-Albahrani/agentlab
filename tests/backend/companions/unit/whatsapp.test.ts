@@ -2,8 +2,7 @@
 // by number and removed on the hub, by its owner alone, in the one `access` setting the bot's "/allow" and "/deny" write.
 import { person } from '@agentlab/platform/cluster';
 import { beforeEach, describe, expect, test } from 'bun:test';
-import { readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { seedSettings, storedSettings } from '#tests/backend/support/hub/companion-settings.ts';
 import { channelsOf } from '#tests/backend/support/hub/fixtures.ts';
 import { editCluster, post, proved, testHub, type Answer, type TestHub } from '#tests/backend/support/hub/harness.ts';
 
@@ -11,11 +10,11 @@ const FRIEND = '491701234567@s.whatsapp.net';
 const ADMIN = proved('admin@example.com');
 
 let t: TestHub;
-let settings: string;
+let folder: string; // the companion's folder: its settings are in its companion.db
 beforeEach(() => {
   t = testHub();
-  settings = join(t.hub.companions.folder('scout'), 'settings.json');
-  writeFileSync(settings, JSON.stringify({ access: ['U_ALEX'] }));
+  folder = t.hub.companions.folder('scout');
+  seedSettings(folder, { access: ['U_ALEX'] });
   onApps(['slack', 'whatsapp']);
 });
 
@@ -26,7 +25,7 @@ function onApps(list: string[]): void {
   });
 }
 
-const access = (): string[] => (JSON.parse(readFileSync(settings, 'utf8')) as { access: string[] }).access;
+const access = (): string[] => storedSettings(folder)['access'] as string[];
 
 async function ask(what: string, body: Record<string, unknown>, who = ADMIN): Promise<Answer> {
   return post(t, `/api/companions/scout/${what}`, body, who);
@@ -58,13 +57,13 @@ describe('WhatsApp people', () => {
 
   test('a page shown before a change on the phone brings nobody back', async () => {
     await ask('whatsapp-allow', { phone: '+491701234567' });
-    writeFileSync(settings, JSON.stringify({ access: ['U_ALEX'] })); // "/deny" in their chat meanwhile
+    seedSettings(folder, { access: ['U_ALEX'] }); // "/deny" in their chat meanwhile
     await ask('whatsapp-allow', { phone: '+447700900123' });
     expect(access()).toEqual(['U_ALEX', '447700900123@s.whatsapp.net']);
   });
 
   test("each chat app's group changes one person, leaving the others as the file has them", async () => {
-    writeFileSync(settings, JSON.stringify({ access: ['U_ALEX', '3003', FRIEND] }));
+    seedSettings(folder, { access: ['U_ALEX', '3003', FRIEND] });
     await ask('settings', { key: 'access', person: 'U_ALI', on: true }); // the Slack group's picker
     await ask('settings', { key: 'access', person: '3003', on: false }); // the Telegram group's Remove
     expect(access()).toEqual(['U_ALEX', FRIEND, 'U_ALI']);

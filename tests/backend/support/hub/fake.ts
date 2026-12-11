@@ -31,6 +31,8 @@ import {
 import { channels, type ChannelSetting, type ChannelStatus } from '@agentlab/core/channels';
 import { refusalOf } from '@agentlab/core/channel-settings';
 import { jobs, type JobView, type ScheduleView } from '@agentlab/core/jobs';
+import { hubCompanion } from '@agentlab/core/hub-companion';
+import { patchCompanionSettings } from './companion-settings.ts';
 import { watchOwner, type WatchView } from '@agentlab/core/watch';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -113,6 +115,7 @@ export class Upstream {
   };
   t3: Record<string, { db: string; environment: string }> = {}; // agent -> the T3 its Accounts app reads
   agentsRoot = ''; // the example data's agents, each with its T3 under home/.t3/userdata
+  companionsRoot = ''; // the example data's companions' folders (companion.db, settings-schema.json)
   nudges: Record<string, Record<string, Nudge>> = {
     admin: {
       r1: nudge('r1', 'Contractors self-serve: stage 1 orgs migration', 'scheduled', 1800, 3400),
@@ -708,12 +711,17 @@ export class Upstream {
     return app;
   }
 
-  // A companion's jobs API (only that: its other calls are not faked).
+  // A companion's jobs API and its settings call (its other calls are not faked).
   private companionApp(name: string): FastifyInstance {
     const made = this.companionApps.get(name);
     if (made) return made;
     const app = Fastify();
     useContracts(app);
+    serve(app, hubCompanion.settings, async (change) => {
+      const done = await patchCompanionSettings(join(this.companionsRoot, name), change);
+      if (done.refused) throw refuse(done.refused.status, done.refused.message);
+      return { version: done.version ?? 0 };
+    });
     serve(app, jobs.list, () => Promise.resolve({ jobs: this.companionJobs[name] ?? [] }));
     this.jobControls(app, `companion:${name}`, () => this.companionJobs[name] ?? []);
     this.companionApps.set(name, app);
@@ -1001,7 +1009,7 @@ export class Upstream {
     } else if (
       url.host === 'companions' &&
       url.pathname.split('/')[2] === 'api' &&
-      url.pathname.includes('/api/jobs')
+      (url.pathname.includes('/api/jobs') || url.pathname.includes('/api/hub/settings'))
     ) {
       const [, name = '', ...rest] = url.pathname.split('/');
       if (this.down.has(`companion:${name}`)) throw new TypeError('fetch failed: connection refused');

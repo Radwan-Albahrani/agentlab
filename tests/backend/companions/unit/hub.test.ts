@@ -16,10 +16,11 @@ import * as hc from '@agentlab/core/hub-companions';
 import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { Effect } from 'effect';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as actions from '#backend/src/features/companions/utils/actions.ts';
 import { addBusyTasks, olderCompanionDb, rowsOf } from '#tests/backend/support/hub/companion-db.ts';
+import { storedSettings } from '#tests/backend/support/hub/companion-settings.ts';
 import { TASK_KINDS, TASK_OUTCOMES, TASKS_SHOWN } from '#backend/src/features/companions/utils/companion-db.ts';
 import { agent, agents, apps } from '#backend/src/features/agents/index.ts';
 import {
@@ -558,7 +559,7 @@ describe('chat apps', () => {
     await refusal(act('helper', 'secret', { file: 'app-token.txt', value: 'xapp-example' }));
   });
 
-  test('Telegram drops Slack-only modes and takes numeric people', () => {
+  test('Telegram drops Slack-only modes and takes numeric people', async () => {
     const schema = join(folder('helper'), 'settings-schema.json');
     const modes = [
       { value: 'tag', label: 'Restricted' },
@@ -586,28 +587,25 @@ describe('chat apps', () => {
     expect(c.settings('helper').map(([f]) => f.key)).toEqual(['access', 'review_requests', 'github_people']);
     const asks = c.settings('helper')[1]?.[0];
     expect([asks?.options?.map((o) => o.value), asks?.default]).toEqual([['access', 'off'], 'access']);
-    expect(() => Effect.runSync(c.setSetting('helper', 'review_requests', 'team'))).toThrow('Not one of the options');
-    expect(() => Effect.runSync(c.setSetting('helper', 'mode', 'team'))).toThrow('Unknown setting');
-    Effect.runSync(c.setSetting('helper', 'access', ['123456789']));
-    expect(Effect.runSync(c.setSetting('helper', 'github_people', [{ github: 'octo', slack: '123456789' }])).key).toBe(
-      'github_people',
-    );
-    expect(() => Effect.runSync(c.setSetting('helper', 'github_people', [{ github: 'octo', slack: '12 34' }]))).toThrow(
-      'a Telegram person',
-    );
+    const set = (key: string, value: unknown) => Effect.runPromise(c.setSetting('helper', key, value));
+    expect(await refusal(set('review_requests', 'team'))).toContain('Not one of the options');
+    expect(await refusal(set('mode', 'team'))).toContain('Unknown setting');
+    await set('access', ['123456789']);
+    expect((await set('github_people', [{ github: 'octo', slack: '123456789' }])).key).toBe('github_people');
+    expect(await refusal(set('github_people', [{ github: 'octo', slack: '12 34' }]))).toContain('a Telegram person');
     modes.push({ value: 'auto', label: 'Send on its own' });
     writeFileSync(schema, JSON.stringify(fields));
     expect(c.settings('helper')[0]?.[0].options?.map((o) => o.value)).toEqual(['tag', 'auto']);
   });
 
-  test('the people setting offers the workspace and takes ids', () => {
+  test('the people setting offers the workspace and takes ids', async () => {
     const field = (page('scout')['settings'] as Json[]).find((f) => f['key'] === 'access') ?? {};
     expect((field['options'] as unknown[])[0]).toEqual({ value: 'U0ALI', label: 'Ali', avatar: '' });
     expect(field['when']).toEqual({ mode: ['review'] });
-    Effect.runSync(t.hub.companions.setSetting('scout', 'access', ['U0ALI', 'U0ALI']));
+    await Effect.runPromise(t.hub.companions.setSetting('scout', 'access', ['U0ALI', 'U0ALI']));
     const saved = new Map(t.hub.companions.settings('scout').map(([f, v]) => [f.key, v]));
     expect(saved.get('access')).toEqual(['U0ALI']); // the same person twice is kept once
-    expect(() => Effect.runSync(t.hub.companions.setSetting('scout', 'access', 'U0ALI'))).toThrow();
+    expect(await refusal(Effect.runPromise(t.hub.companions.setSetting('scout', 'access', 'U0ALI')))).toBeTruthy();
   });
 
   test('the settings rule table: any refused entry refuses the value', () => {
@@ -619,13 +617,21 @@ describe('chat apps', () => {
     }
   });
 
-  test('settings.json has the bytes the host and the bot write', () => {
+  test('the companion keeps what the hub sets in its settings table, and writes no settings.json', async () => {
     writeFileSync(join(folder(COMPANION), 'settings-schema.json'), JSON.stringify(SETTINGS_TABLE.fields));
-    rmSync(join(folder(COMPANION), 'settings.json'), { force: true });
     for (const [key, value] of Object.entries(SETTINGS_TABLE.file.values)) {
-      Effect.runSync(t.hub.companions.setSetting(COMPANION, key, value));
+      await Effect.runPromise(t.hub.companions.setSetting(COMPANION, key, value));
     }
-    expect(readFileSync(join(folder(COMPANION), 'settings.json'), 'utf8')).toBe(SETTINGS_TABLE.file.text);
+    expect(storedSettings(folder(COMPANION))).toEqual(SETTINGS_TABLE.file.values);
+    expect(existsSync(join(folder(COMPANION), 'settings.json'))).toBe(false);
+  });
+
+  test('a companion that is not reachable refuses the change, and nothing is written', async () => {
+    writeFileSync(join(folder(COMPANION), 'settings-schema.json'), JSON.stringify(SETTINGS_TABLE.fields));
+    t.up.down.add(`companion:${COMPANION}`);
+    expect(await refusal(Effect.runPromise(t.hub.companions.setSetting(COMPANION, 'org', 'Acme')))).toContain(
+      'not reachable',
+    );
   });
 
   test('GitHub people are checked pairs, one per login', () => {
