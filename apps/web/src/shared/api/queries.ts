@@ -277,7 +277,7 @@ export const useLogsTail = (name: string | null, since: number) =>
     queryKey: ['logs', name, since],
     queryFn: () => api.logs(name ?? ''),
     enabled: name !== null,
-    refetchInterval: (q) => ((q.state.data?.at ?? 0) >= since - 1 ? false : 1000),
+    refetchInterval: (q) => ((q.state.data?.at ?? 0) >= since - 1000 ? false : 1000),
     gcTime: 0,
   });
 

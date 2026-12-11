@@ -3,20 +3,28 @@
 // (unit, log, exit-code file) in its data, so a job picked up again after its worker died follows the same run instead
 // of starting a second one.
 import { join } from 'node:path';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { z } from 'zod';
 import type { Host } from '@/core/host-context.ts';
 
-export const LOST_AFTER_S = 15; // a unit gone this long after its start with no exit code
+export const LOST_AFTER_MS = 15 * SECOND_MS; // a unit gone this long after its start with no exit code
 export const RUN_AND_KEEP_EXIT = '"$@"; echo $? > "$0"'; // sh -c: run agentctl, then write its exit code to the file in $0
 
-// A run under way, kept in the job's data.
-export const UnitRun = z.object({
-  unit: z.string(),
-  rc: z.string(), // the file its exit code lands in
-  log: z.string(),
-  from: z.number(), // where this run's output starts in the log (a job's tries share one log)
-  startedAt: z.number(), // seconds
-});
+// A run under way, kept in the job's data. One saved by a release that counted in seconds (`startedAt`) is read as ms.
+export const UnitRun = z.preprocess(
+  (raw) => {
+    if (typeof raw !== 'object' || raw === null || !('startedAt' in raw) || 'startedMs' in raw) return raw;
+    const { startedAt, ...rest } = raw as { startedAt: unknown };
+    return typeof startedAt === 'number' ? { ...rest, startedMs: Math.round(startedAt * SECOND_MS) } : raw;
+  },
+  z.object({
+    unit: z.string(),
+    rc: z.string(), // the file its exit code lands in
+    log: z.string(),
+    from: z.number(), // where this run's output starts in the log (a job's tries share one log)
+    startedMs: z.number(), // epoch ms
+  }),
+);
 export type UnitRun = z.infer<typeof UnitRun>;
 
 export interface Ended {

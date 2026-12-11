@@ -118,15 +118,7 @@ export class CleanupTidyService extends Context.Service<CleanupTidyService, Clea
           }
         }
         step(`Checking ${id}'s worktrees…`);
-        const idle = yield* scan.idleWorktrees(
-          id,
-          cid,
-          root,
-          Date.now() / 1000,
-          full ? 0 : SETTLED_HOURS,
-          ORPHAN_DAYS,
-          chats,
-        );
+        const idle = yield* scan.idleWorktrees(id, cid, root, Date.now(), full ? 0 : SETTLED_HOURS, ORPHAN_DAYS, chats);
         const trees = `${idle.join('\n')}\n`;
         const env = ['-e', `DRY=${dry ? '1' : ''}`, '-e', `NOTICE_DAYS=${NOTICE_DAYS}`];
         const removed = (yield* Effect.promise(() =>
@@ -152,7 +144,7 @@ export class CleanupTidyService extends Context.Service<CleanupTidyService, Clea
         let days = full ? SCRATCH_FULL_DAYS : SCRATCH_DAYS;
         step(`Looking for old builds and caches in ${id}…`);
         const [gone, freedBuilds] = yield* scan
-          .staleBuilds(root, Date.now() / 1000, days)
+          .staleBuilds(root, Date.now(), days)
           .pipe(Effect.flatMap((found) => scan.clear(root, found, dry, known)));
         if (gone.length) {
           const folders = [...new Set(gone.map((g) => relative(`${root}/home`, g).split('/')[0] ?? ''))].sort();
@@ -164,7 +156,7 @@ export class CleanupTidyService extends Context.Service<CleanupTidyService, Clea
           items.push(files(name, 'cleaned', `in scratch folders untouched ${days} days`, freedBuilds));
         }
         const [turbo, freedTurbo] = yield* scan
-          .turboEntries(root, Date.now() / 1000, full ? 0 : TURBO_DAYS)
+          .turboEntries(root, Date.now(), full ? 0 : TURBO_DAYS)
           .pipe(Effect.flatMap((found) => scan.clear(root, found, dry, known)));
         if (turbo.length) {
           const kept = full ? 'all of them while storage fills' : `${TURBO_DAYS} days old or more`;
@@ -173,7 +165,7 @@ export class CleanupTidyService extends Context.Service<CleanupTidyService, Clea
         }
         days = full ? TRANSCRIPT_FULL_DAYS : TRANSCRIPT_DAYS;
         const [talk, freedTalk] = yield* scan
-          .oldTranscripts(root, Date.now() / 1000, days)
+          .oldTranscripts(root, Date.now(), days)
           .pipe(Effect.flatMap((found) => scan.clear(root, found, dry, known)));
         if (talk.length) {
           lines.push(

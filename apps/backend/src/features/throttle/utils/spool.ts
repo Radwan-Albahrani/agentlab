@@ -4,7 +4,7 @@
 // The broker reaches the agent's folder through SafeFolder (the folder is the agent's); the shim's own end is plainDir
 // (spool.service.ts).
 import {
-  BROKER_FRESH_S,
+  BROKER_FRESH_MS,
   BrokerAlive,
   SpoolDone,
   SpoolJob,
@@ -13,9 +13,13 @@ import {
   SpoolSettings,
   spoolFiles,
 } from '@agentlab/platform/requests/spool';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import type { z } from 'zod';
 import type { ThrottleJob } from './scheduler.ts';
-import { ALIVE_EVERY_S, MAX_WAIT_S } from './settings.ts';
+import { ALIVE_EVERY_MS, MAX_WAIT_MS } from './settings.ts';
+
+// The spool's files keep epoch seconds (the shim of an agent not yet updated writes and reads them so): this code holds
+// epoch ms and converts where it reads or writes a file.
 
 // What both ends do to the folder; SafeFolder is one, plainDir the other.
 export interface SpoolDir {
@@ -23,7 +27,7 @@ export interface SpoolDir {
   readJson(name: string): unknown; // undefined when missing or not JSON
   writeJsonFile(name: string, value: unknown): void;
   names(suffix: string): string[];
-  mtime(name: string): number; // seconds since the epoch, 0 when missing
+  mtimeMs(name: string): number; // epoch ms, 0 when missing
   exists(name: string): boolean;
   remove(name: string): void;
 }
@@ -34,7 +38,7 @@ function load<S extends z.ZodType>(dir: SpoolDir, name: string, schema: S): z.ou
 }
 
 // Every write here is fsynced and the broker ticks twice a second for every agent, so a file is rewritten only when
-// what it says changes; broker.alive only once it is ALIVE_EVERY_S old, well inside the shim's BROKER_FRESH_S.
+// what it says changes; broker.alive only once it is ALIVE_EVERY_MS old, well inside the shim's BROKER_FRESH_MS.
 function writeIfChanged(dir: SpoolDir, name: string, value: unknown): void {
   if (dir.read(name) !== JSON.stringify(value)) dir.writeJsonFile(name, value);
 }
@@ -42,14 +46,17 @@ function writeIfChanged(dir: SpoolDir, name: string, value: unknown): void {
 // The shim's end.
 
 export const brokerAlive = (dir: SpoolDir, now: number): boolean =>
-  now - (load(dir, spoolFiles.alive, BrokerAlive)?.at ?? 0) < BROKER_FRESH_S;
+  now - (load(dir, spoolFiles.alive, BrokerAlive)?.at ?? 0) * SECOND_MS < BROKER_FRESH_MS;
 
-// How long to wait for a go before running anyway: the broker's setting, else MAX_WAIT_S.
-export const maxWaitS = (dir: SpoolDir): number =>
-  load(dir, spoolFiles.settings, SpoolSettings)?.max_wait_s ?? MAX_WAIT_S;
+// How long to wait for a go before running anyway: the broker's setting, else MAX_WAIT_MS.
+export const maxWaitMs = (dir: SpoolDir): number => {
+  const seconds = load(dir, spoolFiles.settings, SpoolSettings)?.max_wait_s;
+  return seconds === undefined ? MAX_WAIT_MS : seconds * SECOND_MS;
+};
 
+// `job.created` is epoch ms here; the file has it in seconds.
 export const post = (dir: SpoolDir, id: string, job: SpoolJob): void => {
-  dir.writeJsonFile(spoolFiles.job(id), job);
+  dir.writeJsonFile(spoolFiles.job(id), { ...job, created: job.created / SECOND_MS });
 };
 
 // The broker has answered: the job may start, or may not.
@@ -76,11 +83,12 @@ export function refusedWhy(dir: SpoolDir, id: string): string | undefined {
 
 // The broker's end.
 
-export function prepare(dir: SpoolDir, now = Date.now() / 1000): void {
-  writeIfChanged(dir, spoolFiles.settings, { max_wait_s: MAX_WAIT_S });
+export function prepare(dir: SpoolDir, now = Date.now()): void {
+  writeIfChanged(dir, spoolFiles.settings, { max_wait_s: MAX_WAIT_MS / SECOND_MS });
   const alive = BrokerAlive.safeParse(dir.readJson(spoolFiles.alive));
-  if (!alive.success || now - alive.data.at >= ALIVE_EVERY_S || alive.data.at > now)
-    dir.writeJsonFile(spoolFiles.alive, { at: now });
+  const at = alive.success ? alive.data.at * SECOND_MS : 0;
+  if (!alive.success || now - at >= ALIVE_EVERY_MS || at > now)
+    dir.writeJsonFile(spoolFiles.alive, { at: now / SECOND_MS });
 }
 
 // The agent's jobs; one counts as running once admitted, or started on its own after the max wait.
@@ -92,14 +100,14 @@ export function jobs(dir: SpoolDir, agent: string): ThrottleJob[] {
     const id = name.slice(0, -'.job'.length);
     const runRaw = dir.readJson(spoolFiles.run(id));
     const run = SpoolRun.safeParse(runRaw);
-    const seen = Math.max(dir.mtime(name), runRaw !== undefined ? dir.mtime(spoolFiles.run(id)) : 0);
+    const seen = Math.max(dir.mtimeMs(name), runRaw !== undefined ? dir.mtimeMs(spoolFiles.run(id)) : 0);
     out.push({
       agent,
       id,
       signature: meta.data.signature,
       tool: meta.data.tool,
       label: meta.data.label,
-      created: meta.data.created,
+      created: meta.data.created * SECOND_MS,
       seen,
       admitted: runRaw !== undefined || dir.exists(spoolFiles.go(id)),
       rssMb: run.success ? Math.trunc(run.data.rss_mb ?? 0) : 0,

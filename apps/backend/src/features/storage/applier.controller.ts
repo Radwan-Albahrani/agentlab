@@ -2,6 +2,7 @@
 // for again, and a disk image's peek.
 import { join } from 'node:path';
 import { host as calls, Usage } from '@agentlab/core/host';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { Context, Effect, Layer } from 'effect';
 import { HostContext } from '@/core/host-context.ts';
 import { hostRoute, type HostRoute } from '@/core/utils/host-routes.ts';
@@ -40,11 +41,11 @@ export class StorageApplierController extends Context.Service<
         hostRoute(calls.peek, (input) =>
           Effect.sync(() => {
             const got = host.store.load(join('peek', `${input.disk}.json`));
+            if (typeof got !== 'object' || got === null || Array.isArray(got)) return { peek: null };
+            const peek = got as Record<string, unknown>;
+            // agentctl's peek file keeps epoch seconds
             return {
-              peek:
-                typeof got === 'object' && got !== null && !Array.isArray(got)
-                  ? (got as Record<string, unknown>)
-                  : null,
+              peek: typeof peek['at'] === 'number' ? { ...peek, at: Math.round(peek['at'] * SECOND_MS) } : peek,
             };
           }),
         ),

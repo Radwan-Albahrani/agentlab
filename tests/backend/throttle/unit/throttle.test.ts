@@ -14,7 +14,8 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { BROKER_FRESH_S, SPOOL_DIR } from '@agentlab/platform/requests/spool';
+import { BROKER_FRESH_MS, SPOOL_DIR } from '@agentlab/platform/requests/spool';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { logger } from '@agentlab/platform/log';
 import { REPO } from '#tests/support/repo.ts';
 import { Effect, Layer } from 'effect';
@@ -25,11 +26,11 @@ import { ThrottlePeaksService } from '#backend/src/features/throttle/peaks.servi
 import { ThrottleSpoolService } from '#backend/src/features/throttle/spool.service.ts';
 import { toAdmit, type MemoryUse, type ThrottleJob } from '#backend/src/features/throttle/utils/scheduler.ts';
 import {
-  ADMIT_GAP_S,
-  ALIVE_EVERY_S,
+  ADMIT_GAP_MS,
+  ALIVE_EVERY_MS,
   DEFAULT_MB,
   IO_PRESSURE_DEFAULT,
-  MAX_WAIT_S,
+  MAX_WAIT_MS,
   MEMORY_PRESSURE_MAX,
   PEAK_MARGIN,
 } from '#backend/src/features/throttle/utils/settings.ts';
@@ -120,9 +121,15 @@ function admit(
   jobs: ThrottleJob[],
   o: { pool?: MemoryUse; memory?: number; io?: number; gap?: number } = {},
 ): string[] {
-  return toAdmit(jobs, o.pool ?? POOL, AGENTS, o.memory ?? 0, o.io ?? 0, IO_PRESSURE_DEFAULT, o.gap ?? ADMIT_GAP_S).map(
-    (j) => j.id,
-  );
+  return toAdmit(
+    jobs,
+    o.pool ?? POOL,
+    AGENTS,
+    o.memory ?? 0,
+    o.io ?? 0,
+    IO_PRESSURE_DEFAULT,
+    o.gap ?? ADMIT_GAP_MS,
+  ).map((j) => j.id);
 }
 
 describe('admission', () => {
@@ -132,7 +139,7 @@ describe('admission', () => {
 
   test('one start at a time, and spaced', () => {
     const running = job('omar', 0, 2 * GB, { admitted: true });
-    expect(admit([running, job('sara', 1)], { gap: ADMIT_GAP_S - 1 })).toEqual([]);
+    expect(admit([running, job('sara', 1)], { gap: ADMIT_GAP_MS - 1 })).toEqual([]);
     expect(admit([running, job('sara', 1)])).toEqual(['sara-1']);
   });
 
@@ -216,12 +223,13 @@ describe('the spool', () => {
     spool.prepare(home);
     spool.publishStatus(home, []);
     expect(['settings.json', 'broker.alive', 'status.json'].map(inode)).toEqual(before);
-    const old = Date.now() / 1000 - ALIVE_EVERY_S - 1;
+    // broker.alive is read by the agents' shims: its `at` is epoch seconds
+    const old = (Date.now() - ALIVE_EVERY_MS) / SECOND_MS - 1;
     writeFileSync(join(folder, 'broker.alive'), JSON.stringify({ at: old }));
     spool.prepare(home);
     const alive = JSON.parse(readFileSync(join(folder, 'broker.alive'), 'utf8')) as { at: number };
-    expect(alive.at).toBeGreaterThan(old + ALIVE_EVERY_S);
-    expect(ALIVE_EVERY_S * 2).toBeLessThan(BROKER_FRESH_S);
+    expect(alive.at).toBeGreaterThan(old + ALIVE_EVERY_MS / SECOND_MS);
+    expect(ALIVE_EVERY_MS * 2).toBeLessThan(BROKER_FRESH_MS);
   });
 
   test('a broker.alive from the future is rewritten with now', () => {
@@ -233,7 +241,7 @@ describe('the spool', () => {
     spool.prepare(home);
     const alive = JSON.parse(readFileSync(join(folder, 'broker.alive'), 'utf8')) as { at: number };
     expect(alive.at).toBeLessThan(ahead);
-    expect(alive.at).toBeGreaterThan(Date.now() / 1000 - ALIVE_EVERY_S);
+    expect(alive.at).toBeGreaterThan((Date.now() - ALIVE_EVERY_MS) / SECOND_MS);
   });
 
   test('the next tick puts back a settings.json the agent changed', () => {
@@ -244,7 +252,7 @@ describe('the spool', () => {
     writeFileSync(settings, JSON.stringify({ max_wait_s: 1 }));
     spool.prepare(home);
     expect(readFileSync(settings, 'utf8')).toBe(want);
-    expect(JSON.parse(want)).toEqual({ max_wait_s: MAX_WAIT_S });
+    expect(JSON.parse(want)).toEqual({ max_wait_s: MAX_WAIT_MS / SECOND_MS });
   });
 
   test("never follows an agent's symlink", () => {

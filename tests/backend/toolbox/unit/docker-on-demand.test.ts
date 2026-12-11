@@ -30,7 +30,7 @@ function startEngine(path: string): void {
 const options = (): Options => ({
   socket: join(dir, 'docker.sock'),
   engine: join(dir, 'dockerd.sock'),
-  idleS: 60,
+  idleMs: 60_000,
   startWaitMs: 5000,
 });
 

@@ -5,6 +5,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { join } from 'node:path';
 import { Manage } from '@agentlab/core/host';
 import { UnrecoverableError, type Job } from 'bullmq';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { Effect } from 'effect';
 import { DeploysApplierService } from '#backend/src/features/deploys/index.ts';
 import { manageJob, requestJob } from '#backend/src/features/jobs/utils/defs.ts';
@@ -14,7 +15,7 @@ import {
   agentctlEnv,
   DETAIL_LINES,
   jsonReply,
-  LOST_AFTER_S,
+  LOST_AFTER_MS,
   summary,
   unitName,
   type UnitRun,
@@ -221,7 +222,7 @@ describe('a job runs agentctl in its own unit', () => {
       rc: join(dir, 'manage-2.rc'),
       log: join(dir, 'manage-2.log'),
       from: 0,
-      startedAt: now(),
+      startedMs: now(),
     };
     writeFileSync(run.log, '$ agentctl agent set omar --memory 4g\n');
     u.active.add(run.unit);
@@ -243,7 +244,7 @@ describe('a job runs agentctl in its own unit', () => {
       rc: join(dir, 'manage-3.rc'),
       log: join(dir, 'manage-3.log'),
       from: 0,
-      startedAt: now() - LOST_AFTER_S - 1,
+      startedMs: now() - LOST_AFTER_MS - SECOND_MS,
     };
     const job = fakeJob('manage-3', { run });
     expect((await rejection(agentctlRun(fake.host, job, ['x'], 5))).message).toContain('stopped without an exit code');

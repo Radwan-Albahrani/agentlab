@@ -8,6 +8,7 @@ import { writeJsonAtomicEffect } from '@agentlab/platform/files';
 import { mkdir } from '@agentlab/platform/files/fs';
 import { writeOut } from '@agentlab/platform/io/stdio';
 import { errorText } from '@agentlab/platform/utils/text';
+import { MINUTE_MS } from '@agentlab/platform/utils/time';
 import { Context, Effect, Layer, Semaphore, Stream } from 'effect';
 import { ToolboxFailed } from './errors.ts';
 import {
@@ -221,7 +222,7 @@ export class ToolboxBrowserService extends Context.Service<
         });
       const stopReal = (why: string) => lock.withPermits(1)(stopRealNow(why));
 
-      const configMtime = (): number => statSync(o.config).mtimeMs / 1000;
+      const configMtime = (): number => statSync(o.config).mtimeMs;
 
       // The cached initialize result and tool list for this Playwright MCP version and config.
       const handshake = Effect.gen(function* shaking() {
@@ -229,11 +230,11 @@ export class ToolboxBrowserService extends Context.Service<
         try {
           const cached = JSON.parse(readFileSync(cache, 'utf8')) as Partial<Handshake>;
           const mtime = cached.config_mtime;
-          // a cache the Python stand-in wrote has its mtime to the microsecond: equal to the millisecond is the same
+          // the mtime is kept to the microsecond: equal to the millisecond is the same
           if (
             cached.version === playwrightVersion() &&
             typeof mtime === 'number' &&
-            Math.abs(mtime - configMtime()) < 0.001 &&
+            Math.abs(mtime - configMtime()) < 1 &&
             isMessage(cached.init) &&
             isMessage(cached.tools)
           ) {
@@ -260,8 +261,8 @@ export class ToolboxBrowserService extends Context.Service<
 
       const stopIfIdle = (now = Date.now()) =>
         Effect.suspend(() =>
-          isRunning() && now - lastUse > o.idleS * 1000
-            ? stopReal(`idle ${Math.floor(o.idleS / 60)} min`)
+          isRunning() && now - lastUse > o.idleMs
+            ? stopReal(`idle ${Math.floor(o.idleMs / MINUTE_MS)} min`)
             : Effect.void,
         );
 

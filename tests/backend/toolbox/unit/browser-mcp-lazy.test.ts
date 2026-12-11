@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { Effect } from 'effect';
 import { ToolboxBrowserService } from '#backend/src/features/toolbox/browser.service.ts';
 import type { Options } from '#backend/src/features/toolbox/utils/browser.ts';
@@ -50,7 +51,7 @@ function options(): Options {
     config: join(dir, 'playwright-mcp.json'),
     profile: join(dir, 'profile'),
     cacheDir: join(dir, 'cache'),
-    idleS: 60,
+    idleMs: 60_000,
     logFile: join(dir, 'browser-mcp.log'),
     write: (line) => sent.push(JSON.parse(line) as Record<string, unknown>),
   };
@@ -146,15 +147,15 @@ test("a profile another chat's browser holds gets a private window, from a confi
   await server.stopReal('test');
 });
 
-test('a cache the Python stand-in wrote is used as is', async () => {
+test("a cache of the config's own mtime, to the microsecond, is used as is", async () => {
   const server = lazy(options());
-  const mtime = Bun.file(join(dir, 'playwright-mcp.json')).lastModified / 1000;
+  const mtime = Bun.file(join(dir, 'playwright-mcp.json')).lastModified;
   mkdirSync(join(dir, 'cache'));
   writeFileSync(
     join(dir, 'cache', 'handshake.json'),
     JSON.stringify({
       version: '0.0.41',
-      config_mtime: mtime + 0.0000004,
+      config_mtime: mtime + 0.0004,
       init: { serverInfo: { name: 'cached' } },
       tools: { tools: [] },
     }),
@@ -166,6 +167,27 @@ test('a cache the Python stand-in wrote is used as is', async () => {
     result: { serverInfo: { name: 'cached' }, protocolVersion: '2025-11-25' },
   });
   expect(startsSoFar()).toEqual([]);
+});
+
+test('a cache from before the ms release (its mtime in seconds) is not used, and is written again', async () => {
+  const server = lazy(options());
+  const mtime = Bun.file(join(dir, 'playwright-mcp.json')).lastModified;
+  mkdirSync(join(dir, 'cache'));
+  const path = join(dir, 'cache', 'handshake.json');
+  writeFileSync(
+    path,
+    JSON.stringify({
+      version: '0.0.41',
+      config_mtime: mtime / SECOND_MS,
+      init: { serverInfo: { name: 'cached' } },
+      tools: { tools: [] },
+    }),
+  );
+  await server.line(JSON.stringify(INIT));
+  expect(JSON.stringify(sent[0])).not.toContain('cached');
+  expect(startsSoFar()).toHaveLength(1);
+  const written = JSON.parse(readFileSync(path, 'utf8')) as { config_mtime: number };
+  expect(Math.abs(written.config_mtime - mtime)).toBeLessThan(1);
 });
 
 test('without a real server, other requests get an empty answer, and broken lines none', async () => {

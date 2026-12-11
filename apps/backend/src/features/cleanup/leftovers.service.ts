@@ -20,12 +20,12 @@ import { failing, type CheckFailed } from '@/core/errors.ts';
 import { HostContext, type Host } from '@/core/host-context.ts';
 import { labels, stacks } from '@/features/stacks/index.ts';
 import { MOUNTS } from '@/features/storage/index.ts';
-import { DAY } from '@agentlab/platform/utils/time';
-import { ageText } from '@agentlab/core/text-rules';
+import { DAY_MS, HOUR_MS, SECOND_MS } from '@agentlab/platform/utils/time';
+import { ageText as ageOfSeconds } from '@agentlab/core/text-rules';
 import {
   CHECK,
   CHECK_HOURS,
-  epoch,
+  epochMs,
   FINISHED,
   item,
   LEFTOVER_HOURS,
@@ -40,6 +40,8 @@ import {
   TEMP_DAYS,
 } from './utils/leftovers.ts';
 import { CleanupWalkService, type Walk } from './walk.service.ts';
+
+const ageText = (ms: number): string => ageOfSeconds(ms / SECOND_MS);
 
 export interface CleanupLeftovers {
   readonly containers: (dry: boolean, now?: number) => Effect.Effect<CleanupItem[]>;
@@ -82,7 +84,7 @@ export class CleanupLeftoversService extends Context.Service<CleanupLeftoversSer
         return code === 0 ? done : { ...done, outcome: 'failed' as const, why: refusal(out) };
       });
 
-    const containers = (dry: boolean, now = Date.now() / 1000): Effect.Effect<CleanupItem[]> =>
+    const containers = (dry: boolean, now = Date.now()): Effect.Effect<CleanupItem[]> =>
       Effect.gen(function* looking() {
         const listed = rows((yield* run(['docker', 'ps', '-a', '--no-trunc', '--format', '{{json .}}'])).out)
           .map((r) => ({
@@ -108,7 +110,7 @@ export class CleanupLeftoversService extends Context.Service<CleanupLeftoversSer
           ]);
           for (const line of inspected.out.split('\n')) {
             const [id, finished, created] = line.trim().split(' ');
-            if (id) times.set(id, epoch(finished) || epoch(created));
+            if (id) times.set(id, epochMs(finished) || epochMs(created));
           }
         }
         const known = new Set(stacks(host.paths.compose).flatMap((s) => [s.id, s.uuid].filter(Boolean)));
@@ -123,7 +125,7 @@ export class CleanupLeftoversService extends Context.Service<CleanupLeftoversSer
           const rm = ['docker', 'rm', '-v', c.id];
           if (CHECK in c.labels) {
             out.push(
-              age < CHECK_HOURS * 3600
+              age < CHECK_HOURS * HOUR_MS
                 ? item(
                     'container',
                     c.name,
@@ -142,7 +144,7 @@ export class CleanupLeftoversService extends Context.Service<CleanupLeftoversSer
           const replaced = running.has(`${project}/${c.labels[SERVICE]}`);
           if (!replaced && known.has(project)) {
             out.push(item('container', c.name, 'skipped', "a stopped service of the cluster's; apply starts it again"));
-          } else if (age < LEFTOVER_HOURS * 3600) {
+          } else if (age < LEFTOVER_HOURS * HOUR_MS) {
             out.push(
               item('container', c.name, 'skipped', `stopped ${ageText(age)} ago; goes after ${LEFTOVER_HOURS} h`),
             );
@@ -159,7 +161,7 @@ export class CleanupLeftoversService extends Context.Service<CleanupLeftoversSer
           if (at === undefined) continue; // gone meanwhile
           const age = now - at;
           out.push(
-            age < CHECK_HOURS * 3600
+            age < CHECK_HOURS * HOUR_MS
               ? item('container', c.name, 'skipped', `a check's, running; made ${ageText(age)} ago`)
               : yield* remove(
                   dry,
@@ -171,12 +173,12 @@ export class CleanupLeftoversService extends Context.Service<CleanupLeftoversSer
         return out;
       });
 
-    const networks = (dry: boolean, now = Date.now() / 1000): Effect.Effect<CleanupItem[]> =>
+    const networks = (dry: boolean, now = Date.now()): Effect.Effect<CleanupItem[]> =>
       Effect.gen(function* looking() {
         const cfg = host.cluster();
         const keep = new Set(['agentlab-edge', 'agentlab-docket', ...cfg.agents.map((a) => `agentlab-${a.id}`)]);
         const found = rows((yield* run(['docker', 'network', 'ls', '--no-trunc', '--format', '{{json .}}'])).out)
-          .map((r) => ({ name: r['Name'] ?? '', created: epoch(r['CreatedAt']), labels: labels(r['Labels']) }))
+          .map((r) => ({ name: r['Name'] ?? '', created: epochMs(r['CreatedAt']), labels: labels(r['Labels']) }))
           .filter((n) => (n.labels[NETWORK] === cfg.name && n.name.startsWith('agentlab-')) || CHECK in n.labels)
           .filter((n) => !keep.has(n.name));
         const out: CleanupItem[] = [];
@@ -189,7 +191,7 @@ export class CleanupLeftoversService extends Context.Service<CleanupLeftoversSer
           if (name) using.set(name, Number(count));
         }
         for (const n of found) {
-          const grace = (CHECK in n.labels ? CHECK_HOURS : LEFTOVER_HOURS) * 3600;
+          const grace = (CHECK in n.labels ? CHECK_HOURS : LEFTOVER_HOURS) * HOUR_MS;
           const why = CHECK in n.labels ? "a check's" : 'its agent is no longer in the cluster';
           const users = using.get(n.name) ?? Number.NaN;
           if (!Number.isFinite(users) || users > 0)
@@ -202,7 +204,7 @@ export class CleanupLeftoversService extends Context.Service<CleanupLeftoversSer
         return out;
       });
 
-    const volumes = (dry: boolean, now = Date.now() / 1000): Effect.Effect<CleanupItem[]> =>
+    const volumes = (dry: boolean, now = Date.now()): Effect.Effect<CleanupItem[]> =>
       Effect.gen(function* looking() {
         const ls = ['docker', 'volume', 'ls', '--filter', 'dangling=true', '--format', '{{json .}}'];
         const names = rows((yield* run(ls)).out)
@@ -213,13 +215,13 @@ export class CleanupLeftoversService extends Context.Service<CleanupLeftoversSer
         const inspected = yield* run(['docker', 'volume', 'inspect', '-f', '{{.Name}} {{.CreatedAt}}', ...names]);
         for (const line of inspected.out.split('\n')) {
           const [name, at] = line.trim().split(' ');
-          if (name) created.set(name, epoch(at));
+          if (name) created.set(name, epochMs(at));
         }
         const out: CleanupItem[] = [];
         for (const name of names) {
           const age = now - (created.get(name) ?? now);
           out.push(
-            age < CHECK_HOURS * 3600
+            age < CHECK_HOURS * HOUR_MS
               ? item('volume', name, 'skipped', `agentlab's, unused; made ${ageText(age)} ago`)
               : yield* remove(
                   dry,
@@ -278,7 +280,7 @@ export class CleanupLeftoversService extends Context.Service<CleanupLeftoversSer
 
     const temps = (
       dry: boolean,
-      now = Date.now() / 1000,
+      now = Date.now(),
       dir = tmpdir(),
       mounts = MOUNTS,
     ): Effect.Effect<CleanupItem[], CheckFailed> =>
@@ -291,7 +293,7 @@ export class CleanupLeftoversService extends Context.Service<CleanupLeftoversSer
             continue;
           }
           const age = now - walk.newest(e.path);
-          if (age < TEMP_DAYS * DAY) {
+          if (age < TEMP_DAYS * DAY_MS) {
             out.push(item('temp', e.name, 'skipped', `in use ${ageText(age)} ago; goes after ${TEMP_DAYS} days`));
             continue;
           }

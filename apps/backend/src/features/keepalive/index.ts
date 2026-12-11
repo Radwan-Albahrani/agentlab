@@ -19,13 +19,13 @@ export { KeepaliveController, KeepaliveDepsService, KeepaliveJobs, KeepaliveServ
 export { PingData, usagePing } from './utils/ping-job.ts';
 export { isOn, jobId, reconcile, SETTING, step, turn, view, type Deps, type Provider } from './utils/keepalive.ts';
 export {
-  AFTER_RESET_S,
-  backoffS,
-  BACKOFF_MAX_S,
-  BACKOFF_S,
+  AFTER_RESET_MS,
+  backoffMs,
+  BACKOFF_MAX_MS,
+  BACKOFF_MS,
   nextPing,
   PING_PROMPT,
   rollingOf,
   ROLLING,
-  SIGNED_OUT_LOOK_S,
+  SIGNED_OUT_LOOK_MS,
 } from './utils/plan.ts';

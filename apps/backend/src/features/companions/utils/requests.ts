@@ -8,6 +8,7 @@ import { person, type ClusterJson } from '@agentlab/platform/cluster';
 import { CHANNELS_UID } from '@agentlab/core/channels';
 import { SafeFolder } from '@agentlab/platform/files/safe';
 import { asTrimmedScalar as str } from '@agentlab/platform/utils/json';
+import { MINUTE_MS } from '@agentlab/platform/utils/time';
 import {
   MAX_PER_TICK,
   MAX_REQUEST_BYTES,
@@ -351,7 +352,7 @@ export async function takeOld(
   else await takeFile(host, agent, home, request, (r) => queue(r, filename), filename);
 }
 
-const TMP_KEPT_S = 60; // a writer's temporary file this old was left behind, not still being written
+const TMP_KEPT_MS = MINUTE_MS; // a writer's temporary file this old was left behind, not still being written
 
 // One round over every agent's request folder; `queue` gets a request that becomes a job (`legacy`: the old file name).
 export async function intake(
@@ -376,7 +377,7 @@ export async function intake(
     using requests = folder;
     for (const name of requests.names().slice(0, MAX_PER_TICK)) {
       // a file still being written, renamed into place in a moment
-      if (name.endsWith('.tmp') && Date.now() / 1000 - requests.mtime(name) < TMP_KEPT_S) continue;
+      if (name.endsWith('.tmp') && Date.now() - requests.mtimeMs(name) < TMP_KEPT_MS) continue;
       const bytes = requests.isFile(name) ? requests.readBytes(name, MAX_REQUEST_BYTES + 1) : undefined;
       requests.remove(name); // first: it may hold a secret
       if (!bytes) continue;

@@ -57,7 +57,7 @@ export async function cleanup(v: View): Promise<Json> {
         }
       : null,
     failed:
-      failed && (!runs[0] || failed.createdAt / 1000 > runs[0].at)
+      failed && (!runs[0] || failed.createdAt > runs[0].at)
         ? { reason: failed.failedReason ?? '', at: failed.finishedAt }
         : null,
     // a preview older than the last run says nothing about now

@@ -25,7 +25,7 @@ export class StacksRenderedService extends Context.Service<StacksRenderedService
         for (const id of names) {
           try {
             const st = statSync(composeFile(rendered, id));
-            if (st.isFile()) out.push({ id, modified: st.mtimeMs / 1000 });
+            if (st.isFile()) out.push({ id, modified: Math.round(st.mtimeMs) });
           } catch {
             // a folder without a compose file
           }

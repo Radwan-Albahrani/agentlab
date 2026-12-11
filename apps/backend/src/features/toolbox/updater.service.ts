@@ -8,6 +8,7 @@ import { readJson, writeJsonAtomicEffect } from '@agentlab/platform/files';
 import { mkdir, rm } from '@agentlab/platform/files/fs';
 import { logger } from '@agentlab/platform/log';
 import { FEEDS, type Feeds } from '@agentlab/platform/releases';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { Context, Effect, Layer } from 'effect';
 import type { ToolboxFailed } from './errors.ts';
 import { ToolboxExecService } from './exec.service.ts';
@@ -65,11 +66,11 @@ export class ToolboxUpdaterService extends Context.Service<
       const t3 = yield* ToolboxT3Client;
       const pollMs = options.pollMs ?? 5000;
 
-      const due = (settings: Settings, now = Date.now() / 1000, stamp = STAMP) =>
+      const due = (settings: Settings, now = Date.now(), stamp = STAMP) =>
         Effect.sync(() => {
           let stampedAt: number | undefined;
           try {
-            stampedAt = statSync(stamp).mtimeMs / 1000;
+            stampedAt = statSync(stamp).mtimeMs;
           } catch {
             stampedAt = undefined;
           }
@@ -108,7 +109,8 @@ export class ToolboxUpdaterService extends Context.Service<
         Effect.orElseSucceed(() => false),
       );
 
-      const noteWaiting = (have: string, want: string, path = WAITING, now = Date.now() / 1000) =>
+      // the file's `since` is epoch seconds: the agent's accounts service reads it for the hub
+      const noteWaiting = (have: string, want: string, path = WAITING, now = Date.now() / SECOND_MS) =>
         Effect.gen(function* noting() {
           if (!want) {
             yield* rm(path, { force: true });

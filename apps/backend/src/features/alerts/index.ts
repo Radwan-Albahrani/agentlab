@@ -20,4 +20,4 @@ export { AlertsApplierService } from './applier.service.ts';
 export { AlertsFilesService } from './files.service.ts';
 export { AlertsService } from './service.ts';
 export { HOST_AGENT } from './utils/alerts.ts';
-export { BACKLOG_S, POLL as ALERTS_POLL } from './utils/notify.ts';
+export { BACKLOG_MS, POLL_MS as ALERTS_POLL_MS } from './utils/notify.ts';

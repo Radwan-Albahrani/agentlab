@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import type { CleanupItem } from '@agentlab/core/host';
 import { MAX_DEPTH, type SafeFolder } from '@agentlab/platform/files/safe';
 import { Context, Effect, Layer } from 'effect';
-import { DAY } from '@agentlab/platform/utils/time';
+import { DAY_MS } from '@agentlab/platform/utils/time';
 import { CACHE_DAYS, CACHES, newestKept, type Cache, type Use } from './utils/caches.ts';
 import { CleanupWalkService, type Walk } from './walk.service.ts';
 
@@ -30,9 +30,9 @@ export class CleanupCachesService extends Context.Service<CleanupCachesService, 
       const add = (folder: SafeFolder, entry: string): void => {
         const st = folder.lstat(entry);
         if (!st) return;
-        use.last = Math.max(use.last, st.mtimeMs / 1000);
+        use.last = Math.max(use.last, st.mtimeMs);
         if (st.isDirectory()) return; // its read time is this walk's own
-        use.last = Math.max(use.last, st.atimeMs / 1000);
+        use.last = Math.max(use.last, st.atimeMs);
         if (st.nlink === 1) use.bytes += st.blocks * 512;
         else use.linked = true;
       };
@@ -59,13 +59,13 @@ export class CleanupCachesService extends Context.Service<CleanupCachesService, 
         if (newest.has(name)) continue;
         const use = useOf(cache, name);
         if (c.unlinked && use.linked) continue;
-        if (over || now - use.last >= days * DAY) out.push([name, use]);
+        if (over || now - use.last >= days * DAY_MS) out.push([name, use]);
       }
       return out;
     };
 
     return {
-      trim: (base, home, agent, dry, over, now = Date.now() / 1000, days = CACHE_DAYS) =>
+      trim: (base, home, agent, dry, over, now = Date.now(), days = CACHE_DAYS) =>
         Effect.sync(() => {
           const items: CleanupItem[] = [];
           for (const c of CACHES) {

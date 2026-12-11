@@ -55,7 +55,7 @@ export class CleanupWalkService extends Context.Service<CleanupWalkService, Walk
     };
 
     const newestIn = (top: SafeFolder): number => {
-      let latest = top.stat().mtimeMs / 1000;
+      let latest = top.stat().mtimeMs;
       const visit = (folder: SafeFolder, depth: number): void => {
         for (const e of folder.entries()) {
           if (e.dir) {
@@ -63,7 +63,7 @@ export class CleanupWalkService extends Context.Service<CleanupWalkService, Walk
             using sub = open(folder, e.name);
             if (sub) visit(sub, depth - 1);
           } else {
-            latest = Math.max(latest, folder.mtime(e.name));
+            latest = Math.max(latest, folder.mtimeMs(e.name));
           }
         }
       };

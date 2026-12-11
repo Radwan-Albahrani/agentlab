@@ -12,6 +12,7 @@ import {
   type Ioctl,
 } from '#backend/src/features/storage/utils/stored.ts';
 import { type Budget, diskOf, levelOf } from '@agentlab/core/storage';
+import { HOUR_MS, MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { Effect, Layer } from 'effect';
 import { HostContext } from '#backend/src/core/host-context.ts';
 import { StorageApplierService } from '#backend/src/features/storage/applier.service.ts';
@@ -73,12 +74,12 @@ describe('fill alerts', () => {
 
 test('a finished cleanup makes the breakdown stale', () => {
   const { host } = fakeHost();
-  const scanned = Date.now() / 1000 - 60;
+  const scanned = Date.now() - MINUTE_MS;
   host.events.record('cleanup', 'Cleanup started from the hub');
   expect(storage.cleanedSince(host, scanned)).toBe(false); // started is not finished
   host.events.record('cleanup', 'Cleanup freed 3.1 GB');
   expect(storage.cleanedSince(host, scanned)).toBe(true);
-  expect(storage.cleanedSince(host, Date.now() / 1000 + 1)).toBe(false);
+  expect(storage.cleanedSince(host, Date.now() + SECOND_MS)).toBe(false);
 });
 
 test('breakdown rows from du', () => {
@@ -182,7 +183,7 @@ describe('the disk budget', () => {
   test('measured again only once it is old or a cleanup ran since', async () => {
     const { host, calls } = fakeHost();
     // a minute ago: still fresh, and the cleanup below is after it even when both land in one millisecond
-    host.store.dump('usage.json', { budget: budgetAt(50, Date.now() / 1000 - 60) });
+    storage.saveUsage(host.store, { budget: budgetAt(50, Date.now() - MINUTE_MS) }); // usage.json keeps epoch seconds
     await check(host, {});
     expect(calls.some((c) => c.cmd.includes('agentlab-watch-budget'))).toBe(false);
     host.events.record('cleanup', 'Cleanup freed 3 GB');
@@ -192,15 +193,15 @@ describe('the disk budget', () => {
 
   test('heavy work is refused at 95% of the budget or of an agent share, never on a stale measurement', () => {
     const { host, cfg } = fakeHost();
-    const t = 1_000_000;
+    const t = 1_800_000_000_000;
     const shared = { ...cfg, storage: { ...cfg.storage, mode: 'shared' as const } };
-    host.store.dump('usage.json', { budget: budgetAt(96, t) });
+    storage.saveUsage(host.store, { budget: budgetAt(96, t) });
     const all = storage.heavyRefusals(host.store, shared, 'This build', t);
     expect([...all.keys()].sort()).toEqual(['omar', 'sara']);
     expect(all.get('sara')).toStartWith("This build refused: agentlab's pool uses 96 GB of its 100 GB budget");
     expect(storage.budgetRefusal(host.store, 'The backup', t)).toStartWith('The backup refused:');
-    expect(storage.heavyRefusals(host.store, shared, 'This build', t + 3600).size).toBe(0);
-    host.store.dump('usage.json', { budget: budgetAt(70, t, 59 * GB, 62 * GB) });
+    expect(storage.heavyRefusals(host.store, shared, 'This build', t + HOUR_MS).size).toBe(0);
+    storage.saveUsage(host.store, { budget: budgetAt(70, t, 59 * GB, 62 * GB) });
     expect(storage.budgetRefusal(host.store, 'The backup', t)).toBeNull();
     expect(storage.heavyRefusals(host.store, shared, 'This build', t).get('omar')).toBe(
       "This build refused: the agents' storage is 95% full (59 GB of 62 GB, the limit for new work is 95%). " +
@@ -265,7 +266,7 @@ test('each disk says its filesystem, and when it became btrfs', () => {
   // the btrfs mount over the old one is what is in use
   expect(kind('/p/omar-example-com', 'omar-example-com')).toEqual({
     fs: 'btrfs',
-    converted: 1764600000,
+    converted: 1764600000 * SECOND_MS, // convert-*.json is agentctl's, in epoch seconds
   });
   expect(kind('/p/lina-example-com', 'lina-example-com')).toEqual({ fs: 'btrfs' }); // made btrfs
   expect(kind('/p/gone', 'gone')).toEqual({});

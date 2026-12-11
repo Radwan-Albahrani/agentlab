@@ -9,8 +9,8 @@ import { runtime } from '@agentlab/core/runtime';
 import { Context, Effect, Layer } from 'effect';
 import { askAccounts } from '@/core/accounts-client.ts';
 import { HostContext, type Host } from '@/core/host-context.ts';
-import { DAY } from '@agentlab/platform/utils/time';
-import { T3_TREES } from './utils/hostagent.ts';
+import { DAY_MS, HOUR_MS } from '@agentlab/platform/utils/time';
+import { inMs, T3_TREES } from './utils/hostagent.ts';
 import { ORPHAN_DAYS, SCRATCH_DAYS, SETTLED_HOURS, TRANSCRIPT_DAYS, TRANSCRIPTS, TURBO_DAYS } from './utils/janitor.ts';
 import { CleanupWalkService, type Walk } from './walk.service.ts';
 
@@ -78,14 +78,14 @@ export class CleanupScanService extends Context.Service<CleanupScanService, Clea
         .map((e) => e.name)
         .filter((name) => {
           const st = folder.lstat(name);
-          return st !== undefined && now - st.mtimeMs / 1000 >= days * DAY;
+          return st !== undefined && now - st.mtimeMs >= days * DAY_MS;
         });
 
     const chatsDone = (agentId: string, cid: string): Effect.Effect<Done> =>
       Effect.promise(async () => {
         try {
           const { known, trees } = await askAccounts(host, agentId, cid, runtime.worktrees, {});
-          return known ? new Map(Object.entries(trees).map(([wt, use]) => [wt, use.done])) : undefined;
+          return known ? new Map(Object.entries(trees).map(([wt, use]) => [wt, inMs(use).done])) : undefined;
         } catch {
           return undefined;
         }
@@ -95,7 +95,7 @@ export class CleanupScanService extends Context.Service<CleanupScanService, Clea
       agentId,
       cid,
       root,
-      now = Date.now() / 1000,
+      now = Date.now(),
       hours = SETTLED_HOURS,
       days = ORPHAN_DAYS,
       ask = chatsDone(agentId, cid),
@@ -135,13 +135,13 @@ export class CleanupScanService extends Context.Service<CleanupScanService, Clea
               ? [...doneSince].filter(([w]) => w.startsWith(`${thread}/`)).map(([, since]) => since)
               : [];
           if (!uses.length) {
-            if (now - statSync(path).mtimeMs / 1000 > days * DAY) out.push(wt); // orphan: no chat knows it
-          } else if (uses.every((since) => typeof since === 'number' && now - since > hours * 3600)) out.push(wt);
+            if (now - statSync(path).mtimeMs > days * DAY_MS) out.push(wt); // orphan: no chat knows it
+          } else if (uses.every((since) => typeof since === 'number' && now - since > hours * HOUR_MS)) out.push(wt);
         }
         return out;
       });
 
-    const staleBuilds: CleanupScan['staleBuilds'] = (root, now = Date.now() / 1000, days = SCRATCH_DAYS, depth = 4) =>
+    const staleBuilds: CleanupScan['staleBuilds'] = (root, now = Date.now(), days = SCRATCH_DAYS, depth = 4) =>
       Effect.sync(() => {
         using home = walk.open(root, 'home');
         if (!home) return [];
@@ -167,12 +167,12 @@ export class CleanupScanService extends Context.Service<CleanupScanService, Clea
             }
           };
           visit(folder, join(root, 'home', project.name), 0);
-          if (found.length && now - walk.newestIn(folder) > days * DAY) out.push(...found);
+          if (found.length && now - walk.newestIn(folder) > days * DAY_MS) out.push(...found);
         }
         return out;
       });
 
-    const turboEntries: CleanupScan['turboEntries'] = (root, now = Date.now() / 1000, days = TURBO_DAYS, depth = 6) =>
+    const turboEntries: CleanupScan['turboEntries'] = (root, now = Date.now(), days = TURBO_DAYS, depth = 6) =>
       Effect.sync(() => {
         const out: string[] = [];
         for (const top of ['workspace', 'home']) {
@@ -192,7 +192,7 @@ export class CleanupScanService extends Context.Service<CleanupScanService, Clea
         return out;
       });
 
-    const oldTranscripts: CleanupScan['oldTranscripts'] = (root, now = Date.now() / 1000, days = TRANSCRIPT_DAYS) =>
+    const oldTranscripts: CleanupScan['oldTranscripts'] = (root, now = Date.now(), days = TRANSCRIPT_DAYS) =>
       Effect.sync(() => {
         const out: string[] = [];
         for (const sub of TRANSCRIPTS) {
@@ -240,7 +240,7 @@ export class CleanupScanService extends Context.Service<CleanupScanService, Clea
       oldTranscripts,
       clear,
       clearBuilds: (root, days = SCRATCH_DAYS, dry = false) =>
-        Effect.flatMap(staleBuilds(root, Date.now() / 1000, days), (found) => clear(root, found, dry)),
+        Effect.flatMap(staleBuilds(root, Date.now(), days), (found) => clear(root, found, dry)),
     };
   }
 

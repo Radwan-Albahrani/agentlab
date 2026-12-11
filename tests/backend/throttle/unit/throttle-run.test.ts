@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { Effect } from 'effect';
 import { ThrottleProcService } from '#backend/src/features/throttle/proc.service.ts';
 import { ThrottleRunService } from '#backend/src/features/throttle/run.service.ts';
@@ -43,14 +44,14 @@ function options(over: Partial<Options> = {}): Options {
     cwd: dir,
     cgroup: join(dir, 'no-cgroup'), // unknown: as good as unlimited
     proc: '/proc',
-    now: () => Date.now() / 1000,
+    now: () => Date.now(),
     sleep: (ms) => Effect.sleep(Math.min(ms, 20)),
     ...over,
   };
 }
 
 const alive = (): void => {
-  writeFileSync(join(spool, 'broker.alive'), JSON.stringify({ at: Date.now() / 1000 }));
+  writeFileSync(join(spool, 'broker.alive'), JSON.stringify({ at: Date.now() / SECOND_MS })); // the shims' file: seconds
 };
 
 test('a command is described by its tool, first two words and the repository it runs in', () => {
@@ -91,13 +92,13 @@ test("a process tree's memory adds up its children at any depth", () => {
 });
 
 test('without a live broker it runs on the local check, writing nothing to the spool', async () => {
-  expect(await admit(options(), 'bun', 'sig', 'label', Date.now() / 1000 + 5)).toBeUndefined();
+  expect(await admit(options(), 'bun', 'sig', 'label', Date.now() + 5 * SECOND_MS)).toBeUndefined();
   expect(readdirSync(spool)).toEqual([]);
 });
 
 test('with a live broker it waits for its go, touching its job meanwhile', async () => {
   alive();
-  const waiting = admit(options(), 'bun', 'bun test @ shop', 'bun test · shop', Date.now() / 1000 + 10);
+  const waiting = admit(options(), 'bun', 'bun test @ shop', 'bun test · shop', Date.now() + 10 * SECOND_MS);
   let job: string | undefined;
   for (let i = 0; i < 100 && !job; i++) {
     job = readdirSync(spool).find((f) => f.endsWith('.job'));
@@ -116,17 +117,17 @@ test('with a live broker it waits for its go, touching its job meanwhile', async
 
 test('a broker that goes quiet leaves the decision to the local check; the deadline ends any wait', async () => {
   alive();
-  let t = Date.now() / 1000;
+  let t = Date.now();
   const o = options({ now: () => t });
-  const waiting = admit(o, 'bun', 's', 'l', t + 60);
+  const waiting = admit(o, 'bun', 's', 'l', t + 60 * SECOND_MS);
   await Bun.sleep(30);
-  t += 30; // broker.alive is stale now
+  t += 30 * SECOND_MS; // broker.alive is stale now
   expect(await waiting).toMatch(/^[0-9a-f]{12}$/);
 });
 
 test("a job the broker refuses stops waiting, says the broker's reason and leaves nothing behind", async () => {
   alive();
-  const waiting = admit(options(), 'bun', 'bun run build @ shop', 'bun run build · shop', Date.now() / 1000 + 10);
+  const waiting = admit(options(), 'bun', 'bun run build @ shop', 'bun run build · shop', Date.now() + 10 * SECOND_MS);
   let job: string | undefined;
   for (let i = 0; i < 100 && !job; i++) {
     job = readdirSync(spool).find((f) => f.endsWith('.job'));

@@ -29,15 +29,15 @@ export function rows(out: string): Record<string, string>[] {
   return got;
 }
 
-// Epoch s from Docker's times ("2026-12-01T10:00:00.123456789Z", "2026-12-01 10:00:00 +0000 UTC"); 0 for its zero time.
-export function epoch(time: string | undefined): number {
+// Epoch ms from Docker's times ("2026-12-01T10:00:00.123456789Z", "2026-12-01 10:00:00 +0000 UTC"); 0 for its zero time.
+export function epochMs(time: string | undefined): number {
   const t = (time ?? '')
     .trim()
     .replace(/ \+0000 UTC$/, 'Z')
     .replace(' ', 'T')
     .replace(/(\.\d{3})\d+/, '$1');
   const ms = Date.parse(t);
-  return Number.isFinite(ms) && ms > 0 ? ms / 1000 : 0;
+  return Number.isFinite(ms) && ms > 0 ? ms : 0;
 }
 
 export function item(

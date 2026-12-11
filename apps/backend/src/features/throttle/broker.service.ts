@@ -9,7 +9,7 @@ import { ThrottlePeaksService } from './peaks.service.ts';
 import { ThrottleSpoolService } from './spool.service.ts';
 import { homes } from './utils/homes.ts';
 import { toAdmit, type MemoryUse, type ThrottleJob } from './utils/scheduler.ts';
-import { IO_PRESSURE_DEFAULT, STALE_S } from './utils/settings.ts';
+import { IO_PRESSURE_DEFAULT, STALE_MS } from './utils/settings.ts';
 import * as spool from './utils/spool.ts';
 
 type Config = Pick<ClusterJson, 'agents' | 'limits' | 'storage'>;
@@ -36,7 +36,7 @@ export class ThrottleBrokerService extends Context.Service<ThrottleBrokerService
           const finished = spool.finished(dir);
           const jobs: ThrottleJob[] = [];
           for (const job of spool.jobs(dir, agent)) {
-            if (Date.now() / 1000 - job.seen > STALE_S) spool.forget(dir, job);
+            if (Date.now() - job.seen > STALE_MS) spool.forget(dir, job);
             else jobs.push(job);
           }
           return { ended: finished, live: jobs };
@@ -61,7 +61,7 @@ export class ThrottleBrokerService extends Context.Service<ThrottleBrokerService
           yield* facts.memoryPressure,
           yield* facts.ioPressure,
           ioMax,
-          Date.now() / 1000 - lastStart,
+          Date.now() - lastStart,
         );
         for (const job of admitted) {
           const home = folders.get(job.agent);
@@ -70,7 +70,7 @@ export class ThrottleBrokerService extends Context.Service<ThrottleBrokerService
             spool.admit(dir, job);
           });
           job.admitted = true;
-          lastStart = Date.now() / 1000;
+          lastStart = Date.now();
         }
       });
 

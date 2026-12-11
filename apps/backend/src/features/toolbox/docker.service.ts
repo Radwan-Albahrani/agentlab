@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { connect, createServer, type Server, type Socket } from 'node:net';
 import { chmod, unlink } from '@agentlab/platform/files/fs';
 import { logger } from '@agentlab/platform/log';
+import { MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { Context, Deferred, Effect, Layer, Queue, type Scope } from 'effect';
 import type { ToolboxFailed } from './errors.ts';
 import { ToolboxExecService } from './exec.service.ts';
@@ -65,7 +66,7 @@ export class ToolboxDockerService extends Context.Service<
           }
           yield* Effect.sleep(500);
         }
-        log.warn(`Docker engine did not come up within ${o.startWaitMs / 1000} s (see ~/logs/dockerd.log)`);
+        log.warn(`Docker engine did not come up within ${o.startWaitMs / SECOND_MS} s (see ~/logs/dockerd.log)`);
       });
 
       const ensureEngine = Effect.gen(function* ensuring() {
@@ -119,10 +120,12 @@ export class ToolboxDockerService extends Context.Service<
 
       const stopIfIdle = (now = Date.now()) =>
         Effect.gen(function* stopping() {
-          if (state.clients || now - state.lastUsed < o.idleS * 1000 || !(yield* engineUp(o.engine))) return false;
+          if (state.clients || now - state.lastUsed < o.idleMs || !(yield* engineUp(o.engine))) return false;
           const ps = yield* exec.run(['docker', '-H', `unix://${o.engine}`, 'ps', '-q']);
           if (ps.code !== 0 || ps.stdout.trim()) return false;
-          log.info(`no clients or running containers for ${Math.floor(o.idleS / 60)} min, stopping the Docker engine`);
+          log.info(
+            `no clients or running containers for ${Math.floor(o.idleMs / MINUTE_MS)} min, stopping the Docker engine`,
+          );
           yield* supervise('stop');
           return true;
         });
@@ -154,7 +157,7 @@ export class ToolboxDockerService extends Context.Service<
           });
           yield* chmod(o.socket, 0o600).pipe(Effect.mapError(failed('docker proxy')));
           log.info(
-            `listening on ${o.socket}; engine starts on first use, stops after ${Math.floor(o.idleS / 60)} idle min`,
+            `listening on ${o.socket}; engine starts on first use, stops after ${Math.floor(o.idleMs / MINUTE_MS)} idle min`,
           );
           return server;
         }),

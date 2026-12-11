@@ -1,5 +1,6 @@
 // Where the host's files are and how often it looks; the cluster's data folder decides most of it.
 import { dirname, join } from 'node:path';
+import { HOUR_MS, MINUTE_MS } from '@agentlab/platform/utils/time';
 
 export const CLUSTER_PATH = process.env['AGENTLAB_CLUSTER'] ?? '/srv/agentlab/rendered/cluster.json';
 export const RELEASE = join(import.meta.dir, '..', '..', '..', '..', '..'); // the release folder this runs from (the repo's tree)
@@ -17,10 +18,10 @@ export const SECRETS_MAP =
 export const ALERT_LEVELS = [80, 90, 95] as const; // % full
 export const REARM_BELOW = 5; // points below a level before it alerts again
 export const JANITOR_AT = 90; // % full: the cleanup runs now rather than at its next scheduled time
-export const SCAN_EVERY_S = 3 * 3600; // per-folder breakdown of what each agent stores
+export const SCAN_EVERY_MS = 3 * HOUR_MS; // per-folder breakdown of what each agent stores
 export const SCAN_MIN_BYTES = 200_000_000; // smaller folders are left out of the breakdown
 export const SCAN_DEPTH = 4; // deep enough to name what fills a folder (home/.local/share/docker)
-export const BUDGET_EVERY_S = 600; // the disk budget ([storage] budget) is measured again this often, and after a cleanup
+export const BUDGET_EVERY_MS = 10 * MINUTE_MS; // the disk budget ([storage] budget) is measured again this often, and after a cleanup
 
 // Alerts to admins' phones (watch/alerts.ts): how often it looks, and when memory counts as under pressure.
 export const ALERTS_EVERY_MS = 15_000;
@@ -30,7 +31,7 @@ export const MEMORY_AVAILABLE_MIN = 10; // % of RAM available; earlyoom acts at 
 export const MEMORY_STALL_MIN = 1; // % of the last 10 s a cgroup stalled, to count as stalling
 export const MEMORY_CAPPED_AT = 0.95; // of its memory.max, a cgroup is at its own limit
 export const MEMORY_CAPPED_SHARE = 0.75; // of the stall in cgroups at their own limit, it is not host pressure
-export const ALERT_BACKLOG_S = 30 * 60; // older restarts and watchdog firings than this, found on a first look, stay quiet
+export const ALERT_BACKLOG_MS = 30 * MINUTE_MS; // older restarts and watchdog firings than this, found on a first look, stay quiet
 export const NOTICES_KEPT = 50;
 
 export const CHECK_EVERY_MS = 30_000;

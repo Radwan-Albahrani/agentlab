@@ -21,7 +21,7 @@ import { readEnv, type Env } from '@/core/hub-env.ts';
 import { buildId, Http, type Shell } from '@/core/http.ts';
 import { Log } from '@/core/log.ts';
 import { Runner } from '@/core/runner.ts';
-import { AlertsHubLayer, AlertsService, ALERTS_POLL } from '@/features/alerts/index.ts';
+import { AlertsHubLayer, AlertsService, ALERTS_POLL_MS } from '@/features/alerts/index.ts';
 import {
   accountsKey,
   accountsUrl,
@@ -569,7 +569,7 @@ const program = Effect.gen(function* hubProgram() {
         }),
       ),
     );
-    yield* loop('homelab alerts', ALERTS_POLL * 1000, async () => {
+    yield* loop('homelab alerts', ALERTS_POLL_MS, async () => {
       await Effect.runPromise(alerts.round());
     });
   }

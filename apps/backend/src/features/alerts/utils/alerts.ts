@@ -12,10 +12,11 @@ import { gigabytes, GIB } from '@agentlab/core/size-rules';
 import type { AlertKind, AlertNotice, Container, Containers, Usage } from '@agentlab/core/host';
 import * as disk from '@agentlab/core/storage';
 import { capitalize } from '@agentlab/core/text-rules';
+import { MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import type { Tell } from '@/core/host-context.ts';
 import { fresh, KINDS, step, type AlertEvent, type Persisted } from '@/features/alerts/machine.ts';
 import {
-  ALERT_BACKLOG_S,
+  ALERT_BACKLOG_MS,
   MEMORY_AVAILABLE_MIN,
   MEMORY_CAPPED_AT,
   MEMORY_CAPPED_SHARE,
@@ -48,7 +49,7 @@ export interface AlertsFile {
   machines: Record<string, Persisted & { kind: AlertKind }>;
   notices: AlertNotice[];
   autoheal: { offset: number };
-  watchdog: { seen: number | null }; // the newest firing already reported (epoch s)
+  watchdog: { seen: number | null }; // the newest firing already reported (epoch ms)
   names: Record<string, Who>; // by container, worked out when its incident started, kept while it is open
 }
 
@@ -296,14 +297,14 @@ export function autohealLog(watch: string): string {
 }
 
 export interface Restart {
-  at: number;
+  at: number; // epoch ms
   container: string;
   streak: number;
   ok: boolean;
 }
 
 // The restarts in the complete lines of the autoheal script's log text (a line still being written waits for the next
-// look), and how many bytes those lines took.
+// look), and how many bytes those lines took. The script (agentctl's) writes each line's `at` in epoch seconds.
 export function restartsOf(text: string): [Restart[], number] {
   const end = text.lastIndexOf('\n') + 1;
   const out: Restart[] = [];
@@ -311,7 +312,7 @@ export function restartsOf(text: string): [Restart[], number] {
     try {
       const r = JSON.parse(line) as Partial<Restart>;
       if (typeof r.container === 'string' && typeof r.at === 'number') {
-        out.push({ at: r.at, container: r.container, streak: Number(r.streak) || 0, ok: r.ok !== false });
+        out.push({ at: r.at * SECOND_MS, container: r.container, streak: Number(r.streak) || 0, ok: r.ok !== false });
       }
     } catch {
       continue;
@@ -346,7 +347,7 @@ export function autohealTexts(who: Who, r?: Restart): Pick<Reading, 'alert' | 'r
 
 // The autoheal restarts still worth telling (not older than the backlog), as the readings of their incidents.
 export function recentRestarts(restarts: readonly Restart[], at: number): Restart[] {
-  return restarts.filter((r) => at - r.at <= ALERT_BACKLOG_S);
+  return restarts.filter((r) => at - r.at <= ALERT_BACKLOG_MS);
 }
 
 const CLEAN_STOP = new Set([0, 137, 143]); // exited on its own, or stopped (SIGKILL/SIGTERM) on purpose
@@ -361,7 +362,7 @@ export function down(c: Container): boolean {
   return !CLEAN_STOP.has(exitCode(c));
 }
 
-const SNAPSHOT_STALE_S = 300;
+const SNAPSHOT_STALE_MS = 5 * MINUTE_MS;
 
 function whatHappened(c: Container): string {
   if (c.state === 'restarting') return 'It has kept crashing and restarting for five minutes.';
@@ -377,7 +378,7 @@ export function servicesReadings(
   cluster: ClusterJson,
   at = now(),
 ): Reading[] {
-  if (!snapshot || at - snapshot.at > SNAPSHOT_STALE_S) return []; // the watcher's look is old: say nothing
+  if (!snapshot || at - snapshot.at > SNAPSHOT_STALE_MS) return []; // the watcher's look is old: say nothing
   const texts = (who: Who, c?: Container): Pick<Reading, 'alert' | 'recovered'> => ({
     alert: {
       title: `${who.name} is down`,
@@ -410,7 +411,7 @@ export function servicesReadings(
 const MINUTES = /about (\d+) minutes/;
 
 export interface Firing {
-  at: number;
+  at: number; // epoch ms
   minutes: number | null;
 }
 
@@ -426,7 +427,7 @@ export function firings(text: string): Firing[] {
     if (typeof e !== 'object' || e === null) continue;
     const { kind, action, at, reason } = e as Record<string, unknown>;
     if (kind !== 'watchdog' || action !== 'restart' || typeof at !== 'string') continue;
-    const when = new Date(at).getTime() / 1000;
+    const when = new Date(at).getTime();
     const m = typeof reason === 'string' ? MINUTES.exec(reason) : null;
     if (Number.isFinite(when)) out.push({ at: when, minutes: m ? Number(m[1]) : null });
   }
@@ -435,12 +436,11 @@ export function firings(text: string): Firing[] {
 
 export const TAIL_BYTES = 64 * 1024;
 
-const clock = (at: number): string =>
-  new Date(at * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+const clock = (at: number): string => new Date(at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
 // The watchdog's firings in the tail of its log (`text`; null when it has no log).
 export function watchdogReadings(text: string | null, file: AlertsFile, at = now()): Reading[] {
-  const seen = file.watchdog.seen ?? at - ALERT_BACKLOG_S;
+  const seen = file.watchdog.seen ?? at - ALERT_BACKLOG_MS;
   const recent = (text === null ? [] : firings(text)).filter((f) => f.at > seen);
   const last = recent.at(-1);
   if (last) file.watchdog.seen = last.at;
@@ -625,7 +625,7 @@ export function storageReadings(
 ): Reading[] {
   const out: Reading[] = [];
   const b = usage?.budget;
-  if (b && at - b.at <= disk.STALE_S) {
+  if (b && at - b.at <= disk.STALE_MS) {
     const everyone = cluster.agents.filter((a) => a.id && a.path).map((a) => a.id);
     const told = hostAgent ? [...everyone, HOST_AGENT] : everyone;
     out.push(...budgetReadings(b, file, told));

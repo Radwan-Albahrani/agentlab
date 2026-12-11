@@ -21,6 +21,7 @@ export {
   lastBudget,
   MOUNTS,
   measuredBudget,
+  saveUsage,
   scannedRows,
   sharesOf,
   startScan,

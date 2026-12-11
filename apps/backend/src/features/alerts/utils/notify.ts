@@ -2,10 +2,11 @@
 // that kind on. What has gone out is remembered in hub.db, so a notice raised while the hub was down (the host just
 // came back) still goes out once, and a hub's first start sends no old backlog (service.ts does it; these are its rules).
 import type { AlertNotice } from '@agentlab/core/host';
+import { MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { ping, type Ping, type PushApi, type SentApi } from '@/features/push/index.ts';
 
-export const POLL = 10; // s
-export const BACKLOG_S = 30 * 60; // a first start sends notices this recent, no older
+export const POLL_MS = 10 * SECOND_MS;
+export const BACKLOG_MS = 30 * MINUTE_MS; // a first start sends notices this recent, no older
 
 const ICONS: Readonly<Record<AlertNotice['kind'], string>> = {
   memory: '🧠',
