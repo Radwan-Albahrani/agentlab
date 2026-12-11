@@ -125,7 +125,8 @@ test('people: a person opens with their apps; unlink, merge and split are asked 
   await expect(sheet).toContainText('WhatsApp · +49 ••• 001'); // the number is only partly shown
   await expect(sheet).not.toContainText('0000001');
   await expect(sheet).toContainText('Slack · @rami');
-  await expect(sheet.getByRole('listitem').filter({ hasText: 'Ram gym' })).toContainText('Same phone number');
+  await expect(sheet.getByText('Linked by the same phone number')).toHaveCount(1); // said once, not on each row
+  await expect(sheet.getByRole('listitem').filter({ hasText: 'Ram gym' })).not.toContainText('Same phone number');
   if (shots) {
     await still(sheet);
     await page.screenshot({ path: shotName(info, '/people#person') });

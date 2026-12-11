@@ -38,6 +38,15 @@ export const LINK_WORDS: Readonly<Record<PersonApp['link'], string>> = {
   owner: 'Linked by you',
 };
 
+/** The same, as one sentence about all of a person's apps. */
+export const LINK_SENTENCES: Readonly<Record<PersonApp['link'], string>> = {
+  '': '',
+  phone: 'Linked by the same phone number',
+  email: 'Linked by the same email',
+  name: 'Linked by the same name',
+  owner: 'Linked by you',
+};
+
 // From the least sure to the surest.
 const WEAKEST_FIRST: readonly PersonApp['link'][] = ['name', 'email', 'phone', 'owner'];
 
@@ -50,6 +59,15 @@ export function howLine(p: PersonRow): string {
 }
 
 const NO_BREAK = String.fromCodePoint(0xa0);
+
+/** How most of a person's apps were joined, said once for all of them ('' for a person on one app); the apps joined
+ * some other way say so themselves. A tie goes to the weaker way. */
+export function commonLink(p: PersonRow): PersonApp['link'] {
+  if (p.apps.length < 2) return '';
+  const count = (link: PersonApp['link']) => p.apps.filter((a) => a.link === link).length;
+  const best = WEAKEST_FIRST.reduce((top, link) => (count(link) > count(top) ? link : top), WEAKEST_FIRST[0] ?? '');
+  return count(best) > 0 ? best : '';
+}
 
 /** A number with its middle hidden, "+49 ••• 567", so an identity is told apart without showing the whole number; the
  * spaces do not break, so a narrow line keeps the number whole. */

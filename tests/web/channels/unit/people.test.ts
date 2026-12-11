@@ -3,10 +3,12 @@ import type { PersonApp, PersonRow, Suggestion } from '@agentlab/core/hub-people
 import {
   ambiguousNote,
   appNames,
+  commonLink,
   filterPeople,
   filterSuggestions,
   howLine,
   identityLine,
+  LINK_SENTENCES,
   LINK_WORDS,
   maskPhone,
   REASON_WORDS,
@@ -79,6 +81,20 @@ test('how sure a person is one: the weakest link, nothing for one app', () => {
   expect(howLine(email)).toBe('Same email');
   const owner = person('p7', 'Owner', [app('slack', 'a', { link: 'owner' }), app('telegram', 'b', { link: 'owner' })]);
   expect(howLine(owner)).toBe('Linked by you');
+});
+
+test('how most of a person’s apps were joined is said once; a tie goes to the weaker way', () => {
+  expect(commonLink(rami)).toBe('phone');
+  expect(commonLink(kai)).toBe('');
+  const three = person('p5', 'Three', [
+    app('slack', 'a', { link: 'phone' }),
+    app('whatsapp', 'b', { link: 'phone' }),
+    app('telegram', 'c', { link: 'name' }),
+  ]);
+  expect(commonLink(three)).toBe('phone');
+  const tie = person('p4', 'Tie', [app('slack', 'a', { link: 'phone' }), app('telegram', 'b', { link: 'name' })]);
+  expect(commonLink(tie)).toBe('name');
+  expect(LINK_SENTENCES.phone).toBe('Linked by the same phone number');
 });
 
 test('every way two apps are joined has plain words', () => {

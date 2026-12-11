@@ -23,17 +23,22 @@ const styles = stylex.create({
     overflowWrap: 'anywhere',
     textAlign: 'start', // a second line starts under the first, not centred
   },
+  // the groups reach as far from the screen's edge as a screen's own do (16), not the sheet's 28
+  snug: { display: 'grid', gap: 26, minWidth: 0, marginInline: `calc(-1 * ${space.lg})` },
 });
 
 export function PageSheet({
   open,
   onOpenChange,
   title,
+  snug,
   children,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
+  /** On a phone, the groups take the width a screen's do, for rows with a lot to say. */
+  snug?: boolean;
   children: ReactNode;
 }) {
   const wide = useWide();
@@ -59,7 +64,7 @@ export function PageSheet({
               Done
             </Button>
           </div>
-          {children}
+          {snug ? <div {...stylex.props(styles.snug)}>{children}</div> : children}
         </div>
       </SheetContent>
     </Sheet>

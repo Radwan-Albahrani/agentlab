@@ -1,15 +1,24 @@
 import { useState } from 'react';
-import type { PersonRow } from '@agentlab/core/hub-people';
+import type { PersonApp, PersonRow } from '@agentlab/core/hub-people';
 import { chatApp } from '@/shared/utils/companion';
 import { agoShort } from '@/shared/utils/format';
-import { appNames, identityLine, LINK_WORDS } from '@/features/channels/utils/people';
+import { appNames, commonLink, identityLine, LINK_SENTENCES, LINK_WORDS } from '@/features/channels/utils/people';
 import { AppTile } from '@/shared/components/AppTile';
 import { Danger, Group, GlyphTile, PageSheet, PersonMark, PickerSheet, Row, RowMenu, Text, press } from '@agentlab/ui';
 import { useAct } from '@/shared/hooks/act';
 
-/** One app's identity of a person: their name there, what tells it from the others (app and handle or number), why it
- * was joined to them, and when they last talked. Each is its own line: none is cut short. */
-function Identity({ person, app }: { person: PersonRow; app: PersonRow['apps'][number] }) {
+/** One app's identity of a person: their name there, what tells it from the others (app and handle or number) on a
+ * line of its own that stays whole, and when they last talked. Only an app joined another way than the rest says why;
+ * the sheet says it once for the others. */
+function Identity({
+  person,
+  app,
+  common,
+}: {
+  person: PersonRow;
+  app: PersonRow['apps'][number];
+  common: PersonApp['link'];
+}) {
   const act = useAct();
   const alone = person.apps.length < 2;
   return (
@@ -18,10 +27,10 @@ function Identity({ person, app }: { person: PersonRow; app: PersonRow['apps'][n
       title={
         <>
           {app.name}
-          <Text as="div" variant="footnote" tone="muted">
+          <Text as="div" variant="footnote" tone="muted" clamp>
             {identityLine(app)}
           </Text>
-          {LINK_WORDS[app.link] && (
+          {app.link !== common && LINK_WORDS[app.link] && (
             <Text as="div" variant="footnote" tone="muted">
               {LINK_WORDS[app.link]}
             </Text>
@@ -71,12 +80,13 @@ export function PersonSheet({
           if (!open) onClose();
         }}
         title={person?.name ?? ''}
+        snug
       >
         {person && (
           <>
-            <Group header="Their apps">
+            <Group header="Their apps" footer={LINK_SENTENCES[commonLink(person)]}>
               {person.apps.map((a) => (
-                <Identity key={`${a.channel}:${a.id}`} person={person} app={a} />
+                <Identity key={`${a.channel}:${a.id}`} person={person} app={a} common={commonLink(person)} />
               ))}
             </Group>
             <Group>
