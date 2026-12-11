@@ -1,9 +1,9 @@
+import type { ChannelState } from '@agentlab/core/channel-rules';
 import { ADAPTERS } from '@agentlab/core/chat-apps';
 import { prUrl, shortPr } from '@agentlab/core/pull-rules';
 import { escapeRegExp } from '@agentlab/core/text-rules';
 import type {
   CaseItem,
-  ChannelState,
   ConversationLine,
   ItemState,
   Phase,
@@ -343,11 +343,14 @@ export const chatApp = (app?: string): ChatApp => (app ? CHAT_APPS[app] : undefi
 
 /** Where a channel stands (the hub derives it), as a pill. */
 export const CHANNEL_STATE: Record<ChannelState, Pill> = {
-  needs_setup: ['To set up', 'warn'],
+  unconfigured: ['To set up', 'warn'],
   pairing: ['Needs you', 'warn'],
   connecting: ['Connecting…', 'info'],
   live: ['Live', 'ok'],
-  down: ['Offline', 'bad'],
+  offline: ['Offline', 'bad'],
+  failed: ['Offline', 'bad'],
+  removing: ['Offline', 'bad'],
+  removed: ['Offline', 'bad'],
   paused: ['Paused', 'idle'],
 };
 

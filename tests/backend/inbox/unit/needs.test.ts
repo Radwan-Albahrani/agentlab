@@ -224,7 +224,7 @@ describe('needs', () => {
     const app = (name: string, state: AppLink['state']): Pick<AppLink, 'name' | 'state'> => ({ name, state });
     const h = health({ connected: false, workspace: 'https://acme.slack.com' }, [
       app('Slack', 'live'),
-      app('WhatsApp', 'down'),
+      app('WhatsApp', 'offline'),
     ]);
     expect([h['connected'], h['down']]).toEqual([false, ['WhatsApp']]);
   });

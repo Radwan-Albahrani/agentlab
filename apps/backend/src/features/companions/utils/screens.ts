@@ -1,4 +1,5 @@
 // A companion's page and its tabs: its work (tasks, cases, ledgers), pull requests, polls, settings, secrets, routing.
+import { isDownish } from '@agentlab/core/channel-rules';
 import { appOfId } from '@agentlab/core/chat-apps';
 import { PullOutcome } from '@agentlab/core/hub-companions';
 import type { Heartbeat } from '@agentlab/platform/companion';
@@ -190,7 +191,7 @@ export function faces(people: { name: string; avatar?: string }[], tasks: { conv
 export function health(hb: Heartbeat, appLinks: Pick<AppLink, 'name' | 'state'>[]): Json {
   return {
     connected: hb.connected ?? null, // to all its chat apps (false when any one is down)
-    down: appLinks.filter((a) => a.state === 'down').map((a) => a.name), // which of them, by their channel state
+    down: appLinks.filter((a) => isDownish(a.state)).map((a) => a.name), // which of them, by their channel state
     workspace: hb.workspace ?? '',
     channels: (hb.channels ?? []).length,
     people: (hb.people ?? []).length,

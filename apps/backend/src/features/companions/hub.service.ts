@@ -148,14 +148,14 @@ export class CompanionsHubService extends Context.Service<CompanionsHubService, 
             link.since = row.since;
             link.link = row.link;
           } else if (missing.length) {
-            link.state = 'needs_setup';
+            link.state = 'unconfigured';
             link.detail = `missing ${missing.join(', ')}`;
           } else if (!running) {
-            link.state = 'down';
+            link.state = 'offline';
             link.detail = runner.error || 'the companion is not running';
             link.since = hb.at ?? null;
           } else if (conns[a] !== undefined) {
-            link.state = conns[a] ? 'live' : 'down';
+            link.state = conns[a] ? 'live' : 'offline';
           }
           return link;
         });

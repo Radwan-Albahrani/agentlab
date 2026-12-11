@@ -5,6 +5,7 @@ import { budgetDisk, peopleDisks, type Disk } from '@/core/utils/disks.ts';
 import { gigabytes } from '@agentlab/core/size-rules';
 import { DAY_MS, HOUR_MS } from '@agentlab/platform/utils/time';
 import { shortName, shortVersion } from '@agentlab/platform/utils/text';
+import { isDownish } from '@agentlab/core/channel-rules';
 import { adapter } from '@agentlab/core/chat-apps';
 import { isHostAgent, owners, type ClusterJson } from '@agentlab/platform/cluster';
 import { RESUME_WORDS, type NoticeActor } from '@agentlab/core/docket';
@@ -185,7 +186,7 @@ function* companionNeeds(ctx: Ctx, comps: Companion[]): Generator<Need> {
       const settings = link('Secrets', `${c.url}#secrets`, 'key');
       yield item(about, 'info', 'bot', `${nice} is not set up yet`, why, [settings], { to: settings.href });
     } else if (down(c)) {
-      const apps = c.apps.filter((a) => a.state === 'down').map((a) => a.name);
+      const apps = c.apps.filter((a) => isDownish(a.state)).map((a) => a.name);
       const where = c.state === 'offline' ? 'offline' : `disconnected from ${apps.join(' and ') || app}`;
       const restart = post('Restart', `/api/companions/${c.name}/restart`, 'power');
       yield item(about, 'bad', 'bot', `${nice} is ${where}`, 'It cannot take or finish tasks.', [restart], {
@@ -198,7 +199,7 @@ function* companionNeeds(ctx: Ctx, comps: Companion[]): Generator<Need> {
     } else {
       for (const a of c.apps) {
         const channels = link('Channels', `${c.url}#channels`, 'chat');
-        if (a.state === 'needs_setup') {
+        if (a.state === 'unconfigured') {
           const why = `It works on its other apps meanwhile (${a.detail}).`;
           yield item(about, 'info', 'bot', `${nice} waits for its ${a.name} setup`, why, [channels], {
             to: channels.href,

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useParams } from 'react-router';
 import { useChannelFeature, useCompanionAction } from '@/shared/api/actions';
 import { useCompanion } from '@/shared/api/queries';
+import { isDownish } from '@agentlab/core/channel-rules';
 import type { ChannelFeature } from '@agentlab/core/hub-companions';
 import { CHANNEL_STATE, chatApp } from '@/shared/utils/companion';
 import { useRestart } from '@/shared/utils/restarting';
@@ -150,7 +151,7 @@ export default function Channel() {
           <Row icon={<GlyphTile icon="info" tone={tone === 'bad' ? 'bad' : 'warn'} />} title={a.detail} wrap />
         </Group>
       )}
-      {a.state === 'needs_setup' && (
+      {a.state === 'unconfigured' && (
         <Group>
           <Row icon={<GlyphTile icon="gear" />} title="Set up its channel" variant="action" render={page(onChannel)} />
         </Group>
@@ -183,7 +184,7 @@ export default function Channel() {
           </Group>
         </>
       )}
-      {a.state === 'down' && (
+      {isDownish(a.state) && (
         <Group>
           <Row
             icon={<GlyphTile icon="restart" />}
