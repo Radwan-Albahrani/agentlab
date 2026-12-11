@@ -1,7 +1,9 @@
 // A report from the agent that runs a run: the one writer of run_view's execution columns. The stage moves only along
 // the stages, the issue follows, and what Docket asked of the run is done once the report shows it taken.
+import type { IssueBrief } from '@agentlab/core/docket-link';
 import { canMove, RUNNING } from '@agentlab/core/docket-model';
 import { Context, Effect, Layer } from 'effect';
+import type { z } from 'zod';
 import { DocketBase } from '@/core/docket-base.ts';
 import { BoardsAccessService, BoardsService } from '@/features/boards/index.ts';
 import { IssuesService } from '@/features/issues/index.ts';
@@ -18,6 +20,8 @@ export class RunsReportService extends Context.Service<
   RunsReportService,
   {
     readonly report: (agent: string, input: Report) => Effect.Effect<void, RunNotFound | RunConflict | CardFailure>;
+    // an issue as it is now, for an agent that has a run of it (null: no such issue, or none of the agent's runs is for it)
+    readonly issueFor: (agent: string, id: string) => Effect.Effect<z.input<typeof IssueBrief> | null>;
   }
 >()('agentlab/runs/RunsReportService') {
   static readonly make = Effect.gen(function* make() {
@@ -32,6 +36,13 @@ export class RunsReportService extends Context.Service<
     const card = yield* RunsCardService;
     const notices = yield* RunsNoticesService;
     return {
+      issueFor: (agent, id) =>
+        Effect.gen(function* issueFor() {
+          if (!views.ofIssues([id]).some((r) => r.agent === agent)) return null;
+          const issue = yield* issues.byId(id);
+          const board = issue && (yield* boards.byId(issue.board));
+          return issue && board ? yield* issues.brief(issue, board) : null;
+        }),
       report: (agent, input) =>
         Effect.gen(function* report() {
           const run = views.reported(input.runId);

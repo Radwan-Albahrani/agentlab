@@ -3,8 +3,10 @@
 // fakes as Layers of their own (PipelineDeps.layer). Every call has a timeout and a few quick tries for a blip
 // (a socket that dropped, T3 restarting); what is left is a typed failure the caller decides on.
 import { CallError } from '@agentlab/core';
+import type { IssueBrief } from '@agentlab/core/docket-link';
 import { Clock, Context, Duration, Effect, Layer, Schedule, Semaphore } from 'effect';
 import { withLogger } from 'evlog/effect';
+import type { z } from 'zod';
 import type { T3Client } from '@agentlab/t3';
 import type { Facts, PipelineDeps } from './pipeline.ts';
 import type { ToDocket } from '@/features/agent-link/index.ts';
@@ -31,6 +33,8 @@ export class T3 extends Context.Service<T3, T3Client>()('docket/T3') {}
 export interface DocketLink {
   report(input: Parameters<ToDocket['report']>[0]): Effect.Effect<void, LinkDown | DocketRefused>;
   split(input: Parameters<ToDocket['split']>[0]): Effect.Effect<{ issues: string[] }, LinkDown | DocketRefused>;
+  // the issue as Docket has it now; undefined when Docket gives none (a Docket from before the call, or no such issue)
+  issue(id: string): Effect.Effect<z.output<typeof IssueBrief> | undefined, LinkDown>;
 }
 export class Link extends Context.Service<Link, DocketLink>()('docket/Link') {}
 
@@ -113,6 +117,16 @@ export function liveLayer(d: PipelineDeps): Layer.Layer<Services> {
     Layer.succeed(Link, {
       report: (input) => linkCall(d, 'report', (client) => client.report(input)).pipe(Effect.asVoid),
       split: (input) => linkCall(d, 'split', (client) => client.split(input)),
+      issue: (id) =>
+        linkCall(d, 'issue', (client) =>
+          client.issue({ id }).then(
+            (got) => got.issue ?? undefined,
+            (error: unknown) => {
+              if (error instanceof CallError && error.status === 404) return undefined; // a Docket from before the call
+              throw error;
+            },
+          ),
+        ).pipe(Effect.catchTag('DocketRefused', () => Effect.succeed(undefined))),
     }),
     Layer.succeed(GitHub, {
       gh: (args) =>

@@ -21,6 +21,7 @@ import {
   GitHubFailed,
   type DocketError,
   type DocketRefused,
+  type IssueGone,
   type LinkDown,
   type T3Refused,
   type T3Unreachable,
@@ -29,6 +30,7 @@ import { pulls } from '@/features/github/index.ts';
 import { handled, set } from './log.ts';
 import { toMs } from '@agentlab/platform/utils/time';
 import { fail } from './owner-events.ts';
+import { issueOf } from './issue.ts';
 import { Deps, GitHub, Jobs, Link, locked, nowS, prState, T3, type Services } from '@/features/runs/utils/services.ts';
 import { apply, load, note, patch, withdrawReviews } from './moves.ts';
 
@@ -73,7 +75,8 @@ function failed(row: Row, error: DocketError): Effect.Effect<void, never, Servic
     const now = yield* nowS;
     const tries = row.tries + 1;
     const wait = RETRY_S[Math.min(tries - 1, RETRY_S.length - 1)] ?? 120;
-    const holds = row.lane === 't3' && tries > RETRY_S.length && holdsRun(row.effect);
+    // a Docket that does not answer holds nothing: its tries go on until it does
+    const holds = row.lane === 't3' && tries > RETRY_S.length && holdsRun(row.effect) && error._tag !== 'LinkDown';
     yield* (yield* RunsRepository).putOwed(row.id, {
       tries,
       why: error.why,
@@ -81,7 +84,10 @@ function failed(row: Row, error: DocketError): Effect.Effect<void, never, Servic
     });
     yield* handled(error, holds ? 'held: its owner nudges it' : `tried again in ${wait} s`);
     if (row.effect.effect === 'report') return;
-    const said = `T3 did not take the ${WHAT[row.effect.effect]}: ${error.why}`;
+    const said =
+      row.lane === 't3' && error._tag === 'LinkDown'
+        ? `Docket did not give the issue for the ${WHAT[row.effect.effect]}: ${error.why}`
+        : `T3 did not take the ${WHAT[row.effect.effect]}: ${error.why}`;
     const run = yield* load(row.runId);
     if (!run) return;
     if (!holds) {
@@ -160,7 +166,7 @@ function performOne(runId: string, row: Row): Effect.Effect<Outcome, never, Serv
     const run = yield* load(runId);
     if (!run || !wanted(run, row)) return { dropped: true } as const;
     const owed = row.effect;
-    const work: Effect.Effect<Outcome, Tried, Services> = (() => {
+    const work: Effect.Effect<Outcome, Tried | IssueGone, Services> = (() => {
       switch (owed.effect) {
         case 'report':
           return report(row);
@@ -194,6 +200,13 @@ function performOne(runId: string, row: Row): Effect.Effect<Outcome, never, Serv
         // a move the service will not take: kept in the log, the next report goes on
         handled(e, 'refused by Docket: done').pipe(Effect.as(DONE)),
       ),
+      Effect.catchTag('IssueGone', (e: IssueGone) =>
+        // nothing can be tried again for an issue Docket has not got: the run fails, and a start brings the issue again
+        handled(e, 'the run fails').pipe(
+          Effect.andThen(fail(runId, 'Docket has no issue to give for this run: start the card again.')),
+          Effect.as(DONE),
+        ),
+      ),
       Effect.catch((e: Exclude<Tried, DocketRefused>) => Effect.succeed<Outcome>({ retry: e })),
     );
   });
@@ -220,7 +233,11 @@ function message(row: Row): Effect.Effect<Outcome, T3Unreachable | T3Refused, T3
   });
 }
 
-function startPlan(runId: string, run: Loaded, row: Row): Effect.Effect<Outcome, T3Unreachable | T3Refused, Services> {
+function startPlan(
+  runId: string,
+  run: Loaded,
+  row: Row,
+): Effect.Effect<Outcome, T3Unreachable | T3Refused | LinkDown | IssueGone, Services> {
   return Effect.gen(function* startPlan() {
     if (run.chats.work) return DONE;
     const d = yield* Deps;
@@ -229,13 +246,20 @@ function startPlan(runId: string, run: Loaded, row: Row): Effect.Effect<Outcome,
     const folders = yield* RunsFolderService;
     if (row.tries === 0) yield* folders.clear(dir);
     yield* folders.make(dir);
-    let prompt = planPrompt(d, runId, run.dispatch, run.facts, d.role(run.dispatch.companion));
+    const issue = yield* issueOf(runId, run.dispatch);
+    let prompt = planPrompt(d, runId, issue, run.facts, d.role(run.dispatch.companion));
     const attempt = run.snapshot.context.attempt;
     if (attempt > 1)
       prompt += `\n\nThis is attempt ${attempt}: the last one stopped at "${run.facts.note || 'a stop'}".`;
-    const title = `${run.dispatch.issue.identifier} ${run.dispatch.issue.title}`;
+    const title = `${issue.identifier} ${issue.title}`;
     const project = `${d.ctx.env.workspace}/${run.facts.project}`;
-    const branch = branchOf(run.dispatch);
+    const branch = run.facts.branch || branchOf(issue);
+    // kept before the chat starts: a try after a cut-off start finds the same branch, whatever the issue is called then
+    if (!run.facts.branch) {
+      yield* patch(runId, (f) => {
+        f.branch = branch;
+      }).pipe(Effect.ignore);
+    }
     const thread = yield* t3.start({
       project,
       title,
@@ -270,7 +294,7 @@ function startReview(
   runId: string,
   run: Loaded,
   row: Row,
-): Effect.Effect<Outcome, T3Unreachable | T3Refused, Services> {
+): Effect.Effect<Outcome, T3Unreachable | T3Refused | LinkDown | IssueGone, Services> {
   return Effect.gen(function* startReview() {
     const d = yield* Deps;
     const t3 = yield* T3;
@@ -294,6 +318,7 @@ function startReview(
       return DONE;
     }
     yield* (yield* RunsFolderService).remove(`${folder(d, runId)}/review.json`);
+    const issue = yield* issueOf(runId, run.dispatch);
     const again = ctx.rounds > 0 && run.chats.review;
     if (again) {
       const turn = yield* t3.turn(again);
@@ -301,7 +326,7 @@ function startReview(
       if (turn.state !== 'owner_stopped' && !turn.gone) {
         const key = `${row.key}-again`;
         const models = modelsOf(yield* t3.tiers);
-        const text = `The author pushed fixes. Review the pull request again. ${reviewPrompt(d, runId, run.dispatch, run.facts, models)}`;
+        const text = `The author pushed fixes. Review the pull request again. ${reviewPrompt(d, runId, issue, run.facts, models)}`;
         if (!(yield* t3.landed([key])).has(key)) yield* t3.message(again, text, key);
         yield* patch(runId, (f) => {
           f.reviewBy = 'agent';
@@ -321,16 +346,16 @@ function startReview(
           )
         : null;
     if (plan) yield* note(runId, { detail: modelsLine(plan), ...(pr ? { pr } : {}) });
-    const title = `Review ${run.dispatch.issue.identifier} ${pr ? `${pr.repo}#${pr.number}` : ''}`;
+    const title = `Review ${issue.identifier} ${pr ? `${pr.repo}#${pr.number}` : ''}`;
     const thread = yield* t3.start({
       project: `${d.ctx.env.workspace}/${run.facts.project}`,
       title,
-      prompt: reviewPrompt(d, runId, run.dispatch, { ...run.facts, reviewPlan: plan }, modelsOf(resolved)),
+      prompt: reviewPrompt(d, runId, issue, { ...run.facts, reviewPlan: plan }, modelsOf(resolved)),
       ...(plan?.reviewer ? { model: { kind: 'tier', tier: plan.reviewer.model, effort: plan.reviewer.effort } } : {}),
       // a checkout of the PR's branch to run its tests in, on a branch of its own
       tree: {
-        branch: `${run.facts.branch || branchOf(run.dispatch)}-review-${Math.trunc(row.atMs / 1000)}`,
-        base: run.facts.branch || branchOf(run.dispatch),
+        branch: `${run.facts.branch || branchOf(issue)}-review-${Math.trunc(row.atMs / 1000)}`,
+        base: run.facts.branch || branchOf(issue),
       },
       key: { key: row.key, since: row.atMs / 1000 },
     });

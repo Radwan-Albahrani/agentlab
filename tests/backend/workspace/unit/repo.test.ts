@@ -2,9 +2,9 @@
 // earlier runs, its name, then the model; why it picked goes on the card.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import type { WorkspaceRepo } from '@agentlab/core/docket-repo';
-import type { Dispatch } from '#backend/src/features/runs/utils/pipeline.ts';
+import type { Brief } from '#backend/src/features/runs/utils/pipeline.ts';
 import { startRun } from '#backend/src/features/runs/utils/owner-events.ts';
-import { dispatch, loudLog, PLAN, quietLog, World } from '#tests/support/accounts/world.ts';
+import { dispatch, loudLog, PLAN, quietLog, World, type FullDispatch } from '#tests/support/accounts/world.ts';
 
 const worlds: World[] = [];
 beforeAll(quietLog);
@@ -37,7 +37,7 @@ async function world(repos?: WorkspaceRepo[]): Promise<World> {
 
 const four = () => world(FOUR);
 
-function issue(body: string, over: Partial<Dispatch['issue']> = {}): Dispatch {
+function issue(body: string, over: Partial<Brief> = {}): FullDispatch {
   const d = dispatch();
   return { ...d, issue: { ...d.issue, body, ...over } };
 }

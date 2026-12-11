@@ -29,7 +29,13 @@ import { noChats, RunsRepository, type RunChats, type StoredRun } from '#backend
 import { testCtx, type TestCtx } from './agent.ts';
 import type { Chats } from '#backend/src/features/chats/index.ts';
 import type { Lane, ReportInput } from '#backend/src/features/runs/utils/owed.ts';
-import { folder, type Dispatch, type Facts, type PipelineDeps } from '#backend/src/features/runs/utils/pipeline.ts';
+import {
+  folder,
+  type Brief,
+  type Dispatch,
+  type Facts,
+  type PipelineDeps,
+} from '#backend/src/features/runs/utils/pipeline.ts';
 import { drain } from '#backend/src/features/runs/utils/effects.ts';
 import { RunsFolderService } from '#backend/src/features/runs/folder.service.ts';
 import { DocketRefused, LinkDown } from '#backend/src/features/runs/errors.ts';
@@ -325,8 +331,17 @@ export class FakeLink {
   down = false;
   refuse: (input: ReportInput) => string = () => '';
   splits: { runId: string; parts: { key: string; title: string; body: string }[] }[] = [];
+  issues: Record<string, Brief> = {}; // Docket's issues by id, as it has them now
+  noIssueCall = false; // a Docket from before the issue call (it answers 404, which the agent reads as none)
+  asked: string[] = []; // the ids of the issues asked for, in order
 
   readonly service: DocketLink = {
+    issue: (id: string) =>
+      Effect.suspend((): Effect.Effect<Brief | undefined, LinkDown> => {
+        this.asked.push(id);
+        if (this.down) return Effect.fail(LinkDown.of('issue: not linked right now'));
+        return Effect.succeed(this.noIssueCall ? undefined : this.issues[id]);
+      }),
     report: (input: ReportInput & { seq?: number }) =>
       Effect.suspend((): Effect.Effect<void, LinkDown | DocketRefused> => {
         if (this.down) return Effect.fail(LinkDown.of('report: not linked right now'));
@@ -440,7 +455,10 @@ export const PR = {
   ],
 };
 
-export function dispatch(over: Partial<Dispatch> = {}, settings: Partial<Dispatch['settings']> = {}): Dispatch {
+// A dispatch as the service sends it: the issue whole.
+export type FullDispatch = Dispatch & { issue: Brief };
+
+export function dispatch(over: Partial<FullDispatch> = {}, settings: Partial<Dispatch['settings']> = {}): FullDispatch {
   return {
     runId: 'run1',
     issue: {

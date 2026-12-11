@@ -48,6 +48,12 @@ const DocketErrors = defineErrorCatalog('docket', {
     why: "The run's record is not in runs.db (never started here, or removed)",
     fix: 'Start the card again from Docket.',
   },
+  ISSUE_GONE: {
+    message: 'Docket has no issue to give for the run',
+    status: 404,
+    why: "The Docket service has no such issue (or none of this agent's runs is for it), and the run kept none of its content",
+    fix: 'Start the card again from Docket: the run then brings the issue with it.',
+  },
   NOT_WAITING: {
     message: 'Nothing waits on that here',
     status: 409,
@@ -98,6 +104,13 @@ export class RunMissing extends Data.TaggedError('RunMissing')<{ why: string; ca
   }
 }
 
+// The issue a run needs is not on Docket and the run holds none of it: the run fails (a start brings it again).
+export class IssueGone extends Data.TaggedError('IssueGone')<{ why: string; cause: EvlogError }> {
+  static of(runId: string) {
+    return new IssueGone({ why: `no issue for run ${runId}`, cause: explained('ISSUE_GONE', runId) });
+  }
+}
+
 // An owner's answer the run does not wait on: the service gets a 409 with `why` as its message.
 export class NotWaiting extends Data.TaggedError('NotWaiting')<{ why: string; cause: EvlogError }> {
   static of(why: string) {
@@ -142,4 +155,5 @@ export type DocketError =
   | HandoverIncomplete
   | GitHubFailed
   | RunMissing
+  | IssueGone
   | NotWaiting;
