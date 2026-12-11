@@ -5,6 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import { CHAT_APPS, isChatApp, type ChatApp } from '@agentlab/core/chat-apps';
 import { emailKey } from '@agentlab/core/person-rules';
+import { openUrl } from '@agentlab/core/people-open';
 import type { PeopleAct, PersonApp, PersonRow, Suggestion } from '@agentlab/core/hub-people';
 import { match, pairOf, type Contact, type Matched, type Reason } from '@agentlab/core/people-match';
 import { callingCode, compareNames, nameOf, sameName } from '@agentlab/core/people-names';
@@ -39,10 +40,16 @@ export class PeopleList {
   private readonly repo: Repo;
   private readonly any = new Map<string, string>(); // channel + an id or alias -> the identity's own id
   private readonly apps = new Map<string, ChatApp>(); // channel -> its app
+  private readonly spaces = new Map<string, string>(); // channel -> its workspace's address, as its transport said
   private ambiguous: number | null = null; // names the last match found shared on one app; null until it ran
 
   constructor(repo: Repo) {
     this.repo = repo;
+  }
+
+  // A channel's workspace address (Slack's), which opens its people in the app.
+  workspace(channel: string, address: string): void {
+    if (address) this.spaces.set(channel, address);
   }
 
   // The identity an app id (or one of its aliases) names in a channel.
@@ -221,17 +228,21 @@ export class PeopleList {
         return best.source === 'auto' ? 'name' : 'owner';
       };
       const apps = members
-        .map((i): PersonApp => ({
-          channel: i.channelId,
-          app: this.appOfRow(i),
-          id: i.appId,
-          name: i.name,
-          handle: i.handle,
-          phone: i.phone,
-          link: members.length > 1 ? joinedBy(i) : '',
-          lastMs: i.lastMs,
-          gone: !i.present,
-        }))
+        .map((i): PersonApp => {
+          const app = this.appOfRow(i);
+          return {
+            channel: i.channelId,
+            app,
+            id: i.appId,
+            name: i.name,
+            handle: i.handle,
+            phone: i.phone,
+            url: openUrl(app, { id: i.appId, handle: i.handle, phone: i.phone }, this.spaces.get(i.channelId) ?? ''),
+            link: members.length > 1 ? joinedBy(i) : '',
+            lastMs: i.lastMs,
+            gone: !i.present,
+          };
+        })
         .sort(
           (a, b) =>
             Number(a.gone) - Number(b.gone) ||

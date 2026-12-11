@@ -11,6 +11,7 @@ import {
   LINK_SENTENCES,
   LINK_WORDS,
   maskPhone,
+  openLabel,
   REASON_WORDS,
   sortPeople,
 } from '@/features/channels/utils/people';
@@ -25,6 +26,7 @@ const app = (appId: string, name: string, more: Partial<PersonApp> = {}): Person
   name,
   handle: '',
   phone: '',
+  url: '',
   link: '',
   lastMs: 0,
   gone: false,
@@ -114,6 +116,11 @@ test('an identity is told apart by its app and handle, or its number with the mi
   );
   expect(identityLine(app('telegram', 'Lena'))).toBe('Telegram');
   expect(maskPhone('12')).toBe('');
+});
+
+test('the link that opens a person in their app says whom and where', () => {
+  expect(openLabel(app('slack', 'Rami Haddad'))).toBe('Open Rami Haddad in Slack');
+  expect(openLabel(app('whatsapp', 'Ram gym'))).toBe('Open Ram gym in WhatsApp');
 });
 
 test('names shared on one app are said in the right number', () => {

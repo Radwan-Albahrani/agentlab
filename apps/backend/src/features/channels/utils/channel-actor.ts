@@ -165,6 +165,7 @@ export class ChannelActor {
     const t = this.transport;
     if (!t) return;
     try {
+      this.deps.people.workspace(this.channel.id, t.workspace());
       this.deps.people.sync(this.channel.id, t.addressBook());
     } catch (error) {
       this.log.warn(`${this.channel.id}: the people list was not updated:`, String(error));

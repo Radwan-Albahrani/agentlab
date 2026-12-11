@@ -32,44 +32,53 @@ import {
 } from '@agentlab/ui';
 import { AppTile } from '@/shared/components/AppTile';
 import { useAct } from '@/shared/hooks/act';
+import { IdentityRow } from '@/features/channels/components/IdentityRow';
 import { CompanionsOrChannels } from '@/features/companions';
 import { PersonSheet } from './PersonSheet';
 
-/** Two people the matcher thinks are one: confirmed in one tap, or turned down for good. */
+/** Two people the matcher thinks are one: confirmed in one tap, or turned down for good. Under it are both sides' apps,
+ * each opening that person in their app, to check who they are before confirming. */
 function SuggestionRow({ s }: { s: Suggestion }) {
   const act = useAct();
   return (
-    <Row
-      title={`${s.a.name} and ${s.b.name}`}
-      detail={REASON_WORDS[s.reason]}
-      wrap
-      trailing={
-        <Button
-          variant="tinted"
-          size="sm"
-          onClick={() => {
-            void act('/api/people', { do: 'merge', a: s.a.id, b: s.b.id });
-          }}
-        >
-          Merge
-        </Button>
-      }
-      accessory={
-        <RowMenu
-          label={`${s.a.name} and ${s.b.name}: actions`}
-          actions={[
-            {
-              label: 'Not the same person',
-              icon: 'close',
-              danger: true,
-              onSelect: () => {
-                void act('/api/people', { do: 'dismiss', a: s.a.id, b: s.b.id });
+    <>
+      <Row
+        title={`${s.a.name} and ${s.b.name}`}
+        detail={REASON_WORDS[s.reason]}
+        wrap
+        trailing={
+          <Button
+            variant="tinted"
+            size="sm"
+            onClick={() => {
+              void act('/api/people', { do: 'merge', a: s.a.id, b: s.b.id });
+            }}
+          >
+            Merge
+          </Button>
+        }
+        accessory={
+          <RowMenu
+            label={`${s.a.name} and ${s.b.name}: actions`}
+            actions={[
+              {
+                label: 'Not the same person',
+                icon: 'close',
+                danger: true,
+                onSelect: () => {
+                  void act('/api/people', { do: 'dismiss', a: s.a.id, b: s.b.id });
+                },
               },
-            },
-          ]}
-        />
-      }
-    />
+            ]}
+          />
+        }
+      />
+      {[...s.a.apps, ...s.b.apps]
+        .filter((a) => !a.gone)
+        .map((a) => (
+          <IdentityRow key={`${a.channel}:${a.id}`} app={a} />
+        ))}
+    </>
   );
 }
 

@@ -24,6 +24,7 @@ const identity = (app: string, id: string, name: string, more: object = {}) => (
   name,
   handle: '',
   phone: '',
+  url: '',
   link: '',
   lastMs: 0,
   gone: false,
@@ -32,15 +33,28 @@ const identity = (app: string, id: string, name: string, more: object = {}) => (
 const person = (id: string, name: string, apps: object[]) => ({ id, name, apps });
 
 const RAMI = person('p0000000000a1', 'Rami Haddad', [
-  identity('slack', 'U1', 'Rami Haddad', { link: 'phone', handle: 'rami', lastMs: Date.now() - 3_600_000 }),
-  identity('whatsapp', '491700000001@s.whatsapp.net', 'Ram gym', { link: 'phone', phone: '+49 170 0000001' }),
+  identity('slack', 'U1', 'Rami Haddad', {
+    link: 'phone',
+    handle: 'rami',
+    url: 'https://acme.example.com/team/U1',
+    lastMs: Date.now() - 3_600_000,
+  }),
+  identity('whatsapp', '491700000001@s.whatsapp.net', 'Ram gym', {
+    link: 'phone',
+    phone: '+49 170 0000001',
+    url: 'https://wa.me/491700000001',
+  }),
 ]);
 const LENA = person('p0000000000a2', 'Lena Park', [
   identity('slack', 'U2', 'Lena Park', { link: 'name' }),
   identity('telegram', '77', 'Lena', { link: 'name', handle: 'lena_p' }),
 ]);
-const KAI = person('p0000000000a3', 'Kai Berg', [identity('whatsapp', '491700000003@s.whatsapp.net', 'Kai Berg')]);
-const KAI_SLACK = person('p0000000000a4', 'Kai B.', [identity('slack', 'U4', 'Kai B.')]);
+const KAI = person('p0000000000a3', 'Kai Berg', [
+  identity('whatsapp', '491700000003@s.whatsapp.net', 'Kai Berg', { url: 'https://wa.me/491700000003' }),
+]);
+const KAI_SLACK = person('p0000000000a4', 'Kai B.', [
+  identity('slack', 'U4', 'Kai B.', { url: 'https://acme.example.com/team/U4' }),
+]);
 const NOOR = person('p0000000000a5', 'محمد الخليل', [
   identity('whatsapp', '491700000005@s.whatsapp.net', 'محمد الخليل', { link: 'owner' }),
   identity('slack', 'U5', 'Mohamed Al-Khalil', { link: 'owner' }),
@@ -103,6 +117,15 @@ test('people: a suggestion is confirmed in one tap, or turned down (intercepted)
   const suggestions = group(page, /^Might be the same person/);
   const row = suggestions.getByRole('listitem').filter({ hasText: 'Kai Berg and Kai B.' });
   await expect(row).toContainText('Similar name');
+  // both sides open in their own apps, to check who they are before merging
+  await expect(suggestions.getByRole('link', { name: 'Open Kai Berg in WhatsApp' })).toHaveAttribute(
+    'href',
+    'https://wa.me/491700000003',
+  );
+  await expect(suggestions.getByRole('link', { name: 'Open Kai B. in Slack' })).toHaveAttribute(
+    'href',
+    'https://acme.example.com/team/U4',
+  );
   await row.getByRole('button', { name: 'Merge' }).click();
   await expect.poll(() => asked).toEqual([{ do: 'merge', a: KAI.id, b: KAI_SLACK.id }]);
   await row.getByRole('button', { name: /actions$/ }).click();
@@ -131,7 +154,22 @@ test('people: a person opens with their apps; unlink, merge and split are asked 
     await still(sheet);
     await page.screenshot({ path: shotName(info, '/people#person') });
   }
+  // each app's identity opens that person in the app (a new tab; the phone opens the app itself)
+  for (const [name, href] of [
+    ['Open Ram gym in WhatsApp', 'https://wa.me/491700000001'],
+    ['Open Rami Haddad in Slack', 'https://acme.example.com/team/U1'],
+  ] as const) {
+    const open = sheet.getByRole('link', { name });
+    await expect(open).toHaveAttribute('href', href);
+    await expect(open).toHaveAttribute('target', '_blank');
+    await expect(open).toHaveAttribute('rel', 'noopener noreferrer');
+  }
+  const popups: string[] = [];
+  page.on('popup', (p) => popups.push(p.url()));
+  // the menu is beside the link, not in it: opening it follows nothing
+  await expect(sheet.getByRole('link', { name: 'Open Ram gym in WhatsApp' }).getByRole('button')).toHaveCount(0);
   await sheet.getByRole('button', { name: /^Ram gym on WhatsApp: actions$/ }).click();
+  expect(popups).toEqual([]);
   await page.getByRole('menuitem', { name: 'Not this person' }).click();
   await expect.poll(() => asked).toEqual([{ do: 'unlink', channel: 'me-whatsapp', id: '491700000001@s.whatsapp.net' }]);
   await sheet.getByRole('button', { name: /^Merge with/ }).click();
@@ -149,6 +187,20 @@ test('people: a person opens with their apps; unlink, merge and split are asked 
   const confirm = page.getByRole('alertdialog', { name: 'Split Rami Haddad?' });
   await confirm.getByRole('button', { name: 'Split' }).click();
   await expect.poll(() => asked.at(-1)).toEqual({ do: 'split', person: RAMI.id });
+  expect(errors).toEqual([]);
+});
+
+test('people: an identity the app gives no way to open is no link @one-theme', async ({ page }) => {
+  const errors = await guard(page);
+  await people(page);
+  await page.goto('/people');
+  await settled(page);
+  await group(page, /^5 people/)
+    .getByRole('button', { name: /^Lena Park/ })
+    .click();
+  const sheet = page.getByRole('dialog', { name: 'Lena Park', exact: true });
+  await expect(sheet).toContainText('Telegram · @lena_p');
+  await expect(sheet.getByRole('link')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 

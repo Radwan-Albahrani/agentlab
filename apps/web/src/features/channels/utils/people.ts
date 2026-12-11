@@ -81,6 +81,9 @@ export function identityLine(a: PersonApp): string {
   return [chatApp(a.app).name, a.handle ? `@${a.handle}` : maskPhone(a.phone)].filter(Boolean).join(' · ');
 }
 
+/** What a link that opens the person in their own app is called to a screen reader: "Open Rami Haddad in Slack". */
+export const openLabel = (a: PersonApp): string => `Open ${a.name} in ${chatApp(a.app).name}`;
+
 const RECENT_MS = 30 * 86_400_000;
 
 /** The last time the owner or a companion talked with the person on any app, 0 for never. */
