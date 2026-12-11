@@ -44,10 +44,12 @@ export function ledgerRow(taskId: string, item: Json, nowMs = Date.now()): Ledge
 }
 
 // The item a ledger_items row holds: `row` has the table's columns by their properties (seq, kind, state, atMs, updatedMs
-// and the item's own fields by their column names).
+// and the item's own fields by their column names), and `msgs` (the rows of ledger_item_msgs) when it posted some.
 export function itemFromRow(row: Json): Json {
+  const msgs = row['msgs'];
   return {
     ...fromColumns(ITEM_FIELDS, row),
+    ...(Array.isArray(msgs) && msgs.length ? { msgs } : {}),
     id: String(row['seq']),
     kind: row['kind'],
     state: row['state'],

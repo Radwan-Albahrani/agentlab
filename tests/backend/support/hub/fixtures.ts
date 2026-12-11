@@ -17,8 +17,8 @@ import {
 } from '@agentlab/platform/companion';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { pollsTable } from '#backend/src/features/posts/index.ts';
-import { pulls } from '#backend/src/features/reviews/index.ts';
+import { pollOptions, pollVoters, pollsTable } from '#backend/src/features/posts/index.ts';
+import { pullLabels, pulls } from '#backend/src/features/reviews/index.ts';
 import { schema } from '#backend/src/features/tasks/index.ts';
 import { emptyCompanionDb } from './companion-db.ts';
 import { writeChats, type Chat as T3Chat } from './t3db.ts';
@@ -518,6 +518,7 @@ function companionDb(path: string): void {
     },
   };
   const pullRows: (typeof pulls.$inferInsert)[] = [];
+  const labelRows: (typeof pullLabels.$inferInsert)[] = [];
   for (const [number, title, hours, review] of [
     [12, pull.title, 1, review12],
     [13, 'Fix the date picker on Safari', 2, { ...reviewing, run: { n: 2, of: 3, done: false } }],
@@ -540,14 +541,17 @@ function companionDb(path: string): void {
       ];
       Object.assign(p, { additions: 3684, deletions: 67853, head: 'new5678' });
     }
-    const { updated: _updated, ...fields } = p;
+    const { updated: _updated, labels, ...fields } = p;
+    const id = `example/app#${number}`;
     pullRows.push({
-      id: `example/app#${number}`,
+      id,
       repo: 'example/app',
       number,
       updated: iso(NOW - hours * 3600),
       ...toColumns(PULL_FIELDS, fields),
     });
+    for (const [position, label] of (labels as { name: string; color: string }[]).entries())
+      labelRows.push({ pullId: id, position, ...label });
   }
   const { db, close } = emptyCompanionDb(path);
   db.insert(tasks).values(taskCards(slack)).run();
@@ -556,10 +560,26 @@ function companionDb(path: string): void {
   db.insert(events)
     .values(ev.map(([at, kind, title, task, to, detail, ok]) => ({ at, kind, title, task, to, detail, ok })))
     .run();
+  const { options, ...pollFields } = poll;
   db.insert(pollsTable)
-    .values({ id: 'p1', task: 't1', open: true, closes: NOW + 86400, updated: NOW, ...toColumns(POLL_FIELDS, poll) })
+    .values({
+      id: 'p1',
+      task: 't1',
+      open: true,
+      closes: NOW + 86400,
+      updated: NOW,
+      ...toColumns(POLL_FIELDS, pollFields),
+    })
     .run();
+  for (const [position, option] of options.entries()) {
+    db.insert(pollOptions).values({ pollId: 'p1', position, label: option.label, votes: option.votes }).run();
+    for (const [at, voter] of option.voters.entries())
+      db.insert(pollVoters)
+        .values({ pollId: 'p1', option: position, position: at, ...voter })
+        .run();
+  }
   db.insert(pulls).values(pullRows).run();
+  db.insert(pullLabels).values(labelRows).run();
   db.insert(decisionsTable).values(decisions()).run();
   close();
 }

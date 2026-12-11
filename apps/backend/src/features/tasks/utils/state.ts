@@ -2,6 +2,7 @@
 // companion.db's tasks table (its record, and its card for the hub), its ledger items and review rows of their own;
 // the rest one JSON document per key in the store. The transports of old kept their own rows there (Telegram tg:*),
 // which this leaves alone.
+import type { Phase } from '@agentlab/core/companion-model';
 import type { JobLink } from '@agentlab/core/jobs';
 import { clip } from '@agentlab/core/text-rules';
 import { itemFromRow, ledgerRow, type LineRow } from '@agentlab/platform/companion';
@@ -9,10 +10,10 @@ import { isRecord, stableJson } from '@agentlab/platform/utils/json';
 import { stamp } from '@agentlab/platform/utils/time';
 import { useService } from '@/core/companion-runtime.ts';
 import { reviewFromRow, reviewRow, type Review, type ReviewInsert } from '@/features/reviews/index.ts';
-import type { TasksBatch } from '@/features/tasks/repository.ts';
+import type { ItemWrite, TasksBatch } from '@/features/tasks/repository.ts';
 import { TasksService } from '@/features/tasks/service.ts';
 import type { CardRow } from '@/features/tasks/schema.ts';
-import { itemInsert, type ItemInsert } from './columns.ts';
+import { itemInsert } from './columns.ts';
 import { COMP } from './host.ts';
 import { State, Task, type Line, type Route } from './shapes.ts';
 
@@ -69,38 +70,50 @@ function rows(s: State): Record<string, unknown> {
 }
 
 // A task as its rows: the record (all but its ledger and review), its ledger items, its review.
-function parts(k: string, t: Record<string, unknown>): [Record<string, unknown>, ItemInsert[], ReviewInsert | null] {
+function parts(k: string, t: Record<string, unknown>): [Record<string, unknown>, ItemWrite[], ReviewInsert | null] {
   const { items, review, ...record } = t;
   const ledger = (Array.isArray(items) ? items : [])
     .map((i: unknown) => (isRecord(i) ? ledgerRow(k, i) : undefined))
     .filter((i) => i !== undefined)
-    .map(itemInsert);
+    .map((i) => {
+      const [row, msgs] = itemInsert(i);
+      return { row, msgs };
+    });
   return [record, ledger, isRecord(review) ? reviewRow(k, review) : null];
 }
 
-// What the hub shows of a task (publish.card), once publish.ts is loaded: written with the task when it changes.
-let cardOf: ((k: string, t: Task) => CardRow) | undefined;
-export function showWith(card: (k: string, t: Task) => CardRow): void {
+// What the hub shows of a task beyond its record (publish.card), and the phase it shows (the record's, else the one its
+// state works out): made once publish.ts is loaded and written with the task when it changes.
+export type Shown = CardRow & { phase: Phase };
+let cardOf: ((k: string, t: Task) => Shown) | undefined;
+export function showWith(card: (k: string, t: Task) => Shown): void {
   cardOf = card;
 }
 
 // The changes of task `k` since it was last written, added to `batch`; when anything of it changed and there is a
 // `card` to make, its card's too.
-function changes(k: string, t: Record<string, unknown>, card: (() => CardRow) | null, batch: TasksBatch): void {
+function changes(k: string, t: Record<string, unknown>, card: (() => Shown) | null, batch: TasksBatch): void {
   const [record, ledger, review] = parts(k, t);
   const recordText = stableJson(record);
   const before = writtenItems.get(k) ?? new Map<string, string>();
-  const now = new Map(ledger.map((i) => [i.id, stableJson(i)]));
-  const items = ledger.filter((i) => before.get(i.id) !== now.get(i.id));
+  const now = new Map(ledger.map((i) => [i.row.id, stableJson(i)]));
+  const items = ledger.filter((i) => before.get(i.row.id) !== now.get(i.row.id));
   const goneItems = [...before.keys()].filter((id) => !now.has(id));
   const reviewText = review ? stableJson(review) : undefined;
   const reviewChanged = writtenTasks.get(`review:${k}`) !== reviewText;
   const recordChanged = writtenTasks.get(`record:${k}`) !== recordText;
   if (!recordChanged && !items.length && !goneItems.length && !reviewChanged) return;
-  const shown = card ? card() : null;
-  const cardText = shown ? stableJson(shown) : undefined;
+  const { phase, ...shown } = card ? card() : { phase: undefined };
+  const row = 'id' in shown ? shown : null;
+  const cardText = row ? stableJson(row) : undefined;
   if (recordChanged || (cardText !== undefined && writtenTasks.get(`card:${k}`) !== cardText)) {
-    batch.tasks.push({ id: k, record, createdMs: Date.parse(String(record['start'])) || 0, card: shown });
+    batch.tasks.push({
+      id: k,
+      record,
+      createdMs: Date.parse(String(record['start'])) || 0,
+      card: row,
+      ...(phase ? { phase } : {}),
+    });
     writtenTasks.set(`record:${k}`, recordText);
     if (cardText !== undefined) writtenTasks.set(`card:${k}`, cardText);
   }

@@ -2,17 +2,17 @@
 // @agentlab/platform/companion's): each read opens it, reads, and closes it. A database that is missing or can't be read
 // right now reads as empty: the screens show the companion without its work rather than fail.
 import { Database as Sqlite } from 'bun:sqlite';
-import { events } from '@agentlab/platform/companion';
+import { events, type Label } from '@agentlab/platform/companion';
 import { and, asc, count, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/bun-sqlite';
 import { Context, Effect, Layer } from 'effect';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { Database } from '@/core/database.ts';
+import { Database, type Db } from '@/core/database.ts';
 import { Runner } from '@/core/runner.ts';
 import { settings as settingsTable } from './schema.ts';
-import { pollsTable as polls } from '@/features/posts/index.ts';
-import { pulls } from '@/features/reviews/index.ts';
+import { pollOptions, pollVoters, pollsTable as polls } from '@/features/posts/index.ts';
+import { pullLabels, pulls } from '@/features/reviews/index.ts';
 import { schema, TasksReaderRepository } from '@/features/tasks/index.ts';
 import {
   caseless,
@@ -99,22 +99,68 @@ export class CompanionsReaderRepository extends Context.Service<
       return db.select().from(events).orderBy(desc(events.at), desc(events.id)).limit(EVENTS_SHOWN).all().map(eventRow);
     });
 
-    // Open polls first, then the latest closed ones.
+    // Open polls first, then the latest closed ones, each with its options and their voters.
     const readPolls = Effect.gen(function* readingPolls() {
       const db = yield* Database;
-      return db
-        .select()
-        .from(polls)
-        .orderBy(desc(polls.open), desc(polls.closes))
-        .limit(POLLS_SHOWN)
-        .all()
-        .map(pollRecord);
+      const found = db.select().from(polls).orderBy(desc(polls.open), desc(polls.closes)).limit(POLLS_SHOWN).all();
+      const ids = found.map((p) => p.id);
+      const options = ids.length
+        ? Map.groupBy(
+            db
+              .select()
+              .from(pollOptions)
+              .where(inArray(pollOptions.pollId, ids))
+              .orderBy(asc(pollOptions.pollId), asc(pollOptions.position))
+              .all(),
+            (o) => o.pollId,
+          )
+        : new Map<string, (typeof pollOptions.$inferSelect)[]>();
+      const voters = ids.length
+        ? Map.groupBy(
+            db
+              .select()
+              .from(pollVoters)
+              .where(inArray(pollVoters.pollId, ids))
+              .orderBy(asc(pollVoters.pollId), asc(pollVoters.option), asc(pollVoters.position))
+              .all(),
+            (v) => `${v.pollId}/${v.option}`,
+          )
+        : new Map<string, (typeof pollVoters.$inferSelect)[]>();
+      return found.map((p) =>
+        pollRecord(
+          p,
+          (options.get(p.id) ?? []).map((o) => ({
+            label: o.label,
+            votes: o.votes,
+            voters: (voters.get(`${p.id}/${o.position}`) ?? []).map((v) => ({ name: v.name, avatar: v.avatar })),
+          })),
+        ),
+      );
     });
+
+    // The labels of these pull requests, by pull request.
+    const labelsOf = (db: Db, ids: string[]): Map<string, Label[]> => {
+      const out = new Map<string, Label[]>();
+      if (!ids.length) return out;
+      const rows = db
+        .select()
+        .from(pullLabels)
+        .where(inArray(pullLabels.pullId, ids))
+        .orderBy(asc(pullLabels.pullId), asc(pullLabels.position))
+        .all();
+      for (const l of rows) out.set(l.pullId, [...(out.get(l.pullId) ?? []), { name: l.name, color: l.color }]);
+      return out;
+    };
 
     // Open pull requests, newest activity first.
     const readPulls = Effect.gen(function* readingPulls() {
       const db = yield* Database;
-      return db.select().from(pulls).orderBy(desc(pulls.updated)).all().map(pullRecord);
+      const found = db.select().from(pulls).orderBy(desc(pulls.updated)).all();
+      const labels = labelsOf(
+        db,
+        found.map((p) => p.id),
+      );
+      return found.map((p) => pullRecord(p, labels.get(p.id) ?? []));
     });
 
     // One read of the database at `path`; `fallback` when there is none or it can't be read now (the companion holds a
@@ -182,7 +228,7 @@ export class CompanionsReaderRepository extends Context.Service<
             }),
           ),
         find: (words, limit) => {
-          const text = sql`lower(${tasks.title} || ' ' || coalesce(${tasks.requester}, ''))`;
+          const text = sql`lower(coalesce(nullif(${tasks.headline}, ''), ${tasks.title}) || ' ' || coalesce(${tasks.requester}, ''))`;
           const parts = words.split(/\s+/).filter(Boolean);
           const match = and(...parts.map((w) => sql`${text} like ${`%${escapeLike(w.toLowerCase())}%`} escape '\\'`));
           return read(path, [], readTasks(false, match, limit, 0));
@@ -304,7 +350,7 @@ export class CompanionsReaderRepository extends Context.Service<
             Effect.gen(function* onePull() {
               const db = yield* Database;
               const p = db.select().from(pulls).where(eq(pulls.id, id)).get();
-              return p ? pullRecord(p) : undefined;
+              return p ? pullRecord(p, labelsOf(db, [p.id]).get(p.id) ?? []) : undefined;
             }),
           ),
         pollOpen: (id) =>

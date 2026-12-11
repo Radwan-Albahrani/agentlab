@@ -1,6 +1,17 @@
 // What the hub reads of a companion's companion.db (reader.repository.ts does the reading): the shapes of what it
 // shows, the limits, and how a row becomes one.
-import { POLL_FIELDS, PULL_FIELDS, fromColumns, type DecisionRow, type TaskStatus } from '@agentlab/platform/companion';
+import {
+  POLL_FIELDS,
+  PULL_FIELDS,
+  cardOutcome,
+  cardResumesAt,
+  cardTitle,
+  fromColumns,
+  type DecisionRow,
+  type Label,
+  type PollOption,
+  type TaskStatus,
+} from '@agentlab/platform/companion';
 import type { Phase } from '@agentlab/core/companion-model';
 import { TaskKindFilter, TaskOutcome as TaskOutcomes } from '@agentlab/core/hub-companions';
 import { and, inArray, or, sql, type SQL } from 'drizzle-orm';
@@ -116,6 +127,8 @@ export interface TaskPage {
 export const CARD = {
   id: tasks.id,
   title: tasks.title,
+  headline: tasks.headline,
+  closed: tasks.closed,
   kind: tasks.kind,
   requester: tasks.requester,
   status: tasks.status,
@@ -174,20 +187,21 @@ const iso = (ms: number | null): string => (ms ? new Date(ms).toISOString() : ''
 const fraction = (n: number | null, total: number | null): string => (n === null ? '' : `${n}/${total ?? n}`);
 
 export function cardOf(r: Pick<typeof tasks.$inferSelect, keyof typeof CARD>): Omit<Task, 'items' | 'conversation'> {
+  const resumes = cardResumesAt(r);
   return {
     id: r.id,
-    title: r.title,
+    title: cardTitle(r),
     kind: r.kind,
     requester: r.requester,
     status: r.status,
     waiting: r.waiting,
-    outcome: r.outcome,
+    outcome: cardOutcome(r),
     started: iso(r.createdMs),
     ended: iso(r.endedMs),
     thread: r.threadId,
     slack: r.chatLink,
     source: r.source,
-    resumes_at: r.resumesAtMs === null ? '' : String(r.resumesAtMs / 1000),
+    resumes_at: resumes === null ? '' : String(resumes / 1000),
     started_by: r.startedBy,
     via: r.via,
     approved_by: r.approvedBy,
@@ -223,12 +237,12 @@ export function eventRow(e: {
   };
 }
 
-export function pollRecord(p: typeof polls.$inferSelect): Json {
-  return { ...fromColumns(POLL_FIELDS, p), id: p.id, task: p.task, open: Boolean(p.open), closes: p.closes };
+export function pollRecord(p: typeof polls.$inferSelect, options: PollOption[]): Json {
+  return { ...fromColumns(POLL_FIELDS, p), options, id: p.id, task: p.task, open: Boolean(p.open), closes: p.closes };
 }
 
-export function pullRecord(p: typeof pulls.$inferSelect): Json {
-  return { ...fromColumns(PULL_FIELDS, p), id: p.id, repo: p.repo, number: p.number, updated: p.updated };
+export function pullRecord(p: typeof pulls.$inferSelect, labels: Label[]): Json {
+  return { ...fromColumns(PULL_FIELDS, p), labels, id: p.id, repo: p.repo, number: p.number, updated: p.updated };
 }
 
 export function decisionRow(r: typeof decisions.$inferSelect): DecisionRow {
