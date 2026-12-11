@@ -40,6 +40,7 @@ import type { Services } from '@/features/runs/utils/services.ts';
 import type { ToDocket } from '@/features/agent-link/index.ts';
 import type { Lane } from './owed.ts';
 import { OVER_STAGES } from './over.ts';
+import type { RunChats } from './run-chats.ts';
 import type { Chats } from '@/features/chats/index.ts';
 import type { PullState } from '@/features/github/index.ts';
 import type { Workspace } from '@/features/workspace/index.ts';
@@ -59,11 +60,8 @@ const LEGACY_REFUSED = 'T3 did not take the go-ahead.'; // how a run from before
 export interface Facts {
   project: string; // the workspace folder of the board's repository, or the one the agent picked
   picked: string; // why the agent picked it ('' : the settings named it, or it is the only one)
-  thread: string; // the plan-and-work chat
-  planThread: string; // the chat that holds the plan, kept across the runs of an issue ('' until the plan is in)
-  approved: boolean; // the plan in planThread is OK'd (by the owner, or the board needs none)
+  approved: boolean; // the plan in its plan chat is OK'd (by the owner, or the board needs none)
   resumed: boolean; // this attempt went back to an earlier run's chat
-  reviewThread: string;
   reviewBy: '' | 'agent' | 'companion';
   reviewPlan: Plan | null; // the ladder's sizing of the PR for the agent's own review chat (null: not sized)
   pr: { repo: string; number: number; url: string } | null;
@@ -85,12 +83,12 @@ export interface Facts {
   owed: number; // how many effects it has owed, for their keys
   turns: Record<string, SavedTurn>; // its chats' turns, as it follows them
   read: Record<string, string>; // per chat, the newest settled run whose hand-over was read (or found missing)
-  active: number; // when it last entered a chat stage or was nudged (epoch s): its stall watch counts from then
-  heldAt: number; // when it was last stuck (epoch s)
+  activeMs: number; // when it last entered a chat stage or was nudged (epoch ms): its stall watch counts from then
+  heldMs: number; // when it was last stuck (epoch ms)
   wait: string; // the wait last told to Docket: a queued run's, or a usage limit holding a chat stage ('' : none)
   limitHeld: number; // seconds a usage limit held the companion's review: they do not count toward companionWaitS
-  limitLooked: number; // the last look at the limit while the companion reviews (epoch s)
-  haltReadAt: number; // a halting run's next read of T3 (epoch s)
+  limitLookedMs: number; // the last look at the limit while the companion reviews (epoch ms)
+  haltReadMs: number; // a halting run's next read of T3 (epoch ms)
   mergeLooks: number; // looks at a merge's running CI
   autoTried: boolean; // the low_risk rule was checked for this approval
 }
@@ -99,11 +97,8 @@ export function freshFacts(): Facts {
   return {
     project: '',
     picked: '',
-    thread: '',
-    planThread: '',
     approved: false,
     resumed: false,
-    reviewThread: '',
     reviewBy: '',
     reviewPlan: null,
     pr: null,
@@ -124,12 +119,12 @@ export function freshFacts(): Facts {
     owed: 0,
     turns: {},
     read: {},
-    active: 0,
-    heldAt: 0,
+    activeMs: 0,
+    heldMs: 0,
     wait: '',
     limitHeld: 0,
-    limitLooked: 0,
-    haltReadAt: 0,
+    limitLookedMs: 0,
+    haltReadMs: 0,
     mergeLooks: 0,
     autoTried: false,
   };
@@ -178,18 +173,27 @@ export interface PipelineDeps {
   layer?: Layer.Layer<Services>; // the core's services instead of the live ones built from the above (tests)
 }
 
+// What a move changes of the run besides its snapshot: its facts and its chats.
+export type Change = (facts: Facts, chats: RunChats) => void;
+
 export interface Loaded {
   dispatch: Dispatch;
   snapshot: PipelineSnapshot;
   facts: Facts;
+  chats: RunChats; // as `chats` binds them to the run, not part of its facts
+}
+
+// The chat that holds a run's plan: its work chat, unless the plan is in an earlier one ('' : no chat yet).
+export function planChatOf(chats: RunChats): string {
+  return chats.plan || chats.work;
 }
 
 // The chat a run in a chat stage works in ('' : none yet, or the companion reviews).
-export function chatOf(snapshot: PipelineSnapshot, facts: Facts): string {
-  const stage = stageOf(snapshot);
+export function chatOf(run: Pick<Loaded, 'snapshot' | 'facts' | 'chats'>): string {
+  const stage = stageOf(run.snapshot);
   if (!CHAT_STAGES.includes(stage)) return '';
-  if (stage !== 'reviewing') return facts.thread;
-  return facts.reviewBy === 'agent' ? facts.reviewThread : '';
+  if (stage !== 'reviewing') return run.chats.work;
+  return run.facts.reviewBy === 'agent' ? run.chats.review : '';
 }
 
 export function isOver(stage: Stage | undefined): boolean {

@@ -23,8 +23,9 @@ import {
   type Turn,
 } from '@agentlab/t3';
 import { stubClient } from '#tests/support/t3/testing.ts';
-import { effects, runs } from '#tests/support/accounts/tables.ts';
-import { MIGRATIONS, openDatabase } from '#backend/src/core/database.ts';
+import { effects } from '#tests/support/accounts/tables.ts';
+import { Database, MIGRATIONS, openDatabase } from '#backend/src/core/database.ts';
+import { noChats, RunsRepository, type RunChats, type StoredRun } from '#backend/src/features/runs/index.ts';
 import { testCtx, type TestCtx } from './agent.ts';
 import type { Chats } from '#backend/src/features/chats/index.ts';
 import type { Lane, ReportInput } from '#backend/src/features/runs/utils/owed.ts';
@@ -665,11 +666,17 @@ export class World {
     return this.loaded(runId)?.facts;
   }
 
+  // the chats `chats` binds to the run
+  chats(runId = 'run1'): RunChats {
+    return this.loaded(runId)?.chats ?? noChats();
+  }
+
   outbox(runId = 'run1') {
     return this.deps.db.select().from(effects).where(eq(effects.runId, runId)).orderBy(asc(effects.id)).all();
   }
 
-  row(runId = 'run1') {
-    return this.deps.db.select().from(runs).where(eq(runs.runId, runId)).get();
+  row(runId = 'run1'): StoredRun | undefined {
+    const layer = RunsRepository.layer.pipe(Layer.provide(Database.layer(this.deps.db)));
+    return Effect.runSync(RunsRepository.use((repo) => repo.row(runId)).pipe(Effect.provide(layer)));
   }
 }

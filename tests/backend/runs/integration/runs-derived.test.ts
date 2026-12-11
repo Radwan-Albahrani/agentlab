@@ -55,12 +55,15 @@ test('every person keeps their runs, effects, hand-overs, mentions and watches',
   const { db, close } = openDatabase(path, MIGRATIONS.accounts, 5_000);
   close();
   const now = new Database(path, { readonly: true, strict: true });
-  expect(
-    now.query('select run_id, stage, issue_id, board, identifier, thread from runs order by run_id').all(),
-  ).toEqual([
-    { run_id: 'r1', stage: 'working', issue_id: 'i1', board: 'b1', identifier: 'ENG-1', thread: 't1' },
-    { run_id: 'r2', stage: 'stopped', issue_id: 'i1', board: 'b1', identifier: 'ENG-1', thread: null },
+  expect(now.query('select run_id, stage, issue_id, board, identifier from runs order by run_id').all()).toEqual([
+    { run_id: 'r1', stage: 'working', issue_id: 'i1', board: 'b1', identifier: 'ENG-1' },
+    { run_id: 'r2', stage: 'stopped', issue_id: 'i1', board: 'b1', identifier: 'ENG-1' },
   ]);
+  // its chat is bound in chats now, not kept in its facts
+  expect(now.query('select thread_id, purpose, run_id from chats').all()).toEqual([
+    { thread_id: 't1', purpose: 'work', run_id: 'r1' },
+  ]);
+  expect(now.query('select facts from runs where run_id = ?').get('r1')).toEqual({ facts: '{}' });
   expect(now.query('select due_ms, at_ms from effects').all()).toEqual([{ due_ms: 12_500, at_ms: 10_250 }]);
   expect(now.query('select created_ms, taken_ms, answered_ms from handovers').all()).toEqual([
     { created_ms: 1500, taken_ms: 2000, answered_ms: 3000 },

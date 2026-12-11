@@ -21,7 +21,7 @@ the `code-mode` service, a process of its own.
 
 The app is moving into features (`src/features/<feature>`, each with its schema, repository, service and controller as
 Effect services, composed once in `src/layers.ts`): `chats` (whose each T3 chat is: the companion that started it over
-the bridge, the record it speaks for, its mention), `waits` (a stopped chat's wait; its `resume` job is only the
+the bridge, the record it speaks for, its mention, the Docket run it works for), `waits` (a stopped chat's wait; its `resume` job is only the
 timer), `runs` (the pipeline machine, its moves and reports, which carry `resume_to`, `stop_cause` and `stop_by`),
 `reviews` (the hand-over side), `mentions` (the agent side), `workspace`, `sign-ins` (Claude, Codex, GitHub and Expo
 sign-ins, onboarding and the account pool), `connectors` (MCP connectors and code mode), `code-index`, `agent-settings`

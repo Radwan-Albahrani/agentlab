@@ -660,7 +660,11 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   database, the chat's hand-over files, the companion's hand-over and the PR, moves the run's state machine
   (`apps/backend/src/features/runs/machine.ts`), and records what the move owes in an outbox (`runs.db` `effects`), which `docket-effects` jobs
   carry out per lane (T3, GitHub, the Docket link), each effect idempotent by its key, so a restart of T3, the agent or
-  Docket at any moment repeats nothing and loses nothing. Its reports to Docket carry `seq` (a report Docket has seen,
+  Docket at any moment repeats nothing and loses nothing. A run's chats are kept once, in `runs.db` `chats` (`run_id`,
+  with the purpose `work` for its plan-and-work chat, `plan` for the chat that holds its plan when that is another one,
+  `review` for its own review chat); a chat a later run went back to is bound to that run, so the run that was over stops
+  nothing in it. The run's own record keeps no chat id, and the times it keeps (when it was last active or held, its next
+  read of T3) are epoch ms. Its reports to Docket carry `seq` (a report Docket has seen,
   sent again or late, changes nothing) and `atMs` (epoch ms; an older agent's `at` in seconds is read once, in the
   link contract). A plan the owner OKs in parts becomes one PR for this run and a sub-issue per later part (`split`,
   made once per part key). An owner's stop of a run's chat in T3 is final: the run holds until they Nudge, Resume or
