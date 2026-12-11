@@ -1,7 +1,7 @@
 // A companion as the hub shows and sets it (hub/tests/test_hub.py's companion tests in Screens, and CompanionDb): its
 // chat apps and their states, home and paused apps, notices, rules, instructions, features, settings, cases and tasks.
+import { CHANNEL_STATES } from '@agentlab/core/channel-rules';
 import {
-  CHANNEL_STATES,
   DECISION_KINDS,
   DECISION_STATES,
   FILE_STATES,
@@ -255,7 +255,7 @@ describe('chat apps', () => {
         id: 'telegram',
         name: 'Telegram',
         connected: true,
-        state: 'needs_setup', // its token is missing, so it is not configured
+        state: 'unconfigured', // its token is missing, so it is not configured
         detail: 'missing telegram-bot-token.txt',
         since: null,
         link: '',
@@ -275,7 +275,7 @@ describe('chat apps', () => {
     const [slack, telegram] = page('scout')['apps'] as Json[];
     expect([slack?.['id'], slack?.['state'], slack?.['link']]).toEqual(['slack', 'live', 'https://example.slack.com/']);
     // just attached: the bot hasn't said yet, and its channel's secrets aren't there
-    expect([telegram?.['connected'], telegram?.['state']]).toEqual([null, 'needs_setup']);
+    expect([telegram?.['connected'], telegram?.['state']]).toEqual([null, 'unconfigured']);
     const groups = Object.fromEntries<unknown>(
       (companionSecrets(t.hub, 'scout') as { items: Json[] }).items.map((s) => [String(s['file']), s['group']]),
     );
@@ -311,7 +311,7 @@ describe('chat apps', () => {
     await asks('pairing', { detail: 'scan the code' });
     expect(states(fresh, running)).toEqual([['pairing', 'scan the code']]);
     await asks('failed', { detail: '', reason: 'token_revoked' });
-    expect(states(fresh, running)).toEqual([['down', 'token_revoked']]);
+    expect(states(fresh, running)).toEqual([['failed', 'token_revoked']]);
     // an offline channel the service has not shown down yet is connecting until its grace ends, then down since then
     const until = Date.now() + DOWN_AFTER_MS;
     const sinceOf = (): unknown => t.hub.companions.appLinks('scout', fresh, running as never)[0]?.since;
@@ -320,7 +320,7 @@ describe('chat apps', () => {
       expect(states(fresh, running)).toEqual([['connecting', '']]);
       expect(sinceOf()).toBe(until - DOWN_AFTER_MS);
       await asks(state, { sinceMs: until - 2 * DOWN_AFTER_MS, graceUntilMs: until - DOWN_AFTER_MS });
-      expect(states(fresh, running)).toEqual([['down', '']]);
+      expect(states(fresh, running)).toEqual([[state, '']]);
       expect(sinceOf()).toBe(until - DOWN_AFTER_MS);
     }
     await asks('connecting');
@@ -328,13 +328,13 @@ describe('chat apps', () => {
     // the service has not said yet: the heartbeat's connections, as before
     await asks(null);
     expect(states({ ...fresh, connections: { slack: true } }, running)).toEqual([['live', '']]);
-    expect(states({ ...fresh, connections: { slack: false } }, running)).toEqual([['down', '']]);
+    expect(states({ ...fresh, connections: { slack: false } }, running)).toEqual([['offline', '']]);
     expect(states(fresh, running)).toEqual([['connecting', '']]);
     // a stopped companion's last word is stale: down, with the runner's reason
     await asks('live');
-    expect(states({ at: Date.now() - HOUR_MS }, { state: 'failed', error: 'boom' })).toEqual([['down', 'boom']]);
+    expect(states({ at: Date.now() - HOUR_MS }, { state: 'failed', error: 'boom' })).toEqual([['offline', 'boom']]);
     t.hub.secrets.missingRequired = missing;
-    expect(states(fresh, running, 'helper')).toEqual([['needs_setup', 'missing telegram-bot-token.txt']]);
+    expect(states(fresh, running, 'helper')).toEqual([['unconfigured', 'missing telegram-bot-token.txt']]);
   });
 
   test('the home is the first app until the owner picks another', async () => {

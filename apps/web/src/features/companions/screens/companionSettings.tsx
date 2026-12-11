@@ -5,6 +5,7 @@ import {
   useCompanionLogs,
   useCompanionSecrets,
 } from '@/shared/api/queries';
+import { isDownish } from '@agentlab/core/channel-rules';
 import type {
   Channel,
   Companion,
@@ -96,7 +97,7 @@ export function healthOf(d: Companion, now: number) {
   const apps: [string, string, Tone][] = d.apps.map((a) => {
     if (offline) return [a.name, ...stale];
     if (a.state === 'live') return [a.name, a.id === d.app && host ? `Connected · ${host}` : 'Connected', 'ok'];
-    if (a.state === 'down') return [a.name, 'Not reachable', 'bad'];
+    if (isDownish(a.state)) return [a.name, 'Not reachable', 'bad'];
     const [label, tone] = CHANNEL_STATE[a.state];
     return [a.name, label, tone === 'warn' ? 'warn' : 'idle'];
   });
@@ -189,7 +190,7 @@ export function SettingsList({ d, onRemove }: { d: Companion; onRemove: () => vo
         {row(
           'channels',
           d.apps.length ? d.apps.map((a) => a.name).join(', ') : 'Where people reach it',
-          d.apps.some((a) => a.state === 'down'),
+          d.apps.some((a) => isDownish(a.state)),
         )}
       </Group>
       {d.settings?.length ? (

@@ -1,7 +1,6 @@
 // Hub -> web app: a companion's pages (GET /api/companions/:name and its cases, tasks, routing, secrets), read from
 // the companion's database and config. The states are the companion's own (@agentlab/platform/companion), never inferred.
 import {
-  CHANNEL_STATES,
   DECISION_KINDS,
   DECISION_STATES,
   FILE_STATES,
@@ -13,10 +12,10 @@ import {
 import { tierOfStored, TIERS } from './models.ts';
 import { DOS, FROMS, KINDS, WORKS } from './policy.ts';
 import { z } from 'zod';
-import { WhatsappLink } from './channels.ts';
+import { ChannelState, WhatsappLink } from './channels.ts';
 import { ChatAppId, Event, EpochMs } from './hub-parts.ts';
 
-export { WhatsappLink };
+export { ChannelState, WhatsappLink };
 
 export const CompanionState = z.enum(['live', 'disconnected', 'offline', 'unconfigured']);
 export type CompanionState = z.infer<typeof CompanionState>;
@@ -187,9 +186,6 @@ export const CompanionHealth = z.object({
   agentUp: z.boolean().nullable().optional(), // null: a companion too old to say
 });
 export type CompanionHealth = z.infer<typeof CompanionHealth>;
-
-export const ChannelState = z.enum(CHANNEL_STATES);
-export type ChannelState = z.infer<typeof ChannelState>;
 
 // A feature of one channel, with the owner's choice.
 export const ChannelFeature = z.object({

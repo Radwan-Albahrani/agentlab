@@ -51,6 +51,3 @@ export type DecisionKind = (typeof DECISION_KINDS)[number];
 // waiting on the owner; deciding: the hub answered and the companion acts on it; stale: it was no longer waiting
 export const DECISION_STATES = ['waiting', 'deciding', 'approved', 'declined', 'stale', 'failed'] as const;
 export type DecisionState = (typeof DECISION_STATES)[number];
-// A chat app's connection: needs_setup (secrets missing), pairing (waiting for the owner), connecting, live, down, paused
-export const CHANNEL_STATES = ['needs_setup', 'pairing', 'connecting', 'live', 'down', 'paused'] as const;
-export type ChannelState = (typeof CHANNEL_STATES)[number];
