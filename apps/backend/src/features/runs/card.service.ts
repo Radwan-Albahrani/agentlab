@@ -301,7 +301,7 @@ export class RunsCardService extends Context.Service<RunsCardService, RunsCardAp
             yield* askStop(run, after, board, text, by);
           }
         } else if (waiting) {
-          views.update(waiting.id, { state: 'refused', why: 'given back to the agent' });
+          views.move(waiting.id, { type: 'refused', why: 'given back to the agent' });
         }
         if (before.start && after.assignee?.kind !== 'agent') yield* issues.save(after.id, { start: null });
         const to = after.assignee;

@@ -10,9 +10,10 @@ import {
   type BlockerFacts,
   type BlockRow,
   type IssueMove,
-  type RequestPatch,
   type RequestRow,
 } from './view.repository.ts';
+import type { RequestEvent } from './request.machine.ts';
+import { moved } from './utils/requests.ts';
 import type { RunRow } from './utils/rows.ts';
 import { shown } from './utils/view.ts';
 
@@ -42,7 +43,8 @@ export interface RunViewsApi {
   // Docket asks something of a run: a request waiting to be sent
   ask(request: NewRequest): RequestRow;
   request(id: string): RequestRow | undefined;
-  update(id: string, patch: RequestPatch): void;
+  // the one way a request's state moves: its machine takes the event (IllegalStateError when its state does not)
+  move(id: string, event: RequestEvent): RequestRow | undefined;
   pending(run: string): RequestRow[];
   // what may tell the agent the repository when none is set: the issue's latest comments and its links
   hints(issue: string): { comments: string[]; links: string[] };
@@ -109,8 +111,12 @@ export class RunsViewService extends Context.Service<RunsViewService, RunViewsAp
         return row;
       },
       request: (id) => repo.request(id),
-      update: (id, patch) => {
-        repo.saveRequest(id, patch);
+      move: (id, event) => {
+        const request = repo.request(id);
+        if (!request) return undefined;
+        const next = moved(request, event);
+        repo.saveRequest(id, { state: next.state, why: next.why, sentMs: next.sentMs });
+        return next;
       },
       pending: (run) => repo.pending([run]),
       hints: (...a) => repo.hints(...a),
