@@ -8,7 +8,17 @@ import { ChannelIdText, CompanionName } from './ids.ts';
 import { z } from 'zod';
 import { call, Done } from './rpc.ts';
 
-export { canPause, canResume, CHANNEL_STATES, isHeld, MAX_TRIGGERS, TRIGGER, triggerProblem } from './channel-rules.ts';
+export {
+  canPause,
+  canResume,
+  CHANNEL_STATES,
+  DOWN_AFTER_MS,
+  isDownish,
+  isHeld,
+  MAX_TRIGGERS,
+  TRIGGER,
+  triggerProblem,
+} from './channel-rules.ts';
 
 export const CHANNELS_PORT = 8794; // queries and control, on the person's channels network
 export const WEBHOOK_PORT = 8791; // GOWA's webhook, on each WhatsApp channel's own network
@@ -123,6 +133,7 @@ export const ChannelStatus = z.strictObject({
   detail: z.string(), // the transport's own words on its connection: what pairing waits for, why it is offline
   link: WhatsappLink.nullable(), // a WhatsApp channel's QR or pairing code while the person links it
   sinceMs: z.number().int().min(0).default(0), // when it entered this state (since the service started, at the earliest)
+  graceUntilMs: z.number().int().min(0).default(0), // an offline, failed or removed channel shows as connecting until then
   workspace: z.string().default(''), // the app's own address of the account (the Slack workspace, https://t.me/<bot>)
   features: z.array(z.string()).default([]), // the keys of the features its app offers now (the transport's capabilities)
 });

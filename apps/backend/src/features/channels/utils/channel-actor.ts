@@ -18,10 +18,13 @@ import { loadAdapter } from '@agentlab/platform/chat/registry';
 import { writingAs } from '@agentlab/platform/chat/writer';
 import { adapter as registered } from '@agentlab/core/chat-apps';
 import {
+  DOWN_AFTER_MS,
+  isDownish,
   isHeld,
   jobKey,
   type Attachment,
   type Channel,
+  type ChannelState,
   type ChannelStatus,
   type Directory,
   type Lookup,
@@ -85,6 +88,8 @@ export class ChannelActor {
   private stopping = false;
   private connectingSince = 0; // when the open transport started connecting (ms)
   private sinceMs = Date.now(); // when its state last changed (a started service: when it started)
+  private wentDown = false; // it was up, or showed down, since it was last up
+  private graceUntilMs = 0; // until then an offline, failed or removed channel shows as connecting (ms)
   private workspace = ''; // the app's own address of the account, as the transport last said
   private told = ''; // the directory last sent to the attached companions, as JSON
   private readonly shown = new Map<string, Map<string, { thread: string | null }>>(); // companion -> its lines
@@ -98,6 +103,8 @@ export class ChannelActor {
     this.life = new Lifecycle(deps.channels.snapshotOf(channel.id), (snapshot) => {
       this.save(snapshot);
     });
+    // a started service has not shown it down yet: an offline channel shows as connecting for a minute first
+    if (isDownish(this.life.state)) this.graceUntilMs = this.sinceMs + DOWN_AFTER_MS;
   }
 
   private save(snapshot: unknown): void {
@@ -123,6 +130,7 @@ export class ChannelActor {
       detail,
       link: this.deps.channels.link(this.channel.id),
       sinceMs: this.sinceMs,
+      graceUntilMs: this.graceUntilMs,
       workspace: this.workspace,
       features: t ? offered(t) : [],
     };
@@ -133,10 +141,22 @@ export class ChannelActor {
     const before = this.life.state;
     const after = this.life.send(event);
     if (after === before) return;
-    this.sinceMs = Date.now();
+    const now = Date.now();
+    this.sinceMs = now;
+    this.settle(before, after, now);
     this.log.info(`${this.channel.id}: ${before} -> ${after} (${event.type})`);
     if (after === 'offline') this.scheduleRetry();
     void this.tellAll().then(() => (after === 'live' ? this.tellDirectory(true) : undefined));
+  }
+
+  // The companion page shows a channel that did not come from a working connection as connecting for DOWN_AFTER_MS before
+  // down; one that was up (or already showed down) is down at once.
+  private settle(before: ChannelState, after: ChannelState, now: number): void {
+    if (after === 'live' || after === 'pairing') this.wentDown = false;
+    else if (before === 'live' || before === 'pairing' || (isDownish(before) && now >= this.graceUntilMs))
+      this.wentDown = true;
+    if (!isDownish(after)) this.graceUntilMs = 0;
+    else if (!isDownish(before)) this.graceUntilMs = this.wentDown ? 0 : now + DOWN_AFTER_MS;
   }
 
   private moveIfCan(event: ChannelEvent): void {

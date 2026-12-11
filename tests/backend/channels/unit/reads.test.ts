@@ -41,6 +41,7 @@ const status = (id: string, app: ChannelStatus['app']): ChannelStatus => ({
   detail: `${id} detail`,
   link: null,
   sinceMs: 0,
+  graceUntilMs: 0,
   workspace: '',
   features: [],
 });

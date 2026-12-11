@@ -54,6 +54,7 @@ const status = (id: string, app: ChannelStatus['app'], state: ChannelStatus['sta
   detail: '',
   link: null,
   sinceMs: 0,
+  graceUntilMs: 0,
   workspace: '',
   features: [],
 });

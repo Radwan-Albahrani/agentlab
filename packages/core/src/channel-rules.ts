@@ -23,6 +23,12 @@ export const canPause = (state: ChannelState): boolean =>
   state !== 'paused' && state !== 'removing' && state !== 'removed';
 export const canResume = (state: ChannelState): boolean => state === 'paused';
 
+// The states the companion page shows as down, and how long one that did not come from a working connection shows as
+// connecting first.
+const DOWNISH: ReadonlySet<ChannelState> = new Set(['offline', 'failed', 'removing', 'removed']);
+export const isDownish = (state: ChannelState): boolean => DOWNISH.has(state);
+export const DOWN_AFTER_MS = 60_000;
+
 // A trigger word: a / and up to 30 letters (any script), digits, - or _.
 export const TRIGGER = /^\/[\p{L}\p{N}_-]{1,30}$/u;
 export const MAX_TRIGGERS = 5; // per attachment

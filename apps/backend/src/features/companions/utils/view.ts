@@ -3,7 +3,7 @@
 import { ADAPTERS } from '@agentlab/core/chat-apps';
 import { normalise, type DecisionRow, type Field, type Heartbeat } from '@agentlab/platform/companion';
 import type { ChannelState } from '@agentlab/core/companion-model';
-import type { ChannelStatus } from '@agentlab/core/channels';
+import { isDownish, type ChannelStatus } from '@agentlab/core/channels';
 import { Refusal } from '@/core/answer.ts';
 import { now, text } from '@/core/utils/shapes.ts';
 import type { EventRow, Json, Task } from './companion-db.ts';
@@ -115,12 +115,14 @@ const CONNECTION: Readonly<Record<ChannelStatus['state'], ChannelState>> = {
   removed: 'down',
 };
 
-// A channel as the channels service says it, as one app's connection on the companion page (its since in seconds).
-export function connectionOf(s: ChannelStatus): Pick<AppLink, 'state' | 'detail' | 'since' | 'link'> {
+// A channel as the channels service says it, as one app's connection on the companion page (its since in seconds). One
+// that is offline, failed or removed shows as connecting until the service's grace ends, then as down since then.
+export function connectionOf(s: ChannelStatus, at = Date.now()): Pick<AppLink, 'state' | 'detail' | 'since' | 'link'> {
+  const grace = isDownish(s.state) && at < s.graceUntilMs;
   return {
-    state: CONNECTION[s.state],
+    state: grace ? 'connecting' : CONNECTION[s.state],
     detail: s.detail || s.reason || '',
-    since: s.sinceMs / 1000,
+    since: (isDownish(s.state) && !grace ? Math.max(s.sinceMs, s.graceUntilMs) : s.sinceMs) / 1000,
     link: s.workspace,
   };
 }

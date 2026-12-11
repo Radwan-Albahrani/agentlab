@@ -141,6 +141,7 @@ export class CompanionsHubService extends Context.Service<CompanionsHubService, 
           const missing = secrets.missingRequired(name, a);
           if (link.paused) {
             link.state = 'paused';
+            link.since = channel?.state === 'paused' ? (row?.since ?? null) : null; // kept from when it was paused
           } else if (running && row) {
             link.state = row.state;
             link.detail = row.detail;

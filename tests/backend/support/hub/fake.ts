@@ -300,6 +300,7 @@ export class Upstream {
         detail: '',
         link: null,
         sinceMs: (NOW - 86400) * 1000,
+        graceUntilMs: 0,
         workspace: 'https://example.slack.com/',
         features: [],
       },

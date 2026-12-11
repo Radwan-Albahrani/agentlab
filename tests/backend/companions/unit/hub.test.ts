@@ -12,7 +12,7 @@ import {
 } from '@agentlab/core/companion-model';
 import * as policy from '@agentlab/core/policy';
 import { person } from '@agentlab/platform/cluster';
-import type { ChannelStatus } from '@agentlab/core/channels';
+import { DOWN_AFTER_MS, type ChannelStatus } from '@agentlab/core/channels';
 import * as hc from '@agentlab/core/hub-companions';
 import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
@@ -311,6 +311,17 @@ describe('chat apps', () => {
     expect(states(fresh, running)).toEqual([['pairing', 'scan the code']]);
     await asks('failed', { detail: '', reason: 'token_revoked' });
     expect(states(fresh, running)).toEqual([['down', 'token_revoked']]);
+    // an offline channel the service has not shown down yet is connecting until its grace ends, then down since then
+    const until = Date.now() + DOWN_AFTER_MS;
+    const sinceOf = (): unknown => t.hub.companions.appLinks('scout', fresh, running as never)[0]?.since;
+    for (const state of ['offline', 'failed', 'removing', 'removed'] as const) {
+      await asks(state, { sinceMs: until - DOWN_AFTER_MS, graceUntilMs: until });
+      expect(states(fresh, running)).toEqual([['connecting', '']]);
+      expect(sinceOf()).toBe((until - DOWN_AFTER_MS) / 1000);
+      await asks(state, { sinceMs: until - 2 * DOWN_AFTER_MS, graceUntilMs: until - DOWN_AFTER_MS });
+      expect(states(fresh, running)).toEqual([['down', '']]);
+      expect(sinceOf()).toBe((until - DOWN_AFTER_MS) / 1000);
+    }
     await asks('connecting');
     expect(states(fresh, running)).toEqual([['connecting', '']]);
     // the service has not said yet: the heartbeat's connections, as before
@@ -348,7 +359,24 @@ describe('chat apps', () => {
     expect(await act('scout', 'pause', { app: 'telegram' })).toContain('Telegram is paused');
     expect(t.up.restarted).toEqual(['companion-scout']);
     const telegram = (page('scout')['apps'] as Json[])[1];
-    expect([telegram?.['paused'], telegram?.['state']]).toEqual([true, 'paused']);
+    expect([telegram?.['paused'], telegram?.['state'], telegram?.['since']]).toEqual([true, 'paused', null]);
+    // once the service says paused, the page keeps since from when it was paused
+    const admin = person(ADMIN_EMAIL);
+    const channel = t.hub
+      .cluster()
+      .channels.find((c) => c.app === 'telegram' && c.attach.some((a) => a.companion === 'scout'));
+    const [live] = t.up.channelStatuses[admin] ?? [];
+    if (!live || !channel) throw new Error('no channel to pause');
+    const pausedAt = Date.now() - 3_600_000;
+    t.up.channelStatuses[admin] = [
+      live,
+      { ...live, id: channel.id, app: 'telegram', state: 'paused', sinceMs: pausedAt, attached: ['scout'] },
+    ];
+    await t.hub.settings.refreshStates();
+    const stamped = (page('scout')['apps'] as Json[])[1];
+    expect([stamped?.['state'], stamped?.['since']]).toEqual(['paused', pausedAt / 1000]);
+    t.up.channelStatuses[admin] = [live];
+    await t.hub.settings.refreshStates();
     expect(await refusal(act('scout', 'home', { app: 'telegram' }))).toContain('paused');
     expect(kept('scout')).toEqual([
       ['slack', true, false],
