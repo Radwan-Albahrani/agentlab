@@ -52,6 +52,7 @@ import type {
   Services,
   Storage,
 } from '@agentlab/core/hub-system';
+import type { PeoplePage } from '@agentlab/core/hub-people';
 import type { JobView } from '@agentlab/core/jobs';
 
 export class ApiError extends Error {
@@ -169,6 +170,7 @@ export const api = {
   pair: (name: string, kind: 'browser' | 'app', label = '') =>
     postFor<PairLink>(`/api/agents/${name}/pair`, { kind, label }),
   channels: () => get<ChannelsPage>('/api/channels'),
+  people: () => get<PeoplePage>('/api/people'),
   companion: (name: string) => get<Companion>(`/api/companions/${name}`),
   companionSecrets: (name: string) => get<CompanionSecrets>(`/api/companions/${name}/secrets`),
   companionCases: (name: string, show: string, limit: number) =>

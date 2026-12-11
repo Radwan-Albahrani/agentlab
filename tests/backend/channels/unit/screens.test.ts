@@ -12,6 +12,8 @@ import {
   channelsPage,
   listensOn,
   newId,
+  peopleAct,
+  peoplePage,
 } from '#backend/src/features/channels/utils/screens.ts';
 import { companionPage } from '#backend/src/features/companions/utils/screens.ts';
 import {
@@ -431,5 +433,61 @@ describe('Two people', () => {
     expect(listensOn(sara(), 'otto')).toEqual([]);
     const saras = await channelsPage(sara());
     expect(JSON.stringify(saras)).not.toContain('omar');
+  });
+});
+
+describe('The People page', () => {
+  const rami = { id: 'p0000000000a1', name: 'Rami Haddad', apps: [] };
+  const lena = { id: 'p0000000000a2', name: 'Lena Park', apps: [] };
+  beforeEach(() => {
+    t.up.peopleLists[SARA_P] = {
+      people: [rami, lena],
+      suggestions: [{ key: `${rami.id}:${lena.id}`, a: rami, b: lena, reason: 'partial' }],
+      ambiguous: 1,
+    };
+  });
+
+  test('a person sees their own list, read from their own service with their own key', async () => {
+    const page = await peoplePage(sara());
+    expect(page.person).toBe(SARA_P);
+    expect(page.reachable).toBe(true);
+    expect(page.people.map((p) => p.name)).toEqual(['Rami Haddad', 'Lena Park']);
+    expect(page.suggestions).toHaveLength(1);
+    expect(page.ambiguous).toBe(1);
+    const asked = t.up.channelsAsked.filter((a) => a.path === '/api/people');
+    expect(asked.map((a) => [a.person, a.key])).toEqual([[SARA_P, KEY]]);
+  });
+
+  test("an admin gets their own list and nothing of anyone else's, and their service is the only one asked", async () => {
+    const page = await peoplePage(admin());
+    expect(page.person).toBe(ADMIN_P);
+    expect(page.people).toEqual([]);
+    expect(JSON.stringify(page)).not.toContain('Rami');
+    expect(t.up.channelsAsked.every((a) => a.person === ADMIN_P)).toBe(true);
+  });
+
+  test('a service that does not answer is said, with nothing in the list', async () => {
+    t.up.down.add(`channels:${SARA_P}`);
+    const page = await peoplePage(sara());
+    expect(page.people).toEqual([]);
+    expect(page.reachable).toBe(false);
+  });
+
+  test('what the person does goes to their own service as given, and nothing else is accepted', async () => {
+    expect(await peopleAct(sara(), { do: 'merge', a: rami.id, b: lena.id })).toBe('Done.');
+    expect(await peopleAct(sara(), { do: 'unlink', channel: 'sara-whatsapp', id: '1@s.whatsapp.net' })).toBe('Done.');
+    const asked = t.up.channelsAsked.filter((a) => a.path === '/api/people/act');
+    expect(asked.map((a) => a.body)).toEqual([
+      { do: 'merge', a: rami.id, b: lena.id },
+      { do: 'unlink', channel: 'sara-whatsapp', id: '1@s.whatsapp.net' },
+    ]);
+    expect(await refusal(peopleAct(sara(), { do: 'delete-everything' }))).toContain('not a change');
+    expect(await refusal(peopleAct(sara(), { do: 'merge', a: rami.id, b: 'x', extra: 1 }))).toContain('not a change');
+  });
+
+  test("an admin's changes go to their own service, never to another person's", async () => {
+    expect(await peopleAct(admin(), { do: 'split', person: rami.id })).toBe('Done.');
+    const asked = t.up.channelsAsked.filter((a) => a.path === '/api/people/act');
+    expect(asked.map((a) => a.person)).toEqual([ADMIN_P]);
   });
 });

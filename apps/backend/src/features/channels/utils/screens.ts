@@ -14,6 +14,7 @@ import {
   type ChannelStatus,
 } from '@agentlab/core/channels';
 import { COMPANION_PORT } from '@agentlab/core/hub-companion';
+import { PeopleAct, type PeoplePage } from '@agentlab/core/hub-people';
 import { ChannelLabel, PERSON_ID, Words, type Manage } from '@agentlab/core/host';
 import { mineChannel, mineCompanion, person, type Json, type View } from '@/features/display/index.ts';
 import { linkPhone } from './phone.ts';
@@ -131,6 +132,28 @@ export async function channelsPage(v: View): Promise<Json> {
           }))
       : [],
   };
+}
+
+// The People page: the viewer's own people across their chat apps (their channels service's list). Nobody else's, an
+// admin's included: the list is read from the viewer's own service alone.
+export async function peoplePage(v: View): Promise<PeoplePage> {
+  const who = viewerPerson(v);
+  const none: PeoplePage = { person: who, reachable: true, people: [], suggestions: [], ambiguous: 0 };
+  if (!who || !v.ctx.cluster.channels.some((c) => c.owner === who)) return none;
+  const list = await v.services.channels.people(who);
+  return list ? { person: who, reachable: true, ...list } : { ...none, reachable: false };
+}
+
+// What the viewer does to their own people list: merge two people (confirming a suggestion), turn a suggestion down,
+// unlink an identity, or split a person.
+export async function peopleAct(v: View, b: Json): Promise<string> {
+  const who = viewerPerson(v);
+  if (!who || !v.ctx.cluster.channels.some((c) => c.owner === who))
+    throw new Refusal('The people list is its owner’s.');
+  const act = PeopleAct.safeParse(b);
+  if (!act.success) throw new Refusal('That is not a change to the people list.');
+  await v.services.channels.peopleAct(who, act.data);
+  return 'Done.';
 }
 
 // The channels a companion of the viewer's listens on, with its name and words on each (its companion page).

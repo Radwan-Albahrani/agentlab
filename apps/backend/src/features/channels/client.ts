@@ -5,6 +5,8 @@ import { client, CallError, type Client, type ClientOptions } from '@agentlab/co
 import type { SettingChange } from '@agentlab/core/channel-settings';
 import { channels, CHANNELS_PORT, type ChannelSetting, type ChannelStatus } from '@agentlab/core/channels';
 import type { ChatApp } from '@agentlab/core/chat-apps';
+import type { PeopleAct } from '@agentlab/core/hub-people';
+import { people as peopleCalls, type PeopleView } from '@agentlab/core/people';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Refusal } from '@/core/answer.ts';
@@ -21,6 +23,10 @@ export interface ChannelsClientApi {
   setting(person: string, companion: string, app: ChatApp, change: SettingChange, by: string): Promise<void>;
   control(person: string, channel: string, event: 'PAUSE' | 'RESUME' | 'RESTART'): Promise<ChannelStatus>;
   link(person: string, channel: string, phone: string): Promise<void>;
+  // the person's own people list (who is who across their chat apps), or null while their service doesn't answer
+  people(person: string): Promise<PeopleView | null>;
+  // what the person does to their people list; the service's refusal is theirs to read
+  peopleAct(person: string, act: PeopleAct): Promise<void>;
 }
 
 export class ChannelsClient extends Context.Service<ChannelsClient, ChannelsClientApi>()(
@@ -36,15 +42,16 @@ export class ChannelsClient extends Context.Service<ChannelsClient, ChannelsClie
       }
     };
 
-    const api = (person: string, timeoutMs: number): Client<typeof channels> => {
-      const options: ClientOptions = {
-        base: `http://channels-${person}:${CHANNELS_PORT}`,
-        headers: { authorization: `Bearer ${key(person)}` },
-        timeoutMs,
-        ...(fetcher ? { fetch: fetcher } : {}),
-      };
-      return client(channels, options);
-    };
+    const options = (person: string, timeoutMs: number): ClientOptions => ({
+      base: `http://channels-${person}:${CHANNELS_PORT}`,
+      headers: { authorization: `Bearer ${key(person)}` },
+      timeoutMs,
+      ...(fetcher ? { fetch: fetcher } : {}),
+    });
+    const api = (person: string, timeoutMs: number): Client<typeof channels> =>
+      client(channels, options(person, timeoutMs));
+    const peopleApi = (person: string, timeoutMs: number): Client<typeof peopleCalls> =>
+      client(peopleCalls, options(person, timeoutMs));
 
     // A refusal the service gave is the person's to read; a service that doesn't answer says so.
     const call = async <T>(make: () => Promise<T>): Promise<T> => {
@@ -79,6 +86,16 @@ export class ChannelsClient extends Context.Service<ChannelsClient, ChannelsClie
       control: (person, channel, event) => call(() => api(person, 15_000).control({ channel, event })),
       link: async (person, channel, phone) => {
         await call(() => api(person, 30_000).link({ channel, phone }));
+      },
+      people: async (person) => {
+        try {
+          return await peopleApi(person, 4_000).list({});
+        } catch {
+          return null;
+        }
+      },
+      peopleAct: async (person, act) => {
+        await call(() => peopleApi(person, 15_000).act(act));
       },
     };
   }

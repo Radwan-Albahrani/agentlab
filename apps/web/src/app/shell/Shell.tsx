@@ -56,6 +56,7 @@ const Companion = lazy(() => import('@/features/companions/screens/Companion'));
 const Channels = lazy(() => import('@/features/channels/screens/Channels'));
 const Channel = lazy(() => import('@/features/channels/screens/Channel'));
 const ChannelPage = lazy(() => import('@/features/channels/screens/ChannelPage'));
+const People = lazy(() => import('@/features/channels/screens/People'));
 const Docket = lazy(() => import('@/features/docket/screens/Board'));
 const DocketSettings = lazy(() => import('@/features/docket/screens/Settings'));
 const System = lazy(() => import('@/features/stacks/screens/System'));
@@ -268,6 +269,7 @@ export function Shell() {
                       <Route path="/companions/:name/*" element={<Companion />} />
                       <Route path="/channels" element={<Channels />} />
                       <Route path="/channels/:id" element={<ChannelPage />} />
+                      <Route path="/people" element={<People />} />
                       <Route path="/docket" element={<Docket />} />
                       <Route path="/docket/:ref" element={<Docket />} />
                       <Route path="/docket/:key/settings" element={<DocketSettings />} />
