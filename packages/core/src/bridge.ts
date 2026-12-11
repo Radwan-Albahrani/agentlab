@@ -3,6 +3,7 @@
 import { z } from 'zod';
 import { effortOfStored, EFFORTS, ModelsView, tierOfStored, TIERS } from './models.ts';
 import { call, Done } from './rpc.ts';
+import { fromWireSecondsOrNull, wireSecondsOrNull } from './wire-time.ts';
 
 export const KEY_HEADER = 'x-agent-key';
 export const MAX_TRIAGE = 80_000; // characters of a triage prompt (the quick tier gets 20 000, the others a diff too)
@@ -78,6 +79,13 @@ export const Snapshot = z.object({
 });
 export type Snapshot = z.infer<typeof Snapshot>;
 
+// A snapshot's limit reset between the agent's ms and the wire's epoch seconds (wire-time.ts).
+export const snapshotToWire = (s: Snapshot): Snapshot => ({ ...s, limit: [s.limit[0], wireSecondsOrNull(s.limit[1])] });
+export const snapshotFromWire = (s: Snapshot): Snapshot => ({
+  ...s,
+  limit: [s.limit[0], fromWireSecondsOrNull(s.limit[1])],
+});
+
 // What a side answer and a status reply tell of a chat. Times are T3's.
 export const ChatRecord = z.object({
   open_since: z.string().nullable(), // when its oldest open run was asked for
@@ -131,7 +139,8 @@ export const bridge = {
     }),
     output: z.object({ text: z.string() }),
   }),
-  // when the agent's model login was last written (a sign-in or a token refresh), epoch seconds; 0 when it has none.
+  // when the agent's model login was last written (a sign-in or a token refresh), epoch seconds on this wire; 0 when it
+  // has none.
   // A companion asks while a chat waits for sign-in, and says "continue" once it is newer than the failure.
   login: call({
     method: 'GET',
@@ -196,7 +205,8 @@ export const bridge = {
   model: call({ method: 'GET', path: '/api/t3/model', input: z.object({}), output: z.object({ model: z.string() }) }),
 } as const;
 
-// A start refused because the agent is out of usage: status 429, with when the limit resets (epoch s, null: unknown).
+// A start refused because the agent is out of usage: status 429, with when the limit resets (epoch seconds on this
+// wire, null: unknown).
 export const LIMITED = 429;
 export const LimitOffer = z.object({ resets_at: z.number().nullable() });
 

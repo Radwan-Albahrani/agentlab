@@ -12,6 +12,7 @@ import { useOpenT3 } from '@/shared/api/t3';
 import type { Device, NudgeState, PairLink } from '@agentlab/core/accounts';
 import type { AgentNudge as Nudge, FailedChat, PausedChat } from '@agentlab/core/hub-agents';
 import { ago, capitalize, clock, plural } from '@/shared/utils/format';
+import { SECOND_MS } from '@/shared/utils/time-units';
 import {
   useNow,
   FormSheet,
@@ -59,7 +60,7 @@ export function deviceKind(ua: string): string {
   return [browser, where && `on a ${where}`].filter(Boolean).join(' ') || 'A browser';
 }
 
-const seconds = (iso: string) => (iso ? Date.parse(iso) / 1000 : null);
+const epochMs = (iso: string) => (iso ? Date.parse(iso) : null);
 
 /** "2 devices · 1 connected", or how to add the first. */
 export function devicesLine(list: Device[] | undefined): string {
@@ -139,7 +140,7 @@ export function Devices({
                 />
               }
               title={d.label || 'Unnamed device'}
-              detail={[deviceKind(d.userAgent || ''), d.ip, ago(seconds(d.lastSeen) ?? seconds(d.created))]
+              detail={[deviceKind(d.userAgent || ''), d.ip, ago(epochMs(d.lastSeen) ?? epochMs(d.created))]
                 .filter(Boolean)
                 .join(' · ')}
               trailing={
@@ -223,7 +224,7 @@ export function Devices({
 function PairCode({ link: l, onClose }: { link: Extract<PairLink, { available: true }>; onClose: () => void }) {
   const [open, setOpen] = useState(true);
   const now = useNow(1000);
-  const left = Date.parse(l.expires) / 1000 - now;
+  const left = (Date.parse(l.expires) - now) / SECOND_MS;
   return (
     <PageSheet
       open={open}

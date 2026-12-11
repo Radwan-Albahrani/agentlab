@@ -121,7 +121,7 @@ function Keepalive({ agent }: { agent: string }) {
       {d.enabled && (
         <Group header="Providers">
           {d.providers.length ? (
-            d.providers.map((p) => <PingRow key={p.instance} p={p} now={now * 1000} />)
+            d.providers.map((p) => <PingRow key={p.instance} p={p} now={now} />)
           ) : (
             <Row
               icon={<GlyphTile icon="key" />}

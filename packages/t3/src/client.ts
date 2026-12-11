@@ -38,6 +38,7 @@ import { addProject, notice, startInProject, type ProjectChat } from './host.ts'
 import { defaultSelection, modelArgs, modelId, type Model } from './models.ts';
 import { op } from './op.ts';
 import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { environmentId, serverStarted, type Json } from './runtime.ts';
 import { restart, up } from './server.ts';
 import { providerTiers, tiers } from './tiers.ts';
@@ -60,7 +61,7 @@ export interface Config extends Where, cli.Reach {
 }
 
 export interface ChatRuns extends RunsRead {
-  restarted: number; // when the running T3 server started (epoch s, 0: unknown)
+  restarted: number; // when the running T3 server started (epoch ms, 0: unknown)
 }
 
 // A worktree T3 makes for a new chat: on `branch`, from `base` (the project's default branch when none).
@@ -76,7 +77,7 @@ export interface Start {
   model?: Model; // T3's own default when none
   tree?: Tree; // the chat runs in a worktree T3 makes and keeps
   // a start that was cut off (a timeout, a restart) is found instead of made again: its chat, titled the same since
-  // `since` (epoch s), whose first message carries the key
+  // `since` (epoch ms), whose first message carries the key
   key?: { key: string; since: number };
   wait?: boolean; // T3 answers once the first turn is over
 }
@@ -85,19 +86,19 @@ export interface Start {
 // so every tool that isn't plainly read-only waits on an answer.
 export const APPROVAL_REQUIRED = 'approval-required';
 
-export const SETTLE_WAIT_S = 20; // how long a stopped chat is read for before it counts as still running
+export const SETTLE_WAIT_MS = 20 * SECOND_MS; // how long a stopped chat is read for before it counts as still running
 const ROUTING_CHATS = 1500; // the newest chats a companion's routing learns its projects' words from
 
 export interface T3Reads {
-  restarted: Effect.Effect<number>; // when the running T3 server started (epoch s, 0: unknown)
+  restarted: Effect.Effect<number>; // when the running T3 server started (epoch ms, 0: unknown)
   turn(thread: string): Effect.Effect<Turn, T3Unreachable>;
   runs(thread: string): Effect.Effect<ChatRuns, T3Unreachable>;
   running(thread: string): Effect.Effect<boolean, T3Unreachable>; // a run of its own has no finished status
   children(thread: string): Effect.Effect<string[], T3Unreachable>;
-  activity(thread: string): Effect.Effect<number, T3Unreachable>; // its or a child's newest activity (epoch s)
+  activity(thread: string): Effect.Effect<number, T3Unreachable>; // its or a child's newest activity (epoch ms)
   landed(keys: readonly string[]): Effect.Effect<ReadonlySet<string>, T3Unreachable>; // keyed messages T3 has
-  // the chat and the chats it started show no run going within waitS (read each second): NotSettled when they still do
-  settled(thread: string, waitS?: number): Effect.Effect<void, T3Unreachable | NotSettled>;
+  // the chat and the chats it started show no run going within waitMs (read each second): NotSettled when they still do
+  settled(thread: string, waitMs?: number): Effect.Effect<void, T3Unreachable | NotSettled>;
   // any other read of T3's database, by one of db/'s queries
   read<A>(what: string, query: (db: Db) => Effect.Effect<A, T3DbError>): Effect.Effect<A, T3Unreachable>;
 }
@@ -108,7 +109,7 @@ export interface T3Client extends T3Reads {
   message(thread: string, text: string, key?: string): Effect.Effect<{ delivery: string }, T3Unreachable | T3Refused>;
   nudge(thread: string, text: string): Effect.Effect<void, T3Unreachable | T3Refused>; // carry an idle chat on
   // T3's Stop (its run, what is queued after it, the chats it started), confirmed once T3 shows it settled
-  stop(thread: string, waitS?: number): Effect.Effect<void, T3Unreachable | T3Refused | NotSettled>;
+  stop(thread: string, waitMs?: number): Effect.Effect<void, T3Unreachable | T3Refused | NotSettled>;
   interrupt(thread: string): Effect.Effect<void, T3Unreachable | T3Refused>; // the same Stop, unconfirmed
   answer(thread: string, text: string): Effect.Effect<boolean, T3Unreachable | T3Refused>; // false: nothing asked
   configure(thread: string, selection: Json): Effect.Effect<void, T3Unreachable | T3Refused>; // next turn's model
@@ -242,26 +243,26 @@ export function reads(where: Where): T3Reads {
         ),
         'onError',
       ),
-    settled: (thread, waitS = SETTLE_WAIT_S) => op('settled', { chat: thread }, settles(runs, thread, waitS)),
+    settled: (thread, waitMs = SETTLE_WAIT_MS) => op('settled', { chat: thread }, settles(runs, thread, waitMs)),
     read: (what, query) => op('read', {}, read(what, query), 'onError'),
   };
 }
 
-// Reads the chat each second until T3 shows it and the chats it started with no run going, for up to waitS.
+// Reads the chat each second until T3 shows it and the chats it started with no run going, for up to waitMs.
 function settles(
   runs: (thread: string) => Effect.Effect<ChatRuns, T3Unreachable>,
   thread: string,
-  waitS: number,
+  waitMs: number,
 ): Effect.Effect<void, T3Unreachable | NotSettled> {
   return Effect.gen(function* settles() {
-    for (let waited = 0; ; waited += 1) {
+    for (let waited = 0; ; waited += SECOND_MS) {
       const r = yield* runs(thread);
       if (!r.going.length) return;
-      if (waited >= waitS) {
+      if (waited >= waitMs) {
         const going = r.going.map((g) => `${g.thread} (${g.status || 'unset'})`).join(', ');
-        return yield* Effect.fail(NotSettled.of(`T3 still shows ${going} running after ${waitS} s`));
+        return yield* Effect.fail(NotSettled.of(`T3 still shows ${going} running after ${waitMs / SECOND_MS} s`));
       }
-      yield* Effect.sleep(Duration.seconds(1));
+      yield* Effect.sleep(Duration.millis(SECOND_MS));
     }
   });
 }
@@ -317,7 +318,7 @@ export function client(c: Config): T3Client {
     Effect.gen(function* start() {
       if (!s.key) return yield* startNew(s, s.prompt);
       const marker = `(docket:${s.key.key})`;
-      const since = s.key.since - 5;
+      const since = s.key.since - 5 * SECOND_MS;
       const found = yield* read('its starts', (db) => startedWith(db, s.title.slice(0, 120), since, marker));
       return found || (yield* startNew(s, `${s.prompt}\n\n${marker}`));
     });
@@ -397,13 +398,13 @@ export function client(c: Config): T3Client {
       ),
     nudge: (thread, text) =>
       op('nudge', { chat: thread }, Effect.asVoid(threaded('nudge', cli.sendArgs(thread), text, 'T3 did not take it'))),
-    stop: (thread, waitS = SETTLE_WAIT_S) =>
+    stop: (thread, waitMs = SETTLE_WAIT_MS) =>
       op(
         'stop',
         { chat: thread },
         Effect.andThen(
           interrupt(thread),
-          settles((t) => chatRuns(c, t), thread, waitS),
+          settles((t) => chatRuns(c, t), thread, waitMs),
         ),
       ),
     interrupt: (thread) => op('interrupt', { chat: thread }, Effect.asVoid(interrupt(thread))),
@@ -471,7 +472,7 @@ export function client(c: Config): T3Client {
     limited: op(
       'limited',
       {},
-      ifDb('the limited chats', (db) => limited(db, Date.now() / 1000), []),
+      ifDb('the limited chats', (db) => limited(db, Date.now()), []),
       'onError',
     ),
     settledRuns: (runs) =>
@@ -564,7 +565,7 @@ export function client(c: Config): T3Client {
       op(
         'chats',
         {},
-        ifDb('its chats', (db) => readChats(db, chats, Date.now() / 1000, serverStarted(c.userdata)), {
+        ifDb('its chats', (db) => readChats(db, chats, Date.now(), serverStarted(c.userdata)), {
           snapshots: {},
           open: [],
         }),

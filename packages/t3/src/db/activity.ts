@@ -3,11 +3,12 @@
 // the resumer continues it). Subagents don't count as chats of their own. Answered by the agent's Accounts app
 // (contracts' `runtime.activity`).
 import type { Activity, FailedChat, PausedChat, RunningChat, SinceFailing } from '@agentlab/core/runtime';
+import { HOUR_MS } from '@agentlab/platform/utils/time';
 import { and, countDistinct, desc, eq, gt, inArray, isNull, not, sql } from 'drizzle-orm';
 import { Effect } from 'effect';
 import {
   dbError,
-  epoch,
+  epochMs,
   isActive,
   isSubagent,
   isWorker,
@@ -24,7 +25,7 @@ import {
 import { limited, limitStops, settled } from './stopped.ts';
 import { lastTexts, runErrors, type Json } from './watch.ts';
 
-export const RECENT_S = 6 * 3600;
+export const RECENT_MS = 6 * HOUR_MS;
 
 export type Chats = Omit<Activity, 'environment'>;
 
@@ -43,9 +44,9 @@ export const NO_CHATS: Chats = {
 };
 
 // `checks`: the root of the "Watch checks" project; its chats' requests are agentlab's to answer, not waiting on the owner.
-export function activity(db: T3, checks: string, at = Date.now() / 1000): Effect.Effect<Chats, T3DbError> {
+export function activity(db: T3, checks: string, at = Date.now()): Effect.Effect<Chats, T3DbError> {
   return Effect.gen(function* activity() {
-    const cutoff = stamp(at - RECENT_S);
+    const cutoff = stamp(at - RECENT_MS);
     const worker = sql<number>`${isWorker()}`;
     let running = 0;
     let background = 0;
@@ -126,7 +127,7 @@ const activeChats = (db: T3, checks: string): Effect.Effect<RunningChat[], T3DbE
         chats.set(c.thread, {
           thread: c.thread,
           title: c.title ?? '',
-          since: epoch(c.since),
+          since: epochMs(c.since),
           waiting: waiting.has(c.thread),
           background: Boolean(c.worker),
         });
@@ -137,7 +138,7 @@ const activeChats = (db: T3, checks: string): Effect.Effect<RunningChat[], T3DbE
 
 // The chats a usage limit paused, newest stop first: a subagent's folds into its lead's, and a settled chat (marked
 // settled in T3, written in since) is continued by nobody, so both are left out.
-export function pausedChats(db: T3, at = Date.now() / 1000): Effect.Effect<PausedChat[], T3DbError> {
+export function pausedChats(db: T3, at = Date.now()): Effect.Effect<PausedChat[], T3DbError> {
   return Effect.gen(function* pausedChats() {
     const stopped = yield* limited(db, at);
     if (!stopped.length) return [];
@@ -255,7 +256,7 @@ function failedChats(
     return failed.map((r) => ({
       thread: r.thread,
       title: r.title ?? '',
-      at: epoch(r.done),
+      at: epochMs(r.done),
       error: errorText(errors.get(r.run)),
       said: said.get(r.run) ?? '',
       background: Boolean(r.worker),

@@ -2,10 +2,11 @@
 // opens its T3: how busy its chats are and what a phone-ping poll reads (the hub), whether a turn runs and which
 // worktrees its chats use (the host, agentctl), a notice into its
 // newest chat (the host's alerts), its projects and a chat started in one (agentctl), and T3's restart and health (the
-// agent's updater). Every call carries the agent's Accounts key, like contracts' `accounts`. Times are epoch seconds;
-// a watch mark is T3's own time text, compared as text.
+// agent's updater). Every call carries the agent's Accounts key, like contracts' `accounts`. Times on this wire are
+// epoch seconds (wire-time.ts: the agent and its readers hold ms); a watch mark is T3's own time text, compared as text.
 import { z } from 'zod';
 import { call, Done } from './rpc.ts';
+import { fromWireSeconds, fromWireSecondsOrNull, wireSeconds, wireSecondsOrNull } from './wire-time.ts';
 
 // A chat working or waiting on its owner right now: for the agent's owner alone.
 export const RunningChat = z.object({
@@ -60,6 +61,25 @@ export const Activity = z.object({
   failedChats: z.array(FailedChat), // newest failure first
 });
 export type Activity = z.infer<typeof Activity>;
+
+// An activity's times between the agent's ms and the wire's seconds: running since, paused stopped and resets_at, failed at.
+export const activityToWire = (a: Activity): Activity => ({
+  ...a,
+  chats: a.chats.map((c) => ({ ...c, since: wireSeconds(c.since) })),
+  paused: a.paused.map((p) => ({ ...p, stopped: wireSeconds(p.stopped), resets_at: wireSecondsOrNull(p.resets_at) })),
+  failedChats: a.failedChats.map((f) => ({ ...f, at: wireSeconds(f.at) })),
+});
+
+export const activityFromWire = (a: Activity): Activity => ({
+  ...a,
+  chats: a.chats.map((c) => ({ ...c, since: fromWireSeconds(c.since) })),
+  paused: a.paused.map((p) => ({
+    ...p,
+    stopped: fromWireSeconds(p.stopped),
+    resets_at: fromWireSecondsOrNull(p.resets_at),
+  })),
+  failedChats: a.failedChats.map((f) => ({ ...f, at: fromWireSeconds(f.at) })),
+});
 
 // How far a ping poll has read: the newest run end and the newest request it has seen.
 export const WatchMark = z.object({ runs: z.string(), requests: z.string() });
@@ -132,6 +152,12 @@ export const WorktreeUse = z.object({
   last: z.number(),
 });
 export type WorktreeUse = z.infer<typeof WorktreeUse>;
+
+export const worktreeUseToWire = (u: WorktreeUse): WorktreeUse => ({
+  ...u,
+  done: wireSecondsOrNull(u.done),
+  last: wireSeconds(u.last),
+});
 
 // A T3 project's folder; a removed one stays listed (T3 keeps its row), so a project its person removed stays removed.
 export const Project = z.object({ path: z.string(), deleted: z.boolean() });

@@ -1,7 +1,7 @@
 // agentlab-local's relay on the hub: a code from the sheet pairs a computer once; it reports its quick tunnel; the
 // agent's connector reaches the tunnel only through /local/<id>/mcp, with the computer's token.
 import { beforeEach, describe, expect, test } from 'bun:test';
-import { statSync } from 'node:fs';
+import { mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   editCluster,
@@ -63,12 +63,32 @@ describe('the sheet', () => {
     const first = await post(t, '/api/agents/sara/computer/pair', {}, SARA);
     const pairing = page({ ...first, json: (first.json as { message: unknown }).message }).pairing as {
       code: string;
-      expires: number;
+      expiresMs: number;
     };
     expect(pairing.code).toMatch(/^[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}$/);
-    expect(pairing.expires - Date.now() / 1000).toBeGreaterThan(14 * 60);
+    expect(pairing.expiresMs - Date.now()).toBeGreaterThan(14 * 60_000);
     expect(code(await post(t, '/api/agents/sara/computer/pair', {}, SARA))).toBe(pairing.code);
     expect(page(await get(t, '/api/agents/sara/computer', SARA)).relay).toBe(`https://${HOOKS}`);
+  });
+
+  test('reads a computer file from before the times were ms: seen and the code’s expiry are in seconds', async () => {
+    relayOn();
+    mkdirSync(join(t.env.data, 'computers'), { recursive: true });
+    const legacy = {
+      id: '0123456789abcdef',
+      agent: 'sara',
+      paired: true,
+      name: 'laptop',
+      token: 'ab'.repeat(32),
+      url: TUNNEL,
+      seen: 1_800_000_000.5,
+      why: '',
+      pairing: { code: 'AAAA-BBBB', expires: 1_800_000_900 },
+    };
+    writeFileSync(join(t.env.data, 'computers', 'sara.json'), JSON.stringify(legacy));
+    const shown = page(await get(t, '/api/agents/sara/computer', SARA));
+    expect(shown.computer).toMatchObject({ seenMs: 1_800_000_000_500, name: 'laptop' });
+    expect(shown.pairing).toEqual({ code: 'AAAA-BBBB', expiresMs: 1_800_000_900_000 });
   });
 
   test('is the owner’s alone', async () => {

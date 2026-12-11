@@ -28,7 +28,7 @@ export interface SecretRow {
   how: string;
   used_by: string[];
   apply: Record<string, string>[];
-  modified: number;
+  modified: number; // epoch ms
   versions: number;
   known: boolean;
   group: string;

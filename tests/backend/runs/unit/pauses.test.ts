@@ -1,7 +1,8 @@
 // A run while something passing holds it: a T3 restart whose new start is not written yet, or the agent's usage limit
 // holding its chat or its companion's review.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
-import { RESTART_CUT_S } from '@agentlab/t3';
+import { HOUR_MS } from '@agentlab/platform/utils/time';
+import { RESTART_CUT_MS } from '@agentlab/t3';
 import { approved, companion, toReview } from '#tests/support/accounts/flows.ts';
 import { loudLog, quietLog, World } from '#tests/support/accounts/world.ts';
 
@@ -14,7 +15,7 @@ afterEach(async () => {
 
 async function world(): Promise<World> {
   const w = await World.open();
-  w.t3.started = w.nowS() - 3600; // the server running since an hour ago
+  w.t3.started = w.nowMs() - HOUR_MS; // the server running since an hour ago
   worlds.push(w);
   return w;
 }
@@ -33,19 +34,19 @@ describe('a cut T3 has not yet called a restart', () => {
     await w.look();
     expect(w.loaded()?.snapshot.context.hold).toBe('');
     expect(w.link.lastAsk()?.kind).toBe('plan'); // the plan's, from before: nothing asks about the cut
-    w.t3.started = w.nowS(); // T3 started: the cut was its restart
+    w.t3.started = w.nowMs(); // T3 started: the cut was its restart
     await w.later('3 minutes');
     expect(w.loaded()?.snapshot.context.hold).toBe('');
     expect(w.t3.sent('t1').at(-1)).toStartWith('Your last turn was cut off because T3 restarted');
   });
 
-  test('a cut with no restart within RESTART_CUT_S is its owner stopping it: the run holds', async () => {
+  test('a cut with no restart within RESTART_CUT_MS is its owner stopping it: the run holds', async () => {
     const w = await world();
     await working(w);
     w.t3.ownerStops('t1');
     await w.look();
     expect(w.loaded()?.snapshot.context.hold).toBe('');
-    await w.later(`${RESTART_CUT_S} seconds`);
+    await w.later(RESTART_CUT_MS);
     expect(w.loaded()?.snapshot.context.hold).toBe('owner');
     expect(w.link.lastAsk()?.text).toContain('You stopped the chat in T3');
   });
@@ -56,10 +57,10 @@ describe('a usage limit holding a running run', () => {
     const w = await world();
     await working(w);
     const said = w.link.last()?.detail;
-    const until = Math.round(w.nowS()) + 3600;
+    const until = w.nowMs() + HOUR_MS;
     w.paused = until;
     await w.look();
-    expect(w.link.last()).toMatchObject({ stage: 'working', wait: { why: 'usage', until: until * 1000, ahead: 0 } });
+    expect(w.link.last()).toMatchObject({ stage: 'working', wait: { why: 'usage', until, ahead: 0 } });
     await w.look();
     expect(w.link.got.filter((r) => r.wait)).toHaveLength(1); // told once per reset
     w.paused = undefined;
@@ -72,12 +73,12 @@ describe('a usage limit holding a running run', () => {
   test("the time a limit holds the companion's review does not count toward its answer cap", async () => {
     const w = await world();
     w.bot = true;
-    w.deps.companionWaitS = 120;
+    w.deps.companionWaitMs = 120_000;
     await toReview(w);
     w.deps.pollMs = 10_000; // its looks while it waits: fewer, for a test that waits minutes
     companion(w, 'run1-a1-r0-review', { type: 'take' });
-    w.paused = Math.round(w.nowS()) + 3600;
-    await w.later('3 minutes'); // past companionWaitS, all of it held by the limit
+    w.paused = w.nowMs() + HOUR_MS;
+    await w.later('3 minutes'); // past companionWaitMs, all of it held by the limit
     expect(w.link.last()?.wait).toMatchObject({ why: 'usage' });
     expect(w.stage()).toBe('reviewing');
     expect(w.facts()?.reviewBy).toBe('companion');

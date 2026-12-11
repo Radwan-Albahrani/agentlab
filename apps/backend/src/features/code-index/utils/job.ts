@@ -13,8 +13,10 @@ import type { CodeIndexHealth } from '@agentlab/core/accounts';
 import type { Queue } from 'bullmq';
 import { add, obliterateAll } from '@agentlab/platform/queue';
 import { sha256Hex } from '@agentlab/platform/utils/hash';
+import { isRecord } from '@agentlab/platform/utils/json';
+import { MINUTE_MS } from '@agentlab/platform/utils/time';
 import { readNow } from '@agentlab/t3';
-import { epoch } from '@agentlab/t3/db';
+import { epochMs } from '@agentlab/t3/db';
 import { projectsEnded } from '@agentlab/t3/db/chats';
 import { z } from 'zod';
 import { cacheDir, configure, on, problem, PROGRAM, projectName, version } from './codeindex.ts';
@@ -26,7 +28,7 @@ import { errorText, plural } from '@agentlab/platform/utils/text';
 import { capitalize } from '@agentlab/core/text-rules';
 import { short } from '@/core/utils/text.ts';
 
-export const DEBOUNCE_S = 600; // a repository is updated at most this often after chat turns
+export const DEBOUNCE_MS = 10 * MINUTE_MS; // a repository is updated at most this often after chat turns
 export const NIGHTLY = '30 3 * * *';
 export const LOOP_MS = 60_000;
 // a wedged index is stopped so it can't hold the queue (an 8,850-file monorepo takes under a minute on 2 CPUs)
@@ -43,16 +45,26 @@ export const MARK = 'AGENTLAB_CODE_INDEX_RUN'; // in the environment of every pr
 // files its installer writes (which we never run).
 const ITS_FILES = ['.codebase-memory/', 'CLAUDE.md', '.claude/', 'AGENTS.md', '.mcp.json', '.codex/'];
 
-const Entry = z.object({
-  fingerprint: z.string(),
-  at: z.number(),
-  ok: z.boolean(),
-  // the memory ceiling (MB) its last build was killed at: tried again nightly, or once the ceiling is higher (`true`
-  // was written before the ceiling was kept, which was 2560 MB then)
-  oom: z.union([z.number(), z.literal(true).transform(() => 2560)]).optional(),
-  error: z.string().optional(), // why its last build failed: tried again once the repository changes
-  version: z.string().optional(), // the program's version that failed: a new one tries every failed repository again
-});
+// An entry written before the times were ms has `at` in epoch seconds: it reads as `atMs`, and is written so next.
+function legacyAt(input: unknown): unknown {
+  if (!isRecord(input) || 'atMs' in input || typeof input['at'] !== 'number') return input;
+  const { at, ...rest } = input;
+  return { ...rest, atMs: Math.round(Number(at) * 1000) };
+}
+
+const Entry = z.preprocess(
+  legacyAt,
+  z.object({
+    fingerprint: z.string(),
+    atMs: z.number(),
+    ok: z.boolean(),
+    // the memory ceiling (MB) its last build was killed at: tried again nightly, or once the ceiling is higher (`true`
+    // was written before the ceiling was kept, which was 2560 MB then)
+    oom: z.union([z.number(), z.literal(true).transform(() => 2560)]).optional(),
+    error: z.string().optional(), // why its last build failed: tried again once the repository changes
+    version: z.string().optional(), // the program's version that failed: a new one tries every failed repository again
+  }),
+);
 type Entry = z.infer<typeof Entry>;
 const Indexed = z.record(z.string(), Entry);
 type Indexed = z.infer<typeof Indexed>;
@@ -62,8 +74,8 @@ export function indexed(ctx: Ctx): Indexed {
   return parsed.success ? parsed.data : {};
 }
 
-function remember(ctx: Ctx, repo: string, entry: Omit<Entry, 'at'>): void {
-  writeText(ctx.paths.codeIndex, JSON.stringify({ ...indexed(ctx), [repo]: { ...entry, at: ctx.now() } }));
+function remember(ctx: Ctx, repo: string, entry: Omit<Entry, 'atMs'>): void {
+  writeText(ctx.paths.codeIndex, JSON.stringify({ ...indexed(ctx), [repo]: { ...entry, atMs: ctx.now() } }));
 }
 
 // A pause a build hit (a program it runs could not start), held for the setup it was hit with.
@@ -143,7 +155,7 @@ export function hasIndex(ctx: Ctx, repo: string): boolean {
 
 export interface Project {
   repo: string;
-  turnEnded: number; // epoch seconds the newest chat turn in it ended; 0 for none
+  turnEnded: number; // epoch ms the newest chat turn in it ended; 0 for none
 }
 
 // The agent's T3 projects, by their folder, with when a chat turn last ended in each.
@@ -151,7 +163,7 @@ export function projects(ctx: Ctx): Project[] {
   if (!pathExists(ctx.paths.t3Db)) return [];
   const rows = readNow({ userdata: ctx.t3.userdata(), db: ctx.paths.t3Db }, 'its projects', projectsEnded);
   return rows.flatMap((r) =>
-    r.root && isAbsolute(r.root) ? [{ repo: resolve(r.root), turnEnded: r.ended ? epoch(r.ended) : 0 }] : [],
+    r.root && isAbsolute(r.root) ? [{ repo: resolve(r.root), turnEnded: r.ended ? epochMs(r.ended) : 0 }] : [],
   );
 }
 
@@ -273,7 +285,7 @@ async function build(ctx: Ctx, repo: string, cancelled: AbortSignal, runner: Run
 }
 
 // The repositories to index now: new ones, and those changed since their index whose project had a chat turn end
-// since, once DEBOUNCE_S has passed (`nightly`: every changed one, and those that ran out of memory). A failed one is
+// since, once DEBOUNCE_MS has passed (`nightly`: every changed one, and those that ran out of memory). A failed one is
 // tried again at once under a new version, and one that ran out of memory under a higher ceiling.
 export async function due(ctx: Ctx, nightly = false): Promise<IndexData[]> {
   if (!on(ctx) || (await paused(ctx))) return [];
@@ -289,7 +301,7 @@ export async function due(ctx: Ctx, nightly = false): Promise<IndexData[]> {
     const lost = last?.ok === true && !has;
     if (last && !nightly && !again && !lost) {
       if (last.oom !== undefined) continue;
-      if (p.turnEnded <= last.at || ctx.now() - last.at < DEBOUNCE_S) continue;
+      if (p.turnEnded <= last.atMs || ctx.now() - last.atMs < DEBOUNCE_MS) continue;
     }
     const now = await fingerprint(ctx, p.repo);
     if (now === null) continue;
@@ -329,7 +341,7 @@ export interface Status {
   detail: string; // the switch's line: what the index is doing
   paused?: string; // why no build runs at all, and how it gets fixed
   notIndexed: { name: string; why: string }[]; // the repositories whose build failed or ran out of memory, a line each
-  updated?: number; // epoch seconds of the newest index, which the page shows as "updated 4 min ago"
+  updated?: number; // epoch ms of the newest index, which the page shows as "updated 4 min ago"
 }
 
 // A failed repository's line: why, shortened to its first line.
@@ -367,7 +379,7 @@ export async function status(ctx: Ctx, queue: Queue | undefined): Promise<Status
   const [first] = done;
   if (first) {
     const what = done.length === 1 ? nameOf(first[0]) : `${done.length} projects`;
-    const updated = Math.max(...done.map(([, s]) => s.at));
+    const updated = Math.max(...done.map(([, s]) => s.atMs));
     return { on: true, detail: `${what} indexed`, notIndexed, updated };
   }
   const waiting = notIndexed.length

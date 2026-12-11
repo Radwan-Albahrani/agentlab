@@ -64,7 +64,7 @@ describe('with a companion', () => {
   test('one that never picks it up (down or stuck) leaves it to the agent after the pickup window', async () => {
     const w = await world();
     await toReview(w);
-    await w.later(`${w.deps.pickupS} seconds`);
+    await w.later(w.deps.pickupMs);
     expect(w.t3.chats[1]?.title.startsWith('Review ')).toBe(true);
     expect(w.facts()?.reviewBy).toBe('agent');
     expect(handed(w)).toMatchObject([
@@ -80,7 +80,7 @@ describe('with a companion', () => {
     const w = await world();
     await toReview(w);
     companion(w, 'run1-a1-r0-review', { type: 'take' });
-    await w.later(`${w.deps.pickupS * 2} seconds`);
+    await w.later(w.deps.pickupMs * 2);
     expect(w.t3.chats).toHaveLength(1); // no review chat of its own
     expect(handed(w)).toMatchObject([{ state: 'taken' }]);
     companion(w, 'run1-a1-r0-review', { type: 'answer' }, { verdict: 'approve', summary: 'good' });
@@ -92,7 +92,7 @@ describe('with a companion', () => {
     const w = await world();
     await toReview(w);
     companion(w, 'run1-a1-r0-review', { type: 'take' });
-    await w.later(`${w.deps.companionWaitS} seconds`);
+    await w.later(w.deps.companionWaitMs);
     expect(handed(w)).toMatchObject([{ state: 'refused', problem: 'no answer from the companion' }]);
     expect(w.t3.chats).toHaveLength(2);
     w.hand('t2', 'review.json', { verdict: 'approve' });

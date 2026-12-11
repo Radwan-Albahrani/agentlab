@@ -3,7 +3,7 @@
 import { Context, Layer, type Effect } from 'effect';
 
 export interface PauseApi {
-  // the epoch second the agent is paused until; undefined: it is not
+  // the epoch ms the agent is paused until; undefined: it is not
   readonly until: Effect.Effect<number | undefined>;
   // the same for the callers that still run on promises
   readonly promise: () => Promise<number | undefined>;

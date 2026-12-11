@@ -1,5 +1,4 @@
 // The runs of a chat whose restart the owner cancelled, as the chats' runtime routes ask for them.
-import { toMs } from '@agentlab/platform/utils/time';
 import { Context, Effect, Layer } from 'effect';
 import { AgentCtx } from '@/core/agent-ctx.ts';
 import { Runner } from '@/core/runner.ts';
@@ -14,7 +13,7 @@ export class WaitsRuntimeHostService extends Context.Service<
     const ctx = yield* AgentCtx;
     const waits = yield* WaitsService;
     const run = (yield* Runner).promise;
-    return { cancelled: (thread) => run(waits.cancelledIn(thread, toMs(ctx.now()))) };
+    return { cancelled: (thread) => run(waits.cancelledIn(thread, ctx.now())) };
   }),
 }) {
   static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(WaitsService.layer));

@@ -1,11 +1,12 @@
 // What the hub reads of T3 (hub/tests/test_hub.py T3Reads), on agent lab's own T3 database, which its fake Accounts app
 // reads (it has none of its own otherwise).
-import { epoch, type Payload } from '@agentlab/t3/db';
+import { epochMs, type Payload } from '@agentlab/t3/db';
 import { requestItems, runningChats, workerRuns } from '@agentlab/t3/db/watch';
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Effect, Layer } from 'effect';
+import { MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { addT3, CHECKS, type T3Rows } from '#tests/backend/support/hub/t3db.ts';
 import { readSync } from '#tests/support/t3/read.ts';
 import {
@@ -41,7 +42,7 @@ const IDLE = {
 
 // T3's time `seconds` ago
 function ago(seconds: number): string {
-  return new Date(Date.now() - seconds * 1000).toISOString();
+  return new Date(Date.now() - seconds * SECOND_MS).toISOString();
 }
 
 // The hub's T3 activity, on the closures that stand for its agents' Accounts apps
@@ -144,11 +145,11 @@ describe('T3 reads', () => {
     add(rows);
   });
 
-  test("T3's times read as epoch seconds", () => {
-    expect(epoch('2026-11-15T22:54:00Z')).toBe(1794783240);
-    expect(epoch('2026-11-04T11:48:15.816Z')).toBe(1793792895.816);
-    expect(epoch('2026-11-04T11:48:15.816+00:00')).toBe(1793792895.816);
-    expect([epoch(''), epoch(null)]).toEqual([0, 0]);
+  test("T3's times read as epoch ms", () => {
+    expect(epochMs('2026-11-15T22:54:00Z')).toBe(1_794_783_240_000);
+    expect(epochMs('2026-11-04T11:48:15.816Z')).toBe(1_793_792_895_816);
+    expect(epochMs('2026-11-04T11:48:15.816+00:00')).toBe(1_793_792_895_816);
+    expect([epochMs(''), epochMs(null)]).toEqual([0, 0]);
   });
 
   test("a request's items are objects only: a list or a string T3 left there is skipped", () => {
@@ -177,7 +178,7 @@ describe('T3 reads', () => {
     expect(by.get('w-queued')).toMatchObject({ waiting: false, background: true });
     expect(chats.map((c) => c.since)).toEqual(chats.map((c) => c.since).toSorted((a, b) => b - a));
     const askedAt = [...asked].find(([, chat]) => chat === 'waiting')?.[0];
-    expect(by.get('waiting')?.since).toBeCloseTo(epoch(askedAt), 1);
+    expect(by.get('waiting')?.since).toBe(epochMs(askedAt));
   });
 
   test('a chat that only waits on an answer is listed as waiting', async () => {
@@ -197,7 +198,7 @@ describe('T3 reads', () => {
     });
     const mine = (await live()).chats.find((c) => c.thread === 'asks');
     expect(mine).toMatchObject({ title: 'Needs a decision', waiting: true });
-    expect(Date.now() / 1000 - (mine?.since ?? 0)).toBeLessThan(60);
+    expect(Date.now() - (mine?.since ?? 0)).toBeLessThan(MINUTE_MS);
   });
 
   test("a check chat's request waits on agentlab, not on the owner", async () => {
@@ -255,7 +256,7 @@ describe('T3 reads', () => {
       })),
     });
     const now = await live();
-    expect([now.failed, now.limited, now.resumesAt]).toEqual([2, 1, epoch(resets)]); // the subagent folds into its lead
+    expect([now.failed, now.limited, now.resumesAt]).toEqual([2, 1, epochMs(resets)]); // the subagent folds into its lead
   });
 
   test('the paused list is what the card counts: no subagent, settled chat or cancelled restart', async () => {
@@ -292,7 +293,7 @@ describe('T3 reads', () => {
       ['limit', false],
       ['review', true],
     ]);
-    expect(t.hub.t3.live('lab')).toMatchObject({ limited: paused.length, resumesAt: epoch(resets) });
+    expect(t.hub.t3.live('lab')).toMatchObject({ limited: paused.length, resumesAt: epochMs(resets) });
     t.hub.t3.keepCancelled('lab', ['r-cancel', 'r-limit', 'r-review']);
     expect(t.hub.t3.paused('lab')).toEqual([]);
     expect(t.hub.t3.live('lab')).toMatchObject({ limited: 0, resumesAt: null });

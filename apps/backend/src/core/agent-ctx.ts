@@ -33,7 +33,7 @@ export interface Ctx {
   logins: Logins;
   log: Logger;
   t3: T3Access;
-  now(): number; // epoch seconds
+  now(): number; // epoch ms
   fetch: (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 }
 

@@ -1,11 +1,12 @@
 // Pairing a computer: its code, its first record, the strikes that slow a guesser down and the sheet's page.
 import { randomBytes, randomInt } from 'node:crypto';
-import { COMPUTER_STALE_S, mcpPath } from '@agentlab/core/local-rules';
+import { COMPUTER_STALE_MS, mcpPath } from '@agentlab/core/local-rules';
 import type { ComputerPage } from '@agentlab/core/hub-computer';
+import { MINUTE_MS } from '@agentlab/platform/utils/time';
 import type { Stored } from '@/features/computers/schema.ts';
 
 const MAX_STRIKES = 10; // wrong codes or tokens, all together, within a minute
-const STRIKE_WINDOW_S = 60;
+const STRIKE_WINDOW_MS = MINUTE_MS;
 
 // no letters or digits that read alike (0 O 1 I): the code is typed or read aloud as well as pasted
 const ABC = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -25,7 +26,7 @@ export function newComputer(agent: string): Stored {
     name: '',
     token: randomBytes(32).toString('hex'),
     url: '',
-    seen: 0,
+    seenMs: 0,
     why: '',
     pairing: null,
   };
@@ -44,14 +45,14 @@ export class Strikes {
   }
 
   throttled(): boolean {
-    const from = this.now() - STRIKE_WINDOW_S;
+    const from = this.now() - STRIKE_WINDOW_MS;
     this.times = this.times.filter((t) => t > from);
     return this.times.length >= MAX_STRIKES;
   }
 }
 
 export function pageOf(c: Stored | undefined, relay: string, now: number): ComputerPage {
-  const online = c?.paired && now - c.seen <= COMPUTER_STALE_S && c.url !== '';
+  const online = c?.paired && now - c.seenMs <= COMPUTER_STALE_MS && c.url !== '';
   return {
     relay,
     pairing: c?.pairing ?? null,
@@ -61,7 +62,7 @@ export function pageOf(c: Stored | undefined, relay: string, now: number): Compu
           address: `${relay}${mcpPath(c.id)}`,
           token: c.token,
           online: Boolean(online),
-          seen: c.seen || null,
+          seenMs: c.seenMs || null,
           why: c.why,
         }
       : null,

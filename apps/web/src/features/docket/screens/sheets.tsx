@@ -644,7 +644,7 @@ export function InboxSheet({
               key={n.id}
               icon={<GlyphTile icon={noticeIcon(n)} tone={n.kind === 'ask' ? 'warn' : n.read ? undefined : 'accent'} />}
               title={noticeLine(n)}
-              detail={`${n.kind === 'status' ? noticeBy(n) : n.issue || n.board} · ${ago(n.at / 1000, now)}${n.read ? '' : ' · new'}`}
+              detail={`${n.kind === 'status' ? noticeBy(n) : n.issue || n.board} · ${ago(n.at, now)}${n.read ? '' : ' · new'}`}
               chevron
               render={press(() => {
                 go(n);

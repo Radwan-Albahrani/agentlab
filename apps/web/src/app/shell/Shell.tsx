@@ -223,7 +223,7 @@ export function Shell() {
   const actions =
     bar.actions ??
     (bar.back ? undefined : <BarButton icon="plus" label="New issue" perf="open-sheet" onClick={compose} />);
-  const lost = navQuery.isError || (navQuery.dataUpdatedAt > 0 && now * 1000 - navQuery.dataUpdatedAt > LOST_MS);
+  const lost = navQuery.isError || (navQuery.dataUpdatedAt > 0 && now - navQuery.dataUpdatedAt > LOST_MS);
   const away = keyboard || issue.open || palette || ownSheet;
   // Needs you shows every live card itself; elsewhere the first is pinned
   const pinned = pathname !== '/' ? live[0] : undefined;

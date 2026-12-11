@@ -9,6 +9,7 @@ import { mentions as rows } from '#backend/src/features/mentions/schema.ts';
 import { HALT_TRIES } from '@agentlab/core/docket-model';
 import { freshMention, mentionState } from '#backend/src/features/mentions/machine.ts';
 import { ReleasedError } from '@agentlab/platform/queue';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import type { Chats, Turn } from '#backend/src/features/chats/index.ts';
 import { ChatsService } from '#backend/src/features/chats/index.ts';
 import type { ChatsShape } from '#tests/support/accounts/layers.ts';
@@ -439,7 +440,7 @@ describe('mention runs', () => {
       () => w.started.length,
       (n) => n === 1,
     );
-    now += 3601;
+    now += 3601 * SECOND_MS;
     await slow;
     expect(w.stopped).toEqual(['t1']);
     expect(w.reports.at(-1)?.extra.reason).toBe('it took over an hour');
@@ -458,7 +459,7 @@ describe('mention runs', () => {
       () => w.started.length,
       (n) => n === 3,
     );
-    now += 3601;
+    now += 3601 * SECOND_MS;
     await stuck;
     expect(w.reports.at(-1)?.extra.reason).toBe(
       'it took over an hour, and its T3 chat is still running (T3 is down): stop it in T3',
@@ -476,7 +477,7 @@ describe('mention runs', () => {
       () => w.started.length,
       (n) => n === 1,
     );
-    now += 3601;
+    now += 3601 * SECOND_MS;
     await run;
     expect(w.stopped).toEqual(Array.from({ length: HALT_TRIES }, () => 't1'));
     expect(w.state('m1')).toBe('stuck');
@@ -515,7 +516,7 @@ describe('mention runs', () => {
     maya(w.ctx);
     const m = mention('m1');
     w.note(m);
-    const context = { thread: 't5', started: 1, reply: '', why: '' };
+    const context = { thread: 't5', startedMs: 1000, reply: '', why: '' };
     w.db
       .update(rows)
       .set({ state: 'overdue' as 'stopping', context })
@@ -532,7 +533,7 @@ describe('mention runs', () => {
     maya(w.ctx);
     const m = mention('m1');
     w.note(m);
-    const context = { thread: 't7', started: 1, reply: 'kept', why: '' };
+    const context = { thread: 't7', startedMs: 1000, reply: 'kept', why: '' };
     w.db.update(rows).set({ state: 'replied', context }).where(eq(rows.mentionId, 'm1')).run();
     await w.run(m);
     expect(w.started).toHaveLength(0);
@@ -550,7 +551,7 @@ describe('mention runs', () => {
     w.note(m);
     w.db
       .update(rows)
-      .set({ state: 'started', thread: 't9', context: null, atMs: w.ctx.now() * 1000 })
+      .set({ state: 'started', thread: 't9', context: null, atMs: w.ctx.now() })
       .where(eq(rows.mentionId, 'm1'))
       .run();
     w.live.add('t9');

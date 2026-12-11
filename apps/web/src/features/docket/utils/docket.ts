@@ -32,9 +32,6 @@ export {
 // Docket's pure logic: statuses and their marks, priorities, who an issue is for, filters, list grouping and sorting,
 // the optimistic move the board shows before Docket answers, @mentions, relations, due dates and the history's lines.
 
-/** Docket keeps epoch milliseconds; the hub's clocks and words count seconds. */
-export const sec = (ms: number) => ms / 1000;
-
 type Ordered = Pick<DocketStatus, 'type' | 'position'> & { name?: string };
 
 /** Statuses as Linear shows them: by type, then their position within it. */
@@ -124,25 +121,25 @@ export const QUEUED_STUCK = 'Hasn’t started · try again';
 /** A queued run nothing holds any more. */
 export const stuckQueued = (c: Pick<DocketCard, 'stage' | 'waitsOn'>) => c.stage === 'queued' && c.waitsOn === 'stuck';
 
-/** Since when, where Try again sits beside it: "queued 12 min ago". `now` in seconds. */
+/** Since when, where Try again sits beside it: "queued 12 min ago". */
 export const queuedSince = (c: Pick<DocketCard, 'ran' | 'updated'>, now: number) =>
-  `queued ${ago(sec(c.ran ?? c.updated), now)}`;
+  `queued ${ago(c.ran ?? c.updated, now)}`;
 
 /** Why a queued run, or a start waiting for a slot, has not started, with a time when there is one; '' when nothing
- * names why. `now` in seconds. */
+ * names why. */
 export function waitLine(c: Pick<DocketCard, 'wait' | 'assignee' | 'assigneeName' | 'stage'>, now: number): string {
   const w = c.wait;
   if (!w) return '';
   // a running run's chat held by the limit: the run is paused, not waiting to start
   if (w.why === 'usage' && c.stage && c.stage !== 'queued') {
     if (!w.until) return 'Paused: usage limit, carries on when it resets';
-    return sec(w.until) > now
-      ? `Paused: usage limit, carries on at ${upcoming(sec(w.until), now)}`
+    return w.until > now
+      ? `Paused: usage limit, carries on at ${upcoming(w.until, now)}`
       : 'Paused: usage limit reset, carrying on';
   }
   if (w.why === 'usage') {
     if (!w.until) return 'Waiting for usage · starts when it resets';
-    return sec(w.until) > now ? `Waiting for usage · starts ${upcoming(sec(w.until), now)}` : 'Starting · usage reset';
+    return w.until > now ? `Waiting for usage · starts ${upcoming(w.until, now)}` : 'Starting · usage reset';
   }
   if (w.why === 'slot')
     return `Waiting for a free slot · ${w.ahead ? `${plural(w.ahead, 'run')} ahead` : 'next in line'}`;
@@ -150,8 +147,8 @@ export function waitLine(c: Pick<DocketCard, 'wait' | 'assignee' | 'assigneeName
 }
 
 /** Where its run stands, in words: a queued run says what it waits for (the agent's own note, "attempt N", says
- * nothing until a retry). `now` in seconds. */
-export function runNote(c: Queued, now = Date.now() / 1000): string {
+ * nothing until a retry). */
+export function runNote(c: Queued, now = Date.now()): string {
   if (c.stage !== 'queued' && c.wait) return waitLine(c, now) || c.note;
   if (c.stage === 'queued') {
     if (c.waitsOn === 'stuck') return QUEUED_STUCK;
@@ -258,9 +255,9 @@ export function stepOf(c: Pick<DocketCard, 'stage' | 'pr'>): number {
   }
 }
 
-/** How long it has sat in its status, in its largest unit: "3 d", "5 h", "12 min". `now` in seconds. */
+/** How long it has sat in its status, in its largest unit: "3 d", "5 h", "12 min". */
 export const ageIn = (c: DocketCard, now: number) =>
-  span(now - sec(c.entered))
+  span(now - c.entered)
     .split(' ')
     .slice(0, 2)
     .join(' ');

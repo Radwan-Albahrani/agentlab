@@ -29,7 +29,7 @@ export { ChatsService, GRANT_WAIT_MS, START_KEPT_MS, type BridgeStart, type Ment
 export {
   ChatsActivityService,
   LIVE_FRESH,
-  NEWEST_TTL,
+  NEWEST_TTL_MS,
   type FailedChat,
   type Live,
   type PausedChat,

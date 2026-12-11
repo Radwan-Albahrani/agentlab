@@ -6,6 +6,7 @@ import { dirname } from 'node:path';
 import type { Job, Queue, Worker } from 'bullmq';
 import { Effect } from 'effect';
 import { CANCELLED_KEEP_MS, connection, handle, obliterateAll, queueOf, workerOf } from '@agentlab/platform/queue';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { T3Refused, T3Unreachable, type T3Client } from '@agentlab/t3';
 import { waits as waitRows } from '#tests/support/accounts/tables.ts';
 import { MIGRATIONS, openDatabase, type Db } from '#backend/src/core/database.ts';
@@ -27,7 +28,7 @@ import { writeMessages, writeRuns, writeThreads } from '#tests/support/accounts/
 
 const socket = process.env['AGENTLAB_TEST_QUEUE'];
 const NOW = 1_800_000_000;
-const NOW_MS = NOW * 1000;
+const NOW_MS = NOW * SECOND_MS;
 const open: (Queue | Worker)[] = [];
 const closers: (() => void)[] = [];
 
@@ -38,8 +39,15 @@ afterEach(() => {
   for (const close of closers.splice(0)) close();
 });
 
+// the fixtures write their times in epoch seconds (NOW); a stopped chat has them in ms
 function stopped(run: string, resetsAt: number | null, at = NOW - 7200, thread?: string): Stopped {
-  return { thread: thread ?? `t-${run}`, title: `Chat ${run}`, run, stopped: at, resets_at: resetsAt };
+  return {
+    thread: thread ?? `t-${run}`,
+    title: `Chat ${run}`,
+    run,
+    stopped: at * SECOND_MS,
+    resets_at: resetsAt === null ? null : resetsAt * SECOND_MS,
+  };
 }
 
 // T3 as the waits see it: the chats a limit stopped, why some are settled (undefined: it can't say), the "continue"s

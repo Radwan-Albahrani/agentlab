@@ -26,7 +26,7 @@ import type { Db } from '@/core/database.ts';
 import { oldGrants } from '@/core/migrate/old-docket.ts';
 import { readJsonLoose } from '@agentlab/platform/files';
 import { isRecord } from '@agentlab/platform/utils/json';
-import { toMs } from '@agentlab/platform/utils/time';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { writeText } from '@/core/files.ts';
 import { MigrationFailed } from '@/core/errors.ts';
 import { capitalize } from '@agentlab/core/text-rules';
@@ -35,6 +35,9 @@ import { MAX_TRIES } from '@/features/waits/utils/resume.ts';
 import type { WaitsService } from '@/features/waits/service.ts';
 
 type WaitsShape = Context.Service.Shape<typeof WaitsService>;
+
+// The Python era kept epoch seconds.
+const fromSeconds = (seconds: number): number => Math.round(seconds * SECOND_MS);
 
 function record(ctx: Ctx): Record<string, string> {
   const got = readJsonLoose(join(ctx.paths.state, '.migrations.json'));
@@ -86,9 +89,15 @@ export const nudgesToJobs = (ctx: Ctx, queue: Queue, waits: WaitsShape): Effect.
       const n = OldNudge.safeParse(value);
       if (!n.success || (n.data.state !== 'scheduled' && n.data.state !== 'failed')) continue;
       const d = n.data;
-      const stopped = { run: d.run, thread: d.thread, title: d.title, stopped: d.stopped, resets_at: d.resets_at };
+      const stopped = {
+        run: d.run,
+        thread: d.thread,
+        title: d.title,
+        stopped: fromSeconds(d.stopped),
+        resets_at: d.resets_at === null ? null : fromSeconds(d.resets_at),
+      };
       const kept = { attempts: Math.max(1, MAX_TRIES - d.tries), by: d.by };
-      yield* waits.keep(stopped, toMs(d.due), toMs(ctx.now()), kept);
+      yield* waits.keep(stopped, fromSeconds(d.due), ctx.now(), kept);
       const id = jobId(d.run);
       if (!(yield* Effect.promise(() => queue.getJob(id))))
         return yield* new MigrationFailed({
@@ -154,7 +163,7 @@ export const grantsFromDocket = (ctx: Ctx, db: Db): Effect.Effect<number, Sqlite
             threadId: g.thread,
             purpose: 'bridge' as const,
             personaId: g.companion,
-            createdMs: toMs(g.at),
+            createdMs: fromSeconds(g.at),
           };
           db.insert(chats).values(chat).onConflictDoNothing().run();
         }
@@ -221,7 +230,7 @@ export const bridgedFromHost = (ctx: Ctx, db: Db): Effect.Effect<number, SqliteE
                 threadId: thread,
                 purpose: 'bridge' as const,
                 companionId: name,
-                createdMs: toMs(ctx.now()),
+                createdMs: ctx.now(),
               };
               tx.insert(chats).values(row).run();
             }

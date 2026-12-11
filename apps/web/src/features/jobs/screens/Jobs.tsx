@@ -363,7 +363,7 @@ function JobRow({
   onOpen: () => void;
 }) {
   const act = useJobAct();
-  const now = useNow(30_000) * 1000;
+  const now = useNow(30_000);
   const g = groupOf(j);
   const actions = actionsFor(j);
   const pickable = picking && actions.length > 0;
@@ -444,7 +444,7 @@ function heldWhy(h: HeldUpdate, now: number): string {
 
 /** Updates the dependency job held back: why, and the check's log a tap away. */
 function Held({ list, open, onOpen }: { list: HeldUpdate[]; open: string | null; onOpen: (name: string) => void }) {
-  const now = useNow(60_000) * 1000;
+  const now = useNow(60_000);
   const shown = list.find((h) => h.name === open);
   const [kept, setKept] = useState(shown);
   if (shown && shown !== kept) setKept(shown);
@@ -497,7 +497,7 @@ const scheduleTitle = (s: JobSchedule) => s.title ?? kindLabel(s.name);
 
 function Schedules({ list }: { list: JobSchedule[] }) {
   const act = useAct();
-  const now = useNow(60_000) * 1000;
+  const now = useNow(60_000);
   const post = (s: JobSchedule, action: string) =>
     void act('/api/jobs/schedule', { source: s.source, queue: s.queue, name: s.name, action });
   return (
@@ -628,7 +628,7 @@ function Detail({ at, onClose }: { at: { source: string; queue: string; id: stri
 function DetailBody({ j, log, onClose }: { j: HubJob; log: string[]; onClose: () => void }) {
   const act = useJobAct();
   const openT3 = useOpenT3();
-  const now = useNow(30_000) * 1000;
+  const now = useNow(30_000);
   const g = groupOf(j);
   const s = (ms: number) => clockAt(ms, now);
   const target = j.link ? hubPath(j.link.href) : null;

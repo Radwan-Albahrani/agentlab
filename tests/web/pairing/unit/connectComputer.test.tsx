@@ -14,10 +14,10 @@ vi.mock('@/shared/hooks/act', async (original) => ({
 }));
 
 const RELAY = 'https://relay.example.com';
-const now = () => Date.now() / 1000;
+const now = () => Date.now();
 const waiting = (over: Partial<ComputerPage> = {}): ComputerPage => ({
   relay: RELAY,
-  pairing: { code: 'ABCD-2345', expires: now() + 900 },
+  pairing: { code: 'ABCD-2345', expiresMs: now() + 900_000 },
   computer: null,
   ...over,
 });
@@ -29,7 +29,7 @@ const laptop = (over: Partial<NonNullable<ComputerPage['computer']>> = {}): Comp
     address: `${RELAY}/local/0123456789abcdef/mcp`,
     token: 'ab'.repeat(32),
     online: true,
-    seen: now() - 5,
+    seenMs: now() - 5000,
     why: '',
     ...over,
   },
@@ -98,7 +98,7 @@ describe('connect your computer with one command', () => {
   });
 
   it('says when a code has expired and gets a new command', async () => {
-    const h = hub(waiting({ pairing: { code: 'ABCD-2345', expires: now() - 5 } }));
+    const h = hub(waiting({ pairing: { code: 'ABCD-2345', expiresMs: now() - 5000 } }));
     open();
     await expect(screen.findByText('That code expired')).resolves.toBeTruthy();
     // the dead command is not shown, and the new one is the first thing
@@ -144,7 +144,7 @@ describe('a connected computer', () => {
   });
 
   it('says offline when it has not reported lately, and why when it can’t be reached through the hub', async () => {
-    hub(laptop({ online: false, seen: now() - 3600 }));
+    hub(laptop({ online: false, seenMs: now() - 3_600_000 }));
     open();
     await expect(screen.findByText('Offline')).resolves.toBeTruthy();
     expect(screen.getByText(/reconnects by itself/)).toBeTruthy();

@@ -3,12 +3,13 @@
 // calls), so the hub keeps each answer: one younger than SUMMARY_FRESH is used as is, one younger than SUMMARY_KEEP
 // answers at once while a new one is fetched behind it; any change made through the hub drops it.
 import { client, CallError, type Client, type Input, type Output } from '@agentlab/core';
-import { accounts, KEY_HEADER, type Summary } from '@agentlab/core/accounts';
+import { accounts, KEY_HEADER, summaryFromWire, type Summary } from '@agentlab/core/accounts';
 import { jobs, type JobState, type JobView } from '@agentlab/core/jobs';
 import { watchOwner } from '@agentlab/core/watch';
-import { runtime, type Activity, type WatchAsk, type Watched } from '@agentlab/core/runtime';
+import { activityFromWire, runtime, type Activity, type WatchAsk, type Watched } from '@agentlab/core/runtime';
 import { Context, Layer } from 'effect';
 import { Refusal } from '@/core/answer.ts';
+import { readFromWire } from './utils/wire.ts';
 
 export const SUMMARY_FRESH = 15_000; // ms
 export const SUMMARY_KEEP = 600_000; // ms
@@ -85,7 +86,7 @@ export class AgentsClient extends Context.Service<AgentsClient, AgentsApi>()('ag
       const made = api(agent)
         .summary({})
         .then(
-          (s) => s,
+          (s) => summaryFromWire(s),
           () => null,
         )
         .then((s) => {
@@ -120,7 +121,7 @@ export class AgentsClient extends Context.Service<AgentsClient, AgentsApi>()('ag
       get: async (agent, call, input) => {
         try {
           const fn = api(agent)[call] as (i: typeof input) => Promise<Output<Calls[typeof call]>>;
-          return await fn(input);
+          return readFromWire(call, await fn(input));
         } catch (error) {
           throw new Refusal(`${agent} is not reachable right now.`, { cause: error });
         }
@@ -219,7 +220,7 @@ export class AgentsClient extends Context.Service<AgentsClient, AgentsApi>()('ag
           asksDropped.set(agent, performance.now());
         }
       },
-      t3Activity: (agent) => client(runtime, options(agent, 10_000)).activity({}),
+      t3Activity: async (agent) => activityFromWire(await client(runtime, options(agent, 10_000)).activity({})),
       t3Watch: (agent, ask) => client(runtime, options(agent, 3_000)).watch(ask),
       t3Session: async (agent, browser) => {
         try {

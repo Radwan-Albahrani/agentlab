@@ -2,7 +2,7 @@
 // workers', its activity, the approvals it waits on, what a check run handed back, its model and mode.
 import { and, desc, eq, inArray, isNull, like, max, notInArray, sql } from 'drizzle-orm';
 import { Effect } from 'effect';
-import { dbError, epoch, parentOf, query, SETTLED, type T3, type T3DbError } from './index.ts';
+import { dbError, epochMs, parentOf, query, SETTLED, type T3, type T3DbError } from './index.ts';
 import { asString as str } from '@agentlab/platform/utils/json';
 import { Message, Project, Request, Run, Thread, TurnItem } from './schema.ts';
 
@@ -22,7 +22,7 @@ export const childrenOf = (db: T3, thread: string): Effect.Effect<string[], T3Db
 export interface RunsRead {
   going: { thread: string; status: string }[]; // its runs, and those of chats it started, with no finished status
   last: string; // the status of its own run that ended last, or that started last while it goes ('' : none)
-  ended: number; // when that run ended (epoch s, 0: none or not yet)
+  ended: number; // when that run ended (epoch ms, 0: none or not yet)
 }
 
 // The chat's runs and those of the chats it started (which T3's stop stops with it).
@@ -45,7 +45,7 @@ export function runsOf(db: T3, thread: string): Effect.Effect<RunsRead, T3DbErro
         .limit(1)
         .get(),
     );
-    return { going, last: last?.status ?? '', ended: epoch(last?.ended) };
+    return { going, last: last?.status ?? '', ended: epochMs(last?.ended) };
   });
 }
 
@@ -63,7 +63,7 @@ export const hasRunGoing = (db: T3, thread: string): Effect.Effect<boolean, T3Db
   });
 
 // When the chat, or a chat it started, last showed activity (a change, a run asked or ended, a message), in epoch
-// seconds; 0 when T3 shows none.
+// ms; 0 when T3 shows none.
 export function lastActivity(db: T3, thread: string): Effect.Effect<number, T3DbError> {
   return Effect.gen(function* lastActivity() {
     const threads = [thread, ...(yield* childrenOf(db, thread))];
@@ -88,7 +88,7 @@ export function lastActivity(db: T3, thread: string): Effect.Effect<number, T3Db
         .where(inArray(Message.threadId, threads))
         .get(),
     );
-    return Math.max(epoch(changed?.at), epoch(ran?.asked), epoch(ran?.ended), epoch(said?.at));
+    return Math.max(epochMs(changed?.at), epochMs(ran?.asked), epochMs(ran?.ended), epochMs(said?.at));
   });
 }
 

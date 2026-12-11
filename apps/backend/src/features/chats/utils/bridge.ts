@@ -20,7 +20,7 @@ export interface BridgeDeps {
   };
   // the release job of a finished review's chat, queued on the agent's queue
   releasing: (thread: string) => Promise<void>;
-  // when the agent's model login was last written (epoch seconds, 0: none)
+  // when the agent's model login was last written (epoch ms, 0: none)
   changedAt: () => number;
   // routes of other features served under a companion's key, given the companion a request is from (PR watches)
   also?: ((scope: FastifyInstance, caller: (req: FastifyRequest) => string) => void) | undefined;

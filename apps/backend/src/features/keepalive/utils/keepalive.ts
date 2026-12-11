@@ -7,7 +7,7 @@ import { nextTry, add } from '@agentlab/platform/queue';
 import { errorText } from '@agentlab/platform/utils/text';
 import { readSettings, writeSetting } from '@/features/agent-settings/index.ts';
 import { usagePing, type PingData } from './ping-job.ts';
-import { backoffS, nextPing, PING_PROMPT, rollingOf, SIGNED_OUT_LOOK_S } from './plan.ts';
+import { backoffMs, nextPing, PING_PROMPT, rollingOf, SIGNED_OUT_LOOK_MS } from './plan.ts';
 
 export const SETTING = 'usage_keepalive';
 
@@ -31,7 +31,7 @@ export interface Deps {
   save(on: boolean): void; // the switch kept
   providers(): Promise<Provider[]>; // the instances T3 lists that can be pinged, each on its quick tier
   signedIn(driver: string): Promise<boolean>;
-  resetAt(driver: string): Promise<number | null>; // when its current window resets (epoch s), from the usage data
+  resetAt(driver: string): Promise<number | null>; // when its current window resets (epoch ms), from the usage data
   call(provider: Provider, prompt: string): Promise<{ ok: boolean; text: string }>;
   warn(message: string): void;
 }
@@ -48,7 +48,7 @@ export async function step(deps: Deps, data: PingData): Promise<{ data: PingData
   const provider = (await deps.providers()).find((p) => p.instance === data.instance);
   if (!provider) return { data, next: null };
   const now = deps.now();
-  if (!(await deps.signedIn(provider.driver))) return { data, next: now + SIGNED_OUT_LOOK_S * 1000 };
+  if (!(await deps.signedIn(provider.driver))) return { data, next: now + SIGNED_OUT_LOOK_MS };
   let ping: KeepalivePing;
   try {
     const answer = await deps.call(provider, PING_PROMPT);
@@ -59,10 +59,10 @@ export async function step(deps: Deps, data: PingData): Promise<{ data: PingData
   if (!ping.ok) {
     const tries = data.tries + 1;
     deps.warn(`usage ping of ${data.instance} failed (try ${tries}): ${ping.reason ?? ''}`);
-    return { data: { ...data, last: ping, tries }, next: now + backoffS(tries) * 1000 };
+    return { data: { ...data, last: ping, tries }, next: now + backoffMs(tries) };
   }
   const reset = await deps.resetAt(provider.driver).catch(() => null);
-  const next = nextPing(Math.floor(now / 1000), reset, rollingOf(provider.driver).windowS) * 1000;
+  const next = nextPing(now, reset, rollingOf(provider.driver).windowMs);
   return { data: { ...data, last: ping, tries: 0 }, next };
 }
 

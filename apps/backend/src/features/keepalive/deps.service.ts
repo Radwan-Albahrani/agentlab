@@ -18,7 +18,7 @@ export class KeepaliveDepsService extends Context.Service<KeepaliveDepsService, 
       const signIns = yield* SignInsService;
       const triage = yield* ChatsTriageService;
       return {
-        now: () => ctx.now() * 1000,
+        now: () => ctx.now(),
         enabled: () => isOn(ctx.paths.settings),
         save: (on) => {
           turn(ctx.paths.settings, on);

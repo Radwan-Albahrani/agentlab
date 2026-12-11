@@ -3,7 +3,7 @@
 // throws. Its snapshot is kept on the mention's row in runs.db, so a job picked up again goes on from it.
 //
 //   dispatched -> started (its chat runs) -> reminded (the chat ended without a reply: told once) -> replied (handed
-//   over) -> answered (posted as its comment). A chat still going after GIVE_UP_S, or whose job was cancelled, is
+//   over) -> answered (posted as its comment). A chat still going after GIVE_UP_MS, or whose job was cancelled, is
 //   stopped: stopping (a stop must be sent to T3) -> confirming (sent; T3 is read until its run shows settled) ->
 //   failed, with why; HALT_CHECKS reads that still see it running send another stop, and HALT_TRIES stops (sent or
 //   refused) that did not settle it leave it stuck (its owner stops it in T3). failed: it could not go on, with why.
@@ -25,7 +25,7 @@ export type MentionState = (typeof MENTION_STATES)[number];
 
 export interface MentionContext {
   thread: string;
-  started: number; // when its chat started, for GIVE_UP_S
+  startedMs: number; // when its chat started (epoch ms), for GIVE_UP_MS
   reply: string;
   why: string; // why it failed, is being stopped, or is stuck
   halts?: number; // stops sent to T3 (or that it refused) since it was stopping; none on a row from before them
@@ -34,10 +34,10 @@ export interface MentionContext {
 }
 
 export type MentionEvent =
-  | { type: 'chat'; thread: string; at: number } // its chat started, or the thread's earlier chat took the follow-up
+  | { type: 'chat'; thread: string; atMs: number } // its chat started, or the thread's earlier chat took the follow-up
   | { type: 'ended_silent' } // the chat ended without handing over a reply
   | { type: 'replied'; reply: string }
-  | { type: 'overdue' } // GIVE_UP_S passed with the chat still going
+  | { type: 'overdue' } // GIVE_UP_MS passed with the chat still going
   | { type: 'cancel'; by: string } // its job was cancelled
   // its chat's stop, each a fact read from T3 or got from its stop call (why: what it saw)
   | { type: 'interrupt_sent'; why: string }
@@ -60,7 +60,7 @@ export const mentionMachine = setup({
     haltChecksLeft: ({ context }) => (context.checks ?? 0) + 1 < HALT_CHECKS,
   },
   actions: {
-    chat: assign(({ event }) => (event.type === 'chat' ? { thread: event.thread, started: event.at } : {})),
+    chat: assign(({ event }) => (event.type === 'chat' ? { thread: event.thread, startedMs: event.atMs } : {})),
     reply: assign({ reply: ({ context, event }) => (event.type === 'replied' ? event.reply : context.reply) }),
     why: assign({
       why: (_, params: { why?: string }) => params.why ?? '',
@@ -74,7 +74,7 @@ export const mentionMachine = setup({
 }).createMachine({
   id: 'mention',
   initial: 'dispatched',
-  context: { thread: '', started: 0, reply: '', why: '', halts: 0, checks: 0, haltWhy: '' },
+  context: { thread: '', startedMs: 0, reply: '', why: '', halts: 0, checks: 0, haltWhy: '' },
   states: {
     dispatched: {
       on: {

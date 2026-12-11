@@ -10,13 +10,13 @@ import { describeApproval, describeQuestion, requestItem } from './utils/pending
 export type { PausedChat, RunningChat, SinceFailing };
 
 export const LIVE_FRESH = 2_000; // ms
-export const NEWEST_TTL = 10; // s
+export const NEWEST_TTL_MS = 10_000;
 
 // A chat that failed in the last hours: what it is, when and why it failed, and whether it has worked since.
 export interface FailedChat {
   thread: string;
   title: string;
-  at: number; // epoch seconds
+  at: number; // epoch ms
   reason: string;
   background: boolean; // started through T3's API, e.g. a companion's review
   since: SinceFailing;
@@ -51,7 +51,7 @@ export interface T3ActivityApi {
   readonly watch: (profile: string, ask: WatchAsk) => Promise<Watched>;
   // A pending request as a person reads it: (headline, details), from the chat's items that hold it.
   readonly describe: (items: Watched['items'][string], rqid: string, kind: string | null) => [string, string];
-  // The agent's cancelled restarts as last asked, asked again behind the answer once NEWEST_TTL s old (the first look
+  // The agent's cancelled restarts as last asked, asked again behind the answer once NEWEST_TTL_MS old (the first look
   // has none yet); an Accounts app that can't answer keeps the last answer.
   readonly cancelled: (profile: string) => ReadonlySet<string>;
   // A fresh answer: the hub just read the nudges, or cancelled or restored one.
@@ -92,7 +92,7 @@ export class ChatsActivityService extends Context.Service<ChatsActivityService, 
       };
       const cancelled = (profile: string): ReadonlySet<string> => {
         const last = cancels.get(profile);
-        if ((!last || performance.now() - last[0] >= NEWEST_TTL * 1000) && !cancelling.has(profile)) {
+        if ((!last || performance.now() - last[0] >= NEWEST_TTL_MS) && !cancelling.has(profile)) {
           cancelling.add(profile);
           void cancelledOf(profile)
             .then(

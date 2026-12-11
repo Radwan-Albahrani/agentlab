@@ -89,7 +89,7 @@ describe('sign-ins', () => {
     expect(await signIns.status('claude')).toEqual({ signedIn: true, detail: 'check 1' });
     expect(await signIns.status('claude')).toEqual({ signedIn: true, detail: 'check 1' });
     expect(checks).toBe(1);
-    now += 61;
+    now += 61_000;
     expect((await signIns.status('claude')).detail).toBe('check 1');
     await Bun.sleep(5);
     expect((await signIns.status('claude')).detail).toBe('check 2');
@@ -107,7 +107,7 @@ describe('sign-ins', () => {
         writeFileSync(file, '{}');
         utimesSync(file, at, at);
       }
-      expect(loginChangedAt(ctx)).toBe(1_800_000_000); // a new sign-in wrote Claude's credentials
+      expect(loginChangedAt(ctx)).toBe(1_800_000_000_000); // a new sign-in wrote Claude's credentials
     } finally {
       rmSync(ctx.env.home, { recursive: true, force: true });
     }

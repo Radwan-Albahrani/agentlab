@@ -231,7 +231,7 @@ export class SecretsService extends Context.Service<
               how: info.how ?? '',
               used_by: info.used_by ?? [],
               apply: info.apply ?? [],
-              modified: statSync(file).mtimeMs / 1000,
+              modified: statSync(file).mtimeMs,
               versions: (yield* versionsOf(name)).length,
               known: Object.hasOwn(described, name),
               group: extra.folder && name.startsWith(EXTRA_PREFIX) ? extra.label : '',

@@ -89,7 +89,7 @@ export function testCtx(env: Partial<AgentEnv> = {}): TestCtx {
     logins: new Logins(sessions),
     log: quiet,
     t3: ModelsT3Service.make(() => ctx),
-    now: () => Date.now() / 1000,
+    now: () => Date.now(),
     fetch: () => Promise.reject(new Error('no network in tests')),
   };
   return ctx;

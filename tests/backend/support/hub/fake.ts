@@ -37,7 +37,7 @@ import { patchCompanionSettings } from './companion-settings.ts';
 import { watchOwner, type WatchView } from '@agentlab/core/watch';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { runtime } from '@agentlab/core/runtime';
+import { activityToWire, runtime } from '@agentlab/core/runtime';
 import { activity, NO_CHATS } from '@agentlab/t3/db/activity';
 import { readSync } from '#tests/support/t3/read.ts';
 import { watch } from '@agentlab/t3/db/watch';
@@ -565,7 +565,7 @@ export class Upstream {
     serve(app, runtime.activity, () => {
       const t3 = this.t3Of(agent);
       const chats = existsSync(t3.db) ? readSync(t3.db, (db) => activity(db, CHECKS)) : NO_CHATS;
-      return Promise.resolve({ environment: t3.environment, ...chats });
+      return Promise.resolve(activityToWire({ environment: t3.environment, ...chats }));
     });
     serve(app, runtime.watch, (input) => {
       const t3 = this.t3Of(agent);

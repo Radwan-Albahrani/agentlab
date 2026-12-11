@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import { dirname, join } from 'node:path';
 import type { Queue } from 'bullmq';
 import { connection, obliterateAll, queueOf } from '@agentlab/platform/queue';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { Effect } from 'effect';
 import * as companions from '#backend/src/features/companions/utils/records.ts';
 import { useCompanions } from '#backend/src/features/chats/index.ts';
@@ -28,7 +29,8 @@ const migrate = {
   botRecords: steps.botRecords,
 };
 const socket = process.env['AGENTLAB_TEST_QUEUE'];
-const NOW = 1_800_000_000;
+const NOW = 1_800_000_000; // epoch seconds, as the Python-era record writes its times
+const NOW_MS = NOW * SECOND_MS;
 const closers: (() => Promise<void> | void)[] = [];
 
 beforeEach(() => {
@@ -94,7 +96,7 @@ describe('the resumer', () => {
     'chats still to be nudged become waits with delayed resume jobs; the record goes to the backup',
     async () => {
       const ctx = testCtx();
-      ctx.now = () => NOW;
+      ctx.now = () => NOW_MS;
       pythonNudges(ctx);
       const db = runsDb(ctx);
       const before = readFileSync(ctx.paths.oldNudges, 'utf8');
@@ -123,7 +125,7 @@ describe('the resumer', () => {
 
   test.skipIf(!socket)('runs once: a second start adds nothing and a record nobody wrote is no error', async () => {
     const ctx = testCtx();
-    ctx.now = () => NOW;
+    ctx.now = () => NOW_MS;
     const db = runsDb(ctx);
     const w = waitsOf(ctx, db, queue);
     pythonNudges(ctx);
@@ -236,7 +238,7 @@ describe("the Python Docket's companion parts", () => {
 describe('the chats companion bots started before the bridge kept them', () => {
   test("each stays its bot's alone; one granted to another companion's record stays out", () => {
     const ctx = testCtx();
-    ctx.now = () => NOW;
+    ctx.now = () => NOW_MS;
     const leafy = companions.save(ctx, { name: 'Leafy', handle: 'leafy', container: 'leafy' });
     const sage = companions.save(ctx, { name: 'Sage', handle: 'sage', container: 'sage' });
     const db = runsDb(ctx);
@@ -260,7 +262,7 @@ describe('the chats companion bots started before the bridge kept them', () => {
     ).toEqual([
       ['mcp:granted', 'leafy', leafy.id, 1],
       ['mcp:kept', 'leafy', null, 2],
-      ['mcp:old', 'leafy', null, NOW * 1000],
+      ['mcp:old', 'leafy', null, NOW_MS],
       ['mcp:sages', null, sage.id, 1],
     ]);
     const { rules } = chatsRoutesOf(ctx, () => Promise.resolve([]));
