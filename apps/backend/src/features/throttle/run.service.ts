@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { writeErr } from '@agentlab/platform/io/stdio';
 import { spoolFiles } from '@agentlab/platform/requests/spool';
 import { rm, writeFile } from '@agentlab/platform/files/fs';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { Context, Effect, Layer } from 'effect';
 import { failing, type CheckFailed } from '@/core/errors.ts';
 import { ThrottleProcService } from './proc.service.ts';
@@ -62,7 +63,7 @@ export class ThrottleRunService extends Context.Service<ThrottleRunService, Run>
               yield* waitLocally(deadline);
               return;
             }
-            if (o.now() - lastTouch > 5) {
+            if (o.now() - lastTouch > 5 * SECOND_MS) {
               // the broker reaps jobs that stop touching
               const now = new Date();
               yield* Effect.sync(() => {
@@ -130,7 +131,7 @@ export class ThrottleRunService extends Context.Service<ThrottleRunService, Run>
           process.on('SIGINT', ignore);
           process.on('SIGQUIT', ignore);
           const [signature, label] = describe(tool, args, yield* proc.project(o.cwd));
-          const maxWait = spool.maxWaitS(spoolOf());
+          const maxWait = spool.maxWaitMs(spoolOf());
           // no spool to write: run anyway
           const id = yield* admit(tool, signature, label, o.now() + maxWait).pipe(
             Effect.catchDefect(() => Effect.succeed(undefined)),

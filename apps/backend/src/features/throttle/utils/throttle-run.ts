@@ -19,7 +19,7 @@ export interface Options {
   cwd: string;
   cgroup: string; // this agent's cgroup folder
   proc: string;
-  now: () => number; // epoch seconds
+  now: () => number; // epoch ms
   sleep: (ms: number) => Effect.Effect<void>;
 }
 
@@ -29,7 +29,7 @@ export function defaults(): Options {
     cwd: process.cwd(),
     cgroup: '/sys/fs/cgroup',
     proc: '/proc',
-    now: () => Date.now() / 1000,
+    now: () => Date.now(),
     sleep: (ms) => Effect.sleep(ms),
   };
 }

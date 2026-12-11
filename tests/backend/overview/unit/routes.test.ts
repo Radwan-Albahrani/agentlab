@@ -6,6 +6,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Nudge } from '@agentlab/core/accounts';
 import { readApproval } from '@agentlab/platform/auth/approval';
+import { HOUR_MS } from '@agentlab/platform/utils/time';
 import type { Payload } from '@agentlab/t3/db';
 import * as actions from '#backend/src/features/companions/utils/actions.ts';
 import * as deploys from '#backend/src/features/deploys/utils/actions.ts';
@@ -36,7 +37,7 @@ const SARA = proved('sara@example.com');
 let t: TestHub;
 beforeEach(() => {
   t = testHub();
-  t.up.usage.at = Date.now() / 1000; // the host watcher's last look is recent
+  t.up.usage.at = Date.now(); // the host watcher's last look is recent
 });
 
 const local = (): ReturnType<typeof viewAs> => viewAs(t);
@@ -303,7 +304,7 @@ describe('routes', () => {
   });
 
   test('nothing changes while the host watcher is not running', async () => {
-    t.up.usage.at = Date.now() / 1000 - 3600;
+    t.up.usage.at = Date.now() - HOUR_MS;
     t.hub.host.forget();
     expect(await refusal(manage('add', { id: 'lina', email: 'lina@example.com' }))).toContain('not running');
     expect(t.up.manageAsked).toEqual([]);

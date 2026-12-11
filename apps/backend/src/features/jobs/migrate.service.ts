@@ -11,6 +11,7 @@ import { writeJsonAtomicEffect } from '@agentlab/platform/files';
 import { copyFile, mkdir, rm, symlink } from '@agentlab/platform/files/fs';
 import { SafeFolder } from '@agentlab/platform/files/safe';
 import { asTrimmedScalar as str } from '@agentlab/platform/utils/json';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import type { FsError } from '@agentlab/platform/io/errors';
 import { Context, Effect, Layer } from 'effect';
 import { MAX_REQUEST_BYTES, REQUESTS_DIR } from '@agentlab/platform/requests';
@@ -119,7 +120,7 @@ export class JobsMigrateService extends Context.Service<
             rc: join(dir, `${id}.rc`),
             log: join(dir, `${id}.log`),
             from: 0,
-            startedAt: typeof job.started === 'number' ? job.started : 0,
+            startedMs: typeof job.started === 'number' ? Math.round(job.started * SECOND_MS) : 0, // the old file: seconds
           };
           // the hub reads a job's log by its job id
           const link = logPath(host, `manage-${id}`);

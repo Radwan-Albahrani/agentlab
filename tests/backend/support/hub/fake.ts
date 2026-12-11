@@ -37,6 +37,7 @@ import { patchCompanionSettings } from './companion-settings.ts';
 import { watchOwner, type WatchView } from '@agentlab/core/watch';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { HOUR_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { runtime } from '@agentlab/core/runtime';
 import { activity, NO_CHATS } from '@agentlab/t3/db/activity';
 import { readSync } from '#tests/support/t3/read.ts';
@@ -45,6 +46,8 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { AGENTS, COMPANION, GB, NOW, OTHER } from './fixtures.ts';
 import { CHECKS } from './t3db.ts';
 import { fakeGroup, fakeWatches } from './watches.ts';
+
+const NOW_MS = NOW * SECOND_MS; // the host's own times are epoch ms; fixtures' NOW is seconds
 
 // a code index paused by a missing program, in the Accounts app's words
 const MISSING = 'The code index (codebase-memory-mcp) is not installed at /usr/local/bin/codebase-memory-mcp';
@@ -144,7 +147,7 @@ export class Upstream {
   barkAnswer: { status: number; body: unknown } = { status: 200, body: { code: 200, message: 'success' } };
   // the host
   usage: Usage = {
-    at: NOW,
+    at: NOW_MS,
     disks: {},
     units: {},
     pool: { size: 512 * GB, used: 140 * GB, avail: 372 * GB },
@@ -155,8 +158,8 @@ export class Upstream {
     converts: {},
     images: [],
     scan: {
-      at: NOW - 600,
-      took: 41,
+      at: NOW_MS - 600 * SECOND_MS,
+      took: 41 * SECOND_MS,
       stored: true,
       units: {},
       items: [
@@ -181,7 +184,7 @@ export class Upstream {
         images: 13 * GB,
         logs: 0.6 * GB,
       },
-      NOW - 120,
+      NOW_MS - 120 * SECOND_MS,
       diskOf(120 * GB, 30 * GB),
     ),
   };
@@ -196,9 +199,9 @@ export class Upstream {
     container('stray-1', 'stray', 'someone-elses-project'),
   ];
   events: Event[] = [
-    { at: NOW - 60, kind: 'secret', title: 'coolify.token changed', detail: 'read when used', ok: true },
-    { at: NOW - 1800, kind: 'deploy', title: 'agentlab-core deployed', detail: '', ok: true },
-    { at: NOW - 3600, kind: 'cleanup', title: 'Nightly cleanup', detail: 'freed 2.1 GB', ok: true },
+    { at: NOW_MS - 60 * SECOND_MS, kind: 'secret', title: 'coolify.token changed', detail: 'read when used', ok: true },
+    { at: NOW_MS - 1800 * SECOND_MS, kind: 'deploy', title: 'agentlab-core deployed', detail: '', ok: true },
+    { at: NOW_MS - HOUR_MS, kind: 'cleanup', title: 'Nightly cleanup', detail: 'freed 2.1 GB', ok: true },
   ];
   hostJobs: JobView[] = [];
   hostSchedules: ScheduleView[] = [];
@@ -209,8 +212,8 @@ export class Upstream {
     preview: null,
     runs: [
       {
-        at: NOW - 3600,
-        took: 74,
+        at: NOW_MS - HOUR_MS,
+        took: 74 * SECOND_MS,
         dry: false,
         why: 'scheduled',
         freed: 2.1e9,
@@ -281,7 +284,7 @@ export class Upstream {
           },
         ],
       },
-      { at: NOW - 13 * 3600, took: 51, dry: false, why: 'scheduled', freed: 3e8, items: [] },
+      { at: NOW_MS - 13 * HOUR_MS, took: 51 * SECOND_MS, dry: false, why: 'scheduled', freed: 3e8, items: [] },
     ],
   };
   manageAsked: { by: string; job: Manage }[] = [];
@@ -871,7 +874,7 @@ export class Upstream {
     serve(app, host.logs, (input) =>
       Promise.resolve({
         text: `2026-11-02T10:00:00Z ${input.container} started\n2026-11-02T10:00:01Z ${input.container} ready\n`,
-        at: Date.now() / 1000, // read now, as the host reads them: the web app waits for lines newer than its ask
+        at: Date.now(), // read now, as the host reads them: the web app waits for lines newer than its ask
       }),
     );
     serve(app, host.manage, (input) => {

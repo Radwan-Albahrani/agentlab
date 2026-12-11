@@ -12,7 +12,7 @@ import { unitActive } from '@/core/run.ts';
 import { now } from '@/core/utils/clock.ts';
 import { UnitLost, UnitNotStarted } from './errors.ts';
 import { command } from './utils/manage.ts';
-import { exitCodeOf, logPath, LOST_AFTER_S, unitCommand, unitName, UnitRun, type Ended } from './utils/units.ts';
+import { exitCodeOf, logPath, LOST_AFTER_MS, unitCommand, unitName, UnitRun, type Ended } from './utils/units.ts';
 
 // Why a run ended with no exit code: its unit never started or went away, or the job was let go (a ReleasedError, a
 // restart) or cancelled (a CancelledError).
@@ -77,7 +77,7 @@ export class DeploysApplierService extends Context.Service<DeploysApplierService
           });
           return yield* Effect.fail(new UnitNotStarted({ why: out.slice(-300) }));
         }
-        const started: UnitRun = { unit, rc, log, from, startedAt: now() };
+        const started: UnitRun = { unit, rc, log, from, startedMs: now() };
         yield* Effect.promise(() => job.updateData({ ...(job.data as object), run: started }));
         return started;
       });
@@ -95,7 +95,7 @@ export class DeploysApplierService extends Context.Service<DeploysApplierService
             return ended;
           }
           const active = yield* Effect.promise(() => unitActive(host.run, run.unit));
-          if (!active && now() - run.startedAt >= LOST_AFTER_S) {
+          if (!active && now() - run.startedMs >= LOST_AFTER_MS) {
             // the exit code may have landed between the two looks
             if (existsSync(run.rc)) continue;
             return yield* Effect.fail(new UnitLost());

@@ -128,7 +128,7 @@ export default function Cleanup() {
       status={
         busy ? (
           <Status tone="info" live>
-            {`${words ?? ''} ${duration(now - running.since / 1000)}`}
+            {`${words ?? ''} ${duration(now - running.since)}`}
           </Status>
         ) : last ? (
           <Status tone={last.failed ? 'bad' : 'ok'}>{`${gb(last.freed)} reclaimed ${ago(last.at)}`}</Status>
@@ -157,7 +157,7 @@ export default function Cleanup() {
       <Group
         footer={
           d.next && !busy
-            ? `Next ${clock(d.next / 1000)}. Twice a day, and at once when an agent’s disk passes 90%.`
+            ? `Next ${clock(d.next)}. Twice a day, and at once when an agent’s disk passes 90%.`
             : 'Only what agentlab made and nothing uses goes; live chats and running agents are never touched.'
         }
       >

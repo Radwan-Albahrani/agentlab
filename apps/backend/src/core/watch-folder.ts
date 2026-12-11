@@ -1,5 +1,6 @@
 // The watcher's folder (<data>/hub/watch): JSON snapshots the host API serves to the hub. Times in these files are
-// seconds since the epoch, as they always were. The activity log in it belongs to the events feature. `WatchFolder` is
+// epoch ms, except usage.json, autoheal.jsonl, peek/ and convert-*.json, which agentctl reads or writes and which keep
+// epoch seconds (the storage and alerts features convert at their edge). `WatchFolder` is
 // the service; `watchStore` is the folder as the code that is not on Effect yet holds it.
 import { writeFileAtomicEffect } from '@agentlab/platform/files';
 import { mkdir } from '@agentlab/platform/files/fs';

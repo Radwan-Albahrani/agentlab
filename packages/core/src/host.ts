@@ -109,7 +109,7 @@ export const Container = z.object({
 export type Container = z.infer<typeof Container>;
 
 export const Containers = z.object({
-  at: z.number(), // seconds since the epoch, as every time in the watcher's files
+  at: z.number(), // epoch ms
   items: z.array(Container),
   stacks: z.array(z.object({ id: z.string(), uuid: z.string() })),
 });
@@ -120,14 +120,15 @@ export const Use = z.object({
   used: z.number(),
   avail: z.number(),
   fs: z.string().optional(), // as mounted: btrfs, ext4, ...
-  converted: z.number().optional(), // when its conversion to btrfs finished
+  converted: z.number().optional(), // when its conversion to btrfs finished (epoch ms)
 });
 export type Use = z.infer<typeof Use>;
 
 export const Row = z.object({ agent: z.string(), path: z.string(), bytes: z.number() }); // path '' = the agent's total
 export const Scan = z.object({
-  at: z.number(),
-  took: z.number(),
+  at: z.number(), // epoch ms
+  took: z.number(), // ms
+
   items: z.array(Row),
   units: z.record(z.string(), z.number()),
   stored: z.boolean().optional(), // bytes as stored (btrfs: after compression, shared extents once)
@@ -136,7 +137,7 @@ export const Scan = z.object({
 // A disk's conversion to btrfs under way: agentctl's state file plus whose disk it is.
 export const Convert = z.looseObject({
   state: z.string(),
-  at: z.number().optional(),
+  at: z.number().optional(), // epoch ms
   why: z.string().optional(),
   agents: z.array(z.string()),
   owners: z.array(z.string()),
@@ -147,12 +148,14 @@ export const Image = z.object({
   person: z.string(),
   real: z.number(), // bytes on the host's disk (sparse)
   size: z.number(),
-  changed: z.number(),
+  changed: z.number(), // epoch ms
   used: z.boolean(),
 });
 
+// What the watcher saw of the disks, in epoch ms. usage.json keeps epoch seconds (agentctl reads its budget and scan),
+// and the storage feature converts at its read and write edge.
 export const Usage = z.object({
-  at: z.number(),
+  at: z.number(), // epoch ms
   disks: z.record(z.string(), Use.nullable()),
   people: z.record(z.string(), Use.nullable()),
   units: z.record(z.string(), Use.nullable()),
@@ -165,7 +168,7 @@ export const Usage = z.object({
 export type Usage = z.infer<typeof Usage>;
 
 export const Event = z.object({
-  at: z.number(),
+  at: z.number(), // epoch ms
   kind: z.string(),
   title: z.string(),
   detail: z.string(),
@@ -182,7 +185,7 @@ export type AlertKind = z.infer<typeof AlertKind>;
 // One push-worthy moment of an incident: it started ('alert') or cleared ('recovered').
 export const AlertNotice = z.object({
   id: z.string(),
-  at: z.number(), // seconds since the epoch
+  at: z.number(), // epoch ms
   kind: AlertKind,
   // the incident's subject: 'memory', 'memory:<container>', 'autoheal:<container>', 'services:<container>', 'watchdog',
   // 'storage:budget' or 'storage:<disk>' (with ':block' once it reaches 95%)
@@ -278,8 +281,8 @@ export const CleanupItem = z.object({
 export type CleanupItem = z.infer<typeof CleanupItem>;
 
 export const CleanupRun = z.object({
-  at: z.number(), // epoch s, when it started
-  took: z.number(), // s
+  at: z.number(), // epoch ms, when it started
+  took: z.number(), // ms
   dry: z.boolean(),
   why: z.string(),
   freed: z.number(), // bytes the agents' disks gained
@@ -345,7 +348,7 @@ export const host = {
     method: 'POST',
     path: '/api/host/logs',
     input: z.object({ container: z.string().min(1) }),
-    output: z.object({ text: z.string(), at: z.number() }),
+    output: z.object({ text: z.string(), at: z.number() }), // at: epoch ms
   }),
   manage: call({
     method: 'POST',

@@ -1,4 +1,4 @@
-// The activity log's file, events.jsonl in the watcher's folder, a line per event with its time in seconds. This is the one
+// The activity log's file, events.jsonl in the watcher's folder, a line per event with its time in epoch ms. This is the one
 // place that writes it: every other part of the host, and agentctl through the host API, records through EventsService.
 // Appends and trims take the file's lock, so a line written during a trim is kept.
 import { mkdirSync, readFileSync } from 'node:fs';

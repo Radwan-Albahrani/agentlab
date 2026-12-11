@@ -6,7 +6,7 @@ import { wide } from '@agentlab/platform/log/wide';
 import { Context, Effect, Layer } from 'effect';
 import type { Ping } from '@/features/push/index.ts';
 import { failing, type CheckFailed } from '@/core/errors.ts';
-import { BACKLOG_S, pingOf, type Sources } from './utils/notify.ts';
+import { BACKLOG_MS, pingOf, type Sources } from './utils/notify.ts';
 
 export interface Alerts {
   // one look at the host's notices; how many pushes went out
@@ -20,7 +20,7 @@ export class AlertsService extends Context.Service<AlertsService, Alerts>()('age
     const look = (at: number): Effect.Effect<number> =>
       Effect.promise(async () => {
         const kept = from.sent.alertsSent();
-        const since = kept.at ?? at - BACKLOG_S; // notices older than this are done
+        const since = kept.at ?? at - BACKLOG_MS; // notices older than this are done
         if (kept.at === undefined) from.sent.addAlerts([{ id: '', at: since }]); // the first start's floor, kept as a row
         const fresh = (await from.notices()).filter((n) => n.at >= since && !kept.ids.has(n.id));
         let count = 0;
@@ -36,7 +36,7 @@ export class AlertsService extends Context.Service<AlertsService, Alerts>()('age
         return count;
       });
     return {
-      round: (at = Date.now() / 1000) =>
+      round: (at = Date.now()) =>
         look(at).pipe(
           Effect.catchDefect((error) => Effect.fail(failing('alerts')(error))),
           wide('hub.alerts.round'),

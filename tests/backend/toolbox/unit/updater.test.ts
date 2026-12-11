@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FEEDS } from '@agentlab/platform/releases';
+import { HOUR_MS, MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { Effect, Layer } from 'effect';
 import { ToolboxFailed } from '#backend/src/features/toolbox/errors.ts';
 import { ToolboxExecService } from '#backend/src/features/toolbox/exec.service.ts';
@@ -70,7 +71,7 @@ class Runner {
 const SIX: Settings = { hours: 6, waitHours: 4, onBusy: 'defer' };
 
 class Clock {
-  t = 1_000_000;
+  t = 1_800_000_000_000; // epoch ms
   now = (): number => this.t;
 }
 
@@ -171,14 +172,14 @@ test('installs only when due and never when off', async () => {
   const r = new Runner();
   await world(r, new FakeT3(), ({ updater }) =>
     Effect.gen(function* checking() {
-      expect(yield* updater.due(SIX, Date.now() / 1000, stamp)).toBe(true);
+      expect(yield* updater.due(SIX, Date.now(), stamp)).toBe(true);
       yield* updater.updateTools(stamp, FEEDS, [], join(dir, 'tools.json'));
       expect(r.calls[0]?.at(-1)).toContain('tidy_tools');
       expect(r.calls[0]?.slice(0, 2)).toEqual(['nice', '-n']);
-      expect(yield* updater.due(SIX, Date.now() / 1000, stamp)).toBe(false);
-      expect(yield* updater.due(SIX, Date.now() / 1000 + 6 * 3600 + 1, stamp)).toBe(true);
+      expect(yield* updater.due(SIX, Date.now(), stamp)).toBe(false);
+      expect(yield* updater.due(SIX, Date.now() + 6 * HOUR_MS + 1000, stamp)).toBe(true);
       rmSync(stamp);
-      expect(yield* updater.due({ ...SIX, hours: 0 }, Date.now() / 1000, stamp)).toBe(false);
+      expect(yield* updater.due({ ...SIX, hours: 0 }, Date.now(), stamp)).toBe(false);
     }),
   );
 });
@@ -203,7 +204,7 @@ test('waits while busy, then restarts once idle', async () => {
   const r = new Runner();
   const step = () => world(r, t3, ({ waiter }) => waiter.step(PS_015, waiting), clock);
   expect(await step()).toBe('busy');
-  clock.t += 3600;
+  clock.t += HOUR_MS;
   expect(await step()).toBe('busy');
   t3.running = false;
   expect(await step()).toBe('restarted');
@@ -216,11 +217,25 @@ test('defers at the end of the window, also across restarts of the worker', asyn
   const r = new Runner();
   const step = () => world(r, t3, ({ waiter }) => waiter.step(PS_015, waiting), clock); // a new service each time
   expect(await step()).toBe('busy');
-  clock.t += 4 * 3600;
+  clock.t += 4 * HOUR_MS;
   expect(await step()).toBe('deferred');
-  clock.t += 60;
+  clock.t += MINUTE_MS;
   expect(await step()).toBe('deferred');
   expect(t3.restarts).toBe(0);
+});
+
+test('a waiter.json from before the ms release holds seconds, and is read as such', async () => {
+  const t3 = new FakeT3(true);
+  const clock = new Clock();
+  const path = join(dir, 'waiter.json');
+  const step = () => world(new Runner(), t3, ({ waiter }) => waiter.step(PS_015, waiting), clock, path);
+  const until = clock.t + HOUR_MS;
+  // deferred until an hour from now, written in epoch seconds without a version
+  writeFileSync(path, JSON.stringify({ since: null, until: until / SECOND_MS }));
+  expect(await step()).toBe('deferred');
+  clock.t += 2 * HOUR_MS;
+  expect(await step()).toBe('busy');
+  expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ v: 2, since: clock.t, until }); // written again in ms
 });
 
 test('resume restarts and leaves the cut-off turns to T3', async () => {
@@ -233,7 +248,7 @@ test('resume restarts and leaves the cut-off turns to T3', async () => {
       onBusy: 'resume',
     });
   expect(await step()).toBe('busy');
-  clock.t += 4 * 3600;
+  clock.t += 4 * HOUR_MS;
   expect(await step()).toBe('resumed');
   expect(t3.restarts).toBe(1);
   expect(r.calls.some((c) => c.includes('send'))).toBe(false); // nothing is said to the chats

@@ -1,6 +1,7 @@
 // Who gets in (hub/tests/test_hub.py Access): the edge's X-Agentlab-User only with the gate's proof, each sign-in mode,
 // a published port's one owner, "none" only when allowed, the host agent, and the HTTP server's own headers.
-import { check, proof, TTL, viewerOf } from '@agentlab/platform/auth';
+import { check, proof, TTL_MS, viewerOf } from '@agentlab/platform/auth';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -69,7 +70,7 @@ describe('access', () => {
       'someone else': { ...sara, 'x-agentlab-user': 'admin@example.com' },
       expired: {
         ...sara,
-        'x-agentlab-proof': proof(GATE_KEY, 'sara@example.com', '0', 'sara', Date.now() / 1000 - TTL - 1),
+        'x-agentlab-proof': proof(GATE_KEY, 'sara@example.com', '0', 'sara', Date.now() - TTL_MS - SECOND_MS),
       },
       tampered: { ...sara, 'x-agentlab-agent': 'lab' },
       garbage: { ...sara, 'x-agentlab-proof': 'a.b' },
@@ -81,9 +82,9 @@ describe('access', () => {
   });
 
   test("the gate's proof format is pinned", () => {
-    expect(proof(GATE_KEY, 'sara@example.com', '0', 'sara', 1_700_000_000)).toBe(GOLDEN_PROOF);
-    expect(check(GATE_KEY, GOLDEN_PROOF, 'sara@example.com', '0', 'sara', 1_700_000_000)).toBe(true);
-    expect(check(GATE_KEY, GOLDEN_PROOF, 'sara@example.com', '0', 'sara', 1_700_000_121)).toBe(false);
+    expect(proof(GATE_KEY, 'sara@example.com', '0', 'sara', 1_700_000_000 * SECOND_MS)).toBe(GOLDEN_PROOF);
+    expect(check(GATE_KEY, GOLDEN_PROOF, 'sara@example.com', '0', 'sara', 1_700_000_000 * SECOND_MS)).toBe(true);
+    expect(check(GATE_KEY, GOLDEN_PROOF, 'sara@example.com', '0', 'sara', 1_700_000_121 * SECOND_MS)).toBe(false);
   });
 
   test("tailscale mode needs the gate's proof too", async () => {

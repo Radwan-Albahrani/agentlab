@@ -9,6 +9,7 @@ import { CHANNELS_UID } from '@agentlab/core/channels';
 import { SafeFolder } from '@agentlab/platform/files/safe';
 import { MINUTE_MS } from '@agentlab/platform/utils/time';
 import { asTrimmedScalar as str } from '@agentlab/platform/utils/json';
+import { MINUTE_MS } from '@agentlab/platform/utils/time';
 import {
   MAX_PER_TICK,
   MAX_REQUEST_BYTES,
@@ -377,7 +378,7 @@ export async function intake(
     using requests = folder;
     for (const name of requests.names().slice(0, MAX_PER_TICK)) {
       // a file still being written, renamed into place in a moment
-      if (name.endsWith('.tmp') && Date.now() - requests.mtime(name) < TMP_KEPT_MS) continue;
+      if (name.endsWith('.tmp') && Date.now() - requests.mtimeMs(name) < TMP_KEPT_MS) continue;
       const bytes = requests.isFile(name) ? requests.readBytes(name, MAX_REQUEST_BYTES + 1) : undefined;
       requests.remove(name); // first: it may hold a secret
       if (!bytes) continue;

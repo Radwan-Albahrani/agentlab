@@ -301,7 +301,7 @@ describe('storage', () => {
       { person: 'sara-example-com', real: 20 * GB, size: 60 * GB, changed: 1, used: true },
       { person: 'alex-example-org', real: 9 * GB, size: 60 * GB, changed: 1, used: false },
     ];
-    t.up.usage.at = Date.now() / 1000;
+    t.up.usage.at = Date.now();
     const images = new Map(
       ((await storage(as('admin@example.com'))) as { images: Json[] }).images.map((i) => [i['person'], i]),
     );
@@ -345,7 +345,7 @@ describe('storage', () => {
         running: false,
       },
     };
-    t.up.usage.at = Date.now() / 1000;
+    t.up.usage.at = Date.now();
     const admin = as('admin@example.com');
     const all = ((await storage(admin)) as { converts: Json[] }).converts;
     expect(all.map((c) => c['disk'])).toEqual(['admin-example-com', 'sara-example-com']);

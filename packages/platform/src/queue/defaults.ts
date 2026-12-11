@@ -1,11 +1,12 @@
 // How every job retries and is kept, and how a worker notices a job whose worker died. A job that must not repeat says
 // so in its own definition, with why.
 import type { DefaultJobOptions, WorkerOptions } from 'bullmq';
+import { DAY_MS, SECOND_MS } from '../utils/time.ts';
 
 export const JOB_DEFAULTS = {
   attempts: 8,
   backoff: { type: 'exponential', delay: 15_000 }, // 15 s, 30 s, 1 min ... about an hour in all
-  removeOnComplete: { age: 7 * 24 * 3600, count: 1000 },
+  removeOnComplete: { age: (7 * DAY_MS) / SECOND_MS, count: 1000 }, // BullMQ's age is in seconds
   removeOnFail: false, // a failed job stays, with its reason, until it is retried or dismissed
 } satisfies DefaultJobOptions;
 

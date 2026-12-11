@@ -5,6 +5,7 @@ import { flakeWords } from '@agentlab/core/host';
 import { plural } from '@agentlab/core/text-rules';
 import type { FsError } from '@agentlab/platform/io/errors';
 import { errorText } from '@agentlab/platform/utils/text';
+import { MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import type { Ran } from '@/core/run.ts';
 import type { Flake, Verdict } from '@/features/deps/machine.ts';
 import type { DepsRunFailed } from '@/features/deps/errors.ts';
@@ -60,14 +61,14 @@ export const SANDBOX_QUEUE = '/tmp/deps-queue.sock'; // in the unit's own /tmp
 // (an uncapped `bun test` once took 28 GB and froze it; tests run one app or package at a time).
 export const LIMITS = ['MemoryHigh=2560M', 'MemoryMax=3G', 'MemorySwapMax=0', 'CPUWeight=20'];
 export const SANDBOX_LIMITS = ['Slice=agentlab.slice', ...LIMITS, 'RuntimeMaxSec=900'];
-export const INSTALL_S = 1800;
+export const INSTALL_MS = 30 * MINUTE_MS;
 
 // The install, which needs the network: capped as a scope of its own in the agents' pool.
 // The units a run's checks run in, named so only one of each runs and a new run stops what a killed one left running.
 export const INSTALL_UNIT = 'agentlab-deps-install';
 export const CHECK_UNIT = 'agentlab-deps-check';
 
-export function capped(argv: readonly string[], seconds = INSTALL_S): string[] {
+export function capped(argv: readonly string[], limitMs = INSTALL_MS): string[] {
   return [
     'systemd-run',
     '--quiet',
@@ -75,7 +76,7 @@ export function capped(argv: readonly string[], seconds = INSTALL_S): string[] {
     `--unit=${INSTALL_UNIT}`,
     '--collect',
     '--slice=agentlab.slice',
-    ...[...LIMITS, `RuntimeMaxSec=${seconds}`].flatMap((p) => ['-p', p]),
+    ...[...LIMITS, `RuntimeMaxSec=${limitMs / SECOND_MS}`].flatMap((p) => ['-p', p]),
     ...argv,
   ];
 }

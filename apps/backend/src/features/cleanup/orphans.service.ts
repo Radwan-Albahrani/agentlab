@@ -4,7 +4,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { Context, Effect, Layer } from 'effect';
 import { failing, type CheckFailed } from '@/core/errors.ts';
 import { SUPERVISOR, ToolboxExecService, type Exec } from '@/features/toolbox/index.ts';
-import { idleSeconds, Janitor, procOf, supervisedOf, type Proc } from './utils/orphans.ts';
+import { idleMs, Janitor, procOf, supervisedOf, type Proc } from './utils/orphans.ts';
 
 export interface CleanupOrphans {
   readonly look: Effect.Effect<number[], CheckFailed>; // the pids it stopped
@@ -18,8 +18,8 @@ export interface CleanupOrphans {
 export class CleanupOrphansService extends Context.Service<CleanupOrphansService, CleanupOrphans>()(
   'agentlab/cleanup/CleanupOrphansService',
 ) {
-  static make(run: Exec, idleS: number = idleSeconds(), kill?: (pid: number) => void): CleanupOrphans {
-    const janitor = new Janitor(idleS, kill);
+  static make(run: Exec, idle: number = idleMs(), kill?: (pid: number) => void): CleanupOrphans {
+    const janitor = new Janitor(idle, kill);
 
     const readProc = (pid: string, proc = '/proc'): Proc | undefined =>
       procOf(pid, readFileSync(`${proc}/${pid}/stat`, 'utf8'), readFileSync(`${proc}/${pid}/cmdline`).toString('utf8'));

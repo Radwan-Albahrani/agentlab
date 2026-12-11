@@ -2,7 +2,7 @@
 // recorded (who, when, what) beside the job, in a short capped list; nothing else here writes per job.
 //
 // Kept beside a queue's own keys (agentlab:<queue>:x:...):
-//   audit:<id>        a job's record, the last AUDIT_KEEP entries (it expires AUDIT_TTL_S after the last one)
+//   audit:<id>        a job's record, the last AUDIT_KEEP entries (it expires AUDIT_TTL_MS after the last one)
 //   audit             the queue's own record (pausing it, its schedules)
 //   cancelled         id -> {by, at, view, data}: jobs a person cancelled; a job id there is never added again
 //   paused            id -> {by, at, until}: jobs a person paused; a worker that takes one parks it until resumed
@@ -13,14 +13,15 @@ import type { AuditEntry, JobAction, JobView, ScheduleView } from '@agentlab/cor
 import type { Job, JobSchedulerJson, Queue, QueueBase, RedisQueueBackend } from 'bullmq';
 import type { Redis } from 'ioredis';
 import { z } from 'zod';
+import { DAY_MS, HOUR_MS, SECOND_MS } from '../utils/time.ts';
 import { reasonText, retryFailed } from './stalled.ts';
 
 export const SYSTEM = 'agentlab'; // who did what agentlab did by itself
 export const AUDIT_KEEP = 50;
-const AUDIT_TTL_S = 30 * 86400;
-export const CANCELLED_KEEP_MS = 7 * 86400 * 1000; // a cancelled job is shown, and kept from coming back, this long
+const AUDIT_TTL_MS = 30 * DAY_MS;
+export const CANCELLED_KEEP_MS = 7 * DAY_MS; // a cancelled job is shown, and kept from coming back, this long
 const CANCELLED_MAX = 500;
-export const PARK_MS = 365 * 86400 * 1000; // where a paused job waits: far off, until a person resumes it
+export const PARK_MS = 365 * DAY_MS; // where a paused job waits: far off, until a person resumes it
 
 type Base = Pick<QueueBase<RedisQueueBackend>, 'toKey' | 'backend'>; // a queue or a worker
 
@@ -62,7 +63,12 @@ export async function audit(q: Base, id: string | null, by: string, what: string
   const k = key(q, id === null ? 'audit' : `audit:${id}`);
   const entry: AuditEntry = { at: Date.now(), by, what, ...(why ? { why } : {}) };
   const client = await redis(q);
-  await client.multi().rpush(k, JSON.stringify(entry)).ltrim(k, -AUDIT_KEEP, -1).expire(k, AUDIT_TTL_S).exec();
+  await client
+    .multi()
+    .rpush(k, JSON.stringify(entry))
+    .ltrim(k, -AUDIT_KEEP, -1)
+    .expire(k, AUDIT_TTL_MS / SECOND_MS)
+    .exec(); // Redis counts seconds
 }
 
 export async function auditOf(q: Base, id: string | null, last = AUDIT_KEEP): Promise<AuditEntry[]> {
@@ -420,7 +426,7 @@ export async function resumeSchedule(queue: Queue, name: string, by: string): Pr
   if (!held) throw new Refused('It is not paused.');
   const repeat = held.pattern
     ? { pattern: held.pattern, ...(held.tz ? { tz: held.tz } : {}) }
-    : { every: held.every ?? 3600_000 };
+    : { every: held.every ?? HOUR_MS };
   await queue.upsertJobScheduler(name, repeat, { name: held.job, data: held.template.data, opts: held.template.opts });
   const client = await queue.backend.client;
   await client.hdel(key(queue, 'schedules-paused'), name);

@@ -47,7 +47,7 @@ function versionOrder(a: string, b: string): number {
 }
 
 export interface Use {
-  last: number; // epoch s a file in it was last read (where the disk keeps read times) or anything written
+  last: number; // epoch ms a file in it was last read (where the disk keeps read times) or anything written
   bytes: number; // what removing it frees: files linked nowhere else
   linked: boolean; // a file in it is linked elsewhere too
 }

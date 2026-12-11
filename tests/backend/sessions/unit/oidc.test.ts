@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { check, keyBytes, proof } from '@agentlab/platform/auth';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { Effect } from 'effect';
 import { PENDING, SESSION, type Post } from '#backend/src/features/sessions/index.ts';
 import {
@@ -171,18 +172,19 @@ describe('HTTPS sign-in', () => {
   test('the proof format is pinned', () => {
     // the hub checks what the gate signs: the same literal the Python gate's tests pinned
     const key = keyBytes('ab'.repeat(32));
-    expect(proof(key, 'sara@example.com', '0', 'sara', 1_700_000_000)).toBe(GOLDEN_PROOF);
-    expect(check(key, GOLDEN_PROOF, 'sara@example.com', '0', 'sara', 1_700_000_120)).toBe(true);
+    const at = 1_700_000_000 * SECOND_MS;
+    expect(proof(key, 'sara@example.com', '0', 'sara', at)).toBe(GOLDEN_PROOF);
+    expect(check(key, GOLDEN_PROOF, 'sara@example.com', '0', 'sara', at + 120 * SECOND_MS)).toBe(true);
     const mac = GOLDEN_PROOF.split('.')[1] ?? '';
     const cases: [string, string, string, number][] = [
-      [GOLDEN_PROOF, 'sara@example.com', 'sara', 1_700_000_121], // expired
-      [GOLDEN_PROOF, 'omar@example.com', 'sara', 1_700_000_000], // someone else
-      [GOLDEN_PROOF, 'sara@example.com', 'omar', 1_700_000_000], // another agent
-      [`x.${mac}`, 'sara@example.com', 'sara', 1_700_000_000],
-      ['', 'sara@example.com', 'sara', 1_700_000_000],
+      [GOLDEN_PROOF, 'sara@example.com', 'sara', at + 121 * SECOND_MS], // expired
+      [GOLDEN_PROOF, 'omar@example.com', 'sara', at], // someone else
+      [GOLDEN_PROOF, 'sara@example.com', 'omar', at], // another agent
+      [`x.${mac}`, 'sara@example.com', 'sara', at],
+      ['', 'sara@example.com', 'sara', at],
     ];
     for (const [value, user, agent, now] of cases) expect(check(key, value, user, '0', agent, now)).toBe(false);
-    expect(check(new Uint8Array(), GOLDEN_PROOF, 'sara@example.com', '0', 'sara', 1_700_000_000)).toBe(false);
+    expect(check(new Uint8Array(), GOLDEN_PROOF, 'sara@example.com', '0', 'sara', at)).toBe(false);
   });
 
   test('scripts get 401, not a redirect', async () => {

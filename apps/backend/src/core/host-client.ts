@@ -13,6 +13,7 @@ import {
   type Usage,
 } from '@agentlab/core/host';
 import { jobs, type JobView } from '@agentlab/core/jobs';
+import { MINUTE_MS } from '@agentlab/platform/utils/time';
 import { Context, Effect, Layer } from 'effect';
 import { Refusal } from './answer.ts';
 import type { RunApi } from './runner.ts';
@@ -34,10 +35,10 @@ export interface Snapshot {
 }
 
 const EMPTY_CONTAINERS: Containers = { at: 0, items: [], stacks: [] };
-export const ALIVE_WITHIN = 120; // s
+export const ALIVE_WITHIN_MS = 2 * MINUTE_MS;
 
 export function watcherAlive(s: Snapshot): boolean {
-  return s.usage !== null && Date.now() / 1000 - s.usage.at < ALIVE_WITHIN;
+  return s.usage !== null && Date.now() - s.usage.at < ALIVE_WITHIN_MS;
 }
 
 export interface HostClientApi {

@@ -155,7 +155,7 @@ test('a job still running in its unit is followed by a manage job, its log under
       rc: join(dir, '1764710000-0a1b2c3d.rc'),
       log: join(dir, '1764710000-0a1b2c3d.log'),
       from: 0,
-      startedAt: 1764710000.25,
+      startedMs: 1764710000250,
     },
   });
   const link = join(dir, 'manage-1764710000-0a1b2c3d.log');

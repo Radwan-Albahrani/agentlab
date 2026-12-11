@@ -20,9 +20,9 @@ function manageJob(j: JobView): Json {
     op: j.name,
     title: j.title,
     state: finished ? (j.state === 'completed' ? 'done' : 'failed') : j.state === 'active' ? 'running' : 'queued',
-    queued: j.createdAt / 1000,
-    ...(j.startedAt ? { started: j.startedAt / 1000 } : {}),
-    ...(finished && j.finishedAt ? { finished: j.finishedAt / 1000 } : {}),
+    queued: j.createdAt,
+    ...(j.startedAt ? { started: j.startedAt } : {}),
+    ...(finished && j.finishedAt ? { finished: j.finishedAt } : {}),
     ...(finished ? { ok: j.state === 'completed' } : {}),
     ...(j.failedReason ? { message: j.failedReason } : {}),
   };

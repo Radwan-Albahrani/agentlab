@@ -5,6 +5,7 @@ import { basename, join, resolve } from 'node:path';
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import type { Usage, Use } from '@agentlab/core/host';
 import { emailKey } from '@agentlab/core/person-rules';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { Context, Effect, Layer } from 'effect';
 import { unitActive } from '@/core/run.ts';
 import type { Host } from '@/core/host-context.ts';
@@ -73,7 +74,9 @@ export class StorageDisksService extends Context.Service<StorageDisksService, Di
               state?: unknown;
               at?: unknown;
             };
-            if (done.state === 'done' && out.fs === 'btrfs') out.converted = Number(done.at ?? 0);
+            // agentctl's state file keeps epoch seconds
+            if (done.state === 'done' && out.fs === 'btrfs')
+              out.converted = Math.round(Number(done.at ?? 0) * SECOND_MS);
           } catch {
             // no conversion record
           }
@@ -101,7 +104,7 @@ export class StorageDisksService extends Context.Service<StorageDisksService, Di
             }
             const name = file.slice(0, -4);
             const used = perPerson ? names.has(name) : resolve(path) === resolve(poolImage || '/');
-            out.push({ person: name, real: st.blocks * 512, size: st.size, changed: st.mtimeMs / 1000, used });
+            out.push({ person: name, real: st.blocks * 512, size: st.size, changed: Math.round(st.mtimeMs), used });
           }
           return out;
         }),
@@ -131,6 +134,8 @@ export class StorageDisksService extends Context.Service<StorageDisksService, Di
             const running = yield* Effect.promise(() => unitActive(host.run, `agentlab-convert-${name}`));
             out[name] = {
               ...record,
+              // agentctl's state file keeps epoch seconds
+              ...(typeof record['at'] === 'number' ? { at: Math.round(record['at'] * SECOND_MS) } : {}),
               state: record['state'],
               agents: on.map((a) => a.id),
               owners: [...new Set(on.filter((a) => a.owner).map((a) => emailKey(a.owner)))].sort(),

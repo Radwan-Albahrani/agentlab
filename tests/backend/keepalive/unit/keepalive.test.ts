@@ -8,18 +8,19 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ConnectionOptions, Queue } from 'bullmq';
 import { connection, delayUntil, handle, obliterateAll, queueOf, workerOf } from '@agentlab/platform/queue';
+import { HOUR_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import {
-  AFTER_RESET_S,
-  backoffS,
-  BACKOFF_MAX_S,
-  BACKOFF_S,
+  AFTER_RESET_MS,
+  backoffMs,
+  BACKOFF_MAX_MS,
+  BACKOFF_MS,
   isOn,
   jobId,
   nextPing,
   PING_PROMPT,
   reconcile,
   rollingOf,
-  SIGNED_OUT_LOOK_S,
+  SIGNED_OUT_LOOK_MS,
   step,
   turn,
   view,
@@ -30,7 +31,7 @@ import {
 } from '#backend/src/features/keepalive/index.ts';
 
 const NOW = 1_800_000_000_000; // epoch ms
-const WINDOW_S = 5 * 3600;
+const WINDOW_MS = 5 * HOUR_MS;
 
 const claude: Provider = { instance: 'claudeAgent', driver: 'claudeAgent', model: 'claude-haiku-5-5', level: 'low' };
 const codex: Provider = { instance: 'codex', driver: 'codex', model: 'gpt-daybreak-red-latest', level: 'low' };
@@ -45,7 +46,7 @@ interface World {
   on: boolean;
   providers: Provider[];
   signedOut: Set<string>;
-  resets: Record<string, number | null>; // epoch s, by driver
+  resets: Record<string, number | null>; // epoch ms, by driver
   answer: { ok: boolean; text: string } | Error;
   called: { provider: Provider; prompt: string }[];
   warned: string[];
@@ -87,21 +88,21 @@ const fresh = (p: Provider): PingData => ({ instance: p.instance, last: null, tr
 
 describe('the plan', () => {
   test('a known reset still ahead: just after it; otherwise a window from now', () => {
-    const now = NOW / 1000;
-    expect(nextPing(now, now + 1000, WINDOW_S)).toBe(now + 1000 + AFTER_RESET_S);
-    expect(nextPing(now, null, WINDOW_S)).toBe(now + WINDOW_S);
-    expect(nextPing(now, now - 10, WINDOW_S)).toBe(now + WINDOW_S); // a stale reset says nothing
+    const now = NOW;
+    expect(nextPing(now, now + SECOND_MS, WINDOW_MS)).toBe(now + SECOND_MS + AFTER_RESET_MS);
+    expect(nextPing(now, null, WINDOW_MS)).toBe(now + WINDOW_MS);
+    expect(nextPing(now, now - 10 * SECOND_MS, WINDOW_MS)).toBe(now + WINDOW_MS); // a stale reset says nothing
   });
 
   test('a failed ping backs off, doubling to a cap', () => {
-    expect([1, 2, 3].map(backoffS)).toEqual([BACKOFF_S, 2 * BACKOFF_S, 4 * BACKOFF_S]);
-    expect(backoffS(50)).toBe(BACKOFF_MAX_S);
+    expect([1, 2, 3].map(backoffMs)).toEqual([BACKOFF_MS, 2 * BACKOFF_MS, 4 * BACKOFF_MS]);
+    expect(backoffMs(50)).toBe(BACKOFF_MAX_MS);
   });
 
   test('providers are data: Claude and Codex have rows, any other gets the 5 hour default', () => {
-    expect(rollingOf('claudeAgent').windowS).toBe(WINDOW_S);
-    expect(rollingOf('codex').windowS).toBe(WINDOW_S);
-    expect(rollingOf('antigravity')).toEqual({ flow: undefined, label: '5 hours', windowS: WINDOW_S });
+    expect(rollingOf('claudeAgent').windowMs).toBe(WINDOW_MS);
+    expect(rollingOf('codex').windowMs).toBe(WINDOW_MS);
+    expect(rollingOf('antigravity')).toEqual({ flow: undefined, label: '5 hours', windowMs: WINDOW_MS });
   });
 });
 
@@ -112,16 +113,16 @@ describe('a ping', () => {
     expect(w.called).toEqual([{ provider: p, prompt: PING_PROMPT }]);
     expect(done.data.last).toEqual({ at: NOW, ok: true, reason: null });
     expect(done.data.tries).toBe(0);
-    expect(done.next).toBe(NOW + WINDOW_S * 1000);
+    expect(done.next).toBe(NOW + WINDOW_MS);
   });
 
   test('a reset time that is known: the next ping is just after it', async () => {
     const w = world();
-    w.resets['claudeAgent'] = NOW / 1000 + 3 * 3600;
+    w.resets['claudeAgent'] = NOW + 3 * HOUR_MS;
     const done = await step(depsOf(w), fresh(claude));
-    expect(done.next).toBe((NOW / 1000 + 3 * 3600 + AFTER_RESET_S) * 1000);
+    expect(done.next).toBe(NOW + 3 * HOUR_MS + AFTER_RESET_MS);
     // another provider's reset is not this one's
-    expect((await step(depsOf(w), fresh(codex))).next).toBe(NOW + WINDOW_S * 1000);
+    expect((await step(depsOf(w), fresh(codex))).next).toBe(NOW + WINDOW_MS);
   });
 
   test('a failed ping is recorded and tried again after a backoff that grows, never at once', async () => {
@@ -130,12 +131,12 @@ describe('a ping', () => {
     const first = await step(depsOf(w), fresh(claude));
     expect(first.data.last).toEqual({ at: NOW, ok: false, reason: 'upstream said no' });
     expect(first.data.tries).toBe(1);
-    expect(first.next).toBe(NOW + BACKOFF_S * 1000);
+    expect(first.next).toBe(NOW + BACKOFF_MS);
     w.answer = new Error('spawn failed');
     const second = await step(depsOf(w), first.data);
     expect(second.data.tries).toBe(2);
     expect(second.data.last?.reason).toBe('spawn failed');
-    expect(second.next).toBe(NOW + 2 * BACKOFF_S * 1000);
+    expect(second.next).toBe(NOW + 2 * BACKOFF_MS);
     expect(w.warned).toHaveLength(2);
     w.answer = { ok: true, text: 'ok' };
     expect((await step(depsOf(w), second.data)).data.tries).toBe(0); // a good ping ends the streak
@@ -147,7 +148,7 @@ describe('a ping', () => {
     const done = await step(depsOf(w), fresh(claude));
     expect(w.called).toEqual([]);
     expect(done.data.last).toBeNull();
-    expect(done.next).toBe(NOW + SIGNED_OUT_LOOK_S * 1000);
+    expect(done.next).toBe(NOW + SIGNED_OUT_LOOK_MS);
   });
 
   test('switched off, or a provider gone: nothing is pinged and the job ends', async () => {
@@ -239,7 +240,7 @@ describe.skipIf(!socket)('the jobs, on a real queue', () => {
   test('a job pings, then delays itself to just after the reset, keeping what it did', async () => {
     const w = world();
     w.providers = [claude];
-    w.resets['claudeAgent'] = NOW / 1000 + 2 * 3600;
+    w.resets['claudeAgent'] = NOW + 2 * HOUR_MS;
     const deps = depsOf(w);
     const worker = workerOf(
       'agent',
@@ -262,7 +263,7 @@ describe.skipIf(!socket)('the jobs, on a real queue', () => {
       }
       expect(w.called).toHaveLength(1);
       expect(shown.providers[0]?.last).toEqual({ at: NOW, ok: true, reason: null });
-      expect(shown.providers[0]?.next).toBe((NOW / 1000 + 2 * 3600 + AFTER_RESET_S) * 1000);
+      expect(shown.providers[0]?.next).toBe(NOW + 2 * HOUR_MS + AFTER_RESET_MS);
       await reconcile(queue, deps); // a redeploy: the delayed job stays the one job
       expect(await jobs()).toHaveLength(1);
     } finally {

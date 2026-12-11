@@ -26,7 +26,7 @@ export {
   DETAIL_LINES,
   jsonReply,
   logPath,
-  LOST_AFTER_S,
+  LOST_AFTER_MS,
   summary,
   unitName,
   UnitRun,

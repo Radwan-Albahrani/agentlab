@@ -4,7 +4,7 @@ import { basename, relative } from 'node:path';
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import { gigabytes } from '@agentlab/core/size-rules';
 import type { Usage, Use } from '@agentlab/core/host';
-import { BLOCK_AT, Budget, type Disk, gb, type Level, levelOf, refusal, STALE_S, worst } from '@agentlab/core/storage';
+import { BLOCK_AT, Budget, type Disk, gb, type Level, levelOf, refusal, STALE_MS, worst } from '@agentlab/core/storage';
 import { measure, placesOf } from '@agentlab/platform/storage/measure';
 import type { Host } from '@/core/host-context.ts';
 import { unitActive } from '@/core/run.ts';
@@ -18,6 +18,7 @@ import {
 } from '@/core/utils/host-settings.ts';
 import { now } from '@/core/utils/clock.ts';
 import type { WatchStore } from '@/core/watch-folder.ts';
+import { usageFromFile, usageToFile } from './usage-file.ts';
 
 export const SCAN_UNIT = 'agentlab-watch-scan';
 export const BUDGET_UNIT = 'agentlab-watch-budget';
@@ -128,9 +129,14 @@ export function hostAgentFolder(host: Host): string {
   return host.cluster().host_agent?.folder ?? '';
 }
 
-// usage.json as it was last written: this feature owns the file, and everyone else reads it through these.
+// usage.json as it was last written (times in epoch ms): this feature owns the file, and everyone else reads it through
+// these.
 export function usageOf(store: WatchStore): Partial<Usage> | undefined {
-  return store.load('usage.json') as Partial<Usage> | undefined;
+  return usageFromFile(store.load('usage.json'));
+}
+
+export function saveUsage(store: WatchStore, usage: Partial<Usage>): void {
+  store.dump('usage.json', usageToFile(usage));
 }
 
 // The disk budget as last measured, however old; undefined before the first measure.
@@ -152,14 +158,14 @@ export function scannedRows(store: WatchStore): [string, string, number][] {
 
 // The disk budget measured now into usage.json (in its own unit: du and docker take seconds).
 export function measureBudget(host: Host): void {
-  const budget = measure(placesOf(host.cluster()));
-  host.store.dump('usage.json', { ...usageOf(host.store), budget });
+  const budget = measure(placesOf(host.cluster()), undefined, now());
+  saveUsage(host.store, { ...usageOf(host.store), budget });
 }
 
 // The disk budget as last measured, while it is fresh; undefined otherwise (a hot path never measures).
 export function lastBudget(store: WatchStore, at = now()): Budget | undefined {
   const got = measuredBudget(store);
-  return got && at - got.at <= STALE_S ? got : undefined;
+  return got && at - got.at <= STALE_MS ? got : undefined;
 }
 
 // Why `what` may not start now: the budget, as last measured, is at its block level; null when it may.
@@ -183,13 +189,13 @@ export function sharesOf(usage: Partial<Usage> | undefined, cluster: Placed, at 
   const agents = cluster.agents.filter((a) => a.id && a.path);
   if (cluster.storage.mode !== 'per-person') {
     const b = usage?.budget;
-    const pool = b && at - b.at <= STALE_S ? b.parts.find((p) => p.key === 'pool') : undefined;
+    const pool = b && at - b.at <= STALE_MS ? b.parts.find((p) => p.key === 'pool') : undefined;
     if (!pool?.cap || !agents.length) return [];
     return [
       { key: 'pool', label: "The agents' storage", agents: agents.map((a) => a.id), used: pool.bytes, size: pool.cap },
     ];
   }
-  if (!usage?.units || at - (usage.at ?? 0) > STALE_S) return [];
+  if (!usage?.units || at - (usage.at ?? 0) > STALE_MS) return [];
   const out: Share[] = [];
   for (const [unit, use] of Object.entries(usage.units)) {
     const on = agents.filter((a) => a.storage_unit === unit).map((a) => a.id);

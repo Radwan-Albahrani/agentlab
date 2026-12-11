@@ -3,6 +3,7 @@
 // is running. The settings, the files it keeps, and the decisions that read no file.
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { HOUR_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { z } from 'zod';
 
 const HOME = homedir();
@@ -29,10 +30,10 @@ export function settingsFrom(env: Record<string, string | undefined> = process.e
 export type Aligned = 'current' | 'restarted' | 'busy' | 'unknown';
 export type Step = Aligned | 'resumed' | 'deferred';
 
-// Whether the tools are due, from when the stamp was last touched (seconds; undefined: never).
+// Whether the tools are due, from when the stamp was last touched (epoch ms; undefined: never).
 export function dueAt(settings: Settings, now: number, stampedAt: number | undefined): boolean {
   if (settings.hours <= 0) return false;
-  return stampedAt === undefined || now - stampedAt >= settings.hours * 3600;
+  return stampedAt === undefined || now - stampedAt >= settings.hours * HOUR_MS;
 }
 
 // The running T3 server's version, from its binary's path; '' when not running.
@@ -41,7 +42,21 @@ export function runningT3(ps: string): string {
   return found.toSorted().at(-1) ?? '';
 }
 
+// The agent's accounts service reads this file for the hub, so `since` stays epoch seconds.
 export const Waiting = z.object({ installed: z.string(), running: z.string(), since: z.number() });
 
+// In memory both are epoch ms. A file without `v` is from before the ms release and holds seconds.
 export const WaiterState = z.object({ since: z.number().nullable(), until: z.number() });
 export type WaiterState = z.infer<typeof WaiterState>;
+
+export const WaiterFile = WaiterState.extend({ v: z.literal(2).optional() });
+
+export function waiterFromFile(file: z.infer<typeof WaiterFile>): WaiterState {
+  if (file.v === 2) return { since: file.since, until: file.until };
+  return {
+    since: file.since === null ? null : file.since * SECOND_MS,
+    until: file.until * SECOND_MS,
+  };
+}
+
+export const waiterToFile = (state: WaiterState): z.infer<typeof WaiterFile> => ({ v: 2, ...state });

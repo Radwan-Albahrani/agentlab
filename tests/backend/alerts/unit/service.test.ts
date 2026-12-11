@@ -3,7 +3,8 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import type { AlertNotice } from '@agentlab/core/host';
 import { Effect } from 'effect';
-import { AlertsService, BACKLOG_S } from '#backend/src/features/alerts/index.ts';
+import { MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
+import { AlertsService, BACKLOG_MS } from '#backend/src/features/alerts/index.ts';
 import type { Ping } from '#backend/src/features/push/index.ts';
 import { get, post, proved, testHub, type Answer, type TestHub } from '#tests/backend/support/hub/harness.ts';
 
@@ -56,23 +57,23 @@ function alertsWith(list: AlertNotice[], admins = ['admin@example.com', 'boss@ex
 describe('the alert loop', () => {
   test('each notice once, to linked admins only, with a recovery note', async () => {
     t.hub.push.update('admin@example.com', { device_key: 'AdminKey' });
-    const now = 10_000_000;
-    const list = [notice('a', now - 5)];
+    const now = 1_800_000_000_000;
+    const list = [notice('a', now - 5 * SECOND_MS)];
     const [alerts, sent] = alertsWith(list);
     expect(await alerts.round(now)).toBe(1); // boss has no phone linked
     expect(sent.map((p) => [p.person, p.title, p.level, p.kind])).toEqual([
       ['admin@example.com', '🧠 Memory pressure high', 'timeSensitive', 'alert-memory'],
     ]);
-    expect(await alerts.round(now + 10)).toBe(0);
-    list.push(notice('b', now + 300, { phase: 'recovered', title: 'Memory back to normal' }));
-    await alerts.round(now + 310);
+    expect(await alerts.round(now + 10 * SECOND_MS)).toBe(0);
+    list.push(notice('b', now + 5 * MINUTE_MS, { phase: 'recovered', title: 'Memory back to normal' }));
+    await alerts.round(now + 5 * MINUTE_MS + 10 * SECOND_MS);
     expect(sent.at(-1)?.title).toBe('✅ Memory back to normal');
     expect(sent.at(-1)?.level).toBe('active');
   });
 
   test('a quiet notice goes without breaking through Focus', async () => {
     t.hub.push.update('admin@example.com', { device_key: 'AdminKey' });
-    const now = 10_000_000;
+    const now = 1_800_000_000_000;
     const [alerts, sent] = alertsWith([
       notice('q', now, {
         key: 'memory:files-sara',
@@ -88,10 +89,14 @@ describe('the alert loop', () => {
 
   test('a first start sends what was raised lately (the host just came back), not old backlog', async () => {
     t.hub.push.update('admin@example.com', { device_key: 'AdminKey' });
-    const now = 10_000_000;
+    const now = 1_800_000_000_000;
     const [alerts, sent] = alertsWith([
-      notice('old', now - BACKLOG_S - 60),
-      notice('w', now - 120, { kind: 'watchdog', key: 'watchdog', title: 'The host froze and was restarted' }),
+      notice('old', now - BACKLOG_MS - MINUTE_MS),
+      notice('w', now - 2 * MINUTE_MS, {
+        kind: 'watchdog',
+        key: 'watchdog',
+        title: 'The host froze and was restarted',
+      }),
     ]);
     await alerts.round(now);
     expect(sent.map((p) => p.title)).toEqual(['🐕 The host froze and was restarted']);
@@ -99,21 +104,21 @@ describe('the alert loop', () => {
 
   test('muted, or the kind switched off: nothing goes', async () => {
     t.hub.push.update('admin@example.com', { device_key: 'AdminKey', muted: true });
-    const now = 10_000_000;
+    const now = 1_800_000_000_000;
     const [alerts, sent] = alertsWith([notice('a', now)]);
     await alerts.round(now);
     t.hub.push.update('admin@example.com', { muted: false });
     const off = { ...t.hub.push.settings('admin@example.com').alerts, memory: false };
     t.hub.push.update('admin@example.com', { alerts: off });
-    const [later, more] = alertsWith([notice('b', now + 1)]);
-    await later.round(now + 2);
+    const [later, more] = alertsWith([notice('b', now + SECOND_MS)]);
+    await later.round(now + 2 * SECOND_MS);
     expect([...sent, ...more]).toEqual([]);
   });
 
   test('a phone Bark has no push token for: nothing goes until it is fixed', async () => {
     const reregister = { at: 1, reason: 'failed to get device token: device token invalid' };
     t.hub.push.update('admin@example.com', { device_key: 'AdminKey', reregister });
-    const now = 10_000_000;
+    const now = 1_800_000_000_000;
     const [alerts, sent] = alertsWith([notice('a', now)]);
     await alerts.round(now);
     expect(sent).toEqual([]);

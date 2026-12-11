@@ -3,6 +3,7 @@
 import type { KeyObject } from 'node:crypto';
 import { cookieFernet, keyBytes, proof, sameKey } from '@agentlab/platform/auth';
 import type { Logger } from '@agentlab/platform/log';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { Context, Deferred, Effect, Layer } from 'effect';
 import { attempt } from '@/core/utils/attempt.ts';
 import { getJson, HttpStatus, postForm, type Fetch, type Post } from '@/core/http.ts';
@@ -37,7 +38,7 @@ export interface OidcOptions {
   fetch?: Fetch;
   post?: Post;
   gap?: number; // s between two fetches of the keys for an unknown kid
-  now?: () => number; // s since the epoch
+  now?: () => number; // s since the epoch (JWT, cookie and session expiry are seconds; proof and Fernet take ms)
 }
 
 export interface SessionsOidc {
@@ -228,12 +229,12 @@ export class SessionsOidcService extends Context.Service<SessionsOidcService, Se
     }
 
     const seal = (label: string, data: object): string =>
-      cookieFernet(secrets.get('key'), label).encrypt(Buffer.from(JSON.stringify(data)), now());
+      cookieFernet(secrets.get('key'), label).encrypt(Buffer.from(JSON.stringify(data)), now() * SECOND_MS);
 
     const open = (label: string, value: string, ttl: number): unknown => {
       const key = secrets.get('key');
       if (!value || !key) return undefined;
-      const plain = cookieFernet(key, label).decrypt(value, ttl, now());
+      const plain = cookieFernet(key, label).decrypt(value, ttl, now() * SECOND_MS);
       if (!plain) return undefined;
       try {
         return JSON.parse(plain.toString('utf8')) as unknown;
@@ -250,7 +251,7 @@ export class SessionsOidcService extends Context.Service<SessionsOidcService, Se
       hasKey: () => Boolean(secrets.get('key')),
       proof: (user, admin, agent) => {
         const key = secrets.get('key');
-        return key ? proof(keyBytes(key), user, admin, agent, now()) : '';
+        return key ? proof(keyBytes(key), user, admin, agent, now() * SECOND_MS) : '';
       },
       sessionCookie: (email, host) =>
         cookieOf(SESSION, seal(SESSION_LABEL, { e: email, h: host, x: Math.trunc(now()) + SESSION_TTL }), SESSION_TTL),

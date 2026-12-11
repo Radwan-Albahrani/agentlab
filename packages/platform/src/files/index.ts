@@ -126,6 +126,29 @@ export function trimLines(path: string, keep: number, above: number): void {
   edge.sync(trimLinesEffect(path, keep, above));
 }
 
+// The log's lines replaced by what `change` makes of them (undefined: left as it is), under the lock the appends take.
+export const rewriteLinesEffect = (
+  path: string,
+  change: (lines: string[]) => string[] | undefined,
+): Effect.Effect<void, FsError> =>
+  Effect.scoped(
+    Effect.gen(function* rewrite() {
+      yield* locked(path);
+      let lines: string[];
+      try {
+        lines = readFileSync(path, 'utf8').split('\n').filter(Boolean);
+      } catch {
+        return;
+      }
+      const changed = change(lines);
+      if (changed) yield* writeFileAtomicEffect(path, changed.length ? `${changed.join('\n')}\n` : '');
+    }),
+  );
+
+export function rewriteLines(path: string, change: (lines: string[]) => string[] | undefined): void {
+  edge.sync(rewriteLinesEffect(path, change));
+}
+
 // A symlink at `path` to `target`, swapped in whole: whoever opens `path` gets the old target or the new, never none.
 export const replaceLinkEffect = (target: string, path: string): Effect.Effect<void, FsError> =>
   Effect.try({

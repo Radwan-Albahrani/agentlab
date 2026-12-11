@@ -20,7 +20,7 @@ export function LogsProvider({ children }: { children: ReactNode }) {
   const [request, setRequest] = useState<Request | null>(null);
   const [open, setOpen] = useState(false);
   const show = (name: string) => {
-    setRequest({ name, since: Date.now() / 1000 });
+    setRequest({ name, since: Date.now() });
     setOpen(true);
     post('/api/services/logs', { name }).catch(() => undefined);
   };
@@ -54,7 +54,7 @@ function Tail({
   onRefresh: () => void;
 }) {
   const { data } = useLogsTail(request.name, request.since);
-  const fresh = data && data.at >= request.since - 1 ? data : undefined;
+  const fresh = data && data.at >= request.since - 1000 ? data : undefined;
   const [gaveUp, setGaveUp] = useState(false);
   useEffect(() => {
     const timer = setTimeout(() => {
