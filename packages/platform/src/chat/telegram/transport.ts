@@ -15,7 +15,7 @@ import * as fs from '../../files/fs.ts';
 import { edge } from '../../io/edge.ts';
 import { after, every, pause, type Timer } from '../../io/time.ts';
 import { z } from 'zod';
-import { POLL_SECONDS, TelegramError, TelegramLink, type CallOptions, type Fetcher } from './link.ts';
+import { POLL_MS, TelegramError, TelegramLink, type CallOptions, type Fetcher } from './link.ts';
 import { GUEST, type GuestState } from './machines.ts';
 import * as background from '../later.ts';
 import { OUTBOX_FILE_MAX, OUTBOX_FILE_MAX_MB } from '../limits.ts';
@@ -30,8 +30,8 @@ import {
   type Message,
   type ThreadMessage,
   DM_LINES,
-  RECENT,
-  RECENT_DM,
+  RECENT_MS,
+  RECENT_DM_MS,
   type ChannelContext,
   type Matcher,
   type OnAction,
@@ -44,6 +44,7 @@ import {
 } from '../contract.ts';
 import type { Logger } from '../../log/index.ts';
 import { escapeRegExp } from '../../utils/text.ts';
+import { DAY_MS, HOUR_MS, MINUTE_MS, SECOND_MS } from '../../utils/time.ts';
 import { adapter } from '@agentlab/core/chat-apps';
 
 export const RICH_LIMIT = 30000; // the API allows 32768 characters per rich message
@@ -53,7 +54,7 @@ export const PLAIN_LIMIT = 4000;
 export const CAPTION_LIMIT = 1024; // per photo/video/document caption
 export const MAX_DOWNLOAD = 20 * 1024 * 1024; // what getFile serves bots
 export const GROUPS_PER_PERSON = 20;
-export const GROUP_WAIT = 1; // seconds to collect the photos of an album into one message
+export const GROUP_WAIT_MS = SECOND_MS; // to collect the photos of an album into one message
 export const ALLOWED_UPDATES = ['message', 'edited_message', 'callback_query', 'my_chat_member', 'guest_message'];
 const MEMBER = new Set(['member', 'administrator', 'creator', 'restricted']);
 // The caps of what is kept (oldest first out; a topic's kind is never evicted). A mirrored thread is read back whole:
@@ -103,7 +104,8 @@ const GUEST_STATE = 'tg:guest:chat:'; // a guest chat (guest_...) -> its reply t
 const GUEST_CONV = 'tg:guest:conv:'; // a conversation in a chat the bot is a guest in -> the message that started its task
 const GUEST_MSG = 'tg:guest:msg:'; // a mention (chat:message) -> its conversation
 const GUEST_LAST = 'tg:guest:last:'; // a chat -> its latest conversation (a reply to the bot's own reply continues it)
-const GUEST_KEEP = 14 * 86400;
+const GUEST_KEEP_MS = 14 * DAY_MS;
+const UPLOAD_TIMEOUT_MS = 3 * MINUTE_MS; // a file's upload may take this long
 const GUEST_CH = 'guest_'; // a guest conversation is a chat of its own: guest_<chat>_<conversation>
 
 function guestChannel(conv: string): string {
@@ -185,8 +187,8 @@ export interface TelegramOptions {
   token?: string;
   store?: Store;
   files?: string; // where downloads are saved (ctx.files)
-  groupWait?: number;
-  sleep?: (seconds: number) => Promise<void>;
+  groupWaitMs?: number;
+  sleep?: (ms: number) => Promise<void>;
 }
 
 interface Me {
@@ -233,8 +235,8 @@ type Route = Json & { chat_id: number | string };
 // A thinking line shown as Telegram's own status (a draft in a private chat, "typing…" in a group), not as a message.
 const LIVE = 'live:'; // the ts of such a line
 const THINKING = ':seedling:'; // what a thinking step starts with
-const TYPING_EVERY = 4; // seconds: a chat action lasts 5
-const DRAFT_EVERY = 20; // seconds: a draft lasts 30
+const TYPING_EVERY_MS = 4 * SECOND_MS; // a chat action lasts 5 s
+const DRAFT_EVERY_MS = 20 * SECOND_MS; // a draft lasts 30 s
 interface Live {
   route: Route;
   thread: string | null;
@@ -260,7 +262,7 @@ function idOf(v: unknown): string {
 }
 
 function now(): number {
-  return Date.now() / 1000;
+  return Date.now();
 }
 
 // A key of two ids (chat ids and message ids never hold a space).
@@ -329,12 +331,12 @@ export class TelegramTransport implements Transport {
   readonly GONE = ['message to edit not found']; // Telegram's errors meaning the message to change no longer exists
 
   readonly limits = { ...LIMITS }; // a test lowers them
-  groupWait: number;
+  groupWaitMs: number;
   private readonly caller: Caller | null;
   private readonly bot: TelegramLink;
   private readonly store: Store;
   private readonly files: string;
-  private readonly sleeper: (seconds: number) => Promise<void>;
+  private readonly sleeper: (ms: number) => Promise<void>;
   private tokenValue: string;
 
   me: Me | null = null; // who the bot is (getMe); a test changes when it was read
@@ -369,15 +371,15 @@ export class TelegramTransport implements Transport {
   private wake: (() => void) | null = null;
   private failedWhy = ''; // why the last send failed, for lastError()
   readonly live = new Map<string, Live>(); // live ts -> the status being shown
-  adminsTtl = 300; // seconds a group's admin list is trusted before it is fetched again
+  adminsTtlMs = 5 * MINUTE_MS; // a group's admin list is trusted this long before it is fetched again
   private readonly admins = new Map<string, [number, Set<string>]>(); // group -> [fetched at, its admins' ids]
   private readonly asks = new Map<string, string>(); // 'chat:thread' -> the newest message that addressed the bot there
   private liveIds = (Math.floor(Date.now() / 1000) % 1_000_000) * 1000;
   private liveLoop: Timer | null = null;
   private lineOf: (ts: string) => { thread: string | null } | null = () => null; // a task still showing this line
-  // Seconds a guest query is held for the answer itself; past it a bare "…" answers it and the answer replaces that.
-  // Telegram does not say how long a query stays answerable (policy.guestHold). A test holds it until the answer.
-  guestHold: number;
+  // How long a guest query is held for the answer itself; past it a bare "…" answers it and the answer replaces that.
+  // Telegram does not say how long a query stays answerable (policy.guestHoldMs). A test holds it until the answer.
+  guestHoldMs: number;
   private readonly guests = new Map<string, GuestReply | null>(); // guest chat -> its reply (null: none stored)
   private readonly guestLines = new Map<string, string>(); // a thinking line's ts -> its guest chat
   private guestLastTs = 0;
@@ -386,20 +388,20 @@ export class TelegramTransport implements Transport {
   constructor(ctx: ChannelContext, opts: TelegramOptions = {}) {
     this.ctx = ctx;
     this.log = ctx.log;
-    this.guestHold = ctx.policy.guestHold();
+    this.guestHoldMs = ctx.policy.guestHoldMs();
     this.caller = opts.call ?? null;
     this.bot = new TelegramLink({
       token: () => this.token(),
       log: ctx.log,
       ...(opts.api ? { api: opts.api } : {}),
       ...(opts.fetch ? { fetch: opts.fetch } : {}),
-      sleep: (s) => this.sleep(s),
+      sleep: (ms) => this.sleep(ms),
     });
     this.tokenValue = opts.token ?? '';
     this.store = opts.store ?? this.ctx.store;
     this.files = opts.files ?? this.ctx.files;
-    this.groupWait = opts.groupWait ?? GROUP_WAIT;
-    this.sleeper = opts.sleep ?? ((s) => pause(s * 1000));
+    this.groupWaitMs = opts.groupWaitMs ?? GROUP_WAIT_MS;
+    this.sleeper = opts.sleep ?? pause;
   }
 
   // Forget everything but the registered handlers (a test's fresh start); the next use reads the store again.
@@ -443,8 +445,8 @@ export class TelegramTransport implements Transport {
     return this.bot.scrub(text);
   }
 
-  async sleep(seconds: number): Promise<void> {
-    await this.sleeper(seconds);
+  async sleep(ms: number): Promise<void> {
+    await this.sleeper(ms);
   }
 
   // One Bot API request (the link's); resolves to its `result`, throws TelegramError.
@@ -503,7 +505,7 @@ export class TelegramTransport implements Transport {
 
   flush(force = false): void {
     if (!this.dirty.size && !this.gone.size) return;
-    if (!force && now() - this.flushedAt < 3) return;
+    if (!force && now() - this.flushedAt < 3 * SECOND_MS) return;
     const items: Json = {};
     for (const d of this.dirty) {
       if (d === 'meta') {
@@ -745,7 +747,7 @@ export class TelegramTransport implements Transport {
   // Does the bot have topic mode in private chats (re-read hourly: @BotFather can switch it), and does the owner want
   // topics as task threads (the channel's feature on the hub)?
   async topicsOn(): Promise<boolean> {
-    if (now() - (this.me?.at ?? 0) > 3600) {
+    if (now() - (this.me?.at ?? 0) > HOUR_MS) {
       try {
         await this.fetchMe();
       } catch {
@@ -811,10 +813,10 @@ export class TelegramTransport implements Transport {
     return out;
   }
 
-  // Wait `seconds`, or less when close() stops the loop.
-  async stopWait(seconds: number): Promise<void> {
+  // Wait `ms`, or less when close() stops the loop.
+  async stopWait(ms: number): Promise<void> {
     await new Promise<void>((resolve) => {
-      const t = after(seconds * 1000, resolve);
+      const t = after(ms, resolve);
       this.wake = () => {
         t.cancel();
         resolve();
@@ -829,29 +831,29 @@ export class TelegramTransport implements Transport {
     await this.ensureMe();
     this.stopped = false;
     this.bot.open();
-    let wait = 1;
+    let wait = SECOND_MS;
     while (this.running()) {
       try {
         await this.pollOnce();
-        wait = 1;
+        wait = SECOND_MS;
       } catch (error) {
         if (!this.running()) break;
         if (error instanceof TelegramError) {
           if (error.code === 409) {
             this.log.warn('telegram: another process is polling this bot (or a webhook is set):', error.message);
-            wait = 10;
+            wait = 10 * SECOND_MS;
           } else if (error.code === 401 || error.code === 404) {
             this.log.error('telegram: the bot token was refused:', error.message);
-            wait = 60;
+            wait = MINUTE_MS;
           } else {
             this.log.warn('telegram polling failed:', error.message);
-            wait = Math.min(wait * 2, 30);
+            wait = Math.min(wait * 2, 30 * SECOND_MS);
           }
           this.pollError = this.scrub(error).slice(0, 200); // the hub shows it while the channel is down
           await this.stopWait(wait);
         } else {
           this.log.warn('telegram update failed:', this.scrub(error));
-          await this.stopWait(2);
+          await this.stopWait(2 * SECOND_MS);
         }
       }
     }
@@ -861,12 +863,13 @@ export class TelegramTransport implements Transport {
     return !this.stopped;
   }
 
-  async pollOnce(timeout = POLL_SECONDS): Promise<void> {
+  async pollOnce(pollMs = POLL_MS): Promise<void> {
     const ups = arr(
       await this.call(
         'getUpdates',
-        { offset: this.offset || null, timeout, limit: 100, allowed_updates: ALLOWED_UPDATES },
-        { timeout: timeout + 15 },
+        // the Bot API's `timeout` is in seconds
+        { offset: this.offset || null, timeout: pollMs / SECOND_MS, limit: 100, allowed_updates: ALLOWED_UPDATES },
+        { timeoutMs: pollMs + 15 * SECOND_MS },
       ),
     );
     this.lastOk = now();
@@ -916,7 +919,7 @@ export class TelegramTransport implements Transport {
   }
 
   connected(): boolean {
-    return Boolean(this.lastOk) && now() - this.lastOk < 2 * POLL_SECONDS + 30;
+    return Boolean(this.lastOk) && now() - this.lastOk < 2 * POLL_MS + 30 * SECOND_MS;
   }
 
   connectionError(): string {
@@ -967,7 +970,7 @@ export class TelegramTransport implements Transport {
       if (msg.user !== this.ctx.policy.owner()) return null; // a stranger's /start gets no answer at all
       return () => this.greet(msg.channel);
     }
-    if (m['media_group_id'] && this.groupWait > 0) {
+    if (m['media_group_id'] && this.groupWaitMs > 0) {
       this.collect(msg, idOf(m['media_group_id']));
       return null;
     }
@@ -1001,7 +1004,7 @@ export class TelegramTransport implements Transport {
       return;
     }
     this.groups.set(key, msg);
-    const t = after(this.groupWait * 1000, () => {
+    const t = after(this.groupWaitMs, () => {
       this.timers.delete(t);
       this.release(key);
     });
@@ -1273,7 +1276,7 @@ export class TelegramTransport implements Transport {
       bot: Boolean(frm['is_bot']),
       me: false,
       text: raw,
-      at: Number(m['date']) || now(),
+      at: Number(m['date']) * SECOND_MS || now(), // Telegram's date is in epoch seconds
       files,
       mentioned,
     });
@@ -1287,7 +1290,7 @@ export class TelegramTransport implements Transport {
   // answered once (answerGuestQuery) as an inline message the bot keeps editing. Each conversation there (a mention, and
   // later ones replying to it or to the bot's reply, or in the same forum topic) is a chat of its own here,
   // `guest_<chat>_<conversation>`, with one task and one T3 chat. Nothing goes to the owner's private chat: the query is
-  // held until the task says something (guestHold), which is the reply; what it says later replaces it; no progress is
+  // held until the task says something (guestHoldMs), which is the reply; what it says later replaces it; no progress is
   // shown; files ride in it as rich media (staged in the owner's storage chat for a file id, see guestUpload), reactions
   // are skipped. Its reply's lifecycle is fsm.ts GUEST. Its ts are milliseconds, so they order with the bot's own posts.
 
@@ -1546,7 +1549,7 @@ export class TelegramTransport implements Transport {
           await this.call(
             method[kind],
             { chat_id: stage, disable_notification: true },
-            { files: { [kind]: [basename(p), new Uint8Array(readFileSync(p))] }, timeout: 180 },
+            { files: { [kind]: [basename(p), new Uint8Array(readFileSync(p))] }, timeoutMs: UPLOAD_TIMEOUT_MS },
           ),
         );
       } catch (error) {
@@ -1672,8 +1675,8 @@ export class TelegramTransport implements Transport {
         private: chat['type'] === 'private', // someone's private chat with another person
         next: '',
       });
-      if (this.guestHold >= 0) {
-        const t = after(this.guestHold * 1000, () => {
+      if (this.guestHoldMs >= 0) {
+        const t = after(this.guestHoldMs, () => {
           this.timers.delete(t);
           background.later(this.log, 'telegram guest hold', () => this.guestHoldOver(channel, qid));
         });
@@ -1707,7 +1710,7 @@ export class TelegramTransport implements Transport {
   private guestPrune(): void {
     try {
       const old = Object.entries(this.store.storeAll())
-        .filter(([k, v]) => k.startsWith(GUEST_PREFIX) && now() - Number(rec(v)['at'] ?? 0) > GUEST_KEEP)
+        .filter(([k, v]) => k.startsWith(GUEST_PREFIX) && now() - Number(rec(v)['at'] ?? 0) > GUEST_KEEP_MS)
         .map(([k]) => k);
       if (old.length) this.store.storeDelete(old);
       for (const k of old) if (k.startsWith(GUEST_STATE)) this.guests.delete(k.slice(GUEST_STATE.length));
@@ -1885,7 +1888,7 @@ export class TelegramTransport implements Transport {
       .map((g) => g.trim());
     if (team.includes(cid)) return true;
     let got = this.admins.get(cid);
-    if (!got || now() - got[0] >= this.adminsTtl) {
+    if (!got || now() - got[0] >= this.adminsTtlMs) {
       try {
         got = [
           now(),
@@ -2498,7 +2501,7 @@ export class TelegramTransport implements Transport {
   // Keep each status showing while a task still shows it: a line dropped without endLine must not type forever.
   async liveTick(at = now()): Promise<void> {
     for (const [ts, entry] of this.live) {
-      if (at - entry.sent < (entry.dm ? DRAFT_EVERY : TYPING_EVERY)) continue;
+      if (at - entry.sent < (entry.dm ? DRAFT_EVERY_MS : TYPING_EVERY_MS)) continue;
       if (this.lineOf(ts)) await this.liveSend(entry, at);
       else this.live.delete(ts);
     }
@@ -2573,7 +2576,7 @@ export class TelegramTransport implements Transport {
             { media, ...route },
             {
               files: Object.fromEntries(batch.map(([p, d], i) => [`f${i}`, [basename(p), d] as const])),
-              timeout: 180,
+              timeoutMs: UPLOAD_TIMEOUT_MS,
             },
           ),
         );
@@ -2597,7 +2600,7 @@ export class TelegramTransport implements Transport {
           await this.call(
             method[kind],
             { ...route, ...extra },
-            { files: { [kind]: [basename(path), data] }, timeout: 180 },
+            { files: { [kind]: [basename(path), data] }, timeoutMs: UPLOAD_TIMEOUT_MS },
           ),
         );
       } catch (error) {
@@ -2611,7 +2614,7 @@ export class TelegramTransport implements Transport {
             await this.call(
               'sendDocument',
               { ...route, ...extra },
-              { files: { document: [basename(path), data] }, timeout: 180 },
+              { files: { document: [basename(path), data] }, timeoutMs: UPLOAD_TIMEOUT_MS },
             ),
           );
         } catch (again) {
@@ -2718,14 +2721,14 @@ export class TelegramTransport implements Transport {
     this.changed(cid, this.index.get(pair(cid, id)) || id);
   }
 
-  // The newest message with files the bot sent in this chat after `since` (a message id of this chat, or an epoch
-  // time), from the local log.
+  // The newest message with files the bot sent in this chat after `since` (a message id of this chat, or a time in
+  // epoch ms), from the local log.
   async findUpload(channel: string, since: string | number): Promise<string | null> {
     const cid = String(channel);
     const s = String(since);
-    const epoch = /^\d+(\.\d+)?$/.test(s) && Number(s) > 1e9 ? Number(s) : 0;
+    const epoch = typeof since === 'number' ? since : 0;
     // a message id of another chat (a draft's topic in the owner's DM) means nothing here: then the newest upload
-    const after = /^\d+$/.test(s) && !epoch && this.index.has(pair(cid, s)) ? Number(s) : 0;
+    const after = typeof since === 'string' && /^\d+$/.test(s) && this.index.has(pair(cid, s)) ? Number(s) : 0;
     const found: [number, number][] = [];
     for (const [k, entries] of this.logs) {
       if (unpair(k)[0] !== cid) continue;
@@ -2852,7 +2855,7 @@ export class TelegramTransport implements Transport {
     } else {
       const dm = this.isDm(cid);
       const at = top.find((e) => e.id === trigger)?.at ?? now();
-      const window = dm ? RECENT_DM : RECENT;
+      const window = dm ? RECENT_DM_MS : RECENT_MS;
       entries = top
         .filter((e) => at - window <= e.at && e.at <= at && (!/^\d+$/.test(trigger) || Number(e.id) <= Number(trigger)))
         .slice(-(dm ? DM_LINES : 12));

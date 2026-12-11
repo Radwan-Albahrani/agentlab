@@ -28,7 +28,7 @@ export function channelContext(app: ChatApp, key: string = app): ChannelContext 
       dryRun: () => config.dryRun(),
       feature: (feature) => config.feature(key, feature),
       replaceChannel: (old, next) => config.replaceChannel(old, next),
-      guestHold: () => config.GUEST_HOLD,
+      guestHoldMs: () => config.GUEST_HOLD_MS,
       triggers: () => [],
     },
   };

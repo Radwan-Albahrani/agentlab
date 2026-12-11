@@ -9,12 +9,12 @@
 //   that chat; anything else, the owner's notes in their self chat too, is not for it. Nobody else's message reaches
 //   routing, gets an answer or even a refusal (a refusal would be the owner's account writing to a stranger).
 // - It writes only in the owner's self chat ("Message yourself"), or in a chat where the owner called it within
-//   CALL_WINDOW: by starting a message with the trigger word (/leafy), or by quoting one of its messages; or in the 1:1
-//   chat of a person with access, within CALL_WINDOW of their last call and while they still have it. Never anywhere
+//   CALL_WINDOW_MS: by starting a message with the trigger word (/leafy), or by quoting one of its messages; or in the 1:1
+//   chat of a person with access, within CALL_WINDOW_MS of their last call and while they still have it. Never anywhere
 //   else, never to start a chat, never in bulk (paced, at most fmt.MESSAGES messages per answer). A call outside the
 //   self chat (a person's, or the owner's when its answer is slow) gets only 👀 and one status message edited in
 //   neutral words (statusMessage) before its answer: no edits elsewhere.
-//   The owner's /allow or /deny in a 1:1 chat gets ✅ and one line there (they said it openly), for COMMAND_REPLY.
+//   The owner's /allow or /deny in a 1:1 chat gets ✅ and one line there (they said it openly), for COMMAND_REPLY_MS.
 // - send() is the only caller of GOWA's send and change routes, and asks maySend first; call() refuses any route not
 //   in ENDPOINTS. Every message starts with its writer's name (fmt.signature of writer(): the companion that sent it on
 //   a shared channel), so people see who writes. Its own messages coming back are known by the ids it sent (`sent`,
@@ -45,8 +45,8 @@ import {
   type Message,
   type ThreadMessage,
   DM_LINES,
-  RECENT,
-  RECENT_DM,
+  RECENT_MS,
+  RECENT_DM_MS,
   type ChannelContext,
   type ChannelStore,
   type Matcher,
@@ -60,22 +60,23 @@ import {
 } from '../contract.ts';
 import type { Logger } from '../../log/index.ts';
 import { errorText, escapeRegExp } from '../../utils/text.ts';
+import { DAY_MS, fromIso, HOUR_MS, MINUTE_MS, SECOND_MS } from '../../utils/time.ts';
 import { adapter } from '@agentlab/core/chat-apps';
 
 export const PORT = 8791; // the webhook GOWA posts to (http://companion:8791/whatsapp)
-export const CALL_WINDOW = 24 * 3600; // a call opens its chat for a day; each new call there renews it
+export const CALL_WINDOW_MS = DAY_MS; // a call opens its chat for a day; each new call there renews it
 // a person's status message: edited at most this often, and only while WhatsApp still lets it be edited (~15 min)
-export const STATUS_GAP = 45;
-export const STATUS_EDITABLE = 14 * 60;
+export const STATUS_GAP_MS = 45 * SECOND_MS;
+export const STATUS_EDITABLE_MS = 14 * MINUTE_MS;
 export const DONE = 'Done.';
 export const IN_T3 = 'Continued in T3.'; // the owner's call they took over in T3: its answer is there
-export const COMMAND_REPLY = 60; // the owner's /allow or /deny in a 1:1 chat opens it this long, for its answer there
-export const STATUS_DELAY = 5; // the owner's call outside the self chat shows a status message only when slower
-export const STATUS_EVERY = 30; // seconds between reads of the link's state
-export const RECONNECT = 60; // a bridge that just started has this long to restore a session before it counts unlinked
-export const LINK_FOR = 300; // a hub ask to link shows its QR or code this long
-export const LINK_POLL = 2; // ...checked this often
-export const PER_CHAT_GAP = 1.5; // pacing: seconds between messages in one chat
+export const COMMAND_REPLY_MS = MINUTE_MS; // the owner's /allow or /deny in a 1:1 chat opens it this long, for its answer
+export const STATUS_DELAY_MS = 5 * SECOND_MS; // the owner's call outside the self chat shows a status message only when slower
+export const STATUS_EVERY_MS = 30 * SECOND_MS; // between reads of the link's state
+export const RECONNECT_MS = MINUTE_MS; // a bridge that just started has this long to restore a session before it counts unlinked
+export const LINK_FOR_MS = 5 * MINUTE_MS; // a hub ask to link shows its QR or code this long
+export const LINK_POLL_MS = 2 * SECOND_MS; // ...checked this often
+export const PER_CHAT_GAP_MS = 1.5 * SECOND_MS; // pacing: between messages in one chat
 export const PER_MINUTE = 20; // ...messages a minute in all
 export const MAX_BODY = 1 << 20;
 export const LOG_PER_CHAT = 500;
@@ -116,10 +117,11 @@ export interface Hold {
   until?: number;
 }
 
-// wa:meta, as Python kept it. owner, owner_lid: the linked account; calls: {chat: when the owner last called it
-// there}; guests: {1:1 chat: {who, at}}: when the person with access there last called it; last: the newest ts minted;
-// hold: what WhatsApp did to the account; timelock: {until}; names: {JID: the name WhatsApp showed}; heard: the newest
-// message time GOWA told it of (a replay starts there); commands: {1:1 chat: when the owner last sent /allow or /deny}
+// wa:meta, as Python kept it; every time in it is epoch ms but `last`. owner, owner_lid: the linked account; calls:
+// {chat: when the owner last called it there}; guests: {1:1 chat: {who, at}}: when the person with access there last
+// called it; last: the newest ts minted (a ts, in seconds: see mint()); hold: what WhatsApp did to the account;
+// timelock: {until}; names: {JID: the name WhatsApp showed}; heard: the newest message time GOWA told it of (a replay
+// starts there); commands: {1:1 chat: when the owner last sent /allow or /deny}
 export interface Meta {
   owner: string;
   owner_lid: string;
@@ -198,15 +200,14 @@ export function deviceOf(ctx: ChannelContext): string {
 }
 
 function now(): number {
-  return Date.now() / 1000;
+  return Date.now();
 }
 
-// An RFC 3339 time from GOWA as epoch seconds (0 when there is none).
+// An RFC 3339 time from GOWA as epoch ms (0 when there is none).
 export function until(value: unknown): number {
   const s = str(value);
   if (!/^\d{4}-\d{2}-\d{2}/.test(s)) return 0;
-  const at = Date.parse(s);
-  return Number.isNaN(at) ? 0 : at / 1000;
+  return fromIso(s);
 }
 
 // '491701234567:12@s.whatsapp.net' (a device of the account) -> '491701234567@s.whatsapp.net'.
@@ -261,10 +262,10 @@ export class WhatsappTransport implements WebhookTransport {
   // What tests replace: GOWA's address and the fetch reaching it, the store, waiting, and the status timer.
   gowa: GowaLink;
   comp: ChannelStore;
-  sleep: (seconds: number) => Promise<void>;
-  schedule: (seconds: number, fn: (arg: string) => Promise<void>, arg: string) => void;
-  linkFor = LINK_FOR;
-  linkPoll = LINK_POLL;
+  sleep: (ms: number) => Promise<void>;
+  schedule: (ms: number, fn: (arg: string) => Promise<void>, arg: string) => void;
+  linkForMs = LINK_FOR_MS;
+  linkPollMs = LINK_POLL_MS;
 
   // The transport's state, public for tests (Python's module globals).
   meta: Meta;
@@ -300,7 +301,7 @@ export class WhatsappTransport implements WebhookTransport {
       base?: string;
       fetcher?: Fetcher;
       comp?: WhatsappTransport['comp'];
-      sleep?: (seconds: number) => Promise<void>;
+      sleep?: (ms: number) => Promise<void>;
     } = {},
   ) {
     this.ctx = ctx;
@@ -313,9 +314,9 @@ export class WhatsappTransport implements WebhookTransport {
       ...(opts.fetcher ? { fetcher: opts.fetcher } : {}),
     });
     this.comp = opts.comp ?? this.ctx.store;
-    this.sleep = opts.sleep ?? ((s) => pause(s * 1000));
-    this.schedule = (seconds, fn, arg) => {
-      after(seconds * 1000, () => {
+    this.sleep = opts.sleep ?? pause;
+    this.schedule = (ms, fn, arg) => {
+      after(ms, () => {
         background.later(this.log, 'whatsapp status', () => fn(arg));
       });
     };
@@ -401,7 +402,7 @@ export class WhatsappTransport implements WebhookTransport {
 
   flush(force = false): void {
     if (!this.dirty.size && !this.gone.size) return;
-    if (!force && now() - this.flushed < 3) return;
+    if (!force && now() - this.flushed < 3 * SECOND_MS) return;
     const items: Record<string, unknown> = {};
     for (const d of this.dirty) {
       if (d === 'meta') items['wa:meta'] = this.meta;
@@ -423,9 +424,10 @@ export class WhatsappTransport implements WebhookTransport {
     }
   }
 
-  // A new ts: the time now, made unique and growing (ts compare as numbers).
+  // A new ts: the time now, made unique and growing (ts compare as numbers). A ts is WhatsApp's own id here, in epoch
+  // seconds with microseconds: never a time of ours, so it stays in seconds.
   private mint(): string {
-    const at = Math.max(now(), this.meta.last + 1e-6);
+    const at = Math.max(now() / 1000, this.meta.last + 1e-6);
     const ts = at.toFixed(6);
     this.meta.last = Number(ts);
     this.dirty.add('meta');
@@ -543,7 +545,8 @@ export class WhatsappTransport implements WebhookTransport {
       if (this.status.error.includes('not found')) await this.ensureDevice().catch(() => undefined);
       return;
     }
-    if (!this.status.upSince || now() - this.status.okAt > 2 * STATUS_EVERY + 30) this.status.upSince = now();
+    if (!this.status.upSince || now() - this.status.okAt > 2 * STATUS_EVERY_MS + 30 * SECOND_MS)
+      this.status.upSince = now();
     Object.assign(this.status, {
       okAt: now(),
       error: '',
@@ -554,23 +557,23 @@ export class WhatsappTransport implements WebhookTransport {
     if (this.status.loggedIn && owner) this.linked(owner);
   }
 
-  // The phone was linked and WhatsApp hasn't said otherwise, but the bridge, up for less than RECONNECT, isn't logged
+  // The phone was linked and WhatsApp hasn't said otherwise, but the bridge, up for less than RECONNECT_MS, isn't logged
   // in yet: it restores the session a few seconds after it starts. Not a lost link.
   reconnecting(): boolean {
     return (
       Boolean(this.meta.owner) &&
       !this.status.loggedIn &&
       !this.meta.hold.state &&
-      now() - (this.status.upSince || 0) < RECONNECT
+      now() - (this.status.upSince || 0) < RECONNECT_MS
     );
   }
 
   // Why nothing can be sent now ('' when it can): not linked, logged out, locked, or a temporary ban in force. While
-  // the bridge reconnects it waits for it (up to RECONNECT) first.
+  // the bridge reconnects it waits for it (up to RECONNECT_MS) first.
   private async blocked(): Promise<string> {
-    for (let i = 0; i < RECONNECT / 2; i++) {
+    for (let i = 0; i < RECONNECT_MS / (2 * SECOND_MS); i++) {
       if (!this.reconnecting()) break;
-      await this.sleep(2);
+      await this.sleep(2 * SECOND_MS);
       await this.refresh();
     }
     const hold = this.meta.hold;
@@ -602,7 +605,7 @@ export class WhatsappTransport implements WebhookTransport {
 
   // GOWA answers and, once linked, is connected to WhatsApp; never while WhatsApp keeps the number locked or paused.
   connected(): boolean {
-    if (now() - this.status.okAt > 2 * STATUS_EVERY + 30 || this.reconnecting()) return false;
+    if (now() - this.status.okAt > 2 * STATUS_EVERY_MS + 30 * SECOND_MS || this.reconnecting()) return false;
     const hold = this.meta.hold;
     if (hold.state === 'locked' || Number(hold.until ?? 0) > now()) return false;
     return this.status.connected || !this.status.loggedIn;
@@ -623,7 +626,7 @@ export class WhatsappTransport implements WebhookTransport {
     if (hold.state === 'locked') return 'WhatsApp locked or banned this number. Check the WhatsApp app on your phone.';
     if (Number(hold.until ?? 0) > now())
       return `WhatsApp paused this number until ${say(Number(hold.until), 'near')}: ${hold.reason ?? ''}`;
-    if (now() - this.status.okAt > 2 * STATUS_EVERY + 30)
+    if (now() - this.status.okAt > 2 * STATUS_EVERY_MS + 30 * SECOND_MS)
       return this.status.error || "its WhatsApp bridge isn't answering";
     const reconnecting = (this.status.loggedIn && !this.status.connected) || this.reconnecting();
     return reconnecting ? 'reconnecting to WhatsApp' : '';
@@ -681,14 +684,14 @@ export class WhatsappTransport implements WebhookTransport {
     this.flush();
   }
 
-  // The webhook GOWA posts to, and a read of the link every STATUS_EVERY seconds.
+  // The webhook GOWA posts to, and a read of the link every STATUS_EVERY_MS.
   async serve(): Promise<void> {
     this.load();
     this.stopped = false;
     if (this.ctx.connection?.webhook !== 'host') this.server = this.openWebhook();
     await background.guarded(this.log, 'whatsapp status', () => this.heartbeat());
     this.beat = every(
-      STATUS_EVERY * 1000,
+      STATUS_EVERY_MS,
       () => void background.guarded(this.log, 'whatsapp status', () => this.heartbeat()),
     );
   }
@@ -909,7 +912,7 @@ export class WhatsappTransport implements WebhookTransport {
 
   // Someone else's message is a call only in their 1:1 chat with the owner, from them, while they have access, and
   // starting with the trigger word or replying to one of its messages there; then it runs as their request (routing:
-  // hasAccess). Never in a group. at: when they called (a replay's; else now), the start of their CALL_WINDOW.
+  // hasAccess). Never in a group. at: when they called (a replay's; else now), the start of their CALL_WINDOW_MS.
   private guestCall(p: Json, at: number | null = null): (() => Promise<void>) | null {
     const chat = str(p['chat_id']);
     const wid = str(p['id']);
@@ -1009,7 +1012,7 @@ export class WhatsappTransport implements WebhookTransport {
     this.meta.names[chat] = str(latest['sender_display_name']);
   }
 
-  // Log a call (the owner's, or `user`'s: a person with access), open its chat for CALL_WINDOW (the owner's calls; a
+  // Log a call (the owner's, or `user`'s: a person with access), open its chat for CALL_WINDOW_MS (the owner's calls; a
   // guest's open it in guestCall), and make it the chat Message. at: when it was made (a replay's; else now).
   private record(
     chat: string,
@@ -1095,9 +1098,9 @@ export class WhatsappTransport implements WebhookTransport {
       this.meta.hold = { state: code === 403 || code === 406 ? 'locked' : 'logged_out', code, reason };
       this.status.loggedIn = false;
     } else if (kind === 'device.temporary_ban') {
-      const end = until(p['expires_at']) || at + Number(p['expires_in_seconds'] ?? 0);
+      const end = until(p['expires_at']) || at + Number(p['expires_in_seconds'] ?? 0) * SECOND_MS; // GOWA's field is in seconds
       this.meta.hold = { state: 'banned', code, reason, until: end };
-    } else this.meta.timelock = p['is_active'] ? { until: until(p['ends_at']) || at + 86400 } : {};
+    } else this.meta.timelock = p['is_active'] ? { until: until(p['ends_at']) || at + DAY_MS } : {};
     this.dirty.add('meta');
     this.flush(true);
     const title =
@@ -1117,11 +1120,11 @@ export class WhatsappTransport implements WebhookTransport {
   // Hand on the calls in this chat that GOWA's webhook didn't deliver (the companion was down, or GOWA gave up after 5
   // tries): GOWA's store has them. The owner's, and in the chat of a person with access theirs too, each through the
   // live checks. Only what came after the newest message it heard of anywhere (nothing before it ever heard one),
-  // within CALL_WINDOW, oldest first; those already handed on are skipped.
+  // within CALL_WINDOW_MS, oldest first; those already handed on are skipped.
   async replay(channel: string): Promise<void> {
     const heard = Number(this.meta.heard || 0);
     if (!heard) return;
-    const since = Math.max(heard, now() - CALL_WINDOW);
+    const since = Math.max(heard, now() - CALL_WINDOW_MS);
     const guests = this.guestChats().includes(channel);
     const query: Json = guests ? { limit: 50 } : { limit: 50, is_from_me: 'true' };
     let got: Results;
@@ -1149,10 +1152,10 @@ export class WhatsappTransport implements WebhookTransport {
     }
   }
 
-  // Replay the self chat, every chat called within CALL_WINDOW and the chats of the people with access.
+  // Replay the self chat, every chat called within CALL_WINDOW_MS and the chats of the people with access.
   async catchUp(): Promise<void> {
     const called = Object.entries(this.meta.calls)
-      .filter(([, at]) => now() - Number(at) < CALL_WINDOW)
+      .filter(([, at]) => now() - Number(at) < CALL_WINDOW_MS)
       .map(([c]) => c);
     const self = [...this.selfChats()].filter((c) => c !== this.meta.owner_lid);
     for (const channel of new Set([...self, ...called, ...this.guestChats()])) await this.replay(channel);
@@ -1236,7 +1239,7 @@ export class WhatsappTransport implements WebhookTransport {
   // A group's subject ('' for a person's chat, or when unknown); the list is re-read hourly in the background.
   channelName(channel: string): string {
     if (!String(channel).endsWith(GROUP_JID)) return '';
-    if (now() - this.groups.at > 3600) {
+    if (now() - this.groups.at > HOUR_MS) {
       this.groups.at = now();
       background.later(this.log, 'whatsapp groups', () => this.refreshGroups());
     }
@@ -1287,30 +1290,30 @@ export class WhatsappTransport implements WebhookTransport {
   // --- sending ----------------------------------------------------------------------------------------------------
 
   // '' when the companion may write in `chat`, else why not: the owner's self chat always, any other chat only within
-  // CALL_WINDOW of the owner calling it there, or a 1:1 chat within CALL_WINDOW of its person's call while they still
-  // have access, or within COMMAND_REPLY of the owner's /allow or /deny there. The one rule on where the owner's
-  // account writes.
+  // CALL_WINDOW_MS of the owner calling it there, or a 1:1 chat within CALL_WINDOW_MS of its person's call while they
+  // still have access, or within COMMAND_REPLY_MS of the owner's /allow or /deny there. The one rule on where the
+  // owner's account writes.
   maySend(chat: string): string {
     if (this.selfChats().has(chat)) return '';
-    if (now() - Number(this.meta.calls[chat] ?? 0) < CALL_WINDOW) return '';
+    if (now() - Number(this.meta.calls[chat] ?? 0) < CALL_WINDOW_MS) return '';
     const guest = this.meta.guests[chat];
     if (
       this.personChat(chat) &&
       guest &&
-      now() - Number(guest.at || 0) < CALL_WINDOW &&
+      now() - Number(guest.at || 0) < CALL_WINDOW_MS &&
       this.ctx.policy.hasAccess(guest.who)
     )
       return '';
-    if (this.personChat(chat) && now() - Number(this.meta.commands[chat] ?? 0) < COMMAND_REPLY) return ''; // its answer
+    if (this.personChat(chat) && now() - Number(this.meta.commands[chat] ?? 0) < COMMAND_REPLY_MS) return ''; // its answer
     return `not sent: on WhatsApp ${this.ctx.name} writes only in a chat you called it from`;
   }
 
-  // Wait so that one chat gets a message at most every PER_CHAT_GAP seconds, all chats PER_MINUTE a minute.
+  // Wait so that one chat gets a message at most every PER_CHAT_GAP_MS, all chats PER_MINUTE a minute.
   private async pace(chat: string): Promise<void> {
     const t = now();
-    const recent = this.minute.filter((m) => t - m < 60);
-    let wait = Math.max(0, (this.paced.get(chat) ?? 0) + PER_CHAT_GAP - t);
-    if (recent.length >= PER_MINUTE) wait = Math.max(wait, (recent[0] ?? t) + 60 - t);
+    const recent = this.minute.filter((m) => t - m < MINUTE_MS);
+    let wait = Math.max(0, (this.paced.get(chat) ?? 0) + PER_CHAT_GAP_MS - t);
+    if (recent.length >= PER_MINUTE) wait = Math.max(wait, (recent[0] ?? t) + MINUTE_MS - t);
     if (wait) await this.sleep(wait);
     this.paced.set(chat, now());
     this.minute = [...recent, now()];
@@ -1429,7 +1432,7 @@ export class WhatsappTransport implements WebhookTransport {
   }
 
   // A small line (thinking, progress): in the self chat as it is; for a call anywhere else, its one status message
-  // (statusMessage): a person's at once, the owner's only once its answer takes over STATUS_DELAY s (the ts handed back
+  // (statusMessage): a person's at once, the owner's only once its answer takes over STATUS_DELAY_MS (the ts handed back
   // stands for it meanwhile, `due`); elsewhere nothing, so the owner's account posts no status chatter.
   async noteOnly(channel: string, thread: string | null, line: string): Promise<string | null> {
     if (this.selfChats().has(channel)) return this.postBody(channel, thread, fmt.render('', line));
@@ -1442,7 +1445,7 @@ export class WhatsappTransport implements WebhookTransport {
       ts = this.mint();
       this.due.set(ts, { chat: channel, thread, state: STATUS_DUE.first('due') });
       while (this.due.size > LOG_CHATS) this.due.delete(this.due.keys().next().value ?? '');
-      this.schedule(STATUS_DELAY, (arg) => this.statusDue(arg), ts);
+      this.schedule(STATUS_DELAY_MS, (arg) => this.statusDue(arg), ts);
     }
     return ts;
   }
@@ -1453,7 +1456,7 @@ export class WhatsappTransport implements WebhookTransport {
   // for the owner, IN_T3 when the owner took their own call over in T3 (a person's says DONE: nothing of the owner's
   // side shows). The owner's own call shows it only when the answer is slow: a quick one gets 👀 and the answer alone.
 
-  // STATUS_DELAY after the owner's call: its status message, unless the answer came or the turn ended.
+  // STATUS_DELAY_MS after the owner's call: its status message, unless the answer came or the turn ended.
   async statusDue(ts: string): Promise<void> {
     const d = this.due.get(ts);
     if (d?.state !== 'due') return;
@@ -1471,7 +1474,7 @@ export class WhatsappTransport implements WebhookTransport {
   }
 
   private statusWord(since: number): string {
-    const n = Math.floor((now() - since) / 60);
+    const n = Math.floor((now() - since) / MINUTE_MS);
     return n < 1 ? 'Thinking…' : n < 3 ? 'Working on it…' : `Still working… (${n} min)`;
   }
 
@@ -1493,9 +1496,9 @@ export class WhatsappTransport implements WebhookTransport {
     return ts;
   }
 
-  // Edit a working status message to `word`: at most every STATUS_GAP s, unless atOnce.
+  // Edit a working status message to `word`: at most every STATUS_GAP_MS, unless atOnce.
   private async setStatus(chat: string, e: Entry, word: string, atOnce = false): Promise<void> {
-    if (e.call !== 'working' || e.word === word || (!atOnce && now() - Number(e.shown) < STATUS_GAP)) return;
+    if (e.call !== 'working' || e.word === word || (!atOnce && now() - Number(e.shown) < STATUS_GAP_MS)) return;
     await this.editStatus(chat, e, word);
   }
 
@@ -1508,7 +1511,7 @@ export class WhatsappTransport implements WebhookTransport {
   // The status message says `word` (in WhatsApp too while it still allows the edit); false when WhatsApp refused it.
   private async editStatus(chat: string, e: Entry, word: string): Promise<boolean> {
     const t = now();
-    if (t - Number(e.at) < STATUS_EDITABLE) {
+    if (t - Number(e.at) < STATUS_EDITABLE_MS) {
       const message = fmt.signature(writer(this.ctx)) + word;
       if ((await this.send('/message/{id}/update', chat, { phone: chat, message }, null, e.id)) === null) return false;
       e.text = message;
@@ -1539,7 +1542,7 @@ export class WhatsappTransport implements WebhookTransport {
   private async intoStatus(chat: string, thread: string | null, body: string): Promise<string | null> {
     const e = thread && !this.selfChats().has(chat) ? this.statusOf(chat, thread) : undefined;
     const message = fmt.signature(writer(this.ctx)) + body;
-    if (e?.call !== 'working' || message.length > fmt.LIMIT || now() - Number(e.at) >= STATUS_EDITABLE) return null;
+    if (e?.call !== 'working' || message.length > fmt.LIMIT || now() - Number(e.at) >= STATUS_EDITABLE_MS) return null;
     if ((await this.send('/message/{id}/update', chat, { phone: chat, message }, null, e.id)) === null) return null;
     Object.assign(e, { text: message.slice(0, LOG_TEXT), call: CALL_STATUS.to(e.call, 'answer') });
     this.dirty.add(chat);
@@ -1566,7 +1569,7 @@ export class WhatsappTransport implements WebhookTransport {
       return;
     }
     if (e.call !== 'working' || e.word === word) return;
-    if (now() - Number(e.at) < STATUS_EDITABLE) {
+    if (now() - Number(e.at) < STATUS_EDITABLE_MS) {
       await this.setStatus(channel, e, word, true);
       return;
     }
@@ -1756,9 +1759,9 @@ export class WhatsappTransport implements WebhookTransport {
     this.changed(channel, e.thread || ts);
   }
 
-  // The newest of its file messages in this chat after `since` (a ts or an epoch time: both are times here).
+  // The newest of its file messages in this chat after `since` (a ts, or a time in epoch ms: a ts is in seconds here).
   findUpload(channel: string, since: string | number): Promise<string | null> {
-    const after = Number(since || 0);
+    const after = typeof since === 'number' ? since / 1000 : Number(since || 0);
     const newer = (this.logs.get(String(channel)) ?? []).filter((e) => e.upload && Number(e.ts) > after);
     return Promise.resolve(newer.length ? newer.reduce((a, b) => (Number(b.ts) > Number(a.ts) ? b : a)).ts : null);
   }
@@ -1853,7 +1856,7 @@ export class WhatsappTransport implements WebhookTransport {
   // kept.
   private leadUp(channel: string, call: Entry): Promise<ThreadMessage[]> {
     const dm = this.selfChats().has(channel);
-    const [span, most] = dm ? [RECENT_DM, DM_LINES] : [RECENT, 12];
+    const [span, most] = dm ? [RECENT_DM_MS, DM_LINES] : [RECENT_MS, 12];
     // the message the call replies to comes once, marked, just before the call (withReplied)
     const skip = new Set(call.replied ? [call.replied.id] : []);
     return this.storedBefore(channel, call, call.at - span, most, skip);
@@ -1881,7 +1884,7 @@ export class WhatsappTransport implements WebhookTransport {
     // in the self chat each of the owner's messages is a call of its own, never the start of this one
     const called = this.seen.includes(mid) || (this.selfChats().has(channel) && Boolean(m['is_from_me']));
     return {
-      ts: until(m['timestamp']).toFixed(6),
+      ts: (until(m['timestamp']) / 1000).toFixed(6), // a ts is in seconds (see mint())
       user,
       name: mine ? this.ctx.name : str(m['sender_display_name']) || this.name(user),
       text: mine ? raw : this.ask(raw),
@@ -1985,7 +1988,7 @@ export class WhatsappTransport implements WebhookTransport {
   async renameThread(): Promise<void> {}
 
   sentAt(msg: ThreadMessage): number {
-    return Number(msg.ts); // minted from the time it came or went
+    return Math.round(Number(msg.ts) * 1000); // minted from the time it came or went, in seconds
   }
 
   // Messages -> ['[Oct 28 12:30] Name: text' lines, downloaded file paths], skipping its own but the one a call replies
@@ -2001,7 +2004,7 @@ export class WhatsappTransport implements WebhookTransport {
           ? `${m.name} (the message the new message replies to)`
           : m.name;
       const said = (m.quoted || m.me ? m.raw_text.replace(fmt.signature(m.name), '') : m.raw_text).trim();
-      const at = Number(m.ts) ? say(Number(m.ts), 'stamp') : 'earlier';
+      const at = Number(m.ts) ? say(this.sentAt(m), 'stamp') : 'earlier';
       lines.push(`[${at}] ${who}:${said ? ` ${said}` : ''}`);
       if (!folder) continue;
       const got: string[] = [];
@@ -2025,12 +2028,12 @@ export class WhatsappTransport implements WebhookTransport {
   // --- linking the owner's phone (the hub's ask) ------------------------------------------------------------------
 
   // The hub's "Link your phone": a QR code to scan, or with `phone` (international digits) a code to type on the
-  // phone, written for the hub (ChannelStore.whatsappLink) and renewed until the phone is linked or linkFor has
+  // phone, written for the hub (ChannelStore.whatsappLink) and renewed until the phone is linked or linkForMs has
   // passed; then the file goes. A newer ask takes over from this one.
   async linkDevice(phone = ''): Promise<void> {
     this.linking.gen += 1;
     const gen = this.linking.gen;
-    const end = now() + this.linkFor;
+    const end = now() + this.linkForMs;
     this.linking.until = end;
     try {
       await this.ensureDevice();
@@ -2044,13 +2047,13 @@ export class WhatsappTransport implements WebhookTransport {
         if (this.paired()) break;
         if (!phone && now() >= renew) {
           const got = await this.call('GET', '/app/login');
-          const ttl = Math.max(10, Number.parseInt(str(got['qr_duration']) || '30', 10) || 30);
+          const ttl = Math.max(10, Number.parseInt(str(got['qr_duration']) || '30', 10) || 30) * SECOND_MS; // GOWA's is seconds
           const png = await this.staticFile(new URL(str(got['qr_link']) || '/', 'http://x').pathname);
           const qr = `data:image/png;base64,${Buffer.from(png).toString('base64')}`;
-          renew = now() + 2 * ttl - 10; // WhatsApp's QR lasts twice GOWA's qr_duration
+          renew = now() + 2 * ttl - 10 * SECOND_MS; // WhatsApp's QR lasts twice GOWA's qr_duration
           this.comp.whatsappLink({ state: 'qr', qr, expires: renew });
         }
-        await this.sleep(this.linkPoll);
+        await this.sleep(this.linkPollMs);
       }
     } catch (error) {
       if (!(error instanceof WhatsAppError)) throw error;

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AGENT_FILES, config } from '#tests/backend/support/companion/env.ts';
 import * as fmt from '@agentlab/platform/chat/discord/format';
-import { DiscordTransport, MAX_UPLOAD, cmp, seconds, snowflake } from '@agentlab/platform/chat/discord/transport';
+import { DiscordTransport, MAX_UPLOAD, cmp, madeAt, snowflake } from '@agentlab/platform/chat/discord/transport';
 import type { Action, Button, Message } from '#backend/src/features/tasks/index.ts';
 import {
   BOT_ID,
@@ -111,9 +111,9 @@ test('ts values compare as numbers that grow with time, and the exact time is in
   expect(Number(ids[1])).toBeGreaterThan(Number(ids[0]));
   expect([...ids].sort(cmp)).toEqual(ids);
   expect(cmp('9', '10')).toBe(-1); // exact, not text order
-  expect(seconds(ids[0] ?? '')).toBe(api.at(ids[0] ?? '') / 1000);
-  expect(seconds(snowflake(1_800_000_000))).toBe(1_800_000_000);
-  expect(dc.sentAt({ ts: ids[2] ?? '' } as never)).toBe(api.at(ids[2] ?? '') / 1000);
+  expect(madeAt(ids[0] ?? '')).toBe(api.at(ids[0] ?? ''));
+  expect(madeAt(snowflake(1_800_000_000_000))).toBe(1_800_000_000_000);
+  expect(dc.sentAt({ ts: ids[2] ?? '' } as never)).toBe(api.at(ids[2] ?? ''));
 });
 
 test('Number() keeps the order of snowflakes a millisecond apart (the core compares ts that way)', () => {
@@ -697,14 +697,14 @@ test('upload skips files over the limit and throws when nothing was taken', asyn
 });
 
 test('updateCaption changes the words of a message with files; findUpload finds the newest upload', async () => {
-  const before = snowflake(1_700_000_000);
+  const before = snowflake(1_700_000_000_000);
   const ts = (await dc.upload(`discord:${GENERAL}`, null, [file('v.mp4', 'video')], 'old')) ?? '';
   await dc.updateCaption(`discord:${GENERAL}`, ts, 'new **caption**');
   expect(api.in(GENERAL)[0]).toMatchObject({ content: 'new **caption**' });
   expect(api.in(GENERAL)[0]?.['attachments']).toHaveLength(1);
   await dc.post(`discord:${GENERAL}`, null, 'later words');
   expect(await dc.findUpload(`discord:${GENERAL}`, before)).toBe(ts);
-  expect(await dc.findUpload(`discord:${GENERAL}`, 1_700_000_000)).toBe(ts); // an epoch time works too
+  expect(await dc.findUpload(`discord:${GENERAL}`, 1_700_000_000_000)).toBe(ts); // an epoch time (ms) works too
   expect(await dc.findUpload(`discord:${GENERAL}`, ts)).toBeNull();
 });
 

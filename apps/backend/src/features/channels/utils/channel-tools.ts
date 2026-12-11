@@ -19,7 +19,7 @@ import {
   say,
   secretsOf,
   shown,
-  WAIT_LIVE_MAX_S,
+  WAIT_LIVE_MAX_MS,
   type One,
 } from './setup.ts';
 
@@ -236,8 +236,8 @@ export class ChannelTools {
   }
 
   // Until the channel is live, or a state that waits on someone (the reason given), or the timeout.
-  async waitLive(channel: string, timeoutS = 90): Promise<Out> {
-    const deadline = this.now() + Math.min(Math.max(timeoutS, 5), WAIT_LIVE_MAX_S) * 1000;
+  async waitLive(channel: string, timeoutMs = 90_000): Promise<Out> {
+    const deadline = this.now() + Math.min(Math.max(timeoutMs, 5_000), WAIT_LIVE_MAX_MS);
     let last: One | string = '';
     while (this.now() < deadline) {
       last = await this.one(channel);

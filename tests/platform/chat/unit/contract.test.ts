@@ -72,7 +72,7 @@ function context(app: ChatApp, id: string): ChannelContext & { store: MemoryStor
       dryRun: () => false,
       feature: () => undefined,
       replaceChannel: () => [],
-      guestHold: () => 8,
+      guestHoldMs: () => 8000,
       triggers: () => [],
     },
   };

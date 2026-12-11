@@ -17,13 +17,14 @@
 import type { ChatApp } from '@agentlab/core/chat-apps';
 import type { Channel, Field, WhatsappLink } from '../companion/index.ts';
 import type { Logger } from '../log/index.ts';
+import { DAY_MS, MINUTE_MS } from '../utils/time.ts';
 import type { Secret } from './secret.ts';
 
 export type Json = Record<string, unknown>;
 
 // A new message's context: the messages this long before it in a channel, and in a DM (up to DM_LINES messages).
-export const RECENT = 15 * 60;
-export const RECENT_DM = 3 * 86400;
+export const RECENT_MS = 15 * MINUTE_MS;
+export const RECENT_DM_MS = 3 * DAY_MS;
 export const DM_LINES = 20;
 
 export type Style = 'primary' | 'danger' | null;
@@ -71,7 +72,7 @@ export interface ThreadMessage {
   deleted: boolean;
   notice: boolean;
   native: Json | null;
-  at?: number;
+  at?: number; // epoch ms
   quoted?: boolean; // its own message that the call replies to (WhatsApp)
   replied?: boolean; // someone's message (not its own) that the call replies to (WhatsApp)
 }
@@ -189,6 +190,8 @@ export interface Transport {
     find?: boolean,
   ): Promise<string | null>;
   updateCaption(channel: string, ts: string, md: string): Promise<void>;
+  // The newest message with files the bot sent after `since`: a message's ts (a string, the app's own id) or a time
+  // (a number, epoch ms).
   findUpload(channel: string, since: string | number): Promise<string | null>;
   fetchFile(file: Json, folder: string): Promise<[string, string]>;
   // A file the agent saw in a search or history result (its id or link) into <folder>, only when the owner is in the
@@ -198,7 +201,7 @@ export interface Transport {
   replies(channel: string, thread: string): Promise<ThreadMessage[] | null>;
   keep(channel: string, thread: string): void;
   renameThread(channel: string, thread: string, title: string): Promise<void>; // the task's chat has a new title
-  sentAt(msg: ThreadMessage): number;
+  sentAt(msg: ThreadMessage): number; // epoch ms; 0 when unknown
   threadMessages(channel: string, thread: string, triggerTs: string, since?: string | null): Promise<ThreadMessage[]>;
   transcript(msgs: readonly ThreadMessage[], folder?: string | null): Promise<[string[], string[]]>;
   ask(text: string | null | undefined): string;
@@ -228,7 +231,7 @@ export interface ChannelPolicy {
   dryRun(): boolean; // nothing goes to anyone but the owner
   feature(key: string): unknown; // a feature's value (FEATURES), checked, else its default
   replaceChannel(old: string, next: string): string[]; // settings naming `old` now name `next` (a group's new id)
-  guestHold(): number; // seconds a Telegram guest query is held for the answer itself
+  guestHoldMs(): number; // ms a Telegram guest query is held for the answer itself
   triggers(): string[]; // the words that call it on a shared channel, one per attachment ([] : its own alone)
 }
 

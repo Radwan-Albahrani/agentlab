@@ -53,7 +53,7 @@ export * as reads from './utils/reads.ts';
 export { type Companion } from './utils/companion.ts';
 export * as chat from './utils/chat.ts';
 export * as remotes from './utils/remotes.ts';
-export { ChannelAway, Connecting, CHANNEL_CONNECT_S } from './utils/away.ts';
+export { ChannelAway, Connecting, CHANNEL_CONNECT_MS } from './utils/away.ts';
 export { slack, slackOrNull, useSlack } from './utils/slack-ref.ts';
 
 // What the service is made of besides its runtime and database; `config` is the rendered channels file it applies.

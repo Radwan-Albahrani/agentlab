@@ -4,6 +4,7 @@
 // by the channels service, except `hooks`, which a companion serves.
 import { badTrigger, CHANNEL_STATES, MAX_TRIGGERS, TOO_MANY_TRIGGERS, TRIGGER } from './channel-rules.ts';
 import { accountProblem, CHAT_APPS, type ChatApp } from './chat-apps.ts';
+import { EpochMs } from './hub-parts.ts';
 import { ChannelIdText, CompanionName } from './ids.ts';
 import { z } from 'zod';
 import { call, Done } from './rpc.ts';
@@ -103,9 +104,9 @@ export const WhatsappLink = z.strictObject({
   state: z.enum(WHATSAPP_LINK_STATES),
   qr: z.string().optional(),
   code: z.string().optional(),
-  expires: z.number().optional(),
+  expires: EpochMs.optional(),
   error: z.string().optional(),
-  at: z.number().optional(),
+  at: EpochMs.optional(),
 });
 export type WhatsappLink = z.infer<typeof WhatsappLink>;
 
@@ -428,7 +429,8 @@ export const Query = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('isAdmin'), conversation: z.string(), user: z.string() }),
   z.strictObject({ op: z.literal('botIn'), conversation: z.string() }),
   z.strictObject({ op: z.literal('openDm'), user: z.string() }),
-  z.strictObject({ op: z.literal('findUpload'), conversation: z.string(), since: z.string() }),
+  // since: a message's ts (a string) or a time (a number, epoch ms)
+  z.strictObject({ op: z.literal('findUpload'), conversation: z.string(), since: z.union([z.string(), z.number()]) }),
   z.strictObject({ op: z.literal('lookup'), calls: z.array(LookupCall).max(200) }),
   z.strictObject({ op: z.literal('directory') }),
   z.strictObject({ op: z.literal('transcript'), msgs: z.array(Json), folder: z.string().nullable() }),
