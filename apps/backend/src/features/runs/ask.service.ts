@@ -214,7 +214,7 @@ export class RunsAskService extends Context.Service<
           if (kind === 'stop') {
             const asked = yield* requests.waitingStop(run.id);
             if (asked) {
-              views.update(asked.id, { state: 'refused', why: yes ? 'its owner OK’d it' : 'its owner kept it' });
+              views.move(asked.id, { type: 'refused', why: yes ? 'its owner OK’d it' : 'its owner kept it' });
             }
             if (yes) yield* card.stopRun(issue, by, 'stopped on its owner’s word', 'unassigned');
             return yes ? 'Stopping its T3 chat.' : 'It finishes this run.';

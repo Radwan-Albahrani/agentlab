@@ -9,7 +9,7 @@ import { runRequests, runView } from './view.schema.ts';
 import { toColumns, toRun, type RunRow } from './utils/rows.ts';
 
 export type RequestRow = typeof runRequests.$inferSelect;
-export type RequestPatch = Partial<Pick<RequestRow, 'state' | 'why' | 'sentMs' | 'payload'>>;
+export type RequestPatch = Pick<RequestRow, 'state' | 'why' | 'sentMs'>; // what the request machine moves
 
 export type BlockRow = typeof relations.$inferSelect;
 export interface BlockerFacts {

@@ -3,7 +3,8 @@
 import { Context, Effect, Layer } from 'effect';
 import { DocketBase } from '@/core/docket-base.ts';
 import type { DispatchData } from '@/core/utils/docket-jobs.ts';
-import { isOpen, settled } from './utils/requests.ts';
+import type { RequestEvent } from './request.machine.ts';
+import { settled, takes } from './utils/requests.ts';
 import type { RunRow } from './utils/rows.ts';
 import type { RequestRow } from './view.repository.ts';
 import { RunsViewService } from './view.service.ts';
@@ -40,32 +41,33 @@ export class RunsRequestsService extends Context.Service<
       sent: (d) =>
         Effect.sync(() => {
           const request = requestOf(d);
-          if (request?.state !== 'queued') return;
-          // a steer shows in no report: it is done as it is sent
-          views.update(request.id, { state: request.kind === 'steer' ? 'done' : 'sent', why: '', sentMs: now() });
+          const event: RequestEvent = { type: 'sent', atMs: now() };
+          if (request && takes(request, event)) views.move(request.id, event);
         }),
       missed: (d, why) =>
         Effect.sync(() => {
           const request = requestOf(d);
-          if (request?.state === 'queued') views.update(request.id, { why });
+          const event: RequestEvent = { type: 'missed', why };
+          if (request && takes(request, event)) views.move(request.id, event);
         }),
       refused: (d, why) =>
         Effect.sync(() => {
           const request = requestOf(d);
-          if (!request || !isOpen(request)) return undefined;
-          views.update(request.id, { state: 'refused', why });
-          return { ...request, state: 'refused', why };
+          const event: RequestEvent = { type: 'refused', why };
+          if (!request || !takes(request, event)) return undefined;
+          return views.move(request.id, event);
         }),
       retried: (d) =>
         Effect.sync(() => {
           const request = requestOf(d);
-          if (request?.state !== 'refused') return undefined;
-          views.update(request.id, { state: 'queued', why: '' });
+          const event: RequestEvent = { type: 'retried' };
+          if (!request || !takes(request, event)) return undefined;
+          views.move(request.id, event);
           return request;
         }),
       settle: (before, after) =>
         Effect.sync(() => {
-          for (const { id, patch } of settled(before, after, views.pending(after.id))) views.update(id, patch);
+          for (const { id, event } of settled(before, after, views.pending(after.id))) views.move(id, event);
         }),
     } satisfies RunsRequestsService['Service'];
   });
