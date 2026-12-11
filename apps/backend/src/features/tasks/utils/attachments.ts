@@ -8,7 +8,7 @@ import { plural } from '@agentlab/core/text-rules';
 import { pyStr as str } from '@agentlab/platform/utils/json';
 import { chat } from '@/features/channels/index.ts';
 import { gate, log } from './host.ts';
-import { ATTACHMENT } from '@/features/tasks/machine.ts';
+import { moveAttachment } from '@/features/tasks/machine.ts';
 import type { Attachment, Item, Json } from './shapes.ts';
 
 // Files someone sent (a message's files), downloaded into <folder>: ready to pass on, or held with why.
@@ -17,7 +17,7 @@ export async function fetched(files: readonly (Json | string)[], folder: string)
   for (const f of files) {
     const raw = typeof f === 'string' ? f : str(f['name'] ?? f['id'] ?? 'file');
     const [path, why] = typeof f === 'string' ? ['', 'only its name came'] : await chat.fetchFile(f, folder);
-    out.push({ name: basename(raw), path, state: ATTACHMENT.first(path ? 'ready' : 'held'), note: why });
+    out.push({ name: basename(raw), path, state: path ? 'ready' : 'held', note: why });
   }
   return out;
 }
@@ -26,7 +26,7 @@ export async function fetched(files: readonly (Json | string)[], folder: string)
 export function check(it: Item, box: string): string[] {
   it.attachments = (it.files ?? []).map((name) => {
     const [path, why] = gate.one(box, name);
-    return { name: basename(String(name)), path, state: ATTACHMENT.first(path ? 'ready' : 'held'), note: why };
+    return { name: basename(String(name)), path, state: path ? 'ready' : 'held', note: why };
   });
   return ready(it);
 }
@@ -38,15 +38,15 @@ function all(it: Item): Attachment[] {
 // Paths of the files still waiting to go with the message.
 export function ready(it: Item): string[] {
   return all(it)
-    .filter((a) => ATTACHMENT.is(a.state, 'ready'))
+    .filter((a) => a.state === 'ready')
     .map((a) => a.path);
 }
 
-// Every ready file of the message to `state`.
-export function settle(it: Item, state: 'sent' | 'failed' | 'withheld', note = ''): void {
+// Every ready file of the message sent, failed or withheld.
+export function settle(it: Item, end: 'send' | 'fail' | 'withhold', note = ''): void {
   for (const a of all(it)) {
-    if (ATTACHMENT.is(a.state, 'ready')) {
-      a.state = ATTACHMENT.to(a.state, state);
+    if (a.state === 'ready') {
+      a.state = moveAttachment(a.state, { type: end });
       a.note = note;
     }
   }
@@ -64,18 +64,18 @@ export async function upload(
     log.warn('upload failed:', error);
     settle(
       it,
-      'failed',
+      'fail',
       `${chat.APP()} didn't take it: ${String(error instanceof Error ? error.message : error).slice(0, 150)}`,
     );
     return;
   }
-  settle(it, 'sent');
+  settle(it, 'send');
 }
 
 // 'run.sh (file type not allowed), x.pdf (missing)': the files the gate kept back, for people.
 export function held(it: Item): string {
   return all(it)
-    .filter((a) => ATTACHMENT.is(a.state, 'held'))
+    .filter((a) => a.state === 'held')
     .map((a) => `${a.name} (${a.note})`)
     .join(', ');
 }

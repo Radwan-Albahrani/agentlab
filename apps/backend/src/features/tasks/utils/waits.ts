@@ -4,7 +4,7 @@ import { say } from '@agentlab/platform/chat/when';
 import { HOUR_MS, MINUTE_MS, SECOND_MS, stamp } from '@agentlab/platform/utils/time';
 import { chat } from '@/features/channels/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
-import { RETRY } from '@/features/tasks/machine.ts';
+import { moveRetry } from '@/features/tasks/machine.ts';
 import { now } from '@/core/utils/clock.ts';
 import { where } from './follow-up.ts';
 import { ended, finishTurn, nextInLine } from './finish.ts';
@@ -28,17 +28,17 @@ export const RETRY_GRACE_MS = 45 * SECOND_MS; // how long a sent "continue" gets
 // Send "continue" after a transient failure, up to 3 times; true while a retry is pending.
 export async function retryTransient(task: Task, s: t3.Snapshot, at: number): Promise<boolean> {
   const r = retryOf(task);
-  if (RETRY.is(r.state, 'sent')) {
+  if (r.state === 'sent') {
     if (at - r.at < RETRY_GRACE_MS) return true;
-    r.state = RETRY.to(r.state, 'idle');
+    r.state = moveRetry(r.state, { type: 'settle' });
   }
-  if (RETRY.is(r.state, 'waiting')) {
+  if (r.state === 'waiting') {
     if (at < r.at) return true;
     if (!(await t3.send(task.thread, 'continue')).ok) {
-      r.state = RETRY.to(r.state, 'idle');
+      r.state = moveRetry(r.state, { type: 'cancel' });
       return false;
     }
-    r.state = RETRY.to(r.state, 'sent');
+    r.state = moveRetry(r.state, { type: 'send' });
     r.at = at;
     log.info('retry sent', task.thread, r.count);
     COMP.event('retry', `Model busy, said "continue" (${r.count}/${RETRY_WAITS_MS.length})`, {
@@ -53,7 +53,7 @@ export async function retryTransient(task: Task, s: t3.Snapshot, at: number): Pr
   r.count += 1;
   const n = r.count;
   const wait = RETRY_WAITS_MS[n - 1] ?? 0;
-  r.state = RETRY.to(r.state, 'waiting');
+  r.state = moveRetry(r.state, { type: 'wait' });
   r.at = at + wait;
   const line = `:hourglass_flowing_sand: The model is busy, so I'll say "continue" in ${wait / SECOND_MS} s (${n}/${RETRY_WAITS_MS.length})`;
   if (task.line) await setLine(task, 'Retrying soon', line);

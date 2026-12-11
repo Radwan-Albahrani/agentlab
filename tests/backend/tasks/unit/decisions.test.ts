@@ -21,9 +21,9 @@ import { publish, routing } from '#backend/src/features/companions/index.ts';
 import { reviewing as reviews } from '#backend/src/features/reviews/index.ts';
 import type { DecisionRow } from '@agentlab/platform/companion';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
+import { applyState, IllegalStateError } from '@agentlab/platform/utils/machine';
 import {
   DECISION,
-  IllegalStateError,
   TasksService,
   decisions,
   key,
@@ -167,9 +167,9 @@ test('an answer that fails waits again saying why and can be retried', async () 
 });
 
 test('a decision moves only along its machine', () => {
-  expect(DECISION.to('waiting', 'deciding')).toBe('deciding');
-  expect(() => DECISION.to('waiting', 'approved')).toThrow(IllegalStateError); // never without the hub's answer taken
-  expect(() => DECISION.to('approved', 'declined')).toThrow(IllegalStateError);
+  expect(applyState(DECISION, 'waiting', { type: 'take' })).toBe('deciding');
+  expect(() => applyState(DECISION, 'waiting', { type: 'approve' })).toThrow(IllegalStateError); // never without the hub's answer taken
+  expect(() => applyState(DECISION, 'approved', { type: 'decline' })).toThrow(IllegalStateError);
 });
 
 // --- one table of every decision on the owner: the hub's row, the card's buttons, the task's waiting word -----------

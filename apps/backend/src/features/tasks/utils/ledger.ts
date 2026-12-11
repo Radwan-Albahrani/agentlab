@@ -14,13 +14,14 @@ import type { ItemKind, ItemState } from '@agentlab/core/companion-model';
 import { writeFileAtomic } from '@agentlab/platform/files';
 import { makeFolder } from '@/core/files.ts';
 import { config, log } from './host.ts';
-import { ITEM, IllegalStateError, STATES } from '@/features/tasks/machine.ts';
+import { IllegalStateError, known } from '@agentlab/platform/utils/machine';
+import { ITEM, itemEvent, moveItem, STATES } from '@/features/tasks/machine.ts';
 import * as attachments from './attachments.ts';
 import { later } from './later.ts';
 import type { Item, ItemData, Task } from './shapes.ts';
 import { save } from './state.ts';
 
-export { ITEM, MOVES, STATES } from '@/features/tasks/machine.ts';
+export { ITEM, STATES } from '@/features/tasks/machine.ts';
 
 export const OPEN: readonly ItemState[] = ['received', 'awaiting_owner', 'approved'];
 export const NEVER_WENT: readonly ItemState[] = [
@@ -73,10 +74,9 @@ export function items(task: Task): Item[] {
 
 // A new item in its kind's first state (or `state`, one of its kind's states).
 export function add(task: Task, kind: ItemKind, state?: ItemState | null, fields: ItemData = {}): Item {
-  const machine = ITEM[kind];
   let first: ItemState;
   try {
-    first = machine.first(state ?? STATES[kind][0] ?? 'received');
+    first = known(ITEM[kind], state ?? STATES[kind][0] ?? 'received') as ItemState;
   } catch (error) {
     throw new IllegalStateError(`${kind} cannot start as ${state ?? ''}: ${String(error)}`);
   }
@@ -99,17 +99,18 @@ export function add(task: Task, kind: ItemKind, state?: ItemState | null, fields
 // Move `it` to `state` along its kind's machine; anything else raises IllegalStateError.
 export function move(task: Task, it: Item, state: ItemState, note = '', fields: ItemData = {}): Item {
   const old = it.state;
+  let next: ItemState;
   try {
-    ITEM[it.kind].to(old, state);
+    next = moveItem(it.kind, old, itemEvent(state));
   } catch {
     throw new IllegalStateError(`${it.kind} ${it.id}: ${old} -> ${state}`);
   }
   if (state === 'sent' && attachments.ready(it).length) {
     throw new IllegalStateError(`${it.kind} ${it.id}: sent while its files are still waiting to go`);
   }
-  if (NEVER_WENT.includes(state)) attachments.settle(it, 'withheld', LABELS[state]);
+  if (NEVER_WENT.includes(state)) attachments.settle(it, 'withhold', LABELS[state]);
   const now = Date.now();
-  it.state = state;
+  it.state = next;
   it.updated = now;
   Object.assign(it, Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined)));
   if (note) it.note = note;

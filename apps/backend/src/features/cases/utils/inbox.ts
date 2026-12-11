@@ -9,7 +9,7 @@ import { notices } from '@/features/outbox/index.ts';
 import * as requests from './requests.ts';
 import { reviewing as reviews } from '@/features/reviews/index.ts';
 import {
-  ASK,
+  moveAsk,
   buttons,
   key,
   later,
@@ -55,7 +55,7 @@ export function route(msg: Message): boolean {
     return true;
   }
   const a = asks()[key(ch, thr)];
-  if (a?.user === user && ASK.is(a.status, 'pending')) {
+  if (a?.user === user && a.status === 'pending') {
     later('more to an ask', () => added(a, msg.raw_text));
     return true;
   }
@@ -78,7 +78,7 @@ export async function ask(msg: Message): Promise<void> {
     await chat.post(ch, ts, 'Not sent', { md: `:warning: I couldn't pass this on to ${owner}. Try again later.` });
     return;
   }
-  const a: Ask = { ch, ts, user, name: who, text, card, dm, status: ASK.first('pending') };
+  const a: Ask = { ch, ts, user, name: who, text, card, dm, status: 'pending' };
   asks()[key(ch, ts)] = a;
   await show(a);
   await chat.react(ch, ts, 'hourglass_flowing_sand');
@@ -99,7 +99,7 @@ async function show(a: Ask): Promise<void> {
   const head = `:inbox_tray: **${a.name ?? ''}** asked in ${chat.channelRef(ch)}\n${quote(a.text ?? '')}`;
   const k = key(ch, a.ts ?? '');
   const card = a.card ?? '';
-  if (ASK.is(a.status, 'pending')) {
+  if (a.status === 'pending') {
     const note = `${chat.replyHere(dmOf(a), 'Reply in this thread')} to message them.`;
     const items: Button[] = [
       ['inbox_approve', 'Approve', k, 'primary'],
@@ -108,7 +108,7 @@ async function show(a: Ask): Promise<void> {
     await chat.update(dmOf(a), card, `${a.name ?? ''} asked`, { md: head, note, buttons: items });
     return;
   }
-  const approved = ASK.is(a.status, 'approved');
+  const approved = a.status === 'approved';
   const note = approved ? ':white_check_mark: Approved: working on it in their thread' : ':no_entry_sign: Declined';
   const tail = approved
     ? ' · this thread is the copy of theirs; talk to me about it in 🔒 below, they see nothing of it'
@@ -130,8 +130,8 @@ async function added(a: Ask, text: string): Promise<void> {
 
 export async function decide(k: string, approve: boolean): Promise<void> {
   const a = asks()[k];
-  if (!a || !ASK.is(a.status, 'pending')) return;
-  a.status = ASK.to(a.status, approve ? 'approved' : 'declined'); // before any await: a second tap finds it decided
+  if (a?.status !== 'pending') return;
+  a.status = moveAsk(a.status, { type: approve ? 'approve' : 'decline' }); // before any await: a second tap finds it decided
   save();
   await show(a);
   const ch = a.ch ?? '';

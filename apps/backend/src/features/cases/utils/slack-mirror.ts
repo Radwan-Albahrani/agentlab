@@ -5,7 +5,7 @@
 import { plural } from '@agentlab/core/text-rules';
 import { config, log } from '@/core/companion-config.ts';
 import * as mirror from './mirror.ts';
-import { ATTACHMENT, type Attachment, type Json, type Task } from '@/features/tasks/index.ts';
+import { moveAttachment, type Attachment, type Json, type Task } from '@/features/tasks/index.ts';
 import { firstSentence } from '@agentlab/platform/chat/text';
 import { say } from '@agentlab/platform/chat/when';
 import { asRecord as rec, asRecords as arr, asString as str } from '@agentlab/platform/utils/json';
@@ -257,7 +257,7 @@ export function summary(text: string, msg: Json): string {
 
 // A line naming the files that didn't come through, and why.
 function filesLine(files: Attachment[]): Json[] {
-  const missed = files.filter((a) => !ATTACHMENT.is(a.state, 'sent', 'ready'));
+  const missed = files.filter((a) => a.state !== 'sent' && a.state !== 'ready');
   if (!missed.length) return [];
   const said = missed.map((a) => `${a.name} ${a.state}${a.note ? ` (${a.note})` : ''}`).join(' · ');
   return [{ type: 'context', elements: [{ type: 'mrkdwn', text: `:paperclip: _${esc(said)}_` }] }];
@@ -285,7 +285,7 @@ export async function post(
   files: Attachment[],
 ): Promise<string> {
   const s = slack();
-  const ready = files.filter((a) => ATTACHMENT.is(a.state, 'ready'));
+  const ready = files.filter((a) => a.state === 'ready');
   const uploads = ready.map((a) => ({ file: a.path, filename: a.name }));
   for (const asBlocks of ready.length ? [true, false] : []) {
     let r: Json;
@@ -306,13 +306,13 @@ export async function post(
       log.warn('mirror upload failed:', slackErrorText(error));
       if (!asBlocks) {
         for (const a of ready) {
-          a.state = ATTACHMENT.to(a.state, 'failed');
+          a.state = moveAttachment(a.state, { type: 'fail' });
           a.note = `Slack didn't take it: ${slackErrorText(error).slice(0, 120)}`;
         }
       }
       continue;
     }
-    for (const a of ready) a.state = ATTACHMENT.to(a.state, 'sent');
+    for (const a of ready) a.state = moveAttachment(a.state, { type: 'send' });
     return s.landed(here[0], r);
   }
   let last: unknown = null;

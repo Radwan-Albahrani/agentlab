@@ -11,7 +11,6 @@ import { chat } from '@/features/channels/index.ts';
 import { COMP, config, log } from '@/core/companion-config.ts';
 import * as mirror from './mirror.ts';
 import {
-  ATTACHMENT,
   attachments,
   keyOf,
   ledger,
@@ -334,7 +333,7 @@ ledger.onChange(async (task, it) => {
     await tellOwner(task, `:warning: ${what}${to} was ${ledger.LABELS[st]}: ${why}`);
     return;
   }
-  const behind = (it.attachments ?? []).filter((a) => !ATTACHMENT.is(a.state, 'sent'));
+  const behind = (it.attachments ?? []).filter((a) => a.state !== 'sent');
   if (kind === 'message' && st === 'sent' && behind.length && task.case) {
     const said = behind.map((a) => (a.note ? `${a.name} (${a.state}: ${a.note})` : a.name)).join(', ');
     await note(task, `:warning: ${config.NAME}'s message to ${it.label || who(task)} went without ${said}`);

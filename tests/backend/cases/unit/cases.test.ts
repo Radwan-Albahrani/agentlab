@@ -21,8 +21,10 @@ import { join } from 'node:path';
 import { useSlack } from '#backend/src/features/channels/index.ts';
 import { routing } from '#backend/src/features/companions/index.ts';
 import type { ItemKind, ItemState } from '@agentlab/core/companion-model';
+import { canState } from '@agentlab/platform/utils/machine';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import {
+  itemEvent,
   ledger,
   machine,
   newTask,
@@ -437,7 +439,16 @@ test('moves the state machine does not allow are bugs, not states', async () => 
   }).toThrow(machine.IllegalStateError); // has one
 });
 
-// how many moves each item kind allows (its STATES restricted to MOVES): pins the table itself
+// whether the kind's machine takes a move from `old` to `next`
+function takes(kind: ItemKind, old: ItemState, next: ItemState): boolean {
+  try {
+    return canState(ledger.ITEM[kind], old, itemEvent(next));
+  } catch {
+    return false; // nothing moves an item to received or silent
+  }
+}
+
+// how many moves each item kind allows: pins the table itself (every table is walked in machine.model.test.ts)
 const ALLOWED_MOVES: Record<ItemKind, number> = {
   in: 0,
   final: 0,
@@ -458,7 +469,7 @@ test.each(Object.keys(ledger.STATES) as ItemKind[])(
     for (const old of states) {
       for (const next of Object.keys(ledger.LABELS) as ItemState[]) {
         const it = ledger.add(t, kind, old, { text: 'x' });
-        if (states.includes(next) && (ledger.MOVES[old] ?? []).includes(next)) {
+        if (takes(kind, old, next)) {
           ledger.move(t, it, next);
           expect(it.state).toBe(next);
           allowed++;

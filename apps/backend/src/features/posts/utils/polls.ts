@@ -5,7 +5,7 @@ import type { PollRow } from '@agentlab/platform/companion';
 import { chat } from '@/features/channels/index.ts';
 import { COMP, log } from '@/core/companion-config.ts';
 import {
-  POLL,
+  movePoll,
   buttons,
   isoMinutes,
   save,
@@ -76,7 +76,7 @@ export function voter(poll: Poll, u: string): string {
 }
 
 function isOpen(poll: Poll): boolean {
-  return POLL.is(poll.state, 'open');
+  return poll.state === 'open';
 }
 
 // The poll message: [intro, a row per option, the note, the vote buttons while open].
@@ -143,7 +143,7 @@ export async function start(post: Post, taskKey: string): Promise<Poll> {
     text: post.text ?? '',
     ...spec,
     votes: {},
-    state: POLL.first('open'),
+    state: 'open',
     task: taskKey,
     ts: '',
   };
@@ -329,7 +329,7 @@ export function result(poll: Poll): string {
 // Remove the buttons and announce the result.
 export async function close(poll: Poll, by = ''): Promise<void> {
   if (!isOpen(poll)) return;
-  poll.state = POLL.to(poll.state, 'closed');
+  poll.state = movePoll(poll.state, { type: 'close' });
   poll.closed = Date.now();
   save();
   await show(poll);
