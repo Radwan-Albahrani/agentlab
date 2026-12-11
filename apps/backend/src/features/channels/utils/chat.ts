@@ -6,7 +6,7 @@
 // "discord:<snowflake>", WhatsApp's @, Telegram's numbers, Slack's letters and digits from @agentlab/core's chat-apps, name the
 // app, and its channel keyed by the app takes it), so an answer goes back only where its message came in. A call about
 // none takes `key`, else the home channel.
-import { appOfFile, appOfId, CHAT_APPS, isChatApp, type ChatApp } from '@agentlab/core/chat-apps';
+import { adapter, appOfFile, appOfId, CHAT_APPS, isChatApp, type ChatApp } from '@agentlab/core/chat-apps';
 import type { Channel, Field } from '@agentlab/platform/companion';
 import type { Button, Json, ThreadMessage } from '@/features/tasks/index.ts';
 import type {
@@ -175,6 +175,23 @@ export function slackTransport(where?: string | null): Transport | undefined {
   return key ? transports.get(key) : undefined;
 }
 
+// The apps the companion can write in now, each once (a paused channel is not one), in the order they were plugged in.
+export function apps(): ChatApp[] {
+  const found = [...transports].filter(([key]) => !PAUSED.has(key)).map(([key]) => companion().appOfKey(key));
+  return [...new Set(found)].filter(isChatApp);
+}
+
+// 'WhatsApp' for 'whatsapp': how people name an app.
+export function appLabel(app: string): string {
+  return isChatApp(app) ? adapter(app).name : app;
+}
+
+// The chat app an agent's "on" names ('WhatsApp', 'whatsapp', ' Slack '), or null for any other word.
+export function appNamed(word: string): ChatApp | null {
+  const low = word.trim().toLowerCase();
+  return CHAT_APPS.find((app) => app === low || adapter(app).name.toLowerCase() === low) ?? null;
+}
+
 // --- connection ---------------------------------------------------------------------------------------------------
 
 export async function connect(): Promise<string> {
@@ -325,6 +342,27 @@ export function findUser(text: string, where?: string | null, prefer: readonly s
 
 export async function userByEmail(email: string, where?: string | null): Promise<[string | null, string]> {
   return on(where).userByEmail(email);
+}
+
+// The transport of an app's first channel.
+function onApp(app: ChatApp): Transport {
+  const key = firstOf(app);
+  if (!key) throw new Error(`${app} is not connected to this companion (it has ${KEYS.join(', ')})`);
+  return on(null, key);
+}
+
+// The same in another app's people: its first channel's transport answers.
+export function findUserIn(app: ChatApp, text: string, prefer: readonly string[] = []): [string | null, string] {
+  return onApp(app).findUser(text, prefer);
+}
+
+export async function userByEmailIn(app: ChatApp, email: string): Promise<[string | null, string]> {
+  return onApp(app).userByEmail(email);
+}
+
+// Does writing to this person (an id) go out as the owner's own account? (WhatsApp)
+export function writesAsOwner(uid: string): boolean {
+  return attached(uid) && on(uid).OWN_ACCOUNT;
 }
 
 export function colleagues(): Person[] {

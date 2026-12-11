@@ -1,6 +1,6 @@
 // WhatsApp's raw connection: GOWA (go-whatsapp-web-multidevice, a linked device of the owner's number) over its REST
 // API as one device, its statics, and the signature of its webhook. Only the routes in ENDPOINTS are ever called (no
-// polls, scheduled sends, groups, receipts or presence). No handling: who may call it, where it may write and what it
+// polls, scheduled sends, group changes, receipts or presence; contacts and groups are only read). No handling: who may call it, where it may write and what it
 // answers is the transport's (the companion's).
 import { createHmac } from 'node:crypto';
 import { basename } from 'node:path';
@@ -23,6 +23,7 @@ export const ENDPOINTS: ReadonlySet<string> = new Set([
   'GET /devices',
   'POST /devices',
   'GET /user/my/groups',
+  'GET /user/my/contacts',
   'GET /chat/{chat}/messages',
   'GET /message/{id}/download',
   'POST /send/message',

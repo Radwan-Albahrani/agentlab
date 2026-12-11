@@ -1,7 +1,8 @@
 // The safety floor: what no companion, hook or setting can loosen, checked on every send after the hooks had their say.
 // - a paused, failed or removed channel sends nothing;
-// - WhatsApp writes only in the owner's self chat or a chat someone wrote to it in during the last CONTACT_WINDOW
-//   (the adapter's own maySend still holds on top of this);
+// - WhatsApp writes only in the owner's self chat, a chat someone wrote to it in during the last CONTACT_WINDOW, or a
+//   chat the companion opened (openDm) for a message the owner asked for in the last OPENED_MS (the adapter's own maySend
+//   still holds on top of this; opening a chat counts as a new conversation below);
 // - every app: at most PER_MINUTE new messages a minute per channel, and at most NEW_PER_HOUR conversations an hour
 //   that haven't written to the channel in CONTACT_WINDOW (never bulk messaging). Edits and reactions on what is there
 //   don't count towards those (a turn's thinking line is edited every few seconds); what writes nothing at all (keep,
@@ -10,6 +11,7 @@ import type { ChatApp } from '@agentlab/core/chat-apps';
 import { isHeld, type ChannelState, type Send } from '@agentlab/core/channels';
 
 export const CONTACT_WINDOW_MS = 24 * 3_600_000;
+export const OPENED_MS = 5 * 60_000;
 export const PER_MINUTE = 30;
 export const NEW_PER_HOUR = 5;
 
@@ -24,6 +26,7 @@ export interface FloorInput {
   own: readonly string[]; // the owner's own conversations on the app: their self chat, their DMs with the bot
   send: Send;
   contacted: (conversation: string, sinceMs: number) => boolean;
+  opened?: (conversation: string, sinceMs: number) => boolean; // openDm opened it for the owner's message
 }
 
 export class Floor {
@@ -40,7 +43,8 @@ export class Floor {
     const writes = WRITES.has(send.op) && !(send.op === 'slackApi' && send.method === 'chat.update');
     const own = input.own.includes(send.conversation);
     const heard = input.contacted(send.conversation, at - CONTACT_WINDOW_MS);
-    if (input.app === 'whatsapp' && !own && !heard) {
+    const opened = input.opened?.(send.conversation, at - OPENED_MS) ?? false;
+    if (input.app === 'whatsapp' && !own && !heard && !opened) {
       return 'not sent: on WhatsApp a companion writes only in a chat that wrote to it';
     }
     this.sent = this.sent.filter((t) => at - t < 60_000);

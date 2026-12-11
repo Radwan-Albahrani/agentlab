@@ -1,6 +1,6 @@
 // Picking one person of the people a name matches, and saying who they are when it can't.
 import { expect, test } from 'bun:test';
-import { describeHit, pickUser, type UserHit } from '#packages/platform/src/chat/people.ts';
+import { describeHit, isAmbiguous, pickUser, type UserHit } from '#packages/platform/src/chat/people.ts';
 
 const hit = (id: string, over: Partial<UserHit> = {}): UserHit => ({
   id,
@@ -44,6 +44,12 @@ test('a refusal lists each match with its id, @handle and title, and at most fiv
   )[1];
   expect(many).toContain('and 3 more');
   expect(many).not.toContain('U5');
+});
+
+test('a refusal for several matches is told apart from one for nobody', () => {
+  expect(isAmbiguous(pickUser('Omar', [hit('U1'), hit('U2')])[1])).toBe(true);
+  expect(isAmbiguous('Nobody in Slack is called "Omar".')).toBe(false);
+  expect(isAmbiguous('Nobody in your WhatsApp contacts is called "x matches 2 people: y".')).toBe(false);
 });
 
 test('a handle that is the name itself is not repeated, and no email is ever shown', () => {

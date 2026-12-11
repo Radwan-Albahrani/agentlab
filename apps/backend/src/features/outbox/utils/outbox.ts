@@ -110,6 +110,24 @@ export function resolve(task: Task, to: unknown): [string, string, string] {
   return ['people', t, ''];
 }
 
+// [app, ''] for a message's "on" (the chat app its people are on: one the companion is connected to), ['', ''] when it
+// names none, or ['', how to fix it].
+function appOn(raw: unknown): [string, string] {
+  if (raw === undefined || raw === null || str(raw).trim() === '') return ['', ''];
+  const app = chat.appNamed(str(raw));
+  const connected = chat.apps();
+  if (app && connected.includes(app)) return [app, ''];
+  const have = connected.map((a) => chat.appLabel(a)).join(', ');
+  return ['', `"on" "${str(raw).slice(0, 40)}" is not a chat app ${config.NAME} is connected to (it has ${have})`];
+}
+
+// "on" goes with people only: a thread, the owner and a channel have no other app to be on.
+function onOnly(raw: unknown): string {
+  return raw === undefined || raw === null || str(raw).trim() === ''
+    ? ''
+    : '"on" goes with a person\'s name, id, @mention or email as "to"; "thread", "owner" and a channel are where they are';
+}
+
 // One item from the agent: checked and recorded; a recorded one goes on as a deliver job.
 export async function take(task: Task, box: string, raw: unknown): Promise<void> {
   if (!isRecord(raw)) {
@@ -153,10 +171,14 @@ function record(task: Task, box: string, kind: string, raw: Record<string, unkno
     .filter((f) => f.trim())
     .map((f) => basename(f));
   if (kind === 'message') {
-    const [target, label, problem] = resolve(task, raw['to']);
+    const [target, label, toProblem] = resolve(task, raw['to']);
+    const [app, onProblem] = target === 'people' ? appOn(raw['on']) : ['', onOnly(raw['on'])];
+    const problem = toProblem || onProblem;
     const fields: ItemData = { to: target, label, text, files };
     if (isRecord(raw['poll'])) fields.poll = raw['poll'];
     if (raw['to'] !== undefined && raw['to'] !== null) fields.raw_to = raw['to'] as ItemData['raw_to'];
+    // the post is built when the message is checked (posts.offer); until then it holds the app the agent named
+    if (app) fields.post = { app };
     const it = ledger.add(task, 'message', null, fields);
     attachments.check(it, box); // each file ready or held, from here on
     if (problem || (!text && !files.length && !raw['poll'])) {

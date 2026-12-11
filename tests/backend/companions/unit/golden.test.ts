@@ -40,6 +40,10 @@ export const EXPECTED: [RegExp, string][] = [
   [/\.companion\.[a-z]+\.settings: /, "a companion's Reviews switch, which the Python hub didn't have"],
   [/\.nav\.channels: true != "<missing>"/, "the Channels page, which the Python hub didn't have"],
   [
+    /\.(companion\.[a-z]+\.tasks|cases\.[a-z]+\.(all|open|you)\.cases)\[\d+\]\.app: "\w+" != "<missing>"/,
+    "the chat app a task started on, which the Python hub didn't send (messages to people on other apps show it)",
+  ],
+  [
     /\.overview\.needs\[\d+\]\.(key|badge|actor|ref|dismiss|notice): .* != "<missing>"/,
     "a Needs-you row's who, what and where, as Linear's inbox shows them, which the Python hub didn't send",
   ],

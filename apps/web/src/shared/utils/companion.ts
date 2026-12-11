@@ -139,7 +139,7 @@ export function ledgerLines(t: Task, who: string, me: string, app: ChatAppId) {
       who: line.from,
       kind: line.from === me ? 'companion' : line.from === 'You' ? 'owner' : 'person',
       avatar: '',
-      app,
+      app: it.app ?? app,
       where: '',
       text: it.text ?? '',
       files: it.files ?? it.attachments?.map((a) => a.name) ?? [],

@@ -270,6 +270,7 @@ function Item({ it, t, who, look }: { it: CaseItem; t: Task; who: string; look: 
           <>
             <ThreadName>{line.from}</ThreadName>
             <ThreadDim>→ {line.to}</ThreadDim>
+            {line.audience !== 't3' && <ThreadTag>{chatApp(it.app ?? t.app ?? t.conversation[0]?.app).name}</ThreadTag>}
             {(it.state === 'sent' || it.state === 'received') && (
               <ThreadSeen who={SEEN[line.audience]}>{audienceLabel(line.audience, who, line.to)}</ThreadSeen>
             )}
@@ -362,6 +363,7 @@ function Message({ l, run, look }: { l: ConversationLine; run: boolean; look: Lo
           <>
             <ThreadName>{l.who}</ThreadName>
             {bot && <ThreadTag>APP</ThreadTag>}
+            <ThreadTag>{chatApp(l.app).name}</ThreadTag>
             <ThreadSeen who="thread">{audienceLabel('thread', look.me)}</ThreadSeen>
             {l.state === 'edited' && <ThreadDim>edited</ThreadDim>}
           </>
@@ -387,7 +389,7 @@ type Entry =
 /** The whole case in time order: their thread, what only you saw and what went to T3, and the events between them. */
 function Timeline({ t, who, look, label }: { t: Task; who: string; look: Look; label: string }) {
   const [all, setAll] = useState(false);
-  const ledger = ledgerLines(t, who, look.me, chatApp(t.conversation[0]?.app).id);
+  const ledger = ledgerLines(t, who, look.me, chatApp(t.app ?? t.conversation[0]?.app).id);
   const lines = theirs(t).length ? theirs(t) : ledger.thread;
   const talk = privateTalk(t).length ? privateTalk(t) : ledger.you;
   const entries: Entry[] = [

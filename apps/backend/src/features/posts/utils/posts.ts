@@ -1,5 +1,6 @@
 // Ledger messages for a channel or people (with a poll, maybe) and edits of messages sent before: previewed for the
 // owner unless they go to the task's own channel or review is off. Each preview card belongs to one ledger item.
+import type { ChatApp } from '@agentlab/core/chat-apps';
 import { isRecord } from '@agentlab/core/json';
 import { emailOf } from '@agentlab/core/person-rules';
 import { cases } from '@/features/cases/index.ts';
@@ -13,12 +14,15 @@ import {
   keyOf,
   ledger,
   machine,
+  state,
   type Item,
   type Json,
+  type Message,
   type PollSpec,
   type Post,
   type Task,
 } from '@/features/tasks/index.ts';
+import { isAmbiguous } from '@agentlab/platform/chat/people';
 import { firstSentence, quote } from '@agentlab/platform/chat/text';
 import { pyStr as str } from '@agentlab/platform/utils/json';
 import { DAY_MS } from '@agentlab/platform/utils/time';
@@ -35,17 +39,31 @@ function isJson(v: unknown): v is Json {
   return isRecord(v);
 }
 
-// How a name is looked up: in which chat app, which people the task is about (picked among several of one name), and
-// what Slack said of the emails (looked up before, since a lookup is a call).
+// How a name is looked up: in the task's own chat app (`where` is its channel) or the app the agent named (`on`), else
+// in the other connected apps when the task's has no one of that name; which people the task is about (picked among
+// several of one name), and what each app said of the emails ("<app>:<email>": looked up before, since a lookup is a
+// call; an app of null is the task's own).
 interface Finder {
   where: string | null;
+  own: ChatApp;
+  on: ChatApp | null;
+  elsewhere: readonly ChatApp[];
   prefer: readonly string[];
   emails: ReadonlyMap<string, [string | null, string]>;
 }
 
-const NO_FINDER: Finder = { where: null, prefer: [], emails: new Map() };
+const NO_FINDER: Finder = { where: null, own: 'slack', on: null, elsewhere: [], prefer: [], emails: new Map() };
+
+// One app's answer about a name: its id or why not. app null is the task's own.
+type Asked = readonly [app: ChatApp | null, id: string | null, why: string];
 const MENTION = /<@!?(?:discord:)?([A-Za-z0-9]{6,})>|tg:\/\/user\?id=(\d+)/g;
-const AN_ID = /^<?@?(?:[UW][A-Z0-9]{6,}|\d{4,})>?$|^discord:\d+$|tg:\/\/user\?id=/;
+const WA_JID = /^\d+@(?:s\.whatsapp\.net|lid)$/;
+const AN_ID = /^<?@?(?:[UW][A-Z0-9]{6,}|\d{4,})>?$|^discord:\d+$|tg:\/\/user\?id=|^\d+@(?:s\.whatsapp\.net|lid)$/;
+
+// The email a name is, '' for anything else (a WhatsApp JID looks like one and is an id).
+function emailAddress(name: string): string {
+  return WA_JID.test(name.trim()) ? '' : emailOf(name);
+}
 
 // The people a task is about: who it is for, who wrote in its thread (and where an errand came from) and who was
 // mentioned there; never the owner or the companion.
@@ -67,14 +85,72 @@ async function aboutPeople(task: Task): Promise<string[]> {
   return [...ids];
 }
 
-async function finderFor(task: Task, names: readonly string[]): Promise<Finder> {
+// The apps a name is asked in, in order: the one the agent named, else the task's own and then the other connected ones.
+function askedIn(find: Finder): (ChatApp | null)[] {
+  return find.on ? [find.on] : [null, ...find.elsewhere];
+}
+
+async function finderFor(task: Task, names: readonly string[], named: string): Promise<Finder> {
+  const own = chat.appOf(task.channel);
+  const asked = chat.appNamed(named);
+  const on = asked && asked !== own ? asked : null;
+  const find: Finder = {
+    where: task.channel,
+    own,
+    on,
+    elsewhere: on ? [] : chat.apps().filter((a) => a !== own),
+    prefer: [],
+    emails: new Map(),
+  };
   const emails = new Map<string, [string | null, string]>();
   for (const n of names) {
-    const email = emailOf(n);
-    if (email && !emails.has(email)) emails.set(email, await chat.userByEmail(email, task.channel));
+    const email = emailAddress(n);
+    if (!email) continue;
+    for (const app of askedIn(find)) {
+      const key = `${app ?? ''}:${email}`;
+      if (emails.has(key)) continue;
+      const got = app ? await chat.userByEmailIn(app, email) : await chat.userByEmail(email, task.channel);
+      emails.set(key, got);
+      if (got[0] !== null) break;
+    }
   }
-  const named = names.some((n) => !emailOf(n) && !AN_ID.test(n.trim()));
-  return { where: task.channel, prefer: named ? await aboutPeople(task) : [], emails };
+  const unnamed = names.some((n) => !emailAddress(n) && !AN_ID.test(n.trim()));
+  return { ...find, prefer: unnamed ? await aboutPeople(task) : [], emails };
+}
+
+// What each app in `apps` says of `name`.
+function askAbout(name: string, find: Finder): Asked[] {
+  const email = emailAddress(name);
+  return askedIn(find).map((app): Asked => {
+    const [id, why] = email
+      ? (find.emails.get(`${app ?? ''}:${email}`) ?? [null, 'an email address has to be looked up first'])
+      : app
+        ? chat.findUserIn(app, name, find.prefer)
+        : chat.findUser(name, find.where, find.prefer);
+    return [app, id, why || (email ? 'no one has that email' : `no one is called ${name}`)];
+  });
+}
+
+// [the person, ''] or [null, why]: the app the agent named answers alone; else the task's own, and only when it has no
+// one of that name exactly one match in the other apps is the one meant. Several matches name each with its app and id.
+function pick(name: string, find: Finder): [{ app: ChatApp | null; id: string } | null, string] {
+  const [first, ...rest] = askAbout(name, find);
+  if (!first) return [null, `no one is called ${name}`];
+  if (first[1] !== null) return [{ app: first[0], id: first[1] }, ''];
+  if (isAmbiguous(first[2]) || !rest.length) return [null, first[2]];
+  const label = (app: ChatApp | null): string => chat.appLabel(app ?? find.own);
+  const here = rest.filter((a) => a[1] !== null || isAmbiguous(a[2]));
+  const only = here.length === 1 ? here[0] : undefined;
+  if (only && only[1] !== null) return [{ app: only[0], id: only[1] }, ''];
+  if (!here.length) return [null, `${first[2]} (also asked in ${rest.map((a) => label(a[0])).join(', ')}: no one)`];
+  if (only) return [null, `${only[2]} (on ${label(only[0])}: write "on" and the id as "to" for the one you mean)`];
+  const lines = here.map((a) =>
+    a[1] !== null ? `${label(a[0])}: ${chat.name(a[1])} (${a[1]})` : `${label(a[0])}: ${a[2]}`,
+  );
+  return [
+    null,
+    `"${name}" is on more than one app: ${lines.join('; ')}. Write "on" (the app) and the id as "to" for the one you mean.`,
+  ];
 }
 
 // files: it carries files, so it may have no text.
@@ -88,23 +164,31 @@ function direct(
   if (poll) return [null, 'a poll goes to a channel, not to DMs'];
   if (names.length > MAX_PEOPLE) return [null, `that is more than ${MAX_PEOPLE} people; post it in a channel instead`];
   const ids: string[] = [];
+  const apps = new Set<ChatApp>();
   for (const n of names) {
-    const email = emailOf(n);
-    const [uid, problem] = email
-      ? (find.emails.get(email) ?? [null, 'an email address has to be looked up first'])
-      : chat.findUser(n, find.where, find.prefer);
-    if (problem || uid === null) return [null, problem || (email ? 'no one has that email' : `no one is called ${n}`)];
-    if (!ids.includes(uid)) ids.push(uid);
+    const [found, problem] = pick(n, find);
+    if (problem || !found) return [null, problem || `no one is called ${n}`];
+    apps.add(found.app ?? find.own);
+    if (!ids.includes(found.id)) ids.push(found.id);
+  }
+  if (apps.size > 1) {
+    const where = [...apps].map((a) => chat.appLabel(a)).join(' and ');
+    return [null, `those people are on ${where}: a message goes to one app, so send one to each`];
   }
   const said = text.trim().slice(0, 3000);
   if (!said && !files) return [null, 'there is nothing to send'];
-  return [{ to: ids, text: said }, ''];
+  const app = [...apps][0];
+  return [{ to: ids, ...(app && app !== find.own ? { app } : {}), text: said }, ''];
 }
 
-// '#general', or 'Ali by DM' (mentions and a channel link in Markdown).
+// '#general', 'Ali by DM' or, on another app than the task's, 'Omar Hejazi on WhatsApp' (mentions and a channel link in
+// Markdown).
 export function where(post: Post, md = false): string {
   if (post.edit !== undefined) return post.where ?? '';
-  if (post.to?.length) return `${post.to.map((u) => (md ? chat.mention(u) : chat.name(u))).join(', ')} by DM`;
+  if (post.to?.length) {
+    const who = post.to.map((u) => (md ? chat.mention(u) : chat.name(u))).join(', ');
+    return post.app ? `${who} on ${chat.appLabel(post.app)}` : `${who} by DM`;
+  }
   if (post.thread) return 'the thread';
   const ch = post.channel ?? '';
   return md ? chat.channelRef(ch) : `#${chat.channelName(ch) || ch}`;
@@ -190,6 +274,24 @@ function sentMessages(task: Task): Map<string, Item> {
   );
 }
 
+// The task and message `msg` answers: a message that task sent by DM to this person (on any app), which `msg` replies
+// to (its thread, or a WhatsApp quote); or, from someone with no access (who would only be refused), any message in that
+// chat within a day. Of several, the latest one sent.
+export function repliedTo(msg: Message, access: boolean): { task: Task; item: Item } | undefined {
+  if (!msg.user || msg.bot) return undefined;
+  let found: { task: Task; item: Item } | undefined;
+  for (const task of Object.values(state.tasks)) {
+    for (const item of ledger.items(task)) {
+      if (item.kind !== 'message' || item.state !== 'sent' || !item.post?.to?.includes(msg.user)) continue;
+      const spots = (item.msgs ?? []).filter(([ch]) => ch === msg.channel);
+      const threaded = msg.thread !== null && spots.some(([, ts]) => ts === msg.thread);
+      const lately = !access && msg.thread === null && spots.length > 0 && Date.now() - item.updated < DAY_MS;
+      if ((threaded || lately) && (!found || item.updated > found.item.updated)) found = { task, item };
+    }
+  }
+  return found;
+}
+
 function edit(task: Task, it: Item): [Post | null, string] {
   const sent = sentMessages(task);
   const m = sent.get(it.ref ?? '');
@@ -207,10 +309,15 @@ export function sentList(task: Task): string {
   return [...sentMessages(task)].map(([k, m]) => `- ${k}: ${m.where ?? ''}: "${firstSentence(m.text, 80)}"`).join('\n');
 }
 
+// ' — from your own number' for people whose app has the companion write as the owner's own account (WhatsApp).
+export function fromOwn(post: Post): string {
+  return post.to?.some((u) => chat.writesAsOwner(u)) ? ' — from your own number' : '';
+}
+
 // The preview of a post (files: the paths that go with it).
 export function previewMd(post: Post, files: readonly string[] = []): string {
   if (post.edit) return `**Edit your message ${post.where ?? ''} to:**\n${quote(post.text ?? '')}`;
-  let md = `**To ${where(post, true)}:**${post.text ? `\n${quote(post.text)}` : ''}`;
+  let md = `**To ${where(post, true)}${fromOwn(post)}:**${post.text ? `\n${quote(post.text)}` : ''}`;
   if (files.length) md += `\n_With ${attachments.described(files)}_`;
   if (post.poll) md += `\n\n${polls.describe(post.poll)}`;
   return md;
@@ -220,7 +327,9 @@ export function previewMd(post: Post, files: readonly string[] = []): string {
 // preview card for the owner.
 export async function offer(task: Task, it: Item): Promise<void> {
   const files = attachments.ready(it);
-  const find = it.kind === 'message' && it.to === 'people' ? await finderFor(task, namesOf(it)) : NO_FINDER;
+  // before it is checked, the item's post holds only the app the agent named ("on"), if any
+  const find =
+    it.kind === 'message' && it.to === 'people' ? await finderFor(task, namesOf(it), it.post?.app ?? '') : NO_FINDER;
   const [post, problem] = target(task, it, files.length > 0, find);
   if (problem || !post) {
     const help = it.kind === 'message' && it.to === 'people' && !Array.isArray(it.raw_to) ? ` (${gate.TO_HELP})` : '';
@@ -325,7 +434,7 @@ export async function send(task: Task, it: Item): Promise<void> {
   if (files.length) await attachments.upload(it, places);
   const link = ts && !post.to?.length ? chat.permalink(post.channel ?? '', ts) : '';
   const what = post.poll ? 'Poll' : 'Message';
-  let sent = post.to?.length ? `sent to ${dest}` : `posted in ${dest}`;
+  let sent = post.to?.length ? `sent to ${dest}${fromOwn(post)}` : `posted in ${dest}`;
   if (it.attachments?.length) sent += ` · files: ${attachments.summary(it)}`;
   let line = `:white_check_mark: ${what} ${sent}${link ? ` · [open](${link})` : ''}`;
   if (post.poll) {

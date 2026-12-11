@@ -12,6 +12,11 @@ export interface UserHit {
 
 const SHOWN = 5;
 
+// Is `why` (a findUser refusal) a name that matched several people, rather than nobody?
+export function isAmbiguous(why: string): boolean {
+  return /^".*" matches \d+ people: /s.test(why);
+}
+
 // What tells a hit apart from another of the same name: the id to write, the @handle and the title. Never an email.
 export function describeHit(hit: UserHit): string {
   const handle = hit.handle && hit.handle.toLowerCase() !== hit.name.toLowerCase() ? `@${hit.handle}` : '';

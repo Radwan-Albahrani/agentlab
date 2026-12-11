@@ -43,6 +43,7 @@ export interface Message {
   dm: boolean;
   bot: boolean;
   native: Json | null; // the transport's own event, read only by Slack-only code
+  reply?: boolean | undefined; // a contact's answer to a message the owner had it send (WhatsApp): never a call, linked to its task or dropped
 }
 
 // A button press.

@@ -11,7 +11,10 @@
 // - It writes only in the owner's self chat ("Message yourself"), or in a chat where the owner called it within
 //   CALL_WINDOW_MS: by starting a message with the trigger word (/leafy), or by quoting one of its messages; or in the 1:1
 //   chat of a person with access, within CALL_WINDOW_MS of their last call and while they still have it. Never anywhere
-//   else, never to start a chat, never in bulk (paced, at most fmt.MESSAGES messages per answer). A call outside the
+//   else, never in bulk (paced, at most fmt.MESSAGES messages per answer). The one way to start a chat is openDm(), which
+//   the companion calls only for a message the owner told it to send to one of their contacts: it opens that 1:1 chat for
+//   OPENED_MS, and the contact's reply that quotes the message sent there (and nothing else they write) reaches the
+//   companion as a linked reply for REPLY_WINDOW_MS (never a call, never a reason to write back). A call outside the
 //   self chat (a person's, or the owner's when its answer is slow) gets only 👀 and one status message edited in
 //   neutral words (statusMessage) before its answer: no edits elsewhere.
 //   The owner's /allow or /deny in a 1:1 chat gets ✅ and one line there (they said it openly), for COMMAND_REPLY_MS.
@@ -42,6 +45,7 @@ import {
 } from './machines.ts';
 import * as background from '../later.ts';
 import { OUTBOX_FILE_MAX, OUTBOX_FILE_MAX_MB } from '../limits.ts';
+import { pickUser } from '../people.ts';
 import { EMOJI } from '../text.ts';
 import { asRecord as rec, asRecords as arr, asScalarString as str } from '../../utils/json.ts';
 import { canState } from '../../utils/machine.ts';
@@ -73,6 +77,9 @@ import { adapter } from '@agentlab/core/chat-apps';
 
 export const PORT = 8791; // the webhook GOWA posts to (http://companion:8791/whatsapp)
 export const CALL_WINDOW_MS = DAY_MS; // a call opens its chat for a day; each new call there renews it
+export const OPENED_MS = 5 * MINUTE_MS; // openDm opens a contact's chat for the owner's message this long
+export const REPLY_WINDOW_MS = 7 * DAY_MS; // a contact's quoted reply to such a message reaches the companion this long
+export const CONTACTS_MS = HOUR_MS; // the owner's contacts are read again this often
 // a person's status message: edited at most this often, and only while WhatsApp still lets it be edited (~15 min)
 export const STATUS_GAP_MS = 45 * SECOND_MS;
 export const STATUS_EDITABLE_MS = 14 * MINUTE_MS;
@@ -129,7 +136,8 @@ export interface Hold {
 // {chat: when the owner last called it there}; guests: {1:1 chat: {who, at}}: when the person with access there last
 // called it; last: the newest ts minted (a ts, in seconds: see mint()); hold: what WhatsApp did to the account;
 // timelock: {until}; names: {JID: the name WhatsApp showed}; heard: the newest message time GOWA told it of (a replay
-// starts there); commands: {1:1 chat: when the owner last sent /allow or /deny}
+// starts there); commands: {1:1 chat: when the owner last sent /allow or /deny}; opened: {1:1 chat: when openDm last
+// opened it for a message the owner asked for}
 export interface Meta {
   owner: string;
   owner_lid: string;
@@ -141,6 +149,7 @@ export interface Meta {
   names: Record<string, string>;
   heard: number;
   commands: Record<string, number>;
+  opened: Record<string, number>;
 }
 
 // One logged message (wa:log:<chat>): a call it took, or a message it sent (me).
@@ -239,6 +248,7 @@ function fresh(): { meta: Meta; status: WhatsappTransport['status'] } {
       names: {},
       heard: 0,
       commands: {},
+      opened: {},
     },
     status: { okAt: 0, upSince: 0, connected: false, loggedIn: false, error: '' },
   };
@@ -283,6 +293,7 @@ export class WhatsappTransport implements WebhookTransport {
   sent: string[] = []; // message ids it sent (newest last): never a call
   seen: string[] = []; // message ids already handed on: GOWA retries a webhook, a replay reads them again
   groups: { at: number; names: Record<string, string> } = { at: 0, names: {} }; // group JID -> subject, hourly
+  contacts: { at: number; names: Record<string, string> } = { at: 0, names: {} }; // the owner's contacts: JID -> name
   linking = { gen: 0, until: 0 }; // the hub's link ask under way
   due = new Map<string, Due>(); // a thinking line's ts -> the owner's call's status, not sent yet
   handlers: OnMessage[] = [];
@@ -343,6 +354,7 @@ export class WhatsappTransport implements WebhookTransport {
     this.sent = [];
     this.seen = [];
     this.groups = { at: 0, names: {} };
+    this.contacts = { at: 0, names: {} };
     this.linking = { gen: 0, until: 0 };
     this.due = new Map();
     this.badSignatures = 0;
@@ -698,6 +710,7 @@ export class WhatsappTransport implements WebhookTransport {
     this.stopped = false;
     if (this.ctx.connection?.webhook !== 'host') this.server = this.openWebhook();
     await background.guarded(this.log, 'whatsapp status', () => this.heartbeat());
+    await background.guarded(this.log, 'whatsapp contacts', () => this.refreshContacts());
     this.beat = every(
       STATUS_EVERY_MS,
       () => void background.guarded(this.log, 'whatsapp status', () => this.heartbeat()),
@@ -932,7 +945,8 @@ export class WhatsappTransport implements WebhookTransport {
     const raw = str(p['body']) || this.captionOf(p);
     const quoted = str(p['replied_to_id']);
     const called = this.triggered(raw) || this.quotesIt(chat, quoted);
-    if (!who || !called || this.seen.includes(wid) || this.sent.includes(wid)) return null;
+    if (!called || this.seen.includes(wid) || this.sent.includes(wid)) return null;
+    if (!who) return this.linkedReply(p, them, sender, quoted, raw, at);
     // GOWA's sender_display_name is the name the owner saved for them, else their own (from_name)
     const shown = str(p['sender_display_name']) || str(p['from_name']);
     if (shown) this.meta.names[who] = shown;
@@ -952,6 +966,35 @@ export class WhatsappTransport implements WebhookTransport {
       this.repliedOf(p, chat),
     );
     return () => this.deliver(msg);
+  }
+
+  // A contact with no access answering by a WhatsApp reply that quotes a message the owner had it send them (the chat
+  // openDm opened within REPLY_WINDOW_MS): handed on flagged `reply`, to be linked to the task that sent it, never a
+  // call. Their other messages, and any trigger word of theirs, stay unread. It opens nothing (no call window, no
+  // guest), so it can never write back.
+  private linkedReply(
+    p: Json,
+    them: Set<string>,
+    sender: Set<string>,
+    quoted: string,
+    raw: string,
+    at: number | null,
+  ): (() => Promise<void>) | null {
+    const via = [...them].find((c) => sender.has(c) && now() - Number(this.meta.opened[c] ?? 0) < REPLY_WINDOW_MS);
+    if (!via || !this.quotesIt(via, quoted)) return null;
+    const msg = this.record(
+      via,
+      str(p['id']),
+      quoted,
+      raw,
+      this.filesOf(p, via, str(p['id'])),
+      false,
+      true,
+      via,
+      at,
+      this.repliedOf(p, via),
+    );
+    return () => this.deliver({ ...msg, reply: true });
   }
 
   // The owner's /allow or /deny (/remove) in a 1:1 chat: give that person access, or take it back. Answered there
@@ -1181,9 +1224,9 @@ export class WhatsappTransport implements WebhookTransport {
     return uid.endsWith('@lid') ? 'a hidden number' : `+${uid.split('@')[0] ?? ''}`;
   }
 
-  // The name WhatsApp showed with their messages, else their number.
+  // The name WhatsApp showed with their messages, else the one the owner saved for them, else their number.
   name(uid: string): string {
-    return this.meta.names[String(uid)] || this.number(String(uid));
+    return this.meta.names[String(uid)] || this.contacts.names[String(uid)] || this.number(String(uid));
   }
 
   avatar(): string {
@@ -1195,18 +1238,69 @@ export class WhatsappTransport implements WebhookTransport {
     return this.name(uid);
   }
 
-  findUser(): [string | null, string] {
-    return [
-      null,
-      `On WhatsApp ${this.ctx.name} only answers in the chat you called it from: it never writes to anyone else.`,
-    ];
+  async refreshContacts(): Promise<void> {
+    this.contacts.at = now();
+    let got: Results;
+    try {
+      got = await this.call('GET', '/user/my/contacts');
+    } catch (error) {
+      this.log.warn('whatsapp: contacts unavailable:', error instanceof Error ? error.message : error);
+      return;
+    }
+    const names: Record<string, string> = {};
+    for (const c of arr(got['data'])) {
+      const jid = str(c['jid'] ?? c['JID']);
+      const name = str(c['name'] ?? c['Name'] ?? c['full_name']).trim();
+      if (jid && name && isPersonJid(jid)) names[jid] = name;
+    }
+    this.contacts = { at: now(), names };
+  }
+
+  // The people it may write to: the owner's contacts and everyone whose name it has learned, never the owner themself;
+  // the list is read again in the background hourly.
+  private people(): Map<string, string> {
+    if (now() - this.contacts.at > CONTACTS_MS) {
+      this.contacts.at = now();
+      background.later(this.log, 'whatsapp contacts', () => this.refreshContacts());
+    }
+    const self = this.selfChats();
+    const out = new Map<string, string>();
+    for (const [jid, name] of [...Object.entries(this.contacts.names), ...Object.entries(this.meta.names)]) {
+      if (isPersonJid(jid) && !self.has(jid)) out.set(jid, this.meta.names[jid] || name);
+    }
+    return out;
+  }
+
+  // [JID, ''] for a contact named by name, number or JID; of several of one name the one of `prefer` when exactly one,
+  // else [null, who they are]. Only people the owner has: a number nobody saved is not a contact.
+  findUser(text: string, prefer: readonly string[] = []): [string | null, string] {
+    const t = text.trim();
+    const people = this.people();
+    const digits = /^\+?[\d\s-]{7,20}$/.test(t) ? t.replace(/\D/g, '') : '';
+    const jid = digits ? personJid(digits) : /^\d+@(?:s\.whatsapp\.net|lid)$/.test(t) ? t : '';
+    if (jid) {
+      return people.has(jid) ? [jid, ''] : [null, `${t} is not one of your WhatsApp contacts: use a name you saved.`];
+    }
+    const want = t.replace(/^@+/, '').toLowerCase();
+    const all = [...people].map(([id, name]) => ({ id, name }));
+    let hits = all.filter((p) => p.name.toLowerCase() === want);
+    if (!hits.length) hits = all.filter((p) => want && p.name.toLowerCase().includes(want));
+    if (!hits.length) return [null, `Nobody in your WhatsApp contacts is called "${t}".`];
+    return pickUser(
+      t,
+      hits.map((p) => ({
+        id: p.id,
+        ref: p.id.endsWith('@lid') ? p.id : this.number(p.id),
+        name: p.name,
+        handle: '',
+        title: '',
+      })),
+      prefer,
+    );
   }
 
   userByEmail(_email: string): Promise<[string | null, string]> {
-    return Promise.resolve([
-      null,
-      `WhatsApp does not look people up by email, and ${this.ctx.name} writes to no one there but you.`,
-    ]);
+    return Promise.resolve([null, 'WhatsApp does not look people up by email: use a name you saved, or a number.']);
   }
 
   // The people with access here, named for the hub's list; it never writes to them first, so nobody else.
@@ -1223,8 +1317,17 @@ export class WhatsappTransport implements WebhookTransport {
     return this.meta.owner || UNLINKED;
   }
 
-  openDm(): Promise<string> {
-    return Promise.reject(new Error('On WhatsApp it never starts a chat with anyone'));
+  // The 1:1 chat of one of the owner's contacts, opened for OPENED_MS: the companion calls this only for a message the
+  // owner told it to send (posts.send), so it is the one way it ever writes to someone who has not called it.
+  openDm(uid: string): Promise<string> {
+    const chat = String(uid);
+    if (!this.personChat(chat) || !this.people().has(chat)) {
+      return Promise.reject(new Error(`${this.ctx.name} writes on WhatsApp only to people in your contacts`));
+    }
+    this.meta.opened[chat] = now();
+    this.dirty.add('meta');
+    this.flush(true);
+    return Promise.resolve(chat);
   }
 
   // Only the self chat: a chat with another person is the owner's, not a private chat with the companion.
@@ -1306,8 +1409,8 @@ export class WhatsappTransport implements WebhookTransport {
 
   // '' when the companion may write in `chat`, else why not: the owner's self chat always, any other chat only within
   // CALL_WINDOW_MS of the owner calling it there, or a 1:1 chat within CALL_WINDOW_MS of its person's call while they
-  // still have access, or within COMMAND_REPLY_MS of the owner's /allow or /deny there. The one rule on where the
-  // owner's account writes.
+  // still have access, or within COMMAND_REPLY_MS of the owner's /allow or /deny there, or within OPENED_MS of openDm
+  // (a message the owner asked for). The one rule on where the owner's account writes.
   maySend(chat: string): string {
     if (this.selfChats().has(chat)) return '';
     if (now() - Number(this.meta.calls[chat] ?? 0) < CALL_WINDOW_MS) return '';
@@ -1320,6 +1423,7 @@ export class WhatsappTransport implements WebhookTransport {
     )
       return '';
     if (this.personChat(chat) && now() - Number(this.meta.commands[chat] ?? 0) < COMMAND_REPLY_MS) return ''; // its answer
+    if (this.personChat(chat) && now() - Number(this.meta.opened[chat] ?? 0) < OPENED_MS) return ''; // the owner's message
     return `not sent: on WhatsApp ${this.ctx.name} writes only in a chat you called it from`;
   }
 
