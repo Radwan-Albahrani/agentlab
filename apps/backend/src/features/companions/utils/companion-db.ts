@@ -7,8 +7,6 @@ import {
   cardResumesAt,
   cardTitle,
   fromColumns,
-  type channels,
-  type ChannelData,
   type DecisionRow,
   type Label,
   type PollOption,
@@ -78,7 +76,6 @@ export interface Board {
   events: EventRow[];
   polls: Json[];
   pulls: Json[];
-  channels: Map<string, ChannelData>; // {app: its connection}
   decisions: DecisionRow[]; // on the owner now (one being acted on still counts), oldest first
   taskCount: number; // all its tasks, counted (`tasks` is the newest window)
 }
@@ -88,7 +85,6 @@ export const EMPTY: Board = {
   events: [],
   polls: [],
   pulls: [],
-  channels: new Map(),
   decisions: [],
   taskCount: 0,
 };
@@ -264,18 +260,4 @@ export function decisionRow(r: typeof decisions.$inferSelect): DecisionRow {
     result: r.result,
     change: r.change,
   };
-}
-
-export function channelData(r: typeof channels.$inferSelect): [string, ChannelData] {
-  return [
-    r.app,
-    {
-      app: r.app,
-      state: r.state,
-      detail: r.detail,
-      since: r.since,
-      link: r.link,
-      features: r.features ?? [],
-    },
-  ];
 }

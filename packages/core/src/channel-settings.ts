@@ -1,8 +1,9 @@
-// When a companion's home or paused setting may change (the owner sets them on the hub): its settings as they are, the
-// app and the change asked for; '' when allowed, else why not, in the words the hub shows.
+// When a companion's home, paused or feature setting may change (the owner sets them on the hub): its settings as they
+// are, the app and the change asked for; '' when allowed, else why not, in the words the hub shows.
 import type { ChannelSetting } from './channels.ts';
 
-export type SettingChange = { set: 'home' } | { set: 'paused'; paused: boolean };
+export type SettingChange =
+  { set: 'home' } | { set: 'paused'; paused: boolean } | { set: 'feature'; key: string; value: unknown };
 
 // an app is paused when every attachment of the companion on it is
 function pausedApps(settings: readonly ChannelSetting[]): Set<string> {
@@ -12,6 +13,7 @@ function pausedApps(settings: readonly ChannelSetting[]): Set<string> {
 
 export function refusalOf(settings: readonly ChannelSetting[], app: string, change: SettingChange): string {
   if (!settings.some((s) => s.app === app)) return 'It is not on that app.';
+  if (change.set === 'feature') return '';
   const paused = pausedApps(settings);
   if (change.set === 'home') return paused.has(app) ? 'Turn it on first: a paused app cannot be home.' : '';
   if (!change.paused) return '';

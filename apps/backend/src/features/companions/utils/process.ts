@@ -84,10 +84,10 @@ export function attach(config: CompanionConfigApi): void {
     useSettings: (list) => {
       config.useSettings(list);
     },
-    useSetting: (channel, isHome, isPaused) => {
-      config.useSetting(channel, isHome, isPaused);
+    useSetting: (channel, isHome, isPaused, features) => {
+      config.useSetting(channel, isHome, isPaused, features);
     },
-    feature: (app, key) => config.feature(app, key),
+    feature: (channelKey, key) => config.feature(channelKey, key),
     dryRun: () => config.dryRun(),
     accessList: () => config.accessList(),
     hasAccess: (user) => config.hasAccess(user),

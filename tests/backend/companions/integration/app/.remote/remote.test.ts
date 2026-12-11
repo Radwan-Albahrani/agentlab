@@ -128,19 +128,31 @@ describe('keys: what Leafy stored keeps its key', () => {
     expect(config.owner()).toBe(OWNER_SLACK);
   });
 
-  test('features stored under "whatsapp" still apply to the WhatsApp channel', () => {
-    const real = config.COMP.config();
-    const stored = spyOn(config.COMP, 'config').mockReturnValue({
-      ...real,
-      features: { whatsapp: { route_by_name: true } }, // as config.db's channel_features holds Leafy's today
-    });
-    expect(chat.featureOn(chat.keyOf(OWNER_WA), 'route_by_name')).toBe(true);
-    expect(chat.featureOn(chat.keyOf('work-slack/C0999'), 'route_by_name')).toBe(false);
-    expect(channels.policyFor('whatsapp', chat.transportOf('whatsapp') as RemoteTransport).features).toMatchObject({
-      route_by_name: true,
-      auto_settle: false,
-    });
-    stored.mockRestore();
+  test("a feature is the owner's value on the channel's attachment, as the service tells it, else the default", async () => {
+    const settings = (features: Record<string, unknown>): Parameters<typeof config.useSettings>[0] => [
+      { channel: 'leafy-whatsapp', companion: 'leafy', app: 'whatsapp', home: true, paused: false, features },
+      { channel: 'work-slack', companion: 'leafy', app: 'slack', home: false, paused: false, features: {} },
+    ];
+    config.useSettings(settings({ route_by_name: true }));
+    try {
+      expect(chat.featureOn(chat.keyOf(OWNER_WA), 'route_by_name')).toBe(true);
+      expect(chat.featureOn(chat.keyOf('work-slack/C0999'), 'route_by_name')).toBe(false);
+      expect(channels.policyFor('whatsapp', chat.transportOf('whatsapp') as RemoteTransport)).toEqual({
+        access: expect.any(Array) as string[],
+        dryRun: false,
+      });
+      // told while the companion runs, the new value applies at once
+      await channels.heard({
+        kind: 'setting',
+        channel: 'leafy-whatsapp',
+        home: true,
+        paused: false,
+        features: { route_by_name: false },
+      });
+      expect(chat.featureOn(chat.keyOf(OWNER_WA), 'route_by_name')).toBe(false);
+    } finally {
+      config.useSettings([]);
+    }
   });
 
   test('a send goes to the channel the id is on, with the id as the app knows it', async () => {
@@ -280,6 +292,7 @@ describe('settings: what the owner set on each attachment, as the service keeps 
       app: channel.endsWith('whatsapp') ? 'whatsapp' : 'slack',
       home: channel === home,
       paused: paused.includes(channel),
+      features: {},
     }));
   afterEach(() => {
     config.useSettings([]);
@@ -294,8 +307,8 @@ describe('settings: what the owner set on each attachment, as the service keeps 
 
   test('a setting the service tells while the companion runs changes home and pauses at once', async () => {
     config.useSettings(list('leafy-slack'));
-    await channels.heard({ kind: 'setting', channel: 'leafy-whatsapp', home: true, paused: false });
-    await channels.heard({ kind: 'setting', channel: 'leafy-slack', home: false, paused: true });
+    await channels.heard({ kind: 'setting', channel: 'leafy-whatsapp', home: true, paused: false, features: {} });
+    await channels.heard({ kind: 'setting', channel: 'leafy-slack', home: false, paused: true, features: {} });
     expect([config.home(), config.paused()]).toEqual(['whatsapp', ['slack']]);
     expect(chat.home()).toBe('whatsapp');
     expect(await chat.post('C0123ABC', null, 'hi')).toBeNull(); // Slack is turned off now

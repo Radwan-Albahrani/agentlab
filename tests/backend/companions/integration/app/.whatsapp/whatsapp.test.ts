@@ -33,7 +33,6 @@ import {
 } from '@agentlab/platform/chat/whatsapp/transport';
 import { config } from '#tests/backend/support/companion/env.ts';
 import { notices } from '#backend/src/features/outbox/index.ts';
-import { publish } from '#backend/src/features/companions/index.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { ledger, machine, settled, state, tasking as tasks } from '#backend/src/features/tasks/index.ts';
 import { say as when } from '@agentlab/platform/chat/when';
@@ -597,18 +596,15 @@ test('a failed link says why on the card', async () => {
   expect(links.at(-1)).toEqual({ state: 'failed', error: 'websocket not connected' });
 });
 
-test('the channel states follow the link', async () => {
-  const stateNow = () => {
-    publish.reset();
-    const row = publish.channels(now())[0];
-    return [row?.state, row?.detail];
-  };
-  expect(stateNow()).toEqual(['live', '']);
+// what the channels service tells of the channel's connection: its transport's words
+test('what the transport says of the connection follows the link', async () => {
+  const standing = () => [wa.connected(), wa.paired(), wa.connected() ? wa.pairingDetail() : wa.connectionError()];
+  expect(standing()).toEqual([true, true, 'not linked']);
   gowa.loggedIn = false;
   await wa.refresh(); // the bridge just started: it may still restore the session
-  expect(stateNow()).toEqual(['connecting', 'reconnecting to WhatsApp']);
+  expect(standing()).toEqual([false, false, 'reconnecting to WhatsApp']);
   wa.status.upSince -= RECONNECT + 1;
-  expect(stateNow()).toEqual(['pairing', 'not linked']);
+  expect(standing()).toEqual([true, false, 'not linked']);
 });
 
 test('replay hands on only what came after the last message it heard', async () => {

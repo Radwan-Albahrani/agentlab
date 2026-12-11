@@ -86,10 +86,12 @@ describe('companion.db', () => {
     const comp = open(dir);
     // a card with no record left is a task that is gone: kept, never running again
     expect(one(dir, "select title, status from tasks where id = 't1'")).toEqual({ title: 'Old', status: 'failed' });
-    expect(one(dir, "select features from channels where app = 'slack'").features).toBeNull();
-    comp.channels([{ app: 'slack', state: 'live', detail: '', since: 1, link: 'https://example', features: [] }]);
-    expect(one(dir, 'select link from channels').link).toBe('https://example');
+    // the channels table, the channels service's copy, is gone; the backup of the database as it was has it
+    expect(one(dir, "select name from sqlite_master where name = 'channels'")).toBeNull();
     expect(existsSync(join(dir, '.pre-ts', '0000_baseline', 'companion.db'))).toBe(true);
+    const kept = new Database(join(dir, '.pre-ts', '0000_baseline', 'companion.db'), { readonly: true });
+    expect(kept.query('select app from channels').all()).toEqual([{ app: 'slack' }]);
+    kept.close();
     comp.close();
     open(dir).close(); // a second start: nothing to migrate, nothing to back up again
   });
@@ -127,16 +129,16 @@ describe("the hub's config.db", () => {
     const rule = { id: 'a1', position: 0, enabled: true, match: {}, action: { do: 'approval' }, note: '' };
     db.run("insert into routing_rules values ('a1', 0, 1, '{}', '{\"do\": \"approval\"}', '', 1.0, '')");
     db.run("insert into instructions values ('companion', 'Be brief.', 1.0, '')");
+    // the channels service keeps the feature values: an older config.db's table is not read
+    db.run('create table channel_features (app text, feature text, value json, updated float, by text)');
     db.run("insert into channel_features values ('telegram', 'topics', 'false', 1.0, '')");
     const full = {
       notices: { approval: 'telegram' },
       rules: [rule],
       instructions: { companion: 'Be brief.' },
-      features: { telegram: { topics: false } },
     };
     expect(fresh()).toEqual(full);
     for (const [table, gone] of [
-      ['channel_features', { features: {} }],
       ['instructions', { instructions: {} }],
       ['routing_rules', { rules: [] }],
       ['notice_prefs', { notices: {} }],

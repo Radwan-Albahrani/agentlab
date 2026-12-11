@@ -3,7 +3,7 @@
 // new)`, and to() refuses any move the machine doesn't have with IllegalStateError, a bug, never something to work
 // around. utils/lifecycle.ts (a task's party, turn and phase), the ledger's items below and the machines below are the
 // whole of the companion's lifecycle state.
-import type { ChannelState, DecisionState, FileState, ItemKind, ItemState } from '@agentlab/core/companion-model';
+import type { DecisionState, FileState, ItemKind, ItemState } from '@agentlab/core/companion-model';
 import { Machine } from '@agentlab/platform/chat/fsm';
 
 export { IllegalStateError, Machine } from '@agentlab/platform/chat/fsm';
@@ -33,17 +33,6 @@ export const DECISION = new Machine<DecisionState>('decision', {
   declined: [],
   stale: [],
   failed: [],
-});
-
-// A chat app's connection. An app starts in needs_setup, paused or connecting; a paused or unset app is never live at
-// once, and a lost connection comes back through connecting, never straight to pairing.
-export const CHANNEL = new Machine<ChannelState>('channel', {
-  needs_setup: ['connecting', 'paused'],
-  connecting: ['pairing', 'live', 'down', 'needs_setup', 'paused'],
-  pairing: ['live', 'down', 'connecting', 'needs_setup', 'paused'],
-  live: ['down', 'pairing', 'connecting', 'needs_setup', 'paused'],
-  down: ['live', 'connecting', 'needs_setup', 'paused'],
-  paused: ['connecting', 'needs_setup'],
 });
 
 // An ask in the requests channel: the owner approves or declines it once.

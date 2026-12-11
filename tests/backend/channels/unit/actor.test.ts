@@ -15,6 +15,7 @@ import { OWNER, SECRET, event, payload, fakeChannel as whatsappFake } from '@age
 import { fakeChannel as telegramFake } from '@agentlab/platform/chat/telegram/fake';
 import type { FakeChannel, MakeFakeChannel } from '@agentlab/platform/chat/testing';
 import {
+  DOWN_AFTER_MS,
   lookupKey,
   type Attachment,
   type Channel,
@@ -148,6 +149,7 @@ function scripted(): [Opener, Script] {
       paired: () => s.paired,
       pairingDetail: () => (s.paired ? '' : 'not linked'),
       connectionError: () => (s.up ? '' : 'reconnecting'),
+      workspace: () => '',
       onMessage: (fn: (m: Message) => Promise<void>) => {
         s.heard = fn;
       },
@@ -223,6 +225,29 @@ describe('the lifecycle', () => {
     again.life.send({ type: 'RETRY' });
     await again.control('RESTART');
     expect(again.status()).toMatchObject({ state: 'failed', reason: 'token_revoked' });
+  });
+
+  test('a channel that was up is down at once; one that never connected, or a started service, shows connecting for a minute first', async () => {
+    const [open, s] = scripted();
+    const w = world(open);
+    secrets(w, 'home-slack', SLACK_SECRETS);
+    const actor = run(SLACK, w);
+    await actor.start();
+    s.up = false;
+    actor.look();
+    expect(actor.status()).toMatchObject({ state: 'offline', graceUntilMs: 0 }); // it was live
+    await actor.stop();
+    const restarted = run(SLACK, w); // a started service has not shown it down yet
+    const { sinceMs, graceUntilMs } = restarted.status();
+    expect(graceUntilMs).toBe(sinceMs + DOWN_AFTER_MS);
+    const [openFails, f] = scripted();
+    f.connectFails = 'network unreachable';
+    const fw = world(openFails);
+    secrets(fw, 'home-slack', SLACK_SECRETS);
+    const never = run(SLACK, fw);
+    await never.start();
+    expect(never.status().state).toBe('offline'); // it never connected
+    expect(never.status().graceUntilMs).toBe(never.status().sinceMs + DOWN_AFTER_MS);
   });
 
   test("a transport whose serve() returns once it is started (Slack's, WhatsApp's) stays live", async () => {
@@ -1022,7 +1047,7 @@ describe('the service and its API: attach and detach live', () => {
     const as = (who: string, url: string, payload: object) =>
       app.inject({ method: 'POST', url, headers: bearer(KEYS.companions.get(who) ?? ''), payload });
     const read = { channel: 'home-slack', query: { op: 'directory' } };
-    const policy = { channel: 'home-slack', policy: { access: [], dryRun: false, features: {} } };
+    const policy = { channel: 'home-slack', policy: { access: [], dryRun: false } };
     expect((await as('leafy', '/api/channels/query', read)).statusCode).toBe(200);
     expect((await as('sage', '/api/channels/query', read)).statusCode).toBe(409);
     expect((await as('sage', '/api/channels/policy', policy)).statusCode).toBe(409);

@@ -18,11 +18,17 @@ companion talks to its chat apps only through it.
 - **Hooks** (`utils/hooks.ts`): a companion may take over `canGiveWork`, `isTriggered`, `route`, `onInbound`, `render`
   and `beforeSend` by serving `@agentlab/core/channels` `hooks` at its attachment's URL; a slow, failing or
   wrong-version hook counts as not there and the default decides.
-- **Settings**: which of a companion's apps is its home and which the owner turned off live on each attachment
-  (`home`, `paused`), and the service's rules decide what is allowed (`@agentlab/core/channel-settings`, which the hub's tests' fake service shares). The hub reads them
-  (`GET /api/channels/settings`, a companion's key its own) and changes them (`POST /api/channels/setting`); the
-  companion asks at start and is told of each change as a `setting` event.
-- **Storage** (`channels.db`, Drizzle, `drizzle/`): channels, attachments (with their trigger words and access), policies,
+- **Settings**: which of a companion's apps is its home, which the owner turned off and the values of its features
+  (errands, topics, the word that calls it and the rest) live on each attachment (`home`, `paused`, the
+  `attachment_features` table), and the service's rules decide what is allowed (`@agentlab/core/channel-settings`,
+  which the hub's tests' fake service shares). A feature value is set for the companion's attachments on every channel
+  of that app. The hub reads them (`GET /api/channels/settings`, a companion's key its own) and changes them
+  (`POST /api/channels/setting`); the companion asks at start and is told of each change as a `setting` event. The
+  hub shows where each channel stands from `GET /api/channels` (its state, detail, since, workspace address and the
+  features its transport offers); the companion keeps no copy of either. An older hub's `channel_settings` and
+  `channel_features` in a companion's `config.db` are handed to the service once (only what it does not hold), then
+  dropped, a copy kept in `.pre-channels-v2` and `.pre-channels-features`.
+- **Storage** (`channels.db`, Drizzle, `drizzle/`): channels, attachments (with their trigger words, access and feature values), policies,
   threads, contacts, the adapters' store, WhatsApp links and the watch buttons, in tables with foreign keys that
   cascade (a channel or attachment the cluster drops takes everything on it), times in milliseconds. Starting on an
   older database converts it once, a copy kept in `backups/` first; what pointed at nothing is logged and left out.

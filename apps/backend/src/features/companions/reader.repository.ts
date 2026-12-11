@@ -2,7 +2,7 @@
 // @agentlab/platform/companion's): each read opens it, reads, and closes it. A database that is missing or can't be read
 // right now reads as empty: the screens show the companion without its work rather than fail.
 import { Database as Sqlite } from 'bun:sqlite';
-import { channels, events, type Label } from '@agentlab/platform/companion';
+import { events, type Label } from '@agentlab/platform/companion';
 import { and, asc, count, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/bun-sqlite';
 import { Context, Effect, Layer } from 'effect';
@@ -19,7 +19,6 @@ import {
   caseWhere,
   CARD,
   cardOf,
-  channelData,
   decisionRow,
   EMPTY,
   escapeLike,
@@ -164,11 +163,6 @@ export class CompanionsReaderRepository extends Context.Service<
       return found.map((p) => pullRecord(p, labels.get(p.id) ?? []));
     });
 
-    const readChannels = Effect.gen(function* readingChannels() {
-      const db = yield* Database;
-      return new Map(db.select().from(channels).all().map(channelData));
-    });
-
     // One read of the database at `path`; `fallback` when there is none or it can't be read now (the companion holds a
     // lock past the timeout, or it was made by a companion older than the hub).
     const read = <T>(path: string, fallback: T, program: Effect.Effect<T, never, Database>): T => {
@@ -213,7 +207,6 @@ export class CompanionsReaderRepository extends Context.Service<
                 events: yield* readEvents,
                 polls: yield* readPolls,
                 pulls: yield* readPulls,
-                channels: yield* readChannels,
                 decisions: db
                   .select()
                   .from(decisions)

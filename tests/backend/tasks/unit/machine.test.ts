@@ -2,16 +2,7 @@
 import { fresh, ROUTE } from '#tests/backend/support/companion/harness.ts';
 import { beforeEach, expect, test } from 'bun:test';
 import { CALL_STATUS, STATUS_DUE } from '@agentlab/platform/chat/whatsapp/machines';
-import {
-  ASK,
-  CHANNEL,
-  DRAFT,
-  IllegalStateError,
-  Machine,
-  POLL,
-  machine,
-  newTask,
-} from '#backend/src/features/tasks/index.ts';
+import { ASK, DRAFT, IllegalStateError, Machine, POLL, machine, newTask } from '#backend/src/features/tasks/index.ts';
 
 beforeEach(fresh);
 
@@ -81,24 +72,6 @@ test('only a running turn pauses and the pause is the phase', () => {
   expect(machine.unpause(t)).toBe(true);
   expect(t.phase).toBe('working');
   expect(machine.unpause(t)).toBe(false);
-});
-
-test('a channel starts from any state and never jumps to live unseen', () => {
-  for (const s of CHANNEL.moves.keys()) {
-    for (const start of ['needs_setup', 'paused', 'connecting'] as const) {
-      expect(s === start || CHANNEL.can(s, start)).toBe(true);
-    }
-  }
-  for (const [from, to] of [
-    ['paused', 'live'],
-    ['needs_setup', 'live'],
-    ['down', 'pairing'],
-  ] as const) {
-    expect(() => CHANNEL.to(from, to)).toThrow(IllegalStateError);
-  }
-  let s = CHANNEL.first('connecting');
-  for (const to of ['pairing', 'live', 'down', 'connecting', 'live'] as const) s = CHANNEL.to(s, to);
-  expect(s).toBe('live');
 });
 
 test("a WhatsApp call's status message ends once, and one due before it shows is sent or called off once", () => {

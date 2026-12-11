@@ -312,7 +312,7 @@ describe('a channel that is connecting', () => {
       await guarded('case conversations', () =>
         link.query({ op: 'replies', conversation: 'C1', thread: '1' } as never),
       );
-      await guarded('policy', () => link.policy({ access: [], dryRun: false, features: {} }));
+      await guarded('policy', () => link.policy({ access: [], dryRun: false }));
       expect(out.filter((l) => l.startsWith('warn:') || l.startsWith('error:'))).toEqual([]);
       expect(out.filter((l) => l.includes('is not live yet'))).toHaveLength(1);
       live = true;

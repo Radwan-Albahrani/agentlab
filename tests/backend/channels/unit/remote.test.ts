@@ -285,10 +285,10 @@ test("files go out through the companion's spool folder, which is cleared after"
   expect(readdirSync(join(w.dir, 'spool', 'leafy', 'out'))).toEqual([]);
 });
 
-test("the companion's policy is the channel's: who may give work, dry run, its features", async () => {
+test("the companion's policy is the channel's: who may give work, dry run", async () => {
   const w = world();
   const s = await side(w, 'leafy-telegram', true);
-  const policy: Policy = { access: ['2002'], dryRun: false, features: { auto_settle: true } };
+  const policy: Policy = { access: ['2002'], dryRun: false };
   await s.t.pushPolicy(policy);
   expect(s.deps.policies.of('leafy-telegram', 'leafy')).toEqual(policy);
 });

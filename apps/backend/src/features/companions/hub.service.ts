@@ -5,20 +5,14 @@ import type { SettingsPatch } from '@agentlab/core/hub-companion';
 import { errorText } from '@agentlab/core/text-rules';
 import { isPersonJid } from '@agentlab/platform/chat/whatsapp/transport';
 import { companions, displayName, type ClusterJson } from '@agentlab/platform/cluster';
-import {
-  normalise,
-  type ChannelData,
-  type Field,
-  type Heartbeat,
-  type RunnerStatus,
-} from '@agentlab/platform/companion';
+import { normalise, type Field, type Heartbeat, type RunnerStatus } from '@agentlab/platform/companion';
 import { asRecord } from '@agentlab/platform/utils/json';
 import { Context, Effect, Layer } from 'effect';
 import { join } from 'node:path';
 import { readJson, readObject } from '@/core/files.ts';
+import { featureTable } from '@/core/utils/companion-schema.ts';
 import { agentDir, APPS, app, apps } from '@/features/agents/index.ts';
 import type { ChannelsSettingsClientApi, Settings } from '@/features/channels/index.ts';
-import { RoutingRulesService } from '@/features/routing-rules/index.ts';
 import type { SecretStore } from '@/features/secrets/index.ts';
 import { CompanionRefused } from './errors.ts';
 import { CompanionsReaderRepository, type CompanionReads } from './reader.repository.ts';
@@ -26,6 +20,7 @@ import type { Board } from './utils/companion-db.ts';
 import { tail } from './utils/log.ts';
 import {
   checked,
+  connectionOf,
   stateOf,
   withoutWorkspaceModes,
   WORKSPACE_CHOICES,
@@ -60,12 +55,7 @@ export interface HubCompanionsApi {
   // the last template update agentctl applied (its one record, companions-template.json, by companion), or {}
   readonly templateUpdate: (name: string) => TemplateUpdate;
   // every app it runs on (agentctl's list), each in its channel state
-  readonly appLinks: (
-    name: string,
-    heartbeat: Heartbeat,
-    runner: RunnerStatus,
-    rows: Map<string, ChannelData>,
-  ) => AppLink[];
+  readonly appLinks: (name: string, heartbeat: Heartbeat, runner: RunnerStatus) => AppLink[];
   // what the companion's files say; list screens read it without `detail`: its tasks without their ledger items and
   // conversation, the bulk of the database
   readonly companion: (name: string, detail?: boolean) => Companion;
@@ -97,7 +87,6 @@ export class CompanionsHubService extends Context.Service<CompanionsHubService, 
 ) {
   static make(opts: HubCompanionsOptions) {
     return Effect.gen(function* make() {
-      const rules = yield* RoutingRulesService;
       const reader = yield* CompanionsReaderRepository;
       const { root, cluster, agentsDir, secrets, channelSettings, rendered } = opts;
       const folder = (name: string): string => join(root, name);
@@ -124,16 +113,17 @@ export class CompanionsHubService extends Context.Service<CompanionsHubService, 
         };
       };
 
-      // paused when the owner turned it off (before the restart lands too), else the companion's own row while it
-      // runs; else what the secrets, runner and heartbeat say
-      const appLinks = (name: string, hb: Heartbeat, runner: RunnerStatus, rows: Map<string, ChannelData>) => {
+      // paused when the owner turned it off (before the restart lands too), else the channels service's word on the
+      // channel while the companion runs; else what the secrets, runner and heartbeat say
+      const appLinks = (name: string, hb: Heartbeat, runner: RunnerStatus) => {
         const conns = hb.connections ?? {};
         const running = stateOf(hb) !== 'offline' && runner.state !== 'not configured';
         const chosen = settingsOf(name);
-        const features = rules.features(folder(name));
+        const table = Object.values(featureTable(displayName(cluster(), name), name));
         return appsOf(name).map((a) => {
-          const row = rows.get(a);
-          const fields = row?.features ?? [];
+          const channel = channelSettings.status(name, a);
+          const row = channel && channel.state !== 'unconfigured' ? connectionOf(channel) : undefined;
+          const values = channelSettings.features(name, a);
           const link: AppLink = {
             id: a,
             name: APPS[a] ?? a,
@@ -144,12 +134,14 @@ export class CompanionsHubService extends Context.Service<CompanionsHubService, 
             link: '',
             home: a === chosen.home,
             paused: chosen.paused.includes(a),
-            features: fields.map((f) => ({ ...f, value: normalise(f, features[a]?.[f.key] ?? f.default)[0] })),
+            features: table
+              .filter((f) => channel?.features.includes(f.key))
+              .map((f) => ({ ...f, value: normalise(f, values[f.key] ?? f.default)[0] })),
           };
           const missing = secrets.missingRequired(name, a);
           if (link.paused) {
             link.state = 'paused';
-            link.since = row?.state === 'paused' ? row.since : null;
+            link.since = channel?.state === 'paused' ? (row?.since ?? null) : null; // kept from when it was paused
           } else if (running && row) {
             link.state = row.state;
             link.detail = row.detail;
@@ -180,7 +172,7 @@ export class CompanionsHubService extends Context.Service<CompanionsHubService, 
           name,
           app: app(c, name),
           app_name: APPS[app(c, name)] ?? '',
-          apps: appLinks(name, hb, runner, board.channels),
+          apps: appLinks(name, hb, runner),
           profile: owner ?? String(hb.agent ?? ''),
           display: displayName(c, name),
           url: url(name),
@@ -305,9 +297,7 @@ export class CompanionsHubService extends Context.Service<CompanionsHubService, 
     });
   }
 
-  static layer(
-    opts: HubCompanionsOptions,
-  ): Layer.Layer<CompanionsHubService, never, RoutingRulesService | CompanionsReaderRepository> {
+  static layer(opts: HubCompanionsOptions): Layer.Layer<CompanionsHubService, never, CompanionsReaderRepository> {
     return Layer.effect(this, this.make(opts));
   }
 }

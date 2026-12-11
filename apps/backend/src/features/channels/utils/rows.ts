@@ -1,5 +1,5 @@
-// channels.db rows to the contracts' shapes and back: a channel with its attachments, a WhatsApp link, a policy.
-import { WhatsappLink, type Attachment, type Channel, type ChannelSetting, type Policy } from '@agentlab/core/channels';
+// channels.db rows to the contracts' shapes and back: a channel with its attachments, a WhatsApp link, the settings.
+import { WhatsappLink, type Attachment, type Channel, type ChannelSetting } from '@agentlab/core/channels';
 import type { ChatApp } from '@agentlab/core/chat-apps';
 import type { whatsappLinks, AttachmentRow, ChannelRow, WhatsappLinkRow } from '@/features/channels/schema.ts';
 
@@ -36,14 +36,20 @@ export function channelsOf(rows: readonly ChannelRow[], held: Held): Channel[] {
   }));
 }
 
-// Every attachment's home and paused setting.
-export function settingsOf(rows: readonly { a: AttachmentRow; app: ChatApp }[]): ChannelSetting[] {
+// Every attachment's home, paused and feature settings (`features`: its feature rows by keyOf(channel, companion)).
+export function settingsOf(
+  rows: readonly { a: AttachmentRow; app: ChatApp }[],
+  features: ReadonlyMap<string, readonly { feature: string; value: unknown }[]>,
+): ChannelSetting[] {
   return rows.map(({ a, app }) => ({
     channel: a.channelId,
     companion: a.companionId,
     app,
     home: a.home,
     paused: a.paused,
+    features: Object.fromEntries(
+      (features.get(keyOf(a.channelId, a.companionId)) ?? []).map((f) => [f.feature, f.value]),
+    ),
   }));
 }
 
@@ -75,14 +81,5 @@ export function linkRow(channelId: string, link: WhatsappLink): typeof whatsappL
     expiresMs: link.expires === undefined ? null : Math.round(link.expires * 1000),
     error: link.error ?? null,
     atMs: link.at === undefined ? null : Math.round(link.at * 1000),
-  };
-}
-
-// A companion's pushed policy as the contract has it.
-export function policyOf(features: unknown, dryRun: boolean, access: string[]): Policy {
-  return {
-    access,
-    dryRun,
-    features: typeof features === 'object' && features !== null ? (features as Record<string, unknown>) : {},
   };
 }

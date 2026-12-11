@@ -1,7 +1,7 @@
 // The companion <-> hub contract: every table of companion.db (the companion writes, the hub reads) and config.db (the
 // hub writes, the companion reads), with the shapes of their JSON columns. Folder <data>/companions/<name>/.
-import { index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
-import type { ChannelState, DecisionKind, DecisionState } from '@agentlab/core/companion-model';
+import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import type { DecisionKind, DecisionState } from '@agentlab/core/companion-model';
 import { secondsMs } from '../utils/seconds-column.ts';
 
 export type TaskStatus = 'working' | 'waiting' | 'paused' | 'done' | 'failed' | 'stopped';
@@ -25,17 +25,6 @@ export const events = sqliteTable(
   },
   (t) => [index('events_at').on(t.at), index('events_kind').on(t.kind, t.at)],
 );
-
-// One chat app of the companion and its connection: replaced when changed.
-export const channels = sqliteTable('channels', {
-  app: text('app').primaryKey(),
-  state: text('state').$type<ChannelState>().notNull(),
-  detail: text('detail').notNull().default(''),
-  since: secondsMs('since_ms').notNull(),
-  link: text('link').notNull().default(''),
-  updated: secondsMs('updated_ms'),
-  features: text('features', { mode: 'json' }).$type<Field[]>(),
-});
 
 // The companion's own state, one JSON document per key; the hub ignores it.
 export const store = sqliteTable('store', {
@@ -80,19 +69,6 @@ export const instructions = sqliteTable('instructions', {
   updated: secondsMs('updated_ms').notNull(),
   by: text('by').notNull().default(''),
 });
-
-// A feature of one app's channel as the owner set it.
-export const channelFeatures = sqliteTable(
-  'channel_features',
-  {
-    app: text('app').notNull(),
-    feature: text('feature').notNull(),
-    value: text('value', { mode: 'json' }).$type<unknown>(),
-    updated: secondsMs('updated_ms').notNull(),
-    by: text('by').notNull().default(''),
-  },
-  (t) => [primaryKey({ columns: [t.app, t.feature] })],
-);
 
 // --- the rows' shapes ------------------------------------------------------------------------------------------
 
@@ -311,20 +287,10 @@ export interface Field {
   group?: 'who' | 'reviews' | 'posts' | 'advanced';
 }
 
-export interface ChannelData {
-  app: string;
-  state: ChannelState;
-  detail: string;
-  since: number;
-  link: string;
-  features: Field[];
-}
-
 export interface ConfigSnapshot {
   notices: Record<string, string>;
   rules: Json[];
   instructions: Record<string, string>;
-  features: Record<string, Record<string, unknown>>;
 }
 
 export interface Channel {

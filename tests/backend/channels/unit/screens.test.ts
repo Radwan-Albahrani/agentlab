@@ -53,6 +53,10 @@ const status = (id: string, app: ChannelStatus['app'], state: ChannelStatus['sta
   attached: [],
   detail: '',
   link: null,
+  sinceMs: 0,
+  graceUntilMs: 0,
+  workspace: '',
+  features: [],
 });
 
 let t: TestHub;

@@ -621,6 +621,7 @@ const program = Effect.gen(function* hubProgram() {
   );
 
   yield* loop('channel settings', 30_000, () => services.settings.refresh());
+  yield* loop('channel states', 5_000, () => services.settings.refreshStates());
 
   // the agents' cards are slow to make (the hub keeps them): asked once now, the first page is quick
   void services.agents.summaries(agentIds(services.cluster()));

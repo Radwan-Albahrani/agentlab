@@ -1,5 +1,5 @@
 // The companion's side of the companion <-> hub contract: opens companion.db (migrated, v1 folded into v2), writes its
-// events, channels and heartbeat.json, reads config.db (the hub's), keeps whatsapp-link.json while the owner links their
+// events and heartbeat.json, reads config.db (the hub's), keeps whatsapp-link.json while the owner links their
 // phone. The features that own tables of it (tasks, posts' polls, reviews' pulls, settings) have repositories of their own.
 import { Database } from 'bun:sqlite';
 import { existsSync, readFileSync } from 'node:fs';
@@ -18,15 +18,12 @@ import { fold } from './fold.ts';
 import { COMPANION_MIGRATIONS, LEGACY_COMPANION_MIGRATIONS } from './migrations.ts';
 import {
   WHATSAPP_LINK,
-  channelFeatures,
-  channels,
   events,
   instructions,
   meta,
   noticePrefs,
   routingRules,
   store,
-  type ChannelData,
   type ConfigSnapshot,
   type Field,
   type Heartbeat,
@@ -37,7 +34,7 @@ import {
 export const CONFIG_EVERY = 2_000; // ms a read of config.db is reused
 
 export function noConfig(): ConfigSnapshot {
-  return { notices: {}, rules: [], instructions: {}, features: {} };
+  return { notices: {}, rules: [], instructions: {} };
 }
 
 export function writeJsonFile(path: string, data: unknown, indent?: number): void {
@@ -130,7 +127,7 @@ function addLateColumns(client: Database): void {
 
 type Writer = SQLiteBunDatabase | Parameters<Parameters<SQLiteBunDatabase['transaction']>[0]>[0];
 
-const COMPANION_TABLES: SQLiteTable[] = [events, channels, store, meta];
+const COMPANION_TABLES: SQLiteTable[] = [events, store, meta];
 
 function upsert(db: Writer, table: SQLiteTable, key: string[], rows: Json[]): void {
   if (!rows.length) return;
@@ -165,7 +162,6 @@ export class CompanionStore {
   readonly schema: readonly Field[];
   readonly db: SQLiteBunDatabase & { $client: Database };
   private readonly client: Database;
-  private readonly written = new Map<string, string>(); // row key -> JSON last written
   private configRead: [number, ConfigSnapshot] = [0, noConfig()];
 
   constructor(opts: StoreOptions) {
@@ -218,33 +214,6 @@ export class CompanionStore {
       return;
     }
     writeFileAtomic(path, JSON.stringify({ ...link, at: now() }), { mode: 0o600 });
-  }
-
-  private replaced(key: string, rows: unknown): boolean {
-    const text = JSON.stringify(rows);
-    if (this.written.get(key) === text) return false;
-    this.written.set(key, text);
-    return true;
-  }
-
-  // Replace each chat app's connection if anything changed.
-  channels(rows: readonly ChannelData[]): void {
-    if (!this.replaced('channels', rows)) return;
-    const at = now();
-    edge.sync(
-      Effect.try({
-        try: () => {
-          this.db.transaction((tx) => {
-            tx.delete(channels).run();
-            if (rows.length)
-              tx.insert(channels)
-                .values(rows.map((r) => ({ ...r, updated: at })))
-                .run();
-          });
-        },
-        catch: failure('channels', this.dir),
-      }),
-    );
   }
 
   event(kind: string, title: string, opts: { task?: string; to?: string; detail?: unknown; ok?: boolean } = {}): void {
@@ -371,15 +340,6 @@ export const readConfigEffect = (path: string): Effect.Effect<ConfigSnapshot, Sq
           if (names.has('instructions')) {
             for (const i of db.select({ scope: instructions.scope, text: instructions.text }).from(instructions).all())
               snap.instructions[i.scope] = i.text;
-          }
-          if (names.has('channel_features')) {
-            const features = db
-              .select({ app: channelFeatures.app, feature: channelFeatures.feature, value: channelFeatures.value })
-              .from(channelFeatures)
-              .all();
-            for (const f of features) {
-              (snap.features[f.app] ??= {})[f.feature] = f.value;
-            }
           }
           return snap;
         },

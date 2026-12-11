@@ -2,6 +2,7 @@
 // that person's control key: what the hub shows of their chat-app connections, and what the person does to them.
 import { Context, Layer } from 'effect';
 import { client, CallError, type Client, type ClientOptions } from '@agentlab/core';
+import type { SettingChange } from '@agentlab/core/channel-settings';
 import { channels, CHANNELS_PORT, type ChannelSetting, type ChannelStatus } from '@agentlab/core/channels';
 import type { ChatApp } from '@agentlab/core/chat-apps';
 import { readFileSync } from 'node:fs';
@@ -13,16 +14,11 @@ export const NO_SERVICE = 'The channels service is not answering right now.';
 export interface ChannelsClientApi {
   // every channel of the person and its state, or null while their service doesn't answer
   list(person: string): Promise<ChannelStatus[] | null>;
-  // every attachment's home and paused setting, or null while their service doesn't answer
+  // every attachment's home, paused and feature settings, or null while their service doesn't answer
   settings(person: string): Promise<ChannelSetting[] | null>;
-  // The owner makes `app` home for the companion, or turns it off or on there; the service's refusal is theirs to read.
-  setting(
-    person: string,
-    companion: string,
-    app: ChatApp,
-    change: { set: 'home' } | { set: 'paused'; paused: boolean },
-    by: string,
-  ): Promise<void>;
+  // The owner makes `app` home for the companion, turns it off or on there, or sets one of its features; the service's
+  // refusal is theirs to read.
+  setting(person: string, companion: string, app: ChatApp, change: SettingChange, by: string): Promise<void>;
   control(person: string, channel: string, event: 'PAUSE' | 'RESUME' | 'RESTART'): Promise<ChannelStatus>;
   link(person: string, channel: string, phone: string): Promise<void>;
 }

@@ -4,7 +4,6 @@ import { Context, Effect, Layer } from 'effect';
 import type { Policy } from '@agentlab/core/channels';
 import { Database } from '@/core/database.ts';
 import { policies, policyAccess } from './schema.ts';
-import { policyOf } from './utils/rows.ts';
 
 export class ChannelsPoliciesRepository extends Context.Service<
   ChannelsPoliciesRepository,
@@ -31,11 +30,11 @@ export class ChannelsPoliciesRepository extends Context.Service<
           .orderBy(asc(policyAccess.userId))
           .all()
           .map((r) => r.user);
-        return policyOf(row.features, row.dryRun, access);
+        return { access, dryRun: row.dryRun };
       },
       set: (channelId, companionId, policy, atMs) => {
         db.transaction((tx) => {
-          const row = { dryRun: policy.dryRun, features: policy.features, updatedMs: atMs };
+          const row = { dryRun: policy.dryRun, updatedMs: atMs };
           tx.insert(policies)
             .values({ channelId, companionId, ...row })
             .onConflictDoUpdate({ target: [policies.channelId, policies.companionId], set: row })

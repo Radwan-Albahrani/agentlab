@@ -72,7 +72,7 @@ function olderDb(path: string): void {
   db.run("insert into contacts values ('home-whatsapp', 'friend@s.whatsapp.net', 1800000003)");
   db.run("insert into store values ('home-whatsapp', 'wa:device', '\"leafy\"')");
   db.run(
-    `insert into policies values ('home-whatsapp', 'sage', '{"access":["U2","U3"],"dryRun":true,"features":{"a":true}}', 1800000004)`,
+    `insert into policies values ('home-whatsapp', 'sage', '{"access":["U2","U3"],"dryRun":true,"features":{"group_direct":true,"topics":false,"trigger":"/word","native":false,"errands":true,"a":true}}', 1800000004)`,
   );
   db.run('insert into policies values (\'leafy-slack\', \'ghost\', \'{"access":[],"dryRun":false,"features":{}}\', 1)');
   db.run(
@@ -119,9 +119,20 @@ test('an older channels.db is converted once, with a copy kept, and opening it a
     ['sage', 1, 'sage'],
   ]);
   expect(rows(path, 'select companion_id, user_id from attachment_access')).toEqual([['leafy', 'U1']]);
-  expect(rows(path, 'select channel_id, companion_id, dry_run, features from policies')).toEqual([
-    ['home-whatsapp', 'sage', 1, '{"a":true}'],
+  expect(rows(path, 'select channel_id, companion_id, dry_run from policies')).toEqual([['home-whatsapp', 'sage', 1]]);
+  // the policy's values that differ from a feature's default (errands, native: the defaults; a: no feature) are the
+  // owner's, kept on the attachment; the policies have no features column any more
+  expect(
+    rows(
+      path,
+      'select channel_id, companion_id, feature, value, setting_by, updated_ms from attachment_features order by feature',
+    ),
+  ).toEqual([
+    ['home-whatsapp', 'sage', 'group_direct', 'true', '', 1_800_000_004_000],
+    ['home-whatsapp', 'sage', 'topics', 'false', '', 1_800_000_004_000],
+    ['home-whatsapp', 'sage', 'trigger', '"/word"', '', 1_800_000_004_000],
   ]);
+  expect(rows(path, "select count(*) from pragma_table_info('policies') where name = 'features'")).toEqual([[0]]);
   expect(rows(path, 'select user_id from policy_access order by 1')).toEqual([['U2'], ['U3']]);
   expect(rows(path, 'select channel_id, conversation, thread, companion_id, at_ms from threads order by 1')).toEqual([
     ['home-whatsapp', 'G1', 't', 'sage', 1_800_000_002_000],
@@ -152,6 +163,7 @@ test('an older channels.db is converted once, with a copy kept, and opening it a
   const again = openChannels(path);
   expect(again.orphans).toEqual([]);
   again.close();
+  expect(rows(path, 'select count(*) from attachment_features')).toEqual([[3]]);
   expect(
     rows(
       path,

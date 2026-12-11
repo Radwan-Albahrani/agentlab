@@ -1,19 +1,17 @@
-// Writes what the hub shows (@agentlab/platform/companion's tables): heartbeat, each chat app's connection, task cards
-// (what changed with more than their task; a task's own change writes its card with it, state.save), polls,
-// decisions, open pull requests. (A case's thread lines are the mirror's, written as they change.)
+// Writes what the hub shows (@agentlab/platform/companion's tables): heartbeat, task cards (what changed with more than
+// their task; a task's own change writes its card with it, state.save), polls, decisions, open pull requests. (A case's
+// thread lines are the mirror's, written as they change; each chat app's connection is the channels service's.)
 import {
   closedLine,
-  type ChannelData,
   type DecisionRow,
   type PollRow,
   type PullRow,
   type TaskStatus,
 } from '@agentlab/platform/companion';
-import type { ChannelState, Phase } from '@agentlab/core/companion-model';
+import type { Phase } from '@agentlab/core/companion-model';
 import { chat } from '@/features/channels/index.ts';
 import { COMP, config, isOwner, mode } from '@/core/companion-config.ts';
 import {
-  CHANNEL,
   POLL,
   TasksService,
   decisions,
@@ -32,12 +30,9 @@ import { ReviewsPullsService, reviewing as reviews } from '@/features/reviews/in
 import { useService } from '@/core/companion-runtime.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 
-export const DOWN_AFTER = 60; // seconds an app may take to connect before it counts as down
-
 let writing: Promise<void> = Promise.resolve(); // one publish at a time; the next waits for it
 let lastMode: string | null = null;
 let lastDecisions = ''; // the decisions as last written
-const channelRows = new Map<string, ChannelData>(); // each app's connection as the last beat left it
 
 // The hub's coarse status of each phase (machine's PHASES).
 export const STATUS: Readonly<Record<Phase, TaskStatus>> = {
@@ -60,11 +55,10 @@ export const WAITING: Readonly<Record<string, string>> = {
   reply: 'send',
 };
 
-// Forget the last beat's time and connections (a test's fresh start). Exported for tests.
+// Forget the last beat's mode and decisions (a test's fresh start). Exported for tests.
 export function reset(): void {
   lastMode = null;
   lastDecisions = '';
-  channelRows.clear();
 }
 
 // What the owner is asked for: the first item waiting on them, else an answer to the agent's question.
@@ -147,7 +141,6 @@ export async function now(): Promise<void> {
 // it); then the rows, gathered and written with no await between (so no other work changes them halfway).
 async function publish(): Promise<void> {
   await heartbeat();
-  COMP.channels(channels(Date.now() / 1000));
   const [cards, pollCards, decisionRows, pulls] = gather();
   writeCards(cards);
   useService(PostsService, (s) => s.polls(pollCards));
@@ -179,36 +172,6 @@ async function heartbeat(): Promise<void> {
     github: reviews.heartbeat(),
     agent_up: agentUp,
   });
-}
-
-// Each channel's connection, moved through CHANNEL from where it stood on the last beat. Exported for tests.
-export function channels(at: number): ChannelData[] {
-  const apps = chat.KEYS.filter((k) => chat.transportOf(k));
-  for (const app of apps) {
-    const start: ChannelState = chat.PAUSED.has(app) ? 'paused' : 'connecting';
-    const row = channelRows.get(app) ?? { app, state: start, detail: '', since: at, link: '', features: [] };
-    const [want, detail] = channelState(app, row, at);
-    row.detail = detail;
-    if (want !== row.state) {
-      // a lost connection comes back through connecting (CHANNEL): a later beat moves it on
-      const step = CHANNEL.can(row.state, want) ? want : 'connecting';
-      row.state = CHANNEL.to(row.state, step);
-      row.since = at;
-    }
-    row.link = chat.workspace(app);
-    row.features = chat.features(app);
-    channelRows.set(app, row);
-  }
-  return apps.map((a) => channelRows.get(a)).filter((r) => r !== undefined);
-}
-
-// Where an app stands now, and why ('' when all is well).
-function channelState(app: string, old: ChannelData, at: number): [ChannelState, string] {
-  if (chat.PAUSED.has(app)) return ['paused', ''];
-  if (chat.connected(app)) return chat.paired(app) ? ['live', ''] : ['pairing', chat.pairingDetail(app)];
-  const why = chat.connectionError(app);
-  const wasUp = old.state === 'live' || old.state === 'pairing' || old.state === 'down';
-  return [wasUp || at - old.since > DOWN_AFTER ? 'down' : 'connecting', why];
 }
 
 // Every row the hub shows (task cards, ledger items, polls, decisions, pull requests); the newest 300 cards.

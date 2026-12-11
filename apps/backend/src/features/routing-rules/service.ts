@@ -2,7 +2,7 @@
 // companion checks them, kept in its config.db. Each companion is its data folder.
 import { Context, Effect, Layer } from 'effect';
 import { Refused } from './errors.ts';
-import { RoutingRulesRepository, type Json, type LegacySetting } from './repository.ts';
+import { RoutingRulesRepository, type Json, type LegacyFeature, type LegacySetting } from './repository.ts';
 import { instructionsRefusal, moved, noticeRefusal, routingOf, ruleToSave, type Routing } from './utils/policy.ts';
 
 export interface RoutingRulesApi {
@@ -31,10 +31,10 @@ export interface RoutingRulesApi {
     text: string,
     by: string,
   ) => Effect.Effect<void, Refused>;
-  readonly features: (dir: string) => Record<string, Record<string, unknown>>;
-  readonly setFeature: (dir: string, app: string, feature: string, value: unknown, by: string) => void;
   readonly legacySettings: (dir: string) => LegacySetting[] | null;
   readonly dropLegacySettings: (dir: string) => void;
+  readonly legacyFeatures: (dir: string) => LegacyFeature[] | null;
+  readonly dropLegacyFeatures: (dir: string) => void;
   readonly upgrade: (dir: string) => boolean;
 }
 
@@ -88,10 +88,10 @@ export class RoutingRulesService extends Context.Service<RoutingRulesService, Ro
             repo.setInstructions(dir, scope, text.trim(), by);
             return Effect.void;
           }),
-        features: repo.features,
-        setFeature: repo.setFeature,
         legacySettings: repo.legacySettings,
         dropLegacySettings: repo.dropLegacySettings,
+        legacyFeatures: repo.legacyFeatures,
+        dropLegacyFeatures: repo.dropLegacyFeatures,
         upgrade: repo.upgrade,
       };
     }),
