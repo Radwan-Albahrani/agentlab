@@ -19,47 +19,55 @@ import {
 } from '@/shared/utils/format';
 
 describe('format', () => {
-  const now = 1_800_000_000;
+  const now = 1_800_000_000_000;
+  const SEC = 1000;
+  const HOUR = 3600 * SEC;
+  const DAY = 86_400 * SEC;
 
   it("says an inbox row's time as Linear's: now, minutes, hours, days, then the date", () => {
-    expect([10, 300, 7200, 3 * 86_400].map((d) => agoShort(now - d, now))).toEqual(['now', '5m', '2h', '3d']);
+    expect([10 * SEC, 300 * SEC, 7200 * SEC, 3 * DAY].map((d) => agoShort(now - d, now))).toEqual([
+      'now',
+      '5m',
+      '2h',
+      '3d',
+    ]);
     expect(agoShort(null, now)).toBe('');
-    const old = new Date((now - 30 * 86_400) * 1000);
-    expect(agoShort(now - 30 * 86_400, now)).toBe(
+    const old = new Date(now - 30 * DAY);
+    expect(agoShort(now - 30 * DAY, now)).toBe(
       new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(old),
     );
   });
 
   it('says how long ago, briefly, then the clock and the date', () => {
-    expect(ago(now - 10, now)).toBe('just now');
-    expect(ago(now - 600, now)).toBe('10 min ago');
-    expect(ago(now - 7200, now)).toBe('2 h ago');
+    expect(ago(now - 10 * SEC, now)).toBe('just now');
+    expect(ago(now - 600 * SEC, now)).toBe('10 min ago');
+    expect(ago(now - 7200 * SEC, now)).toBe('2 h ago');
     expect(ago(0, now)).toBe('');
-    expect(ago(now - 3 * 86_400, now)).toBe(clock(now - 3 * 86_400));
-    const old = new Date((now - 30 * 86_400) * 1000);
-    expect(ago(now - 30 * 86_400, now)).toBe(
+    expect(ago(now - 3 * DAY, now)).toBe(clock(now - 3 * DAY));
+    const old = new Date(now - 30 * DAY);
+    expect(ago(now - 30 * DAY, now)).toBe(
       new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(old),
     );
   });
 
   it('formats durations without zero padding, and sizes', () => {
-    expect(duration(42)).toBe('42 s');
-    expect(duration(600)).toBe('10 min');
-    expect(duration(3 * 3600 + 5 * 60)).toBe('3 h 5 min');
-    expect(duration(2 * 3600)).toBe('2 h');
+    expect(duration(42 * SEC)).toBe('42 s');
+    expect(duration(600 * SEC)).toBe('10 min');
+    expect(duration(3 * HOUR + 5 * 60 * SEC)).toBe('3 h 5 min');
+    expect(duration(2 * HOUR)).toBe('2 h');
     expect(gb(2 ** 30 * 1.5)).toBe('1.5 GB');
     expect(gb(null)).toBe('0.0 GB');
   });
 
   it('says a longer stretch in weeks, days and hours', () => {
-    expect(span(68 * 3600 + 9 * 60)).toBe('2 d 20 h');
-    expect(span(3 * 3600 + 49 * 60)).toBe('3 h 49 min');
-    expect(span(9 * 86_400 + 5 * 3600)).toBe('1 w 2 d');
-    expect(span(14 * 86_400)).toBe('2 w');
-    expect(span(2 * 86_400)).toBe('2 d');
-    expect(span(5 * 3600)).toBe('5 h');
-    expect(span(720)).toBe('12 min');
-    expect(span(20)).toBe('1 min');
+    expect(span(68 * HOUR + 9 * 60 * SEC)).toBe('2 d 20 h');
+    expect(span(3 * HOUR + 49 * 60 * SEC)).toBe('3 h 49 min');
+    expect(span(9 * DAY + 5 * HOUR)).toBe('1 w 2 d');
+    expect(span(14 * DAY)).toBe('2 w');
+    expect(span(2 * DAY)).toBe('2 d');
+    expect(span(5 * HOUR)).toBe('5 h');
+    expect(span(720 * SEC)).toBe('12 min');
+    expect(span(20 * SEC)).toBe('1 min');
   });
 
   it('picks a tone by fill level', () => {
@@ -69,8 +77,8 @@ describe('format', () => {
   });
 
   it("says clock times in the reader's locale, without seconds", () => {
-    const t = new Date(2026, 10, 16, 14, 5, 9).getTime() / 1000;
-    const d = new Date(t * 1000);
+    const t = new Date(2026, 10, 16, 14, 5, 9).getTime();
+    const d = new Date(t);
     expect(timeOfDay(t)).toBe(new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(d));
     expect(timeOfDay(t)).not.toMatch(/:09/);
     const week = new Intl.DateTimeFormat(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
@@ -81,10 +89,10 @@ describe('format', () => {
   });
 
   it('groups by Today, Yesterday, then the date', () => {
-    const noon = new Date(2026, 10, 16, 12).getTime() / 1000;
-    expect(dayLabel(noon - 3600, noon)).toBe('Today');
-    expect(dayLabel(noon - 86_400, noon)).toBe('Yesterday');
-    expect(dayLabel(noon - 4 * 86_400, noon)).toBe(dateLabel(noon - 4 * 86_400));
+    const noon = new Date(2026, 10, 16, 12).getTime();
+    expect(dayLabel(noon - HOUR, noon)).toBe('Today');
+    expect(dayLabel(noon - DAY, noon)).toBe('Yesterday');
+    expect(dayLabel(noon - 4 * DAY, noon)).toBe(dateLabel(noon - 4 * DAY));
   });
 
   it('says megabytes as gigabytes and big counts with separators', () => {
@@ -103,8 +111,8 @@ describe('format', () => {
 
 describe('a time ahead', () => {
   it('is the clock today, a weekday and the clock within the week, then a date', () => {
-    const noon = new Date(2026, 11, 7, 12, 0).getTime() / 1000; // a Monday
-    const at = (days: number, hour: number) => new Date(2026, 11, 7 + days, hour, 0).getTime() / 1000;
+    const noon = new Date(2026, 11, 7, 12, 0).getTime(); // a Monday
+    const at = (days: number, hour: number) => new Date(2026, 11, 7 + days, hour, 0).getTime();
     expect(upcoming(at(0, 18), noon)).toBe(timeOfDay(at(0, 18)));
     expect(upcoming(at(1, 9), noon)).toBe(clock(at(1, 9)));
     expect(upcoming(at(3, 9), noon)).toBe(clock(at(3, 9)));
