@@ -464,6 +464,25 @@ for (const width of [390, 320])
     await page.unrouteAll({ behavior: 'ignoreErrors' });
   });
 
+for (const width of [390, 320])
+  test(`a case on a phone at ${width}: folded private lines stay inside the card, nothing scrolls sideways @phone`, async ({
+    page,
+  }, info) => {
+    test.skip(!isPhone(info));
+    await guard(page);
+    await page.setViewportSize({ width, height: 700 });
+    await page.goto('/companions/scout/cases');
+    await settled(page);
+    await page
+      .getByRole('main')
+      .getByRole('link', { name: /^Summarise the incident thread Sara/ })
+      .first()
+      .click();
+    await expect(page.getByRole('region', { name: "The conversation in Scout's records" })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    if (shots) await page.screenshot({ path: shotName(info, `/companions/scout/cases#case-${width}`), fullPage: true });
+  });
+
 test('pull requests: without a GitHub App the page says how to connect one @one-theme', async ({ page }) => {
   await guard(page);
   await withPulls(page, { ready: false, bot: '', accounts: [], at: 0, error: 'not set up' }, []);

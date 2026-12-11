@@ -1268,6 +1268,13 @@ export class WhatsappTransport implements WebhookTransport {
     for (const [jid, name] of [...Object.entries(this.contacts.names), ...Object.entries(this.meta.names)]) {
       if (isPersonJid(jid) && !self.has(jid)) out.set(jid, this.meta.names[jid] || name);
     }
+    // GOWA lists many contacts twice, by number and by LID: of exactly one of each under a name, the number is the one
+    const byName = new Map<string, string[]>();
+    for (const [jid, name] of out) byName.set(name.toLowerCase(), [...(byName.get(name.toLowerCase()) ?? []), jid]);
+    for (const jids of byName.values()) {
+      const lid = jids.filter((j) => j.endsWith('@lid'));
+      if (jids.length === 2 && lid.length === 1 && lid[0]) out.delete(lid[0]);
+    }
     return out;
   }
 
