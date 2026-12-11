@@ -1,4 +1,4 @@
-// A wait as the hub lists it (a nudge): the wait's times with its job's state, tries and outcome.
+// A wait as the hub lists it (a nudge): its machine's state, with its timer's (the resume job's) tries and outcome.
 import type { Job } from 'bullmq';
 import type { z } from 'zod';
 import type { Nudge } from '@agentlab/core/accounts';
@@ -19,22 +19,24 @@ export function timesOf(w: Wait): Pick<Nudge, 'stopped' | 'resets_at' | 'due'> {
   return { stopped: w.stoppedMs / 1000, resets_at: seconds(w.resetsMs), due: w.dueMs / 1000 };
 }
 
+// What the hub shows of the wait's state: resumed is sent, cancelled is dropped, once the job has finished and says why
+// (its note); until then, as one still open: scheduled, failed once T3 has refused its "continue", and gave_up once its
+// timer (the job, read from the list `bull`) is out of tries. A wait kept before it had the resetting state shows its
+// tries the same way.
+function stateOf(wait: Wait, job: Job, bull: Listed): Nudge['state'] {
+  if (bull === 'completed' && wait.state === 'resumed') return 'sent';
+  if (bull === 'completed' && wait.state === 'cancelled') return 'dropped';
+  if (bull === 'failed') return 'gave_up';
+  return job.attemptsMade > 0 ? 'failed' : 'scheduled';
+}
+
 // bull: the list the job was read from (asking for its state afterwards could see a later one than its fields).
 export function nudgeOf(job: Job, bull: Listed, data: ResumeData, wait: Wait): Nudge {
   const result: unknown = job.returnvalue;
-  const outcome = isRecord(result) ? str(result['outcome']) : '';
-  let state: Nudge['state'];
   let note = '';
-  if (bull === 'completed') {
-    state = outcome === 'dropped' ? 'dropped' : 'sent';
-    note = isRecord(result) ? str(result['note']) : '';
-  } else if (bull === 'failed') {
-    state = 'gave_up';
-    note = job.failedReason;
-  } else if (job.attemptsMade > 0) {
-    state = 'failed';
-    note = job.failedReason;
-  } else state = 'scheduled';
+  if (bull === 'completed') note = isRecord(result) ? str(result['note']) : '';
+  else if (bull === 'failed' || job.attemptsMade > 0) note = job.failedReason;
+  const state = stateOf(wait, job, bull);
   return {
     run: data.run,
     thread: data.thread,

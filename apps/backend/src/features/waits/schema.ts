@@ -2,10 +2,7 @@
 // is only its timer, so a cancelled nudge never ends the wait.
 import { check, index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { oneOf } from '@agentlab/platform/db';
-
-// waiting: until it is due; sent: "continue" went; dropped: its chat went on, or was settled, before it was due
-export const WAIT_STATES = ['waiting', 'sent', 'dropped'] as const;
-export type WaitState = (typeof WAIT_STATES)[number];
+import { WAIT_STATES } from './machine.ts';
 
 export const waits = sqliteTable(
   'waits',
@@ -15,7 +12,7 @@ export const waits = sqliteTable(
     stoppedMs: integer('stopped_ms').notNull(),
     resetsMs: integer('resets_ms'), // when the limit resets, when anything said
     dueMs: integer('due_ms').notNull(), // when "continue" goes: after the reset, or now when someone asked
-    state: text('state', { enum: WAIT_STATES }).notNull().default('waiting'),
+    state: text('state', { enum: WAIT_STATES }).notNull().default('waiting'), // its machine's (machine.ts)
     updatedMs: integer('updated_ms').notNull(),
   },
   (t) => [
