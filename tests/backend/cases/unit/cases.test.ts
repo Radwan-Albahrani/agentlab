@@ -16,13 +16,12 @@ import {
 } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
 import { existsSync } from 'node:fs';
-import { IllegalStateError as Refused } from '@agentlab/platform/utils/machine';
+import { canState, IllegalStateError as Refused } from '@agentlab/platform/utils/machine';
 import { MINUTE_MS } from '@agentlab/platform/utils/time';
 import { join } from 'node:path';
 import { useSlack } from '#backend/src/features/channels/index.ts';
 import { routing } from '#backend/src/features/companions/index.ts';
 import type { ItemKind, ItemState } from '@agentlab/core/companion-model';
-import { canState } from '@agentlab/platform/utils/machine';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import {
   itemEvent,
