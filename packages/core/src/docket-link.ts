@@ -13,12 +13,17 @@ const Handle = z.string().regex(HANDLE);
 const Id = z.string().min(1).max(100);
 const JsonRpc = z.record(z.string(), z.unknown()); // one MCP message, passed through as is
 
-export const IssueBrief = z.object({
+// What an agent keeps of a run's issue: its ids and its card (how people and logs name it); the rest is read from Docket.
+export const IssueRef = z.object({
   id: Id.optional(), // Docket's own id, which never changes (absent in runs started before it was sent)
   identifier: z.string(), // ENG-12: changes when the issue moves board or Linear renames it
+  url: z.string(), // the issue on the hub
+  board: z.object({ id: Id }),
+});
+
+export const IssueBrief = IssueRef.extend({
   title: z.string(),
   body: z.string(),
-  url: z.string(), // the issue on the hub
   board: z.object({ id: Id, key: z.string(), name: z.string() }),
   labels: z.array(z.string()),
   priority: z.number().int().min(0).max(4),
@@ -88,6 +93,14 @@ export const toDocket = {
       }),
     ),
     output: Done,
+  }),
+  // an issue the agent has a run for, as it is now (none: Docket has no such issue, or none of this agent's runs is for
+  // it); an agent from before the call keeps an issue's content in its runs, and a Docket from before it answers 404
+  issue: call({
+    method: 'POST',
+    path: 'issue',
+    input: z.object({ id: Id }),
+    output: z.object({ issue: IssueBrief.nullable() }),
   }),
   // a plan the owner OK'd with parts: each later part becomes a sub-issue of the run's issue, made once per key
   split: call({

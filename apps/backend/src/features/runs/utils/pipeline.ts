@@ -17,7 +17,7 @@
 import { join } from 'node:path';
 import type { Layer } from 'effect';
 import type { z } from 'zod';
-import type { toAgent } from '@agentlab/core/docket-link';
+import type { IssueBrief, IssueRef, toAgent } from '@agentlab/core/docket-link';
 import {
   CHAT_STAGES,
   type Ask,
@@ -45,7 +45,11 @@ import type { PullState } from '@/features/github/index.ts';
 import type { Workspace } from '@/features/workspace/index.ts';
 import { reviewBrief } from '@/features/reviews/index.ts';
 
-export type Dispatch = z.output<typeof toAgent.startRun.input>;
+type Start = z.output<typeof toAgent.startRun.input>;
+export type Brief = z.output<typeof IssueBrief>;
+// A run's dispatch as runs.db keeps it: the issue whole as the service sent it, or by its ids and card alone once
+// Docket has given it back (utils/issue.ts); the content is then read from Docket where it is used.
+export type Dispatch = Omit<Start, 'issue'> & { issue: Brief | z.output<typeof IssueRef> };
 export type Decision = z.output<typeof toAgent.decide.input>;
 
 const RISKY = /migrat|\bauth|infra|secret|credential|dependenc|deploy|delet|drop table|permission/i;
@@ -180,9 +184,10 @@ function quoted(text: string): string {
     .join('\n');
 }
 
-export function branchOf(dispatch: Dispatch): string {
-  const slug = slugify(dispatch.issue.title, 40) || 'issue';
-  return `docket/${dispatch.issue.identifier.toLowerCase()}-${slug}`;
+// The branch a run's work goes on, from the issue's identifier and title (a dispatch that kept no title has none).
+export function branchOf(issue: Dispatch['issue']): string {
+  const slug = slugify('title' in issue ? issue.title : '', 40) || 'issue';
+  return `docket/${issue.identifier.toLowerCase()}-${slug}`;
 }
 
 function rolePrompt(role: { name: string; role: string; prompt: string } | undefined): string {
@@ -193,11 +198,10 @@ function rolePrompt(role: { name: string; role: string; prompt: string } | undef
 export function planPrompt(
   d: PipelineDeps,
   runId: string,
-  dispatch: Dispatch,
+  issue: Brief,
   facts: Facts,
   role?: Parameters<typeof rolePrompt>[0],
 ) {
-  const issue = dispatch.issue;
   return (
     rolePrompt(role) +
     `Docket issue ${issue.identifier}: "${issue.title}" (priority ${issue.priority}, board ${issue.board.name}).\n` +
@@ -228,7 +232,7 @@ const STEPS_SHAPE =
 
 export function workPrompt(d: PipelineDeps, runId: string, dispatch: Dispatch, facts: Facts): string {
   const key = dispatch.issue.identifier;
-  const branch = facts.branch || branchOf(dispatch);
+  const branch = facts.branch || branchOf(dispatch.issue);
   const start = facts.resumed
     ? `Docket resumed ${key}: carry on with the approved plan where the work stopped, in this chat's worktree on the ` +
       `branch ${branch}. `
@@ -246,10 +250,10 @@ export function workPrompt(d: PipelineDeps, runId: string, dispatch: Dispatch, f
   );
 }
 
-export function reviewPrompt(d: PipelineDeps, runId: string, dispatch: Dispatch, facts: Facts, models: Models): string {
+export function reviewPrompt(d: PipelineDeps, runId: string, issue: Brief, facts: Facts, models: Models): string {
   return reviewBrief({
     pr: facts.pr,
-    issue: dispatch.issue,
+    issue,
     box: folder(d, runId),
     plan: facts.reviewPlan,
     models,

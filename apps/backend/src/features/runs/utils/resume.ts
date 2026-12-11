@@ -36,7 +36,7 @@ export function earlier(
       if (!thread || facts.ended === 'plan declined') continue;
       const turn = yield* t3.turn(thread);
       if (turn.state === 'none' || turn.gone) continue;
-      const branch = facts.branch || branchOf(r.dispatch); // the branch its chat's worktree is on
+      const branch = facts.branch || branchOf(r.dispatch.issue); // the branch its chat's worktree is on
       return { thread, facts: { ...facts, branch }, approved: approvedIn(facts) };
     }
     return undefined;

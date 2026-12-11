@@ -27,6 +27,7 @@ import {
   RESTART_GRACE_S,
   risky,
   type Change,
+  type Brief,
   type Dispatch,
   type Facts,
   type Loaded,
@@ -35,11 +36,12 @@ import {
 } from './pipeline.ts';
 import { pick } from '@/features/workspace/index.ts';
 import { chatsOf } from './effects.ts';
-import type { GitHubFailed, T3Unreachable } from '@/features/runs/errors.ts';
+import type { GitHubFailed, IssueGone, LinkDown, T3Unreachable } from '@/features/runs/errors.ts';
+import { issueOf } from './issue.ts';
 import { handled, set } from './log.ts';
 import { fail } from './owner-events.ts';
 import { earlier } from './resume.ts';
-import { Deps, locked, nowS, prState, T3, type Services } from '@/features/runs/utils/services.ts';
+import { Deps, locked, nowS, prState, T3, type Link, type Services } from '@/features/runs/utils/services.ts';
 import { apply, load, note, patch } from './moves.ts';
 
 export const HELD_LOOK_MS = 60_000; // a held run looks for its chat running again this often (a cheap read)
@@ -48,7 +50,7 @@ const MERGE_LOOK_MS = 60_000; // a PR waiting to merge is looked at this often
 const REVIEW_STOPPED_TEXT =
   'You stopped the review, so Docket left it alone. Nudge it to have it reviewed again, or stop the run.';
 
-type Look = Effect.Effect<number | undefined, T3Unreachable | GitHubFailed, Services>;
+type Look = Effect.Effect<number | undefined, T3Unreachable | GitHubFailed | LinkDown, Services>;
 
 // One look at the run; when to look again (ms from now), or undefined when nothing will change without its owner.
 export function tick(runId: string): Effect.Effect<number | undefined, never, Services> {
@@ -64,7 +66,9 @@ export function tick(runId: string): Effect.Effect<number | undefined, never, Se
         stage: { from: stageOf(run.snapshot) },
       });
       const next = yield* ticked(d, runId, run).pipe(
-        Effect.catch((e: T3Unreachable | GitHubFailed) => handled(e, 'looks again soon').pipe(Effect.as(d.pollMs))),
+        Effect.catch((e: T3Unreachable | GitHubFailed | LinkDown) =>
+          handled(e, 'looks again soon').pipe(Effect.as(d.pollMs)),
+        ),
       );
       yield* set({ next: { inMs: next ?? null } });
       return next;
@@ -139,7 +143,11 @@ function queued(d: PipelineDeps, runId: string, run: Loaded): Look {
       yield* fail(runId, 'Nothing to resume: the chat that held its plan is gone. Start it instead.');
       return undefined;
     }
-    const found = yield* projectOf(d, runId, run.dispatch);
+    const found = yield* projectOf(d, runId, run.dispatch).pipe(
+      Effect.catchTag('IssueGone', () =>
+        Effect.succeed({ error: 'Docket has no issue to give for this run: start the card again.' }),
+      ),
+    );
     if ('error' in found) {
       yield* fail(runId, found.error);
       return undefined;
@@ -182,15 +190,17 @@ function queuedWait(runId: string, run: Loaded, wait: RunWait): Effect.Effect<vo
 }
 
 // The workspace folder the run works in: the one the board's (or the issue's project's) repository names, else the
-// agent's pick and why (repos.ts); an error, for the run's failure, when there is none.
+// agent's pick and why (repos.ts); an error, for the run's failure, when there is none. The pick reads the issue from
+// Docket, and a Docket that does not answer fails with LinkDown (the run stays queued and looks again).
 export function projectOf(
   d: PipelineDeps,
   runId: string,
   dispatch: Dispatch,
-): Effect.Effect<{ folder: string; why: string } | { error: string }, never, RunsRepository> {
+): Effect.Effect<{ folder: string; why: string } | { error: string }, LinkDown | IssueGone, RunsRepository | Link> {
   return Effect.gen(function* projectOf() {
     const history = yield* (yield* RunsRepository).projectsOnBoard(runId, dispatch.issue.board.id);
-    return yield* Effect.promise(() => projectIn(d, dispatch, history));
+    const issue = dispatch.settings.repo ? undefined : yield* issueOf(runId, dispatch);
+    return yield* Effect.promise(() => projectIn(d, dispatch, history, issue));
   });
 }
 
@@ -198,6 +208,7 @@ async function projectIn(
   d: PipelineDeps,
   dispatch: Dispatch,
   history: string[],
+  issue: Brief | undefined, // none when the settings name the repository
 ): Promise<{ folder: string; why: string } | { error: string }> {
   const repos = await d.workspace.repos();
   const where = d.ctx.env.workspace;
@@ -211,7 +222,7 @@ async function projectIn(
     };
   }
   const hints = (dispatch as Partial<Dispatch>).hints ?? { comments: [], links: [] }; // none on a run from before them
-  const picked = await pick(d.workspace, (prompt) => d.ask(prompt), { issue: dispatch.issue, hints, history });
+  const picked = issue && (await pick(d.workspace, (prompt) => d.ask(prompt), { issue, hints, history }));
   if (picked) return picked;
   return {
     error: `Couldn't tell which repository this is for (in ${where}: ${listed}). Name a file or the repository in the issue, or set the board's repository.`,

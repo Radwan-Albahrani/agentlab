@@ -7,7 +7,7 @@ import { chats } from '@/features/chats/index.ts';
 import type { Lane } from './utils/owed.ts';
 import { OVER_STAGES } from './utils/over.ts';
 import { noChats, ROLES, type Binding, type RunChats } from './utils/run-chats.ts';
-import { effects, runs } from './schema.ts';
+import { effects, ISSUE_CONTENT, runs } from './schema.ts';
 
 export type RunRecord = typeof runs.$inferSelect;
 export type NewRun = typeof runs.$inferInsert;
@@ -50,6 +50,9 @@ export class RunsRepository extends Context.Service<
     // a run queued again: its record as saved, its chats, and what its old attempt still owed a chat or GitHub dropped,
     // in one
     readonly requeue: (runId: string, columns: Partial<NewRun>, binding: Binding) => Effect.Effect<void>;
+    // the run's dispatch without its issue's content, once Docket has given it back; a run that has a chat and no
+    // branch fact keeps it (the branch is then read from the title), and so does one whose issue has no id
+    readonly trimIssue: (runId: string) => Effect.Effect<void>;
     // the next pending effect of the lane, in order
     readonly nextOwed: (runId: string, lane: Lane) => Effect.Effect<EffectRow | undefined>;
     readonly putOwed: (id: number, change: Partial<EffectRow>) => Effect.Effect<void>;
@@ -208,6 +211,19 @@ export class RunsRepository extends Context.Service<
             bindChats(tx, runId, binding);
             dropOwed(tx, runId);
           });
+        }),
+      // one statement, so a run saved meanwhile (a requeue's new dispatch) is never overwritten by an older one
+      trimIssue: (runId) =>
+        Effect.sync(() => {
+          const paths = sql.join(
+            ISSUE_CONTENT.map((path) => sql`${`$.issue.${path}`}`),
+            sql`, `,
+          );
+          db.run(sql`
+            update ${runs} set dispatch = json_remove(dispatch, ${paths})
+            where run_id = ${runId} and json_extract(dispatch, '$.issue.id') is not null
+              and (coalesce(json_extract(facts, '$.branch'), '') <> ''
+                or not exists (select 1 from ${chats} where ${chats.runId} = ${runId}))`);
         }),
       nextOwed: (runId, lane) =>
         Effect.sync(() =>
