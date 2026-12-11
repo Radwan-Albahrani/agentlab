@@ -53,20 +53,16 @@ export function settingsOf(
   }));
 }
 
-const secondsOf = (ms: number | null): number | undefined => (ms === null ? undefined : ms / 1000);
-
-// A stored WhatsApp link as the contract has it (its times in seconds), or null when it is not one.
+// A stored WhatsApp link as the contract has it, or null when it is not one.
 export function linkOf(row: WhatsappLinkRow | undefined): WhatsappLink | null {
   if (!row) return null;
-  const expires = secondsOf(row.expiresMs);
-  const at = secondsOf(row.atMs);
   const parsed = WhatsappLink.safeParse({
     state: row.state,
     ...(row.qr === null ? {} : { qr: row.qr }),
     ...(row.code === null ? {} : { code: row.code }),
-    ...(expires === undefined ? {} : { expires }),
+    ...(row.expiresMs === null ? {} : { expires: row.expiresMs }),
     ...(row.error === null ? {} : { error: row.error }),
-    ...(at === undefined ? {} : { at }),
+    ...(row.atMs === null ? {} : { at: row.atMs }),
   });
   return parsed.success ? parsed.data : null;
 }
@@ -78,8 +74,8 @@ export function linkRow(channelId: string, link: WhatsappLink): typeof whatsappL
     state: link.state,
     qr: link.qr ?? null,
     code: link.code ?? null,
-    expiresMs: link.expires === undefined ? null : Math.round(link.expires * 1000),
+    expiresMs: link.expires ?? null,
     error: link.error ?? null,
-    atMs: link.at === undefined ? null : Math.round(link.at * 1000),
+    atMs: link.at ?? null,
   };
 }

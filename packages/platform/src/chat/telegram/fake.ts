@@ -189,8 +189,8 @@ export class FakeStore implements Store {
   }
 }
 
-export function apiError(code: number, description: string, retryAfter = 0): TelegramError {
-  return new TelegramError('x', code, description, retryAfter);
+export function apiError(code: number, description: string, retryAfterMs = 0): TelegramError {
+  return new TelegramError('x', code, description, retryAfterMs);
 }
 
 let seq = 1;
@@ -272,7 +272,7 @@ export const fakeChannel: MakeFakeChannel = async (ctx) => {
   const transport = new TelegramTransport(ctx, {
     call: api.call,
     token: '123:TEST',
-    groupWait: 0,
+    groupWaitMs: 0,
     sleep: async () => {},
   });
   await transport.connect();

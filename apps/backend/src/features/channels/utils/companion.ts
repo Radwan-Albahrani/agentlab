@@ -21,7 +21,7 @@ export interface Companion {
   readonly FILES: string;
   readonly AGENT_FILES: string;
   readonly COMP: ChannelContext['store'];
-  readonly GUEST_HOLD: number;
+  readonly GUEST_HOLD_MS: number;
   readonly CHANNELS: readonly Attached[];
   readonly CHANNELS_URL: string;
   readonly CHANNELS_KEY: string;

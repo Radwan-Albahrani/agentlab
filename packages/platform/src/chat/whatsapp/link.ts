@@ -8,13 +8,14 @@ import { sameKey } from '../../auth/index.ts';
 import { fetched } from '../../io/http.ts';
 import { asRecord as rec, asScalarString as str } from '../../utils/json.ts';
 import { errorText } from '../../utils/text.ts';
+import { SECOND_MS } from '../../utils/time.ts';
 
 type Json = Record<string, unknown>;
 export type Files = Record<string, [name: string, data: Uint8Array]>;
 export type Fetcher = (input: string, init: RequestInit) => Promise<Response>;
 
 export const BASE = 'http://whatsapp:3000'; // GOWA, on a network only its owner process shares with it
-export const TIMEOUT = 30;
+export const TIMEOUT_MS = 30 * SECOND_MS;
 export const ENDPOINTS: ReadonlySet<string> = new Set([
   'GET /app/status',
   'GET /app/login',
@@ -98,7 +99,7 @@ export class GowaLink {
       method,
       headers,
       ...(body !== undefined ? { body } : {}),
-      signal: AbortSignal.timeout(TIMEOUT * 1000),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     return [res.status, new Uint8Array(await res.arrayBuffer())];
   }

@@ -185,7 +185,7 @@ test('wait_live ends live, or with what the channel waits on', async () => {
     },
     () => clock,
   );
-  const out = await ticking.waitLive('work-slack', 5);
+  const out = await ticking.waitLive('work-slack', 5_000);
   expect(text(out)).toContain('not live yet');
   expect(clock).toBe(6_000); // polled every 3 s until past the timeout
 });

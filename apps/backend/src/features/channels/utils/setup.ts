@@ -9,7 +9,7 @@ import { channelSlug } from './slug.ts';
 export const READ_WAIT_MS = 30_000;
 export const CHANGE_WAIT_MS = 300_000; // agentctl changes the cluster and applies the stacks it touches
 export const ANSWER_MS = CHANGE_WAIT_MS + 30_000;
-export const WAIT_LIVE_MAX_S = 110; // under the relay's own timeout; call it again to wait longer
+export const WAIT_LIVE_MAX_MS = 110_000; // under the relay's own timeout; call it again to wait longer
 
 // --- what the host answers a list with (apps/backend/src/entry/host) ---------------------------------------
 
