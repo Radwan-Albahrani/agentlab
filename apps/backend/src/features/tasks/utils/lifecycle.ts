@@ -15,8 +15,9 @@
 // The turn, question, pause, stop_cause, pause_closed and phase are the task machine's (../task.machine.ts): send()
 // below is the only writer of those fields of the record.
 import type { Phase } from '@agentlab/core/companion-model';
-import { apply, IllegalStateError, restore } from '@agentlab/platform/utils/machine';
+import { apply, restore } from '@agentlab/platform/utils/machine';
 import { chat } from '@/features/channels/index.ts';
+import { IllegalStateError } from '@/features/tasks/machine.ts';
 import {
   phaseOf as machinePhaseOf,
   stateFor,

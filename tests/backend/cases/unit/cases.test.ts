@@ -16,6 +16,7 @@ import {
 } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
 import { existsSync } from 'node:fs';
+import { IllegalStateError as Refused } from '@agentlab/platform/utils/machine';
 import { MINUTE_MS } from '@agentlab/platform/utils/time';
 import { join } from 'node:path';
 import { useSlack } from '#backend/src/features/channels/index.ts';
@@ -431,7 +432,7 @@ test('moves the state machine does not allow are bugs, not states', async () => 
   expect(() => ledger.move(t, it, 'awaiting_owner')).toThrow(`message ${it.id}: sent -> awaiting_owner`);
   expect(() => {
     machine.beginTurn(t, 'owner', 'thread');
-  }).toThrow(machine.IllegalStateError); // the colleague's turn runs
+  }).toThrow(Refused); // the colleague's turn runs
   expect(() => {
     machine.openCase(t, 'own', { ch: 'D_OWNER', ts: '1.0' }, { ch: 'D_OWNER', ts: '0.9' });
   }).toThrow(machine.IllegalStateError); // has one
