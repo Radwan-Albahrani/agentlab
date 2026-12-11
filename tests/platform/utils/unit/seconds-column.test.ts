@@ -4,7 +4,7 @@ import { expect, test } from 'bun:test';
 import { eq, lt } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/bun-sqlite';
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
-import { secondsMs } from '#backend/src/core/utils/seconds-column.ts';
+import { secondsMs } from '@agentlab/platform/utils/seconds-column';
 
 const things = sqliteTable('things', {
   id: text('id').primaryKey(),

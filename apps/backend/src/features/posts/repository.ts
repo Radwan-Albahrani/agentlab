@@ -30,9 +30,9 @@ export class PostsRepository extends Context.Service<
             set: {
               task: sql`excluded.task`,
               open: sql`excluded.open`,
-              closes: sql`excluded.closes`,
-              updated: sql`excluded.updated`,
-              closed: sql`excluded.closed`,
+              closes: sql`excluded.closes_ms`,
+              updated: sql`excluded.updated_ms`,
+              closed_ms: sql`excluded.closed_ms`,
               question: sql`excluded.question`,
               channel: sql`excluded.channel`,
               link: sql`excluded.link`,

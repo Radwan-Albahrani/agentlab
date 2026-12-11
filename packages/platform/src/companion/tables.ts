@@ -1,7 +1,8 @@
 // The companion <-> hub contract: every table of companion.db (the companion writes, the hub reads) and config.db (the
 // hub writes, the companion reads), with the shapes of their JSON columns. Folder <data>/companions/<name>/.
-import { index, integer, primaryKey, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import type { ChannelState, DecisionKind, DecisionState } from '@agentlab/core/companion-model';
+import { secondsMs } from '../utils/seconds-column.ts';
 
 export type TaskStatus = 'working' | 'waiting' | 'paused' | 'done' | 'failed' | 'stopped';
 
@@ -14,7 +15,7 @@ export const events = sqliteTable(
   'events',
   {
     id: integer('id').primaryKey(),
-    at: real('at').notNull(),
+    at: secondsMs('at_ms').notNull(),
     kind: text('kind'),
     title: text('title'),
     task: text('task'),
@@ -30,9 +31,9 @@ export const channels = sqliteTable('channels', {
   app: text('app').primaryKey(),
   state: text('state').$type<ChannelState>().notNull(),
   detail: text('detail').notNull().default(''),
-  since: real('since').notNull(),
+  since: secondsMs('since_ms').notNull(),
   link: text('link').notNull().default(''),
-  updated: real('updated'),
+  updated: secondsMs('updated_ms'),
   features: text('features', { mode: 'json' }).$type<Field[]>(),
 });
 
@@ -40,14 +41,14 @@ export const channels = sqliteTable('channels', {
 export const store = sqliteTable('store', {
   key: text('key').primaryKey(),
   value: text('value', { mode: 'json' }).$type<unknown>().notNull(),
-  updated: real('updated'),
+  updated: secondsMs('updated_ms'),
 });
 
 // What this database's TS migrations did (one row per one-time step), beside Drizzle's own table.
 export const meta = sqliteTable('meta', {
   key: text('key').primaryKey(),
   value: text('value').notNull(),
-  at: real('at').notNull(),
+  at: secondsMs('at_ms').notNull(),
 });
 
 // --- config.db (the hub writes, the companion reads; rollback journal, so a read-only reader needs no -shm) ----------
@@ -56,7 +57,7 @@ export const meta = sqliteTable('meta', {
 export const noticePrefs = sqliteTable('notice_prefs', {
   kind: text('kind').primaryKey(),
   dest: text('dest').notNull(),
-  updated: real('updated').notNull(),
+  updated: secondsMs('updated_ms').notNull(),
   by: text('by').notNull().default(''),
 });
 
@@ -68,7 +69,7 @@ export const routingRules = sqliteTable('routing_rules', {
   match: text('match', { mode: 'json' }).$type<Json>().notNull(),
   action: text('action', { mode: 'json' }).$type<Json>().notNull(),
   note: text('note').notNull().default(''),
-  updated: real('updated').notNull(),
+  updated: secondsMs('updated_ms').notNull(),
   by: text('by').notNull().default(''),
 });
 
@@ -76,7 +77,7 @@ export const routingRules = sqliteTable('routing_rules', {
 export const instructions = sqliteTable('instructions', {
   scope: text('scope').primaryKey(),
   text: text('text').notNull().default(''),
-  updated: real('updated').notNull(),
+  updated: secondsMs('updated_ms').notNull(),
   by: text('by').notNull().default(''),
 });
 
@@ -87,7 +88,7 @@ export const channelFeatures = sqliteTable(
     app: text('app').notNull(),
     feature: text('feature').notNull(),
     value: text('value', { mode: 'json' }).$type<unknown>(),
-    updated: real('updated').notNull(),
+    updated: secondsMs('updated_ms').notNull(),
     by: text('by').notNull().default(''),
   },
   (t) => [primaryKey({ columns: [t.app, t.feature] })],

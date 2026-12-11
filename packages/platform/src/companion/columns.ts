@@ -7,7 +7,8 @@ import { stableJson } from '../utils/json.ts';
 export const COLUMNS_STEP = 'v3-columns';
 export const POLLS_PULLS_STEP = 'v4-polls-pulls';
 
-export type ColumnKind = 'text' | 'real' | 'int' | 'bool' | 'json';
+// seconds: a time the record counts in seconds, kept as integer ms in its column.
+export type ColumnKind = 'text' | 'real' | 'seconds' | 'int' | 'bool' | 'json';
 export interface ColumnField {
   key: string; // the field's name in the record
   col: string; // its column
@@ -18,7 +19,6 @@ export type Cell = string | number | null;
 type Row = Record<string, unknown>;
 
 const f = (key: string, kind: ColumnKind, col = key): ColumnField => ({ key, col, kind });
-const nullable = (key: string, kind: ColumnKind): ColumnField => ({ key, col: key, kind, nullable: true });
 
 // A task's record but its ledger (ledger_items) and review (reviews). Names the card columns use too get an own_ prefix.
 export const TASK_FIELDS: ColumnField[] = [
@@ -38,8 +38,8 @@ export const TASK_FIELDS: ColumnField[] = [
   f('prs', 'json'),
   f('workers_said', 'int'),
   f('last_status', 'text'),
-  f('last_status_at', 'real'),
-  f('quiet_since', 'real'),
+  f('last_status_at', 'seconds', 'last_status_ms'),
+  f('quiet_since', 'seconds', 'quiet_since_ms'),
   f('options', 'json'),
   f('key', 'text', 'own_key'),
   f('moved', 'bool'),
@@ -60,7 +60,7 @@ export const TASK_FIELDS: ColumnField[] = [
   f('closed', 'text'),
   f('poll', 'text'),
   f('queue', 'json'),
-  f('down_since', 'real'),
+  f('down_since', 'seconds', 'down_since_ms'),
   f('source', 'text', 'own_source'),
   f('source_ch', 'text'),
   f('source_im', 'bool'),
@@ -127,7 +127,7 @@ export const LINE_FIELDS: ColumnField[] = [
 
 // A poll but its id, task, open and closes (the row's other columns): when it closed, what it asks, where it was posted.
 export const POLL_FIELDS: ColumnField[] = [
-  nullable('closed', 'real'),
+  { key: 'closed', col: 'closed_ms', kind: 'seconds', nullable: true },
   f('question', 'text'),
   f('channel', 'text'),
   f('link', 'text'),
@@ -154,6 +154,7 @@ export const PULL_FIELDS: ColumnField[] = [
 export const SQL_TYPE: Record<ColumnKind, string> = {
   text: 'TEXT',
   real: 'REAL',
+  seconds: 'INTEGER',
   int: 'INTEGER',
   bool: 'INTEGER',
   json: 'TEXT',
@@ -170,6 +171,8 @@ function encode(field: ColumnField, value: unknown): Cell {
     case 'real':
     case 'int':
       return typeof value === 'number' && Number.isFinite(value) ? value : bad();
+    case 'seconds':
+      return typeof value === 'number' && Number.isFinite(value) ? Math.round(value * 1000) : bad();
     case 'bool':
       return typeof value === 'boolean' ? Number(value) : bad();
     case 'json':
@@ -179,6 +182,7 @@ function encode(field: ColumnField, value: unknown): Cell {
 
 function decode(field: ColumnField, cell: unknown): unknown {
   if (field.kind === 'bool') return Boolean(cell);
+  if (field.kind === 'seconds') return Number(cell) / 1000;
   if (field.kind === 'json') return JSON.parse(String(cell)) as unknown;
   return cell;
 }
@@ -261,9 +265,7 @@ export function moveToColumns(client: Database, now = Date.now()): Moved | null 
     const items = move(client, { table: 'ledger_items', old: 'data', fields: ITEM_FIELDS, where: '1' });
     const lines = move(client, { table: 'thread', old: 'data', fields: LINE_FIELDS, where: '1' });
     const moved = { tasks, items, lines };
-    client
-      .query('insert into meta (key, value, at) values (?, ?, ?)')
-      .run(COLUMNS_STEP, JSON.stringify(moved), now / 1000);
+    client.query('insert into meta (key, value, at_ms) values (?, ?, ?)').run(COLUMNS_STEP, JSON.stringify(moved), now);
     return moved;
   });
   return run();
@@ -282,8 +284,8 @@ export function movePollsPulls(client: Database, now = Date.now()): MovedPollsPu
     const pulls = move(client, { table: 'pulls', old: 'data', fields: PULL_FIELDS, where: '1' });
     const moved = { polls, pulls };
     client
-      .query('insert into meta (key, value, at) values (?, ?, ?)')
-      .run(POLLS_PULLS_STEP, JSON.stringify(moved), now / 1000);
+      .query('insert into meta (key, value, at_ms) values (?, ?, ?)')
+      .run(POLLS_PULLS_STEP, JSON.stringify(moved), now);
     return moved;
   });
   return run();
