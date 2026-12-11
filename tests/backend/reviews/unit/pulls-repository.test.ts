@@ -5,8 +5,9 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PULL_FIELDS, fromColumns, openCompanionDb, type PullRow } from '@agentlab/platform/companion';
+import { eq } from 'drizzle-orm';
 import { Effect, Layer } from 'effect';
-import { pulls } from '#backend/src/features/reviews/index.ts';
+import { pullLabels, pulls } from '#backend/src/features/reviews/index.ts';
 import { ReviewsPullsRepository } from '#backend/src/features/reviews/pulls.repository.ts';
 import { ReviewsPullsService } from '#backend/src/features/reviews/pulls.service.ts';
 import { Database } from '#backend/src/core/database.ts';
@@ -62,7 +63,19 @@ const stored = (): PullRow[] =>
     .all()
     .map(
       (p) =>
-        ({ id: p.id, repo: p.repo, number: p.number, updated: p.updated, ...fromColumns(PULL_FIELDS, p) }) as PullRow,
+        ({
+          id: p.id,
+          repo: p.repo,
+          number: p.number,
+          updated: p.updated,
+          ...fromColumns(PULL_FIELDS, p),
+          labels: opened.db
+            .select({ name: pullLabels.name, color: pullLabels.color })
+            .from(pullLabels)
+            .where(eq(pullLabels.pullId, p.id))
+            .orderBy(pullLabels.position)
+            .all(),
+        }) as PullRow,
     );
 
 test('the list is stored as columns and reads back whole', () => {

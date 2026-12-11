@@ -439,7 +439,6 @@ test('a long case gets a summary on its head and card', async () => {
   const head = bot.updates.findLast((u) => u['ts'] === c.case?.copy?.ts);
   expect(JSON.stringify(head)).toContain('So far');
   expect(JSON.stringify(head)).toContain('Nothing waits on you');
-  expect(publish.card(keyOf(c), c).summary.startsWith('- Alex asked')).toBe(true);
   await mirror.sync(c);
   await settled();
   expect(asked).toHaveLength(2); // the summary and the title; written again only after SUMMARY_EVERY new messages

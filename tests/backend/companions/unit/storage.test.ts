@@ -2,23 +2,18 @@ import { COMPANION_DIR, ROUTE, fresh, setSettings } from '#tests/backend/support
 import { existsSync, readFileSync, statSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
-import { ITEM_FIELDS, POLL_FIELDS, TASK_FIELDS, fromColumns, store } from '@agentlab/platform/companion';
+import { ITEM_FIELDS, fromColumns, store } from '@agentlab/platform/companion';
 import { eq, gt, like } from 'drizzle-orm';
 import { chat } from '#backend/src/features/channels/index.ts';
 import { COMP, FILES, config } from '#tests/backend/support/companion/env.ts';
 import { projects } from '#backend/src/features/chats/index.ts';
-import { pollsTable } from '#backend/src/features/posts/index.ts';
+import { pollOptions, pollsTable } from '#backend/src/features/posts/index.ts';
+import { recordOf } from '#backend/src/features/tasks/utils/columns.ts';
 import { pulls } from '#backend/src/features/reviews/index.ts';
 import { publish } from '#backend/src/features/companions/index.ts';
 import { ledger, machine, prompts, schema, store as state, type Task } from '#backend/src/features/tasks/index.ts';
 
-const { decisions: decisionsTable, ledgerItems, tasks: taskTable } = schema;
-
-interface PollShown {
-  id: string;
-  open: boolean;
-  options: { label: string }[];
-}
+const { decisions: decisionsTable, ledgerItems, taskPrs, tasks: taskTable } = schema;
 
 beforeEach(async () => {
   await fresh();
@@ -34,10 +29,16 @@ function row(id: string) {
   return COMP.db.select().from(taskTable).where(eq(taskTable.id, id)).get();
 }
 
-// The record a task's columns hold.
+// The record a task's columns and its rows of pull requests hold.
 function record(id: string): Record<string, unknown> {
   const r = row(id);
-  return r ? fromColumns(TASK_FIELDS, r) : {};
+  const prs = COMP.db.select().from(taskPrs).where(eq(taskPrs.taskId, id)).orderBy(taskPrs.position).all();
+  return r
+    ? recordOf(
+        r,
+        prs.map((p) => p.url),
+      )
+    : {};
 }
 
 test('save writes only the task that changed', async () => {
@@ -224,6 +225,7 @@ test('a task is one row (its record, ledger and review apart), every other state
   const t = state.newTask('C1', '8.1', 'T8', 'Golden', 'f8', '8.1', null, ROUTE);
   ledger.add(t, 'in', null, { text: 'hi' });
   t.review = { asked_by: ['octocat'] };
+  machine.settle(t); // the phase is the record's own column: a task that was settled has it
   state.state.drafts = { d1: { status: 'pending' } };
   state.state.inbox = {};
   try {
@@ -267,7 +269,8 @@ test('the rows a publish writes', async () => {
     closes: Date.now() / 1000 + 3600,
     multiple: false,
   };
-  t.title = 'Merge it now'; // a change the beat writes to the card
+  t.title = 'Merge it now'; // the title is the record's column: state.save writes it, the publish only the card's own
+  state.save();
   await publish.now();
   const c = row('C1:10.1');
   expect([c?.title, c?.kind, c?.status, c?.waiting, c?.phase, c?.party]).toEqual([
@@ -287,7 +290,16 @@ test('the rows a publish writes', async () => {
     .select()
     .from(pollsTable)
     .all()
-    .map((p) => ({ id: p.id, open: p.open, ...fromColumns(POLL_FIELDS, p) }) as PollShown);
+    .map((p) => ({
+      id: p.id,
+      open: p.open,
+      options: COMP.db
+        .select()
+        .from(pollOptions)
+        .where(eq(pollOptions.pollId, p.id))
+        .orderBy(pollOptions.position)
+        .all(),
+    }));
   expect(polls.map((p) => [p.id, p.open, p.options.map((o) => o.label)])).toEqual([['p1', true, ['Pizza', 'Soup']]]);
   const decisions = COMP.db.select().from(decisionsTable).all();
   expect(decisions.map((d) => [d.id, d.kind, d.state, d.title, d.yes, d.taskId])).toEqual([

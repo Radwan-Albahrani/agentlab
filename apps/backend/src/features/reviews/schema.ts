@@ -3,7 +3,7 @@
 // a review task reviews and what it published) and pulls (the open ones), kept by the companion. All are made by their
 // database's migrations.
 import type { Json } from '@agentlab/platform/companion/tables';
-import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { HANDOVER_STATES } from './handover.machine.ts';
 
 // The pull request a review task reviews and what it published: one per review task (its task's row, which it goes with,
@@ -39,7 +39,6 @@ export const pulls = sqliteTable('pulls', {
   draft: integer('draft'),
   author: text('author'),
   avatar: text('avatar'),
-  labels: text('labels'),
   additions: integer('additions'),
   deletions: integer('deletions'),
   created: text('created'),
@@ -47,6 +46,20 @@ export const pulls = sqliteTable('pulls', {
   ci: text('ci'),
   review: text('review'),
 });
+
+// A pull request's labels, in the order GitHub lists them.
+export const pullLabels = sqliteTable(
+  'pull_labels',
+  {
+    pullId: text('pull_id')
+      .notNull()
+      .references(() => pulls.id, { onDelete: 'cascade' }),
+    position: integer('position').notNull(),
+    name: text('name').notNull(),
+    color: text('color').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.pullId, t.position] })],
+);
 
 // A pull request handed to the owner's companion to review as its GitHub App (bridge handovers/handBack).
 export const handovers = sqliteTable(

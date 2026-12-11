@@ -8,11 +8,20 @@ import {
   type LedgerRow,
   type LineRow,
 } from '@agentlab/platform/companion';
-import type { CardRow, ledgerItems, tasks, thread } from '@/features/tasks/schema.ts';
+import { z } from 'zod';
+import type { CardRow, ledgerItemMsgs, ledgerItems, tasks, thread } from '@/features/tasks/schema.ts';
+import { CaseSummary, Party, Pause, Retry, Route } from './shapes.ts';
 
 export type ItemInsert = typeof ledgerItems.$inferInsert;
+export type ItemMsgInsert = typeof ledgerItemMsgs.$inferInsert;
 export type LineInsert = typeof thread.$inferInsert;
 export type TaskInsert = typeof tasks.$inferInsert;
+type TaskRow = typeof tasks.$inferSelect;
+
+const Spots = z.array(z.tuple([z.string(), z.string()]));
+const ms = (seconds: number | null | undefined): number | null =>
+  seconds === null || seconds === undefined ? null : Math.round(seconds * 1000);
+const seconds = (millis: number | null): number | undefined => (millis === null ? undefined : millis / 1000);
 
 // A card's columns to write on its task's row (all but the row's id).
 export function cardColumns(card: CardRow): Omit<CardRow, 'id'> {
@@ -20,20 +29,78 @@ export function cardColumns(card: CardRow): Omit<CardRow, 'id'> {
   return columns;
 }
 
-// A task's record as its columns.
-export function recordColumns(record: Json): Partial<TaskInsert> {
-  return toColumns(TASK_FIELDS, record);
+// A task's record as its columns: a field the card also names is that column, a party, a summary, a pause and a retry are
+// several, and the record's list of pull requests is rows of task_prs (the second part).
+export function recordColumns(record: Json): [Partial<TaskInsert>, string[]] {
+  const route = Route.optional().parse(record['route']);
+  const party = Party.optional().parse(record['party']);
+  const summary = CaseSummary.optional().parse(record['summary']);
+  const paused = Pause.optional().parse(record['paused']);
+  const retry = Retry.optional().parse(record['retry']);
+  const ended = typeof record['ended'] === 'string' ? Date.parse(record['ended']) : Number.NaN;
+  const columns: Partial<TaskInsert> = {
+    ...(toColumns(TASK_FIELDS, record) as Partial<TaskInsert>),
+    ...(typeof record['thread'] === 'string' ? { threadId: record['thread'] } : {}),
+    source: typeof record['source'] === 'string' ? record['source'] : '',
+    phase: typeof record['phase'] === 'string' ? (record['phase'] as TaskInsert['phase']) : '',
+    pollId: typeof record['poll'] === 'string' ? record['poll'] : null,
+    endedMs: Number.isFinite(ended) ? ended : null,
+    party: party?.kind ?? 'owner',
+    partyUser: party?.user ?? null,
+    summary: summary?.text ?? '',
+    summaryCount: summary?.count ?? null,
+    summaryMs: ms(summary?.at),
+    pausedMs: ms(paused?.at),
+    resumesAtMs: ms(paused?.resumes_at),
+    pausedRun: paused?.run ?? null,
+    pausedWhy: paused?.why ?? null,
+    pausedToldMs: ms(paused?.told),
+    pausedCheckedMs: ms(paused?.checked),
+    retryState: retry?.state ?? null,
+    retryCount: retry?.count ?? null,
+    retryMs: ms(retry?.at),
+  };
+  if (route) Object.assign(columns, { project: route.project, routeBy: route.by, routeWhy: route.why });
+  const prs = z.array(z.string()).optional().parse(record['prs']) ?? [];
+  return [columns, prs];
 }
 
-// The record a task's row holds.
-export function recordOf(row: typeof tasks.$inferSelect): Json {
-  return fromColumns(TASK_FIELDS, row);
+// The record a task's row holds, with the pull requests it mentions.
+export function recordOf(row: TaskRow, prs: readonly string[]): Json {
+  const record: Json = {
+    ...fromColumns(TASK_FIELDS, row),
+    thread: row.threadId,
+    route: { project: row.project, by: row.routeBy, why: row.routeWhy },
+    prs: [...prs],
+  };
+  if (row.source) record['source'] = row.source;
+  if (row.phase) record['phase'] = row.phase;
+  if (row.pollId !== null) record['poll'] = row.pollId;
+  if (row.endedMs !== null) record['ended'] = new Date(row.endedMs).toISOString();
+  if (row.partyUser !== null) record['party'] = { kind: row.party, user: row.partyUser };
+  if (row.summaryCount !== null)
+    record['summary'] = { text: row.summary, count: row.summaryCount, at: seconds(row.summaryMs) ?? 0 };
+  if (row.pausedMs !== null) {
+    record['paused'] = {
+      at: row.pausedMs / 1000,
+      resumes_at: seconds(row.resumesAtMs) ?? null,
+      run: row.pausedRun,
+      why: row.pausedWhy ?? 'limit',
+      ...(row.pausedToldMs === null ? {} : { told: row.pausedToldMs / 1000 }),
+      ...(row.pausedCheckedMs === null ? {} : { checked: row.pausedCheckedMs / 1000 }),
+    };
+  }
+  if (row.retryState !== null)
+    record['retry'] = { state: row.retryState, count: row.retryCount ?? 0, at: seconds(row.retryMs) ?? 0 };
+  return record;
 }
 
-// A ledger item's row as the table holds it.
-export function itemInsert(row: LedgerRow): ItemInsert {
+// A ledger item's row as the table holds it, and the messages it posted (the item's `msgs`) as rows of their own.
+export function itemInsert(row: LedgerRow): [ItemInsert, [string, string][]] {
   const { data, ...own } = row;
-  return { ...own, ...toColumns(ITEM_FIELDS, data) };
+  const { msgs, ...rest } = data;
+  const spots = Spots.nullable().optional().parse(msgs) ?? [];
+  return [{ ...own, ...toColumns(ITEM_FIELDS, rest) }, spots];
 }
 
 // A thread line as its row.

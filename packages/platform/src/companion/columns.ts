@@ -21,7 +21,7 @@ type Row = Record<string, unknown>;
 const f = (key: string, kind: ColumnKind, col = key): ColumnField => ({ key, col, kind });
 
 // A task's record but its ledger (ledger_items) and review (reviews). Names the card columns use too get an own_ prefix.
-export const TASK_FIELDS: ColumnField[] = [
+const V3_TASK_FIELDS: ColumnField[] = [
   f('thread', 'text', 'own_thread'),
   f('title', 'text', 'own_title'),
   f('route', 'json'),
@@ -80,7 +80,7 @@ export const TASK_FIELDS: ColumnField[] = [
 export const RETIRED_TASK_FIELDS = ['nudged', 'told_t3', 'owner_stop'];
 
 // A ledger item's fields but its id, kind, state and times (the row's other columns).
-export const ITEM_FIELDS: ColumnField[] = [
+const V3_ITEM_FIELDS: ColumnField[] = [
   f('by', 'text'),
   f('to', 'text'),
   f('label', 'text'),
@@ -126,7 +126,7 @@ export const LINE_FIELDS: ColumnField[] = [
 ];
 
 // A poll but its id, task, open and closes (the row's other columns): when it closed, what it asks, where it was posted.
-export const POLL_FIELDS: ColumnField[] = [
+const V4_POLL_FIELDS: ColumnField[] = [
   { key: 'closed', col: 'closed_ms', kind: 'seconds', nullable: true },
   f('question', 'text'),
   f('channel', 'text'),
@@ -136,7 +136,7 @@ export const POLL_FIELDS: ColumnField[] = [
 ];
 
 // An open pull request but its id, repo, number and updated (the row's other columns), with its latest review.
-export const PULL_FIELDS: ColumnField[] = [
+const V4_PULL_FIELDS: ColumnField[] = [
   f('title', 'text'),
   f('url', 'text'),
   f('draft', 'bool'),
@@ -150,6 +150,37 @@ export const PULL_FIELDS: ColumnField[] = [
   f('ci', 'text'),
   f('review', 'json'),
 ];
+
+// The fields below are what the columns of the rows hold now (the V3 and V4 lists are what the one-time steps moved).
+const without = (fields: readonly ColumnField[], keys: readonly string[]): ColumnField[] =>
+  fields.filter((x) => !keys.includes(x.key));
+
+// A task's record fields that are one column each. The rest (thread, route, party, phase, source, summary, paused, retry,
+// ended, poll, prs) share the card's columns or have columns and rows of their own: the tasks feature maps them.
+export const TASK_FIELDS: ColumnField[] = without(V3_TASK_FIELDS, [
+  'thread',
+  'route',
+  'party',
+  'phase',
+  'source',
+  'summary',
+  'paused',
+  'retry',
+  'ended',
+  'poll',
+  'prs',
+  'title',
+  'key',
+]).concat([f('title', 'text'), f('key', 'text')]);
+
+// A ledger item's fields that are one column each (the messages it posted are rows of ledger_item_msgs).
+export const ITEM_FIELDS: ColumnField[] = without(V3_ITEM_FIELDS, ['msgs']);
+
+// A poll's fields that are one column each (its options and voters are rows of poll_options and poll_voters).
+export const POLL_FIELDS: ColumnField[] = without(V4_POLL_FIELDS, ['options']);
+
+// A pull request's fields that are one column each (its labels are rows of pull_labels).
+export const PULL_FIELDS: ColumnField[] = without(V4_PULL_FIELDS, ['labels']);
 
 export const SQL_TYPE: Record<ColumnKind, string> = {
   text: 'TEXT',
@@ -257,12 +288,12 @@ export function moveToColumns(client: Database, now = Date.now()): Moved | null 
     const tasks = move(client, {
       table: 'tasks',
       old: 'record',
-      fields: TASK_FIELDS,
+      fields: V3_TASK_FIELDS,
       where: 'record is not null',
       fixed: { followed: 1 },
       retired: RETIRED_TASK_FIELDS,
     });
-    const items = move(client, { table: 'ledger_items', old: 'data', fields: ITEM_FIELDS, where: '1' });
+    const items = move(client, { table: 'ledger_items', old: 'data', fields: V3_ITEM_FIELDS, where: '1' });
     const lines = move(client, { table: 'thread', old: 'data', fields: LINE_FIELDS, where: '1' });
     const moved = { tasks, items, lines };
     client.query('insert into meta (key, value, at_ms) values (?, ?, ?)').run(COLUMNS_STEP, JSON.stringify(moved), now);
@@ -280,8 +311,8 @@ export interface MovedPollsPulls {
 export function movePollsPulls(client: Database, now = Date.now()): MovedPollsPulls | null {
   if (client.query('select 1 from meta where key = ?').get(POLLS_PULLS_STEP)) return null;
   const run = client.transaction((): MovedPollsPulls => {
-    const polls = move(client, { table: 'polls', old: 'data', fields: POLL_FIELDS, where: '1' });
-    const pulls = move(client, { table: 'pulls', old: 'data', fields: PULL_FIELDS, where: '1' });
+    const polls = move(client, { table: 'polls', old: 'data', fields: V4_POLL_FIELDS, where: '1' });
+    const pulls = move(client, { table: 'pulls', old: 'data', fields: V4_PULL_FIELDS, where: '1' });
     const moved = { polls, pulls };
     client
       .query('insert into meta (key, value, at_ms) values (?, ?, ?)')

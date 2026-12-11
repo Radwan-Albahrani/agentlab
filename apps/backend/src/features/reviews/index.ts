@@ -16,7 +16,7 @@ export const ReviewsLayer = Layer.mergeAll(
   ReviewsJobs.layer,
 );
 
-export { handovers, pulls, reviews, type Handover, type NewHandover } from './schema.ts';
+export { handovers, pullLabels, pulls, reviews, type Handover, type NewHandover } from './schema.ts';
 export {
   HANDOVER_STATES,
   handoverOver,

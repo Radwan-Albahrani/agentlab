@@ -3,7 +3,7 @@
 import type { PullRow } from '@agentlab/platform/companion';
 import { Context, Effect, Layer } from 'effect';
 import { Database } from '@/core/database.ts';
-import { pulls } from './schema.ts';
+import { pullLabels, pulls } from './schema.ts';
 import { pullInsert } from './utils/pull-columns.ts';
 
 export class ReviewsPullsRepository extends Context.Service<
@@ -23,8 +23,13 @@ export class ReviewsPullsRepository extends Context.Service<
         if (text === written) return;
         written = text;
         db.transaction((tx) => {
+          tx.delete(pullLabels).run();
           tx.delete(pulls).run();
           if (rows.length) tx.insert(pulls).values(rows.map(pullInsert)).run();
+          const labels = rows.flatMap((p) =>
+            p.labels.map((l, position) => ({ pullId: p.id, position, name: l.name, color: l.color })),
+          );
+          if (labels.length) tx.insert(pullLabels).values(labels).run();
         });
       });
 

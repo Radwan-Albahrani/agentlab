@@ -387,6 +387,18 @@ of companion.db in `<data>/.pre-ts/<step>/` first, 0600):
 
 The launcher removes the Python `/data/venv` after the first start that stays up a minute.
 
+## One column per fact in companion.db
+
+`0005_tasks_columns` (a copy in `<data>/.pre-ts/0005_tasks_columns/` first) makes each fact of a task one column. The
+record's own copies of what the card also holds (`own_thread`, `own_source`, `own_phase`, `own_title`, `route`) are gone:
+`thread_id`, `source`, `phase`, `title` and `project`/`route_by`/`route_why` are the one source. A card's title is
+`headline` when there is one, else `title`, and its outcome is `outcome` when set, else the closing line (`closed`). The
+JSON of a party (`party`, `party_user`), a summary (`summary`, `summary_count`, `summary_ms`), a pause (`paused_ms`,
+`resumes_at_ms`, `paused_run`, `paused_why`, `paused_told_ms`, `paused_checked_ms`), a retry (`retry_state`, `retry_count`,
+`retry_ms`), the poll's id (`poll_id`) and the end (`ended_ms`) are columns. The lists are rows: `task_prs`,
+`ledger_item_msgs`, `poll_options`, `poll_voters` and `pull_labels`. `status` stays stored (the hub filters and counts by
+it in SQL). Every row, value and time is carried over; a second start changes nothing.
+
 ## Development
 
 From the checkout root:
