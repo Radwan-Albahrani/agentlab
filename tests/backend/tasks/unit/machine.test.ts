@@ -2,7 +2,6 @@
 import { fresh, ROUTE } from '#tests/backend/support/companion/harness.ts';
 import { beforeEach, expect, test } from 'bun:test';
 import { CALL_STATUS, STATUS_DUE } from '@agentlab/platform/chat/whatsapp/machines';
-import { IllegalStateError as Refused } from '@agentlab/platform/utils/machine';
 import { ASK, DRAFT, IllegalStateError, Machine, POLL, machine, newTask } from '#backend/src/features/tasks/index.ts';
 
 beforeEach(fresh);
@@ -65,7 +64,7 @@ test('only a running turn pauses and the pause is the phase', () => {
   const t = newTask('C1', '9.2', 'T9', 'x', 'f9', '9.2', null, ROUTE);
   expect(() => {
     machine.pause(t, 1, null, 'run');
-  }).toThrow(Refused);
+  }).toThrow('task: "idle" cannot take pause');
   machine.beginTurn(t, 'owner', 'thread');
   machine.pause(t, 1, 99, 'run');
   expect(t.phase).toBe('paused');
