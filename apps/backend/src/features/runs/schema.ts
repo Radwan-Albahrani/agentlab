@@ -22,10 +22,20 @@ export const runs = sqliteTable(
       mode: 'virtual',
     }),
     thread: text('thread').generatedAlwaysAs(sql`json_extract(facts, '$.thread')`, { mode: 'virtual' }),
+    project: text('project').generatedAlwaysAs(sql`json_extract(facts, '$.project')`, { mode: 'virtual' }),
+    // the issue as one key: Docket's id, or (from a Docket before ids) its board and identifier
+    issueKey: text('issue_key').generatedAlwaysAs(
+      sql`coalesce(json_extract(dispatch, '$.issue.id'), json_extract(dispatch, '$.issue.board.id') || '/' || json_extract(dispatch, '$.issue.identifier'))`,
+      {
+        mode: 'virtual',
+      },
+    ),
     updatedMs: integer('updated_ms').notNull(),
   },
   (t) => [
     index('runs_updated').on(t.updatedMs),
+    index('runs_board_updated').on(t.board, t.updatedMs),
+    index('runs_issue_key').on(t.issueKey, t.updatedMs, t.runId),
     index('runs_open').on(t.stage).where(sql.raw(`stage not in ('merged', 'stopped', 'failed')`)),
     index('runs_issue').on(t.issueId),
     index('runs_issue_ref').on(t.board, t.identifier),

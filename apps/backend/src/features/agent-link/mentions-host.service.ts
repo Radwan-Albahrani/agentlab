@@ -36,7 +36,8 @@ export class AgentLinkMentionsHostService extends Context.Service<AgentLinkMenti
         pausedUntil: pause.promise,
         report: async (mentionId, state, extra) => {
           reports += 1;
-          const data = { kind: 'mention' as const, mentionId, state, ...extra };
+          const seq = state === 'started' ? 1 : 2; // a run reports its start, then how it ended
+          const data = { kind: 'mention' as const, mentionId, seq, state, ...extra };
           await add(queue, docketReport, data, { jobId: `mention-${safeJobId(mentionId)}-${state}-${reports}` });
         },
         mcp: (thread, companion, message) =>

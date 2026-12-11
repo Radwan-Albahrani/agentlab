@@ -18,6 +18,7 @@ export const docketReport = defineJob({
     z.object({
       kind: z.literal('mention'),
       mentionId: z.string().min(1),
+      seq: z.number().int().min(1).optional(), // none: a job an older agent queued
       state: z.enum(['started', 'answered', 'failed']),
       thread: z.string().optional(),
       reason: z.string().optional(),

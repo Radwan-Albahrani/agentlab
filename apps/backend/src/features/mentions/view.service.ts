@@ -77,7 +77,7 @@ export class MentionsViewService extends Context.Service<
       retrying: (d) =>
         Effect.gen(function* retrying() {
           const row = yield* repo.get(d.input.mentionId);
-          if (row?.state === 'failed') yield* repo.save(row.id, { state: 'queued', reason: '', ended: 0 });
+          if (row?.state === 'failed') yield* repo.save(row.id, { state: 'queued', seq: 0, reason: '', ended: 0 });
         }),
       lastAsked: repo.lastAsked,
       dropOfBoard: (board) =>

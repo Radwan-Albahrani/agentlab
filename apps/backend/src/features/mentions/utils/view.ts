@@ -10,7 +10,7 @@ export function queuedRun(
   a: { id: string; issue: string; comment: string; root: string; agent: string; companion: string; by: string },
   asked: number,
 ): MentionViewRow {
-  return { ...a, state: 'queued', thread: '', reason: '', reply: '', asked, ended: 0 };
+  return { ...a, state: 'queued', thread: '', seq: 0, reason: '', reply: '', asked, ended: 0 };
 }
 
 export function summaryOf(m: MentionViewRow): MentionSummary {
