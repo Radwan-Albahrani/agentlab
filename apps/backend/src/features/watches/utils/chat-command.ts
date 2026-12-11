@@ -12,8 +12,9 @@ import { config, log } from '@/core/companion-config.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { buttons } from '@/features/tasks/index.ts';
 import { errorText } from '@agentlab/platform/utils/text';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 
-export const NOTICES_EVERY = 20; // seconds between looks for the agent's watch notices
+export const NOTICES_EVERY_MS = 20 * SECOND_MS; // between looks for the agent's watch notices
 
 type Calls = Client<typeof watchBridge>;
 let calls: Calls | null = null;
