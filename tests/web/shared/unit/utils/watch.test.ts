@@ -26,7 +26,7 @@ import {
   WATCH_STATE,
 } from '@/shared/utils/watch';
 import { timeOfDay } from '@/shared/utils/format';
-import { NOW, watch } from '#tests/web/support/watch.ts';
+import { HOUR, MINUTE, NOW, SECOND, watch } from '#tests/web/support/watch.ts';
 
 const claim = (extra: Partial<WatchClaim>): WatchClaim => ({
   id: 'c',
@@ -77,7 +77,7 @@ describe('a watch in words', () => {
     const lines = (Object.keys(WATCH_STATE) as WatchState[]).map((s) => watchLine(watch(s), NOW));
     expect(lines.every(Boolean)).toBe(true);
     expect(watchLine(watch('watching'), NOW)).toMatch(/^No new issues so far · until /);
-    expect(watchLine(watch('paused_rollback', { rollbackAt: NOW - 600 }), NOW)).toBe(
+    expect(watchLine(watch('paused_rollback', { rollbackAt: NOW - 10 * MINUTE }), NOW)).toBe(
       'Rolled back 10 min ago · resumes once it’s back in production',
     );
     expect(watchLine(watch('expired', { why: 'it was never released' }), NOW)).toBe('It was never released');
@@ -118,11 +118,13 @@ describe('a watch in words', () => {
   it('says each claim’s last verdict and why, in the check’s words, or why it can’t', () => {
     expect(claimLine(claim({ state: 'proposed' }), NOW)).toBe('Checks it gets faster in production');
     expect(claimLine(claim({}), NOW)).toBe('Waiting for its first check');
-    const checked = { checkedAt: NOW - 120, detail: 'p95 is 315 ms against 420 ms the day before' };
+    const checked = { checkedAt: NOW - 2 * MINUTE, detail: 'p95 is 315 ms against 420 ms the day before' };
     expect(claimLine(claim({ verdict: 'working', ...checked }), NOW)).toBe(
       'Working · p95 is 315 ms against 420 ms the day before · 2 min ago',
     );
-    expect(claimLine(claim({ verdict: 'unclear', checkedAt: NOW - 30 }), NOW)).toBe('Couldn’t tell · just now');
+    expect(claimLine(claim({ verdict: 'unclear', checkedAt: NOW - 30 * SECOND }), NOW)).toBe(
+      'Couldn’t tell · just now',
+    );
     expect(claimLine(claim({ state: 'not_confirmed', detail: 'no real change: 420 ms → 415 ms' }))).toBe(
       'No real change: 420 ms → 415 ms',
     );
@@ -153,7 +155,7 @@ describe('a watch in words', () => {
 
   it('follows the PR to production, each stage with its time; before the merge its review and checks', () => {
     const open = stagesOf(
-      watch('armed', { pr: { openedAt: NOW - 600, mergedAt: 0, review: 'approved', checks: 'failing' } }),
+      watch('armed', { pr: { openedAt: NOW - 10 * MINUTE, mergedAt: 0, review: 'approved', checks: 'failing' } }),
       NOW,
     );
     expect(open.map((s) => [s.label, s.state])).toEqual([
@@ -164,12 +166,17 @@ describe('a watch in words', () => {
       ['Verdict', 'next'],
     ]);
     expect([open[0]?.note, open[0]?.noteTone]).toEqual(['approved · checks failing', 'bad']);
-    const pr = { openedAt: NOW - 9000, mergedAt: NOW - 7200, review: 'approved' as const, checks: 'passing' as const };
-    const live = stagesOf(watch('hit', { pr, releasedAt: NOW - 3600, hits: [hit({})] }), NOW);
+    const pr = {
+      openedAt: NOW - 2.5 * HOUR,
+      mergedAt: NOW - 2 * HOUR,
+      review: 'approved' as const,
+      checks: 'passing' as const,
+    };
+    const live = stagesOf(watch('hit', { pr, releasedAt: NOW - HOUR, hits: [hit({})] }), NOW);
     expect(live.map((s) => s.state)).toEqual(['done', 'done', 'done', 'now', 'bad']);
     expect(live[4]?.label).toBe('New issues');
     const done = stagesOf(
-      watch('done', { pr, releasedAt: NOW - 5 * 3600, endsAt: NOW - 3600, verdict: 'verified' }),
+      watch('done', { pr, releasedAt: NOW - 5 * HOUR, endsAt: NOW - HOUR, verdict: 'verified' }),
       NOW,
     );
     expect(done.map((s) => [s.label, s.state])).toEqual([
@@ -185,14 +192,14 @@ describe('a watch in words', () => {
     expect(checksLine(watch('armed'), NOW)).toBe('Checks start once it’s in production');
     const plan = { reads: ['Axiom', 'Sentry'], tools: {}, watchFor: [] };
     const checks = (every: number) => ({ ...watch('watching').checks, every });
-    const next = { check: NOW + 600, release: null };
-    expect(checksLine(watch('watching', { plan, next, checks: checks(3600) }), NOW)).toMatch(
+    const next = { check: NOW + 10 * MINUTE, release: null };
+    expect(checksLine(watch('watching', { plan, next, checks: checks(HOUR) }), NOW)).toMatch(
       /^Checks hourly · next .+ · reads Axiom, Sentry$/,
     );
-    expect(checksLine(watch('watching', { plan, checks: checks(900) }), NOW)).toBe(
+    expect(checksLine(watch('watching', { plan, checks: checks(15 * MINUTE) }), NOW)).toBe(
       'Checks every 15 min · reads Axiom, Sentry',
     );
-    expect(checksLine(watch('watching', { checks: checks(21_600) }), NOW)).toBe('Checks every 6 h');
+    expect(checksLine(watch('watching', { checks: checks(6 * HOUR) }), NOW)).toBe('Checks every 6 h');
   });
 
   it('puts a claim’s standing in one chip: the last verdict while it watches, where it ended after', () => {
@@ -279,8 +286,8 @@ describe('a watch in words', () => {
   });
 
   it('says in the header what is happening now and what comes next', () => {
-    const next = { check: NOW + 600, release: null };
-    expect(headLine(watch('watching', { endsAt: NOW + 3600, next }), NOW)).toMatch(/^next check .+ · until /);
+    const next = { check: NOW + 10 * MINUTE, release: null };
+    expect(headLine(watch('watching', { endsAt: NOW + HOUR, next }), NOW)).toMatch(/^next check .+ · until /);
     const looking = [
       hit({ id: 'a', title: 'NODE-API-208', fix: fixOf('triage') }),
       hit({ id: 'b', title: 'RangeError', fix: fixOf('triage') }),
@@ -296,9 +303,9 @@ describe('a watch in words', () => {
 
   it('tells the watch’s story newest first: checks, what people and the agent did, and what broke', () => {
     const runs = [
-      { at: NOW - 3600, state: 'done' as const, why: '', working: 3, notWorking: 0, unclear: 0, broke: 0 },
+      { at: NOW - HOUR, state: 'done' as const, why: '', working: 3, notWorking: 0, unclear: 0, broke: 0 },
       {
-        at: NOW - 1800,
+        at: NOW - 30 * MINUTE,
         state: 'missed' as const,
         why: 'the chat did not answer in time',
         working: 0,
@@ -306,17 +313,17 @@ describe('a watch in words', () => {
         unclear: 0,
         broke: 0,
       },
-      { at: NOW - 900, state: 'done' as const, why: '', working: 2, notWorking: 1, unclear: 0, broke: 4 },
-      { at: NOW - 60, state: 'running' as const, why: '', working: 0, notWorking: 0, unclear: 0, broke: 0 },
+      { at: NOW - 15 * MINUTE, state: 'done' as const, why: '', working: 2, notWorking: 1, unclear: 0, broke: 4 },
+      { at: NOW - MINUTE, state: 'running' as const, why: '', working: 0, notWorking: 0, unclear: 0, broke: 0 },
     ];
     const log = [
-      { at: NOW - 7200, by: 'the owner on the hub', what: 'approved reading Axiom for #7' },
-      { at: NOW - 7100, by: 'agentlab', what: 'in production: v3.183.5' },
+      { at: NOW - 2 * HOUR, by: 'the owner on the hub', what: 'approved reading Axiom for #7' },
+      { at: NOW - 7100 * SECOND, by: 'agentlab', what: 'in production: v3.183.5' },
     ];
     const hits = [
-      hit({ id: 'looking', title: 'NODE-API-208', first: NOW - 800, fix: fixOf('triage') }),
-      hit({ id: 'claim', claim: 'c', title: 'the cache isn’t working', first: NOW - 2000 }),
-      hit({ id: 'new', title: 'RangeError', first: NOW - 5000 }),
+      hit({ id: 'looking', title: 'NODE-API-208', first: NOW - 800 * SECOND, fix: fixOf('triage') }),
+      hit({ id: 'claim', claim: 'c', title: 'the cache isn’t working', first: NOW - 2000 * SECOND }),
+      hit({ id: 'new', title: 'RangeError', first: NOW - 5000 * SECOND }),
     ];
     const story = activityOf(watch('hit', { checks: { ...watch('hit').checks, runs }, log, hits }), NOW);
     expect(story.map((e) => [e.kind, e.text, e.ago])).toEqual([
@@ -333,7 +340,15 @@ describe('a watch in words', () => {
     // a milestone stands out, a routine check is quiet
     expect(story.filter((e) => e.quiet).every((e) => e.text.startsWith('Check'))).toBe(true);
     expect(story.find((e) => e.text.startsWith('In production'))).toMatchObject({ quiet: false, icon: 'globe' });
-    const quiet = { at: NOW - 60, state: 'done' as const, why: '', working: 0, notWorking: 0, unclear: 0, broke: 0 };
+    const quiet = {
+      at: NOW - MINUTE,
+      state: 'done' as const,
+      why: '',
+      working: 0,
+      notWorking: 0,
+      unclear: 0,
+      broke: 0,
+    };
     expect(activityOf(watch('hit', { checks: { ...watch('hit').checks, runs: [quiet] } }), NOW)[0]?.text).toBe(
       'Check: nothing new',
     );
@@ -341,7 +356,7 @@ describe('a watch in words', () => {
 
   it('folds checks that came out the same into one line, and says nothing raw: a pull request is its number', () => {
     const done = (minutes: number, extra: Partial<Watch['checks']['runs'][number]> = {}) => ({
-      at: NOW - minutes * 60,
+      at: NOW - minutes * MINUTE,
       state: 'done' as const,
       why: '',
       working: 3,
@@ -352,8 +367,10 @@ describe('a watch in words', () => {
     });
     const missed = (minutes: number) => done(minutes, { state: 'missed', why: 'it did not answer', working: 0 });
     const runs = [done(150), done(135), done(120), done(105, { broke: 1 }), missed(90), missed(75), done(60), done(45)];
-    const log = [{ at: NOW - 1800, by: 'the agent', what: 'opened the fix https://github.com/acme/shop/pull/6950' }];
-    const claims = [claim({ id: 'ok', state: 'confirmed', verdict: 'working', checkedAt: NOW - 9600 })];
+    const log = [
+      { at: NOW - 30 * MINUTE, by: 'the agent', what: 'opened the fix https://github.com/acme/shop/pull/6950' },
+    ];
+    const claims = [claim({ id: 'ok', state: 'confirmed', verdict: 'working', checkedAt: NOW - 9600 * SECOND })];
     const story = activityOf(watch('watching', { checks: { ...watch('hit').checks, runs }, log, claims }), NOW);
     expect(story.map((e) => [e.kind, e.text])).toEqual([
       ['line', 'Opened the fix PR #6950'],
@@ -388,9 +405,14 @@ describe('a watch in words', () => {
   });
 
   it('draws a partly verified watch in the warning colour, apart from one that didn’t work', () => {
-    const pr = { openedAt: NOW - 9000, mergedAt: NOW - 7200, review: 'approved' as const, checks: 'passing' as const };
+    const pr = {
+      openedAt: NOW - 2.5 * HOUR,
+      mergedAt: NOW - 2 * HOUR,
+      review: 'approved' as const,
+      checks: 'passing' as const,
+    };
     const ended = (verdict: 'partly' | 'failed') =>
-      stagesOf(watch('done', { pr, releasedAt: NOW - 5 * 3600, endsAt: NOW - 3600, verdict }), NOW)[4];
+      stagesOf(watch('done', { pr, releasedAt: NOW - 5 * HOUR, endsAt: NOW - HOUR, verdict }), NOW)[4];
     expect([ended('partly'), ended('failed')].map((s) => [s?.label, s?.state])).toEqual([
       ['Partly verified', 'warn'],
       ['Didn’t work', 'bad'],
@@ -454,11 +476,13 @@ describe('PRs watched together', () => {
       link: 'l',
       model: 'claude-haiku-4-5',
       turns: 4,
-      last: NOW - 120,
-      next: NOW + 720,
+      last: NOW - 2 * MINUTE,
+      next: NOW + 12 * MINUTE,
       covered: ['a', 'b'],
     };
-    expect(groupLine(group, NOW)).toBe(`Haiku${NBSP}4.5 · 4 turns · checked 2 min ago · next ${timeOfDay(NOW + 720)}`);
+    expect(groupLine(group, NOW)).toBe(
+      `Haiku${NBSP}4.5 · 4 turns · checked 2 min ago · next ${timeOfDay(NOW + 12 * MINUTE)}`,
+    );
     expect(groupLine({ ...group, turns: 0, last: 0, next: null }, NOW)).toBe(
       'Its first turn runs once a PR is in production',
     );

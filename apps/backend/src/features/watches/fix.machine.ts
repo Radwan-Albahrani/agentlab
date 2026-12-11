@@ -40,7 +40,7 @@ export interface FixContext {
   coveredBy: string; // the hit whose fix PR also fixes this one, '' when it has its own
   adopted: Adopted | null; // set when the PR is a colleague's that the watch took instead of drafting one
   findings: string; // what the review of an adopted PR found
-  releasedAt: number; // epoch s an adopted PR reached production, 0 before
+  releasedAt: number; // epoch ms an adopted PR reached production, 0 before
 }
 
 export type FixEvent =

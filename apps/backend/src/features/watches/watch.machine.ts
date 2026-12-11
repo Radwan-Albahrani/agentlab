@@ -15,6 +15,7 @@
 //   fixing, which pause their checks and go there once over). Ends: done, stopped (the owner), expired (closed unmerged, or never released in
 //   7 days). Every state that isn't over takes stop, and the window's end and the 7 days reach every state they apply to.
 import { MAX_HOURS, type NeedKind, type WatchState } from '@agentlab/core/watch';
+import { DAY_MS, HOUR_MS } from '@agentlab/platform/utils/time';
 import { and, assign, initialTransition, not, setup, transition, type SnapshotFrom } from 'xstate';
 
 export { MAX_HOURS, NEEDS, WATCH_STATES, watchOver, type NeedKind, type WatchState } from '@agentlab/core/watch';
@@ -29,7 +30,7 @@ const RESUMABLE = ['mapping', 'validating', 'armed', 'watching', 'hit', 'fixing'
 type Resumable = (typeof RESUMABLE)[number];
 
 export const LIMITS = { repairs: 1 };
-export const FIX_WAIT_S = 24 * 3600; // a fix still not merged or declined this long after the window: the watch ends
+export const FIX_WAIT_MS = DAY_MS; // a fix still not merged or declined this long after the window: the watch ends
 
 export interface WatchContext {
   hours: number; // the window after release
@@ -37,13 +38,13 @@ export interface WatchContext {
   resumeTo: Resumable | ''; // where needs_you goes back to
   merged: boolean;
   mergeSha: string;
-  releasedAt: number; // epoch s, 0 before release
-  endsAt: number; // epoch s, 0 before release
+  releasedAt: number; // epoch ms, 0 before release
+  endsAt: number; // epoch ms, 0 before release
   wakes: number; // triages started; names each one's job and file
   repairs: number;
   windowOver: boolean; // the window ended while a wake or fix ran
   rollbackAt: number; // production runs a deploy without the PR since then; 0 when it runs the PR
-  resumedAt: number; // epoch s the watch last left needs_you, 0 if never; missed checks before it are not counted
+  resumedAt: number; // epoch ms the watch last left needs_you, 0 if never; missed checks before it are not counted
   why: string; // why it stopped, expired or is done
 }
 
@@ -124,14 +125,14 @@ export const watchMachine = setup({
     windowEnded: ({ context, event }) =>
       event.type === 'window_over' && context.endsAt > 0 && event.at >= context.endsAt,
     fixWaitOver: ({ context, event }) =>
-      event.type === 'window_over' && context.endsAt > 0 && event.at >= context.endsAt + FIX_WAIT_S,
+      event.type === 'window_over' && context.endsAt > 0 && event.at >= context.endsAt + FIX_WAIT_MS,
     windowWasOver: ({ context }) => context.windowOver,
     rolledBack: ({ context }) => context.rollbackAt > 0,
     inWindow: ({ context, event }) =>
       event.type === 'extend' &&
       context.releasedAt > 0 &&
       event.endsAt > context.endsAt &&
-      event.endsAt <= context.releasedAt + MAX_HOURS * 3600,
+      event.endsAt <= context.releasedAt + MAX_HOURS * HOUR_MS,
     needIs: ({ context }, params: { kind: NeedKind[] }) =>
       context.need !== null && params.kind.includes(context.need.kind),
     resumeIs: ({ context }, params: { to: Resumable }) => context.resumeTo === params.to,
@@ -139,7 +140,7 @@ export const watchMachine = setup({
   actions: {
     merged: assign(({ event }) => (event.type === 'merged' ? { merged: true, mergeSha: event.sha } : {})),
     released: assign(({ context, event }) =>
-      event.type === 'released' ? { releasedAt: event.at, endsAt: event.at + context.hours * 3600 } : {},
+      event.type === 'released' ? { releasedAt: event.at, endsAt: event.at + Math.round(context.hours * HOUR_MS) } : {},
     ),
     repaired: assign({ repairs: ({ context }) => context.repairs + 1 }),
     woke: assign({ wakes: ({ context }) => context.wakes + 1 }),

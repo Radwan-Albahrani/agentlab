@@ -13,7 +13,7 @@ export const UNCLEAR_AFTER = 3; // checks in a row that couldn't tell
 
 export interface ClaimContext {
   verdict: CheckVerdict | ''; // the last check's
-  checkedAt: number; // epoch s of the last check, 0 before the first
+  checkedAt: number; // epoch ms of the last check, 0 before the first
   working: number; // checks in a row that saw it working
   unclear: number; // checks in a row that couldn't tell
   evidence: Evidence[];

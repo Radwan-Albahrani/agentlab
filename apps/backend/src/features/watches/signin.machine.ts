@@ -8,7 +8,7 @@ import { assign, initialTransition, setup, transition, type SnapshotFrom } from 
 export { SIGNIN_STATES, type SigninState } from '@agentlab/core/watch';
 
 export interface SigninContext {
-  expiresAt: number; // epoch s of the access token, 0 when it has none (a header connector)
+  expiresAt: number; // epoch ms of the access token, 0 when it has none (a header connector)
   why: string;
 }
 

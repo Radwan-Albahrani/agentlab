@@ -183,7 +183,7 @@ export function reviewState(p: Pull, starting: boolean): StateWord | null {
 }
 
 /** Where its watch stands, in the words of the row's chip: "Watching · 2 h left", "Watch needs you". */
-export function watchState(w: Watch, now = Date.now() / 1000): StateWord {
+export function watchState(w: Watch, now = Date.now()): StateWord {
   switch (w.state) {
     case 'mapping':
     case 'validating':
@@ -195,7 +195,7 @@ export function watchState(w: Watch, now = Date.now() / 1000): StateWord {
     case 'watching':
       return {
         word: 'Watching',
-        detail: w.endsAt > now ? `${minutes(w.endsAt - now)} left` : undefined,
+        detail: w.endsAt > now ? `${minutes((w.endsAt - now) / 1000)} left` : undefined,
         tone: 'ok',
         live: true,
       };
@@ -221,14 +221,14 @@ export function reviewLabel(p: Pull): string | null {
 
 /** The meta line under a title: where it lives, who changed how much, and when it last changed. */
 export function metaLine(p: Pull): string {
-  return [p.repo.split('/').pop(), `#${p.number}`, p.author, ago(Date.parse(p.updated) / 1000), changeSize(p)]
+  return [p.repo.split('/').pop(), `#${p.number}`, p.author, ago(Date.parse(p.updated)), changeSize(p)]
     .filter(Boolean)
     .join(' · ');
 }
 
 /** A phone's meta line, short: its size goes under it. */
 export const metaShort = (p: Pull) =>
-  [`#${p.number}`, p.author, ago(Date.parse(p.updated) / 1000).replaceAll(' ', ' ')].join(' · ');
+  [`#${p.number}`, p.author, ago(Date.parse(p.updated)).replaceAll(' ', ' ')].join(' · ');
 
 /** How much changed: "+910 −245". */
 export const changeSize = (p: Pull) => `+${thousands(p.additions)} −${thousands(p.deletions)}`;

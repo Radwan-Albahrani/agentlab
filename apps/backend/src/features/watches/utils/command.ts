@@ -6,6 +6,7 @@ import { CallError, type Client } from '@agentlab/core';
 import { watchOver, type ActInput, type watchOwner, type Verdict, type WatchView } from '@agentlab/core/watch';
 import { prRef } from '@agentlab/core/pull-rules';
 import { errorText, minutesAgo } from '@agentlab/core/text-rules';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 
 export type WatchCalls = Pick<Client<typeof watchOwner>, 'list' | 'start' | 'startMany' | 'act'>;
 
@@ -26,14 +27,12 @@ export function hoursOf(word: string | undefined): number | undefined {
 
 const VERDICT: Record<Verdict, string> = { verified: 'verified', partly: 'partly verified', failed: 'didn’t work' };
 
-const ago = (s: number, now: number) => minutesAgo(now - s);
+const ago = (at: number, now: number) => minutesAgo((now - at) / SECOND_MS); // minutesAgo takes seconds
 
 export function line(w: WatchView, now: number): string {
   const need = w.need ? ` (${w.need.kind.replace('_', ' ')}${w.need.server ? `: ${w.need.server}` : ''})` : '';
   const when =
-    w.state === 'watching'
-      ? `, released ${ago(w.releasedAt, now)}, until ${new Date(w.endsAt * 1000).toISOString()}`
-      : '';
+    w.state === 'watching' ? `, released ${ago(w.releasedAt, now)}, until ${new Date(w.endsAt).toISOString()}` : '';
   const verdict = w.verdict ? `, ${VERDICT[w.verdict]}` : '';
   const claims = w.claims.map(
     (c) => `\n    ${c.text}: ${c.state.replace('_', ' ')}${c.detail ? ` (${c.detail})` : ''}`,

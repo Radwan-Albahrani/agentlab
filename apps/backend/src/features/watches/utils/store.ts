@@ -241,7 +241,7 @@ export function signinRows(s: Store) {
 export function notify(s: Store, watchId: string, kind: NoticeKind, text: string, buttons: NoticeButton[] = []): void {
   const row = watchRow(s, watchId);
   if (!row?.called) return;
-  const id = `${watchId}-${kind}-${Math.round(s.ctx.now() * 1000)}-${crypto.randomUUID().slice(0, 8)}`;
+  const id = `${watchId}-${kind}-${s.ctx.now()}-${crypto.randomUUID().slice(0, 8)}`;
   s.repo.addNotice({ id, watchId, kind, text, called: row.called, buttons, created: s.ctx.now() });
 }
 
