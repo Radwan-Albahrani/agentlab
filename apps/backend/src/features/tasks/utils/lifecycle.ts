@@ -12,10 +12,20 @@
 // question  the agent waits on an answer to its question
 // paused    {at, resumes_at, run, why} while a running turn waits out a usage limit or an expired sign-in
 // phase     derived from the above plus the ledger, stored for the hub
+// The turn, question, pause, stop_cause, pause_closed and phase are the task machine's (../task.machine.ts): send()
+// below is the only writer of those fields of the record.
 import type { Phase } from '@agentlab/core/companion-model';
-import { PHASES } from '@agentlab/core/companion-model';
+import { apply, restore } from '@agentlab/platform/utils/machine';
 import { chat } from '@/features/channels/index.ts';
 import { IllegalStateError } from '@/features/tasks/machine.ts';
+import {
+  phaseOf as machinePhaseOf,
+  stateFor,
+  taskMachine,
+  type TaskContext,
+  type TaskEvent,
+  type TaskSnapshot,
+} from '@/features/tasks/task.machine.ts';
 import { isOwner, log, owner as firstOwner } from './host.ts';
 import { later } from './later.ts';
 import * as ledger from './ledger.ts';
@@ -120,36 +130,65 @@ function check(task: Task, by: TurnBy, at: Place): void {
   if (at === 'case' && !task.case) throw new IllegalStateError('no case to answer in');
 }
 
+// The task's machine, from the record's fields (the pending ledger items say whether it waits on the owner).
+function snapshotOf(task: Task): TaskSnapshot {
+  const turn = task.turn ?? {};
+  const pause = task.paused ?? null;
+  const question = Boolean(task.question);
+  return restore(taskMachine, stateFor(turn, question, pause), {
+    turn,
+    question,
+    pause,
+    stopCause: task.stop_cause ?? null,
+    pauseClosed: task.pause_closed ?? null,
+    waitingOwner: ledger.pending(task).length > 0,
+  } satisfies TaskContext);
+}
+
+// The record's fields the machine owns, written from what a move changed.
+function store(task: Task, was: TaskContext, now: TaskContext): void {
+  if (now.turn !== was.turn) task.turn = now.turn;
+  if (now.question !== was.question) task.question = now.question;
+  if (now.pause !== was.pause) {
+    if (now.pause) task.paused = now.pause;
+    else delete task.paused;
+  }
+  if (now.stopCause !== was.stopCause) {
+    if (now.stopCause) task.stop_cause = now.stopCause;
+    else delete task.stop_cause;
+  }
+  if (now.pauseClosed !== was.pauseClosed) {
+    if (now.pauseClosed) task.pause_closed = now.pauseClosed;
+    else delete task.pause_closed;
+  }
+}
+
+// The one way the task's turn, question, pause, stop cause and phase change: the machine takes `event` (an event its
+// state has no way out for raises IllegalStateError), the record's fields follow, and the phase is shown again if it moved.
+function send(task: Task, event: TaskEvent): void {
+  const before = snapshotOf(task);
+  const after = apply(taskMachine, before, event);
+  store(task, before.context, after.context);
+  show(task, after);
+}
+
 // A new turn: whoever's message (or decision) the agent is now answering, and where it was written.
 export function beginTurn(task: Task, by: TurnBy, at: Place): void {
   check(task, by, at);
-  const t = turn(task);
-  if (t.state === 'running') throw new IllegalStateError(`turn ${t.n ?? 0} is still running`);
-  task.turn = { n: (t.n ?? 0) + 1, by, place: at, state: 'running', outcome: '', at: Date.now(), ended: 0 };
-  delete task.pause_closed;
-  delete task.stop_cause;
-  settle(task);
+  send(task, { type: 'begin', by, place: at, at: Date.now() });
 }
 
 // The running turn is taken over by a new message (`by`, written at `at`): it is answered there now.
 export function retakeTurn(task: Task, by: TurnBy, at: Place): void {
   check(task, by, at);
-  if (turn(task).state !== 'running' || !task.turn) {
-    beginTurn(task, by, at);
-    return;
-  }
-  task.turn.by = by;
-  task.turn.place = at;
+  if (!running(task)) beginTurn(task, by, at);
+  else send(task, { type: 'retake', by, place: at });
 }
 
-export function endTurn(task: Task, outcome: Outcome): void {
+// `person`: T3 shows the turn was stopped by a person there.
+export function endTurn(task: Task, outcome: Outcome, person = false): void {
   if (!OUTCOMES.includes(outcome)) throw new IllegalStateError(`outcome '${outcome}'`);
-  const t = task.turn;
-  if (t?.state !== 'running') throw new IllegalStateError('no turn is running');
-  t.state = 'ended';
-  t.outcome = outcome;
-  t.ended = Date.now();
-  settle(task);
+  send(task, { type: 'end', outcome, at: Date.now(), person });
 }
 
 export function running(task: Task): boolean {
@@ -177,12 +216,9 @@ export function asking(task: Task): boolean {
   return Boolean(task.question);
 }
 
-// The only way the question flag changes: the phase follows at once.
+// The agent's question (or what it asked) was answered, or it asked one: the phase follows at once.
 export function setAsking(task: Task, asked: boolean): void {
-  if (asking(task) !== asked) {
-    task.question = asked;
-    settle(task);
-  }
+  if (asking(task) !== asked) send(task, { type: 'question', asked });
 }
 
 export function paused(task: Task): Pause | null {
@@ -198,29 +234,46 @@ export function pause(
   run: string | null,
   why: Pause['why'] = 'limit',
 ): void {
-  if (!running(task)) throw new IllegalStateError('only a running turn can pause');
-  task.paused = { at, resumes_at: resumesAt, run, why };
-  settle(task);
+  send(task, { type: 'pause', pause: { at, resumes_at: resumesAt, run, why } });
 }
 
 // The pause ends (T3 resumed, or the wait is given up); false if there was none.
 export function unpause(task: Task): boolean {
   if (!task.paused) return false;
-  delete task.paused;
-  settle(task);
+  send(task, { type: 'resume' });
   return true;
 }
 
+// The companion told a sign-in or slot wait to continue, or looked whether a limit wait was cancelled.
+export function pauseTold(task: Task, at: number): void {
+  send(task, { type: 'pause_told', at });
+}
+
+export function pauseUntold(task: Task): void {
+  send(task, { type: 'pause_untold' });
+}
+
+export function pauseChecked(task: Task, at: number): void {
+  send(task, { type: 'pause_checked', at });
+}
+
+// A usage-limit wait nobody will end, or the owner's Stop: the pause is over and `why` says it was cancelled.
+export function cancelPause(task: Task, why: string): void {
+  send(task, { type: 'pause_cancelled', why });
+}
+
+// The owner's Stop (or a held review's) is on its way: the interrupt it causes is no restart's cut.
+export function stopSent(task: Task): void {
+  send(task, { type: 'stop_sent' });
+}
+
+// T3 refused the stop, or the slot wait it made is over: nothing counts as stopped by us any more.
+export function stopCleared(task: Task): void {
+  send(task, { type: 'stop_cleared' });
+}
+
 export function phaseOf(task: Task): Phase {
-  if (ledger.pending(task).length) return 'waiting_owner';
-  if (running(task)) {
-    if (paused(task)) return 'paused';
-    return asking(task) ? 'waiting_answer' : 'working';
-  }
-  const out = outcome(task) || 'answered';
-  if (out === 'asked') return 'waiting_answer';
-  if (out === 'silent') return 'answered';
-  return out;
+  return machinePhaseOf(snapshotOf(task));
 }
 
 export type PhaseListener = (task: Task) => Promise<void> | void;
@@ -230,18 +283,16 @@ export function onPhase(fn: PhaseListener): void {
   phaseListeners.push(fn);
 }
 
-// Recompute the stored phase; true when it changed.
-export function settle(task: Task): boolean {
-  const p = phaseOf(task);
-  if (!PHASES.includes(p)) throw new IllegalStateError(`phase '${p}'`);
-  if (task.phase === p) return false;
+// The stored phase follows the machine's state: shown again, with its history, when it moved.
+function show(task: Task, snapshot: TaskSnapshot): void {
+  const p = machinePhaseOf(snapshot);
+  if (task.phase === p) return;
   task.phase = p;
   task.phases ??= [];
   task.phases.push([p, Date.now()]);
   task.phases.splice(0, Math.max(0, task.phases.length - 30));
   shown(task);
   save();
-  return true;
 }
 
 // What the task shows changed (its phase, or a new case summary): the listeners show it again.
@@ -250,14 +301,22 @@ export function shown(task: Task): void {
 }
 
 ledger.onChange((task, it, old) => {
-  if (it.state === 'awaiting_owner' || old === 'awaiting_owner') settle(task);
+  if (it.state === 'awaiting_owner' || old === 'awaiting_owner') {
+    send(task, { type: 'owner_waiting', waiting: ledger.pending(task).length > 0 });
+  }
 });
 
-// After a restart: a turn that is not running has no live thinking line, and each phase is recomputed.
+// The task's machine restored from its record, its phase shown as the machine's state says.
+export function restoreTask(task: Task): void {
+  show(task, snapshotOf(task));
+}
+
+// After a restart: a turn that is not running has no live thinking line, and each task's machine is restored from its
+// record, its phase shown as it stands.
 export function prepareAll(tasks: Iterable<Task>): void {
   for (const t of tasks) {
     if (!running(t)) t.line = null;
-    settle(t);
+    restoreTask(t);
   }
   log.info('tasks prepared');
 }

@@ -225,7 +225,7 @@ test('a task is one row (its record, ledger and review apart), every other state
   const t = state.newTask('C1', '8.1', 'T8', 'Golden', 'f8', '8.1', null, ROUTE);
   ledger.add(t, 'in', null, { text: 'hi' });
   t.review = { asked_by: ['octocat'] };
-  machine.settle(t); // the phase is the record's own column: a task that was settled has it
+  machine.restoreTask(t); // the phase is the record's own column: a task that was settled has it
   state.state.drafts = { d1: { status: 'pending' } };
   state.state.inbox = {};
   try {

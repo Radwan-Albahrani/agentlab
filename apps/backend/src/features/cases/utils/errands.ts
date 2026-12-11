@@ -323,10 +323,10 @@ tasks.onTurnEnd(async (task: Task, outcome: Outcome, completed: boolean) => {
 
 // The owner's Stop: said stopped only once T3's database shows its chat settled, not when T3 took the stop.
 export async function stop(task: Task, k: string): Promise<void> {
-  task.stop_cause = 'agentlab'; // the interrupt this causes is no restart's cut
+  machine.stopSent(task); // the interrupt this causes is no restart's cut
   save();
   const res = await t3.stop(task.thread);
-  if (!res.ok) delete task.stop_cause;
+  if (!res.ok) machine.stopCleared(task);
   await afterTurn(task, false);
   const settled = res.ok && (await t3.settles(task.thread));
   COMP.event('stopped', `You stopped: ${task.title}`, { task: k, ok: settled });

@@ -58,13 +58,14 @@ export async function finishTurn(task: Task, s: t3.Snapshot): Promise<void> {
   const noAction = machine.party(task).kind === 'errand' ? NO_ACTION.exec(final) : null;
   const noReply = NO_REPLY.exec(final);
   let outcome: Outcome;
+  let byPerson = false; // T3 shows a person stopped the turn
   if (status === 'failed') {
     outcome = 'failed';
     if (!quiet(task)) await reply(task, `:x: **That failed.**\n\n${final}`, foot, 'failed'); // a review's: features/reviews
   } else if (status === 'cancelled' || status === 'interrupted') {
     // restarting() has held a restart's cut: what reaches here was stopped (by its owner in T3)
     outcome = 'stopped';
-    task.stop_cause ??= 'person';
+    byPerson = true;
     if (!quiet(task)) await reply(task, ':black_square_for_stop: Stopped.', foot, 'stopped');
   } else if (noAction) {
     outcome = 'nothing_to_do';
@@ -97,7 +98,7 @@ export async function finishTurn(task: Task, s: t3.Snapshot): Promise<void> {
     },
   );
   Object.assign(task, { quiet_since: 0, last_status: '', last_status_at: 0, ended: stamp() });
-  machine.endTurn(task, outcome);
+  machine.endTurn(task, outcome, byPerson);
   nextInLine(task);
 }
 
@@ -107,19 +108,18 @@ export async function stopByOwner(task: Task): Promise<string> {
   if (!machine.running(task)) return '';
   const s = await t3.snapshot(task.thread, task.seen);
   const helpers = s.workers.filter(([, , busy]) => busy).map(([id]) => id);
-  task.stop_cause = 'agentlab';
+  machine.stopSent(task);
   save();
   const res = await t3.stop(task.thread);
   if (!res.ok) {
-    delete task.stop_cause; // nothing was interrupted
+    machine.stopCleared(task); // nothing was interrupted
     save();
     return `T3 refused the stop (${t3.replyText(res).slice(0, 200)})`;
   }
   for (const id of helpers) await t3.stop(id);
   if (!(await t3.settles(task.thread))) return `T3 still shows it running after ${t3.SETTLE_WAIT_MS / SECOND_MS} s`;
   if (!machine.running(task)) return ''; // its own pass ended it meanwhile
-  task.pause_closed = 'you stopped it';
-  machine.unpause(task);
+  machine.cancelPause(task, 'you stopped it');
   await finishTurn(task, { ...(await t3.snapshot(task.thread, task.seen)), last_status: 'cancelled' });
   const r = reviewOf(task);
   COMP.event('stopped', r.id ? `You stopped the review of ${r.id}` : `You stopped: ${task.title || ''}`, {
