@@ -285,7 +285,7 @@ function ReviewSheet({ p, companion, onClose }: { p: Pull | null; companion: Com
   const d: ReviewDetail | undefined = p?.review?.detail;
   const running = p?.outcome === 'reviewing' && p.review?.status !== 'queued' && !!p.review?.task;
   const [line, tone] = p ? reviewLine(p) : ['', 'idle' as Tone];
-  const reviewed = p?.review?.at ? Date.parse(p.review.at) / 1000 : 0;
+  const reviewed = p?.review?.at ? Date.parse(p.review.at) : 0;
   const qa = d?.qa.verdict ? (QA_WORD[d.qa.verdict] ?? [`QA: ${d.qa.verdict}`, 'idle']) : null;
   return (
     <PageSheet
@@ -298,7 +298,7 @@ function ReviewSheet({ p, companion, onClose }: { p: Pull | null; companion: Com
       {p && (
         <Stack>
           <Group
-            footer={`${p.author} · ${p.repo} · +${thousands(p.additions)} −${thousands(p.deletions)} · updated ${ago(Date.parse(p.updated) / 1000)}`}
+            footer={`${p.author} · ${p.repo} · +${thousands(p.additions)} −${thousands(p.deletions)} · updated ${ago(Date.parse(p.updated))}`}
           >
             <Row
               icon={

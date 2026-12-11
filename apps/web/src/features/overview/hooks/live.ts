@@ -46,7 +46,7 @@ function fromIssue(c: DocketCard, now: number): Live {
     step: c.waitsOn === 'you' ? (c.ask?.text ?? 'Waiting on you') : runNote(c, now) || runLabel(c),
     waiting: c.waitsOn === 'you',
     ...(held ? { held } : {}),
-    elapsed: span(Math.max(0, now - (c.ran ?? c.entered) / 1000))
+    elapsed: span(Math.max(0, now - (c.ran ?? c.entered)))
       .split(' ')
       .slice(0, 2)
       .join(' '),

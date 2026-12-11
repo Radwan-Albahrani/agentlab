@@ -205,7 +205,7 @@ export const useSearch = (words: string, on: boolean) =>
     staleTime: 30_000,
   });
 
-/** Puts an inbox row off until `until` (epoch s), or brings it back (0). */
+/** Puts an inbox row off until `until` (epoch ms), or brings it back (0). */
 export function useLater() {
   const qc = useQueryClient();
   return useCallback(

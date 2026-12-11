@@ -72,7 +72,7 @@ type AskRow = InboxRow & { d: NonNullable<InboxRow['d']> };
 
 const asked = (r: AskRow) => ({ companion: r.need.companion?.name ?? '', d: r.d });
 
-/** Puts a row off till `until` (epoch s), with an Undo. */
+/** Puts a row off till `until` (epoch ms), with an Undo. */
 function usePutOff() {
   const later = useLater();
   return (row: InboxRow, until: number, label: string) => {

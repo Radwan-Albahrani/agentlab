@@ -34,15 +34,15 @@ export function inbox(needs: NeedItem[]): InboxRow[] {
 /** A row's key, the same across reloads and devices: its companion and decision, else the item's own. */
 export const rowKey = (r: InboxRow) => (r.d ? `${r.need.companion?.name}/${r.d.id}` : r.need.key);
 
-/** When a row can be put off till (epoch s): in an hour, in three, tomorrow at 9. */
+/** When a row can be put off till (epoch ms): in an hour, in three, tomorrow at 9. */
 export function laterChoices(now: number): { label: string; until: number }[] {
-  const morning = new Date(now * 1000);
+  const morning = new Date(now);
   morning.setDate(morning.getDate() + 1);
   morning.setHours(9, 0, 0, 0);
   return [
-    { label: 'In 1 hour', until: now + 3600 },
-    { label: 'In 3 hours', until: now + 3 * 3600 },
-    { label: `Tomorrow ${timeOfDay(morning.getTime() / 1000)}`, until: morning.getTime() / 1000 },
+    { label: 'In 1 hour', until: now + 3_600_000 },
+    { label: 'In 3 hours', until: now + 3 * 3_600_000 },
+    { label: `Tomorrow ${timeOfDay(morning.getTime())}`, until: morning.getTime() },
   ];
 }
 

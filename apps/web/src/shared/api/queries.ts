@@ -57,9 +57,9 @@ export function useChannelsRefresh(name: string, channels: { id: string }[]): [b
   ];
 }
 
-/** How old (seconds) the companion's PR list may be before opening the tab asks for a fresh one: the companion re-reads
+/** How old (ms) the companion's PR list may be before opening the tab asks for a fresh one: the companion re-reads
  * it every 2 minutes on its own (bot/reviews.py PULLS_EVERY), so this only bites when it was down. */
-const PULLS_STALE = 300;
+const PULLS_STALE_MS = 300_000;
 
 /** Shows the companion's PR list as it is, asking for a fresh one on open only when it is stale; Refresh asks, then
  * polls until a list newer than `at` arrives (max 30 s). */
@@ -80,7 +80,7 @@ export function usePullsRefresh(name: string, at: number): [boolean, () => void]
     [name],
   );
   useEffect(() => {
-    if (Date.now() / 1000 - opened > PULLS_STALE) ask(opened);
+    if (Date.now() - opened > PULLS_STALE_MS) ask(opened);
   }, [ask, opened]);
   const refreshing = waiting !== null && at <= waiting;
   useCompanionPoll(name, refreshing, () => {
@@ -277,7 +277,7 @@ export const useLogsTail = (name: string | null, since: number) =>
     queryKey: ['logs', name, since],
     queryFn: () => api.logs(name ?? ''),
     enabled: name !== null,
-    refetchInterval: (q) => ((q.state.data?.at ?? 0) >= since - 1 ? false : 1000),
+    refetchInterval: (q) => ((q.state.data?.at ?? 0) >= since - 1000 ? false : 1000),
     gcTime: 0,
   });
 
