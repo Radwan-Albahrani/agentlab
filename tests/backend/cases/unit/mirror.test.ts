@@ -21,6 +21,7 @@ import * as cases from '#backend/src/features/cases/utils/cases.ts';
 import { useSlack } from '#backend/src/features/channels/index.ts';
 import * as slackMirror from '#backend/src/features/cases/utils/slack-mirror.ts';
 import { COMP } from '#tests/backend/support/companion/env.ts';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import * as mirror from '#backend/src/features/cases/utils/mirror.ts';
 import { publish, routing } from '#backend/src/features/companions/index.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
@@ -42,15 +43,15 @@ const route = (m: Parameters<typeof routing.route>[0]) => routing.route(m);
 
 let now = Date.now();
 
-// The clock moves on `s` seconds (an edit settles after mirror.EDIT_SETTLE; Python's tests set that to 0).
-function wait(s: number): void {
-  now += s * 1000;
+// The clock moves on `ms` (an edit settles after mirror.EDIT_SETTLE_MS; Python's tests set that to 0).
+function wait(ms: number): void {
+  now += ms;
   setSystemTime(new Date(now));
 }
 
 // An edit seen by the mirror, settled: copied on the next sync.
 async function settle(task: Task): Promise<void> {
-  wait(mirror.EDIT_SETTLE + 1);
+  wait(mirror.EDIT_SETTLE_MS + SECOND_MS);
   await mirror.sync(task);
 }
 
@@ -334,11 +335,11 @@ test('a streamed answer is copied once whole, not at every word', async () => {
   const copyTs = c.mirror?.copies['60.5']?.copy;
   const [posted, updated] = [bot.messages.length, bot.updates.length];
   for (const [i, words] of ['The letter', 'The letter reads', 'The letter reads well.'].entries()) {
-    wait(2 + i);
+    wait((2 + i) * SECOND_MS);
     await stream('60.5', words);
   }
   expect([bot.messages.length, bot.updates.length]).toEqual([posted, updated]); // still changing: nothing yet
-  wait(21);
+  wait(21 * SECOND_MS);
   await mirror.sweep();
   await settled();
   const edits = bot.updates.filter((u) => u['ts'] === copyTs);

@@ -4,7 +4,8 @@ import { ADAPTERS } from '@agentlab/core/chat-apps';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { ChannelTools } from '@/features/channels/utils/channel-tools.ts';
-import { WAIT_LIVE_MAX_S } from './setup.ts';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
+import { WAIT_LIVE_MAX_MS } from './setup.ts';
 
 export const INSTRUCTIONS = [
   "Your owner's channels: their connections to chat apps (Slack, Telegram, WhatsApp, Discord), run by their channels " +
@@ -123,11 +124,20 @@ export function server(tools: ChannelTools): McpServer {
   s.registerTool(
     'wait_live',
     {
-      description: `Waits until the channel is live, or says what it waits on (secrets, a phone link, a failure). At most ${WAIT_LIVE_MAX_S} s a call.`,
-      inputSchema: { channel: channelArg, timeout_s: z.number().int().min(5).max(WAIT_LIVE_MAX_S).optional() },
+      description: `Waits until the channel is live, or says what it waits on (secrets, a phone link, a failure). At most ${WAIT_LIVE_MAX_MS / SECOND_MS} s a call.`,
+      // the agent's argument is in seconds: converted here, at the tool's edge
+      inputSchema: {
+        channel: channelArg,
+        timeout_s: z
+          .number()
+          .int()
+          .min(5)
+          .max(WAIT_LIVE_MAX_MS / SECOND_MS)
+          .optional(),
+      },
       annotations: read,
     },
-    ({ channel, timeout_s }) => tools.waitLive(channel, timeout_s),
+    ({ channel, timeout_s }) => tools.waitLive(channel, timeout_s === undefined ? undefined : timeout_s * SECOND_MS),
   );
   s.registerTool(
     'people',

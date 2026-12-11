@@ -11,6 +11,7 @@ import { pollOptions, pollsTable } from '#backend/src/features/posts/index.ts';
 import { recordOf } from '#backend/src/features/tasks/utils/columns.ts';
 import { pulls } from '#backend/src/features/reviews/index.ts';
 import { publish } from '#backend/src/features/companions/index.ts';
+import { HOUR_MS } from '@agentlab/platform/utils/time';
 import { ledger, machine, prompts, schema, store as state, type Task } from '#backend/src/features/tasks/index.ts';
 
 const { decisions: decisionsTable, ledgerItems, taskPrs, tasks: taskTable } = schema;
@@ -265,7 +266,7 @@ test('the rows a publish writes', async () => {
     votes: {},
     state: 'open',
     task: 'C1:10.1',
-    closes: Date.now() / 1000 + 3600,
+    closes: Date.now() + HOUR_MS,
     multiple: false,
   };
   t.title = 'Merge it now'; // the title is the record's column: state.save writes it, the publish only the card's own

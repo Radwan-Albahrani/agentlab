@@ -5,13 +5,14 @@
 // Accounts and its `watch` command load the watches) never opens the companion's files or database. Each handle reads the
 // registered config when it is used, so a spy on it is seen at once.
 import { join } from 'node:path';
-import { DM_LINES, RECENT, RECENT_DM } from '@agentlab/platform/chat'; // a new message's context
+import { DM_LINES, RECENT_DM_MS, RECENT_MS } from '@agentlab/platform/chat'; // a new message's context
 import { secretsIn } from '@agentlab/platform/chat/secret';
 import { CompanionStore, normalise, type ConfigSnapshot, type GithubPair } from '@agentlab/platform/companion';
 import type { ChannelSetting } from '@agentlab/core/channels';
 import type { SettingsPatch } from '@agentlab/core/hub-companion';
 import { adapter, isChatApp } from '@agentlab/core/chat-apps';
 import { logger } from '@agentlab/platform/log';
+import { MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { Context, Layer } from 'effect';
 import { provide } from './companion-runtime.ts';
 import { Attached, allModes, featureTable, keyFor, settingsSchema } from './utils/companion-schema.ts';
@@ -77,9 +78,9 @@ function build({ env, settings: kept }: CompanionConfigOptions) {
   const FILES = join(env['COMPANION_FILES'] || '/files', ID);
   const AGENT_FILES = `/workspace/.companion/${ID}`;
   const DATA = env['COMPANION_DATA'] || '/data';
-  // Seconds a Telegram guest query is held for the answer itself (Telegram does not say how long one stays answerable);
-  // past it a bare "…" answers it and the answer replaces that.
-  const GUEST_HOLD = Number(env['COMPANION_GUEST_HOLD'] || 8);
+  // ms a Telegram guest query is held for the answer itself (Telegram does not say how long one stays answerable); past it
+  // a bare "…" answers it and the answer replaces that. COMPANION_GUEST_HOLD is in seconds, as the agentctl files give it.
+  const GUEST_HOLD_MS = Number(env['COMPANION_GUEST_HOLD'] || 8) * SECOND_MS;
   const API_PORT = Number(env['COMPANION_PORT'] || 8792); // the hub's calls (contracts/companion.ts)
 
   const OWNER_MODES = KEYS.map(appOfKey).some((app) => isChatApp(app) && adapter(app).workspace);
@@ -242,22 +243,21 @@ function build({ env, settings: kept }: CompanionConfigOptions) {
     FILES,
     AGENT_FILES,
     DATA,
-    GUEST_HOLD,
+    GUEST_HOLD_MS,
     API_PORT,
-    // Seconds.
-    POLL: 1.5, // a review's wait for its chat to settle looks this often
-    IDLE: 3, // the pass runs on a change in a followed chat, or after this long without one
-    BEAT: 5, // the hub's heartbeat (what the container's healthcheck reads) is written this often
-    SLOW_POLL: 3,
-    SETTLE: 60, // an orchestrator's wait for more workers before its turn counts as finished
-    RESUME_GRACE: 5 * 60, // T3 resumes runs a restart interrupted; this long it gets
-    AGENT_DOWN_LIMIT: 30 * 60, // while the agent is unreachable nothing is concluded, for at most this long
-    AGENT_RESTART_S: 5 * 60, // an agent gone this long is an outage, not a restart (a reload or a recreate)
-    STATUS_EVERY: 8, // minimum between live edits of a thinking line
-    REQ_SETTLE: 20, // wait for a burst of messages to the owner to finish
+    POLL_MS: 1500, // a review's wait for its chat to settle looks this often
+    IDLE_MS: 3 * SECOND_MS, // the pass runs on a change in a followed chat, or after this long without one
+    BEAT_MS: 5 * SECOND_MS, // the hub's heartbeat (what the container's healthcheck reads) is written this often
+    SLOW_POLL_MS: 3 * SECOND_MS,
+    SETTLE_MS: MINUTE_MS, // an orchestrator's wait for more workers before its turn counts as finished
+    RESUME_GRACE_MS: 5 * MINUTE_MS, // T3 resumes runs a restart interrupted; this long it gets
+    AGENT_DOWN_LIMIT_MS: 30 * MINUTE_MS, // while the agent is unreachable nothing is concluded, for at most this long
+    AGENT_RESTART_MS: 5 * MINUTE_MS, // an agent gone this long is an outage, not a restart (a reload or a recreate)
+    STATUS_EVERY_MS: 8 * SECOND_MS, // minimum between live edits of a thinking line
+    REQ_SETTLE_MS: 20 * SECOND_MS, // wait for a burst of messages to the owner to finish
     DM_LINES,
-    RECENT,
-    RECENT_DM,
+    RECENT_MS,
+    RECENT_DM_MS,
     HISTORY_DAYS: 3,
     OWNER_MODES,
     ALL_MODES,

@@ -3,7 +3,6 @@
 import { Context, Effect, Layer } from 'effect';
 import { set, withLogger } from 'evlog/effect';
 import { handle, type Handler } from '@agentlab/platform/queue';
-import { toMs } from '@agentlab/platform/utils/time';
 import { AgentCtx } from '@/core/agent-ctx.ts';
 import { Runner } from '@/core/runner.ts';
 import { every } from '@/core/utils/loop.ts';
@@ -64,17 +63,17 @@ export class WaitsJobs extends Context.Service<
       }).pipe(withLogger('waits.resume'));
     return {
       resume: resumed,
-      handlers: [handle(resume, (data, job) => run(resumed(data, () => postpone(job), toMs(ctx.now()))))],
+      handlers: [handle(resume, (data, job) => run(resumed(data, () => postpone(job), ctx.now())))],
       scanning: every(
         SCAN_MS,
-        Effect.suspend(() => waits.scan(toMs(ctx.now()))),
+        Effect.suspend(() => waits.scan(ctx.now())),
         (error) => {
           ctx.log.warn('the waits scan failed:', error);
         },
       ),
       start: Effect.gen(function* start() {
         yield* waits.carryOverCancelled; // nudges cancelled before every job had a cancel stay cancelled
-        const adopted = yield* waits.adoptJobs(toMs(ctx.now())); // resume jobs from before runs.db kept waits
+        const adopted = yield* waits.adoptJobs(ctx.now()); // resume jobs from before runs.db kept waits
         if (adopted) ctx.log.info(`${adopted} chats a usage limit stopped keep their wait`);
         return adopted;
       }),

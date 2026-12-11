@@ -15,7 +15,7 @@ export const UNCLEAR_AFTER = 3; // checks in a row that couldn't tell
 // Loose: a saved context keeps the keys an older version wrote.
 export const ClaimContext = z.looseObject({
   verdict: z.enum([...CHECK_VERDICTS, '']), // the last check's
-  checkedAt: z.number(), // epoch seconds of the last check, 0 before the first
+  checkedAt: z.number(), // epoch ms of the last check, 0 before the first
   working: z.number(), // checks in a row that saw it working
   unclear: z.number(), // checks in a row that couldn't tell
   evidence: z.array(Evidence),

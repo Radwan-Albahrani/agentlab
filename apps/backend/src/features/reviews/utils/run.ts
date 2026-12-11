@@ -3,6 +3,7 @@
 // `review-batch` job, the parent of the batch's review jobs (a flow). The jobs themselves are in queue.ts.
 import { delayUntil, handle, idle } from '@agentlab/platform/queue';
 import { errorText } from '@agentlab/platform/utils/text';
+import { MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { DelayedError, UnrecoverableError, type Job } from 'bullmq';
 import type { z } from 'zod';
 import { GitHubError } from '@/features/github/index.ts';
@@ -22,8 +23,8 @@ import { batchIdOf, dataOf, enqueue, jobIdFor, jobState, onQueue, reviewsQueue }
 import type { Queued } from './read.ts';
 import { held, working } from './slots.ts';
 
-const AGENT_WAIT = 15; // seconds a start waits while the agent restarts, without using up a try
-const SLOT_LOOK = 3; // seconds a start waits for "Reviews at a time" to have room, without using up a try
+const AGENT_WAIT_MS = 15 * SECOND_MS; // a start waits this long while the agent restarts, without using up a try
+const SLOT_LOOK_MS = 3 * SECOND_MS; // a start waits this long for "Reviews at a time" to have room, without using up a try
 
 // The entry a review job runs, in the current batch.
 function entryOf(jobId: string): ReviewEntry | null {
@@ -39,10 +40,10 @@ export function passing(error: unknown): boolean {
   );
 }
 
-// Run again in `seconds` without using up a try (the queue), or leave it waiting (inline).
-async function later_(job: Job, seconds: number, why: string): Promise<never> {
+// Run again in `waitMs` without using up a try (the queue), or leave it waiting (inline).
+async function later_(job: Job, waitMs: number, why: string): Promise<never> {
   if (onQueue() && job.token) {
-    await job.moveToDelayed(Date.now() + seconds * 1000, job.token);
+    await job.moveToDelayed(Date.now() + waitMs, job.token);
     throw new DelayedError(why);
   }
   throw new Error(why);
@@ -79,10 +80,10 @@ export async function runReview(data: z.output<typeof ReviewData>, job: Job, can
     let e = entryOf(id);
     if (!e || verdictOf(e)) e = await joinBatch(item, id); // retried after it failed, or its batch ended
     if (barredEntry(e)) return declined(e);
-    if (!(await t3.agentUp())) await later_(job, AGENT_WAIT, 'the agent is restarting');
+    if (!(await t3.agentUp())) await later_(job, AGENT_WAIT_MS, 'the agent is restarting');
     // a slot of the queue is not enough: reviews working (or held, and first in line) fill "Reviews at a time" too
     if (onQueue() && working().length + held().length >= config.reviewSlots())
-      await later_(job, SLOT_LOOK, 'a free slot');
+      await later_(job, SLOT_LOOK_MS, 'a free slot');
     try {
       const k = await openChat(item, e, id);
       await job.updateData({ ...data, task: k });
@@ -107,8 +108,8 @@ export async function runReview(data: z.output<typeof ReviewData>, job: Job, can
     if (v && !publishing.has(x?.task ?? '')) return v;
     // a review paused on a limit or a sign-in keeps its slot: its chat is woken outside this queue, so a freed slot would
     // let another review start beside the resumed ones
-    if (x && REVIEW.is(x.state, 'waiting')) await delayUntil(Date.now() + LOOK_AGAIN * 1000, 'an answer');
-    await idle(config.POLL * 1000);
+    if (x && REVIEW.is(x.state, 'waiting')) await delayUntil(Date.now() + LOOK_AGAIN_MS, 'an answer');
+    await idle(config.POLL_MS);
   }
 }
 
@@ -122,7 +123,8 @@ async function stopCancelled(id: string, job: Job, by: string): Promise<void> {
       task.stop_cause = 'agentlab'; // the interrupt this causes is no restart's cut
       const res = await t3.stop(task.thread);
       if (!res.ok) why = `T3 refused the stop (${t3.replyText(res).slice(0, 200)})`;
-      else if (!(await t3.settles(task.thread))) why = `T3 still shows it running after ${t3.SETTLE_WAIT_S} s`;
+      else if (!(await t3.settles(task.thread)))
+        why = `T3 still shows it running after ${t3.SETTLE_WAIT_MS / SECOND_MS} s`;
     }
     const e = entryOf(id);
     if (e && !verdictOf(e) && why) await finish(e, 'failed', `Cancelled by ${by}, but ${why}: stop it in T3`);
@@ -132,7 +134,7 @@ async function stopCancelled(id: string, job: Job, by: string): Promise<void> {
   }
 }
 
-const LOOK_AGAIN = 60; // seconds between looks at a review that waits on the owner
+const LOOK_AGAIN_MS = MINUTE_MS; // between looks at a review that waits on the owner
 
 // Whether a review job that failed only because restarts left it stalled can go on: it has not opened its chat yet,
 // or that chat is still known here (the run again follows it, never opens another).

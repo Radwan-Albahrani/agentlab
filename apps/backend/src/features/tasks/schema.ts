@@ -3,7 +3,6 @@
 // (a nested value as JSON text); the migrations make the tables, which these describe.
 import type { DecisionKind, DecisionState, ItemKind, ItemState, Phase, RouteBy } from '@agentlab/core/companion-model';
 import type { TaskStatus } from '@agentlab/platform/companion';
-import { secondsMs } from '@agentlab/platform/utils/seconds-column';
 import { index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import type { PartyKind } from './utils/shapes.ts';
 
@@ -164,8 +163,8 @@ export const thread = sqliteTable(
   {
     id: text('id').primaryKey(),
     task: text('task').notNull(),
-    at: secondsMs('at_ms').notNull(),
-    updated: secondsMs('updated_ms'),
+    at: integer('at_ms').notNull(),
+    updated: integer('updated_ms'),
     ts: text('ts'),
     who: text('who'),
     kind: text('kind'),

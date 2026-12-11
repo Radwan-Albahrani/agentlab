@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, wr
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CleanupItem } from '@agentlab/core/host';
+import { DAY_MS, HOUR_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { Effect } from 'effect';
 import { CleanupLeftoversService } from '#backend/src/features/cleanup/leftovers.service.ts';
 import { CleanupLogService } from '#backend/src/features/cleanup/log.service.ts';
@@ -12,21 +13,21 @@ import { CleanupProcsService } from '#backend/src/features/cleanup/procs.service
 import { CleanupScanService } from '#backend/src/features/cleanup/scan.service.ts';
 import { CleanupService } from '#backend/src/features/cleanup/service.ts';
 import { worktreeItems } from '#backend/src/features/cleanup/utils/janitor.ts';
-import { epoch } from '#backend/src/features/cleanup/utils/leftovers.ts';
+import { epochMs } from '#backend/src/features/cleanup/utils/leftovers.ts';
 import { RUNS_KEPT } from '#backend/src/features/cleanup/utils/log.ts';
 import { kindOf } from '#backend/src/features/cleanup/utils/procs.ts';
 import { accountsAnswer, fakeHost, worktreesAnswer, write, type Fake } from '#tests/backend/support/host/helpers.ts';
 
-const NOW = 1_800_000_000; // epoch s
-const BOOT = NOW - 10 * 86400;
-const H = 3600;
+const NOW = 1_800_000_000_000; // epoch ms
+const BOOT = NOW - 10 * DAY_MS;
+const H = HOUR_MS;
 
 interface FakeProc {
   pid: number;
   inner: number;
   parent: number;
   argv: string[];
-  age?: number; // s
+  age?: number; // ms
   state?: string;
   uid?: number;
   cwd?: string;
@@ -36,13 +37,13 @@ interface FakeProc {
 // A /proc with the processes given (`age` before NOW), every one in the container's pid namespace unless `ns` says.
 function fakeProc(procs: FakeProc[]): string {
   const dir = mkdtempSync(join(tmpdir(), 'proc-'));
-  writeFileSync(join(dir, 'stat'), `cpu 1 2 3\nbtime ${BOOT}\n`);
+  writeFileSync(join(dir, 'stat'), `cpu 1 2 3\nbtime ${BOOT / SECOND_MS}\n`); // /proc counts seconds and jiffies
   for (const p of procs) {
     const d = join(dir, String(p.pid));
     mkdirSync(join(d, 'ns'), { recursive: true });
     symlinkSync(p.ns ?? 'pid:[4026532001]', join(d, 'ns', 'pid'));
     symlinkSync(p.cwd ?? '/home/agent', join(d, 'cwd'));
-    const start = Math.round((NOW - (p.age ?? 3 * H) - BOOT) * 100);
+    const start = Math.round(((NOW - (p.age ?? 3 * H) - BOOT) / SECOND_MS) * 100);
     const rest = Array.from({ length: 30 }, (_, i) => (i === 17 ? start : 0)).join(' ');
     writeFileSync(join(d, 'stat'), `${p.pid} (${p.argv[0] ?? ''}) ${p.state ?? 'S'} ${p.parent} ${rest}`);
     writeFileSync(join(d, 'status'), `Name:\tx\nUid:\t${p.uid ?? 1000}\t1000\nNSpid:\t${p.pid}\t${p.inner}\n`);
@@ -214,13 +215,13 @@ describe('processes in an agent', () => {
 });
 
 const ps = (rows: Record<string, string>[]): string => rows.map((r) => JSON.stringify(r)).join('\n');
-const iso = (s: number): string => new Date(s * 1000).toISOString();
+const iso = (ms: number): string => new Date(ms).toISOString();
 
 describe("agentlab's leftovers on the host", () => {
-  test("Docker's times read as epoch seconds", () => {
-    expect(epoch('2026-12-01T10:00:00.123456789Z')).toBe(Date.parse('2026-12-01T10:00:00.123Z') / 1000);
-    expect(epoch('2026-12-01 10:00:00 +0000 UTC')).toBe(Date.parse('2026-12-01T10:00:00Z') / 1000);
-    expect(epoch('0001-01-01T00:00:00Z')).toBe(0);
+  test("Docker's times read as epoch ms", () => {
+    expect(epochMs('2026-12-01T10:00:00.123456789Z')).toBe(Date.parse('2026-12-01T10:00:00.123Z'));
+    expect(epochMs('2026-12-01 10:00:00 +0000 UTC')).toBe(Date.parse('2026-12-01T10:00:00Z'));
+    expect(epochMs('0001-01-01T00:00:00Z')).toBe(0);
   });
 
   test("finished checks and replaced or orphaned stack containers go; the cluster's own and others' stay", async () => {
@@ -229,10 +230,10 @@ describe("agentlab's leftovers on the host", () => {
     const finished: Record<string, number> = {
       c1: NOW - 8 * H,
       c2: NOW - H,
-      c3: NOW - 2 * 86400,
-      c4: NOW - 2 * 86400,
-      c5: NOW - 2 * 86400,
-      c7: NOW - 2 * 86400,
+      c3: NOW - 2 * DAY_MS,
+      c4: NOW - 2 * DAY_MS,
+      c5: NOW - 2 * DAY_MS,
+      c7: NOW - 2 * DAY_MS,
     };
     fake.answer = (cmd) => {
       if (cmd[1] === 'ps') {
@@ -278,7 +279,7 @@ describe("agentlab's leftovers on the host", () => {
           code: 0,
           out: cmd
             .slice(4)
-            .map((id) => `${id} ${iso(finished[id] ?? 0)} ${iso(NOW - (id === 'c8' ? H : 9 * 86400))}`)
+            .map((id) => `${id} ${iso(finished[id] ?? 0)} ${iso(NOW - (id === 'c8' ? H : 9 * DAY_MS))}`)
             .join('\n'),
         };
       }
@@ -338,7 +339,7 @@ describe("agentlab's leftovers on the host", () => {
     fake.answer = (cmd) => {
       if (cmd[1] === 'ps')
         return { code: 0, out: ps([{ ID: 'c1', Names: 'old', State: 'exited', Labels: 'agentlab.check=1' }]) };
-      if (cmd[1] === 'inspect') return { code: 0, out: `c1 ${iso(NOW - 86400)} ${iso(NOW - 86400)}` };
+      if (cmd[1] === 'inspect') return { code: 0, out: `c1 ${iso(NOW - DAY_MS)} ${iso(NOW - DAY_MS)}` };
       return { code: 1, out: 'Error: conflict: in use' };
     };
     const leftovers = CleanupLeftoversService.make(fake.host);
@@ -404,8 +405,8 @@ describe("agentlab's leftovers on the host", () => {
         };
       }
       if (cmd[2] === 'inspect') {
-        const made = [`agentlab-check-tests-12-345 ${iso(NOW - 86400)}`, `fresh ${iso(NOW - H)}`];
-        return { code: 0, out: [...made, `agentlab-hub-web-modules ${iso(NOW - 7 * 86400)}`].join('\n') };
+        const made = [`agentlab-check-tests-12-345 ${iso(NOW - DAY_MS)}`, `fresh ${iso(NOW - H)}`];
+        return { code: 0, out: [...made, `agentlab-hub-web-modules ${iso(NOW - 7 * DAY_MS)}`].join('\n') };
       }
       return { code: 0, out: '' };
     };
@@ -470,10 +471,10 @@ describe("agentlab's leftovers on the host", () => {
 
   test("agentctl's old temporary folders go; fresh ones, mounted ones and others' stay", async () => {
     const dir = mkdtempSync(join(tmpdir(), 'tmp-'));
-    const now = Date.now() / 1000;
+    const now = Date.now();
     const old = (rel: string): void => {
       write(join(dir, rel), 'x'.repeat(5000));
-      const t = now - 3 * 86400;
+      const t = (now - 3 * DAY_MS) / SECOND_MS; // utimes takes seconds
       utimesSync(join(dir, rel), t, t);
       utimesSync(join(dir, rel, '..'), t, t);
     };

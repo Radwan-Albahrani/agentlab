@@ -25,8 +25,9 @@ import {
 export const COLUMNS_STEP = 'v3-columns';
 export const POLLS_PULLS_STEP = 'v4-polls-pulls';
 
-// seconds: a time the record counts in seconds, kept as integer ms in its column.
-export type ColumnKind = 'text' | 'real' | 'seconds' | 'int' | 'bool' | 'json';
+// ms: a time the record counts in epoch ms, kept as it is in its column. seconds: one the old one-time steps found in a
+// record of seconds, kept as integer ms (the steps' lists below; the lists the code reads and writes by are ms).
+export type ColumnKind = 'text' | 'real' | 'seconds' | 'ms' | 'int' | 'bool' | 'json';
 export interface ColumnField {
   key: string; // the field's name in the record
   col: string; // its column
@@ -177,6 +178,10 @@ const V4_PULL_FIELDS: ColumnField[] = [
 const without = (fields: readonly ColumnField[], keys: readonly string[]): ColumnField[] =>
   fields.filter((x) => !keys.includes(x.key));
 
+// The records count in ms now: a field the steps read as seconds is ms.
+const inMs = (fields: readonly ColumnField[]): ColumnField[] =>
+  fields.map((x) => (x.kind === 'seconds' ? { ...x, kind: 'ms' } : x));
+
 // The fields with each json one's schema; a json field with none is a mistake.
 function typed(fields: readonly ColumnField[], schemas: Record<string, z.ZodType>): ColumnField[] {
   return fields.map((x) => {
@@ -189,60 +194,67 @@ function typed(fields: readonly ColumnField[], schemas: Record<string, z.ZodType
 
 // A task's record fields that are one column each. The rest (thread, route, party, phase, source, summary, paused, retry,
 // ended, poll, prs) share the card's columns or have columns and rows of their own: the tasks feature maps them.
-export const TASK_FIELDS: ColumnField[] = typed(
-  without(V3_TASK_FIELDS, [
-    'thread',
-    'route',
-    'party',
-    'phase',
-    'source',
-    'summary',
-    'paused',
-    'retry',
-    'ended',
-    'poll',
-    'prs',
-    'title',
-    'key',
-  ]).concat([f('title', 'text'), f('key', 'text')]),
-  {
-    line: Line.nullable(),
-    asked: z.array(z.string()),
-    options: z.record(z.string(), z.string()),
-    audit: Audit,
-    case: Case,
-    turn: Turn,
-    phases: Phases,
-    queue: z.array(Queued),
-    source_thread: z.string().nullable(),
-    mirror: Mirror,
-  },
+export const TASK_FIELDS: ColumnField[] = inMs(
+  typed(
+    without(V3_TASK_FIELDS, [
+      'thread',
+      'route',
+      'party',
+      'phase',
+      'source',
+      'summary',
+      'paused',
+      'retry',
+      'ended',
+      'poll',
+      'prs',
+      'title',
+      'key',
+    ]).concat([f('title', 'text'), f('key', 'text')]),
+    {
+      line: Line.nullable(),
+      asked: z.array(z.string()),
+      options: z.record(z.string(), z.string()),
+      audit: Audit,
+      case: Case,
+      turn: Turn,
+      phases: Phases,
+      queue: z.array(Queued),
+      source_thread: z.string().nullable(),
+      mirror: Mirror,
+    },
+  ),
 );
 
 // A ledger item's fields that are one column each (the messages it posted are rows of ledger_item_msgs).
-export const ITEM_FIELDS: ColumnField[] = typed(without(V3_ITEM_FIELDS, ['msgs']), {
-  files: z.array(z.string()),
-  card: Card,
-  attachments: z.array(Attachment),
-  post: Post,
-  poll: Any,
-  raw_to: RawTo,
-  change: Any,
-  history: ItemHistory,
-});
+export const ITEM_FIELDS: ColumnField[] = inMs(
+  typed(without(V3_ITEM_FIELDS, ['msgs']), {
+    files: z.array(z.string()),
+    card: Card,
+    attachments: z.array(Attachment),
+    post: Post,
+    poll: Any,
+    raw_to: RawTo,
+    change: Any,
+    history: ItemHistory,
+  }),
+);
 
 // A poll's fields that are one column each (its options and voters are rows of poll_options and poll_voters).
-export const POLL_FIELDS: ColumnField[] = without(V4_POLL_FIELDS, ['options']);
+export const POLL_FIELDS: ColumnField[] = inMs(without(V4_POLL_FIELDS, ['options']));
 
 // A pull request's fields that are one column each (its labels are rows of pull_labels).
-export const PULL_FIELDS: ColumnField[] = typed(without(V4_PULL_FIELDS, ['labels']), {
-  review: PullReview.nullable(),
-});
+export const PULL_FIELDS: ColumnField[] = inMs(
+  typed(without(V4_PULL_FIELDS, ['labels']), {
+    review: PullReview.nullable(),
+  }),
+);
 
 export const SQL_TYPE: Record<ColumnKind, string> = {
   text: 'TEXT',
   real: 'REAL',
   seconds: 'INTEGER',
+  ms: 'INTEGER',
   int: 'INTEGER',
   bool: 'INTEGER',
   json: 'TEXT',
@@ -261,6 +273,8 @@ function encode(field: ColumnField, value: unknown): Cell {
       return typeof value === 'number' && Number.isFinite(value) ? value : bad();
     case 'seconds':
       return typeof value === 'number' && Number.isFinite(value) ? Math.round(value * 1000) : bad();
+    case 'ms':
+      return typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : bad();
     case 'bool':
       return typeof value === 'boolean' ? Number(value) : bad();
     case 'json':
@@ -271,6 +285,7 @@ function encode(field: ColumnField, value: unknown): Cell {
 function decode(field: ColumnField, cell: unknown): unknown {
   if (field.kind === 'bool') return Boolean(cell);
   if (field.kind === 'seconds') return Number(cell) / 1000;
+  if (field.kind === 'ms') return Number(cell);
   if (field.kind === 'json') {
     const value = JSON.parse(String(cell)) as unknown;
     return field.schema ? field.schema.parse(value) : value;

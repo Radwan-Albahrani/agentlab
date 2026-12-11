@@ -5,7 +5,7 @@
 // look again soon, never a move.
 import { join } from 'node:path';
 import { Effect } from 'effect';
-import { toMs } from '@agentlab/platform/utils/time';
+import { MINUTE_MS } from '@agentlab/platform/utils/time';
 import { CONTINUES, haltOf, needsOk, stageOf, stuckOf, type PipelineEvent } from '@/features/runs/machine.ts';
 import { coveredBy, readPlan, readReview, readWork } from './handoff.ts';
 import { follow, observed, restoreTurn, saveTurn } from '@/features/runs/turn.machine.ts';
@@ -24,7 +24,7 @@ import {
   holdText,
   lowRisk,
   resumeTo,
-  RESTART_GRACE_S,
+  RESTART_GRACE_MS,
   risky,
   type Change,
   type Brief,
@@ -41,7 +41,7 @@ import { issueOf } from './issue.ts';
 import { handled, set } from './log.ts';
 import { fail } from './owner-events.ts';
 import { earlier } from './resume.ts';
-import { Deps, locked, nowS, prState, T3, type Link, type Services } from '@/features/runs/utils/services.ts';
+import { Deps, locked, nowMs, prState, T3, type Link, type Services } from '@/features/runs/utils/services.ts';
 import { apply, load, note, patch } from './moves.ts';
 
 export const HELD_LOOK_MS = 60_000; // a held run looks for its chat running again this often (a cheap read)
@@ -107,11 +107,11 @@ function ticked(d: PipelineDeps, runId: string, run: Loaded): Look {
 
 function queued(d: PipelineDeps, runId: string, run: Loaded): Look {
   return Effect.gen(function* queued() {
-    const now = yield* nowS;
+    const now = yield* nowMs;
     const until = yield* Effect.promise(() => d.pausedUntil());
     if (until !== undefined && until > now) {
-      yield* queuedWait(runId, run, { why: 'usage', until: until * 1000, ahead: 0 });
-      return Math.min((until - now) * 1000, 5 * 60_000); // the limit may lift early
+      yield* queuedWait(runId, run, { why: 'usage', until, ahead: 0 });
+      return Math.min(until - now, 5 * MINUTE_MS); // the limit may lift early
     }
     const back = yield* earlier(runId, run.dispatch);
     if (back) {
@@ -166,7 +166,7 @@ function queued(d: PipelineDeps, runId: string, run: Loaded): Look {
 }
 
 // A chat stage while a usage limit holds the agent (its work, fix or review chat, or the companion's review chat):
-// the limit and when it lifts (`limit`, epoch s; undefined: none holds it), told to Docket on its own so the stage's
+// the limit and when it lifts (`limit`, epoch ms; undefined: none holds it), told to Docket on its own so the stage's
 // detail and ask stay, and cleared once it lifts.
 function usageWait(runId: string, run: Loaded, limit: number | undefined): Effect.Effect<void, never, Services> {
   const stage = stageOf(run.snapshot);
@@ -177,7 +177,7 @@ function usageWait(runId: string, run: Loaded, limit: number | undefined): Effec
   };
   // a wait another stage told, cleared on Docket by the move on, needs no report of its own
   if (!key && !run.facts.wait.startsWith(`${stage} `)) return patch(runId, clear).pipe(Effect.ignore);
-  return note(runId, { wait: limit === undefined ? null : { why: 'usage', until: limit * 1000, ahead: 0 } }, clear);
+  return note(runId, { wait: limit === undefined ? null : { why: 'usage', until: limit, ahead: 0 } }, clear);
 }
 
 // A queued run's wait, told to Docket each time it changes.
@@ -234,7 +234,7 @@ async function projectIn(
 function chatStage(d: PipelineDeps, runId: string, run: Loaded): Look {
   return Effect.gen(function* chatStage() {
     const stage = stageOf(run.snapshot);
-    const now = yield* nowS;
+    const now = yield* nowMs;
     const until = yield* Effect.promise(() => d.pausedUntil());
     const limit = until !== undefined && until > now ? until : undefined;
     yield* usageWait(runId, run, limit);
@@ -261,7 +261,7 @@ function chatStage(d: PipelineDeps, runId: string, run: Loaded): Look {
     const stuck = stuckOf(run.snapshot);
     const event = (e: PipelineEvent, report: Report = {}, change?: Change) => apply(runId, e, report, change, stage);
     const hold = (why: 'owner' | 'gone', said: string) => {
-      const text = holdText(why, stage, d.stallS);
+      const text = holdText(why, stage, d.stallMs);
       return event({ type: 'stalled', why }, { detail: text, ask: { kind: 'stalled', text } }, (f) => {
         f.note = said;
       });
@@ -277,13 +277,13 @@ function chatStage(d: PipelineDeps, runId: string, run: Loaded): Look {
     if (stuck) {
       // held: the chat moved by itself (its owner wrote in it, a limit's resume), ran a turn since, or handed its file
       // over, and the run follows it sending nothing; a held message T3 refused waits for the owner's Nudge
-      const heldS = run.facts.heldMs / 1000; // T3's times are seconds
-      const going = ctx.hold === 'quiet' ? saw.activity > heldS : ctx.hold !== 'refused' && turn.value === 'running';
-      const ranSinceHeld = ranSince && saw.ended > heldS;
+      const heldMs = run.facts.heldMs;
+      const going = ctx.hold === 'quiet' ? saw.activity > heldMs : ctx.hold !== 'refused' && turn.value === 'running';
+      const ranSinceHeld = ranSince && saw.ended > heldMs;
       if (ctx.hold !== 'refused' && (going || ranSinceHeld || fileThere)) {
         yield* event({ type: 'released' }, { detail: 'the chat went on by itself' }, (f) => {
           f.note = '';
-          f.activeMs = toMs(now);
+          f.activeMs = now;
         });
         return d.pollMs;
       }
@@ -301,13 +301,13 @@ function chatStage(d: PipelineDeps, runId: string, run: Loaded): Look {
     }
     if (turn.value === 'cut') {
       // T3 continues a turn its restart cut by itself, mostly: the run says carry on only after its grace
-      if (now < restarted + RESTART_GRACE_S) return d.pollMs;
+      if (now < restarted + RESTART_GRACE_MS) return d.pollMs;
       if (ctx.continues < CONTINUES) {
         yield* event({ type: 'cut' }, { detail: 'T3 restarted in the middle of the turn: told it to carry on' });
         return d.pollMs;
       }
       // cut again and again: its owner decides
-      const text = holdText('restart', stage, d.stallS);
+      const text = holdText('restart', stage, d.stallMs);
       yield* event({ type: 'cut' }, { detail: text, ask: { kind: 'stalled', text } }, (f) => {
         f.note = 'T3 restarts kept cutting the chat';
       });
@@ -317,16 +317,16 @@ function chatStage(d: PipelineDeps, runId: string, run: Loaded): Look {
       yield* handedOver(d, runId, run, thread, turn.context.run);
       return d.pollMs;
     }
-    // the stall watch: a chat that runs (or waits for a message the run owes it) but shows nothing for stallS
+    // the stall watch: a chat that runs (or waits for a message the run owes it) but shows nothing for stallMs
     if (turn.value === 'running' || turn.value === 'owed' || turn.value === 'idle') {
       if (limit !== undefined) {
         yield* patch(runId, (f) => {
-          f.activeMs = Math.max(f.activeMs, toMs(limit)); // a chat the limit stopped goes on after the reset
+          f.activeMs = Math.max(f.activeMs, limit); // a chat the limit stopped goes on after the reset
         }).pipe(Effect.ignore);
         return d.pollMs;
       }
-      if (now - Math.max(run.facts.activeMs / 1000, saw.activity) >= d.stallS) {
-        const text = holdText('quiet', stage, d.stallS);
+      if (now - Math.max(run.facts.activeMs, saw.activity) >= d.stallMs) {
+        const text = holdText('quiet', stage, d.stallMs);
         const chat = stage === 'reviewing' ? 'the review chat' : 'the chat';
         yield* event({ type: 'stalled', why: 'quiet' }, { detail: text, ask: { kind: 'stalled', text } }, (f) => {
           f.note = `${chat} went quiet`;
@@ -521,7 +521,7 @@ function reviewed(
 }
 
 // The companion's review: its answer, or the agent's own review chat when it refused, was withdrawn (its owner
-// stopped it), or is late (not picked up within pickupS, or no answer within companionWaitS of picking it up, not
+// stopped it), or is late (not picked up within pickupMs, or no answer within companionWaitMs of picking it up, not
 // counting the time a usage limit held it: `limit`).
 function companionReview(d: PipelineDeps, runId: string, run: Loaded, limit: number | undefined): Look {
   return Effect.gen(function* companionReview() {
@@ -531,18 +531,18 @@ function companionReview(d: PipelineDeps, runId: string, run: Loaded, limit: num
     let row = yield* reviews.get(id);
     if (!row) return d.pollMs; // its startReview effect makes it
     if (!handoverOver(row.state)) {
-      const now = yield* nowS;
-      const looked = run.facts.limitLookedMs / 1000 || now;
-      const held = run.facts.limitHeld + (limit !== undefined ? now - looked : 0);
+      const now = yield* nowMs;
+      const looked = run.facts.limitLookedMs || now;
+      const held = run.facts.limitHeldMs + (limit !== undefined ? now - looked : 0);
       yield* patch(runId, (f) => {
-        f.limitHeld = held;
-        f.limitLookedMs = toMs(now);
+        f.limitHeldMs = held;
+        f.limitLookedMs = now;
       }).pipe(Effect.ignore);
       const late =
         row.state === 'open'
-          ? now - row.createdMs / 1000 >= d.pickupS &&
-            `the companion did not pick it up within ${Math.round(d.pickupS / 60)} minutes`
-          : now - (row.takenMs ?? row.createdMs) / 1000 - held >= d.companionWaitS && 'no answer from the companion';
+          ? now - row.createdMs >= d.pickupMs &&
+            `the companion did not pick it up within ${Math.round(d.pickupMs / MINUTE_MS)} minutes`
+          : now - (row.takenMs ?? row.createdMs) - held >= d.companionWaitMs && 'no answer from the companion';
       if (!late) return d.pollMs;
       row = yield* reviews.refuse(row, late, now);
     }
@@ -632,8 +632,8 @@ function halting(d: PipelineDeps, runId: string, run: Loaded): Look {
     const state = haltOf(run.snapshot);
     if (state === 'requesting') return MERGE_LOOK_MS; // its haltChats effect moves it on
     if (state !== 'confirming') return undefined;
-    const now = yield* nowS;
-    if (toMs(now) < run.facts.haltReadMs) return run.facts.haltReadMs - toMs(now);
+    const now = yield* nowMs;
+    if (now < run.facts.haltReadMs) return run.facts.haltReadMs - now;
     const read = yield* chatsOf(run);
     const going = read.filter((c) => c.runs.going.length);
     const stage: Stage = stageOf(run.snapshot);
@@ -647,7 +647,7 @@ function halting(d: PipelineDeps, runId: string, run: Loaded): Look {
       event,
       { detail: run.facts.ended },
       (f) => {
-        f.haltReadMs = toMs(now) + (HALT_CHECK_MS[checks + 1] ?? HALT_CHECK_MS[0]);
+        f.haltReadMs = now + (HALT_CHECK_MS[checks + 1] ?? HALT_CHECK_MS[0]);
       },
       stage,
     );

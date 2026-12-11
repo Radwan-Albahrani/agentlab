@@ -29,7 +29,7 @@ const up = new Upstream();
 up.agentsRoot = join(root, 'agents');
 // the host's watcher keeps looking, so a long run never finds it down (ALIVE_WITHIN)
 setInterval(() => {
-  up.usage.at = Date.now() / 1000;
+  up.usage.at = Date.now();
 }, 30_000);
 // HUB_DOCKET_URL: a real Docket (tests/docket/support/instance.ts) in place of the fake one
 const docket = process.env['HUB_DOCKET_URL'];

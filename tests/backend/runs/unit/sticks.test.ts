@@ -3,7 +3,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import { effects, runs } from '#tests/support/accounts/tables.ts';
-import { drain, RETRY_S } from '#backend/src/features/runs/utils/effects.ts';
+import { drain, RETRY_MS } from '#backend/src/features/runs/utils/effects.ts';
 import { decide, reportResumables, startRun, stopRun } from '#backend/src/features/runs/utils/owner-events.ts';
 import { tick } from '#backend/src/features/runs/utils/reconcile.ts';
 import { approved, toReview } from '#tests/support/accounts/flows.ts';
@@ -28,7 +28,7 @@ const asks = (w: World, kind: string, runId = 'run1') =>
 const details = (w: World) => w.link.got.map((r) => r.detail);
 const down = (n: number) => Array.from({ length: n }, () => 'T3 is down');
 // every try an effect gets before it holds its run: the first and one after each wait
-const TRIES = RETRY_S.length + 1;
+const TRIES = RETRY_MS.length + 1;
 
 describe('a run sticks to its chat', () => {
   test('the plan ask reaches the owner once, and approving it does not ask again', async () => {

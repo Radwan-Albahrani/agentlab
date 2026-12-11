@@ -16,6 +16,7 @@ import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { movePollsPulls, moveToColumns } from './columns.ts';
 import { fold } from './fold.ts';
 import { COMPANION_MIGRATIONS, LEGACY_COMPANION_MIGRATIONS } from './migrations.ts';
+import { moveTimesToMs } from './times.ts';
 import {
   WHATSAPP_LINK,
   events,
@@ -57,7 +58,7 @@ export function same(a: unknown, b: unknown): boolean {
 }
 
 function now(): number {
-  return Date.now() / 1000;
+  return Date.now();
 }
 
 // companion.db opened read-write in WAL mode with its foreign keys on, its schema migrated, its v1 rows folded into v2 and
@@ -85,6 +86,9 @@ export function openCompanionDb(path: string): { db: SQLiteBunDatabase & { $clie
     moveToColumns(client);
     movePollsPulls(client);
     migrate(db, COMPANION_MIGRATIONS);
+    moveTimesToMs(client, () => {
+      if (!fresh) backup(client, path, '0007_times_ms');
+    });
     return { db, client };
   } catch (error) {
     client.close();

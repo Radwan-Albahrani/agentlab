@@ -17,6 +17,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { replaceFile } from '@agentlab/platform/files/safe';
+import { DAY_MS, HOUR_MS, MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { Effect } from 'effect';
 import { CleanupCachesService } from '#backend/src/features/cleanup/caches.service.ts';
 import { CleanupDedupeService, type CleanupDedupe } from '#backend/src/features/cleanup/dedupe.service.ts';
@@ -39,7 +40,12 @@ import type { Host } from '#backend/src/core/host-context.ts';
 import { accountsAnswer, fakeHost, worktreesAnswer, write } from '#tests/backend/support/host/helpers.ts';
 import { REPO } from '#tests/support/repo.ts';
 
-const DAY = 86400;
+const DAY = DAY_MS;
+
+// A file's times are epoch seconds to the file system calls and epoch ms everywhere else.
+const stamped = (path: string, atMs: number): void => {
+  utimesSync(path, atMs / SECOND_MS, atMs / SECOND_MS);
+};
 
 // The cleanup's parts over a host, with the walk or the dedupe replaced where a test spies on it.
 function parts(host: Host, over: { walk?: Walk; dedupe?: CleanupDedupe } = {}) {
@@ -78,12 +84,11 @@ const dedupe = (...a: Parameters<typeof folders.dedupe.dedupe>): Promise<[number
 const share = (...a: Parameters<typeof folders.dedupe.share>): Promise<boolean> =>
   Effect.runPromise(folders.dedupe.share(...a));
 
-function put(root: string, rel: string, data: string | Uint8Array, ageS = 7200): string {
+function put(root: string, rel: string, data: string | Uint8Array, ageMs = 2 * HOUR_MS): string {
   const p = join(root, rel);
   mkdirSync(join(p, '..'), { recursive: true });
   writeFileSync(p, data);
-  const t = Date.now() / 1000 - ageS;
-  utimesSync(p, t, t);
+  stamped(p, Date.now() - ageMs);
   return p;
 }
 
@@ -131,7 +136,7 @@ describe('dedupe', () => {
 });
 
 describe('build caches and transcripts', () => {
-  const now = Date.now() / 1000;
+  const now = Date.now();
   const putAged = (root: string, rel: string, days: number): string => put(root, rel, 'x'.repeat(4096), days * DAY);
 
   test('old Turborepo cache entries go wherever the repo is', async () => {
@@ -165,13 +170,12 @@ describe('idle worktrees', () => {
   async function idle(o: { rc?: number; out?: string | ((now: number) => string) }): Promise<string[]> {
     const fake = fakeHost();
     const root = mkdtempSync(join(tmpdir(), 'wt-'));
-    const now = Date.now() / 1000;
+    const now = Date.now();
     for (const wt of ['done', 'recent', 'live', 'orphan', 'orphan-new', 'delegated', 'delegated-now']) {
       write(join(root, 'workspace/worktrees/app', wt, '.git'), '');
     }
     write(join(root, 'workspace/worktrees/review-6148/.git'), ''); // made by a chat's own `git worktree add`
-    for (const old of ['app/orphan', 'review-6148'])
-      utimesSync(join(root, 'workspace/worktrees', old), now - 5 * DAY, now - 5 * DAY);
+    for (const old of ['app/orphan', 'review-6148']) stamped(join(root, 'workspace/worktrees', old), now - 5 * DAY);
     const out = typeof o.out === 'function' ? o.out(now) : (o.out ?? '');
     fake.answer = () => ({ code: o.rc ?? 0, out });
     const got = await Effect.runPromise(parts(fake.host).scan.idleWorktrees('sara', 'c1', root, now));
@@ -182,7 +186,7 @@ describe('idle worktrees', () => {
 
   test('a worktree goes once its chats are done long enough, or no chat knows it for days', async () => {
     const answer = (now: number): string => {
-      const [old, fresh] = [now - 20 * 3600, now - 3600];
+      const [old, fresh] = [now - 20 * HOUR_MS, now - HOUR_MS];
       const done: Record<string, number | null> = {
         done: old,
         recent: fresh,
@@ -204,17 +208,17 @@ describe('idle worktrees', () => {
 
   test('a project of several repos keeps one folder per thread, with a worktree per repo', async () => {
     const root = mkdtempSync(join(tmpdir(), 'wt-multi-'));
-    const now = Date.now() / 1000;
+    const now = Date.now();
     const base = join(root, 'home/.t3/worktrees/workspace');
     const trees = '/home/agent/.t3/worktrees/workspace';
     for (const thread of ['done', 'live', 'orphan', 'orphan-new'])
       for (const repo of ['platform', 'hub']) write(join(base, thread, repo, '.git'), '');
     write(join(base, 'live-gone/hub/.git'), ''); // its chat's own repo folder is gone; the chat is still live
     for (const worktree of ['orphan/platform', 'orphan/hub', 'live-gone/hub'])
-      utimesSync(join(base, worktree), now - 5 * DAY, now - 5 * DAY);
+      stamped(join(base, worktree), now - 5 * DAY);
     // T3 records the repo a chat works in (platform), never its sibling worktrees (hub)
     const chats = new Map<string, number | null>([
-      [`${trees}/done/platform`, now - 20 * 3600],
+      [`${trees}/done/platform`, now - 20 * HOUR_MS],
       [`${trees}/live/platform`, null],
       [`${trees}/live-gone/platform`, null],
     ]);
@@ -289,7 +293,7 @@ test("the cleanup reports on the hub's event feed in the same shape", async () =
     title: 'Cleanup freed 4.0 GB',
     detail: 'sara: removed 2 worktrees · sara: removed 2 worktrees · /p/sara: 1 GiB trimmed',
   });
-  expect(Math.abs((line['at'] as number) - Date.now() / 1000)).toBeLessThan(60);
+  expect(Math.abs((line['at'] as number) - Date.now())).toBeLessThan(MINUTE_MS);
 });
 
 describe('the preview', () => {
@@ -297,13 +301,14 @@ describe('the preview', () => {
     const fake = fakeHost();
     const sara = fake.cfg.agents[0];
     if (!sara) throw new Error('no agent');
-    const old = Date.now() / 1000 - 10 * DAY;
+    const old = Date.now() - 10 * DAY;
     const big = put(sara.path, 'home/old-work/app/node_modules/x/big.js', 'x'.repeat(8192), 10 * DAY);
     put(sara.path, 'workspace/a/node_modules/x/big.js', 'x'.repeat(8192), 10 * DAY); // a duplicate dedupe would find
     for (const dir of ['home/old-work/app/node_modules/x', 'home/old-work/app/node_modules', 'home/old-work/app'])
-      utimesSync(join(sara.path, dir), old, old);
-    utimesSync(join(sara.path, 'home/old-work'), old, old);
+      stamped(join(sara.path, dir), old);
+    stamped(join(sara.path, 'home/old-work'), old);
     const scanned = { agent: 'sara', path: 'home/old-work/app/node_modules', bytes: 5e8 };
+    // usage.json keeps epoch seconds
     fake.host.store.dump('usage.json', { scan: { at: 1, took: 1, items: [scanned], units: {}, stored: true } });
     fake.answer = (cmd) => {
       const line = cmd.join(' ');
@@ -377,7 +382,7 @@ describe('the preview', () => {
 
 test('only scratch projects left alone lose their rebuildable folders', async () => {
   const root = mkdtempSync(join(tmpdir(), 'scratch-'));
-  const now = Date.now() / 1000;
+  const now = Date.now();
   for (const [project, when] of [
     ['old-work', now - 10 * DAY],
     ['weekly', now - 3 * DAY],
@@ -394,11 +399,11 @@ test('only scratch projects left alone lose their rebuildable folders', async ()
       for (const e of readdirSync(dir, { withFileTypes: true })) {
         const p = join(dir, e.name);
         if (e.isDirectory()) touch(p);
-        utimesSync(p, when, when);
+        stamped(p, when);
       }
     };
     touch(join(root, 'home', project));
-    utimesSync(join(root, 'home', project), when, when);
+    stamped(join(root, 'home', project), when);
   }
   mkdirSync(join(root, 'home/.cache/node_modules'), { recursive: true }); // tool folders are not scratch projects
   const built = ['app/node_modules', 'venv', '.venv-kokoro'];
@@ -422,8 +427,8 @@ test('only scratch projects left alone lose their rebuildable folders', async ()
 test('old unused Docker volumes go; new and unreadable ones stay', () => {
   const tmp = mkdtempSync(join(tmpdir(), 'vol-'));
   const removed = join(tmp, 'removed');
-  const iso = (s: number): string => new Date(s * 1000).toISOString().replace(/\.\d+Z$/, 'Z');
-  const [old, fresh] = [iso(Date.now() / 1000 - 5 * DAY), iso(Date.now() / 1000)];
+  const iso = (ms: number): string => new Date(ms).toISOString().replace(/\.\d+Z$/, 'Z');
+  const [old, fresh] = [iso(Date.now() - 5 * DAY), iso(Date.now())];
   writeFileSync(
     join(tmp, 'docker'),
     '#!/bin/sh\ncase "$1 $2" in\n' +
@@ -464,8 +469,8 @@ describe.skipIf(!hasGit)('worktree notice (image/agent-worktree-remove)', () => 
 
   test('unsaved work is kept until the notice ends, then saved and removed', () => {
     const tmp = mkdtempSync(join(tmpdir(), 'wtn-'));
-    const old = Date.now() / 1000 - 10 * DAY;
-    const date = `${Math.floor(old)} +0000`;
+    const old = Date.now() - 10 * DAY;
+    const date = `${Math.floor(old / SECOND_MS)} +0000`; // git's own dates are epoch seconds
     const repo = join(tmp, 'repo');
     git(['init', '-q', '--bare', join(tmp, 'origin.git')], tmp);
     git(['clone', '-q', join(tmp, 'origin.git'), repo], tmp);
@@ -479,11 +484,11 @@ describe.skipIf(!hasGit)('worktree notice (image/agent-worktree-remove)', () => 
     git(['symbolic-ref', 'HEAD', 'refs/heads/never-made'], trees['unborn'] ?? '', date); // no commit checked out
     for (const [name, when] of [
       ['stale', old],
-      ['fresh', Date.now() / 1000],
+      ['fresh', Date.now()],
     ] as const) {
       const path = join(trees[name] ?? '', 'notes.txt');
       writeFileSync(path, name);
-      utimesSync(path, when, when);
+      stamped(path, when);
     }
     const out = remove(
       Object.values(trees)
@@ -543,7 +548,7 @@ describe.skipIf(!hasGit)('worktree notice (image/agent-worktree-remove)', () => 
 });
 
 describe('links an agent planted', () => {
-  const now = Date.now() / 1000;
+  const now = Date.now();
   const made: string[] = [];
   afterAll(() => {
     for (const d of made) rmSync(d, { recursive: true, force: true });
@@ -582,7 +587,7 @@ describe('links an agent planted', () => {
     const { root, outside } = setup();
     put(root, 'home/old/node_modules/x/big.js', 'x'.repeat(8192), 30 * DAY);
     for (const d of ['home/old/node_modules/x', 'home/old/node_modules', 'home/old'])
-      utimesSync(join(root, d), now - 30 * DAY, now - 30 * DAY);
+      stamped(join(root, d), now - 30 * DAY);
     const found = await staleBuilds(root, now);
     expect(found).toEqual([join(root, 'home/old/node_modules')]);
     replaceFile(join(root, 'home/old'), join(root, 'home/moved'));

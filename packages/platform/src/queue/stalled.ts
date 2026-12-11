@@ -2,6 +2,7 @@
 // retried with a fresh stall count, and, on start, retried by itself when its work can go on, as many times as it has
 // attempts.
 import type { Job, Queue } from 'bullmq';
+import { DAY_MS } from '../utils/time.ts';
 
 export const STALLED = 'job stalled more than allowable limit'; // BullMQ's reason
 export const STALLED_SAID = 'Stopped by a restart while it ran';
@@ -25,7 +26,7 @@ export async function retryFailed(queue: Queue, job: Job): Promise<void> {
   await job.retry('failed');
 }
 
-export const RECOVER_WITHIN_MS = 2 * 24 * 3600 * 1000; // an older failure is the owner's to retry, never ours
+export const RECOVER_WITHIN_MS = 2 * DAY_MS; // an older failure is the owner's to retry, never ours
 
 // On start: each job that failed only as stalled lately and whose work `resumable` says can go on is retried, again
 // after each later stall, up to as many times as the job has attempts: a long run that restarts after restart goes on

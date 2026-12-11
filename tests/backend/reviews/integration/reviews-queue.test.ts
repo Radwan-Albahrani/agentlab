@@ -4,6 +4,7 @@
 import { bot, ended, fresh, got, setSettings, slack, t3Quiet } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { connection, stopWorkers } from '@agentlab/platform/queue';
+import { HOUR_MS } from '@agentlab/platform/utils/time';
 import { Job, type Worker } from 'bullmq';
 import { bridgeClient as t3, projects } from '#backend/src/features/chats/index.ts';
 import { reviewJob, reviewing as reviews, type ReviewEntry } from '#backend/src/features/reviews/index.ts';
@@ -196,8 +197,8 @@ describe.skipIf(!SOCKET)('the reviews queue', () => {
 
   // The usage limit stops every chat that works: the pass marks each review paused.
   async function limitHits(): Promise<void> {
-    const now = Date.now() / 1000;
-    for (const t of reviewing()) machine.pause(t, now, now + 3600, null);
+    const now = Date.now();
+    for (const t of reviewing()) machine.pause(t, now, now + HOUR_MS, null);
     await reviews.tick();
   }
 

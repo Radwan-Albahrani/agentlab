@@ -15,6 +15,7 @@ import { firstSentence } from '@agentlab/platform/chat/text';
 import { say } from '@agentlab/platform/chat/when';
 import type { DecisionRow } from '@agentlab/platform/companion';
 import { pyStr as str } from '@agentlab/platform/utils/json';
+import { DAY_MS } from '@agentlab/platform/utils/time';
 import { errorText } from '@agentlab/core/text-rules';
 import { useService } from '@/core/companion-runtime.ts';
 import { fileText } from '@/core/files.ts';
@@ -30,7 +31,7 @@ import { now } from '@/core/utils/clock.ts';
 import { save, state } from './state.ts';
 import * as tasks from './api.ts';
 
-export const KEEP_S = 86400; // how long a hub answer's outcome stays listed
+export const KEEP_MS = DAY_MS; // how long a hub answer's outcome stays listed
 // the hub's answers by id: deciding, then how it turned out (written with the decisions, restored at start). Exported
 // for tests.
 export const answers = new Map<string, DecisionRow>();
@@ -174,7 +175,7 @@ export function rows(): DecisionRow[] {
   const ids = new Set(open.map((r) => r.id));
   const t = now();
   const recent = [...answers]
-    .filter(([i, r]) => !ids.has(i) && (r.state === 'deciding' || t - r.at <= KEEP_S))
+    .filter(([i, r]) => !ids.has(i) && (r.state === 'deciding' || t - r.at <= KEEP_MS))
     .map(([, r]) => r);
   return [...open, ...recent];
 }
@@ -200,7 +201,7 @@ function move(r: DecisionRow, to: DecisionState, result: string): void {
 function begin(id: string, said: string, changing = false): DecisionRow | null {
   if (answers.get(id)?.state === 'deciding') return null; // already being acted on: a double tap
   answers.delete(id); // a failed answer before this one: this is the owner's retry
-  const old = now() - KEEP_S;
+  const old = now() - KEEP_MS;
   for (const [i, r] of answers) if (r.state !== 'deciding' && r.at < old) answers.delete(i);
   let r = waiting().find((w) => w.id === id);
   let to: DecisionState;

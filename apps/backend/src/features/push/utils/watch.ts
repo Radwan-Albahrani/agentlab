@@ -1,17 +1,17 @@
 // What the phone-ping loop judges (watcher.service.ts): from what an agent's chats did, which finished or asked for
 // something, and the ping each one is. The loop senses; a ping it decides on is a `bark` job in the hub's queue.
 import type { Watched, WorkerRun } from '@agentlab/core/runtime';
-import { epoch } from '@agentlab/platform/utils/time';
+import { MINUTE_MS, SECOND_MS, epochMs } from '@agentlab/platform/utils/time';
 import type { T3ActivityApi } from '@/features/chats/index.ts';
 import { endsWithQuestion, firstSentence, lastQuestion, plain, short } from '@/core/utils/text.ts';
 import type { Ping } from './types.ts';
 import { ping } from './bark.ts';
 import type { BarkSettings } from './settings.ts';
 
-export const POLL = 4; // s, until the agents' Accounts apps tell what their chats did through a changes feed
-export const SETTLE = 120; // s without a new run before an orchestrator's job is done
-export const QUICK_SETTLE = 10;
-export const PER_THREAD_GAP = 30;
+export const POLL_MS = 4 * SECOND_MS; // until the agents' Accounts apps tell what their chats did through a changes feed
+export const SETTLE_MS = 2 * MINUTE_MS; // without a new run before an orchestrator's job is done
+export const QUICK_SETTLE_MS = 10 * SECOND_MS;
+export const PER_THREAD_GAP_MS = 30 * SECOND_MS;
 export const HOURLY_CAP = 40;
 
 export type Kind = 'question' | 'approval' | 'reply' | 'failed' | 'done' | 'stopped';
@@ -75,10 +75,10 @@ export class Reads {
     return this.running.has(tid) || this.ran(job, true);
   }
 
-  // Seconds of quiet before a job is done: longer for orchestrators, woken once per worker report.
+  // Ms of quiet before a job is done: longer for orchestrators, woken once per worker report.
   settle(job: Job): number {
     if (!job.workers) job.workers = this.ran(job, false);
-    return job.workers ? SETTLE : QUICK_SETTLE;
+    return job.workers ? SETTLE_MS : QUICK_SETTLE_MS;
   }
 }
 
@@ -146,10 +146,10 @@ export function finishedRuns(
     }
   }
   for (const [tid, job] of jobs) {
-    if (at - epoch(job.end) < reads.settle(job) || reads.busy(tid, job)) continue;
+    if (at - epochMs(job.end) < reads.settle(job) || reads.busy(tid, job)) continue;
     jobs.delete(tid);
     if (endsWithQuestion(reads.text(job.rid))) events.push(outcome(reads, tid, job, 'reply'));
-    else if (epoch(job.end) - epoch(job.start) >= s.min_minutes * 60) {
+    else if (epochMs(job.end) - epochMs(job.start) >= s.min_minutes * MINUTE_MS) {
       events.push(outcome(reads, tid, job, job.status === 'interrupted' ? 'stopped' : 'done'));
     }
   }

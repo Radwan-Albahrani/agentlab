@@ -47,6 +47,10 @@ function ms(v: unknown): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+// A number of epoch seconds in ms (the v1 items' times); undefined for anything else.
+const secondsMs = (v: unknown): number | undefined =>
+  typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 1000) : undefined;
+
 // '81/144' -> [81, 144]; [null, null] when it holds no such pair.
 function pair(v: unknown): [number | null, number | null] {
   const m = /^(\d+)\/(\d+)$/.exec(text(v));
@@ -189,7 +193,9 @@ export function fold(client: Database, dir: string, now = Date.now()): Folded | 
       insert(client, 'tasks', taskRow(id, cards.get(id), record, now));
       if (record) {
         for (const item of Array.isArray(record['items']) ? (record['items'] as unknown[]) : []) {
-          const row = isRecord(item) ? ledgerRow(id, item, now) : undefined;
+          const row = isRecord(item)
+            ? ledgerRow(id, { ...item, at: secondsMs(item['at']), updated: secondsMs(item['updated']) }, now)
+            : undefined;
           if (!row) continue;
           insertItem(client, row);
           items += 1;
@@ -202,7 +208,7 @@ export function fold(client: Database, dir: string, now = Date.now()): Folded | 
       }
       for (const p of published.get(id) ?? []) {
         const data = JSON.parse(text(p['data'])) as unknown;
-        const row = ledgerRow(id, { id: p['seq'], kind: p['kind'], state: p['state'], at: p['at'] }, now);
+        const row = ledgerRow(id, { id: p['seq'], kind: p['kind'], state: p['state'], at: secondsMs(p['at']) }, now);
         if (!row) continue;
         const updatedMs = ms(p['updated']) ?? row.atMs;
         insertItem(client, { ...row, updatedMs, data: isRecord(data) ? data : {} });

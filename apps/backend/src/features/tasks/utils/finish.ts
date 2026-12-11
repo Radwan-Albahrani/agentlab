@@ -1,7 +1,7 @@
 // How a turn ends: its outcome from the agent's last words, who is told, what the owner stopped, and the message that
 // waited behind it that goes next.
 import { firstSentence, mins, noEmoji } from '@agentlab/platform/chat/text';
-import { epoch, stamp } from '@agentlab/platform/utils/time';
+import { MINUTE_MS, SECOND_MS, epochMs, stamp } from '@agentlab/platform/utils/time';
 import { chat } from '@/features/channels/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { followUp } from './follow-up.ts';
@@ -51,8 +51,8 @@ export async function finishTurn(task: Task, s: t3.Snapshot): Promise<void> {
   resetRetry(task);
   delete task.escalated;
   let final = task.latest || '';
-  const took = s.last_done ? epoch(s.last_done) - epoch(task.burst_start) : 0;
-  const tookLine = took >= 60 ? mins(took) : '';
+  const took = s.last_done ? epochMs(s.last_done) - epochMs(task.burst_start) : 0;
+  const tookLine = took >= MINUTE_MS ? mins(took) : '';
   const foot = [config.AGENT, task.route.project.split('/').at(-1) ?? '', tookLine].filter(Boolean).join(' · ');
   const status = s.last_status;
   const noAction = machine.party(task).kind === 'errand' ? NO_ACTION.exec(final) : null;
@@ -116,7 +116,7 @@ export async function stopByOwner(task: Task): Promise<string> {
     return `T3 refused the stop (${t3.replyText(res).slice(0, 200)})`;
   }
   for (const id of helpers) await t3.stop(id);
-  if (!(await t3.settles(task.thread))) return `T3 still shows it running after ${t3.SETTLE_WAIT_S} s`;
+  if (!(await t3.settles(task.thread))) return `T3 still shows it running after ${t3.SETTLE_WAIT_MS / SECOND_MS} s`;
   if (!machine.running(task)) return ''; // its own pass ended it meanwhile
   task.pause_closed = 'you stopped it';
   machine.unpause(task);

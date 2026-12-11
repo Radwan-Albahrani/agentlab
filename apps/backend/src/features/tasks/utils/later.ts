@@ -3,7 +3,7 @@
 // (runner.ts).
 import * as background from '@agentlab/platform/chat/later';
 import { log } from './host.ts';
-import { ChannelAway, CHANNEL_CONNECT_S } from '@/features/channels/index.ts';
+import { ChannelAway, CHANNEL_CONNECT_MS } from '@/features/channels/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { touched } from './flush.ts';
 
@@ -61,7 +61,7 @@ export async function whenReachable<T>(
     try {
       return await fn();
     } catch (error) {
-      if (error instanceof ChannelAway && waitedForChannel < CHANNEL_CONNECT_S * 1000) {
+      if (error instanceof ChannelAway && waitedForChannel < CHANNEL_CONNECT_MS) {
         waitedForChannel += waitMs;
         await sleep(waitMs);
         continue;

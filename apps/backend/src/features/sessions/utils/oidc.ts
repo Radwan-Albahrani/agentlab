@@ -37,6 +37,8 @@ export function monotonic(): number {
   return performance.now() / 1000;
 }
 
+// Epoch seconds, the unit of a Fernet token's time, a JWT's claims and the session cookie's `x`: kept so every signed-in
+// session stays valid.
 export function nowSeconds(): number {
   return Date.now() / 1000;
 }

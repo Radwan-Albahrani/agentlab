@@ -16,6 +16,8 @@ import { readJsonLoose } from '@agentlab/platform/files';
 import { isRecord } from '@agentlab/platform/utils/json';
 import { writeText } from '@/core/files.ts';
 
+const LEGACY_SECONDS_BELOW = 100_000_000_000;
+
 const invalid = (reason: string): CompanionInvalid => new CompanionInvalid({ reason });
 
 // A stored record over the defaults, so one written by an older version always loads.
@@ -30,7 +32,11 @@ const Stored = z.object({
   connectors: z.array(z.string()).catch([]),
   color: z.string().catch('#5e6ad2'),
   container: z.string().catch(''),
-  created: z.number().catch(0),
+  // epoch ms; a record written before ms counted seconds, which no ms time since 1973 is as small as
+  created: z
+    .number()
+    .catch(0)
+    .transform((at) => (at > 0 && at < LEGACY_SECONDS_BELOW ? at * 1000 : at)),
 });
 
 export function list(ctx: Ctx): Companion[] {

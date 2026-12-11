@@ -41,8 +41,18 @@ const [{ CompanionConfig, useCompanionConfig }, { attachCompanion, settingsAcces
 export const config = CompanionConfig.make({ env: process.env, settings: settingsAccess });
 useCompanionConfig(config);
 attachCompanion(config);
-export const { AGENT_DOWN_LIMIT, AGENT_FILES, AGENT_RESTART_S, COMP, FILES, ID, NAME, RESUME_GRACE, SECRETS, log } =
-  config;
+export const {
+  AGENT_DOWN_LIMIT_MS,
+  AGENT_FILES,
+  AGENT_RESTART_MS,
+  COMP,
+  FILES,
+  ID,
+  NAME,
+  RESUME_GRACE_MS,
+  SECRETS,
+  log,
+} = config;
 
 // Each channel's owner, as its directory tells the companion (WhatsApp's is whoever links it).
 if (ownChannels) {

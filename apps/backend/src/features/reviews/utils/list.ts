@@ -3,6 +3,7 @@
 import { closedLine, type GithubBeat, type PullReview, type PullRow, type RunPos } from '@agentlab/platform/companion';
 import * as triage from '@agentlab/platform/review/triage';
 import { errorText } from '@agentlab/platform/utils/text';
+import { DAY_MS, HOUR_MS, MINUTE_MS } from '@agentlab/platform/utils/time';
 import { GitHubError, type GitHub } from '@/features/github/index.ts';
 import type { CardRow, Task } from '@/features/tasks/index.ts';
 import { REVIEW } from '@/features/reviews/review.machine.ts';
@@ -11,9 +12,9 @@ import { config, COMP, github, log, machine, reviewOf, save, state } from './hos
 import { app, now } from './lookup.ts';
 import * as pulls from './pulls.ts';
 
-const PEOPLE_EVERY = 3600;
+const PEOPLE_EVERY_MS = HOUR_MS;
 
-export const PULLS_EVERY = 120; // seconds between re-reads of the open PRs (a poll scheduler), so the hub's list is fresh
+export const PULLS_EVERY_MS = 2 * MINUTE_MS; // between re-reads of the open PRs (a poll scheduler), so the hub's list is fresh
 
 // Re-read the open PRs; a failure keeps the last list.
 export async function refresh(): Promise<void> {
@@ -46,7 +47,7 @@ export async function refreshPulls(): Promise<void> {
 // last lists.
 async function refreshPeople(a: GitHub): Promise<void> {
   const known = state.github_people;
-  if (known && now() - known.at < PEOPLE_EVERY) return;
+  if (known && now() - known.at < PEOPLE_EVERY_MS) return;
   let found = known?.list ?? [];
   try {
     found = await pulls.people(a, state.pulls ?? []);
@@ -141,7 +142,7 @@ export function busy(): number {
   return Object.values(state.tasks).filter((t) => reviewOf(t).id && machine.running(t)).length;
 }
 
-const PRUNE_EVERY = 30 * 86400;
+const PRUNE_EVERY_MS = 30 * DAY_MS;
 
 // Monthly pulls.pruneEvidence of old QA screenshots.
 export async function pruneTick(): Promise<void> {
@@ -152,7 +153,7 @@ export async function pruneTick(): Promise<void> {
     state.evidence_pruned = now();
     save();
   }
-  if (now() - (state.evidence_pruned ?? 0) < PRUNE_EVERY) return;
+  if (now() - (state.evidence_pruned ?? 0) < PRUNE_EVERY_MS) return;
   state.evidence_pruned = now();
   save();
   let dropped: number;

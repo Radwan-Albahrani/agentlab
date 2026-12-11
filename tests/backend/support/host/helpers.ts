@@ -6,6 +6,7 @@ import type { Container } from '@agentlab/core/host';
 import type { ClusterJson } from '@agentlab/platform/cluster';
 import { exampleCluster } from '@agentlab/platform/cluster/testing';
 import { logger } from '@agentlab/platform/log';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import type { Job } from 'bullmq';
 import { Effect } from 'effect';
 import { EventsLayer, eventSink, EventsService } from '#backend/src/features/events/index.ts';
@@ -159,9 +160,15 @@ export function accountsAnswer(body: unknown, status = 200): { code: number; out
   return { code: 0, out: `${JSON.stringify(body)}\n${status}` };
 }
 
-// Its answer to contracts' `runtime.worktrees`: when each worktree's last chat finished (null while one is live).
+// Its answer to contracts' `runtime.worktrees`: when each worktree's last chat finished (epoch ms; null while one is
+// live). The agent's wire holds epoch seconds.
 export function worktreesAnswer(done: Record<string, number | null>): { code: number; out: string } {
-  const use = (at: number | null) => ({ done: at, running: at === null, open: 1, last: at ?? 0 });
+  const use = (at: number | null) => ({
+    done: at === null ? null : at / SECOND_MS,
+    running: at === null,
+    open: 1,
+    last: (at ?? 0) / SECOND_MS,
+  });
   return accountsAnswer({
     known: true,
     trees: Object.fromEntries(Object.entries(done).map(([wt, at]) => [wt, use(at)])),

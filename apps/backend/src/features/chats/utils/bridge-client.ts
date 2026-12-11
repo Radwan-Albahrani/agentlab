@@ -10,12 +10,14 @@ import {
   LimitOffer,
   MAX_TRIAGE,
   readKey,
+  snapshotFromWire,
   type ChatRecord,
   type Routing,
   type Snapshot,
 } from '@agentlab/core/bridge';
+import { fromWireSeconds, fromWireSecondsOrNull } from '@agentlab/core/wire-time';
 import { say } from '@agentlab/platform/chat/when';
-import { epoch } from '@agentlab/platform/utils/time';
+import { epochMs, SECOND_MS } from '@agentlab/platform/utils/time';
 import type { Logger } from '@agentlab/platform/log';
 import { pause } from '@agentlab/platform/io/time';
 import { errorText } from '@agentlab/platform/utils/text';
@@ -29,7 +31,7 @@ export interface Config {
   id: string; // this companion's id
   key: () => string; // its bridge key
   log: Logger;
-  restartS: number; // an agent gone this long is an outage, not a restart
+  restartMs: number; // an agent gone this long is an outage, not a restart
 }
 
 let configured: Config | undefined;
@@ -124,11 +126,9 @@ export function replyText(res: Reply): string {
   return res.ok ? '' : res.error.slice(0, 300);
 }
 
-const seconds = (): number => Date.now() / 1000;
-
 const UP_FOR = 2_000; // ms one health check answers for
 let up: [number, boolean] = [-UP_FOR, false];
-// The one state of the agent every caller reads: since when it has not answered (epoch s), null while it does.
+// The one state of the agent every caller reads: since when it has not answered (epoch ms), null while it does.
 let awaySince: number | null = null;
 
 // The agent answers (it is down while its Accounts app or its container restarts): one check a poll, not one per
@@ -144,10 +144,10 @@ export async function agentUp(fresh = false): Promise<boolean> {
   }
   up = [performance.now(), ok];
   if (!ok && awaySince === null) {
-    awaySince = seconds();
+    awaySince = Date.now();
     config().log.info('the agent does not answer (restarting?): what needs it waits');
   } else if (ok && awaySince !== null) {
-    config().log.info(`the agent answers again after ${Math.round(seconds() - awaySince)} s`);
+    config().log.info(`the agent answers again after ${Math.round((Date.now() - awaySince) / SECOND_MS)} s`);
     awaySince = null;
   }
   return ok;
@@ -155,11 +155,11 @@ export async function agentUp(fresh = false): Promise<boolean> {
 
 const AWAY_LOOK_MS = 2_000; // between looks at an agent that is away
 
-// Hold while the agent is away for a restart until it answers again: false when it is still gone after AGENT_RESTART_S
+// Hold while the agent is away for a restart until it answers again: false when it is still gone after AGENT_RESTART_MS
 // (an outage, not a restart).
 export async function agentBack(): Promise<boolean> {
   while (!(await agentUp(true))) {
-    if (awaySince !== null && seconds() - awaySince >= config().restartS) return false;
+    if (awaySince !== null && Date.now() - awaySince >= config().restartMs) return false;
     await pause(AWAY_LOOK_MS);
   }
   return true;
@@ -168,24 +168,24 @@ export async function agentBack(): Promise<boolean> {
 const UNREACHABLE = /unreachable|ECONNREFUSED|ConnectionRefused|Unable to connect|fetch failed|timed? ?out|socket/i;
 
 // Whether `error` is only the agent being away for the length of a restart: nothing to warn about, the next pass tries
-// again. An agent gone longer than AGENT_RESTART_S is an outage, and its errors warn.
+// again. An agent gone longer than AGENT_RESTART_MS is an outage, and its errors warn.
 export async function restarting(error: unknown): Promise<boolean> {
   if (error instanceof AgentAway) return true;
   if (!UNREACHABLE.test(why(error))) return false;
   if (await agentUp(true)) return false;
-  return awaySince !== null && seconds() - awaySince < config().restartS;
+  return awaySince !== null && Date.now() - awaySince < config().restartMs;
 }
 
 const LOGIN_FOR = 30_000; // ms one login read answers for
 let login: [number, number | null] = [-LOGIN_FOR, null];
 
-// When the agent's model login was last written (epoch seconds), or null when the agent can't say; asked only while a
+// When the agent's model login was last written (epoch ms), or null when the agent can't say; asked only while a
 // turn waits for sign-in.
 export async function loginChangedAt(): Promise<number | null> {
   if (performance.now() - login[0] < LOGIN_FOR) return login[1];
   let at: number | null;
   try {
-    at = (await api().login({})).changedAt;
+    at = fromWireSeconds((await api().login({})).changedAt);
   } catch {
     at = null;
   }
@@ -205,7 +205,7 @@ export async function pauseClosed(tid: string): Promise<string> {
 
 // Start a chat -> [threadId, error]: on T3's default model, on the owner's tier for Leafy's tasks (which hands bigger
 // work to the default model), or on a tier. requestId makes a retried start get the chat the first one opened. The
-// third item is there only when the agent is out of usage: when its limit resets (epoch s), null when nothing says.
+// third item is there only when the agent is out of usage: when its limit resets (epoch ms), null when nothing says.
 export async function startThread(
   project: string,
   title: string,
@@ -228,7 +228,7 @@ export async function startThread(
   } catch (error) {
     const limit =
       error instanceof CallError && error.status === LIMITED ? LimitOffer.safeParse(error.offer) : undefined;
-    if (limit?.success) return [null, why(error), limit.data.resets_at];
+    if (limit?.success) return [null, why(error), fromWireSecondsOrNull(limit.data.resets_at)];
     return [null, why(error) || 'no answer from T3'];
   }
 }
@@ -326,7 +326,7 @@ export async function prefetch(chats: [string, string][]): Promise<void> {
   batch = null;
   try {
     const got = await api().read({ chats });
-    batch = got.snapshots;
+    batch = Object.fromEntries(Object.entries(got.snapshots).map(([key, s]) => [key, snapshotFromWire(s)]));
     openChats = [performance.now(), new Set(got.open)];
   } catch (error) {
     if (!(await restarting(error))) config().log.warn('T3 read failed:', why(error));
@@ -343,7 +343,7 @@ export async function snapshot(tid: string, sinceIso: string): Promise<Snapshot>
   if (held) return held;
   const got = (await api().read({ chats: [[tid, sinceIso]] })).snapshots[key];
   if (!got) throw new Error(`the agent did not read the chat ${tid}`);
-  return got;
+  return snapshotFromWire(got);
 }
 
 // What a side answer or a status reply tells of a chat.
@@ -354,7 +354,7 @@ export async function record(tid: string): Promise<ChatRecord> {
 // An ISO time from T3 (UTC) as local time, e.g. 1:34 PM.
 function local(iso: string | null | undefined): string {
   try {
-    return iso ? say(epoch(iso)) : '';
+    return iso ? say(epochMs(iso)) : '';
   } catch {
     return iso ?? '';
   }
@@ -405,14 +405,14 @@ export function forgetOpenRuns(): void {
   openChats = [-OPEN_FOR, new Set()];
 }
 
-export const SETTLE_WAIT_S = 20; // how long a stopped chat is read for before it counts as still running
+export const SETTLE_WAIT_MS = 20 * SECOND_MS; // how long a stopped chat is read for before it counts as still running
 
-// After a stop: whether T3 shows the chat and the chats it started settled within waitS (read each second by the
+// After a stop: whether T3 shows the chat and the chats it started settled within waitMs (read each second by the
 // agent, never assumed from the stop's answer).
-export async function settles(tid: string, waitS = SETTLE_WAIT_S): Promise<boolean> {
+export async function settles(tid: string, waitMs = SETTLE_WAIT_MS): Promise<boolean> {
   forgetOpenRuns();
   try {
-    return (await api().settled({ thread: tid, waitS })).settled;
+    return (await api().settled({ thread: tid, waitS: waitMs / SECOND_MS })).settled;
   } catch {
     return false;
   }
@@ -432,15 +432,15 @@ export async function routing(): Promise<Routing> {
   return api().routing({});
 }
 
-const WAIT_FALLBACK_S = 1.5; // how long an agent that cannot answer a wait is given before the pass looks again
+const WAIT_FALLBACK_MS = 1_500; // how long an agent that cannot answer a wait is given before the pass looks again
 
-// Hold until a chat the pass follows reads differently (the agent looks, the companion does not poll), or waitS passes.
-export async function waitChange(chats: [string, string][], waitS: number): Promise<boolean> {
+// Hold until a chat the pass follows reads differently (the agent looks, the companion does not poll), or waitMs passes.
+export async function waitChange(chats: [string, string][], waitMs: number): Promise<boolean> {
   try {
-    return (await api().wait({ chats, waitS })).changed;
+    return (await api().wait({ chats, waitS: waitMs / SECOND_MS })).changed;
   } catch (error) {
     config().log.warn('T3 wait failed:', why(error));
-    await pause(WAIT_FALLBACK_S * 1000);
+    await pause(WAIT_FALLBACK_MS);
     return false;
   }
 }

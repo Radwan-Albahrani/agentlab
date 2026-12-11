@@ -1,4 +1,5 @@
 // "Reviews at a time": the reviews queue's concurrency, and the review chats held over it until a slot is free.
+import { MINUTE_MS } from '@agentlab/platform/utils/time';
 import type { Queue } from 'bullmq';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import type { Task } from '@/features/tasks/index.ts';
@@ -6,7 +7,7 @@ import { config, COMP, keyOf, log, machine, reviewOf, save, state } from './host
 import { onQueue, reviewsQueue } from './queue.ts';
 import { SLOT_NUDGE } from './prompts.ts';
 
-const RESUME_GRACE = 120; // seconds a "continue" to a held review may take before it is told again
+const RESUME_GRACE_MS = 2 * MINUTE_MS; // a "continue" to a held review may take this long before it is told again
 
 let slots = { queue: null as Queue | null, n: 0 };
 
@@ -29,18 +30,18 @@ function byAge(a: Task, b: Task): number {
 
 // The review chats working now, oldest first, whatever started them: running (a usage-limit or sign-in wait included,
 // T3 or the companion wakes it there), not one waiting on an answer, not one held over the cap unless just told to go on.
-export function working(at = Date.now() / 1000): Task[] {
+export function working(at = Date.now()): Task[] {
   return Object.values(state.tasks)
     .filter((t) => reviewOf(t).id && machine.running(t) && !machine.asking(t))
-    .filter((t) => !slotHeld(t) || at - (machine.paused(t)?.told ?? 0) < RESUME_GRACE)
+    .filter((t) => !slotHeld(t) || at - (machine.paused(t)?.told ?? 0) < RESUME_GRACE_MS)
     .sort(byAge);
 }
 
 // The review chats held over the cap and not told to go on yet, oldest first.
-export function held(at = Date.now() / 1000): Task[] {
+export function held(at = Date.now()): Task[] {
   return Object.values(state.tasks)
     .filter((t) => reviewOf(t).id && machine.running(t) && slotHeld(t))
-    .filter((t) => at - (machine.paused(t)?.told ?? 0) >= RESUME_GRACE)
+    .filter((t) => at - (machine.paused(t)?.told ?? 0) >= RESUME_GRACE_MS)
     .sort(byAge);
 }
 
@@ -73,7 +74,7 @@ async function holdOver(t: Task, at: number): Promise<void> {
 // reviews oldest first, ahead of any review not started yet.
 export async function keepSlots(): Promise<void> {
   const cap = config.reviewSlots();
-  const at = Date.now() / 1000;
+  const at = Date.now();
   for (const t of working(at).slice(cap)) if (!machine.paused(t)) await holdOver(t, at); // a limit's wait works nothing
   for (const t of held(at)) {
     if (working(at).length >= cap) break;

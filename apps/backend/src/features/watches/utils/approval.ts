@@ -12,7 +12,10 @@ import {
   type Approval,
   type Signer,
 } from '@agentlab/platform/auth/approval';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import type { Store } from './store.ts';
+
+const APPROVAL_MAX_AGE_MS = APPROVAL_MAX_AGE_S * SECOND_MS;
 
 // The refusal of an approval for a button that showed something else than what the act would do now.
 export const CHANGED = 'it changed since you saw it';
@@ -35,8 +38,9 @@ export function approvalRefused(
   if (a.action !== buttonOf(act).action || got.id !== act.id || got.hit !== (act.hit ?? ''))
     return 'its approval is for something else';
   const now = s.ctx.now();
-  if (Math.abs(now - a.at) > APPROVAL_MAX_AGE_S) return 'its approval ran out';
+  // a signed approval keeps its `at` in epoch seconds (its token is read by other releases)
+  if (Math.abs(now - a.at * SECOND_MS) > APPROVAL_MAX_AGE_MS) return 'its approval ran out';
   if (got.seen !== act.seen) return CHANGED;
-  s.repo.sweepApprovals(now - 2 * APPROVAL_MAX_AGE_S);
+  s.repo.sweepApprovals(now - 2 * APPROVAL_MAX_AGE_MS);
   return s.repo.useApproval(a.id, now) ? '' : 'its approval was used already';
 }

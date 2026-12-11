@@ -4,12 +4,14 @@ import { ADAPTERS } from '@agentlab/core/chat-apps';
 import { normalise, type DecisionRow, type Field, type Heartbeat } from '@agentlab/platform/companion';
 import type { ChannelState } from '@agentlab/core/companion-model';
 import { isDownish, type ChannelStatus } from '@agentlab/core/channels';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { Refusal } from '@/core/answer.ts';
-import { now, text } from '@/core/utils/shapes.ts';
+import { now } from '@/core/utils/clock.ts';
+import { text } from '@/core/utils/shapes.ts';
 import type { EventRow, Json, Task } from './companion-db.ts';
 
 export const LOG_TAIL = 200_000; // bytes
-export const LIVE_WITHIN = 45; // s
+export const LIVE_WITHIN_MS = 45 * SECOND_MS;
 // where its owner talks to it one to one, in each app
 export const DMS: Readonly<Record<string, string>> = Object.fromEntries(ADAPTERS.map((a) => [a.id, a.words.dmShort]));
 // Choices that act as the owner (their Slack user token) or need a workspace: errands and team mode, dry run, and
@@ -71,7 +73,7 @@ export interface Companion {
 export type Setting = [Field, unknown];
 
 export function stateOf(heartbeat: Heartbeat): State {
-  if (now() - (heartbeat.at ?? 0) >= LIVE_WITHIN) return 'offline';
+  if (now() - (heartbeat.at ?? 0) >= LIVE_WITHIN_MS) return 'offline';
   return heartbeat.connected ? 'live' : 'disconnected';
 }
 
@@ -115,14 +117,14 @@ const CONNECTION: Readonly<Record<ChannelStatus['state'], ChannelState>> = {
   removed: 'down',
 };
 
-// A channel as the channels service says it, as one app's connection on the companion page (its since in seconds). One
+// A channel as the channels service says it, as one app's connection on the companion page (its since in epoch ms). One
 // that is offline, failed or removed shows as connecting until the service's grace ends, then as down since then.
 export function connectionOf(s: ChannelStatus, at = Date.now()): Pick<AppLink, 'state' | 'detail' | 'since' | 'link'> {
   const grace = isDownish(s.state) && at < s.graceUntilMs;
   return {
     state: grace ? 'connecting' : CONNECTION[s.state],
     detail: s.detail || s.reason || '',
-    since: (isDownish(s.state) && !grace ? Math.max(s.sinceMs, s.graceUntilMs) : s.sinceMs) / 1000,
+    since: isDownish(s.state) && !grace ? Math.max(s.sinceMs, s.graceUntilMs) : s.sinceMs,
     link: s.workspace,
   };
 }

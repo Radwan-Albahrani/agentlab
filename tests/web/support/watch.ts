@@ -1,8 +1,12 @@
 import type { AgentWatch as Watch } from '@agentlab/core/hub-agents';
 import type { WatchState } from '@agentlab/core/watch';
 
-/** The clock the watch fixtures are made against. */
-export const NOW = 1_800_000_000;
+/** The clock the watch fixtures are made against (epoch ms). */
+export const NOW = 1_800_000_000_000;
+
+export const SECOND = 1000;
+export const MINUTE = 60 * SECOND;
+export const HOUR = 60 * MINUTE;
 
 /** A watch of acme/shop#7 in `state`, as the hub serves it, with `extra` laid over it. */
 export function watch(state: WatchState, extra: Partial<Watch> = {}): Watch {
@@ -19,9 +23,9 @@ export function watch(state: WatchState, extra: Partial<Watch> = {}): Watch {
     need: null,
     hours: 4,
     created: NOW,
-    pr: { openedAt: NOW - 7200, mergedAt: 0, review: 'pending', checks: 'pending' },
+    pr: { openedAt: NOW - 2 * HOUR, mergedAt: 0, review: 'pending', checks: 'pending' },
     releasedAt: 0,
-    endsAt: NOW + 3600,
+    endsAt: NOW + HOUR,
     rollbackAt: 0,
     why: '',
     thread: '',

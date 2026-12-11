@@ -8,7 +8,8 @@ import { Clock, Duration, Effect, Exit, Layer, Scope } from 'effect';
 import { TestClock } from 'effect/testing';
 import { initLogger } from 'evlog';
 import { createMemoryDrain, readMemoryLogs } from 'evlog/memory';
-import { STALL_S, type Stage } from '@agentlab/core/docket-model';
+import { STALL_MS, type Stage } from '@agentlab/core/docket-model';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { DEFAULT_SETTINGS, type Resolved } from '@agentlab/core/models';
 import { begin, save, stageOf, type SavedRun } from '#backend/src/features/runs/machine.ts';
 import type { WorkspaceRepo } from '@agentlab/core/docket-repo';
@@ -111,7 +112,7 @@ export interface FakeChat {
 export class FakeT3 {
   chats: FakeChat[] = [];
   messages: { thread: string; key: string; text: string; at: number }[] = []; // in the order T3 took them
-  started = 0; // when the running server started (epoch s, 0: unknown)
+  started = 0; // when the running server started (epoch ms, 0: unknown)
   downUntil = 0; // T3 is down (restarting) until then: every call fails as unreachable
   refusals: string[] = []; // the next sends and starts T3 refuses, each saying one of these
   landsAnyway = false; // a refused message was taken all the same (an answer lost to a timeout)
@@ -178,7 +179,7 @@ export class FakeT3 {
   // T3 goes down for downS: the runs going are cancelled; it is back with a new start time
   restart(downS = 10): void {
     for (const chat of this.chats) this.settle(chat, 'cancelled');
-    this.downUntil = this.now() + downS;
+    this.downUntil = this.now() + downS * SECOND_MS;
     this.started = this.downUntil;
   }
 
@@ -498,7 +499,7 @@ export class World {
   rungs: Record<string, string | null> = {};
   asked: string[] = []; // what the quick model call was asked
   asks: string[] = []; // the review ladder's rungs asked, in order
-  paused: number | undefined; // a usage limit holds the agent until then (epoch s)
+  paused: number | undefined; // a usage limit holds the agent until then (epoch ms)
   ioMs = 0; // real time a unit gets for each second of the clock: real IO (the e2e's socket) needs some
   io = 0; // calls out on real time (the e2e's live T3) not answered yet
 
@@ -530,7 +531,7 @@ export class World {
     this.ctx = testCtx();
     this.clock = clock;
     this.scope = scope;
-    this.t3 = new FakeT3(() => this.nowS());
+    this.t3 = new FakeT3(() => this.nowMs());
     this.jobs = new FakeJobs(() => this.nowMs());
     const { db, close } = openDatabase(join(this.ctx.paths.state, 'runs.db'), MIGRATIONS.accounts);
     this.closeDb = close;
@@ -563,9 +564,9 @@ export class World {
       },
       modelSettings: () => DEFAULT_SETTINGS,
       pollMs: 2000,
-      pickupS: 300,
-      companionWaitS: 900, // past twice the pickup window; short, as every simulated look costs real time
-      stallS: STALL_S,
+      pickupMs: 300 * SECOND_MS,
+      companionWaitMs: 900 * SECOND_MS, // past twice the pickup window; short, as every simulated look costs real time
+      stallMs: STALL_MS,
     };
     this.deps = deps;
     this.useT3(this.t3.service);
@@ -592,10 +593,6 @@ export class World {
 
   nowMs(): number {
     return this.clock.currentTimeMillisUnsafe();
-  }
-
-  nowS(): number {
-    return this.nowMs() / 1000;
   }
 
   // Time goes on (what sleeps in a unit wakes as it passes).

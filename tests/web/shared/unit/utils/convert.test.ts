@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Convert } from '@agentlab/core/hub-parts';
 import { convertLine, fsLine } from '@/shared/utils/convert';
+import { dateLabel } from '@/shared/utils/format';
 
 const GB = 2 ** 30;
 const of = (c: Partial<Convert>): Convert => ({
@@ -58,7 +59,9 @@ describe('fsLine', () => {
       'ext4 → btrfs · Copying 42% · 11 of 27 GB · ~6 min left',
     );
     expect(fsLine({ ...disk, fs: 'btrfs' })).toBe('btrfs'); // made btrfs
-    expect(fsLine({ ...disk, fs: 'btrfs', converted: 1_764_600_000 })).toMatch(/^btrfs ✓ converted \w+/);
+    expect(fsLine({ ...disk, fs: 'btrfs', converted: 1_764_600_000_000 })).toBe(
+      `btrfs ✓ converted ${dateLabel(1_764_600_000_000)}`,
+    );
     expect(fsLine(disk)).toBeNull(); // an older watcher: not known
   });
 });

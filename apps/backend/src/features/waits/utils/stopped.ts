@@ -1,7 +1,7 @@
 // What T3 says of the chats a usage limit stopped.
 import { z } from 'zod';
 
-// One chat a usage limit stopped, as T3's `limited` read lists it (epoch seconds).
+// One chat a usage limit stopped, as T3's `limited` read lists it (epoch ms).
 export interface Stopped {
   thread: string;
   title: string;

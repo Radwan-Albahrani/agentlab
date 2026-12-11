@@ -16,6 +16,7 @@ import { dirname, join } from 'node:path';
 import type { Queue } from 'bullmq';
 import { Effect } from 'effect';
 import { connection, handle, obliterateAll, queueOf, workerOf } from '@agentlab/platform/queue';
+import { HOUR_MS, MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import * as codeindex from '#backend/src/features/code-index/utils/codeindex.ts';
 import * as job from '#backend/src/features/code-index/utils/job.ts';
 import type { Ctx } from '#backend/src/core/agent-ctx.ts';
@@ -53,7 +54,7 @@ function setup(): { ctx: Ctx & { clock: number }; repo: string } {
   git(repo, 'add', '.');
   git(repo, 'commit', '-qm', 'first');
   const base = testCtx();
-  const ctx = { ...base, sh: realShell, clock: 1_800_000_000 };
+  const ctx = { ...base, sh: realShell, clock: 1_800_000_000_000 };
   ctx.now = () => ctx.clock;
   return { ctx, repo };
 }
@@ -100,8 +101,8 @@ describe('indexing a repository', () => {
     expect(await failed(leak, 'first')).toBe('failed: the code index wrote into the repository: .mcp.json, AGENTS.md');
     expect(job.indexed(ctx)[repo]?.ok).toBe(false);
     expect(job.indexed(ctx)[repo]?.error).toBe('the code index wrote into the repository: .mcp.json, AGENTS.md');
-    t3(ctx, [{ id: 'p1', root: repo, ended: iso(ctx.clock + 1) }]);
-    ctx.clock += job.DEBOUNCE_S + 60;
+    t3(ctx, [{ id: 'p1', root: repo, ended: iso(ctx.clock + SECOND_MS) }]);
+    ctx.clock += job.DEBOUNCE_MS + MINUTE_MS;
     expect(await job.due(ctx)).toEqual([]); // not again at the same state, even after a turn
     // its graph file, written only with persistence, counts too
     rmSync(join(repo, 'AGENTS.md'));
@@ -157,12 +158,12 @@ describe('indexing a repository', () => {
     const shown = await job.status(ctx, undefined);
     expect([shown.detail, shown.updated]).toEqual(['shop indexed', ctx.now()]);
     expect(shown.notIndexed).toEqual([{ name: 'django', why: job.OUT_OF_MEMORY }]);
-    ctx.clock += 60;
+    ctx.clock += MINUTE_MS;
     await job.runIndex(ctx, { repo: blog, why: 'first' }, never, fake(ctx, []));
     const two = await job.status(ctx, undefined);
     expect([two.detail, two.updated]).toEqual(['2 projects indexed', ctx.now()]);
-    t3(ctx, [{ id: 'p2', root: big, ended: iso(ctx.clock + 1) }]);
-    ctx.clock += job.DEBOUNCE_S + 60;
+    t3(ctx, [{ id: 'p2', root: big, ended: iso(ctx.clock + SECOND_MS) }]);
+    ctx.clock += job.DEBOUNCE_MS + MINUTE_MS;
     writeFileSync(join(big, 'app.ts'), 'export const a = 9;\n');
     expect(await job.due(ctx)).toEqual([]); // not after a turn, even changed
     expect(await job.due(ctx, true)).toEqual([{ repo: big, why: 'nightly' }]);
@@ -174,7 +175,7 @@ describe('indexing a repository', () => {
     const ver = await codeindex.version(ctx);
     const write = (entry: object) => {
       mkdirSync(dirname(ctx.paths.codeIndex), { recursive: true });
-      writeFileSync(ctx.paths.codeIndex, JSON.stringify({ [repo]: { fingerprint: 'x', at: ctx.clock, ...entry } }));
+      writeFileSync(ctx.paths.codeIndex, JSON.stringify({ [repo]: { fingerprint: 'x', atMs: ctx.clock, ...entry } }));
     };
     write({ ok: false, oom: true, version: ver }); // as written before: the 2560 MB ceiling of then
     expect(job.indexed(ctx)[repo]?.oom).toBe(2560);
@@ -189,8 +190,23 @@ describe('indexing a repository', () => {
     t3(ctx, [{ id: 'p1', root: repo }]);
     const now = await job.fingerprint(ctx, repo);
     mkdirSync(dirname(ctx.paths.codeIndex), { recursive: true });
-    writeFileSync(ctx.paths.codeIndex, JSON.stringify({ [repo]: { fingerprint: now, at: ctx.clock, ok: true } }));
+    writeFileSync(ctx.paths.codeIndex, JSON.stringify({ [repo]: { fingerprint: now, atMs: ctx.clock, ok: true } }));
     expect(await job.due(ctx)).toEqual([{ repo, why: 'first' }]);
+  });
+
+  test('a file written before the times were ms keeps `at` in seconds: read as `atMs`, written so on the next run', async () => {
+    const { ctx, repo } = setup();
+    t3(ctx, [{ id: 'p1', root: repo }]);
+    mkdirSync(dirname(ctx.paths.codeIndex), { recursive: true });
+    writeFileSync(
+      ctx.paths.codeIndex,
+      JSON.stringify({ [repo]: { fingerprint: 'x', at: ctx.clock / SECOND_MS + 0.5, ok: true } }),
+    );
+    expect(job.indexed(ctx)[repo]?.atMs).toBe(ctx.clock + 500);
+    await job.runIndex(ctx, { repo, why: 'first' }, never, fake(ctx, []));
+    const written = JSON.parse(readFileSync(ctx.paths.codeIndex, 'utf8')) as Record<string, Record<string, unknown>>;
+    expect(written[repo]).toMatchObject({ atMs: ctx.clock });
+    expect(written[repo]).not.toHaveProperty('at');
   });
 
   test('a failed repository is tried again at once under a new version, and anything unexpected is kept, never thrown', async () => {
@@ -382,7 +398,7 @@ function t3(ctx: Ctx, projects: FixtureProject[]): void {
   writeProjects(ctx.paths.t3Db, projects);
 }
 
-const iso = (s: number) => new Date(s * 1000).toISOString();
+const iso = (ms: number) => new Date(ms).toISOString();
 
 describe('which repositories are due', () => {
   test("new T3 projects' repositories, never deleted projects or folders without a repository", async () => {
@@ -403,13 +419,13 @@ describe('which repositories are due', () => {
     const indexedAt = ctx.clock;
     writeFileSync(join(repo, 'app.ts'), 'export const a = 4;\n');
     t3(ctx, [{ id: 'p1', root: repo }]);
-    ctx.clock = indexedAt + 3600;
+    ctx.clock = indexedAt + HOUR_MS;
     expect(await job.due(ctx)).toEqual([]); // changed, but no turn ended since
     expect(await job.due(ctx, true)).toEqual([{ repo, why: 'nightly' }]);
-    ctx.clock = indexedAt + 60;
-    t3(ctx, [{ id: 'p1', root: repo, ended: iso(indexedAt + 30) }]);
+    ctx.clock = indexedAt + MINUTE_MS;
+    t3(ctx, [{ id: 'p1', root: repo, ended: iso(indexedAt + 30 * SECOND_MS) }]);
     expect(await job.due(ctx)).toEqual([]); // too soon
-    ctx.clock = indexedAt + job.DEBOUNCE_S;
+    ctx.clock = indexedAt + job.DEBOUNCE_MS;
     expect(await job.due(ctx)).toEqual([{ repo, why: 'changed' }]);
     git(repo, 'checkout', '-q', 'app.ts'); // back as it was indexed
     expect(await job.due(ctx)).toEqual([]);

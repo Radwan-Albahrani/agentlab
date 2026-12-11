@@ -27,6 +27,7 @@ import {
 } from '#backend/src/features/companions/index.ts';
 import { ChannelCommand, run as runChannel } from '#backend/src/features/channels/utils/command.ts';
 import { Exit } from '#backend/src/core/utils/exit.ts';
+import { MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 
 let home = '';
 let out: string[] = [];
@@ -112,7 +113,7 @@ function deps(): Deps {
       spawned.push({ cmd, cwd });
       return Promise.resolve(0);
     },
-    now: () => Date.now() / 1000,
+    now: () => Date.now(),
   };
 }
 
@@ -378,7 +379,7 @@ test('the status line', () => {
   mkdirSync(join(home, 'state', 'helper'), { recursive: true });
   writeFileSync(
     join(home, 'state', 'helper', 'status.json'),
-    JSON.stringify({ heartbeat: Date.now() / 1000 - 30, error: 'boom' }),
+    JSON.stringify({ heartbeat: Date.now() - 30 * SECOND_MS, error: 'boom' }),
   );
   const line = cmd().oneLine('helper');
   expect(line.startsWith('helper: running · heartbeat 30 s ago')).toBe(true);
@@ -391,7 +392,7 @@ test('the status line', () => {
   expect(cmd().oneLine('helper')).toBe('helper: down · heartbeat 3 h ago');
   writeFileSync(
     join(home, 'state', 'helper', 'status.json'),
-    JSON.stringify({ heartbeat: 0, at: Date.now() / 1000 - 300 }), // no heartbeat yet: the write time says
+    JSON.stringify({ heartbeat: 0, at: Date.now() - 5 * MINUTE_MS }), // no heartbeat yet: the write time says
   );
   expect(cmd().oneLine('helper')).toBe('helper: running · heartbeat 5 min ago');
 });

@@ -8,7 +8,7 @@ import { alias } from 'drizzle-orm/sqlite-core';
 import { Effect } from 'effect';
 import {
   answeredByMessage,
-  epoch,
+  epochMs,
   inProgress,
   isActive,
   isAsk,
@@ -178,14 +178,14 @@ describe('the named reads', () => {
 });
 
 describe("T3's time format", () => {
-  test('stamp writes milliseconds and Z, epoch reads it back', () => {
-    expect(stamp(1_800_000_000.1239)).toBe('2027-01-15T08:00:00.123Z');
-    expect(epoch('2027-01-15T08:00:00.123Z')).toBe(1_800_000_000.123);
+  test('stamp writes milliseconds and Z, epochMs reads it back', () => {
+    expect(stamp(1_800_000_000_123)).toBe('2027-01-15T08:00:00.123Z');
+    expect(epochMs('2027-01-15T08:00:00.123Z')).toBe(1_800_000_000_123);
   });
 
   test('no time is 0; a broken one is an error', () => {
-    expect(epoch(null)).toBe(0);
-    expect(epoch('')).toBe(0);
-    expect(() => epoch('yesterday')).toThrow(RangeError);
+    expect(epochMs(null)).toBe(0);
+    expect(epochMs('')).toBe(0);
+    expect(() => epochMs('yesterday')).toThrow(RangeError);
   });
 });

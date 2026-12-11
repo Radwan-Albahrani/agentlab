@@ -146,8 +146,8 @@ export function liveLayer(d: PipelineDeps): Layer.Layer<Services> {
   );
 }
 
-// Now, in epoch seconds (the unit runs.db keeps), from Effect's clock (a TestClock in tests).
-export const nowS: Effect.Effect<number> = Effect.map(Clock.currentTimeMillis, (ms) => ms / 1000);
+// Now, in epoch ms, from Effect's clock (a TestClock in tests).
+export const nowMs: Effect.Effect<number> = Clock.currentTimeMillis;
 
 // One unit at a time under a key (a run's moves, its tick, one lane of its effects): Accounts is the only process
 // that moves runs, so a lock in it is enough.

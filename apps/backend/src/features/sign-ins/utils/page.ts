@@ -1,5 +1,6 @@
 // The hub's Accounts page: everything it shows.
 import type { Page } from '@agentlab/core/accounts';
+import { wireSeconds, wireSecondsOrNull } from '@agentlab/core/wire-time';
 import type { Queue } from 'bullmq';
 import type { Ctx } from '@/core/agent-ctx.ts';
 import { envfile } from '@/features/agent-settings/index.ts';
@@ -12,6 +13,20 @@ import * as pool from './pool.ts';
 import * as signin from './signin.ts';
 
 const PROBE_MS = 4000; // the page waits this long for a computer that went quiet
+
+// The page's wire says epoch seconds for a window's reset and for the code index's update (wire-time.ts).
+const poolToWire = (state: Page['pool']): Page['pool'] => ({
+  ...state,
+  accounts: state.accounts.map((a) => ({
+    ...a,
+    windows: a.windows.map((w) => ({ ...w, resetsAt: wireSecondsOrNull(w.resetsAt) })),
+  })),
+});
+
+const codeIndexToWire = (status: Awaited<ReturnType<typeof codeIndexStatus>>): Page['codeIndex'] => {
+  const { updated, ...rest } = status;
+  return updated === undefined ? rest : { ...rest, updated: wireSeconds(updated) };
+};
 
 async function connector(ctx: Ctx, key: string, srv: connectors.Server): Promise<Page['connectors'][number]> {
   const out: Page['connectors'][number] = {
@@ -48,12 +63,12 @@ export async function page(
     github,
     tools: await Promise.all(signin.TOOL_FLOWS.map(flow)),
     connectors: await Promise.all(Object.entries(connectors.servers(ctx)).map(([k, s]) => connector(ctx, k, s))),
-    pool: await pool.state(ctx),
+    pool: poolToWire(await pool.state(ctx)),
     devices,
     onboarding: await onboarding.state(ctx, signIns),
     env: envfile.masked(ctx.paths.envFile),
     browserUp: await browserUp(),
     codeMode: codemode.on(ctx),
-    codeIndex: await codeIndexStatus(ctx, indexQueue),
+    codeIndex: codeIndexToWire(await codeIndexStatus(ctx, indexQueue)),
   };
 }

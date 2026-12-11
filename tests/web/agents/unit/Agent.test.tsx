@@ -121,7 +121,7 @@ describe('failed chats', () => {
       {
         thread: 't1',
         title: 'Bump dependencies',
-        at: 1_790_000_000,
+        at: 1_790_000_000_000,
         reason: 'Your sign-in expired',
         background: false,
         since: 'failed',
@@ -130,7 +130,7 @@ describe('failed chats', () => {
       {
         thread: 't2',
         title: 'Fix the login test',
-        at: 1_790_000_000,
+        at: 1_790_000_000_000,
         reason: 'It stopped',
         background: false,
         since: 'recovered',
@@ -179,11 +179,11 @@ describe('failed chats', () => {
 });
 
 describe('running chats', () => {
-  const at = Date.now() / 1000;
+  const at = Date.now();
   const chat = (n: number, extra: object = {}) => ({
     thread: `t${n}`,
     title: `Chat number ${n}`,
-    since: at - 600 * n,
+    since: at - 600_000 * n,
     waiting: false,
     background: false,
     link: `t3code://threads/e/t${n}`,
@@ -285,11 +285,17 @@ describe('paused chats', () => {
   const idle = { chat: '', chats: [], running: 0, background: 0, waiting: 0, done: 0, failed: 0, recovered: 0 };
   const waiting = {
     agents: [
-      { ...idle, name: 'host', limited: 3, resumesAt: 1_790_003_600 },
-      { ...idle, name: 'sara', limited: 1, resumesAt: 1_790_003_600 },
+      { ...idle, name: 'host', limited: 3, resumesAt: 1_790_003_600_000 },
+      { ...idle, name: 'sara', limited: 1, resumesAt: 1_790_003_600_000 },
     ],
   };
-  const chat = { stopped: 1_790_000_000, resets_at: 1_790_003_600, background: false, companion: '', nudge: null };
+  const chat = {
+    stopped: 1_790_000_000_000,
+    resets_at: 1_790_003_600_000,
+    background: false,
+    companion: '',
+    nudge: null,
+  };
   const paused = {
     chats: [
       {
@@ -303,11 +309,11 @@ describe('paused chats', () => {
           run: 'r1',
           thread: 't1',
           title: 'Migrate the billing tables',
-          stopped: 1_790_000_000,
-          resets_at: 1_790_003_600,
-          due: 1_790_003_660,
+          stopped: 1_790_000_000_000,
+          resets_at: 1_790_003_600_000,
+          due: 1_790_003_660_000,
           state: 'scheduled',
-          at: 1_790_000_000,
+          at: 1_790_000_000_000,
           tries: 0,
           note: '',
           by: 'schedule',

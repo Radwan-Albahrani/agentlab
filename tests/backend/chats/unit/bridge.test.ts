@@ -5,6 +5,7 @@ import type { Queue } from 'bullmq';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { useContracts } from '@agentlab/platform/rpc/fastify';
 import { add } from '@agentlab/platform/queue';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { release, useCompanions } from '#backend/src/features/chats/index.ts';
 import { loginChangedAt } from '#backend/src/features/sign-ins/index.ts';
 import * as companions from '#backend/src/features/companions/utils/records.ts';
@@ -562,18 +563,15 @@ describe('the bridge', () => {
       .values({ id: 'h1', runId: 'run1', kind: 'review', repo: 'o/r', number: 4, state: 'open', createdMs: 1000 })
       .run();
     expect((await post('/api/handovers/take', { id: 'h1' })).status).toBe(200);
-    const withdraw = (answeredS: number) =>
-      db
-        .update(handovers)
-        .set({ state: 'withdrawn', problem: 'the run no longer wants it', answeredMs: answeredS * 1000 })
-        .run();
+    const withdraw = (answeredMs: number) =>
+      db.update(handovers).set({ state: 'withdrawn', problem: 'the run no longer wants it', answeredMs }).run();
     const listed = async (headers: Record<string, string>) =>
       (await app.inject({ method: 'GET', url: '/api/handovers', headers })).json<{ items: { state: string }[] }>()
         .items;
     withdraw(ctx.now());
     expect((await listed(KEY)).map((h) => h.state)).toEqual(['withdrawn']);
     expect(await listed(SAGE)).toEqual([]); // not another companion's to stop
-    withdraw(ctx.now() - 3601);
+    withdraw(ctx.now() - 3601 * SECOND_MS);
     expect(await listed(KEY)).toEqual([]); // stopped long ago, or never run
   });
 

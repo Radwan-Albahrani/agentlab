@@ -3,7 +3,6 @@
 // wrote for it.
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { toMs } from '@agentlab/platform/utils/time';
 import { Context, Effect, Layer } from 'effect';
 import { AgentCtx } from '@/core/agent-ctx.ts';
 import { COMPANION_NAME } from '@agentlab/core/names';
@@ -51,7 +50,7 @@ export class ChatsBridgeService extends Context.Service<
               companionId: companion,
               personaId: p?.id,
               requestId: request,
-              atMs: toMs(ctx.now()),
+              atMs: ctx.now(),
             }),
           ),
         );
@@ -77,7 +76,7 @@ export class ChatsBridgeService extends Context.Service<
       start: (chats, companion, input) =>
         Effect.gen(function* start() {
           const request = `${companion}/${input.requestId}`;
-          const kept = yield* chats.keptStart(request, toMs(ctx.now()));
+          const kept = yield* chats.keptStart(request, ctx.now());
           if (kept) return kept;
           const running = inFlight.get(request);
           const work =

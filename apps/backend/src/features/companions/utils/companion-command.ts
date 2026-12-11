@@ -21,6 +21,7 @@ import {
 } from '@agentlab/platform/requests';
 import type { z } from 'zod';
 import { errorText } from '@agentlab/platform/utils/text';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import {
   fail,
   options,
@@ -140,15 +141,14 @@ export class Command {
     }
   }
 
-  // '42 s ago' for an epoch or ISO (UTC) time; '' if unreadable.
+  // '42 s ago' for an epoch ms or ISO (UTC) time; '' if unreadable.
   ago(stamp: unknown): string {
     let at = typeof stamp === 'number' ? stamp : Number(stamp);
     if (typeof stamp !== 'number' && (typeof stamp !== 'string' || !stamp.trim() || Number.isNaN(at))) {
-      const ms = Date.parse(`${String(stamp).slice(0, 19)}Z`);
-      if (Number.isNaN(ms)) return '';
-      at = ms / 1000;
+      at = Date.parse(`${String(stamp).slice(0, 19)}Z`);
+      if (Number.isNaN(at)) return '';
     }
-    const s = Math.floor(this.d.now() - at);
+    const s = Math.floor((this.d.now() - at) / SECOND_MS);
     if (s < 120) return `${s} s ago`;
     return s < 7200 ? `${Math.floor(s / 60)} min ago` : `${Math.floor(s / 3600)} h ago`;
   }

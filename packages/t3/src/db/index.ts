@@ -95,8 +95,8 @@ export function isAsk(): SQL {
   return or(typedInT3(), sql`${field(Message.payload, 'creationSource')} = 'mcp'`) ?? sql`0`;
 }
 
-// T3's times (ISO 8601 in UTC, ending in Z) and epoch seconds, both ways; compared as strings with T3's.
-export { epoch, stamp } from '@agentlab/platform/utils/time';
+// T3's times (ISO 8601 in UTC, ending in Z) and epoch ms, both ways; compared as strings with T3's.
+export { epochMs, stamp } from '@agentlab/platform/utils/time';
 
 // statev2.sqlite read-only (T3 writes it all the time).
 const openT3 = (path: string, timeoutMs: number) =>

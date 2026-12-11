@@ -186,6 +186,7 @@ export function diskAt(root: string): Disk | null {
   }
 }
 
+// `at` is in the caller's unit: agentctl keeps epoch seconds (its default), the backend passes epoch ms.
 export function measure(p: Places, sh: Run = run, at = Date.now() / 1000): Budget {
   return summarize(p.budget, measureParts(p, sh), at, diskAt(p.root));
 }

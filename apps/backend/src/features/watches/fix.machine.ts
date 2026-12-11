@@ -44,7 +44,7 @@ export const FixContext = z.looseObject({
   coveredBy: z.string().default(''), // the hit whose fix PR also fixes this one, '' when it has its own
   adopted: Adopted.nullable().default(null), // set when the PR is a colleague's that the watch took instead of drafting one
   findings: z.string().default(''), // what the review of an adopted PR found
-  releasedAt: z.number().default(0), // epoch seconds an adopted PR reached production, 0 before
+  releasedAt: z.number().default(0), // epoch ms an adopted PR reached production, 0 before
 });
 export type FixContext = z.infer<typeof FixContext>;
 

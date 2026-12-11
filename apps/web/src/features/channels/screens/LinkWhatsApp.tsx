@@ -3,6 +3,7 @@ import type { WhatsappLink } from '@agentlab/core/hub-companions';
 import type { MyChannel } from '@agentlab/core/hub-system';
 import { useNow, FieldRow, GlyphTile, Inline, press, Qr, Text, Group, Row } from '@agentlab/ui';
 import { useAct } from '@/shared/hooks/act';
+import { SECOND_MS } from '@/shared/utils/time-units';
 
 const LINKED_DEVICES = 'WhatsApp → Settings → Linked devices → Link a device';
 
@@ -38,7 +39,7 @@ function Linking({
       </>
     );
   if (link?.state === 'code' && link.code) {
-    const left = link.expires ? link.expires - now : 0;
+    const left = link.expires ? (link.expires - now) / SECOND_MS : 0;
     return (
       <Group
         header="Type this code"

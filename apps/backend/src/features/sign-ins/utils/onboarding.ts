@@ -28,7 +28,7 @@ export async function finish(ctx: Ctx, signIns: SignIns): Promise<string> {
   const claude = (await signIns.status('claude')).signedIn;
   const codex = (await signIns.status('codex')).signedIn;
   if (!claude && !codex) return 'Sign in to Claude Code or Codex first.';
-  writeText(ctx.paths.onboarded, `${new Date(ctx.now() * 1000).toISOString()}\n`);
+  writeText(ctx.paths.onboarded, `${new Date(ctx.now()).toISOString()}\n`);
   return '';
 }
 

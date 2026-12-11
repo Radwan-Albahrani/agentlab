@@ -1,4 +1,4 @@
-// The person's own inbox: a row put off (or brought back), never an answer to it. The page counts in seconds.
+// The person's own inbox: a row put off (or brought back), never an answer to it. The page counts in epoch ms.
 import { asString as str } from '@agentlab/platform/utils/json';
 import { Context, Effect, Layer } from 'effect';
 import { Answer } from '@/core/answer.ts';
@@ -14,7 +14,7 @@ export class InboxController extends Context.Service<InboxController, { readonly
           route('POST', '/api/inbox/snooze', 'overview.needs', (v, _m, b) =>
             answer.answered(
               'hub.inbox.snooze',
-              v.services.inbox.snooze(v.ctx.viewer.email, str(b['key']), Math.trunc((Number(b['until']) || 0) * 1000)),
+              v.services.inbox.snooze(v.ctx.viewer.email, str(b['key']), Math.trunc(Number(b['until']) || 0)),
             ),
           ),
         ],

@@ -74,7 +74,7 @@ export interface RoutingRulesStore {
   readonly upgrade: (dir: string) => boolean;
 }
 
-const now = (): number => Date.now() / 1000;
+const now = (): number => Date.now();
 const pathOf = (dir: string): string => join(dir, 'config.db');
 
 export class RoutingRulesRepository extends Context.Service<RoutingRulesRepository, RoutingRulesStore>()(

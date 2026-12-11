@@ -95,7 +95,7 @@ const ASKS: Record<WatchClaim['kind'], string> = {
 };
 
 /** A claim's line under its title: the last check's verdict and why, in its words, or why it can't say. */
-export function claimLine(c: WatchClaim, now = Date.now() / 1000): string {
+export function claimLine(c: WatchClaim, now = Date.now()): string {
   if (c.state === 'not_observable') return capitalize(c.detail || 'can’t be checked from what’s connected');
   if (c.state === 'proposed') return ASKS[c.kind];
   if (c.state !== 'watching') return capitalize(c.detail);
@@ -136,14 +136,14 @@ export function askLine(w: Watch): string {
 }
 
 /** How often its checks run: "hourly", "every 15 min"; before the release, when they will. */
-function cadenceWords(everySeconds: number): string {
-  if (!everySeconds) return 'start once it’s in production';
-  if (everySeconds === 3600) return 'hourly';
-  return everySeconds < 3600 ? `every ${everySeconds / 60} min` : `every ${everySeconds / 3600} h`;
+function cadenceWords(everyMs: number): string {
+  if (!everyMs) return 'start once it’s in production';
+  if (everyMs === 3_600_000) return 'hourly';
+  return everyMs < 3_600_000 ? `every ${everyMs / 60_000} min` : `every ${everyMs / 3_600_000} h`;
 }
 
 /** The checks' settings in one line: "Checks hourly · next 16:17 · reads Axiom, Sentry, treemap". */
-export function checksLine(w: Watch, now = Date.now() / 1000): string {
+export function checksLine(w: Watch, now = Date.now()): string {
   return [
     `Checks ${cadenceWords(w.checks.every)}`,
     w.next.check ? `next ${upcoming(w.next.check, now)}` : '',
@@ -260,8 +260,8 @@ export const NBSP = String.fromCodePoint(160); // "4 h" kept on one line
 
 /** The PR's way to production, each stage with the time it was reached: Open → Merged → In production → Checking →
  * the verdict (or New issues while one is open). */
-export function stagesOf(w: Watch, now = Date.now() / 1000): Stage[] {
-  const at = (t: number) => (t ? (now - t < 86_400 ? timeOfDay(t) : ago(t, now)) : '');
+export function stagesOf(w: Watch, now = Date.now()): Stage[] {
+  const at = (t: number) => (t ? (now - t < 86_400_000 ? timeOfDay(t) : ago(t, now)) : '');
   const { openedAt, mergedAt, review, checks } = w.pr;
   const merged = mergedAt > 0;
   const live = w.releasedAt > 0;
@@ -303,7 +303,7 @@ const OPEN_CLAIM = new Set<ClaimWord>(['not_confirmed', 'not_working', 'not_obse
 const claimShort = (c: WatchClaim) => `${capitalize(c.text)}: ${claimChip(c).label.toLowerCase()}`;
 
 /** The card's one line under its state: what is happening now and what comes next. */
-export function watchLine(w: Watch, now = Date.now() / 1000): string {
+export function watchLine(w: Watch, now = Date.now()): string {
   const hit = w.hits[0];
   const fix = hit?.fix;
   switch (w.state) {
@@ -363,7 +363,7 @@ export function summaryOf(w: Watch): { line: string; tone: 'ok' | 'info' | 'warn
 
 /** What is happening now and what comes next, said after the state in the header: "Looking into NODE-API-208 · next
  * check 3:53 PM". */
-export function headLine(w: Watch, now = Date.now() / 1000): string {
+export function headLine(w: Watch, now = Date.now()): string {
   const next = w.next.check ? `next check ${upcoming(w.next.check, now)}` : '';
   const looking = w.hits.filter((h) => h.fix?.state === 'triage');
   const first = looking[0];
@@ -444,7 +444,7 @@ function logLook(what: string): { icon: string; tone: Pill['tone'] } {
 
 /** The watch's story, newest first, a line an event: what the log says, each claim decided, each issue and where it
  * is, and the checks, the routine ones folded ("12 checks · all working · 3:00 PM–5:45 PM") so what matters stands. */
-export function activityOf(w: Watch, now = Date.now() / 1000): Entry[] {
+export function activityOf(w: Watch, now = Date.now()): Entry[] {
   const line = (e: Omit<Entry, 'ago'>): Entry => ({ ...e, ago: agoShort(e.at, now) });
   const checks = w.checks.runs.map((r) =>
     line({
@@ -567,7 +567,7 @@ export function pullsOf(text: string): string[] {
 }
 
 /** The check chat the running watches share, in one line: "Haiku 4.5 · 4 turns · checked 2 min ago · next 4:15 PM". */
-export function groupLine(g: WatchesPage['group'], now = Date.now() / 1000): string {
+export function groupLine(g: WatchesPage['group'], now = Date.now()): string {
   if (!g.turns) return 'Its first turn runs once a PR is in production';
   return [
     modelName(g.model),

@@ -1,8 +1,7 @@
-// The parts the hub's pages share (hub.ts, hub-agents.ts, hub-companions.ts, hub-system.ts). The hub's own pages give
-// times in epoch seconds; what it passes through from Docket and the job queues is in ms, as there.
+// The parts the hub's pages share (hub.ts, hub-agents.ts, hub-companions.ts, hub-system.ts). Every time is epoch ms.
 import { z } from 'zod';
 
-export const Seconds = z.number(); // epoch seconds
+export const EpochMs = z.number(); // epoch ms
 // one of /api/chat-apps' ids
 export const ChatAppId = z.string();
 export type ChatAppId = z.infer<typeof ChatAppId>;
@@ -27,7 +26,7 @@ export const ActivityFilter = z.enum(['all', 'storage', 'companions', 'agents', 
 export type ActivityFilter = z.infer<typeof ActivityFilter>;
 
 export const Event = z.object({
-  at: Seconds,
+  at: EpochMs,
   kind: z.string(),
   title: z.string(),
   detail: z.string().optional(),
@@ -68,7 +67,7 @@ export const Pool = z.object({
   used: z.number(),
   avail: z.number(),
   fs: z.string().optional(), // a storage disk's filesystem as mounted: 'btrfs', 'ext4', …
-  converted: Seconds.optional(), // when its conversion to btrfs finished
+  converted: EpochMs.optional(), // when its conversion to btrfs finished
 });
 export type Pool = z.infer<typeof Pool>;
 
@@ -76,7 +75,7 @@ export type Pool = z.infer<typeof Pool>;
 export const Convert = z.object({
   disk: z.string(), // 'pool', or the owner's slug
   state: z.enum(['starting', 'copying', 'waiting', 'switching', 'paused', 'blocked']),
-  at: Seconds,
+  at: EpochMs,
   why: z.string(), // paused: what stopped it; blocked: the package it waits for
   data: z.number(), // bytes on the ext4 disk when the copy began
   copied: z.number().optional(), // bytes this pass so far

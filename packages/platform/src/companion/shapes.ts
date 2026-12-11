@@ -34,13 +34,13 @@ export const Turn = z.strictObject({
   place: z.enum(PLACES).optional(),
   state: z.enum(['running', 'ended']).optional(),
   outcome: z.union([z.enum(OUTCOMES), z.literal('')]).optional(),
-  at: z.number().optional(), // epoch seconds
-  ended: z.number().optional(), // epoch seconds
+  at: z.number().optional(), // epoch ms
+  ended: z.number().optional(), // epoch ms
 });
 export type Turn = z.infer<typeof Turn>;
 
 // A thinking line: where it was posted (it is always edited there).
-export const Line = z.strictObject({ ch: z.string(), ts: z.string(), since: z.number() }); // since: epoch seconds
+export const Line = z.strictObject({ ch: z.string(), ts: z.string(), since: z.number() }); // since: epoch ms
 export type Line = z.infer<typeof Line>;
 
 // Who started a task and how; "for": who a run from the hub was for.
@@ -49,7 +49,7 @@ export const Audit = z.strictObject({
   via: z.string(),
   approved_by: z.string().nullable(),
   for: z.string().nullable(),
-  at: z.number(), // epoch seconds
+  at: z.number(), // epoch ms
 });
 export type Audit = z.infer<typeof Audit>;
 
@@ -68,7 +68,7 @@ export type Card = z.infer<typeof Card>;
 export const PollSpec = z.strictObject({
   question: z.string(),
   options: z.array(z.string()),
-  closes: z.number(), // epoch seconds
+  closes: z.number(), // epoch ms
   multiple: z.boolean(),
 });
 export type PollSpec = z.infer<typeof PollSpec>;
@@ -101,7 +101,7 @@ export const CopyRecord = z.strictObject({
   files: z.array(Attachment),
   note: z.string(),
   seen: z.string().optional(),
-  seen_at: z.number().optional(), // epoch seconds
+  seen_at: z.number().optional(), // epoch ms
 });
 export type CopyRecord = z.infer<typeof CopyRecord>;
 
@@ -123,10 +123,10 @@ export const Mirror = z.strictObject({
 });
 export type Mirror = z.infer<typeof Mirror>;
 
-// A ledger item's history: each state it was in, when (epoch seconds) and why.
+// A ledger item's history: each state it was in, when (epoch ms) and why.
 export const ItemHistory = z.array(z.tuple([ItemState, z.number(), z.string()]));
 
-// A task's phases: each phase it was in and when it entered it (epoch seconds).
+// A task's phases: each phase it was in and when it entered it (epoch ms).
 export const Phases = z.array(z.tuple([z.enum(PHASES), z.number()]));
 
 // Who a ledger item went to, as an older companion wrote it.

@@ -196,7 +196,7 @@ export function PropSheet({
   onHandOff?: () => unknown;
   onMove?: (to: DocketBoardSummary) => unknown;
 }) {
-  const today = ymd(new Date(useNow(60_000) * 1000));
+  const today = ymd(new Date(useNow(60_000)));
   const [first] = cards;
   const all = <V,>(of: (c: DocketCard) => V) =>
     first && cards.every((c) => of(c) === of(first)) ? of(first) : undefined;

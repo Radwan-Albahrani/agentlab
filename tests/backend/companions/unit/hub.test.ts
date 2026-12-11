@@ -45,6 +45,7 @@ import {
 } from '#backend/src/features/companions/utils/screens.ts';
 import { checked, type Companion } from '#backend/src/features/companions/utils/view.ts';
 import { channelsOf, COMPANION, iso, NOW, OMAR, PYTHON } from '#tests/backend/support/hub/fixtures.ts';
+import { HOUR_MS } from '@agentlab/platform/utils/time';
 import {
   editCluster,
   get,
@@ -303,7 +304,7 @@ describe('chat apps', () => {
       t.up.channelStatuses[admin] = live && state ? [{ ...live, state, detail: '', reason: null, ...more }] : [];
       await t.hub.settings.refreshStates();
     };
-    const fresh = { at: Date.now() / 1000, connected: true };
+    const fresh = { at: Date.now(), connected: true };
     const running = { state: 'running' };
     const missing = t.hub.secrets.missingRequired.bind(t.hub.secrets);
     t.hub.secrets.missingRequired = () => [];
@@ -317,10 +318,10 @@ describe('chat apps', () => {
     for (const state of ['offline', 'failed', 'removing', 'removed'] as const) {
       await asks(state, { sinceMs: until - DOWN_AFTER_MS, graceUntilMs: until });
       expect(states(fresh, running)).toEqual([['connecting', '']]);
-      expect(sinceOf()).toBe((until - DOWN_AFTER_MS) / 1000);
+      expect(sinceOf()).toBe(until - DOWN_AFTER_MS);
       await asks(state, { sinceMs: until - 2 * DOWN_AFTER_MS, graceUntilMs: until - DOWN_AFTER_MS });
       expect(states(fresh, running)).toEqual([['down', '']]);
-      expect(sinceOf()).toBe((until - DOWN_AFTER_MS) / 1000);
+      expect(sinceOf()).toBe(until - DOWN_AFTER_MS);
     }
     await asks('connecting');
     expect(states(fresh, running)).toEqual([['connecting', '']]);
@@ -331,7 +332,7 @@ describe('chat apps', () => {
     expect(states(fresh, running)).toEqual([['connecting', '']]);
     // a stopped companion's last word is stale: down, with the runner's reason
     await asks('live');
-    expect(states({ at: Date.now() / 1000 - 3600 }, { state: 'failed', error: 'boom' })).toEqual([['down', 'boom']]);
+    expect(states({ at: Date.now() - HOUR_MS }, { state: 'failed', error: 'boom' })).toEqual([['down', 'boom']]);
     t.hub.secrets.missingRequired = missing;
     expect(states(fresh, running, 'helper')).toEqual([['needs_setup', 'missing telegram-bot-token.txt']]);
   });
@@ -367,14 +368,14 @@ describe('chat apps', () => {
       .channels.find((c) => c.app === 'telegram' && c.attach.some((a) => a.companion === 'scout'));
     const [live] = t.up.channelStatuses[admin] ?? [];
     if (!live || !channel) throw new Error('no channel to pause');
-    const pausedAt = Date.now() - 3_600_000;
+    const pausedAt = Date.now() - HOUR_MS;
     t.up.channelStatuses[admin] = [
       live,
       { ...live, id: channel.id, app: 'telegram', state: 'paused', sinceMs: pausedAt, attached: ['scout'] },
     ];
     await t.hub.settings.refreshStates();
     const stamped = (page('scout')['apps'] as Json[])[1];
-    expect([stamped?.['state'], stamped?.['since']]).toEqual(['paused', pausedAt / 1000]);
+    expect([stamped?.['state'], stamped?.['since']]).toEqual(['paused', pausedAt]);
     t.up.channelStatuses[admin] = [live];
     await t.hub.settings.refreshStates();
     expect(await refusal(act('scout', 'home', { app: 'telegram' }))).toContain('paused');

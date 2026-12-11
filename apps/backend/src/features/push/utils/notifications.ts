@@ -115,7 +115,7 @@ export async function notification(h: ViewServices, ctx: Ctx, act: string, b: Js
         // linked all the same: the page then says what to fix, and a test push checks it
         push.update(who, {
           device_key: key,
-          reregister: { at: Math.trunc(Date.now() / 1000), reason: 'device token invalid' },
+          reregister: { at: Date.now(), reason: 'device token invalid' },
         });
         return 'iPhone linked, but Bark on it has no push token. Open Bark, allow notifications, then add this server again.';
       }

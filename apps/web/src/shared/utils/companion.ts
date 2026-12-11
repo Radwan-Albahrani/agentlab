@@ -171,7 +171,7 @@ export const TASK_OUTCOMES: { value: TaskOutcome; label: string }[] = [
 ];
 
 /** Until now while still going (an earlier turn's end doesn't count); '' for old tasks without an end time. */
-export function taskAge(t: Task, now = Date.now() / 1000): string {
+export function taskAge(t: Task, now = Date.now()): string {
   const going = t.status === 'working' || t.status === 'waiting' || t.status === 'paused';
   if (!t.startedAt || (!t.endedAt && !going)) return '';
   return duration((going ? now : (t.endedAt ?? now)) - t.startedAt);
@@ -280,16 +280,16 @@ export const TASK_PILL: Record<string, Pill> = {
 };
 
 /** "resumes 1:50 AM" (with the day when it's further off) for work paused by a usage limit. */
-export function resumesLabel(at: number | null | undefined, now = Date.now() / 1000): string {
+export function resumesLabel(at: number | null | undefined, now = Date.now()): string {
   if (!at) return 'resumes when the limit resets';
-  return `resumes ${Math.abs(at - now) > 86_400 ? clock(at) : timeOfDay(at)}`;
+  return `resumes ${Math.abs(at - now) > 86_400_000 ? clock(at) : timeOfDay(at)}`;
 }
 
 /** A task or review paused because the agent's model sign-in expired: short, so a phone's row still shows it. */
 export const SIGNIN_LABEL = 'sign in again';
 
 /** When a paused task goes on: once you sign in again, or when the usage limit resets. */
-export function pausedLabel(t: Pick<Task, 'waiting' | 'resumesAt'>, now = Date.now() / 1000): string {
+export function pausedLabel(t: Pick<Task, 'waiting' | 'resumesAt'>, now = Date.now()): string {
   return t.waiting === 'signin' ? SIGNIN_LABEL : resumesLabel(t.resumesAt, now);
 }
 

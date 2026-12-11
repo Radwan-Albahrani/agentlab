@@ -2,6 +2,7 @@
 //
 // Slack-only (chat.actsAsOwner): its callers in shared code reach it only on Slack; it reads the Slack transport
 // through slack-ref.ts, so it imports, unused, on other apps.
+import { DAY_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { chat, slack } from '@/features/channels/index.ts';
 import { COMP, config, dryRun, log, mode, ownerIn } from '@/core/companion-config.ts';
 import * as errands from './errands.ts';
@@ -277,7 +278,7 @@ export function awaitInvite(ev: Json): void {
     thread_ts: str(ev['thread_ts']) || null,
     ts,
     text: str(ev['text']),
-    at: Date.now() / 1000,
+    at: Date.now(),
   };
   save();
   log.info('tagged in', str(ev['channel']), 'but not a member: waiting for the invite');
@@ -286,11 +287,11 @@ export function awaitInvite(ev: Json): void {
 // The tags waiting for an invite: started once the bot is in their channel, dropped after a day. Checked every 15 s.
 export async function inviteTick(): Promise<void> {
   const waiting = state.awaiting_invite ?? {};
-  const now = Date.now() / 1000;
+  const now = Date.now();
   if (!Object.keys(waiting).length || now < (state._invite_check ?? 0)) return;
-  state._invite_check = now + 15;
+  state._invite_check = now + 15 * SECOND_MS;
   for (const [ts, w] of Object.entries(waiting)) {
-    if (now - w.at > 86400) {
+    if (now - w.at > DAY_MS) {
       delete waiting[ts];
     } else if (await chat.botIn(w.ch)) {
       delete waiting[ts];
@@ -322,17 +323,17 @@ export async function notice(ev: Json): Promise<void> {
   const p = all[conv];
   p.texts.push(s.readable(text));
   if (Array.isArray(ev['files'])) p.files.push(...(ev['files'] as Json[]));
-  p.last = Date.now() / 1000;
+  p.last = Date.now();
   save();
   log.info('request seen from', user, 'in', ch);
 }
 
-// The requests whose conversation went quiet for REQ_SETTLE: each triaged.
+// The requests whose conversation went quiet for REQ_SETTLE_MS: each triaged.
 export function pendingTick(): void {
-  const now = Date.now() / 1000;
+  const now = Date.now();
   const all = pending();
   for (const [conv, p] of Object.entries(all)) {
-    if (now - (p.last ?? 0) >= config.REQ_SETTLE) {
+    if (now - (p.last ?? 0) >= config.REQ_SETTLE_MS) {
       delete all[conv];
       save();
       later('triage', () => triage(p));

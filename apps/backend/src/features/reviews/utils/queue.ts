@@ -19,7 +19,7 @@ export type JobLook = 'waiting' | 'active' | 'retrying' | 'failed' | 'completed'
 export interface JobState {
   state: JobLook;
   ahead: number; // reviews waiting before it
-  nextTryAt: number | null; // epoch seconds, while retrying
+  nextTryAt: number | null; // epoch ms, while retrying
   reason: string; // its last failure
 }
 
@@ -49,8 +49,7 @@ export async function jobState(e: ReviewEntry): Promise<JobState> {
   const state = stateOf(bull, job.attemptsMade);
   if (state === 'delayed' || state === 'retrying') {
     const at = await nextTry(q, id);
-    const nextTryAt = at === null ? null : at / 1000;
-    return { state: state === 'retrying' ? 'retrying' : 'waiting', ahead: 0, nextTryAt, reason };
+    return { state: state === 'retrying' ? 'retrying' : 'waiting', ahead: 0, nextTryAt: at, reason };
   }
   if (state === 'active' || state === 'failed' || state === 'completed')
     return { state, ahead: 0, nextTryAt: null, reason };

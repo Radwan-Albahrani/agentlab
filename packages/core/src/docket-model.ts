@@ -130,10 +130,10 @@ export function canHalt(from: Halt | null, to: Halt): boolean {
   return from === null || from === to || (HALTS[from] as readonly string[]).includes(to);
 }
 
-// The stages a run works in a T3 chat; one whose chat shows no activity for STALL_S is stuck there until its owner
+// The stages a run works in a T3 chat; one whose chat shows no activity for STALL_MS is stuck there until its owner
 // nudges or stops it.
 export const CHAT_STAGES: readonly Stage[] = ['planning', 'working', 'reviewing', 'fixing'];
-export const STALL_S = 2 * 3600;
+export const STALL_MS = 2 * 3_600_000;
 
 // A run in one of these is still going (a stopping, stopped, failed or merged one is over).
 export const RUNNING: readonly Stage[] = [
@@ -199,7 +199,7 @@ export const RESUMABLE_OF: Record<ResumeTo, Resumable> = { '': '', plan: 'plan',
 export const STOP_CAUSES = ['', 'person', 'docket', 'limit', 'failed', 'agentlab'] as const;
 export type StopCause = (typeof STOP_CAUSES)[number];
 
-// Why a run in a chat stage is stuck there, waiting on its owner: quiet, its chat showed no activity for STALL_S;
+// Why a run in a chat stage is stuck there, waiting on its owner: quiet, its chat showed no activity for STALL_MS;
 // owner, they stopped the chat in T3 (final until they act); refused, T3 would not take what the run owes the chat;
 // restart, T3 cut its turns more often than CONTINUES; gone, the chat was archived or deleted in T3.
 export const HOLDS = ['quiet', 'owner', 'refused', 'restart', 'gone'] as const;
@@ -220,7 +220,7 @@ export const ROLE_OF_STAGE: Partial<Record<Stage, StatusRole>> = {
 };
 
 // What a run asks its agent's owner before it goes on; question: a blocked run's question, answered in words;
-// stalled: its chat showed no activity for STALL_S (yes: Nudge, a short "continue" into the chat; no: Stop the run).
+// stalled: its chat showed no activity for STALL_MS (yes: Nudge, a short "continue" into the chat; no: Stop the run).
 // Why an issue changed status: a person, an agent, the Linear sync, its run, or the board (its status was removed).
 export const MOVE_CAUSES = ['person', 'agent', 'linear', 'run', 'board'] as const;
 export type MoveCause = (typeof MOVE_CAUSES)[number];

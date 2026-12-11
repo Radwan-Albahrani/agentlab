@@ -43,7 +43,7 @@ function transport(fake: FakeTelegram, st: FakeStore): TelegramTransport {
     store: st,
     token: '123:SECRET-TOKEN',
     files: join(tmp, 'files'),
-    groupWait: 0,
+    groupWaitMs: 0,
     sleep: async () => {},
   });
   t.fetchBytes = fake.fetchBytes;
@@ -217,7 +217,7 @@ test('download skips files over 20 MB', async () => {
 });
 
 test('album photos become one message', async () => {
-  tg.groupWait = 60;
+  tg.groupWaitMs = 60_000;
   await feed(
     message(null, {
       mid: 60,
@@ -682,11 +682,11 @@ test('a poll persists the offset and dispatches', async () => {
   api.updates = [message('a', { mid: 500 }), message('b', { mid: 501 })];
   Object.assign(api.updates[0] as Json, { update_id: 41 });
   Object.assign(api.updates[1] as Json, { update_id: 42 });
-  await tg.pollOnce(1);
+  await tg.pollOnce(1000);
   await settled();
   expect(inbox.map((m) => m.text).sort()).toEqual(['a', 'b']);
   const poll = api.of('getUpdates')[0] as Json;
-  expect(poll['timeout']).toBe(1);
+  expect(poll['timeout']).toBe(1); // the Bot API's seconds
   expect(poll['allowed_updates']).toEqual(expect.arrayContaining(['message', 'callback_query', 'my_chat_member']));
   expect(tg.offset).toBe(43);
   expect((store.rows['tg:meta'] as Json)['offset']).toBe(43);
@@ -696,10 +696,10 @@ test('a poll persists the offset and dispatches', async () => {
   tg.loaded = false;
   tg.load();
   expect(tg.offset).toBe(43);
-  await tg.pollOnce(1);
+  await tg.pollOnce(1000);
   expect(api.of('getUpdates')[1]?.['offset']).toBe(43);
   api.updates = [message('a', { mid: 500 })];
-  await tg.pollOnce(1);
+  await tg.pollOnce(1000);
   await settled();
   expect(inbox.length).toBe(2);
 });
@@ -720,12 +720,12 @@ test('serve backs off on errors and stops', async () => {
     if (out) throw out;
     await tg.close();
   };
-  tg.stopWait = (s: number) => {
-    waits.push(s);
+  tg.stopWait = (ms: number) => {
+    waits.push(ms);
     return Promise.resolve();
   };
   await tg.serve();
-  expect(waits).toEqual([2, 10]);
+  expect(waits).toEqual([2000, 10_000]);
   expect(tg.connectionError()).toContain('Conflict');
 });
 
@@ -738,8 +738,8 @@ function http(replies: Reply[], sleeps: number[] = []): { t: TelegramTransport; 
   const t = new TelegramTransport(channelContext('telegram'), {
     token: '123:SECRET',
     store: new FakeStore(),
-    sleep: (s) => {
-      sleeps.push(s);
+    sleep: (ms) => {
+      sleeps.push(ms);
       return Promise.resolve();
     },
     fetch: async (url, init) => {
@@ -770,14 +770,14 @@ test('call backs off on 429, then succeeds', async () => {
     sleeps,
   );
   expect(await t.call('sendMessage', { chat_id: 1, text: 'x' })).toBe(true);
-  expect(sleeps).toEqual([3.5]);
+  expect(sleeps).toEqual([3500]);
 });
 
 test('call gives up on long flood waits and hides the token', async () => {
   const { t } = http([[429, { ok: false, error_code: 429, description: 'flood', parameters: { retry_after: 900 } }]]);
   const e = await t.call('sendMessage', { chat_id: 1, text: 'x' }).catch((err: unknown) => err);
   expect(e).toBeInstanceOf(TelegramError);
-  expect([(e as TelegramError).code, (e as TelegramError).retryAfter]).toEqual([429, 900]);
+  expect([(e as TelegramError).code, (e as TelegramError).retryAfterMs]).toEqual([429, 900_000]);
   const { t: t2 } = http([new Error('failed for https://api.telegram.org/bot123:SECRET/getMe')]);
   const e2 = await t2.call('getMe').catch((err: unknown) => err);
   expect(String((e2 as Error).message)).not.toContain('SECRET');
@@ -926,7 +926,7 @@ test('button acks never sleep on flood control', async () => {
   tg.onAction('go', (a) => {
     seen.push(a);
   });
-  api.fail['answerCallbackQuery'] = [apiError(429, 'Too Many Requests: retry after 40', 40)];
+  api.fail['answerCallbackQuery'] = [apiError(429, 'Too Many Requests: retry after 40', 40_000)];
   await feed(callback('go|1'));
   expect(api.waits['answerCallbackQuery']).toEqual([false]);
   expect(seen.length).toBe(1); // the press is still handled
@@ -1246,8 +1246,8 @@ test('sentAt is when it was sent, not the message id', async () => {
   const msgs = await tg.threadMessages(OWNER, '11', '11');
   const m = msgs[0];
   if (!m) throw new Error('no message');
-  expect(tg.sentAt(m)).toBeGreaterThan(1_600_000_000);
-  expect(tg.sentAt(m)).toBeLessThan(1_800_000_000);
+  expect(tg.sentAt(m)).toBeGreaterThan(1_600_000_000_000);
+  expect(tg.sentAt(m)).toBeLessThan(1_800_000_000_000);
   const [lines] = await tg.transcript([m]);
   expect(lines[0]).toStartWith('[');
   expect(lines[0]).not.toContain('1970');
@@ -1291,8 +1291,8 @@ test('findUpload by an epoch time', async () => {
   const p = file('a.png', '1');
   setSystemTime(new Date(2_000_000_000_000));
   const ts = await tg.upload(OWNER, null, [p]);
-  expect(await tg.findUpload(OWNER, 1_999_999_990)).toBe(ts);
-  expect(await tg.findUpload(OWNER, 2_000_000_001)).toBeNull();
+  expect(await tg.findUpload(OWNER, 1_999_999_990_000)).toBe(ts);
+  expect(await tg.findUpload(OWNER, 2_000_000_001_000)).toBeNull();
 });
 
 test('post ignores noteBelow and shows link previews only when asked', async () => {
@@ -1375,7 +1375,7 @@ test('sentAt is per chat and never now', async () => {
   const [a] = await tg.threadMessages('1111', '5', '5');
   const [b] = await tg.threadMessages('2222', '5', '5');
   if (!a || !b) throw new Error('missing');
-  expect([tg.sentAt(a), tg.sentAt(b)]).toEqual([1_650_000_000, 1_660_000_000]);
+  expect([tg.sentAt(a), tg.sentAt(b)]).toEqual([1_650_000_000_000, 1_660_000_000_000]);
   expect(tg.sentAt({ ...a, at: 0, ts: '999' })).toBe(0); // unknown: not now
 });
 

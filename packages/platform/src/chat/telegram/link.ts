@@ -6,9 +6,10 @@ import { pause } from '../../io/time.ts';
 import type { Logger } from '../../log/index.ts';
 import { asRecord as rec, asString as str } from '../../utils/json.ts';
 import { errorText } from '../../utils/text.ts';
+import { MINUTE_MS, SECOND_MS } from '../../utils/time.ts';
 
 export const API = 'https://api.telegram.org';
-export const POLL_SECONDS = 50;
+export const POLL_MS = 50 * SECOND_MS; // a getUpdates long poll
 
 type Json = Record<string, unknown>;
 
@@ -16,21 +17,21 @@ export class TelegramError extends Error {
   readonly method: string;
   readonly code: number;
   readonly description: string;
-  readonly retryAfter: number;
+  readonly retryAfterMs: number;
 
-  constructor(method: string, code: number, description: string, retryAfter = 0) {
+  constructor(method: string, code: number, description: string, retryAfterMs = 0) {
     super(`${method}: ${description}`);
     this.name = 'TelegramError';
     this.method = method;
     this.code = code;
     this.description = description;
-    this.retryAfter = retryAfter;
+    this.retryAfterMs = retryAfterMs;
   }
 }
 
 export interface CallOptions {
   files?: Record<string, readonly [name: string, data: Uint8Array]>; // sent as multipart/form-data
-  timeout?: number; // seconds
+  timeoutMs?: number;
   wait?: boolean; // false: raise on flood control instead of sleeping (calls made while ingesting updates)
 }
 export type Fetcher = (url: string, init?: RequestInit) => Promise<Response>;
@@ -40,7 +41,7 @@ export interface TelegramLinkOptions {
   log: Logger;
   api?: string;
   fetch?: Fetcher;
-  sleep?: (seconds: number) => Promise<void>;
+  sleep?: (ms: number) => Promise<void>;
 }
 
 function multipart(params: Json, files: NonNullable<CallOptions['files']>): [Uint8Array, string] {
@@ -71,7 +72,7 @@ export class TelegramLink {
   private readonly log: Logger;
   private readonly api: string;
   private readonly http: Fetcher;
-  private readonly sleep: (seconds: number) => Promise<void>;
+  private readonly sleep: (ms: number) => Promise<void>;
   private abort = new AbortController();
 
   constructor(opts: TelegramLinkOptions) {
@@ -79,7 +80,7 @@ export class TelegramLink {
     this.log = opts.log;
     this.api = opts.api ?? API;
     this.http = opts.fetch ?? fetched;
-    this.sleep = opts.sleep ?? ((s) => pause(s * 1000));
+    this.sleep = opts.sleep ?? pause;
   }
 
   // Text for a log line or an error, never holding the bot token.
@@ -115,7 +116,7 @@ export class TelegramLink {
           method: 'POST',
           body: data,
           headers: { 'Content-Type': ctype },
-          signal: AbortSignal.any([AbortSignal.timeout((opts.timeout ?? 30) * 1000), this.abort.signal]),
+          signal: AbortSignal.any([AbortSignal.timeout(opts.timeoutMs ?? 30 * SECOND_MS), this.abort.signal]),
         });
         if (res.ok) body = rec(await res.json());
         else {
@@ -130,10 +131,10 @@ export class TelegramLink {
         throw new TelegramError(method, 0, this.scrub(error));
       }
       if (body['ok']) return body['result'];
-      const retry = Number(rec(body['parameters'])['retry_after'] ?? 0) || 0;
-      if (body['error_code'] === 429 && wait && attempt < 3 && retry <= 60) {
-        this.log.warn(`telegram ${method}: flood control, waiting ${retry} s`);
-        await this.sleep(retry + 0.5);
+      const retry = (Number(rec(body['parameters'])['retry_after'] ?? 0) || 0) * SECOND_MS; // Telegram says seconds
+      if (body['error_code'] === 429 && wait && attempt < 3 && retry <= MINUTE_MS) {
+        this.log.warn(`telegram ${method}: flood control, waiting ${retry / SECOND_MS} s`);
+        await this.sleep(retry + SECOND_MS / 2);
         continue;
       }
       throw new TelegramError(

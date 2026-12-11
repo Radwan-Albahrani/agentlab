@@ -34,7 +34,6 @@ import {
   RESUME_LABEL,
   roleAtLeast,
   runNote,
-  sec,
   STEPS,
   stepOf,
   type BulkValues,
@@ -44,6 +43,7 @@ import { isUploading, toggleTask } from '@/features/docket/utils/editing';
 import { useFeedback } from '@/shared/hooks/feedback';
 import { foldRuns } from '@/shared/utils/fold';
 import { ago, dayMonth, plural } from '@/shared/utils/format';
+import { SECOND_MS } from '@/shared/utils/time-units';
 import { couldNot } from '@/shared/utils/jobs';
 import {
   useWide,
@@ -708,12 +708,12 @@ export function Decision({ card, d, act }: { card: DocketCard; d: DocketBoard; a
         )}
       </Group>
     );
-  if (a.kind === 'merge' && sec(a.mergeAt) > now)
+  if (a.kind === 'merge' && a.mergeAt > now)
     return (
       <Group header="Needs you">
         <Row
           icon={<GlyphTile icon="branch" tone="warn" />}
-          title={`Merging in ${Math.max(1, Math.ceil(sec(a.mergeAt) - now))} s`}
+          title={`Merging in ${Math.max(1, Math.ceil((a.mergeAt - now) / SECOND_MS))} s`}
           trailing={
             <Button variant="gray" size="sm" onClick={() => void act('undo', { issue: card.id })}>
               Undo
@@ -745,7 +745,7 @@ export function Decision({ card, d, act }: { card: DocketCard; d: DocketBoard; a
     <DecisionCard
       mark={<AgentMark name={agent || 'agent'} />}
       who={`${agent || 'Its agent'} · ${card.identifier}`}
-      when={ago(a.at / 1000, now)}
+      when={ago(a.at, now)}
       title={words.title}
       out={a.text}
       asks={a.kind === 'question'}
@@ -799,7 +799,7 @@ function Jobs({
     <Group header="Calls that did not go through">
       {list.map((j) => {
         const failed = j.state === 'failed';
-        const next = j.nextTryAt ? Math.max(0, Math.round(sec(j.nextTryAt) - now)) : null;
+        const next = j.nextTryAt ? Math.max(0, Math.round((j.nextTryAt - now) / SECOND_MS)) : null;
         return (
           <Row
             key={`${j.queue}/${j.id}`}
@@ -1330,7 +1330,7 @@ function Activity({
                 }}
               />
             ) : e.kind === 'log' ? (
-              <ThreadRow key={e.key} gutter={<ThreadMark icon={e.icon} />} time={ago(sec(e.at), now)} label={e.text}>
+              <ThreadRow key={e.key} gutter={<ThreadMark icon={e.icon} />} time={ago(e.at, now)} label={e.text}>
                 <ThreadDim>{e.text}</ThreadDim>
               </ThreadRow>
             ) : (
@@ -1484,7 +1484,7 @@ function CommentThread({
             {entry.replies.length > 0 && <ThreadDim>{plural(entry.replies.length, 'reply', 'replies')}</ThreadDim>}
           </>
         }
-        time={ago(sec(root.created), now)}
+        time={ago(root.created, now)}
         label={`Resolved thread by ${name}`}
       >
         <ThreadDim>{said}</ThreadDim>
@@ -1680,7 +1680,7 @@ function OneComment({
           {card.linear.key && !c.linear && a.kind !== 'linear' && <ThreadDim>Only in Docket</ThreadDim>}
         </>
       }
-      time={ago(sec(c.created), now)}
+      time={ago(c.created, now)}
       label={`Comment by ${name}`}
     >
       {c.deleted ? (

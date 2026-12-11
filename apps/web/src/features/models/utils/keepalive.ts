@@ -1,5 +1,6 @@
 import type { KeepaliveProvider } from '@agentlab/core/keepalive';
 import { ago, capitalize, span } from '@/shared/utils/format';
+import { SECOND_MS } from '@/shared/utils/time-units';
 
 // How the hub names a provider by T3's driver; one it doesn't know shows the driver's own name, capitalized.
 const PROVIDERS: Record<string, { name: string; brand: string }> = {
@@ -17,7 +18,7 @@ const together = (text: string) => text.replaceAll(' ', ' ');
 /** "Last ping 3 min ago", "Last ping failed 2 h ago: …", "Not pinged yet". */
 export function lastPing(p: KeepaliveProvider, now = Date.now()): string {
   if (!p.last) return 'Not pinged yet';
-  const when = ago(p.last.at / 1000, now / 1000);
+  const when = ago(p.last.at, now);
   if (p.last.ok) return together(`Last ping ${when}`);
   return `Last ping failed ${when}${p.last.reason ? `: ${p.last.reason.split('\n')[0]}` : ''}`;
 }
@@ -25,6 +26,6 @@ export function lastPing(p: KeepaliveProvider, now = Date.now()): string {
 /** "Next ping in 4 h 52 min", "Next ping now"; '' when none is scheduled. */
 export function nextPing(p: KeepaliveProvider, now = Date.now()): string {
   if (p.next === null) return '';
-  const left = (p.next - now) / 1000;
-  return together(left < 45 ? 'Next ping now' : `Next ping in ${span(left)}`);
+  const left = p.next - now;
+  return together(left < 45 * SECOND_MS ? 'Next ping now' : `Next ping in ${span(left)}`);
 }

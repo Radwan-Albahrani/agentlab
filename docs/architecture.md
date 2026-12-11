@@ -791,6 +791,12 @@ tests/
   the code it tests. `arch-check` counts a `../` import as a `relative-import` violation.
 - **One owner per fact.** No state is stored twice and no rule or helper written twice: a second copy is deleted in
   favour of its owner. Schemas use real columns, foreign keys, an index for every hot query and times in ms.
+- **Time is integer epoch ms everywhere.** `now()` (`core/utils/clock.ts`) is `Date.now()`; an instant or a duration in code,
+  a column (`*_ms`), a JSON document and an API field is ms, a constant says so (`*_MS`, from `SECOND_MS`, `MINUTE_MS`,
+  `HOUR_MS`, `DAY_MS`), and the web formats ms. A unit another system fixes stays and is converted once at the edge: JWT
+  claims, a chat app's message timestamps, GitHub's and T3's own times, a config file's documented unit (read as given), and
+  the wires to agents the owner updates on their own (named in `packages/core/src/wire-time.ts`). A step that moves old
+  seconds to ms is one-time, recorded, and keeps a copy first.
 - **Enforcement.** Two things only: `scripts/lint/agentlab-plugin.ts` (an oxlint plugin: `zones`, `file-roles`,
   `no-loose-helpers`, `no-raw-style`; the rules one file shows) and `scripts/boundaries.ts` (what needs several files:
   what a package lists, cycles, which code lives in one place only, where tests live). Every rule is on for all of

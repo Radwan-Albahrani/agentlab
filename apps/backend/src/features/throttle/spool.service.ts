@@ -56,9 +56,9 @@ export class ThrottleSpoolService extends Context.Service<ThrottleSpoolService, 
               return [];
             }
           },
-          mtime: (name) => {
+          mtimeMs: (name) => {
             try {
-              return statSync(at(name)).mtimeMs / 1000;
+              return statSync(at(name)).mtimeMs;
             } catch {
               return 0;
             }

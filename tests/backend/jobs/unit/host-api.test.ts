@@ -62,7 +62,7 @@ describe('the hub asks the host', () => {
     const { fake, server } = await serverOf();
     expect((await call(server, 'GET', '/api/host/health')).body).toEqual({ ok: true, checkedAt: null });
     fake.host.store.dump('usage.json', {
-      at: 123,
+      at: 123, // usage.json keeps epoch seconds
       disks: {},
       people: {},
       units: {},
@@ -70,7 +70,7 @@ describe('the hub asks the host', () => {
       converts: {},
       images: [],
     });
-    expect((await call(server, 'GET', '/api/host/health')).body).toEqual({ ok: true, checkedAt: 123 });
+    expect((await call(server, 'GET', '/api/host/health')).body).toEqual({ ok: true, checkedAt: 123_000 });
   });
 
   test('restart: only a container of a known stack, never Coolify’s own nor a stranger’s', async () => {

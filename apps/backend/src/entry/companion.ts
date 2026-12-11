@@ -1,6 +1,6 @@
 // Start-up: the migration from the Python companion (first start only), the chat apps' transports with every handler,
 // the queue's workers and schedules, the hub's API, then the sensing pass: each time a followed chat changes (the agent
-// says so; at least every IDLE seconds) each followed task's outbox and turn, reviews, polls, drafts and requests are
+// says so; at least every IDLE_MS) each followed task's outbox and turn, reviews, polls, drafts and requests are
 // looked at; what they decide to do runs as jobs. What changed is written when the work that changed it ends (flush.ts).
 import { Effect, Layer } from 'effect';
 import { mkdir } from '@agentlab/platform/files/fs';
@@ -62,7 +62,7 @@ const program = Effect.gen(function* companionProgram() {
   void guarded('case conversations', () => mirror.backfill());
   writeWith(() => Effect.runPromise(pass.write));
   // not through guarded: a write that ended with a write would never stop
-  const beat = every(config.BEAT * 1000, () => {
+  const beat = every(config.BEAT_MS, () => {
     void Effect.runPromise(pass.write).catch((error: unknown) => {
       log.warn('heartbeat failed:', error);
     });

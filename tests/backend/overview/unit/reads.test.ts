@@ -13,6 +13,7 @@ import { agent, agents } from '#backend/src/features/agents/index.ts';
 import { schema } from '#backend/src/features/tasks/index.ts';
 import { nav, overview } from '#backend/src/features/overview/index.ts';
 import type { Companion } from '#backend/src/features/companions/utils/view.ts';
+import { MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { COMPANION, iso, NOW, OTHER } from '#tests/backend/support/hub/fixtures.ts';
 import {
   editCluster,
@@ -49,7 +50,7 @@ function card(id: string, at: number, over: Partial<Card> = {}): Card {
     party: 'colleague',
     phase: 'answered',
     createdMs: Date.parse(iso(at)),
-    updatedMs: at * 1000,
+    updatedMs: at * SECOND_MS,
     ...over,
   };
 }
@@ -112,8 +113,8 @@ describe('what the hub derives', () => {
           seq: 1,
           kind: 'approval',
           state: 'awaiting_owner',
-          atMs: NOW * 1000,
-          updatedMs: NOW * 1000,
+          atMs: NOW * SECOND_MS,
+          updatedMs: NOW * SECOND_MS,
         },
       ],
     });
@@ -166,7 +167,7 @@ describe('what the hub derives', () => {
     const lines = Array.from({ length: LINES_SHOWN + 5 }, (_, i) => ({
       id: `long|${i}`,
       task: 'long',
-      at: NOW - 1000 + i,
+      at: (NOW - 1000 + i) * SECOND_MS,
       ts: String(i),
     }));
     companionDb('threads', { tasks: [card('long', NOW)], lines });
@@ -181,7 +182,7 @@ describe('what the hub derives', () => {
     expect(await act(COMPANION, 'review', { pr: 'example/app#13' })).toContain('#13');
     expect(await refusal(act(COMPANION, 'poll', { poll: 'p9', close: true }))).toContain('not open');
     expect(await refusal(act(COMPANION, 'poll', { poll: 'p1' }))).toContain('Nothing to change');
-    expect(await refusal(act(COMPANION, 'poll', { poll: 'p1', closes: Date.now() / 1000 - 60 }))).toContain(
+    expect(await refusal(act(COMPANION, 'poll', { poll: 'p1', closes: Date.now() - MINUTE_MS }))).toContain(
       'in the future',
     );
     await act(COMPANION, 'poll', { poll: 'p1', multiple: 1, close: true });

@@ -32,7 +32,7 @@ test('the agent runs the command and ends as it ended, with no broker to ask', a
     cwd: data,
     cgroup: join(data, 'no-cgroup'), // unknown: as good as unlimited
     proc: '/proc',
-    now: () => Date.now() / 1000,
+    now: () => Date.now(),
     sleep: (ms: number) => Effect.sleep(Math.min(ms, 20)),
   };
   const run = (argv: string[]) =>

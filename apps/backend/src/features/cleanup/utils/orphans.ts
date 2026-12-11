@@ -2,6 +2,7 @@
 // look is the agent-worker's `janitor` job; what it saw stays in the worker between looks (orphans.service.ts reads
 // /proc; this is what a look decides).
 import { logger } from '@agentlab/platform/log';
+import { MINUTE_MS } from '@agentlab/platform/utils/time';
 import { parseStat } from '@/core/utils/proc-stat.ts';
 
 const log = logger('janitor');
@@ -38,24 +39,26 @@ interface Seen {
 
 export class Janitor {
   private readonly seen = new Map<number, Seen>();
-  private readonly idleS: number;
+  private readonly idleMs: number;
   private readonly kill: (pid: number) => void;
 
-  constructor(idleS: number, kill: (pid: number) => void = (pid) => process.kill(pid, 'SIGTERM')) {
-    this.idleS = idleS;
+  constructor(idleMs: number, kill: (pid: number) => void = (pid) => process.kill(pid, 'SIGTERM')) {
+    this.idleMs = idleMs;
     this.kill = kill;
   }
 
   // One look -> the pids it stopped.
-  look(current: Map<number, Proc>, keep: Set<number>, now = Date.now() / 1000): number[] {
+  look(current: Map<number, Proc>, keep: Set<number>, now = Date.now()): number[] {
     const stopped: number[] = [];
     for (const [pid, { start, cpu, cmd }] of current) {
       if (keep.has(pid)) continue;
       const prev = this.seen.get(pid);
       if (!prev || prev.start !== start || prev.cpu !== cpu) {
         this.seen.set(pid, { start, cpu, idleSince: now });
-      } else if (now - prev.idleSince >= this.idleS) {
-        log.info(`stopping idle orphan ${pid} (no CPU for ${Math.floor(this.idleS / 60)} min): ${cmd.slice(0, 150)}`);
+      } else if (now - prev.idleSince >= this.idleMs) {
+        log.info(
+          `stopping idle orphan ${pid} (no CPU for ${Math.floor(this.idleMs / MINUTE_MS)} min): ${cmd.slice(0, 150)}`,
+        );
         try {
           this.kill(pid);
         } catch {
@@ -70,6 +73,7 @@ export class Janitor {
   }
 }
 
-export function idleSeconds(env: Record<string, string | undefined> = process.env): number {
-  return Number(env['JANITOR_IDLE_MINUTES'] || 10) * 60;
+// How long an orphan may use no CPU: JANITOR_IDLE_MINUTES (10 by default).
+export function idleMs(env: Record<string, string | undefined> = process.env): number {
+  return Number(env['JANITOR_IDLE_MINUTES'] || 10) * MINUTE_MS;
 }

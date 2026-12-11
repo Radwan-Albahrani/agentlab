@@ -52,12 +52,13 @@ test('the channels table is dropped with every other table kept, a copy of it is
 
   openCompanionDb(path).client.close();
   expect(read(path, "select name from sqlite_master where name = 'channels'")).toEqual([]);
-  expect(counts(path)).toEqual(before);
+  const after = { ...before, meta: Number(before['meta']) + 1 }; // the times step's row is the only one added
+  expect(counts(path)).toEqual(after);
   const kept = join(dir, '.pre-ts', '0006_drop_channels', 'companion.db');
   expect(existsSync(kept)).toBe(true);
   expect(read(kept, 'select app, state from channels')).toEqual([{ app: 'slack', state: 'live' }]);
 
   openCompanionDb(path).client.close();
-  expect(counts(path)).toEqual(before);
+  expect(counts(path)).toEqual(after);
   expect(read(path, 'select count(*) as n from __drizzle_migrations')).toEqual([{ n: COMPANION_MIGRATIONS.length }]);
 });

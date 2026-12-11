@@ -1,5 +1,5 @@
 // Which queued heavy jobs may start now; with nothing running, the next job always starts.
-import { ADMIT_GAP_S, AGENT_HEADROOM_MB, MEMORY_PRESSURE_MAX, POOL_HEADROOM_MB } from './settings.ts';
+import { ADMIT_GAP_MS, AGENT_HEADROOM_MB, MEMORY_PRESSURE_MAX, POOL_HEADROOM_MB } from './settings.ts';
 
 export interface ThrottleJob {
   agent: string;
@@ -7,8 +7,8 @@ export interface ThrottleJob {
   signature: string;
   tool: string;
   label: string;
-  created: number;
-  seen: number;
+  created: number; // epoch ms
+  seen: number; // epoch ms
   admitted: boolean;
   rssMb: number;
   estimateMb: number;
@@ -66,10 +66,10 @@ export function toAdmit(
   memoryPressure: number,
   ioPressure: number,
   ioPressureMax: number,
-  sinceLastStartS: number,
+  sinceLastStartMs: number,
 ): ThrottleJob[] {
   const running = jobs.filter((j) => j.admitted);
-  if (running.length && (ioPressure > ioPressureMax || sinceLastStartS < ADMIT_GAP_S)) return [];
+  if (running.length && (ioPressure > ioPressureMax || sinceLastStartMs < ADMIT_GAP_MS)) return [];
   const free = freeRoom(running, pool, agents);
   const measuring = new Set(running.filter((j) => !j.known).map((j) => j.signature));
   const heldAgents = new Set<string>();

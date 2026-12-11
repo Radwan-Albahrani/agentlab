@@ -1,7 +1,7 @@
 // What the companion did with a person lately, for the first prompt of their next task.
 import { say } from '@agentlab/platform/chat/when';
 import { noEmoji } from '@agentlab/platform/chat/text';
-import { epoch } from '@agentlab/platform/utils/time';
+import { DAY_MS, epochMs } from '@agentlab/platform/utils/time';
 import { now } from '@/core/utils/clock.ts';
 import { config, slackForGithub } from './host.ts';
 import { isReview } from './lines.ts';
@@ -11,10 +11,10 @@ import { reviewOf, state } from './state.ts';
 // What the companion did with this person in the last HISTORY_DAYS: their tasks, and reviews of pull requests they
 // wrote or asked for (one line each, oldest first, at most 6).
 export function historyWith(uid: string, at?: number): string[] {
-  const since = (at || now()) - config.HISTORY_DAYS * 86400;
+  const since = (at || now()) - config.HISTORY_DAYS * DAY_MS;
   const rows: [number, string][] = [];
   for (const t of Object.values(state.tasks)) {
-    const started = epoch(t.start);
+    const started = epochMs(t.start);
     if (started < since) continue;
     const r = reviewOf(t);
     const outcome = machine.running(t) ? 'in progress' : machine.outcome(t).replaceAll('_', ' ') || 'ended';

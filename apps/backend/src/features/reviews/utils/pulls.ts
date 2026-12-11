@@ -1,6 +1,7 @@
 // Pull requests via the App: the open list, a review's starting facts, and publishing the result.
 import { basename } from 'node:path';
 import type { Ci, GithubUser, OpenPull } from '@agentlab/platform/companion';
+import { DAY_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { GitHubError, type GitHub } from '@/features/github/index.ts';
 import { boxes } from './host.ts';
 import { permalink, type Inline } from './report.ts';
@@ -469,7 +470,7 @@ export async function uploadImages(
   );
 }
 
-// The epoch of the path's run-<epoch> folder; Infinity outside runs, so they are always kept.
+// The epoch seconds of the path's run-<epoch> folder (named by the QA agent); Infinity outside runs, so they are always kept.
 function runTime(path: string): number {
   for (const part of path.split('/')) if (/^run-\d+$/.test(part)) return Number(part.slice(4));
   return Number.POSITIVE_INFINITY;
@@ -488,7 +489,7 @@ export async function pruneEvidence(app: GitHub, evidence: string, now: number):
     undefined,
     on,
   );
-  const cutoff = now - KEEP_DAYS * 86400;
+  const cutoff = (now - KEEP_DAYS * DAY_MS) / SECOND_MS; // the run-<epoch seconds> folders' unit
   const blobs = listed.tree.filter((e) => e.type === 'blob');
   const kept = blobs.filter((e) => runTime(e.path) >= cutoff);
   if (kept.length === blobs.length) return 0;

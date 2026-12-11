@@ -125,7 +125,7 @@ export function beginTurn(task: Task, by: TurnBy, at: Place): void {
   check(task, by, at);
   const t = turn(task);
   if (t.state === 'running') throw new IllegalStateError(`turn ${t.n ?? 0} is still running`);
-  task.turn = { n: (t.n ?? 0) + 1, by, place: at, state: 'running', outcome: '', at: Date.now() / 1000, ended: 0 };
+  task.turn = { n: (t.n ?? 0) + 1, by, place: at, state: 'running', outcome: '', at: Date.now(), ended: 0 };
   delete task.pause_closed;
   delete task.stop_cause;
   settle(task);
@@ -148,7 +148,7 @@ export function endTurn(task: Task, outcome: Outcome): void {
   if (t?.state !== 'running') throw new IllegalStateError('no turn is running');
   t.state = 'ended';
   t.outcome = outcome;
-  t.ended = Date.now() / 1000;
+  t.ended = Date.now();
   settle(task);
 }
 
@@ -237,7 +237,7 @@ export function settle(task: Task): boolean {
   if (task.phase === p) return false;
   task.phase = p;
   task.phases ??= [];
-  task.phases.push([p, Date.now() / 1000]);
+  task.phases.push([p, Date.now()]);
   task.phases.splice(0, Math.max(0, task.phases.length - 30));
   shown(task);
   save();

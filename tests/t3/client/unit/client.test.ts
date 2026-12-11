@@ -9,7 +9,8 @@ import { FakeT3Db } from '#tests/support/t3/fake-db.ts';
 import { Effect } from 'effect';
 import type { Exec, ExecOptions } from '#packages/t3/src/cli.ts';
 import { client, type Config, type T3Client } from '#packages/t3/src/client.ts';
-import { RESTART_CUT_S } from '#packages/t3/src/ended.ts';
+import { RESTART_CUT_MS } from '#packages/t3/src/ended.ts';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { fakeT3Mcp, type FakeMcp } from '#tests/support/t3/testing.ts';
 import { resetTiers } from '#packages/t3/src/tiers.ts';
 import { DEFAULT_SETTINGS } from '@agentlab/core/models';
@@ -27,7 +28,8 @@ let answer: (argv: string[], opts: ExecOptions) => Exec;
 let stopSettles: boolean;
 let refuseStop: string;
 
-const now = () => Date.now() / 1000;
+const now = () => Date.now();
+const ago = (seconds: number) => Date.now() - seconds * SECOND_MS;
 const ok = (out: unknown): Exec => ({ code: 0, stdout: JSON.stringify(out), stderr: '' });
 
 function started(at: number): void {
@@ -188,12 +190,12 @@ describe('start', () => {
     db.startThread('t9', 'p', 'Keyed', stamp(now()));
     db.say('t9', 'user', 'Do it\n\n(docket:k1)', 'm1', stamp(now()));
     expect(
-      await run(t3.start({ project: 'p', title: 'Keyed', prompt: 'Do it', key: { key: 'k1', since: now() - 60 } })),
+      await run(t3.start({ project: 'p', title: 'Keyed', prompt: 'Do it', key: { key: 'k1', since: ago(60) } })),
     ).toBe('t9');
     expect(ran.filter((r) => r.argv[1] === 'thread')).toEqual([]);
     answer = () => ok({ threadId: 't10' });
     expect(
-      await run(t3.start({ project: 'p', title: 'Keyed', prompt: 'Do it', key: { key: 'k2', since: now() - 60 } })),
+      await run(t3.start({ project: 'p', title: 'Keyed', prompt: 'Do it', key: { key: 'k2', since: ago(60) } })),
     ).toBe('t10');
     expect(ran.at(-1)?.input).toBe('Do it\n\n(docket:k2)');
   });
@@ -272,10 +274,10 @@ describe('message and nudge', () => {
 
 describe('stop', () => {
   beforeEach(() => {
-    db.startThread('lead', 'p', 'Lead', stamp(now() - 60));
-    db.startThread('kid', 'p', 'Worker', stamp(now() - 60), 'lead');
-    db.addRun('r1', 'lead', 'running', stamp(now() - 30), null);
-    db.addRun('r2', 'kid', 'running', stamp(now() - 30), null);
+    db.startThread('lead', 'p', 'Lead', stamp(ago(60)));
+    db.startThread('kid', 'p', 'Worker', stamp(ago(60)), 'lead');
+    db.addRun('r1', 'lead', 'running', stamp(ago(30)), null);
+    db.addRun('r2', 'kid', 'running', stamp(ago(30)), null);
   });
 
   test('goes as T3 Stop on a token revoked after, and is done once T3 shows the chat and its workers settled', async () => {
@@ -307,30 +309,30 @@ describe('stop', () => {
 
 describe('turn', () => {
   test('an interrupt live across T3’s restart is the restart’s cut', async () => {
-    db.startThread('t1', 'p', 'Chat', stamp(now() - 600));
-    db.addRun('r1', 't1', 'interrupted', stamp(now() - 600), stamp(now() - 300));
-    started(now() - 290);
+    db.startThread('t1', 'p', 'Chat', stamp(ago(600)));
+    db.addRun('r1', 't1', 'interrupted', stamp(ago(600)), stamp(ago(300)));
+    started(ago(290));
     expect(await run(t3.turn('t1'))).toMatchObject({ state: 'restart_cut', run: 'r1' });
   });
 
   test('an interrupt with no restart near it is its owner’s stop', async () => {
-    db.startThread('t1', 'p', 'Chat', stamp(now() - 3600));
-    db.addRun('r1', 't1', 'interrupted', stamp(now() - 600), stamp(now() - 300));
-    started(now() - 3600);
+    db.startThread('t1', 'p', 'Chat', stamp(ago(3600)));
+    db.addRun('r1', 't1', 'interrupted', stamp(ago(600)), stamp(ago(300)));
+    started(ago(3600));
     expect(await run(t3.turn('t1'))).toMatchObject({ state: 'owner_stopped' });
-    expect(await run(t3.restarted)).toBeCloseTo(now() - 3600, 0);
+    expect(await run(t3.restarted)).toBeCloseTo(ago(3600), -3);
   });
 
-  test('a stop just after T3’s start reads owner_stopped, and endedBy holds it as unsure for RESTART_CUT_S', async () => {
+  test('a stop just after T3’s start reads owner_stopped, and endedBy holds it as unsure for RESTART_CUT_MS', async () => {
     const { endedBy } = await import('#packages/t3/src/ended.ts');
-    db.startThread('t1', 'p', 'Chat', stamp(now() - 60));
-    db.addRun('r1', 't1', 'interrupted', stamp(now() - 20), stamp(now() - 10));
-    started(now() - 30);
+    db.startThread('t1', 'p', 'Chat', stamp(ago(60)));
+    db.addRun('r1', 't1', 'interrupted', stamp(ago(20)), stamp(ago(10)));
+    started(ago(30));
     const turn = await run(t3.turn('t1'));
     const restart = await run(t3.restarted);
     expect(turn.state).toBe('owner_stopped');
     expect(endedBy(turn, restart, now())).toBe('unsure');
-    expect(endedBy(turn, restart, now() + RESTART_CUT_S)).toBe('owner');
+    expect(endedBy(turn, restart, now() + RESTART_CUT_MS)).toBe('owner');
   });
 
   test('a database T3 has not made yet is T3Unreachable', async () => {
@@ -351,11 +353,11 @@ describe('turn', () => {
 
 describe('children and activity', () => {
   test('the chats a chat started, and its or their newest activity', async () => {
-    db.startThread('lead', 'p', 'Lead', stamp(now() - 600));
-    db.startThread('kid', 'p', 'Worker', stamp(now() - 500), 'lead');
-    db.say('kid', 'assistant', 'working', 'm1', stamp(now() - 100));
+    db.startThread('lead', 'p', 'Lead', stamp(ago(600)));
+    db.startThread('kid', 'p', 'Worker', stamp(ago(500)), 'lead');
+    db.say('kid', 'assistant', 'working', 'm1', stamp(ago(100)));
     expect(await run(t3.children('lead'))).toEqual(['kid']);
-    expect(await run(t3.activity('lead'))).toBeCloseTo(now() - 100, 0);
+    expect(await run(t3.activity('lead'))).toBeCloseTo(ago(100), -3);
     expect(await run(t3.runs('lead'))).toMatchObject({ going: [], last: '' });
   });
 });
@@ -364,8 +366,8 @@ describe('release', () => {
   test('drops the worktrees the chat and its workers have that are still on disk, keeping nothing', async () => {
     const tree = join(dir, 'tree');
     mkdirSync(tree);
-    db.startThread('t1', 'p', 'Lead', stamp(now() - 600));
-    db.startThread('kid', 'p', 'Worker', stamp(now() - 500), 't1');
+    db.startThread('t1', 'p', 'Lead', stamp(ago(600)));
+    db.startThread('kid', 'p', 'Worker', stamp(ago(500)), 't1');
     db.patchThread('t1', { worktreePath: tree });
     db.patchThread('kid', { worktreePath: join(dir, 'gone') });
     answer = () => ({ code: 0, stdout: 'removed 1\n', stderr: '' });
@@ -377,7 +379,7 @@ describe('release', () => {
   test('a failed removal fails the try as WorktreeNotRemoved, naming the worktree and the command error', async () => {
     const tree = join(dir, 'tree');
     mkdirSync(tree);
-    db.startThread('t1', 'p', 'Lead', stamp(now() - 600));
+    db.startThread('t1', 'p', 'Lead', stamp(ago(600)));
     db.patchThread('t1', { worktreePath: tree });
     answer = () => ({ code: 1, stdout: '', stderr: 'fatal: cannot lock\n' });
     const e = await fails(t3.release('t1'));
@@ -387,7 +389,7 @@ describe('release', () => {
   });
 
   test('a worktree that is already gone is a success, not a removal to fail', async () => {
-    db.startThread('t1', 'p', 'Lead', stamp(now() - 600));
+    db.startThread('t1', 'p', 'Lead', stamp(ago(600)));
     db.patchThread('t1', { worktreePath: join(dir, 'gone') });
     answer = () => ({ code: 1, stdout: '', stderr: 'would fail' });
     expect(await run(t3.release('t1'))).toBe('no worktrees left');
@@ -395,7 +397,7 @@ describe('release', () => {
   });
 
   test('a chat with no worktree left on disk has nothing to drop', async () => {
-    db.startThread('t1', 'p', 'Lead', stamp(now() - 600));
+    db.startThread('t1', 'p', 'Lead', stamp(ago(600)));
     expect(await run(t3.release('t1'))).toBe('no worktrees left');
     expect(ran).toEqual([]);
   });

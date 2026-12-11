@@ -9,6 +9,7 @@ import {
   type ClusterJson,
 } from '@agentlab/platform/cluster';
 import type { Container } from '@agentlab/core/host';
+import { DAY_MS, HOUR_MS, MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 
 export { AGENT_STACK, COMPANION_STACK };
 export const STACK_LABELS: Readonly<Record<string, string>> = {
@@ -100,11 +101,17 @@ export function byDomain(
 }
 
 const UP = /^Up (\d+|an?|about an?|less than an?) (second|minute|hour|day|week)/i;
-const UNIT: Record<string, number> = { second: 1, minute: 60, hour: 3600, day: 86400, week: 7 * 86400 };
-export const AGENT_GRACE = 90; // s after an agent's container (re)starts in which not answering yet reads "starting"
+const UNIT: Record<string, number> = {
+  second: SECOND_MS,
+  minute: MINUTE_MS,
+  hour: HOUR_MS,
+  day: DAY_MS,
+  week: 7 * DAY_MS,
+};
+export const AGENT_GRACE_MS = 90 * SECOND_MS; // after an agent's container (re)starts in which not answering yet reads "starting"
 export type AgentState = 'online' | 'starting' | 'not answering' | 'offline';
 
-// How long a running container has been up, from Docker's "Up 5 minutes" (undefined when it is not running).
+// How long a running container has been up (ms), from Docker's "Up 5 minutes" (undefined when it is not running).
 export function uptime(r: Container): number | undefined {
   const up = r.state === 'running' ? UP.exec(String(r.status ?? '')) : null;
   if (!up) return undefined;
@@ -113,7 +120,7 @@ export function uptime(r: Container): number | undefined {
 }
 
 // One answer for every screen: online is its container up AND the agent answering; starting while its container
-// (re)starts or for AGENT_GRACE after; not answering when it is up but silent past that; offline when nothing runs.
+// (re)starts or for AGENT_GRACE_MS after; not answering when it is up but silent past that; offline when nothing runs.
 export function agentState(agentId: string, items: Container[], answers: boolean): AgentState {
   if (answers) return 'online';
   const mine = items.filter((r) => r.stack === `${AGENT_STACK}${agentId}`);
@@ -123,7 +130,7 @@ export function agentState(agentId: string, items: Container[], answers: boolean
     .filter((u): u is number => u !== undefined);
   if (
     mine.some((r) => r.state === 'restarting' || r.state === 'created') ||
-    (up.length && Math.min(...up) < AGENT_GRACE)
+    (up.length && Math.min(...up) < AGENT_GRACE_MS)
   ) {
     return 'starting';
   }

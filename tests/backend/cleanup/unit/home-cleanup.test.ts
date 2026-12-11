@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CleanupItem } from '@agentlab/core/host';
 import type { WorktreeUse } from '@agentlab/core/runtime';
+import { DAY_MS, HOUR_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { Effect } from 'effect';
 import { CleanupCachesService } from '#backend/src/features/cleanup/caches.service.ts';
 import { CleanupHostagentService, type CleanupHostagent } from '#backend/src/features/cleanup/hostagent.service.ts';
@@ -20,7 +21,7 @@ import { run } from '#backend/src/core/run.ts';
 import type { Host } from '#backend/src/core/host-context.ts';
 import { accountsAnswer, fakeHost, worktreesAnswer, write } from '#tests/backend/support/host/helpers.ts';
 
-const DAY = 86400;
+const DAY = DAY_MS;
 const caches = CleanupCachesService.make(CleanupWalkService.make());
 const trimCaches = (...args: Parameters<typeof caches.trim>): Promise<CleanupItem[]> =>
   Effect.runPromise(caches.trim(...args));
@@ -39,13 +40,13 @@ function temp(prefix: string): string {
 function put(path: string, ageDays: number, bytes = 8192): string {
   mkdirSync(join(path, '..'), { recursive: true });
   writeFileSync(path, Buffer.alloc(bytes, 7));
-  const t = Date.now() / 1000 - ageDays * DAY;
-  utimesSync(path, t, t);
+  age(path, ageDays);
   return path;
 }
 
+// utimes takes epoch seconds
 function age(path: string, days: number): void {
-  const t = Date.now() / 1000 - days * DAY;
+  const t = (Date.now() - days * DAY) / SECOND_MS;
   utimesSync(path, t, t);
 }
 
@@ -161,7 +162,7 @@ describe.skipIf(!hasGit)("the host agent's T3 worktrees", () => {
     const folder = temp('hostagent-');
     const home = join(folder, 'home');
     mkdirSync(home);
-    const now = Date.now() / 1000;
+    const now = Date.now();
     const remote = join(home, 'remote.git');
     git(['init', '-q', '--bare', '-b', 'main', remote], home);
     const repo = join(home, 'src/app');
@@ -182,7 +183,8 @@ describe.skipIf(!hasGit)("the host agent's T3 worktrees", () => {
     git(['commit', '-qm', 'two'], tree('unpushed'));
     const gitDir = git(['rev-parse', '--absolute-git-dir'], tree('orphan-old')).trim();
     for (const f of ['index', 'HEAD', 'logs/HEAD']) {
-      if (existsSync(join(gitDir, f))) utimesSync(join(gitDir, f), now - 10 * DAY, now - 10 * DAY);
+      if (existsSync(join(gitDir, f)))
+        utimesSync(join(gitDir, f), (now - 10 * DAY) / SECOND_MS, (now - 10 * DAY) / SECOND_MS);
     }
     const use = (open: number, ranDaysAgo: number, running = false): WorktreeUse => ({
       done: running ? null : now - ranDaysAgo * DAY,
@@ -241,10 +243,15 @@ describe.skipIf(!hasGit)("the host agent's T3 worktrees", () => {
   test('the cleanup reaches the host agent through cluster.json, and the report says so', async () => {
     const { folder, tree, uses } = setup();
     const fake = fakeHost({ cluster: { agents: [], host_agent: { id: 'host', folder } } });
+    // the agent's wire holds epoch seconds
+    const wire = Object.fromEntries(
+      [...uses].map(([path, u]) => [
+        path,
+        { ...u, done: u.done === null ? null : u.done / SECOND_MS, last: u.last / SECOND_MS },
+      ]),
+    );
     fake.answer = (cmd, opts) =>
-      cmd.at(-1)?.endsWith('/api/t3/worktrees')
-        ? accountsAnswer({ known: true, trees: Object.fromEntries(uses) })
-        : run(cmd, opts);
+      cmd.at(-1)?.endsWith('/api/t3/worktrees') ? accountsAnswer({ known: true, trees: wire }) : run(cmd, opts);
     const own = hostagent(fake.host);
     const items = await Effect.runPromise(own.tidy(true));
     expect(items.some((i) => i.agent === 'host' && i.name === 'app/stale' && i.outcome === 'cleaned')).toBe(true);
@@ -269,10 +276,10 @@ describe("an agent's own T3 worktrees", () => {
   test("worktrees in the agent's home are found too, by their path in the agent", async () => {
     const fake = fakeHost();
     const root = temp('wt-');
-    const now = Date.now() / 1000;
+    const now = Date.now();
     write(join(root, 'home/.t3/worktrees/app/t3-1/.git'), '');
     write(join(root, 'workspace/worktrees/app/t3-2/.git'), '');
-    const done = { '/home/agent/.t3/worktrees/app/t3-1': now - 20 * 3600, '/workspace/worktrees/app/t3-2': null };
+    const done = { '/home/agent/.t3/worktrees/app/t3-1': now - 20 * HOUR_MS, '/workspace/worktrees/app/t3-2': null };
     fake.answer = () => worktreesAnswer(done);
     expect(await Effect.runPromise(CleanupScanService.make(fake.host).idleWorktrees('sara', 'c1', root, now))).toEqual([
       '/home/agent/.t3/worktrees/app/t3-1',

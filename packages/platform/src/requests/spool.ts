@@ -12,7 +12,7 @@ export const SpoolJob = z.object({
   signature: z.string(), // what the broker learns a peak under: "<tool> <first args> @ <project>"
   tool: z.string(),
   label: z.string(), // what the owner sees
-  created: z.number(),
+  created: z.number(), // epoch seconds, as the shim writes it
 });
 export type SpoolJob = z.infer<typeof SpoolJob>;
 
@@ -28,12 +28,12 @@ export const SpoolRun = z.object({ rss_mb: z.number() }).partial();
 // <id>.done (shim): its peak, for the broker to learn (null for tools whose work runs in a daemon, such as docker).
 export const SpoolDone = z.object({ signature: z.string().min(1), peak_mb: z.number().nullable().optional() });
 
-// settings.json (broker): how long the shim waits for a go before running anyway.
+// settings.json (broker): how long the shim waits for a go before running anyway, in seconds.
 export const SpoolSettings = z.object({ max_wait_s: z.number() });
 
-// broker.alive (broker): the shim asks the broker only while this is fresh.
+// broker.alive (broker): the shim asks the broker only while this is fresh. `at` is epoch seconds.
 export const BrokerAlive = z.object({ at: z.number() });
-export const BROKER_FRESH_S = 10;
+export const BROKER_FRESH_MS = 10_000;
 
 // status.json (broker): what runs and waits, as labels, for the agent's own UI.
 export const SpoolStatus = z.object({ running: z.array(z.string()), waiting: z.array(z.string()) });

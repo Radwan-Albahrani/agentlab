@@ -1,6 +1,7 @@
 // Usage limits (Claude's 5-hour or weekly, Codex's, an account pool's): told apart from passing errors, with the time
-// they reset. Times are epoch seconds; a time without a zone is in local (the cluster's) time.
+// they reset. Times are epoch ms; a time without a zone is in local (the cluster's) time.
 import { isRecord } from '@agentlab/platform/utils/json';
+import { DAY_MS, HOUR_MS, MINUTE_MS } from '@agentlab/platform/utils/time';
 
 export type Hit = [hit: boolean, resetsAt: number | null];
 
@@ -22,10 +23,6 @@ export const NOTICE = 200;
 function textOf(value: unknown): string {
   if (!value) return '';
   return typeof value === 'string' ? value : JSON.stringify(value);
-}
-
-function nowS(): number {
-  return Date.now() / 1000;
 }
 
 // [true, reset or null] when the text tells of a usage limit, else [false, null].
@@ -71,12 +68,12 @@ export function fromRun(error: string, said: Iterable<string>, at: number): Hit 
 }
 
 // When the limit resets, read leniently from the text.
-export function resetsAt(text: unknown, now: number = nowS()): number | null {
+export function resetsAt(text: unknown, now: number = Date.now()): number | null {
   const s = textOf(text);
   const epoch = EPOCH.exec(s);
-  if (epoch?.[1]) return Number(epoch[1]);
+  if (epoch?.[1]) return Number(epoch[1]) * 1000; // Claude's notice gives epoch seconds
   const span = IN.exec(s);
-  if (span?.[1]) return now + spanSeconds(span[1]);
+  if (span?.[1]) return now + spanMs(span[1]);
   for (const m of s.matchAll(AT)) {
     const g = m.groups ?? {};
     if (!g['ampm'] && !g['m']) continue; // a bare number ("resets 5") is no time
@@ -86,9 +83,9 @@ export function resetsAt(text: unknown, now: number = nowS()): number | null {
   return null;
 }
 
-const UNITS: Record<string, number> = { d: 86400, h: 3600, m: 60 };
+const UNITS: Record<string, number> = { d: DAY_MS, h: HOUR_MS, m: MINUTE_MS };
 
-function spanSeconds(text: string): number {
+function spanMs(text: string): number {
   let total = 0;
   for (const [, n, unit] of text.matchAll(/(\d+)\s*([a-z]+)/gi)) {
     total += Number(n) * (UNITS[(unit ?? '').charAt(0).toLowerCase()] ?? 0);
@@ -115,7 +112,7 @@ interface Day {
 
 // The calendar day of an instant in a zone (local without one).
 function dayIn(at: number, zone: string | undefined): Day {
-  const date = new Date(at * 1000);
+  const date = new Date(at);
   if (!zone) return { year: date.getFullYear(), month: date.getMonth() + 1, day: date.getDate() };
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: zone,
@@ -127,7 +124,7 @@ function dayIn(at: number, zone: string | undefined): Day {
   return { year: part('year'), month: part('month'), day: part('day') };
 }
 
-// How far a zone's wall clock is ahead of UTC at an instant, in seconds.
+// How far a zone's wall clock is ahead of UTC at an instant, in ms.
 function offsetAt(at: number, zone: string): number {
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: zone,
@@ -138,21 +135,21 @@ function offsetAt(at: number, zone: string): number {
     hour: 'numeric',
     minute: 'numeric',
     second: 'numeric',
-  }).formatToParts(new Date(at * 1000));
+  }).formatToParts(new Date(at));
   const part = (type: string): number => Number(parts.find((p) => p.type === type)?.value);
   const wall = Date.UTC(part('year'), part('month') - 1, part('day'), part('hour'), part('minute'), part('second'));
-  return wall / 1000 - Math.floor(at);
+  return wall - Math.floor(at / 1000) * 1000;
 }
 
 function daysIn(year: number, month: number): number {
   return new Date(Date.UTC(year, month, 0)).getUTCDate();
 }
 
-// A wall-clock time in a zone (local without one) as epoch seconds; null for a day the month doesn't have.
+// A wall-clock time in a zone (local without one) as epoch ms; null for a day the month doesn't have.
 function wallTime(day: Day, h: number, m: number, zone: string | undefined): number | null {
   if (day.month < 1 || day.month > 12 || day.day < 1 || day.day > daysIn(day.year, day.month)) return null;
-  if (!zone) return new Date(day.year, day.month - 1, day.day, h, m).getTime() / 1000;
-  const guess = Date.UTC(day.year, day.month - 1, day.day, h, m) / 1000;
+  if (!zone) return new Date(day.year, day.month - 1, day.day, h, m).getTime();
+  const guess = Date.UTC(day.year, day.month - 1, day.day, h, m);
   const first = guess - offsetAt(guess, zone);
   return guess - offsetAt(first, zone);
 }
@@ -178,18 +175,18 @@ function clock(g: Record<string, string | undefined>, now: number): number | nul
     const year = g['year'] ? Number(g['year']) : today.year;
     const at = wallTime({ year, month, day: Number(g['day']) }, h, mins, zone);
     if (at === null) return null;
-    if (!g['year'] && at < now - 86400)
+    if (!g['year'] && at < now - DAY_MS)
       return wallTime({ year: year + 1, month, day: Number(g['day']) }, h, mins, zone);
     return at;
   }
   const at = wallTime(today, h, mins, zone);
   if (at === null) return null;
   // a time already past today means tomorrow
-  return at < now - 300 ? wallTime(nextDay(today), h, mins, zone) : at;
+  return at < now - 5 * MINUTE_MS ? wallTime(nextDay(today), h, mins, zone) : at;
 }
 
 function iso(value: unknown): number | null {
   if (!value) return null;
   const ms = Date.parse(textOf(value));
-  return Number.isNaN(ms) ? null : ms / 1000;
+  return Number.isNaN(ms) ? null : ms;
 }

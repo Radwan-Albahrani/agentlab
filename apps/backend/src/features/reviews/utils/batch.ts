@@ -1,6 +1,7 @@
 // The batch: every review asked for while others are queued or running. It lives in the companion's state with its card
 // message, its entries (one per pull request) and the batches that ended, which are kept for reviews continued in T3; and the
 // stacks under review. What the rest of the review code reads of them, with nothing of the card, the queue or GitHub.
+import { DAY_MS } from '@agentlab/platform/utils/time';
 import { chat } from '@/features/channels/index.ts';
 import type { Asker, ReviewBatch, ReviewEntry, ReviewStack } from './shapes.ts';
 import { REVIEW, REVIEW_ENDS } from '@/features/reviews/review.machine.ts';
@@ -59,7 +60,7 @@ export function threadOf(b: ReviewBatch): string | null {
   return b.thread || b.card || null;
 }
 
-const ENDED_KEPT = 3 * 86400; // seconds an ended batch is kept (tasks.FOLLOW_FOR: a chat is followed that long)
+const ENDED_KEPT_MS = 3 * DAY_MS; // how long an ended batch is kept (tasks.FOLLOW_FOR_MS: a chat is followed that long)
 
 export function endedBatches(): ReviewBatch[] {
   return state.review_ended ?? [];
@@ -69,10 +70,10 @@ function endedAt(b: ReviewBatch): number {
   return Math.max(0, ...(b.prs ?? []).map((e) => e.ended ?? 0));
 }
 
-// Keep ended batch b, its card and entries, for reviews continued in T3; batches older than ENDED_KEPT go.
+// Keep ended batch b, its card and entries, for reviews continued in T3; batches older than ENDED_KEPT_MS go.
 export function keepEnded(b: ReviewBatch): void {
   const at = now();
-  const kept = endedBatches().filter((x) => x.card !== b.card && at - endedAt(x) < ENDED_KEPT);
+  const kept = endedBatches().filter((x) => x.card !== b.card && at - endedAt(x) < ENDED_KEPT_MS);
   state.review_ended = [...kept, b];
 }
 

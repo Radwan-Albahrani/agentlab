@@ -2,9 +2,10 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { Effect } from 'effect';
 import { CleanupOrphansService } from '#backend/src/features/cleanup/orphans.service.ts';
-import { idleSeconds, Janitor, type Proc } from '#backend/src/features/cleanup/utils/orphans.ts';
+import { idleMs, Janitor, type Proc } from '#backend/src/features/cleanup/utils/orphans.ts';
 
 const { readProc, orphans } = CleanupOrphansService.make(() => Effect.die('no program runs here'));
 
@@ -45,7 +46,7 @@ const orphan = (start: number, cpu: number, cmd = 'vite dev'): Proc => ({ parent
 
 test('an orphan that used no CPU for the idle time is stopped, once', () => {
   const killed: number[] = [];
-  const janitor = new Janitor(600, (pid) => killed.push(pid));
+  const janitor = new Janitor(600 * SECOND_MS, (pid) => killed.push(pid));
   const keep = new Set([7]);
   expect(
     janitor.look(
@@ -57,7 +58,7 @@ test('an orphan that used no CPU for the idle time is stopped, once', () => {
       0,
     ),
   ).toEqual([]);
-  expect(janitor.look(new Map([[10, orphan(5, 3)]]), keep, 300)).toEqual([]);
+  expect(janitor.look(new Map([[10, orphan(5, 3)]]), keep, 300 * SECOND_MS)).toEqual([]);
   expect(
     janitor.look(
       new Map([
@@ -65,32 +66,32 @@ test('an orphan that used no CPU for the idle time is stopped, once', () => {
         [7, orphan(1, 1)],
       ]),
       keep,
-      600,
+      600 * SECOND_MS,
     ),
   ).toEqual([10]);
   expect(killed).toEqual([10]); // a supervised program is never touched
-  expect(janitor.look(new Map([[10, orphan(5, 3)]]), keep, 700)).toEqual([]); // seen afresh after a stop
+  expect(janitor.look(new Map([[10, orphan(5, 3)]]), keep, 700 * SECOND_MS)).toEqual([]); // seen afresh after a stop
 });
 
 test('CPU used, or a new process under the same pid, starts the idle clock again', () => {
   const killed: number[] = [];
-  const janitor = new Janitor(600, (pid) => killed.push(pid));
+  const janitor = new Janitor(600 * SECOND_MS, (pid) => killed.push(pid));
   janitor.look(new Map([[10, orphan(5, 3)]]), new Set(), 0);
-  janitor.look(new Map([[10, orphan(5, 4)]]), new Set(), 500); // it worked
-  expect(janitor.look(new Map([[10, orphan(5, 4)]]), new Set(), 1000)).toEqual([]);
-  janitor.look(new Map([[10, orphan(9, 4)]]), new Set(), 1100); // pid reused
-  expect(janitor.look(new Map([[10, orphan(9, 4)]]), new Set(), 1600)).toEqual([]);
-  expect(janitor.look(new Map([[10, orphan(9, 4)]]), new Set(), 1700)).toEqual([10]);
+  janitor.look(new Map([[10, orphan(5, 4)]]), new Set(), 500 * SECOND_MS); // it worked
+  expect(janitor.look(new Map([[10, orphan(5, 4)]]), new Set(), 1000 * SECOND_MS)).toEqual([]);
+  janitor.look(new Map([[10, orphan(9, 4)]]), new Set(), 1100 * SECOND_MS); // pid reused
+  expect(janitor.look(new Map([[10, orphan(9, 4)]]), new Set(), 1600 * SECOND_MS)).toEqual([]);
+  expect(janitor.look(new Map([[10, orphan(9, 4)]]), new Set(), 1700 * SECOND_MS)).toEqual([10]);
 });
 
 test('a process gone between looks is forgotten, and one already gone at the kill is fine', () => {
-  const janitor = new Janitor(60, () => {
+  const janitor = new Janitor(60 * SECOND_MS, () => {
     throw new Error('ESRCH');
   });
   janitor.look(new Map([[10, orphan(5, 3)]]), new Set(), 0);
-  janitor.look(new Map(), new Set(), 30);
-  expect(janitor.look(new Map([[10, orphan(5, 3)]]), new Set(), 70)).toEqual([]); // forgotten: seen anew
-  expect(janitor.look(new Map([[10, orphan(5, 3)]]), new Set(), 140)).toEqual([10]);
+  janitor.look(new Map(), new Set(), 30 * SECOND_MS);
+  expect(janitor.look(new Map([[10, orphan(5, 3)]]), new Set(), 70 * SECOND_MS)).toEqual([]); // forgotten: seen anew
+  expect(janitor.look(new Map([[10, orphan(5, 3)]]), new Set(), 140 * SECOND_MS)).toEqual([10]);
 });
 
 test("supervisord's programs and the worker itself are kept", async () => {
@@ -102,6 +103,6 @@ test("supervisord's programs and the worker itself are kept", async () => {
 });
 
 test('the idle time comes from JANITOR_IDLE_MINUTES', () => {
-  expect(idleSeconds({})).toBe(600);
-  expect(idleSeconds({ JANITOR_IDLE_MINUTES: '3' })).toBe(180);
+  expect(idleMs({})).toBe(10 * MINUTE_MS);
+  expect(idleMs({ JANITOR_IDLE_MINUTES: '3' })).toBe(3 * MINUTE_MS);
 });

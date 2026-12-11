@@ -45,7 +45,7 @@ function deps(): Deps {
     out: () => {},
     err: (t) => err.push(t),
     spawn: () => Promise.resolve(0),
-    now: () => Date.now() / 1000,
+    now: () => Date.now(),
   };
 }
 

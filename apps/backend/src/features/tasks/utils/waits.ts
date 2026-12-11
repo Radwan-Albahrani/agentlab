@@ -1,7 +1,7 @@
 // A turn that waits instead of ending: an automatic "continue" after a transient failure, the usage limit's wait, the
 // agent's expired sign-in, a review held over "Reviews at a time".
 import { say } from '@agentlab/platform/chat/when';
-import { stamp } from '@agentlab/platform/utils/time';
+import { HOUR_MS, MINUTE_MS, SECOND_MS, stamp } from '@agentlab/platform/utils/time';
 import { chat } from '@/features/channels/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { RETRY } from '@/features/tasks/machine.ts';
@@ -22,14 +22,14 @@ const TRANSIENT = new RegExp(
     String.raw`|\b(429|500|502|503|504|529)\b|timed? ?out|connection (reset|closed|error)`,
   'i',
 );
-export const RETRY_WAITS = [30, 90, 180]; // seconds before each automatic "continue"
-export const RETRY_GRACE = 45; // seconds a sent "continue" gets to start a run
+export const RETRY_WAITS_MS = [30 * SECOND_MS, 90 * SECOND_MS, 180 * SECOND_MS]; // before each automatic "continue"
+export const RETRY_GRACE_MS = 45 * SECOND_MS; // how long a sent "continue" gets to start a run
 
 // Send "continue" after a transient failure, up to 3 times; true while a retry is pending.
 export async function retryTransient(task: Task, s: t3.Snapshot, at: number): Promise<boolean> {
   const r = retryOf(task);
   if (RETRY.is(r.state, 'sent')) {
-    if (at - r.at < RETRY_GRACE) return true;
+    if (at - r.at < RETRY_GRACE_MS) return true;
     r.state = RETRY.to(r.state, 'idle');
   }
   if (RETRY.is(r.state, 'waiting')) {
@@ -41,30 +41,30 @@ export async function retryTransient(task: Task, s: t3.Snapshot, at: number): Pr
     r.state = RETRY.to(r.state, 'sent');
     r.at = at;
     log.info('retry sent', task.thread, r.count);
-    COMP.event('retry', `Model busy, said "continue" (${r.count}/${RETRY_WAITS.length})`, {
+    COMP.event('retry', `Model busy, said "continue" (${r.count}/${RETRY_WAITS_MS.length})`, {
       task: keyOf(task),
       detail: task.title || '',
     });
     return true;
   }
-  if (!autoRetry() || s.last_status !== 'failed' || r.count >= RETRY_WAITS.length || !TRANSIENT.test(s.error)) {
+  if (!autoRetry() || s.last_status !== 'failed' || r.count >= RETRY_WAITS_MS.length || !TRANSIENT.test(s.error)) {
     return false;
   }
   r.count += 1;
   const n = r.count;
-  const wait = RETRY_WAITS[n - 1] ?? 0;
+  const wait = RETRY_WAITS_MS[n - 1] ?? 0;
   r.state = RETRY.to(r.state, 'waiting');
   r.at = at + wait;
-  const line = `:hourglass_flowing_sand: The model is busy, so I'll say "continue" in ${wait} s (${n}/${RETRY_WAITS.length})`;
+  const line = `:hourglass_flowing_sand: The model is busy, so I'll say "continue" in ${wait / SECOND_MS} s (${n}/${RETRY_WAITS_MS.length})`;
   if (task.line) await setLine(task, 'Retrying soon', line);
   else if (!quiet(task)) task.line = await postLine(...where(task), line);
   return true;
 }
 
-export const LIMIT_GRACE = 15 * 60; // after the reset, the agent's resumer (the waits feature) gets this long
-export const LIMIT_UNKNOWN = 5 * 3600; // no reset time given: the 5-hour window at most
+export const LIMIT_GRACE_MS = 15 * MINUTE_MS; // after the reset, the agent's resumer (the waits feature) gets this long
+export const LIMIT_UNKNOWN_MS = 5 * HOUR_MS; // no reset time given: the 5-hour window at most
 
-export const RESUMER_AFTER = 60; // the agent's resumer says "continue" this long after the reset
+export const RESUMER_AFTER_MS = MINUTE_MS; // the agent's resumer says "continue" this long after the reset
 
 // What a turn waiting out the usage limit says where it was asked: when the agent can answer again.
 export function pausedLine(resumesAt: number | null): string {
@@ -118,8 +118,8 @@ const SIGNIN = new RegExp(
     String.raw`|(claude auth|codex) login|not logged in|invalid api key|oauth token (has )?expired`,
   'i',
 );
-export const SIGNIN_LIMIT = 24 * 3600; // seconds a turn waits for sign-in before it ends as failed after all
-export const SIGNIN_TELL_EVERY = 60; // seconds between two "continue"s while the chat has not started again
+export const SIGNIN_LIMIT_MS = 24 * HOUR_MS; // how long a turn waits for sign-in before it ends as failed after all
+export const SIGNIN_TELL_EVERY_MS = MINUTE_MS; // between two "continue"s while the chat has not started again
 export const SIGNIN_NUDGE =
   "Continue: the agent's model sign-in had expired and works again now (the companion carries on chats it stopped). " +
   'Nothing failed: this chat and every helper it started (subagents, T3 child threads, delegated tasks) stopped only ' +
@@ -147,12 +147,12 @@ export async function holdForSignIn(task: Task, s: t3.Snapshot, at: number): Pro
   const p = machine.paused(task);
   if (p?.why === 'signin' && p.run === s.last_done) {
     // nothing ran since the sign-in failed
-    if (at - p.at >= SIGNIN_LIMIT) {
+    if (at - p.at >= SIGNIN_LIMIT_MS) {
       machine.unpause(task);
       await finishTurn(task, s);
       return true;
     }
-    if (at - (p.told ?? 0) < SIGNIN_TELL_EVERY) return true;
+    if (at - (p.told ?? 0) < SIGNIN_TELL_EVERY_MS) return true;
     const changed = await t3.loginChangedAt();
     if (changed === null || changed <= p.at) return true;
     p.told = at;
@@ -182,7 +182,7 @@ export async function holdForSignIn(task: Task, s: t3.Snapshot, at: number): Pro
   return true;
 }
 
-export const CLOSED_EVERY = 60; // seconds between two looks at whether a usage-limit wait was cancelled or settled
+export const CLOSED_EVERY_MS = MINUTE_MS; // between two looks at whether a usage-limit wait was cancelled or settled
 
 // A usage-limit wait nobody will end: the owner cancelled the chat's restart or settled it. The turn ends as stopped
 // and its line says cancelled, never paused with a resume time.
@@ -209,7 +209,7 @@ export async function holdForLimit(task: Task, s: t3.Snapshot, at: number): Prom
   const p = machine.paused(task);
   if (p?.why === 'limit' && p.run === s.last_done) {
     // nothing ran since the pause
-    if (at - (p.checked ?? 0) >= CLOSED_EVERY) {
+    if (at - (p.checked ?? 0) >= CLOSED_EVERY_MS) {
       p.checked = at;
       const closed = await t3.pauseClosed(task.thread);
       if (closed) {
@@ -217,7 +217,7 @@ export async function holdForLimit(task: Task, s: t3.Snapshot, at: number): Prom
         return true;
       }
     }
-    if (at < (p.resumes_at || p.at + LIMIT_UNKNOWN) + LIMIT_GRACE) return true;
+    if (at < (p.resumes_at || p.at + LIMIT_UNKNOWN_MS) + LIMIT_GRACE_MS) return true;
     machine.unpause(task); // it was never started again: the turn ends as it stands
     await finishTurn(task, s);
     return true;

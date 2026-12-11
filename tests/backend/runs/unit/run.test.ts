@@ -3,13 +3,14 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import { HALT_CHECK_MS, HALT_TRIES } from '@agentlab/core/docket-model';
+import { HOUR_MS, MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { effects } from '#tests/support/accounts/tables.ts';
 import {
   fixPrompt,
   folder,
   freshFacts,
   planPrompt,
-  RESTART_GRACE_S,
+  RESTART_GRACE_MS,
   workPrompt,
 } from '#backend/src/features/runs/utils/pipeline.ts';
 import { drain } from '#backend/src/features/runs/utils/effects.ts';
@@ -168,7 +169,7 @@ describe('a turn T3 cut or its owner stopped', () => {
     const w = await world();
     await planning(w);
     w.t3.restart();
-    await w.later(`${RESTART_GRACE_S / 2} seconds`);
+    await w.later(RESTART_GRACE_MS / 2);
     expect(said(w)).toEqual([]); // Docket waits
     w.t3.continues('t1'); // T3's own continuation, a new run
     await w.later('5 minutes');
@@ -182,7 +183,7 @@ describe('a turn T3 cut or its owner stopped', () => {
     const w = await world();
     await planning(w);
     w.t3.restart();
-    await w.later(`${RESTART_GRACE_S - 5} seconds`);
+    await w.later(RESTART_GRACE_MS - 5 * SECOND_MS);
     expect(said(w)).toEqual([]);
     await w.later('5 minutes');
     expect(said(w).map((m) => m.includes('cut off because T3 restarted'))).toEqual([true]);
@@ -573,18 +574,18 @@ describe('prompts', () => {
 describe('the usage limit and the owner’s comments', () => {
   test("a queued run waits while the agent's usage limit holds it, and tells Docket until when, once for each reset", async () => {
     const w = await world();
-    const reset = Math.floor(w.nowS()) + 3600;
+    const reset = w.nowMs() + HOUR_MS;
     w.paused = reset;
     await w.do('start', startRun(dispatch()));
     await w.later('2 minutes');
     expect(w.t3.chats).toHaveLength(0);
-    const usage = { why: 'usage' as const, until: reset * 1000, ahead: 0 };
+    const usage = { why: 'usage' as const, until: reset, ahead: 0 };
     expect(w.link.got.filter((r) => r.wait).map((r) => r.wait)).toEqual([usage]);
-    w.paused = reset + 60; // the pool says a later reset
+    w.paused = reset + MINUTE_MS; // the pool says a later reset
     await w.later('5 minutes');
     expect(w.link.got.filter((r) => r.wait).map((r) => r.wait)).toEqual([
       usage,
-      { ...usage, until: (reset + 60) * 1000 },
+      { ...usage, until: reset + MINUTE_MS },
     ]);
     w.paused = undefined;
     await w.later('5 minutes');

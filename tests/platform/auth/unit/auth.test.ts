@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { exampleCluster } from '#packages/platform/src/cluster/testing.ts';
+import { SECOND_MS } from '#packages/platform/src/utils/time.ts';
 import {
   bearerIs,
   check,
@@ -19,7 +20,7 @@ import {
 } from '#packages/platform/src/auth/index.ts';
 
 const HEX_KEY = keyBytes('00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff');
-const NOW = 1_800_000_000;
+const NOW = 1_800_000_000 * SECOND_MS;
 
 describe('proof: the same bytes the Python gate signs', () => {
   test('vectors from gate/gate/proof.py', () => {
@@ -36,9 +37,9 @@ describe('proof: the same bytes the Python gate signs', () => {
 
   test('a proof checks only for its own answer, key and time', () => {
     const p = proof(HEX_KEY, 'sara@example.com', '0', 'sara', NOW);
-    expect(check(HEX_KEY, p, 'sara@example.com', '0', 'sara', NOW + 60)).toBe(true);
-    expect(check(HEX_KEY, p, 'sara@example.com', '1', 'sara', NOW + 60)).toBe(false);
-    expect(check(HEX_KEY, p, 'sara@example.com', '0', 'sara', NOW + 121)).toBe(false);
+    expect(check(HEX_KEY, p, 'sara@example.com', '0', 'sara', NOW + 60 * SECOND_MS)).toBe(true);
+    expect(check(HEX_KEY, p, 'sara@example.com', '1', 'sara', NOW + 60 * SECOND_MS)).toBe(false);
+    expect(check(HEX_KEY, p, 'sara@example.com', '0', 'sara', NOW + 121 * SECOND_MS)).toBe(false);
     expect(check(keyBytes(''), p, 'sara@example.com', '0', 'sara', NOW)).toBe(false);
     expect(check(HEX_KEY, 'garbage', 'sara@example.com', '0', 'sara', NOW)).toBe(false);
   });

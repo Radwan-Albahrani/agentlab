@@ -77,7 +77,7 @@ export class Launcher {
     this.status = {
       name: p.id,
       state: 'starting',
-      since: Date.now() / 1000,
+      since: Date.now(),
       heartbeat: null,
       version: '',
       error: '',
@@ -113,7 +113,7 @@ export class Launcher {
   }
 
   writeStatus(changes: Partial<Status> = {}): void {
-    Object.assign(this.status, changes, { updated: Date.now() / 1000 });
+    Object.assign(this.status, changes, { updated: Date.now() });
     try {
       const beat = JSON.parse(readFileSync(join(this.p.data, 'heartbeat.json'), 'utf8')) as { at?: number };
       this.status.heartbeat = beat.at ?? null;

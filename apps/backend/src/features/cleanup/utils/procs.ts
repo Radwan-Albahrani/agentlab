@@ -3,6 +3,7 @@
 // programs: its T3 or Claude session is gone.
 import { basename } from 'node:path';
 import type { CleanupItem } from '@agentlab/core/host';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { parseStat } from '@/core/utils/proc-stat.ts';
 
 export const ORPHAN_HOURS = 2;
@@ -38,8 +39,8 @@ export function procOf(pid: number, stat: string, status: string, cmdline: strin
   };
 }
 
-// The btime line of /proc/stat.
-export const bootOf = (stat: string): number => Number(/^btime (\d+)$/m.exec(stat)?.[1] ?? 0);
+// The btime line of /proc/stat (epoch seconds there), as epoch ms.
+export const bootOf = (stat: string): number => Number(/^btime (\d+)$/m.exec(stat)?.[1] ?? 0) * SECOND_MS;
 
 // What kind of throwaway process it is, or undefined when it is none the cleanup stops.
 export function kindOf(argv: readonly string[]): string | undefined {

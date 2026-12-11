@@ -6,6 +6,7 @@
 // of watches started from a chat; the hub shows them all (owner routes, the Accounts key). States are the machines'
 // (apps/backend/src/features/watches/*.machine.ts): the hub and the notices read them, never infer them.
 import { z } from 'zod';
+import { EpochMs } from './hub-parts.ts';
 import { call, Done } from './rpc.ts';
 import { WATCH_STATES } from './watch-rules.ts';
 
@@ -79,7 +80,7 @@ export const Called = z.object({
 export type Called = z.infer<typeof Called>;
 
 export const WatchLog = z.object({
-  at: z.number(), // epoch seconds
+  at: EpochMs,
   by: z.string(),
   what: z.string(),
 });
@@ -185,7 +186,7 @@ export const ClaimView = z.object({
   how: z.string(), // how a check sees it in production: the connector, the query or dashboard
   state: z.enum(CLAIM_STATES),
   verdict: z.enum(CHECK_VERDICTS).or(z.literal('')), // the last check's judgment, '' before the first
-  checkedAt: z.number(), // epoch s of that check, 0 before the first
+  checkedAt: EpochMs, // epoch ms of that check, 0 before the first
   detail: z.string(), // why, in the check's words: "DrizzleQueryError on gift_cards.balance since 14:05"
   evidence: z.array(Evidence),
   report: z.string(), // the model's look into a claim not confirmed: why, and a follow-up when there's a clear one
@@ -203,8 +204,8 @@ export const HitView = z.object({
   severe: z.boolean(),
   evidence: z.array(Evidence),
   models: z.object({ triage: z.string(), fix: z.string() }), // the model its triage and its fix ran on, '' not yet
-  first: z.number(),
-  last: z.number(),
+  first: EpochMs,
+  last: EpochMs,
   fix: z
     .object({
       state: z.enum(FIX_STATES),
@@ -257,17 +258,17 @@ export const WatchView = z.object({
   state: z.enum(WATCH_STATES),
   need: z.object({ kind: z.enum(NEEDS), server: z.string(), detail: z.string() }).nullable(),
   hours: z.number(),
-  created: z.number(),
-  // the PR's way to production: when each stage was reached (epoch s, 0 not yet), and before the merge its review and CI
+  created: EpochMs,
+  // the PR's way to production: when each stage was reached (epoch ms, 0 not yet), and before the merge its review and CI
   pr: z.object({
-    openedAt: z.number(),
-    mergedAt: z.number(),
+    openedAt: EpochMs,
+    mergedAt: EpochMs,
     review: z.enum(['', 'pending', 'approved', 'changes']),
     checks: z.enum(['', 'pending', 'passing', 'failing']),
   }),
-  releasedAt: z.number(),
-  endsAt: z.number(),
-  rollbackAt: z.number(),
+  releasedAt: EpochMs,
+  endsAt: EpochMs,
+  rollbackAt: EpochMs,
   why: z.string(), // why it is done, stopped or expired
   thread: z.string(), // its T3 chat: the exploration, triage and the fix
   models: z.object({ explore: z.string(), look: z.string() }), // the model its exploration and its looks ran on
@@ -289,15 +290,15 @@ export const WatchView = z.object({
   checks: z.object({
     thread: z.string(),
     model: z.string(),
-    last: z.number(), // epoch s of the last check that came back, 0 before the first
+    last: EpochMs, // epoch ms of the last check that came back, 0 before the first
     count: z.number(), // checks that came back
     missed: z.number(), // checks that didn't (no answer in time, or it asked for a shell or file tool)
     note: z.string(), // why the last one didn't come back, or what it couldn't read
-    every: z.number(), // seconds between its checks now, 0 before the release
+    every: z.number(), // ms between its checks now, 0 before the release
     // the latest checks, oldest first: what each said (claims by verdict, new problems) or why it didn't come back
     runs: z.array(
       z.object({
-        at: z.number(),
+        at: EpochMs,
         state: z.enum(['running', 'done', 'missed']),
         why: z.string(),
         working: z.number(),
@@ -308,7 +309,7 @@ export const WatchView = z.object({
     ),
   }),
   signins: z.array(z.object({ server: z.string(), state: z.enum(SIGNIN_STATES), why: z.string() })),
-  next: z.object({ check: z.number().nullable(), release: z.number().nullable() }), // its jobs' next runs, epoch s
+  next: z.object({ check: EpochMs.nullable(), release: EpochMs.nullable() }), // its jobs' next runs, epoch ms
   budget: z.object({ wakes: z.number() }), // triages run
   noSignal: z.array(z.string()),
   summary: z.string(),
@@ -323,8 +324,8 @@ export const GroupView = z.object({
   thread: z.string(), // the chat now
   model: z.string(),
   turns: z.number().int(), // turns the chat has had; past a limit it is replaced
-  last: z.number(), // epoch s of the last turn, 0 before the first
-  next: z.number().nullable(), // epoch s of the next one: the soonest any running watch is due
+  last: EpochMs, // epoch ms of the last turn, 0 before the first
+  next: EpochMs.nullable(), // epoch ms of the next one: the soonest any running watch is due
   covered: z.array(z.string()), // the watches the last turn covered
 });
 export type GroupView = z.infer<typeof GroupView>;

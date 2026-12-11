@@ -25,7 +25,7 @@ export {
   type PushSenders,
   type WebPushData,
 } from './jobs.ts';
-export { PushPusherService, SWEEP, type Cases, type PusherApi } from './pusher.service.ts';
+export { PushPusherService, SWEEP_MS, type Cases, type PusherApi } from './pusher.service.ts';
 export { PushRepository } from './repository.ts';
 export { PushSentRepository } from './sent.repository.ts';
 export { barkAlerts, barkDevices, notifyLog, pushSubscriptions, sent } from './schema.ts';
@@ -34,7 +34,7 @@ export { MAX_SUBSCRIPTIONS, PushService } from './service.ts';
 export type { BarkApi, Mark, PushApi, SentApi, WebPushApi } from './utils/api.ts';
 export { ALERTS_ON, DEFAULTS, randomText, type BarkSettings, type Reregister } from './utils/settings.ts';
 export type { Message, Ping, Sent, Subscription } from './utils/types.ts';
-export { KINDS, POLL as PING_POLL, type Kind } from './utils/watch.ts';
+export { KINDS, POLL_MS as PING_POLL_MS, type Kind } from './utils/watch.ts';
 export { PushWatcherService, type WatcherApi } from './watcher.service.ts';
 export { PushWebpushClient, type WebPushClient } from './webpush.client.ts';
 export { b64, unb64 } from './utils/base64.ts';

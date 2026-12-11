@@ -33,6 +33,7 @@ import {
 } from '@/core/utils/host-settings.ts';
 import type { HostAnswer, HostRoute } from '@/core/utils/host-routes.ts';
 import { watchStore } from '@/core/watch-folder.ts';
+import { WatchMigrate } from '@/core/watch-migrate.ts';
 import { AlertsApplierController, AlertsLayer, type AlertsApplierService } from '@/features/alerts/index.ts';
 import { CleanupController, CleanupLayer, CleanupService } from '@/features/cleanup/index.ts';
 import { CompanionsRequestsService, type QueueRequest } from '@/features/companions/index.ts';
@@ -167,6 +168,8 @@ const runner = Runner.make(Effect);
 
 function hostOf(config: ConfigApi, log: Logger, enqueue: Enqueue): Host {
   const paths = pathsOf(config.cluster().data || dataFallback());
+  const converted = Effect.runSync(WatchMigrate.make().migrate(paths.watch));
+  if (converted.length) log.info(`the watcher's files now hold epoch ms: ${converted.join(', ')}`);
   const events = Effect.runSync(Effect.service(EventsService).pipe(Effect.provide(EventsLayer(paths.watch))));
   return {
     paths,

@@ -16,7 +16,7 @@ const Id = z.object({ watchId: z.string().min(1) });
 const Step = Id.extend({
   sent: z.boolean().default(false),
   reminded: z.boolean().default(false),
-  since: z.number().default(0),
+  sinceMs: z.number().optional(), // a job queued before ms (`since`, seconds) starts its chat's clock again
 });
 const HitStep = Step.extend({ hitId: z.string().min(1) });
 const short = (id: string) => id.replace(/-[a-z0-9]+$/, '').replace(/-(\d+)$/, '#$1');

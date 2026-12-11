@@ -5,7 +5,7 @@ export { unqueue } from './join.ts';
 export { cardOf, line } from './card.ts';
 export { tellAuthor } from './posted.ts';
 export { handOver, publishReview, trim } from './publish.ts';
-export { heartbeat, PULLS_EVERY, pruneTick, refresh, refreshPulls, rows } from './list.ts';
+export { heartbeat, PULLS_EVERY_MS, pruneTick, refresh, refreshPulls, rows } from './list.ts';
 export { app, headOf, latest, now } from './lookup.ts';
 export { migrateQueued } from './migrate.ts';
 export { size } from './open.ts';

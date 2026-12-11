@@ -77,7 +77,7 @@ async function write(task: Task, lines: string[], count: number, where: string, 
   if (summaryDue) {
     const text = await askQuick(prompts.caseSummary(chat.name(chat.owner(task.channel)), config.NAME, where, lines));
     if (text) {
-      task.summary = { text: text.slice(0, 2000), count, at: Date.now() / 1000 };
+      task.summary = { text: text.slice(0, 2000), count, at: Date.now() };
       changed = true;
     }
   }

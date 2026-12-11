@@ -45,7 +45,7 @@ export class StacksApplierController extends Context.Service<
             const { out } = yield* Effect.promise(() =>
               host.run(['docker', 'logs', '--tail', String(LOG_TAIL_LINES), '--timestamps', input.container]),
             );
-            return { text: out.slice(-200_000), at: Date.now() / 1000 };
+            return { text: out.slice(-200_000), at: Date.now() };
           }),
         ),
       ],

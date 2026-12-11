@@ -315,8 +315,7 @@ describe('docket', () => {
     expect(stageTone(card({ stage: 'stopping', halt: { state: 'confirming', why: '' } }))).toBe('info');
     expect(stageTone(card({ stage: 'stopping', halt: { state: 'stuck', why: '' } }))).toBe('bad');
     expect(stageTone(card({ stage: 'stopped', halt: { state: 'halted', why: '' } }))).toBe('idle');
-    // Docket's times are milliseconds, the clock's seconds
-    expect(ageIn(card({ entered: 0 }), 3 * 86_400 + 7200)).toBe('3 d');
+    expect(ageIn(card({ entered: 0 }), 3 * 86_400_000 + 7_200_000)).toBe('3 d');
   });
 
   it('steps the keyboard focus through the cards, held at the ends', () => {
@@ -487,17 +486,17 @@ describe('docket', () => {
 });
 
 describe('a queued run, in words', () => {
-  const NOW = new Date(2026, 11, 7, 12, 0).getTime() / 1000;
+  const NOW = new Date(2026, 11, 7, 12, 0).getTime();
   const queued = card({ assignee: { kind: 'agent', agent: 'netzero' }, stage: 'queued', note: 'attempt 1' });
 
   it('says it waits for usage with when it starts, and that it is starting once that passed', () => {
-    const at = (s: number) => ({ ...queued, wait: { why: 'usage' as const, until: s * 1000, ahead: 0 } });
-    const tomorrow = new Date(2026, 11, 8, 18, 0).getTime() / 1000;
+    const at = (until: number) => ({ ...queued, wait: { why: 'usage' as const, until, ahead: 0 } });
+    const tomorrow = new Date(2026, 11, 8, 18, 0).getTime();
     expect(runNote(at(tomorrow), NOW)).toBe(`Waiting for usage · starts ${clock(tomorrow)}`);
     expect(runNote({ ...queued, wait: { why: 'usage', until: 0, ahead: 0 } }, NOW)).toBe(
       'Waiting for usage · starts when it resets',
     );
-    expect(runNote(at(NOW - 60), NOW)).toBe('Starting · usage reset');
+    expect(runNote(at(NOW - 60_000), NOW)).toBe('Starting · usage reset');
   });
 
   it('says a free slot with how many are ahead, and the agent coming back online', () => {
@@ -524,13 +523,13 @@ describe('a queued run, in words', () => {
 
   it('says a running run’s chat is paused on the usage limit, with when it carries on, in the viewer’s time', () => {
     const reviewing = { ...queued, stage: 'reviewing' as const, note: 'round 1 fixed' };
-    const at = (s: number) => ({ ...reviewing, wait: { why: 'usage' as const, until: s * 1000, ahead: 0 } });
-    const later = NOW + 9 * 3600;
+    const at = (until: number) => ({ ...reviewing, wait: { why: 'usage' as const, until, ahead: 0 } });
+    const later = NOW + 9 * 3_600_000;
     expect(runNote(at(later), NOW)).toBe(`Paused: usage limit, carries on at ${upcoming(later, NOW)}`);
     expect(runNote({ ...reviewing, wait: { why: 'usage', until: 0, ahead: 0 } }, NOW)).toBe(
       'Paused: usage limit, carries on when it resets',
     );
-    expect(runNote(at(NOW - 60), NOW)).toBe('Paused: usage limit reset, carrying on');
+    expect(runNote(at(NOW - 60_000), NOW)).toBe('Paused: usage limit reset, carrying on');
     expect(runNote(reviewing, NOW)).toBe('round 1 fixed'); // the limit lifted: its own note again
   });
 });

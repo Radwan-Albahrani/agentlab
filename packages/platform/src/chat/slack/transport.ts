@@ -22,8 +22,8 @@ import {
   type Message,
   type ThreadMessage,
   DM_LINES,
-  RECENT,
-  RECENT_DM,
+  RECENT_MS,
+  RECENT_DM_MS,
   type ChannelContext,
   type Matcher,
   type OnAction,
@@ -36,6 +36,7 @@ import {
 } from '../contract.ts';
 import type { Logger } from '../../log/index.ts';
 import { errorText, escapeRegExp } from '../../utils/text.ts';
+import { MINUTE_MS, SECOND_MS } from '../../utils/time.ts';
 
 export const IGNORED = ['message_changed', 'message_deleted', 'bot_message', 'channel_join'];
 export const WORDS = [undefined, 'thread_broadcast', 'file_share', 'bot_message', 'tombstone'];
@@ -215,7 +216,7 @@ export class SlackTransport implements ApiTransport {
 
   // The workspace's active people (no bots), refreshed in the background every ten minutes.
   peopleList(): Json[] {
-    if (Date.now() - this.people.at > 600_000) {
+    if (Date.now() - this.people.at > 10 * MINUTE_MS) {
       this.people.at = Date.now();
       void background.guarded(this.log, 'slack people', () => this.refreshPeople());
     }
@@ -399,7 +400,7 @@ export class SlackTransport implements ApiTransport {
 
   // Public channels and private ones the bot is in (member: it can post), refreshed every five minutes.
   channels(): Channel[] {
-    if (Date.now() - this.chans.at > 300_000) {
+    if (Date.now() - this.chans.at > 5 * MINUTE_MS) {
       this.chans.at = Date.now();
       void background.guarded(this.log, 'slack channel list', () => this.refreshChannels());
     }
@@ -644,7 +645,7 @@ export class SlackTransport implements ApiTransport {
           return false;
         }
         const after = Number(rec(rec(error)['data'])['retryAfter'] ?? 3);
-        await pause(after * 1000);
+        await pause(after * SECOND_MS); // Slack's retryAfter is seconds
       }
     }
     return false;
@@ -709,7 +710,9 @@ export class SlackTransport implements ApiTransport {
   }
 
   async findUpload(channel: string, since: string | number): Promise<string | null> {
-    const res = await this.client.conversations.history({ channel, oldest: Number(since).toFixed(6), limit: 50 });
+    // a time (epoch ms) is Slack's oldest in seconds; a ts already is
+    const oldest = (typeof since === 'number' ? since / SECOND_MS : Number(since)).toFixed(6);
+    const res = await this.client.conversations.history({ channel, oldest, limit: 50 });
     const m = arr(res.messages).find((x) => x['files'] && x['user'] === this.botUser());
     return m ? str(m['ts']) : null;
   }
@@ -767,7 +770,7 @@ export class SlackTransport implements ApiTransport {
   }
 
   sentAt(msg: ThreadMessage): number {
-    return Number(msg.ts);
+    return Math.round(Number(msg.ts) * 1000); // a Slack ts is epoch seconds with a fraction
   }
 
   // [path here, ''] of one Slack file downloaded into <folder>, else ['', why not].
@@ -890,7 +893,7 @@ export class SlackTransport implements ApiTransport {
       if (m['bot_id']) who += ' (app)';
       let text = str(m['text']);
       for (const a of arr(m['attachments'])) text += `\n${str(a['text']) || str(a['fallback'])}`;
-      lines.push(`[${say(Number(m['ts']), 'stamp')}] ${who}: ${this.readable(text.trim())}`);
+      lines.push(`[${say(this.sentAt(t), 'stamp')}] ${who}: ${this.readable(text.trim())}`);
       const got = folder ? await this.download(arr(m['files']), folder) : [];
       if (got.length) lines.push(`    attached: ${got.map((g) => basename(g)).join(', ')}`);
       // not downloaded: the ids the agent can fetch them by
@@ -922,7 +925,7 @@ export class SlackTransport implements ApiTransport {
         return arr(r.messages).map((m) => this.threadMessage(m));
       }
       const dm = channel.startsWith('D');
-      const oldest = (Number(triggerTs) - (dm ? RECENT_DM : RECENT)).toFixed(6);
+      const oldest = (Number(triggerTs) - (dm ? RECENT_DM_MS : RECENT_MS) / SECOND_MS).toFixed(6); // Slack's oldest is seconds
       const r = await this.client.conversations.history({
         channel,
         latest: triggerTs,

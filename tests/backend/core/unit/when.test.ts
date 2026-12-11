@@ -4,11 +4,12 @@ import { companionFiles, companionSource } from '#tests/backend/support/companio
 import { beforeEach, expect, test } from 'bun:test';
 import { prompts } from '#backend/src/features/tasks/index.ts';
 import * as when from '@agentlab/platform/chat/when';
+import { DAY_MS, HOUR_MS } from '@agentlab/platform/utils/time';
 
 beforeEach(fresh);
 
 function at(y: number, mo: number, d: number, h: number, mi: number): number {
-  return new Date(y, mo - 1, d, h, mi).getTime() / 1000;
+  return new Date(y, mo - 1, d, h, mi).getTime();
 }
 
 test.each([
@@ -27,9 +28,9 @@ test('noon and midnight read as twelve', () => {
 });
 
 test('near names the day only when it is more than a day away', () => {
-  const soon = Date.now() / 1000 + 3600;
+  const soon = Date.now() + HOUR_MS;
   expect(when.say(soon, 'near')).toBe(when.say(soon, 'time'));
-  const later = Date.now() / 1000 + 3 * 86400;
+  const later = Date.now() + 3 * DAY_MS;
   expect(when.say(later, 'near')).toBe(when.say(later, 'day'));
 });
 

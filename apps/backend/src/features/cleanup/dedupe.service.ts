@@ -116,7 +116,7 @@ export class CleanupDedupeService extends Context.Service<CleanupDedupeService, 
       });
 
     return {
-      dedupe: (tops, dry = false, now = Date.now() / 1000) =>
+      dedupe: (tops, dry = false, now = Date.now()) =>
         Effect.gen(function* deduping() {
           const byShape = yield* grouped(tops, now);
           return yield* Effect.sync((): [number, number] => {

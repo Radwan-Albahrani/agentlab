@@ -1,7 +1,8 @@
-// A chat that goes quiet: the reconciler's stall watch holds its run after STALL_S with no activity, asking its owner;
+// A chat that goes quiet: the reconciler's stall watch holds its run after STALL_MS with no activity, asking its owner;
 // a Nudge says continue, a Stop halts the chat.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
-import { STALL_S } from '@agentlab/core/docket-model';
+import { STALL_MS } from '@agentlab/core/docket-model';
+import { MINUTE_MS } from '@agentlab/platform/utils/time';
 import { folder } from '#backend/src/features/runs/utils/pipeline.ts';
 import type { NotWaiting } from '#backend/src/features/runs/errors.ts';
 import { decide, startRun, steer } from '#backend/src/features/runs/utils/owner-events.ts';
@@ -31,8 +32,8 @@ async function working(w: World): Promise<void> {
 }
 
 // No look in between would see anything: the clock jumps, then the run looks once.
-async function quiet(w: World, seconds: number): Promise<void> {
-  await w.pass(`${seconds} seconds`);
+async function quiet(w: World, ms: number): Promise<void> {
+  await w.pass(ms);
   await w.look();
 }
 
@@ -43,23 +44,23 @@ describe('a chat that goes quiet', () => {
   test('the watch counts from the last activity in the chat, and a usage limit’s reset counts as activity', async () => {
     const w = await world();
     await working(w);
-    await quiet(w, STALL_S - 60);
+    await quiet(w, STALL_MS - MINUTE_MS);
     expect(stalls(w)).toEqual([]);
     w.t3.ownerWrites('t1'); // activity: the watch counts from here
-    await quiet(w, STALL_S - 60);
+    await quiet(w, STALL_MS - MINUTE_MS);
     expect(stalls(w)).toEqual([]);
-    w.paused = w.nowS() + 600; // a usage limit holds the agent: its reset counts as activity
+    w.paused = w.nowMs() + 10 * MINUTE_MS; // a usage limit holds the agent: its reset counts as activity
     await w.look();
     w.paused = undefined;
-    await quiet(w, STALL_S - 60);
+    await quiet(w, STALL_MS - MINUTE_MS);
     expect(stalls(w)).toEqual([]);
     expect(w.stage()).toBe('working');
   });
 
-  test('none for STALL_S leaves the run stuck, asking its owner once; Nudge says continue and follows the chat again', async () => {
+  test('none for STALL_MS leaves the run stuck, asking its owner once; Nudge says continue and follows the chat again', async () => {
     const w = await world();
     await working(w);
-    await quiet(w, STALL_S);
+    await quiet(w, STALL_MS);
     expect(w.stage()).toBe('working');
     expect(w.link.last()).toMatchObject({
       stage: 'working',
@@ -69,13 +70,13 @@ describe('a chat that goes quiet', () => {
       },
     });
     expect(w.facts()?.note).toBe('the chat went quiet');
-    await quiet(w, STALL_S);
+    await quiet(w, STALL_MS);
     expect(stalls(w)).toHaveLength(1); // stuck: asked once
     expect(await w.do('steer', steer('run1', 'still there?'))).toBe(true);
     // its owner's comment is activity: the held run follows the chat again at its next look
     await w.later('1 minute');
     expect(w.loaded()?.snapshot.context.hold).toBe('');
-    await quiet(w, STALL_S);
+    await quiet(w, STALL_MS);
     expect(stalls(w)).toHaveLength(2);
     const before = w.t3.sent('t1').length;
     await w.do('decide', decide(nudge));
@@ -95,7 +96,7 @@ describe('a chat that goes quiet', () => {
   test('Stop on a stuck run stops it and halts its chat', async () => {
     const w = await world();
     await working(w);
-    await quiet(w, STALL_S);
+    await quiet(w, STALL_MS);
     await w.do('decide', decide({ ...nudge, yes: false }));
     await w.later('1 minute');
     expect(w.t3.stops).toEqual(['t1']);
@@ -105,7 +106,7 @@ describe('a chat that goes quiet', () => {
   test('the review chat is watched: a Nudge sends continue into it', async () => {
     const w = await world();
     await toReview(w);
-    await quiet(w, STALL_S);
+    await quiet(w, STALL_MS);
     expect(w.link.lastAsk()?.text).toStartWith('No activity in the review chat for 2 h.');
     const before = w.t3.sent('t2').length;
     await w.do('decide', decide(nudge));
@@ -120,7 +121,7 @@ describe('a chat that goes quiet', () => {
     w.bot = true;
     await toReview(w);
     companion(w, 'run1-a1-r0-review', { type: 'take' });
-    await quiet(w, STALL_S - 60);
+    await quiet(w, STALL_MS - MINUTE_MS);
     expect(stalls(w)).toEqual([]);
     expect(w.stage()).toBe('reviewing');
   });

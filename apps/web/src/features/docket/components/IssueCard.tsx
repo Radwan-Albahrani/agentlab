@@ -13,7 +13,6 @@ import {
   PRIORITY_LABEL,
   queuedSince,
   runLabel,
-  sec,
   stuckQueued,
   waitLine,
   stageTone,
@@ -358,7 +357,7 @@ export function RunLine({ card }: { card: DocketCard }) {
   // (so does a running run whose chat a usage limit holds)
   const held = card.stage === 'queued' ? card.waitsOn !== 'stuck' : isRunning(card);
   const waits = (now: number) => (held ? waitLine(card, now) : '');
-  const since = (now: number) => (isRunning(card) ? ago(sec(card.ran ?? card.updated), now) : '');
+  const since = (now: number) => (isRunning(card) ? ago(card.ran ?? card.updated, now) : '');
   const now = useNowFor((n) => waits(n) || since(n));
   if (!card.stage) return null;
   const tone = stageTone(card);
@@ -394,7 +393,7 @@ export function RunLine({ card }: { card: DocketCard }) {
   );
 }
 
-const today = (now: number) => ymd(new Date(now * 1000));
+const today = (now: number) => ymd(new Date(now));
 
 /** How long it has been in its status: "3 d". */
 function AgeIn({ card }: { card: DocketCard }) {

@@ -36,8 +36,8 @@ import {
   type Message,
   type ThreadMessage,
   DM_LINES,
-  RECENT,
-  RECENT_DM,
+  RECENT_MS,
+  RECENT_DM_MS,
   type ChannelContext,
   type Matcher,
   type OnAction,
@@ -50,6 +50,7 @@ import {
 } from '../contract.ts';
 import type { Logger } from '../../log/index.ts';
 import { errorText } from '../../utils/text.ts';
+import { MINUTE_MS, SECOND_MS } from '../../utils/time.ts';
 
 export const MAX_UPLOAD = 10 * 1024 * 1024; // a file in a server without boosts (10 MiB); larger ones are skipped
 export const MAX_DOWNLOAD = 100 * 1024 * 1024;
@@ -133,7 +134,7 @@ interface PersonRow {
 type Job = () => Promise<void>;
 
 function now(): number {
-  return Date.now() / 1000;
+  return Date.now();
 }
 
 // Snowflake order, exact (strings of different length compare as numbers).
@@ -143,14 +144,14 @@ export function cmp(a: string, b: string): number {
   return x < y ? -1 : x > y ? 1 : 0;
 }
 
-// When a snowflake was made, in epoch seconds.
-export function seconds(id: string): number {
-  return /^\d+$/.test(id) ? Number((BigInt(id) >> 22n) + BigInt(EPOCH)) / 1000 : 0;
+// When a snowflake was made, in epoch ms.
+export function madeAt(id: string): number {
+  return /^\d+$/.test(id) ? Number((BigInt(id) >> 22n) + BigInt(EPOCH)) : 0;
 }
 
-// The smallest snowflake of an epoch time (seconds).
-export function snowflake(sec: number): string {
-  return String((BigInt(Math.max(0, Math.round(sec * 1000) - EPOCH)) << 22n) | 0n);
+// The smallest snowflake of an epoch time (ms).
+export function snowflake(atMs: number): string {
+  return String((BigInt(Math.max(0, Math.round(atMs) - EPOCH)) << 22n) | 0n);
 }
 
 export class DiscordTransport implements Transport {
@@ -300,7 +301,7 @@ export class DiscordTransport implements Transport {
 
   flush(force = false): void {
     if (!this.dirty.size) return;
-    if (!force && now() - this.flushedAt < 3) return;
+    if (!force && now() - this.flushedAt < 3 * SECOND_MS) return;
     const items: Json = {};
     if (this.dirty.has('people')) items['dc:people'] = Object.fromEntries(this.people);
     if (this.dirty.has('values')) items['dc:values'] = Object.fromEntries(this.values);
@@ -590,7 +591,7 @@ export class DiscordTransport implements Transport {
   // Is the owner a member of this server? Read when first needed, again every ten minutes (two when they weren't).
   private async ownerHere(guild: string): Promise<boolean> {
     const known = this.trust.get(guild);
-    if (known && now() - known[1] < (known[0] ? 600 : 120)) return known[0];
+    if (known && now() - known[1] < (known[0] ? 10 * MINUTE_MS : 2 * MINUTE_MS)) return known[0];
     const owner = this.ownerRaw();
     if (!owner) return false;
     try {
@@ -946,7 +947,7 @@ export class DiscordTransport implements Transport {
 
   // The text channels of every server the owner is in, the bot's reach marked (member: it can read and post there).
   channels(): Channel[] {
-    if (now() - this.list.at > 300) {
+    if (now() - this.list.at > 5 * MINUTE_MS) {
       this.list.at = now();
       void background.guarded(this.log, 'discord channel list', () => this.refreshChannels());
     }
@@ -1401,10 +1402,10 @@ export class DiscordTransport implements Transport {
     this.changed(channel, ts);
   }
 
-  // The newest message with files the bot sent in this channel after `since` (a message id, or an epoch time).
+  // The newest message with files the bot sent in this channel after `since` (a message id, or a time in epoch ms).
   async findUpload(channel: string, since: string | number): Promise<string | null> {
     const s = String(since);
-    const after = /^\d+$/.test(s) && s.length >= 15 ? s : /^\d+(\.\d+)?$/.test(s) ? snowflake(Number(s)) : '0';
+    const after = typeof since === 'number' ? snowflake(since) : /^\d+$/.test(s) && s.length >= 15 ? s : '0';
     const found = (await this.list_(`/channels/${rawId(channel)}/messages`, { limit: '50', after: after || '0' }))
       .filter((m) => this.isMine(rec(m['author'])) && arr(m['attachments']).length)
       .map((m) => str(m['id']))
@@ -1495,7 +1496,7 @@ export class DiscordTransport implements Transport {
       edited: Boolean(m['edited_timestamp']),
       deleted: false, // a deleted message is not returned at all
       notice: ![0, 19].includes(Number(m['type'] ?? 0)),
-      at: seconds(str(m['id'])),
+      at: madeAt(str(m['id'])),
       native: m,
     };
   }
@@ -1569,7 +1570,7 @@ export class DiscordTransport implements Transport {
 
   // When the message was sent: read off its snowflake.
   sentAt(msg: ThreadMessage): number {
-    return msg.at ?? seconds(msg.ts);
+    return msg.at ?? madeAt(msg.ts);
   }
 
   // The whole thread, or for a new message the ones before it: in a channel the last minutes, in a DM the last days.
@@ -1586,12 +1587,12 @@ export class DiscordTransport implements Transport {
       }
       const ch = rawId(channel);
       const dm = this.dms.has(ch);
-      const oldest = seconds(triggerTs) - (dm ? RECENT_DM : RECENT);
+      const oldest = madeAt(triggerTs) - (dm ? RECENT_DM_MS : RECENT_MS);
       const got = await this.list_(`/channels/${ch}/messages`, {
         limit: String(dm ? DM_LINES : 12),
         before: String(BigInt(triggerTs) + 1n), // the trigger included
       });
-      return this.sorted(got.filter((m) => seconds(str(m['id'])) >= oldest));
+      return this.sorted(got.filter((m) => madeAt(str(m['id'])) >= oldest));
     } catch (error) {
       this.log.warn('context failed:', this.scrub(error).slice(0, 120));
       return [];

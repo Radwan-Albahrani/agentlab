@@ -2,6 +2,7 @@
 // once the login is written again or the owner continues the chat in T3.
 import { bot, fresh, t3Quiet } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
+import { MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { publish } from '#backend/src/features/companions/index.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { machine, tasking as tasks } from '#backend/src/features/tasks/index.ts';
@@ -63,7 +64,7 @@ test('an expired sign-in waits instead of failing and goes on once the login is 
   expect(sent).toEqual([]);
   expect(machine.running(t)).toBe(true);
 
-  loginWritten(Date.now() / 1000 + 5); // the owner signed in again
+  loginWritten(Date.now() + 5 * SECOND_MS); // the owner signed in again
   await tasks.tick(t);
   expect(sent).toEqual([tasks.SIGNIN_NUDGE]);
   await tasks.tick(t); // said once, not every pass
@@ -102,10 +103,10 @@ test('a sign-in that never comes ends the turn as failed after a day', async () 
   const t = aTask();
   await tasks.tick(t);
   if (!t.paused) throw new Error('not waiting');
-  t.paused.at -= tasks.SIGNIN_LIMIT - 60;
+  t.paused.at -= tasks.SIGNIN_LIMIT_MS - MINUTE_MS;
   await tasks.tick(t);
   expect(machine.running(t)).toBe(true);
-  t.paused.at -= 120;
+  t.paused.at -= 2 * MINUTE_MS;
   await tasks.tick(t);
   expect(machine.running(t)).toBe(false);
   expect(machine.outcome(t)).toBe('failed');

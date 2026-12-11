@@ -35,7 +35,7 @@ export async function groupOf(d: store.Store & { jobs: WatchJobs }): Promise<Gro
   const due = await Promise.all(
     running.filter((w) => w.context.releasedAt > 0 && !w.context.windowOver).map((w) => d.jobs.next(`check-${w.id}`)),
   );
-  const soonest = due.flatMap((ms) => (ms === null ? [] : [ms / 1000]));
+  const soonest = due.flatMap((at) => (at === null ? [] : [at]));
   return GroupView.parse({
     running: running.map((w) => w.id),
     thread: chat?.thread ?? '',
@@ -76,7 +76,6 @@ export async function viewOf(d: store.Store & { jobs: WatchJobs }, w: store.Watc
   const done = checks.filter((c) => c.state === 'done');
   const chat = checks.findLast((c) => c.thread);
   const last = checks.at(-1);
-  const seconds = (ms: number | null) => (ms === null ? null : ms / 1000);
   const config = w.config;
   const hits = store.hitsOf(d, w.id);
   return {
@@ -160,7 +159,7 @@ export async function viewOf(d: store.Store & { jobs: WatchJobs }, w: store.Watc
       count: done.length,
       missed: checks.filter((c) => c.state === 'missed').length,
       note: last?.why ?? '',
-      every: w.context.releasedAt ? checkEveryMs(w.context.releasedAt, d.ctx.now()) / 1000 : 0,
+      every: w.context.releasedAt ? checkEveryMs(w.context.releasedAt, d.ctx.now()) : 0,
       runs: checks.slice(-RUNS_SHOWN).map((c) => {
         const said = c.output?.claims ?? [];
         const count = (verdict: string) => said.filter((x) => x.verdict === verdict).length;
@@ -177,8 +176,8 @@ export async function viewOf(d: store.Store & { jobs: WatchJobs }, w: store.Watc
     },
     signins: signins.map((s) => ({ server: s.server, state: s.state, why: s.context.why })),
     next: {
-      check: seconds(await d.jobs.next(`check-${w.id}`)),
-      release: seconds(await d.jobs.next(`release-${w.id}`)),
+      check: await d.jobs.next(`check-${w.id}`),
+      release: await d.jobs.next(`release-${w.id}`),
     },
     budget: { wakes: w.context.wakes },
     noSignal: w.noSignal,

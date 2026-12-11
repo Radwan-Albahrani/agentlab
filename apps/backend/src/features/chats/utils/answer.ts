@@ -2,6 +2,7 @@
 // (contracts' `bridge`).
 import type { CallError } from '@agentlab/core';
 import { LIMITED } from '@agentlab/core/bridge';
+import { wireSecondsOrNull } from '@agentlab/core/wire-time';
 import { refuse } from '@agentlab/platform/rpc/fastify';
 import type { Ctx } from '@/core/agent-ctx.ts';
 
@@ -28,6 +29,6 @@ export function bridgeError(ctx: Ctx, error: unknown, what = 'T3'): CallError {
   const why = isT3Failure(error) && ['T3Unreachable', 'T3Refused'].includes(error._tag) ? error.why : String(error);
   if (why.endsWith(TIMED_OUT)) return refuse(504, TIMED_OUT);
   const [limited, resetsAt] = ctx.t3.limit(why);
-  if (limited) return refuse(LIMITED, `${what}: ${why}`.slice(0, 400), { resets_at: resetsAt });
+  if (limited) return refuse(LIMITED, `${what}: ${why}`.slice(0, 400), { resets_at: wireSecondsOrNull(resetsAt) });
   return refuse(502, `${what}: ${why}`.slice(0, 400));
 }

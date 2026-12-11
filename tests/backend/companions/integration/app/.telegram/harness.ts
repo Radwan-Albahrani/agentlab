@@ -45,7 +45,7 @@ export const tg = new TelegramTransport(channelContext('telegram'), {
   store,
   token: '123:TEST-TOKEN',
   files: join(ROOT, 'tg-files'),
-  groupWait: 0,
+  groupWaitMs: 0,
   sleep: async () => {},
 });
 tg.fetchBytes = api.fetchBytes;

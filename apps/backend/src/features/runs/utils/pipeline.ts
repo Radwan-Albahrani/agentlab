@@ -16,6 +16,7 @@
 // loses nothing: the next tick reads the same rows again.
 import { join } from 'node:path';
 import type { Layer } from 'effect';
+import { HOUR_MS, MINUTE_MS } from '@agentlab/platform/utils/time';
 import type { z } from 'zod';
 import type { IssueBrief, IssueRef, toAgent } from '@agentlab/core/docket-link';
 import {
@@ -55,9 +56,9 @@ export type Decision = z.output<typeof toAgent.decide.input>;
 const RISKY = /migrat|\bauth|infra|secret|credential|dependenc|deploy|delet|drop table|permission/i;
 const OVER: ReadonlySet<Stage> = new Set(OVER_STAGES);
 export const CI_WAITS = 60; // minutes a merge waits for a running CI
-export const RESTART_GRACE_S = 60; // T3 gets this long after its start to continue a cut turn itself before the run does
-export const HALT_RETRY_S = 15; // a stop T3 refused is sent again after this, doubling
-export const PICKUP_S = 300; // the companion looks for hand-overs every minute: five minutes is it being down
+export const RESTART_GRACE_MS = 60_000; // T3 gets this long after its start to continue a cut turn itself before the run does
+export const HALT_RETRY_MS = 15_000; // a stop T3 refused is sent again after this, doubling
+export const PICKUP_MS = 300_000; // the companion looks for hand-overs every minute: five minutes is it being down
 const LEGACY_REFUSED = 'T3 did not take the go-ahead.'; // how a run from before `approved` failed once its plan was OK'd
 
 export type { Facts };
@@ -91,7 +92,7 @@ export function freshFacts(): Facts {
     activeMs: 0,
     heldMs: 0,
     wait: '',
-    limitHeld: 0,
+    limitHeldMs: 0,
     limitLookedMs: 0,
     haltReadMs: 0,
     mergeLooks: 0,
@@ -136,9 +137,9 @@ export interface PipelineDeps {
   rung: Rung; // one call to a rung of the review ladder (null: it failed or was too slow)
   modelSettings(): ModelSettings; // the owner's model settings: which tier each kind of work starts on
   pollMs: number; // a working run's ticks
-  pickupS: number; // a review the companion has not picked up by then (down or stuck) is done by the agent itself
-  companionWaitS: number; // so is one it picked up but has not handed back by then
-  stallS: number; // a chat with no activity this long leaves its run stuck (STALL_S)
+  pickupMs: number; // a review the companion has not picked up by then (down or stuck) is done by the agent itself
+  companionWaitMs: number; // so is one it picked up but has not handed back by then
+  stallMs: number; // a chat with no activity this long leaves its run stuck (STALL_MS)
   layer?: Layer.Layer<Services>; // the core's services instead of the live ones built from the above (tests)
 }
 
@@ -281,9 +282,9 @@ function fileOf(stage: Stage): string {
   return stage === 'reviewing' ? 'review.json' : 'card.json';
 }
 
-function span(s: number): string {
-  if (s >= 3600 && s % 3600 === 0) return `${s / 3600} h`;
-  const m = Math.round(s / 60);
+function span(ms: number): string {
+  if (ms >= HOUR_MS && ms % HOUR_MS === 0) return `${ms / HOUR_MS} h`;
+  const m = Math.round(ms / MINUTE_MS);
   return m === 1 ? '1 minute' : `${m} minutes`;
 }
 
@@ -330,11 +331,11 @@ export function messageOf(d: PipelineDeps, runId: string, run: Loaded, e: Owes):
   }
 }
 
-export function holdText(hold: Hold, stage: Stage, stallS: number, why = ''): string {
+export function holdText(hold: Hold, stage: Stage, stallMs: number, why = ''): string {
   const chat = stage === 'reviewing' ? 'the review chat' : 'the chat';
   switch (hold) {
     case 'quiet':
-      return `No activity in ${chat} for ${span(stallS)}. Nudge it to carry on, or stop the run to free its slot.`;
+      return `No activity in ${chat} for ${span(stallMs)}. Nudge it to carry on, or stop the run to free its slot.`;
     case 'owner':
       return `You stopped ${chat} in T3, so Docket left it alone. Nudge it to carry on, or stop the run.`;
     case 'refused':

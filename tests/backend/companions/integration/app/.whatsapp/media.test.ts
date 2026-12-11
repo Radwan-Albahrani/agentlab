@@ -7,11 +7,12 @@ import { beforeEach, expect, test } from 'bun:test';
 import { AGENT_FILES, FILES } from '#tests/backend/support/companion/env.ts';
 import { prompts, tasking as tasks } from '#backend/src/features/tasks/index.ts';
 import { FRIEND, OWNER, PNG } from '@agentlab/platform/chat/whatsapp/fake';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 
 beforeEach(freshWa);
 
 function now(): number {
-  return Date.now() / 1000;
+  return Date.now();
 }
 
 // A message in GOWA's store (MessageInfo), `ago` seconds old.
@@ -28,7 +29,7 @@ function stored(
     sender_jid: mine ? OWNER : FRIEND,
     sender_display_name: mine ? 'Sam' : 'Alex',
     content,
-    timestamp: new Date((now() - ago) * 1000).toISOString(),
+    timestamp: new Date(now() - ago * SECOND_MS).toISOString(),
     is_from_me: mine,
     media_type: '',
     filename: '',

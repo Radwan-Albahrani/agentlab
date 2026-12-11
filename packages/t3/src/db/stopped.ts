@@ -2,7 +2,8 @@
 // hub's way to tell a limit stop from a real failure.
 import { and, eq, gte, inArray, isNotNull, isNull, ne, notInArray, sql } from 'drizzle-orm';
 import { Effect } from 'effect';
-import { epoch, field, inProgress, parentOf, query, stamp, typedInT3, type T3, type T3DbError } from './index.ts';
+import { HOUR_MS } from '@agentlab/platform/utils/time';
+import { epochMs, field, inProgress, parentOf, query, stamp, typedInT3, type T3, type T3DbError } from './index.ts';
 import { fromRun, type Hit } from './limits.ts';
 import { Message, Run, Thread, TurnItem } from './schema.ts';
 
@@ -11,7 +12,7 @@ export interface Limited {
   thread: string;
   title: string;
   run: string; // the stopped run: one "continue" per stopped run
-  stopped: number; // epoch seconds
+  stopped: number; // epoch ms
   resets_at: number | null; // null when nothing says
 }
 
@@ -22,7 +23,7 @@ export interface EndedRun {
   done: string | null; // T3's completedAt
 }
 
-export const RECENT_S = 24 * 3600; // an older stop is left alone: someone has seen it by now
+export const RECENT_MS = 24 * HOUR_MS; // an older stop is left alone: someone has seen it by now
 
 // {run: [hit, reset]} for these ended runs: whether a usage limit stopped each, read from its error items and words.
 export function limitStops(db: T3, runs: readonly EndedRun[]): Effect.Effect<Map<string, Hit>, T3DbError> {
@@ -59,7 +60,7 @@ export function limitStops(db: T3, runs: readonly EndedRun[]): Effect.Effect<Map
     }
     for (const r of runs) {
       const error = r.status === 'failed' ? (errors.get(r.run) ?? '') : '';
-      out.set(r.run, fromRun(error, said.get(r.run) ?? [], epoch(r.done)));
+      out.set(r.run, fromRun(error, said.get(r.run) ?? [], epochMs(r.done)));
     }
     return out;
   });
@@ -68,7 +69,7 @@ export function limitStops(db: T3, runs: readonly EndedRun[]): Effect.Effect<Map
 // Chats whose latest finished run a usage limit stopped within `recent`, with no run going since (a queued run that
 // never started, which T3 keeps behind a paused turn, does not count), not archived or deleted. Two queries: the
 // runs, then their error items and words.
-export function limited(db: T3, now: number, recent: number = RECENT_S): Effect.Effect<Limited[], T3DbError> {
+export function limited(db: T3, now: number, recent: number = RECENT_MS): Effect.Effect<Limited[], T3DbError> {
   return Effect.gen(function* limited() {
     const since = stamp(now - recent);
     const rows = yield* query(() => {
@@ -114,7 +115,7 @@ export function limited(db: T3, now: number, recent: number = RECENT_S): Effect.
     for (const r of rows) {
       const [hit, resets] = stops.get(r.run) ?? [false, null];
       if (hit)
-        out.push({ thread: r.thread, title: r.title ?? '', run: r.run, stopped: epoch(r.done), resets_at: resets });
+        out.push({ thread: r.thread, title: r.title ?? '', run: r.run, stopped: epochMs(r.done), resets_at: resets });
     }
     return out;
   });
@@ -161,7 +162,7 @@ export function settled(db: T3, runs: readonly string[]): Effect.Effect<Record<s
       if (!r || !p || r.deleted || p['deletedAt']) out[run] = SETTLED_BY.deleted;
       else if (p['archivedAt']) out[run] = SETTLED_BY.archived;
       else if (p['settledOverride'] === 'settled' && !r.parent) out[run] = SETTLED_BY.marked;
-      else open.push({ run, thread: r.thread, stopped: epoch(r.done) });
+      else open.push({ run, thread: r.thread, stopped: epochMs(r.done) });
     }
     if (!open.length) return out;
     const threads = [...new Set(open.map((o) => o.thread))];
@@ -186,7 +187,7 @@ export function settled(db: T3, runs: readonly string[]): Effect.Effect<Record<s
         .all(),
     );
     for (const o of open) {
-      const since = (at: string | null) => epoch(at) > o.stopped;
+      const since = (at: string | null) => epochMs(at) > o.stopped;
       const next = later.filter((l) => l.thread === o.thread && l.run !== o.run && (since(l.asked) || since(l.done)));
       if (wrote.some((m) => m.thread === o.thread && since(m.at))) out[o.run] = SETTLED_BY.wrote;
       else if (next.some((l) => l.status === 'completed')) out[o.run] = SETTLED_BY.finished;

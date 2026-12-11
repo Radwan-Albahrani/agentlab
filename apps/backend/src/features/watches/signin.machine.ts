@@ -10,7 +10,7 @@ export { SIGNIN_STATES, type SigninState } from '@agentlab/core/watch';
 
 // Loose: a saved context keeps the keys an older version wrote.
 export const SigninContext = z.looseObject({
-  expiresAt: z.number(), // epoch seconds of the access token, 0 when it has none (a header connector)
+  expiresAt: z.number(), // epoch ms of the access token, 0 when it has none (a header connector)
   why: z.string(),
 });
 export type SigninContext = z.infer<typeof SigninContext>;

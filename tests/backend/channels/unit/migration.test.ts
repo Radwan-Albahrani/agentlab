@@ -181,3 +181,90 @@ test('a database made new needs no copy and has foreign keys on', () => {
   expect(opened.db.all<{ foreign_keys: number }>(sql`pragma foreign_keys`)).toEqual([{ foreign_keys: 1 }]);
   opened.close();
 });
+
+// channels.db as the migrations before the one that made the transports' times ms left it
+function beforeTimesMs(path: string): void {
+  const old = join(dir, 'before-times-ms');
+  mkdirSync(old);
+  for (const folder of readdirSync(MIGRATIONS.channels).filter((f) => f < '20261214100000_times_ms')) {
+    cpSync(join(MIGRATIONS.channels, folder), join(old, folder), { recursive: true });
+  }
+  openChannels(path, old).close();
+}
+
+test("the transports' rows hold ms, only where a number is a time of ours, and opening again changes nothing", () => {
+  const path = join(dir, 'times', 'channels.db');
+  mkdirSync(join(dir, 'times'));
+  beforeTimesMs(path);
+  const db = new Database(path);
+  db.run(
+    "insert into channels (id, app, owner_id, label, updated_ms) values ('wa', 'whatsapp', 'sam', 'W', 1), ('tg', 'telegram', 'sam', 'T', 1)",
+  );
+  const put = db.query('insert into store (channel_id, key, value) values (?, ?, ?)');
+  const meta = {
+    owner: 'a@s.whatsapp.net',
+    last: 1_800_000_000.123456, // a ts, WhatsApp's own id minted in seconds: it stays
+    heard: 1_800_000_100.5,
+    calls: { 'a.b@s.whatsapp.net': 1_800_000_001, 'g@g.us': 1_800_000_002.25 },
+    commands: { 'c@s.whatsapp.net': 1_800_000_003 },
+    guests: { 'p@s.whatsapp.net': { who: 'p', at: 1_800_000_004 } },
+    hold: { state: 'banned', until: 1_800_009_999 },
+    timelock: {},
+    names: { 'a@s.whatsapp.net': 'Alex' },
+  };
+  put.run('wa', 'wa:meta', JSON.stringify(meta));
+  put.run(
+    'wa',
+    'wa:log:a@s.whatsapp.net',
+    JSON.stringify([
+      { ts: '1800000000.100000', id: 'A', at: 1_800_000_000.5, shown: 1_800_000_001, call: 'working' },
+      { ts: '1800000001.100000', id: 'B', at: 1_800_000_001.5 },
+    ]),
+  );
+  put.run('wa', 'wa:log:empty@g.us', '[]');
+  put.run('wa', 'wa:sent', '["A","B"]');
+  put.run('wa', 'wa:device', '"leafy"');
+  put.run(
+    'tg',
+    'tg:log:5:',
+    JSON.stringify([
+      { id: '1', at: 1_800_000_005 },
+      { id: '2', at: 1_800_000_006 },
+    ]),
+  );
+  put.run('tg', 'tg:guest:chat:guest_1_2', JSON.stringify({ at: 1_800_000_007, ts: '5', state: 'held' }));
+  put.run('tg', 'tg:guest:conv:c', JSON.stringify({ first: 'x', at: 1_800_000_008 }));
+  put.run('tg', 'tg:idx:5', JSON.stringify({ '1': 0 }));
+  db.close();
+
+  openChannels(path).close();
+  const stored = (key: string): unknown =>
+    JSON.parse(String(rows(path, `select value from store where key = '${key}'`)[0]?.[0]));
+  expect(stored('wa:meta')).toEqual({
+    ...meta,
+    heard: 1_800_000_100_500,
+    calls: { 'a.b@s.whatsapp.net': 1_800_000_001_000, 'g@g.us': 1_800_000_002_250 },
+    commands: { 'c@s.whatsapp.net': 1_800_000_003_000 },
+    guests: { 'p@s.whatsapp.net': { who: 'p', at: 1_800_000_004_000 } },
+    hold: { state: 'banned', until: 1_800_009_999_000 },
+  });
+  expect(stored('wa:log:a@s.whatsapp.net')).toEqual([
+    { ts: '1800000000.100000', id: 'A', at: 1_800_000_000_500, shown: 1_800_000_001_000, call: 'working' },
+    { ts: '1800000001.100000', id: 'B', at: 1_800_000_001_500 },
+  ]);
+  expect(stored('wa:log:empty@g.us')).toEqual([]);
+  expect(stored('wa:sent')).toEqual(['A', 'B']);
+  expect(stored('wa:device')).toBe('leafy');
+  expect(stored('tg:log:5:')).toEqual([
+    { id: '1', at: 1_800_000_005_000 },
+    { id: '2', at: 1_800_000_006_000 },
+  ]);
+  expect(stored('tg:guest:chat:guest_1_2')).toEqual({ at: 1_800_000_007_000, ts: '5', state: 'held' });
+  expect(stored('tg:guest:conv:c')).toEqual({ first: 'x', at: 1_800_000_008_000 });
+  expect(stored('tg:idx:5')).toEqual({ '1': 0 });
+  expect(rows(path, 'select count(*) from store')).toEqual([[9]]);
+
+  const once = rows(path, 'select channel_id, key, value from store order by 1, 2');
+  openChannels(path).close();
+  expect(rows(path, 'select channel_id, key, value from store order by 1, 2')).toEqual(once);
+});

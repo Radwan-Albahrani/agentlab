@@ -9,7 +9,8 @@ import { gigabytes } from './size-rules.ts';
 
 export const WARN_AT = 80; // % of the pool, the WSL disk or an agent's share: the owner is pushed, the agent told in its T3
 export const BLOCK_AT = 95; // %: builds, deploys and heavy jobs are refused until space is freed
-export const STALE_S = 15 * 60; // an older measurement is taken again before it decides a build
+export const STALE_MS = 15 * 60 * 1000; // an older measurement is taken again before it decides a build
+export const STALE_S = STALE_MS / 1000; // the same in agentctl's seconds
 // A disk with this little free warns or blocks whatever its %: the WSL disk can fill before the pool does.
 export const WARN_FREE = 8e9;
 export const BLOCK_FREE = 4e9;
@@ -100,7 +101,9 @@ export function diskOf(size: number, free: number): Disk {
 }
 
 export const Budget = z.object({
-  at: z.number(), // epoch s it was measured
+  // when it was measured, in the unit of whoever holds it: epoch ms in the host and the hub, epoch seconds in usage.json and
+  // in agentctl (which reads it there)
+  at: z.number(),
   budget: z.number(), // bytes: the pool's size
   used: z.number(), // in the pool
   pct: z.number(), // of the pool

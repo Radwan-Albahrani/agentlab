@@ -16,6 +16,7 @@ import {
 } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
 import { existsSync } from 'node:fs';
+import { MINUTE_MS } from '@agentlab/platform/utils/time';
 import { join } from 'node:path';
 import { useSlack } from '#backend/src/features/channels/index.ts';
 import { routing } from '#backend/src/features/companions/index.ts';
@@ -42,8 +43,8 @@ const route = (m: Message) => routing.route(m);
 let sent: string[] = [];
 let now = Date.now();
 
-function wait(s: number): void {
-  now += s * 1000;
+function wait(ms: number): void {
+  now += ms;
   setSystemTime(new Date(now));
 }
 
@@ -556,7 +557,7 @@ test('the thinking line is edited where it was posted and follows the turn', asy
   expect(bot.updates.some((u) => u.channel === ALEX_DM && u['ts'] === old)).toBe(true);
   bot.updates.length = 0;
   spyOn(t3, 'snapshot').mockResolvedValue(snapshot('running', 'Reading the logs', { running: true }));
-  wait(60); // past STATUS_EVERY (Python's test set it to 0)
+  wait(MINUTE_MS); // past STATUS_EVERY (Python's test set it to 0)
   await tasks.tick(t);
   await settled();
   expect(bot.updates.length).toBeGreaterThan(0);

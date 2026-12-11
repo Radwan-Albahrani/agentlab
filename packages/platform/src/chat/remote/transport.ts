@@ -612,7 +612,7 @@ export class RemoteTransport implements Transport {
   }
 
   async findUpload(channel: string, since: string | number): Promise<string | null> {
-    const got = await this.read({ op: 'findUpload', conversation: this.down(channel), since: String(since) });
+    const got = await this.read({ op: 'findUpload', conversation: this.down(channel), since });
     return typeof got === 'string' ? got : null;
   }
 
@@ -664,7 +664,7 @@ export class RemoteTransport implements Transport {
 
   // When a message was sent: the channel's transport said it with each message it read (`at`).
   sentAt(msg: ThreadMessage): number {
-    return msg.at ?? Number(msg.ts);
+    return msg.at ?? Math.round(Number(msg.ts) * 1000); // a ts without `at` is epoch seconds (Slack, WhatsApp)
   }
 
   async threadMessages(

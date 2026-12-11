@@ -7,6 +7,7 @@ import { basename } from 'node:path';
 import type { CleanupItem } from '@agentlab/core/host';
 import { runtime } from '@agentlab/core/runtime';
 import { plural } from '@agentlab/platform/utils/text';
+import { HOUR_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { Context, Effect, Layer } from 'effect';
 import { askAccounts } from '@/core/accounts-client.ts';
 import { HostContext, type Host } from '@/core/host-context.ts';
@@ -29,7 +30,7 @@ import {
 export interface Sweep {
   chats: Effect.Effect<Map<string, number | null> | undefined>; // the agent's chatsDone (scan.service.ts)
   proc?: string;
-  now?: number; // epoch s
+  now?: number; // epoch ms
   kill?: (pid: number) => void;
   waitMs?: number;
 }
@@ -144,7 +145,7 @@ export class CleanupProcsService extends Context.Service<CleanupProcsService, Cl
     const sweep = (agent: string, cid: string, dry: boolean, opts: Sweep): Effect.Effect<CleanupItem[]> =>
       Effect.gen(function* sweeping() {
         const proc = opts.proc ?? '/proc';
-        const now = opts.now ?? Date.now() / 1000;
+        const now = opts.now ?? Date.now();
         const kill = opts.kill ?? term;
         const [init, all] = yield* processesOf(cid, proc);
         if (!all.length) return [];
@@ -172,7 +173,7 @@ export class CleanupProcsService extends Context.Service<CleanupProcsService, Cl
         for (const p of orphans) {
           const kind = kindOf(p.argv);
           const name = kind ?? basename(p.argv[0] ?? '?');
-          const age = now - (boot + p.start / TICKS);
+          const age = now - (boot + (p.start / TICKS) * SECOND_MS);
           if (p.uid === 0) {
             items.push(item(name, 'skipped', 'runs as root in the agent'));
             continue;
@@ -181,9 +182,13 @@ export class CleanupProcsService extends Context.Service<CleanupProcsService, Cl
             items.push(item(name, 'skipped', 'not a test run, headless browser, node or bun'));
             continue;
           }
-          if (age < ORPHAN_HOURS * 3600) {
+          if (age < ORPHAN_HOURS * HOUR_MS) {
             items.push(
-              item(name, 'skipped', `orphaned, but started ${ageText(age)} ago; stopped after ${ORPHAN_HOURS} h`),
+              item(
+                name,
+                'skipped',
+                `orphaned, but started ${ageText(age / SECOND_MS)} ago; stopped after ${ORPHAN_HOURS} h`,
+              ),
             );
             continue;
           }
@@ -197,8 +202,8 @@ export class CleanupProcsService extends Context.Service<CleanupProcsService, Cl
             items.push(item(name, 'skipped', "its folder is a live chat's worktree"));
             continue;
           }
-          if (since !== undefined && since !== null && now - since < ORPHAN_HOURS * 3600) {
-            items.push(item(name, 'skipped', `its chat finished ${ageText(now - since)} ago`));
+          if (since !== undefined && since !== null && now - since < ORPHAN_HOURS * HOUR_MS) {
+            items.push(item(name, 'skipped', `its chat finished ${ageText((now - since) / SECOND_MS)} ago`));
             continue;
           }
           if (wt === undefined) {
@@ -218,11 +223,12 @@ export class CleanupProcsService extends Context.Service<CleanupProcsService, Cl
           const alive = dry || failed.length ? [] : yield* stillRunning(tree, proc, opts.waitMs ?? STOP_WAIT_MS);
           for (const t of tree) if (!failed.includes(t.pid) && !alive.includes(t.pid)) stopped.add(t.pid);
           const started = tree.length > 1 ? `, with ${plural(tree.length - 1, 'process', 'processes')} it started` : '';
-          if (failed.length) items.push(item(name, 'failed', `orphaned ${ageText(age)}; it would not stop`));
+          const ran = ageText(age / SECOND_MS);
+          if (failed.length) items.push(item(name, 'failed', `orphaned ${ran}; it would not stop`));
           else if (alive.length) {
-            const wait = (opts.waitMs ?? STOP_WAIT_MS) / 1000;
-            items.push(item(name, 'failed', `orphaned ${ageText(age)}; sent SIGTERM, still running after ${wait} s`));
-          } else items.push(item(name, 'cleaned', `orphaned, its session gone; running ${ageText(age)}${started}`));
+            const wait = (opts.waitMs ?? STOP_WAIT_MS) / SECOND_MS;
+            items.push(item(name, 'failed', `orphaned ${ran}; sent SIGTERM, still running after ${wait} s`));
+          } else items.push(item(name, 'cleaned', `orphaned, its session gone; running ${ran}${started}`));
         }
         items.push(...zombieItems(agent, zombies, init, stopped));
         return items;

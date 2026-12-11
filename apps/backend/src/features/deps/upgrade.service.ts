@@ -18,6 +18,7 @@ import type { FsError } from '@agentlab/platform/io/errors';
 import { firstError } from '@agentlab/platform/releases';
 import { CHECKS, pinned, type DepsHold as Held } from '@agentlab/platform/releases/held';
 import { errorText, shortSha } from '@agentlab/platform/utils/text';
+import { MINUTE_MS } from '@agentlab/platform/utils/time';
 import { Context, Effect, Layer } from 'effect';
 import { HostContext } from '@/core/host-context.ts';
 import type { Ran, RunOptions } from '@/core/run.ts';
@@ -49,7 +50,7 @@ import {
   depsDetail,
   depsTitle,
   failureText,
-  INSTALL_S,
+  INSTALL_MS,
   INSTALL_UNIT,
   key,
   LEFTOVERS,
@@ -256,7 +257,7 @@ export class DepsUpgradeService extends Context.Service<DepsUpgradeService, Deps
           if (existsSync(join(base, 'node_modules'))) return undefined;
           const ran = yield* sh(capped([env.bun, 'install', '--frozen-lockfile']), {
             cwd: base,
-            timeoutMs: (INSTALL_S + 60) * 1000,
+            timeoutMs: INSTALL_MS + MINUTE_MS,
           });
           if (ran.code !== 0) {
             yield* fs.rm(join(base, 'node_modules'), { recursive: true, force: true });
@@ -320,7 +321,7 @@ export class DepsUpgradeService extends Context.Service<DepsUpgradeService, Deps
             return { ok: true, verdict: { upgrade: [], log: '', flakes: [], baseRed: [] } };
           const install = yield* sh(capped([bun, 'install']), {
             cwd: scratch,
-            timeoutMs: (INSTALL_S + 60) * 1000,
+            timeoutMs: INSTALL_MS + MINUTE_MS,
           });
           if (install.code !== 0) return { ok: false, check: 'install', log: why(install) };
           if (set.some(checked)) {

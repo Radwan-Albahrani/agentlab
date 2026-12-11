@@ -3,7 +3,7 @@ import { plural } from '@agentlab/core/text-rules';
 import { agentKey, companionKey, mineCompanion, shown, type Ctx } from '@/features/display/index.ts';
 import { budgetDisk, peopleDisks, type Disk } from '@/core/utils/disks.ts';
 import { gigabytes } from '@agentlab/core/size-rules';
-import { DAY } from '@agentlab/platform/utils/time';
+import { DAY_MS, HOUR_MS } from '@agentlab/platform/utils/time';
 import { shortName, shortVersion } from '@agentlab/platform/utils/text';
 import { adapter } from '@agentlab/core/chat-apps';
 import { isHostAgent, owners, type ClusterJson } from '@agentlab/platform/cluster';
@@ -15,7 +15,8 @@ import type { NeedActor, NeedBadge } from '@agentlab/core/inbox';
 import type { NeedKind, WatchView } from '@agentlab/core/watch';
 import type { DecisionRow } from '@agentlab/platform/companion';
 import { healthy, stackLabel, uptime } from '@/core/utils/stacks.ts';
-import { epoch, link, now, post, type Button, type PostButton } from '@/core/utils/shapes.ts';
+import { now } from '@/core/utils/clock.ts';
+import { epochMs, link, post, type Button, type PostButton } from '@/core/utils/shapes.ts';
 import type { Reregister } from '@/features/push/index.ts';
 import type { Companion } from '@/features/companions/index.ts';
 import type { DocketNeeds } from '@/features/inbox/docket.client.ts';
@@ -223,7 +224,7 @@ function* companionNeeds(ctx: Ctx, comps: Companion[]): Generator<Need> {
       yield withDecisions(
         item(about, 'warn', WAITING_ICON[t.waiting] ?? 'alert', title, `${nice}${who}`, [...here, ...openSlack], {
           badge: t.waiting === 'answer' ? 'question' : '',
-          since: epoch(t.started),
+          since: epochMs(t.started),
           count: 1,
           to: `${c.url}#work`,
           who: t.requester,
@@ -336,7 +337,7 @@ function startedAfter(snapshot: Snapshot, stack: string, at: number): boolean {
 export function* secretNeeds(snapshot: Snapshot): Generator<Need> {
   const events = snapshot.events.filter((e) => e.kind === 'secret').slice(0, 20);
   for (const e of events) {
-    if (e.ok || now() - e.at >= DAY) continue;
+    if (e.ok || now() - e.at >= DAY_MS) continue;
     const failed = e.detail
       .split(' · ')
       .filter((p) => p.startsWith('✗ '))
@@ -394,8 +395,8 @@ function* accountNeeds(c: ClusterJson, summaries: Map<string, Summary | null>): 
 function* t3Updates(summaries: Map<string, Summary | null>): Generator<Need> {
   for (const [name, s] of summaries) {
     const w = s?.t3Update;
-    if (!w || now() - w.since < T3_WAIT_WARN_H * 3600) continue;
-    const hours = (now() - w.since) / 3600;
+    if (!w || now() - w.since < T3_WAIT_WARN_H * HOUR_MS) continue;
+    const hours = (now() - w.since) / HOUR_MS;
     const why =
       `It still runs ${w.running} after ${hours.toFixed(0)} h, past the automatic restart, so the updater ` +
       "may be down. Restarting the agent's container from Services also restarts T3.";
@@ -423,7 +424,7 @@ function* heldUpdates(snapshot: Snapshot): Generator<Need> {
   for (const h of snapshot.held.filter((x) => x.rolledBack)) {
     const why = `It broke on ${h.check} after the update, so the version before it runs again.${sentence(h.error)}`;
     yield item('page.manage', 'warn', 'refresh', `Update held back: ${label(h.name, h.version)}`, why, [], {
-      since: h.at / 1000,
+      since: h.at,
       to: `/jobs?held=${encodeURIComponent(h.name)}`,
     });
   }
@@ -442,7 +443,7 @@ function* heldUpdates(snapshot: Snapshot): Generator<Need> {
       `Not taken.${sentence(lone.error)} ${retry}`,
       [],
       {
-        since: lone.at / 1000,
+        since: lone.at,
         to: `/jobs?held=${encodeURIComponent(lone.name)}`,
       },
     );
@@ -461,7 +462,7 @@ function* heldUpdates(snapshot: Snapshot): Generator<Need> {
       ? `Tested on this machine. Not the upgrades' fault, so they were taken; fix these: ${bugs.join('; ')}.`
       : '',
   ];
-  const since = Math.max(snapshot.depsRun?.at ?? 0, ...held.map((h) => h.at)) / 1000;
+  const since = Math.max(snapshot.depsRun?.at ?? 0, ...held.map((h) => h.at));
   yield item('page.manage', 'info', 'refresh', `Dependencies: ${parts.join(', ')}`, why.filter(Boolean).join(' '), [], {
     since,
     to: '/jobs',
@@ -483,7 +484,7 @@ function* toolsHeld(summaries: Map<string, Summary | null>): Generator<Need> {
       const back = h.previous ? `, so ${h.previous} runs again` : '';
       const why = `It failed its ${h.check} check after the update${back}. A newer release is tried when one is out.`;
       yield item(`own.${name}`, 'info', 'refresh', `${name}: ${h.label} ${h.version} held back`, why, [], {
-        since: h.at / 1000,
+        since: h.at,
       });
     }
   }
@@ -554,7 +555,7 @@ function* docketNeeds(d: DocketNeeds | null): Generator<Need> {
       actor: docketActor(a.by),
       ref: a.issue,
       count: 1,
-      since: a.at / 1000,
+      since: a.at,
       to: `/docket/${a.issue}#ask`,
     });
   }
@@ -572,7 +573,7 @@ function* docketNeeds(d: DocketNeeds | null): Generator<Need> {
         actor: agentActor(s.agent),
         ref: s.issue,
         count: 1,
-        since: s.at / 1000,
+        since: s.at,
         to: `/docket/${s.issue}`,
       },
     );
@@ -591,7 +592,7 @@ function* docketNeeds(d: DocketNeeds | null): Generator<Need> {
       ref: r.issue,
       dismiss: { ...post('Dismiss', '/api/docket/dismiss-resume', 'close'), body },
       count: 1,
-      since: r.at / 1000,
+      since: r.at,
       to: `/docket/${r.issue}`,
     });
   }
@@ -602,7 +603,7 @@ function* docketNeeds(d: DocketNeeds | null): Generator<Need> {
       badge: 'failed',
       actor: agentActor(f.agent),
       ref: f.issue,
-      since: f.at / 1000,
+      since: f.at,
       to: `/docket/${f.issue}`,
     });
   }
@@ -616,7 +617,7 @@ function* docketNeeds(d: DocketNeeds | null): Generator<Need> {
       ref: n.issue || n.board,
       notice: { id: n.id, read: n.read },
       dismiss: { ...post('Dismiss', '/api/docket/dismiss-notice', 'close'), body: { notice: n.id } },
-      since: n.at / 1000,
+      since: n.at,
       to: at,
     });
   }
@@ -657,7 +658,7 @@ function* failedJobs(f: FailedJobs, comps: Companion[]): Generator<Need> {
         {
           badge: 'failed',
           actor: agentActor(agent),
-          since: (j.finishedAt ?? j.createdAt) / 1000,
+          since: j.finishedAt ?? j.createdAt,
           to: jobLink(`agent:${agent}`, j),
         },
       );
@@ -666,7 +667,7 @@ function* failedJobs(f: FailedJobs, comps: Companion[]): Generator<Need> {
   for (const j of f.host) {
     const buttons = again('/api/host/jobs', { queue: j.queue, id: j.id });
     yield item('page.manage', 'bad', 'alert', `${j.title} failed`, j.failedReason ?? 'It ran out of tries.', buttons, {
-      since: (j.finishedAt ?? j.createdAt) / 1000,
+      since: j.finishedAt ?? j.createdAt,
       to: jobLink('host', j),
     });
   }
@@ -676,7 +677,7 @@ function* failedJobs(f: FailedJobs, comps: Companion[]): Generator<Need> {
     const why = `${c?.display ?? name} could not take it: ${j.failedReason ?? 'it ran out of tries'}.`;
     yield item(companionKey(name), 'bad', 'alert', `${j.title} did not go through`, why, buttons, {
       badge: 'failed',
-      since: (j.finishedAt ?? j.createdAt) / 1000,
+      since: j.finishedAt ?? j.createdAt,
       ...(c ? { companion: c, to: c.url } : {}),
     });
   }
@@ -686,7 +687,7 @@ function* failedJobs(f: FailedJobs, comps: Companion[]): Generator<Need> {
     const title = `${c?.display ?? name}: ${j.title} failed`;
     yield item(companionKey(name), 'bad', 'alert', title, j.failedReason ?? 'It ran out of tries.', buttons, {
       badge: 'failed',
-      since: (j.finishedAt ?? j.createdAt) / 1000,
+      since: j.finishedAt ?? j.createdAt,
       ...(c ? { companion: c, to: c.url } : {}),
     });
   }

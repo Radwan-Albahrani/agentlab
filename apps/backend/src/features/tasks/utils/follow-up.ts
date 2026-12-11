@@ -2,7 +2,7 @@
 import { basename } from 'node:path';
 import { firstSentence, mins, noEmoji } from '@agentlab/platform/chat/text';
 import { pyStr as str } from '@agentlab/platform/utils/json';
-import { epoch } from '@agentlab/platform/utils/time';
+import { epochMs } from '@agentlab/platform/utils/time';
 import { chat } from '@/features/channels/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import * as attachments from './attachments.ts';
@@ -185,7 +185,7 @@ export async function statusReply(task: Task, ts: string, place: Place): Promise
   const tid = task.thread;
   const s = await t3.snapshot(tid, task.burst_start || '');
   const rec = await t3.record(tid);
-  const since = rec.open_since ? ` for ${mins(now() - epoch(rec.open_since))}` : '';
+  const since = rec.open_since ? ` for ${mins(now() - epochMs(rec.open_since))}` : '';
   const out = [`:hourglass_flowing_sand: **Still working${since}.**`];
   const last = rec.last_answer;
   if (last) out.push(`Latest: ${firstSentence(last, 300)}`);

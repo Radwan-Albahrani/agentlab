@@ -5,11 +5,12 @@ import { basename } from 'node:path';
 import type { Use } from '@agentlab/core/host';
 import { emailKey } from '@agentlab/core/person-rules';
 import { wide } from '@agentlab/platform/log/wide';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { Context, Effect, Layer } from 'effect';
 import { agentsOf, HostContext } from '@/core/host-context.ts';
 import { failing, type CheckFailed } from '@/core/errors.ts';
 import { now } from '@/core/utils/clock.ts';
-import { BUDGET_EVERY_S, SCAN_DEPTH, SCAN_EVERY_S, SCAN_MIN_BYTES } from '@/core/utils/host-settings.ts';
+import { BUDGET_EVERY_MS, SCAN_DEPTH, SCAN_EVERY_MS, SCAN_MIN_BYTES } from '@/core/utils/host-settings.ts';
 import { StorageDisksService } from './disks.service.ts';
 import { StorageStoredService } from './stored.service.ts';
 import {
@@ -18,6 +19,7 @@ import {
   cleanedSince,
   lastBudget,
   measureBudget,
+  saveUsage,
   startBudget,
   startScan,
   usageOf,
@@ -78,7 +80,7 @@ export class StorageApplierService extends Context.Service<StorageApplierService
           converts: converting,
           images: yield* disks.images(host.paths.disks, agents, perPerson, st.pool_image),
         };
-        host.store.dump('usage.json', snapshot);
+        saveUsage(host.store, snapshot);
         const unmounted = Object.entries(units)
           .filter(([, use]) => use === null)
           .map(([u]) => u)
@@ -98,9 +100,10 @@ export class StorageApplierService extends Context.Service<StorageApplierService
         }
         const scan = snapshot.scan;
         const scanned = scan?.stored ? scan.at : 0; // an older scan measured file sizes
-        if (now() - scanned > SCAN_EVERY_S || cleanedSince(host, scanned)) yield* Effect.promise(() => startScan(host));
+        if (now() - scanned > SCAN_EVERY_MS || cleanedSince(host, scanned))
+          yield* Effect.promise(() => startScan(host));
         const measured = snapshot.budget?.at ?? 0;
-        if (now() - measured > BUDGET_EVERY_S || cleanedSince(host, measured))
+        if (now() - measured > BUDGET_EVERY_MS || cleanedSince(host, measured))
           yield* Effect.promise(() => startBudget(host));
       });
 
@@ -126,15 +129,15 @@ export class StorageApplierService extends Context.Service<StorageApplierService
           items.push(...breakdown(out, a.id, a.path));
         }
       }
-      const took = Math.round(now() - started);
+      const took = now() - started;
       // what each disk had in use as the scan ended, so the hub can tell growth since from the disk's own overhead
       const units: Record<string, number> = {};
       for (const u of new Set(agentsOf(host).map((a) => a.storage_unit))) {
         const use = u ? yield* disks.usage(u) : null;
         if (use) units[u] = use.used;
       }
-      host.store.dump('usage.json', { ...usageOf(host.store), scan: { at: now(), took, items, units, stored: true } });
-      host.events.record('scan', 'Storage breakdown updated', `took ${took} s`);
+      saveUsage(host.store, { ...usageOf(host.store), scan: { at: now(), took, items, units, stored: true } });
+      host.events.record('scan', 'Storage breakdown updated', `took ${Math.round(took / SECOND_MS)} s`);
     });
 
     return {

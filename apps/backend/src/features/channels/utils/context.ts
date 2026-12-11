@@ -7,11 +7,12 @@ import type { ChannelContext, ChannelPolicy, ChannelStore, Connection } from '@a
 import { secretsIn } from '@agentlab/platform/chat/secret';
 import { adapter as registered, qualify } from '@agentlab/core/chat-apps';
 import type { WhatsappLink } from '@agentlab/platform/companion';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { GOWA_PORT, gowaHost, triggersOf, type Attachment, type Channel, type Policy } from '@agentlab/core/channels';
 import type { ActorDeps } from '@/features/channels/utils/channel-actor.ts';
 import { valueOf } from '@/features/channels/utils/features.ts';
 
-export const GUEST_HOLD = 8;
+export const GUEST_HOLD_MS = 8 * SECOND_MS;
 
 export interface Paths {
   secrets: string; // <secrets>/<channel id>/ holds its secret files
@@ -109,7 +110,7 @@ export function channelPolicy(
       return a ? valueOf(a.companion, key, deps.channels.featuresOf(id(), a.companion)) : undefined;
     },
     replaceChannel: () => [],
-    guestHold: () => GUEST_HOLD,
+    guestHoldMs: () => GUEST_HOLD_MS,
     triggers: () => current().attach.flatMap(triggersOf),
   };
 }

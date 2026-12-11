@@ -156,7 +156,7 @@ async function listAll(): Promise<{ listed: Listed[]; down: string[] }> {
 }
 
 function until(ms: number | null): string {
-  return ms ? ` until ${say(ms / 1000, 'near')}` : '';
+  return ms ? ` until ${say(ms, 'near')}` : '';
 }
 
 function stateWords(j: JobView): string {

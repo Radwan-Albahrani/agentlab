@@ -8,9 +8,9 @@ import { Context, Effect, Layer } from 'effect';
 import { askAccounts } from '@/core/accounts-client.ts';
 import { HostContext, type Host } from '@/core/host-context.ts';
 import { measuredBudget } from '@/features/storage/index.ts';
-import { DAY } from '@agentlab/platform/utils/time';
+import { DAY_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { ageText } from '@agentlab/core/text-rules';
-import { IDLE_DAYS, T3_TREES, type Git } from './utils/hostagent.ts';
+import { IDLE_DAYS, inMs, T3_TREES, type Git } from './utils/hostagent.ts';
 import { CleanupCachesService, type CleanupCaches } from './caches.service.ts';
 import { CleanupWalkService, type Walk } from './walk.service.ts';
 
@@ -51,7 +51,9 @@ export class CleanupHostagentService extends Context.Service<CleanupHostagentSer
       Effect.gen(function* keeping() {
         const ask = (args: string[]) => Effect.promise(() => git(args));
         if (use?.running) return 'its chat is running';
-        if (use && use.open > 0 && now - use.last < days * DAY) return `its chat ran ${ageText(now - use.last)} ago`;
+        if (use && use.open > 0 && now - use.last < days * DAY_MS) {
+          return `its chat ran ${ageText((now - use.last) / SECOND_MS)} ago`;
+        }
         if (!use) {
           // no chat knows it: idle once git last changed it (its index, HEAD or reflog) IDLE_DAYS ago
           const dir = yield* ask(['-C', wt, 'rev-parse', '--absolute-git-dir']);
@@ -59,10 +61,12 @@ export class CleanupHostagentService extends Context.Service<CleanupHostagentSer
           const gitDir = dir.out.trim();
           const changed = Math.max(
             ...['index', 'HEAD', 'logs/HEAD'].map(
-              (f) => (statSync(join(gitDir, f), { throwIfNoEntry: false })?.mtimeMs ?? 0) / 1000,
+              (f) => statSync(join(gitDir, f), { throwIfNoEntry: false })?.mtimeMs ?? 0,
             ),
           );
-          if (now - changed < days * DAY) return `no chat knows it, and git changed it ${ageText(now - changed)} ago`;
+          if (now - changed < days * DAY_MS) {
+            return `no chat knows it, and git changed it ${ageText((now - changed) / SECOND_MS)} ago`;
+          }
         }
         const status = yield* ask(['--no-optional-locks', '-C', wt, 'status', '--porcelain']); // a look writes nothing
         if (status.code !== 0) return 'git cannot read its changes';
@@ -94,7 +98,7 @@ export class CleanupHostagentService extends Context.Service<CleanupHostagentSer
       agent,
       uses,
       dry,
-      now = Date.now() / 1000,
+      now = Date.now(),
       days = IDLE_DAYS,
     ) =>
       Effect.gen(function* pruning() {
@@ -141,7 +145,7 @@ export class CleanupHostagentService extends Context.Service<CleanupHostagentSer
 
     return {
       pruneTrees,
-      tidy: (dry, now = Date.now() / 1000) =>
+      tidy: (dry, now = Date.now()) =>
         Effect.gen(function* tidying() {
           const ha = host.cluster().host_agent;
           if (!ha?.folder) return [];
@@ -149,7 +153,7 @@ export class CleanupHostagentService extends Context.Service<CleanupHostagentSer
           const git: Git = (args) => host.run(['git', ...args]);
           const uses = yield* Effect.promise(() =>
             askAccounts(host, ha.id, null, runtime.worktrees, {}).then(
-              (r) => (r.known ? new Map(Object.entries(r.trees)) : undefined),
+              (r) => (r.known ? new Map(Object.entries(r.trees).map(([path, use]) => [path, inMs(use)])) : undefined),
               () => undefined,
             ),
           );

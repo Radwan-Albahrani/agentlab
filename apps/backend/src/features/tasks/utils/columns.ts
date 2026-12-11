@@ -19,9 +19,6 @@ export type TaskInsert = typeof tasks.$inferInsert;
 type TaskRow = typeof tasks.$inferSelect;
 
 const Spots = z.array(z.tuple([z.string(), z.string()]));
-const ms = (seconds: number | null | undefined): number | null =>
-  seconds === null || seconds === undefined ? null : Math.round(seconds * 1000);
-const seconds = (millis: number | null): number | undefined => (millis === null ? undefined : millis / 1000);
 
 // A card's columns to write on its task's row (all but the row's id).
 export function cardColumns(card: CardRow): Omit<CardRow, 'id'> {
@@ -49,16 +46,16 @@ export function recordColumns(record: Json): [Partial<TaskInsert>, string[]] {
     partyUser: party?.user ?? null,
     summary: summary?.text ?? '',
     summaryCount: summary?.count ?? null,
-    summaryMs: ms(summary?.at),
-    pausedMs: ms(paused?.at),
-    resumesAtMs: ms(paused?.resumes_at),
+    summaryMs: summary?.at ?? null,
+    pausedMs: paused?.at ?? null,
+    resumesAtMs: paused?.resumes_at ?? null,
     pausedRun: paused?.run ?? null,
     pausedWhy: paused?.why ?? null,
-    pausedToldMs: ms(paused?.told),
-    pausedCheckedMs: ms(paused?.checked),
+    pausedToldMs: paused?.told ?? null,
+    pausedCheckedMs: paused?.checked ?? null,
     retryState: retry?.state ?? null,
     retryCount: retry?.count ?? null,
-    retryMs: ms(retry?.at),
+    retryMs: retry?.at ?? null,
   };
   if (route) Object.assign(columns, { project: route.project, routeBy: route.by, routeWhy: route.why });
   const prs = z.array(z.string()).optional().parse(record['prs']) ?? [];
@@ -79,19 +76,19 @@ export function recordOf(row: TaskRow, prs: readonly string[]): Json {
   if (row.endedMs !== null) record['ended'] = new Date(row.endedMs).toISOString();
   if (row.partyUser !== null) record['party'] = { kind: row.party, user: row.partyUser };
   if (row.summaryCount !== null)
-    record['summary'] = { text: row.summary, count: row.summaryCount, at: seconds(row.summaryMs) ?? 0 };
+    record['summary'] = { text: row.summary, count: row.summaryCount, at: row.summaryMs ?? 0 };
   if (row.pausedMs !== null) {
     record['paused'] = {
-      at: row.pausedMs / 1000,
-      resumes_at: seconds(row.resumesAtMs) ?? null,
+      at: row.pausedMs,
+      resumes_at: row.resumesAtMs,
       run: row.pausedRun,
       why: row.pausedWhy ?? 'limit',
-      ...(row.pausedToldMs === null ? {} : { told: row.pausedToldMs / 1000 }),
-      ...(row.pausedCheckedMs === null ? {} : { checked: row.pausedCheckedMs / 1000 }),
+      ...(row.pausedToldMs === null ? {} : { told: row.pausedToldMs }),
+      ...(row.pausedCheckedMs === null ? {} : { checked: row.pausedCheckedMs }),
     };
   }
   if (row.retryState !== null)
-    record['retry'] = { state: row.retryState, count: row.retryCount ?? 0, at: seconds(row.retryMs) ?? 0 };
+    record['retry'] = { state: row.retryState, count: row.retryCount ?? 0, at: row.retryMs ?? 0 };
   return record;
 }
 

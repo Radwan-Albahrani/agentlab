@@ -36,7 +36,7 @@ export const Facts = z.looseObject({
   activeMs: z.number(), // when it last entered a chat stage or was nudged (epoch ms): its stall watch counts from then
   heldMs: z.number(), // when it was last stuck (epoch ms)
   wait: z.string(), // the wait last told to Docket: a queued run's, or a usage limit holding a chat stage ('' : none)
-  limitHeld: z.number(), // seconds a usage limit held the companion's review: they do not count toward companionWaitS
+  limitHeldMs: z.number(), // ms a usage limit held the companion's review: they do not count toward companionWaitMs
   limitLookedMs: z.number(), // the last look at the limit while the companion reviews (epoch ms)
   haltReadMs: z.number(), // a halting run's next read of T3 (epoch ms)
   mergeLooks: z.number(), // looks at a merge's running CI

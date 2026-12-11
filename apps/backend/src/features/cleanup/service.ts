@@ -36,7 +36,7 @@ export class CleanupService extends Context.Service<CleanupService, Cleanup>()('
     // one closing event on the hub's feed (which the storage breakdown watches to know it is out of date).
     const janitor = (dry: boolean, why: string, step: Step): Effect.Effect<CleanupDone, CheckFailed> =>
       Effect.gen(function* janitoring() {
-        const at = Date.now() / 1000;
+        const at = Date.now();
         const cfg = host.cluster();
         const report: string[] = [];
         const items: CleanupItem[] = [];
@@ -94,7 +94,7 @@ export class CleanupService extends Context.Service<CleanupService, Cleanup>()('
         if (dry) freed = items.reduce((n, i) => n + (i.outcome === 'cleaned' ? i.bytes : 0), 0);
         const compacting = dry ? '' : yield* tidy.compact(freed);
         if (compacting) report.push(compacting);
-        yield* log.record({ at, took: Math.round(Date.now() / 1000 - at), dry, why, freed, items });
+        yield* log.record({ at, took: Date.now() - at, dry, why, freed, items });
         if (!dry) {
           const title = freed >= 5e7 ? `Cleanup freed ${gb(freed)} GB` : 'Cleanup: nothing to free';
           host.events.record('cleanup', title, report.join(' · ').slice(0, 600));

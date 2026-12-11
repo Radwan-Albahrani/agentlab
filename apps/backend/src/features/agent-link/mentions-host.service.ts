@@ -12,7 +12,7 @@ import { safeJobId } from '@/core/utils/ids.ts';
 import { ChatsService, realChats } from '@/features/chats/index.ts';
 import { records as companions } from '@/features/companions/index.ts';
 import { MentionHost, mentionRun, MentionHostUnreachable, type MentionHostApi } from '@/features/mentions/index.ts';
-import { HALT_RETRY_S } from '@/features/runs/index.ts';
+import { HALT_RETRY_MS } from '@/features/runs/index.ts';
 import { AgentLinkAgentClient } from './agent.client.ts';
 import { docketReport } from './utils/defs.ts';
 
@@ -57,7 +57,7 @@ export class AgentLinkMentionsHostService extends Context.Service<AgentLinkMenti
         },
         pollMs: 5000,
         checkMs: HALT_CHECK_MS,
-        retryMs: HALT_RETRY_S * 1000,
+        retryMs: HALT_RETRY_MS,
         stopped: signal,
       };
     }),

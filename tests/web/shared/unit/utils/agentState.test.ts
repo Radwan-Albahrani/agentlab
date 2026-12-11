@@ -15,7 +15,7 @@ const idle: NowAgent = {
   limited: 0,
   resumesAt: null,
 };
-const at = Date.now() / 1000 + 1800;
+const at = Date.now() + 1_800_000;
 
 describe('agentState', () => {
   it('reads chats a usage limit paused as waiting on someone, with when they resume', () => {
@@ -63,7 +63,7 @@ describe('agentState', () => {
     const chat = (title: string, waiting = false) => ({
       thread: title,
       title,
-      since: 1,
+      since: 1000,
       waiting,
       background: false,
       link: '',
@@ -74,9 +74,9 @@ describe('agentState', () => {
   });
 
   it('names a chat, and says how long it has run', () => {
-    const chat = { thread: 't', title: '  ', since: 1000, waiting: false, background: false, link: '' };
+    const chat = { thread: 't', title: '  ', since: 1_000_000, waiting: false, background: false, link: '' };
     expect(chatTitle(chat)).toBe('Untitled chat');
     expect(chatTitle({ ...chat, title: 'Fix login' })).toBe('Fix login');
-    expect(chatSince(chat, 1000 + 7 * 60)).toBe('7 min');
+    expect(chatSince(chat, 1_000_000 + 7 * 60_000)).toBe('7 min');
   });
 });

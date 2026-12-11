@@ -33,6 +33,7 @@ import { firstSentence, quote } from '@agentlab/platform/chat/text';
 import { pyStr as str } from '@agentlab/platform/utils/json';
 import { say } from '@agentlab/platform/chat/when';
 import { errorText } from '@agentlab/platform/utils/text';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 
 // Post a card for the owner; its ts. Throws when the app refuses it.
 async function card(
@@ -336,7 +337,7 @@ export async function stop(task: Task, k: string): Promise<void> {
     });
   } else if (res.ok) {
     await chat.post(task.channel, task.thread_ts, 'Still running', {
-      md: `:warning: T3 took the stop, but still shows it running after ${t3.SETTLE_WAIT_S} s: stop it in T3.`,
+      md: `:warning: T3 took the stop, but still shows it running after ${t3.SETTLE_WAIT_MS / SECOND_MS} s: stop it in T3.`,
     });
   } else {
     await chat.post(task.channel, task.thread_ts, 'Not stopped', {

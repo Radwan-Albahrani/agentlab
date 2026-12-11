@@ -2,7 +2,7 @@
 import { appOfId } from '@agentlab/core/chat-apps';
 import { PullOutcome } from '@agentlab/core/hub-companions';
 import type { Heartbeat } from '@agentlab/platform/companion';
-import { DAY } from '@agentlab/platform/utils/time';
+import { DAY_MS } from '@agentlab/platform/utils/time';
 import { companions } from '@agentlab/platform/cluster';
 import { mineCompanion, shown, type Ctx, type View, type ViewServices } from '@/features/display/index.ts';
 import {
@@ -14,7 +14,8 @@ import {
   type TaskOutcome,
 } from './companion-db.ts';
 import { waiting } from '@/features/inbox/index.ts';
-import { epoch, now, text } from '@/core/utils/shapes.ts';
+import { now } from '@/core/utils/clock.ts';
+import { epochMs, text } from '@/core/utils/shapes.ts';
 import type { AppLink, Companion } from './view.ts';
 import { listensOn } from '@/features/channels/index.ts';
 
@@ -114,7 +115,7 @@ function channelNames(h: ViewServices, name: string): Map<string, string> {
   return new Map((h.companions.channels(name) ?? []).map((c) => [c.id, c.name]));
 }
 
-// A task card as the page shows it: times as epochs, its T3 link, who and where, its ledger and route.
+// A task card as the page shows it: times as epoch ms, its T3 link, who and where, its ledger and route.
 function taskView(
   h: ViewServices,
   task: Task,
@@ -140,8 +141,8 @@ function taskView(
   return {
     ...rest,
     where: askedIn(task.source, names),
-    startedAt: epoch(started),
-    endedAt: epoch(ended) || null,
+    startedAt: epochMs(started),
+    endedAt: epochMs(ended) || null,
     resumesAt: resumes_at ? Number(resumes_at) : null,
     t3: task.thread ? h.t3.threadLink(profile, task.thread) : '',
     // who it is with and where it stands, and its ledger: every message in and out
@@ -230,7 +231,7 @@ export function companionPage(v: View, name: string): Json {
     caseCounts: db.cases('all', 0).counts, // counted, not loaded
     taskCount: db.tasks('all', 'any', undefined, 0, 0).total, // all of them, not `tasks`' window
     events: c.events.slice(0, 200),
-    sentThisWeek: sent.filter((e) => now() - e.at < 7 * DAY),
+    sentThisWeek: sent.filter((e) => now() - e.at < 7 * DAY_MS),
     mine: mineCompanion(v.ctx, name),
   };
   if (!out['mine']) {

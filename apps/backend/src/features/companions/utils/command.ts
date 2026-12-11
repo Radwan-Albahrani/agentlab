@@ -84,7 +84,7 @@ export interface Deps {
   out: (text: string) => void;
   err: (text: string) => void;
   spawn: (cmd: string[], cwd?: string) => Promise<number>; // inherits stdio -> exit code
-  now: () => number; // epoch seconds
+  now: () => number; // epoch ms
 }
 
 export function defaults(records: Records): Deps {
@@ -102,7 +102,7 @@ export function defaults(records: Records): Deps {
     out: writeOut,
     err: writeErr,
     spawn: spawnInherit,
-    now: () => Date.now() / 1000,
+    now: () => Date.now(),
   };
 }
 

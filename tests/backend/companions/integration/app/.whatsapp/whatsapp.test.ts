@@ -1,5 +1,5 @@
 // The owner's rule on WhatsApp (tests_whatsapp/test_whatsapp.py): the companion is their own account, so it takes calls
-// only from them and writes only in their self chat or in a chat where they called it (within CALL_WINDOW), signed,
+// only from them and writes only in their self chat or in a chat where they called it (within CALL_WINDOW_MS), signed,
 // paced, never anywhere else.
 import {
   STATUS,
@@ -24,13 +24,14 @@ import { chat } from '#backend/src/features/channels/index.ts';
 import { ENDPOINTS, WhatsAppError } from '@agentlab/platform/chat/whatsapp/link';
 import * as fmt from '@agentlab/platform/chat/whatsapp/format';
 import {
-  CALL_WINDOW,
+  CALL_WINDOW_MS,
   HUB_LINE,
   IN_T3,
-  RECONNECT,
-  STATUS_EDITABLE,
+  RECONNECT_MS,
+  STATUS_EDITABLE_MS,
   WhatsappTransport,
 } from '@agentlab/platform/chat/whatsapp/transport';
+import { HOUR_MS, MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { config } from '#tests/backend/support/companion/env.ts';
 import { notices } from '#backend/src/features/outbox/index.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
@@ -43,7 +44,7 @@ const SIGNED = fmt.signature('Leafy');
 beforeEach(freshWa);
 
 function now(): number {
-  return Date.now() / 1000;
+  return Date.now();
 }
 
 // Why a promise was rejected ('' when it wasn't).
@@ -184,13 +185,13 @@ test("a follow-up by quoting the companion's message", async () => {
   expect(Object.keys(state.tasks).length).toBe(1);
 });
 
-// A message in GOWA's store, written at `at` (epoch seconds).
+// A message in GOWA's store, written at `at` (epoch ms).
 function stored(id: string, content: string, at: number, from: string = FRIEND): Record<string, unknown> {
   const mine = from === OWNER;
   return {
     id,
     content,
-    timestamp: new Date(at * 1000).toISOString(),
+    timestamp: new Date(at).toISOString(),
     is_from_me: mine,
     sender_jid: from,
     sender_display_name: mine ? 'Sam' : 'Alex',
@@ -206,11 +207,11 @@ async function answeredEarlier(): Promise<[ReturnType<typeof agent>, string, str
   const answer = sentIds(GROUP)[0] ?? '';
   const t = now();
   gowa.history[GROUP] = [
-    stored('W0', 'lunch at noon?', t - 900), // before its answer
-    stored('W1', 'is the worker still up?', t + 0.01),
-    stored('W2', 'it restarts itself every night', t + 0.02, OWNER),
-    stored('W3', 'nice, thanks', t + 0.03),
-    stored('W4', 'back in five', t + 0.04, OWNER),
+    stored('W0', 'lunch at noon?', t - 15 * MINUTE_MS), // before its answer
+    stored('W1', 'is the worker still up?', t + 10),
+    stored('W2', 'it restarts itself every night', t + 20, OWNER),
+    stored('W3', 'nice, thanks', t + 30),
+    stored('W4', 'back in five', t + 40, OWNER),
   ];
   await Bun.sleep(60);
   return [log, answer, task.thread];
@@ -256,7 +257,7 @@ test('a reply to its message after its task is gone starts one with the same con
 
 test('a trigger-word call keeps its lead-up, quotes itself and marks nothing as quoted', async () => {
   const log = agent();
-  gowa.history[GROUP] = [stored('W1', 'is the worker still up?', now() - 60)];
+  gowa.history[GROUP] = [stored('W1', 'is the worker still up?', now() - MINUTE_MS)];
   const p = await say('/leafy check the worker', { chat: GROUP });
   const [[, , prompt]] = log.started as [[string, string, string]];
   expect(prompt).toContain('Alex: is the worker still up?');
@@ -331,7 +332,7 @@ test('the call window expires', async () => {
   agent();
   await say('/leafy hello', { chat: GROUP });
   expect(await chat.post(GROUP, null, 'within the day')).toBeTruthy();
-  wa.meta.calls[GROUP] = now() - CALL_WINDOW - 1;
+  wa.meta.calls[GROUP] = now() - CALL_WINDOW_MS - SECOND_MS;
   gowa.calls = [];
   expect(await chat.post(GROUP, null, 'a day later')).toBeNull();
   expect(gowa.calls).toEqual([]);
@@ -439,7 +440,7 @@ test('a bridge restarted with it is reconnecting, not unlinked, and sends wait f
   gowa.loginAfter = null;
   gowa.loggedIn = false;
   await wa.refresh();
-  wa.status.upSince -= RECONNECT + 1;
+  wa.status.upSince -= RECONNECT_MS + SECOND_MS;
   expect((await wa.checkSetup()).some(([p]) => p.includes('not linked'))).toBe(true);
   expect(await chat.post(OWNER, null, 'hi')).toBeNull();
   expect(chat.lastError()).toContain('not linked');
@@ -481,15 +482,15 @@ test('long answers are at most three messages and the rest a file', async () => 
 test('sends are paced', async () => {
   agent();
   const waited: number[] = [];
-  wa.sleep = (s) => {
-    waited.push(s);
+  wa.sleep = (ms) => {
+    waited.push(ms);
     return Promise.resolve();
   };
   await chat.post(OWNER, null, 'one');
   await chat.post(OWNER, null, 'two');
   expect(waited.length).toBeGreaterThan(0);
   expect(waited[0]).toBeGreaterThan(0);
-  expect(waited[0]).toBeLessThanOrEqual(1.5);
+  expect(waited[0]).toBeLessThanOrEqual(1.5 * SECOND_MS);
 });
 
 test('only the listed endpoints', async () => {
@@ -582,11 +583,11 @@ test('linking by QR writes the card until linked', async () => {
 test('linking with a code shows the code', async () => {
   gowa.loggedIn = false;
   await wa.refresh();
-  wa.linkFor = 0.01;
+  wa.linkForMs = 10;
   await wa.linkDevice('+49 170 0000001');
   expect(gowa.of('/app/login-with-code')).toEqual([{ phone: '491700000001' }]);
   expect(links[0]).toEqual({ state: 'code', code: 'ABCD-EFGH', expires: links[0]?.expires ?? 0 });
-  expect(links.at(-1)).toBeNull(); // given up after linkFor
+  expect(links.at(-1)).toBeNull(); // given up after linkForMs
 });
 
 test('a failed link says why on the card', async () => {
@@ -603,7 +604,7 @@ test('what the transport says of the connection follows the link', async () => {
   gowa.loggedIn = false;
   await wa.refresh(); // the bridge just started: it may still restore the session
   expect(standing()).toEqual([false, false, 'reconnecting to WhatsApp']);
-  wa.status.upSince -= RECONNECT + 1;
+  wa.status.upSince -= RECONNECT_MS + SECOND_MS;
   expect(standing()).toEqual([true, false, 'not linked']);
 });
 
@@ -656,7 +657,7 @@ for (const [where, label] of [
     const status = (wa.logs.get(where) ?? []).find((e) => e.call === 'working');
     if (!status) throw new Error('no status message');
     for (const minutes of [2, 5]) {
-      status.shown = now() - minutes * 60;
+      status.shown = now() - minutes * MINUTE_MS;
       status.at = status.shown;
       Object.assign(task, { last_status: '', last_status_at: 0 });
       const running = snapshot('running', null, {
@@ -688,7 +689,7 @@ test('a call held by the usage limit says so, and says it anew once WhatsApp no 
   await say('/leafy what happens when ur out of usage', { chat: FRIEND });
   const [, task] = onlyTask();
   await runDue(); // STATUS_DELAY passes: "Thinking…"
-  const reset = Math.floor(now()) + 3600;
+  const reset = now() + HOUR_MS;
   spyOn(t3, 'snapshot').mockImplementation(snapshot('failed', null, { last_done: stamp(), limit: [true, reset] }));
   task.quiet_since = 1;
   await tasks.tick(task);
@@ -702,13 +703,13 @@ test('a call held by the usage limit says so, and says it anew once WhatsApp no 
   // hours later the status can't be edited, and the limit moved: the watchdog says it in a new status message
   const status = (wa.logs.get(FRIEND) ?? []).find((e) => e.call === 'working');
   if (!status || !task.paused || !task.line) throw new Error('not held');
-  status.at -= STATUS_EDITABLE + 60;
-  task.line.since -= tasks.LINE_STALE + 60;
-  task.paused.resumes_at = reset + 3600;
+  status.at -= STATUS_EDITABLE_MS + MINUTE_MS;
+  task.line.since -= tasks.LINE_STALE_MS + MINUTE_MS;
+  task.paused.resumes_at = reset + HOUR_MS;
   task.last_status_at = 0;
   await tasks.watchLine(task, now());
   await settled();
-  expect(inTheirChat(FRIEND).at(-1)).toEqual(['send', held(reset + 3600)]);
+  expect(inTheirChat(FRIEND).at(-1)).toEqual(['send', held(reset + HOUR_MS)]);
   // the agent answers once the limit resets: the answer takes the new status message's place
   await finish(task, 'I answer late, never not at all.');
   const [kind = '', words = ''] = inTheirChat(FRIEND).at(-1) ?? [];

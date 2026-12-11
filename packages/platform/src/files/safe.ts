@@ -139,10 +139,10 @@ export class SafeFolder implements Disposable {
     }
   }
 
-  // Seconds since the epoch of the entry itself (a link's own), 0 when it is missing.
-  mtime(name: string): number {
+  // Epoch ms of the entry itself (a link's own), 0 when it is missing.
+  mtimeMs(name: string): number {
     try {
-      return lstatSync(this.at(name)).mtimeMs / 1000;
+      return lstatSync(this.at(name)).mtimeMs;
     } catch {
       return 0;
     }

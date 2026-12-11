@@ -29,7 +29,7 @@ import { BOT_ID, apiError, callback, group, guestMessage, priv, user } from '@ag
 
 beforeEach(async () => {
   await fresh();
-  tg.guestHold = -1; // hold each query until the answer
+  tg.guestHoldMs = -1; // hold each query until the answer
 });
 afterEach(() => {
   mock.restore();
@@ -157,9 +157,9 @@ test('the hold timer does nothing once the query is answered', async () => {
   expect(api.of('answerGuestQuery')).toHaveLength(1);
 });
 
-test('the query is held for GUEST_HOLD seconds, then a bare ellipsis answers it', async () => {
+test('the query is held for guestHoldMs, then a bare ellipsis answers it', async () => {
   agent();
-  tg.guestHold = 0.01;
+  tg.guestHoldMs = 10;
   const m = await guest('@companion_bot slow');
   expect(api.of('answerGuestQuery')).toEqual([]);
   await Bun.sleep(60);
@@ -721,7 +721,7 @@ test("a guest chat's admins are those of the chat the mention came from", async 
   const ch = onlyTask().channel;
   expect(await tg.isAdmin(ch, String(STRANGER['id']))).toBe(false);
   api.admins = [Number(STRANGER['id'])];
-  tg.adminsTtl = 0;
+  tg.adminsTtlMs = 0;
   expect(await tg.isAdmin(ch, String(STRANGER['id']))).toBe(true);
   expect(api.of('getChatAdministrators').at(-1)?.['chat_id']).toBe(-100777);
 });

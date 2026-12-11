@@ -1,10 +1,10 @@
 import type { HubJob } from '@agentlab/core/hub-system';
 import type { JobAction, JobView } from '@agentlab/core/jobs';
 import { ago, capitalize, clock, plural, timeOfDay } from './format';
+import { HOUR_MS } from './time-units';
 
 /** A time to come (ms): the clock within the next 20 hours, else with its weekday. */
-export const when = (ms: number, now = Date.now()) =>
-  ms - now < 20 * 3_600_000 ? timeOfDay(ms / 1000) : clock(ms / 1000);
+export const when = (ms: number, now = Date.now()) => (ms - now < 20 * HOUR_MS ? timeOfDay(ms) : clock(ms));
 
 /** The Jobs page's groups, in the order it shows them. */
 export type JobGroup = 'running' | 'waiting' | 'delayed' | 'retrying' | 'failed' | 'done';
@@ -107,7 +107,7 @@ export function couldNot(j: Pick<JobView, 'title'>): string {
 /** A time on a job (ms): the clock on the day it is, else with its weekday; in the viewer's own time. */
 export function clockAt(ms: number, now = Date.now()): string {
   const sameDay = new Date(ms).toDateString() === new Date(now).toDateString();
-  return sameDay ? timeOfDay(ms / 1000) : clock(ms / 1000);
+  return sameDay ? timeOfDay(ms) : clock(ms);
 }
 
 /** When it was queued, then when it starts, started or ended: "queued 2:41 PM · starts 3:03 PM". */
@@ -136,7 +136,7 @@ export function timeline(j: JobView, now = Date.now()): string {
 /** A schedule's last run, in a phrase: "last ran 3 min ago", "last run failed 2 h ago: GitHub said no". */
 export function lastRun(last: { at: number; ok: boolean; reason: string | null } | null | undefined, now = Date.now()) {
   if (!last) return 'not run yet';
-  const when = ago(last.at / 1000, now / 1000);
+  const when = ago(last.at, now);
   return last.ok ? `last ran ${when}` : `last run failed ${when}${last.reason ? `: ${firstLine(last.reason)}` : ''}`;
 }
 
@@ -189,7 +189,7 @@ export function repeats(s: { pattern: string | null; every: number | null }): st
 // the cron patterns agentlab uses, said plainly; anything else as written
 function cronWords(pattern: string): string {
   const [m, h, dom, mon, dow] = pattern.split(/\s+/);
-  const time = (hh: string, mm: string) => timeOfDay(new Date(2000, 0, 1, Number(hh), Number(mm)).getTime() / 1000);
+  const time = (hh: string, mm: string) => timeOfDay(new Date(2000, 0, 1, Number(hh), Number(mm)).getTime());
   const plain = dom === '*' && mon === '*' && dow === '*';
   if (plain && m && /^\d+$/.test(m) && h && /^\d+(,\d+)*$/.test(h)) {
     return `Daily at ${h

@@ -1014,7 +1014,7 @@ function LinearSection({ d, act }: { d: DocketBoard; act: DocketAct }) {
   const resyncing = resyncLine(l);
   const repaired =
     l.repair.state === 'done'
-      ? `Re-synced ${ago(l.repair.at / 1000)}: ${plural(l.repair.changed, 'issue')} corrected.`
+      ? `Re-synced ${ago(l.repair.at)}: ${plural(l.repair.changed, 'issue')} corrected.`
       : l.repair.state === 'error'
         ? l.repair.note || 'The re-sync stopped.'
         : '';
@@ -1023,7 +1023,7 @@ function LinearSection({ d, act }: { d: DocketBoard; act: DocketAct }) {
       <Group
         footer={
           l.state === 'ok'
-            ? `Synced with ${l.team}${l.me ? ` as ${l.me}` : ''}${l.at ? `, last ${ago(l.at / 1000)}` : ''}. The team's issues show here and changes go both ways.`
+            ? `Synced with ${l.team}${l.me ? ` as ${l.me}` : ''}${l.at ? `, last ${ago(l.at)}` : ''}. The team's issues show here and changes go both ways.`
             : l.note || 'Optional: without Linear the board works on its own.'
         }
       >
@@ -1189,7 +1189,7 @@ function Members({ d, act }: { d: DocketBoard; act: DocketAct }) {
               key={i.email}
               icon={<PersonMark name={i.email} />}
               title={i.email}
-              detail={`Mentioned by ${i.by} · ${ago(i.at / 1000)}`}
+              detail={`Mentioned by ${i.by} · ${ago(i.at)}`}
               trailing={
                 <Inline gap="sm">
                   <Button
@@ -1355,7 +1355,7 @@ function Archived({ d, act }: { d: DocketBoard; act: DocketAct }) {
           key={i.id}
           icon={<GlyphTile icon="archive" />}
           title={i.title}
-          detail={`${i.identifier} · ${i.linear ? 'Archived in Linear' : `Archived${i.by ? ` by ${i.by}` : ''}`} · ${ago(i.at / 1000)}`}
+          detail={`${i.identifier} · ${i.linear ? 'Archived in Linear' : `Archived${i.by ? ` by ${i.by}` : ''}`} · ${ago(i.at)}`}
           trailing={
             canWork && !i.linear ? (
               <Button variant="gray" size="sm" disabled={busy !== ''} onClick={() => void unarchive(i.id)}>

@@ -1,10 +1,11 @@
 import { bot, fresh, got, IDLE_RECORD, setSettings, slack, t3Quiet } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
-import { epoch, stamp } from '@agentlab/t3/db';
-import { RESTART_CUT_S } from '@agentlab/t3/ended';
+import { epochMs, stamp } from '@agentlab/t3/db';
+import { RESTART_CUT_MS } from '@agentlab/t3/ended';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { useSlack } from '#backend/src/features/channels/index.ts';
 import { asks } from '#backend/src/features/companions/index.ts';
-import { AGENT_DOWN_LIMIT, COMP, RESUME_GRACE } from '#tests/backend/support/companion/env.ts';
+import { AGENT_DOWN_LIMIT_MS, COMP, RESUME_GRACE_MS } from '#tests/backend/support/companion/env.ts';
 import * as errands from '#backend/src/features/cases/utils/errands.ts';
 import * as mirror from '#backend/src/features/cases/utils/mirror.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
@@ -240,7 +241,7 @@ test('nothing is concluded while the agent is down', async () => {
   await tasks.tick(t);
   expect(machine.running(t)).toBe(true);
   expect(t.down_since).toBeTruthy();
-  t.down_since = (t.down_since ?? 0) - (AGENT_DOWN_LIMIT + 1); // down for too long: decide as before
+  t.down_since = (t.down_since ?? 0) - (AGENT_DOWN_LIMIT_MS + SECOND_MS); // down for too long: decide as before
   await tasks.tick(t);
   expect(machine.running(t)).toBe(false);
   expect(machine.outcome(t)).toBe('answered');
@@ -248,7 +249,7 @@ test('nothing is concluded while the agent is down', async () => {
 
 test('history lists what was done with the person lately', () => {
   setSettings({ github_people: [{ github: 'alex-gh', slack: 'U_ALEX' }] });
-  const now = epoch(stamp());
+  const now = epochMs(stamp());
   const review = { id: 'example/app#57', title: 'group trees', author: 'Alex-GH', asked_by: [] };
   aTask({ running: false, extra: { channel: 'C1', thread_ts: '1.1', thread: 'T_R', review } });
   aTask({
@@ -475,7 +476,7 @@ test('a task too big for the standard model moves once to the default model in t
   await tasks.tick(t); // the standard run is over, the default model's has yet to start: the turn goes on
   expect(machine.running(t)).toBe(true);
   expect(bot.text()).not.toContain('escalated');
-  snap('completed', 'Fixed it: PR #12.', { requested: stamp(Date.now() / 1000 + 60) }); // the default model's run began
+  snap('completed', 'Fixed it: PR #12.', { requested: stamp(Date.now() + 60 * SECOND_MS) }); // the default model's run began
   await tasks.tick(t);
   expect(machine.outcome(t)).toBe('answered');
   expect(bot.text()).toContain('Fixed it');
@@ -502,20 +503,20 @@ test('a run a T3 restart cancelled holds the turn until T3 carries on', async ()
 test('a cancelled run nothing carries on ends the turn as stopped', async () => {
   t3Quiet();
   const t = aTask();
-  snap('cancelled', null, { last_done: stamp(Date.now() / 1000 - tasks.CANCEL_GRACE - 1) });
+  snap('cancelled', null, { last_done: stamp(Date.now() - tasks.CANCEL_GRACE_MS - SECOND_MS) });
   await tasks.tick(t);
   expect(machine.outcome(t)).toBe('stopped');
   expect(bot.text()).toContain('Stopped');
 });
 
-const ago = (s: number) => stamp(Date.now() / 1000 - s);
+const ago = (ms: number) => stamp(Date.now() - ms);
 
 test('a run interrupted with no restart around is its owner stopping it in T3: stopped, no grace', async () => {
   t3Quiet();
   const t = aTask();
   snap('interrupted', null, {
-    last_done: ago(RESTART_CUT_S + 5),
-    interrupted_at: ago(RESTART_CUT_S + 5),
+    last_done: ago(RESTART_CUT_MS + 5 * SECOND_MS),
+    interrupted_at: ago(RESTART_CUT_MS + 5 * SECOND_MS),
     interrupted_cut: 'owner',
   });
   await tasks.tick(t);
@@ -525,7 +526,11 @@ test('a run interrupted with no restart around is its owner stopping it in T3: s
 test('an interrupt after the server started and under the window ago is unsure: the turn looks again', async () => {
   t3Quiet();
   const t = aTask();
-  snap('interrupted', null, { last_done: ago(5), interrupted_at: ago(5), interrupted_cut: 'unsure' });
+  snap('interrupted', null, {
+    last_done: ago(5 * SECOND_MS),
+    interrupted_at: ago(5 * SECOND_MS),
+    interrupted_cut: 'unsure',
+  });
   await tasks.tick(t);
   expect(machine.running(t)).toBe(true);
 });
@@ -533,12 +538,16 @@ test('an interrupt after the server started and under the window ago is unsure: 
 test('a run interrupted right after a T3 restart is held for T3 to resume it, then stopped once the grace is over', async () => {
   t3Quiet();
   const t = aTask();
-  snap('interrupted', null, { last_done: ago(20), interrupted_at: ago(20), interrupted_cut: 'restart' });
+  snap('interrupted', null, {
+    last_done: ago(20 * SECOND_MS),
+    interrupted_at: ago(20 * SECOND_MS),
+    interrupted_cut: 'restart',
+  });
   await tasks.tick(t);
   expect(machine.running(t)).toBe(true);
   snap('interrupted', null, {
-    last_done: ago(RESUME_GRACE + 1),
-    interrupted_at: ago(RESUME_GRACE + 1),
+    last_done: ago(RESUME_GRACE_MS + SECOND_MS),
+    interrupted_at: ago(RESUME_GRACE_MS + SECOND_MS),
     interrupted_cut: 'restart',
   });
   await tasks.tick(t);
@@ -554,7 +563,11 @@ test("the owner's stop through the companion is never read as a restart's cut, e
   expect(await tasks.stopByOwner(t)).toContain('still shows it running');
   expect(stop).toHaveBeenCalled();
   expect(t.stop_cause).toBe('agentlab');
-  snap('interrupted', null, { last_done: ago(5), interrupted_at: ago(5), interrupted_cut: 'restart' }); // just restarted
+  snap('interrupted', null, {
+    last_done: ago(5 * SECOND_MS),
+    interrupted_at: ago(5 * SECOND_MS),
+    interrupted_cut: 'restart',
+  }); // just restarted
   await tasks.tick(t);
   expect(machine.outcome(t)).toBe('stopped'); // its own pass ends it at once
 });

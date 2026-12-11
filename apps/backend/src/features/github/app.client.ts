@@ -3,6 +3,7 @@
 // the same client for the code that runs on promises, which rejects with the same errors (a GitHubCallFailed as the error
 // that caused it).
 import type { GithubUser } from '@agentlab/platform/companion';
+import { fromIso, HOUR_MS, MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { Clock, Context, Effect, Layer } from 'effect';
 import { createSign } from 'node:crypto';
 import { Runner } from '@/core/runner.ts';
@@ -73,8 +74,9 @@ export interface GithubApp {
 }
 
 const b64url = (data: string | Buffer): string => Buffer.from(data).toString('base64url');
-const epoch = (iso: string): number => Date.parse(iso) / 1000;
-const nowS = Effect.map(Clock.currentTimeMillis, (ms) => ms / 1000);
+const INSTALLATIONS_TTL_MS = 10 * MINUTE_MS;
+const TOKEN_MARGIN_MS = 5 * MINUTE_MS;
+const nowMs = Clock.currentTimeMillis;
 
 interface Answer {
   ok: boolean;
@@ -96,12 +98,12 @@ export class GithubAppClient extends Context.Service<
 
     function connect(appIdIn: string | number, key: string): GithubApp {
       const appId = String(appIdIn).trim();
-      const tokens = new Map<number, [string, number]>(); // installation id -> [token, expires epoch]
+      const tokens = new Map<number, [string, number]>(); // installation id -> [token, expires epoch ms]
       let installs: [number, Installation[]] = [0, []];
       let slugName = '';
 
       const jwt = Effect.gen(function* jwt() {
-        const at = Math.floor(yield* nowS);
+        const at = Math.floor((yield* nowMs) / SECOND_MS); // a JWT's iat and exp are epoch seconds
         const head = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
         const claims = b64url(JSON.stringify({ iat: at - 60, exp: at + 540, iss: appId }));
         const signature = yield* Effect.try({
@@ -179,7 +181,7 @@ export class GithubAppClient extends Context.Service<
 
       const installations = Effect.gen(function* installations() {
         let [at, cached] = installs;
-        if ((yield* nowS) - at > 600) {
+        if ((yield* nowMs) - at > INSTALLATIONS_TTL_MS) {
           const found = yield* Effect.flatMap(asApp, (opts) =>
             call<{ id: number; account: { login: string } }[]>(
               'GET',
@@ -189,7 +191,7 @@ export class GithubAppClient extends Context.Service<
             ),
           );
           cached = found.map((i) => ({ id: i.id, account: i.account.login }));
-          at = yield* nowS;
+          at = yield* nowMs;
           installs = [at, cached];
         }
         return cached;
@@ -198,7 +200,7 @@ export class GithubAppClient extends Context.Service<
       const token = (installation: number): Effect.Effect<string, Fault> =>
         Effect.gen(function* token() {
           let [tok, until] = tokens.get(installation) ?? ['', 0];
-          if ((yield* nowS) > until - 300) {
+          if ((yield* nowMs) > until - TOKEN_MARGIN_MS) {
             const r = yield* Effect.flatMap(asApp, (opts) =>
               call<{ token: string; expires_at?: string }>(
                 'POST',
@@ -208,7 +210,7 @@ export class GithubAppClient extends Context.Service<
               ),
             );
             tok = r.token;
-            until = r.expires_at ? epoch(r.expires_at) : (yield* nowS) + 3600;
+            until = r.expires_at ? fromIso(r.expires_at) : (yield* nowMs) + HOUR_MS;
             tokens.set(installation, [tok, until]);
           }
           return tok;

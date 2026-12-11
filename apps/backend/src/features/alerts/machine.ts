@@ -1,25 +1,26 @@
 // One incident's machine, ok → pressure → alerted → clearing → recovered → ok: how long each kind of alert holds
 // before it alerts and before it has recovered, and the one move an event makes.
 import type { AlertKind } from '@agentlab/core/host';
+import { MINUTE_MS } from '@agentlab/platform/utils/time';
 import { assign, setup, transition } from 'xstate';
 
 export type AlertState = 'ok' | 'pressure' | 'alerted' | 'clearing' | 'recovered';
 export type AlertEvent = { type: 'bad'; at: number } | { type: 'good'; at: number } | { type: 'fire'; at: number };
 
 export interface AlertContext {
-  holdS: number; // bad this long before it alerts
-  clearS: number; // good this long, once alerted, before it has recovered
-  since: number; // when it turned bad
-  clearSince: number; // when it turned good again after alerting
+  holdMs: number; // bad this long before it alerts
+  clearMs: number; // good this long, once alerted, before it has recovered
+  since: number; // epoch ms it turned bad
+  clearSince: number; // epoch ms it turned good again after alerting
 }
 
 const held = ({ context, event }: { context: AlertContext; event: AlertEvent }): boolean =>
-  event.at - context.since >= context.holdS;
+  event.at - context.since >= context.holdMs;
 const cleared = ({ context, event }: { context: AlertContext; event: AlertEvent }): boolean =>
-  event.at - context.clearSince >= context.clearS;
+  event.at - context.clearSince >= context.clearMs;
 
 export const alertMachine = setup({
-  types: { context: {} as AlertContext, events: {} as AlertEvent, input: {} as { holdS: number; clearS: number } },
+  types: { context: {} as AlertContext, events: {} as AlertEvent, input: {} as { holdMs: number; clearMs: number } },
   actions: {
     alert: () => undefined, // a notice that the incident started
     recover: () => undefined, // a notice that it cleared
@@ -30,12 +31,12 @@ export const alertMachine = setup({
 }).createMachine({
   id: 'host-alert',
   initial: 'ok',
-  context: ({ input }) => ({ holdS: input.holdS, clearS: input.clearS, since: 0, clearSince: 0 }),
+  context: ({ input }) => ({ holdMs: input.holdMs, clearMs: input.clearMs, since: 0, clearSince: 0 }),
   states: {
     ok: {
       on: {
         bad: [
-          { guard: ({ context }) => context.holdS === 0, target: 'alerted', actions: ['markBad', 'alert'] },
+          { guard: ({ context }) => context.holdMs === 0, target: 'alerted', actions: ['markBad', 'alert'] },
           { target: 'pressure', actions: 'markBad' },
         ],
         good: { target: 'ok' },
@@ -54,7 +55,7 @@ export const alertMachine = setup({
         bad: { target: 'alerted' },
         fire: { target: 'alerted' }, // the same incident again: no second alert
         good: [
-          { guard: ({ context }) => context.clearS === 0, target: 'recovered', actions: 'recover' },
+          { guard: ({ context }) => context.clearMs === 0, target: 'recovered', actions: 'recover' },
           { target: 'clearing', actions: 'markGood' },
         ],
       },
@@ -94,15 +95,15 @@ export function step(from: Persisted, event: AlertEvent): { to: Persisted; notic
 }
 
 // How long each kind waits before it alerts and before it has recovered; whether its recovery is worth a push.
-export const KINDS: Readonly<Record<AlertKind, { holdS: number; clearS: number; recoveryNote: boolean }>> = {
-  memory: { holdS: 120, clearS: 300, recoveryNote: true },
-  autoheal: { holdS: 0, clearS: 120, recoveryNote: true },
-  services: { holdS: 300, clearS: 120, recoveryNote: true },
-  watchdog: { holdS: 0, clearS: 0, recoveryNote: false }, // reported once the host is back: nothing left to clear
-  storage: { holdS: 0, clearS: 0, recoveryNote: true }, // a level crossed is one already: it clears REARM_BELOW under
+export const KINDS: Readonly<Record<AlertKind, { holdMs: number; clearMs: number; recoveryNote: boolean }>> = {
+  memory: { holdMs: 2 * MINUTE_MS, clearMs: 5 * MINUTE_MS, recoveryNote: true },
+  autoheal: { holdMs: 0, clearMs: 2 * MINUTE_MS, recoveryNote: true },
+  services: { holdMs: 5 * MINUTE_MS, clearMs: 2 * MINUTE_MS, recoveryNote: true },
+  watchdog: { holdMs: 0, clearMs: 0, recoveryNote: false }, // reported once the host is back: nothing left to clear
+  storage: { holdMs: 0, clearMs: 0, recoveryNote: true }, // a level crossed is one already: it clears REARM_BELOW under
 };
 
 export function fresh(kind: AlertKind): Persisted {
-  const { holdS, clearS } = KINDS[kind];
-  return { value: 'ok', context: { holdS, clearS, since: 0, clearSince: 0 } };
+  const { holdMs, clearMs } = KINDS[kind];
+  return { value: 'ok', context: { holdMs, clearMs, since: 0, clearSince: 0 } };
 }

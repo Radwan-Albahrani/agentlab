@@ -4,11 +4,12 @@
 import type { WorktreeUse } from '@agentlab/core/runtime';
 import { inArray, notInArray, sql } from 'drizzle-orm';
 import { Effect } from 'effect';
-import { dbError, epoch, inProgress, isOpen, parentOf, query, SETTLED, type T3, type T3DbError } from './index.ts';
+import { DAY_MS } from '@agentlab/platform/utils/time';
+import { dbError, epochMs, inProgress, isOpen, parentOf, query, SETTLED, type T3, type T3DbError } from './index.ts';
 import { Run, Thread } from './schema.ts';
 import { limited } from './stopped.ts';
 
-export const PAUSED_S = 7 * 24 * 3600; // a chat a usage limit stopped this recently goes on after the reset
+export const PAUSED_MS = 7 * DAY_MS; // a chat a usage limit stopped this recently goes on after the reset
 
 // Any run in progress: no end time and no finished status.
 export const busy = (db: T3): Effect.Effect<boolean, T3DbError> =>
@@ -30,14 +31,14 @@ export const inflight = (db: T3): Effect.Effect<[string, string][], T3DbError> =
     catch: dbError,
   });
 
-// The chats a usage limit stopped within PAUSED_S: live too, as they go on after the reset.
+// The chats a usage limit stopped within PAUSED_MS: live too, as they go on after the reset.
 const pausedChats = (db: T3, now: number): Effect.Effect<Set<string>, T3DbError> =>
-  Effect.map(limited(db, now, PAUSED_S), (stopped) => new Set(stopped.map((x) => x.thread)));
+  Effect.map(limited(db, now, PAUSED_MS), (stopped) => new Set(stopped.map((x) => x.thread)));
 
 // Per worktree path (as T3 recorded it) its chats' use. `done` goes from finished (the latest end wins) to live and
 // stays live: one live chat keeps the worktree. Chats T3 never settles (delegate_task children) count from their last
 // finished turn.
-export function worktrees(db: T3, now: number = Date.now() / 1000): Effect.Effect<Map<string, WorktreeUse>, T3DbError> {
+export function worktrees(db: T3, now: number = Date.now()): Effect.Effect<Map<string, WorktreeUse>, T3DbError> {
   return Effect.gen(function* worktrees() {
     const runs = new Map(
       (yield* query(() =>
@@ -72,19 +73,19 @@ export function worktrees(db: T3, now: number = Date.now() / 1000): Effect.Effec
       const use = out.get(wt) ?? { done: 0, running: false, open: 0, last: 0 };
       const run = runs.get(thread);
       const live = (run?.unfinished ?? 0) > 0 || paused.has(thread);
-      const settled = epoch(payload['settledAt']);
-      const unsettled = epoch(payload['unsettledAt']);
+      const settled = epochMs(payload['settledAt']);
+      const unsettled = epochMs(payload['unsettledAt']);
       const ended =
-        epoch(deleted ?? payload['deletedAt']) ||
-        epoch(payload['archivedAt']) ||
+        epochMs(deleted ?? payload['deletedAt']) ||
+        epochMs(payload['archivedAt']) ||
         (settled > unsettled ? settled : 0) ||
-        (!settled && !unsettled ? epoch(run?.ended ?? payload['updatedAt']) : 0);
+        (!settled && !unsettled ? epochMs(run?.ended ?? payload['updatedAt']) : 0);
       if (live || !ended) use.done = null;
       else if (use.done !== null) use.done = Math.max(use.done, ended);
       if (live) use.running = true;
       if (!(deleted ?? payload['deletedAt']) && !payload['archivedAt']) {
         use.open += 1;
-        use.last = Math.max(use.last, epoch(run?.last || created));
+        use.last = Math.max(use.last, epochMs(run?.last || created));
       }
       out.set(wt, use);
     }
@@ -96,7 +97,7 @@ export function worktrees(db: T3, now: number = Date.now() / 1000): Effect.Effec
 export function chatWorktrees(
   db: T3,
   thread: string,
-  now: number = Date.now() / 1000,
+  now: number = Date.now(),
 ): Effect.Effect<Map<string, WorktreeUse>, T3DbError> {
   return Effect.gen(function* chatWorktrees() {
     const chats = new Set([thread]);

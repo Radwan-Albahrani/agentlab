@@ -38,12 +38,12 @@ test('a paused agent’s card opens its paused chats, each saying who continues 
   page,
 }) => {
   await guard(page);
-  const at = Math.trunc(Date.now() / 1000);
+  const at = Date.now();
   const idle = { chat: '', chats: [], running: 0, background: 0, waiting: 0, done: 0, failed: 0, recovered: 0 };
   await page.route(/\/api\/now$/, (route) =>
-    route.fulfill({ json: { agents: [{ ...idle, name: 'admin', limited: 2, resumesAt: at + 3600 }], at } }),
+    route.fulfill({ json: { agents: [{ ...idle, name: 'admin', limited: 2, resumesAt: at + 3_600_000 }], at } }),
   );
-  const chat = { stopped: at - 600, resets_at: at + 3600, background: false, nudge: null };
+  const chat = { stopped: at - 600_000, resets_at: at + 3_600_000, background: false, nudge: null };
   await page.route(/\/api\/agents\/admin\/paused$/, (route) =>
     route.fulfill({
       json: {
@@ -133,18 +133,18 @@ const RELAY = 'https://relay.example.com';
 // the PowerShell command's arguments, a line each (a backtick continues the command), as the sheet's text reads
 const POWERSHELL_ARGS = `-Hub ${RELAY} \` -Agent admin \` -Code ABCD-2345`;
 const NO_RELAY = { relay: '', pairing: null, computer: null };
-const WAITING = { relay: RELAY, pairing: { code: 'ABCD-2345', expires: Date.now() / 1000 + 900 }, computer: null };
-const EXPIRED = { ...WAITING, pairing: { code: 'ABCD-2345', expires: Date.now() / 1000 - 30 } };
+const WAITING = { relay: RELAY, pairing: { code: 'ABCD-2345', expiresMs: Date.now() + 900_000 }, computer: null };
+const EXPIRED = { ...WAITING, pairing: { code: 'ABCD-2345', expiresMs: Date.now() - 30_000 } };
 const COMPUTER = {
   name: 'laptop',
   address: `${RELAY}/local/0123456789abcdef/mcp`,
   token: 'ab'.repeat(32),
   online: true,
-  seen: Date.now() / 1000 - 4,
+  seenMs: Date.now() - 4000,
   why: '',
 };
 const CONNECTED = { relay: RELAY, pairing: null, computer: COMPUTER };
-const OFFLINE = { ...CONNECTED, computer: { ...COMPUTER, online: false, seen: Date.now() / 1000 - 7200 } };
+const OFFLINE = { ...CONNECTED, computer: { ...COMPUTER, online: false, seenMs: Date.now() - 7_200_000 } };
 const UNREACHABLE = {
   ...CONNECTED,
   computer: { ...COMPUTER, why: 'nothing answers at the tunnel: connection refused' },

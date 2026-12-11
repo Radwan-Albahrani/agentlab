@@ -94,8 +94,8 @@ describe('the field lists', () => {
 
   test('a poll that is open keeps its closed time as null, a closed one as the time', () => {
     expect(toColumns(POLL_FIELDS, POLL)['closed_ms']).toBeNull();
-    expect(toColumns(POLL_FIELDS, { ...POLL, closed: 12.5 })['closed_ms']).toBe(12_500);
-    expect(fromColumns(POLL_FIELDS, toColumns(POLL_FIELDS, { ...POLL, closed: 12.5 }))['closed']).toBe(12.5);
+    expect(toColumns(POLL_FIELDS, { ...POLL, closed: 12_500 })['closed_ms']).toBe(12_500);
+    expect(fromColumns(POLL_FIELDS, toColumns(POLL_FIELDS, { ...POLL, closed: 12_500 }))['closed']).toBe(12_500);
   });
 
   test('a value of the wrong kind is refused, not stored', () => {

@@ -8,6 +8,7 @@ import type { Flow, Pool, PoolAccount } from '@agentlab/core/accounts';
 import type { Ctx } from '@/core/agent-ctx.ts';
 import { readJsonLoose, readText } from '@agentlab/platform/files';
 import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
+import { MINUTE_MS } from '@agentlab/platform/utils/time';
 import { pathExists, writeText } from '@/core/files.ts';
 import { shQuote } from '@/core/shell.ts';
 import { supervise } from '@/core/supervisor.ts';
@@ -196,9 +197,10 @@ async function syncNow(ctx: Ctx): Promise<void> {
   }
 }
 
+// A window's reset is epoch ms here; the Accounts page's wire says seconds (page.ts).
 function window(label: string, ratio: unknown, resetMs: unknown) {
   if (typeof ratio !== 'number') return undefined;
-  const reset = typeof resetMs === 'number' && resetMs ? resetMs / 1000 : null;
+  const reset = typeof resetMs === 'number' && resetMs ? resetMs : null;
   return { label, used: Math.round(ratio * 1000) / 10, resetsAt: reset };
 }
 
@@ -272,7 +274,7 @@ export async function state(ctx: Ctx): Promise<z.infer<typeof Pool>> {
   return { running: Boolean(status), routes: wanted(list), accounts: list, flows };
 }
 
-// When the pool can serve Claude again (epoch s) while every Claude account in it rests at a usage limit, the earliest
+// When the pool can serve Claude again (epoch ms) while every Claude account in it rests at a usage limit, the earliest
 // reset of the windows that hold each one; `now` plus a minute when none says. undefined: one can serve now, or no
 // Claude account is pooled.
 export function claudeFreeAt(list: z.infer<typeof PoolAccount>[], now: number): number | undefined {
@@ -283,7 +285,7 @@ export function claudeFreeAt(list: z.infer<typeof PoolAccount>[], now: number): 
     return full.length ? Math.max(...full.map((w) => w.resetsAt ?? 0)) : undefined;
   });
   const known = frees.filter((t): t is number => t !== undefined && t > now);
-  return known.length ? Math.min(...known) : now + 60;
+  return known.length ? Math.min(...known) : now + MINUTE_MS;
 }
 
 // claudeFreeAt, read live from the pool (undefined while it is down).

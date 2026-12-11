@@ -82,8 +82,8 @@ const STATUSES = [
   status('canceled', 'canceled', 'canceled'),
 ];
 const S = Object.fromEntries(STATUSES.map((s) => [s.id, s]));
-const NOW = 1_800_000_000; // seconds
-const TODAY = ymd(new Date(NOW * 1000));
+const NOW = 1_800_000_000_000;
+const TODAY = ymd(new Date(NOW));
 const pr = { repo: 'example/app', number: 42, url: 'https://github.com/example/app/pull/42' };
 
 describe('the To do ring and line', () => {
@@ -111,8 +111,8 @@ describe('the To do ring and line', () => {
 
   it('says what holds a queued run, with when it starts, its ring still while it waits', () => {
     const queued = card({ assignee: myAgent, assigneeName: 'Mine', stage: 'queued', note: 'attempt 1' });
-    const soon = NOW + 2 * 3600;
-    const usage = todoLine({ ...queued, wait: { why: 'usage', until: soon * 1000, ahead: 0 } }, S.working, NOW);
+    const soon = NOW + 2 * 3_600_000;
+    const usage = todoLine({ ...queued, wait: { why: 'usage', until: soon, ahead: 0 } }, S.working, NOW);
     expect(usage).toMatchObject({ ring: 'started', rest: `Waiting for usage · starts ${timeOfDay(soon)}` });
     const slot = todoLine({ ...queued, wait: { why: 'slot', until: 0, ahead: 2 } }, S.working, NOW);
     expect(slot).toMatchObject({ ring: 'started', rest: 'Waiting for a free slot · 2 runs ahead' });
@@ -126,7 +126,7 @@ describe('the To do ring and line', () => {
       stage: 'queued',
       note: 'attempt 1',
       waitsOn: 'stuck',
-      ran: (NOW - 12 * 60) * 1000,
+      ran: NOW - 12 * 60_000,
     });
     expect(todoLine(stuck, S.working, NOW)).toEqual({
       ring: 'stuck',
@@ -226,7 +226,7 @@ describe('the To do ring and line', () => {
   });
 
   it('leads a closed issue with how it ended: merged with its PR, done, or canceled', () => {
-    const entered = (NOW - 3 * 3600) * 1000;
+    const entered = NOW - 3 * 3_600_000;
     expect(todoLine(card({ stage: 'merged', pr, entered }), S.done, NOW)).toEqual({
       ring: 'done',
       lead: 'Merged',
@@ -282,8 +282,8 @@ describe('the To do sections', () => {
       card({ id: 'plain', status: 'ready', priority: 1 }),
       card({ id: 'asks', status: 'working', waitsOn: 'you', stage: 'planning' }),
       card({ id: 'runs', status: 'working', stage: 'working', assignee: myAgent }),
-      card({ id: 'old', status: 'done', entered: (NOW - 30 * 86_400) * 1000 }),
-      card({ id: 'new', status: 'done', entered: (NOW - 3600) * 1000 }),
+      card({ id: 'old', status: 'done', entered: NOW - 30 * 86_400_000 }),
+      card({ id: 'new', status: 'done', entered: NOW - 3_600_000 }),
       card({ id: 'sams', status: 'ready', assignee: sam }),
     ];
     const got = todoSections(cards, STATUSES, ME, new Set(), NOW);
