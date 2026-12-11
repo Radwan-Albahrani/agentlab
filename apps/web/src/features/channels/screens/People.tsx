@@ -1,8 +1,17 @@
-import { useState } from 'react';
+import { useDeferredValue, useMemo, useState } from 'react';
 import { usePeople } from '@/shared/api/queries';
 import type { PersonRow, Suggestion } from '@agentlab/core/hub-people';
 import { plural } from '@/shared/utils/format';
-import { appNames, filterPeople, filterSuggestions, howLine, REASON_WORDS } from '@/features/channels/utils/people';
+import {
+  ambiguousNote,
+  appNames,
+  filterPeople,
+  filterSuggestions,
+  howLine,
+  PAGE_SIZE,
+  REASON_WORDS,
+  sortPeople,
+} from '@/features/channels/utils/people';
 import {
   Button,
   EmptyState,
@@ -19,6 +28,7 @@ import {
   Screen,
   SearchField,
   SkeletonRows,
+  Text,
 } from '@agentlab/ui';
 import { AppTile } from '@/shared/components/AppTile';
 import { useAct } from '@/shared/hooks/act';
@@ -69,8 +79,15 @@ function PersonLine({ p, onOpen }: { p: PersonRow; onOpen: () => void }) {
   return (
     <Row
       icon={<PersonMark name={p.name} />}
-      title={p.name}
-      detail={howLine(p) || appNames(p).join(' · ')}
+      title={
+        <>
+          {p.name}
+          <Text as="div" variant="footnote" tone="muted">
+            {howLine(p) || appNames(p).join(' · ')}
+          </Text>
+        </>
+      }
+      wrap
       trailing={
         <Inline gap="sm">
           {apps.map((a) => (
@@ -89,10 +106,14 @@ function PersonLine({ p, onOpen }: { p: PersonRow; onOpen: () => void }) {
 export default function People() {
   const query = usePeople();
   const [q, setQ] = useState('');
+  const [limit, setLimit] = useState(PAGE_SIZE);
   const [openId, setOpenId] = useState<string | null>(null);
   const data = query.data;
-  const shown = data ? filterPeople(data.people, q) : [];
-  const suggested = data ? filterSuggestions(data.suggestions, q) : [];
+  const wanted = useDeferredValue(q);
+  const sorted = useMemo(() => sortPeople(data?.people ?? []), [data?.people]);
+  const found = useMemo(() => filterPeople(sorted, wanted), [sorted, wanted]);
+  const shown = found.slice(0, limit);
+  const suggested = data ? filterSuggestions(data.suggestions, wanted) : [];
   const open = data?.people.find((p) => p.id === openId);
   return (
     <Screen title="People">
@@ -136,6 +157,7 @@ export default function People() {
                 value={q}
                 onChange={(e) => {
                   setQ(e.target.value);
+                  setLimit(PAGE_SIZE);
                 }}
               />
               {suggested.length > 0 && (
@@ -149,7 +171,7 @@ export default function People() {
                 </Group>
               )}
               {shown.length > 0 ? (
-                <Group header={plural(shown.length, 'person', 'people')}>
+                <Group header={plural(found.length, 'person', 'people')}>
                   {shown.map((p) => (
                     <PersonLine
                       key={p.id}
@@ -159,17 +181,23 @@ export default function People() {
                       }}
                     />
                   ))}
+                  {found.length > shown.length && (
+                    <Row
+                      title={`Show ${Math.min(PAGE_SIZE, found.length - shown.length)} more`}
+                      detail={`${found.length - shown.length} not shown`}
+                      variant="action"
+                      render={press(() => {
+                        setLimit(limit + PAGE_SIZE);
+                      })}
+                    />
+                  )}
                 </Group>
               ) : (
                 <EmptyState icon={<Icon name="search" />} title="No one matches">
                   Try a name, a number or an app.
                 </EmptyState>
               )}
-              {data.ambiguous > 0 && (
-                <Footnote>
-                  {`${plural(data.ambiguous, 'name')} on one app belong to more than one person. They are never joined on their own: open one and merge them if they are the same.`}
-                </Footnote>
-              )}
+              {data.ambiguous > 0 && <Footnote>{ambiguousNote(data.ambiguous)}</Footnote>}
             </>
           )}
           <PersonSheet

@@ -1,5 +1,19 @@
+import { describe, expect, it, test } from 'vitest';
 import type { PersonApp, PersonRow, Suggestion } from '@agentlab/core/hub-people';
-import { appNames, filterPeople, filterSuggestions, howLine, REASON_WORDS } from '@/features/channels/utils/people';
+import {
+  ambiguousNote,
+  appNames,
+  filterPeople,
+  filterSuggestions,
+  howLine,
+  identityLine,
+  LINK_WORDS,
+  maskPhone,
+  REASON_WORDS,
+  sortPeople,
+} from '@/features/channels/utils/people';
+
+const NO_BREAK = String.fromCodePoint(0xa0);
 
 // Every person here is made up.
 const app = (appId: string, name: string, more: Partial<PersonApp> = {}): PersonApp => ({
@@ -17,12 +31,12 @@ const app = (appId: string, name: string, more: Partial<PersonApp> = {}): Person
 const person = (id: string, name: string, apps: PersonApp[]): PersonRow => ({ id, name, apps });
 
 const rami = person('p1', 'Rami Haddad', [
-  app('slack', 'Rami Haddad', { link: 'certain', handle: 'rami' }),
-  app('whatsapp', 'Ram gym', { link: 'certain', phone: '+49 170 0000001' }),
+  app('slack', 'Rami Haddad', { link: 'phone', handle: 'rami' }),
+  app('whatsapp', 'Ram gym', { link: 'phone', phone: '+49 170 0000001' }),
 ]);
 const lena = person('p2', 'Lena Park', [
-  app('slack', 'Lena Park', { link: 'auto' }),
-  app('telegram', 'Lena', { link: 'auto' }),
+  app('slack', 'Lena Park', { link: 'name' }),
+  app('telegram', 'Lena', { link: 'name' }),
 ]);
 const kai = person('p3', 'Kai Berg', [app('whatsapp', 'Kai Berg')]);
 const all = [rami, lena, kai];
@@ -56,13 +70,81 @@ test('a person’s apps are each named once, in order', () => {
 });
 
 test('how sure a person is one: the weakest link, nothing for one app', () => {
-  expect(howLine(rami)).toBe('Phone or email');
+  expect(howLine(rami)).toBe('Same phone number');
   expect(howLine(lena)).toBe('Same name');
   expect(howLine(kai)).toBe('');
-  const mixed = person('p8', 'Mixed', [app('slack', 'a', { link: 'certain' }), app('telegram', 'b', { link: 'auto' })]);
+  const mixed = person('p8', 'Mixed', [app('slack', 'a', { link: 'phone' }), app('telegram', 'b', { link: 'name' })]);
   expect(howLine(mixed)).toBe('Same name');
+  const email = person('p6', 'Mail', [app('slack', 'a', { link: 'email' }), app('telegram', 'b', { link: 'email' })]);
+  expect(howLine(email)).toBe('Same email');
   const owner = person('p7', 'Owner', [app('slack', 'a', { link: 'owner' }), app('telegram', 'b', { link: 'owner' })]);
   expect(howLine(owner)).toBe('Linked by you');
+});
+
+test('every way two apps are joined has plain words', () => {
+  expect(LINK_WORDS).toEqual({
+    '': '',
+    phone: 'Same phone number',
+    email: 'Same email',
+    name: 'Same name',
+    owner: 'Linked by you',
+  });
+});
+
+test('an identity is told apart by its app and handle, or its number with the middle hidden', () => {
+  expect(identityLine(app('slack', 'Rami Haddad', { handle: 'rami' }))).toBe('Slack · @rami');
+  expect(identityLine(app('whatsapp', 'Ram gym', { phone: '+49 170 0000001' }))).toBe(
+    `WhatsApp · +49${NO_BREAK}•••${NO_BREAK}001`,
+  );
+  expect(identityLine(app('telegram', 'Lena'))).toBe('Telegram');
+  expect(maskPhone('12')).toBe('');
+});
+
+test('names shared on one app are said in the right number', () => {
+  expect(ambiguousNote(1)).toMatch(/^1 name is shared by more than one person on one app\. It is never joined/);
+  expect(ambiguousNote(3)).toMatch(/^3 names are shared by more than one person on one app\. They are never joined/);
+});
+
+describe('a long list', () => {
+  const NOW = Date.UTC(2026, 11, 10);
+  const DAY = 86_400_000;
+  const first = ['Aya', 'Bader', 'Cem', 'Dina', 'Eli', 'Farah', 'Gus', 'Hana', 'Ivo', 'Jun'];
+  const last = ['Alder', 'Birch', 'Cedar', 'Dune', 'Elm', 'Fern', 'Glen', 'Heath', 'Iris', 'Juniper'];
+  // 2,500 made-up people: most on one app, every 50th on two, every 70th talked with lately
+  const many = Array.from({ length: 2500 }, (_, i) => {
+    const name = `${first[i % 10]} ${last[Math.floor(i / 10) % 10]} ${i}`;
+    const apps = [app('whatsapp', name, { phone: `+4915100${String(i).padStart(5, '0')}` })];
+    if (i % 50 === 0) apps.push(app('slack', name, { link: 'name', handle: `h${i}` }));
+    if (i % 70 === 0) apps[0] = { ...apps[0]!, lastMs: NOW - (i % 7) * DAY };
+    return person(`p${i}`, name, apps);
+  });
+
+  it('people on more than one app and people talked with lately come first, then the rest by name', () => {
+    const sorted = sortPeople(many, NOW);
+    expect(sorted).toHaveLength(2500);
+    const front = (p: PersonRow) => p.apps.length > 1 || p.apps.some((a) => a.lastMs > 0);
+    const count = many.filter(front).length;
+    expect(sorted.slice(0, count).every(front)).toBe(true);
+    expect(sorted.slice(count).some(front)).toBe(false);
+    const rest = sorted.slice(count).map((p) => p.name.toLowerCase());
+    expect(rest).toEqual(rest.toSorted((a, b) => a.localeCompare(b)));
+    // among the front ones, the latest talk is first
+    const lastTalks = sorted.slice(0, count).map((p) => Math.max(...p.apps.map((a) => a.lastMs)));
+    expect(lastTalks).toEqual(lastTalks.toSorted((a, b) => b - a));
+  });
+
+  it('a talk long ago does not put a person first', () => {
+    const old = person('old', 'Zed Old', [app('whatsapp', 'Zed Old', { lastMs: NOW - 90 * DAY })]);
+    const sorted = sortPeople([old, kai], NOW).map((p) => p.name);
+    expect(sorted).toEqual(['Kai Berg', 'Zed Old']);
+  });
+
+  it('searching it finds who is asked for, and the number only from three digits', () => {
+    expect(filterPeople(many, 'aya alder 0')).toHaveLength(1);
+    expect(filterPeople(many, '+49 151 00 02499').map((p) => p.id)).toEqual(['p2499']);
+    expect(filterPeople(many, 'slack')).toHaveLength(50);
+    expect(filterPeople(many, '')).toHaveLength(2500);
+  });
 });
 
 test('every reason a suggestion is made has words', () => {

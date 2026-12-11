@@ -1,29 +1,35 @@
 import { useState } from 'react';
 import type { PersonRow } from '@agentlab/core/hub-people';
 import { chatApp } from '@/shared/utils/companion';
-import { ago } from '@/shared/utils/format';
-import { appNames, LINK_WORDS } from '@/features/channels/utils/people';
+import { agoShort } from '@/shared/utils/format';
+import { appNames, identityLine, LINK_WORDS } from '@/features/channels/utils/people';
 import { AppTile } from '@/shared/components/AppTile';
-import { Danger, Group, GlyphTile, PageSheet, PersonMark, PickerSheet, Row, RowMenu, press } from '@agentlab/ui';
+import { Danger, Group, GlyphTile, PageSheet, PersonMark, PickerSheet, Row, RowMenu, Text, press } from '@agentlab/ui';
 import { useAct } from '@/shared/hooks/act';
 
-/** One app's identity of a person: who they are there, and how it was joined to them. */
+/** One app's identity of a person: their name there, what tells it from the others (app and handle or number), why it
+ * was joined to them, and when they last talked. Each is its own line: none is cut short. */
 function Identity({ person, app }: { person: PersonRow; app: PersonRow['apps'][number] }) {
   const act = useAct();
   const alone = person.apps.length < 2;
-  const how = LINK_WORDS[app.link];
   return (
     <Row
       icon={<AppTile app={app.app} />}
-      title={app.name}
-      detail={[
-        how,
-        app.handle ? `@${app.handle}` : '',
-        app.phone,
-        app.gone ? 'No longer in the app' : app.lastMs ? `Talked ${ago(app.lastMs)}` : '',
-      ]
-        .filter(Boolean)
-        .join(' · ')}
+      title={
+        <>
+          {app.name}
+          <Text as="div" variant="footnote" tone="muted">
+            {identityLine(app)}
+          </Text>
+          {LINK_WORDS[app.link] && (
+            <Text as="div" variant="footnote" tone="muted">
+              {LINK_WORDS[app.link]}
+            </Text>
+          )}
+        </>
+      }
+      value={app.gone ? 'Gone' : agoShort(app.lastMs)}
+      wrap
       accessory={
         alone ? undefined : (
           <RowMenu

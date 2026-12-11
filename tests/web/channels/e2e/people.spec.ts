@@ -32,12 +32,12 @@ const identity = (app: string, id: string, name: string, more: object = {}) => (
 const person = (id: string, name: string, apps: object[]) => ({ id, name, apps });
 
 const RAMI = person('p0000000000a1', 'Rami Haddad', [
-  identity('slack', 'U1', 'Rami Haddad', { link: 'certain', handle: 'rami', lastMs: Date.now() - 3_600_000 }),
-  identity('whatsapp', '491700000001@s.whatsapp.net', 'Ram gym', { link: 'certain', phone: '+49 170 0000001' }),
+  identity('slack', 'U1', 'Rami Haddad', { link: 'phone', handle: 'rami', lastMs: Date.now() - 3_600_000 }),
+  identity('whatsapp', '491700000001@s.whatsapp.net', 'Ram gym', { link: 'phone', phone: '+49 170 0000001' }),
 ]);
 const LENA = person('p0000000000a2', 'Lena Park', [
-  identity('slack', 'U2', 'Lena Park', { link: 'auto' }),
-  identity('telegram', '77', 'Lena', { link: 'auto', handle: 'lena_p' }),
+  identity('slack', 'U2', 'Lena Park', { link: 'name' }),
+  identity('telegram', '77', 'Lena', { link: 'name', handle: 'lena_p' }),
 ]);
 const KAI = person('p0000000000a3', 'Kai Berg', [identity('whatsapp', '491700000003@s.whatsapp.net', 'Kai Berg')]);
 const KAI_SLACK = person('p0000000000a4', 'Kai B.', [identity('slack', 'U4', 'Kai B.')]);
@@ -74,12 +74,14 @@ test('people: each person with their apps, how they were joined, and a search @o
   const main = page.getByRole('main');
   await expect(main.getByRole('radio', { name: 'People' })).toBeChecked();
   const list = group(page, /^\d+ (people|person)$/);
-  await expect(list.getByRole('button', { name: /^Rami Haddad/ })).toContainText('Phone or email');
+  await expect(list.getByRole('button', { name: /^Rami Haddad/ })).toContainText('Same phone number');
   await expect(list.getByRole('button', { name: /^Kai Berg/ })).toContainText('WhatsApp');
   await expect(list.getByRole('button', { name: /^Lena Park/ })).toContainText('Same name');
   await expect(list.getByRole('button', { name: /^محمد الخليل/ })).toContainText('Linked by you');
   await expect(list.getByRole('button', { name: /^Kai Berg/ })).not.toContainText('Same');
-  await expect(main.getByText('1 name on one app belong to')).toBeVisible();
+  await expect(main.getByText('1 name is shared by more than one person on one app.')).toBeVisible();
+  // the default order: people on more than one app or talked with lately first (Rami, most recent), then by name
+  await expect(list.getByRole('button')).toHaveText([/Rami Haddad/, /Lena Park/, /محمد الخليل/, /Kai B\./, /Kai Berg/]);
   if (shots) await page.screenshot({ path: shotName(info, '/people'), fullPage: true });
   const search = main.getByRole('searchbox', { name: 'Search people' });
   await search.fill('telegram');
@@ -120,8 +122,10 @@ test('people: a person opens with their apps; unlink, merge and split are asked 
     .click();
   const sheet = page.getByRole('dialog', { name: 'Rami Haddad', exact: true });
   await expect(sheet).toContainText('Ram gym');
-  await expect(sheet).toContainText('+49 170 0000001');
-  await expect(sheet).toContainText('@rami');
+  await expect(sheet).toContainText('WhatsApp · +49 ••• 001'); // the number is only partly shown
+  await expect(sheet).not.toContainText('0000001');
+  await expect(sheet).toContainText('Slack · @rami');
+  await expect(sheet.getByRole('listitem').filter({ hasText: 'Ram gym' })).toContainText('Same phone number');
   if (shots) {
     await still(sheet);
     await page.screenshot({ path: shotName(info, '/people#person') });
@@ -182,6 +186,14 @@ for (const width of [320, 390]) {
     const main = page.getByRole('main');
     const sideways = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(sideways).toBeLessThanOrEqual(0);
+    // no person's line is cut short: their name and how they were joined are all there
+    const list = group(page, /^\d+ (people|person)$/);
+    const cut = await list.evaluate((root) =>
+      [...root.querySelectorAll<HTMLElement>('*')]
+        .filter((el) => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== 'visible')
+        .map((el) => el.textContent),
+    );
+    expect(cut).toEqual([]);
     if (shots) await page.screenshot({ path: shotName(info, `/people#phone-${width}`), fullPage: true });
     const search = main.getByRole('searchbox', { name: 'Search people' });
     await search.focus();
@@ -208,6 +220,13 @@ for (const width of [320, 390]) {
     await expect(sheet).toContainText('Ram gym');
     await still(sheet);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    // nothing in the sheet is cut short: no text is wider than the room it has
+    const cut = await sheet.evaluate((root) =>
+      [...root.querySelectorAll<HTMLElement>('*')]
+        .filter((el) => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== 'visible')
+        .map((el) => el.textContent),
+    );
+    expect(cut).toEqual([]);
     if (shots) await page.screenshot({ path: shotName(info, `/people#person-${width}`) });
     await page.unrouteAll({ behavior: 'wait' });
     await people(page, EMPTY);
@@ -215,6 +234,59 @@ for (const width of [320, 390]) {
     await settled(page);
     await expect(page.getByRole('main').getByText('No people yet')).toBeVisible();
     if (shots) await page.screenshot({ path: shotName(info, `/people#empty-${width}`), fullPage: true });
+    expect(errors).toEqual([]);
+  });
+}
+
+// 2,500 made-up people, almost all WhatsApp contacts, like a real address book
+const FIRST = ['Aya', 'Bader', 'Cem', 'Dina', 'Eli', 'Farah', 'Gus', 'Hana', 'Ivo', 'Jun'];
+const LAST = ['Alder', 'Birch', 'Cedar', 'Dune', 'Elm', 'Fern', 'Glen', 'Heath', 'Iris', 'Juniper'];
+const BIG = {
+  ...FULL,
+  people: [
+    RAMI,
+    LENA,
+    ...Array.from({ length: 2495 }, (_, i) => {
+      const name = `${FIRST[i % 10]} ${LAST[Math.floor(i / 10) % 10]} ${i}`;
+      return person(`p${String(i).padStart(12, '0')}`, name, [
+        identity('whatsapp', `4915100${String(i).padStart(5, '0')}@s.whatsapp.net`, name, {
+          phone: `+4915100${String(i).padStart(5, '0')}`,
+        }),
+      ]);
+    }),
+  ],
+  suggestions: [],
+  ambiguous: 0,
+};
+
+for (const width of [320, 390]) {
+  test(`people on a phone at ${width}: 2,500 people are paged, and a search answers at once @phone`, async ({
+    page,
+  }, info) => {
+    test.skip(!isPhone(info));
+    const errors = await guard(page);
+    await people(page, BIG);
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto('/people');
+    await settled(page);
+    const main = page.getByRole('main');
+    const list = group(page, '2497 people');
+    await expect(list).toBeVisible();
+    // linked people first, the rest drawn a page at a time
+    await expect(list.getByRole('button').first()).toContainText('Rami Haddad');
+    await expect(list.getByRole('button')).toHaveCount(101); // 100 people and the "Show more" row
+    const more = list.getByRole('button', { name: /^Show 100 more/ });
+    await expect(more).toContainText('2397 not shown');
+    if (shots) await page.screenshot({ path: shotName(info, `/people#big-${width}`) });
+    await more.tap();
+    await expect(list.getByRole('button')).toHaveCount(201);
+    // a search looks through all of them, not the ones drawn
+    const search = main.getByRole('searchbox', { name: 'Search people' });
+    await search.fill('juniper 2494');
+    await expect(group(page, /^1 person$/).getByRole('button', { name: /^Eli Juniper 2494/ })).toBeVisible();
+    await search.fill('0000');
+    await expect(group(page, /^\d+ people$/).getByRole('button')).toHaveCount(101);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
     expect(errors).toEqual([]);
   });
 }

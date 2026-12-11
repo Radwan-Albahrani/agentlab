@@ -32,19 +32,64 @@ export function appNames(p: PersonRow): string[] {
 /** How an identity joined its person, in words ('' for one that is alone). */
 export const LINK_WORDS: Readonly<Record<PersonApp['link'], string>> = {
   '': '',
-  certain: 'Phone or email',
-  auto: 'Same name',
+  phone: 'Same phone number',
+  email: 'Same email',
+  name: 'Same name',
   owner: 'Linked by you',
 };
 
+// From the least sure to the surest.
+const WEAKEST_FIRST: readonly PersonApp['link'][] = ['name', 'email', 'phone', 'owner'];
+
 /** How sure a person's apps being one is: the weakest of their links, '' for a person on one app. */
 export function howLine(p: PersonRow): string {
-  const links = new Set(p.apps.map((a) => a.link));
   if (p.apps.length < 2) return '';
-  if (links.has('auto')) return LINK_WORDS.auto;
-  if (links.has('certain')) return LINK_WORDS.certain;
-  return links.has('owner') ? LINK_WORDS.owner : '';
+  const links = new Set(p.apps.map((a) => a.link));
+  const weakest = WEAKEST_FIRST.find((l) => links.has(l));
+  return weakest ? LINK_WORDS[weakest] : '';
 }
+
+const NO_BREAK = String.fromCodePoint(0xa0);
+
+/** A number with its middle hidden, "+49 ••• 567", so an identity is told apart without showing the whole number; the
+ * spaces do not break, so a narrow line keeps the number whole. */
+export function maskPhone(phone: string): string {
+  const d = digits(phone);
+  return d.length < 7 ? '' : [`+${d.slice(0, 2)}`, '•••', d.slice(-3)].join(NO_BREAK);
+}
+
+/** What tells an app's identity from the person's others, on one short line: "Slack · @rami", "WhatsApp · +49 ••• 567". */
+export function identityLine(a: PersonApp): string {
+  return [chatApp(a.app).name, a.handle ? `@${a.handle}` : maskPhone(a.phone)].filter(Boolean).join(' · ');
+}
+
+const RECENT_MS = 30 * 86_400_000;
+
+/** The last time the owner or a companion talked with the person on any app, 0 for never. */
+const lastTalk = (p: PersonRow): number => p.apps.reduce((last, a) => Math.max(last, a.lastMs), 0);
+
+/** The default order: people on more than one app and people talked with lately first (the latest first), then the
+ * rest by name. */
+export function sortPeople(people: readonly PersonRow[], now = Date.now()): PersonRow[] {
+  const keyed = people.map((p) => {
+    const last = lastTalk(p);
+    const recent = last > 0 && now - last < RECENT_MS;
+    return { p, last, first: p.apps.length > 1 || recent, name: p.name.toLowerCase() };
+  });
+  keyed.sort(
+    (a, b) => Number(b.first) - Number(a.first) || (a.first ? b.last - a.last : 0) || a.name.localeCompare(b.name),
+  );
+  return keyed.map((k) => k.p);
+}
+
+/** Why the page says some names are never joined: they are shared by more than one person on one app. */
+export function ambiguousNote(n: number): string {
+  const [names, are, they] = n === 1 ? ['1 name', 'is', 'It is'] : [`${n} names`, 'are', 'They are'];
+  return `${names} ${are} shared by more than one person on one app. ${they} never joined on their own: open one and merge them if they are the same.`;
+}
+
+/** How many people the page draws at first, and each time "Show more" is tapped. */
+export const PAGE_SIZE = 100;
 
 /** Why the matcher thinks two people are one. */
 export const REASON_WORDS: Readonly<Record<Suggestion['reason'], string>> = {
