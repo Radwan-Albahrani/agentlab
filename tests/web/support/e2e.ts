@@ -24,6 +24,7 @@ export const SCREENS = [
   '/companions/scout/channels/slack',
   '/companions/helper',
   '/channels',
+  '/people',
   '/system',
   '/services',
   '/config',

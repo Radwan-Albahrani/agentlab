@@ -38,6 +38,7 @@ const program = Effect.gen(function* companionProgram() {
   jobs.useQueues(connection());
   yield* Effect.promise(() => channels.learnSettings()); // which channel is home and which are off, before they plug in
   channels.plug(); // before the migration: what it carries over speaks through them
+  channels.plugPeople();
   yield* wiring.useReviews; // before the migration: it carries over the Python companion's queued reviews
   yield* migration.migrate();
   decisions.restore();

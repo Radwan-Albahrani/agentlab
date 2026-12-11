@@ -2,6 +2,8 @@
 // from WhatsApp): the agent's "on" names the app, the people are looked up there, the receipt names person and app, the
 // answer comes back into the task, and every gate of a message in the task's own app still holds.
 import { TG_OWNER, agent, agentSends, bot, freshApps, gowa, onSlack, onWhatsapp, slack, wa } from './harness.ts';
+import { chat } from '#backend/src/features/channels/index.ts';
+import { plugList, type TestPeople } from './people-port.ts';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
@@ -54,8 +56,17 @@ beforeEach(async () => {
   gowa.calls = [];
   bot.messages.length = 0;
 });
+// The owner's people list, plugged in by the tests of it (the others find names in the apps alone).
+let people: TestPeople | null = null;
+function withPeople(): TestPeople {
+  people = plugList();
+  people.refresh();
+  return people;
+}
 afterEach(() => {
   mock.restore();
+  people?.close();
+  people = null;
 });
 
 let count = 0;
@@ -326,4 +337,140 @@ test('a trigger word from a WhatsApp contact without access starts nothing and w
   await contactSays('/leafy do something');
   expect(Object.keys(state.tasks)).toEqual([]);
   expect(gowa.sends()).toEqual([]);
+});
+
+// With the owner's people list: a name is a person, wherever their apps are.
+
+test('a person on two apps is written to on the app the task is on, with no "on" needed', async () => {
+  withPeople();
+  const t = slackTask();
+  await agentSends(t, [{ type: 'message', to: 'Omar Hejazi', text: 'Hello' }]);
+  expect(last(t)?.state).toBe('sent');
+  expect(last(t)?.post?.app).toBeUndefined();
+  expect(slackDms()).toEqual(['D_U0OMAR001']);
+  expect(gowa.sends(OMAR)).toEqual([]);
+});
+
+test('from an app they are not on, a person goes to the app they last talked on, and the receipt says so', async () => {
+  const mine = withPeople();
+  mine.list.heard('whatsapp', OMAR, Date.now());
+  const t = telegramTask();
+  const box = await agentSends(t, [{ type: 'message', to: 'Omar Hejazi', text: 'Hello' }]);
+  expect(last(t)?.state).toBe('sent');
+  expect(last(t)?.post?.app).toBe('whatsapp');
+  expect(last(t)?.post?.via).toBe('last');
+  expect(waSends(OMAR)).toHaveLength(1);
+  expect(slackDms()).toEqual([]);
+  expect(reached(box)[0]).toContain('Omar Hejazi on WhatsApp (where you last talked)');
+});
+
+test('the one that talked last wins over the other, and "on" still forces an app', async () => {
+  const mine = withPeople();
+  mine.list.heard('slack', 'U0OMAR001', Date.now());
+  const t = telegramTask();
+  await agentSends(t, [{ type: 'message', to: 'Omar Hejazi', text: 'Hello' }]);
+  expect(slackDms()).toEqual(['D_U0OMAR001']);
+  expect(last(t)?.post?.app).toBe('slack');
+  await agentSends(t, [{ type: 'message', to: 'Omar Hejazi', on: 'whatsapp', text: 'Again' }]);
+  expect(last(t)?.post?.app).toBe('whatsapp');
+  expect(last(t)?.post?.via).toBeUndefined();
+  expect(waSends(OMAR)).toHaveLength(1);
+});
+
+test('a person on two apps with no talk between: refused, naming the apps, and "on" settles it', async () => {
+  withPeople();
+  const t = telegramTask();
+  await agentSends(t, [{ type: 'message', to: 'Omar Hejazi', text: 'Hello' }]);
+  expect(last(t)?.state).toBe('refused');
+  expect(last(t)?.note).toContain('Omar Hejazi is on Slack and WhatsApp: write "on"');
+  expect(gowa.sends()).toEqual([]);
+  await agentSends(t, [{ type: 'message', to: 'Omar Hejazi', on: 'whatsapp', text: 'Hello' }]);
+  expect(last(t)?.state).toBe('sent');
+  expect(waSends(OMAR)).toHaveLength(1);
+});
+
+test('a person with one app is written to there, and the receipt says it was their only one', async () => {
+  withPeople();
+  const t = slackTask();
+  const box = await agentSends(t, [{ type: 'message', to: 'Alex Rivera', text: 'Hello' }]);
+  expect(last(t)?.state).toBe('sent');
+  expect(last(t)?.post?.via).toBe('only');
+  expect(waSends(FRIEND)).toHaveLength(1);
+  expect(reached(box)[0]).toContain('Alex Rivera on WhatsApp (their only app)');
+});
+
+test('two people of one name are told apart by a person ref, never by a raw identity', async () => {
+  const mine = withPeople();
+  spyOn(bot.users, 'list').mockResolvedValue({ ok: true, members: [DANA] });
+  await got(slack, 'Slack').refreshPeople();
+  mine.refresh();
+  const t = telegramTask();
+  await agentSends(t, [{ type: 'message', to: 'Sara', text: 'Hello' }]);
+  expect(last(t)?.state).toBe('refused');
+  const note = last(t)?.note ?? '';
+  expect(note).toContain('"Sara" matches 2 people');
+  expect(note).toContain('Sara Khan (person:');
+  expect(note).toContain('Sara Ahmed (person:');
+  expect(note).toContain('on WhatsApp');
+  expect(gowa.sends()).toEqual([]);
+  const ahmed = mine.list.page().people.find((p) => p.name === 'Sara Ahmed')?.id ?? '';
+  await agentSends(t, [{ type: 'message', to: `person:${ahmed}`, text: 'Hello' }]);
+  expect(last(t)?.state).toBe('sent');
+  expect(waSends(SARA_AHMED_WA)).toHaveLength(1);
+});
+
+test("a name the list doesn't know is still looked for in the apps", async () => {
+  withPeople();
+  const t = slackTask();
+  await agentSends(t, [{ type: 'message', to: 'Nobody Known', text: 'Hello' }]);
+  expect(last(t)?.state).toBe('refused');
+  expect(last(t)?.note).toContain('also asked in Telegram, WhatsApp: no one');
+});
+
+test('a list that cannot be asked leaves names to the apps, as without one', async () => {
+  withPeople();
+  const port = chat.people();
+  expect(port).not.toBeNull();
+  if (port) spyOn(port, 'resolve').mockRejectedValue(new Error('the service is down'));
+  const t = slackTask();
+  await agentSends(t, [{ type: 'message', to: 'Omar', on: 'whatsapp', text: 'Hello' }]);
+  expect(last(t)?.state).toBe('sent');
+  expect(waSends(OMAR)).toHaveLength(1);
+});
+
+test('writing "Dana" on WhatsApp in a task about Slack Dana tells the list it may be them, to be confirmed', async () => {
+  const mine = withPeople();
+  gowa.contacts.push({ jid: '491700000009@s.whatsapp.net', name: 'Dana' });
+  await wa.refreshContacts();
+  mine.refresh();
+  expect(mine.list.page().suggestions.map((s) => s.reason)).toEqual(['partial']);
+  const t = slackTask();
+  bot.thread(t.channel, t.thread_ts).push({ ts: '701.5', user: 'U0DANA001', text: 'can you check it?' });
+  await agentSends(t, [{ type: 'message', to: 'Dana', on: 'whatsapp', text: 'Hello' }]);
+  expect(last(t)?.state).toBe('sent');
+  expect(mine.told.map((x) => x.reason)).toEqual(['sent-on']);
+  expect(mine.list.page().suggestions.map((s) => s.reason)).toEqual(['sent-on']);
+  expect(mine.list.page().people.some((p) => p.apps.length > 1 && p.name.startsWith('Dana'))).toBe(false); // never linked
+});
+
+test('the same person answering on WhatsApp in a task about their Slack self is told to the list the same way', async () => {
+  const mine = withPeople();
+  gowa.contacts.push({ jid: '491700000009@s.whatsapp.net', name: 'Dana' });
+  await wa.refreshContacts();
+  mine.refresh();
+  const t = slackTask();
+  bot.thread(t.channel, t.thread_ts).push({ ts: '701.5', user: 'U0DANA001', text: 'can you check it?' });
+  await agentSends(t, [{ type: 'message', to: 'Dana', on: 'whatsapp', text: 'Hello' }]);
+  mine.told.length = 0;
+  const mineId = (wa.logs.get('491700000009@s.whatsapp.net') ?? []).find((e) => e.me)?.id ?? '';
+  expect(mineId).not.toBe('');
+  await contactSays('yes, done', mineId, '491700000009@s.whatsapp.net');
+  expect(mine.told.map((x) => x.reason)).toEqual(['answered-on']);
+});
+
+test('receipts and previews for a plain message on the task app do not mention an app', async () => {
+  withPeople();
+  const t = slackTask();
+  const box = await agentSends(t, [{ type: 'message', to: 'Sara', text: 'Hello' }]);
+  expect(reached(box)[0]).not.toContain(' on ');
 });

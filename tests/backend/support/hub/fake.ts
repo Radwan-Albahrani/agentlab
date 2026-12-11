@@ -31,6 +31,7 @@ import {
 } from '@agentlab/core/host';
 import { channels, type ChannelSetting, type ChannelStatus } from '@agentlab/core/channels';
 import { refusalOf } from '@agentlab/core/channel-settings';
+import { people as peopleCalls, type PeopleView } from '@agentlab/core/people';
 import { jobs, type JobView, type ScheduleView } from '@agentlab/core/jobs';
 import { hubCompanion } from '@agentlab/core/hub-companion';
 import { patchCompanionSettings } from './companion-settings.ts';
@@ -290,6 +291,8 @@ export class Upstream {
   manageAsked: { by: string; job: Manage }[] = [];
   restarted: string[] = [];
   hostAsked: { path: string; body: unknown }[] = [];
+  // each person's people list in their channels service
+  peopleLists: Record<string, PeopleView> = {};
   // each person's channels service (http://channels-<person>:8794): its channels, and each call with the key it came with
   channelStatuses: Record<string, ChannelStatus[]> = {
     [person('admin@example.com')]: [
@@ -845,6 +848,14 @@ export class Upstream {
     serve(app, channels.link, (input, req) => {
       asked(channels.link.path, input, req.headers.authorization);
       statusOf(input.channel);
+      return Promise.resolve({ ok: true as const });
+    });
+    serve(app, peopleCalls.list, (input, req) => {
+      asked(peopleCalls.list.path, input, req.headers.authorization);
+      return Promise.resolve(this.peopleLists[person] ?? { people: [], suggestions: [], ambiguous: 0 });
+    });
+    serve(app, peopleCalls.act, (input, req) => {
+      asked(peopleCalls.act.path, input, req.headers.authorization);
       return Promise.resolve({ ok: true as const });
     });
     this.channelsApps.set(person, app);

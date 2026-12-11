@@ -90,6 +90,17 @@ export interface Person {
   avatar: string;
 }
 
+// One person the owner could write to, as the app lists them: what the people list matches across apps. `aliases` are
+// the person's other ids in this app (WhatsApp's number and its @lid twin are one person).
+export interface AddressEntry {
+  id: string;
+  name: string;
+  phone: string; // as the app wrote it; '' when it gives none
+  email: string; // '' when it gives none
+  handle: string; // their @username; '' when they have none
+  aliases: string[];
+}
+
 export interface PostOptions {
   md?: string | null;
   note?: string | null;
@@ -144,6 +155,9 @@ export interface Transport {
   findUser(text: string, prefer?: readonly string[]): [string | null, string];
   userByEmail(email: string): Promise<[string | null, string]>; // [user id, ''] or [null, why]: where the app can't, it says so
   colleagues(): Person[];
+  // Everyone the owner could write to in this app, with what it knows of each, for the people list; [] where the app
+  // can't say yet (not connected, a list not read yet).
+  addressBook(): AddressEntry[];
   dmOwner(): string;
   openDm(uid: string): Promise<string>;
   isDm(channel: string): boolean;

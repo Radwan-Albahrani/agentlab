@@ -268,3 +268,35 @@ test("the transports' rows hold ms, only where a number is a time of ours, and o
   openChannels(path).close();
   expect(rows(path, 'select channel_id, key, value from store order by 1, 2')).toEqual(once);
 });
+
+test('the people list is added beside what is there: every existing row stays, a copy is kept, opening again changes nothing', () => {
+  const path = join(dir, 'people', 'channels.db');
+  mkdirSync(join(dir, 'people'));
+  const old = join(dir, 'before-people');
+  mkdirSync(old);
+  for (const folder of readdirSync(MIGRATIONS.channels).filter((f) => f < '20261214200000_people')) {
+    cpSync(join(MIGRATIONS.channels, folder), join(old, folder), { recursive: true });
+  }
+  openChannels(path, old).close();
+  const db = new Database(path);
+  db.run(
+    "insert into channels (id, app, owner_id, label, updated_ms) values ('wa', 'whatsapp', 'sam', 'W', 1), ('tg', 'telegram', 'sam', 'T', 1)",
+  );
+  db.run("insert into store (channel_id, key, value) values ('wa', 'wa:device', '\"leafy\"'), ('tg', 'tg:x', '1')");
+  db.close();
+  const tables = ['channels', 'store', 'attachments', 'threads', 'policies'];
+  const counted = (): unknown[][] => tables.map((t) => rows(path, `select count(*) from ${t}`)[0] ?? []);
+  const before = counted();
+  const content = rows(path, 'select channel_id, key, value from store order by 1, 2');
+
+  openChannels(path).close();
+  expect(counted()).toEqual(before);
+  expect(rows(path, 'select channel_id, key, value from store order by 1, 2')).toEqual(content);
+  for (const t of ['persons', 'identities', 'person_links', 'person_apart']) {
+    expect(rows(path, `select count(*) from ${t}`)).toEqual([[0]]);
+  }
+  expect(readdirSync(join(dir, 'people', 'backups')).length).toBeGreaterThan(0);
+
+  openChannels(path).close();
+  expect(counted()).toEqual(before);
+});

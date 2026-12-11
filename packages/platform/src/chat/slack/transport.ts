@@ -25,6 +25,7 @@ import {
   DM_LINES,
   RECENT_MS,
   RECENT_DM_MS,
+  type AddressEntry,
   type ChannelContext,
   type Matcher,
   type OnAction,
@@ -238,6 +239,24 @@ export class SlackTransport implements ApiTransport {
       .filter((u) => u['id'] !== owner && !(u['is_restricted'] || u['is_ultra_restricted'] || u['id'] === 'USLACKBOT'))
       .map((u) => ({ id: str(u['id']), name: memberName(u), avatar: str(rec(u['profile'])['image_48']) }))
       .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+  }
+
+  // Everyone active in the workspace the owner could write to, with the phone and email of their profile when it shows one.
+  addressBook(): AddressEntry[] {
+    const owner = this.ctx.policy.owner();
+    return this.peopleList()
+      .filter((u) => u['id'] !== owner && u['id'] !== 'USLACKBOT')
+      .map((u) => {
+        const p = rec(u['profile']);
+        return {
+          id: str(u['id']),
+          name: memberName(u),
+          phone: str(p['phone']),
+          email: str(p['email']),
+          handle: str(u['name']),
+          aliases: [],
+        };
+      });
   }
 
   member(uid: string): Json {

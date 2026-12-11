@@ -127,6 +127,8 @@ export function useChannels(asked = false) {
     refetchInterval: (q) => (asked || changing(q.state.data) ? fast() : slow()),
   });
 }
+/** Your people across your chat apps (the list fills itself, so it is read again every 10 s). */
+export const usePeople = () => useQuery({ queryKey: ['people'], queryFn: api.people, refetchInterval: every(10_000) });
 export const useDevices = (name: string) => useQuery({ queryKey: ['devices', name], queryFn: () => api.devices(name) });
 export const useNudges = (name: string) =>
   useQuery({ queryKey: ['nudges', name], queryFn: () => api.nudges(name), refetchInterval: every(15_000) });

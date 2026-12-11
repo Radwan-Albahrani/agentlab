@@ -6,6 +6,7 @@ import {
   ChannelsController,
   ChannelsConversationsService,
   ChannelsDatabaseService,
+  ChannelsPeopleService,
   ChannelsPoliciesRepository,
   ChannelsRepository,
   ChannelsRuntimeService,
@@ -33,7 +34,7 @@ export function openMemory(): Memory {
   return { db, close };
 }
 
-type Repos = Pick<ActorDeps, 'channels' | 'conversations' | 'policies' | 'store'>;
+type Repos = Pick<ActorDeps, 'channels' | 'conversations' | 'policies' | 'store' | 'people'>;
 
 export function reposOf(db: Db): Repos {
   const layer = Layer.mergeAll(
@@ -41,6 +42,7 @@ export function reposOf(db: Db): Repos {
     ChannelsConversationsService.layer,
     ChannelsPoliciesRepository.layer,
     ChannelsStoreRepository.layer,
+    ChannelsPeopleService.layer,
   ).pipe(Layer.provide(Database.layer(db)));
   return Effect.runSync(
     Effect.gen(function* repos() {
@@ -49,6 +51,7 @@ export function reposOf(db: Db): Repos {
         conversations: yield* ChannelsConversationsService,
         policies: yield* ChannelsPoliciesRepository,
         store: yield* ChannelsStoreRepository,
+        people: yield* ChannelsPeopleService,
       } satisfies Repos;
     }).pipe(Effect.provide(layer)),
   );

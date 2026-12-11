@@ -44,6 +44,7 @@ import type { ChannelsPoliciesRepository } from '@/features/channels/policies.re
 import type { Opener, Runtime } from '@/features/channels/runtime.service.ts';
 import type { SpoolApi } from '@/features/channels/spool.service.ts';
 import type { ChannelsStoreRepository } from '@/features/channels/store.repository.ts';
+import type { PeopleList } from '@/features/channels/utils/people.ts';
 import { fatalReason, lookOf, QUIET, threadOf, WRITES_THREAD, type Look } from '@/features/channels/utils/actor.ts';
 import { channelContext } from '@/features/channels/utils/context.ts';
 import { offered } from '@/features/channels/utils/features.ts';
@@ -79,6 +80,7 @@ export interface ActorDeps extends Runtime {
   policies: Context.Service.Shape<typeof ChannelsPoliciesRepository>;
   store: Context.Service.Shape<typeof ChannelsStoreRepository>;
   spool: SpoolApi;
+  people: PeopleList;
 }
 
 export class ChannelActor {
@@ -154,6 +156,29 @@ export class ChannelActor {
     this.log.info(`${this.channel.id}: ${before} -> ${after} (${event.type})`);
     if (after === 'offline') this.scheduleRetry();
     void this.tellAll().then(() => (after === 'live' ? this.tellDirectory(true) : undefined));
+    if (after === 'live') this.syncPeople();
+  }
+
+  // The app's address book into the people list (which matches it again when it changed); a failure is no one's but the
+  // list's, never the channel's.
+  syncPeople(): void {
+    const t = this.transport;
+    if (!t) return;
+    try {
+      this.deps.people.sync(this.channel.id, t.addressBook());
+    } catch (error) {
+      this.log.warn(`${this.channel.id}: the people list was not updated:`, String(error));
+    }
+  }
+
+  // Someone talked with the owner or a companion here: where they are reached last is on this channel.
+  private talked(user: string | null | undefined): void {
+    if (!user) return;
+    try {
+      this.deps.people.heard(this.channel.id, user);
+    } catch (error) {
+      this.log.warn(`${this.channel.id}: ${user} was not noted:`, String(error));
+    }
   }
 
   // The companion page shows a channel that did not come from a working connection as connecting for DOWN_AFTER_MS before
@@ -272,7 +297,10 @@ export class ChannelActor {
     } else if (state === 'live') {
       if (!up) this.move({ type: 'DROPPED' });
       else if (!paired) this.move({ type: 'LOGGED_OUT' });
-      else if (++this.watches % DIRECTORY_EVERY === 0) void this.tellDirectory(false);
+      else if (++this.watches % DIRECTORY_EVERY === 0) {
+        void this.tellDirectory(false);
+        this.syncPeople();
+      }
     }
   }
 
@@ -467,6 +495,7 @@ export class ChannelActor {
       owner: this.owner(),
       threadOwner: (thread) => this.deps.conversations.ownerOf(this.channel.id, m.channel, thread),
     });
+    if (m.dm || routed) this.talked(m.user); // a private message to the bot, or one a companion was called by
     if (!routed) return null;
     this.deps.conversations.heard(this.channel.id, m.channel);
     this.deps.conversations.own(this.channel.id, m.channel, m.thread ?? m.ts, routed.companion);
@@ -784,6 +813,7 @@ export class ChannelActor {
       lookups = this.about(aboutThread(q.conversation, msgs));
     } else if (q.op === 'openDm' && typeof result === 'string') {
       this.opened.set(result, Date.now());
+      this.talked(q.user);
       lookups = this.about(aboutConversation(result));
     }
     return { result, lookups };

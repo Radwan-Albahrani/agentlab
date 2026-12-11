@@ -59,6 +59,7 @@ import {
   DM_LINES,
   RECENT_MS,
   RECENT_DM_MS,
+  type AddressEntry,
   type ChannelContext,
   type ChannelStore,
   type Matcher,
@@ -1259,6 +1260,11 @@ export class WhatsappTransport implements WebhookTransport {
   // The people it may write to: the owner's contacts and everyone whose name it has learned, never the owner themself;
   // the list is read again in the background hourly.
   private people(): Map<string, string> {
+    return this.peopleAndTwins().people;
+  }
+
+  // The same, with the @lid twin each number has: GOWA lists many contacts twice, by number and by LID.
+  private peopleAndTwins(): { people: Map<string, string>; twins: Map<string, string> } {
     if (now() - this.contacts.at > CONTACTS_MS) {
       this.contacts.at = now();
       background.later(this.log, 'whatsapp contacts', () => this.refreshContacts());
@@ -1268,14 +1274,32 @@ export class WhatsappTransport implements WebhookTransport {
     for (const [jid, name] of [...Object.entries(this.contacts.names), ...Object.entries(this.meta.names)]) {
       if (isPersonJid(jid) && !self.has(jid)) out.set(jid, this.meta.names[jid] || name);
     }
-    // GOWA lists many contacts twice, by number and by LID: of exactly one of each under a name, the number is the one
+    // of exactly one of each under a name, the number is the one
+    const twins = new Map<string, string>();
     const byName = new Map<string, string[]>();
     for (const [jid, name] of out) byName.set(name.toLowerCase(), [...(byName.get(name.toLowerCase()) ?? []), jid]);
     for (const jids of byName.values()) {
       const lid = jids.filter((j) => j.endsWith('@lid'));
-      if (jids.length === 2 && lid.length === 1 && lid[0]) out.delete(lid[0]);
+      const number = jids.find((j) => !j.endsWith('@lid'));
+      if (jids.length === 2 && lid.length === 1 && lid[0] && number) {
+        out.delete(lid[0]);
+        twins.set(number, lid[0]);
+      }
     }
-    return out;
+    return { people: out, twins };
+  }
+
+  // The owner's contacts with their numbers (a number's JID is its digits; a hidden id has none) and each one's twin.
+  addressBook(): AddressEntry[] {
+    const { people, twins } = this.peopleAndTwins();
+    return [...people].map(([id, name]) => ({
+      id,
+      name,
+      phone: id.endsWith(PERSON_JID) ? `+${id.split('@')[0] ?? ''}` : '',
+      email: '',
+      handle: '',
+      aliases: twins.has(id) ? [twins.get(id) as string] : [],
+    }));
   }
 
   // [JID, ''] for a contact named by name, number or JID; of several of one name the one of `prefer` when exactly one,

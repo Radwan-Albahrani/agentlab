@@ -2,6 +2,8 @@
 // owner unless they go to the task's own channel or review is off. Each preview card belongs to one ledger item.
 import type { ChatApp } from '@agentlab/core/chat-apps';
 import { isRecord } from '@agentlab/core/json';
+import type { Resolution } from '@agentlab/core/people';
+import { compareNames, nameOf } from '@agentlab/core/people-names';
 import { emailOf } from '@agentlab/core/person-rules';
 import { cases } from '@/features/cases/index.ts';
 import { chat } from '@/features/channels/index.ts';
@@ -39,26 +41,54 @@ function isJson(v: unknown): v is Json {
   return isRecord(v);
 }
 
-// How a name is looked up: in the task's own chat app (`where` is its channel) or the app the agent named (`on`), else
-// in the other connected apps when the task's has no one of that name; which people the task is about (picked among
-// several of one name), and what each app said of the emails ("<app>:<email>": looked up before, since a lookup is a
-// call; an app of null is the task's own).
+// How a name is looked up: first in the owner's people list (one person across their apps), which says the person and the
+// app to write on; a name it doesn't know is looked up in the apps themselves: in the task's own chat app (`where` is its
+// channel) or the app the agent named (`on`), else in the other connected apps when the task's has no one of that name.
+// Which people the task is about (picked among several of one name), what the list said of each name, what each app said
+// of the emails ("<app>:<email>": looked up before, since a lookup is a call; an app of null is the task's own).
 interface Finder {
   where: string | null;
   own: ChatApp;
   on: ChatApp | null;
   elsewhere: readonly ChatApp[];
   prefer: readonly string[];
+  people: ReadonlyMap<string, Resolution>;
   emails: ReadonlyMap<string, [string | null, string]>;
 }
 
-const NO_FINDER: Finder = { where: null, own: 'slack', on: null, elsewhere: [], prefer: [], emails: new Map() };
+const NO_FINDER: Finder = {
+  where: null,
+  own: 'slack',
+  on: null,
+  elsewhere: [],
+  prefer: [],
+  people: new Map(),
+  emails: new Map(),
+};
+
+// A person found: the app is null for the task's own; `via` says how the list picked an app that was neither named nor
+// the task's own.
+interface Found {
+  app: ChatApp | null;
+  id: string;
+  via?: PostVia;
+}
 
 // One app's answer about a name: its id or why not. app null is the task's own.
 type Asked = readonly [app: ChatApp | null, id: string | null, why: string];
 const MENTION = /<@!?(?:discord:)?([A-Za-z0-9]{6,})>|tg:\/\/user\?id=(\d+)/g;
 const WA_JID = /^\d+@(?:s\.whatsapp\.net|lid)$/;
-const AN_ID = /^<?@?(?:[UW][A-Z0-9]{6,}|\d{4,})>?$|^discord:\d+$|tg:\/\/user\?id=|^\d+@(?:s\.whatsapp\.net|lid)$/;
+const AN_ID =
+  /^<?@?(?:[UW][A-Z0-9]{6,}|\d{4,})>?$|^discord:\d+$|tg:\/\/user\?id=|^\d+@(?:s\.whatsapp\.net|lid)$|^person:p[0-9a-f]{12}$/;
+
+// Said in a receipt for an app that was not named: how it was picked.
+type PostVia = NonNullable<Post['via']>;
+const VIA_WORDS: Readonly<Record<PostVia, string>> = {
+  last: 'where you last talked',
+  only: 'their only app',
+};
+
+const PERSON_NAME = /^person:p[0-9a-f]{12}$/;
 
 // The email a name is, '' for anything else (a WhatsApp JID looks like one and is an id).
 function emailAddress(name: string): string {
@@ -100,6 +130,7 @@ async function finderFor(task: Task, names: readonly string[], named: string): P
     on,
     elsewhere: on ? [] : chat.apps().filter((a) => a !== own),
     prefer: [],
+    people: new Map(),
     emails: new Map(),
   };
   const emails = new Map<string, [string | null, string]>();
@@ -115,7 +146,32 @@ async function finderFor(task: Task, names: readonly string[], named: string): P
     }
   }
   const unnamed = names.some((n) => !emailAddress(n) && !AN_ID.test(n.trim()));
-  return { ...find, prefer: unnamed ? await aboutPeople(task) : [], emails };
+  const prefer = unnamed ? await aboutPeople(task) : [];
+  return { ...find, prefer, people: await listed(task, names, find.on, prefer), emails };
+}
+
+// What the people list says of each name that is a name (or a person's ref), by the name as written. A list that can't be
+// asked says nothing: the apps are asked about those names.
+async function listed(
+  task: Task,
+  names: readonly string[],
+  on: ChatApp | null,
+  about: readonly string[],
+): Promise<Map<string, Resolution>> {
+  const found = new Map<string, Resolution>();
+  const port = chat.people();
+  if (!port) return found;
+  const prefer = about.flatMap((u) => port.ref(u) ?? []);
+  for (const n of names) {
+    const name = n.trim();
+    if (!name || found.has(name) || emailAddress(name) || (AN_ID.test(name) && !PERSON_NAME.test(name))) continue;
+    try {
+      found.set(name, await port.resolve({ name, own: port.channelOf(task.channel), on, prefer }));
+    } catch (error) {
+      log.warn('people list could not be asked:', error);
+    }
+  }
+  return found;
 }
 
 // What each app in `apps` says of `name`.
@@ -131,9 +187,44 @@ function askAbout(name: string, find: Finder): Asked[] {
   });
 }
 
-// [the person, ''] or [null, why]: the app the agent named answers alone; else the task's own, and only when it has no
-// one of that name exactly one match in the other apps is the one meant. Several matches name each with its app and id.
-function pick(name: string, find: Finder): [{ app: ChatApp | null; id: string } | null, string] {
+// The apps a person is on, as words: 'Slack and WhatsApp'.
+function appWords(apps: readonly { app: ChatApp }[]): string {
+  const labels = [...new Set(apps.map((s) => chat.appLabel(s.app)))];
+  return labels.length > 1 ? `${labels.slice(0, -1).join(', ')} and ${labels.at(-1)}` : (labels[0] ?? 'no app');
+}
+
+// [the person, ''] or [null, why] from the people list's answer (it has at least one match): one person and the app to
+// write on, or why not: several people share the name (each with the ref to write as "to"), or they are on several apps.
+function pickPerson(name: string, res: Resolution, find: Finder): [Found | null, string] {
+  const port = chat.people();
+  const [one, ...more] = res.matches;
+  if (!port || !one) return [null, `no one is called ${name}`];
+  if (more.length) {
+    const lines = res.matches.map((m) => `${m.name} (person:${m.person}, on ${appWords(m.apps)})`);
+    return [
+      null,
+      `"${name}" matches ${res.matches.length} people: ${lines.join('; ')}. Write "person:<id>" of the one you mean as "to".`,
+    ];
+  }
+  if (!one.pick) {
+    return [
+      null,
+      `${one.name} is on ${appWords(one.apps)}: write "on" with the app you mean, and the same name as "to"`,
+    ];
+  }
+  const via = one.via === 'last' || one.via === 'only' ? one.via : undefined;
+  return [
+    { app: one.pick.app === find.own ? null : one.pick.app, id: port.uid(one.pick), ...(via ? { via } : {}) },
+    '',
+  ];
+}
+
+// [the person, ''] or [null, why]: the people list's person first; else the app the agent named answers alone; else the
+// task's own, and only when it has no one of that name exactly one match in the other apps is the one meant. Several
+// matches name each with its app and id.
+function pick(name: string, find: Finder): [Found | null, string] {
+  const listedAs = find.people.get(name.trim());
+  if (listedAs?.matches.length) return pickPerson(name, listedAs, find);
   const [first, ...rest] = askAbout(name, find);
   if (!first) return [null, `no one is called ${name}`];
   if (first[1] !== null) return [{ app: first[0], id: first[1] }, ''];
@@ -165,10 +256,12 @@ function direct(
   if (names.length > MAX_PEOPLE) return [null, `that is more than ${MAX_PEOPLE} people; post it in a channel instead`];
   const ids: string[] = [];
   const apps = new Set<ChatApp>();
+  const vias = new Set<PostVia>();
   for (const n of names) {
     const [found, problem] = pick(n, find);
     if (problem || !found) return [null, problem || `no one is called ${n}`];
     apps.add(found.app ?? find.own);
+    if (found.via) vias.add(found.via);
     if (!ids.includes(found.id)) ids.push(found.id);
   }
   if (apps.size > 1) {
@@ -178,7 +271,9 @@ function direct(
   const said = text.trim().slice(0, 3000);
   if (!said && !files) return [null, 'there is nothing to send'];
   const app = [...apps][0];
-  return [{ to: ids, ...(app && app !== find.own ? { app } : {}), text: said }, ''];
+  const via = vias.has('last') ? 'last' : vias.has('only') ? 'only' : undefined;
+  const elsewhere = app && app !== find.own;
+  return [{ to: ids, ...(elsewhere ? { app } : {}), ...(elsewhere && via ? { via } : {}), text: said }, ''];
 }
 
 // '#general', 'Ali by DM' or, on another app than the task's, 'Omar Hejazi on WhatsApp' (mentions and a channel link in
@@ -187,7 +282,8 @@ export function where(post: Post, md = false): string {
   if (post.edit !== undefined) return post.where ?? '';
   if (post.to?.length) {
     const who = post.to.map((u) => (md ? chat.mention(u) : chat.name(u))).join(', ');
-    return post.app ? `${who} on ${chat.appLabel(post.app)}` : `${who} by DM`;
+    const how = post.via ? ` (${VIA_WORDS[post.via]})` : '';
+    return post.app ? `${who} on ${chat.appLabel(post.app)}${how}` : `${who} by DM`;
   }
   if (post.thread) return 'the thread';
   const ch = post.channel ?? '';
@@ -253,6 +349,42 @@ function pollOf(p: Json): [PollSpec | null, string] {
 function namesOf(it: Item): string[] {
   const raw = it.raw_to;
   return Array.isArray(raw) ? raw.map(String) : [it.label ?? ''];
+}
+
+// The owner wrote to a name on one app in a task about a person of a like name on another: the list is told they may be
+// one person (a suggestion for the owner to confirm, never a link).
+function noteSeen(names: readonly string[], find: Finder): void {
+  const port = chat.people();
+  if (!port || !find.prefer.length) return;
+  for (const n of names) {
+    const [found] = pick(n, find);
+    const to = found && port.ref(found.id);
+    if (!to) continue;
+    for (const about of find.prefer) {
+      const from = port.ref(about);
+      if (!from || from.channel === to.channel) continue;
+      if (compareNames(nameOf(n), nameOf(chat.name(about))) === 'none') continue;
+      port.seen(from, to, 'sent-on').catch((error: unknown) => {
+        log.warn('people list could not be told:', error);
+      });
+    }
+  }
+}
+
+// `user` answered a message this task sent: when someone of a like name on another app is who the task is about, the list
+// is told they may be one person.
+export async function answeredOn(task: Task, user: string): Promise<void> {
+  const port = chat.people();
+  const to = port?.ref(user);
+  if (!port || !to) return;
+  const name = nameOf(chat.name(user));
+  for (const about of await aboutPeople(task)) {
+    const from = port.ref(about);
+    if (!from || from.channel === to.channel || compareNames(name, nameOf(chat.name(about))) === 'none') continue;
+    port.seen(from, to, 'answered-on').catch((error: unknown) => {
+      log.warn('people list could not be told:', error);
+    });
+  }
 }
 
 // [post, problem] for a ledger message to a channel or people (files: it carries some), or an edit.
@@ -337,6 +469,7 @@ export async function offer(task: Task, it: Item): Promise<void> {
     return;
   }
   it.post = post;
+  if (it.kind === 'message' && it.to === 'people') noteSeen(namesOf(it), find);
   // its own channel goes at once, unless a routing rule asked for every post to wait (preview true)
   const here = inChannel(task) && post.channel === task.channel && task.preview !== true;
   if (here || task.preview === false) {

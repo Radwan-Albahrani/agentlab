@@ -86,6 +86,7 @@ export async function route(msg: Message): Promise<void> {
   const back = followed || isOwner(user) ? undefined : posts.repliedTo(msg, chat.hasAccessIn(ch, user));
   if (back) {
     later('answer', () => tasks.answered(back.task, msg));
+    later('people', () => posts.answeredOn(back.task, user ?? ''));
     return;
   }
   if (msg.reply) return; // a contact's answer no task is waiting for: dropped, never a call

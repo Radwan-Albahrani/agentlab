@@ -1,7 +1,8 @@
 // channels.db: a person's channels as the service knows them, who is attached to each (with the trigger words, access
 // list and settings of that attachment), what each companion pushed as its policy, which companion owns each thread,
-// the WhatsApp contact windows of the safety floor, the watch buttons the service posted, and the rows the transports
-// keep. Every row of a channel is deleted with it (foreign keys, on delete cascade); times are ms.
+// the WhatsApp contact windows of the safety floor, the watch buttons the service posted, the rows the transports keep,
+// and the person's people list (who is who across their apps). Every row of a channel is deleted with it (foreign keys,
+// on delete cascade); times are ms.
 import {
   check,
   foreignKey,
@@ -12,8 +13,10 @@ import {
   text,
   type AnySQLiteColumn,
 } from 'drizzle-orm/sqlite-core';
+import { z } from 'zod';
 import { CHAT_APPS } from '@agentlab/core/chat-apps';
 import { WHATSAPP_LINK_STATES } from '@agentlab/core/channels';
+import { LINK_SOURCES } from '@agentlab/core/people-match';
 import { oneOf } from '@agentlab/platform/db';
 import { jsonColumn, jsonValue } from '@agentlab/platform/utils/json-column';
 import { ChannelPersisted } from './machine.ts';
@@ -212,6 +215,90 @@ export const buttons = sqliteTable(
   (t) => [primaryKey({ columns: [t.channelId, t.conversation, t.ts, t.hash] }), index('buttons_at').on(t.atMs)],
 );
 
+// --- the people list: who is who across the person's chat apps (people.service.ts) ---------------------------------------
+
+// A person across apps. Its name is its identities' (the service picks it); the row only keeps the id stable while the
+// people it is made of change.
+export const persons = sqliteTable('persons', {
+  id: text('id').primaryKey(),
+  createdMs: integer('created_ms').notNull(),
+});
+
+// Who a person is on one app, as the app lists them (kept after the app stops listing them: `present` false). The
+// channel's cascade takes them when the channel goes.
+export const identities = sqliteTable(
+  'identities',
+  {
+    channelId: text('channel_id')
+      .notNull()
+      .references(() => channels.id, { onDelete: 'cascade' }),
+    appId: text('app_id').notNull(), // their id in the app, as its transport hands it out
+    personId: text('person_id')
+      .notNull()
+      .references(() => persons.id),
+    name: text('name').notNull(),
+    phone: text('phone').notNull(), // as the app wrote it, '' for none
+    email: text('email').notNull(), // lowercase, '' for none
+    handle: text('handle').notNull(),
+    aliases: jsonColumn('aliases', z.array(z.string())).notNull(), // their other ids there (WhatsApp's @lid twin)
+    present: integer('present', { mode: 'boolean' }).notNull(),
+    lastMs: integer('last_ms').notNull(), // when they last talked with the owner or the companion there; 0: never
+  },
+  (t) => [primaryKey({ columns: [t.channelId, t.appId] }), index('identities_person').on(t.personId)],
+);
+
+const identity = (
+  t: { aChannel: AnySQLiteColumn; aId: AnySQLiteColumn; bChannel: AnySQLiteColumn; bId: AnySQLiteColumn },
+  name: string,
+) => [
+  foreignKey({
+    name: `${name}_a`,
+    columns: [t.aChannel, t.aId],
+    foreignColumns: [identities.channelId, identities.appId],
+  }).onDelete('cascade'),
+  foreignKey({
+    name: `${name}_b`,
+    columns: [t.bChannel, t.bId],
+    foreignColumns: [identities.channelId, identities.appId],
+  }).onDelete('cascade'),
+];
+
+// Why two identities are one person, or may be: what the matcher found (certain, auto, suggested; replaced each time it
+// runs), what was seen in use (suggested, its reason sent-on or answered-on; kept until decided) and what the owner
+// said (owner: a fact the matcher never overrides). a < b by channel then id.
+export const personLinks = sqliteTable(
+  'person_links',
+  {
+    aChannel: text('a_channel').notNull(),
+    aId: text('a_id').notNull(),
+    bChannel: text('b_channel').notNull(),
+    bId: text('b_id').notNull(),
+    source: text('source', { enum: LINK_SOURCES }).notNull(),
+    reason: text('reason').notNull(),
+    atMs: integer('at_ms').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.aChannel, t.aId, t.bChannel, t.bId] }),
+    ...identity(t, 'person_links'),
+    check('person_links_source', oneOf('source', LINK_SOURCES)),
+  ],
+);
+
+// Two identities the owner said are not one person (a turned-down suggestion, an unlink, a split): never linked again.
+export const personApart = sqliteTable(
+  'person_apart',
+  {
+    aChannel: text('a_channel').notNull(),
+    aId: text('a_id').notNull(),
+    bChannel: text('b_channel').notNull(),
+    bId: text('b_id').notNull(),
+    atMs: integer('at_ms').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.aChannel, t.aId, t.bChannel, t.bId] }), ...identity(t, 'person_apart')],
+);
+
 export type ChannelRow = typeof channels.$inferSelect;
+export type IdentityRow = typeof identities.$inferSelect;
+export type PersonLinkRow = typeof personLinks.$inferSelect;
 export type AttachmentRow = typeof attachments.$inferSelect;
 export type WhatsappLinkRow = typeof whatsappLinks.$inferSelect;

@@ -12,6 +12,7 @@ import * as fs from '../../files/fs.ts';
 import { edge } from '../../io/edge.ts';
 import { every, type Timer } from '../../io/time.ts';
 import type {
+  AddressEntry,
   Action,
   Json,
   Matcher,
@@ -406,6 +407,11 @@ export class RemoteTransport implements Transport {
 
   colleagues(): Person[] {
     return (this.dir?.colleagues ?? []).map((p) => ({ ...p, id: this.up(p.id) }));
+  }
+
+  // The people list is the service's own: a companion asks it (resolve), never reads an address book.
+  addressBook(): AddressEntry[] {
+    return [];
   }
 
   dmOwner(): string {

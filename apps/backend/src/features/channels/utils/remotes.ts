@@ -3,6 +3,7 @@
 // policy (who may give it work, dry run) told to each channel whenever it changes.
 import { channels as api, companionQueueUser, inboundQueue, type Inbound, type Policy } from '@agentlab/core/channels';
 import { invoke } from '@agentlab/core';
+import { people as peopleApi } from '@agentlab/core/people';
 import { connection, handle, stopWorkers, workerOf } from '@agentlab/platform/queue';
 import type { ConnectionOptions, Worker } from 'bullmq';
 import type { ChatApp } from '@agentlab/core/chat-apps';
@@ -82,6 +83,31 @@ export function plug(linkFor: (channel: string) => ChannelLink = serviceLink): v
     remotes.set(c.channel, { key, t, link });
     chat.use(key, t);
   }
+}
+
+// The owner's people list in their channels service, as the companion asks it (main.ts, after plug). A call that fails
+// is the caller's to survive: a name is then found in the apps alone.
+export function plugPeople(): void {
+  const config = side();
+  const service = new Service(config.CHANNELS_URL, config.CHANNELS_KEY);
+  const options = () => ({ base: service.base, headers: service.headers(), timeoutMs: 5_000 });
+  const channelOf = (ident: string | null | undefined): string | null => {
+    const key = chat.keyOf(ident);
+    return [...remotes.values()].find((r) => r.key === key)?.t.id ?? null;
+  };
+  chat.usePeople({
+    ref: (uid) => {
+      const channel = channelOf(uid);
+      const remote = channel ? remotes.get(channel) : undefined;
+      return channel && remote ? { channel, id: remote.t.down(uid) } : null;
+    },
+    uid: (spot) => remotes.get(spot.channel)?.t.up(spot.id) ?? spot.id,
+    channelOf,
+    resolve: (ask) => invoke(peopleApi.resolve, ask, options()),
+    seen: async (a, b, reason) => {
+      await invoke(peopleApi.seen, { a, b, reason }, options());
+    },
+  });
 }
 
 // After connecting: the Slack-only features get the companion's first Slack channel (a Slack transport whose calls go

@@ -2,7 +2,7 @@
 import { CHANNEL_ID } from '@agentlab/core/names';
 import { Context, Effect, Layer } from 'effect';
 import { route, type Route } from '@/features/display/index.ts';
-import { channelAct, channelAdd, channelsPage } from './utils/screens.ts';
+import { channelAct, channelAdd, channelsPage, peopleAct, peoplePage } from './utils/screens.ts';
 
 export class ChannelsHubController extends Context.Service<
   ChannelsHubController,
@@ -14,6 +14,9 @@ export class ChannelsHubController extends Context.Service<
       route('GET', '/api/channels', 'page.channels', (v) => channelsPage(v)),
       // a channel is its owner's alone: the screens refuse anyone else, admins included
       route('POST', '/api/channels', 'page.channels', (v, _m, b) => channelAdd(v, b)),
+      // the viewer's people across their apps: theirs alone, an admin's included
+      route('GET', '/api/people', 'page.channels', (v) => peoplePage(v)),
+      route('POST', '/api/people', 'page.channels', (v, _m, b) => peopleAct(v, b)),
       route(
         'POST',
         `/api/channels/(${CHANNEL_ID.source.slice(1, -1)})/(secret|pause|resume|restart|whatsapp-link|remove|attach|detach|move|label)`,
