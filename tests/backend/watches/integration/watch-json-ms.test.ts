@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MIGRATIONS, openDatabase } from '#backend/src/core/database.ts';
 
-const THIS = '20261213200000_watch_json_ms';
+const THIS = '20261214000000_watch_json_ms';
 const tmp = mkdtempSync(join(tmpdir(), 'watch-json-ms-'));
 afterAll(() => {
   rmSync(tmp, { recursive: true, force: true });
