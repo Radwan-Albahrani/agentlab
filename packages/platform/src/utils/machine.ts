@@ -22,11 +22,11 @@ export function statesOf(machine: AnyStateMachine): string[] {
 }
 
 // A stored state, checked: anything the machine doesn't name raises.
-export function known<S extends string>(machine: AnyStateMachine, state: string | null | undefined): S {
+export function known(machine: AnyStateMachine, state: string | null | undefined): string {
   if (state === null || state === undefined || !(state in machine.root.states)) {
     throw new IllegalStateError(`${machine.id} in no known state: ${JSON.stringify(state ?? null)}`);
   }
-  return state as S;
+  return state;
 }
 
 // The snapshot of a record stored in `state`, with its `context` (a machine with none takes none).
@@ -36,7 +36,7 @@ export function restore<M extends AnyStateMachine>(
   context?: unknown,
 ): SnapshotFrom<M> {
   const value = known(machine, state);
-  return machine.resolveState({ value, context } as never) as SnapshotFrom<M>;
+  return machine.resolveState({ value, context }) as SnapshotFrom<M>;
 }
 
 export function can<M extends AnyStateMachine>(
@@ -44,7 +44,7 @@ export function can<M extends AnyStateMachine>(
   snapshot: SnapshotFrom<M>,
   event: EventFromLogic<M>,
 ): boolean {
-  return machine.resolveState(snapshot as never).can(event);
+  return machine.resolveState(snapshot).can(event);
 }
 
 // The snapshot after `event`, or IllegalStateError when its state does not take it.
@@ -61,12 +61,12 @@ export function apply<M extends AnyStateMachine>(
 }
 
 // The state after `event` for a machine with no context: a record's state column from its old value.
-export function applyState<M extends AnyStateMachine, S extends string = string>(
+export function applyState<M extends AnyStateMachine>(
   machine: M,
   state: string | null | undefined,
   event: EventFromLogic<M>,
-): S {
-  return (apply(machine, restore(machine, state), event) as AnyMachineSnapshot).value as S;
+): string {
+  return (apply(machine, restore(machine, state), event) as AnyMachineSnapshot).value as string;
 }
 
 // Whether a stored state takes `event`.
