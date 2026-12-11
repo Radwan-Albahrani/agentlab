@@ -18,7 +18,6 @@ import {
 } from '@/features/runs/machine.ts';
 import { restoreTurn, saveTurn, turnStep } from '@/features/runs/turn.machine.ts';
 import { CHAT_STAGES, type Hold, type Stage } from '@agentlab/core/docket-model';
-import { toMs } from '@agentlab/platform/utils/time';
 import { resumeToOf, stopOf } from './over.ts';
 import { ReviewsService } from '@/features/reviews/index.ts';
 import { RunsRepository, type NewEffect, type StoredRun } from '@/features/runs/repository.ts';
@@ -27,7 +26,7 @@ import { laneOf, type Lane, type Owed, type ReportInput } from './owed.ts';
 import {
   chatOf,
   factsFrom,
-  HALT_RETRY_S,
+  HALT_RETRY_MS,
   messageOf,
   type Change,
   type Dispatch,
@@ -39,7 +38,7 @@ import {
 import { RunMissing, type T3Unreachable } from '@/features/runs/errors.ts';
 import { set } from './log.ts';
 import { resumableOf } from './resume.ts';
-import { Deps, Jobs, locked, nowS, type Services } from '@/features/runs/utils/services.ts';
+import { Deps, Jobs, locked, nowMs, type Services } from '@/features/runs/utils/services.ts';
 
 const OWNER_NOTES = new Set(['the owner stopped the chat', 'the owner stopped the companion review']);
 
@@ -75,19 +74,19 @@ export function loaded(runId: string): Effect.Effect<Loaded, RunMissing, RunsRep
 
 export function store(runId: string, run: Loaded): Effect.Effect<void, never, RunsRepository> {
   return Effect.gen(function* store() {
-    const now = yield* nowS;
+    const now = yield* nowMs;
     yield* (yield* RunsRepository).save(runId, columnsOf(run, now), bindingOf(run, now));
   });
 }
 
 // The run's columns as it is now: its snapshot and facts, from which its stage is read.
 export function columnsOf(run: Loaded, now: number) {
-  return { saved: save(run.snapshot), facts: run.facts, updatedMs: toMs(now) };
+  return { saved: save(run.snapshot), facts: run.facts, updatedMs: now };
 }
 
 // The run's chats as it is now, bound to it as of `now`.
 export function bindingOf(run: Loaded, now: number): Binding {
-  return { chats: run.chats, atMs: toMs(now) };
+  return { chats: run.chats, atMs: now };
 }
 
 // The facts and chats alone, saved (nothing else runs in between: no await inside).
@@ -146,7 +145,7 @@ export function applyUnlocked(
     const resumable = ends ? yield* resumableReport(runId, peek) : {};
     const run = yield* load(runId);
     if (!takes(run)) return undefined;
-    const now = yield* nowS;
+    const now = yield* nowMs;
     const hold = run.snapshot.context.hold;
     const before = watched(run.snapshot);
     const wasStuck = stuckOf(run.snapshot);
@@ -154,8 +153,8 @@ export function applyUnlocked(
     run.snapshot = next;
     change?.(run.facts, run.chats);
     const watching = watched(next);
-    if (watching !== '' && watching !== before) run.facts.activeMs = toMs(now);
-    if (stuckOf(next) && !wasStuck) run.facts.heldMs = toMs(now);
+    if (watching !== '' && watching !== before) run.facts.activeMs = now;
+    if (stuckOf(next) && !wasStuck) run.facts.heldMs = now;
     const stage = stageOf(next);
     const asked = OWNERS.has(event.type);
     const rows: NewEffect[] = [];
@@ -194,7 +193,7 @@ export function noteUnlocked(runId: string, report: Report, change?: Change): Ef
     const run = yield* load(runId);
     if (!run) return;
     change?.(run.facts, run.chats);
-    const lanes = yield* commit(yield* nowS, runId, run, [], report);
+    const lanes = yield* commit(yield* nowMs, runId, run, [], report);
     yield* kickAll(runId, lanes);
   });
 }
@@ -214,7 +213,7 @@ function commit(
       lane: 'link',
       effect: { effect: 'report', report: reportOf(runId, now, run, report) },
       state: 'pending',
-      atMs: toMs(now),
+      atMs: now,
     };
     const repo = yield* RunsRepository;
     yield* repo.commit(runId, columnsOf(run, now), bindingOf(run, now), [...rows, reported]);
@@ -247,7 +246,7 @@ function reportOf(
     runId,
     seq: run.facts.reports,
     stage,
-    atMs: Math.round(now * 1000),
+    atMs: now,
     detail: (report.detail ?? '').slice(0, 2000),
     ...(pr ? { pr } : {}),
     ...(asks === report.ask?.kind ? { ask: { kind: report.ask.kind, text: report.ask.text.slice(0, 4000) } } : {}),
@@ -284,16 +283,16 @@ function owedRows(
     run.facts.owed += 1;
     const key = `${runId}-a${run.snapshot.context.attempt}-${e.effect}-${run.facts.owed}`;
     const halts = run.snapshot.context.halts;
-    // a stop sent again after T3 refused one waits HALT_RETRY_S, doubling
-    const due = e.effect === 'haltChats' && halts > 0 ? now + HALT_RETRY_S * 2 ** (halts - 1) : 0;
+    // a stop sent again after T3 refused one waits HALT_RETRY_MS, doubling
+    const due = e.effect === 'haltChats' && halts > 0 ? now + HALT_RETRY_MS * 2 ** (halts - 1) : 0;
     const row = (owed: Owed): NewEffect => ({
       runId,
       key,
       lane: laneOf(owed),
       effect: owed,
       state: 'pending',
-      dueMs: toMs(due),
-      atMs: toMs(now),
+      dueMs: due,
+      atMs: now,
     });
     if (e.effect === 'nudge' && hold === 'refused') {
       yield* (yield* RunsRepository).releaseHeld(runId);
@@ -319,6 +318,6 @@ function owedRows(
 export function withdrawReviews(runId: string): Effect.Effect<number, never, ReviewsService> {
   return Effect.gen(function* withdrawReviews() {
     const reviews = yield* ReviewsService;
-    return yield* reviews.withdrawOf(runId, yield* nowS);
+    return yield* reviews.withdrawOf(runId, yield* nowMs);
   });
 }

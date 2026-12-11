@@ -1,7 +1,7 @@
 // A run's effects outbox, done lane by lane in order (a `docket-effects` job per kick). Every effect is idempotent under
 // its key, so one done again after a crash changes nothing: a message is T3's `message.dispatch` under ids from its key
 // (T3 showing that message id means it is done), a chat start finds the chat a cut-off start made, a report carries its
-// seq (the service ignores one it has), and the rest read the state first. A failed try is tried again later (RETRY_S,
+// seq (the service ignores one it has), and the rest read the state first. A failed try is tried again later (RETRY_MS,
 // saved in the row so it outlives a restart), never in a loop here; a message or chat start T3 keeps refusing holds
 // its run (stuck, its owner's Nudge sends it again under the same key), never fails it or opens another chat.
 import { Effect } from 'effect';
@@ -27,15 +27,15 @@ import {
 } from '@/features/runs/errors.ts';
 import { pulls } from '@/features/github/index.ts';
 import { handled, set } from './log.ts';
-import { toMs } from '@agentlab/platform/utils/time';
+import { MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { fail } from './owner-events.ts';
-import { Deps, GitHub, Jobs, Link, locked, nowS, prState, T3, type Services } from '@/features/runs/utils/services.ts';
+import { Deps, GitHub, Jobs, Link, locked, nowMs, prState, T3, type Services } from '@/features/runs/utils/services.ts';
 import { apply, load, note, patch, withdrawReviews } from './moves.ts';
 
-export const RETRY_S = [5, 15, 30, 60, 90, 120]; // between an effect's tries: over 5 minutes, past a T3 restart
+export const RETRY_MS = [5_000, 15_000, 30_000, 60_000, 90_000, 120_000]; // between an effect's tries: over 5 minutes, past a T3 restart
 
 type Row = EffectRow;
-type Outcome = { done: true } | { retry: DocketError } | { later: number } | { dropped: true };
+type Outcome = { done: true } | { retry: DocketError } | { later: number /* ms */ } | { dropped: true };
 const DONE: Outcome = { done: true };
 // what one effect's try can fail with: each becomes a later try (or, for a report Docket refused, done)
 type Tried = T3Unreachable | T3Refused | LinkDown | DocketRefused | GitHubFailed;
@@ -50,14 +50,14 @@ export function drain(runId: string, lane: Lane): Effect.Effect<number | undefin
       for (;;) {
         const row = yield* repo.nextOwed(runId, lane);
         if (!row) return undefined;
-        const now = yield* nowS;
-        if (row.dueMs > toMs(now)) return row.dueMs;
+        const now = yield* nowMs;
+        if (row.dueMs > now) return row.dueMs;
         const outcome = yield* performOne(runId, row);
         const said = Object.keys(outcome)[0] ?? '';
         yield* set({ effect: { kind: row.effect.effect, key: row.key, lane, try: row.tries + 1, outcome: said } });
         if ('done' in outcome) yield* repo.putOwed(row.id, { state: 'done', why: '' });
         else if ('dropped' in outcome) yield* repo.putOwed(row.id, { state: 'dropped' });
-        else if ('later' in outcome) yield* repo.putOwed(row.id, { dueMs: toMs(now + outcome.later) });
+        else if ('later' in outcome) yield* repo.putOwed(row.id, { dueMs: now + outcome.later });
         else yield* failed(row, outcome.retry);
         yield* jobs.kick(runId);
       }
@@ -65,30 +65,31 @@ export function drain(runId: string, lane: Lane): Effect.Effect<number | undefin
   );
 }
 
-// A try that failed: tried again after RETRY_S; out of tries, a chat's message or start holds its run until its owner's
+// A try that failed: tried again after RETRY_MS; out of tries, a chat's message or start holds its run until its owner's
 // Nudge. Reports, GitHub and the run's own steps are tried on and on (the card says why).
 function failed(row: Row, error: DocketError): Effect.Effect<void, never, Services> {
   return Effect.gen(function* failed() {
     const d = yield* Deps;
-    const now = yield* nowS;
+    const now = yield* nowMs;
     const tries = row.tries + 1;
-    const wait = RETRY_S[Math.min(tries - 1, RETRY_S.length - 1)] ?? 120;
-    const holds = row.lane === 't3' && tries > RETRY_S.length && holdsRun(row.effect);
+    const wait = RETRY_MS[Math.min(tries - 1, RETRY_MS.length - 1)] ?? 120 * SECOND_MS;
+    const waitS = wait / SECOND_MS;
+    const holds = row.lane === 't3' && tries > RETRY_MS.length && holdsRun(row.effect);
     yield* (yield* RunsRepository).putOwed(row.id, {
       tries,
       why: error.why,
-      ...(holds ? { state: 'held' } : { dueMs: toMs(now + wait) }),
+      ...(holds ? { state: 'held' } : { dueMs: now + wait }),
     });
-    yield* handled(error, holds ? 'held: its owner nudges it' : `tried again in ${wait} s`);
+    yield* handled(error, holds ? 'held: its owner nudges it' : `tried again in ${waitS} s`);
     if (row.effect.effect === 'report') return;
     const said = `T3 did not take the ${WHAT[row.effect.effect]}: ${error.why}`;
     const run = yield* load(row.runId);
     if (!run) return;
     if (!holds) {
-      if (!stuckOf(run.snapshot)) yield* note(row.runId, { detail: `${said} (try ${tries}, again in ${wait} s)` });
+      if (!stuckOf(run.snapshot)) yield* note(row.runId, { detail: `${said} (try ${tries}, again in ${waitS} s)` });
       return;
     }
-    const text = holdText('refused', stageOf(run.snapshot), d.stallS, said);
+    const text = holdText('refused', stageOf(run.snapshot), d.stallMs, said);
     yield* apply(
       row.runId,
       { type: 'stalled', why: 'refused' },
@@ -242,7 +243,7 @@ function startPlan(runId: string, run: Loaded, row: Row): Effect.Effect<Outcome,
       prompt,
       model: { kind: 'tier', tier: d.modelSettings().uses.docket },
       tree: { branch },
-      key: { key: row.key, since: row.atMs / 1000 },
+      key: { key: row.key, since: row.atMs },
     });
     yield* set({ chat: { thread, purpose: 'work' } });
     yield* patch(runId, (f, chats) => {
@@ -274,7 +275,7 @@ function startReview(
   return Effect.gen(function* startReview() {
     const d = yield* Deps;
     const t3 = yield* T3;
-    const now = yield* nowS;
+    const now = yield* nowMs;
     const ctx = run.snapshot.context;
     const pr = run.facts.pr;
     if (pr && d.hasBot() && run.facts.reviewBy !== 'agent') {
@@ -282,7 +283,7 @@ function startReview(
       const kept = yield* keptReview(run.facts);
       const reviews = yield* ReviewsService;
       yield* reviews.handOver(
-        { id, runId, kind: 'review', repo: pr.repo, number: pr.number, state: 'open', createdMs: toMs(now) },
+        { id, runId, kind: 'review', repo: pr.repo, number: pr.number, state: 'open', createdMs: now },
         kept,
         now,
       );
@@ -332,7 +333,7 @@ function startReview(
         branch: `${run.facts.branch || branchOf(run.dispatch)}-review-${Math.trunc(row.atMs / 1000)}`,
         base: run.facts.branch || branchOf(run.dispatch),
       },
-      key: { key: row.key, since: row.atMs / 1000 },
+      key: { key: row.key, since: row.atMs },
     });
     yield* set({ chat: { thread, purpose: 'review' } });
     yield* patch(runId, (f, chats) => {
@@ -402,10 +403,10 @@ function haltChats(runId: string, run: Loaded): Effect.Effect<Outcome, T3Unreach
       yield* apply(runId, { type: 'interrupt_failed', why: refused.join('; ') }, detail);
       return DONE;
     }
-    const now = yield* nowS;
+    const now = yield* nowMs;
     const why = `T3 took the stop for ${going.map((c) => c.name).join(' and ')}`;
     yield* apply(runId, { type: 'interrupt_sent', why }, detail, (f) => {
-      f.haltReadMs = toMs(now) + HALT_CHECK_MS[0];
+      f.haltReadMs = now + HALT_CHECK_MS[0];
     });
     return DONE;
   });
@@ -436,7 +437,7 @@ function merge(runId: string, run: Loaded): Effect.Effect<Outcome, GitHubFailed,
       yield* patch(runId, (f) => {
         f.mergeLooks += 1;
       }).pipe(Effect.ignore);
-      return { later: 60 } as const;
+      return { later: MINUTE_MS } as const;
     }
     if (now?.ci === 'failing' || now?.ci === 'running') {
       const why = now.ci === 'failing' ? 'failing' : 'still running after an hour';

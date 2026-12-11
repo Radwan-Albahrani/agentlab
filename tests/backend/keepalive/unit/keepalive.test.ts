@@ -92,6 +92,7 @@ describe('the plan', () => {
     expect(nextPing(now, now + SECOND_MS, WINDOW_MS)).toBe(now + SECOND_MS + AFTER_RESET_MS);
     expect(nextPing(now, null, WINDOW_MS)).toBe(now + WINDOW_MS);
     expect(nextPing(now, now - 10 * SECOND_MS, WINDOW_MS)).toBe(now + WINDOW_MS); // a stale reset says nothing
+    expect(nextPing(now, now + 1500, WINDOW_MS)).toBe(now + 1500 + AFTER_RESET_MS); // not floored to the second
   });
 
   test('a failed ping backs off, doubling to a cap', () => {

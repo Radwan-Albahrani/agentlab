@@ -56,7 +56,7 @@ export { MentionsService } from './service.ts';
 export { mentionRun } from './utils/defs.ts';
 export { MentionHost } from './utils/host.ts';
 export { stopChatOn } from './utils/stop.ts';
-export { GIVE_UP_S, handoff, MAX_CHATS } from './utils/run.ts';
+export { GIVE_UP_MS, handoff, MAX_CHATS } from './utils/run.ts';
 export type {
   Checkpoint,
   Mention,

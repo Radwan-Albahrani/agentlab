@@ -1,5 +1,4 @@
 // When a chat a usage limit stopped is continued, and how soon a job that can't tell yet asks again: the one policy.
-import { toMs } from '@agentlab/platform/utils/time';
 import type { Stopped } from './stopped.ts';
 
 export const SCAN_MS = 60_000; // the scan of stopped chats, and the delay of a "continue" asked again
@@ -8,5 +7,5 @@ export const UNKNOWN_MS = 3_600_000; // nothing says when it resets: an hour aft
 
 // A minute after the limit resets, or an hour and a minute after the stop when nothing says when (ms).
 export function dueMsOf(s: Stopped): number {
-  return (s.resets_at === null ? toMs(s.stopped) + UNKNOWN_MS : toMs(s.resets_at)) + AFTER_RESET_MS;
+  return (s.resets_at ?? s.stopped + UNKNOWN_MS) + AFTER_RESET_MS;
 }

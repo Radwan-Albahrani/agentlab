@@ -88,6 +88,6 @@ export const forgetPath = (id: string) => `/local/${id}/forget`;
 // The only addresses the hub relays to: a Cloudflare quick tunnel.
 export const QUICK_TUNNEL = /^https:\/\/[a-z0-9]+(-[a-z0-9]+)*\.trycloudflare\.com$/;
 // a computer that has not reported for this long is offline (it reports every minute)
-export const COMPUTER_STALE_S = 180;
+export const COMPUTER_STALE_MS = 180_000;
 export const REPORT_EVERY_S = 60;
-export const PAIRING_TTL_S = 15 * 60; // how long a pairing code works
+export const PAIRING_TTL_MS = 15 * 60_000; // how long a pairing code works

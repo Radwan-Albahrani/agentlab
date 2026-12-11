@@ -1,13 +1,12 @@
 // When the agent is paused: a chat a usage limit stopped (its resume waits), or every pooled Claude account at its limit.
 import { Context, Effect, Layer, Ref } from 'effect';
-import { toMs } from '@agentlab/platform/utils/time';
 import { AgentCtx } from '@/core/agent-ctx.ts';
 import { Pause, type PauseApi } from '@/core/pause.ts';
 import { Runner } from '@/core/runner.ts';
 import { SignInsService } from '@/features/sign-ins/index.ts';
 import { WaitsService } from './service.ts';
 
-const POOL_LOOK_S = 30; // how long one read of the pool's usage serves
+const POOL_LOOK_MS = 30_000; // how long one read of the pool's usage serves
 
 export class WaitsPauseService extends Context.Service<WaitsPauseService, PauseApi>()(
   'agentlab/waits/WaitsPauseService',
@@ -21,16 +20,13 @@ export class WaitsPauseService extends Context.Service<WaitsPauseService, PauseA
       const seen = yield* Ref.make<{ at: number; freeAt: number | undefined } | undefined>(undefined);
       const poolFreeAt = Effect.gen(function* poolFreeAt() {
         const last = yield* Ref.get(seen);
-        if (last && ctx.now() - last.at < POOL_LOOK_S) return last.freeAt;
+        if (last && ctx.now() - last.at < POOL_LOOK_MS) return last.freeAt;
         const freeAt = yield* signIns.pool.freeAt;
         yield* Ref.set(seen, { at: ctx.now(), freeAt });
         return freeAt;
       });
       const until = Effect.gen(function* until() {
-        const waited = yield* waits.pausedUntil(toMs(ctx.now()));
-        const held = [waited === undefined ? undefined : waited / 1000, yield* poolFreeAt].filter(
-          (t) => t !== undefined,
-        );
+        const held = [yield* waits.pausedUntil(ctx.now()), yield* poolFreeAt].filter((t) => t !== undefined);
         return held.length ? Math.min(...held) : undefined;
       });
       return { until, promise: () => run(until) };

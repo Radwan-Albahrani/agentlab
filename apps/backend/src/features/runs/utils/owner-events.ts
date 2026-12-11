@@ -1,14 +1,13 @@
 // What the Docket service sends for the owner: a run to start (or start again), a stop, an answer to what the run
 // asked, a comment for its chat. Each holds the run's lock; an answer nothing waits on is refused (NotWaiting).
 import { Effect } from 'effect';
-import { toMs } from '@agentlab/platform/utils/time';
 import { begin, restore, save, stageOf, step, stuckOf, type PipelineEvent } from '@/features/runs/machine.ts';
 import { CHAT_STAGES, type Stage } from '@agentlab/core/docket-model';
 import { RunsRepository } from '@/features/runs/repository.ts';
 import { approvedIn, freshFacts, planChatOf, type Decision, type Dispatch } from './pipeline.ts';
 import { NotWaiting, type T3Unreachable } from '@/features/runs/errors.ts';
 import { set } from './log.ts';
-import { locked, nowS, T3, type Services } from '@/features/runs/utils/services.ts';
+import { locked, nowMs, T3, type Services } from '@/features/runs/utils/services.ts';
 import { resumableOf } from './resume.ts';
 import { applyUnlocked, bindingOf, columnsOf, load, note, noteUnlocked } from './moves.ts';
 
@@ -20,7 +19,7 @@ export function startRun(dispatch: Dispatch): Effect.Effect<void, never, Service
     runId,
     Effect.gen(function* startRun() {
       const repo = yield* RunsRepository;
-      const now = yield* nowS;
+      const now = yield* nowMs;
       const settings = dispatch.settings;
       const old = yield* load(runId);
       yield* set({ run: { id: runId }, issue: { key: dispatch.issue.identifier }, decision: { event: 'start' } });
@@ -62,7 +61,7 @@ export function startRun(dispatch: Dispatch): Effect.Effect<void, never, Service
           dispatch,
           saved: save(begin(settings)),
           facts: freshFacts(),
-          updatedMs: toMs(now),
+          updatedMs: now,
         });
       }
       const attempt = (yield* load(runId))?.snapshot.context.attempt ?? 1;
@@ -105,7 +104,7 @@ export function decide(decision: Decision): Effect.Effect<void, NotWaiting, Serv
   return locked(
     id,
     Effect.gen(function* decide() {
-      const now = yield* nowS;
+      const now = yield* nowMs;
       const run = yield* load(id);
       if (!run) return yield* Effect.fail(NotWaiting.of('No such run.'));
       yield* set({
@@ -135,7 +134,7 @@ export function decide(decision: Decision): Effect.Effect<void, NotWaiting, Serv
           }
           return yield* move({ type: 'nudged' }, `nudged by ${decision.by}`, (f) => {
             f.note = '';
-            f.activeMs = toMs(now);
+            f.activeMs = now;
           });
         }
       }

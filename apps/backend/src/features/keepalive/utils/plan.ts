@@ -8,14 +8,14 @@ export interface Rolling {
   windowMs: number; // how long a window runs when its reset isn't known
 }
 
-const FIVE_HOURS = 5 * HOUR_MS;
+const FIVE_HOURS_MS = 5 * HOUR_MS;
 
-export const DEFAULT_ROLLING: Rolling = { flow: undefined, label: '5 hours', windowMs: FIVE_HOURS };
+export const DEFAULT_ROLLING: Rolling = { flow: undefined, label: '5 hours', windowMs: FIVE_HOURS_MS };
 
 // by T3's driver name
 export const ROLLING: Record<string, Rolling> = {
-  claudeAgent: { flow: 'claude', label: '5 hours', windowMs: FIVE_HOURS },
-  codex: { flow: 'codex', label: '5 hours', windowMs: FIVE_HOURS },
+  claudeAgent: { flow: 'claude', label: '5 hours', windowMs: FIVE_HOURS_MS },
+  codex: { flow: 'codex', label: '5 hours', windowMs: FIVE_HOURS_MS },
 };
 
 export const rollingOf = (driver: string): Rolling => ROLLING[driver] ?? DEFAULT_ROLLING;
@@ -34,5 +34,5 @@ export function nextPing(now: number, resetAt: number | null, windowMs: number):
   return resetAt !== null && resetAt > now ? resetAt + AFTER_RESET_MS : now + windowMs;
 }
 
-// How long after the `tries`-th failure in a row the ping tries again.
+// How long (ms) after the `tries`-th failure in a row the ping tries again.
 export const backoffMs = (tries: number): number => Math.min(BACKOFF_MS * 2 ** Math.max(tries - 1, 0), BACKOFF_MAX_MS);

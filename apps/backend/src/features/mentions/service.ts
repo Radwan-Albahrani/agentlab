@@ -6,7 +6,6 @@ import { readJsonLoose } from '@agentlab/platform/files';
 import { mkdir, rm } from '@agentlab/platform/files/fs';
 import { waitOutUsageLimit } from '@agentlab/platform/queue';
 import { errorText } from '@agentlab/platform/utils/text';
-import { toMs } from '@agentlab/platform/utils/time';
 import type { DelayedError } from 'bullmq';
 import { Context, Effect, Layer, Semaphore } from 'effect';
 import { join } from 'node:path';
@@ -29,7 +28,7 @@ import {
   dispatchedRow,
   followup,
   fromOwner,
-  GIVE_UP_S,
+  GIVE_UP_MS,
   handoff,
   INITIALIZED,
   initializeCall,
@@ -92,7 +91,7 @@ export class MentionsService extends Context.Service<
           state,
           context: after.context,
           thread: after.context.thread,
-          atMs: toMs(ctx.now()),
+          atMs: ctx.now(),
         });
         const told = reportOf(after);
         if (told && state !== mentionState(before)) {
@@ -135,7 +134,7 @@ export class MentionsService extends Context.Service<
             companions.ownTools(ctx),
             companions.ownerHandle(ctx.env.owner),
           );
-          const atMs = toMs(ctx.now());
+          const atMs = ctx.now();
           const open = hosted(() =>
             chats.start(ctx.env.workspace, title, text, who?.model === 'fast' ? 'quick' : undefined),
           ).pipe(
@@ -152,7 +151,7 @@ export class MentionsService extends Context.Service<
           thread = started.thread;
         }
         yield* hosted(() => checkpoint({ thread })); // the job's link to its chat, and the chat a cancel stops
-        return yield* advance(m, { type: 'chat', thread, at: ctx.now() });
+        return yield* advance(m, { type: 'chat', thread, atMs: ctx.now() });
       });
 
     // Its chat: the thread's earlier one for this companion, else a new one in its role, once a usage limit lifts.
@@ -164,9 +163,8 @@ export class MentionsService extends Context.Service<
         }
         let until = yield* hosted(() => host.pausedUntil());
         while (until !== undefined) {
-          const resetAt = until * 1000;
           // its slot is free until the reset; all `delayUntil` throws is a DelayedError, which the worker takes
-          yield* Effect.tryPromise({ try: () => waitOutUsageLimit(resetAt), catch: (error) => error as DelayedError });
+          yield* Effect.tryPromise({ try: () => waitOutUsageLimit(until), catch: (error) => error as DelayedError });
           yield* wait();
           until = yield* hosted(() => host.pausedUntil());
         }
@@ -180,11 +178,11 @@ export class MentionsService extends Context.Service<
         );
       });
 
-    // Once its chat ended: the reply it handed over, else one reminder, then a failure; a chat going on past GIVE_UP_S
+    // Once its chat ended: the reply it handed over, else one reminder, then a failure; a chat going on past GIVE_UP_MS
     // is overdue.
     const answer = (m: Mention, run: MentionSnapshot) =>
       Effect.gen(function* answer() {
-        const { thread, started } = run.context;
+        const { thread, startedMs } = run.context;
         const movedOn = Effect.map(
           stateOf(m.mentionId),
           (now) => (now && mentionState(now) !== mentionState(run) ? now : undefined), // cancelled meanwhile
@@ -192,7 +190,7 @@ export class MentionsService extends Context.Service<
         while (yield* hosted(() => chats.running(thread))) {
           const moved = yield* movedOn;
           if (moved) return moved;
-          if (ctx.now() - started > GIVE_UP_S) return yield* advance(m, { type: 'overdue' });
+          if (ctx.now() - startedMs > GIVE_UP_MS) return yield* advance(m, { type: 'overdue' });
           yield* stopping.pause(host.stopped, host.pollMs);
         }
         yield* stopping.going(host.stopped);

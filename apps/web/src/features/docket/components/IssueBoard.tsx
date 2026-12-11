@@ -15,7 +15,8 @@ import { colors, font, radius, space, type } from 'liquid-glass-ui-sdk/tokens.st
 import { memo, useEffect, useRef, type ReactNode } from 'react';
 import type { Board as DocketBoard, IssueCard as DocketCard, Status as DocketStatus } from '@agentlab/core/docket';
 import type { IssuePreset } from '@/shared/hooks/shell';
-import { beforeIn, columnCards, movedIn, ROLE_MEANS, sec } from '@/features/docket/utils/docket';
+import { beforeIn, columnCards, movedIn, ROLE_MEANS } from '@/features/docket/utils/docket';
+import { DAY_MS } from '@/shared/utils/time-units';
 import { useFolded, type Display } from '@/features/docket/utils/docketPrefs';
 import { plural } from '@/shared/utils/format';
 import { captureFlip, ChipMenu, ContextActions } from '@agentlab/ui';
@@ -183,7 +184,7 @@ const EMPTY: Partial<Record<NonNullable<DocketStatus['role']>, string>> = {
 const emptyText = (s: DocketStatus, filtered: boolean) =>
   filtered ? 'No issues match here.' : ((s.role && EMPTY[s.role]) ?? `Nothing in ${s.name}.`);
 const meansOf = (s: DocketStatus) => (s.role ? ROLE_MEANS[s.role] : '');
-const WEEK = 7 * 86_400;
+const WEEK_MS = 7 * DAY_MS;
 
 /** Agents pick up what is in Ready on their own (a board setting the pipeline may carry). */
 const autoPickup = (d: DocketBoard, s: DocketStatus) =>
@@ -337,7 +338,7 @@ export function DeskBoard(p: BoardProps) {
   const all = Object.fromEntries(p.statuses.map((s) => [s.id, columnCards(p.cards, s.id)]));
   // Done's past week, unless the display shows all of it
   const windowed = (s: DocketStatus) => s.type === 'completed' && display.done === 'week';
-  const inWindow = (c: DocketCard) => sec(c.entered) >= p.now - WEEK;
+  const inWindow = (c: DocketCard) => c.entered >= p.now - WEEK_MS;
   const lists = Object.fromEntries(
     p.statuses.map((s) => [s.id, (all[s.id] ?? []).filter((c) => !windowed(s) || inWindow(c)).map((c) => c.id)]),
   );

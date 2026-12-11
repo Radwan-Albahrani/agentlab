@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readKey, type Snapshot } from '@agentlab/core/bridge';
-import { epoch, stamp } from '#packages/t3/src/db/index.ts';
+import { epochMs, stamp } from '#packages/t3/src/db/index.ts';
 import { chatRecord, readChats, routing } from '#packages/t3/src/db/snapshot.ts';
 import { readSync } from '#tests/support/t3/read.ts';
 
@@ -14,7 +14,7 @@ const LEAD = 'mcp:lead';
 const QA = 'thread:provider:claudeAgent:native-thread:provider-thread%3Apending%253Aordinal%253A1%3Aadd228bb765d441b2';
 const T3_CHILD = 'thread:delegated-task:command%3Amcp%3Adelegate-task%3Ae3a054a1';
 const PARENT = { lineage: { parentThreadId: LEAD } };
-const NOW = epoch('2026-11-15T22:54:00Z');
+const NOW = epochMs('2026-11-15T22:54:00Z');
 
 // T3's own DDL for the tables the reads use
 const DDL = `
@@ -113,7 +113,7 @@ test('a Claude subagent works until its report reaches the lead', () => {
 
 test('a subagent silent for twenty minutes counts as gone', () => {
   chat();
-  expect(running(epoch('2026-11-15T23:14:00Z'))['QA']).toBe(false);
+  expect(running(epochMs('2026-11-15T23:14:00Z'))['QA']).toBe(false);
 });
 
 test('a child run cut off by a restart is reported until resumed', () => {
@@ -127,9 +127,9 @@ test('a child run cut off by a restart is reported until resumed', () => {
 test('a cancelled run, or an interrupt, says whether a restart or its owner cut it', () => {
   thread('c', 'Cancelled', null, {});
   run(1, 'c', 'cancelled', '2026-11-15T22:30:00Z', '2026-11-15T22:40:00Z');
-  const restarted = epoch('2026-11-15T22:40:02Z'); // the T3 server started just after the cut
+  const restarted = epochMs('2026-11-15T22:40:02Z'); // the T3 server started just after the cut
   expect(snap('c', NOW, restarted).last_cut).toBe('restart');
-  expect(snap('c', NOW, epoch('2026-11-15T22:00:00Z')).last_cut).toBe('owner'); // it started well before
+  expect(snap('c', NOW, epochMs('2026-11-15T22:00:00Z')).last_cut).toBe('owner'); // it started well before
   thread('d', 'Done', null, {});
   run(2, 'd', 'completed', '2026-11-15T22:30:00Z', '2026-11-15T22:40:00Z');
   expect(snap('d').last_cut).toBeNull();
@@ -241,15 +241,15 @@ test('golden: a run with no end time is running whatever its status', () => {
   ]);
 });
 
-test("golden: T3 times read as epoch seconds and now is written in T3's format", () => {
-  expect(epoch('2026-11-15T22:54:00Z')).toBe(1794783240);
-  expect(epoch(ENDED)).toBe(epoch('2026-11-04T11:48:15.816+00:00'));
-  expect(epoch(ENDED)).toBe(1793792895.816);
-  expect(epoch('')).toBe(0);
-  expect(epoch(null)).toBe(0);
+test("golden: T3 times read as epoch ms and now is written in T3's format", () => {
+  expect(epochMs('2026-11-15T22:54:00Z')).toBe(1_794_783_240_000);
+  expect(epochMs(ENDED)).toBe(epochMs('2026-11-04T11:48:15.816+00:00'));
+  expect(epochMs(ENDED)).toBe(1_793_792_895_816);
+  expect(epochMs('')).toBe(0);
+  expect(epochMs(null)).toBe(0);
   const now = stamp();
   expect(now).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
-  expect(Math.abs(epoch(now) - Date.now() / 1000)).toBeLessThan(2);
+  expect(Math.abs(epochMs(now) - Date.now())).toBeLessThan(2000);
 });
 
 test('reading a chat costs the same queries however many workers it has', () => {

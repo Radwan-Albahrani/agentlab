@@ -2,7 +2,18 @@
 // How the newest run ended (finished, a restart's cut, its owner's stop) is @agentlab/t3's reading of these facts.
 import { and, desc, eq, gte, inArray, notInArray, sql } from 'drizzle-orm';
 import { Effect } from 'effect';
-import { dbError, epoch, field, parentOf, query, SETTLED, stamp, typedInT3, type T3, type T3DbError } from './index.ts';
+import {
+  dbError,
+  epochMs,
+  field,
+  parentOf,
+  query,
+  SETTLED,
+  stamp,
+  typedInT3,
+  type T3,
+  type T3DbError,
+} from './index.ts';
 import { limitStops } from './stopped.ts';
 import { Message, Run, Thread } from './schema.ts';
 
@@ -10,13 +21,13 @@ export interface TurnRead {
   ran: boolean; // the chat has a run at all
   run: string; // the newest run ('' : none)
   status: string; // its T3 status
-  requested: number; // when it was asked for (epoch s, 0: none)
-  ended: number; // when it ended (epoch s, 0: not yet)
+  requested: number; // when it was asked for (epoch ms, 0: none)
+  ended: number; // when it ended (epoch ms, 0: not yet)
   limit: boolean; // a usage limit stopped it (read from its words or error)
   continuation: boolean; // it is T3's own continuation of a run its restart cut
   byOwner: boolean; // it was asked by a message the owner typed in T3
   going: { thread: string; status: string }[]; // runs going in the chat and the chats it started
-  activity: number; // the newest change, run or message in the chat or its children (epoch s, 0: none)
+  activity: number; // the newest change, run or message in the chat or its children (epoch ms, 0: none)
   gone: '' | 'archived' | 'deleted'; // the chat is out of the owner's T3
 }
 
@@ -86,8 +97,8 @@ export function readTurn(db: T3, thread: string): Effect.Effect<TurnRead, T3DbEr
       ran: newest !== undefined,
       run: newest?.run ?? '',
       status,
-      requested: epoch(newest?.requested),
-      ended: epoch(newest?.ended),
+      requested: epochMs(newest?.requested),
+      ended: epochMs(newest?.ended),
       limit,
       continuation: Boolean(newest?.continuation),
       byOwner,
@@ -122,7 +133,7 @@ const activityOf = (db: T3, threads: string[]): Effect.Effect<number, T3DbError>
         .orderBy(desc(Message.createdAt))
         .limit(1)
         .get();
-      return Math.max(epoch(changed?.at), epoch(asked?.at), epoch(asked?.ended), epoch(said?.at));
+      return Math.max(epochMs(changed?.at), epochMs(asked?.at), epochMs(asked?.ended), epochMs(said?.at));
     },
     catch: dbError,
   });
@@ -143,7 +154,7 @@ export const landed = (db: T3, ids: readonly string[]): Effect.Effect<Set<string
   });
 
 // The chat a start carrying `key` in its first message made, if T3 has one: titled `title`, made since `since` (epoch
-// s). How a start that was cut off (a timeout, a restart) is found instead of started again.
+// ms). How a start that was cut off (a timeout, a restart) is found instead of started again.
 export const startedWith = (db: T3, title: string, since: number, key: string): Effect.Effect<string, T3DbError> =>
   Effect.try({
     try: () => {

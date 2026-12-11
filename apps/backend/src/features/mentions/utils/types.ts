@@ -66,6 +66,6 @@ export interface MentionHostApi {
   stopping(m: Mention): Promise<void>; // a job that drives a cancelled run's stop
   pollMs: number;
   checkMs: readonly number[]; // after a stop is sent, T3 is read after each in turn (HALT_CHECK_MS)
-  retryMs: number; // another stop is sent after this (HALT_RETRY_S)
+  retryMs: number; // another stop is sent after this (HALT_RETRY_MS)
   stopped: AbortSignal; // the service stops: a run lets go (ReleasedError) at its next wait and reads nothing more
 }

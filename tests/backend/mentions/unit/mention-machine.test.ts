@@ -15,7 +15,7 @@ function run(events: MentionEvent[]) {
   return events.reduce(moveMention, freshMention());
 }
 
-const CHAT: MentionEvent = { type: 'chat', thread: 't1', at: 100 };
+const CHAT: MentionEvent = { type: 'chat', thread: 't1', atMs: 100_000 };
 
 describe('the mention run machine', () => {
   test('it knows every state it keeps', () => {
@@ -24,7 +24,11 @@ describe('the mention run machine', () => {
 
   test('a chat, its reply, posted: answered', () => {
     const started = run([CHAT]);
-    expect([mentionState(started), started.context.thread, started.context.started]).toEqual(['started', 't1', 100]);
+    expect([mentionState(started), started.context.thread, started.context.startedMs]).toEqual([
+      'started',
+      't1',
+      100_000,
+    ]);
     expect(reportOf(started)).toEqual({ state: 'started' });
     const replied = moveMention(started, { type: 'replied', reply: 'hi' });
     expect([mentionState(replied), replied.context.reply, reportOf(replied)]).toEqual(['replied', 'hi', null]);
@@ -77,7 +81,7 @@ describe('the mention run machine', () => {
   });
 
   test('a row saved overdue comes back stopping', () => {
-    const old = restoreMention('overdue', { thread: 't1', started: 1, reply: '', why: '' });
+    const old = restoreMention('overdue', { thread: 't1', startedMs: 1000, reply: '', why: '' });
     expect([mentionState(old), old.context.why, old.context.halts]).toEqual(['stopping', 'it took over an hour', 0]);
   });
 
@@ -107,7 +111,7 @@ describe('the mention run machine', () => {
       { type: 'fail', why: 'x' },
     ];
     for (const over of ['answered', 'failed', 'stuck'] as const) {
-      const snap = restoreMention(over, { thread: 't1', started: 1, reply: '', why: '' });
+      const snap = restoreMention(over, { thread: 't1', startedMs: 1000, reply: '', why: '' });
       expect(events.some((e) => snap.can(e))).toBe(false);
     }
   });

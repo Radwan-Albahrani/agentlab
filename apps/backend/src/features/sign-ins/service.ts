@@ -29,7 +29,7 @@ export class SignInsService extends Context.Service<
     readonly finishOnboarding: Effect.Effect<string>;
     readonly pool: {
       readonly state: Effect.Effect<z.infer<typeof Pool>>;
-      // when every pooled Claude account is next free (epoch seconds), undefined when one is free now
+      // when every pooled Claude account is next free (epoch ms), undefined when one is free now
       readonly freeAt: Effect.Effect<number | undefined>;
       readonly sync: Effect.Effect<void>;
     };

@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { fromError, fromRun, parse } from '#packages/t3/src/db/limits.ts';
+import { HOUR_MS, MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 
-const utc = (y: number, mo: number, d: number, h: number, mi: number): number => Date.UTC(y, mo - 1, d, h, mi) / 1000;
+const utc = (y: number, mo: number, d: number, h: number, mi: number): number => Date.UTC(y, mo - 1, d, h, mi);
 const NOW = utc(2026, 11, 16, 20, 0); // 23:00 in Riyadh (UTC+3)
 
 // an error turn item as T3 writes it for a usage limit
@@ -14,7 +15,7 @@ function t3Error(resetAt: number): string {
       message: 'Claude API rate limit reached. Try again later.',
       code: 'api_error_429',
       retryable: true,
-      resetAt: new Date(resetAt * 1000).toISOString().replace('.000Z', 'Z'),
+      resetAt: new Date(resetAt).toISOString().replace('.000Z', 'Z'),
     },
   });
 }
@@ -30,16 +31,22 @@ afterAll(() => {
 });
 
 const local = (y: number, mo: number, d: number, h: number, mi: number): number =>
-  new Date(y, mo - 1, d, h, mi).getTime() / 1000;
+  new Date(y, mo - 1, d, h, mi).getTime();
 
 describe('usage limits are read with their reset time', () => {
   const cases: [string, number | null][] = [
     ["You've hit your 5-hour limit · resets 1:50am (Asia/Riyadh)", utc(2026, 11, 16, 22, 50)],
     ['5-hour limit reached ∙ resets 1am (UTC)', utc(2026, 11, 17, 1, 0)],
     ['Claude usage limit reached. Your limit will reset at 2pm (Europe/Berlin).', utc(2026, 11, 17, 13, 0)],
-    ['Claude AI usage limit reached|1794783000', 1794783000],
-    ['Claude usage limit reached. This turn is paused until the 5-hour limit resets in 1h 31m.', NOW + 5460],
-    ["You've hit your usage limit. Upgrade to Pro or try again in 2 hours 5 minutes.", NOW + 7500],
+    ['Claude AI usage limit reached|1794783000', 1794783000 * SECOND_MS], // Claude writes epoch seconds
+    [
+      'Claude usage limit reached. This turn is paused until the 5-hour limit resets in 1h 31m.',
+      NOW + HOUR_MS + 31 * MINUTE_MS,
+    ],
+    [
+      "You've hit your usage limit. Upgrade to Pro or try again in 2 hours 5 minutes.",
+      NOW + 2 * HOUR_MS + 5 * MINUTE_MS,
+    ],
     ['5-hour limit reached', null],
   ];
   for (const [text, resets] of cases) {
@@ -82,7 +89,7 @@ test("T3's error item gives the class and reset", () => {
 });
 
 test('an error that is not JSON is read as text, and JSON that is not an object is no limit', () => {
-  expect(fromError('usage limit reached|1794783000', NOW)).toEqual([true, 1794783000]);
+  expect(fromError('usage limit reached|1794783000', NOW)).toEqual([true, 1794783000 * SECOND_MS]);
   expect(fromError('[1, 2]', NOW)).toEqual([false, null]);
 });
 
@@ -96,7 +103,7 @@ const NO_RESET = JSON.stringify({
 
 test("an account pool's reset time is read from the chat's words when T3's error lacks it", () => {
   expect(fromError(NO_RESET, NOW)).toEqual([true, null]);
-  expect(fromRun(NO_RESET, ['Working on it…', POOL], NOW)).toEqual([true, NOW + 2 * 3600 + 37 * 60]);
+  expect(fromRun(NO_RESET, ['Working on it…', POOL], NOW)).toEqual([true, NOW + 2 * HOUR_MS + 37 * MINUTE_MS]);
   expect(fromRun(NO_RESET, [], NOW)).toEqual([true, null]);
   const reset = utc(2026, 11, 16, 22, 50);
   expect(fromRun(t3Error(reset), [POOL], NOW)).toEqual([true, reset]); // T3's own reset time comes first

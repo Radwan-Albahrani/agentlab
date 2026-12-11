@@ -3,6 +3,7 @@
 // what a side answer tells of a chat, the projects.
 import { readKey, type ChatRecord, type Routing, type Snapshot } from '@agentlab/core/bridge';
 import { isRecord } from '@agentlab/core/json';
+import { MINUTE_MS } from '@agentlab/platform/utils/time';
 import { and, asc, desc, eq, gt, inArray, isNull, like, max, not, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/sqlite-core';
 import { Effect } from 'effect';
@@ -10,7 +11,7 @@ import { stopCause } from '../ended.ts';
 import {
   answeredByMessage,
   dbError,
-  epoch,
+  epochMs,
   field,
   isAsk,
   isOpen,
@@ -66,7 +67,7 @@ const lastRuns = (db: T3, tids: string[]): Effect.Effect<Map<string, [string | n
   });
 
 const NATIVE_AGENT = /native-thread.*?([0-9a-f]{12,})$/;
-const SUBAGENT_STALE = 20 * 60;
+const SUBAGENT_STALE_MS = 20 * MINUTE_MS;
 
 // A Claude subagent's chat has no T3 runs: it is working until the lead hears its report (by its agent id).
 function subagentBusy(wTid: string, updated: string | null, reported: readonly string[], now?: number): boolean {
@@ -74,7 +75,7 @@ function subagentBusy(wTid: string, updated: string | null, reported: readonly s
   const id = m?.[1];
   if (!id) return false;
   if (reported.some((text) => text.includes(id))) return false;
-  return (now ?? Date.now() / 1000) - epoch(updated) < SUBAGENT_STALE;
+  return (now ?? Date.now()) - epochMs(updated) < SUBAGENT_STALE_MS;
 }
 
 // The text of the chat's latest ask when the owner typed it in T3; null when the companion sent it.
@@ -269,7 +270,7 @@ const openChatsIn = (db: T3): Effect.Effect<string[], T3DbError> =>
 
 // A chat's snapshot at `now`: its read, its last run's error when that failed, whether a usage limit stopped that run
 // (from its error item and its last answer), and who cut a cancelled or interrupted run (`restart`: when the running
-// T3 server started, epoch s).
+// T3 server started, epoch ms).
 function chatSnapshot(
   db: T3,
   tid: string,
@@ -282,8 +283,8 @@ function chatSnapshot(
     const read = yield* snapshotIn(db, tid, since, now, kids);
     const error = read.last_status === 'failed' ? yield* runErrorIn(db, tid) : '';
     const ended = read.last_status === 'failed' || read.last_status === 'completed';
-    const stopped = read.last_done ? epoch(read.last_done) : now;
-    const cut = (at: string | null) => (at ? stopCause({ ended: epoch(at) }, restart, now) : null);
+    const stopped = read.last_done ? epochMs(read.last_done) : now;
+    const cut = (at: string | null) => (at ? stopCause({ ended: epochMs(at) }, restart, now) : null);
     return {
       ...read,
       last_cut: read.last_status === 'cancelled' ? cut(read.last_done) : null,

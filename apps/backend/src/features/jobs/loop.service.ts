@@ -15,7 +15,7 @@ import { failing } from '@/core/errors.ts';
 import { ALERTS_EVERY_MS, CHECK_EVERY_MS, REQUEST_POLL_MS } from '@/core/utils/host-settings.ts';
 import { JobsApplierService } from './applier.service.ts';
 import type { Queues } from './utils/enqueue.ts';
-import { guarded, LOG_KEPT_S, scheduleKey } from './utils/loop.ts';
+import { guarded, LOG_KEPT_MS, scheduleKey } from './utils/loop.ts';
 
 type State = StorageState & SecretsState;
 
@@ -47,7 +47,7 @@ export class JobsLoopService extends Context.Service<
             if (!name.endsWith('.log')) continue;
             const id = name.slice(0, -4);
             const path = join(dir, name);
-            if (Date.now() / 1000 - statSync(path).mtimeMs / 1000 < LOG_KEPT_S) continue;
+            if (Date.now() - statSync(path).mtimeMs < LOG_KEPT_MS) continue;
             const kept = await Promise.all(Object.values(queues).map((q) => q.getJob(id)));
             if (!kept.some(Boolean)) rmSync(path, { force: true });
           }

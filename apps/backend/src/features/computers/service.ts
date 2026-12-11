@@ -1,7 +1,7 @@
 // The computers agents use through agentlab-local, as the relay and the hub's sheet see them: a pairing code, the
 // computer that redeems it, its reports of where its quick tunnel is, and a request passed on to that tunnel. Nothing
 // here knows who is signed in: the code and the computer's token are the only credentials.
-import { PAIRING_CODE, PAIRING_TTL_S, QUICK_TUNNEL } from '@agentlab/core/local-rules';
+import { PAIRING_CODE, PAIRING_TTL_MS, QUICK_TUNNEL } from '@agentlab/core/local-rules';
 import type { PairRequest, Paired, ReportRequest } from '@agentlab/core/local';
 import type { ComputerPage } from '@agentlab/core/hub-computer';
 import { bearerIs, sameKey } from '@agentlab/platform/auth';
@@ -32,7 +32,7 @@ export interface ComputersApi {
 }
 
 export interface ComputersOptions {
-  now?: () => number; // seconds
+  now?: () => number; // epoch ms
   fetch?: typeof fetch; // tests: the fake tunnels
 }
 
@@ -42,7 +42,7 @@ export class ComputersService extends Context.Service<ComputersService, Computer
   static make(options: ComputersOptions = {}) {
     return Effect.gen(function* computers() {
       const repo = yield* ComputersFilesService;
-      const now = options.now ?? (() => Date.now() / 1000);
+      const now = options.now ?? (() => Date.now());
       const strikes = new Strikes(now);
       const reach = (id: string, authorization: string): Effect.Effect<Stored, NotReached> =>
         Effect.gen(function* reached() {
@@ -59,8 +59,8 @@ export class ComputersService extends Context.Service<ComputersService, Computer
         startPairing: (agent) =>
           Effect.gen(function* startPairing() {
             const c = (yield* repo.get(agent)) ?? newComputer(agent);
-            if (c.pairing && c.pairing.expires > now()) return c;
-            const next = { ...c, pairing: { code: pairingCode(), expires: now() + PAIRING_TTL_S } };
+            if (c.pairing && c.pairing.expiresMs > now()) return c;
+            const next = { ...c, pairing: { code: pairingCode(), expiresMs: now() + PAIRING_TTL_MS } };
             yield* repo.save(next);
             return next;
           }),
@@ -72,7 +72,7 @@ export class ComputersService extends Context.Service<ComputersService, Computer
             if (
               !c ||
               !waiting ||
-              waiting.expires <= now() ||
+              waiting.expiresMs <= now() ||
               !PAIRING_CODE.test(request.code) ||
               !sameKey(request.code, waiting.code)
             ) {
@@ -86,7 +86,7 @@ export class ComputersService extends Context.Service<ComputersService, Computer
               name: request.name,
               token,
               url: '',
-              seen: now(),
+              seenMs: now(),
               why: '',
               pairing: null,
             });
@@ -96,7 +96,7 @@ export class ComputersService extends Context.Service<ComputersService, Computer
         report: (id, authorization, request) =>
           reach(id, authorization).pipe(
             Effect.flatMap((c) =>
-              repo.save({ ...c, url: request.url, why: request.why, seen: now(), token: request.token ?? c.token }),
+              repo.save({ ...c, url: request.url, why: request.why, seenMs: now(), token: request.token ?? c.token }),
             ),
           ),
         forget: (agent) => repo.remove(agent),

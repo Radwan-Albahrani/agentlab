@@ -20,6 +20,7 @@ import {
 } from '@agentlab/ui';
 import { copyText, useAct } from '@/shared/hooks/act';
 import { ago } from '@/shared/utils/format';
+import { MINUTE_MS } from '@/shared/utils/time-units';
 import { useComputer } from '@/features/pairing/api/computer';
 
 // How a person lets their agent use their own computer: one command, run once, on that computer. It pairs with the hub
@@ -163,7 +164,7 @@ function Waiting({
   const now = useNow(5000);
   const pairing = d.pairing;
   if (!pairing) return null;
-  const left = pairing.expires - now;
+  const left = pairing.expiresMs - now;
   const expired = left <= 0;
   // a dead code's command is not shown at all: nothing to copy that cannot work
   if (expired) {
@@ -195,7 +196,7 @@ function Waiting({
         <Row
           icon={<Spinner />}
           title="Waiting for your computer…"
-          detail={`Works for ${Math.max(1, Math.round(left / 60))} more min`}
+          detail={`Works for ${Math.max(1, Math.round(left / MINUTE_MS))} more min`}
           wrap
         />
         {keep && <Row title={`Keep using ${keep.name}`} variant="action" render={press(keep.onKeep)} />}
@@ -236,7 +237,7 @@ function Connected({ agent, computer, onAnother }: { agent: string; computer: Co
           <Row
             icon={<GlyphTile icon="clock" tone="warn" />}
             title="Offline"
-            detail={`${computer.name}${computer.seen ? ` · seen ${ago(computer.seen)}` : ''}`}
+            detail={`${computer.name}${computer.seenMs ? ` · seen ${ago(computer.seenMs)}` : ''}`}
           />
         ) : computer.why ? (
           <Row
@@ -249,7 +250,7 @@ function Connected({ agent, computer, onAnother }: { agent: string; computer: Co
           <Row
             icon={<GlyphTile icon="check" tone="ok" />}
             title="Connected"
-            detail={`${computer.name} · seen ${ago(computer.seen)}`}
+            detail={`${computer.name} · seen ${ago(computer.seenMs)}`}
           />
         )}
       </Group>

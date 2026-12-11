@@ -1,7 +1,7 @@
 import type { PoolAccount } from '@agentlab/core/accounts';
 import { poolDetail, usageWindows } from '@/features/sign-ins/screens/signIns';
 
-const now = 1_800_000_000;
+const now = 1_800_000_000_000;
 const account: PoolAccount = {
   name: 'work@example.com',
   provider: 'claude',
@@ -10,7 +10,7 @@ const account: PoolAccount = {
   problem: '',
   resting: '',
   windows: [
-    { label: '5 hours', used: 42, resetsAt: now + 7200 },
+    { label: '5 hours', used: 42, resetsAt: now + 7_200_000 },
     { label: 'Week', used: 61.5, resetsAt: null },
   ],
 };
@@ -22,7 +22,7 @@ describe('the account pool', () => {
       { label: 'Week', used: 61.5, resets: '' },
     ]);
     expect(
-      usageWindows({ ...account, windows: [{ label: '5 hours', used: 10, resetsAt: now - 5 }] }, now)[0]?.resets,
+      usageWindows({ ...account, windows: [{ label: '5 hours', used: 10, resetsAt: now - 5000 }] }, now)[0]?.resets,
     ).toBe('');
   });
 

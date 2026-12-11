@@ -4,17 +4,17 @@ import { accessSync, constants } from 'node:fs';
 import { join } from 'node:path';
 import { readJsonLoose, readText } from '@agentlab/platform/files';
 import { asRecord, asScalarString as str } from '@agentlab/platform/utils/json';
-import { epoch } from './db/index.ts';
+import { epochMs } from './db/index.ts';
 
 export type Json = Record<string, unknown>;
 
 // a JSON object T3 wrote; {} when the file is missing, broken or holds no object
 const readJson = (path: string): Json => asRecord(readJsonLoose(path));
 
-// When the running T3 server started, from its runtime file in T3's userdata folder (epoch s, 0 when it says none).
+// When the running T3 server started, from its runtime file in T3's userdata folder (epoch ms, 0 when it says none).
 export function serverStarted(userdata: string): number {
   try {
-    return epoch(readJson(join(userdata, 'server-runtime.json'))['startedAt']);
+    return epochMs(readJson(join(userdata, 'server-runtime.json'))['startedAt']);
   } catch {
     return 0; // not a T3 time
   }

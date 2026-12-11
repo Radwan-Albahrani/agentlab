@@ -38,7 +38,7 @@ export function companion(
   const row = w.deps.db.select().from(handovers).where(eq(handovers.id, id)).get();
   if (!row) throw new Error(`no hand-over ${id}`);
   const state = moveHandover(row.state, event);
-  const taken = event.type === 'take' ? { taken: w.nowS(), taker: 'leafy' } : {};
+  const taken = event.type === 'take' ? { takenMs: w.nowMs(), taker: 'leafy' } : {};
   w.deps.db
     .update(handovers)
     .set({ state, ...taken, ...set })

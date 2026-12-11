@@ -3,6 +3,7 @@
 // while; when it comes back, every run it was in the middle of shows interrupted at its start, as T3 marks them.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { HOUR_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { stamp } from '@agentlab/t3/db';
 import { FakeT3Db, type FakeMessage } from '#tests/support/t3/fake-db.ts';
 import type { Exec, ExecOptions } from '#backend/src/core/shell.ts';
@@ -10,7 +11,7 @@ import { fakeT3Mcp, type FakeMcp } from './agent.ts';
 import type { World } from './world.ts';
 
 const DOWN = 'T3 server is not running';
-const CUT_S = 5; // how long a restart that cut a call keeps T3 down
+const CUT_MS = 5 * SECOND_MS; // how long a restart that cut a call keeps T3 down
 
 export type Said = FakeMessage;
 
@@ -20,17 +21,17 @@ export class T3Sim {
   private readonly now: () => number;
   private readonly runtime: string;
   private readonly w: World;
-  private downUntil = 0; // epoch s, 0: up
+  private downUntil = 0; // epoch ms, 0: up
   private cutNext = false; // the next write lands, then T3 restarts before it answers
   private n = 0;
   stops = 0;
 
   constructor(w: World) {
     this.w = w;
-    this.now = () => w.nowS();
+    this.now = () => w.nowMs();
     this.db = new FakeT3Db(w.ctx.paths.t3Db);
     this.runtime = join(w.ctx.paths.t3Home, 'userdata', 'server-runtime.json');
-    this.started(this.now() - 3600);
+    this.started(this.now() - HOUR_MS);
     this.mcp = fakeT3Mcp({
       'message.dispatch': (args) => this.dispatched(args),
       'thread.stop': (args) => this.stopped(String(args['threadId'])),
@@ -54,7 +55,7 @@ export class T3Sim {
 
   // T3 goes down for `downS`, then comes back with the runs it was in shown interrupted.
   async restart(downS: number): Promise<void> {
-    this.downUntil = this.now() + downS;
+    this.downUntil = this.now() + downS * SECOND_MS;
     await this.pass(downS);
   }
 
@@ -108,7 +109,7 @@ export class T3Sim {
     const done = work();
     if (!this.cutNext) return done;
     this.cutNext = false;
-    this.downUntil = this.now() + CUT_S;
+    this.downUntil = this.now() + CUT_MS;
     return new Error(`T3 closed the connection (1006): ${DOWN}`);
   }
 

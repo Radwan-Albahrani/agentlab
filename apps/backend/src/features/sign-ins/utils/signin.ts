@@ -56,7 +56,7 @@ const URL_RE = /https:\/\/\S+/g;
 const DEVICE_CODE = /\b[A-Z0-9]{4}-[A-Z0-9]{4,5}\b/;
 const DONE = /success|logged in|signed in|authentication complete/i;
 export const KEYS: Record<string, string> = { Enter: 'Enter', '↑': 'Up', '↓': 'Down', Esc: 'Escape' };
-const STATUS_TTL = 60;
+const STATUS_TTL_MS = 60_000;
 
 export interface Status {
   signedIn: boolean;
@@ -87,7 +87,7 @@ export class SignIns {
       const checked = this.cache.get(flow);
       return checked ? { signedIn: checked.signedIn, detail: checked.detail } : { signedIn: false, detail: '' };
     }
-    if (this.ctx.now() - cached.at > STATUS_TTL || (await this.ctx.logins.sessions.active(flow))) {
+    if (this.ctx.now() - cached.at > STATUS_TTL_MS || (await this.ctx.logins.sessions.active(flow))) {
       void this.refresh(flow);
     }
     return { signedIn: cached.signedIn, detail: cached.detail };
@@ -146,7 +146,7 @@ export async function check(ctx: Ctx, flow: string): Promise<Status> {
   return { signedIn: ok, detail: ok && r.out ? (r.out.split('\n')[0] ?? '') : '' };
 }
 
-// When the agent's model login was last written, epoch seconds (0: none): Claude's and Codex's credentials, the account
+// When the agent's model login was last written, epoch ms (0: none): Claude's and Codex's credentials, the account
 // pool's config, and the env file (CLAUDE_CODE_OAUTH_TOKEN). A sign-in or a token refresh writes them; an expired
 // login that cannot be renewed does not, so a time newer than a failed run means the login works again.
 export function loginChangedAt(ctx: Ctx): number {
@@ -154,7 +154,7 @@ export function loginChangedAt(ctx: Ctx): number {
   let newest = 0;
   for (const file of [p.claudeCredentials, p.codexAuth, p.teamclaude, p.envFile]) {
     try {
-      newest = Math.max(newest, statOf(file).mtimeMs / 1000);
+      newest = Math.max(newest, statOf(file).mtimeMs);
     } catch {
       // not there: that login is not in use
     }

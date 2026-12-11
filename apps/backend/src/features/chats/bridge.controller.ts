@@ -2,8 +2,9 @@
 // (~/.config/agent/bridge-keys/<name>.key), and the key says which companion calls: it starts chats as itself only,
 // sends to, stops and ends only the chats it started (or Docket granted it), and answers only the hand-overs it took.
 import { bridge, KEY_HEADER } from '@agentlab/core/bridge';
+import { wireSeconds } from '@agentlab/core/wire-time';
 import { refuse, serve } from '@agentlab/platform/rpc/fastify';
-import { toMs } from '@agentlab/platform/utils/time';
+import { HOUR_MS } from '@agentlab/platform/utils/time';
 import { Context, Effect, Layer } from 'effect';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { AgentCtx } from '@/core/agent-ctx.ts';
@@ -15,7 +16,7 @@ import { ChatsTriageService } from './triage.service.ts';
 import { bridgeError } from './utils/answer.ts';
 import type { BridgeDeps } from './utils/bridge.ts';
 
-const WITHDRAWN_SHOWN_S = 3600; // a withdrawn hand-over is listed this long, for its companion to stop the review
+const WITHDRAWN_SHOWN_MS = HOUR_MS; // a withdrawn hand-over is listed this long, for its companion to stop the review
 
 export class ChatsBridgeController extends Context.Service<
   ChatsBridgeController,
@@ -94,7 +95,7 @@ export class ChatsBridgeController extends Context.Service<
               Effect.gen(function* archive() {
                 yield* mine(req, input.thread);
                 yield* t3().archive(input.thread).pipe(failing());
-                yield* b.features.chats.archived(input.thread, toMs(ctx.now()));
+                yield* b.features.chats.archived(input.thread, ctx.now());
                 return { ok: true as const };
               }),
             ),
@@ -130,22 +131,22 @@ export class ChatsBridgeController extends Context.Service<
             ),
           );
           serve(scope, bridge.models, () => run(b.features.models.view));
-          serve(scope, bridge.login, () => Promise.resolve({ changedAt: b.changedAt() }));
+          serve(scope, bridge.login, () => Promise.resolve({ changedAt: wireSeconds(b.changedAt()) }));
           serve(scope, bridge.restarts, (input, req) =>
             run(
               Effect.gen(function* restarts() {
                 yield* mine(req, input.thread);
-                return { cancelled: yield* b.features.waits.cancelledIn(input.thread, toMs(ctx.now())) };
+                return { cancelled: yield* b.features.waits.cancelledIn(input.thread, ctx.now()) };
               }),
             ),
           );
           // its own taken ones too: a companion that lost its job for one queues it again (one taken before takers were
-          // kept is anyone's); and its own withdrawn in the last WITHDRAWN_SHOWN_S, whose review chats it stops
+          // kept is anyone's); and its own withdrawn in the last WITHDRAWN_SHOWN_MS, whose review chats it stops
           serve(scope, bridge.handovers, (_input, req) =>
             run(
               Effect.gen(function* handovers() {
                 yield* b.features.runReviews.withdrawStranded(ctx.now());
-                const listed = yield* b.features.reviews.listedFor(caller(req), WITHDRAWN_SHOWN_S, ctx.now());
+                const listed = yield* b.features.reviews.listedFor(caller(req), WITHDRAWN_SHOWN_MS, ctx.now());
                 const items = listed.map((h) => ({
                   id: h.id,
                   kind: h.kind,

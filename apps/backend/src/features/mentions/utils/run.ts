@@ -10,12 +10,12 @@
 import { join } from 'node:path';
 import { emailKey } from '@agentlab/core/person-rules';
 import { asScalarString as str, isRecord } from '@agentlab/platform/utils/json';
-import { toMs } from '@agentlab/platform/utils/time';
+import { HOUR_MS } from '@agentlab/platform/utils/time';
 import { freshMention, mentionState, restoreMention, type MentionSnapshot } from '@/features/mentions/machine.ts';
 import type { MentionRow } from '@/features/mentions/schema.ts';
 import type { Companion, Mention } from './types.ts';
 
-export const GIVE_UP_S = 3600; // a chat that has not answered by then has failed
+export const GIVE_UP_MS = HOUR_MS; // a chat that has not answered by then has failed
 export const MAX_CHATS = 2; // companions' chats at work at once; another mention waits for a slot
 
 // The file a run's chat hands its reply over in.
@@ -108,7 +108,7 @@ export function rootOf(m: Pick<Mention, 'root' | 'comment'>): string {
 // The row of a run noted as soon as the service's dispatch arrives.
 export function dispatchedRow(
   m: Pick<Mention, 'mentionId' | 'issue' | 'root' | 'comment' | 'companion'>,
-  nowS: number,
+  nowMs: number,
 ): MentionRow {
   const first = freshMention();
   return {
@@ -119,13 +119,13 @@ export function dispatchedRow(
     thread: '',
     state: mentionState(first),
     context: first.context,
-    atMs: toMs(nowS),
+    atMs: nowMs,
   };
 }
 
 // The run's machine as its row keeps it; a row from before machines comes back in its state, its chat from the row.
 export function snapshotOf(row: MentionRow): MentionSnapshot {
-  return restoreMention(row.state, row.context ?? { thread: row.thread, started: row.atMs / 1000, reply: '', why: '' });
+  return restoreMention(row.state, row.context ?? { thread: row.thread, startedMs: row.atMs, reply: '', why: '' });
 }
 
 // The reply a chat handed over in its file ('' : none).

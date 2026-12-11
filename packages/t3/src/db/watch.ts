@@ -5,7 +5,7 @@ import { and, asc, desc, eq, gt, gte, inArray, like, notInArray, sql } from 'dri
 import { Effect } from 'effect';
 import {
   dbError,
-  epoch,
+  epochMs,
   field,
   isOpen,
   isWorker,
@@ -91,7 +91,7 @@ export function watch(db: T3, ask: WatchAsk, checks: string): Effect.Effect<Watc
     const limited = (r: (typeof runs)[number]): boolean => {
       if (r.worker || r.status !== 'failed') return false;
       const error = errors.get(r.rid);
-      return fromRun(error ? JSON.stringify(error) : '', [texts.get(r.rid) ?? ''], epoch(r.done))[0];
+      return fromRun(error ? JSON.stringify(error) : '', [texts.get(r.rid) ?? ''], epochMs(r.done))[0];
     };
     return {
       start: null,

@@ -3,6 +3,7 @@ import { fresh, IDLE_RECORD } from '#tests/backend/support/companion/harness.ts'
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { LIMITED, readKey, type Snapshot } from '@agentlab/core/bridge';
 import * as time from '@agentlab/platform/io/time';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { aSnapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
 
@@ -94,9 +95,9 @@ test('a usage-limit wait is closed when the agent says its chat settled or its r
 test('a chat that settles within the wait is settled, one the agent still sees running is not', async () => {
   let settled = true;
   agent({ '/api/t3/settled': () => ({ settled }) });
-  expect(await t3.settles('T1', 5)).toBe(true);
+  expect(await t3.settles('T1', 5 * SECOND_MS)).toBe(true);
   settled = false;
-  expect(await t3.settles('T1', 5)).toBe(false);
+  expect(await t3.settles('T1', 5 * SECOND_MS)).toBe(false);
   expect(calls.at(-1)?.body).toEqual({ thread: 'T1', waitS: 5 });
 });
 
@@ -108,7 +109,7 @@ test('a start the agent refuses for its usage limit says when the limit resets',
   expect(await t3.startThread('/workspace/app', 'A chat', 'Hi', 'req-1')).toEqual([
     null,
     'T3: usage limit reached',
-    1794783240,
+    1794783240 * SECOND_MS, // the wire says seconds
   ]);
   agent({ '/api/t3/start': () => Response.json({ error: 'no model' }, { status: 502 }) });
   expect(await t3.startThread('/workspace/app', 'A chat', 'Hi', 'req-2')).toEqual([null, 'no model']);
@@ -126,7 +127,7 @@ test("the agent's default model tells whether the review tiers are Claude's", as
 
 test('the pass waits on the agent for a change in the chats it follows, and says what the agent answered', async () => {
   agent({ '/api/t3/wait': { changed: true } });
-  expect(await t3.waitChange([['T1', 'since']], 3)).toBe(true);
+  expect(await t3.waitChange([['T1', 'since']], 3 * SECOND_MS)).toBe(true);
   expect(calls).toEqual([{ path: '/api/t3/wait', key: 'key', body: { chats: [['T1', 'since']], waitS: 3 } }]);
 });
 

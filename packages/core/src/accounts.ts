@@ -8,6 +8,7 @@ import { KeepaliveSave, KeepaliveView } from './keepalive.ts';
 import { ModelSettings, ModelsView } from './models.ts';
 import { z } from 'zod';
 import { call, Done } from './rpc.ts';
+import { fromWireSeconds, fromWireSecondsOrNull } from './wire-time.ts';
 
 export const PORT = 8790;
 export const KEY_HEADER = 'x-accounts-key';
@@ -184,6 +185,37 @@ export const Nudge = z.object({
   by: z.enum(['schedule', 'hub']),
 });
 export type Nudge = z.infer<typeof Nudge>;
+
+// This wire says epoch seconds (a pool window's reset, the code index's update, the t3 update's `since`, a held tool's
+// `at`, a nudge's times); the hub turns them into epoch ms where it reads them (wire-time.ts).
+export const pageFromWire = (p: Page): Page => ({
+  ...p,
+  pool: {
+    ...p.pool,
+    accounts: p.pool.accounts.map((a) => ({
+      ...a,
+      windows: a.windows.map((w) => ({ ...w, resetsAt: fromWireSecondsOrNull(w.resetsAt) })),
+    })),
+  },
+  codeIndex: {
+    ...p.codeIndex,
+    ...(p.codeIndex.updated === undefined ? {} : { updated: fromWireSeconds(p.codeIndex.updated) }),
+  },
+});
+
+export const summaryFromWire = (s: Summary): Summary => ({
+  ...s,
+  t3Update: s.t3Update && { ...s.t3Update, since: fromWireSeconds(s.t3Update.since) },
+  toolsHeld: s.toolsHeld.map((t) => ({ ...t, at: fromWireSeconds(t.at) })),
+});
+
+export const nudgeFromWire = (n: Nudge): Nudge => ({
+  ...n,
+  stopped: fromWireSeconds(n.stopped),
+  resets_at: fromWireSecondsOrNull(n.resets_at),
+  due: fromWireSeconds(n.due),
+  at: fromWireSeconds(n.at),
+});
 
 // A companion as the owner keeps it on this agent: its role and prompt stay here, its handle and tools are what the
 // Docket service knows of it. container: its chat-app bot on the cluster ('' : only T3 chats, asked by @mention).

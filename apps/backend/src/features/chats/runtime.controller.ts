@@ -4,6 +4,7 @@
 import { bridge } from '@agentlab/core/bridge';
 import { runtime } from '@agentlab/core/runtime';
 import { serve } from '@agentlab/platform/rpc/fastify';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { Context, Effect, Layer } from 'effect';
 import type { FastifyInstance } from 'fastify';
 import { Runner } from '@/core/runner.ts';
@@ -43,11 +44,11 @@ export class ChatsRuntimeController extends Context.Service<
       companion: (app) => {
         serve(app, bridge.read, (input) => mapped(r.chats(input.chats)));
         serve(app, bridge.wait, (input) =>
-          mapped(Effect.map(r.changed(input.chats, input.waitS), (changed) => ({ changed }))),
+          mapped(Effect.map(r.changed(input.chats, input.waitS * SECOND_MS), (changed) => ({ changed }))),
         );
         serve(app, bridge.record, (input) => mapped(r.record(input.thread)));
         serve(app, bridge.settled, (input) =>
-          run(Effect.map(r.settled(input.thread, input.waitS), (settled) => ({ settled }))),
+          run(Effect.map(r.settled(input.thread, input.waitS * SECOND_MS), (settled) => ({ settled }))),
         );
         serve(app, bridge.routing, () => mapped(r.routing));
         serve(app, bridge.model, () => run(Effect.map(r.model, (model) => ({ model }))));

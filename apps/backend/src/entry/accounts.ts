@@ -15,7 +15,6 @@ import { logger } from '@agentlab/platform/log';
 import { connection, queueOf, recoverStalled, stopWorkers, workerOf } from '@agentlab/platform/queue';
 import { serveJobs } from '@agentlab/platform/queue/fastify';
 import { useContracts } from '@agentlab/platform/rpc/fastify';
-import { toMs } from '@agentlab/platform/utils/time';
 import type { ConnectionOptions, Queue, Worker } from 'bullmq';
 import { Cause, Effect, Layer } from 'effect';
 import Fastify, { type FastifyRequest } from 'fastify';
@@ -366,7 +365,7 @@ export const accountsApp = (queues: Queues) =>
       watches.owner(scope);
       for (const controller of owners) controller.routes(scope);
       runtime.owner(scope);
-      waitsController.routes(scope, () => toMs(ctx.now()));
+      waitsController.routes(scope, () => ctx.now());
       done();
     });
     // the agent's jobs: the hub's Jobs page, and the owner's job commands in their companions' chats

@@ -371,7 +371,7 @@ describe('chores', () => {
 
   test('heavy jobs never start while the disk budget is at its block level: they fail at once with why', async () => {
     const fake = fakeHost();
-    const at = Date.now() / 1000;
+    const at = Date.now();
     const part = { key: 'pool', label: 'Agents', bytes: 90e9, cap: 72e9, inPool: true };
     fake.host.store.dump('usage.json', {
       budget: { at, budget: 100e9, used: 96e9, pct: 96, pool: 'block', level: 'block', parts: [part] },

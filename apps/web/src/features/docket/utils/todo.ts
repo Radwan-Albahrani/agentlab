@@ -14,7 +14,6 @@ import {
   queuedSince,
   runHeld,
   runNote,
-  sec,
   stageLabel,
   STILL_RUNNING,
   stuckQueued,
@@ -24,6 +23,7 @@ import {
   type Me,
 } from './docket';
 import { ago, dayMonth, weekday } from '@/shared/utils/format';
+import { DAY_MS } from '@/shared/utils/time-units';
 
 // The person's To do: their issues and their agents' as a few status sections (Needs you first), each row a ring that
 // says where it stands and one line about it, and the hand-off to their agent.
@@ -76,7 +76,7 @@ export function dueHint(due: string, today: string): string {
   return `By ${due <= addDays(today, 6) ? weekday(due) : dayMonth(due)}`;
 }
 
-/** Where a card stands, as its ring and line. `job` is a call about it that ran out of tries; `now` in seconds. */
+/** Where a card stands, as its ring and line. `job` is a call about it that ran out of tries. */
 export function todoLine(
   card: DocketCard,
   status: Pick<DocketStatus, 'type' | 'role' | 'name'> | undefined,
@@ -87,7 +87,7 @@ export function todoLine(
   if (status && isClosedType(status.type)) {
     const canceled = status.type === 'canceled';
     const lead = canceled ? 'Canceled' : card.stage === 'merged' ? 'Merged' : 'Done';
-    return { ring: canceled ? 'canceled' : 'done', lead, rest: join(pr, ago(sec(card.entered), now)), tone: '' };
+    return { ring: canceled ? 'canceled' : 'done', lead, rest: join(pr, ago(card.entered, now)), tone: '' };
   }
   if (card.waitsOn === 'you') {
     const ask = card.ask
@@ -124,7 +124,7 @@ export function todoLine(
       ? { ring: 'started', lead: '', rest: waits, tone: '' }
       : { ring: 'working', lead: '', rest: `Starting · ${agent}`, tone: '' };
   }
-  const today = ymd(new Date(now * 1000));
+  const today = ymd(new Date(now));
   const started = status?.type === 'started';
   return {
     ring: started ? 'started' : 'open',
@@ -185,8 +185,7 @@ const ORDER: Record<TodoSectionKey, (a: DocketCard, b: DocketCard) => number> = 
 };
 
 /** The sections in their order, empty ones left out, each sorted: Needs you newest ask first, In progress latest
- * change first, To do and Backlog by due date then priority, Done (the last RECENT_DAYS only) latest first. `now` in
- * seconds. */
+ * change first, To do and Backlog by due date then priority, Done (the last RECENT_DAYS only) latest first. */
 export function todoSections(
   cards: DocketCard[],
   statuses: DocketStatus[],
@@ -195,7 +194,7 @@ export function todoSections(
   now: number,
 ): TodoSection[] {
   const statusOf = new Map(statuses.map((s) => [s.id, s]));
-  const since = (now - RECENT_DAYS * 86_400) * 1000;
+  const since = now - RECENT_DAYS * DAY_MS;
   const keys = Object.keys(TODO_TITLE) as TodoSectionKey[];
   const by = new Map<TodoSectionKey, DocketCard[]>(keys.map((k) => [k, []]));
   for (const c of cards) {

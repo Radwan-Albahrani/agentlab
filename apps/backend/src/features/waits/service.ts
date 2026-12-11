@@ -25,7 +25,7 @@ import {
 } from '@agentlab/platform/queue';
 import { T3 } from '@agentlab/t3';
 import { isRecord } from '@agentlab/platform/utils/json';
-import { toMs } from '@agentlab/platform/utils/time';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { AgentQueue } from '@/core/queue.ts';
 import { WaitsRepository } from './repository.ts';
 import { jobId } from './utils/ids.ts';
@@ -60,7 +60,8 @@ interface Kept {
   by?: ResumeData['by'];
 }
 
-// A Python-era or pre-waits resume job's data: the wait's times were in it (epoch seconds).
+// A Python-era or pre-waits resume job's data: the wait's times were in it (epoch seconds; read once, into ms).
+const secondsToMs = (seconds: number): number => Math.round(seconds * SECOND_MS);
 const OldResume = z.object({
   run: z.string(),
   thread: z.string(),
@@ -128,8 +129,8 @@ export class WaitsService extends Context.Service<
         yield* repo.add({
           t3RunId: s.run,
           threadId: s.thread,
-          stoppedMs: toMs(s.stopped),
-          resetsMs: s.resets_at === null ? null : toMs(s.resets_at),
+          stoppedMs: s.stopped,
+          resetsMs: s.resets_at,
           dueMs,
           updatedMs: nowMs,
         });
@@ -307,11 +308,11 @@ export class WaitsService extends Context.Service<
             nextTryAt: null,
             failedReason: null,
             progress: null,
-            createdAt: at * 1000,
-            finishedAt: at * 1000,
+            createdAt: secondsToMs(at),
+            finishedAt: secondsToMs(at),
           };
           // the whole data as it was kept: adoptJobs reads the wait's times in it
-          await recordCancelled(queue, jobId(run), { by: 'the owner', at: at * 1000, view, data: raw['data'] });
+          await recordCancelled(queue, jobId(run), { by: 'the owner', at: secondsToMs(at), view, data: raw['data'] });
           moved += 1;
         }
         await client.del(CANCELLED);
@@ -332,9 +333,9 @@ export class WaitsService extends Context.Service<
             yield* repo.add({
               t3RunId: d.run,
               threadId: d.thread,
-              stoppedMs: toMs(d.stopped),
-              resetsMs: d.resetsAt === null ? null : toMs(d.resetsAt),
-              dueMs: toMs(d.due),
+              stoppedMs: secondsToMs(d.stopped),
+              resetsMs: d.resetsAt === null ? null : secondsToMs(d.resetsAt),
+              dueMs: secondsToMs(d.due),
               updatedMs: nowMs,
             });
             adopted += 1;

@@ -1,7 +1,8 @@
 // What a Docket run works with from the agent's Accounts app (the runs feature's PipelineDeps): its context and runs.db,
 // chats, link, queue, pause, workspace and model calls. The accounts entry provides the real one; tests give theirs.
-import { STALL_S } from '@agentlab/core/docket-model';
+import { STALL_MS } from '@agentlab/core/docket-model';
 import { askRung } from '@agentlab/platform/review/triage';
+import { HOUR_MS } from '@agentlab/platform/utils/time';
 import { Context, Effect, Layer } from 'effect';
 import { AgentCtx } from '@/core/agent-ctx.ts';
 import { Database } from '@/core/database.ts';
@@ -17,7 +18,7 @@ import {
   docketEffects,
   docketTick,
   liveLayer,
-  PICKUP_S,
+  PICKUP_MS,
   RunsRepository,
   RunsService,
   schedule,
@@ -72,9 +73,9 @@ export class AgentLinkRunsHostService extends Context.Service<AgentLinkRunsHostS
         rung: (prompt, rung) => askRung((p, tier, effort) => run(triage.triage(p, tier, effort)), prompt, rung),
         modelSettings: () => ctx.t3.modelSettings(),
         pollMs: 5000,
-        pickupS: PICKUP_S,
-        companionWaitS: 3 * 3600,
-        stallS: STALL_S,
+        pickupMs: PICKUP_MS,
+        companionWaitMs: 3 * HOUR_MS,
+        stallMs: STALL_MS,
       };
     }),
   },
