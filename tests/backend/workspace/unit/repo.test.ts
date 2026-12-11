@@ -47,7 +47,7 @@ async function picked(w: World, d = dispatch()): Promise<{ project: string; pick
   await w.do('start', startRun(d));
   await w.look();
   if (w.stage(d.runId) === 'failed') return w.facts(d.runId)?.ended ?? '';
-  w.hand(w.facts(d.runId)?.thread ?? '', 'card.json', PLAN, d.runId);
+  w.hand(w.chats(d.runId).work, 'card.json', PLAN, d.runId);
   await w.look();
   const f = w.facts(d.runId);
   return { project: f?.project ?? '', picked: f?.picked ?? '' };

@@ -21,13 +21,15 @@ import { CHAT_STAGES, type Hold, type Stage } from '@agentlab/core/docket-model'
 import { toMs } from '@agentlab/platform/utils/time';
 import { resumeToOf, stopOf } from './over.ts';
 import { ReviewsService } from '@/features/reviews/index.ts';
-import { RunsRepository, type NewEffect, type RunRecord } from '@/features/runs/repository.ts';
+import { RunsRepository, type NewEffect, type StoredRun } from '@/features/runs/repository.ts';
+import type { Binding } from './run-chats.ts';
 import { laneOf, type Lane, type Owed, type ReportInput } from './owed.ts';
 import {
   chatOf,
   factsFrom,
   HALT_RETRY_S,
   messageOf,
+  type Change,
   type Dispatch,
   type Facts,
   type Loaded,
@@ -42,18 +44,18 @@ import { Deps, Jobs, locked, nowS, type Services } from '@/features/runs/utils/s
 const OWNER_NOTES = new Set(['the owner stopped the chat', 'the owner stopped the companion review']);
 
 // The run a row of runs.db keeps.
-export function loadedOf(row: RunRecord): Loaded {
+export function loadedOf(row: StoredRun): Loaded {
   const facts = factsFrom(row.facts as Partial<Facts>);
   const saved = row.saved as SavedRun;
   // a run held before holds were kept says why in its note
   if (saved.stuck && !saved.context.hold && OWNER_NOTES.has(facts.note)) saved.context.hold = 'owner';
-  if (saved.stuck && !facts.heldAt) facts.heldAt = row.updatedMs / 1000; // held before heldAt was kept: no later than its save
+  if (saved.stuck && !facts.heldMs) facts.heldMs = row.updatedMs; // held before it was kept when: no later than its save
 
-  return { dispatch: row.dispatch as Dispatch, snapshot: restore(saved), facts };
+  return { dispatch: row.dispatch as Dispatch, snapshot: restore(saved), facts, chats: row.chats };
 }
 
 // The run's issue, for people reading its jobs ('' for a run that is not there).
-export function cardOf(row: RunRecord | undefined): { card: string; cardUrl: string } {
+export function cardOf(row: StoredRun | undefined): { card: string; cardUrl: string } {
   const issue = row && loadedOf(row).dispatch.issue;
   return { card: issue?.identifier ?? '', cardUrl: issue?.url ?? '' };
 }
@@ -74,20 +76,25 @@ export function loaded(runId: string): Effect.Effect<Loaded, RunMissing, RunsRep
 export function store(runId: string, run: Loaded): Effect.Effect<void, never, RunsRepository> {
   return Effect.gen(function* store() {
     const now = yield* nowS;
-    yield* (yield* RunsRepository).save(runId, columnsOf(run, now));
+    yield* (yield* RunsRepository).save(runId, columnsOf(run, now), bindingOf(run, now));
   });
 }
 
-// The run's columns as it is now: its snapshot and facts, from which its stage and thread are read.
+// The run's columns as it is now: its snapshot and facts, from which its stage is read.
 export function columnsOf(run: Loaded, now: number) {
   return { saved: save(run.snapshot), facts: run.facts, updatedMs: toMs(now) };
 }
 
-// The facts alone, saved (nothing else runs in between: no await inside).
-export function patch(runId: string, change: (f: Facts) => void): Effect.Effect<Loaded, RunMissing, RunsRepository> {
+// The run's chats as it is now, bound to it as of `now`.
+export function bindingOf(run: Loaded, now: number): Binding {
+  return { chats: run.chats, atMs: toMs(now) };
+}
+
+// The facts and chats alone, saved (nothing else runs in between: no await inside).
+export function patch(runId: string, change: Change): Effect.Effect<Loaded, RunMissing, RunsRepository> {
   return Effect.gen(function* patch() {
     const run = yield* loaded(runId);
-    change(run.facts);
+    change(run.facts, run.chats);
     yield* store(runId, run);
     return run;
   });
@@ -109,7 +116,7 @@ export function apply(
   runId: string,
   event: PipelineEvent,
   report: Report = {},
-  change?: (f: Facts) => void,
+  change?: Change,
   from?: Stage,
 ): Effect.Effect<Applied | undefined, never, Services> {
   return locked(runId, applyUnlocked(runId, event, report, change, from));
@@ -120,7 +127,7 @@ export function applyUnlocked(
   runId: string,
   event: PipelineEvent,
   report: Report = {},
-  change?: (f: Facts) => void,
+  change?: Change,
   from?: Stage,
 ): Effect.Effect<Applied | undefined, never, Services> {
   return Effect.gen(function* applyUnlocked() {
@@ -145,10 +152,10 @@ export function applyUnlocked(
     const wasStuck = stuckOf(run.snapshot);
     const [next, owed] = step(run.snapshot, event);
     run.snapshot = next;
-    change?.(run.facts);
+    change?.(run.facts, run.chats);
     const watching = watched(next);
-    if (watching !== '' && watching !== before) run.facts.active = now;
-    if (stuckOf(next) && !wasStuck) run.facts.heldAt = now;
+    if (watching !== '' && watching !== before) run.facts.activeMs = toMs(now);
+    if (stuckOf(next) && !wasStuck) run.facts.heldMs = toMs(now);
     const stage = stageOf(next);
     const asked = OWNERS.has(event.type);
     const rows: NewEffect[] = [];
@@ -169,7 +176,7 @@ export function applyUnlocked(
 
 // What an ending run can be resumed to; when T3 can't be read now, left out (the run's later report says it).
 function resumableReport(runId: string, run: Loaded): Effect.Effect<Pick<Report, 'resumable'>, never, Services> {
-  return resumableOf(runId, run.dispatch, run.facts).pipe(
+  return resumableOf(runId, run.dispatch, run).pipe(
     Effect.map((resumable) => ({ resumable })),
     Effect.catchTag('T3Unreachable', (e: T3Unreachable) =>
       set({ decision: { why: `resumable left out: ${e.why}` } }).pipe(Effect.as({})),
@@ -178,19 +185,15 @@ function resumableReport(runId: string, run: Loaded): Effect.Effect<Pick<Report,
 }
 
 // A report with no move (a try that failed, a wait): saved and sent like any other.
-export function note(runId: string, report: Report, change?: (f: Facts) => void): Effect.Effect<void, never, Services> {
+export function note(runId: string, report: Report, change?: Change): Effect.Effect<void, never, Services> {
   return locked(runId, noteUnlocked(runId, report, change));
 }
 
-export function noteUnlocked(
-  runId: string,
-  report: Report,
-  change?: (f: Facts) => void,
-): Effect.Effect<void, never, Services> {
+export function noteUnlocked(runId: string, report: Report, change?: Change): Effect.Effect<void, never, Services> {
   return Effect.gen(function* noteUnlocked() {
     const run = yield* load(runId);
     if (!run) return;
-    change?.(run.facts);
+    change?.(run.facts, run.chats);
     const lanes = yield* commit(yield* nowS, runId, run, [], report);
     yield* kickAll(runId, lanes);
   });
@@ -214,7 +217,7 @@ function commit(
       atMs: toMs(now),
     };
     const repo = yield* RunsRepository;
-    yield* repo.commit(runId, columnsOf(run, now), [...rows, reported]);
+    yield* repo.commit(runId, columnsOf(run, now), bindingOf(run, now), [...rows, reported]);
     return new Set([...rows, reported].map((r) => r.lane));
   });
 }
@@ -303,7 +306,7 @@ function owedRows(
     }
     const text = messageOf(d, runId, run, e);
     if (text === undefined) return [row(e)];
-    const thread = chatOf(run.snapshot, run.facts);
+    const thread = chatOf(run);
     if (!thread) return [];
     const turn = turnStep(restoreTurn(run.facts.turns[thread]), { type: asked ? 'nudge' : 'owe', key });
     if (!turn) return []; // its owner stopped the chat: the run sends nothing there by itself

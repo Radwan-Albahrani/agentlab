@@ -60,7 +60,9 @@ export {
   type NewRun,
   type RunRecord,
   type RunSummary,
+  type StoredRun,
 } from './repository.ts';
+export { noChats, type Binding, type RunChats } from './utils/run-chats.ts';
 export { RunsService } from './service.ts';
 export { cardOf } from './utils/moves.ts';
 export { again, schedule } from './utils/schedule.ts';

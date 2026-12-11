@@ -4,8 +4,9 @@ import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { EFFECT_LANES, EFFECT_STATES, type Owed } from './utils/owed.ts';
 
 // A Docket pipeline run in this agent: the service's dispatch and the machine's persisted snapshot. What is read from
-// them (its stage, issue, board and chat) is a generated column of the JSON that holds it, so each fact is stored once;
-// why a run is over and where it resumes to come from its stage and facts (utils/over.ts), never from a column.
+// them (its stage, issue, board and project) is a generated column of the JSON that holds it, so each fact is stored
+// once; its chats are in `chats` (run_id), not in the facts. Why a run is over and where it resumes to come from its
+// stage and facts (utils/over.ts), never from a column.
 export const runs = sqliteTable(
   'runs',
   {
@@ -21,7 +22,6 @@ export const runs = sqliteTable(
     identifier: text('identifier').generatedAlwaysAs(sql`json_extract(dispatch, '$.issue.identifier')`, {
       mode: 'virtual',
     }),
-    thread: text('thread').generatedAlwaysAs(sql`json_extract(facts, '$.thread')`, { mode: 'virtual' }),
     project: text('project').generatedAlwaysAs(sql`json_extract(facts, '$.project')`, { mode: 'virtual' }),
     // the issue as one key: Docket's id, or (from a Docket before ids) its board and identifier
     issueKey: text('issue_key').generatedAlwaysAs(
@@ -39,7 +39,6 @@ export const runs = sqliteTable(
     index('runs_open').on(t.stage).where(sql.raw(`stage not in ('merged', 'stopped', 'failed')`)),
     index('runs_issue').on(t.issueId),
     index('runs_issue_ref').on(t.board, t.identifier),
-    index('runs_thread').on(t.thread),
   ],
 );
 

@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from 'bun:test';
+import { eq } from 'drizzle-orm';
 import { Effect, Layer } from 'effect';
-import { runs } from '#tests/support/accounts/tables.ts';
-import { RunsRepository } from '#backend/src/features/runs/index.ts';
+import { chats, runs } from '#tests/support/accounts/tables.ts';
+import { noChats, RunsRepository, type Binding, type RunChats } from '#backend/src/features/runs/index.ts';
 import { Database, MIGRATIONS, openDatabase, type Db } from '#backend/src/core/database.ts';
 
 let open: { db: Db; close: () => void } | undefined;
@@ -21,14 +22,16 @@ const issue = (id: string | null, identifier: string, board = 'b1') => ({
   issue: { id, identifier, board: { id: board } },
 });
 
-test('a run is read by the issue, board and chat of its own JSON, and its stage is its snapshot', () => {
+const binding = (c: Partial<RunChats>, atMs = 100): Binding => ({ chats: { ...noChats(), ...c }, atMs });
+
+test('a run is read by the issue, board and project of its own JSON, and its stage is its snapshot', () => {
   const { db, run } = repo();
   const put = (runId: string, stage: string, dispatch: object, facts: object, updatedMs: number) =>
     db.insert(runs).values({ runId, dispatch, saved: { stage }, facts, updatedMs }).run();
-  put('a', 'merged', issue('i1', 'ENG-1'), { thread: 't-a', project: 'app' }, 1);
-  put('b', 'working', issue('i1', 'ENG-2'), { thread: 't-b', project: 'web' }, 2);
-  put('c', 'working', issue('i2', 'ENG-3'), { thread: 't-c' }, 3);
-  put('old', 'stopped', issue(null, 'ENG-9'), { thread: 't-old' }, 4);
+  put('a', 'merged', issue('i1', 'ENG-1'), { project: 'app' }, 1);
+  put('b', 'working', issue('i1', 'ENG-2'), { project: 'web' }, 2);
+  put('c', 'working', issue('i2', 'ENG-3'), {}, 3);
+  put('old', 'stopped', issue(null, 'ENG-9'), {}, 4);
 
   expect(run((r) => r.stageOf('b'))).toBe('working');
   expect(run((r) => r.stageOf('nobody'))).toBeUndefined();
@@ -38,11 +41,73 @@ test('a run is read by the issue, board and chat of its own JSON, and its stage 
   // a Docket before ids is matched by board and identifier
   const byName = run((r) => r.ofIssue('x', { id: undefined, board: 'b1', identifier: 'ENG-9' }, []));
   expect(byName.map((x) => x.runId)).toEqual(['old']);
-  expect(run((r) => r.threadReused('x', 't-b'))).toBe(true);
-  expect(run((r) => r.threadReused('b', 't-b'))).toBe(false); // its own chat
-  expect(run((r) => r.threadReused('x', 't-a'))).toBe(false); // a merged run is over
   expect(run((r) => r.going()).toSorted()).toEqual(['b', 'c']);
   expect(run((r) => r.projectsOnBoard('c', 'b1'))).toEqual(['web', 'app']);
   const newest = run((r) => r.newestPerIssue());
   expect(newest.map((x) => x.runId)).toEqual(['old', 'c', 'b']);
+});
+
+test("a run's chats are bound in chats: each purpose once, a dropped one let go, read with the run", () => {
+  const { db, run } = repo();
+  db.insert(runs)
+    .values({ runId: 'a', dispatch: issue('i1', 'ENG-1'), saved: { stage: 'working' }, facts: {}, updatedMs: 1 })
+    .run();
+  const save = (c: Partial<RunChats>, atMs?: number) => {
+    run((r) => r.save('a', { updatedMs: 2 }, binding(c, atMs)));
+  };
+
+  save({ work: 't1' }, 10);
+  expect(run((r) => r.row('a'))?.chats).toEqual({ work: 't1', plan: '', review: '' });
+  expect(db.select().from(chats).where(eq(chats.threadId, 't1')).get()).toMatchObject({
+    purpose: 'work',
+    runId: 'a',
+    createdMs: 10,
+  });
+
+  save({ work: 't1', review: 't2' }, 20);
+  save({ work: 't3', plan: 't1' }, 30); // a new attempt: its plan is still in the first chat
+  expect(run((r) => r.row('a'))?.chats).toEqual({ work: 't3', plan: 't1', review: '' });
+  const rows = db.select().from(chats).orderBy(chats.threadId).all();
+  expect(rows.map((c) => [c.threadId, c.purpose, c.runId, c.createdMs])).toEqual([
+    ['t1', 'plan', 'a', 10], // kept as made, its purpose follows its use
+    ['t2', 'review', null, 20], // let go of, not deleted
+    ['t3', 'work', 'a', 30],
+  ]);
+  expect(run((r) => r.ofIssue('a', { id: 'i1', board: 'b1', identifier: 'ENG-1' }, []))[0]?.chats.work).toBe('t3');
+  expect(run((r) => r.newestPerIssue())[0]?.chats.plan).toBe('t1');
+});
+
+test('a run that goes back to the chat of an over run takes it; a stale save of the over run does not take it back', () => {
+  const { db, run } = repo();
+  const put = (runId: string, stage: string) =>
+    db
+      .insert(runs)
+      .values({ runId, dispatch: issue('i1', 'ENG-1'), saved: { stage }, facts: {}, updatedMs: 1 })
+      .run();
+  put('first', 'working');
+  run((r) => r.save('first', { updatedMs: 2 }, binding({ work: 't1' })));
+  db.update(runs)
+    .set({ saved: { stage: 'stopped' } })
+    .where(eq(runs.runId, 'first'))
+    .run();
+  put('second', 'queued');
+
+  run((r) => r.save('second', { updatedMs: 2 }, binding({ work: 't1' })));
+  expect(run((r) => r.row('second'))?.chats.work).toBe('t1');
+  expect(run((r) => r.row('first'))?.chats.work).toBe('');
+
+  // first was read before, and is saved now: the chat stays with the run that is going
+  run((r) => r.save('first', { updatedMs: 2 }, binding({ work: 't1' })));
+  expect(run((r) => r.row('second'))?.chats.work).toBe('t1');
+  expect(run((r) => r.row('first'))?.chats.work).toBe('');
+});
+
+test('a chat is kept when its run is gone', () => {
+  const { db, run } = repo();
+  db.insert(runs)
+    .values({ runId: 'a', dispatch: issue('i1', 'ENG-1'), saved: { stage: 'working' }, facts: {}, updatedMs: 1 })
+    .run();
+  run((r) => r.save('a', { updatedMs: 2 }, binding({ work: 't1' })));
+  db.delete(runs).where(eq(runs.runId, 'a')).run();
+  expect(db.select().from(chats).where(eq(chats.threadId, 't1')).get()).toMatchObject({ runId: null });
 });

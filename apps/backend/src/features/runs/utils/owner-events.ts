@@ -5,12 +5,12 @@ import { toMs } from '@agentlab/platform/utils/time';
 import { begin, restore, save, stageOf, step, stuckOf, type PipelineEvent } from '@/features/runs/machine.ts';
 import { CHAT_STAGES, type Stage } from '@agentlab/core/docket-model';
 import { RunsRepository } from '@/features/runs/repository.ts';
-import { approvedIn, freshFacts, type Decision, type Dispatch } from './pipeline.ts';
+import { approvedIn, freshFacts, planChatOf, type Decision, type Dispatch } from './pipeline.ts';
 import { NotWaiting, type T3Unreachable } from '@/features/runs/errors.ts';
 import { set } from './log.ts';
 import { locked, nowS, T3, type Services } from '@/features/runs/utils/services.ts';
 import { resumableOf } from './resume.ts';
-import { applyUnlocked, columnsOf, load, note, noteUnlocked } from './moves.ts';
+import { applyUnlocked, bindingOf, columnsOf, load, note, noteUnlocked } from './moves.ts';
 
 // A run to start (or start again after it was stopping, stopped or failed); the same run while it goes on is a no-op,
 // but one still queued here ticks now (its owner tried again).
@@ -50,12 +50,12 @@ export function startRun(dispatch: Dispatch): Effect.Effect<void, never, Service
           pr,
           handed,
         } = old.facts;
-        const planThread = plan.length ? old.facts.planThread || old.facts.thread : ''; // its plan and chat are kept
         const kept = { note: last, reports, owed, project, picked, plan, parts, risk, reasons, touches, pr, handed };
-        old.facts = { ...freshFacts(), ...kept, planThread, approved: approvedIn(old.facts) };
+        old.facts = { ...freshFacts(), ...kept, approved: approvedIn(old.facts) };
+        old.chats = { work: '', plan: plan.length ? planChatOf(old.chats) : '', review: '' }; // its plan and chat are kept
         // the run, the issue and settings as now, and what the old attempt still owed (a chat's message, a merge: not
         // this attempt's) dropped, in one write
-        yield* repo.requeue(runId, { ...columnsOf(old, now), dispatch });
+        yield* repo.requeue(runId, { ...columnsOf(old, now), dispatch }, bindingOf(old, now));
       } else {
         yield* repo.insert({
           runId,
@@ -135,7 +135,7 @@ export function decide(decision: Decision): Effect.Effect<void, NotWaiting, Serv
           }
           return yield* move({ type: 'nudged' }, `nudged by ${decision.by}`, (f) => {
             f.note = '';
-            f.active = now;
+            f.activeMs = toMs(now);
           });
         }
       }
@@ -191,10 +191,10 @@ export function reportResumables(): Effect.Effect<void, T3Unreachable, Services>
 export function steer(runId: string, text: string): Effect.Effect<boolean, never, RunsRepository | T3> {
   return Effect.gen(function* steer() {
     const run = yield* load(runId);
-    if (!run?.facts.thread || !CHAT_STAGES.includes(stageOf(run.snapshot))) return false;
+    if (!run?.chats.work || !CHAT_STAGES.includes(stageOf(run.snapshot))) return false;
     const said = `The owner commented on ${run.dispatch.issue.identifier}: ${text.slice(0, 2000)}`;
     const t3 = yield* T3;
-    return yield* t3.message(run.facts.thread, said).pipe(
+    return yield* t3.message(run.chats.work, said).pipe(
       Effect.as(true),
       Effect.orElseSucceed(() => false),
     );
