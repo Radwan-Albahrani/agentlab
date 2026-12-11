@@ -1,5 +1,6 @@
 // runs.db's Docket runs: each run's record and the effects its moves owe (the agent owns a run's execution).
-import { toAgent } from '@agentlab/core/docket-link';
+import { IssueBrief, IssueRef, toAgent } from '@agentlab/core/docket-link';
+import { z } from 'zod';
 import { jsonColumn } from '@agentlab/platform/utils/json-column';
 import { sql } from 'drizzle-orm';
 import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
@@ -11,6 +12,9 @@ import { EFFECT_LANES, EFFECT_STATES, Owed } from './utils/owed.ts';
 // back; the issue's ids, identifier and url stay): a run reads them from Docket where it uses them (utils/issue.ts).
 export const ISSUE_CONTENT = ['title', 'body', 'labels', 'priority', 'board.key', 'board.name'] as const;
 
+// A stored dispatch: the start-run input, its issue whole (tried first, so its content is kept) or trimmed to ids.
+const StoredDispatch = toAgent.startRun.input.extend({ issue: z.union([IssueBrief, IssueRef]) });
+
 // A Docket pipeline run in this agent: the service's dispatch and the machine's persisted snapshot. What is read from
 // them (its stage, issue, board and project) is a generated column of the JSON that holds it, so each fact is stored
 // once; its chats are in `chats` (run_id), not in the facts. Why a run is over and where it resumes to come from its
@@ -19,7 +23,7 @@ export const runs = sqliteTable(
   'runs',
   {
     runId: text('run_id').primaryKey(),
-    dispatch: jsonColumn('dispatch', toAgent.startRun.input).notNull(), // toAgent.startRun's input
+    dispatch: jsonColumn('dispatch', StoredDispatch).notNull(), // toAgent.startRun's input, its issue maybe trimmed
     saved: jsonColumn('saved', SavedRun).notNull(), // the machine's stage and context
     facts: jsonColumn('facts', StoredFacts).notNull(), // its pull request, plan, notes (a row may lack a fact: factsFrom)
     stage: text('stage')
