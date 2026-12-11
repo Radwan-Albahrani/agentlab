@@ -3,7 +3,7 @@
 import { z } from 'zod';
 import { Nudge, Page } from './accounts.ts';
 import { CompanionApp, CompanionState } from './hub-companions.ts';
-import { AgentOnline, ChatAppId, Convert, Pool, Seconds, Stack } from './hub-parts.ts';
+import { AgentOnline, ChatAppId, Convert, Pool, EpochMs, Stack } from './hub-parts.ts';
 import { GroupView, WatchView } from './watch.ts';
 
 export const Account = z.object({
@@ -105,8 +105,8 @@ export const PausedChat = z.object({
   thread: z.string(),
   title: z.string(),
   run: z.string(),
-  stopped: Seconds, // when it hit the limit
-  resets_at: Seconds.nullable(), // null when nothing said
+  stopped: EpochMs, // when it hit the limit
+  resets_at: EpochMs.nullable(), // null when nothing said
   background: z.boolean(), // started through T3's API, e.g. a companion's review
   by: z.enum(['restart', 'companion', 'you', 'unknown']),
   companion: z.string(), // its companion's name ('' when none)
@@ -119,7 +119,7 @@ export type PausedChat = z.infer<typeof PausedChat>;
 export const FailedChat = z.object({
   thread: z.string(),
   title: z.string(),
-  at: Seconds, // when it failed
+  at: EpochMs, // when it failed
   reason: z.string(),
   background: z.boolean(),
   since: z.enum(['failed', 'working', 'recovered']),

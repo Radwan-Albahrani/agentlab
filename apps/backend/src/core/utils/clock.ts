@@ -1,2 +1,2 @@
-// The time as the companion's records keep it: epoch seconds.
-export const now = (): number => Date.now() / 1000;
+// The time as every record keeps it: epoch ms.
+export const now = (): number => Date.now();

@@ -1,11 +1,11 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
 
-/** The current epoch seconds, refreshed every `everyMs`. */
+/** The current epoch ms, refreshed every `everyMs`. */
 export function useNow(everyMs = 60_000): number {
-  const [now, setNow] = useState(() => Date.now() / 1000);
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const t = setInterval(() => {
-      setNow(Date.now() / 1000);
+      setNow(Date.now());
     }, everyMs);
     return () => {
       clearInterval(t);
@@ -23,10 +23,10 @@ function listen(everyMs: number, tell: () => void): () => void {
     const told = new Set<() => void>();
     const timer = setInterval(() => {
       const ticked = clocks.get(everyMs);
-      if (ticked) ticked.now = Date.now() / 1000;
+      if (ticked) ticked.now = Date.now();
       for (const t of told) t();
     }, everyMs);
-    clock = { now: Date.now() / 1000, told, timer };
+    clock = { now: Date.now(), told, timer };
     clocks.set(everyMs, clock);
   }
   const { told, timer } = clock;
@@ -40,10 +40,10 @@ function listen(everyMs: number, tell: () => void): () => void {
 }
 
 // the time that clock last told, or now before it runs
-const clockNow = (everyMs: number) => clocks.get(everyMs)?.now ?? Date.now() / 1000;
+const clockNow = (everyMs: number) => clocks.get(everyMs)?.now ?? Date.now();
 
 /**
- * The current epoch seconds on a clock shared by every caller with the same `everyMs`; the caller draws again only
+ * The current epoch ms on a clock shared by every caller with the same `everyMs`; the caller draws again only
  * when `shown(now)`, what it shows of the time ("3 min ago", today's date), changes. A thousand cards then cost one
  * timer and a few string compares a tick, not a thousand renders.
  */

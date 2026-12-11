@@ -3,7 +3,7 @@
 // A POST from the web app answers with a toast (`message`) or a refusal (`error`, HTTP 400/403/404). What the screens'
 // GETs answer is here and in hub-agents.ts, hub-companions.ts and hub-system.ts; the web app reads its types from them.
 import { z } from 'zod';
-import { ActivityFilter, AgentOnline, ChatAppId, Convert, Event, Pool, Seconds, Stack } from './hub-parts.ts';
+import { ActivityFilter, AgentOnline, ChatAppId, Convert, Event, Pool, EpochMs, Stack } from './hub-parts.ts';
 import { NeedItem } from './inbox.ts';
 import { call } from './rpc.ts';
 
@@ -120,9 +120,9 @@ export const Overview = z.object({
     })
     .optional(),
   needs: z.array(NeedItem).optional(),
-  snoozed: z.record(z.string(), Seconds).optional(), // inbox rows put off: row key -> until
+  snoozed: z.record(z.string(), EpochMs).optional(), // inbox rows put off: row key -> until
   activity: z.array(Event).optional(),
-  stacks: z.object({ at: Seconds.optional(), rows: z.array(Stack) }).optional(),
+  stacks: z.object({ at: EpochMs.optional(), rows: z.array(Stack) }).optional(),
   reviews: z.array(ReviewSummary).optional(),
   converts: z.array(Convert).optional(),
 });
@@ -141,7 +141,7 @@ export type ActivityPage = z.infer<typeof ActivityPage>;
 export const RunningChat = z.object({
   thread: z.string(),
   title: z.string(),
-  since: Seconds,
+  since: EpochMs,
   waiting: z.boolean(),
   background: z.boolean(),
   link: z.string(), // opens it in the T3 app
@@ -160,11 +160,11 @@ export const NowAgent = z.object({
   failed: z.number(), // failed in the last 6 hours, not counting usage-limit stops
   recovered: z.number(), // of the failed, those that finished a run since
   limited: z.number(), // paused by a usage limit; the resumer continues them once it resets
-  resumesAt: Seconds.nullable(), // the soonest of their resets, when one says
+  resumesAt: EpochMs.nullable(), // the soonest of their resets, when one says
 });
 export type NowAgent = z.infer<typeof NowAgent>;
 
-export const NowBoard = z.object({ agents: z.array(NowAgent), at: Seconds.optional() });
+export const NowBoard = z.object({ agents: z.array(NowAgent), at: EpochMs.optional() });
 export type NowBoard = z.infer<typeof NowBoard>;
 
 // A site search hit besides pages (GET /api/search): a case or task, a person who asked, a pull request.

@@ -14,7 +14,7 @@ import { tierOfStored, TIERS } from './models.ts';
 import { DOS, FROMS, KINDS, WORKS } from './policy.ts';
 import { z } from 'zod';
 import { WhatsappLink } from './channels.ts';
-import { ChatAppId, Event, Seconds } from './hub-parts.ts';
+import { ChatAppId, Event, EpochMs } from './hub-parts.ts';
 
 export { WhatsappLink };
 
@@ -47,7 +47,7 @@ export const CaseItem = z.object({
   // in: to the companion; final: the agent's last word of a turn; message: one it sent or wants to send
   kind: z.enum(ITEM_KINDS),
   state: ItemState,
-  at: Seconds,
+  at: EpochMs,
   // colleague | requester | owner | thread | channel | people (messages); case | thread (final)
   to: z.string().optional(),
   label: z.string().optional(), // who it is from (in) or for (out), as people read it: "Sara", "#incidents"
@@ -61,7 +61,7 @@ export const CaseItem = z.object({
   question: z.boolean().optional(),
   where: z.string().optional(),
   attachments: z.array(Attachment).optional(), // an outgoing message's files, each in its own state
-  history: z.array(z.tuple([ItemState, Seconds])),
+  history: z.array(z.tuple([ItemState, EpochMs])),
 });
 export type CaseItem = z.infer<typeof CaseItem>;
 
@@ -79,7 +79,7 @@ export const ConversationLine = z.object({
   link: z.string(),
   side: z.enum(['thread', 'private']).optional(), // missing on lines saved before there was one
   markup: z.enum(['markdown', 'slack']).optional(), // missing on lines saved before
-  at: Seconds,
+  at: EpochMs,
 });
 export type ConversationLine = z.infer<typeof ConversationLine>;
 
@@ -96,9 +96,9 @@ export const Task = z.object({
   status: TaskStatus,
   waiting: z.string(), // what it waits on; 'signin' while paused for the agent's sign-in
   outcome: z.string(),
-  startedAt: Seconds,
-  endedAt: Seconds.nullable(),
-  resumesAt: Seconds.nullable().optional(), // while paused
+  startedAt: EpochMs,
+  endedAt: EpochMs.nullable(),
+  resumesAt: EpochMs.nullable().optional(), // while paused
   slack: z.string(), // the message link in its chat app, whatever the app
   t3: z.string(),
   poll: z.string().nullable(),
@@ -120,8 +120,8 @@ export const Poll = z.object({
   id: z.string(),
   task: z.string(),
   open: z.boolean(),
-  closes: Seconds,
-  closed: Seconds.nullable(),
+  closes: EpochMs,
+  closed: EpochMs.nullable(),
   question: z.string(),
   channel: z.string(),
   link: z.string(),
@@ -164,7 +164,7 @@ export const Decision = z.object({
   id: z.string(),
   kind: z.enum(DECISION_KINDS),
   state: z.enum(DECISION_STATES),
-  at: Seconds,
+  at: EpochMs,
   title: z.string(),
   body: z.string(), // Markdown
   who: z.string(),
@@ -208,7 +208,7 @@ export const CompanionApp = z.object({
   connected: z.boolean().nullable(),
   state: ChannelState,
   detail: z.string(), // why it is down, connecting or waiting ('' when all is well)
-  since: Seconds.nullable(), // when it entered that state
+  since: EpochMs.nullable(), // when it entered that state
   link: z.string(), // the bot's own address (https://t.me/<bot>, the Slack workspace), or ''
   home: z.boolean(), // where what belongs to no conversation reaches the owner
   paused: z.boolean(),
@@ -348,7 +348,7 @@ export const PullReview = z.object({
     .nullable()
     .optional(),
   run: z.object({ n: z.number(), of: z.number(), done: z.boolean() }).optional(), // its place in the batch now
-  resumes_at: Seconds.nullable().optional(), // while paused
+  resumes_at: EpochMs.nullable().optional(), // while paused
   signin: z.boolean().optional(), // paused until the agent's sign-in works again, not for a usage limit
   detail: ReviewDetail.optional(), // only once the review is done
   plan: ReviewPlan.optional(), // none for a review of an agent that is not on Claude
@@ -382,7 +382,7 @@ export const Pulls = z.object({
     ready: z.boolean(),
     bot: z.string(),
     accounts: z.array(z.string()),
-    at: Seconds,
+    at: EpochMs,
     error: z.string(),
     people: z.array(GithubPerson).optional(),
     repos: z.array(z.string()).optional(),
@@ -434,8 +434,8 @@ export const Companion = z.object({
   state: CompanionState,
   mine: z.boolean(), // the viewer's own: false when an admin checks on someone else's (status and counts only)
   needsYou: z.number(), // its tasks and requests waiting on the owner: the menu's count for it
-  since: Seconds.nullable().optional(), // its heartbeat's start, and its last one (null before the first)
-  seen: Seconds.nullable().optional(),
+  since: EpochMs.nullable().optional(), // its heartbeat's start, and its last one (null before the first)
+  seen: EpochMs.nullable().optional(),
   mode: z.string(),
   tasks: z.array(Task),
   events: z.array(Event),
@@ -470,7 +470,7 @@ export const CompanionSecret = z.object({
   how: z.string(),
   set: z.boolean(),
   required: z.boolean(), // an optional one left unset stops nothing
-  modified: Seconds.nullable(),
+  modified: EpochMs.nullable(),
   group: z.string(), // what it connects the companion to: a chat app's id, 'github' or 'notes'
 });
 export type CompanionSecret = z.infer<typeof CompanionSecret>;

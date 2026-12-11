@@ -2,7 +2,7 @@
 // (apps/docket/src/inbox.ts), the hub merges them with its own (apps/hub/src/features/inbox/utils/needs.ts), the web app draws them.
 import { z } from 'zod';
 import { Decision } from './hub-companions.ts';
-import { Action, ChatAppId, Seconds } from './hub-parts.ts';
+import { Action, ChatAppId, EpochMs } from './hub-parts.ts';
 
 // The small mark on the corner of a Needs-you row's avatar: what happened ('': none, the row leads with its glyph)
 export const NeedBadge = z.enum([
@@ -48,7 +48,7 @@ export const NeedItem = z.object({
   detail: z.string(), // one line saying exactly what happened: "Leafy asks: merge example/app#42?"
   dismiss: NeedPost.nullable(), // takes the row away where the thing can be dismissed
   notice: z.object({ id: z.number(), read: z.boolean() }).nullable(), // the Docket notice behind it: read, unread, Dismiss
-  since: Seconds.nullable().optional(),
+  since: EpochMs.nullable().optional(),
   actions: z.array(Action),
   count: z.number(),
   to: z.string().nullable().optional(), // where its row opens: a hub path, or a link out (http)

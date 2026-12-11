@@ -8,12 +8,12 @@ const MONTH_DAY = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'num
 const WEEKDAY = new Intl.DateTimeFormat(undefined, { weekday: 'short' });
 const DATE_TIME = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
-const at = (t: number) => new Date(t * 1000);
+const at = (ms: number) => new Date(ms);
 
 /** "just now", "12 min ago", "3 h ago"; past a day the weekday and clock ("Thu 2:00 PM"), past a week the date. */
-export function ago(t: number | null | undefined, now = Date.now() / 1000): string {
+export function ago(t: number | null | undefined, now = Date.now()): string {
   if (!t) return '';
-  const d = now - t;
+  const d = (now - t) / 1000;
   if (d < 45) return 'just now';
   if (d < 3600) return `${Math.round(d / 60)} min ago`;
   if (d < 86_400) return `${Math.round(d / 3600)} h ago`;
@@ -22,9 +22,9 @@ export function ago(t: number | null | undefined, now = Date.now() / 1000): stri
 }
 
 /** "now", "5m", "2h", "3d", then "Dec 1": an inbox row's time, as Linear's. */
-export function agoShort(t: number | null | undefined, now = Date.now() / 1000): string {
+export function agoShort(t: number | null | undefined, now = Date.now()): string {
   if (!t) return '';
-  const d = Math.max(0, now - t);
+  const d = Math.max(0, now - t) / 1000;
   if (d < 60) return 'now';
   if (d < 3600) return `${Math.floor(d / 60)}m`;
   if (d < 86_400) return `${Math.floor(d / 3600)}h`;
@@ -35,18 +35,18 @@ export function agoShort(t: number | null | undefined, now = Date.now() / 1000):
 /** "Dec 1, 2026, 2:05 PM": the whole time, for a tap on a relative one. */
 export const exact = (t: number) => DATE_TIME.format(at(t));
 
-/** How long, briefly: 42 s, 12 min, 3 h 5 min. */
-export function duration(sec: number): string {
-  const s = Math.max(0, Math.floor(sec));
+/** How long (ms), briefly: 42 s, 12 min, 3 h 5 min. */
+export function duration(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
   if (s < 60) return `${s} s`;
   if (s < 3600) return `${Math.floor(s / 60)} min`;
   const m = Math.floor((s % 3600) / 60);
   return m ? `${Math.floor(s / 3600)} h ${m} min` : `${Math.floor(s / 3600)} h`;
 }
 
-/** A longer stretch in its two largest units: 1 w 2 d, 2 d 20 h, 3 h 49 min, 12 min. */
-export function span(sec: number): string {
-  const s = Math.max(0, Math.floor(sec));
+/** A longer stretch (ms) in its two largest units: 1 w 2 d, 2 d 20 h, 3 h 49 min, 12 min. */
+export function span(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
   const [w, d, h, m] = [
     Math.floor(s / 604_800),
     Math.floor((s % 604_800) / 86_400),
@@ -94,16 +94,16 @@ export const timeOfDay = (t: number) => TIME.format(at(t));
 
 /** A time ahead, as briefly as the day allows (a phone's line is short): "6:00 PM" today, "Mon 6:00 PM" within the
  * week, then "Dec 14". */
-export function upcoming(t: number, now = Date.now() / 1000): string {
-  const day = (s: number) => new Date(s * 1000).toDateString();
+export function upcoming(t: number, now = Date.now()): string {
+  const day = (ms: number) => new Date(ms).toDateString();
   if (day(t) === day(now)) return timeOfDay(t);
-  if (t - now < 6 * 86_400) return clock(t);
+  if (t - now < 6 * 86_400_000) return clock(t);
   return MONTH_DAY.format(at(t));
 }
 
 /** "Thu, Oct 28" in the reader's locale. */
 export const dateLabel = (t: number) =>
-  new Date(t * 1000).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  new Date(t).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
 
 /** A day without a time (YYYY-MM-DD, a due date) as "Dec 5" in the reader's locale. */
 export function dayMonth(day: string): string {
@@ -118,19 +118,19 @@ export function weekday(day: string): string {
 }
 
 /** Today, Yesterday, or the date, for grouping by day. */
-export function dayLabel(t: number, now = Date.now() / 1000): string {
-  const day = (s: number) => new Date(s * 1000).toDateString();
+export function dayLabel(t: number, now = Date.now()): string {
+  const day = (ms: number) => new Date(ms).toDateString();
   if (day(t) === day(now)) return 'Today';
-  if (day(t) === day(now - 86_400)) return 'Yesterday';
+  if (day(t) === day(now - 86_400_000)) return 'Yesterday';
   return dateLabel(t);
 }
 
-/** Epoch seconds <-> a datetime-local input's value. */
+/** Epoch ms <-> a datetime-local input's value. */
 export const toLocalInput = (t: number) => {
-  const d = new Date(t * 1000);
+  const d = new Date(t);
   return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 };
-export const fromLocalInput = (v: string) => new Date(v).getTime() / 1000;
+export const fromLocalInput = (v: string) => new Date(v).getTime();
 
 const UNITS = ['B', 'KB', 'MB', 'GB', 'TB'];
 

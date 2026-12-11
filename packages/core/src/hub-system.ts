@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { Budget } from './storage.ts';
 import { ChannelState, FailReason, WhatsappLink } from './channels.ts';
 import { AlertKind, CleanupItem, CleanupRun, HeldUpdate, Image } from './host.ts';
-import { Convert, Event, Pool, Seconds, Stack } from './hub-parts.ts';
+import { Convert, Event, Pool, EpochMs, Stack } from './hub-parts.ts';
 import { JobView, QueueView, ScheduleView } from './jobs.ts';
 
 export const Services = z.object({
@@ -19,7 +19,7 @@ export const ConfigRow = z.object({
   label: z.string(),
   profile: z.string().nullable(),
   role: z.string().nullable(),
-  modified: Seconds,
+  modified: EpochMs,
   companion: z.string().nullable(),
 });
 export type ConfigRow = z.infer<typeof ConfigRow>;
@@ -68,7 +68,7 @@ export const ProfileUsage = z.object({
 export type ProfileUsage = z.infer<typeof ProfileUsage>;
 
 export const DiskScan = z.object({
-  at: Seconds,
+  at: EpochMs,
   took: z.number(),
   profiles: z.array(ProfileUsage),
   reconcile: Reconcile.nullable().optional(),
@@ -82,7 +82,7 @@ export type PersonDisk = z.infer<typeof PersonDisk>;
 // A disk image file; one no agent uses is left by its person's last agent's removal. peek: what "Look inside" found.
 export const DiskImage = Image.extend({
   peek: z
-    .object({ at: Seconds, fs: z.string(), folders: z.array(z.object({ path: z.string(), bytes: z.number() })) })
+    .object({ at: EpochMs, fs: z.string(), folders: z.array(z.object({ path: z.string(), bytes: z.number() })) })
     .nullable()
     .optional(),
 });
@@ -142,7 +142,7 @@ export const Secret = z.object({
   used_by: z.array(z.string()),
   about: z.string(),
   how: z.string(),
-  modified: Seconds,
+  modified: EpochMs,
   versions: z.number(),
   effect: z.string(),
   kinds: z.array(SecretKind),
@@ -167,7 +167,7 @@ export const Notifications = z.object({
     encrypt: z.boolean(),
     encKey: z.string(),
     // since when Bark has had no push token for this iPhone, and what it said; null while pushes go
-    reregister: z.object({ at: Seconds, reason: z.string() }).nullable(),
+    reregister: z.object({ at: EpochMs, reason: z.string() }).nullable(),
   }),
   alerts: z.record(AlertKind, z.boolean()).nullable(), // homelab alerts, each kind on or off; null for a non-admin
   recent: z.array(Event),
@@ -210,9 +210,9 @@ export const ManageJob = z.object({
   title: z.string(),
   state: z.enum(['queued', 'running', 'done', 'failed']),
   by: z.string().optional(),
-  queued: Seconds.optional(),
-  started: Seconds.optional(),
-  finished: Seconds.optional(),
+  queued: EpochMs.optional(),
+  started: EpochMs.optional(),
+  finished: EpochMs.optional(),
   ok: z.boolean().optional(),
   message: z.string().optional(),
 });
