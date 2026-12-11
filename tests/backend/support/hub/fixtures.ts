@@ -4,6 +4,7 @@
 // Usage: bun tests/hub/support/fixtures.ts <folder> (wipes it first).
 import { isChatApp } from '@agentlab/core/chat-apps';
 import { person, type ClusterJson } from '@agentlab/platform/cluster';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import {
   ITEM_FIELDS,
   LINE_FIELDS,
@@ -35,7 +36,8 @@ export const OWNER: Record<string, string> = {
 export const COMPANION = 'scout'; // admin's, on Slack; OTHER is sara's, on Telegram
 export const OTHER = 'helper';
 export const GB = 2 ** 30;
-export const NOW = Date.now() / 1000;
+export const NOW = Date.now() / 1000; // epoch seconds: the golden's offsets count in it; what a file or table holds is epoch ms
+const inMs = (seconds: number): number => Math.round(seconds * SECOND_MS);
 // Omar's picture in the chat app (a heartbeat person's avatar URL), drawn offline
 export const OMAR =
   "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Crect width='8' height='8' fill='%230d9488'/%3E%3C/svg%3E";
@@ -140,7 +142,7 @@ type LedgerRow = [kind: Item['kind'], state: Item['state'], ago: number, data: J
 // The companion's ledger: every message in and out of a task, with its state.
 export function ledgerItems(): Item[] {
   const walk = (states: readonly string[], start: number): [string, number, string][] =>
-    states.map((s, i) => [s, start + 5 * i, '']);
+    states.map((s, i) => [s, inMs(start + 5 * i), '']);
   // Sara's case: what she wrote, what went to her, the owner's private word, and what waits on them
   const t2: LedgerRow[] = [
     ['in', 'received', 290, { label: 'Sara', text: 'Can you summarise the incident thread for the postmortem?' }],
@@ -220,9 +222,9 @@ export function ledgerItems(): Item[] {
         seq: i + 1,
         kind,
         state,
-        atMs: at * 1000,
+        atMs: inMs(at),
         ...toColumns(ITEM_FIELDS, { ...data, history }),
-        updatedMs: NOW * 1000,
+        updatedMs: inMs(NOW),
       });
     });
   }
@@ -244,7 +246,7 @@ export function threadLines(): (typeof thread.$inferInsert)[] {
   return said.map(([ts, who, kind, text, state, files, ago]) => ({
     id: `t1|${ts}`,
     task: 't1',
-    at: NOW - ago,
+    at: inMs(NOW - ago),
     ...toColumns(
       LINE_FIELDS,
       python({
@@ -261,7 +263,7 @@ export function threadLines(): (typeof thread.$inferInsert)[] {
         side: ts.startsWith('2.') ? 'private' : 'thread',
       }),
     ),
-    updated: NOW,
+    updated: inMs(NOW),
   }));
 }
 
@@ -269,7 +271,7 @@ export function taskCards(slack: string): (typeof tasks.$inferInsert)[] {
   const caseLink = 'https://example.slack.com/archives/D0OWNER/p2';
   // where each chat started and why; t3 is from a companion too old to say
   const route = { project: '/workspace/app/apps/api', routeBy: 'named', routeWhy: 'the ask names "api"' } as const;
-  const common = { requester: 'Sara', chatLink: slack, source: 'slack', updatedMs: NOW * 1000 };
+  const common = { requester: 'Sara', chatLink: slack, source: 'slack', updatedMs: inMs(NOW) };
   const ms = (at: number) => Date.parse(iso(at));
   return [
     {
@@ -346,7 +348,7 @@ export function decisions(): (typeof decisionsTable.$inferInsert)[] {
     id,
     kind,
     state,
-    atMs: at * 1000,
+    atMs: inMs(at),
     yes: 'Approve',
     no: 'Decline',
     ...fields,
@@ -558,7 +560,7 @@ function companionDb(path: string): void {
   db.insert(ledgerItemsTable).values(ledgerItems()).run();
   db.insert(thread).values(threadLines()).run();
   db.insert(events)
-    .values(ev.map(([at, kind, title, task, to, detail, ok]) => ({ at, kind, title, task, to, detail, ok })))
+    .values(ev.map(([at, kind, title, task, to, detail, ok]) => ({ at: inMs(at), kind, title, task, to, detail, ok })))
     .run();
   const { options, ...pollFields } = poll;
   db.insert(pollsTable)
@@ -566,8 +568,8 @@ function companionDb(path: string): void {
       id: 'p1',
       task: 't1',
       open: true,
-      closes: NOW + 86400,
-      updated: NOW,
+      closes: inMs(NOW + 86400),
+      updated: inMs(NOW),
       ...toColumns(POLL_FIELDS, pollFields),
     })
     .run();
@@ -592,7 +594,7 @@ function companion(root: string): void {
     app: 'telegram',
     apps: ['telegram'],
     connections: { telegram: true },
-    at: NOW + 1e6,
+    at: inMs(NOW + 1e6),
     connected: true,
   });
   dump(join(helper, 'settings-schema.json'), []);
@@ -619,8 +621,8 @@ function companion(root: string): void {
     name: COMPANION,
     agent: 'admin',
     // stays "live" while the throwaway instance runs; from NOW, so the golden's offset never drifts a second
-    at: NOW + 1e6,
-    since: NOW - 86400,
+    at: inMs(NOW + 1e6),
+    since: inMs(NOW - 86400),
     connected: true,
     app: 'slack',
     apps: ['slack'],
@@ -639,7 +641,7 @@ function companion(root: string): void {
       ready: true,
       bot: 'scout-example',
       accounts: ['example'],
-      at: NOW,
+      at: inMs(NOW),
       error: '',
       repos: ['example/qa-evidence', 'example/secrets'],
     },

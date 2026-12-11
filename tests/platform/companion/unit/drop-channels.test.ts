@@ -52,7 +52,7 @@ test('the channels table is dropped with every other table kept, a copy of it is
 
   openCompanionDb(path).client.close();
   expect(read(path, "select name from sqlite_master where name = 'channels'")).toEqual([]);
-  const after = { ...before, meta: before['meta']! + 1 }; // the times step's row is the only one added
+  const after = { ...before, meta: Number(before['meta']) + 1 }; // the times step's row is the only one added
   expect(counts(path)).toEqual(after);
   const kept = join(dir, '.pre-ts', '0006_drop_channels', 'companion.db');
   expect(existsSync(kept)).toBe(true);

@@ -20,7 +20,8 @@ import {
 import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { stamp } from '@agentlab/t3/db';
 import * as fmt from '@agentlab/platform/chat/whatsapp/format';
-import { CALL_WINDOW, COMMAND_REPLY } from '@agentlab/platform/chat/whatsapp/transport';
+import { CALL_WINDOW_MS, COMMAND_REPLY_MS } from '@agentlab/platform/chat/whatsapp/transport';
+import { DAY_MS, HOUR_MS, MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { config } from '#tests/backend/support/companion/env.ts';
 import * as mirror from '#backend/src/features/cases/utils/mirror.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
@@ -32,7 +33,7 @@ const STRANGER = '491700000003@s.whatsapp.net';
 beforeEach(freshWa);
 
 function now(): number {
-  return Date.now() / 1000;
+  return Date.now();
 }
 
 // A message the person of `chat` wrote.
@@ -135,7 +136,7 @@ test('their chat closes after the window, and at once when access goes', async (
   expect(wa.maySend(STRANGER)).toBeTruthy(); // never a new chat
   expect(wa.maySend(GROUP)).toBeTruthy(); // never a group
   const guest = wa.meta.guests[FRIEND];
-  if (guest) guest.at -= CALL_WINDOW + 1;
+  if (guest) guest.at -= CALL_WINDOW_MS + SECOND_MS;
   gowa.calls = [];
   expect(await wa.post(FRIEND, null, 'late')).toBeNull();
   expect(gowa.sends()).toEqual([]);
@@ -186,7 +187,7 @@ test('the owner allows and denies in their chat and hears back there and in the 
   await say('/Leafy /REMOVE', { chat: FRIEND });
   expect(inTheirChat(FRIEND)[1]).toEqual(['send', 'There was no access to remove.']);
   expect(String(messages(OWNER).at(-1)?.['message'])).toContain('had no access');
-  wa.meta.commands[FRIEND] = (wa.meta.commands[FRIEND] ?? 0) - COMMAND_REPLY - 1; // its answer's moment passed
+  wa.meta.commands[FRIEND] = (wa.meta.commands[FRIEND] ?? 0) - COMMAND_REPLY_MS - SECOND_MS; // its answer's moment passed
   expect(wa.maySend(FRIEND)).toBeTruthy();
   await theirs('/leafy hi again');
   expect(log.started.length).toBe(1);
@@ -243,7 +244,7 @@ test('their status says only how long while it works, and the case ticks and mir
   const step = 'Reading invoices.pdf; waiting for Sam to approve';
   for (const minutes of [2, 5, 9, 20]) {
     // WhatsApp lets it edit for about 15 minutes: then it stops
-    status.shown = now() - minutes * 60;
+    status.shown = now() - minutes * MINUTE_MS;
     status.at = status.shown;
     Object.assign(task, { last_status: '', last_status_at: 0 });
     if (task.line) task.line = { ...task.line, since: status.at };
@@ -295,11 +296,11 @@ test('the status becomes the answer when it comes before the turn ends', async (
   expect(inTheirChat(FRIEND).slice(1)).toEqual(once); // never "Done." over it
 });
 
-// A message in GOWA's store, `ago` seconds old.
+// A message in GOWA's store, `ago` ms old.
 function stored(text: string, ago: number, mid: string, sender = FRIEND, fromMe = false): Json {
   return {
     id: mid,
-    timestamp: new Date((now() - ago) * 1000).toISOString().replace(/\.\d+Z$/, 'Z'),
+    timestamp: new Date(now() - ago).toISOString().replace(/\.\d+Z$/, 'Z'),
     is_from_me: fromMe,
     content: text,
     sender_jid: sender,
@@ -321,18 +322,18 @@ async function restart(): Promise<void> {
 
 describe('after it was down an hour', () => {
   beforeEach(() => {
-    wa.meta.heard = now() - 3600; // it last heard a message an hour ago, then was down
+    wa.meta.heard = now() - HOUR_MS; // it last heard a message an hour ago, then was down
   });
 
   test('a call made while it was down is handled once, in order, after restarts', async () => {
     allowed();
     const log = agent();
     gowa.history[FRIEND] = [
-      stored('/leafy second', 600, 'W2'),
-      stored('/leafy before it went down', 7200, 'W0'), // heard then, or dropped then: never again
-      stored('just chatting', 3000, 'W9'), // no trigger: never a call
-      stored('/leafy first', 1200, 'W1'),
-      stored('/leafy a note', 1100, 'W8', wa.meta.owner, true), // the owner's, with the trigger
+      stored('/leafy second', 10 * MINUTE_MS, 'W2'),
+      stored('/leafy before it went down', 2 * HOUR_MS, 'W0'), // heard then, or dropped then: never again
+      stored('just chatting', 50 * MINUTE_MS, 'W9'), // no trigger: never a call
+      stored('/leafy first', 20 * MINUTE_MS, 'W1'),
+      stored('/leafy a note', 1100 * SECOND_MS, 'W8', wa.meta.owner, true), // the owner's, with the trigger
     ];
     const handed: string[] = [];
     wa.onMessage((m) => void handed.push(m.text));
@@ -343,7 +344,7 @@ describe('after it was down an hour', () => {
     expect(log.started.length).toBe(3);
     wa.handlers.pop();
     // their chat's window counts from their call's time, not from the replay
-    expect(Math.abs((wa.meta.guests[FRIEND]?.at ?? 0) - (now() - 600))).toBeLessThan(5);
+    expect(Math.abs((wa.meta.guests[FRIEND]?.at ?? 0) - (now() - 10 * MINUTE_MS))).toBeLessThan(5 * SECOND_MS);
     // in their chat, until the agent answers: 👀 and a status message for each of their calls, 👀 for the owner's
     // (its status waits STATUS_DELAY for an answer); the three start side by side, so their order mixes
     const seen = inTheirChat(FRIEND).map(([k, w]) => `${k} ${w}`);
@@ -353,9 +354,9 @@ describe('after it was down an hour', () => {
   test("replay drops a call from someone removed meanwhile, and other people's chats", async () => {
     const log = agent();
     setSettings({ access: [FRIEND] });
-    gowa.history[FRIEND] = [stored('/leafy are you there?', 600, 'W1')];
-    gowa.history[STRANGER] = [stored('/leafy hi', 600, 'W2', STRANGER)];
-    gowa.history[GROUP] = [stored('/leafy summarise', 600, 'W3')];
+    gowa.history[FRIEND] = [stored('/leafy are you there?', 10 * MINUTE_MS, 'W1')];
+    gowa.history[STRANGER] = [stored('/leafy hi', 10 * MINUTE_MS, 'W2', STRANGER)];
+    gowa.history[GROUP] = [stored('/leafy summarise', 10 * MINUTE_MS, 'W3')];
     setSettings({}); // the owner took their access away while it was down
     await restart();
     expect(log.started).toEqual([]);
@@ -367,10 +368,13 @@ describe('after it was down an hour', () => {
   test('replay ignores a group and what is older than a day', async () => {
     allowed();
     const log = agent();
-    wa.meta.heard = now() - 3 * 86400; // down for three days
-    wa.meta.calls[GROUP] = now() - 3600; // the owner called it in the group before
-    gowa.history[GROUP] = [stored('/leafy summarise', 600, 'G1', FRIEND)];
-    gowa.history[FRIEND] = [stored('/leafy old', CALL_WINDOW + 60, 'W1'), stored('/leafy new', 60, 'W2')];
+    wa.meta.heard = now() - 3 * DAY_MS; // down for three days
+    wa.meta.calls[GROUP] = now() - HOUR_MS; // the owner called it in the group before
+    gowa.history[GROUP] = [stored('/leafy summarise', 10 * MINUTE_MS, 'G1', FRIEND)];
+    gowa.history[FRIEND] = [
+      stored('/leafy old', CALL_WINDOW_MS + MINUTE_MS, 'W1'),
+      stored('/leafy new', MINUTE_MS, 'W2'),
+    ];
     await restart();
     expect(log.started.map(([, t]) => t)).toEqual(['new']);
   });
@@ -378,13 +382,13 @@ describe('after it was down an hour', () => {
   test('an answer after their window closed goes to the owner with a note', async () => {
     allowed();
     agent();
-    wa.meta.heard = now() - 2 * 86400; // down for two days
-    gowa.history[FRIEND] = [stored('/leafy when is it due?', CALL_WINDOW - 60, 'W1')];
+    wa.meta.heard = now() - 2 * DAY_MS; // down for two days
+    gowa.history[FRIEND] = [stored('/leafy when is it due?', CALL_WINDOW_MS - MINUTE_MS, 'W1')];
     await restart();
     const [, task] = onlyTask();
     await finish(task, 'On the 15th.');
     const guest = wa.meta.guests[FRIEND];
-    if (guest) guest.at -= 120; // the agent took longer than the minute left
+    if (guest) guest.at -= 2 * MINUTE_MS; // the agent took longer than the minute left
     gowa.calls = [];
     await agentSends(task, [{ type: 'message', to: 'colleague', text: 'It is due on the 15th.' }]);
     expect(messages(FRIEND)).toEqual([]);

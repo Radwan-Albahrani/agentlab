@@ -8,6 +8,7 @@ import { fresh, setSettings, t3Quiet } from '#tests/backend/support/companion/ha
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spyOn } from 'bun:test';
+import { MINUTE_MS } from '@agentlab/platform/utils/time';
 import type { WhatsappLink } from '@agentlab/platform/companion';
 import { chat } from '#backend/src/features/channels/index.ts';
 import { WhatsappTransport } from '@agentlab/platform/chat/whatsapp/transport';
@@ -46,9 +47,9 @@ export async function freshWa(): Promise<FakeGOWA> {
   await fresh();
   gowa.reset();
   wa.reset();
-  wa.linkFor = 300;
-  wa.linkPoll = 0;
-  wa.schedule = (_seconds, fn, arg) => gowa.due.push([fn, arg]);
+  wa.linkForMs = 5 * MINUTE_MS;
+  wa.linkPollMs = 0;
+  wa.schedule = (_ms, fn, arg) => gowa.due.push([fn, arg]);
   wa.sleep = async () => {};
   // a test's own stand-ins for these, put back
   for (const [owner, name] of [

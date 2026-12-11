@@ -261,7 +261,7 @@ test('a poll closes by itself when its time is up', async () => {
   const task = await aTask();
   const poll = await startPoll(task);
   await votes(poll, user(2002, 'Mallory'), 2);
-  poll.closes = Date.now() / 1000 - 1;
+  poll.closes = Date.now() - 1000;
   api.calls.length = 0;
   await polls.tick();
   expect(state.polls[poll.id]?.state).toBe('closed');

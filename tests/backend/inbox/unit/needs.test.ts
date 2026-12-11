@@ -5,6 +5,7 @@ import { secretNeeds } from '#backend/src/features/inbox/index.ts';
 import { nav, overview } from '#backend/src/features/overview/index.ts';
 import { companionPage, health, outcome } from '#backend/src/features/companions/utils/screens.ts';
 import type { AppLink } from '#backend/src/features/companions/utils/view.ts';
+import { MINUTE_MS } from '@agentlab/platform/utils/time';
 import { OMAR } from '#tests/backend/support/hub/fixtures.ts';
 import { post, testHub, viewAs, type TestHub } from '#tests/backend/support/hub/harness.ts';
 
@@ -170,14 +171,14 @@ describe('needs', () => {
 
   test('a secret waiting for its container to start is pending, not a problem', async () => {
     const added = 'companions/basil/agent-key.txt added';
-    const at = Date.now() / 1000;
+    const at = Date.now();
     const snapshot = async (events: Json[], status: string) => {
       const base = await t.hub.host.snapshot();
       const row = { name: 'companion-k3fq', service: 'companion', stack: 'agentlab-companion-basil', state: 'running' };
       return {
         ...base,
         events: events as never,
-        containers: { at: Date.now() / 1000, items: [{ ...row, status, image: '', created: null }], stacks: [] },
+        containers: { at: Date.now(), items: [{ ...row, status, image: '', created: null }], stacks: [] },
       };
     };
     // the watcher's words before and after it called this pending
@@ -188,7 +189,7 @@ describe('needs', () => {
       expect([...secretNeeds(await snapshot([{ at, kind: 'secret', title: added, ...e }], 'Up 2 hours'))]).toEqual([]);
     }
     const failed = {
-      at: at - 60,
+      at: at - MINUTE_MS,
       kind: 'secret',
       title: added,
       detail: '✓ installed for the agent (bridge-key) · ✗ restarting agentlab-companion-basil failed: Error',
@@ -229,7 +230,7 @@ describe('needs', () => {
   });
 
   test('a review paused by a usage limit counts as in review', () => {
-    expect(outcome({ review: { status: 'paused', resumes_at: 1794783000, counts: null } })).toBe('reviewing');
+    expect(outcome({ review: { status: 'paused', resumes_at: 1_794_783_000_000, counts: null } })).toBe('reviewing');
     expect(outcome({ review: { status: 'failed' } })).toBe('failed');
   });
 

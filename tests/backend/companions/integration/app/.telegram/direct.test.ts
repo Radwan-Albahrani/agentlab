@@ -66,7 +66,7 @@ test('with group direct a non-admin gets a polite no and no turn, for a new ask 
   expect(no).toHaveLength(1);
   // in a thread an admin started, their tag doesn't reach the agent either
   api.admins = [Number(FRIEND['id'])];
-  tg.adminsTtl = 0;
+  tg.adminsTtlMs = 0;
   const root = await say(`${BOT} how many orders today?`, { chat: GROUP, frm: FRIEND });
   const task = onlyTask();
   const before = t3log.sent.length;

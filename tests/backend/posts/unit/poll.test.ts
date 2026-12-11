@@ -3,6 +3,7 @@ import { fresh, ROUTE } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { readKey } from '@agentlab/core/bridge';
 import { stamp } from '@agentlab/t3/db';
+import { DAY_MS } from '@agentlab/platform/utils/time';
 import { sensing as main } from '#backend/src/features/companions/index.ts';
 import { reviewing as reviews } from '#backend/src/features/reviews/index.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
@@ -15,7 +16,6 @@ afterEach(() => {
   t3.useFetch(undefined);
 });
 
-const DAY = 86400;
 const LOOP_BUDGET_MS = 250; // the longest the event loop may wait during a pass (Slack's pong timeout is 15 s)
 
 function aTask(ts: string, start: number, ended = 0, running = false): Task {
@@ -28,11 +28,11 @@ function aTask(ts: string, start: number, ended = 0, running = false): Task {
 }
 
 test('old finished tasks are left out of each pass', async () => {
-  const now = Date.now() / 1000;
-  aTask('1.1', now - 10 * DAY, now - 10 * DAY); // long done
-  aTask('2.1', now - 10 * DAY, now - DAY); // old, but its last turn ended yesterday
-  aTask('3.1', now - DAY); // done, started yesterday: T3 may run it again
-  aTask('4.1', now - 30 * DAY, 0, true); // an old task with a new turn
+  const now = Date.now();
+  aTask('1.1', now - 10 * DAY_MS, now - 10 * DAY_MS); // long done
+  aTask('2.1', now - 10 * DAY_MS, now - DAY_MS); // old, but its last turn ended yesterday
+  aTask('3.1', now - DAY_MS); // done, started yesterday: T3 may run it again
+  aTask('4.1', now - 30 * DAY_MS, 0, true); // an old task with a new turn
   const ticked: string[] = [];
   spyOn(tasks, 'tick').mockImplementation((t) => {
     ticked.push(t.thread_ts);
@@ -44,7 +44,7 @@ test('old finished tasks are left out of each pass', async () => {
 });
 
 test('a pass over many running tasks reads their chats in one call and never blocks the loop long', async () => {
-  const now = Date.now() / 1000;
+  const now = Date.now();
   for (let i = 1; i <= 300; i++) aTask(`${i}.1`, now, 0, true);
   const reads: [string, string][][] = [];
   const agent = (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
@@ -74,7 +74,7 @@ test('a pass over many running tasks reads their chats in one call and never blo
 }, 30_000); // 300 chats take a while on a busy host: the loop's budget is what counts
 
 test('a slow pass says which step took its time', async () => {
-  const now = Date.now() / 1000;
+  const now = Date.now();
   aTask('1.1', now, 0, true);
   aTask('2.1', now, 0, true);
   spyOn(reviews, 'tick').mockImplementation(() => Bun.sleep(300));

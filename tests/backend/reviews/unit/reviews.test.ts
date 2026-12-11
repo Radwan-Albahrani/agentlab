@@ -40,6 +40,7 @@ import {
   type Task,
 } from '#backend/src/features/tasks/index.ts';
 import { say } from '@agentlab/platform/chat/when';
+import { DAY_MS, HOUR_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { FakeGitHub, PATCH, REPO } from '#tests/backend/support/companion/fakes/github.ts';
 import { claudeView } from '#tests/support/t3-models.ts';
 import { agentSends } from '#tests/backend/support/companion/helpers-decisions.ts';
@@ -921,12 +922,13 @@ describe('QA', () => {
   });
 
   test('old evidence is pruned with its history', async () => {
-    const at = 1_800_000_000;
+    const at = 1_800_000_000_000;
+    const atSeconds = at / SECOND_MS; // the run-<epoch seconds> folders' unit
     gh.evidence = 'commit9';
     gh.listing = [
       { path: 'README.md', mode: '100644', type: 'blob', sha: 'r' },
-      { path: `${REPO}/pr-1/run-${at - 90 * 86400}/old.png`, mode: '100644', type: 'blob', sha: 'o' },
-      { path: `${REPO}/pr-2/run-${at - 86400}/new.png`, mode: '100644', type: 'blob', sha: 'n' },
+      { path: `${REPO}/pr-1/run-${atSeconds - 90 * 86400}/old.png`, mode: '100644', type: 'blob', sha: 'o' },
+      { path: `${REPO}/pr-2/run-${atSeconds - 86400}/new.png`, mode: '100644', type: 'blob', sha: 'n' },
       { path: `${REPO}/pr-2`, mode: '040000', type: 'tree', sha: 't' },
     ];
     expect(await pulls.pruneEvidence(gh, EVIDENCE, at)).toBe(1);
@@ -936,7 +938,7 @@ describe('QA', () => {
     const refs = gh.calls.filter((c) => c[0] === 'PATCH' && c[1].endsWith('/git/refs/heads/main'));
     expect(refs).toHaveLength(1);
     expect(refs[0]?.[2]?.['force']).toBe(true);
-    expect(await pulls.pruneEvidence(gh, EVIDENCE, at - 86400 * 100)).toBe(0);
+    expect(await pulls.pruneEvidence(gh, EVIDENCE, at - 100 * DAY_MS)).toBe(0);
   });
 
   test('screenshots named any way become their uploaded copies', () => {
@@ -1144,7 +1146,7 @@ describe('reminders', () => {
           limit: [false, null],
         }) as never,
     );
-    machine.pause(task, Date.now() / 1000, null, null, 'slot');
+    machine.pause(task, Date.now(), null, null, 'slot');
     for (let i = 0; i < 3; i++) {
       await idleTick(task);
       await poll();
@@ -1185,7 +1187,7 @@ describe('reminders', () => {
     await poll();
     expect(messages().filter((m) => m['text'] === 'Waiting for you to sign in again')).toHaveLength(1);
 
-    spyOn(t3, 'loginChangedAt').mockResolvedValue(Date.now() / 1000 + 5); // signed in again
+    spyOn(t3, 'loginChangedAt').mockResolvedValue(Date.now() + 5 * SECOND_MS); // signed in again
     await idleTick(task);
     expect(sent).toEqual([tasks.SIGNIN_NUDGE]);
     leadChat(false); // the chat ran again
@@ -1501,7 +1503,7 @@ describe('batches', () => {
     spyOn(t3, 'snapshot').mockResolvedValue({
       ...aSnapshot('failed'),
       last_done: '2026-11-16T20:00:00.000Z',
-      limit: [true, Date.now() / 1000 + 3600], // the agent read the 5-hour limit's notice
+      limit: [true, Date.now() + HOUR_MS], // the agent read the 5-hour limit's notice
     });
     pullsListed(5922, 5923, 5924);
     for (const n of [5922, 5923, 5924]) await reviews.request(REPO, n);
@@ -1539,7 +1541,7 @@ describe('batches', () => {
     spyOn(t3, 'snapshot').mockResolvedValue({
       ...aSnapshot('failed'),
       last_done: '2026-11-16T20:00:00.000Z',
-      limit: [true, Math.trunc(Date.now() / 1000) + 3600], // resets in an hour
+      limit: [true, Date.now() + HOUR_MS], // resets in an hour
     });
     pullsListed(5922);
     await reviews.request(REPO, 5922);

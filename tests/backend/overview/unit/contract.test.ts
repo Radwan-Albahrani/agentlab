@@ -27,6 +27,7 @@ import { z } from 'zod';
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { createECDH } from 'node:crypto';
 import { ADAPTERS } from '@agentlab/core/chat-apps';
+import { HOUR_MS } from '@agentlab/platform/utils/time';
 import { b64 } from '#backend/src/features/push/index.ts';
 import { get, post, proved, testHub, type TestHub } from '#tests/backend/support/hub/harness.ts';
 
@@ -48,7 +49,7 @@ describe("the hub's contract", () => {
     const calls = [
       [hub.subscribe, { subscription }],
       [hub.unsubscribe, { endpoint: subscription.endpoint }],
-      [hub.snooze, { key: 'scout/t2', until: Date.now() / 1000 + 3600 }],
+      [hub.snooze, { key: 'scout/t2', until: Date.now() + HOUR_MS }],
       [hub.displayMode, { key: 'page.secrets', value: 'present' }],
       [hub.presenting, { toggle: true }],
     ] as const;

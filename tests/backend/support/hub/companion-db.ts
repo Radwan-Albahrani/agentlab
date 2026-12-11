@@ -65,7 +65,7 @@ export function addBusyTasks(path: string, n: number, now: number, iso: (at: num
         }
         for (let s = 0; s < 10; s++) {
           tx.insert(thread)
-            .values({ id: `${id}|${s}`, task: id, at: now + s, text: said })
+            .values({ id: `${id}|${s}`, task: id, at: (now + s) * 1000, text: said })
             .run();
         }
       });

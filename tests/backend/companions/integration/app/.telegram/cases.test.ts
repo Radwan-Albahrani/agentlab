@@ -17,6 +17,7 @@ import {
   tg,
 } from './harness.ts';
 import { afterEach, beforeEach, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { chat } from '#backend/src/features/channels/index.ts';
 import { LIMITS } from '@agentlab/platform/chat/telegram/transport';
 import { NAME } from '#tests/backend/support/companion/env.ts';
@@ -41,9 +42,9 @@ afterEach(() => {
   mock.restore();
 });
 
-// An edit is copied once it has held for mirror.EDIT_SETTLE: let that time pass and sync.
+// An edit is copied once it has held for mirror.EDIT_SETTLE_MS: let that time pass and sync.
 async function settled(task: Task): Promise<void> {
-  setSystemTime(new Date(Date.now() + (mirror.EDIT_SETTLE + 1) * 1000));
+  setSystemTime(new Date(Date.now() + mirror.EDIT_SETTLE_MS + SECOND_MS));
   await mirror.sync(task);
 }
 

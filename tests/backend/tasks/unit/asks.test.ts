@@ -38,6 +38,7 @@ import {
   type Task,
 } from '#backend/src/features/tasks/index.ts';
 import { say } from '@agentlab/platform/chat/when';
+import { HOUR_MS, MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { Effect } from 'effect';
 import { agentSends, receipts } from '#tests/backend/support/companion/helpers-decisions.ts';
 import { knowPeople, pythonAsk } from '#tests/backend/support/companion/helpers-routing.ts';
@@ -329,7 +330,7 @@ test('the poll closes on time and announces the winner', async () => {
   await vote(p, 'U_C', 'Pizza');
   await polls.tick();
   expect(p.state).toBe('open');
-  p.closes = Date.now() / 1000 - 1;
+  p.closes = Date.now() - SECOND_MS;
   await polls.tick();
   await settled();
   expect(p.state).toBe('closed');
@@ -510,11 +511,11 @@ test('the agent can switch a poll to single choice keeping each latest pick', as
 
 test('the page can change the closing time and close a poll', async () => {
   const [, p] = await aPoll();
-  const later = Date.now() / 1000 + 7200;
+  const later = Date.now() + 2 * HOUR_MS;
   await take({ type: 'poll', poll: p.id, closes: later });
   expect(p.closes).toBe(later);
   expect(bot.text()).toContain('from the hub');
-  await take({ type: 'poll', poll: p.id, closes: Date.now() / 1000 - 60 });
+  await take({ type: 'poll', poll: p.id, closes: Date.now() - MINUTE_MS });
   expect(p.closes).toBe(later);
   await take({ type: 'poll', poll: p.id, close: true });
   expect(p.state).toBe('closed');
@@ -544,7 +545,7 @@ test('polls are published for the page with their voters', async () => {
 });
 
 test('poll times read as a 12 hour clock', () => {
-  const twoPm = new Date(2026, 9, 29, 14, 0).getTime() / 1000;
+  const twoPm = new Date(2026, 9, 29, 14, 0).getTime();
   expect(say(twoPm, 'day')).toBe('Thu 2:00 PM');
   expect(say(twoPm, 'date')).toBe('Thu Oct 29, 2:00 PM');
 });
@@ -593,7 +594,7 @@ test('a later message about a poll brings the poll instructions', async () => {
 
 test('moving the closing time updates the whole message', async () => {
   const [, p] = await aPoll();
-  const later = new Date(2030, 0, 3, 14, 30).getTime() / 1000;
+  const later = new Date(2030, 0, 3, 14, 30).getTime();
   await take({ type: 'poll', poll: p.id, closes: later });
   const shown = JSON.stringify(bot.updates.at(-1)?.['blocks']);
   expect(shown).toContain('**Where?** · closes Thu 2:30 PM');

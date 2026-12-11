@@ -56,21 +56,31 @@ const RECORD = {
   prs: ['https://github.com/o/r/pull/1', 'https://github.com/o/r/pull/2'],
   workers_said: 2,
   last_status: '',
-  last_status_at: 1_764_583_200.5,
+  last_status_at: 1_764_583_200_500,
   quiet_since: 0,
   options: { mode: 'x' },
   moved: false,
   party: { kind: 'colleague', user: 'U_ALEX' },
-  turn: { n: 1, by: 'owner', state: 'ended', outcome: 'answered', at: 1.5, ended: 2.5 },
+  turn: { n: 1, by: 'owner', state: 'ended', outcome: 'answered', at: 1500, ended: 2500 },
   source_thread: null,
-  summary: { text: 'A summary', count: 3, at: 9 },
+  summary: { text: 'A summary', count: 3, at: 9000 },
   headline: 'The queue',
   source: 'slack',
   phase: 'paused',
-  paused: { at: 11.5, resumes_at: 99.25, run: 'r1', why: 'limit', told: 12.5, checked: 13.5 },
-  retry: { state: 'waiting', count: 2, at: 14.5 },
+  paused: { at: 11_500, resumes_at: 99_250, run: 'r1', why: 'limit', told: 12_500, checked: 13_500 },
+  retry: { state: 'waiting', count: 2, at: 14_500 },
   ended: '2026-12-02T10:00:00.000Z',
   poll: 'p1',
+};
+
+// The same record as a companion.db of seconds kept it (0004_time_ms moves it to RECORD's ms).
+const SECONDS_RECORD = {
+  ...RECORD,
+  last_status_at: 1_764_583_200.5,
+  turn: { n: 1, by: 'owner', state: 'ended', outcome: 'answered', at: 1.5, ended: 2.5 },
+  summary: { text: 'A summary', count: 3, at: 9 },
+  paused: { at: 11.5, resumes_at: 99.25, run: 'r1', why: 'limit', told: 12.5, checked: 13.5 },
+  retry: { state: 'waiting', count: 2, at: 14.5 },
 };
 
 // What one column each holds: the fields the card and the tasks' own columns carry are mapped by recordColumns.
@@ -95,7 +105,7 @@ const ITEM = {
   files: ['a.png'],
   private: false,
   msgs: [['C1', '1.1']],
-  history: [['received', 1, '']],
+  history: [['received', 1000, '']],
 };
 
 // A companion.db as 0001_v2 left it (the fold done), with these rows in the JSON columns the move empties.
@@ -108,13 +118,13 @@ function before(dir: string): string {
   const task = client.query(
     'insert into tasks (id, title, thread_id, created_ms, updated_ms, record) values (?, ?, ?, 1, 1, ?)',
   );
-  task.run('C1:1.1', 'Check the queue', 'T3-1', JSON.stringify({ ...RECORD, nudged: 2, owner_stop: 5 }));
+  task.run('C1:1.1', 'Check the queue', 'T3-1', JSON.stringify({ ...SECONDS_RECORD, nudged: 2, owner_stop: 5 }));
   task.run('C1:2.1', 'History only', '', null);
   client
     .query(
       "insert into ledger_items (id, task_id, seq, kind, state, at_ms, updated_ms, data) values ('C1:1.1#1', 'C1:1.1', 1, 'message', 'sent', 1000, 2000, ?)",
     )
-    .run(JSON.stringify(ITEM));
+    .run(JSON.stringify({ ...ITEM, history: [['received', 1, '']] })); // seconds, as it was kept
   client
     .query("insert into thread (id, task, at, data) values ('C1:1.1|1.1', 'C1:1.1', 1.5, ?)")
     .run(JSON.stringify({ ts: '1.1', who: 'Alex', kind: 'person', where: '#x', text: 'hi', files: [], state: 'said' }));

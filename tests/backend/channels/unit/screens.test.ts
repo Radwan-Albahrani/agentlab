@@ -62,7 +62,7 @@ const status = (id: string, app: ChannelStatus['app'], state: ChannelStatus['sta
 let t: TestHub;
 beforeEach(() => {
   t = testHub();
-  t.up.usage.at = Date.now() / 1000;
+  t.up.usage.at = Date.now();
   editCluster(t, (conf) => {
     conf['companions'] = [...(conf['companions'] as Json[]), { name: 'quill', display_name: 'Quill', agent: 'lab' }];
     conf['channels'] = [

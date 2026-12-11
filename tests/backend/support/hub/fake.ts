@@ -136,7 +136,7 @@ export class Upstream {
   acts: { agent: string; path: string; body: unknown }[] = []; // every change asked of an agent
   down = new Set<string>(); // agents (or 'host-api', 'docket') that don't answer
   agentJobs: Record<string, JobView[]> = {};
-  watches: Record<string, WatchView[]> = { admin: fakeWatches(NOW) }; // each agent's PR watches
+  watches: Record<string, WatchView[]> = { admin: fakeWatches(NOW_MS) }; // each agent's PR watches
   companionJobs: Record<string, JobView[]> = {}; // each companion's own (reviews, turns, sends)
   forced: Record<string, { status: number; body: unknown }> = {}; // an agent answering this to everything
   // the Bark server: the device keys it gave out, those it holds no push token for (the phone registered with
@@ -677,7 +677,7 @@ export class Upstream {
       Promise.resolve({
         watches: this.watches[agent] ?? [],
         connectors: ['errors', 'logs'],
-        group: fakeGroup(this.watches[agent] ?? [], NOW),
+        group: fakeGroup(this.watches[agent] ?? [], NOW_MS),
       }),
     );
     serve(app, watchOwner.needs, () => {

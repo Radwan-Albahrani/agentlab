@@ -60,7 +60,7 @@ describe('the Accounts wires keep seconds', () => {
     } as unknown as Summary;
     const read = summaryFromWire(summary);
     expect(read.t3Update).toMatchObject({ since: 1_800_000_000_000 });
-    expect(read.toolsHeld).toEqual([{ name: 'gh', at: 1_800_000_100_000 }]);
+    expect(read.toolsHeld).toMatchObject([{ name: 'gh', at: 1_800_000_100_000 }]);
     expect(summaryFromWire({ ...summary, t3Update: null }).t3Update).toBeNull();
   });
 

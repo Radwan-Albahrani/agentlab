@@ -11,7 +11,7 @@ const GB = 2 ** 30;
 type Budget = NonNullable<Data['budget']>;
 
 const budget = (used: number, level: Budget['level'], buildCache = 2, wsl: Budget['wsl'] = null): Budget => ({
-  at: Date.now() / 1000 - 60,
+  at: Date.now() - 60_000,
   budget: 100 * GB,
   used: used * GB,
   pct: used,

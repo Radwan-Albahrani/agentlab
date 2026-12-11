@@ -106,7 +106,7 @@ async function send(
 export const refused = new Map<string, number>();
 
 // The ts of the bot's newest message with files since `since`, when the upload didn't say.
-async function findUpload(channel: string, since: number, tries = 5): Promise<string | null> {
+async function findUpload(channel: string, since: string | number, tries = 5): Promise<string | null> {
   for (let i = 0; i < tries; i++) {
     const ts = await chat.findUpload(channel, since);
     if (ts) return ts;
@@ -120,7 +120,7 @@ async function edit(st: Draft, textMd: string): Promise<string> {
   const p: Posted = st.posted ?? { channel: publishChannel(), ts: null, files: true };
   if (!p.ts) {
     const thread = st.thread;
-    p.ts = thread ? await findUpload(p.channel, Number(thread) * SECOND_MS, 1) : null; // a thread ts counts seconds
+    p.ts = thread ? await findUpload(p.channel, thread, 1) : null; // the thread's own id: each app reads it as it counts
     if (!p.ts) throw new Error(`couldn't find the posted message in ${chat.channelRef(p.channel)}`);
     st.posted = p;
   }

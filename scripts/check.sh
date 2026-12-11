@@ -110,12 +110,13 @@ cache_volume() {
 }
 
 ts_image() {  # the Bun image with what the tests run beside Bun: git (template and worktree tests), gcc (the
-  # emulator's non-dumpable preload), python3 (agentctl's launcher as the last Python update runs it), gpg and unzip
+  # emulator's non-dumpable preload), python3 (agentctl's launcher as the last Python update runs it), gpg, unzip and
+  # curl (the install script's test)
   local image="agentlab-check-ts:${BUN_IMAGE##*:}"
   docker build -q --label agentlab.check=1 -t "$image" - >/dev/null <<DOCKERFILE || return 1
 FROM $BUN_IMAGE
 RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-      git gcc libc6-dev python3 gnupg unzip ca-certificates >/dev/null && rm -rf /var/lib/apt/lists/*
+      git gcc libc6-dev python3 gnupg unzip curl ca-certificates >/dev/null && rm -rf /var/lib/apt/lists/*
 DOCKERFILE
   echo "$image"
 }

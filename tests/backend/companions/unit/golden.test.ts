@@ -11,6 +11,7 @@ import { z } from 'zod';
 import { companionCases, companionPage } from '#backend/src/features/companions/utils/screens.ts';
 import { agent, agents } from '#backend/src/features/agents/index.ts';
 import { nav, overview } from '#backend/src/features/overview/index.ts';
+import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { AGENTS, COMPANION, NOW, OTHER, PYTHON } from '#tests/backend/support/hub/fixtures.ts';
 import { testHub, viewAs, type TestHub } from '#tests/backend/support/hub/harness.ts';
 
@@ -57,6 +58,7 @@ function relative(value: unknown, at = ''): unknown {
   }
   let v = value;
   if (typeof v === 'string' && ISO.test(v)) v = Date.parse(v) / 1000;
+  if (typeof v === 'number' && Math.abs(v / SECOND_MS - NOW) < 2e6) v /= SECOND_MS; // the golden counts seconds
   if (typeof v === 'number' && Math.abs(v - NOW) < 2e6) {
     const whole = v === Math.trunc(v); // read from a time with whole seconds
     const off = whole ? v - Math.trunc(NOW) : Math.round(v - NOW);

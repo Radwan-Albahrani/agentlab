@@ -4,6 +4,7 @@ import { minutes } from '@agentlab/core/convert-rules';
 import type { Tone } from '@agentlab/core/hub-parts';
 import { resumesLabel, SIGNIN_LABEL } from '@/shared/utils/companion';
 import { ago, capitalize, plural, thousands } from '@/shared/utils/format';
+import { SECOND_MS } from '@/shared/utils/time-units';
 import { watchOver, watchPill } from '@/shared/utils/watch';
 
 export type PullSort = 'updated' | 'created' | 'smallest' | 'largest';
@@ -195,7 +196,7 @@ export function watchState(w: Watch, now = Date.now()): StateWord {
     case 'watching':
       return {
         word: 'Watching',
-        detail: w.endsAt > now ? `${minutes((w.endsAt - now) / 1000)} left` : undefined,
+        detail: w.endsAt > now ? `${minutes((w.endsAt - now) / SECOND_MS)} left` : undefined,
         tone: 'ok',
         live: true,
       };

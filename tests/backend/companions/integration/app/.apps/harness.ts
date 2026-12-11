@@ -41,7 +41,7 @@ export const tg = new TelegramTransport(channelContext('telegram'), {
   call: api.call,
   store: tgStore,
   files: mkdtempSync(join(tmpdir(), 'tg-files-')),
-  groupWait: 0,
+  groupWaitMs: 0,
   sleep: async () => {},
 });
 export const gowa = new FakeGOWA();
@@ -60,8 +60,8 @@ export async function freshApps(): Promise<void> {
   api.calls = [];
   gowa.reset();
   wa.reset();
-  wa.linkPoll = 0;
-  wa.schedule = (_seconds, fn, arg) => gowa.due.push([fn, arg]);
+  wa.linkPollMs = 0;
+  wa.schedule = (_ms, fn, arg) => gowa.due.push([fn, arg]);
   config.learnOwner('whatsapp', '');
   config.COMP.storeDelete(Object.keys(config.COMP.storeAll()).filter((k) => k.startsWith('wa:')));
   chat.setPaused([]);

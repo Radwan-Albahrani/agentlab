@@ -37,7 +37,7 @@ const poll = (id: string, over: Partial<PollRow> = {}): PollRow => ({
   id,
   task: 't1',
   open: true,
-  closes: 99.5,
+  closes: 99_500,
   closed: null,
   question: 'Lunch?',
   channel: 'general',
@@ -92,10 +92,10 @@ test('a poll is stored as its columns and reads back whole', () => {
 test('a changed poll is written again, the others stay as they were', () => {
   polls([poll('p1'), poll('p2')]);
   const before = opened.db.select().from(pollsTable).all();
-  polls([poll('p1'), poll('p2', { open: false, closed: 120.5 })]);
+  polls([poll('p1'), poll('p2', { open: false, closed: 120_500 })]);
   const after = opened.db.select().from(pollsTable).all();
   expect(after.find((p) => p.id === 'p1')).toEqual(before.find((p) => p.id === 'p1'));
-  expect(stored().find((p) => p.id === 'p2')).toMatchObject({ open: false, closed: 120.5 });
+  expect(stored().find((p) => p.id === 'p2')).toMatchObject({ open: false, closed: 120_500 });
 });
 
 test('a nested change in place is written', () => {

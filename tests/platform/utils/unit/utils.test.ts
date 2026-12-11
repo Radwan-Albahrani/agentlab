@@ -32,8 +32,9 @@ test('backoff doubles from its base up to its cap', () => {
   ]);
 });
 
-test('stamp writes epoch seconds as ISO time; fromIso reads ISO time as ms', () => {
+test('stamp writes epoch ms as ISO time; fromIso reads ISO time as ms', () => {
   expect(stamp(0)).toBe('1970-01-01T00:00:00.000Z');
+  expect(stamp(1500)).toBe('1970-01-01T00:00:01.500Z');
   expect(fromIso('1970-01-01T00:00:01.500Z')).toBe(1500);
   expect(fromIso('')).toBe(0);
   expect(fromIso('soon')).toBe(0);

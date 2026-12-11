@@ -19,6 +19,7 @@ import { config, configs, services } from '#backend/src/features/stacks/utils/sc
 import { biggest, reconcile, storage } from '#backend/src/features/storage/utils/screens.ts';
 import { cleanup } from '#backend/src/features/cleanup/index.ts';
 import { buildId } from '#backend/src/core/http.ts';
+import { DAY_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { GB } from '#tests/backend/support/hub/fixtures.ts';
 import {
   get,
@@ -116,9 +117,9 @@ describe('home', () => {
     const snoozed = async (who: Record<string, string>): Promise<Record<string, number>> =>
       ((await get(t, '/api/overview', who)).json as { snoozed: Record<string, number> }).snoozed;
     const waiting = await attention(ADMIN);
-    const put = await post(t, '/api/inbox/snooze', { key, until: Date.now() / 1000 + 30 * 86400 }, ADMIN);
+    const put = await post(t, '/api/inbox/snooze', { key, until: Date.now() + 30 * DAY_MS }, ADMIN);
     expect((put.json as { message: string }).message).toBe('Put off for later.');
-    expect((await snoozed(ADMIN))[key]).toBeLessThan(Date.now() / 1000 + 7 * 86400 + 5); // a week at most
+    expect((await snoozed(ADMIN))[key]).toBeLessThan(Date.now() + 7 * DAY_MS + 5 * SECOND_MS); // a week at most
     expect(await attention(ADMIN)).toBe(waiting); // put off, still waiting on them
     expect(await snoozed(SARA)).toEqual({}); // hers are her own
     const back = await post(t, '/api/inbox/snooze', { key, until: 0 }, ADMIN);

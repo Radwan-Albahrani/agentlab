@@ -123,7 +123,7 @@ test('an admin is whoever Telegram lists, cached for a while; the owner always i
   expect(api.of('getChatAdministrators')).toHaveLength(1); // the list is cached
   expect(await tg.isAdmin(ID, OWNER)).toBe(true);
   expect(await tg.isAdmin(OWNER, '2002')).toBe(true); // a private chat has no admins but its person
-  tg.adminsTtl = 0; // stale: fetched again
+  tg.adminsTtlMs = 0; // stale: fetched again
   api.admins = [];
   expect(await tg.isAdmin(ID, String(STRANGER['id']))).toBe(false);
   expect(api.of('getChatAdministrators')).toHaveLength(2);

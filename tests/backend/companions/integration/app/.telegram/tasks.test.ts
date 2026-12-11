@@ -25,6 +25,7 @@ import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { stamp } from '@agentlab/t3/db';
+import { MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { chat } from '#backend/src/features/channels/index.ts';
 import { config } from '#tests/backend/support/companion/env.ts';
 import { outbox } from '#backend/src/features/outbox/index.ts';
@@ -183,13 +184,13 @@ test('a status is shown again while its task still shows it, and dropped once it
   const [, task] = onlyTask();
   tg.watchLines((ts) => (ts === task.line?.ts ? { thread: task.thread_ts } : null));
   api.calls.length = 0;
-  await tg.liveTick(Date.now() / 1000 + 5); // a draft lasts 30 s: not due yet
+  await tg.liveTick(Date.now() + 5 * SECOND_MS); // a draft lasts 30 s: not due yet
   expect(api.of('sendMessageDraft')).toEqual([]);
-  await tg.liveTick(Date.now() / 1000 + 25);
+  await tg.liveTick(Date.now() + 25 * SECOND_MS);
   expect(api.of('sendMessageDraft')).toHaveLength(1);
   task.line = null; // the task let it go without closing it
   expect(tg['liveLoop']).not.toBeNull();
-  await tg.liveTick(Date.now() / 1000 + 60);
+  await tg.liveTick(Date.now() + MINUTE_MS);
   expect(tg.live.size).toBe(0);
   expect(tg['liveLoop']).toBeNull(); // nothing live: the keep-alive loop stops
 });
