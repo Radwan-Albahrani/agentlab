@@ -20,7 +20,7 @@ const sqlite = opened.db.$client;
 beforeEach(() => {
   for (const table of ['issues', 'boards']) sqlite.run(`delete from ${table}`);
   sqlite.run(
-    `insert into boards (id, kind, key, name, owner, created) values ('b1', 'team', 'ENG', 'Engineering', ?, 1)`,
+    `insert into boards (id, kind, key, name, owner, created_ms) values ('b1', 'team', 'ENG', 'Engineering', ?, 1)`,
     [SARA],
   );
   sqlite.run(

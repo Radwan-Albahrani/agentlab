@@ -109,9 +109,9 @@ export const issues = sqliteTable(
     startAboutWho: text('start_about_who').notNull().default(''),
     approved: text({ mode: 'json' }).$type<Approved>(),
     archived: integer({ mode: 'boolean' }).notNull().default(false),
-    created: integer().notNull(),
-    updated: integer().notNull(),
-    entered: integer().notNull(),
+    created: integer('created_ms').notNull(),
+    updated: integer('updated_ms').notNull(),
+    entered: integer('entered_ms').notNull(),
     cycle: text().references(() => cycles.id, { onDelete: 'set null' }),
     milestone: text().references(() => milestones.id, { onDelete: 'set null' }),
   },
@@ -183,7 +183,7 @@ export const links = sqliteTable(
     title: text().notNull().default(''),
     pr: text({ mode: 'json' }).$type<LinkPr>(), // a GitHub pull request
     by: text().notNull(), // an actor key, or linear
-    at: integer().notNull(),
+    at: integer('at_ms').notNull(),
     linearId: text().notNull().default(''),
     gone: integer({ mode: 'boolean' }).notNull().default(false), // removed here; Linear's goes on the next push
   },
@@ -201,7 +201,7 @@ export const history = sqliteTable(
   {
     id: integer().primaryKey({ autoIncrement: true }),
     issue: ofIssue(),
-    at: integer().notNull(),
+    at: integer('at_ms').notNull(),
     kind: text().notNull(),
     by: text().notNull(),
     from: text().notNull().default(''),

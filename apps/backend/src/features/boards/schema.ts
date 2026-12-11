@@ -27,7 +27,7 @@ export const boards = sqliteTable('boards', {
   nextNumber: integer().notNull().default(1),
   estimates: text().$type<EstimateScale>().notNull().default('fibonacci'),
   archived: integer({ mode: 'boolean' }).notNull().default(false),
-  created: integer().notNull(),
+  created: integer('created_ms').notNull(),
 });
 
 const ofBoard = () =>
@@ -118,7 +118,7 @@ export const members = sqliteTable(
 // someone @mentioned a person not on a team board: a board owner lets them in, or not
 export const invites = sqliteTable(
   'invites',
-  { board: ofBoard(), email: text().notNull(), by: text().notNull(), at: integer().notNull() },
+  { board: ofBoard(), email: text().notNull(), by: text().notNull(), at: integer('at_ms').notNull() },
   (t) => [primaryKey({ columns: [t.board, t.email] })],
 );
 

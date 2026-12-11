@@ -16,7 +16,7 @@ export const notices = sqliteTable(
     comment: text().notNull().default(''),
     canceled: integer({ mode: 'boolean' }).notNull().default(false), // a status notice: canceled, else done
     by: text().notNull(),
-    at: integer().notNull(),
+    at: integer('at_ms').notNull(),
     read: integer({ mode: 'boolean' }).notNull().default(false),
   },
   (t) => [
