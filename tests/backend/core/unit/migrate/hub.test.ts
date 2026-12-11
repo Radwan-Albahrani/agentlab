@@ -9,6 +9,7 @@ import { dirname, join } from 'node:path';
 import { b64 } from '#backend/src/features/push/index.ts';
 import { KEPT_FOLDER } from '#backend/src/features/overview/index.ts';
 import { Effect } from 'effect';
+import { CONFIG_MIGRATIONS } from '@agentlab/platform/companion';
 import { CONFIG_STEP, migrate as migrating, migrationsFile } from '#backend/src/features/routing-rules/index.ts';
 import { rowsOf } from '#tests/backend/support/hub/companion-db.ts';
 import { startHub, testHub, type TestHub, type TestServices } from '#tests/backend/support/hub/harness.ts';
@@ -156,7 +157,7 @@ describe('first start over the Python hub', () => {
       ),
     );
     expect(rowsOf(copy, "select name from sqlite_master where name = '__drizzle_migrations'")).toEqual([]);
-    expect(rowsOf(db, 'select count(*) from __drizzle_migrations')).toEqual([[1]]);
+    expect(rowsOf(db, 'select count(*) from __drizzle_migrations')).toEqual([[CONFIG_MIGRATIONS.length]]);
     expect([statSync(db).ino, statSync(db).mode & 0o777]).toEqual([inode, 0o640]); // the companion reads this file
 
     const config = t.hub.rules;
@@ -174,7 +175,7 @@ describe('first start over the Python hub', () => {
     const record = readFileSync(migrationsFile(t.env), 'utf8');
     expect(migrate(t.env)).toEqual([]); // a second start does nothing
     expect(readFileSync(migrationsFile(t.env), 'utf8')).toBe(record);
-    expect(rowsOf(db, 'select count(*) from __drizzle_migrations')).toEqual([[1]]);
+    expect(rowsOf(db, 'select count(*) from __drizzle_migrations')).toEqual([[CONFIG_MIGRATIONS.length]]);
   });
 
   test('a hub with no data yet records the step and makes nothing else', () => {
