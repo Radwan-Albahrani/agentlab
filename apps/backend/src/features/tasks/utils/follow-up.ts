@@ -164,8 +164,9 @@ export async function followUp(
   if (sent) msg += `\n\n---${prompts.editing(owner, sent)}`;
   const openPolls = polls.forPrompt(ch, task.thread_ts);
   if (openPolls && POLL_WORDS.test(msg)) msg += `\n\n---${prompts.pollChanges(owner, openPolls)}`;
-  // the sending rules changed since the agent was told (or it never was, an old task): said once, then remembered
-  const rules = prompts.sendingUpdate(task.sending_rules, prompts.outbox(folder), owner);
+  // the sending rules changed since the agent was told (or it never was, an old task): said once, then remembered; a
+  // review's chat never sends anything and was never told them
+  const rules = task.review ? '' : prompts.sendingUpdate(task.sending_rules, prompts.outbox(folder), owner);
   if (rules) {
     msg += rules;
     task.sending_rules = prompts.sendingFingerprint();
