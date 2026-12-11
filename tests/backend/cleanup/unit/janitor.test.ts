@@ -43,7 +43,9 @@ import { REPO } from '#tests/support/repo.ts';
 const DAY = DAY_MS;
 
 // A file's times are epoch seconds to the file system calls and epoch ms everywhere else.
-const stamped = (path: string, atMs: number): void => utimesSync(path, atMs / SECOND_MS, atMs / SECOND_MS);
+const stamped = (path: string, atMs: number): void => {
+  utimesSync(path, atMs / SECOND_MS, atMs / SECOND_MS);
+};
 
 // The cleanup's parts over a host, with the walk or the dedupe replaced where a test spies on it.
 function parts(host: Host, over: { walk?: Walk; dedupe?: CleanupDedupe } = {}) {

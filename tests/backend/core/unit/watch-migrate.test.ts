@@ -155,12 +155,14 @@ describe('the watcher folder made epoch ms', () => {
     const original = { at: 1_700_000_000, items: [], stacks: [] };
     put('containers.json', original);
     migrateWatchFolder(watch);
-    expect(JSON.parse(readFileSync(path('.pre-ms/containers.json'), 'utf8'))).toEqual(original);
+    expect(JSON.parse(readFileSync(path('.pre-ms/containers.json'), 'utf8')) as unknown).toEqual(original);
   });
 
   test('a record from another migration (the jobs one) is kept', () => {
     put('.migrations.json', { 'jobs-queue': 1 });
     migrateWatchFolder(watch);
-    expect(get('.migrations.json')).toMatchObject({ 'jobs-queue': 1, 'ms-events': expect.any(Number) });
+    const record = get('.migrations.json') as Record<string, unknown>;
+    expect(record['jobs-queue']).toBe(1);
+    expect(typeof record['ms-events']).toBe('number');
   });
 });

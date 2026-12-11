@@ -14,7 +14,7 @@ export function fromIso(text: string): number {
 
 // Epoch ms (default now) as ISO 8601 in UTC, e.g. 2026-11-04T11:48:15.816Z.
 export function stamp(atMs?: number): string {
-  return new Date(atMs === undefined ? Date.now() : atMs).toISOString();
+  return new Date(atMs ?? Date.now()).toISOString();
 }
 
 // Such a time (T3's, a store's) in epoch ms; 0 when there is none, a RangeError when it isn't a time.

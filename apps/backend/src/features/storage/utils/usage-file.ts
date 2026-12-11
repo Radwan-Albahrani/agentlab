@@ -31,7 +31,7 @@ function convertTimes(raw: unknown, by: (n: number) => number): Partial<Usage> |
     for (const image of out['images']) if (isObject(image)) scaled(image, 'changed', by);
   if (isObject(out['converts']))
     for (const convert of Object.values(out['converts'])) if (isObject(convert)) scaled(convert, 'at', by);
-  return out as Partial<Usage>;
+  return out;
 }
 
 // usage.json as the host holds it (epoch ms), from what the file said.

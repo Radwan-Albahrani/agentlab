@@ -39,7 +39,9 @@ const cleanup: Kind = {
     if (!isObject(doc)) return doc;
     return {
       ...doc,
-      ...(Array.isArray(doc['runs']) ? { runs: doc['runs'].map((r) => (isObject(r) ? timed(r, RUN_TIMES) : r)) } : {}),
+      ...(Array.isArray(doc['runs'])
+        ? { runs: doc['runs'].map((r: unknown) => (isObject(r) ? timed(r, RUN_TIMES) : r)) }
+        : {}),
       ...(isObject(doc['preview']) ? { preview: timed(doc['preview'], RUN_TIMES) } : {}),
     };
   },
@@ -77,7 +79,7 @@ const alerts: Kind = {
           }
         : {}),
       ...(Array.isArray(doc['notices'])
-        ? { notices: doc['notices'].map((n) => (isObject(n) ? timed(n, ['at']) : n)) }
+        ? { notices: doc['notices'].map((n: unknown) => (isObject(n) ? timed(n, ['at']) : n)) }
         : {}),
       ...(isObject(doc['watchdog']) ? { watchdog: timed(doc['watchdog'], ['seen']) } : {}),
     };
@@ -163,14 +165,38 @@ function convertJson(path: string, backup: string, kind: Kind, what: string): vo
 interface Step {
   step: string;
   file: string;
-  run(path: string, backup: string): void;
+  run: (path: string, backup: string) => void;
 }
 
 const STEPS: readonly Step[] = [
-  { step: 'ms-events', file: 'events.jsonl', run: (p, b) => convertEvents(p, b, 'events.jsonl') },
-  { step: 'ms-cleanup', file: 'cleanup.json', run: (p, b) => convertJson(p, b, cleanup, 'cleanup.json') },
-  { step: 'ms-alerts', file: 'alerts.json', run: (p, b) => convertJson(p, b, alerts, 'alerts.json') },
-  { step: 'ms-containers', file: 'containers.json', run: (p, b) => convertJson(p, b, containers, 'containers.json') },
+  {
+    step: 'ms-events',
+    file: 'events.jsonl',
+    run: (p, b) => {
+      convertEvents(p, b, 'events.jsonl');
+    },
+  },
+  {
+    step: 'ms-cleanup',
+    file: 'cleanup.json',
+    run: (p, b) => {
+      convertJson(p, b, cleanup, 'cleanup.json');
+    },
+  },
+  {
+    step: 'ms-alerts',
+    file: 'alerts.json',
+    run: (p, b) => {
+      convertJson(p, b, alerts, 'alerts.json');
+    },
+  },
+  {
+    step: 'ms-containers',
+    file: 'containers.json',
+    run: (p, b) => {
+      convertJson(p, b, containers, 'containers.json');
+    },
+  },
 ];
 
 const recordedIn = (path: string): Record<string, number> => {

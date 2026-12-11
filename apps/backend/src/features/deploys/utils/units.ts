@@ -14,7 +14,7 @@ export const RUN_AND_KEEP_EXIT = '"$@"; echo $? > "$0"'; // sh -c: run agentctl,
 export const UnitRun = z.preprocess(
   (raw) => {
     if (typeof raw !== 'object' || raw === null || !('startedAt' in raw) || 'startedMs' in raw) return raw;
-    const { startedAt, ...rest } = raw as { startedAt: unknown };
+    const { startedAt, ...rest } = raw;
     return typeof startedAt === 'number' ? { ...rest, startedMs: Math.round(startedAt * SECOND_MS) } : raw;
   },
   z.object({
