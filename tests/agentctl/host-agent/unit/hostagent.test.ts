@@ -22,7 +22,16 @@ import * as config from '#agentctl/src/core/config.ts';
 import { Failed, OUT, Plan, REPO, type RunOptions, type UtilApi } from '#agentctl/src/core/util.ts';
 import { hostagent } from '#agentctl/src/features/host-agent/index.ts';
 import { Checks, pins as pinned, render } from '#agentctl/src/features/stacks/index.ts';
-import { BASE, ONE, problems, quiet, resolve, type Sections, tempDir } from '#tests/agentctl/support/helpers.ts';
+import {
+  BASE,
+  configOn,
+  ONE,
+  problems,
+  quiet,
+  resolve,
+  type Sections,
+  tempDir,
+} from '#tests/agentctl/support/helpers.ts';
 import { hostAgentWith, stoppedHost, type FakeHost } from '#tests/agentctl/support/hostagent.ts';
 import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
 
@@ -677,6 +686,30 @@ describe('Rendering', () => {
     expect(hostagent.unit(cfg)).toContain(
       'ExecStart=/usr/bin/supervisord -n -c /srv/agentlab/hostagent/supervisord.conf',
     );
+  });
+
+  test("rootless by default: as the person running sudo agentctl, else its folder's owner; root only when set", () => {
+    const asSara = configOn({ hostAgentUser: () => 'sara' });
+    const port = { host_agent__enabled: true, host_agent__port: 7181 };
+    expect(asSara.resolve(ONE, port).host_agent.user).toBe('sara');
+    expect(asSara.resolve(ONE, { ...port, host_agent__user: 'root' }).host_agent.user).toBe('');
+    expect(asSara.resolve(ONE, { ...port, host_agent__user: 'omar' }).host_agent.user).toBe('omar');
+    expect(configOn({ hostAgentUser: () => 'Odd.Name' }).resolve(ONE, port).host_agent.user).toBe(''); // root
+    const [d, done] = tempDir();
+    const sudo = process.env['SUDO_USER'];
+    try {
+      const util = utilWith();
+      const host = config.liveHost(util);
+      process.env['SUDO_USER'] = 'sara';
+      expect(host.hostAgentUser(d)).toBe('sara');
+      process.env['SUDO_USER'] = 'root';
+      expect(host.hostAgentUser('/')).toBe(''); // root's folder, root's apply
+      expect(host.hostAgentUser(`${d}/missing`)).toBe('');
+    } finally {
+      if (sudo === undefined) delete process.env['SUDO_USER'];
+      else process.env['SUDO_USER'] = sudo;
+      done();
+    }
   });
 
   test('it runs as root, or rootless as the user set', () => {

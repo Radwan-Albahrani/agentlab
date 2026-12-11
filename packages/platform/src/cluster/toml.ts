@@ -444,7 +444,16 @@ function hostname(value: unknown, where: string, problems: string[], required = 
   return v;
 }
 
-function hostAgent(given: unknown, c: Table, mode: AuthMode, taken: number[], problems: string[]): HostAgentCfg {
+const USER_NAME = /^[a-z_][a-z0-9_-]*$/;
+
+function hostAgent(
+  given: unknown,
+  c: Table,
+  mode: AuthMode,
+  taken: number[],
+  problems: string[],
+  defaultUser: (folder: string) => string,
+): HostAgentCfg {
   const s = section(given, 'host_agent', problems);
   const folder = `${str(c['data']).replace(/\/+$/, '')}/hostagent`;
   const out: HostAgentCfg = {
@@ -459,7 +468,7 @@ function hostAgent(given: unknown, c: Table, mode: AuthMode, taken: number[], pr
     projects: [],
     context: str(s['context']),
     cpu_weight: 50,
-    user: str(s['user']) === 'root' ? '' : str(s['user']),
+    user: str(s['user']) === 'root' ? '' : str(s['user']), // rootless unless set to root
   };
   const weight = s['cpu_weight'];
   if (Number.isInteger(weight) && (weight as number) >= 1 && (weight as number) <= 10000)
@@ -479,8 +488,12 @@ function hostAgent(given: unknown, c: Table, mode: AuthMode, taken: number[], pr
   else problems.push('[host_agent] thread_mode must be "local" or "worktree"');
   if (typeof s['model'] !== 'string' || /\s/.test(out.model)) problems.push('[host_agent] model must be a model id');
   if (out.context && !out.context.startsWith('/')) problems.push('[host_agent] context must be an absolute path');
-  if (typeof s['user'] !== 'string' || (out.user && !/^[a-z_][a-z0-9_-]*$/.test(out.user)))
+  if (typeof s['user'] !== 'string' || (out.user && !USER_NAME.test(out.user)))
     problems.push('[host_agent] user must be a Linux user name ("" or "root" for root)');
+  if (!s['user']) {
+    const fallback = defaultUser(folder);
+    if (USER_NAME.test(fallback)) out.user = fallback; // else root
+  }
   out.projects = hostAgentProjects(s['projects'], problems);
   if (!out.enabled) return out;
   out.port = port(s['port'], '[host_agent] port', problems);
@@ -693,6 +706,7 @@ export interface ResolveOptions {
   channels?: ChannelsState;
   ramBytes?: () => number; // for total_memory = "auto"
   shortHost?: (domain: string) => string; // for short_host = "": the domain's short name if this machine resolves it
+  hostAgentUser?: (folder: string) => string; // for [host_agent] user unset: who it runs as ('' for root)
   warn?: (msg: string) => void;
 }
 
@@ -885,7 +899,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     slugs.set(person(o), [...(slugs.get(person(o)) ?? []), o]);
   }
   const taken = [...published, ...(isInt(hub['bark_port']) && hub['bark_port'] ? [hub['bark_port']] : [])];
-  const hostAgentCfg = hostAgent(raw['host_agent'] ?? {}, c, mode, taken, problems);
+  const hostAgentCfg = hostAgent(raw['host_agent'] ?? {}, c, mode, taken, problems, opts.hostAgentUser ?? (() => ''));
   if (hostAgentCfg.enabled && seen.includes(HOST_AGENT_ID)) {
     problems.push(`an agent is named ${repr(HOST_AGENT_ID)}, which the hub uses for the host agent: rename it`);
   }
