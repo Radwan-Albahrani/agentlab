@@ -387,6 +387,22 @@ export function matches(
   return found.has(c.id) || [c.title, c.identifier, c.linear.key, ...c.labels].some((s) => s.toLowerCase().includes(q));
 }
 
+/** The board header's counts: the open and started issues among `shown` (what the groups list), and all the board's
+ * open ones. Open issues are never paged, so the older closed ones loaded or not change nothing here. */
+export function headerCounts(all: DocketCard[], shown: DocketCard[], statuses: Pick<DocketStatus, 'id' | 'type'>[]) {
+  const type = new Map(statuses.map((s) => [s.id, s.type]));
+  const open = shown.filter((c) => !c.closed);
+  return {
+    open: open.length,
+    total: all.filter((c) => !c.closed).length,
+    started: open.filter((c) => type.get(c.status) === 'started').length,
+  };
+}
+
+/** "124 open · 63 in progress", or with a narrowed board "3 of 124 open · 1 in progress". */
+export const headerLine = (c: ReturnType<typeof headerCounts>) =>
+  `${c.open === c.total ? c.open : `${c.open} of ${c.total}`} open · ${c.started} in progress`;
+
 export const byPosition = (a: DocketCard, b: DocketCard) => a.position - b.position;
 
 /** A status's cards in their order. */

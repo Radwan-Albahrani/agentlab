@@ -617,8 +617,8 @@ test('a board shows two weeks of closed issues: the older ones page in, 50 at a 
   await older.getByRole('button', { name: 'Show 10 more' }).click();
   await expect(older).toContainText('All shown');
   await expect(card(page, 'Old closed issue 60')).toBeVisible();
-  // the status line counts the open ones only, with a dot between each part
-  await expect(main.locator('header')).toContainText(/Team · 2 members\s*·\s*\d+ open · \d+ in progress/);
+  // the status line counts the open ones only (the dot between its parts is drawn, not text)
+  await expect(main.locator('header')).toContainText(/Team · 2 members\s*\d+ open · \d+ in progress/);
   expect(errors).toEqual([]);
 });
 
