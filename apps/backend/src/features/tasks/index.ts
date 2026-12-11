@@ -1,7 +1,7 @@
 // The tasks feature: a chat thread kept in sync with a T3 chat, and what the companion keeps of it. A task's record, its
 // ledger (every message in and out and what waits on the owner), the decisions the owner is asked for and the lines of a
-// case's thread are companion.db's rows (schema.ts, TasksRepository); a task's turn moves through its machines
-// (machine.ts, utils/lifecycle.ts) and its messages to T3 are jobs on the turns queue (jobs.ts, utils/turns.ts).
+// case's thread are companion.db's rows (schema.ts, TasksRepository); a task's turn moves through its machine
+// (task.machine.ts, applied by utils/lifecycle.ts), its records through theirs (machine.ts) and its messages to T3 are jobs on the turns queue (jobs.ts, utils/turns.ts).
 import { Layer } from 'effect';
 import { TasksJobs } from './jobs.ts';
 import { TasksReaderRepository } from './reader.repository.ts';

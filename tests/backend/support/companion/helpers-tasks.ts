@@ -52,7 +52,7 @@ export function aTask(o: TaskOptions = {}): Task {
     at: 0,
     ended: 0,
   };
-  machine.settle(t);
+  machine.restoreTask(t);
   state.tasks[key(t.channel, t.thread_ts)] = t;
   return t;
 }

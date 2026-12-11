@@ -64,7 +64,7 @@ test('only a running turn pauses and the pause is the phase', () => {
   const t = newTask('C1', '9.2', 'T9', 'x', 'f9', '9.2', null, ROUTE);
   expect(() => {
     machine.pause(t, 1, null, 'run');
-  }).toThrow(IllegalStateError);
+  }).toThrow(machine.IllegalStateError);
   machine.beginTurn(t, 'owner', 'thread');
   machine.pause(t, 1, 99, 'run');
   expect(t.phase).toBe('paused');

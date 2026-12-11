@@ -3,13 +3,9 @@
 // bug, never something to work around. The companion's records and the adapters' own (a call's status, a guest reply)
 // use it.
 import { createMachine, type AnyStateMachine } from 'xstate';
+import { IllegalStateError } from '../utils/machine.ts';
 
-export class IllegalStateError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'IllegalStateError';
-  }
-}
+export { IllegalStateError };
 
 export class Machine<S extends string> {
   readonly name: string;

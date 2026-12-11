@@ -14,7 +14,7 @@ import { REVIEW } from '@/features/reviews/review.machine.ts';
 import { barredEntry, batch, keepEnded, run, verdictOf } from './batch.ts';
 import { finished } from './card.ts';
 import { finish, wrapUp } from './finish.ts';
-import { config, COMP, log, save, state } from './host.ts';
+import { config, COMP, log, machine, save, state } from './host.ts';
 import { joinBatch } from './join.ts';
 import { OFF } from './lookup.ts';
 import { openChat, ReviewsOffError, StartFailedError } from './open.ts';
@@ -120,7 +120,7 @@ async function stopCancelled(id: string, job: Job, by: string): Promise<void> {
     const task = state.tasks[(job.data as { task?: string }).task ?? ''];
     let why = '';
     if (task?.thread) {
-      task.stop_cause = 'agentlab'; // the interrupt this causes is no restart's cut
+      machine.stopSent(task); // the interrupt this causes is no restart's cut
       const res = await t3.stop(task.thread);
       if (!res.ok) why = `T3 refused the stop (${t3.replyText(res).slice(0, 200)})`;
       else if (!(await t3.settles(task.thread)))

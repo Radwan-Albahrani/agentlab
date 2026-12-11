@@ -53,10 +53,10 @@ async function holdOver(t: Task, at: number): Promise<void> {
   } catch {
     return; // T3 can't be read now: held on a later pass, never stopped half
   }
-  t.stop_cause = 'agentlab'; // the interrupt this causes is no restart's cut
+  machine.stopSent(t); // the interrupt this causes is no restart's cut
   const res = await t3.stop(t.thread);
   if (!res.ok) {
-    delete t.stop_cause;
+    machine.stopCleared(t);
     log.warn('holding a review over reviews at a time:', t.thread, t3.replyText(res).slice(0, 200));
     return;
   }
@@ -80,10 +80,10 @@ export async function keepSlots(): Promise<void> {
     if (working(at).length >= cap) break;
     const p = machine.paused(t);
     if (!p) continue;
-    p.told = at;
+    machine.pauseTold(t, at);
     const res = await t3.send(t.thread, SLOT_NUDGE);
     if (!res.ok) {
-      delete p.told;
+      machine.pauseUntold(t);
       log.warn('telling a held review to go on:', t.thread, t3.replyText(res).slice(0, 200));
     }
   }

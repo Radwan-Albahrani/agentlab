@@ -101,7 +101,7 @@ export function unpause(task: Task): void {
   if (p) {
     Object.assign(task, { last_status: '', last_status_at: 0 });
     machine.unpause(task);
-    if (p.why === 'slot') delete task.stop_cause; // its stop was ours: a restart's cut counts again
+    if (p.why === 'slot') machine.stopCleared(task); // its stop was ours: a restart's cut counts again
     const after = {
       signin: 'resumed after sign-in',
       slot: 'resumed in a free slot',
@@ -155,7 +155,7 @@ export async function holdForSignIn(task: Task, s: t3.Snapshot, at: number): Pro
     if (at - (p.told ?? 0) < SIGNIN_TELL_EVERY_MS) return true;
     const changed = await t3.loginChangedAt();
     if (changed === null || changed <= p.at) return true;
-    p.told = at;
+    machine.pauseTold(task, at);
     const res = await t3.send(task.thread, SIGNIN_NUDGE);
     if (res.ok) log.info('signed in again, said continue', task.thread);
     else log.warn('signed in again, but T3 refused the continue:', task.thread, t3.replyText(res));
@@ -188,8 +188,7 @@ export const CLOSED_EVERY_MS = MINUTE_MS; // between two looks at whether a usag
 // and its line says cancelled, never paused with a resume time.
 async function endClosedPause(task: Task, why: string): Promise<void> {
   resetRetry(task);
-  machine.unpause(task);
-  task.pause_closed = why;
+  machine.cancelPause(task, why);
   await closeLine(task, `cancelled: ${why}`);
   await ended(task, 'stopped', false);
   await chat.turnEnded(task.channel, task.trigger_ts, task.latest || '', 'stopped');
@@ -210,7 +209,7 @@ export async function holdForLimit(task: Task, s: t3.Snapshot, at: number): Prom
   if (p?.why === 'limit' && p.run === s.last_done) {
     // nothing ran since the pause
     if (at - (p.checked ?? 0) >= CLOSED_EVERY_MS) {
-      p.checked = at;
+      machine.pauseChecked(task, at);
       const closed = await t3.pauseClosed(task.thread);
       if (closed) {
         await endClosedPause(task, closed);
