@@ -1,11 +1,13 @@
 // A board's (or a project's) repository setting as an agent's workspace has it. The setting names a repository by its
 // workspace folder (acme-app), its path there (/workspace/acme-app), its GitHub owner/name
 // (example/app) or GitHub URL, which is matched against each folder's origin remote.
+import { z } from 'zod';
 
-export interface WorkspaceRepo {
-  folder: string;
-  github: string; // its origin's owner/name on GitHub ('' : none there)
-}
+export const WorkspaceRepo = z.object({
+  folder: z.string(),
+  github: z.string(), // its origin's owner/name on GitHub ('' : none there)
+});
+export type WorkspaceRepo = z.infer<typeof WorkspaceRepo>;
 
 const GITHUB = /github\.com[:/]([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:[/#?].*)?$/i;
 const OWNER_NAME = /^([\w.-]+)\/([\w.-]+?)(?:\.git)?$/;

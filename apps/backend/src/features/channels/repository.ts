@@ -8,6 +8,7 @@ import { Context, Effect, Layer } from 'effect';
 import type { WhatsappLink, Attachment, Channel, ChannelSetting } from '@agentlab/core/channels';
 import type { ChatApp } from '@agentlab/core/chat-apps';
 import { Database, type Db } from '@/core/database.ts';
+import type { ChannelPersisted } from './machine.ts';
 import {
   attachmentAccess,
   attachmentFeatures,
@@ -28,8 +29,8 @@ export class ChannelsRepository extends Context.Service<
     readonly get: (id: string) => Channel | undefined;
     // the cluster's channels diffed in; the ids of those no longer listed, deleted with all their rows
     readonly sync: (list: readonly Channel[], atMs: number) => string[];
-    readonly snapshotOf: (id: string) => unknown;
-    readonly saveSnapshot: (id: string, snapshot: unknown, atMs: number) => void;
+    readonly snapshotOf: (id: string) => ChannelPersisted | null | undefined;
+    readonly saveSnapshot: (id: string, snapshot: ChannelPersisted, atMs: number) => void;
     readonly settings: (companion?: string) => ChannelSetting[];
     // the owner's feature values on one attachment, by feature key
     readonly featuresOf: (channel: string, companion: string) => Record<string, unknown>;

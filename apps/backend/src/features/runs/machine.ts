@@ -3,43 +3,49 @@
 // and records the effects it owes in an outbox, in the same transaction as the new snapshot; a move it does not allow
 // throws.
 import { assign, initialTransition, setup, transition, type SnapshotFrom } from 'xstate';
+import { z } from 'zod';
 import {
   canMove,
   CHAT_STAGES,
   HALT_CHECKS,
   HALT_TRIES,
+  HaltShown,
+  HOLDS,
+  Stage,
   type Ask,
   type Halt,
   type Hold,
-  type Stage,
 } from '@agentlab/core/docket-model';
 
-export interface PipelineSettings {
-  plans: 'always' | 'risky' | 'never'; // when the owner OKs a plan
-  merge: 'ask' | 'low_risk' | 'never'; // low_risk: an approved, green, low-risk PR merges alone
-  rounds: number; // fix rounds before the run asks the owner
-}
+// Loose: a saved run keeps the keys the dispatch it came with has (its repository).
+export const PipelineSettings = z.looseObject({
+  plans: z.enum(['always', 'risky', 'never']), // when the owner OKs a plan
+  merge: z.enum(['ask', 'low_risk', 'never']), // low_risk: an approved, green, low-risk PR merges alone
+  rounds: z.number(), // fix rounds before the run asks the owner
+});
+export type PipelineSettings = z.infer<typeof PipelineSettings>;
 
 export const SEND_BACKS = 2; // a partial hand-over is sent back this often before the owner is asked
 export const REMINDERS = 1; // a chat that ended without its hand-over is reminded this often before the owner is asked
 export const CONTINUES = 5; // a turn T3's restarts cut (and T3 did not continue) is told to carry on this often
 
-export interface PipelineContext {
-  settings: PipelineSettings;
-  attempt: number;
-  rounds: number; // fix rounds used in this attempt
-  blockedFrom: Stage | null;
-  verdict: '' | 'approve' | 'changes';
-  risky: boolean; // the plan touches something risky (or says high risk)
-  split: boolean; // the plan splits into parts: the OK makes the later parts sub-issues
-  halts: number; // stops sent to T3 (or that T3 refused) since it stopped or failed
-  checks: number; // reads of T3 since the last stop was sent
-  haltWhy: string; // what the last halt step saw: T3's refusal, its chats' runs still going, or settled
-  sendBacks: number; // partial hand-overs sent back in this stage
-  reminders: number; // missing hand-overs reminded in this stage
-  continues: number; // restart-cut turns told to carry on in this stage
-  hold: Hold | ''; // why a chat stage is stuck ('' : it is not)
-}
+export const PipelineContext = z.looseObject({
+  settings: PipelineSettings,
+  attempt: z.number(),
+  rounds: z.number(), // fix rounds used in this attempt
+  blockedFrom: Stage.nullable(),
+  verdict: z.enum(['', 'approve', 'changes']),
+  risky: z.boolean(), // the plan touches something risky (or says high risk)
+  split: z.boolean(), // the plan splits into parts: the OK makes the later parts sub-issues
+  halts: z.number(), // stops sent to T3 (or that T3 refused) since it stopped or failed
+  checks: z.number(), // reads of T3 since the last stop was sent
+  haltWhy: z.string(), // what the last halt step saw: T3's refusal, its chats' runs still going, or settled
+  sendBacks: z.number(), // partial hand-overs sent back in this stage
+  reminders: z.number(), // missing hand-overs reminded in this stage
+  continues: z.number(), // restart-cut turns told to carry on in this stage
+  hold: z.enum([...HOLDS, '']), // why a chat stage is stuck ('' : it is not)
+});
+export type PipelineContext = z.infer<typeof PipelineContext>;
 
 export type ResumeTo = 'plan' | 'work' | 'review';
 
@@ -79,22 +85,24 @@ export type PipelineEvent =
   | { type: 'nudged' }; // the owner's Nudge
 
 // What a move owes, done by the agent's effect outbox; each is idempotent under the key the agent gives it.
-export type Effect =
-  | { effect: 'startPlan' } // the plan-and-work chat, in its worktree
-  | { effect: 'goAhead' } // the work prompt into the plan's chat
-  | { effect: 'planChange'; text: string }
-  | { effect: 'answer'; text: string } // the owner's answer into the chat that asked
-  | { effect: 'split' } // the later parts of a split plan become sub-issues on Docket
-  | { effect: 'prReady' } // the draft PR out of draft
-  | { effect: 'startReview' } // to the companion, or the agent's own review chat (again after a fix)
-  | { effect: 'findings' } // the review's findings into the work chat
-  | { effect: 'sendBack'; missing: string[] } // the plan steps a hand-over left out
-  | { effect: 'remind' } // the hand-over a chat ended without
-  | { effect: 'carryOn' } // a turn T3's restart cut and T3 did not continue
-  | { effect: 'nudge' } // the owner's Nudge: a "continue", or the held effect again
-  | { effect: 'haltChats' } // T3's stop for the run's chats that run
-  | { effect: 'withdrawReview' } // the companion's review hand-over, if one is open
-  | { effect: 'merge' };
+export const Effect = z.discriminatedUnion('effect', [
+  z.object({ effect: z.literal('startPlan') }), // the plan-and-work chat, in its worktree
+  z.object({ effect: z.literal('goAhead') }), // the work prompt into the plan's chat
+  z.object({ effect: z.literal('planChange'), text: z.string() }),
+  z.object({ effect: z.literal('answer'), text: z.string() }), // the owner's answer into the chat that asked
+  z.object({ effect: z.literal('split') }), // the later parts of a split plan become sub-issues on Docket
+  z.object({ effect: z.literal('prReady') }), // the draft PR out of draft
+  z.object({ effect: z.literal('startReview') }), // to the companion, or the agent's own review chat (again after a fix)
+  z.object({ effect: z.literal('findings') }), // the review's findings into the work chat
+  z.object({ effect: z.literal('sendBack'), missing: z.array(z.string()) }), // the plan steps a hand-over left out
+  z.object({ effect: z.literal('remind') }), // the hand-over a chat ended without
+  z.object({ effect: z.literal('carryOn') }), // a turn T3's restart cut and T3 did not continue
+  z.object({ effect: z.literal('nudge') }), // the owner's Nudge: a "continue", or the held effect again
+  z.object({ effect: z.literal('haltChats') }), // T3's stop for the run's chats that run
+  z.object({ effect: z.literal('withdrawReview') }), // the companion's review hand-over, if one is open
+  z.object({ effect: z.literal('merge') }),
+]);
+export type Effect = z.infer<typeof Effect>;
 export type EffectName = Effect['effect'];
 
 type Owed = (a: { context: PipelineContext; event: PipelineEvent }) => Effect | null;
@@ -383,16 +391,23 @@ export type PipelineSnapshot = SnapshotFrom<typeof pipeline>;
 // already run its course, and one saved halting (before requesting and confirming) comes back requesting, so a stop is
 // sent and confirmed. One saved stopped before stopping, its chats not halted yet, comes back stopping. stuck: a chat
 // stage's chat needs its owner (none: active); one saved before holds were named comes back held as quiet.
-export interface SavedRun {
-  stage: Stage;
-  halt?: Halt | 'halting';
-  stuck?: true;
-  context: Omit<
-    PipelineContext,
-    'halts' | 'checks' | 'haltWhy' | 'split' | 'sendBacks' | 'reminders' | 'continues' | 'hold'
-  > &
-    Partial<PipelineContext>;
-}
+// Loose: a saved run keeps the keys an older version wrote. A context saved before some fields existed lacks them.
+export const SavedRun = z.looseObject({
+  stage: Stage,
+  halt: z.enum([...HaltShown.options, 'halting']).optional(),
+  stuck: z.literal(true).optional(),
+  context: PipelineContext.partial({
+    halts: true,
+    checks: true,
+    haltWhy: true,
+    split: true,
+    sendBacks: true,
+    reminders: true,
+    continues: true,
+    hold: true,
+  }),
+});
+export type SavedRun = z.infer<typeof SavedRun>;
 
 export function begin(settings: PipelineSettings, attempt = 1): PipelineSnapshot {
   return initialTransition(pipeline, { settings, attempt })[0];
@@ -418,7 +433,7 @@ export function save(snapshot: PipelineSnapshot): SavedRun {
 }
 
 export function restore(saved: SavedRun): PipelineSnapshot {
-  const context: PipelineContext = {
+  const context = PipelineContext.parse({
     halts: 0,
     checks: 0,
     haltWhy: '',
@@ -428,7 +443,7 @@ export function restore(saved: SavedRun): PipelineSnapshot {
     continues: 0,
     hold: '',
     ...saved.context,
-  };
+  });
   if (saved.stuck && !context.hold) context.hold = 'quiet';
   const halt = saved.halt === 'halting' ? 'requesting' : saved.halt;
   let value: string | Record<string, string> = saved.stage;

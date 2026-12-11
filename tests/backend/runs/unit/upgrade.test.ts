@@ -1,8 +1,10 @@
 // Runs saved before the Effect core (runs.db rows in the old shape) load, report what they can be resumed to, and
 // resume to their real step after the upgrade: the shape below is a stopped live run's, its texts made up.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
-import { stageOf, stuckOf } from '#backend/src/features/runs/machine.ts';
-import { chats, handovers, runs } from '#tests/support/accounts/tables.ts';
+import type { Stage } from '@agentlab/core/docket-model';
+import { stageOf, stuckOf, type SavedRun } from '#backend/src/features/runs/machine.ts';
+import type { StoredFacts } from '#backend/src/features/runs/utils/facts.ts';
+import { chats, handovers } from '#tests/support/accounts/tables.ts';
 import { tick } from '#backend/src/features/runs/utils/reconcile.ts';
 import { reportResumables, startRun } from '#backend/src/features/runs/utils/owner-events.ts';
 import { dispatch, loudLog, quietLog, World } from '#tests/support/accounts/world.ts';
@@ -24,61 +26,60 @@ const OLD = 'old1';
 const PLAN_CHAT = 'mcp:plan-chat';
 
 // A run stopped in review before the upgrade: no `handed`, `turns`, `reports` or `owed` in its facts, an old
-// `send` record, and a context without hold, send-back or reminder counts.
-function oldRun(w: World, over: { stage?: string; saved?: object; facts?: object } = {}): void {
+// `send` record, and a context without hold, send-back or reminder counts. Its row is written as the old version wrote
+// it, past the table's checks of what is written (reading it is what is tested).
+function oldRun(w: World, over: { stage?: Stage; saved?: Partial<SavedRun>; facts?: StoredFacts } = {}): void {
   const issue = dispatch({ runId: OLD }).issue;
-  w.deps.db
-    .insert(runs)
-    .values({
+  const row = {
+    dispatch: {
       runId: OLD,
-      dispatch: {
-        runId: OLD,
-        issue,
-        hints: { comments: [], links: [] },
+      issue,
+      hints: { comments: [], links: [] },
+      settings: { repo: 'app', plans: 'risky', merge: 'ask', rounds: 3 },
+      resume: true,
+    },
+    saved: {
+      stage: over.stage ?? 'stopped',
+      halt: 'halted',
+      context: {
+        halts: 2,
+        checks: 0,
+        haltWhy: "T3 shows the chat's run settled (status cancelled)",
         settings: { repo: 'app', plans: 'risky', merge: 'ask', rounds: 3 },
-        resume: true,
+        attempt: 1,
+        rounds: 0,
+        blockedFrom: null,
+        verdict: '',
+        risky: true,
       },
-      saved: {
-        stage: over.stage ?? 'stopped',
-        halt: 'halted',
-        context: {
-          halts: 2,
-          checks: 0,
-          haltWhy: "T3 shows the chat's run settled (status cancelled)",
-          settings: { repo: 'app', plans: 'risky', merge: 'ask', rounds: 3 },
-          attempt: 1,
-          rounds: 0,
-          blockedFrom: null,
-          verdict: '',
-          risky: true,
-        },
-        ...over.saved,
-      },
-      facts: {
-        project: 'app',
-        picked: '',
-        approved: true,
-        send: { key: 'work-a1', message: 'Go: the plan is approved.', what: 'go-ahead', at: 1000, state: 'sent' },
-        reviewBy: 'companion',
-        pr: { repo: 'acme/app', number: 12, url: 'https://github.com/acme/app/pull/12' },
-        branch: 'docket/age-1-fix-login',
-        plan: ['Read the redirect', 'Fix it', 'Test it'],
-        risk: 'normal',
-        reasons: ['touches auth'],
-        touches: ['app/login.py'],
-        review: null,
-        ci: '',
-        note: '',
-        ended: 'stopped by person:owner@example.com',
-        seq: 41,
-        activeMs: 1000,
-        wait: '',
-        worktree: '/workspace/worktrees/app/AGE-1',
-        ...over.facts,
-      },
-      updatedMs: 10_000, // saved after the chat's last turn (ended at 2)
-    })
-    .run();
+      ...over.saved,
+    },
+    facts: {
+      project: 'app',
+      picked: '',
+      approved: true,
+      send: { key: 'work-a1', message: 'Go: the plan is approved.', what: 'go-ahead', at: 1000, state: 'sent' },
+      reviewBy: 'companion',
+      pr: { repo: 'acme/app', number: 12, url: 'https://github.com/acme/app/pull/12' },
+      branch: 'docket/age-1-fix-login',
+      plan: ['Read the redirect', 'Fix it', 'Test it'],
+      risk: 'normal',
+      reasons: ['touches auth'],
+      touches: ['app/login.py'],
+      review: null,
+      ci: '',
+      note: '',
+      ended: 'stopped by person:owner@example.com',
+      seq: 41,
+      activeMs: 1000,
+      wait: '',
+      worktree: '/workspace/worktrees/app/AGE-1',
+      ...over.facts,
+    },
+  };
+  w.deps.db.$client
+    .query('insert into runs (run_id, dispatch, saved, facts, updated_ms) values (?, ?, ?, ?, ?)')
+    .run(OLD, JSON.stringify(row.dispatch), JSON.stringify(row.saved), JSON.stringify(row.facts), 10_000); // saved after the chat's last turn (ended at 2)
   w.deps.db.insert(chats).values({ threadId: PLAN_CHAT, purpose: 'work', runId: OLD, createdMs: 500 }).run();
   w.deps.db
     .insert(handovers)

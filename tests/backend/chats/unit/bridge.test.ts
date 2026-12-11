@@ -11,7 +11,9 @@ import { loginChangedAt } from '#backend/src/features/sign-ins/index.ts';
 import * as companions from '#backend/src/features/companions/utils/records.ts';
 import { eq } from 'drizzle-orm';
 import { Effect } from 'effect';
+import type { Stage } from '@agentlab/core/docket-model';
 import { chats, handovers, runs } from '#tests/support/accounts/tables.ts';
+import { dispatch, savedAt } from '#tests/support/accounts/world.ts';
 import { appFeaturesOf, chatsRoutesOf, featuresOf } from '#tests/support/accounts/layers.ts';
 import { MIGRATIONS, openDatabase } from '#backend/src/core/database.ts';
 import { fakeT3Mcp, t3Sessions, testCtx, type FakeMcp, type TestCtx } from '#tests/support/accounts/agent.ts';
@@ -523,8 +525,11 @@ describe('the bridge', () => {
   test('a hand-over left open or taken by a run that is over is withdrawn when the companion looks', async () => {
     const ctx = testCtx();
     const { app, db } = await bridged(ctx);
-    const run = (runId: string, stage: string) =>
-      db.insert(runs).values({ runId, dispatch: {}, saved: { stage }, facts: {}, updatedMs: 1000 }).run();
+    const run = (runId: string, stage: Stage) =>
+      db
+        .insert(runs)
+        .values({ runId, dispatch: dispatch({ runId }), saved: savedAt(stage), facts: {}, updatedMs: 1000 })
+        .run();
     run('over', 'stopped');
     run('going', 'reviewing');
     db.insert(handovers)

@@ -79,7 +79,11 @@ export const Called = z.object({
 });
 export type Called = z.infer<typeof Called>;
 
-export const WatchLog = z.object({ at: EpochMs, by: z.string(), what: z.string() });
+export const WatchLog = z.object({
+  at: EpochMs,
+  by: z.string(),
+  what: z.string(),
+});
 export type WatchLog = z.infer<typeof WatchLog>;
 
 export const NOTICE_KINDS = ['started', 'released', 'severe', 'hit', 'claim', 'fix', 'needs', 'summary'] as const;

@@ -1,23 +1,25 @@
 // The watches' tables in runs.db (the agent's Accounts app keeps them): a PR watch and its claims, checks, hits, notices, the
 // connectors' sign-ins it saw and what the owner allowed (each allowed call and read with its signed approval).
 import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { jsonColumn } from '@agentlab/platform/utils/json-column';
 import {
   CLAIM_STATES,
+  Called,
+  Evidence,
   FIX_STATES,
   NOTICE_KINDS,
+  NoticeButton,
   SIGNIN_STATES,
   WATCH_STATES,
-  type Called,
-  type Evidence,
-  type NoticeButton,
-  type WatchLog,
-  type WatchView,
+  WatchLog,
+  WatchView,
 } from '@agentlab/core/watch';
-import type { ClaimContext } from './claim.machine.ts';
-import type { FixContext } from './fix.machine.ts';
-import type { SigninContext } from './signin.machine.ts';
-import type { Ask, CheckOut, Claim, Plan, ReadTools, RepoConfig, Shown } from './utils/spec.ts';
-import type { WatchContext } from './watch.machine.ts';
+import { z } from 'zod';
+import { ClaimContext } from './claim.machine.ts';
+import { FixContext } from './fix.machine.ts';
+import { SigninContext } from './signin.machine.ts';
+import { Ask, CheckOut, Claim, Plan, ReadTools, RepoConfig, Shown } from './utils/spec.ts';
+import { WatchContext } from './watch.machine.ts';
 
 // A PR watch: the PR and its way to production so far, where it was asked from (its notices go there; null: nowhere,
 // the hub and its T3 chat show it), its machine's state and context (watch.machine.ts), its T3 chat, the release
@@ -30,28 +32,24 @@ export const watches = sqliteTable(
     number: integer('number').notNull(),
     title: text('title').notNull().default(''),
     url: text('url').notNull().default(''),
-    pr: text('pr', { mode: 'json' })
-      .$type<WatchView['pr']>()
-      .notNull()
-      .default({ openedAt: 0, mergedAt: 0, review: '', checks: '' }),
-    called: text('called', { mode: 'json' }).$type<Called | null>(), // null: started in T3 or on the hub
+    pr: jsonColumn('pr', WatchView.shape.pr).notNull().default({ openedAt: 0, mergedAt: 0, review: '', checks: '' }),
+    called: jsonColumn('called', Called.nullable()), // null: started in T3 or on the hub
     by: text('by').notNull(), // who started it, in words
     state: text('state', { enum: WATCH_STATES }).notNull(),
-    context: text('context', { mode: 'json' }).$type<WatchContext>().notNull(),
+    context: jsonColumn('context', WatchContext).notNull(),
     thread: text('thread').notNull().default(''),
     // the PRs started together share a batch: one plan sheet with one Allow (batch.ts); '' for one started alone
     batch: text('batch').notNull().default(''),
     // the model each of its chat's steps ran on (the exploration, the looks into claims), as T3 showed it
-    models: text('models', { mode: 'json' })
-      .$type<{ explore: string; look: string }>()
+    models: jsonColumn('models', z.object({ explore: z.string(), look: z.string() }))
       .notNull()
       .default({ explore: '', look: '' }),
-    config: text('config', { mode: 'json' }).$type<RepoConfig | null>(),
-    plan: text('plan', { mode: 'json' }).$type<Plan>().notNull().default({ reads: [], watchFor: [] }),
-    asks: text('asks', { mode: 'json' }).$type<Ask[]>().notNull().default([]), // a release tool not read-only it asks for
+    config: jsonColumn('config', RepoConfig.nullable()),
+    plan: jsonColumn('plan', Plan).notNull().default({ reads: [], watchFor: [] }),
+    asks: jsonColumn('asks', z.array(Ask)).notNull().default([]), // a release tool not read-only it asks for
     answer: text('answer').notNull().default(''), // the owner's words on how they check production
-    noSignal: text('no_signal', { mode: 'json' }).$type<string[]>().notNull().default([]),
-    log: text('log', { mode: 'json' }).$type<WatchLog[]>().notNull().default([]),
+    noSignal: jsonColumn('no_signal', z.array(z.string())).notNull().default([]),
+    log: jsonColumn('log', z.array(WatchLog)).notNull().default([]),
     summary: text('summary').notNull().default(''),
     created: integer('created_ms').notNull(),
     updated: integer('updated_ms').notNull(),
@@ -67,9 +65,9 @@ export const watchClaims = sqliteTable(
     watchId: text('watch_id')
       .notNull()
       .references(() => watches.id, { onDelete: 'cascade' }),
-    spec: text('spec', { mode: 'json' }).$type<Claim>().notNull(),
+    spec: jsonColumn('spec', Claim).notNull(),
     state: text('state', { enum: CLAIM_STATES }).notNull(),
-    context: text('context', { mode: 'json' }).$type<ClaimContext>().notNull(),
+    context: jsonColumn('context', ClaimContext).notNull(),
   },
   (t) => [index('watch_claims_watch').on(t.watchId)],
 );
@@ -91,7 +89,7 @@ export const watchChecks = sqliteTable(
     at: integer('at_ms').notNull(),
     state: text('state', { enum: ['running', 'done', 'missed'] }).notNull(),
     why: text('why').notNull().default(''), // why it missed
-    output: text('output', { mode: 'json' }).$type<CheckOut | null>(),
+    output: jsonColumn('output', CheckOut.nullable()),
   },
   (t) => [index('watch_checks_watch').on(t.watchId)],
 );
@@ -108,7 +106,7 @@ export const watchBatches = sqliteTable('watch_batches', {
 export const watchCheckChats = sqliteTable('watch_check_chats', {
   thread: text('thread').primaryKey(),
   opened: integer('opened_ms').notNull(),
-  tools: text('tools', { mode: 'json' }).$type<ReadTools>().notNull(),
+  tools: jsonColumn('tools', ReadTools).notNull(),
 });
 
 // A claim a check saw not working, or something new it saw break: a wake triages it with the others waiting, later
@@ -125,16 +123,15 @@ export const watchHits = sqliteTable(
     title: text('title').notNull(), // the check's words (the hub's), sent to chat apps only made plain
     why: text('why').notNull().default(''), // what the check saw
     severe: integer('severe', { mode: 'boolean' }).notNull().default(false),
-    evidence: text('evidence', { mode: 'json' }).$type<Evidence[]>().notNull().default([]),
+    evidence: jsonColumn('evidence', z.array(Evidence)).notNull().default([]),
     first: integer('first_ms').notNull(),
     last: integer('last_ms').notNull(),
     woken: integer('woken', { mode: 'boolean' }).notNull().default(false), // a wake took it
-    models: text('models', { mode: 'json' })
-      .$type<{ triage: string; fix: string }>()
+    models: jsonColumn('models', z.object({ triage: z.string(), fix: z.string() }))
       .notNull()
       .default({ triage: '', fix: '' }),
     fixState: text('fix_state', { enum: FIX_STATES }),
-    fixContext: text('fix_context', { mode: 'json' }).$type<FixContext>(),
+    fixContext: jsonColumn('fix_context', FixContext),
   },
   (t) => [index('watch_hits_watch').on(t.watchId), index('watch_hits_fix').on(t.fixState)],
 );
@@ -143,14 +140,14 @@ export const watchHits = sqliteTable(
 export const watchSignins = sqliteTable('watch_signins', {
   server: text('server').primaryKey(),
   state: text('state', { enum: SIGNIN_STATES }).notNull(),
-  context: text('context', { mode: 'json' }).$type<SigninContext>().notNull(),
+  context: jsonColumn('context', SigninContext).notNull(),
   updated: integer('updated_ms').notNull(),
 });
 
 // What worked for a repository's last watch, kept for the next ones: its release signal and the exploration's notes.
 export const watchRepos = sqliteTable('watch_repos', {
   repo: text('repo').primaryKey(),
-  config: text('config', { mode: 'json' }).$type<RepoConfig>().notNull(),
+  config: jsonColumn('config', RepoConfig).notNull(),
   by: text('by').notNull(),
   at: integer('at_ms').notNull(),
 });
@@ -161,9 +158,9 @@ export const watchTools = sqliteTable('watch_tools', {
   repo: text('repo').notNull(),
   server: text('server').notNull(),
   tool: text('tool').notNull(),
-  args: text('args', { mode: 'json' }).$type<Record<string, unknown>>().notNull(),
+  args: jsonColumn('args', z.record(z.string(), z.unknown())).notNull(),
   approval: text('approval').notNull(),
-  plan: text('plan', { mode: 'json' }).$type<Shown>().notNull(), // what the Allow showed
+  plan: jsonColumn('plan', Shown).notNull(), // what the Allow showed
   by: text('by').notNull(),
   at: integer('at_ms').notNull(),
 });
@@ -174,7 +171,7 @@ export const watchReads = sqliteTable('watch_reads', {
   repo: text('repo').notNull(),
   server: text('server').notNull(),
   approval: text('approval').notNull(),
-  plan: text('plan', { mode: 'json' }).$type<Shown>().notNull(),
+  plan: jsonColumn('plan', Shown).notNull(),
   by: text('by').notNull(),
   at: integer('at_ms').notNull(),
 });
@@ -196,8 +193,8 @@ export const watchNotices = sqliteTable(
       .references(() => watches.id, { onDelete: 'cascade' }),
     kind: text('kind', { enum: NOTICE_KINDS }).notNull(),
     text: text('text').notNull(),
-    called: text('called', { mode: 'json' }).$type<Called | null>(),
-    buttons: text('buttons', { mode: 'json' }).$type<NoticeButton[]>().notNull().default([]),
+    called: jsonColumn('called', Called.nullable()),
+    buttons: jsonColumn('buttons', z.array(NoticeButton)).notNull().default([]),
     created: integer('created_ms').notNull(),
     taken: integer('taken_ms'), // the companion posted it
   },

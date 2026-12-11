@@ -665,7 +665,12 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   with the purpose `work` for its plan-and-work chat, `plan` for the chat that holds its plan when that is another one,
   `review` for its own review chat); a chat a later run went back to is bound to that run, so the run that was over stops
   nothing in it. The run's own record keeps no chat id, and the times it keeps (when it was last active or held, its next
-  read of T3) are epoch ms. Its reports to Docket carry `seq` (a report Docket has seen,
+  read of T3) are epoch ms. It keeps its issue by ids and card (`id`, `identifier`, `url`, the board's id) and reads the
+  rest (title, body, labels, priority, the board's name) from Docket through the link's `issue` call where it uses it
+  (the repository it picks, the plan chat's start, the review chat's start); a Docket that does not answer holds the
+  run, which tries again and is never failed for it, and a dispatch that still holds the content (an agent from
+  before, or a Docket from before the call, which answers 404) is used as it is. A run lets go of the content it
+  holds once Docket has given its issue back. Its reports to Docket carry `seq` (a report Docket has seen,
   sent again or late, changes nothing) and `atMs` (epoch ms; an older agent's `at` in seconds is read once, in the
   link contract). A plan the owner OKs in parts becomes one PR for this run and a sub-issue per later part (`split`,
   made once per part key). An owner's stop of a run's chat in T3 is final: the run holds until they Nudge, Resume or

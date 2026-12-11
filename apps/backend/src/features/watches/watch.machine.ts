@@ -14,17 +14,19 @@
 //   see production, an error) and goes back where it was; paused_rollback while production runs a deploy without the PR (noted in hit and
 //   fixing, which pause their checks and go there once over). Ends: done, stopped (the owner), expired (closed unmerged, or never released in
 //   7 days). Every state that isn't over takes stop, and the window's end and the 7 days reach every state they apply to.
-import { MAX_HOURS, type NeedKind, type WatchState } from '@agentlab/core/watch';
+import { MAX_HOURS, NEEDS, type NeedKind, type WatchState } from '@agentlab/core/watch';
 import { DAY_MS, HOUR_MS } from '@agentlab/platform/utils/time';
 import { and, assign, initialTransition, not, setup, transition, type SnapshotFrom } from 'xstate';
+import { z } from 'zod';
 
 export { MAX_HOURS, NEEDS, WATCH_STATES, watchOver, type NeedKind, type WatchState } from '@agentlab/core/watch';
 
-export interface Need {
-  kind: NeedKind;
-  server: string; // the connector, for signin and connect
-  detail: string;
-}
+export const Need = z.object({
+  kind: z.enum(NEEDS),
+  server: z.string(), // the connector, for signin and connect
+  detail: z.string(),
+});
+export type Need = z.infer<typeof Need>;
 
 const RESUMABLE = ['mapping', 'validating', 'armed', 'watching', 'hit', 'fixing', 'paused_rollback'] as const;
 type Resumable = (typeof RESUMABLE)[number];
@@ -32,21 +34,23 @@ type Resumable = (typeof RESUMABLE)[number];
 export const LIMITS = { repairs: 1 };
 export const FIX_WAIT_MS = DAY_MS; // a fix still not merged or declined this long after the window: the watch ends
 
-export interface WatchContext {
-  hours: number; // the window after release
-  need: Need | null;
-  resumeTo: Resumable | ''; // where needs_you goes back to
-  merged: boolean;
-  mergeSha: string;
-  releasedAt: number; // epoch ms, 0 before release
-  endsAt: number; // epoch ms, 0 before release
-  wakes: number; // triages started; names each one's job and file
-  repairs: number;
-  windowOver: boolean; // the window ended while a wake or fix ran
-  rollbackAt: number; // production runs a deploy without the PR since then; 0 when it runs the PR
-  resumedAt: number; // epoch ms the watch last left needs_you, 0 if never; missed checks before it are not counted
-  why: string; // why it stopped, expired or is done
-}
+// Loose: a saved context keeps the keys an older version wrote.
+export const WatchContext = z.looseObject({
+  hours: z.number(), // the window after release
+  need: Need.nullable(),
+  resumeTo: z.enum([...RESUMABLE, '']), // where needs_you goes back to
+  merged: z.boolean(),
+  mergeSha: z.string(),
+  releasedAt: z.number(), // epoch ms, 0 before release
+  endsAt: z.number(), // epoch ms, 0 before release
+  wakes: z.number(), // triages started; names each one's job and file
+  repairs: z.number(),
+  windowOver: z.boolean(), // the window ended while a wake or fix ran
+  rollbackAt: z.number(), // epoch ms production runs a deploy without the PR since; 0 when it runs the PR
+  resumedAt: z.number().default(0), // epoch ms the watch last left needs_you, 0 if never; missed checks before it are not counted
+  why: z.string(), // why it stopped, expired or is done
+});
+export type WatchContext = z.infer<typeof WatchContext>;
 
 export type WatchEvent =
   | { type: 'mapped' } // the exploration handed over its claims and what to watch for

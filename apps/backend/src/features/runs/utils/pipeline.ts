@@ -18,7 +18,7 @@ import { join } from 'node:path';
 import type { Layer } from 'effect';
 import { HOUR_MS, MINUTE_MS } from '@agentlab/platform/utils/time';
 import type { z } from 'zod';
-import type { toAgent } from '@agentlab/core/docket-link';
+import type { IssueBrief, IssueRef, toAgent } from '@agentlab/core/docket-link';
 import {
   CHAT_STAGES,
   type Ask,
@@ -29,12 +29,11 @@ import {
   type Stage,
 } from '@agentlab/core/docket-model';
 import { stageOf, type Effect as Owes, type PipelineSnapshot } from '@/features/runs/machine.ts';
-import type { Finding, Part } from './handoff.ts';
-import type { SavedTurn } from '@/features/runs/turn.machine.ts';
+import { Facts, type StoredFacts } from './facts.ts';
 import type { ModelSettings } from '@agentlab/core/models';
 import { capitalize, slugify } from '@agentlab/core/text-rules';
 import type { Models } from '@agentlab/platform/review/brief';
-import type { Plan, Ask as Rung } from '@agentlab/platform/review/triage';
+import type { Ask as Rung } from '@agentlab/platform/review/triage';
 import type { Ctx } from '@/core/agent-ctx.ts';
 import type { Db } from '@/core/database.ts';
 import type { Services } from '@/features/runs/utils/services.ts';
@@ -47,7 +46,11 @@ import type { PullState } from '@/features/github/index.ts';
 import type { Workspace } from '@/features/workspace/index.ts';
 import { reviewBrief } from '@/features/reviews/index.ts';
 
-export type Dispatch = z.output<typeof toAgent.startRun.input>;
+type Start = z.output<typeof toAgent.startRun.input>;
+export type Brief = z.output<typeof IssueBrief>;
+// A run's dispatch as runs.db keeps it: the issue whole as the service sent it, or by its ids and card alone once
+// Docket has given it back (utils/issue.ts); the content is then read from Docket where it is used.
+export type Dispatch = Omit<Start, 'issue'> & { issue: Brief | z.output<typeof IssueRef> };
 export type Decision = z.output<typeof toAgent.decide.input>;
 
 const RISKY = /migrat|\bauth|infra|secret|credential|dependenc|deploy|delet|drop table|permission/i;
@@ -58,41 +61,7 @@ export const HALT_RETRY_MS = 15_000; // a stop T3 refused is sent again after th
 export const PICKUP_MS = 300_000; // the companion looks for hand-overs every minute: five minutes is it being down
 const LEGACY_REFUSED = 'T3 did not take the go-ahead.'; // how a run from before `approved` failed once its plan was OK'd
 
-export interface Facts {
-  project: string; // the workspace folder of the board's repository, or the one the agent picked
-  picked: string; // why the agent picked it ('' : the settings named it, or it is the only one)
-  approved: boolean; // the plan in its plan chat is OK'd (by the owner, or the board needs none)
-  resumed: boolean; // this attempt went back to an earlier run's chat
-  reviewBy: '' | 'agent' | 'companion';
-  reviewPlan: Plan | null; // the ladder's sizing of the PR for the agent's own review chat (null: not sized)
-  pr: { repo: string; number: number; url: string } | null;
-  branch: string;
-  plan: string[];
-  parts: Part[]; // a plan split into PRs: part 1 is this run's, the others become sub-issues on the OK
-  subIssues: string[]; // the later parts' issues, once Docket made them
-  handed: '' | 'complete'; // the work was handed over whole (its plan steps done or moved), so a Resume reviews again
-  moved: { step: number; issue: string; why: string }[]; // plan steps the work moved to new issues
-  risk: 'low' | 'normal' | 'high';
-  reasons: string[];
-  touches: string[];
-  // url: the companion's review on GitHub, where its findings are; head: the commit it reviewed, the one a merge pins
-  review: { summary: string; findings: Finding[]; url: string; head: string };
-  ci: '' | 'passing' | 'failing' | 'running';
-  note: string;
-  ended: string; // what stopped or failed it, as its card says while its chats halt
-  reports: number; // how many reports it has made: the next one's seq
-  owed: number; // how many effects it has owed, for their keys
-  turns: Record<string, SavedTurn>; // its chats' turns, as it follows them
-  read: Record<string, string>; // per chat, the newest settled run whose hand-over was read (or found missing)
-  activeMs: number; // when it last entered a chat stage or was nudged (epoch ms): its stall watch counts from then
-  heldMs: number; // when it was last stuck (epoch ms)
-  wait: string; // the wait last told to Docket: a queued run's, or a usage limit holding a chat stage ('' : none)
-  limitHeldMs: number; // ms a usage limit held the companion's review: they do not count toward companionWaitMs
-  limitLookedMs: number; // the last look at the limit while the companion reviews (epoch ms)
-  haltReadMs: number; // a halting run's next read of T3 (epoch ms)
-  mergeLooks: number; // looks at a merge's running CI
-  autoTried: boolean; // the low_risk rule was checked for this approval
-}
+export type { Facts };
 
 export function freshFacts(): Facts {
   return {
@@ -132,9 +101,9 @@ export function freshFacts(): Facts {
 }
 
 // The facts of a run saved before the outbox: its step counter becomes its report counter.
-export function factsFrom(saved: Partial<Facts> & { seq?: number }): Facts {
+export function factsFrom(saved: StoredFacts): Facts {
   const fresh = freshFacts();
-  const facts = { ...fresh, ...saved, review: { ...fresh.review, ...saved.review } };
+  const facts = Facts.parse({ ...fresh, ...saved, review: { ...fresh.review, ...saved.review } });
   if (saved.reports === undefined) facts.reports = saved.seq ?? 0;
   // a run from before hand-overs were kept had its PR only once its work was taken: it was handed over whole
   if (saved.handed === undefined && saved.pr) facts.handed = 'complete';
@@ -216,9 +185,10 @@ function quoted(text: string): string {
     .join('\n');
 }
 
-export function branchOf(dispatch: Dispatch): string {
-  const slug = slugify(dispatch.issue.title, 40) || 'issue';
-  return `docket/${dispatch.issue.identifier.toLowerCase()}-${slug}`;
+// The branch a run's work goes on, from the issue's identifier and title (a dispatch that kept no title has none).
+export function branchOf(issue: Dispatch['issue']): string {
+  const slug = slugify('title' in issue ? issue.title : '', 40) || 'issue';
+  return `docket/${issue.identifier.toLowerCase()}-${slug}`;
 }
 
 function rolePrompt(role: { name: string; role: string; prompt: string } | undefined): string {
@@ -229,11 +199,10 @@ function rolePrompt(role: { name: string; role: string; prompt: string } | undef
 export function planPrompt(
   d: PipelineDeps,
   runId: string,
-  dispatch: Dispatch,
+  issue: Brief,
   facts: Facts,
   role?: Parameters<typeof rolePrompt>[0],
 ) {
-  const issue = dispatch.issue;
   return (
     rolePrompt(role) +
     `Docket issue ${issue.identifier}: "${issue.title}" (priority ${issue.priority}, board ${issue.board.name}).\n` +
@@ -264,7 +233,7 @@ const STEPS_SHAPE =
 
 export function workPrompt(d: PipelineDeps, runId: string, dispatch: Dispatch, facts: Facts): string {
   const key = dispatch.issue.identifier;
-  const branch = facts.branch || branchOf(dispatch);
+  const branch = facts.branch || branchOf(dispatch.issue);
   const start = facts.resumed
     ? `Docket resumed ${key}: carry on with the approved plan where the work stopped, in this chat's worktree on the ` +
       `branch ${branch}. `
@@ -282,10 +251,10 @@ export function workPrompt(d: PipelineDeps, runId: string, dispatch: Dispatch, f
   );
 }
 
-export function reviewPrompt(d: PipelineDeps, runId: string, dispatch: Dispatch, facts: Facts, models: Models): string {
+export function reviewPrompt(d: PipelineDeps, runId: string, issue: Brief, facts: Facts, models: Models): string {
   return reviewBrief({
     pr: facts.pr,
-    issue: dispatch.issue,
+    issue,
     box: folder(d, runId),
     plan: facts.reviewPlan,
     models,

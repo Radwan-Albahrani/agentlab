@@ -17,7 +17,7 @@ import {
   type Channel,
   type ChannelStatus,
 } from '@agentlab/core/channels';
-import { Lifecycle } from '#backend/src/features/channels/machine.ts';
+import { Lifecycle, type ChannelPersisted } from '#backend/src/features/channels/machine.ts';
 import { openChannels, reposOf } from '#tests/backend/support/channels/db.ts';
 import { REPO as ROOT } from '#tests/support/repo.ts';
 import { SLACK_HOST, SLACK_PORT } from './fakes.ts';
@@ -65,9 +65,9 @@ function staleDb(path: string): void {
     [SLACK, 7],
     [WHATSAPP, 2],
   ] as const) {
-    let snapshot: unknown = null;
+    const moves: ChannelPersisted[] = [];
     const life = new Lifecycle(undefined, (s) => {
-      snapshot = s;
+      moves.push(s);
     });
     life.send({ type: 'SECRETS_SET' });
     life.send({ type: 'DROPPED' });
@@ -76,6 +76,8 @@ function staleDb(path: string): void {
       life.send({ type: 'DROPPED' });
     }
     repos.channels.sync([c], 1);
+    const snapshot = moves.at(-1);
+    if (!snapshot) throw new Error('the channel never moved');
     repos.channels.saveSnapshot(c.id, snapshot, 1);
   }
   repos.store.put(WHATSAPP.id, { 'wa:device': 'leafy', 'wa:meta': { owner: OWNER } });

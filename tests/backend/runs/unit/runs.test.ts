@@ -899,3 +899,23 @@ describe('a run that can be resumed', () => {
     expect(card(w.ctx, w.ctx.issues.get(issue.id), board, OMAR).resume).toBe('');
   });
 });
+
+describe('the issue an agent reads for its run (the link’s issue call)', () => {
+  test('the agent that has a run of it gets it as it is now; another agent, or an issue unknown to Docket, gets none', async () => {
+    const { w, board, role } = await setup();
+    const issue = await createIssue(w.ctx, person(OMAR), board, {
+      title: 'Fix login',
+      assignee: OMARS,
+      status: role('ready'),
+    });
+    await say(w, issue.id, 'planning');
+    const omar = linkHandlers(w, 'omar');
+    const first = await omar.issue({ id: issue.id });
+    expect(first.issue).toMatchObject({ id: issue.id, title: 'Fix login', board: { id: board.id, key: board.key } });
+    expect(toDocket.issue.output.safeParse(first).success).toBe(true);
+    await editIssue(w.ctx, person(OMAR), issue.id, { title: 'Fix signup' });
+    expect((await omar.issue({ id: issue.id })).issue?.title).toBe('Fix signup');
+    expect(await linkHandlers(w, 'sara').issue({ id: issue.id })).toEqual({ issue: null });
+    expect(await omar.issue({ id: 'no-such-issue' })).toEqual({ issue: null });
+  });
+});

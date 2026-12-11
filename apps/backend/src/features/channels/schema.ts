@@ -15,6 +15,8 @@ import {
 import { CHAT_APPS } from '@agentlab/core/chat-apps';
 import { WHATSAPP_LINK_STATES } from '@agentlab/core/channels';
 import { oneOf } from '@agentlab/platform/db';
+import { jsonColumn, jsonValue } from '@agentlab/platform/utils/json-column';
+import { ChannelPersisted } from './machine.ts';
 
 export const channels = sqliteTable(
   'channels',
@@ -24,7 +26,7 @@ export const channels = sqliteTable(
     ownerId: text('owner_id').notNull(), // the person (person() slug)
     label: text('label').notNull(),
     appOwner: text('app_owner'), // the owner's id on the app as the transport learnt it (WhatsApp: whoever linked it)
-    snapshot: text('snapshot', { mode: 'json' }), // its lifecycle machine's persisted snapshot
+    snapshot: jsonColumn('snapshot', ChannelPersisted), // its lifecycle machine's persisted snapshot
     updatedMs: integer('updated_ms').notNull(),
   },
   () => [check('channels_app', oneOf('app', CHAT_APPS))],
@@ -93,7 +95,7 @@ export const attachmentFeatures = sqliteTable(
     channelId: text('channel_id').notNull(),
     companionId: text('companion_id').notNull(),
     feature: text('feature').notNull(),
-    value: text('value', { mode: 'json' }).notNull(),
+    value: jsonColumn('value', jsonValue).notNull(),
     settingBy: text('setting_by').notNull().default(''),
     updatedMs: integer('updated_ms').notNull(),
   },
@@ -172,7 +174,7 @@ export const store = sqliteTable(
       .notNull()
       .references(() => channels.id, { onDelete: 'cascade' }),
     key: text('key').notNull(),
-    value: text('value', { mode: 'json' }).notNull(),
+    value: jsonColumn('value', jsonValue).notNull(),
   },
   (t) => [primaryKey({ columns: [t.channelId, t.key] })],
 );

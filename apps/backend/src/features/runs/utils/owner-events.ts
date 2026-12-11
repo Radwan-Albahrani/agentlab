@@ -179,7 +179,7 @@ export function reportResumables(): Effect.Effect<void, T3Unreachable, Services>
   return Effect.gen(function* reportResumables() {
     for (const r of yield* (yield* RunsRepository).newestPerIssue()) {
       if (r.stage !== 'failed' && r.stage !== 'stopped') continue;
-      const resumable = yield* resumableOf(r.runId, r.dispatch as Dispatch);
+      const resumable = yield* resumableOf(r.runId, r.dispatch);
       yield* note(r.runId, { resumable });
     }
   });

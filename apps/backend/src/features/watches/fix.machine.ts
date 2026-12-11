@@ -13,35 +13,40 @@
 // adopted straight into merged (adopted_merged) and followed the same way. Pure; the hit's row keeps the snapshot.
 import type { FixState } from '@agentlab/core/watch';
 import { assign, initialTransition, setup, transition, type SnapshotFrom } from 'xstate';
+import { z } from 'zod';
 
 export { FIX_STATES, type FixState } from '@agentlab/core/watch';
 
-export interface FixPr {
-  repo: string;
-  number: number;
-  url: string;
-}
+export const FixPr = z.object({
+  repo: z.string(),
+  number: z.number(),
+  url: z.string(),
+});
+export type FixPr = z.infer<typeof FixPr>;
 
-export interface Adopted {
-  by: string; // the PR's author
-  title: string;
-}
+export const Adopted = z.object({
+  by: z.string(), // the PR's author
+  title: z.string(),
+});
+export type Adopted = z.infer<typeof Adopted>;
 
-export interface FixContext {
-  verdict: '' | 'ours' | 'not_ours' | 'noise';
-  summary: string; // triage's words: what broke and why
-  pr: FixPr | null;
-  sha: string; // the commit the review saw (the head when it was opened, without a review): the merge takes only it
-  review: '' | 'approve' | 'changes' | 'none';
-  reviewUrl: string;
-  why: string; // why it failed, or the last merge refusal
-  by: string; // who merged or declined
-  approval: string; // the owner's signed Merge (approval.ts), read again before GitHub is asked to merge
-  coveredBy: string; // the hit whose fix PR also fixes this one, '' when it has its own
-  adopted: Adopted | null; // set when the PR is a colleague's that the watch took instead of drafting one
-  findings: string; // what the review of an adopted PR found
-  releasedAt: number; // epoch ms an adopted PR reached production, 0 before
-}
+// Loose: a saved context keeps the keys an older version wrote; one saved before a field existed gets its default.
+export const FixContext = z.looseObject({
+  verdict: z.enum(['', 'ours', 'not_ours', 'noise']),
+  summary: z.string(), // triage's words: what broke and why
+  pr: FixPr.nullable(),
+  sha: z.string(), // the commit the review saw (the head when it was opened, without a review): the merge takes only it
+  review: z.enum(['', 'approve', 'changes', 'none']),
+  reviewUrl: z.string(),
+  why: z.string(), // why it failed, or the last merge refusal
+  by: z.string(), // who merged or declined
+  approval: z.string(), // the owner's signed Merge (approval.ts), read again before GitHub is asked to merge
+  coveredBy: z.string().default(''), // the hit whose fix PR also fixes this one, '' when it has its own
+  adopted: Adopted.nullable().default(null), // set when the PR is a colleague's that the watch took instead of drafting one
+  findings: z.string().default(''), // what the review of an adopted PR found
+  releasedAt: z.number().default(0), // epoch ms an adopted PR reached production, 0 before
+});
+export type FixContext = z.infer<typeof FixContext>;
 
 export type FixEvent =
   | { type: 'verdict'; verdict: 'ours' | 'not_ours' | 'noise'; summary: string }

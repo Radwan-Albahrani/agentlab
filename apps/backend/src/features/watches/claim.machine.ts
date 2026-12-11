@@ -3,23 +3,26 @@
 // ended first) / not_observable (nothing connected can show it, or three checks in a row couldn't tell). A confirmed
 // claim can still fail on a later check. A claim not confirmed or failing wakes the model: its report is kept here.
 // Pure; the claim's row keeps the snapshot.
-import type { CheckVerdict, ClaimState, Evidence } from '@agentlab/core/watch';
+import { CHECK_VERDICTS, Evidence, type CheckVerdict, type ClaimState } from '@agentlab/core/watch';
 import { and, assign, initialTransition, setup, transition, type SnapshotFrom } from 'xstate';
+import { z } from 'zod';
 
 export { CLAIM_STATES, type ClaimState } from '@agentlab/core/watch';
 
 export const CONFIRM_AFTER = 2; // checks in a row that saw it working
 export const UNCLEAR_AFTER = 3; // checks in a row that couldn't tell
 
-export interface ClaimContext {
-  verdict: CheckVerdict | ''; // the last check's
-  checkedAt: number; // epoch ms of the last check, 0 before the first
-  working: number; // checks in a row that saw it working
-  unclear: number; // checks in a row that couldn't tell
-  evidence: Evidence[];
-  detail: string; // why it is in its state, in words
-  report: string; // the model's look into it
-}
+// Loose: a saved context keeps the keys an older version wrote.
+export const ClaimContext = z.looseObject({
+  verdict: z.enum([...CHECK_VERDICTS, '']), // the last check's
+  checkedAt: z.number(), // epoch ms of the last check, 0 before the first
+  working: z.number(), // checks in a row that saw it working
+  unclear: z.number(), // checks in a row that couldn't tell
+  evidence: z.array(Evidence),
+  detail: z.string(), // why it is in its state, in words
+  report: z.string(), // the model's look into it
+});
+export type ClaimContext = z.infer<typeof ClaimContext>;
 
 export type ClaimEvent =
   | { type: 'arm' } // released: its checks start

@@ -2,20 +2,53 @@
 // JSON in its store): one strict Zod schema per record, so a record that doesn't fit (an unknown key, a state no machine
 // names) stops the companion at start instead of misbehaving later. The states inside are named by their machines:
 // ../machine.ts.
-import { FILE_STATES, ITEM_KINDS, ITEM_STATES, PHASES, ROUTE_BY } from '@agentlab/core/companion-model';
+import { ITEM_KINDS, ITEM_STATES, PHASES, ROUTE_BY } from '@agentlab/core/companion-model';
+import {
+  Any,
+  Attachment,
+  Audit,
+  Card,
+  Case,
+  ItemHistory,
+  Line,
+  Mirror,
+  Phases,
+  Post,
+  Queued,
+  Spot,
+  Turn,
+  type HEADS,
+  type MODES,
+  type OUTCOMES,
+  PARTY_KINDS,
+  type PLACES,
+  type TURN_BY,
+} from '@agentlab/platform/companion/shapes';
 import { z } from 'zod';
 import { GithubUser, OpenPullZ, Review, ReviewBatch, ReviewEntry, ReviewStack } from '@/features/reviews/index.ts';
 
 export type { Json } from '@agentlab/platform/chat';
-
-const Any = z.record(z.string(), z.unknown());
-
-export const PARTY_KINDS = ['owner', 'colleague', 'errand'] as const;
-export const HEADS = ['own', 'card', 'errand'] as const;
-export const MODES = ['private', 'shared'] as const;
-export const PLACES = ['thread', 'case', 't3'] as const; // where a turn's message was written
-export const TURN_BY = ['owner', 'colleague', 'decision', 't3', 'system'] as const;
-export const OUTCOMES = ['answered', 'asked', 'silent', 'nothing_to_do', 'failed', 'stopped'] as const;
+export {
+  Attachment,
+  Audit,
+  Card,
+  Case,
+  Clearing,
+  CopyRecord,
+  DmThread,
+  Line,
+  Mirror,
+  PollSpec,
+  Post,
+  Queued,
+  Turn,
+  HEADS,
+  MODES,
+  OUTCOMES,
+  PARTY_KINDS,
+  PLACES,
+  TURN_BY,
+} from '@agentlab/platform/companion/shapes';
 export type PartyKind = (typeof PARTY_KINDS)[number];
 export type Head = (typeof HEADS)[number];
 export type Mode = (typeof MODES)[number];
@@ -26,50 +59,12 @@ export type Outcome = (typeof OUTCOMES)[number];
 const Phase = z.enum(PHASES);
 const ItemKind = z.enum(ITEM_KINDS);
 const ItemState = z.enum(ITEM_STATES);
-const FileState = z.enum(FILE_STATES);
 
 export const Party = z.strictObject({ kind: z.enum(PARTY_KINDS), user: z.string() });
 export type Party = z.infer<typeof Party>;
 
-// A thread in the owner's DM: its head message (ch, ts), and the head's text when the companion keeps it current.
-export const DmThread = z.strictObject({ ch: z.string(), ts: z.string(), md: z.string().optional() });
-export type DmThread = z.infer<typeof DmThread>;
-
-export const Case = z.strictObject({
-  head: z.enum(HEADS),
-  mode: z.enum(MODES),
-  copy: DmThread.nullable(), // the copy of the colleague's conversation; null for an errand
-  private: DmThread, // the owner and the companion
-});
-export type Case = z.infer<typeof Case>;
-
-export const Turn = z.strictObject({
-  n: z.number().int().optional(),
-  by: z.enum(TURN_BY).optional(),
-  place: z.enum(PLACES).optional(),
-  state: z.enum(['running', 'ended']).optional(),
-  outcome: z.union([z.enum(OUTCOMES), z.literal('')]).optional(),
-  at: z.number().optional(),
-  ended: z.number().optional(),
-});
-export type Turn = z.infer<typeof Turn>;
-
-// A thinking line: where it was posted (it is always edited there).
-export const Line = z.strictObject({ ch: z.string(), ts: z.string(), since: z.number() });
-export type Line = z.infer<typeof Line>;
-
 export const Route = z.strictObject({ project: z.string(), by: z.enum(ROUTE_BY), why: z.string() });
 export type Route = z.infer<typeof Route>;
-
-// Who started a task and how; "for": who a run from the hub was for.
-export const Audit = z.strictObject({
-  by: z.string(),
-  via: z.string(),
-  approved_by: z.string().nullable(),
-  for: z.string().nullable(),
-  at: z.number(),
-});
-export type Audit = z.infer<typeof Audit>;
 
 // why: a usage limit (T3's resumer carries on at the reset) or an expired sign-in (the companion carries on once the
 // agent's login changes) or a review held over "Reviews at a time" (the companion says "continue" when a slot is free);
@@ -91,78 +86,8 @@ export const Retry = z.strictObject({
 });
 export type Retry = z.infer<typeof Retry>;
 
-// A message that waited for the turn under way (cases.queue).
-export const Queued = z.strictObject({
-  by: z.string(),
-  text: z.string(),
-  files: z.array(Any).nullable(),
-  ts: z.string(),
-});
-export type Queued = z.infer<typeof Queued>;
-
-export const Card = z.strictObject({ ch: z.string(), ts: z.string() });
-export type Card = z.infer<typeof Card>;
-
-export const PollSpec = z.strictObject({
-  question: z.string(),
-  options: z.array(z.string()),
-  closes: z.number(),
-  multiple: z.boolean(),
-});
-export type PollSpec = z.infer<typeof PollSpec>;
-
-const Spot2 = z.tuple([z.string(), z.string()]);
-
-// A message, poll or edit the agent wants out, checked (posts.ts).
-export const Post = z.strictObject({
-  channel: z.string().optional(),
-  to: z.array(z.string()).optional(),
-  thread: z.string().optional(),
-  text: z.string().optional(),
-  poll: PollSpec.optional(),
-  edit: z.string().optional(),
-  where: z.string().optional(),
-  msgs: z.array(Spot2).optional(),
-});
-export type Post = z.infer<typeof Post>;
-
-// A file on a message: path once ready ('' when held); note: why it was held, failed or withheld.
-export const Attachment = z.strictObject({ name: z.string(), path: z.string(), state: FileState, note: z.string() });
-export type Attachment = z.infer<typeof Attachment>;
-
-export const CopyRecord = z.strictObject({
-  ts: z.string(),
-  who: z.string(),
-  copy: z.string(),
-  state: z.enum(['copied', 'edited', 'deleted', 'failed']),
-  sig: z.string(),
-  files: z.array(Attachment),
-  note: z.string(),
-  seen: z.string().optional(),
-  seen_at: z.number().optional(),
-});
-export type CopyRecord = z.infer<typeof CopyRecord>;
-
 export const CaseSummary = z.strictObject({ text: z.string(), count: z.number().int(), at: z.number() });
 export type CaseSummary = z.infer<typeof CaseSummary>;
-
-export const Clearing = z.strictObject({
-  ch: z.string(),
-  heads: z.array(z.string()),
-  done: z.number().int(),
-  total: z.number().int(),
-});
-export type Clearing = z.infer<typeof Clearing>;
-
-export const Mirror = z.strictObject({
-  since: z.string(),
-  latest: z.number(),
-  copies: z.record(z.string(), CopyRecord),
-  posted: z.array(z.number()).optional(),
-  total: z.number().int().optional(),
-  clearing: Clearing.optional(),
-});
-export type Mirror = z.infer<typeof Mirror>;
 
 export const ItemData = z.strictObject({
   by: z.string().optional(),
@@ -182,7 +107,7 @@ export const ItemData = z.strictObject({
   md: z.string().optional(),
   post: Post.optional(),
   where: z.string().optional(),
-  msgs: z.array(Spot2).nullable().optional(),
+  msgs: z.array(Spot).nullable().optional(),
   reply: z.string().optional(),
   details: z.string().optional(),
   question: z.boolean().optional(),
@@ -199,7 +124,7 @@ export const Item = ItemData.extend({
   state: ItemState,
   at: z.number(),
   updated: z.number(),
-  history: z.array(z.tuple([ItemState, z.number(), z.string()])),
+  history: ItemHistory,
 });
 export type Item = z.infer<typeof Item>;
 
@@ -231,7 +156,7 @@ export const Task = z.strictObject({
   case: Case.optional(),
   turn: Turn.optional(),
   phase: Phase.optional(),
-  phases: z.array(z.tuple([Phase, z.number()])).optional(),
+  phases: Phases.optional(),
   items: z.array(Item).optional(),
   items_rev: z.number().int().optional(),
   question: z.boolean().optional(),

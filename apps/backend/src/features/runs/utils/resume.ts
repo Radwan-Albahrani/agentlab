@@ -12,7 +12,6 @@ import {
   resumeTo,
   type Dispatch,
   type Earlier,
-  type Facts,
   type Loaded,
 } from './pipeline.ts';
 import type { T3Unreachable } from '@/features/runs/errors.ts';
@@ -32,12 +31,12 @@ export function earlier(
     );
     for (const r of rows) {
       if (r.stage === 'merged' || (r.runId !== runId && !isOver(r.stage as never))) continue;
-      const facts = factsFrom(r.facts as Partial<Facts>);
+      const facts = factsFrom(r.facts);
       const thread = facts.plan.length ? planChatOf(r.chats) : '';
       if (!thread || facts.ended === 'plan declined') continue;
       const turn = yield* t3.turn(thread);
       if (turn.state === 'none' || turn.gone) continue;
-      const branch = facts.branch || branchOf(r.dispatch as Dispatch); // the branch its chat's worktree is on
+      const branch = facts.branch || branchOf(r.dispatch.issue); // the branch its chat's worktree is on
       return { thread, facts: { ...facts, branch }, approved: approvedIn(facts) };
     }
     return undefined;

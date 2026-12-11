@@ -3,6 +3,7 @@
 // owner_stopped the chat takes no message the run owes it by itself (a reminder, a carry-on), only one its owner asked
 // for (their Nudge) or a turn they start in T3. Pure: a move it does not allow is refused (`can`), never forced.
 import { assign, initialTransition, setup, transition, type SnapshotFrom } from 'xstate';
+import { z } from 'zod';
 
 // how T3 shows the turn ended (@agentlab/t3/db's TurnEnd)
 export type Ended = 'finished' | 'failed' | 'limit' | 'restart_cut' | 'owner_stopped';
@@ -68,11 +69,12 @@ export const turnMachine = setup({
 export type TurnSnapshot = SnapshotFrom<typeof turnMachine>;
 export type TurnState =
   'idle' | 'owed' | 'running' | 'finished' | 'failed' | 'limit' | 'cut' | 'owner_stopped' | 'gone';
-export interface SavedTurn {
-  state: TurnState;
-  key: string;
-  run: string;
-}
+export const SavedTurn = z.looseObject({
+  state: z.enum(['idle', 'owed', 'running', 'finished', 'failed', 'limit', 'cut', 'owner_stopped', 'gone']),
+  key: z.string(),
+  run: z.string(),
+});
+export type SavedTurn = z.infer<typeof SavedTurn>;
 
 export function freshTurn(): TurnSnapshot {
   return initialTransition(turnMachine)[0];

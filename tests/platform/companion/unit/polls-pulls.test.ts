@@ -54,7 +54,11 @@ const PULL = {
   created: '2026-12-01T10:00:00Z',
   head: 'abc1234',
   ci: 'passing',
-  review: { status: 'done', outcome: '2 findings', counts: { findings: 2 } },
+  review: {
+    status: 'done',
+    outcome: '2 findings',
+    counts: { findings: 2, blocking: 0, open: 2, open_blocking: 0, qa: '' },
+  },
 };
 
 // What the columns hold; options and labels have tables of their own since 0005_tasks_columns.

@@ -1,13 +1,6 @@
 // The open pull requests as the hub lists them: re-read from GitHub through the App, each with its latest review; who can work
 // on their repositories and which private ones the App sees (the hub's pickers); the monthly prune of old QA screenshots.
-import {
-  closedLine,
-  type Detail,
-  type GithubBeat,
-  type PullReview,
-  type PullRow,
-  type RunPos,
-} from '@agentlab/platform/companion';
+import { closedLine, type GithubBeat, type PullReview, type PullRow, type RunPos } from '@agentlab/platform/companion';
 import * as triage from '@agentlab/platform/review/triage';
 import { errorText } from '@agentlab/platform/utils/text';
 import { DAY_MS, HOUR_MS, MINUTE_MS } from '@agentlab/platform/utils/time';
@@ -130,7 +123,7 @@ export function rows(card: (k: string, t: Task) => CardRow): PullRow[] {
       const pause = c.status === 'paused' ? machine.paused(t) : null;
       if (pause) review.resumes_at = pause.resumes_at;
       if (pause?.why === 'signin') review.signin = true;
-      if (r.detail && !['working', 'waiting', 'paused'].includes(c.status)) review.detail = r.detail as Detail;
+      if (r.detail && !['working', 'waiting', 'paused'].includes(c.status)) review.detail = r.detail;
     }
     const pos = runPos.get(p.id);
     if (review && pos) review.run = pos;
