@@ -412,7 +412,10 @@ describe('Setup', () => {
         `codebase-memory-mcp refuses its cache ${cache} (codebase-memory-mcp: could not load saved runtime settings): ` +
           `${theirs} is owned by uid ${uid}, and it takes only folders root owns`,
       );
-      expect(await run(ha.probe.foreignOwner('/var/cache/agentlab/host-agent/codebase-memory-mcp'))).toBeNull();
+      // the live cache: root's, or its user's on a rootless host agent
+      const live = '/var/cache/agentlab/host-agent/codebase-memory-mcp';
+      const owner = existsSync(live) ? statSync(live).uid : 0;
+      expect(await run(ha.probe.foreignOwner(live, owner))).toBeNull();
     } finally {
       done();
     }
