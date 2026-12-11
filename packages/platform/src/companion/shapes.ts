@@ -79,6 +79,7 @@ export const Spot = z.tuple([z.string(), z.string()]);
 export const Post = z.strictObject({
   channel: z.string().optional(),
   to: z.array(z.string()).optional(),
+  app: z.string().optional(), // the chat app `to` are on, when it is not the task's own (the agent's "on")
   thread: z.string().optional(),
   text: z.string().optional(),
   poll: PollSpec.optional(),

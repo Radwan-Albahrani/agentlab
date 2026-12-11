@@ -7,6 +7,7 @@ import {
   CONTACT_WINDOW_MS,
   Floor,
   NEW_PER_HOUR,
+  OPENED_MS,
   PER_MINUTE,
   type FloorInput,
 } from '#backend/src/features/channels/utils/floor.ts';
@@ -21,15 +22,17 @@ function post(conversation: string): Send {
 function input(
   app: ChatApp,
   send: Send,
-  opts: { state?: ChannelState; heard?: Record<string, number> } = {},
+  opts: { state?: ChannelState; heard?: Record<string, number>; opened?: Record<string, number> } = {},
 ): FloorInput {
   const heard = opts.heard ?? {};
+  const opened = opts.opened ?? {};
   return {
     app,
     state: opts.state ?? 'live',
     own: [SELF, 'D_OWNER'],
     send,
     contacted: (c, since) => (heard[c] ?? -1) >= since,
+    opened: (c, since) => (opened[c] ?? -1) >= since,
   };
 }
 
@@ -47,6 +50,22 @@ test('WhatsApp: the self chat always, another chat only within a day of it writi
   expect(floor.check(input('whatsapp', post('friend@s.whatsapp.net'), { heard }), NOW)).toBe('');
   const old = { 'friend@s.whatsapp.net': NOW - CONTACT_WINDOW_MS - 1 };
   expect(floor.check(input('whatsapp', post('friend@s.whatsapp.net'), { heard: old }), NOW)).not.toBe('');
+});
+
+test("WhatsApp: a chat opened for the owner's message takes it, for a few minutes, and counts as a new conversation", () => {
+  const floor = new Floor();
+  const friend = 'friend@s.whatsapp.net';
+  const opened = { [friend]: NOW - 60_000 };
+  expect(floor.check(input('whatsapp', post(friend), { opened }), NOW)).toBe('');
+  const stale = { [friend]: NOW - OPENED_MS - 1 };
+  expect(floor.check(input('whatsapp', post(friend), { opened: stale }), NOW)).toContain('only in a chat that wrote');
+  const capped = new Floor();
+  for (let i = 0; i < NEW_PER_HOUR; i++) {
+    const who = `p${i}@s.whatsapp.net`;
+    expect(capped.check(input('whatsapp', post(who), { opened: { [who]: NOW } }), NOW)).toBe('');
+  }
+  const more = 'p9@s.whatsapp.net';
+  expect(capped.check(input('whatsapp', post(more), { opened: { [more]: NOW } }), NOW)).toContain('new conversations');
 });
 
 test('WhatsApp: reacting or editing in a chat that never wrote is refused too', () => {

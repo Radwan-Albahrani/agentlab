@@ -92,7 +92,14 @@ const styles = stylex.create({
     outlineColor: colors.focus,
   },
   gutter: { display: 'grid', justifyItems: 'center', alignContent: 'start', paddingTop: 2 },
-  body: { display: 'grid', gap: space.xs, minWidth: 0, fontSize: type.subhead, lineHeight: 1.45 },
+  body: {
+    display: 'grid',
+    gridTemplateColumns: 'minmax(0, 1fr)',
+    gap: space.xs,
+    minWidth: 0,
+    fontSize: type.subhead,
+    lineHeight: 1.45,
+  },
   time: {
     fontSize: type.footnote,
     color: colors.muted,

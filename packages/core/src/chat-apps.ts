@@ -143,7 +143,7 @@ const WHATSAPP: ChatAdapter = {
     dmShort: 'WhatsApp "Message yourself" chat',
     noPeople: 'On WhatsApp it answers only you, so there is nobody to pick.',
     about:
-      'Your own number, linked like WhatsApp Web: it answers only you, in your "Message yourself" chat or where you start a message with its word, and never writes to anyone else.',
+      'Your own number, linked like WhatsApp Web: it answers only you, in your "Message yourself" chat or where you start a message with its word, and writes to someone else only when you tell it to message a contact of yours, as your own number.',
     channelMark: '',
   },
   markup: 'markdown',

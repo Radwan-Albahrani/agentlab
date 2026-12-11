@@ -69,6 +69,7 @@ const SETTINGS_TABLE = JSON.parse(readFileSync(join(PYTHON, 'settings_table.json
 const CONVERSATION = ['app', 'at', 'avatar', 'files', 'kind', 'link', 'side', 'state', 'text', 'ts', 'where', 'who'];
 const ITEM = ['action', 'at', 'details', 'history', 'kind', 'label', 'note', 'private', 'seq', 'state', 'text', 'to'];
 const TASK = [
+  'app',
   'approvedBy',
   'caseLink',
   'clearing',

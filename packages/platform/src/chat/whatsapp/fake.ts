@@ -12,6 +12,7 @@ export const OWNER_LID = '123456789012345@lid';
 export const SECRET = 'f'.repeat(64); // the webhook key in the test secrets
 export const GROUP = '120363000000000001@g.us';
 export const FRIEND = '491700000002@s.whatsapp.net';
+export const OMAR = '491700000003@s.whatsapp.net'; // a saved contact who never wrote to the companion
 export const PNG = new Uint8Array([
   0x89,
   0x50,
@@ -23,6 +24,19 @@ export const PNG = new Uint8Array([
   0x0a,
   ...new TextEncoder().encode('fake'),
 ]);
+
+export const OMAR_LID = '223456789012345@lid'; // the same contact as OMAR, as GOWA lists them twice
+export const LINA = '323456789012345@lid'; // a contact GOWA knows only by a LID
+// GOWA's /user/my/contacts as seen live: {results: {data: [{jid, name}]}}, with @lid entries, some of them unnamed
+const CONTACTS: Json[] = [
+  { jid: FRIEND, name: 'Alex Rivera' },
+  { jid: OMAR, name: 'Omar Hejazi' },
+  { jid: OMAR_LID, name: 'Omar Hejazi' },
+  { jid: LINA, name: 'Lina Park' },
+  { jid: '423456789012345@lid', name: '' },
+  { jid: '491700000004@s.whatsapp.net', name: 'Sara Khan' },
+  { jid: '491700000005@s.whatsapp.net', name: 'Sara Ahmed' },
+];
 
 // One request: its route, and its JSON body, multipart fields ({field: value}, files as 'file:<name>') or query.
 export interface Call {
@@ -49,6 +63,7 @@ export class FakeGOWA {
   history: Record<string, Json[]> = {}; // chat -> [MessageInfo] for /chat/<jid>/messages
   media: Record<string, string | null> = {}; // message id -> where /message/<id>/download saved it (null: no media)
   groups: Json[] = [{ JID: GROUP, Name: 'Team' }];
+  contacts: Json[] = [...CONTACTS]; // the owner's saved contacts for /user/my/contacts
   duringSend: ((mid: string) => void) | null = null;
   loginAfter: number | null = null;
   due: [(arg: string) => Promise<void>, string][] = []; // what the transport asked to run later, run by the test
@@ -127,6 +142,7 @@ export class FakeGOWA {
     if (path.startsWith('/message/')) return answer({ message_id: path.split('/')[2], status: 'done' });
     if (path.startsWith('/chat/')) return answer({ data: this.history[path.split('/')[2] ?? ''] ?? [] });
     if (path === '/user/my/groups') return answer({ data: this.groups });
+    if (path === '/user/my/contacts') return answer({ data: this.contacts });
     return answer(null, 404, `no route ${path}`);
   }
 
@@ -155,6 +171,7 @@ export class FakeGOWA {
     this.history = {};
     this.media = {};
     this.groups = [{ JID: GROUP, Name: 'Team' }];
+    this.contacts = [...CONTACTS];
     this.duringSend = null;
     this.loginAfter = null;
     this.due = [];

@@ -24,8 +24,10 @@ export function reach(task: Task, it: Item): string {
       return `Sent to ${it.label ?? who} in their thread`;
     case 'private':
       return `Moved to ${it.label ?? who}'s private chat with you; nobody else got it`;
-    case 'people':
-      return `Sent ${it.where || `to ${it.label ?? 'them'} by DM`}`;
+    case 'people': {
+      const own = it.post?.to?.some((u) => chat.writesAsOwner(u)) ? ' — from your own number' : '';
+      return `Sent ${it.where || `to ${it.label ?? 'them'} by DM`}${own}`;
+    }
     case 'channel':
       return `Posted ${it.where || `in ${it.label ?? 'the channel'}`}; everyone in the channel can see it`;
     default:

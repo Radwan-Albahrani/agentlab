@@ -234,6 +234,7 @@ export const InMessage = z.strictObject({
   dm: z.boolean(),
   bot: z.boolean(),
   native: Json.nullable(),
+  reply: z.boolean().optional(),
 });
 
 export const InAction = z.strictObject({

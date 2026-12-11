@@ -3,7 +3,7 @@
 import { cases, inbox, requests } from '@/features/cases/index.ts';
 import { chat } from '@/features/channels/index.ts';
 import { config, dryRun, isOwner } from '@/core/companion-config.ts';
-import { drafts } from '@/features/posts/index.ts';
+import { drafts, posts } from '@/features/posts/index.ts';
 import * as jobCommands from './job-commands.ts';
 import { reviewing as reviews } from '@/features/reviews/index.ts';
 import { key, later, machine, save, state, taskIn, tasking as tasks, type Message } from '@/features/tasks/index.ts';
@@ -82,6 +82,13 @@ export async function route(msg: Message): Promise<void> {
   const tts = thr ?? ts;
   const followed = thr ? taskIn(ch, thr) : undefined;
   if (followed) cases.inThread(followed, msg); // a case follows its whole thread, whoever writes, tagged or not
+  // a person's answer to a message a task sent them, on any app, goes back to that task (never as work of their own)
+  const back = followed || isOwner(user) ? undefined : posts.repliedTo(msg, chat.hasAccessIn(ch, user));
+  if (back) {
+    later('answer', () => tasks.answered(back.task, msg));
+    return;
+  }
+  if (msg.reply) return; // a contact's answer no task is waiting for: dropped, never a call
   if (ch === config.requestsChannel() && inbox.route(msg)) return;
   const words = chat.ask(text, ch).trim();
   if (

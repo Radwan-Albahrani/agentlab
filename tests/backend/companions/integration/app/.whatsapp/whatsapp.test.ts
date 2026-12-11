@@ -27,6 +27,7 @@ import {
   CALL_WINDOW_MS,
   HUB_LINE,
   IN_T3,
+  OPENED_MS,
   RECONNECT_MS,
   STATUS_EDITABLE_MS,
   WhatsappTransport,
@@ -34,10 +35,22 @@ import {
 import { HOUR_MS, MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { config } from '#tests/backend/support/companion/env.ts';
 import { notices } from '#backend/src/features/outbox/index.ts';
+import { posts } from '#backend/src/features/posts/index.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { ledger, machine, settled, state, tasking as tasks } from '#backend/src/features/tasks/index.ts';
 import { say as when } from '@agentlab/platform/chat/when';
-import { FRIEND, GROUP, OWNER, OWNER_LID, event, payload, signature } from '@agentlab/platform/chat/whatsapp/fake';
+import type { Message } from '@agentlab/platform/chat/contract';
+import {
+  FRIEND,
+  GROUP,
+  LINA,
+  OMAR,
+  OWNER,
+  OWNER_LID,
+  event,
+  payload,
+  signature,
+} from '@agentlab/platform/chat/whatsapp/fake';
 
 const SIGNED = fmt.signature('Leafy');
 
@@ -340,21 +353,130 @@ test('the call window expires', async () => {
   expect(await chat.post(GROUP, null, 'reopened')).not.toBeNull();
 });
 
-test('it never starts a chat', async () => {
+test("it starts a chat only with a contact, for the owner's message, and only for a few minutes", async () => {
   agent();
-  expect(await refusal(chat.openDm(FRIEND))).toMatch(/never starts a chat/);
-  const [uid, why] = chat.findUser('Alex');
-  expect(uid).toBeNull();
-  expect(why).toContain('never writes to anyone else');
+  await wa.refreshContacts();
+  expect(await refusal(chat.openDm('491709999999@s.whatsapp.net'))).toMatch(/only to people in your contacts/);
+  expect(await refusal(chat.openDm(GROUP))).toMatch(/only to people in your contacts/);
+  expect(await chat.post(FRIEND, null, 'hi there')).toBeNull(); // a contact, but not opened for a message
+  expect(chat.lastError()).toContain('writes only in a chat you called it from');
+  expect(await chat.openDm(FRIEND)).toBe(FRIEND);
+  expect(await chat.post(FRIEND, null, 'hello')).not.toBeNull();
+  expect(gowa.sends(FRIEND).map(([path]) => path)).toEqual(['/send/message']);
+  wa.meta.opened[FRIEND] = now() - OPENED_MS - SECOND_MS;
+  gowa.calls = [];
+  expect(await chat.post(FRIEND, null, 'a bit later')).toBeNull();
+  expect(gowa.calls).toEqual([]);
   expect(chat.channels()).toEqual([]);
   expect(chat.colleagues()).toEqual([]);
+});
+
+test('contacts are found by name, number or JID; an unsaved number and an email are not contacts', async () => {
+  agent();
+  await wa.refreshContacts();
+  expect(chat.findUser('Alex')).toEqual([FRIEND, '']);
+  expect(chat.findUser('alex rivera')).toEqual([FRIEND, '']);
+  expect(chat.findUser('+49 170 0000002')).toEqual([FRIEND, '']);
+  expect(chat.findUser(FRIEND)).toEqual([FRIEND, '']);
+  expect(chat.findUser('Omar Hejazi')).toEqual([OMAR, '']); // listed by number and by LID: one person, the number
+  expect(chat.findUser('Lina')).toEqual([LINA, '']); // known by a LID only
+  expect(chat.findUser('423456789012345@lid')[1]).toContain('is not one of your WhatsApp contacts'); // unnamed
+  expect(await chat.openDm(LINA)).toBe(LINA);
+  expect(await chat.post(LINA, null, 'hello')).not.toBeNull();
+  expect(chat.findUser('+49 170 9999999')[1]).toContain('is not one of your WhatsApp contacts');
+  expect(chat.findUser('Nobody Here')[1]).toContain('Nobody in your WhatsApp contacts is called "Nobody Here"');
+  const [uid, why] = chat.findUser('Sara');
+  expect(uid).toBeNull();
+  expect(why).toContain('"Sara" matches 2 people');
+  expect(why).toContain('Sara Khan (+491700000004)');
+  expect(why).toContain('Sara Ahmed (+491700000005)');
+  expect(chat.findUser('Sara', null, ['491700000005@s.whatsapp.net'])[0]).toBe('491700000005@s.whatsapp.net');
+  expect((await chat.userByEmail('alex@acme.test'))[1]).toContain('does not look people up by email');
+});
+
+test('a task in a group that tells Alex something waits for the owner, then goes out in his own chat', async () => {
+  agent();
+  await wa.refreshContacts();
   await say('/leafy tell Alex the build is green', { chat: GROUP });
-  const [, task] = onlyTask();
+  const [k, task] = onlyTask();
   await agentSends(task, [{ type: 'message', to: 'Alex', text: 'The build is green.' }]);
   const item = ledger.items(task).at(-1);
-  expect(['refused', 'failed']).toContain(item?.state ?? '');
-  expect(item?.note).toContain('never writes to anyone else');
+  expect(item?.state).toBe('awaiting_owner');
   expect(gowa.sends().filter(([, b]) => b['phone'] !== GROUP && b['phone'] !== OWNER)).toEqual([]);
+  await posts.decide(task, k, true, item?.card?.ts ?? '');
+  const sent = gowa.sends(FRIEND).filter(([path]) => path === '/send/message');
+  expect(sent).toHaveLength(1);
+  expect(String(sent[0]?.[1]['message'])).toContain('The build is green.');
+  expect(ledger.items(task).at(-1)?.note).toContain('Message sent to Alex Rivera');
+});
+
+// What reaches the transport's handlers while `run` runs: a contact's messages that are not the owner's calls.
+async function handed(run: () => Promise<void>): Promise<Message[]> {
+  const got: Message[] = [];
+  const before = wa.handlers;
+  wa.handlers = [
+    (m: Message) => {
+      got.push(m);
+      return Promise.resolve();
+    },
+  ];
+  try {
+    await run();
+  } finally {
+    wa.handlers = before;
+  }
+  return got;
+}
+
+async function sentToFriend(): Promise<string> {
+  await wa.refreshContacts();
+  await chat.openDm(FRIEND);
+  await chat.post(FRIEND, null, 'The build is green.');
+  return (wa.logs.get(FRIEND) ?? []).find((e) => e.me)?.id ?? '';
+}
+
+test("a contact's reply that quotes the message sent to them is handed on as a reply, and opens nothing", async () => {
+  agent();
+  const mine = await sentToFriend();
+  expect(mine).not.toBe('');
+  const got = await handed(async () => {
+    await hear(payload('great, thanks', { chat: FRIEND, fromMe: false, sender: FRIEND, replied_to_id: mine }));
+  });
+  expect(got).toHaveLength(1);
+  expect(got[0]?.reply).toBe(true);
+  expect(got[0]?.text).toContain('great, thanks');
+  expect(got[0]?.channel).toBe(FRIEND);
+  expect(wa.meta.guests).toEqual({}); // no call window: it can never write back
+  wa.meta.opened[FRIEND] = now() - OPENED_MS - SECOND_MS; // the five minutes to write are over, the reply still counts
+  const later = await handed(async () => {
+    await hear(payload('and one more', { chat: FRIEND, fromMe: false, sender: FRIEND, replied_to_id: mine }));
+  });
+  expect(later.map((m) => m.reply)).toEqual([true]);
+  gowa.calls = [];
+  expect(await chat.post(FRIEND, null, 'writing back')).toBeNull();
+  expect(gowa.sends(FRIEND)).toEqual([]);
+});
+
+test("a contact's other messages stay unread: a plain one, the trigger word, a quote of someone else's message", async () => {
+  agent();
+  const mine = await sentToFriend();
+  const got = await handed(async () => {
+    await hear(payload('plain words', { chat: FRIEND, fromMe: false, sender: FRIEND }));
+    await hear(payload('/leafy do my homework', { chat: FRIEND, fromMe: false, sender: FRIEND }));
+    await hear(payload('about another', { chat: FRIEND, fromMe: false, sender: FRIEND, replied_to_id: 'OTHER' }));
+    await hear(payload('someone else', { chat: OMAR, fromMe: false, sender: OMAR, replied_to_id: mine }));
+  });
+  expect(got).toEqual([]);
+  expect(wa.meta.guests).toEqual({});
+});
+
+test('a contact never asked is not heard even when they quote the owner', async () => {
+  agent();
+  await wa.refreshContacts();
+  const got = await handed(async () => {
+    await hear(payload('hello', { chat: FRIEND, fromMe: false, sender: FRIEND, replied_to_id: 'ABCD00000001' }));
+  });
+  expect(got).toEqual([]);
 });
 
 test('an echo is dropped even before its send returns', async () => {

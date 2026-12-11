@@ -103,6 +103,10 @@ export function shownItem(data: Json): Json {
     if (v === undefined || v === '' || (Array.isArray(v) && !v.length)) continue;
     out[f] = v;
   }
+  // the chat app a message to people went out on, when not the task's own
+  const post = data['post'];
+  const app = typeof post === 'object' && post !== null ? (post as Json)['app'] : undefined;
+  if (typeof app === 'string' && app) out['app'] = app;
   const files = data['attachments'];
   if (Array.isArray(files) && files.length)
     out['attachments'] = (files as Json[]).map((a) => ({ name: a['name'], state: a['state'], note: a['note'] }));

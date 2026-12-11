@@ -43,6 +43,7 @@ const CASE_ITEM = [
   'side',
   'question',
   'where',
+  'app',
   'attachments',
   'history',
 ];

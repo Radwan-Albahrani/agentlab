@@ -87,6 +87,7 @@ export class ChannelActor {
   private readonly deps: ActorDeps;
   private readonly log: Logger;
   private readonly floor = new Floor();
+  private readonly opened = new Map<string, number>(); // conversation -> when a companion's openDm opened it (ms)
   private transport: Transport | null = null;
   private serving: Promise<void> | null = null;
   private watch: Timer | null = null;
@@ -588,6 +589,7 @@ export class ChannelActor {
       send,
       contacted: (conversation, sinceMs) =>
         this.deps.conversations.contactedSince(this.channel.id, conversation, sinceMs),
+      opened: (conversation, sinceMs) => (this.opened.get(conversation) ?? 0) >= sinceMs,
     });
     if (why) return refused(why);
     const t = this.transport;
@@ -780,7 +782,10 @@ export class ChannelActor {
       const msgs = Array.isArray(result) ? (result as ThreadMessage[]) : [];
       for (const m of msgs) m.at = t.sentAt(m); // each app knows when its messages were sent: the companion reads `at`
       lookups = this.about(aboutThread(q.conversation, msgs));
-    } else if (q.op === 'openDm' && typeof result === 'string') lookups = this.about(aboutConversation(result));
+    } else if (q.op === 'openDm' && typeof result === 'string') {
+      this.opened.set(result, Date.now());
+      lookups = this.about(aboutConversation(result));
+    }
     return { result, lookups };
   }
 

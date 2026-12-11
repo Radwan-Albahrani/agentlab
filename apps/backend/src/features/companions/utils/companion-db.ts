@@ -12,6 +12,7 @@ import {
   type PollOption,
   type TaskStatus,
 } from '@agentlab/platform/companion';
+import { appOfId } from '@agentlab/core/chat-apps';
 import type { Phase } from '@agentlab/core/companion-model';
 import { TaskKindFilter, TaskOutcome as TaskOutcomes } from '@agentlab/core/hub-companions';
 import { and, inArray, or, sql, type SQL } from 'drizzle-orm';
@@ -42,6 +43,7 @@ export interface Task {
   ended: string;
   thread: string;
   slack: string;
+  app: string; // the chat app its thread is in
   source: string;
   resumes_at: string;
   started_by: string;
@@ -138,6 +140,7 @@ export const CARD = {
   endedMs: tasks.endedMs,
   threadId: tasks.threadId,
   chatLink: tasks.chatLink,
+  channel: tasks.channel,
   source: tasks.source,
   resumesAtMs: tasks.resumesAtMs,
   startedBy: tasks.startedBy,
@@ -200,6 +203,7 @@ export function cardOf(r: Pick<typeof tasks.$inferSelect, keyof typeof CARD>): O
     ended: iso(r.endedMs),
     thread: r.threadId,
     slack: r.chatLink,
+    app: appOfId(r.channel ?? '') ?? 'slack',
     source: r.source,
     resumes_at: resumes === null ? '' : String(resumes),
     started_by: r.startedBy,

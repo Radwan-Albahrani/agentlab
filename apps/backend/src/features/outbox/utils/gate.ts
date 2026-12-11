@@ -27,7 +27,8 @@ export const EXAMPLE = '{"type": "message", "to": "thread", "text": "..."}';
 export const TO_HELP =
   '"to" is the person\'s name, id, @mention or email address, or "#channel". "thread" and "owner" post only to the' +
   " owner, here, in this task's own thread, and never reach anyone else: to message someone else, write their name," +
-  ' id or @mention as "to"';
+  ' id or @mention as "to"; "on" names the chat app they are on (slack, whatsapp, telegram or discord) when it is not' +
+  ' this one';
 
 // [one of ITEM_TYPES, ''] for an item's "type", or ['', how to fix it].
 export function itemType(raw: Record<string, unknown>): [string, string] {

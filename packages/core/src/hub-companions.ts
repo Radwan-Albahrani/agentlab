@@ -59,6 +59,7 @@ export const CaseItem = z.object({
   side: z.boolean().optional(), // a side answer (status? / btw): no turn, the chat was not messaged
   question: z.boolean().optional(),
   where: z.string().optional(),
+  app: ChatAppId.optional(), // the chat app a message to people went to, when it was not the task's own
   attachments: z.array(Attachment).optional(), // an outgoing message's files, each in its own state
   history: z.array(z.tuple([ItemState, EpochMs])),
 });
@@ -91,6 +92,7 @@ export const Task = z.object({
   startedBy: z.string().optional(),
   via: z.string().optional(),
   where: z.string().optional(), // where they asked ('#ask-tech', 'a DM'; '' unknown)
+  app: ChatAppId.optional(), // the chat app its thread is in (what its messages are on unless an item says otherwise)
   approvedBy: z.string().optional(),
   status: TaskStatus,
   waiting: z.string(), // what it waits on; 'signin' while paused for the agent's sign-in

@@ -122,6 +122,16 @@ describe('cases', () => {
     expect(audienceLabel('elsewhere', 'Riley', '#incidents')).toBe('In #incidents');
   });
 
+  it('give each message the chat app it went out on: its own, else the case', () => {
+    const items = [
+      item({ seq: 1, label: 'Sara', text: 'Can you check?' }),
+      item({ seq: 2, kind: 'message', to: 'colleague', label: 'Sara', state: 'sent', text: 'Checked.' }),
+      item({ seq: 3, kind: 'message', to: 'colleague', label: 'Omar', state: 'sent', text: 'Ready.', app: 'whatsapp' }),
+    ];
+    const c = task({ party: 'colleague', items });
+    expect(ledgerLines(c, 'Sara', 'Leafy', 'slack').thread.map((l) => l.app)).toEqual(['slack', 'slack', 'whatsapp']);
+  });
+
   it('name each item state', () => {
     expect(ITEM_PILL.approved).toEqual(['Approved', 'ok']);
     expect(ITEM_PILL.rejected).toEqual(['Declined', 'idle']);
