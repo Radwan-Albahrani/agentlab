@@ -69,7 +69,7 @@ export function attachFlags(rest: readonly string[]): AttachFlags {
 
 // How a change reaches the host: the `companion` command's request file and its answer, and naming a new bot.
 export interface HostAsker {
-  request(request: ChannelRequest, waitS: number): Promise<unknown>;
+  request(request: ChannelRequest, waitMs: number): Promise<unknown>;
   botMade(name: string): Promise<void>;
 }
 
@@ -90,13 +90,13 @@ export class ChannelCommand {
     return { id: newRequestId(), channel: channelId(id), at: Date.now() };
   }
 
-  private async ask(request: ChannelRequest, waitS = this.d.waitS): Promise<void> {
-    await this.asker.request(request, waitS);
+  private async ask(request: ChannelRequest, waitMs = this.d.waitMs): Promise<void> {
+    await this.asker.request(request, waitMs);
   }
 
   async add(id: string, app: string, label: string): Promise<void> {
     if (!isChatApp(app)) fail(`app must be one of ${CHAT_APPS.join(', ')}`);
-    await this.ask({ ...this.base(id), action: 'channel-create', app, label: label || app }, this.d.createWaitS);
+    await this.ask({ ...this.base(id), action: 'channel-create', app, label: label || app }, this.d.createWaitMs);
     const link = app === 'slack' ? '(`companion manifest <companion>` prints the one-click link)' : '';
     const steps = adapter(app).setup(id, label || adapter(app).name, link);
     if (steps) this.d.out(`${steps}\n\n`);
@@ -136,7 +136,7 @@ export class ChannelCommand {
         const name = companionName(companion);
         await this.ask(
           { ...this.base(id), action: 'channel-attach', companion: name, ...attachFlags(flags) },
-          this.d.createWaitS,
+          this.d.createWaitMs,
         );
         await this.asker.botMade(name);
         return 0;
@@ -145,7 +145,7 @@ export class ChannelCommand {
         if (argv.length !== 3) break;
         await this.ask(
           { ...this.base(id), action: 'channel-detach', companion: companionName(rest[0] ?? '') },
-          this.d.createWaitS,
+          this.d.createWaitMs,
         );
         return 0;
       case 'pause':
@@ -156,7 +156,7 @@ export class ChannelCommand {
         return 0;
       case 'remove':
         if (argv.length !== 2) break;
-        await this.ask({ ...this.base(id), action: 'channel-remove' }, this.d.createWaitS);
+        await this.ask({ ...this.base(id), action: 'channel-remove' }, this.d.createWaitMs);
         return 0;
       default:
         break;

@@ -80,7 +80,7 @@ export function toAdmit(
   )) {
     if (heldAgents.has(job.agent) || (!job.known && measuring.has(job.signature))) continue;
     const idle = !running.length && !admitted.length;
-    if (admitted.length) break; // one start at a time; the next waits out ADMIT_GAP_S
+    if (admitted.length) break; // one start at a time; the next waits out ADMIT_GAP_MS
     if (!idle && memoryPressure > MEMORY_PRESSURE_MAX) break;
     if (!idle && job.estimateMb > (free.get('pool') ?? 0)) break;
     if (!idle && job.estimateMb > (free.get(job.agent) ?? 0)) {

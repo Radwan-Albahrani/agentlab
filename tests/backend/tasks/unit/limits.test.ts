@@ -147,7 +147,7 @@ test('a stale line of a chat not started yet, or of an agent that is down, says 
 test('a line left at "thinking…" says the turn is still going; a line the pass keeps current is left alone', async () => {
   const t = stale();
   await tasks.watchLine(t, Date.now());
-  expect(lastLine()).toContain('Still working on it (');
+  expect(lastLine()).toContain('Still working on it (6 min so far).');
   const edits = bot.updates.length;
   const kept = stale();
   kept.last_status = ':seedling: Reading the logs';

@@ -28,8 +28,9 @@ export interface ConvertWords {
 
 const ACTIVE = new Set(['starting', 'copying', 'waiting', 'switching']);
 
-export function minutes(seconds: number): string {
-  return seconds < 5400 ? `${Math.max(1, Math.round(seconds / 60))} min` : `${(seconds / 3600).toFixed(0)} h`;
+// A duration in ms as "5 min", or hours from 90 min on.
+export function minutes(ms: number): string {
+  return ms < 5_400_000 ? `${Math.max(1, Math.round(ms / 60_000))} min` : `${(ms / 3_600_000).toFixed(0)} h`;
 }
 
 export function convertWords(c: ConvertShape, running: boolean, hints: ConvertHints): ConvertWords {
@@ -49,7 +50,7 @@ export function convertWords(c: ConvertShape, running: boolean, hints: ConvertHi
         };
       }
       const pct = Math.min(99, Math.floor((100 * copied) / c.data));
-      const left = c.eta ? ` · ~${minutes(c.eta)} left` : '';
+      const left = c.eta ? ` · ~${minutes(c.eta * 1000)} left` : '';
       const sizes = `${gigabytes(copied, 0)} of ${gigabytes(c.data, 0)} GB`;
       return { text: `Copying ${pct}% · ${sizes}${left}`, value: pct, stuck: false };
     }

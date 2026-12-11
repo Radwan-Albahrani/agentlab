@@ -130,7 +130,7 @@ export const budgetLine = (b: Budget, now = Date.now() / 1000): string => {
   const wsl = b.wsl ? `; WSL disk ${gb(b.wsl.free)} free of ${gb(b.wsl.size)}${said(b.wsl.level)}` : '';
   return (
     `${gb(b.used)} of ${gb(b.budget)} (${b.pct}%${said(b.pool)})${wsl}, ` +
-    `measured ${minutesAgo(now - b.at)}` +
+    `measured ${minutesAgo((now - b.at) * 1000)}` +
     (over.length ? `; past their share: ${over.join(', ')}` : '')
   );
 };

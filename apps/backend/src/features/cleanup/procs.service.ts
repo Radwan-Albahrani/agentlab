@@ -184,11 +184,7 @@ export class CleanupProcsService extends Context.Service<CleanupProcsService, Cl
           }
           if (age < ORPHAN_HOURS * HOUR_MS) {
             items.push(
-              item(
-                name,
-                'skipped',
-                `orphaned, but started ${ageText(age / SECOND_MS)} ago; stopped after ${ORPHAN_HOURS} h`,
-              ),
+              item(name, 'skipped', `orphaned, but started ${ageText(age)} ago; stopped after ${ORPHAN_HOURS} h`),
             );
             continue;
           }
@@ -203,7 +199,7 @@ export class CleanupProcsService extends Context.Service<CleanupProcsService, Cl
             continue;
           }
           if (since !== undefined && since !== null && now - since < ORPHAN_HOURS * HOUR_MS) {
-            items.push(item(name, 'skipped', `its chat finished ${ageText((now - since) / SECOND_MS)} ago`));
+            items.push(item(name, 'skipped', `its chat finished ${ageText(now - since)} ago`));
             continue;
           }
           if (wt === undefined) {
@@ -223,7 +219,7 @@ export class CleanupProcsService extends Context.Service<CleanupProcsService, Cl
           const alive = dry || failed.length ? [] : yield* stillRunning(tree, proc, opts.waitMs ?? STOP_WAIT_MS);
           for (const t of tree) if (!failed.includes(t.pid) && !alive.includes(t.pid)) stopped.add(t.pid);
           const started = tree.length > 1 ? `, with ${plural(tree.length - 1, 'process', 'processes')} it started` : '';
-          const ran = ageText(age / SECOND_MS);
+          const ran = ageText(age);
           if (failed.length) items.push(item(name, 'failed', `orphaned ${ran}; it would not stop`));
           else if (alive.length) {
             const wait = (opts.waitMs ?? STOP_WAIT_MS) / SECOND_MS;

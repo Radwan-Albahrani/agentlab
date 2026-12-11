@@ -3,10 +3,18 @@
 import { expect, test } from 'bun:test';
 import { caption, pieces } from '@agentlab/platform/chat/whatsapp/format';
 import { truncate } from '@agentlab/platform/chat/telegram/format';
-import { chars, firstSentence, quote, split, toSlack } from '@agentlab/platform/chat/text';
+import { chars, firstSentence, mins, quote, split, toSlack } from '@agentlab/platform/chat/text';
 
 const SMILE = String.fromCodePoint(0x1f600);
 const whole = (s: string): boolean => !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(s);
+
+test('a duration in ms is seconds under 90 s and minutes from there', () => {
+  expect(mins(300)).toBe('1 s');
+  expect(mins(68_000)).toBe('68 s');
+  expect(mins(89_000)).toBe('89 s');
+  expect(mins(90_000)).toBe('2 min');
+  expect(mins(5 * 60_000)).toBe('5 min');
+});
 
 test('a quote has no empty line after a final line break', () => {
   expect(quote('one\ntwo\n\n')).toBe('> one\n> two\n> ');

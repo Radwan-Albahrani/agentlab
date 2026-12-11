@@ -20,8 +20,8 @@ import { failing, type CheckFailed } from '@/core/errors.ts';
 import { HostContext, type Host } from '@/core/host-context.ts';
 import { labels, stacks } from '@/features/stacks/index.ts';
 import { MOUNTS } from '@/features/storage/index.ts';
-import { DAY_MS, HOUR_MS, SECOND_MS } from '@agentlab/platform/utils/time';
-import { ageText as ageOfSeconds } from '@agentlab/core/text-rules';
+import { DAY_MS, HOUR_MS } from '@agentlab/platform/utils/time';
+import { ageText } from '@agentlab/core/text-rules';
 import {
   CHECK,
   CHECK_HOURS,
@@ -40,8 +40,6 @@ import {
   TEMP_DAYS,
 } from './utils/leftovers.ts';
 import { CleanupWalkService, type Walk } from './walk.service.ts';
-
-const ageText = (ms: number): string => ageOfSeconds(ms / SECOND_MS);
 
 export interface CleanupLeftovers {
   readonly containers: (dry: boolean, now?: number) => Effect.Effect<CleanupItem[]>;

@@ -7,7 +7,7 @@ import {
   type StatusType,
 } from '@agentlab/core/docket-rules';
 import { emailKey } from '@agentlab/core/person-rules';
-import { ageText, oneLine, plural } from '@agentlab/core/text-rules';
+import { ageText, minutesAgo, oneLine, plural } from '@agentlab/core/text-rules';
 
 const row = (name: string, type: StatusType, role: StatusRole | null) => ({ name, type, color: '#bec2c8', role });
 const GOOD = [
@@ -59,9 +59,11 @@ describe('small rules', () => {
     expect(oneLine('  a \n b\t c ')).toBe('a b c');
     expect(plural(1, 'file')).toBe('1 file');
     expect(plural(2, 'process', 'processes')).toBe('2 processes');
-    expect(ageText(30)).toBe('1 h');
-    expect(ageText(5 * 3600)).toBe('5 h');
-    expect(ageText(86400)).toBe('1 d');
-    expect(ageText(3 * 86400 + 5)).toBe('3 d');
+    expect(ageText(30_000)).toBe('1 h');
+    expect(ageText(5 * 3_600_000)).toBe('5 h');
+    expect(ageText(86_400_000)).toBe('1 d');
+    expect(ageText(3 * 86_400_000 + 5000)).toBe('3 d');
+    expect(minutesAgo(4 * 60_000)).toBe('4 min ago');
+    expect(minutesAgo(-5000)).toBe('0 min ago');
   });
 });

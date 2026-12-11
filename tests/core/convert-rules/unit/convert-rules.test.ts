@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { gigabytes } from '#packages/core/src/size-rules.ts';
-import { convertWords, type ConvertHints } from '#packages/core/src/convert-rules.ts';
+import { convertWords, minutes, type ConvertHints } from '#packages/core/src/convert-rules.ts';
 
 const GB = 2 ** 30;
 const hints: ConvertHints = { interrupted: 'resume it', paused: ' · retry', blocked: ' · install it' };
@@ -16,6 +16,13 @@ test('a copy says how far it is, never 100% before it is done', () => {
   expect(convertWords({ state: 'copying', copied: 1.2 * GB, passes: 2 }, true, hints).text).toBe(
     'Catching up (pass 2) · 1.2 GB so far',
   );
+});
+
+test('a duration in ms reads as minutes, then hours from 90 min', () => {
+  expect(minutes(20_000)).toBe('1 min');
+  expect(minutes(6 * 60_000)).toBe('6 min');
+  expect(minutes(89 * 60_000)).toBe('89 min');
+  expect(minutes(3 * 3_600_000)).toBe('3 h');
 });
 
 test('a stopped job and a stuck state say what to do, each caller in its own words', () => {

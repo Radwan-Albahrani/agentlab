@@ -31,10 +31,11 @@ export function oneLine(text: string): string {
   return text.trim().replace(/\s+/g, ' ');
 }
 
-/** An age in seconds as a reason says it: whole days from a day on ("3 d"), else hours, at least one ("5 h"). */
-export function ageText(seconds: number): string {
-  const day = 24 * 3600;
-  return seconds >= day ? `${Math.floor(seconds / day)} d` : `${Math.max(1, Math.round(seconds / 3600))} h`;
+/** An age in ms as a reason says it: whole days from a day on ("3 d"), else hours, at least one ("5 h"). */
+export function ageText(ms: number): string {
+  const hour = 3_600_000;
+  const day = 24 * hour;
+  return ms >= day ? `${Math.floor(ms / day)} d` : `${Math.max(1, Math.round(ms / hour))} h`;
 }
 
 /** Text as a slug: accents dropped, lower case, runs of other characters one dash, no dash at either end, cut to `max`. */
@@ -50,8 +51,8 @@ export function slugify(text: string, max: number): string {
 }
 
 /** How long ago something was, in whole minutes: "5 min ago" (never negative). */
-export function minutesAgo(seconds: number): string {
-  return `${Math.max(0, Math.round(seconds / 60))} min ago`;
+export function minutesAgo(ms: number): string {
+  return `${Math.max(0, Math.round(ms / 60_000))} min ago`;
 }
 
 /** The package's own name for a held entry: npm:zod -> zod. */

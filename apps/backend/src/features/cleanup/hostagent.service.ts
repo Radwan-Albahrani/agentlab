@@ -8,7 +8,7 @@ import { Context, Effect, Layer } from 'effect';
 import { askAccounts } from '@/core/accounts-client.ts';
 import { HostContext, type Host } from '@/core/host-context.ts';
 import { measuredBudget } from '@/features/storage/index.ts';
-import { DAY_MS, SECOND_MS } from '@agentlab/platform/utils/time';
+import { DAY_MS } from '@agentlab/platform/utils/time';
 import { ageText } from '@agentlab/core/text-rules';
 import { IDLE_DAYS, inMs, T3_TREES, type Git } from './utils/hostagent.ts';
 import { CleanupCachesService, type CleanupCaches } from './caches.service.ts';
@@ -52,7 +52,7 @@ export class CleanupHostagentService extends Context.Service<CleanupHostagentSer
         const ask = (args: string[]) => Effect.promise(() => git(args));
         if (use?.running) return 'its chat is running';
         if (use && use.open > 0 && now - use.last < days * DAY_MS) {
-          return `its chat ran ${ageText((now - use.last) / SECOND_MS)} ago`;
+          return `its chat ran ${ageText(now - use.last)} ago`;
         }
         if (!use) {
           // no chat knows it: idle once git last changed it (its index, HEAD or reflog) IDLE_DAYS ago
@@ -65,7 +65,7 @@ export class CleanupHostagentService extends Context.Service<CleanupHostagentSer
             ),
           );
           if (now - changed < days * DAY_MS) {
-            return `no chat knows it, and git changed it ${ageText((now - changed) / SECOND_MS)} ago`;
+            return `no chat knows it, and git changed it ${ageText(now - changed)} ago`;
           }
         }
         const status = yield* ask(['--no-optional-locks', '-C', wt, 'status', '--porcelain']); // a look writes nothing
