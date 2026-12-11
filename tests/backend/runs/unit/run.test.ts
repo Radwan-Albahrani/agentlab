@@ -97,7 +97,7 @@ describe('a run', () => {
     expect(w.stage()).toBe('reviewing');
     expect(w.link.got.find((r) => r.stage === 'pr_open')?.pr).toEqual({ repo: 'acme/app', number: 12, url: PR.pr_url });
     expect(w.github.calls).toContainEqual(['pr', 'ready']);
-    expect(w.facts()?.reviewThread).toBe('t2');
+    expect(w.chats().review).toBe('t2');
     expect(w.t3.chat('t2').tree.base).toBe('docket/age-1-fix-login'); // the review chat checks out the PR's branch
 
     w.hand('t2', 'review.json', { verdict: 'changes', summary: 'one bug', findings: [{ title: 'Off by one' }] });
@@ -419,7 +419,7 @@ describe('stopping', () => {
     await w.settle();
     expect(w.link.got.some((r) => r.detail === 'attempt 2')).toBe(true);
     expect(w.stage()).toBe('planning');
-    expect(w.facts()?.thread).toBe('t2');
+    expect(w.chats().work).toBe('t2');
     expect(w.t3.chat('t2').message).toContain('attempt 2');
   });
 
@@ -522,7 +522,7 @@ describe('Docket calling again, and crashes', () => {
       .run(); // the crash came before it was marked done
     await w.do('effects', drain('run1', 't3'));
     expect(w.t3.chats).toHaveLength(1);
-    expect(w.facts()?.thread).toBe('t1');
+    expect(w.chats().work).toBe('t1');
   });
 
   test('an effect of an attempt that is over is dropped, never done late', async () => {

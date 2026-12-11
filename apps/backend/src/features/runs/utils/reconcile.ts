@@ -5,6 +5,7 @@
 // look again soon, never a move.
 import { join } from 'node:path';
 import { Effect } from 'effect';
+import { toMs } from '@agentlab/platform/utils/time';
 import { CONTINUES, haltOf, needsOk, stageOf, stuckOf, type PipelineEvent } from '@/features/runs/machine.ts';
 import { coveredBy, readPlan, readReview, readWork } from './handoff.ts';
 import { follow, observed, restoreTurn, saveTurn } from '@/features/runs/turn.machine.ts';
@@ -25,6 +26,7 @@ import {
   resumeTo,
   RESTART_GRACE_S,
   risky,
+  type Change,
   type Dispatch,
   type Facts,
   type Loaded,
@@ -121,10 +123,11 @@ function queued(d: PipelineDeps, runId: string, run: Loaded): Look {
           picked: facts.picked,
           ask: { kind: 'plan', text: `Risk: ${facts.risk}. ${facts.reasons.join('; ')}\n\n${plan}`.slice(0, 4000) },
         },
-        (f) => {
+        (f, chats) => {
           const { project, picked, plan: steps, parts, risk, reasons, touches } = facts;
           Object.assign(f, { project, picked, plan: steps, parts, risk, reasons, touches, resumed: true });
-          Object.assign(f, { thread: back.thread, planThread: back.thread, approved: back.approved, turns: {} });
+          Object.assign(f, { approved: back.approved, turns: {} });
+          Object.assign(chats, { work: back.thread, plan: '' }); // its plan is in the chat it went back to
           f.branch = facts.branch; // its chat's worktree stays on it, whatever the issue is called now
           if (to === 'review') Object.assign(f, { pr: facts.pr, handed: 'complete' });
         },
@@ -226,7 +229,7 @@ function chatStage(d: PipelineDeps, runId: string, run: Loaded): Look {
     yield* usageWait(runId, run, limit);
     if (stage === 'reviewing' && run.facts.reviewBy === 'companion')
       return yield* companionReview(d, runId, run, limit);
-    const thread = chatOf(run.snapshot, run.facts);
+    const thread = chatOf(run);
     if (!thread) return d.pollMs; // its chat's start is owed
     const t3 = yield* T3;
     const saw = yield* t3.turn(thread);
@@ -245,8 +248,7 @@ function chatStage(d: PipelineDeps, runId: string, run: Loaded): Look {
     }
     const ctx = run.snapshot.context;
     const stuck = stuckOf(run.snapshot);
-    const event = (e: PipelineEvent, report: Report = {}, change?: (f: Facts) => void) =>
-      apply(runId, e, report, change, stage);
+    const event = (e: PipelineEvent, report: Report = {}, change?: Change) => apply(runId, e, report, change, stage);
     const hold = (why: 'owner' | 'gone', said: string) => {
       const text = holdText(why, stage, d.stallS);
       return event({ type: 'stalled', why }, { detail: text, ask: { kind: 'stalled', text } }, (f) => {
@@ -264,13 +266,13 @@ function chatStage(d: PipelineDeps, runId: string, run: Loaded): Look {
     if (stuck) {
       // held: the chat moved by itself (its owner wrote in it, a limit's resume), ran a turn since, or handed its file
       // over, and the run follows it sending nothing; a held message T3 refused waits for the owner's Nudge
-      const going =
-        ctx.hold === 'quiet' ? saw.activity > run.facts.heldAt : ctx.hold !== 'refused' && turn.value === 'running';
-      const ranSinceHeld = ranSince && saw.ended > run.facts.heldAt;
+      const heldS = run.facts.heldMs / 1000; // T3's times are seconds
+      const going = ctx.hold === 'quiet' ? saw.activity > heldS : ctx.hold !== 'refused' && turn.value === 'running';
+      const ranSinceHeld = ranSince && saw.ended > heldS;
       if (ctx.hold !== 'refused' && (going || ranSinceHeld || fileThere)) {
         yield* event({ type: 'released' }, { detail: 'the chat went on by itself' }, (f) => {
           f.note = '';
-          f.active = now;
+          f.activeMs = toMs(now);
         });
         return d.pollMs;
       }
@@ -308,11 +310,11 @@ function chatStage(d: PipelineDeps, runId: string, run: Loaded): Look {
     if (turn.value === 'running' || turn.value === 'owed' || turn.value === 'idle') {
       if (limit !== undefined) {
         yield* patch(runId, (f) => {
-          f.active = Math.max(f.active, limit); // a chat the limit stopped goes on after the reset
+          f.activeMs = Math.max(f.activeMs, toMs(limit)); // a chat the limit stopped goes on after the reset
         }).pipe(Effect.ignore);
         return d.pollMs;
       }
-      if (now - Math.max(run.facts.active, saw.activity) >= d.stallS) {
+      if (now - Math.max(run.facts.activeMs / 1000, saw.activity) >= d.stallS) {
         const text = holdText('quiet', stage, d.stallS);
         const chat = stage === 'reviewing' ? 'the review chat' : 'the chat';
         yield* event({ type: 'stalled', why: 'quiet' }, { detail: text, ask: { kind: 'stalled', text } }, (f) => {
@@ -350,14 +352,14 @@ function handedOver(
     const read = (f: Facts) => {
       f.read[thread] = turnRun;
     };
-    const event = (e: PipelineEvent, report: Report = {}, change?: (f: Facts) => void) =>
+    const event = (e: PipelineEvent, report: Report = {}, change?: Change) =>
       apply(
         runId,
         e,
         report,
-        (f) => {
+        (f, chats) => {
           read(f);
-          change?.(f);
+          change?.(f, chats);
         },
         stage,
       );
@@ -400,9 +402,9 @@ function handedOver(
           detail: `Plan (risk ${p.risk}${why})\n${numbered}${split}`.slice(0, 2000),
           ask: { kind: 'plan', text: `Risk: ${p.risk}. ${p.reasons.join('; ')}\n\n${numbered}${split}`.slice(0, 4000) },
         },
-        (f) => {
+        (f, chats) => {
           Object.assign(f, { plan: p.plan, risk: p.risk, reasons: p.reasons, touches: p.touches, parts });
-          f.planThread = thread;
+          chats.plan = ''; // the plan is in the work chat it was read in
           f.approved = !needsOk(run.snapshot.context.settings, risky(facts));
         },
       );
@@ -519,11 +521,11 @@ function companionReview(d: PipelineDeps, runId: string, run: Loaded, limit: num
     if (!row) return d.pollMs; // its startReview effect makes it
     if (!handoverOver(row.state)) {
       const now = yield* nowS;
-      const looked = run.facts.limitLooked || now;
+      const looked = run.facts.limitLookedMs / 1000 || now;
       const held = run.facts.limitHeld + (limit !== undefined ? now - looked : 0);
       yield* patch(runId, (f) => {
         f.limitHeld = held;
-        f.limitLooked = now;
+        f.limitLookedMs = toMs(now);
       }).pipe(Effect.ignore);
       const late =
         row.state === 'open'
@@ -620,8 +622,8 @@ function halting(d: PipelineDeps, runId: string, run: Loaded): Look {
     if (state === 'requesting') return MERGE_LOOK_MS; // its haltChats effect moves it on
     if (state !== 'confirming') return undefined;
     const now = yield* nowS;
-    if (now < run.facts.haltReadAt) return (run.facts.haltReadAt - now) * 1000;
-    const read = yield* chatsOf(runId, run);
+    if (toMs(now) < run.facts.haltReadMs) return run.facts.haltReadMs - toMs(now);
+    const read = yield* chatsOf(run);
     const going = read.filter((c) => c.runs.going.length);
     const stage: Stage = stageOf(run.snapshot);
     const saw = (list: typeof read) => list.map((c) => seen(c.name, c.thread, c.runs)).join('; ');
@@ -634,7 +636,7 @@ function halting(d: PipelineDeps, runId: string, run: Loaded): Look {
       event,
       { detail: run.facts.ended },
       (f) => {
-        f.haltReadAt = now + (HALT_CHECK_MS[checks + 1] ?? HALT_CHECK_MS[0]) / 1000;
+        f.haltReadMs = toMs(now) + (HALT_CHECK_MS[checks + 1] ?? HALT_CHECK_MS[0]);
       },
       stage,
     );

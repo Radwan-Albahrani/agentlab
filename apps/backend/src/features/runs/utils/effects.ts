@@ -222,7 +222,7 @@ function message(row: Row): Effect.Effect<Outcome, T3Unreachable | T3Refused, T3
 
 function startPlan(runId: string, run: Loaded, row: Row): Effect.Effect<Outcome, T3Unreachable | T3Refused, Services> {
   return Effect.gen(function* startPlan() {
-    if (run.facts.thread) return DONE;
+    if (run.chats.work) return DONE;
     const d = yield* Deps;
     const t3 = yield* T3;
     const dir = folder(d, runId);
@@ -245,8 +245,8 @@ function startPlan(runId: string, run: Loaded, row: Row): Effect.Effect<Outcome,
       key: { key: row.key, since: row.atMs / 1000 },
     });
     yield* set({ chat: { thread, purpose: 'work' } });
-    yield* patch(runId, (f) => {
-      f.thread = thread;
+    yield* patch(runId, (f, chats) => {
+      chats.work = thread;
       f.branch = branch; // kept: a later rename or retitle of the issue must not move its work to another branch
     }).pipe(Effect.ignore);
     return DONE;
@@ -294,7 +294,7 @@ function startReview(
       return DONE;
     }
     yield* (yield* RunsFolderService).remove(`${folder(d, runId)}/review.json`);
-    const again = ctx.rounds > 0 && run.facts.reviewThread;
+    const again = ctx.rounds > 0 && run.chats.review;
     if (again) {
       const turn = yield* t3.turn(again);
       // its owner stopped it, or it is gone: a new review chat, never a message into the stopped one
@@ -335,8 +335,9 @@ function startReview(
       key: { key: row.key, since: row.atMs / 1000 },
     });
     yield* set({ chat: { thread, purpose: 'review' } });
-    yield* patch(runId, (f) => {
-      Object.assign(f, { reviewThread: thread, reviewBy: 'agent', reviewPlan: plan });
+    yield* patch(runId, (f, chats) => {
+      chats.review = thread;
+      Object.assign(f, { reviewBy: 'agent', reviewPlan: plan });
     }).pipe(Effect.ignore);
     return DONE;
   });
@@ -363,18 +364,17 @@ export interface ReadChat {
   runs: ChatRuns;
 }
 
-// The run's chats as T3 shows them; one a later run of the issue went back to is that run's, not this one's to stop.
-export function chatsOf(runId: string, run: Loaded): Effect.Effect<ReadChat[], T3Unreachable, RunsRepository | T3> {
+// The run's chats as T3 shows them (one a later run went back to is bound to that run: not this one's to stop).
+export function chatsOf(run: Loaded): Effect.Effect<ReadChat[], T3Unreachable, T3> {
   return Effect.gen(function* chatsOf() {
-    const repo = yield* RunsRepository;
     const t3 = yield* T3;
     const chats = [
-      { name: 'the chat', thread: run.facts.thread },
-      { name: 'the review chat', thread: run.facts.reviewThread },
+      { name: 'the chat', thread: run.chats.work },
+      { name: 'the review chat', thread: run.chats.review },
     ];
     const out: ReadChat[] = [];
     for (const c of chats) {
-      if (c.thread && !(yield* repo.threadReused(runId, c.thread))) out.push({ ...c, runs: yield* t3.runs(c.thread) });
+      if (c.thread) out.push({ ...c, runs: yield* t3.runs(c.thread) });
     }
     return out;
   });
@@ -384,7 +384,7 @@ export function chatsOf(runId: string, run: Loaded): Effect.Effect<ReadChat[], T
 function haltChats(runId: string, run: Loaded): Effect.Effect<Outcome, T3Unreachable, Services> {
   return Effect.gen(function* haltChats() {
     const t3 = yield* T3;
-    const read = yield* chatsOf(runId, run);
+    const read = yield* chatsOf(run);
     const going = read.filter((c) => c.runs.going.length);
     const saw = (list: typeof read) => list.map((c) => seen(c.name, c.thread, c.runs)).join('; ');
     const detail = { detail: run.facts.ended };
@@ -405,7 +405,7 @@ function haltChats(runId: string, run: Loaded): Effect.Effect<Outcome, T3Unreach
     const now = yield* nowS;
     const why = `T3 took the stop for ${going.map((c) => c.name).join(' and ')}`;
     yield* apply(runId, { type: 'interrupt_sent', why }, detail, (f) => {
-      f.haltReadAt = now + HALT_CHECK_MS[0] / 1000;
+      f.haltReadMs = toMs(now) + HALT_CHECK_MS[0];
     });
     return DONE;
   });

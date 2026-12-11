@@ -11,7 +11,7 @@ export async function toReview(w: World, d = dispatch()): Promise<void> {
   await w.look();
   w.hand(w.t3.chats.at(-1)?.thread ?? '', 'card.json', PLAN, d.runId);
   await w.look();
-  w.hand(w.facts(d.runId)?.thread ?? '', 'card.json', PR, d.runId);
+  w.hand(w.chats(d.runId).work, 'card.json', PR, d.runId);
   await w.look();
 }
 

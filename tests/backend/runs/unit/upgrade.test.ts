@@ -2,7 +2,7 @@
 // resume to their real step after the upgrade: the shape below is a stopped live run's, its texts made up.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { stageOf, stuckOf } from '#backend/src/features/runs/machine.ts';
-import { handovers, runs } from '#tests/support/accounts/tables.ts';
+import { chats, handovers, runs } from '#tests/support/accounts/tables.ts';
 import { tick } from '#backend/src/features/runs/utils/reconcile.ts';
 import { reportResumables, startRun } from '#backend/src/features/runs/utils/owner-events.ts';
 import { dispatch, loudLog, quietLog, World } from '#tests/support/accounts/world.ts';
@@ -57,11 +57,8 @@ function oldRun(w: World, over: { stage?: string; saved?: object; facts?: object
       facts: {
         project: 'app',
         picked: '',
-        thread: PLAN_CHAT,
-        planThread: PLAN_CHAT,
         approved: true,
-        send: { key: 'work-a1', message: 'Go: the plan is approved.', what: 'go-ahead', at: 1, state: 'sent' },
-        reviewThread: '',
+        send: { key: 'work-a1', message: 'Go: the plan is approved.', what: 'go-ahead', at: 1000, state: 'sent' },
         reviewBy: 'companion',
         pr: { repo: 'acme/app', number: 12, url: 'https://github.com/acme/app/pull/12' },
         branch: 'docket/age-1-fix-login',
@@ -74,7 +71,7 @@ function oldRun(w: World, over: { stage?: string; saved?: object; facts?: object
         note: '',
         ended: 'stopped by person:owner@example.com',
         seq: 41,
-        active: 1,
+        activeMs: 1000,
         wait: '',
         worktree: '/workspace/worktrees/app/AGE-1',
         ...over.facts,
@@ -82,6 +79,7 @@ function oldRun(w: World, over: { stage?: string; saved?: object; facts?: object
       updatedMs: 10_000, // saved after the chat's last turn (ended at 2)
     })
     .run();
+  w.deps.db.insert(chats).values({ threadId: PLAN_CHAT, purpose: 'work', runId: OLD, createdMs: 500 }).run();
   w.deps.db
     .insert(handovers)
     .values({
@@ -134,12 +132,9 @@ describe('a run from before the upgrade', () => {
     await w.do('start', startRun(dispatch({ runId: 'run2', resume: true })));
     await w.look();
     expect(w.stage('run2')).toBe('reviewing');
-    expect(w.facts('run2')).toMatchObject({
-      thread: PLAN_CHAT,
-      planThread: PLAN_CHAT,
-      approved: true,
-      handed: 'complete',
-    });
+    expect(w.facts('run2')).toMatchObject({ approved: true, handed: 'complete' });
+    expect(w.chats('run2')).toMatchObject({ work: PLAN_CHAT, plan: '' });
+    expect(w.chats(OLD).work).toBe(''); // run2 went back to it
     expect(w.t3.sent(PLAN_CHAT)).toEqual([]); // no go-ahead: the work is done
     expect(w.t3.chats.map((c) => c.thread)).toEqual([PLAN_CHAT, 't2']); // only its review chat is new
   });

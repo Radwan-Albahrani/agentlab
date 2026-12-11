@@ -122,7 +122,7 @@ describe('a run sticks to its chat', () => {
     await w.later('10 minutes');
     expect(w.stage()).toBe('fixing');
     expect(w.t3.chats).toHaveLength(2);
-    expect(w.facts()?.thread).toBe('t1');
+    expect(w.chats().work).toBe('t1');
     expect(w.outbox().find((r) => r.effect.effect === 'findings')?.state).toBe('held');
     expect(asks(w, 'stalled')).toHaveLength(1);
   });
@@ -138,14 +138,15 @@ describe('a run sticks to its chat', () => {
     await w.do('start', startRun(dispatch({ runId: 'run2' }, { plans: 'always' })));
     await w.look();
     expect(w.t3.chats).toHaveLength(1); // no new chat
-    expect(w.facts('run2')).toMatchObject({ thread: 't1', plan: PLAN.plan, approved: true });
+    expect(w.facts('run2')).toMatchObject({ plan: PLAN.plan, approved: true });
+    expect(w.chats('run2').work).toBe('t1');
     expect(w.link.got.filter((r) => r.runId === 'run2' && r.ask)).toEqual([]); // its OK is not asked again
     expect(w.stage('run2')).toBe('working');
     expect(w.t3.messages.at(-1)).toMatchObject({ thread: 't1' });
     w.hand('t1', 'card.json', PR, 'run2');
     await w.look();
     expect(w.stage('run2')).toBe('reviewing');
-    expect(w.t3.chats.filter((c) => c.thread !== w.facts('run2')?.reviewThread)).toHaveLength(1);
+    expect(w.t3.chats.filter((c) => c.thread !== w.chats('run2').review)).toHaveLength(1);
   });
 
   test('a run from before approvals were kept, failed on its go-ahead, is taken back as approved; one only stopped asks once', async () => {
@@ -153,24 +154,26 @@ describe('a run sticks to its chat', () => {
     await approved(w);
     await w.do('stop', stopRun('run1', 'owner'));
     await w.later('1 minute');
-    const legacy = (ended: string) => {
-      const facts = { ...w.facts(), approved: false, planThread: '', ended };
-      w.deps.db.update(runs).set({ facts }).where(eq(runs.runId, 'run1')).run();
+    const legacy = (runId: string, ended: string) => {
+      const facts = { ...w.facts(runId), approved: false, ended };
+      w.deps.db.update(runs).set({ facts }).where(eq(runs.runId, runId)).run();
     };
-    legacy('T3 did not take the go-ahead.');
+    legacy('run1', 'T3 did not take the go-ahead.');
     await w.do('start', startRun(dispatch({ runId: 'run2' }, { plans: 'always' })));
     await w.look();
-    expect(w.facts('run2')).toMatchObject({ thread: 't1', approved: true });
+    expect(w.facts('run2')).toMatchObject({ approved: true });
+    expect(w.chats('run2').work).toBe('t1');
+    expect(w.chats('run1').work).toBe(''); // the chat is run2's now
     expect(w.stage('run2')).toBe('working');
     expect(w.link.got.filter((r) => r.runId === 'run2' && r.ask)).toEqual([]);
 
     await w.do('stop', stopRun('run2', 'owner'));
     await w.later('1 minute');
-    w.deps.db.delete(runs).where(eq(runs.runId, 'run2')).run(); // run1 is the issue's newest again
-    legacy('stopped by owner'); // its plan was never OK'd
+    legacy('run2', 'stopped by owner'); // its plan was never OK'd
     await w.do('start', startRun(dispatch({ runId: 'run3' }, { plans: 'always' })));
     await w.look();
-    expect(w.facts('run3')).toMatchObject({ thread: 't1', approved: false });
+    expect(w.facts('run3')).toMatchObject({ approved: false });
+    expect(w.chats('run3').work).toBe('t1');
     expect(w.stage('run3')).toBe('plan_ok');
     expect(asks(w, 'plan', 'run3')).toHaveLength(1);
     expect(w.t3.chats).toHaveLength(1);
@@ -186,7 +189,7 @@ describe('a run sticks to its chat', () => {
     await w.later('1 minute');
     await w.do('start', startRun(dispatch({ runId: 'run2' }, { plans: 'always' })));
     await w.look();
-    expect(w.facts('run2')?.thread).toBe('t2'); // a new chat plans again
+    expect(w.chats('run2').work).toBe('t2'); // a new chat plans again
     w.hand('t2', 'card.json', PLAN, 'run2');
     await w.look();
     await w.do('stop', stopRun('run2', 'owner'));
@@ -194,7 +197,7 @@ describe('a run sticks to its chat', () => {
     w.t3.archive('t2'); // T3 has it no more
     await w.do('start', startRun(dispatch({ runId: 'run3' }, { plans: 'always' })));
     await w.look();
-    expect(w.facts('run3')?.thread).toBe('t3');
+    expect(w.chats('run3').work).toBe('t3');
   });
 
   test('a chat another run went back to is not stopped by the run that was over', async () => {
@@ -204,7 +207,7 @@ describe('a run sticks to its chat', () => {
     await w.do('stop', stopRun('run1', 'owner')); // its stop is owed, not done yet
     await w.do('start', startRun(dispatch({ runId: 'run2' }, { plans: 'always' })));
     await w.do('tick', tick('run2')); // run2 goes back to t1 first
-    expect(w.facts('run2')?.thread).toBe('t1');
+    expect(w.chats('run2').work).toBe('t1');
     await w.later('1 minute'); // run1's stop: t1 is run2's now
     expect(w.t3.stops).toEqual([]);
     expect(w.stage('run1')).toBe('stopped');
@@ -246,7 +249,8 @@ describe('a run sticks to its chat', () => {
     await w.later('1 minute');
     await w.do('start', startRun(dispatch({ runId: 'run2', resume: true }, { plans: 'always' })));
     await w.look();
-    expect(w.facts('run2')).toMatchObject({ thread: 't1', approved: true });
+    expect(w.facts('run2')).toMatchObject({ approved: true });
+    expect(w.chats('run2').work).toBe('t1');
     expect(w.stage('run2')).toBe('working');
     expect(w.t3.chats).toHaveLength(1);
 
@@ -270,7 +274,8 @@ describe('a run sticks to its chat', () => {
     const renamed = { ...first.issue, id: 'issue-1', identifier: 'AGE-77', url: 'https://hub.example/docket/AGE-77' };
     await w.do('start', startRun(dispatch({ runId: 'run2', resume: true, issue: renamed, earlier: ['run1'] })));
     await w.look();
-    expect(w.facts('run2')).toMatchObject({ thread: 't1', approved: true, branch });
+    expect(w.facts('run2')).toMatchObject({ approved: true, branch });
+    expect(w.chats('run2').work).toBe('t1');
     expect(w.stage('run2')).toBe('working');
     expect(w.t3.chats).toHaveLength(1);
     expect(w.t3.messages.at(-1)?.text).toContain(`branch ${branch}`);

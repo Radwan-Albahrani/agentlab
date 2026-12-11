@@ -14,6 +14,11 @@ export const chats = sqliteTable(
     threadId: text('thread_id').primaryKey(),
     purpose: text('purpose', { enum: CHAT_PURPOSES }).notNull(),
     mentionId: text('mention_id').references(() => mentions.mentionId, { onDelete: 'set null' }),
+    // the Docket run it works for, by its purpose: 'work' (its plan-and-work chat), 'plan' (the chat that holds its plan,
+    // when that is not its work chat), 'review' (its own review chat); one a later run went back to is that run's. It
+    // references runs.run_id (on delete set null) in the migration: the runs feature reads this table, so this file
+    // cannot import runs without a cycle.
+    runId: text('run_id'),
     // the companion (its cluster name, its bot's container) that started it over the bridge: only it sends to, stops
     // or ends it; null for any other chat
     companionId: text('companion_id'),
@@ -26,6 +31,7 @@ export const chats = sqliteTable(
   (t) => [
     index('chats_companion').on(t.companionId),
     index('chats_mention').on(t.mentionId),
+    index('chats_run').on(t.runId),
     check('chats_purpose', oneOf('purpose', CHAT_PURPOSES)),
   ],
 );

@@ -54,8 +54,8 @@ function hand(w: World, sim: T3Sim, thread: string, name: string, data: unknown)
   sim.finish(thread);
 }
 
-const work = (w: World) => w.facts()?.thread ?? '';
-const review = (w: World) => w.facts()?.reviewThread ?? '';
+const work = (w: World) => w.chats().work;
+const review = (w: World) => w.chats().review;
 
 // The run's way, one step at a time; each ends where the run waits on someone else.
 export const STEPS: { name: string; go: (w: World, sim: T3Sim) => Promise<void> | void }[] = [
@@ -146,5 +146,5 @@ export function expectClean(w: World, sim: T3Sim): void {
   expect(new Set(seqs).size).toBe(seqs.length);
   expect(w.link.last()?.stage).toBe('merged');
   expect(w.outbox().filter((e) => e.state === 'pending' || e.state === 'held')).toEqual([]); // dropped: no longer wanted
-  expect(w.facts()?.heldAt ?? 0).toBe(0);
+  expect(w.facts()?.heldMs ?? 0).toBe(0);
 }
