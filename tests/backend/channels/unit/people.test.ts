@@ -87,7 +87,9 @@ describe('reading the apps', () => {
       ['whatsapp', 'auto'],
     ]);
     // Lena and Lena Park are a suggestion, not a link
-    expect(page().suggestions.map((s) => [s.a.name, s.b.name, s.reason])).toEqual([['Lena', 'Lena Park', 'partial']]);
+    expect(page().suggestions.map((s) => [[s.a.name, s.b.name].toSorted(), s.reason])).toEqual([
+      [['Lena', 'Lena Park'], 'partial'],
+    ]);
   });
 
   test('twins never link: the name is counted as ambiguous', () => {
