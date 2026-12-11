@@ -16,7 +16,7 @@ export const HubAsk = z.discriminatedUnion('type', [
   // the owner's yes or no on a decision, or a one-line change instead
   z.object({ type: z.literal('decide'), decision: z.string().min(1), approve: z.boolean() }),
   z.object({ type: z.literal('change'), decision: z.string().min(1), text: z.string().min(1).max(500) }),
-  // multiple choice, a new closing time (epoch seconds), or close now
+  // multiple choice, a new closing time (epoch ms), or close now
   z.object({
     type: z.literal('poll'),
     poll: z.string().min(1),

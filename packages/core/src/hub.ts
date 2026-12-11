@@ -195,7 +195,7 @@ export const hub = {
     input: z.object({}),
     output: Overview,
   }),
-  // a row of the person's own Needs-you put off until `until` (epoch seconds; 0 brings it back)
+  // a row of the person's own Needs-you put off until `until` (epoch ms; 0 brings it back)
   snooze: call({
     method: 'POST',
     path: '/api/inbox/snooze',
