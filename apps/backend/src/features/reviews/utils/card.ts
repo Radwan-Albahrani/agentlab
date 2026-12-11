@@ -4,7 +4,7 @@ import { plural } from '@agentlab/platform/utils/text';
 import { say } from '@agentlab/platform/chat/when';
 import { chat } from '@/features/channels/index.ts';
 import type { Asker, ReviewBatch, ReviewEntry } from './shapes.ts';
-import { REVIEW } from '@/features/reviews/review.machine.ts';
+import { reviewState } from '@/features/reviews/review.machine.ts';
 import { askerName, askers, batch, run, stackLine, stacksNow, VERDICTS, verdictOf, type Verdict } from './batch.ts';
 import { config, save, state } from './host.ts';
 import { jobState } from './queue.ts';
@@ -84,7 +84,7 @@ const LOOK_ORDER = Object.keys(LOOK) as Look[];
 
 // paused for sign-in.
 export function look(e: ReviewEntry): Look {
-  const s = REVIEW.of(e.state);
+  const s = reviewState(e.state);
   if (s === 'paused' && e.signin) return 'signin';
   const t = state.tasks[e.task ?? ''];
   if (s === 'paused' && t && slotHeld(t)) return 'queued'; // held over the cap: it waits for a slot as a queued one

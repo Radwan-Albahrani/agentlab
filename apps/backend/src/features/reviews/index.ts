@@ -24,7 +24,17 @@ export {
   type HandoverEvent,
   type HandoverState,
 } from './handover.machine.ts';
-export { REVIEW, REVIEW_ENDS, STACK, type ReviewState, type StackState } from './review.machine.ts';
+export {
+  moveReview,
+  moveStack,
+  REVIEW,
+  reviewState,
+  REVIEW_ENDS,
+  STACK,
+  type ReviewEvent,
+  type ReviewState,
+  type StackState,
+} from './review.machine.ts';
 export { batchJob, handoverJob, HandoverData, HANDOVERS_QUEUE, reviewJob, ReviewsJobs, REVIEWS_QUEUE } from './jobs.ts';
 export { ReviewsRepository, type Open } from './repository.ts';
 export { ReviewsService, type Answer } from './service.ts';

@@ -10,7 +10,7 @@ import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import type { Outcome, Task } from '@/features/tasks/index.ts';
 import type { Asker, ReviewBatch, ReviewEntry } from './shapes.ts';
 import { batchJob } from '@/features/reviews/jobs.ts';
-import { REVIEW, type ReviewState } from '@/features/reviews/review.machine.ts';
+import { moveReview, reviewState, type ReviewState } from '@/features/reviews/review.machine.ts';
 import {
   askerName,
   askers,
@@ -42,8 +42,8 @@ export async function finish(
   link = '',
   thread: [string, string | null] | null = null,
 ): Promise<void> {
-  if (!e.state) e.state = REVIEW.first('reviewing'); // a re-run from the thread after its batch ended: its own entry
-  e.state = REVIEW.to(e.state, verdict);
+  if (!e.state) e.state = 'reviewing'; // a re-run from the thread after its batch ended: its own entry
+  e.state = moveReview(e.state, verdict);
   Object.assign(e, { detail, link: link || e.url, ended: now() });
   delete e.paused;
   delete e.signin;
@@ -202,14 +202,14 @@ export async function settle(): Promise<void> {
 // The batch's thread hears once that its reviews wait for sign-in, and once that they wait out the usage limit.
 async function tellPaused(b: ReviewBatch): Promise<void> {
   const prs = b.prs ?? [];
-  if (prs.some((e) => REVIEW.is(e.state, 'paused') && e.signin) && !b.signin_told) {
+  if (prs.some((e) => e.state === 'paused' && e.signin) && !b.signin_told) {
     b.signin_told = true;
     await chat.post(b.channel ?? '', threadOf(b), 'Waiting for you to sign in again', {
       md: ":double_vertical_bar: The agent's sign-in expired, so the reviews wait for you to sign in again; each carries on by itself once you do.",
     });
     save();
   }
-  const limited = prs.some((e) => REVIEW.is(e.state, 'paused') && !e.signin);
+  const limited = prs.some((e) => e.state === 'paused' && !e.signin);
   if (limited && !b.limit_told) {
     b.limit_told = true;
     const reset = resetOf(prs);
@@ -221,7 +221,7 @@ async function tellPaused(b: ReviewBatch): Promise<void> {
     save();
   }
   // the owner cancelled the restart or settled the chat while it waited: the message says so, not a resume time
-  const cancelled = prs.filter((e) => REVIEW.is(e.state, 'stopped') && e.detail?.startsWith(CANCELLED));
+  const cancelled = prs.filter((e) => e.state === 'stopped' && e.detail?.startsWith(CANCELLED));
   if (b.limit_msg && !limited && cancelled.length) {
     const what = cancelled.length === 1 ? `The review of ${cancelled[0]?.id ?? ''}` : `${cancelled.length} reviews`;
     const why = cancelled[0]?.detail?.slice(CANCELLED.length) ?? '';
@@ -238,8 +238,8 @@ const CANCELLED = 'Cancelled: '; // an ended review's detail when its usage-limi
 // A failed or stopped review whose chat runs again (the owner continued it in T3): the card shows it reviewing and its
 // thread hears it is back on.
 export async function reopen(b: ReviewBatch, e: ReviewEntry): Promise<void> {
-  const was = REVIEW.of(e.state);
-  e.state = REVIEW.to(e.state, 'reviewing');
+  const was = reviewState(e.state);
+  e.state = moveReview(e.state, 'reviewing');
   delete e.detail;
   delete e.link;
   delete e.ended;
@@ -261,11 +261,11 @@ async function followBatch(b: ReviewBatch): Promise<boolean> {
   let changed = false;
   for (const e of b.prs ?? []) {
     const t = state.tasks[e.task ?? ''];
-    if (REVIEW.is(e.state, 'asked', 'failed', 'stopped') && t && machine.running(t)) {
+    if ((e.state === 'asked' || e.state === 'failed' || e.state === 'stopped') && t && machine.running(t)) {
       await reopen(b, e);
       changed = true;
     }
-    const stopped = REVIEW.is(e.state, 'stopped');
+    const stopped = e.state === 'stopped';
     if (stopped && e.counts && t && !machine.running(t) && machine.outcome(t) !== 'stopped') {
       await finishPublished(e, t); // its verdict reached GitHub, but the state machine used to refuse it here
       continue;
@@ -274,8 +274,8 @@ async function followBatch(b: ReviewBatch): Promise<boolean> {
     if (t && machine.running(t)) {
       const paused = machine.paused(t);
       const next: ReviewState = machine.asking(t) ? 'waiting' : paused ? 'paused' : 'reviewing';
-      if (!REVIEW.is(e.state, next)) {
-        e.state = REVIEW.to(e.state, next);
+      if (e.state !== next) {
+        e.state = moveReview(e.state, next);
         changed = true;
       }
       if (paused && e.paused !== (paused.resumes_at ?? 0)) {

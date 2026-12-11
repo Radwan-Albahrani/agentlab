@@ -10,7 +10,7 @@ import { chat } from '@/features/channels/index.ts';
 import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
 import { GitHubError } from '@/features/github/index.ts';
 import type { Review, ReviewEntry } from './shapes.ts';
-import { REVIEW } from '@/features/reviews/review.machine.ts';
+import { moveReview } from '@/features/reviews/review.machine.ts';
 import { askers, barredEntry, batch, threadOf } from './batch.ts';
 import { show } from './card.ts';
 import { boxes, config, key, log, machine, newTask, prompts, reviewOf, save, state, tasks, COMP } from './host.ts';
@@ -149,7 +149,7 @@ export async function openChat(item: Queued, e: ReviewEntry, requestId: string):
   });
   machine.beginTurn(t, 'system', 'thread');
   Object.assign(e, { task: k, title: f.title, url: f.url, rereview, began: now() });
-  e.state = REVIEW.to(e.state, 'reviewing');
+  e.state = moveReview(e.state, 'reviewing');
   save();
   await show();
   log.info('review started', prId, tid);

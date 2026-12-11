@@ -1,7 +1,6 @@
 // The first start after the Python companion: its queued reviews become review jobs, once.
 import { z } from 'zod';
 import { Origin } from './shapes.ts';
-import { REVIEW } from '@/features/reviews/review.machine.ts';
 import { batch, queuedEntry, run } from './batch.ts';
 import { COMP, save } from './host.ts';
 import { joinBatch } from './join.ts';
@@ -42,7 +41,7 @@ export async function migrateQueued(rows: unknown = COMP.storeAll()['review_queu
   const entries = [...run()];
   for (const e of entries) {
     // a queued entry the Python queue had lost: it gets its job too
-    if (!REVIEW.is(e.state, 'queued') || e.task || e.job) continue;
+    if (e.state !== 'queued' || e.task || e.job) continue;
     e.job = jobIdFor({ ...dataOf(e, null), origin: null }, `lost-${batch()?.card ?? ''}`);
     save();
     await enqueue(e);

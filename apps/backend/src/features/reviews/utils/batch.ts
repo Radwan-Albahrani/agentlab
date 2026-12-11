@@ -4,7 +4,7 @@
 import { DAY_MS } from '@agentlab/platform/utils/time';
 import { chat } from '@/features/channels/index.ts';
 import type { Asker, ReviewBatch, ReviewEntry, ReviewStack } from './shapes.ts';
-import { REVIEW, REVIEW_ENDS } from '@/features/reviews/review.machine.ts';
+import { REVIEW_ENDS, reviewState } from '@/features/reviews/review.machine.ts';
 import { config, state } from './host.ts';
 import { now } from './lookup.ts';
 import { short } from './read.ts';
@@ -16,7 +16,7 @@ export function going(prId: string): ReviewEntry | null {
 
 // The batch's entry for this PR while its job waits to start it, or null.
 export function queuedEntry(prId: string): ReviewEntry | null {
-  return run().find((e) => e.id === prId && REVIEW.is(e.state, 'queued')) ?? null;
+  return run().find((e) => e.id === prId && e.state === 'queued') ?? null;
 }
 
 // A review of this PR waits for its job to start it.
@@ -104,7 +104,7 @@ export const VERDICTS: Readonly<Record<Verdict, readonly [string, string]>> = {
 
 // How the review ended (fsm.REVIEW_ENDS), or null while it is queued or running.
 export function verdictOf(e: ReviewEntry): Verdict | null {
-  const s = REVIEW.of(e.state);
+  const s = reviewState(e.state);
   return REVIEW_ENDS.includes(s) ? (s as Verdict) : null;
 }
 

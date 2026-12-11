@@ -6,7 +6,6 @@ import { errorText } from '@agentlab/platform/utils/text';
 import { DAY_MS, HOUR_MS, MINUTE_MS } from '@agentlab/platform/utils/time';
 import { GitHubError, type GitHub } from '@/features/github/index.ts';
 import type { CardRow, Task } from '@/features/tasks/index.ts';
-import { REVIEW } from '@/features/reviews/review.machine.ts';
 import { run, verdictOf } from './batch.ts';
 import { config, COMP, github, log, machine, reviewOf, save, state } from './host.ts';
 import { app, now } from './lookup.ts';
@@ -72,7 +71,7 @@ async function refreshPeople(a: GitHub): Promise<void> {
 export function rows(card: (k: string, t: Task) => CardRow): PullRow[] {
   const queued = new Map(
     run()
-      .filter((e) => REVIEW.is(e.state, 'queued'))
+      .filter((e) => e.state === 'queued')
       .map((e) => [e.id ?? '', e]),
   );
   const entries = run();

@@ -3,7 +3,6 @@
 import { prUrl } from '@agentlab/core/pull-rules';
 import { chat } from '@/features/channels/index.ts';
 import type { Asker, Origin, ReviewEntry } from './shapes.ts';
-import { REVIEW } from '@/features/reviews/review.machine.ts';
 import { askers, batch, queuedEntry } from './batch.ts';
 import { progress, show } from './card.ts';
 import { finish } from './finish.ts';
@@ -85,7 +84,7 @@ export async function joinBatch(item: Queued, jobId: string | null = null): Prom
     id: item.id,
     url: prUrl(item),
     title: (state.pulls ?? []).find((p) => p.id === item.id)?.title ?? '',
-    state: REVIEW.first('queued'),
+    state: 'queued',
     job: jobId ?? jobIdFor(item),
   };
   if (!by || origin?.approved_by) e.by_owner = true;
