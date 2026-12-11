@@ -221,14 +221,14 @@ export function reviewLabel(p: Pull): string | null {
 
 /** The meta line under a title: where it lives, who changed how much, and when it last changed. */
 export function metaLine(p: Pull): string {
-  return [p.repo.split('/').pop(), `#${p.number}`, p.author, ago(Date.parse(p.updated) / 1000), changeSize(p)]
+  return [p.repo.split('/').pop(), `#${p.number}`, p.author, ago(Date.parse(p.updated)), changeSize(p)]
     .filter(Boolean)
     .join(' · ');
 }
 
 /** A phone's meta line, short: its size goes under it. */
 export const metaShort = (p: Pull) =>
-  [`#${p.number}`, p.author, ago(Date.parse(p.updated) / 1000).replaceAll(' ', ' ')].join(' · ');
+  [`#${p.number}`, p.author, ago(Date.parse(p.updated)).replaceAll(' ', ' ')].join(' · ');
 
 /** How much changed: "+910 −245". */
 export const changeSize = (p: Pull) => `+${thousands(p.additions)} −${thousands(p.deletions)}`;

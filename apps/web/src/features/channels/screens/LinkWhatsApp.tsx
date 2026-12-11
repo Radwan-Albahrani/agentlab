@@ -38,7 +38,7 @@ function Linking({
       </>
     );
   if (link?.state === 'code' && link.code) {
-    const left = link.expires ? link.expires - now : 0;
+    const left = link.expires ? (link.expires - now) / 1000 : 0;
     return (
       <Group
         header="Type this code"

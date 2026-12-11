@@ -26,7 +26,7 @@ import {
 } from '@/shared/utils/companion';
 import { timeOfDay } from '@/shared/utils/format';
 
-const now = 1_800_000_000;
+const now = 1_800_000_000_000;
 const task = (over: Partial<Task>): Task => ({
   id: 'x',
   title: 't',
@@ -36,8 +36,8 @@ const task = (over: Partial<Task>): Task => ({
   waiting: '',
   outcome: '',
   poll: null,
-  startedAt: now - 3600,
-  endedAt: now - 1800,
+  startedAt: now - 3_600_000,
+  endedAt: now - 1_800_000,
   slack: '',
   t3: '',
   party: 'owner',
@@ -133,25 +133,25 @@ describe('companion tasks', () => {
     task({ id: 'a', kind: 'errand', status: 'done' }),
     task({ id: 'b', kind: 'task', status: 'failed' }),
     task({ id: 'c', kind: 'errand', status: 'waiting', endedAt: null }),
-    task({ id: 'd', kind: 'task', status: 'done', startedAt: now - 30 * 86_400 }),
+    task({ id: 'd', kind: 'task', status: 'done', startedAt: now - 30 * 86_400_000 }),
   ];
 
   it('shows how long a task took, but not for old ones without an end time', () => {
     expect(taskAge(tasks[0]!, now)).toBe('30 min');
     expect(taskAge(tasks[2]!, now)).toBe('1 h');
     expect(taskAge(task({ endedAt: null, status: 'done' }), now)).toBe('');
-    expect(taskAge(task({ status: 'working', startedAt: now - 660, endedAt: now - 480 }), now)).toBe('11 min');
-    expect(taskAge(task({ status: 'paused', startedAt: now - 660, endedAt: null }), now)).toBe('11 min');
+    expect(taskAge(task({ status: 'working', startedAt: now - 660_000, endedAt: now - 480_000 }), now)).toBe('11 min');
+    expect(taskAge(task({ status: 'paused', startedAt: now - 660_000, endedAt: null }), now)).toBe('11 min');
   });
 
   it('says when a task paused by a usage limit resumes', () => {
     expect(resumesLabel(null, now)).toBe('resumes when the limit resets');
-    expect(resumesLabel(now + 3600, now)).toBe(`resumes ${timeOfDay(now + 3600)}`);
+    expect(resumesLabel(now + 3_600_000, now)).toBe(`resumes ${timeOfDay(now + 3_600_000)}`);
   });
 
   it('says a task paused for an expired sign-in waits for you, not for the limit', () => {
     expect(pausedLabel({ waiting: 'signin', resumesAt: null }, now)).toBe('sign in again');
-    expect(pausedLabel({ waiting: '', resumesAt: now + 3600 }, now)).toBe(`resumes ${timeOfDay(now + 3600)}`);
+    expect(pausedLabel({ waiting: '', resumesAt: now + 3_600_000 }, now)).toBe(`resumes ${timeOfDay(now + 3_600_000)}`);
   });
 });
 

@@ -66,7 +66,7 @@ import { useAct } from '@/shared/hooks/act';
 
 const PAGE = 25; // cases shown at first, and per "Show more"
 const SHOWN = 40; // the newest entries of a case first shown; older ones a tap away
-const RUN = 300; // seconds: one person's messages this close together read as one block, as in Slack
+const RUN_MS = 300_000; // one person's messages this close together read as one block, as in Slack
 
 const lastAt = (t: Task) => t.items.at(-1)?.at ?? t.startedAt;
 const running = (t: Task) => t.status === 'working' || t.status === 'paused';
@@ -214,7 +214,7 @@ const DECIDED_ICON = { ok: 'check', bad: 'close', warn: 'alert', info: 'clock', 
 /** When the item was decided, if after it was asked: the time of its last state change. */
 function decidedAt(it: CaseItem): number | null {
   const last = it.history.at(-1);
-  return last && DECIDED.has(it.state) && last[1] > it.at + 1 ? last[1] : null;
+  return last && DECIDED.has(it.state) && last[1] > it.at + 1000 ? last[1] : null;
 }
 
 function Decided({ it, at }: { it: CaseItem; at: number }) {
@@ -418,7 +418,11 @@ function Timeline({ t, who, look, label }: { t: Task; who: string; look: Look; l
         const prev = shown[i - 1];
         const newDay = !prev || dayLabel(prev.at) !== dayLabel(e.at);
         const run =
-          e.kind === 'said' && prev?.kind === 'said' && !newDay && prev.line.who === e.line.who && e.at - prev.at < RUN;
+          e.kind === 'said' &&
+          prev?.kind === 'said' &&
+          !newDay &&
+          prev.line.who === e.line.who &&
+          e.at - prev.at < RUN_MS;
         return (
           <div key={e.key}>
             {newDay && <ThreadDay>{dayLabel(e.at)}</ThreadDay>}

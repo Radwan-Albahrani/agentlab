@@ -212,7 +212,7 @@ test('polls: results with voters, and an open one can be changed (intercepted) @
   await closes.fill('2030-01-01T12:00');
   await closes.blur();
   await expect.poll(() => sent.length).toBe(2);
-  expect(sent[1]?.closes).toBe(new Date('2030-01-01T12:00').getTime() / 1000);
+  expect(sent[1]?.closes).toBe(new Date('2030-01-01T12:00').getTime());
   // closing announces the result, so it asks first
   await poll.getByRole('button', { name: 'Close the poll now' }).click();
   const confirm = page.getByRole('alertdialog', { name: /^Close "Lunch on Thursday\?" now\?/ });
@@ -251,7 +251,7 @@ test('pull requests: mine first, searchable, and Review sends the agent (interce
   const refreshed = await capture(page, 'scout', 'pulls');
   await withPulls(
     page,
-    { ready: true, bot: 'scout-example', accounts: ['example'], at: Date.now() / 1000 - 600, error: '' },
+    { ready: true, bot: 'scout-example', accounts: ['example'], at: Date.now() - 600_000, error: '' },
     [
       {
         ...PULL,
@@ -310,40 +310,36 @@ test('pull requests: Review and Watch are one click or key from a row, and the l
     watched.push(route.request().postDataJSON());
     await route.fulfill({ json: { ok: true, message: 'Watching it.' } });
   });
-  await withPulls(
-    page,
-    { ready: true, bot: 'scout-example', accounts: ['example'], at: Date.now() / 1000, error: '' },
-    [
-      {
-        ...PULL,
-        id: 'example/app#1',
-        number: 1,
-        title: 'feat: one',
-        author: 'example-dev',
-        updated: '2026-11-02T10:00:00Z',
-        labels: [],
-      },
-      {
-        ...PULL,
-        id: 'example/app#2',
-        number: 2,
-        url: 'https://github.com/example/app/pull/2',
-        title: 'feat: two',
-        author: 'example-dev',
-        updated: '2026-11-01T10:00:00Z',
-        labels: [],
-      },
-      {
-        ...PULL,
-        id: 'example/app#3',
-        number: 3,
-        title: 'feat: mine',
-        author: 'example-admin',
-        updated: '2026-10-31T10:00:00Z',
-        labels: [],
-      },
-    ],
-  );
+  await withPulls(page, { ready: true, bot: 'scout-example', accounts: ['example'], at: Date.now(), error: '' }, [
+    {
+      ...PULL,
+      id: 'example/app#1',
+      number: 1,
+      title: 'feat: one',
+      author: 'example-dev',
+      updated: '2026-11-02T10:00:00Z',
+      labels: [],
+    },
+    {
+      ...PULL,
+      id: 'example/app#2',
+      number: 2,
+      url: 'https://github.com/example/app/pull/2',
+      title: 'feat: two',
+      author: 'example-dev',
+      updated: '2026-11-01T10:00:00Z',
+      labels: [],
+    },
+    {
+      ...PULL,
+      id: 'example/app#3',
+      number: 3,
+      title: 'feat: mine',
+      author: 'example-admin',
+      updated: '2026-10-31T10:00:00Z',
+      labels: [],
+    },
+  ]);
   await page.goto('/companions/scout/pulls');
   await settled(page);
   const main = page.getByRole('main');
@@ -381,7 +377,7 @@ const pickable = (n: number) => ({
   labels: [],
 });
 
-const GITHUB = { ready: true, bot: 'scout-example', accounts: ['example'], at: Date.now() / 1000, error: '' };
+const GITHUB = { ready: true, bot: 'scout-example', accounts: ['example'], at: Date.now(), error: '' };
 
 test('pull requests: pick several with the box, shift and X, then watch them together (intercepted) @one-theme', async ({
   page,

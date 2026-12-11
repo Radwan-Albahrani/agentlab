@@ -285,7 +285,7 @@ test('decide: Change… sends one line back to the companion (intercepted) @phon
 test('a link to a decision (a push) opens on it, even when it was put off @one-theme', async ({ page }) => {
   await guard(page);
   await overviewWith(page, (d) => {
-    d.snoozed = { 'scout/ask|C0REQ:7.1': Date.now() / 1000 + 3600 };
+    d.snoozed = { 'scout/ask|C0REQ:7.1': Date.now() + 3_600_000 };
   });
   await page.goto('/?decision=scout%2Fask%7CC0REQ%3A7.1');
   await settled(page);
@@ -313,7 +313,7 @@ test('later: a desktop row is put off by its Later button, with an Undo; never a
   await row.getByRole('button', { name: 'Later', exact: true }).click();
   await expect.poll(() => asked.length).toBe(1);
   expect(asked[0]).toMatchObject({ key: 'scout/ask|C0REQ:7.1' });
-  expect(asked[0]?.until).toBeGreaterThan(Date.now() / 1000);
+  expect(asked[0]?.until).toBeGreaterThan(Date.now());
   expect(decided).toEqual([]);
   await toast(page, /^Moved to/)
     .getByRole('button', { name: 'Undo' })
@@ -364,7 +364,7 @@ test('later: a row put off sits under Later with when it comes back, and Back no
   await guard(page);
   const asked = await snoozes(page);
   await overviewWith(page, (d) => {
-    d.snoozed = { 'scout/ask|C0REQ:7.1': Date.now() / 1000 + 3600 };
+    d.snoozed = { 'scout/ask|C0REQ:7.1': Date.now() + 3_600_000 };
   });
   await page.goto('/');
   await settled(page);
