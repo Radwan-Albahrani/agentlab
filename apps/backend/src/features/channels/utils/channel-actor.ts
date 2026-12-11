@@ -808,6 +808,8 @@ export class ChannelActor {
         return t.botIn(q.conversation);
       case 'openDm':
         return t.openDm(q.user);
+      case 'userByEmail':
+        return t.userByEmail(q.email);
       case 'findUpload':
         return t.findUpload(q.conversation, q.since);
       case 'transcript': {

@@ -29,6 +29,7 @@ oauth_config:
       - mpim:read
       - reactions:write
       - users:read
+      - users:read.email
     # The owner's read-only token: lets the companion see the owner's own DMs and threads it isn't in
     # (tags there, colleagues asking the owner in team mode) and fetch a file it found there for the owner's own task
     # (files:read). Nothing is ever written with it.

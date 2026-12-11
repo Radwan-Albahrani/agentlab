@@ -212,6 +212,7 @@ test("on the owner's word the agent sends the colleague a message", async () => 
       to: 'Alex',
       state: 'sent',
       meaning: 'sent',
+      reached: 'Sent to Alex in their thread; the owner sees a copy',
       note: '',
       text: 'The stack is on hold until the engine is in a repo.',
       files: [],

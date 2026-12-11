@@ -225,6 +225,18 @@ test('the bots, itself, system messages and repeats are dropped', async () => {
   expect(inbox.map((m) => m.text)).toEqual(['hi']);
 });
 
+test('two people of one name are listed by id and username, or the one the task is about is picked', async () => {
+  const other = { ...FRIEND, id: '1100000000000000004', username: 'alex.two', avatar: null };
+  await dc.handlePacket(api.human(GENERAL, `${BOT} hi`, { by: FRIEND }));
+  await dc.handlePacket(api.human(GENERAL, `${BOT} hi`, { by: other }));
+  const [id, why] = dc.findUser('Alex');
+  expect(id).toBeNull();
+  expect(why).toContain(`Alex (${FRIEND.id})`); // its @alex is the name again: not repeated
+  expect(why).toContain(`Alex (${other.id}, @alex.two)`);
+  expect(dc.findUser('Alex', [other.id])).toEqual([`discord:${other.id}`, '']);
+  expect(dc.findUser('Alex', [`discord:${FRIEND.id}`])).toEqual([`discord:${FRIEND.id}`, '']);
+});
+
 test('people are remembered with their names and avatars; colleagues are those seen in the owner server', async () => {
   await dc.handlePacket(api.human(GENERAL, `${BOT} hi`, { by: FRIEND }));
   expect(dc.name(`discord:${FRIEND.id}`)).toBe('Alex');
@@ -233,6 +245,9 @@ test('people are remembered with their names and avatars; colleagues are those s
   expect(dc.findUser('alex')).toEqual([`discord:${FRIEND.id}`, '']);
   expect(dc.findUser(`<@${FRIEND.id}>`)).toEqual([`discord:${FRIEND.id}`, '']);
   expect(dc.findUser('Nobody')[0]).toBeNull();
+  expect((await dc.userByEmail('alex@example.test'))[1]).toBe(
+    'Discord does not look people up by email: use their name or id.',
+  );
   // a new process knows them again
   const again = transport(new FakeDiscord(), store);
   await again.connect();
@@ -254,7 +269,8 @@ test('readable and ask turn Discord markup into plain text', async () => {
   expect(dc.readable(`ask <@${FRIEND.id}> in <#${GENERAL}> about <:ok:123456789012345678> <https://x.dev/a>`)).toBe(
     'ask @Alex in #general about :ok: https://x.dev/a',
   );
-  expect(dc.ask(`<@!${BOT_ID}> summarise <@${FRIEND.id}>'s PR`)).toBe("summarise @Alex's PR");
+  // what the agent reads keeps the id of a mention, to write as "to"
+  expect(dc.ask(`<@!${BOT_ID}> summarise <@${FRIEND.id}>'s PR`)).toBe(`summarise @Alex (${FRIEND.id})'s PR`);
 });
 
 // --- threads and reply chains --------------------------------------------------------------------------------------

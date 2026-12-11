@@ -8,7 +8,7 @@
 // "to":
 //   {"type": "message", "to": "<who>", "text": "...", "files": [...], "poll": {...}}
 //        to: the colleague's or requester's name | "owner" | "thread" (gate.THREAD_WORDS) | "#channel" | a person's
-//        name | [names] | "private" (a guest mention only: the conversation moves to a new thread in the asker's DM,
+//        name, id, @mention or email | [those] | "private" (a guest mention only: the conversation moves to a new thread in the asker's DM,
 //        tasks.moveToPrivate)
 //   {"type": "edit", "id": "<a message's id from receipts.json>", "text": "<the complete new text>"}
 //   {"type": "approval", "action": "...", "details": "...", "reply": "<errands: for the requester once done>",

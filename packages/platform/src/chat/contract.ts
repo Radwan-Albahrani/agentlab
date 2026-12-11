@@ -138,7 +138,10 @@ export interface Transport {
   name(uid: string): string;
   avatar(uid: string): string;
   mention(uid: string): string;
-  findUser(text: string): [string | null, string];
+  // [user id, ''] for a name, handle, mention or id; of several of one name the one of `prefer` (the people a task is
+  // about) when exactly one; else [null, why], listing each match by id and what tells them apart.
+  findUser(text: string, prefer?: readonly string[]): [string | null, string];
+  userByEmail(email: string): Promise<[string | null, string]>; // [user id, ''] or [null, why]: where the app can't, it says so
   colleagues(): Person[];
   dmOwner(): string;
   openDm(uid: string): Promise<string>;

@@ -17,7 +17,7 @@ function answer(t: Transport, call: LookupCall, access: readonly string[]): unkn
     case 'mention':
       return t.mention(a);
     case 'findUser':
-      return t.findUser(a);
+      return t.findUser(a, b ? b.split(',') : []);
     case 'isDm':
       return t.isDm(a);
     case 'channelName':

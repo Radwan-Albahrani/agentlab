@@ -258,6 +258,8 @@ test('other bots are flagged', async () => {
 test('message mention markup is readable', async () => {
   await feed(message('x', { mid: 81, frm: user(42, 'Dana', 'Lee') }));
   expect(tg.readable('ping [Dana Lee](tg://user?id=42) now')).toBe('ping @Dana Lee now');
+  // what the agent reads keeps the id, to write as "to"
+  expect(tg.readable('ping [Dana Lee](tg://user?id=42) now', true)).toBe('ping @Dana Lee (42) now');
   expect(tg.mention('42')).toBe('[Dana Lee](tg://user?id=42)');
 });
 
@@ -275,7 +277,14 @@ test('people: findUser and colleagues', async () => {
   const [uid, why] = tg.findUser('ali');
   expect(uid).toBeNull();
   expect(why).toContain('matches 2');
+  expect(why).toContain('Ali Example (5, @ali_e)'); // each match by the id to write and what tells them apart
+  expect(why).toContain('Ali Khan (6)');
+  expect(tg.findUser('ali', ['6'])).toEqual(['6', '']); // the one the task is about
+  expect(tg.findUser('ali', ['6', '5'])[0]).toBeNull(); // two of them: not guessed
   expect(tg.findUser('nobody')[0]).toBeNull();
+  expect((await tg.userByEmail('ali@example.test'))[1]).toBe(
+    'Telegram does not look people up by email: use their name, @username or id.',
+  );
   expect(tg.colleagues().map((c) => c.id)).toEqual(['5', '6']); // not the owner
 });
 

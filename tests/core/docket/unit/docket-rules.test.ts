@@ -6,7 +6,7 @@ import {
   type StatusRole,
   type StatusType,
 } from '@agentlab/core/docket-rules';
-import { emailKey } from '@agentlab/core/person-rules';
+import { emailKey, emailOf } from '@agentlab/core/person-rules';
 import { ageText, minutesAgo, oneLine, plural } from '@agentlab/core/text-rules';
 
 const row = (name: string, type: StatusType, role: StatusRole | null) => ({ name, type, color: '#bec2c8', role });
@@ -53,6 +53,15 @@ describe('small rules', () => {
 
   test('an email key is trimmed and lowercase', () => {
     expect(emailKey(' Sara@Example.com ')).toBe('sara@example.com');
+  });
+
+  test('an email is told from a name, a handle and a mention, as the agent may write it', () => {
+    expect(emailOf('Omar@Acme.test')).toBe('omar@acme.test');
+    expect(emailOf('mailto:omar@acme.test')).toBe('omar@acme.test');
+    expect(emailOf('<mailto:omar@acme.test|omar@acme.test>')).toBe('omar@acme.test');
+    for (const not of ['Omar Hejazi', '@omar.hejazi', '<@U087YF7QHKR>', 'omar@', 'a@b', 'a b@c.d', '']) {
+      expect(emailOf(not)).toBe('');
+    }
   });
 
   test('text is one line, counted and aged', () => {
