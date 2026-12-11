@@ -34,6 +34,7 @@ import {
   DM_LINES,
   RECENT_MS,
   RECENT_DM_MS,
+  type AddressEntry,
   type ChannelContext,
   type Matcher,
   type OnAction,
@@ -1866,6 +1867,18 @@ export class TelegramTransport implements Transport {
     return this.colleagueRows()
       .map((p) => ({ id: p.id, name: p.username ? `${p.name} (@${p.username})` : p.name, avatar: '' }))
       .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+  }
+
+  // The people it knows (Telegram gives bots neither a number nor an email).
+  addressBook(): AddressEntry[] {
+    return this.colleagueRows().map((p) => ({
+      id: p.id,
+      name: p.name,
+      phone: '',
+      email: '',
+      handle: p.username,
+      aliases: [],
+    }));
   }
 
   dmOwner(): string {

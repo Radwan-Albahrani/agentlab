@@ -39,6 +39,7 @@ import {
   DM_LINES,
   RECENT_MS,
   RECENT_DM_MS,
+  type AddressEntry,
   type ChannelContext,
   type Matcher,
   type OnAction,
@@ -896,6 +897,18 @@ export class DiscordTransport implements Transport {
         avatar: this.avatar(p.id),
       }))
       .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+  }
+
+  // The people it knows (Discord gives bots neither a number nor an email).
+  addressBook(): AddressEntry[] {
+    return this.colleagueRows().map((p) => ({
+      id: this.cid(p.id),
+      name: p.name,
+      phone: '',
+      email: '',
+      handle: p.username,
+      aliases: [],
+    }));
   }
 
   // [user id, ''] for a name, @username, <@id> mention or id; [null, why] when no one or several match (of several, the

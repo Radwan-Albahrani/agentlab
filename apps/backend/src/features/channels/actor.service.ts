@@ -2,6 +2,7 @@
 import { Context, Effect, Layer } from 'effect';
 import type { Channel } from '@agentlab/core/channels';
 import { ChannelsConversationsService } from './conversations.service.ts';
+import { ChannelsPeopleService } from './people.service.ts';
 import { ChannelsPoliciesRepository } from './policies.repository.ts';
 import { ChannelsRepository } from './repository.ts';
 import { ChannelsRuntimeService } from './runtime.service.ts';
@@ -21,6 +22,7 @@ export class ChannelsActorService extends Context.Service<
       policies: yield* ChannelsPoliciesRepository,
       store: yield* ChannelsStoreRepository,
       spool: yield* ChannelsSpoolService,
+      people: yield* ChannelsPeopleService,
     };
     return { open: (channel) => new ChannelActor(channel, deps) };
   }),
@@ -33,6 +35,7 @@ export class ChannelsActorService extends Context.Service<
         ChannelsPoliciesRepository.layer,
         ChannelsStoreRepository.layer,
         ChannelsSpoolService.layer,
+        ChannelsPeopleService.layer,
       ),
     ),
   );

@@ -6,8 +6,10 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Context, Effect, Layer } from 'effect';
 import { channels as api, ChannelId } from '@agentlab/core/channels';
+import { people as peopleApi } from '@agentlab/core/people';
 import { refuse, serve, useContracts } from '@agentlab/platform/rpc/fastify';
 import { Runner } from '@/core/runner.ts';
+import { ChannelsPeopleService } from './people.service.ts';
 import { ChannelsService } from './service.ts';
 import { callerOf, controlOnly, refusal, type Caller } from './utils/callers.ts';
 import type { Keys } from './utils/env.ts';
@@ -24,6 +26,7 @@ export class ChannelsController extends Context.Service<
 >()('agentlab/channels/ChannelsController', {
   make: Effect.gen(function* make() {
     const service = yield* ChannelsService;
+    const people = yield* ChannelsPeopleService;
     const run = yield* Runner;
     // the work as the promise a route answers with: what the service refused becomes the HTTP refusal
     const handled = <A>(work: Effect.Effect<A, unknown>): Promise<A> => run.promise(Effect.mapError(work, refusal));
@@ -114,6 +117,41 @@ export class ChannelsController extends Context.Service<
             }),
           ),
         );
+        // the person's people list: the control key reads and changes it (the owner's hub page), a companion's key asks
+        // whom a name means and tells what it saw in use
+        serve(app, peopleApi.list, (_input, req) =>
+          handled(Effect.flatMap(controlFor(req), () => Effect.sync(() => people.page()))),
+        );
+        serve(app, peopleApi.act, (input, req) =>
+          handled(
+            Effect.gen(function* act() {
+              yield* controlFor(req);
+              yield* attempt(() => {
+                people.act(input);
+              });
+              return { ok: true as const };
+            }),
+          ),
+        );
+        serve(app, peopleApi.resolve, (input, req) =>
+          handled(
+            Effect.gen(function* resolve() {
+              yield* companionFor(req, 'a name is resolved by a companion');
+              return yield* attempt(() => people.resolve(input));
+            }),
+          ),
+        );
+        serve(app, peopleApi.seen, (input, req) =>
+          handled(
+            Effect.gen(function* seen() {
+              yield* companionFor(req, 'what is seen in use is told by a companion');
+              yield* attempt(() => {
+                people.seen(input.a, input.b, input.reason);
+              });
+              return { ok: true as const };
+            }),
+          ),
+        );
         app.get('/healthz', () => ({ ok: true }));
       },
       webhooks: (app) => {
@@ -136,5 +174,7 @@ export class ChannelsController extends Context.Service<
     };
   }),
 }) {
-  static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(ChannelsService.layer));
+  static readonly layer = Layer.effect(this, this.make).pipe(
+    Layer.provide(Layer.mergeAll(ChannelsService.layer, ChannelsPeopleService.layer)),
+  );
 }

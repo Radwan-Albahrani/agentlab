@@ -7,6 +7,7 @@
 // app, and its channel keyed by the app takes it), so an answer goes back only where its message came in. A call about
 // none takes `key`, else the home channel.
 import { adapter, appOfFile, appOfId, CHAT_APPS, isChatApp, type ChatApp } from '@agentlab/core/chat-apps';
+import type { Ref, Resolution, ResolveAsk, SEEN_REASONS } from '@agentlab/core/people';
 import type { Channel, Field } from '@agentlab/platform/companion';
 import type { Button, Json, ThreadMessage } from '@/features/tasks/index.ts';
 import type {
@@ -358,6 +359,30 @@ export function findUserIn(app: ChatApp, text: string, prefer: readonly string[]
 
 export async function userByEmailIn(app: ChatApp, email: string): Promise<[string | null, string]> {
   return onApp(app).userByEmail(email);
+}
+
+// The owner's people list, which lives in their channels service: where the companion asks whom a name means and tells
+// what it saw in use. Ids here are the companion's (a channel's qualified ids), the list's are channel + the app's own id.
+export interface PeoplePort {
+  // the list's address of an id of the companion's (null when it is no channel's)
+  ref(uid: string): Ref | null;
+  // the companion's id of an identity the list gave
+  uid(spot: Ref): string;
+  // the list's channel of a conversation's or person's id
+  channelOf(ident: string | null | undefined): string | null;
+  resolve(ask: ResolveAsk): Promise<Resolution>;
+  seen(a: Ref, b: Ref, reason: (typeof SEEN_REASONS)[number]): Promise<void>;
+}
+
+let list: PeoplePort | null = null;
+
+// Plug in the people list (main.ts at start; tests with an in-process one); none: names are found in the apps alone.
+export function usePeople(port: PeoplePort | null): void {
+  list = port;
+}
+
+export function people(): PeoplePort | null {
+  return list;
 }
 
 // Does writing to this person (an id) go out as the owner's own account? (WhatsApp)

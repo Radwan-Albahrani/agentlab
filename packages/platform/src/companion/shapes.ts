@@ -80,6 +80,7 @@ export const Post = z.strictObject({
   channel: z.string().optional(),
   to: z.array(z.string()).optional(),
   app: z.string().optional(), // the chat app `to` are on, when it is not the task's own (the agent's "on")
+  via: z.enum(['last', 'only']).optional(), // how the people list picked that app when the agent named none
   thread: z.string().optional(),
   text: z.string().optional(),
   poll: PollSpec.optional(),
