@@ -12,6 +12,7 @@ import { ErrorCode, type ChatPostMessageArguments, type WebClient } from '@slack
 import { ownerClient, slackApp } from './link.ts';
 import * as background from '../later.ts';
 import { OUTBOX_FILE_MAX, OUTBOX_FILE_MAX_MB } from '../limits.ts';
+import { pickUser } from '../people.ts';
 import { toSlack, withoutMention } from '../text.ts';
 import { asRecord as rec, asRecords as arr, asString as str } from '../../utils/json.ts';
 import { say } from '../when.ts';
@@ -49,6 +50,9 @@ export const BROADCASTS = new Set(['here', 'channel', 'everyone']);
 // code, Slack's own <…> tokens (mentions, links) and bare URLs: never tagged
 const UNTOUCHED = /```[\s\S]*?(?:```|$)|`[^`\n]*`|<[^>\n]*>|https?:\/\/\S+/g;
 
+// A mention as the agent reads it (readable's ids): @Omar Hejazi (U087YF7QHKR)
+const ID_MENTION = /@[^@()\n<>]{1,80}? \(([UW][A-Z0-9]{6,})\)/g;
+
 function errorOf(e: unknown): string {
   const data = rec(rec(e)['data']);
   return str(data['error']) || errorText(e);
@@ -69,6 +73,9 @@ export function wantedScopes(kind: string, path = MANIFEST): string[] {
   return out;
 }
 
+// Scopes the manifest asks for that nothing breaks without: only an email lookup is refused, and says so.
+const OPTIONAL_SCOPES = new Set(['users:read.email']);
+
 // Scopes the manifest asks for that a token wasn't granted (its auth.test's x-oauth-scopes); [] when unknown.
 export function missingScopes(granted: string | null | undefined, kind: string): string[] {
   if (granted === null || granted === undefined) return [];
@@ -79,7 +86,7 @@ export function missingScopes(granted: string | null | undefined, kind: string):
     return [];
   }
   const have = new Set(granted.split(','));
-  return wanted.filter((s) => !have.has(s));
+  return wanted.filter((s) => !have.has(s) && !OPTIONAL_SCOPES.has(s));
 }
 
 export function memberName(u: Json): string {
@@ -118,6 +125,7 @@ export class SlackTransport implements ApiTransport {
   private scopes: Record<string, string | null> = {};
   private people: { at: number; list: Json[]; byId: Map<string, Json> } = { at: 0, list: [], byId: new Map() };
   private readonly others = new Map<string, Json>();
+  private readonly byEmail = new Map<string, { at: number; found: [string | null, string] }>(); // users.lookupByEmail, kept like the people list
   private chans: { at: number; list: Channel[] } = { at: 0, list: [] };
   private readonly names = new Map<string, string>();
   private ownerDm = '';
@@ -146,6 +154,7 @@ export class SlackTransport implements ApiTransport {
   reset(): void {
     this.people = { at: 0, list: [], byId: new Map() };
     this.others.clear();
+    this.byEmail.clear();
     this.chans = { at: 0, list: [] };
     this.names.clear();
     this.seen = [];
@@ -250,7 +259,9 @@ export class SlackTransport implements ApiTransport {
     return str(rec(this.member(uid)['profile'])['image_48']);
   }
 
-  findUser(text: string): [string | null, string] {
+  // [user id, ''] for an id, a @mention or a name; with several of one name, the one of `prefer` (the people the task is
+  // about) when it is exactly one, else [null, who the matches are].
+  findUser(text: string, prefer: readonly string[] = []): [string | null, string] {
     const t = text.trim();
     const m = /^<?@?([UW][A-Z0-9]{6,})>?$/.exec(t);
     if (m?.[1]) return [m[1], ''];
@@ -266,13 +277,39 @@ export class SlackTransport implements ApiTransport {
     const everyone = this.peopleList();
     let hits = everyone.filter((u) => names(u).includes(want));
     if (!hits.length) hits = everyone.filter((u) => want && names(u).some((n) => n.includes(want)));
-    if (hits.length === 1) return [str(hits[0]?.['id']), ''];
     if (!hits.length) return [null, `Nobody in Slack is called "${t}".`];
-    const some = hits
-      .slice(0, 5)
-      .map((u) => this.name(str(u['id'])))
-      .join(', ');
-    return [null, `"${t}" matches ${hits.length} people (${some}); be more specific.`];
+    return pickUser(
+      t,
+      hits.map((u) => {
+        const id = str(u['id']);
+        return { id, ref: id, name: memberName(u), handle: str(u['name']), title: str(rec(u['profile'])['title']) };
+      }),
+      prefer,
+    );
+  }
+
+  // [user id, ''] for the person with this email, else [null, why]; Slack's answer is kept as long as the people list.
+  async userByEmail(email: string): Promise<[string | null, string]> {
+    const key = email.trim().toLowerCase();
+    const kept = this.byEmail.get(key);
+    if (kept && Date.now() - kept.at <= 10 * MINUTE_MS) return kept.found;
+    let found: [string | null, string];
+    try {
+      const res = await this.client.users.lookupByEmail({ email: key });
+      const user = rec(res.user);
+      found = str(user['id']) && !user['deleted'] ? [str(user['id']), ''] : [null, 'Nobody in Slack has that email.'];
+    } catch (error) {
+      const why = errorOf(error);
+      if (why.includes('users_not_found')) found = [null, 'Nobody in Slack has that email.'];
+      else if (why.includes('missing_scope'))
+        return [
+          null,
+          'Slack will not look people up by email here (the app lacks users:read.email): use their name or id.',
+        ];
+      else return [null, `Slack could not look that email up (${why.slice(0, 80)}): use their name or id.`];
+    }
+    this.byEmail.set(key, { at: Date.now(), found });
+    return found;
   }
 
   private nameIndex(): [Map<string, Set<string>>, RegExp | null] {
@@ -310,26 +347,30 @@ export class SlackTransport implements ApiTransport {
   }
 
   // '@Riley Stone' -> '<@U…>' for a name one workspace member has; code, links, emails and ambiguous names stay.
+  // '@Name (U…)', the way the agent reads a mention, is that person whatever the name.
   tagNames(text: string): string {
     if (!text.includes('@')) return text;
     const [ids, pattern] = this.nameIndex();
-    if (!pattern) return text;
     const tag = (whole: string, said: string): string => {
       const who = ids.get(said.split(/\s+/).filter(Boolean).join(' ').toLowerCase());
       return who?.size === 1 ? `<@${[...who][0] ?? ''}>` : whole;
     };
+    const tagged = (part: string): string => {
+      const byId = part.replace(ID_MENTION, '<@$1>');
+      return pattern ? byId.replace(pattern, tag) : byId;
+    };
     const out: string[] = [];
     let at = 0;
     for (const kept of text.matchAll(UNTOUCHED)) {
-      out.push(text.slice(at, kept.index).replace(pattern, tag), kept[0]);
+      out.push(tagged(text.slice(at, kept.index)), kept[0]);
       at = kept.index + kept[0].length;
     }
-    out.push(text.slice(at).replace(pattern, tag));
+    out.push(tagged(text.slice(at)));
     return out.join('');
   }
 
   ask(text: string | null | undefined): string {
-    return this.readable(withoutMention(text, new Set([this.botUser(), this.ctx.policy.owner()])));
+    return this.readable(withoutMention(text, new Set([this.botUser(), this.ctx.policy.owner()])), true);
   }
 
   botUser(): string {
@@ -432,10 +473,14 @@ export class SlackTransport implements ApiTransport {
     return this.link(channel, ts);
   }
 
-  // Slack markup -> plain text: <@U1> -> @name, <url|label> -> label (url).
-  readable(text: string | null | undefined): string {
+  // Slack markup -> plain text: <@U1> -> @name, <url|label> -> label (url). With `ids` (what the agent reads) a mention
+  // keeps its id: @Omar Hejazi (U087YF7QHKR), so the agent can address that person exactly.
+  readable(text: string | null | undefined, ids = false): string {
     return (text ?? '')
-      .replace(/<@([A-Z0-9]+)>/g, (_m, id: string) => `@${this.name(id)}`)
+      .replace(/<@([A-Z0-9]+)>/g, (_m, id: string) => {
+        const name = this.name(id);
+        return ids && name !== id ? `@${name} (${id})` : `@${name}`;
+      })
       .replace(/<#[A-Z0-9]+\|([^>]+)>/g, '#$1')
       .replace(/<(https?:\/\/[^|>]+)\|([^>]+)>/g, '$2 ($1)')
       .replace(/<(https?:\/\/[^>]+)>/g, '$1')
@@ -893,7 +938,7 @@ export class SlackTransport implements ApiTransport {
       if (m['bot_id']) who += ' (app)';
       let text = str(m['text']);
       for (const a of arr(m['attachments'])) text += `\n${str(a['text']) || str(a['fallback'])}`;
-      lines.push(`[${say(this.sentAt(t), 'stamp')}] ${who}: ${this.readable(text.trim())}`);
+      lines.push(`[${say(this.sentAt(t), 'stamp')}] ${who}: ${this.readable(text.trim(), true)}`);
       const got = folder ? await this.download(arr(m['files']), folder) : [];
       if (got.length) lines.push(`    attached: ${got.map((g) => basename(g)).join(', ')}`);
       // not downloaded: the ids the agent can fetch them by

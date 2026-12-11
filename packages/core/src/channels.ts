@@ -429,6 +429,7 @@ export const Query = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('isAdmin'), conversation: z.string(), user: z.string() }),
   z.strictObject({ op: z.literal('botIn'), conversation: z.string() }),
   z.strictObject({ op: z.literal('openDm'), user: z.string() }),
+  z.strictObject({ op: z.literal('userByEmail'), email: z.string().min(3).max(320) }),
   // since: a message's ts (a string) or a time (a number, epoch ms)
   z.strictObject({ op: z.literal('findUpload'), conversation: z.string(), since: z.union([z.string(), z.number()]) }),
   z.strictObject({ op: z.literal('lookup'), calls: z.array(LookupCall).max(200) }),

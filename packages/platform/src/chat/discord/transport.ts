@@ -25,6 +25,7 @@ import { fetched } from '../../io/http.ts';
 import { pause } from '../../io/time.ts';
 import { DiscordError, DiscordJs, type Call, type Link, type Packet } from './link.ts';
 import * as background from '../later.ts';
+import { pickUser } from '../people.ts';
 import { EMOJI, buttonData, cap, freeName, head, emoji as shortcodes } from '../text.ts';
 import { asRecord as rec, asRecords as arr, asScalarString as str } from '../../utils/json.ts';
 import { say } from '../when.ts';
@@ -897,8 +898,9 @@ export class DiscordTransport implements Transport {
       .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
   }
 
-  // [user id, ''] for a name, @username, <@id> mention or id; [null, why] when no one or several match.
-  findUser(text: string): [string | null, string] {
+  // [user id, ''] for a name, @username, <@id> mention or id; [null, why] when no one or several match (of several, the
+  // one of `prefer` when it is exactly one).
+  findUser(text: string, prefer: readonly string[] = []): [string | null, string] {
     const t = (text || '').trim();
     const m = /^<@!?(\d{15,21})>$/.exec(t) ?? /^@?(\d{15,21})$/.exec(t) ?? /^discord:(\d{15,21})$/.exec(t);
     if (m?.[1]) return [this.cid(m[1]), ''];
@@ -909,13 +911,16 @@ export class DiscordTransport implements Transport {
       hits = people.filter(
         (p) => want && (p.name.toLowerCase().includes(want) || p.username.toLowerCase().includes(want)),
       );
-    if (hits.length === 1) return [this.cid(hits[0]?.id ?? ''), ''];
     if (!hits.length) return [null, `Nobody on Discord is called "${t}" (people show up once they write where I am).`];
-    const some = hits
-      .slice(0, 5)
-      .map((p) => p.name)
-      .join(', ');
-    return [null, `"${t}" matches ${hits.length} people (${some}); be more specific.`];
+    return pickUser(
+      t,
+      hits.map((p) => ({ id: this.cid(p.id), ref: p.id, name: p.name, handle: p.username, title: '' })),
+      prefer.map((id) => this.cid(rawId(id))),
+    );
+  }
+
+  userByEmail(_email: string): Promise<[string | null, string]> {
+    return Promise.resolve([null, 'Discord does not look people up by email: use their name or id.']);
   }
 
   dmOwner(): string {
@@ -1069,10 +1074,11 @@ export class DiscordTransport implements Transport {
   }
 
   // Discord markup -> plain text: <@id> -> @name, <#id> -> #name, custom emoji -> :name:, <url> -> url.
-  readable(text: string | null | undefined): string {
+  // With `ids` (what the agent reads) a mention keeps its id: @Alex (123456789012345678).
+  readable(text: string | null | undefined, ids = false): string {
     return fmt.plain(
       text,
-      (id) => this.name(id),
+      (id) => (ids ? `${this.name(id)} (${id})` : this.name(id)),
       (id) => this.chans.get(id)?.name ?? '',
     );
   }
@@ -1081,7 +1087,7 @@ export class DiscordTransport implements Transport {
   ask(text: string | null | undefined): string {
     const me = this.me?.id;
     const t = me ? (text ?? '').replace(new RegExp(`^\\s*<@!?${me}>\\s*`), '') : (text ?? '');
-    return this.readable(t);
+    return this.readable(t, true);
   }
 
   // --- threads ------------------------------------------------------------------------------------------------------
@@ -1607,7 +1613,7 @@ export class DiscordTransport implements Transport {
       if (m.me) continue;
       let who = m.name || this.name(m.user || '?');
       if (m.bot) who += ' (app)';
-      lines.push(`[${say(this.sentAt(m) || now(), 'stamp')}] ${who}: ${this.readable(m.raw_text.trim())}`);
+      lines.push(`[${say(this.sentAt(m) || now(), 'stamp')}] ${who}: ${this.readable(m.raw_text.trim(), true)}`);
       const got = folder && m.files.length ? await this.download(m.files, folder) : [];
       if (got.length) lines.push(`    attached: ${got.map((g) => basename(g)).join(', ')}`);
       files.push(...got);

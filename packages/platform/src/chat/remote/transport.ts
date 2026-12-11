@@ -392,8 +392,15 @@ export class RemoteTransport implements Transport {
     return this.answer(['mention', this.down(uid)], this.name(uid));
   }
 
-  findUser(text: string): [string | null, string] {
-    const [id, why] = this.answer<[string | null, string]>(['findUser', text], [null, `no one called ${text}`]);
+  findUser(text: string, prefer: readonly string[] = []): [string | null, string] {
+    const call: [LookupFn, ...string[]] = ['findUser', text];
+    if (prefer.length) call.push(prefer.map((id) => this.down(id)).join(','));
+    const [id, why] = this.answer<[string | null, string]>(call, [null, `no one called ${text}`]);
+    return [id ? this.up(id) : null, why];
+  }
+
+  async userByEmail(email: string): Promise<[string | null, string]> {
+    const [id, why] = (await this.read({ op: 'userByEmail', email })) as [string | null, string];
     return [id ? this.up(id) : null, why];
   }
 

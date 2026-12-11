@@ -1,6 +1,7 @@
 // Ledger messages for a channel or people (with a poll, maybe) and edits of messages sent before: previewed for the
 // owner unless they go to the task's own channel or review is off. Each preview card belongs to one ledger item.
 import { isRecord } from '@agentlab/core/json';
+import { emailOf } from '@agentlab/core/person-rules';
 import { cases } from '@/features/cases/index.ts';
 import { chat } from '@/features/channels/index.ts';
 import { COMP, config, log } from '@/core/companion-config.ts';
@@ -34,14 +35,65 @@ function isJson(v: unknown): v is Json {
   return isRecord(v);
 }
 
+// How a name is looked up: in which chat app, which people the task is about (picked among several of one name), and
+// what Slack said of the emails (looked up before, since a lookup is a call).
+interface Finder {
+  where: string | null;
+  prefer: readonly string[];
+  emails: ReadonlyMap<string, [string | null, string]>;
+}
+
+const NO_FINDER: Finder = { where: null, prefer: [], emails: new Map() };
+const MENTION = /<@!?(?:discord:)?([A-Za-z0-9]{6,})>|tg:\/\/user\?id=(\d+)/g;
+const AN_ID = /^<?@?(?:[UW][A-Z0-9]{6,}|\d{4,})>?$|^discord:\d+$|tg:\/\/user\?id=/;
+
+// The people a task is about: who it is for, who wrote in its thread (and where an errand came from) and who was
+// mentioned there; never the owner or the companion.
+async function aboutPeople(task: Task): Promise<string[]> {
+  const ids = new Set<string>();
+  const party = machine.party(task);
+  if (party.kind !== 'owner') ids.add(party.user);
+  const threads: [string, string][] = [[task.channel, task.thread_ts]];
+  if (task.source_ch && task.source_thread) threads.push([task.source_ch, task.source_thread]);
+  for (const [channel, thread] of threads) {
+    for (const m of (await chat.replies(channel, thread)) ?? []) {
+      if (!m.me && !m.bot) ids.add(m.user);
+      for (const x of m.raw_text.matchAll(MENTION)) ids.add(x[1] ?? x[2] ?? '');
+    }
+  }
+  ids.delete('');
+  ids.delete(chat.owner(task.channel));
+  ids.delete(chat.botUser());
+  return [...ids];
+}
+
+async function finderFor(task: Task, names: readonly string[]): Promise<Finder> {
+  const emails = new Map<string, [string | null, string]>();
+  for (const n of names) {
+    const email = emailOf(n);
+    if (email && !emails.has(email)) emails.set(email, await chat.userByEmail(email, task.channel));
+  }
+  const named = names.some((n) => !emailOf(n) && !AN_ID.test(n.trim()));
+  return { where: task.channel, prefer: named ? await aboutPeople(task) : [], emails };
+}
+
 // files: it carries files, so it may have no text.
-function direct(names: readonly string[], text: string, poll: unknown, files = false): [Post | null, string] {
+function direct(
+  names: readonly string[],
+  text: string,
+  poll: unknown,
+  files = false,
+  find: Finder = NO_FINDER,
+): [Post | null, string] {
   if (poll) return [null, 'a poll goes to a channel, not to DMs'];
   if (names.length > MAX_PEOPLE) return [null, `that is more than ${MAX_PEOPLE} people; post it in a channel instead`];
   const ids: string[] = [];
   for (const n of names) {
-    const [uid, problem] = chat.findUser(n);
-    if (problem || uid === null) return [null, problem || `no one is called ${n}`];
+    const email = emailOf(n);
+    const [uid, problem] = email
+      ? (find.emails.get(email) ?? [null, 'an email address has to be looked up first'])
+      : chat.findUser(n, find.where, find.prefer);
+    if (problem || uid === null) return [null, problem || (email ? 'no one has that email' : `no one is called ${n}`)];
     if (!ids.includes(uid)) ids.push(uid);
   }
   const said = text.trim().slice(0, 3000);
@@ -113,14 +165,16 @@ function pollOf(p: Json): [PollSpec | null, string] {
   return [{ question, options, closes, multiple: Boolean(p['multiple']) }, ''];
 }
 
+// The names a message to people is written to.
+function namesOf(it: Item): string[] {
+  const raw = it.raw_to;
+  return Array.isArray(raw) ? raw.map(String) : [it.label ?? ''];
+}
+
 // [post, problem] for a ledger message to a channel or people (files: it carries some), or an edit.
-function target(task: Task, it: Item, files: boolean): [Post | null, string] {
+function target(task: Task, it: Item, files: boolean, find: Finder): [Post | null, string] {
   if (it.kind === 'edit') return edit(task, it);
-  if (it.to === 'people') {
-    const raw = it.raw_to;
-    const names = Array.isArray(raw) ? raw.map(String) : [it.label ?? ''];
-    return direct(names, it.text ?? '', it.poll, files);
-  }
+  if (it.to === 'people') return direct(namesOf(it), it.text ?? '', it.poll, files, find);
   let ch = (it.label ?? '').replace(/^#+/, '');
   if (ch.startsWith('<#')) ch = ch.slice(2, -1);
   return toChannel(ch, it.text ?? '', it.poll, '', files);
@@ -166,7 +220,8 @@ export function previewMd(post: Post, files: readonly string[] = []): string {
 // preview card for the owner.
 export async function offer(task: Task, it: Item): Promise<void> {
   const files = attachments.ready(it);
-  const [post, problem] = target(task, it, files.length > 0);
+  const find = it.kind === 'message' && it.to === 'people' ? await finderFor(task, namesOf(it)) : NO_FINDER;
+  const [post, problem] = target(task, it, files.length > 0, find);
   if (problem || !post) {
     const help = it.kind === 'message' && it.to === 'people' && !Array.isArray(it.raw_to) ? ` (${gate.TO_HELP})` : '';
     ledger.move(task, it, 'refused', problem + help);

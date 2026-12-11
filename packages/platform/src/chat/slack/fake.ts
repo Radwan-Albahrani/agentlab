@@ -159,6 +159,10 @@ export class FakeSlack {
       ok: true,
       user: { id: user, real_name: NAMES[user] ?? user, profile: { image_48: `https://img/${user}.png` } },
     })),
+    lookupByEmail: answer(({ email }: { email: string }) => {
+      if (email === 'ali@example.test') return { ok: true, user: { id: 'U_ALI', real_name: 'Ali Example' } };
+      throw Object.assign(new Error('An API error occurred: users_not_found'), { data: { error: 'users_not_found' } });
+    }),
     list: answer(() => ({
       ok: true,
       members: [

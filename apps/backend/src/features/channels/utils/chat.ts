@@ -318,8 +318,13 @@ export function mention(uid: string): string {
   return on(uid).mention(uid);
 }
 
-export function findUser(text: string, where?: string | null): [string | null, string] {
-  return on(where).findUser(text);
+// [user id, ''] or [null, why]; `prefer` are the people the task is about, picked among several of one name.
+export function findUser(text: string, where?: string | null, prefer: readonly string[] = []): [string | null, string] {
+  return on(where).findUser(text, prefer);
+}
+
+export async function userByEmail(email: string, where?: string | null): Promise<[string | null, string]> {
+  return on(where).userByEmail(email);
 }
 
 export function colleagues(): Person[] {

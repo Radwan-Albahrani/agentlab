@@ -18,6 +18,7 @@ import { IllegalStateError, known } from '@agentlab/platform/utils/machine';
 import { ITEM, itemEvent, moveItem, STATES } from '@/features/tasks/machine.ts';
 import * as attachments from './attachments.ts';
 import { later } from './later.ts';
+import { reach } from './reach.ts';
 import type { Item, ItemData, Task } from './shapes.ts';
 import { save } from './state.ts';
 
@@ -164,16 +165,20 @@ export function receipts(task: Task): void {
   const box = join(config.FILES, 'outbox', task.outbox);
   const rows = items(task)
     .filter((i) => i.kind !== 'in' && i.kind !== 'final')
-    .map((i) => ({
-      id: i.id,
-      type: i.kind,
-      to: toWritten(i),
-      state: i.state,
-      meaning: LABELS[i.state],
-      note: i.note ?? '',
-      text: (i.text ?? '').slice(0, 120),
-      files: (i.attachments ?? []).map((a) => ({ name: a.name, state: a.state, why: a.note })),
-    }));
+    .map((i) => {
+      const reached = reach(task, i);
+      return {
+        id: i.id,
+        type: i.kind,
+        to: toWritten(i),
+        state: i.state,
+        meaning: LABELS[i.state],
+        ...(reached ? { reached } : {}),
+        note: i.note ?? '',
+        text: (i.text ?? '').slice(0, 120),
+        files: (i.attachments ?? []).map((a) => ({ name: a.name, state: a.state, why: a.note })),
+      };
+    });
   try {
     makeFolder(box);
     writeFileAtomic(join(box, 'receipts.json'), JSON.stringify(rows, null, 1));

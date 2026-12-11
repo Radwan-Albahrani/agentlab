@@ -19,6 +19,7 @@ import { POLL_MS, TelegramError, TelegramLink, type CallOptions, type Fetcher } 
 import { GUEST, guestState, moveGuest, type GuestState } from './machines.ts';
 import * as background from '../later.ts';
 import { OUTBOX_FILE_MAX, OUTBOX_FILE_MAX_MB } from '../limits.ts';
+import { pickUser } from '../people.ts';
 import { buttonData, cap, emoji, freeName, head, split } from '../text.ts';
 import { asRecord as rec, asRecords as arr, asString as str } from '../../utils/json.ts';
 import { canState } from '../../utils/machine.ts';
@@ -1206,7 +1207,7 @@ export class TelegramTransport implements Transport {
     const t = user
       ? text.replace(new RegExp(`(?<![\\p{L}\\p{N}_])@${escapeRegExp(user)}(?![\\p{L}\\p{N}_])[ \\t]*`, 'giu'), '')
       : text;
-    return this.readable(t).trim();
+    return this.readable(t, true).trim();
   }
 
   ask(text: string | null | undefined): string {
@@ -1825,8 +1826,9 @@ export class TelegramTransport implements Transport {
     return `[${fmt.escapeMd(this.name(uid))}](tg://user?id=${uid})`;
   }
 
-  // [user id, ''] for a name, @username, tg://user link or id; [null, why] when no one or several match.
-  findUser(text: string): [string | null, string] {
+  // [user id, ''] for a name, @username, tg://user link or id; [null, why] when no one or several match (of several, the
+  // one of `prefer` when it is exactly one).
+  findUser(text: string, prefer: readonly string[] = []): [string | null, string] {
     const t = (text || '').trim();
     const m = /tg:\/\/user\?id=(\d+)/.exec(t) ?? /^<?@?(\d{4,})>?$/.exec(t);
     if (m?.[1]) return [m[1], ''];
@@ -1837,14 +1839,17 @@ export class TelegramTransport implements Transport {
       hits = people.filter(
         (p) => want && (p.name.toLowerCase().includes(want) || p.username.toLowerCase().includes(want)),
       );
-    if (hits.length === 1) return [String(hits[0]?.id), ''];
     if (!hits.length)
       return [null, `Nobody on Telegram is called "${t}" (people show up once they write in a group I was added to).`];
-    const some = hits
-      .slice(0, 5)
-      .map((p) => p.name)
-      .join(', ');
-    return [null, `"${t}" matches ${hits.length} people (${some}); be more specific.`];
+    return pickUser(
+      t,
+      hits.map((p) => ({ id: String(p.id), ref: String(p.id), name: p.name, handle: p.username, title: '' })),
+      prefer,
+    );
+  }
+
+  userByEmail(_email: string): Promise<[string | null, string]> {
+    return Promise.resolve([null, 'Telegram does not look people up by email: use their name, @username or id.']);
   }
 
   // People the owner may mean: those seen in a group the owner added the bot to (so they share it with the owner), or
@@ -2004,12 +2009,12 @@ export class TelegramTransport implements Transport {
     return this.link(channel, ts); // built from what the bot knows: no call needed
   }
 
-  // Telegram text is plain; user links ([Name](tg://user?id=N)) become @Name.
-  readable(text: string | null | undefined): string {
-    return (text ?? '').replace(
-      /\[([^\]]*)\]\(tg:\/\/user\?id=(\d+)\)/g,
-      (_m, label: string, id: string) => `@${label || this.name(id)}`,
-    );
+  // Telegram text is plain; user links ([Name](tg://user?id=N)) become @Name, with `ids` (what the agent reads) @Name (N).
+  readable(text: string | null | undefined, ids = false): string {
+    return (text ?? '').replace(/\[([^\]]*)\]\(tg:\/\/user\?id=(\d+)\)/g, (_m, label: string, id: string) => {
+      const name = label || this.name(id);
+      return ids ? `@${name} (${id})` : `@${name}`;
+    });
   }
 
   // --- threads --------------------------------------------------------------------------------------------------------
@@ -2880,7 +2885,7 @@ export class TelegramTransport implements Transport {
       if (m.me) continue;
       let who = m.name || this.name(m.user || '?');
       if (m.bot) who += ' (app)';
-      lines.push(`[${say(this.sentAt(m) || now(), 'stamp')}] ${who}: ${this.readable(m.raw_text.trim())}`);
+      lines.push(`[${say(this.sentAt(m) || now(), 'stamp')}] ${who}: ${this.readable(m.raw_text.trim(), true)}`);
       const got = folder && m.files.length ? await this.download(m.files, folder) : [];
       if (got.length) lines.push(`    attached: ${got.map((g) => basename(g)).join(', ')}`);
       files.push(...got);

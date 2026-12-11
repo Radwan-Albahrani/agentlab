@@ -302,6 +302,10 @@ export function sending(box: string, owner: string, recipients: Iterable<string>
     ' "type"s below, and a message says who it is "to".' +
     '\n- {"type": "message", "to": "<who>", "text": "<standard markdown>", "files": ["<names>"]}. "to" is one of:' +
     [...recipients].map((r) => `\n  - ${r}`).join('') +
+    `\n"thread" and "owner" post only to ${owner}, here, in this thread, and never reach anyone else: to message` +
+    ' someone else, "to" is their name, id, @mention or email address. A mention in a message you read comes with' +
+    ' its id, "@Omar Hejazi (U087YF7QHKR)": write that id (or the @mention) as "to" to reach exactly that person.' +
+    ' When a name matches several people, the refusal lists each with its id: write the id.' +
     `\nFiles: any message can carry them, whoever it is to. Save each file in ${box}/ first, then list just` +
     ' its file name in "files" (["report.xlsx"], not a path); a message may be files alone, with no "text".' +
     ' When someone asks for a report, chart, table, export or screenshot, make it a file (PDF, PNG, XLSX or CSV)' +
@@ -318,7 +322,8 @@ export function sending(box: string, owner: string, recipients: Iterable<string>
     ' each gets its own full review (a stack: its PRs one at a time, from the bottom), and whoever asked follows' +
     ' it in their thread. Then end your turn with one line saying you handed them over.' +
     `\nWhat became of each item (sent, waiting for ${owner}, approved, rejected, refused and why) is in` +
-    ` ${box}/receipts.json, by "id". Check it before you say something went out, and fix what was refused.`
+    ` ${box}/receipts.json, by "id", and "reached" says who can see a message that was sent. Check it before you say` +
+    ' something went out, say only what "reached" says, and fix what was refused.'
   );
 }
 
@@ -326,8 +331,8 @@ export function elsewhere(owner: string, channels: Channels, rule: string): stri
   const known = channels.map((c) => `#${c.name}`).join(', ') || `none: ${config.NAME} has to be invited first`;
   return [
     `"#<channel>": a new message there (channels ${config.NAME} is in: ${known})`,
-    `"<a person's name>", or a list of up to 10: a DM from ${config.NAME}, in ${owner}'s voice as relayed by ${config.NAME}` +
-      ` ("${owner} asked me to let you know…")`,
+    `"<a person's name, id, @mention or email address>", or a list of up to 10: a DM from ${config.NAME}, in ${owner}'s` +
+      ` voice as relayed by ${config.NAME} ("${owner} asked me to let you know…")`,
     `${rule}.`,
   ];
 }

@@ -241,6 +241,18 @@ describe('a channel with bare ids: the ids the companion stored keep resolving',
   });
 });
 
+describe("looking a person up through the service, as the companion's transport does", () => {
+  test('the people to prefer go with the name, and an email is a read the app answers', async () => {
+    const w = world();
+    const s = await side(w, 'work-telegram', false);
+    expect(s.t.findUser('12345', [`work-telegram/12345`])).toEqual(['work-telegram/12345', '']);
+    expect(s.t.findUser('nobody', ['work-telegram/1'])[0]).toBeNull();
+    const [id, why] = await s.t.userByEmail('ali@example.test');
+    expect(id).toBeNull();
+    expect(why).toBe('Telegram does not look people up by email: use their name, @username or id.');
+  });
+});
+
 describe('two channels of one app: ids qualified by channel never mix', () => {
   test("each channel's messages carry its own prefix, and an answer goes back only on its own channel", async () => {
     const w = world();

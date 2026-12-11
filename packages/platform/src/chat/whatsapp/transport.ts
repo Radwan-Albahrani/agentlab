@@ -1202,6 +1202,13 @@ export class WhatsappTransport implements WebhookTransport {
     ];
   }
 
+  userByEmail(_email: string): Promise<[string | null, string]> {
+    return Promise.resolve([
+      null,
+      `WhatsApp does not look people up by email, and ${this.ctx.name} writes to no one there but you.`,
+    ]);
+  }
+
   // The people with access here, named for the hub's list; it never writes to them first, so nobody else.
   colleagues(): Person[] {
     const self = this.selfChats();
