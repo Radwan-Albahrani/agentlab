@@ -16,11 +16,12 @@ import { edge } from '../../io/edge.ts';
 import { after, every, pause, type Timer } from '../../io/time.ts';
 import { z } from 'zod';
 import { POLL_MS, TelegramError, TelegramLink, type CallOptions, type Fetcher } from './link.ts';
-import { GUEST, type GuestState } from './machines.ts';
+import { GUEST, guestState, moveGuest, type GuestState } from './machines.ts';
 import * as background from '../later.ts';
 import { OUTBOX_FILE_MAX, OUTBOX_FILE_MAX_MB } from '../limits.ts';
 import { buttonData, cap, emoji, freeName, head, split } from '../text.ts';
 import { asRecord as rec, asRecords as arr, asString as str } from '../../utils/json.ts';
+import { canState } from '../../utils/machine.ts';
 import { say } from '../when.ts';
 import * as fmt from './format.ts';
 import {
@@ -143,7 +144,7 @@ interface GuestReply {
 function guestReply(row: z.output<typeof GuestRow>): GuestReply {
   const legacy: GuestState = row.closed ? 'moved' : row.answered ? 'answered' : row.qid ? 'held' : 'shown';
   return {
-    state: GUEST.first(row.state ?? legacy),
+    state: guestState(row.state ?? legacy),
     qid: row.qid ?? '',
     inline: row.inline ?? '',
     where: row.where,
@@ -1292,7 +1293,7 @@ export class TelegramTransport implements Transport {
   // `guest_<chat>_<conversation>`, with one task and one T3 chat. Nothing goes to the owner's private chat: the query is
   // held until the task says something (guestHoldMs), which is the reply; what it says later replaces it; no progress is
   // shown; files ride in it as rich media (staged in the owner's storage chat for a file id, see guestUpload), reactions
-  // are skipped. Its reply's lifecycle is fsm.ts GUEST. Its ts are milliseconds, so they order with the bot's own posts.
+  // are skipped. Its reply's lifecycle is machines.ts GUEST. Its ts are milliseconds, so they order with the bot's own posts.
 
   isGuest(channel: string): boolean {
     return String(channel).startsWith(GUEST_CH);
@@ -1314,7 +1315,7 @@ export class TelegramTransport implements Transport {
   guestClosed(channel: string): void {
     if (!this.isGuest(channel)) return;
     const st = this.guestState(String(channel)) ?? guestReply(GuestRow.parse({ state: 'answered' }));
-    if (st.state !== 'moved') this.guestSave(String(channel), { ...st, state: GUEST.to(st.state, 'moved') });
+    if (st.state !== 'moved') this.guestSave(String(channel), { ...st, state: moveGuest(st.state, { type: 'move' }) });
   }
 
   private guestTs(): string {
@@ -1466,7 +1467,7 @@ export class TelegramTransport implements Transport {
         await this.guestEdit(st.inline, md || '·', files);
       } else if (st?.state === 'held' && st.qid) {
         const inline = (await this.guestAnswer(st.qid, md || '·', files)) ?? '';
-        this.guestSave(channel, { ...st, state: GUEST.to(st.state, 'shown'), qid: '', inline });
+        this.guestSave(channel, { ...st, state: moveGuest(st.state, { type: 'show' }), qid: '', inline });
       }
     });
   }
@@ -1477,7 +1478,7 @@ export class TelegramTransport implements Transport {
       const st = this.guestState(channel);
       if (st?.state !== 'held' || st.qid !== qid) return; // answered already
       const inline = (await this.guestAnswer(qid, '…')) ?? '';
-      this.guestSave(channel, { ...st, state: GUEST.to(st.state, 'shown'), qid: '', inline });
+      this.guestSave(channel, { ...st, state: moveGuest(st.state, { type: 'show' }), qid: '', inline });
     });
   }
 
@@ -1643,7 +1644,7 @@ export class TelegramTransport implements Transport {
       const known = rec(rows[`${GUEST_CONV}${conv}`]);
       const first = known['first'] ? str(known['first']) : null;
       const before = this.guestState(channel);
-      if (first && before && GUEST.is(before.state, 'held', 'shown')) {
+      if (first && before && (before.state === 'held' || before.state === 'shown')) {
         // the turn it waited on now answers the newest mention
         if (before.inline) await this.guestEdit(before.inline, 'Continued below.');
         else if (before.qid) await this.guestAnswer(before.qid, 'Continued below.');
@@ -1665,7 +1666,7 @@ export class TelegramTransport implements Transport {
       });
       this.flush();
       this.guestSave(channel, {
-        state: before && before.state !== 'moved' ? GUEST.to(before.state, 'held') : GUEST.first('held'),
+        state: before && before.state !== 'moved' ? moveGuest(before.state, { type: 'hold' }) : 'held',
         qid,
         inline: '',
         where,
@@ -1703,7 +1704,9 @@ export class TelegramTransport implements Transport {
         : (GUEST_ENDS[outcome] ?? 'Done.') + (outcome === 'failed' && said ? `\n\n${md}` : '');
     await this.guestShow(cid, text, this.turnFiles(cid));
     const st = this.guestState(cid);
-    if (st && GUEST.can(st.state, 'answered')) this.guestSave(cid, { ...st, state: GUEST.to(st.state, 'answered') });
+    if (st && canState(GUEST, st.state, { type: 'answer' })) {
+      this.guestSave(cid, { ...st, state: moveGuest(st.state, { type: 'answer' }) });
+    }
     this.guestPrune();
   }
 

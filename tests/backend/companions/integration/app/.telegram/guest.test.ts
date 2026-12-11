@@ -12,6 +12,7 @@ import { connection } from '@agentlab/platform/queue';
 import type { Worker } from 'bullmq';
 import { config } from '#tests/backend/support/companion/env.ts';
 import { GUEST } from '@agentlab/platform/chat/telegram/machines';
+import { applyState } from '@agentlab/platform/utils/machine';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { outbox } from '#backend/src/features/outbox/index.ts';
 import {
@@ -425,7 +426,7 @@ test('a guest reply moves only along its machine: held, shown, answered, then mo
   expect(tg['guestState'](task.channel)?.state).toBe('answered');
   tg.guestClosed(task.channel);
   expect(tg['guestState'](task.channel)?.state).toBe('moved');
-  expect(() => GUEST.to('moved', 'held')).toThrow();
+  expect(() => applyState(GUEST, 'moved', { type: 'hold' })).toThrow();
 });
 
 // --- a mention in someone's private chat with another person --------------------------------------------------------
