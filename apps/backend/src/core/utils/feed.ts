@@ -45,6 +45,6 @@ export const WATCHES: readonly Watch[] = [
   { table: 'notices', topic: 'inbox', id: (row) => `${row}."person"` },
   { table: 'run_view', topic: 'run', id: (row) => `${row}."id"` },
   { table: 'run_requests', topic: 'run', id: (row) => `${row}."run_id"` },
-  { table: 'agents', topic: 'agent', id: (row) => `${row}."id"`, ignore: ['linked'] },
+  { table: 'agents', topic: 'agent', id: (row) => `${row}."id"`, ignore: ['linked_ms'] },
   { table: 'companions', topic: 'agent', id: (row) => `${row}."agent"` },
 ];

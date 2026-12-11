@@ -1,6 +1,7 @@
 // The watches' tables in runs.db (the agent's Accounts app keeps them): a PR watch and its claims, checks, hits, notices, the
 // connectors' sign-ins it saw and what the owner allowed (each allowed call and read with its signed approval).
-import { index, integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { secondsMs } from '@/core/utils/seconds-column.ts';
 import {
   CLAIM_STATES,
   FIX_STATES,
@@ -53,8 +54,8 @@ export const watches = sqliteTable(
     noSignal: text('no_signal', { mode: 'json' }).$type<string[]>().notNull().default([]),
     log: text('log', { mode: 'json' }).$type<WatchLog[]>().notNull().default([]),
     summary: text('summary').notNull().default(''),
-    created: real('created').notNull(),
-    updated: real('updated').notNull(),
+    created: secondsMs('created_ms').notNull(),
+    updated: secondsMs('updated_ms').notNull(),
   },
   (t) => [index('watches_state').on(t.state)],
 );
@@ -87,8 +88,8 @@ export const watchChecks = sqliteTable(
     thread: text('thread').notNull(), // the check chat of the turn
     model: text('model').notNull().default(''),
     runId: text('run_id').notNull().default(''),
-    from: real('from').notNull(), // the window it looked at
-    at: real('at').notNull(),
+    from: secondsMs('from_ms').notNull(), // the window it looked at
+    at: secondsMs('at_ms').notNull(),
     state: text('state', { enum: ['running', 'done', 'missed'] }).notNull(),
     why: text('why').notNull().default(''), // why it missed
     output: text('output', { mode: 'json' }).$type<CheckOut | null>(),
@@ -100,14 +101,14 @@ export const watchChecks = sqliteTable(
 export const watchBatches = sqliteTable('watch_batches', {
   id: text('id').primaryKey(),
   asked: text('asked').notNull().default(''), // the plan's hash the owner was last asked to allow
-  created: real('created').notNull(),
+  created: secondsMs('created_ms').notNull(),
 });
 
 // A check chat all the running watches share: when it opened and the read tools its primer names for each connector, so a
 // later turn knows whether it still covers what the watches may read (utils/engine.ts sharedChat).
 export const watchCheckChats = sqliteTable('watch_check_chats', {
   thread: text('thread').primaryKey(),
-  opened: real('opened').notNull(),
+  opened: secondsMs('opened_ms').notNull(),
   tools: text('tools', { mode: 'json' }).$type<ReadTools>().notNull(),
 });
 
@@ -126,8 +127,8 @@ export const watchHits = sqliteTable(
     why: text('why').notNull().default(''), // what the check saw
     severe: integer('severe', { mode: 'boolean' }).notNull().default(false),
     evidence: text('evidence', { mode: 'json' }).$type<Evidence[]>().notNull().default([]),
-    first: real('first').notNull(),
-    last: real('last').notNull(),
+    first: secondsMs('first_ms').notNull(),
+    last: secondsMs('last_ms').notNull(),
     woken: integer('woken', { mode: 'boolean' }).notNull().default(false), // a wake took it
     models: text('models', { mode: 'json' })
       .$type<{ triage: string; fix: string }>()
@@ -144,7 +145,7 @@ export const watchSignins = sqliteTable('watch_signins', {
   server: text('server').primaryKey(),
   state: text('state', { enum: SIGNIN_STATES }).notNull(),
   context: text('context', { mode: 'json' }).$type<SigninContext>().notNull(),
-  updated: real('updated').notNull(),
+  updated: secondsMs('updated_ms').notNull(),
 });
 
 // What worked for a repository's last watch, kept for the next ones: its release signal and the exploration's notes.
@@ -152,7 +153,7 @@ export const watchRepos = sqliteTable('watch_repos', {
   repo: text('repo').primaryKey(),
   config: text('config', { mode: 'json' }).$type<RepoConfig>().notNull(),
   by: text('by').notNull(),
-  at: real('at').notNull(),
+  at: secondsMs('at_ms').notNull(),
 });
 // The release calls the owner approved: one tool with its exact arguments in one repository (utils/spec.ts askKey). Each
 // keeps the owner's signed Allow and everything it was shown with, so a row written any other way approves nothing.
@@ -165,7 +166,7 @@ export const watchTools = sqliteTable('watch_tools', {
   approval: text('approval').notNull(),
   plan: text('plan', { mode: 'json' }).$type<Shown>().notNull(), // what the Allow showed
   by: text('by').notNull(),
-  at: real('at').notNull(),
+  at: secondsMs('at_ms').notNull(),
 });
 // A connector the owner allowed a repository's checks to read (its read tools, named in the plan), with the signed
 // Allow that showed it.
@@ -176,13 +177,13 @@ export const watchReads = sqliteTable('watch_reads', {
   approval: text('approval').notNull(),
   plan: text('plan', { mode: 'json' }).$type<Shown>().notNull(),
   by: text('by').notNull(),
-  at: real('at').notNull(),
+  at: secondsMs('at_ms').notNull(),
 });
 
 // Each signed approval used once (utils/approval.ts): one seen again is refused.
 export const watchApprovals = sqliteTable('watch_approvals', {
   id: text('id').primaryKey(),
-  at: real('at').notNull(),
+  at: secondsMs('at_ms').notNull(),
 });
 
 // A message for the owner, carried by the companion that was called (or the owner's routing when none): text only,
@@ -198,8 +199,8 @@ export const watchNotices = sqliteTable(
     text: text('text').notNull(),
     called: text('called', { mode: 'json' }).$type<Called | null>(),
     buttons: text('buttons', { mode: 'json' }).$type<NoticeButton[]>().notNull().default([]),
-    created: real('created').notNull(),
-    taken: real('taken'), // the companion posted it
+    created: secondsMs('created_ms').notNull(),
+    taken: secondsMs('taken_ms'), // the companion posted it
   },
   (t) => [index('watch_notices_watch').on(t.watchId), index('watch_notices_open').on(t.taken)],
 );

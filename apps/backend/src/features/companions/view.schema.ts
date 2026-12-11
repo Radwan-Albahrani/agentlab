@@ -7,7 +7,7 @@ export const agents = sqliteTable('agents', {
   id: text().primaryKey(),
   own: text({ mode: 'json' }).$type<Tool[]>().notNull(),
   repos: text({ mode: 'json' }).$type<WorkspaceRepo[]>().notNull().default([]), // its workspace's repositories
-  linked: integer().notNull().default(0), // when it last sent them
+  linked: integer('linked_ms').notNull().default(0), // when it last sent them
 });
 
 export const companions = sqliteTable(

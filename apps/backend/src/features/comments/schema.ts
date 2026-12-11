@@ -25,14 +25,14 @@ export const comments = sqliteTable(
         mode: 'virtual',
       },
     ),
-    created: integer().notNull(),
-    edited: integer().notNull().default(0),
+    created: integer('created_ms').notNull(),
+    edited: integer('edited_ms').notNull().default(0),
     deleted: integer({ mode: 'boolean' }).notNull().default(false),
     mentions: text({ mode: 'json' }).$type<string[]>().notNull(),
     linearId: text().notNull().default(''),
     linearPending: text().$type<'' | 'update' | 'delete'>().notNull().default(''), // a change Linear lacks yet
     shared: integer({ mode: 'boolean' }).notNull().default(false), // an agent's words its owner sent to Linear
-    resolved: integer().notNull().default(0), // when its thread was resolved (0 : open); on a thread's first comment
+    resolved: integer('resolved_ms').notNull().default(0), // when its thread was resolved (0 : open); on a thread's first comment
     resolvedBy: text().notNull().default(''), // who resolved it, an actor key
     linearResolved: integer({ mode: 'boolean' }).notNull().default(false), // the thread as Linear has it, last seen or sent
   },
