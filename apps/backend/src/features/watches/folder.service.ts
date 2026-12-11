@@ -11,8 +11,8 @@ export interface WatchFiles {
   // one file, gone
   remove: (file: string) => void;
   exists: (path: string) => boolean;
-  // when the file changed, in epoch seconds
-  mtimeS: (file: string) => number;
+  // when the file changed, in epoch ms
+  mtimeMs: (file: string) => number;
   // the file's text, '' when it cannot be read
   text: (file: string) => string;
 }
@@ -32,7 +32,7 @@ export class WatchesFolderService extends Context.Service<WatchesFolderService, 
           rmSync(file, { force: true });
         },
         exists: (path) => existsSync(path),
-        mtimeS: (file) => statSync(file).mtimeMs / 1000,
+        mtimeMs: (file) => statSync(file).mtimeMs,
         text: (file) => {
           try {
             return readFileSync(file, 'utf8');

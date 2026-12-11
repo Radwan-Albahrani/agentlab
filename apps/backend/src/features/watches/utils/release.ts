@@ -3,7 +3,7 @@
 // connected tool that lists deploys), newest first. A deploy counts when its commit contains the merge commit (GitHub
 // compare: identical or ahead), so a deploy that ships several PRs counts; a newer one without it is a rollback.
 import { shortSha } from '@agentlab/platform/utils/text';
-import { fromIso } from '@agentlab/platform/utils/time';
+import { fromIso, SECOND_MS } from '@agentlab/platform/utils/time';
 import { checksOf, pulls, records as list, viewed } from '@/features/github/index.ts';
 import { trustOf, type Mcp } from './mcp-pool.ts';
 import { at, parsed } from './read.ts';
@@ -17,8 +17,8 @@ export interface PrInfo {
   state: 'OPEN' | 'MERGED' | 'CLOSED';
   mergeSha: string;
   files: string[];
-  openedAt: number; // epoch s
-  mergedAt: number; // epoch s, 0 unmerged
+  openedAt: number; // epoch ms
+  mergedAt: number; // epoch ms, 0 unmerged
   review: '' | 'pending' | 'approved' | 'changes';
   checks: '' | 'pending' | 'passing' | 'failing';
   author: string; // its author's login
@@ -29,7 +29,7 @@ export interface PrInfo {
 
 export interface Deploy {
   sha: string;
-  at: number; // epoch s it finished
+  at: number; // epoch ms it finished
   label: string; // what it is, in words: "deployment 812 to production"
 }
 
@@ -49,13 +49,13 @@ async function api(gh: Gh, path: string): Promise<unknown> {
 
 const s = (v: unknown): string => (typeof v === 'string' ? v : '');
 
-// GitHub's ISO times as epoch seconds, 0 when it gave none.
-const seconds = (v: unknown): number => fromIso(s(v)) / 1000;
+// GitHub's ISO times as epoch ms, 0 when it gave none.
+const ms = (v: unknown): number => fromIso(s(v));
 
 // A connected tool's deploy time, which the hand-over allows as ISO or an epoch number (seconds or ms by its size).
 function deployedAt(v: unknown): number {
-  if (typeof v === 'number') return v > 1e12 ? v / 1000 : v;
-  return seconds(v);
+  if (typeof v === 'number') return v > 1e12 ? v : v * SECOND_MS;
+  return ms(v);
 }
 
 const FIELDS = [
@@ -89,8 +89,8 @@ export async function prInfo(gh: Gh, repo: string, number: number): Promise<PrIn
     state: state === 'MERGED' || state === 'CLOSED' ? state : 'OPEN',
     mergeSha: s(merge?.oid),
     files: list(got['files']).map((f) => s(f['path'])),
-    openedAt: seconds(got['createdAt']),
-    mergedAt: seconds(got['mergedAt']),
+    openedAt: ms(got['createdAt']),
+    mergedAt: ms(got['mergedAt']),
     review:
       decision === 'APPROVED'
         ? 'approved'
@@ -139,7 +139,7 @@ export async function deploys(
         if (last && s(last['state']) === 'success') {
           out.push({
             sha: s(d['sha']),
-            at: seconds(last['created_at']),
+            at: ms(last['created_at']),
             label: `deployment ${String(d['id'])} to ${signal.environment}`,
           });
         }
@@ -157,7 +157,7 @@ export async function deploys(
       };
       return list(got.workflow_runs).map((r) => ({
         sha: s(r['head_sha']),
-        at: seconds(r['updated_at']),
+        at: ms(r['updated_at']),
         label: `${signal.workflow} run ${String(r['run_number'] ?? r['id'])}`,
       }));
     }
@@ -170,7 +170,7 @@ export async function deploys(
         const commit = (await api(gh, `repos/${repo}/commits/${encodeURIComponent(s(r['tag_name']))}`)) as {
           sha?: unknown;
         };
-        out.push({ sha: s(commit.sha), at: seconds(r['published_at']), label: `release ${s(r['tag_name'])}` });
+        out.push({ sha: s(commit.sha), at: ms(r['published_at']), label: `release ${s(r['tag_name'])}` });
       }
       return out;
     }
@@ -198,7 +198,7 @@ export async function deploys(
           const target = t['target'] as { oid?: unknown; committedDate?: unknown; target?: unknown } | undefined;
           const commit = (target?.oid ? target : target?.target) as
             { oid?: unknown; committedDate?: unknown } | undefined;
-          return { sha: s(commit?.oid), at: seconds(commit?.committedDate), label: `tag ${s(t['name'])}` };
+          return { sha: s(commit?.oid), at: ms(commit?.committedDate), label: `tag ${s(t['name'])}` };
         })
         .filter((d) => d.sha)
         .sort((a, b) => b.at - a.at);

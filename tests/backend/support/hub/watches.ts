@@ -1,8 +1,8 @@
 // The fake agent's PR watches: one in each state a watch card shows (one of each need, each claim kind, state and
 // verdict, each watch verdict), for the hub's tests and its throwaway instance's screenshots.
 import type { ClaimView, GroupView, HitView, WatchView } from '@agentlab/core/watch';
+import { HOUR_MS as H, MINUTE_MS as M, SECOND_MS as S } from '@agentlab/platform/utils/time';
 
-const H = 3600;
 const QUICK = 'claude-haiku-4-5';
 const STRONG = 'claude-opus-4-5';
 const USUAL = 'claude-sonnet-4-5';
@@ -59,12 +59,12 @@ const fixOf = (state: Fix['state'], extra: Partial<Fix> = {}): Fix => ({
   ...extra,
 });
 
-const QUARTER = 900;
+const QUARTER = 15 * M;
 
 // the checks that came back (every quarter hour, the latest 140 s ago), then each one missed, newest last
 const runsOf = (now: number, count: number, missed: number, note: string): WatchView['checks']['runs'] => [
   ...Array.from({ length: count }, (_, i) => ({
-    at: now - 140 - (count - 1 - i) * QUARTER,
+    at: now - 140 * S - (count - 1 - i) * QUARTER,
     state: 'done' as const,
     why: '',
     working: 1,
@@ -73,7 +73,7 @@ const runsOf = (now: number, count: number, missed: number, note: string): Watch
     broke: 0,
   })),
   ...Array.from({ length: missed }, (_, i) => ({
-    at: now - 30 - (missed - 1 - i) * 30,
+    at: now - 30 * S - (missed - 1 - i) * 30 * S,
     state: 'missed' as const,
     why: note,
     working: 0,
@@ -90,7 +90,7 @@ const checkRun = (
   said: Partial<Pick<WatchView['checks']['runs'][number], 'working' | 'notWorking' | 'unclear' | 'broke'>>,
   missed = '',
 ): WatchView['checks']['runs'][number] => ({
-  at: now - minutes * 60,
+  at: now - minutes * M,
   state: missed ? 'missed' : 'done',
   why: missed,
   working: 0,
@@ -103,7 +103,7 @@ const checkRun = (
 const checks = (now: number, count: number, extra: Partial<WatchView['checks']> = {}): WatchView['checks'] => ({
   thread: count ? 'check-thread-1' : '',
   model: count ? QUICK : '',
-  last: count ? now - 140 : 0,
+  last: count ? now - 140 * S : 0,
   count,
   missed: 0,
   note: '',
@@ -146,7 +146,7 @@ function watch(id: string, number: number, title: string, state: WatchView['stat
     hits: [],
     checks: checks(now, 0),
     signins: [],
-    next: { check: null, release: now + 120 },
+    next: { check: null, release: now + 120 * S },
     budget: { wakes: 0 },
     noSignal: [],
     summary: '',
@@ -158,10 +158,10 @@ export function fakeWatches(now: number): WatchView[] {
   const merged = { mergedAt: now - 2 * H, review: 'approved' as const, checks: 'passing' as const };
   const released = {
     pr: { openedAt: now - 26 * H, ...merged },
-    releasedAt: now - 75 * 60,
-    endsAt: now - 75 * 60 + 4 * H,
+    releasedAt: now - 75 * M,
+    endsAt: now - 75 * M + 4 * H,
     checks: checks(now, 5),
-    next: { check: now + 760, release: null },
+    next: { check: now + 760 * S, release: null },
   };
   const ended = (hoursAgo: number) => ({
     pr: {
@@ -184,15 +184,15 @@ export function fakeWatches(now: number): WatchView[] {
         claim('timeouts', 'fix', 'stops the card token timeouts', {
           how: 'logs: count of "card token timeout" per hour',
           verdict: 'working',
-          checkedAt: now - 140,
+          checkedAt: now - 140 * S,
           detail: 'down from about 14 an hour before release to 1 in the last hour',
           evidence: [logs('card token timeout | count by hour')],
         }),
       ],
       hits: [
         hit('h1', {
-          first: now - 600,
-          last: now - 140,
+          first: now - 600 * S,
+          last: now - 140 * S,
           isNew: true,
           models: { triage: STRONG, fix: '' },
           fix: fixOf('triage'),
@@ -221,7 +221,7 @@ export function fakeWatches(now: number): WatchView[] {
         claim('tree-fast', 'performance', 'speeds up the treemap query for large repositories', {
           how: 'Axiom: p95 of treemap_query_ms where path == "/api/treemap" per hour, against the day before',
           verdict: 'working',
-          checkedAt: now - 140,
+          checkedAt: now - 140 * S,
           detail: 'p95 is 210 ms since release, against 640 ms the day before',
           evidence: [logs('treemap_query_ms | p95 by hour')],
         }),
@@ -229,14 +229,14 @@ export function fakeWatches(now: number): WatchView[] {
           how: 'Sentry: new issues on /api/treemap since release',
           state: 'confirmed',
           verdict: 'working',
-          checkedAt: now - 175 * 60,
+          checkedAt: now - 175 * M,
           detail: 'served 1,820 treemaps from cache, none stale and no errors on its path',
           evidence: [errors(4400)],
         }),
         claim('tree-evict', 'fix', 'stops the out-of-memory restarts of the treemap worker', {
           how: 'Axiom: worker restarts with reason OOMKilled per hour',
           verdict: 'working',
-          checkedAt: now - 140,
+          checkedAt: now - 140 * S,
           detail: 'no restarts since release, against 3 an hour before',
         }),
       ],
@@ -244,8 +244,8 @@ export function fakeWatches(now: number): WatchView[] {
         hit('t1', {
           title: 'NODE-API-208: Cannot read properties of undefined (reading ‘path’)',
           why: 'raised 38 times in the last 15 minutes from the treemap cache loader, never seen before the release',
-          first: now - 700,
-          last: now - 140,
+          first: now - 700 * S,
+          last: now - 140 * S,
           isNew: true,
           models: { triage: STRONG, fix: '' },
           fix: fixOf('triage'),
@@ -254,8 +254,8 @@ export function fakeWatches(now: number): WatchView[] {
           title: 'TimeoutError: billing sync took over 30 s',
           why: 'the nightly billing sync timed out twice; it ran before the release too',
           severe: false,
-          first: now - 4500,
-          last: now - 3000,
+          first: now - 4500 * S,
+          last: now - 3000 * S,
           models: { triage: STRONG, fix: '' },
           fix: fixOf('dismissed', {
             verdict: 'noise',
@@ -266,8 +266,8 @@ export function fakeWatches(now: number): WatchView[] {
           title: 'RangeError: invalid array length in the tile packer',
           why: 'raised 6 times since the cache warmed up, only on repositories over 40,000 files',
           severe: false,
-          first: now - 4320,
-          last: now - 1200,
+          first: now - 4320 * S,
+          last: now - 1200 * S,
           isNew: true,
           models: { triage: STRONG, fix: STRONG },
           fix: fixOf('pr_open', {
@@ -280,8 +280,8 @@ export function fakeWatches(now: number): WatchView[] {
           title: 'ECONNRESET calling the thumbnail service',
           why: 'a handful of resets an hour, all from the thumbnail service’s own restarts',
           severe: false,
-          first: now - 7920,
-          last: now - 2000,
+          first: now - 7920 * S,
+          last: now - 2000 * S,
           models: { triage: STRONG, fix: '' },
           fix: fixOf('dismissed', {
             verdict: 'not_ours',
@@ -292,22 +292,22 @@ export function fakeWatches(now: number): WatchView[] {
           title: 'Slow query: treemap_snapshots without an index',
           why: 'one 4 s query an hour on the new snapshots table',
           severe: false,
-          first: now - 900,
-          last: now - 300,
+          first: now - 900 * S,
+          last: now - 300 * S,
           isNew: true,
         }),
       ],
       budget: { wakes: 3 },
       log: [
-        { at: now - 3 * H - 60, by: 'the owner on the hub', what: 'approved reading Axiom, Sentry, treemap for #6941' },
+        { at: now - 3 * H - M, by: 'the owner on the hub', what: 'approved reading Axiom, Sentry, treemap for #6941' },
         { at: now - 3 * H, by: 'agentlab', what: 'in production: v3.183.5' },
         {
-          at: now - 7800,
+          at: now - 7800 * S,
           by: 'agentlab',
           what: 'extended it by 2 h: still unsure about speeds up the treemap query for large repositories',
         },
-        { at: now - 1680, by: 'the agent', what: 'opened the fix https://github.com/acme/shop/pull/6950' },
-        { at: now - 1100, by: 'triage', what: 'TimeoutError: billing sync took over 30 s: dismissed noise' },
+        { at: now - 1680 * S, by: 'the agent', what: 'opened the fix https://github.com/acme/shop/pull/6950' },
+        { at: now - 1100 * S, by: 'triage', what: 'TimeoutError: billing sync took over 30 s: dismissed noise' },
       ],
     },
     {
@@ -318,7 +318,7 @@ export function fakeWatches(now: number): WatchView[] {
           how: 'logs: requests to /gift-cards/balance and their status',
           state: 'failing',
           verdict: 'not_working',
-          checkedAt: now - 1800,
+          checkedAt: now - 1800 * S,
           detail: 'every balance check fails with DrizzleQueryError on gift_cards.balance (12 since 14:05)',
           evidence: [errors(4230), logs('path:/gift-cards/balance status>=500')],
         }),
@@ -330,8 +330,8 @@ export function fakeWatches(now: number): WatchView[] {
           why: 'every balance check fails with DrizzleQueryError on gift_cards.balance (12 since 14:05)',
           evidence: [errors(4230)],
           models: { triage: STRONG, fix: STRONG },
-          first: now - 1800,
-          last: now - 400,
+          first: now - 1800 * S,
+          last: now - 400 * S,
           fix: fixOf('waiting_owner', {
             verdict: 'ours',
             summary: 'The migration adding gift_cards.balance never ran in production.',
@@ -416,7 +416,7 @@ export function fakeWatches(now: number): WatchView[] {
         claim('board', 'performance', 'speeds up the board query', {
           how: 'logs: p95 of board_query_ms per hour',
           verdict: 'working',
-          checkedAt: now - 140,
+          checkedAt: now - 140 * S,
           detail: 'p95 is 315 ms since release, against 420 ms the day before',
           evidence: [logs('board_query_ms | p95 by hour')],
         }),
@@ -424,14 +424,14 @@ export function fakeWatches(now: number): WatchView[] {
           how: 'errors: new issues on /board',
           state: 'confirmed',
           verdict: 'working',
-          checkedAt: now - 140,
+          checkedAt: now - 140 * S,
           detail: 'loaded 640 times since release, no errors on its path',
           evidence: [errors(4100)],
         }),
         claim('board-cache', 'performance', 'serves repeat board loads from cache', {
           how: 'logs: share of board loads with cache=hit',
           verdict: 'unclear',
-          checkedAt: now - 140,
+          checkedAt: now - 140 * S,
           detail: 'the logs don’t say whether a load was cached',
         }),
       ],
@@ -439,8 +439,8 @@ export function fakeWatches(now: number): WatchView[] {
     {
       ...watch('w-rollback', 399, 'Bigger image cache', 'paused_rollback', now),
       ...released,
-      rollbackAt: now - 600,
-      next: { check: null, release: now + 300 },
+      rollbackAt: now - 600 * S,
+      next: { check: null, release: now + 300 * S },
     },
     {
       ...watch('w-waiting', 398, 'Order export in the background', 'waiting_release', now),
@@ -451,7 +451,7 @@ export function fakeWatches(now: number): WatchView[] {
           state: 'proposed',
         }),
       ],
-      next: { check: null, release: now + 90 },
+      next: { check: null, release: now + 90 * S },
     },
     {
       ...watch('w-armed', 397, 'Order history paging', 'armed', now),
@@ -461,7 +461,7 @@ export function fakeWatches(now: number): WatchView[] {
           state: 'proposed',
         }),
       ],
-      next: { check: null, release: now + 480 },
+      next: { check: null, release: now + 480 * S },
     },
     {
       ...watch('w-mapping', 396, 'Address autocomplete', 'mapping', now),
@@ -548,8 +548,8 @@ export function fakeGroup(watches: WatchView[], now: number): GroupView {
     thread: running.length ? 'check-group-thread' : '',
     model: running.length ? QUICK : '',
     turns: running.length ? 4 : 0,
-    last: running.length ? now - 140 : 0,
-    next: running.length ? now + 760 : null,
+    last: running.length ? now - 140 * S : 0,
+    next: running.length ? now + 760 * S : null,
     covered: running,
   };
 }

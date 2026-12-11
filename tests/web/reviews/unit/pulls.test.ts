@@ -18,7 +18,7 @@ import {
   watchesByPull,
   watchState,
 } from '@/features/reviews/utils/pulls';
-import { NOW, watch } from '#tests/web/support/watch.ts';
+import { HOUR, MINUTE, NOW, watch } from '#tests/web/support/watch.ts';
 
 const pull = (over: Partial<Pull>): Pull => ({
   id: 'example/app#1',
@@ -159,12 +159,12 @@ describe('pull requests', () => {
     expect(reviewLabel(pull({ review: review('done', 'old') }))).toBe('Review the new commits');
     expect(reviewLabel(pull({ review: review('working') }))).toBeNull();
 
-    expect(watchState(watch('watching', { endsAt: NOW + 7200 }), NOW)).toMatchObject({
+    expect(watchState(watch('watching', { endsAt: NOW + 2 * HOUR }), NOW)).toMatchObject({
       word: 'Watching',
       detail: '2 h left',
       live: true,
     });
-    expect(watchState(watch('watching', { endsAt: NOW + 1500 }), NOW).detail).toBe('25 min left');
+    expect(watchState(watch('watching', { endsAt: NOW + 25 * MINUTE }), NOW).detail).toBe('25 min left');
     expect(watchState(watch('needs_you'), NOW)).toMatchObject({ word: 'Watch needs you', toned: true });
     expect(watchState(watch('done', { verdict: 'verified' }), NOW)).toMatchObject({
       word: 'Watched',

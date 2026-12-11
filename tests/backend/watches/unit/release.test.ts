@@ -77,7 +77,7 @@ describe('release detection', () => {
     });
     const signal = (s: ReleaseSignal) => deploys(gh, noMcp, 'acme/api', s, none);
     expect(await signal({ kind: 'github-deployment', environment: 'production' })).toEqual([
-      { sha: 'a', at: Date.parse('2027-01-15T08:00:00Z') / 1000, label: 'deployment 1 to production' },
+      { sha: 'a', at: Date.parse('2027-01-15T08:00:00Z'), label: 'deployment 1 to production' },
     ]);
     expect((await signal({ kind: 'workflow', workflow: 'deploy.yml', branch: 'main' }))[0]?.label).toBe(
       'deploy.yml run 40',
@@ -104,7 +104,7 @@ describe('release detection', () => {
       },
     });
     expect(await prInfo(gh, 'acme/api', 7)).toMatchObject({
-      openedAt: Date.parse('2027-01-15T08:00:00Z') / 1000,
+      openedAt: Date.parse('2027-01-15T08:00:00Z'),
       mergedAt: 0,
       review: 'approved',
       checks: 'pending',
@@ -143,9 +143,7 @@ describe('release detection', () => {
         (got) => got,
         (e: unknown) => (e instanceof SignalRefused ? e.message : 'thrown'),
       );
-    expect(await poll(none)).toEqual([
-      { sha: 'abc', at: Date.parse('2027-01-15T08:00:00Z') / 1000, label: 'errors deploy' },
-    ]);
+    expect(await poll(none)).toEqual([{ sha: 'abc', at: Date.parse('2027-01-15T08:00:00Z'), label: 'errors deploy' }]);
     annotations = undefined; // its server no longer says it is read-only: the owner's approval decides
     expect(await poll(none)).toBe('errors/find_releases is not approved');
     expect((await poll(() => true)).length).toBe(1);
@@ -191,7 +189,7 @@ describe('release detection', () => {
     const signal = { kind: 'github-deployment', environment: 'production' } as const;
     expect(await releaseSeen(gh, noMcp, 'acme/api', signal, 'm', false, none)).toEqual({
       kind: 'released',
-      at: Date.parse('2027-01-15T10:00:00Z') / 1000,
+      at: Date.parse('2027-01-15T10:00:00Z'),
       label: 'deployment 2 to production',
     });
   });

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
+import { HOUR_MS, MINUTE_MS } from '@agentlab/platform/utils/time';
 import {
-  FIX_WAIT_S,
+  FIX_WAIT_MS,
   freshWatch,
   MAX_HOURS,
   moveWatch,
@@ -13,8 +14,8 @@ import {
   type WatchState,
 } from '#backend/src/features/watches/watch.machine.ts';
 
-const T0 = 1_000_000;
-const ENDS = T0 + 4 * 3600;
+const T0 = 1_700_000_000_000;
+const ENDS = T0 + 4 * HOUR_MS;
 
 // One of each event, with payloads the guards let through where the state allows them.
 const EVENTS: WatchEvent[] = [
@@ -36,10 +37,10 @@ const EVENTS: WatchEvent[] = [
   { type: 'hit' },
   { type: 'triaged', open: false },
   { type: 'fix_over', open: false },
-  { type: 'rolled_back', at: T0 + 60 },
+  { type: 'rolled_back', at: T0 + MINUTE_MS },
   { type: 'redeployed' },
   { type: 'window_over', at: ENDS },
-  { type: 'extend', endsAt: ENDS + 3600 },
+  { type: 'extend', endsAt: ENDS + HOUR_MS },
   { type: 'stop', by: 'the owner' },
 ];
 
@@ -211,8 +212,8 @@ describe('the watch machine', () => {
 
   test('a rollback during triage or a fix pauses it once that is over; a deploy with the PR again resumes it', () => {
     const hit = moveWatch(at('watching', RELEASED), { type: 'hit' });
-    const noted = moveWatch(hit, { type: 'rolled_back', at: T0 + 600 });
-    expect([watchState(noted), noted.context.rollbackAt]).toEqual(['hit', T0 + 600]);
+    const noted = moveWatch(hit, { type: 'rolled_back', at: T0 + 10 * MINUTE_MS });
+    expect([watchState(noted), noted.context.rollbackAt]).toEqual(['hit', T0 + 10 * MINUTE_MS]);
     const paused = moveWatch(noted, { type: 'triaged', open: false });
     expect(watchState(paused)).toBe('paused_rollback');
     expect(watchState(moveWatch(paused, { type: 'redeployed' }))).toBe('watching');
@@ -292,7 +293,7 @@ describe('the watch machine', () => {
 
   test('production running a deploy without the PR holds a new hit in its row: no wake while fixing', () => {
     const fixing = run([{ type: 'hit' }, { type: 'triaged', open: true }], at('watching', RELEASED));
-    const rolled = moveWatch(fixing, { type: 'rolled_back', at: T0 + 600 });
+    const rolled = moveWatch(fixing, { type: 'rolled_back', at: T0 + 10 * MINUTE_MS });
     expect(rolled.can({ type: 'hit' })).toBe(false);
     expect(moveWatch(rolled, { type: 'redeployed' }).can({ type: 'hit' })).toBe(true);
   });
@@ -305,15 +306,17 @@ describe('the watch machine', () => {
 
   test('the window: extended up to 24 h after release, and a window that ended during a fix ends the watch after it', () => {
     const watching = at('watching', RELEASED);
-    expect(moveWatch(watching, { type: 'extend', endsAt: T0 + MAX_HOURS * 3600 }).context.endsAt).toBe(T0 + 24 * 3600);
-    expect(() => moveWatch(watching, { type: 'extend', endsAt: T0 + MAX_HOURS * 3600 + 1 })).toThrow();
-    expect(() => moveWatch(watching, { type: 'extend', endsAt: ENDS - 60 })).toThrow(); // shorter is not an extension
+    expect(moveWatch(watching, { type: 'extend', endsAt: T0 + MAX_HOURS * HOUR_MS }).context.endsAt).toBe(
+      T0 + 24 * HOUR_MS,
+    );
+    expect(() => moveWatch(watching, { type: 'extend', endsAt: T0 + MAX_HOURS * HOUR_MS + 1 })).toThrow();
+    expect(() => moveWatch(watching, { type: 'extend', endsAt: ENDS - MINUTE_MS })).toThrow(); // shorter is not an extension
     const fixing = run([{ type: 'hit' }, { type: 'triaged', open: true }, { type: 'window_over', at: ENDS }], watching);
     expect([watchState(fixing), fixing.context.windowOver]).toEqual(['fixing', true]);
     expect(watchState(moveWatch(fixing, { type: 'fix_over', open: false }))).toBe('done');
     const extended = run(
       [
-        { type: 'extend', endsAt: ENDS + 3600 },
+        { type: 'extend', endsAt: ENDS + HOUR_MS },
         { type: 'fix_over', open: false },
       ],
       fixing,
@@ -326,14 +329,14 @@ describe('the watch machine', () => {
       [{ type: 'hit' }, { type: 'triaged', open: true }, { type: 'window_over', at: ENDS }],
       at('watching', RELEASED),
     );
-    expect(watchState(moveWatch(fixing, { type: 'window_over', at: ENDS + FIX_WAIT_S - 1 }))).toBe('fixing');
-    const capped = moveWatch(fixing, { type: 'window_over', at: ENDS + FIX_WAIT_S });
+    expect(watchState(moveWatch(fixing, { type: 'window_over', at: ENDS + FIX_WAIT_MS - 1 }))).toBe('fixing');
+    const capped = moveWatch(fixing, { type: 'window_over', at: ENDS + FIX_WAIT_MS });
     expect([watchState(capped), capped.context.why]).toEqual(['done', 'the fix waited a day after the window']);
   });
 
   test('a rollback pauses it only after release, and a deploy with the PR again resumes it', () => {
-    const paused = moveWatch(at('watching', RELEASED), { type: 'rolled_back', at: T0 + 600 });
-    expect([watchState(paused), paused.context.rollbackAt]).toEqual(['paused_rollback', T0 + 600]);
+    const paused = moveWatch(at('watching', RELEASED), { type: 'rolled_back', at: T0 + 10 * MINUTE_MS });
+    expect([watchState(paused), paused.context.rollbackAt]).toEqual(['paused_rollback', T0 + 10 * MINUTE_MS]);
     expect(watchState(moveWatch(paused, { type: 'redeployed' }))).toBe('watching');
     expect(() => moveWatch(at('watching', {}), { type: 'rolled_back', at: T0 })).toThrow();
   });
@@ -354,7 +357,7 @@ describe('the watch machine', () => {
     ['hit', RELEASED, { type: 'triaged', open: true }],
     ['hit', RELEASED, { type: 'triaged', open: false }],
     ['fixing', RELEASED, { type: 'fix_over', open: false }],
-    ['paused_rollback', { ...RELEASED, rollbackAt: T0 + 60 }, null],
+    ['paused_rollback', { ...RELEASED, rollbackAt: T0 + MINUTE_MS }, null],
   ];
   const HELD: WatchEvent[] = [
     { type: 'signin_lost', server: 'logs', detail: 'refused' },

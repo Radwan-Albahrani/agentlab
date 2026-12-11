@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { WatchView } from '@agentlab/core/watch';
+import { HOUR_MS } from '@agentlab/platform/utils/time';
 import { Effect } from 'effect';
 import { WatchesCli } from '#backend/src/features/watches/cli.ts';
 import type { WatchCalls } from '#backend/src/features/watches/utils/command.ts';
@@ -114,20 +115,20 @@ describe('the watch command', () => {
   test('the list says how its checks went: how many, the model, the last and any missed', async () => {
     const on: WatchView = {
       ...view('w2', 'watching'),
-      releasedAt: 1000,
-      endsAt: 1000 + 4 * 3600,
+      releasedAt: 1_000_000,
+      endsAt: 1_000_000 + 4 * HOUR_MS,
       checks: {
         thread: 't',
         model: 'claude-haiku',
-        last: 1600,
+        last: 1_600_000,
         count: 3,
         missed: 1,
         note: 'the turn ran out of time',
-        every: 900,
+        every: 900_000,
         runs: [],
       },
     };
-    expect(await watch(['list'], fake([on]), 1900)).toBe(
+    expect(await watch(['list'], fake([on]), 1_900_000)).toBe(
       'w2  acme/api#7  watching, released 15 min ago, until 1970-01-01T04:16:40.000Z  Faster checkout\n    checks: 3 on claude-haiku, last 5 min ago, 1 missed (the turn ran out of time)',
     );
   });

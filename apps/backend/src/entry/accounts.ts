@@ -127,7 +127,7 @@ export function realCtx(): Ctx {
     logins: new Logins(tmuxSessions(realShell)),
     log: logger('accounts'),
     t3: ModelsT3Service.make(() => ctx),
-    now: () => Date.now() / 1000,
+    now: () => Date.now(),
     fetch,
   };
   return ctx;

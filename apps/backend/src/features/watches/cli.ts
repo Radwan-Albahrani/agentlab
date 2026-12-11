@@ -23,7 +23,7 @@ export class WatchesCli extends Context.Service<
 >()('agentlab/watches/WatchesCli', {
   make: Effect.gen(function* make() {
     const owner = yield* WatchesOwnerClient;
-    const watch = (args: string[], now = Date.now() / 1000, api?: WatchCalls) =>
+    const watch = (args: string[], now = Date.now(), api?: WatchCalls) =>
       Effect.gen(function* watch() {
         const calls = api ?? (yield* owner.calls());
         return yield* Effect.tryPromise({
