@@ -48,7 +48,9 @@ function roundHalfEven(x: number): number {
   return Math.abs(x % 1) === 0.5 && r % 2 !== 0 ? r - 1 : r;
 }
 
-export function mins(sec: number): string {
+// A duration in ms as "45 s" or, from 90 s on, "3 min".
+export function mins(ms: number): string {
+  const sec = ms / 1000;
   return sec >= 90 ? `${roundHalfEven(sec / 60)} min` : `${roundHalfEven(Math.max(sec, 1))} s`;
 }
 

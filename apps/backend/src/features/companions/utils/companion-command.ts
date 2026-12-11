@@ -227,13 +227,15 @@ export class Command {
   }
 
   // Hands one request to the host watcher and waits for its result; exits when none comes or it is not ok.
-  async request(request: Request, waitS = this.d.waitS): Promise<Result> {
+  async request(request: Request, waitMs = this.d.waitMs): Promise<Result> {
     const command = isChannelRequest(request) ? 'channel' : 'companion';
     const { companion, channel } = subjectOf(request);
     const path = writeRequest(this.d.home, request);
     const result = join(this.d.home, RESULTS_DIR, `${request.id}.json`);
-    this.d.err(`asked the host to ${request.action} ${channel || companion}; waiting up to ${waitS} s...\n`);
-    const deadline = Date.now() + waitS * 1000;
+    this.d.err(
+      `asked the host to ${request.action} ${channel || companion}; waiting up to ${waitMs / SECOND_MS} s...\n`,
+    );
+    const deadline = Date.now() + waitMs;
     while (Date.now() < deadline) {
       let out: Result | undefined;
       try {
@@ -248,9 +250,11 @@ export class Command {
     }
     if (request.action === 'secret' || request.action === 'channel-secret') {
       removeTree(path); // don't leave the value on disk
-      throw new Exit(`${command}: no answer from the host after ${waitS} s; the secret was not set`);
+      throw new Exit(`${command}: no answer from the host after ${waitMs / SECOND_MS} s; the secret was not set`);
     }
-    throw new Exit(`${command}: no answer from the host after ${waitS} s (the request stays queued: ${path})`);
+    throw new Exit(
+      `${command}: no answer from the host after ${waitMs / SECOND_MS} s (the request stays queued: ${path})`,
+    );
   }
 
   private base(name: string): { id: string; companion: string; at: number } {
@@ -323,7 +327,7 @@ export class Command {
       this.say(`\nMention it on an issue as @${name}: it answers in the thread, from a T3 chat here.`);
       return;
     }
-    await this.request({ ...this.base(name), action: 'create', displayName }, this.d.createWaitS);
+    await this.request({ ...this.base(name), action: 'create', displayName }, this.d.createWaitMs);
     await this.save({ ...values, container: name });
     this.printBot(name);
   }
@@ -336,7 +340,7 @@ export class Command {
     if (!COMPANION_NAME.test(p.handle)) {
       fail(`a bot needs a name of lowercase letters, digits and dashes: @${p.handle} is not one`);
     }
-    await this.request({ ...this.base(p.handle), action: 'create', displayName: p.name }, this.d.createWaitS);
+    await this.request({ ...this.base(p.handle), action: 'create', displayName: p.name }, this.d.createWaitMs);
     await this.save({ id: p.id, container: p.handle });
     this.printBot(p.handle);
   }

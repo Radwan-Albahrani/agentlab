@@ -3,6 +3,7 @@
 import { homedir } from 'node:os';
 import { SECRETS, type SecretsMap } from '@agentlab/platform/cluster';
 import { readStdin, spawnInherit, stdinIsTTY, writeErr, writeOut } from '@agentlab/platform/io/stdio';
+import { MINUTE_MS } from '@agentlab/platform/utils/time';
 import type { Companion, Companions, CompanionInput } from '@agentlab/core/accounts';
 import type { z } from 'zod';
 import SLACK_TEMPLATE from '@agentlab/platform/chat/slack/manifest.yml' with { type: 'text' };
@@ -77,8 +78,8 @@ export interface Deps {
   state: string; // their status files and logs
   records: Records;
   secrets: SecretsMap;
-  waitS: number;
-  createWaitS: number;
+  waitMs: number;
+  createWaitMs: number;
   readStdin: () => Promise<string>;
   stdinIsTTY: boolean;
   out: (text: string) => void;
@@ -95,8 +96,8 @@ export function defaults(records: Records): Deps {
     state: STATE,
     records,
     secrets: SECRETS,
-    waitS: 60,
-    createWaitS: 300,
+    waitMs: MINUTE_MS,
+    createWaitMs: 5 * MINUTE_MS,
     readStdin,
     stdinIsTTY: stdinIsTTY(),
     out: writeOut,

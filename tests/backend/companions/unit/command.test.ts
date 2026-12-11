@@ -103,8 +103,8 @@ function deps(): Deps {
     state: join(home, 'state'),
     records: store,
     secrets: SECRETS,
-    waitS: 15, // generous: a busy box can starve the fake watcher
-    createWaitS: 15,
+    waitMs: 15_000, // generous: a busy box can starve the fake watcher
+    createWaitMs: 15_000,
     readStdin: () => Promise.resolve(stdin),
     stdinIsTTY: false,
     out: (t) => out.push(t),
@@ -198,7 +198,7 @@ test('a failed action exits non-zero, and silence times out with the request lef
   watcher({ ok: false, message: 'no such container' });
   expect(await companion(['stop', 'helper'])).toBe(1);
   expect(err.join('')).toContain('no such container');
-  const quiet = new Command({ ...deps(), waitS: 0.3 });
+  const quiet = new Command({ ...deps(), waitMs: 300 });
   expect(await run(quiet, ['stop', 'helper'], (t) => err.push(t))).toBe(1);
   expect(err.join('')).toContain('the request stays queued');
   expect(readdirSync(join(home, REQUESTS_DIR))).toHaveLength(1);
@@ -216,7 +216,7 @@ test('a secret comes from stdin in a private file, and is dropped if unanswered'
     value: 'Jira at acme.example',
   });
   stdin = '123';
-  const quiet = new Command({ ...deps(), waitS: 0.3 });
+  const quiet = new Command({ ...deps(), waitMs: 300 });
   expect(await run(quiet, ['secret', 'helper', 'github-app-id.txt'], (t) => err.push(t))).toBe(1);
   expect(readdirSync(join(home, REQUESTS_DIR))).toEqual([]); // the value is not left on disk
   expect(await companion(['secret', 'helper', '../../etc/passwd'])).toBe(1);
