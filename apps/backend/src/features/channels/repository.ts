@@ -1,7 +1,7 @@
 // channels.db's channels and their attachments: reads and writes only. bun:sqlite answers at once, so the methods
 // return values, not effects; the services decide what is allowed. The person's channels as the cluster says them are
 // diffed in: a channel the cluster no longer lists is deleted (its rows go with it, by cascade), an attachment it no
-// longer lists likewise (its threads and policy go), and what stays keeps what the owner set on it (home, paused) and
+// longer lists likewise (its threads and policy go), and what stays keeps what the owner set on it (home, paused, features) and
 // what the service learnt (snapshot, app owner).
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
@@ -10,6 +10,7 @@ import type { ChatApp } from '@agentlab/core/chat-apps';
 import { Database, type Db } from '@/core/database.ts';
 import {
   attachmentAccess,
+  attachmentFeatures,
   attachments,
   attachmentTriggers,
   channels,
@@ -30,11 +31,22 @@ export class ChannelsRepository extends Context.Service<
     readonly snapshotOf: (id: string) => unknown;
     readonly saveSnapshot: (id: string, snapshot: unknown, atMs: number) => void;
     readonly settings: (companion?: string) => ChannelSetting[];
+    // the owner's feature values on one attachment, by feature key
+    readonly featuresOf: (channel: string, companion: string) => Record<string, unknown>;
     // where the companion's apps are: every attachment of its on a channel of `app`
     readonly attachedOn: (companion: string, app: ChatApp) => { channel: string; home: boolean; paused: boolean }[];
     // the one home of a companion: `app`'s attachments become home, its others stop being
     readonly makeHome: (companion: string, app: ChatApp, by: string, atMs: number) => void;
     readonly setPaused: (companion: string, app: ChatApp, paused: boolean, by: string, atMs: number) => void;
+    // the feature's value on every attachment of the companion on a channel of `app`
+    readonly setFeature: (
+      companion: string,
+      app: ChatApp,
+      feature: string,
+      value: unknown,
+      by: string,
+      atMs: number,
+    ) => void;
     // the owner's id on the app as the transport learnt it ('' : none)
     readonly appOwner: (id: string) => string;
     readonly learnOwner: (id: string, owner: string) => void;
@@ -167,6 +179,24 @@ export class ChannelsRepository extends Context.Service<
             .where(companion ? eq(attachments.companionId, companion) : undefined)
             .orderBy(asc(attachments.channelId), asc(attachments.companionId))
             .all(),
+          group(
+            db
+              .select()
+              .from(attachmentFeatures)
+              .where(companion ? eq(attachmentFeatures.companionId, companion) : undefined)
+              .orderBy(asc(attachmentFeatures.feature))
+              .all(),
+            (f) => keyOf(f.channelId, f.companionId),
+          ),
+        ),
+      featuresOf: (channel, companion) =>
+        Object.fromEntries(
+          db
+            .select({ feature: attachmentFeatures.feature, value: attachmentFeatures.value })
+            .from(attachmentFeatures)
+            .where(and(eq(attachmentFeatures.channelId, channel), eq(attachmentFeatures.companionId, companion)))
+            .all()
+            .map((f) => [f.feature, f.value]),
         ),
       attachedOn: (companion, app) =>
         attachmentsOf(companion, app).map((a) => ({ channel: a.channelId, home: a.home, paused: a.paused })),
@@ -186,6 +216,20 @@ export class ChannelsRepository extends Context.Service<
             .set({ paused, settingBy: by, updatedMs: atMs })
             .where(of(a.channelId, companion))
             .run();
+      },
+      setFeature: (companion, app, feature, value, by, atMs) => {
+        db.transaction((tx) => {
+          for (const a of attachmentsOf(companion, app)) {
+            const row = { value, settingBy: by, updatedMs: atMs };
+            tx.insert(attachmentFeatures)
+              .values({ channelId: a.channelId, companionId: companion, feature, ...row })
+              .onConflictDoUpdate({
+                target: [attachmentFeatures.channelId, attachmentFeatures.companionId, attachmentFeatures.feature],
+                set: row,
+              })
+              .run();
+          }
+        });
       },
       appOwner: (id) => db.select({ o: channels.appOwner }).from(channels).where(eq(channels.id, id)).get()?.o ?? '',
       learnOwner: (id, owner) => {

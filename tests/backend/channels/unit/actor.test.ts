@@ -148,6 +148,7 @@ function scripted(): [Opener, Script] {
       paired: () => s.paired,
       pairingDetail: () => (s.paired ? '' : 'not linked'),
       connectionError: () => (s.up ? '' : 'reconnecting'),
+      workspace: () => '',
       onMessage: (fn: (m: Message) => Promise<void>) => {
         s.heard = fn;
       },
@@ -1022,7 +1023,7 @@ describe('the service and its API: attach and detach live', () => {
     const as = (who: string, url: string, payload: object) =>
       app.inject({ method: 'POST', url, headers: bearer(KEYS.companions.get(who) ?? ''), payload });
     const read = { channel: 'home-slack', query: { op: 'directory' } };
-    const policy = { channel: 'home-slack', policy: { access: [], dryRun: false, features: {} } };
+    const policy = { channel: 'home-slack', policy: { access: [], dryRun: false } };
     expect((await as('leafy', '/api/channels/query', read)).statusCode).toBe(200);
     expect((await as('sage', '/api/channels/query', read)).statusCode).toBe(409);
     expect((await as('sage', '/api/channels/policy', policy)).statusCode).toBe(409);

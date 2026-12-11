@@ -9,6 +9,7 @@ import { adapter as registered, qualify } from '@agentlab/core/chat-apps';
 import type { WhatsappLink } from '@agentlab/platform/companion';
 import { GOWA_PORT, gowaHost, triggersOf, type Attachment, type Channel, type Policy } from '@agentlab/core/channels';
 import type { ActorDeps } from '@/features/channels/utils/channel-actor.ts';
+import { valueOf } from '@/features/channels/utils/features.ts';
 
 export const GUEST_HOLD = 8;
 
@@ -54,9 +55,10 @@ export function deciding(channel: Channel): Attachment | null {
   return channel.attach.find((a) => a.default) ?? (channel.attach.length === 1 ? (channel.attach[0] ?? null) : null);
 }
 
-// What the transport asks about handling, read from the channel as last applied (`current()`) and what its companions
-// pushed (policies), so an attach, a detach or a changed setting applies at once. `granted` tells the deciding companion
-// about access the owner gave or took back in the chat, so its own settings keep it.
+// What the transport asks about handling, read from the channel as last applied (`current()`), what its companions
+// pushed (policies) and what the owner set on their attachments (features), so an attach, a detach or a changed setting
+// applies at once. `granted` tells the deciding companion about access the owner gave or took back in the chat, so its
+// own settings keep it.
 export function channelPolicy(
   deps: Pick<ActorDeps, 'channels' | 'policies'>,
   current: () => Channel,
@@ -94,7 +96,7 @@ export function channelPolicy(
     giveAccess: (uid, on) => {
       const a = deciding(current());
       if (!a) return false;
-      const had = deps.policies.of(id(), a.companion) ?? { access: [], dryRun: false, features: {} };
+      const had = deps.policies.of(id(), a.companion) ?? { access: [], dryRun: false };
       if (had.access.includes(uid) === on) return false;
       const access = on ? [...had.access, uid] : had.access.filter((u) => u !== uid);
       deps.policies.set(id(), a.companion, { ...had, access }, Date.now());
@@ -102,7 +104,10 @@ export function channelPolicy(
       return true;
     },
     dryRun: () => decider()?.dryRun ?? false,
-    feature: (key) => decider()?.features[key],
+    feature: (key) => {
+      const a = deciding(current());
+      return a ? valueOf(a.companion, key, deps.channels.featuresOf(id(), a.companion)) : undefined;
+    },
     replaceChannel: () => [],
     guestHold: () => GUEST_HOLD,
     triggers: () => current().attach.flatMap(triggersOf),

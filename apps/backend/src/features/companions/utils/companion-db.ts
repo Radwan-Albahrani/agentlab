@@ -1,14 +1,6 @@
 // What the hub reads of a companion's companion.db (reader.repository.ts does the reading): the shapes of what it
 // shows, the limits, and how a row becomes one.
-import {
-  POLL_FIELDS,
-  PULL_FIELDS,
-  fromColumns,
-  type channels,
-  type ChannelData,
-  type DecisionRow,
-  type TaskStatus,
-} from '@agentlab/platform/companion';
+import { POLL_FIELDS, PULL_FIELDS, fromColumns, type DecisionRow, type TaskStatus } from '@agentlab/platform/companion';
 import type { Phase } from '@agentlab/core/companion-model';
 import { TaskKindFilter, TaskOutcome as TaskOutcomes } from '@agentlab/core/hub-companions';
 import { and, inArray, or, sql, type SQL } from 'drizzle-orm';
@@ -73,7 +65,6 @@ export interface Board {
   events: EventRow[];
   polls: Json[];
   pulls: Json[];
-  channels: Map<string, ChannelData>; // {app: its connection}
   decisions: DecisionRow[]; // on the owner now (one being acted on still counts), oldest first
   taskCount: number; // all its tasks, counted (`tasks` is the newest window)
 }
@@ -83,7 +74,6 @@ export const EMPTY: Board = {
   events: [],
   polls: [],
   pulls: [],
-  channels: new Map(),
   decisions: [],
   taskCount: 0,
 };
@@ -256,18 +246,4 @@ export function decisionRow(r: typeof decisions.$inferSelect): DecisionRow {
     result: r.result,
     change: r.change,
   };
-}
-
-export function channelData(r: typeof channels.$inferSelect): [string, ChannelData] {
-  return [
-    r.app,
-    {
-      app: r.app,
-      state: r.state,
-      detail: r.detail,
-      since: r.since,
-      link: r.link,
-      features: r.features ?? [],
-    },
-  ];
 }

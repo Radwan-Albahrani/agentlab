@@ -125,7 +125,11 @@ export class ChannelsService extends Context.Service<
       for (const s of settings.list(companion)) {
         const key = jobKey(s.channel, 'setting', String(s.home), String(s.paused), String(Date.now()));
         await runtime.sink
-          .deliver(companion, { kind: 'setting', channel: s.channel, home: s.home, paused: s.paused }, key)
+          .deliver(
+            companion,
+            { kind: 'setting', channel: s.channel, home: s.home, paused: s.paused, features: s.features },
+            key,
+          )
           .catch((error: unknown) => {
             runtime.log.warn(`telling ${companion} its settings failed:`, String(error));
           });

@@ -123,8 +123,8 @@ function build({ env, settings: kept }: CompanionConfigOptions) {
     channelSettings = list;
   };
 
-  const useSetting = (channel: string, home: boolean, paused: boolean): void => {
-    channelSettings = channelSettings.map((s) => (s.channel === channel ? { ...s, home, paused } : s));
+  const useSetting = (channel: string, home: boolean, paused: boolean, features: Record<string, unknown>): void => {
+    channelSettings = channelSettings.map((s) => (s.channel === channel ? { ...s, home, paused, features } : s));
   };
 
   // The key of the channel the owner made home ('' when none is set: chat.home() then takes its first channel).
@@ -142,11 +142,13 @@ function build({ env, settings: kept }: CompanionConfigOptions) {
 
   const rules = (): Record<string, unknown>[] => COMP.config().rules;
 
-  // A feature's value on one app's channel: the owner's, checked with its Field, else its default.
-  const feature = (app: string, key: string): unknown => {
+  // A feature's value on one channel (by its key): the owner's, as the channels service keeps it on the attachment,
+  // checked with its Field, else its default.
+  const feature = (channelKey: string, key: string): unknown => {
     const field = Object.values(FEATURES).find((f) => f.key === key);
     if (!field) throw new Error(`no feature ${key}`);
-    const stored = COMP.config().features[app] ?? {};
+    const channel = CHANNELS.find((c) => keyFor(c) === channelKey)?.channel;
+    const stored = channelSettings.find((s) => s.channel === channel)?.features ?? {};
     return normalise(field, key in stored ? stored[key] : field.default)[0];
   };
 

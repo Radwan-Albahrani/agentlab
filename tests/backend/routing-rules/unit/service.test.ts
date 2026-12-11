@@ -1,6 +1,7 @@
 // What a companion's owner chose for its notices, rules and instructions, kept in its config.db: checked as the
 // companion checks them, written by the hub alone, and a folder with none reads as the defaults without making one.
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
+import { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -105,8 +106,25 @@ describe('the instructions and features', () => {
     );
   });
 
-  test('a feature is kept for its app', () => {
-    rules.setFeature(dir, 'slack', 'errands', true, 'local');
-    expect(rules.features(dir)).toEqual({ slack: { errands: true } });
+  test("an older config.db's feature values are read as they were stored, then dropped after a copy", () => {
+    expect(rules.legacyFeatures(dir)).toBeNull(); // no config.db: nothing to hand over
+    const old = new Database(join(dir, 'config.db'), { create: true });
+    old.run('create table channel_features (app text, feature text, value json, by text, updated real)');
+    old.run(
+      `insert into channel_features values ('slack', 'errands', 'false', 'a@b.c', 1), ('slack', 'team_groups', '"Team"', '', 1),
+        ('telegram', 'topics', null, '', 1)`,
+    );
+    old.close();
+    expect(rules.legacyFeatures(dir)).toEqual([
+      { app: 'slack', feature: 'errands', value: false, by: 'a@b.c' },
+      { app: 'slack', feature: 'team_groups', value: 'Team', by: '' },
+      { app: 'telegram', feature: 'topics', value: null, by: '' },
+    ]);
+    rules.dropLegacyFeatures(dir);
+    expect(rules.legacyFeatures(dir)).toBeNull();
+    const kept = new Database(join(dir, '.pre-channels-features', 'config.db'), { readonly: true });
+    expect(kept.query('select count(*) as n from channel_features').get()).toEqual({ n: 3 });
+    kept.close();
+    rules.dropLegacyFeatures(dir); // dropped already: nothing happens
   });
 });

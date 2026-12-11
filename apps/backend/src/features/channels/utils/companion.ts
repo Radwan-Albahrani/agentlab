@@ -36,7 +36,7 @@ export interface Companion {
   home(): string;
   paused(): string[];
   useSettings(list: readonly ChannelSetting[]): void;
-  useSetting(channel: string, home: boolean, paused: boolean): void;
+  useSetting(channel: string, home: boolean, paused: boolean, features: Record<string, unknown>): void;
   feature(key: string, feature: string): unknown;
   dryRun(): boolean;
   accessList(): string[];

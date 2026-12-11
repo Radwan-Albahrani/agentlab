@@ -2,6 +2,7 @@
 // the watcher's files and the agents' Docket): each served from its contract with Fastify, reached through one fetch
 // the hub is given. URLs: http://agents/<id>/..., http://host/..., http://docket/..., http://bark/... (anything else
 // is unreachable).
+import { person } from '@agentlab/platform/cluster';
 import { refuse, serve, useContracts } from '@agentlab/platform/rpc/fastify';
 import {
   accounts,
@@ -287,7 +288,23 @@ export class Upstream {
   restarted: string[] = [];
   hostAsked: { path: string; body: unknown }[] = [];
   // each person's channels service (http://channels-<person>:8794): its channels, and each call with the key it came with
-  channelStatuses: Record<string, ChannelStatus[]> = {};
+  channelStatuses: Record<string, ChannelStatus[]> = {
+    [person('admin@example.com')]: [
+      {
+        id: `${COMPANION}-slack`,
+        app: 'slack',
+        state: 'live',
+        reason: null,
+        retries: 0,
+        attached: [COMPANION],
+        detail: '',
+        link: null,
+        sinceMs: (NOW - 86400) * 1000,
+        workspace: 'https://example.slack.com/',
+        features: [],
+      },
+    ],
+  };
   // what its owner set for each companion's attachments (the service keeps these)
   channelSettings: Record<string, ChannelSetting[]> = {};
   channelsAsked: { person: string; path: string; body: unknown; key: string }[] = [];
@@ -809,7 +826,9 @@ export class Upstream {
       if (why) throw refuse(409, why);
       for (const s of mine) {
         if (input.change.set === 'home') s.home = s.app === input.app;
-        else if (s.app === input.app) s.paused = input.change.paused;
+        else if (s.app !== input.app) continue;
+        else if (input.change.set === 'paused') s.paused = input.change.paused;
+        else s.features[input.change.key] = input.change.value;
       }
       return Promise.resolve({ ok: true as const });
     });

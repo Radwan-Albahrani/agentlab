@@ -86,7 +86,7 @@ export async function companion(h: ViewServices, ctx: Ctx, name: string, what: s
       if (!list.includes(app as never)) throw new Refusal(`${nice} is not on that app.`);
       if (field.type === 'bool' && typeof b['value'] !== 'boolean') throw new Refusal('Say on or off.');
       const value = checked(field, b['value']);
-      h.rules.setFeature(h.companions.folder(name), app, key, value, ctx.viewer.email);
+      await h.settings.change(name, app as ChatApp, { set: 'feature', key, value }, ctx.viewer.email);
       return `${field.label}: ${value === true ? 'on' : value === false ? 'off' : str(value)}.`;
     }
     case 'test': {

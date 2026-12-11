@@ -10,7 +10,13 @@ export const RoutingRulesLayer = Layer.mergeAll(RoutingRulesService.layer, Routi
 export { RoutingRulesController } from './controller.ts';
 export { CONFIG_STEP, migrate, migrationsFile, type MigrateEnv } from './migrations/config-db.ts';
 export { Refused } from './errors.ts';
-export { RoutingRulesRepository, type Json, type LegacySetting, type RoutingRulesStore } from './repository.ts';
+export {
+  RoutingRulesRepository,
+  type Json,
+  type LegacyFeature,
+  type LegacySetting,
+  type RoutingRulesStore,
+} from './repository.ts';
 export { RoutingRulesService, type RoutingRulesApi } from './service.ts';
 export {
   companionRouting,

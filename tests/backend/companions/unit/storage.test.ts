@@ -110,7 +110,6 @@ test('with no chat app attached the hub still gets the beat and the cards, with 
   try {
     expect(chat.attached('C1')).toBe(false);
     await publish.now(); // threw "slack is not connected to this companion" on every beat
-    expect(publish.channels(Date.now() / 1000)).toEqual([]);
     const card = publish.card('C1:6.1', t);
     expect([card.chatLink, card.requester]).toEqual(['', 'octocat']);
     expect(row('C1:6.1')?.title).toBe('Review this');
@@ -311,58 +310,6 @@ test("the heartbeat is refreshed even when a card can't be built", async () => {
   );
   expect(failed).toBe('route');
   expect(statSync(path).mtimeMs).toBeGreaterThan(1000);
-});
-
-// Each app's connection as the companion sees it, and a beat that publishes it (the beat fixture).
-function beat(): {
-  connected: Record<string, boolean>;
-  unpaired: Set<string>;
-  run: (at: number) => Record<string, [string, string, number]>;
-} {
-  const seen = { connected: { slack: true } as Record<string, boolean>, unpaired: new Set<string>() };
-  spyOn(chat, 'connected').mockImplementation((app?: string) => seen.connected[app ?? ''] ?? false);
-  spyOn(chat, 'paired').mockImplementation((app: string) => !seen.unpaired.has(app));
-  spyOn(chat, 'connectionError').mockImplementation((app: string) => (seen.connected[app] ? '' : 'refused'));
-  const run = (at: number): Record<string, [string, string, number]> =>
-    Object.fromEntries(publish.channels(at).map((r) => [r.app, [r.state, r.detail, r.since]]));
-  return { ...seen, run };
-}
-
-test('each app is live once connected and paired', () => {
-  const b = beat();
-  expect(b.run(1000)).toEqual({ slack: ['live', '', 1000] });
-  b.unpaired.add('slack'); // as Telegram before the owner pressed Start
-  expect(b.run(1001)['slack']).toEqual(['pairing', '', 1001]);
-});
-
-test('a lost connection is down since it went, and comes back through connecting', () => {
-  const b = beat();
-  b.run(1000);
-  b.connected['slack'] = false;
-  expect(b.run(1005)['slack']).toEqual(['down', 'refused', 1005]);
-  expect(b.run(1100)['slack']).toEqual(['down', 'refused', 1005]); // since when, not since the last beat
-  b.connected['slack'] = true;
-  b.unpaired.add('slack');
-  expect(b.run(1200)['slack']?.[0]).toBe('connecting'); // down never jumps straight to pairing
-  expect(b.run(1205)['slack']?.[0]).toBe('pairing');
-});
-
-test('an app that never connects is down after a minute', () => {
-  const b = beat();
-  b.connected['slack'] = false;
-  expect(b.run(1000)['slack']?.[0]).toBe('connecting');
-  expect(b.run(1000 + publish.DOWN_AFTER + 1)['slack']?.[0]).toBe('down');
-});
-
-test('a paused app is paused from the start', () => {
-  const b = beat();
-  chat.setPaused(['slack']);
-  try {
-    expect(b.run(1000)).toEqual({ slack: ['paused', '', 1000] });
-    expect(b.run(1010)).toEqual({ slack: ['paused', '', 1000] });
-  } finally {
-    chat.setPaused([]);
-  }
 });
 
 test('receipts.json keeps its bytes, and no settings.json is written', () => {

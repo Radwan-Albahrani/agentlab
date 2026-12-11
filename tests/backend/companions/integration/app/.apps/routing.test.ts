@@ -49,6 +49,7 @@ beforeEach(freshApps);
 afterEach(() => {
   mock.restore();
   chat.setPaused([]);
+  config.useSettings([]);
   bot.conversations.history = history;
 });
 
@@ -406,8 +407,17 @@ test("each channel offers the features its app can do, and the owner's choice ga
   });
   await onSlack('C_TECH', '400.1', 'U_ALEX', '<@U_OWNER> can you look at this?');
   expect(noticed).toHaveLength(1); // errands on: the default
-  const real = config.COMP.config();
-  spyOn(config.COMP, 'config').mockReturnValue({ ...real, features: { slack: { errands: false } } });
+  // the owner turned it off, as the channels service tells the Slack attachment
+  config.useSettings([
+    {
+      channel: 'leafy-slack',
+      companion: 'leafy',
+      app: 'slack',
+      home: true,
+      paused: false,
+      features: { errands: false },
+    },
+  ]);
   await onSlack('C_TECH', '400.2', 'U_ALEX', '<@U_OWNER> and this?');
   expect(noticed).toHaveLength(1);
   expect(config.feature('telegram', 'topics')).toBe(true);

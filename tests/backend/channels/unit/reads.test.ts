@@ -40,6 +40,9 @@ const status = (id: string, app: ChannelStatus['app']): ChannelStatus => ({
   attached: [],
   detail: `${id} detail`,
   link: null,
+  sinceMs: 0,
+  workspace: '',
+  features: [],
 });
 
 const directory = (who: string): Directory => ({

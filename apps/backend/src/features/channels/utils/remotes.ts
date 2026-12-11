@@ -1,11 +1,10 @@
 // The companion's channels on the person's channels service: a RemoteTransport per attached channel,
 // keyed as the companion's keyFor says, the one inbound worker that hands each channel its events in order, and the companion's
-// policy (who may give it work, dry run, its features per channel) told to each channel whenever it changes.
+// policy (who may give it work, dry run) told to each channel whenever it changes.
 import { channels as api, companionQueueUser, inboundQueue, type Inbound, type Policy } from '@agentlab/core/channels';
 import { invoke } from '@agentlab/core';
 import { connection, handle, stopWorkers, workerOf } from '@agentlab/platform/queue';
 import type { ConnectionOptions, Worker } from 'bullmq';
-import { normalise, type Field } from '@agentlab/platform/companion';
 import type { ChatApp } from '@agentlab/core/chat-apps';
 import type { SlackTransport } from '@agentlab/platform/chat/slack/transport';
 import { RemoteTransport, SEPARATOR, type ChannelLink } from '@agentlab/platform/chat/remote';
@@ -25,6 +24,7 @@ let outbox: Outbox | null = null;
 let lookups: SyncLookups | null = null;
 let inbound: Worker | null = null;
 const told = new Map<string, string>(); // the policy last told each channel
+let learnt = false; // the service has given the settings once
 
 // The person's channels queue as the companion's own Valkey user, which reaches only the companion's own queues there.
 function channelsQueue(): ConnectionOptions {
@@ -42,18 +42,21 @@ function serviceLink(channel: string): ChannelLink {
   return new ServiceLink({ channel, service, outbox, lookups, log: config.log });
 }
 
-// What the owner set on this companion's attachments (home, paused), asked of the service; unchanged while it is down.
-export async function learnSettings(): Promise<void> {
+// What the owner set on this companion's attachments (home, paused, features), asked of the service; unchanged while it
+// is down (the next beat asks again until it answers).
+export async function learnSettings(): Promise<boolean> {
   const config = side();
-  if (!config.CHANNELS.length) return;
+  if (!config.CHANNELS.length) return false;
   const service = new Service(config.CHANNELS_URL, config.CHANNELS_KEY);
   try {
     config.useSettings(
       await invoke(api.settings, {}, { base: service.base, headers: service.headers(), timeoutMs: 10_000 }),
     );
+    learnt = true;
   } catch (error) {
     config.log.warn('the channels service did not give its settings:', String(error));
   }
+  return learnt;
 }
 
 // A RemoteTransport per attached channel, plugged into chat (main.ts, before anything speaks through them; tests with
@@ -101,22 +104,19 @@ export async function connected(): Promise<void> {
   await tellPolicies();
 }
 
-// What the companion decides for one channel: the people (of that channel) who may give it work, dry run, and its
-// feature settings there, each normalised with its field.
+// What the companion decides for one channel: the people (of that channel) who may give it work, and dry run.
 export function policyFor(key: string, t: RemoteTransport): Policy {
   const config = side();
   const access = config
     .accessList()
     .filter((id) => chat.keyOf(id) === key)
     .map((id) => t.down(id));
-  const features = Object.fromEntries(
-    Object.values<Field>(config.FEATURES).map((f) => [f.key, normalise(f, config.feature(key, f.key))[0]]),
-  );
-  return { access, dryRun: config.dryRun(), features };
+  return { access, dryRun: config.dryRun() };
 }
 
 // Tell each channel the companion's policy when it changed (start, and every publish beat).
 export async function tellPolicies(): Promise<void> {
+  if (!learnt && (await learnSettings())) chat.setPaused(side().paused());
   for (const { key, t } of remotes.values()) {
     const policy = policyFor(key, t);
     const text = JSON.stringify(policy);
@@ -142,7 +142,7 @@ export async function heard(ev: Inbound): Promise<void> {
     return;
   }
   if (ev.kind === 'setting') {
-    config.useSetting(ev.channel, ev.home, ev.paused);
+    config.useSetting(ev.channel, ev.home, ev.paused, ev.features);
     chat.setPaused(config.paused());
     return;
   }
@@ -160,6 +160,7 @@ export function listen(): void {
 export async function close(): Promise<void> {
   if (inbound) await stopWorkers([inbound]);
   inbound = null;
+  learnt = false;
   await outbox?.close();
   lookups?.close();
 }

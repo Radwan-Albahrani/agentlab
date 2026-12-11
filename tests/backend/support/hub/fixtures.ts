@@ -7,7 +7,6 @@ import { person, type ClusterJson } from '@agentlab/platform/cluster';
 import {
   ITEM_FIELDS,
   LINE_FIELDS,
-  channels,
   events,
   POLL_FIELDS,
   PULL_FIELDS,
@@ -562,9 +561,6 @@ function companionDb(path: string): void {
     .run();
   db.insert(pulls).values(pullRows).run();
   db.insert(decisionsTable).values(decisions()).run();
-  db.insert(channels)
-    .values({ app: 'slack', state: 'live', detail: '', since: NOW - 86400, link: 'https://example.slack.com/' })
-    .run();
   close();
 }
 

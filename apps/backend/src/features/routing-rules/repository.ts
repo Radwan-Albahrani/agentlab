@@ -4,7 +4,6 @@
 // Python hub's file kept before.
 import {
   CONFIG_MIGRATIONS,
-  channelFeatures,
   instructions as instructionsTable,
   noticePrefs,
   routingRules,
@@ -16,6 +15,7 @@ import { migrate } from 'drizzle-orm/bun-sqlite/migrator';
 import { Context, Effect, Layer } from 'effect';
 import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { storedValue } from './utils/stored.ts';
 
 export type Json = Record<string, unknown>;
 
@@ -24,6 +24,15 @@ export interface LegacySetting {
   app: string;
   home: number;
   paused: number;
+  by: string;
+}
+
+// A row of the channel_features table an older hub kept (the channels service keeps these now): the value as stored,
+// null when there was none.
+export interface LegacyFeature {
+  app: string;
+  feature: string;
+  value: unknown;
   by: string;
 }
 
@@ -43,8 +52,6 @@ export interface RoutingRulesStore {
   readonly rules: (dir: string) => RuleRow[];
   // scope -> the owner's instructions
   readonly instructions: (dir: string) => Record<string, string>;
-  // {app: {feature: value}} as the owner set them (unchecked: each is read against its Field)
-  readonly features: (dir: string) => Record<string, Record<string, unknown>>;
   readonly addRule: (dir: string, row: RuleRow, by: string) => void;
   readonly replaceRule: (dir: string, row: RuleRow, by: string) => void;
   // deletes it; positions stay 0..n-1
@@ -53,12 +60,16 @@ export interface RoutingRulesStore {
   readonly order: (dir: string, ids: readonly string[]) => void;
   readonly setNotice: (dir: string, kind: string, dest: string, by: string) => void;
   readonly setInstructions: (dir: string, scope: string, text: string, by: string) => void;
-  readonly setFeature: (dir: string, app: string, feature: string, value: unknown, by: string) => void;
   // the home and paused rows an older hub kept here, which the channels service keeps now on each attachment; null
   // when there is no such table (a config.db made since, or none yet)
   readonly legacySettings: (dir: string) => LegacySetting[] | null;
   // drops the legacy table once the channels service has its rows, a copy of config.db as it was kept first
   readonly dropLegacySettings: (dir: string) => void;
+  // the feature values the owner set, which the channels service keeps now on each attachment; null when there is no
+  // such table (a config.db made since, or none yet)
+  readonly legacyFeatures: (dir: string) => LegacyFeature[] | null;
+  // drops the legacy table once the channels service has its values, a copy of config.db as it was kept first
+  readonly dropLegacyFeatures: (dir: string) => void;
   // an existing config.db brought to the current schema now; false when there is none yet
   readonly upgrade: (dir: string) => boolean;
 }
@@ -182,17 +193,6 @@ export class RoutingRulesRepository extends Context.Service<RoutingRulesReposito
                 )
               : {},
           ),
-        features: (dir) =>
-          reading<Record<string, Record<string, unknown>>>(pathOf(dir), {}, (db, tables) => {
-            const out: Record<string, Record<string, unknown>> = {};
-            if (!tables.has('channel_features')) return out;
-            const rows = db
-              .select({ app: channelFeatures.app, feature: channelFeatures.feature, value: channelFeatures.value })
-              .from(channelFeatures)
-              .all();
-            for (const f of rows) (out[f.app] ??= {})[f.feature] = f.value;
-            return out;
-          }),
         addRule: (dir, row, by) => {
           writing(dir, (db) =>
             db
@@ -247,18 +247,6 @@ export class RoutingRulesRepository extends Context.Service<RoutingRulesReposito
               .run(),
           );
         },
-        setFeature: (dir, app, feature, value, by) => {
-          writing(dir, (db) =>
-            db
-              .insert(channelFeatures)
-              .values({ app, feature, value, updated: now(), by })
-              .onConflictDoUpdate({
-                target: [channelFeatures.app, channelFeatures.feature],
-                set: { value, updated: now(), by },
-              })
-              .run(),
-          );
-        },
         legacySettings: (dir) =>
           reading<LegacySetting[] | null>(pathOf(dir), null, (db, tables) =>
             tables.has('channel_settings')
@@ -273,6 +261,29 @@ export class RoutingRulesRepository extends Context.Service<RoutingRulesReposito
             if (!tablesOf(client).has('channel_settings')) return;
             keepCopy(client, join(dir, '.pre-channels-v2'));
             client.run('drop table channel_settings');
+          } finally {
+            client.close();
+          }
+        },
+        legacyFeatures: (dir) =>
+          reading<LegacyFeature[] | null>(pathOf(dir), null, (db, tables) => {
+            if (!tables.has('channel_features')) return null;
+            // every column the table has, read by name: an older table may lack one
+            return db.all(sql`select * from channel_features order by app, feature`).map((r) => ({
+              app: String(r['app']),
+              feature: String(r['feature']),
+              value: storedValue(r['value']),
+              by: typeof r['by'] === 'string' ? r['by'] : '',
+            }));
+          }),
+        dropLegacyFeatures: (dir) => {
+          if (!existsSync(pathOf(dir))) return;
+          const client = new Database(pathOf(dir));
+          try {
+            client.run('pragma busy_timeout = 3000');
+            if (!tablesOf(client).has('channel_features')) return;
+            keepCopy(client, join(dir, '.pre-channels-features'));
+            client.run('drop table channel_features');
           } finally {
             client.close();
           }

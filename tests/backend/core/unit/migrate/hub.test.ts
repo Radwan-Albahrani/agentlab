@@ -170,7 +170,8 @@ describe('first start over the Python hub', () => {
     ]);
     expect(routing.notices.approval).toBe('home');
     expect(config.instructions(dir, ['slack', 'telegram'])['companion']).toBe('Answer in English.');
-    expect(config.features(dir)).toEqual({ slack: { errands: true } });
+    // the service takes these over too
+    expect(config.legacyFeatures(dir)?.map((r) => [r.app, r.feature, r.value])).toEqual([['slack', 'errands', true]]);
 
     const record = readFileSync(migrationsFile(t.env), 'utf8');
     expect(migrate(t.env)).toEqual([]); // a second start does nothing

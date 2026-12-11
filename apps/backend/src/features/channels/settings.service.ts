@@ -1,5 +1,6 @@
 // What the owner sets for a companion on its attachments: which app is home (where what belongs to no conversation
-// reaches them; one a companion) and which apps are turned off. The rules live here, so the hub asks and never decides.
+// reaches them; one a companion), which apps are turned off and the values of its features. The rules live here, so the
+// hub asks and never decides.
 import { Context, Effect, Layer } from 'effect';
 import { withLogger, set } from 'evlog/effect';
 import type { ChannelSetting } from '@agentlab/core/channels';
@@ -7,6 +8,7 @@ import type { ChatApp } from '@agentlab/core/chat-apps';
 import { ChannelRefused } from './errors.ts';
 import { ChannelsRepository } from './repository.ts';
 import { refusalOf, type SettingChange } from '@agentlab/core/channel-settings';
+import { isFeature } from './utils/features.ts';
 
 export class ChannelsSettingsService extends Context.Service<
   ChannelsSettingsService,
@@ -32,8 +34,11 @@ export class ChannelsSettingsService extends Context.Service<
           yield* set({ setting: { companion, app, change: change.set, by } });
           const why = refusalOf(repo.settings(companion), app, change);
           if (why) return yield* Effect.fail(ChannelRefused.of(why));
+          if (change.set === 'feature' && !isFeature(companion, change.key))
+            return yield* Effect.fail(ChannelRefused.of('There is no such feature.'));
           if (change.set === 'home') repo.makeHome(companion, app, by, Date.now());
-          else repo.setPaused(companion, app, change.paused, by, Date.now());
+          else if (change.set === 'paused') repo.setPaused(companion, app, change.paused, by, Date.now());
+          else repo.setFeature(companion, app, change.key, change.value, by, Date.now());
           return repo.settings(companion);
         }).pipe(withLogger('channels.setting')),
       seed: () =>

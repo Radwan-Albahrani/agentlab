@@ -70,7 +70,6 @@ test('companion.db: each time moves to its _ms column, the rows stay, a copy is 
     { at_ms: 1_796_946_489_446, kind: 'integer' },
     { at_ms: 2500, kind: 'integer' },
   ]);
-  expect(read(path, 'select since_ms, updated_ms from channels')).toEqual([{ since_ms: 10_250, updated_ms: 11_500 }]);
   expect(read(path, 'select key, updated_ms from store order by key')).toEqual([
     { key: 'k', updated_ms: 7125 },
     { key: 'n', updated_ms: null },
@@ -95,7 +94,7 @@ test('companion.db: each time moves to its _ms column, the rows stay, a copy is 
   expect(read(path, 'select at_ms from events order by id')).toEqual([{ at_ms: 1_796_946_489_446 }, { at_ms: 2500 }]);
 });
 
-test("config.db: the hub's four tables move to updated_ms with their rows", () => {
+test("config.db: the hub's three tables move to updated_ms with their rows", () => {
   const dir = folder();
   const path = join(dir, 'config.db');
   const client = new Database(path, { create: true });
@@ -103,11 +102,9 @@ test("config.db: the hub's four tables move to updated_ms with their rows", () =
   client.run("insert into notice_prefs values ('approval', 'telegram', 1796946489.446, 'x')");
   client.run("insert into routing_rules values ('a1', 0, 1, '{}', '{}', '', 2.5, '')");
   client.run("insert into instructions values ('companion', 'Be brief.', 3.25, '')");
-  client.run("insert into channel_features values ('telegram', 'topics', 'false', 4.5, '')");
   migrate(drizzle({ client }), CONFIG_MIGRATIONS);
   client.close();
   expect(read(path, 'select updated_ms from notice_prefs')).toEqual([{ updated_ms: 1_796_946_489_446 }]);
   expect(read(path, 'select updated_ms from routing_rules')).toEqual([{ updated_ms: 2500 }]);
   expect(read(path, 'select updated_ms from instructions')).toEqual([{ updated_ms: 3250 }]);
-  expect(read(path, 'select updated_ms from channel_features')).toEqual([{ updated_ms: 4500 }]);
 });

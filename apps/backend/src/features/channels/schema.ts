@@ -85,6 +85,24 @@ export const attachmentAccess = sqliteTable(
   ],
 );
 
+// The value the owner gave one of a companion's features on an attachment (the feature's key; no row: its default).
+// Setting a feature for an app writes it on each attachment of the companion on a channel of that app.
+export const attachmentFeatures = sqliteTable(
+  'attachment_features',
+  {
+    channelId: text('channel_id').notNull(),
+    companionId: text('companion_id').notNull(),
+    feature: text('feature').notNull(),
+    value: text('value', { mode: 'json' }).notNull(),
+    settingBy: text('setting_by').notNull().default(''),
+    updatedMs: integer('updated_ms').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.channelId, t.companionId, t.feature] }),
+    attachment(t, 'attachment_features_attachment'),
+  ],
+);
+
 // What an attached companion decided about the channel (contracts/channels Policy): pushed whenever its settings
 // change; access the owner gives in the chat (WhatsApp's /allow) lands here at once, and in the companion's own
 // settings through a `grant` event.
@@ -94,7 +112,6 @@ export const policies = sqliteTable(
     channelId: text('channel_id').notNull(),
     companionId: text('companion_id').notNull(),
     dryRun: integer('dry_run', { mode: 'boolean' }).notNull(),
-    features: text('features', { mode: 'json' }).notNull(), // the companion's feature settings, free-form by app
     updatedMs: integer('updated_ms').notNull(),
   },
   (t) => [primaryKey({ columns: [t.channelId, t.companionId] }), attachment(t, 'policies_attachment')],

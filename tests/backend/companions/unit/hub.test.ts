@@ -12,6 +12,7 @@ import {
 } from '@agentlab/core/companion-model';
 import * as policy from '@agentlab/core/policy';
 import { person } from '@agentlab/platform/cluster';
+import type { ChannelStatus } from '@agentlab/core/channels';
 import * as hc from '@agentlab/core/hub-companions';
 import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
@@ -231,7 +232,7 @@ function bothOnAdmin(more: Record<string, string[]> = {}): void {
     ch.attach.map((a) => {
       const home = !homed.has(a.companion);
       homed.add(a.companion);
-      return { channel: ch.id, companion: a.companion, app: ch.app, home, paused: false };
+      return { channel: ch.id, companion: a.companion, app: ch.app, home, paused: false, features: {} };
     }),
   );
 }
@@ -268,6 +269,7 @@ describe('chat apps', () => {
 
   test('one companion on two apps shows each, and its own secrets only', async () => {
     bothOnAdmin({ scout: ['slack', 'telegram'] });
+    await t.hub.settings.refreshStates();
     expect(apps(t.hub.cluster(), 'scout')).toEqual(['slack', 'telegram']);
     const [slack, telegram] = page('scout')['apps'] as Json[];
     expect([slack?.['id'], slack?.['state'], slack?.['link']]).toEqual(['slack', 'live', 'https://example.slack.com/']);
@@ -292,27 +294,35 @@ describe('chat apps', () => {
     expect(await act('scout', 'ask', { text: 'hi', channel: 'C_OLD' })).toContain('your Slack DM');
   });
 
-  test("a channel's state is the bot's row, else what the heartbeat, runner and secrets say", () => {
-    const states = (beat: Json, runner: Json, rows: Json, name = 'scout'): [unknown, unknown][] =>
-      t.hub.companions
-        .appLinks(name, beat as never, runner as never, new Map(Object.entries(rows)) as never)
-        .map((a) => [a.state, a.detail]);
+  test("a channel's state is the channels service's, else what the heartbeat, runner and secrets say", async () => {
+    const admin = person(ADMIN_EMAIL);
+    const states = (beat: Json, runner: Json, name = 'scout'): [unknown, unknown][] =>
+      t.hub.companions.appLinks(name, beat as never, runner as never).map((a) => [a.state, a.detail]);
+    const asks = async (state: ChannelStatus['state'] | null, more: Partial<ChannelStatus> = {}): Promise<void> => {
+      const [live] = t.up.channelStatuses[admin] ?? [];
+      t.up.channelStatuses[admin] = live && state ? [{ ...live, state, detail: '', reason: null, ...more }] : [];
+      await t.hub.settings.refreshStates();
+    };
     const fresh = { at: Date.now() / 1000, connected: true };
     const running = { state: 'running' };
-    const row = { slack: { app: 'slack', state: 'pairing', detail: '', since: 5, link: '', features: [] } };
     const missing = t.hub.secrets.missingRequired.bind(t.hub.secrets);
     t.hub.secrets.missingRequired = () => [];
-    expect(states(fresh, running, row)).toEqual([['pairing', '']]);
-    // a bot older than the channels table: the heartbeat's connections, as before
-    expect(states({ ...fresh, connections: { slack: true } }, running, {})).toEqual([['live', '']]);
-    expect(states({ ...fresh, connections: { slack: false } }, running, {})).toEqual([['down', '']]);
-    expect(states(fresh, running, {})).toEqual([['connecting', '']]); // it hasn't said yet
-    // a stopped companion's last row is stale: down, with the runner's reason
-    expect(states({ at: Date.now() / 1000 - 3600 }, { state: 'failed', error: 'boom' }, row)).toEqual([
-      ['down', 'boom'],
-    ]);
+    await asks('pairing', { detail: 'scan the code' });
+    expect(states(fresh, running)).toEqual([['pairing', 'scan the code']]);
+    await asks('failed', { detail: '', reason: 'token_revoked' });
+    expect(states(fresh, running)).toEqual([['down', 'token_revoked']]);
+    await asks('connecting');
+    expect(states(fresh, running)).toEqual([['connecting', '']]);
+    // the service has not said yet: the heartbeat's connections, as before
+    await asks(null);
+    expect(states({ ...fresh, connections: { slack: true } }, running)).toEqual([['live', '']]);
+    expect(states({ ...fresh, connections: { slack: false } }, running)).toEqual([['down', '']]);
+    expect(states(fresh, running)).toEqual([['connecting', '']]);
+    // a stopped companion's last word is stale: down, with the runner's reason
+    await asks('live');
+    expect(states({ at: Date.now() / 1000 - 3600 }, { state: 'failed', error: 'boom' })).toEqual([['down', 'boom']]);
     t.hub.secrets.missingRequired = missing;
-    expect(states(fresh, running, {}, 'helper')).toEqual([['needs_setup', 'missing telegram-bot-token.txt']]);
+    expect(states(fresh, running, 'helper')).toEqual([['needs_setup', 'missing telegram-bot-token.txt']]);
   });
 
   test('the home is the first app until the owner picks another', async () => {
@@ -460,30 +470,66 @@ describe('chat apps', () => {
     });
   });
 
-  test("a channel's features are the ones its bot names, and the owner turns them on or off", async () => {
-    const errands = { key: 'errands', label: 'Errands', help: '', type: 'bool' as const, default: true };
-    const row = { app: 'slack', state: 'live' as const, detail: '', since: 1, link: '', features: [errands] };
-    const beat = { at: Date.now() / 1000, connected: true };
-    t.hub.secrets.missingRequired = () => [];
-    const slack = () =>
-      t.hub.companions.appLinks('scout', beat, { state: 'running' } as never, new Map([['slack', row]]))[0];
-    expect(slack()?.features).toEqual([{ ...errands, value: true }]); // its default until the owner says
-    const real = t.hub.companions.companion.bind(t.hub.companions);
-    spyOn(t.hub.companions, 'companion').mockImplementation((name: string, detail?: boolean): Companion => ({
-      ...real(name, detail),
-      apps: [slack() as Companion['apps'][number]],
-    }));
-    expect(await act('scout', 'feature', { app: 'slack', key: 'errands', value: false })).toContain('Errands: off');
+  test("a channel's features are the ones its transport offers, and the owner turns them on or off", async () => {
+    const admin = person(ADMIN_EMAIL);
+    bothOnAdmin();
+    const [live] = t.up.channelStatuses[admin] ?? [];
+    if (live) t.up.channelStatuses[admin] = [{ ...live, features: ['errands'] }];
+    await t.hub.settings.refreshStates();
+    const errands = (): unknown => (page('scout')['apps'] as Json[])[0]?.['features'];
+    const [shown] = errands() as Json[];
+    expect([shown?.['key'], shown?.['value']]).toEqual(['errands', true]); // its default until the owner says
+    expect(await act('scout', 'feature', { app: 'slack', key: 'errands', value: false })).toContain(
+      'Errands from your own conversations: off',
+    );
     expect(await refusal(act('scout', 'feature', { app: 'slack', key: 'topics', value: true }))).toContain(
       'no such feature',
     );
     expect(await refusal(act('scout', 'feature', { app: 'slack', key: 'errands', value: 'yes' }))).toContain(
       'on or off',
     );
-    expect(slack()?.features[0]?.value).toBe(false);
-    expect(rowsOf(join(folder('scout'), 'config.db'), 'select app, feature, value from channel_features')).toEqual([
-      ['slack', 'errands', 'false'],
-    ]);
+    const [after] = errands() as Json[];
+    expect(after?.['value']).toBe(false);
+    expect(t.up.channelSettings[admin]?.[0]?.features).toEqual({ errands: false }); // the service keeps it
+    expect(existsSync(join(folder('scout'), 'config.db'))).toBe(false); // the hub keeps none of it
+  });
+
+  test("an older config.db's feature values go to the channels service once, then the table is dropped", async () => {
+    const admin = person(ADMIN_EMAIL);
+    bothOnAdmin();
+    mkdirSync(folder('scout'), { recursive: true });
+    const old = new Database(join(folder('scout'), 'config.db'), { create: true });
+    old.run('create table channel_features (app text, feature text, value text, by text, updated real)');
+    old.run(
+      `insert into channel_features values ('slack', 'errands', 'false', 'local', 1), ('slack', 'topics', null, 'local', 1),
+        ('slack', 'team_groups', '"Team"', 'local', 1)`,
+    );
+    old.close();
+    const config = t.hub.rules;
+    const dir = t.hub.companions.folder('scout');
+    expect(config.legacyFeatures(dir)?.length).toBe(3);
+    // the service already has the owner's newer value of one
+    const [first] = t.up.channelSettings[admin] ?? [];
+    if (first) first.features = { team_groups: 'Mine' };
+    await t.hub.settings.refresh();
+    expect(config.legacyFeatures(dir)).toBeNull();
+    expect(existsSync(join(folder('scout'), '.pre-channels-features', 'config.db'))).toBe(true);
+    expect(t.up.channelSettings[admin]?.[0]?.features).toEqual({ team_groups: 'Mine', errands: false });
+    expect(t.hub.settings.features('scout', 'slack')).toEqual({ team_groups: 'Mine', errands: false });
+    await t.hub.settings.refresh(); // nothing left to hand over
+    expect(t.up.channelsAsked.filter((c) => c.path.endsWith('/setting'))).toHaveLength(1);
+  });
+
+  test("an older config.db's feature value the channels service refuses is let go with the table", async () => {
+    bothOnAdmin();
+    mkdirSync(folder('scout'), { recursive: true });
+    const old = new Database(join(folder('scout'), 'config.db'), { create: true });
+    old.run('create table channel_features (app text, feature text, value text, by text, updated real)');
+    old.run("insert into channel_features values ('slack', 'errands', 'false', 'local', 1)");
+    old.close();
+    t.up.channelSettings = {}; // nothing attached there: the service refuses the setting
+    await t.hub.settings.refresh();
+    expect(t.hub.rules.legacyFeatures(t.hub.companions.folder('scout'))).toBeNull();
   });
 
   test('a new config is seeded with the first app', () => {

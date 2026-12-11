@@ -449,8 +449,9 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   channel that agentctl runs beside the service on a network only the two share; the bridge is a linked device of the
   owner's own number, so a companion writes only in their self chat or a chat they called it in:
   `apps/backend/docs/companion.md`, "WhatsApp"). Which of its apps is home and which the owner turned off are the service's
-  too (on each attachment, `GET /api/channels/settings` and `POST /api/channels/setting`): the hub reads and asks, the
-  companion asks at start and is told of each change. The hub's wording and Slack-only settings (errands, team mode, dry run:
+  too, with the values of its features and where each channel stands (on each attachment, `GET /api/channels/settings`
+  and `POST /api/channels/setting`; `GET /api/channels`): the hub reads and asks, the companion asks at start and is
+  told of each change, and neither keeps a copy. The hub's wording and Slack-only settings (errands, team mode, dry run:
   they need the owner's Slack user token) follow its channels' apps; the bot's `heartbeat.json` says `apps` too. One
   agent can have two companions side by side: each has its own container, secrets folder, queue and state. If the
   checkout's `bun.lock` differs from the image's, its dependencies

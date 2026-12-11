@@ -1,6 +1,6 @@
-// What the owner sets for a companion (which app is home, which are turned off): kept on each attachment, refused by
-// the service's own rules, told to the companion at once, and read and changed over the HTTP API. And the channels
-// the cluster lists diffed into channels.db: what it drops goes with all its rows.
+// What the owner sets for a companion (which app is home, which are turned off, its features): kept on each attachment,
+// refused by the service's own rules, told to the companion at once, and read and changed over the HTTP API. And the
+// channels the cluster lists diffed into channels.db: what it drops goes with all its rows.
 import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -8,8 +8,10 @@ import { join } from 'node:path';
 import { sql } from 'drizzle-orm';
 import { Effect } from 'effect';
 import Fastify, { type FastifyInstance } from 'fastify';
+import type { SettingChange } from '@agentlab/core/channel-settings';
 import type { Attachment, Channel, ChannelSetting, Inbound } from '@agentlab/core/channels';
 import { logger } from '@agentlab/platform/log';
+import { channelPolicy } from '#backend/src/features/channels/utils/context.ts';
 import { NO_HOOKS } from '#backend/src/features/channels/utils/hooks.ts';
 import { depsOf, featuresOf, openMemory, type Features, type Memory } from '#tests/backend/support/channels/db.ts';
 
@@ -115,8 +117,8 @@ describe('home and paused, on each attachment', () => {
     expect(homes(s, 'leafy')).toEqual(['shared-whatsapp']);
     await Effect.runPromise(s.features.service.setting('leafy', 'slack', { set: 'paused', paused: true }, 'owner'));
     expect(settings(s, 'leafy')).toEqual([
-      { channel: 'leafy-slack', companion: 'leafy', app: 'slack', home: false, paused: true },
-      { channel: 'shared-whatsapp', companion: 'leafy', app: 'whatsapp', home: true, paused: false },
+      { channel: 'leafy-slack', companion: 'leafy', app: 'slack', home: false, paused: true, features: {} },
+      { channel: 'shared-whatsapp', companion: 'leafy', app: 'whatsapp', home: true, paused: false, features: {} },
     ]);
     const told = s.events.flatMap(([companion, e]) =>
       e.kind === 'setting' ? [[companion, e.channel, e.home, e.paused]] : [],
@@ -131,7 +133,7 @@ describe('home and paused, on each attachment', () => {
   test('it refuses an app the companion is not on, the home, a paused home and the last app', async () => {
     const s = setup();
     await apply(s, [SHARED, SLACK]);
-    const change = (app: 'slack' | 'telegram' | 'whatsapp', c: { set: 'home' } | { set: 'paused'; paused: boolean }) =>
+    const change = (app: 'slack' | 'telegram' | 'whatsapp', c: SettingChange) =>
       Effect.runPromise(s.features.service.setting('leafy', app, c, 'owner').pipe(Effect.flip)).then((e) => e.message);
     expect(await change('telegram', { set: 'home' })).toBe('It is not on that app.');
     expect(await change('slack', { set: 'paused', paused: true })).toBe(
@@ -159,6 +161,67 @@ describe('home and paused, on each attachment', () => {
     await apply(s, [{ ...SHARED, attach: [attach('sage')] }, SLACK]);
     expect(settings(s, 'leafy').map((x) => x.channel)).toEqual(['leafy-slack']);
     expect(homes(s, 'leafy')).toEqual(['leafy-slack']); // seeded again: it has one app left
+  });
+});
+
+describe("a companion's features, on each attachment", () => {
+  const feature = (s: Setup, companion: string, app: 'slack' | 'whatsapp', key: string, value: unknown) =>
+    s.features.service.setting(companion, app, { set: 'feature', key, value }, 'owner');
+
+  test('a value is kept on each attachment of the companion on the app, and the companion is told', async () => {
+    const s = setup();
+    await apply(s, [SHARED, SLACK]);
+    await Effect.runPromise(feature(s, 'leafy', 'whatsapp', 'trigger', '/words'));
+    await Effect.runPromise(feature(s, 'leafy', 'whatsapp', 'native', true));
+    await Effect.runPromise(feature(s, 'leafy', 'whatsapp', 'native', false)); // the last value stays
+    expect(settings(s, 'leafy').map((x) => [x.channel, x.features])).toEqual([
+      ['leafy-slack', {}],
+      ['shared-whatsapp', { native: false, trigger: '/words' }],
+    ]);
+    expect(settings(s, 'sage')[0]?.features).toEqual({}); // another companion's are its own
+    const told = s.events.flatMap(([companion, e]) =>
+      e.kind === 'setting' && e.channel === 'shared-whatsapp' ? [[companion, e.features]] : [],
+    );
+    expect(told.at(-1)).toEqual(['leafy', { native: false, trigger: '/words' }]);
+  });
+
+  test('it refuses a feature there is none of, and an app the companion is not on', async () => {
+    const s = setup();
+    await apply(s, [SHARED, SLACK]);
+    const why = (app: 'slack' | 'telegram' | 'whatsapp', key: string) =>
+      Effect.runPromise(
+        s.features.service.setting('leafy', app, { set: 'feature', key, value: true }, 'owner').pipe(Effect.flip),
+      ).then((e) => e.message);
+    expect(await why('whatsapp', 'no_such')).toBe('There is no such feature.');
+    expect(await why('telegram', 'native')).toBe('It is not on that app.');
+    expect(settings(s).every((x) => Object.keys(x.features).length === 0)).toBe(true);
+  });
+
+  test('what is set survives a later apply and is the transport policy, else the default', async () => {
+    const s = setup();
+    await apply(s, [SHARED, SLACK]);
+    const deps = depsOf(s.memory.db, {
+      log: logger('t', () => {}),
+      sink: { deliver: () => Promise.resolve() },
+      hooks: NO_HOOKS,
+      paths: { secrets: '', spool: '' },
+    });
+    const secrets = { optional: () => '', required: () => '' } as never;
+    const policy = channelPolicy(deps, () => SLACK, secrets);
+    expect(policy.feature('topics')).toBe(true); // the default
+    expect(policy.feature('no_such')).toBeUndefined();
+    await Effect.runPromise(feature(s, 'leafy', 'slack', 'topics', false));
+    await apply(s, [SHARED, { ...SLACK, label: 'Renamed' }]);
+    expect(policy.feature('topics')).toBe(false);
+    expect(settings(s, 'leafy').find((x) => x.app === 'slack')?.features).toEqual({ topics: false });
+  });
+
+  test('a service that never had a value has no row, and carrying one over twice leaves one', async () => {
+    const s = setup();
+    await apply(s, [SHARED, SLACK]);
+    expect(s.memory.db.all(sql`select count(*) as n from attachment_features`)).toEqual([{ n: 0 }]);
+    for (let i = 0; i < 2; i += 1) await Effect.runPromise(feature(s, 'sage', 'whatsapp', 'trigger', '/s'));
+    expect(s.memory.db.all(sql`select count(*) as n from attachment_features`)).toEqual([{ n: 1 }]);
   });
 });
 
@@ -226,15 +289,17 @@ describe('channels.db follows the cluster', () => {
     });
     deps.conversations.own('shared-whatsapp', 'C1', '1.1', 'sage');
     deps.conversations.heard('shared-whatsapp', 'C1');
-    deps.policies.set('shared-whatsapp', 'sage', { access: ['U1'], dryRun: false, features: {} }, 1);
+    deps.policies.set('shared-whatsapp', 'sage', { access: ['U1'], dryRun: false }, 1);
+    deps.channels.setFeature('sage', 'whatsapp', 'trigger', '/words', 'owner', 1);
     deps.store.put('shared-whatsapp', { key: 'value' });
     await apply(s, [SLACK]);
     const left = s.memory.db.all<Record<string, number>>(
       sql`select (select count(*) from threads) as threads, (select count(*) from contacts) as contacts,
         (select count(*) from policies) as policies, (select count(*) from policy_access) as access,
-        (select count(*) from store) as store, (select count(*) from attachments) as attachments`,
+        (select count(*) from store) as store, (select count(*) from attachments) as attachments,
+        (select count(*) from attachment_features) as features`,
     );
-    expect(left).toEqual([{ threads: 0, contacts: 0, policies: 0, access: 0, store: 0, attachments: 1 }]);
+    expect(left).toEqual([{ threads: 0, contacts: 0, policies: 0, access: 0, store: 0, attachments: 1, features: 0 }]);
     expect(deps.conversations.ownerOf('shared-whatsapp', 'C1', '1.1')).toBeNull();
   });
 
@@ -249,11 +314,15 @@ describe('channels.db follows the cluster', () => {
     });
     deps.conversations.own('shared-whatsapp', 'C1', '1.1', 'leafy');
     deps.conversations.own('shared-whatsapp', 'C1', '2.2', 'sage');
-    deps.policies.set('shared-whatsapp', 'leafy', { access: [], dryRun: true, features: {} }, 1);
+    deps.policies.set('shared-whatsapp', 'leafy', { access: [], dryRun: true }, 1);
+    deps.channels.setFeature('leafy', 'whatsapp', 'trigger', '/words', 'owner', 1);
+    deps.channels.setFeature('sage', 'whatsapp', 'trigger', '/more', 'owner', 1);
     await apply(s, [{ ...SHARED, attach: [attach('sage')] }]);
     expect(deps.conversations.ownerOf('shared-whatsapp', 'C1', '1.1')).toBeNull();
     expect(deps.conversations.ownerOf('shared-whatsapp', 'C1', '2.2')).toBe('sage');
     expect(deps.policies.of('shared-whatsapp', 'leafy')).toBeNull();
+    expect(deps.channels.featuresOf('shared-whatsapp', 'leafy')).toEqual({});
+    expect(deps.channels.featuresOf('shared-whatsapp', 'sage')).toEqual({ trigger: '/more' });
   });
 
   test('a thread or policy for a companion that is not attached is refused by the database', () => {

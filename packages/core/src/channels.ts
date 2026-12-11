@@ -100,13 +100,15 @@ export const WhatsappLink = z.strictObject({
 export type WhatsappLink = z.infer<typeof WhatsappLink>;
 
 // What the owner set for a companion on one channel's attachment: whether that app is where what belongs to no
-// conversation reaches them (home, one app a companion), and whether the companion is turned off there.
+// conversation reaches them (home, one app a companion), whether the companion is turned off there, and the values they
+// gave its features there (by feature key, as given: each is read against its field, else its default applies).
 export const ChannelSetting = z.strictObject({
   channel: ChannelId,
   companion: CompanionName,
   app: z.enum(CHAT_APPS),
   home: z.boolean(),
   paused: z.boolean(),
+  features: z.record(z.string(), z.unknown()).default({}),
 });
 export type ChannelSetting = z.infer<typeof ChannelSetting>;
 
@@ -120,6 +122,9 @@ export const ChannelStatus = z.strictObject({
   attached: z.array(CompanionName),
   detail: z.string(), // the transport's own words on its connection: what pairing waits for, why it is offline
   link: WhatsappLink.nullable(), // a WhatsApp channel's QR or pairing code while the person links it
+  sinceMs: z.number().int().min(0).default(0), // when it entered this state (since the service started, at the earliest)
+  workspace: z.string().default(''), // the app's own address of the account (the Slack workspace, https://t.me/<bot>)
+  features: z.array(z.string()).default([]), // the keys of the features its app offers now (the transport's capabilities)
 });
 export type ChannelStatus = z.infer<typeof ChannelStatus>;
 
@@ -247,7 +252,13 @@ export const Inbound = z.discriminatedUnion('kind', [
   // the owner gave `user` access (or took it back) in the chat itself (WhatsApp's /allow): the companion keeps it
   z.strictObject({ kind: z.literal('grant'), channel: ChannelId, user: z.string(), on: z.boolean() }),
   // the owner made this channel's app home for the companion, or turned it off or on (see ChannelSetting)
-  z.strictObject({ kind: z.literal('setting'), channel: ChannelId, home: z.boolean(), paused: z.boolean() }),
+  z.strictObject({
+    kind: z.literal('setting'),
+    channel: ChannelId,
+    home: z.boolean(),
+    paused: z.boolean(),
+    features: z.record(z.string(), z.unknown()).default({}),
+  }),
 ]);
 export type Inbound = z.infer<typeof Inbound>;
 
@@ -421,11 +432,11 @@ export const Query = z.discriminatedUnion('op', [
 export type Query = z.infer<typeof Query>;
 
 // What a companion decides about who may use a channel through it, pushed whenever it changes (its settings): the
-// transport reads the default (else sole) attached companion's dry run and features, and everyone's access lists.
+// transport reads the default (else sole) attached companion's dry run, and everyone's access lists. The features it
+// reads are the owner's, on the attachment (ChannelSetting).
 export const Policy = z.strictObject({
   access: z.array(z.string().min(1)).max(2000),
   dryRun: z.boolean(),
-  features: z.record(z.string(), z.unknown()),
 });
 export type Policy = z.infer<typeof Policy>;
 
@@ -499,15 +510,16 @@ export const channels = {
     input: z.strictObject({ channel: ChannelId, policy: Policy }),
     output: Done,
   }),
-  // every attachment's home and paused setting (the control key), or the caller companion's own (its key)
+  // every attachment's home, paused and feature settings (the control key), or the caller companion's own (its key)
   settings: call({
     method: 'GET',
     path: '/api/channels/settings',
     input: z.object({}),
     output: z.array(ChannelSetting),
   }),
-  // the control key's: make `companion`'s `app` home, or turn it off or on there; refused with why when the rules say
-  // no (a paused app can't be home, the home can't be paused, the last app stays on)
+  // the control key's: make `companion`'s `app` home, turn it off or on there, or set a feature's value on its channels of
+  // that app; refused with why when the rules say no (a paused app can't be home, the home can't be paused, the last app
+  // stays on)
   setting: call({
     method: 'POST',
     path: '/api/channels/setting',
@@ -517,6 +529,7 @@ export const channels = {
       change: z.discriminatedUnion('set', [
         z.strictObject({ set: z.literal('home') }),
         z.strictObject({ set: z.literal('paused'), paused: z.boolean() }),
+        z.strictObject({ set: z.literal('feature'), key: z.string().min(1).max(60), value: z.unknown() }),
       ]),
       by: z.string().max(200),
     }),

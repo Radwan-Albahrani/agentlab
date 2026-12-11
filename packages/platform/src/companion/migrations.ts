@@ -471,16 +471,24 @@ ALTER TABLE tasks DROP COLUMN "quiet_since";
 ALTER TABLE tasks DROP COLUMN "down_since";
 `;
 
+// v6: the channels table (each chat app's connection, which the companion rewrote on every beat) goes: it was a copy of
+// what the channels service keeps, which the hub now reads from it.
+const V6 = `
+DROP TABLE IF EXISTS channels;
+`;
+
 export const COMPANION_MIGRATIONS: MigrationsJournal = [
   { name: '0000_baseline', timestamp: Date.UTC(2026, 11, 3), sql: BASELINE },
   { name: '0001_v2', timestamp: Date.UTC(2026, 11, 8), sql: V2 },
   { name: '0002_columns', timestamp: Date.UTC(2026, 11, 9), sql: V3 },
   { name: '0003_polls_pulls', timestamp: Date.UTC(2026, 11, 10), sql: V4 },
   { name: '0004_time_ms', timestamp: Date.UTC(2026, 11, 11), sql: V5 },
+  { name: '0006_drop_channels', timestamp: Date.UTC(2026, 11, 13), sql: V6 },
 ];
 
-// config.db as the hub makes it (the hub runs these; the companion only reads). Home and paused are the channels
-// service's, on each attachment; an older config.db's channel_settings table is folded into it by the hub, then dropped.
+// config.db as the hub makes it (the hub runs these; the companion only reads). Home, paused and the features' values are
+// the channels service's, on each attachment; an older config.db's channel_settings and channel_features tables are
+// handed to it by the hub, then dropped (so no migration here drops them: it would run before the hand-over).
 export const CONFIG_SQL = `
 CREATE TABLE IF NOT EXISTS notice_prefs (kind TEXT PRIMARY KEY, dest TEXT NOT NULL, updated FLOAT NOT NULL,
   by TEXT NOT NULL DEFAULT '');
@@ -491,9 +499,6 @@ CREATE TABLE IF NOT EXISTS routing_rules (id TEXT PRIMARY KEY, position INTEGER 
 --> statement-breakpoint
 CREATE TABLE IF NOT EXISTS instructions (scope TEXT PRIMARY KEY, text TEXT NOT NULL DEFAULT '', updated FLOAT NOT NULL,
   by TEXT NOT NULL DEFAULT '');
---> statement-breakpoint
-CREATE TABLE IF NOT EXISTS channel_features (app TEXT NOT NULL, feature TEXT NOT NULL, value JSON,
-  updated FLOAT NOT NULL, by TEXT NOT NULL DEFAULT '', PRIMARY KEY (app, feature));
 `;
 
 // config.db's times as integer ms in columns named for it, as companion.db's (V5).
@@ -515,12 +520,6 @@ ALTER TABLE instructions ADD COLUMN "updated_ms" INTEGER NOT NULL DEFAULT 0;
 UPDATE instructions SET "updated_ms" = CAST(ROUND("updated" * 1000) AS INTEGER);
 --> statement-breakpoint
 ALTER TABLE instructions DROP COLUMN "updated";
---> statement-breakpoint
-ALTER TABLE channel_features ADD COLUMN "updated_ms" INTEGER NOT NULL DEFAULT 0;
---> statement-breakpoint
-UPDATE channel_features SET "updated_ms" = CAST(ROUND("updated" * 1000) AS INTEGER);
---> statement-breakpoint
-ALTER TABLE channel_features DROP COLUMN "updated";
 `;
 
 export const CONFIG_MIGRATIONS: MigrationsJournal = [

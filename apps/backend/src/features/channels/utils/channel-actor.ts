@@ -43,6 +43,7 @@ import type { SpoolApi } from '@/features/channels/spool.service.ts';
 import type { ChannelsStoreRepository } from '@/features/channels/store.repository.ts';
 import { fatalReason, lookOf, QUIET, threadOf, WRITES_THREAD, type Look } from '@/features/channels/utils/actor.ts';
 import { channelContext } from '@/features/channels/utils/context.ts';
+import { offered } from '@/features/channels/utils/features.ts';
 import { Floor } from '@/features/channels/utils/floor.ts';
 import {
   aboutConversation,
@@ -83,6 +84,8 @@ export class ChannelActor {
   private retry: Timer | null = null;
   private stopping = false;
   private connectingSince = 0; // when the open transport started connecting (ms)
+  private sinceMs = Date.now(); // when its state last changed (a started service: when it started)
+  private workspace = ''; // the app's own address of the account, as the transport last said
   private told = ''; // the directory last sent to the attached companions, as JSON
   private readonly shown = new Map<string, Map<string, { thread: string | null }>>(); // companion -> its lines
   private watches = 0;
@@ -108,6 +111,8 @@ export class ChannelActor {
     let detail = '';
     if (t && state === 'pairing') detail = t.pairingDetail();
     else if (t && (state === 'offline' || state === 'connecting')) detail = t.connectionError();
+    // the address stays as it was while the transport is closed between two tries
+    this.workspace = t?.workspace() || this.workspace;
     return {
       id: this.channel.id,
       app: this.channel.app,
@@ -117,6 +122,9 @@ export class ChannelActor {
       attached: this.channel.attach.map((a) => a.companion),
       detail,
       link: this.deps.channels.link(this.channel.id),
+      sinceMs: this.sinceMs,
+      workspace: this.workspace,
+      features: t ? offered(t) : [],
     };
   }
 
@@ -125,6 +133,7 @@ export class ChannelActor {
     const before = this.life.state;
     const after = this.life.send(event);
     if (after === before) return;
+    this.sinceMs = Date.now();
     this.log.info(`${this.channel.id}: ${before} -> ${after} (${event.type})`);
     if (after === 'offline') this.scheduleRetry();
     void this.tellAll().then(() => (after === 'live' ? this.tellDirectory(true) : undefined));

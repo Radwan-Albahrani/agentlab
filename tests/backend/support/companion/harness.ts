@@ -4,6 +4,7 @@
 import { OWNERS, config } from './env.ts';
 import { mock, spyOn } from 'bun:test';
 import type { ChatRecord } from '@agentlab/core/bridge';
+import type { ChatApp } from '@agentlab/core/chat-apps';
 import { App } from '@slack/bolt';
 import { chat, useSlack } from '#backend/src/features/channels/index.ts';
 import { SlackTransport } from '@agentlab/platform/chat/slack/transport';
@@ -71,6 +72,7 @@ export async function fresh(): Promise<FakeSlack> {
   delete state.review_stacks;
   delete state.pulls;
   featured = {};
+  config.useSettings([]);
   spyOn(t3, 'agentUp').mockResolvedValue(true);
   spyOn(t3, 'pauseClosed').mockResolvedValue('');
   spyOn(t3, 'triage').mockResolvedValue({ ok: false, text: '', error: 'no quick model in tests' });
@@ -83,16 +85,21 @@ export async function fresh(): Promise<FakeSlack> {
   return bot;
 }
 
-// The owner's feature toggles on the hub for one app's channels (config.FEATURES): set on top of what config.db says,
-// and forgotten by the next fresh().
-const realConfig = config.COMP.config.bind(config.COMP);
+// The owner's feature toggles for one app's channel (config.FEATURES), as the channels service tells them on its
+// attachment (the tests' channels are `leafy-<app>`); forgotten by the next fresh().
 let featured: Record<string, Json> = {};
 export function setFeatures(app: string, values: Json): void {
   featured = { ...featured, [app]: { ...featured[app], ...values } };
-  spyOn(config.COMP, 'config').mockImplementation(() => {
-    const real = realConfig();
-    return { ...real, features: { ...real.features, ...featured } };
-  });
+  config.useSettings(
+    Object.entries(featured).map(([on, features]) => ({
+      channel: `leafy-${on}`,
+      companion: 'leafy',
+      app: on as ChatApp,
+      home: false,
+      paused: false,
+      features,
+    })),
+  );
 }
 
 // What the agent tells of a chat nobody is working in.
