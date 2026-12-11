@@ -131,6 +131,7 @@ export async function track(
   const line = await tasks.postLine(dm, head, cases.THINKING);
   const task = newTask(dm, head, tid, title, folder, head, line, whereTo, {
     party: machine.partyOf(null, p.user),
+    sending_rules: prompts.sendingFingerprint(),
     audit: tasks.audit(
       p.tagged ? ownerIn('slack') : p.user,
       p.tagged ? 'by your tag on their message' : 'noticed in team mode',

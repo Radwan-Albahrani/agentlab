@@ -37,7 +37,7 @@ test('the channels table is dropped with every other table kept, a copy of it is
   const path = join(dir, 'companion.db');
   const client = new Database(path, { create: true });
   client.run('pragma foreign_keys = on');
-  migrate(drizzle({ client }), COMPANION_MIGRATIONS.slice(0, -1));
+  migrate(drizzle({ client }), COMPANION_MIGRATIONS.slice(0, -2));
   const meta = client.query('insert into meta (key, value, at_ms) values (?, ?, ?)');
   for (const step of [FOLD_STEP, COLUMNS_STEP, POLLS_PULLS_STEP]) meta.run(step, '{}', 1000);
   client.run("insert into events (at_ms, kind, title, ok) values (1000, 'x', 'one', 1), (2000, 'y', 'two', 1)");
