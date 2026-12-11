@@ -1,53 +1,27 @@
 // Every lifecycle is an explicit machine: named states, listed moves, anything else refused (features/tasks/machine.ts).
 import { fresh, ROUTE } from '#tests/backend/support/companion/harness.ts';
 import { beforeEach, expect, test } from 'bun:test';
+import { applyState, canState, IllegalStateError, known } from '@agentlab/platform/utils/machine';
 import { CALL_STATUS, STATUS_DUE } from '@agentlab/platform/chat/whatsapp/machines';
-import { ASK, DRAFT, IllegalStateError, Machine, POLL, machine, newTask } from '#backend/src/features/tasks/index.ts';
+import { ASK, DRAFT, POLL, machine, newTask } from '#backend/src/features/tasks/index.ts';
 
 beforeEach(fresh);
 
-test('a move the machine does not list is refused', () => {
-  const s = DRAFT.to(DRAFT.first('pending'), 'posted');
-  expect(() => DRAFT.to(s, 'discarded')).toThrow(IllegalStateError); // a posted update is not thrown away
-  expect(() => ASK.of('maybe')).toThrow(IllegalStateError);
-  expect(() => ASK.of(null)).toThrow(IllegalStateError); // a record with no state at all
-  expect(() => POLL.first('paused' as never)).toThrow(IllegalStateError);
-  // @ts-expect-error -- a move to a state the machine never names, which its types refuse too
-  expect(() => new Machine('broken', { a: ['b'] })).toThrow(IllegalStateError);
-});
-
-// The Machine behaviour table, the same in host, cli and companion tests and the hub's: [state, new, what to()
-// returns, or the IllegalStateError it raises; '' for any message]
-const TABLE_MOVES = { idle: ['running'], running: ['done', 'idle'], done: [] } as const;
-const TABLE: [string, string, string | null, string | null][] = [
-  ['idle', 'running', 'running', null],
-  ['running', 'idle', 'idle', null],
-  ['idle', 'done', null, 'job: idle -> done'],
-  ['done', 'running', null, 'job: done -> running'],
-  ['lost', 'idle', null, ''],
-];
-
-test.each(TABLE)('the machine behaviour table: %p -> %p', (state, next, returns, error) => {
-  const m = new Machine<'idle' | 'running' | 'done'>('job', TABLE_MOVES);
-  if (error === null) {
-    expect(m.to(state, next as 'idle')).toBe(returns as 'idle');
-  } else {
-    let raised: unknown = null;
-    try {
-      m.to(state, next as 'idle');
-    } catch (e) {
-      raised = e;
-    }
-    expect(raised).toBeInstanceOf(IllegalStateError);
-    if (error) expect((raised as Error).message).toBe(error);
-  }
+test('an event the state does not take is refused', () => {
+  const s = applyState(DRAFT, 'pending', { type: 'post' });
+  expect(() => applyState(DRAFT, s, { type: 'discard' })).toThrow(IllegalStateError); // a posted update is not thrown away
+  expect(() => applyState(DRAFT, s, { type: 'discard' })).toThrow('draft: "posted" cannot take discard');
+  expect(() => known(ASK, 'maybe')).toThrow(IllegalStateError);
+  expect(() => known(ASK, null)).toThrow(IllegalStateError); // a record with no state at all
+  expect(() => known(POLL, 'paused')).toThrow(IllegalStateError);
+  expect(() => applyState(ASK, 'lost', { type: 'approve' })).toThrow(IllegalStateError);
 });
 
 test('a draft goes round posted, revising, editing and back', () => {
-  let s = DRAFT.first('pending');
-  for (const to of ['posted', 'revising', 'editing', 'posted'] as const) s = DRAFT.to(s, to);
+  let s = 'pending';
+  for (const type of ['post', 'revise', 'edit', 'post'] as const) s = applyState(DRAFT, s, { type });
   expect(s).toBe('posted');
-  expect(DRAFT.can(s, 'editing')).toBe(false);
+  expect(canState(DRAFT, s, { type: 'edit' })).toBe(false);
 });
 
 test('an answered question moves the phase at once', () => {
@@ -75,14 +49,15 @@ test('only a running turn pauses and the pause is the phase', () => {
 });
 
 test("a WhatsApp call's status message ends once, and one due before it shows is sent or called off once", () => {
-  for (const end of ['done', 'in_t3', 'answer', 'moved'] as const) {
-    expect(CALL_STATUS.to('working', end)).toBe(end);
-    for (const again of ['working', 'done', 'in_t3', 'answer', 'moved'] as const) {
-      expect(() => CALL_STATUS.to(end, again)).toThrow(IllegalStateError);
+  const ends = { finish: 'done', to_t3: 'in_t3', answer: 'answer', move: 'moved' } as const;
+  for (const [type, end] of Object.entries(ends) as [keyof typeof ends, string][]) {
+    expect(applyState(CALL_STATUS, 'working', { type })).toBe(end);
+    for (const again of Object.keys(ends) as (keyof typeof ends)[]) {
+      expect(() => applyState(CALL_STATUS, end, { type: again })).toThrow(IllegalStateError);
     }
   }
-  expect(STATUS_DUE.to(STATUS_DUE.to('due', 'sent'), 'off')).toBe('off');
-  expect(STATUS_DUE.to('due', 'off')).toBe('off');
-  expect(() => STATUS_DUE.to('off', 'sent')).toThrow(IllegalStateError);
-  expect(STATUS_DUE.can('off', 'off')).toBe(false);
+  expect(applyState(STATUS_DUE, applyState(STATUS_DUE, 'due', { type: 'send' }), { type: 'call_off' })).toBe('off');
+  expect(applyState(STATUS_DUE, 'due', { type: 'call_off' })).toBe('off');
+  expect(() => applyState(STATUS_DUE, 'off', { type: 'send' })).toThrow(IllegalStateError);
+  expect(canState(STATUS_DUE, 'off', { type: 'call_off' })).toBe(false);
 });

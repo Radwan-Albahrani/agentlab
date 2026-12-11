@@ -32,11 +32,19 @@ import * as fs from '../../files/fs.ts';
 import { edge } from '../../io/edge.ts';
 import { ListenError } from '../../io/errors.ts';
 import { after, every, pause, type Timer } from '../../io/time.ts';
-import { CALL_STATUS, STATUS_DUE, type CallStatusState, type StatusDueState } from './machines.ts';
+import {
+  moveCallStatus,
+  moveStatusDue,
+  STATUS_DUE,
+  type CallStatusEvent,
+  type CallStatusState,
+  type StatusDueState,
+} from './machines.ts';
 import * as background from '../later.ts';
 import { OUTBOX_FILE_MAX, OUTBOX_FILE_MAX_MB } from '../limits.ts';
 import { EMOJI } from '../text.ts';
 import { asRecord as rec, asRecords as arr, asScalarString as str } from '../../utils/json.ts';
+import { canState } from '../../utils/machine.ts';
 import { say } from '../when.ts';
 import { writer } from '../writer.ts';
 import * as fmt from './format.ts';
@@ -171,7 +179,7 @@ interface Due {
   state: StatusDueState;
 }
 
-const END_WORD = { done: DONE, in_t3: IN_T3 } as const;
+const END_WORD = { finish: DONE, to_t3: IN_T3 } as const;
 
 // A call's status message, ended or not (one edited into the answer or moved on is a plain message now).
 function isStatus(e: Entry): boolean {
@@ -1443,7 +1451,7 @@ export class WhatsappTransport implements WebhookTransport {
     let ts = [...this.due].find(([, d]) => d.chat === channel && d.thread === thread)?.[0] ?? '';
     if (!ts) {
       ts = this.mint();
-      this.due.set(ts, { chat: channel, thread, state: STATUS_DUE.first('due') });
+      this.due.set(ts, { chat: channel, thread, state: 'due' });
       while (this.due.size > LOG_CHATS) this.due.delete(this.due.keys().next().value ?? '');
       this.schedule(STATUS_DELAY_MS, (arg) => this.statusDue(arg), ts);
     }
@@ -1460,7 +1468,7 @@ export class WhatsappTransport implements WebhookTransport {
   async statusDue(ts: string): Promise<void> {
     const d = this.due.get(ts);
     if (d?.state !== 'due') return;
-    d.state = STATUS_DUE.to(d.state, 'sent');
+    d.state = moveStatusDue(d.state, { type: 'send' });
     await this.statusMessage(d.chat, d.thread);
   }
 
@@ -1490,7 +1498,7 @@ export class WhatsappTransport implements WebhookTransport {
     const ts = await this.postBody(chat, thread, word);
     const e = ts ? this.entry(chat, ts) : undefined;
     if (e) {
-      Object.assign(e, { call: CALL_STATUS.first('working'), word, shown: now() });
+      Object.assign(e, { call: 'working', word, shown: now() });
       this.dirty.add(chat);
     }
     return ts;
@@ -1503,9 +1511,13 @@ export class WhatsappTransport implements WebhookTransport {
   }
 
   // A working status message's last word, at once; it is never edited again.
-  private async endStatus(chat: string, e: Entry, end: 'done' | 'in_t3'): Promise<void> {
+  private async endStatus(
+    chat: string,
+    e: Entry,
+    end: Extract<CallStatusEvent['type'], 'finish' | 'to_t3'>,
+  ): Promise<void> {
     if (e.call !== 'working') return;
-    if (await this.editStatus(chat, e, END_WORD[end])) e.call = CALL_STATUS.to(e.call, end);
+    if (await this.editStatus(chat, e, END_WORD[end])) e.call = moveCallStatus(e.call, { type: end });
   }
 
   // The status message says `word` (in WhatsApp too while it still allows the edit); false when WhatsApp refused it.
@@ -1523,7 +1535,9 @@ export class WhatsappTransport implements WebhookTransport {
 
   // An answer to a call is on its way, or its turn ended: a status message still due is never sent.
   private statusOff(d: Due | undefined): void {
-    if (d && STATUS_DUE.can(d.state, 'off')) d.state = STATUS_DUE.to(d.state, 'off');
+    if (d && canState(STATUS_DUE, d.state, { type: 'call_off' })) {
+      d.state = moveStatusDue(d.state, { type: 'call_off' });
+    }
   }
 
   private noStatusDue(chat: string, thread: string | null): void {
@@ -1534,7 +1548,7 @@ export class WhatsappTransport implements WebhookTransport {
   private async statusDone(chat: string, thread: string | null): Promise<void> {
     if (!thread || this.selfChats().has(chat)) return;
     const e = this.statusOf(chat, thread);
-    if (e) await this.endStatus(chat, e, 'done');
+    if (e) await this.endStatus(chat, e, 'finish');
   }
 
   // The call's status message edited into the answer, when the answer fits one message and WhatsApp still allows the
@@ -1544,7 +1558,8 @@ export class WhatsappTransport implements WebhookTransport {
     const message = fmt.signature(writer(this.ctx)) + body;
     if (e?.call !== 'working' || message.length > fmt.LIMIT || now() - Number(e.at) >= STATUS_EDITABLE_MS) return null;
     if ((await this.send('/message/{id}/update', chat, { phone: chat, message }, null, e.id)) === null) return null;
-    Object.assign(e, { text: message.slice(0, LOG_TEXT), call: CALL_STATUS.to(e.call, 'answer') });
+    e.call = moveCallStatus(e.call, { type: 'answer' });
+    e.text = message.slice(0, LOG_TEXT);
     this.dirty.add(chat);
     this.changed(chat, thread ?? e.ts);
     return e.ts;
@@ -1576,8 +1591,9 @@ export class WhatsappTransport implements WebhookTransport {
     const sent = await this.postBody(channel, e.thread || null, word);
     const fresh = sent ? this.entry(channel, sent) : undefined;
     if (!fresh) return;
-    Object.assign(fresh, { call: CALL_STATUS.first('working'), word, shown: now() });
-    Object.assign(e, { call: CALL_STATUS.to(e.call, 'moved'), moved: fresh.ts });
+    Object.assign(fresh, { call: 'working', word, shown: now() });
+    e.call = moveCallStatus(e.call, { type: 'move' });
+    e.moved = fresh.ts;
     this.dirty.add(channel);
   }
 
@@ -1597,7 +1613,7 @@ export class WhatsappTransport implements WebhookTransport {
     if (!waiting) this.statusOff(d);
     if (e) {
       const owners = this.callEntry(channel, e.thread)?.user === this.meta.owner;
-      if (!waiting) await this.endStatus(channel, e, inT3 && owners ? 'in_t3' : 'done');
+      if (!waiting) await this.endStatus(channel, e, inT3 && owners ? 'to_t3' : 'finish');
     } else if (!d) await this.update(channel, ts, text, { note });
   }
 

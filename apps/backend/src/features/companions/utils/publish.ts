@@ -12,7 +12,6 @@ import type { Phase } from '@agentlab/core/companion-model';
 import { chat } from '@/features/channels/index.ts';
 import { COMP, config, isOwner, mode } from '@/core/companion-config.ts';
 import {
-  POLL,
   TasksService,
   decisions,
   ledger,
@@ -83,7 +82,7 @@ function linkOf(channel: string, ts: string): string {
 export function card(k: string, t: Task): Shown {
   const phase = t.phase ?? machine.phaseOf(t);
   const poll = state.polls[t.poll ?? ''];
-  const pollOpen = Boolean(poll && POLL.is(poll.state, 'open'));
+  const pollOpen = poll?.state === 'open';
   let status = STATUS[phase];
   if (status === 'done' && pollOpen) status = 'working';
   const closed = closedLine(t.closed);

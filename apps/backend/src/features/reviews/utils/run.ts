@@ -10,7 +10,6 @@ import { GitHubError } from '@/features/github/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import type { ReviewEntry } from './shapes.ts';
 import { batchJob, reviewJob, ReviewData, type BatchData } from '@/features/reviews/jobs.ts';
-import { REVIEW } from '@/features/reviews/review.machine.ts';
 import { barredEntry, batch, keepEnded, run, verdictOf } from './batch.ts';
 import { finished } from './card.ts';
 import { finish, wrapUp } from './finish.ts';
@@ -60,7 +59,7 @@ async function declined(e: ReviewEntry): Promise<string> {
 export async function declineQueued(): Promise<void> {
   if (config.reviewsOn()) return;
   for (const e of run()) {
-    if (!REVIEW.is(e.state, 'queued') || e.task || !barredEntry(e)) continue;
+    if (e.state !== 'queued' || e.task || !barredEntry(e)) continue;
     if (onQueue() && e.job) {
       const job = await reviewsQueue().getJob(e.job);
       if (job && (await job.isActive())) continue;
@@ -108,7 +107,7 @@ export async function runReview(data: z.output<typeof ReviewData>, job: Job, can
     if (v && !publishing.has(x?.task ?? '')) return v;
     // a review paused on a limit or a sign-in keeps its slot: its chat is woken outside this queue, so a freed slot would
     // let another review start beside the resumed ones
-    if (x && REVIEW.is(x.state, 'waiting')) await delayUntil(Date.now() + LOOK_AGAIN_MS, 'an answer');
+    if (x?.state === 'waiting') await delayUntil(Date.now() + LOOK_AGAIN_MS, 'an answer');
     await idle(config.POLL_MS);
   }
 }
@@ -166,7 +165,7 @@ export const reviewHandlers = [handle(reviewJob, runReview), handle(batchJob, ru
 export async function requeueLost(): Promise<void> {
   const entries = [...run()];
   for (const e of entries) {
-    if (!REVIEW.is(e.state, 'queued') || e.task) continue;
+    if (e.state !== 'queued' || e.task) continue;
     if (e.job && (await jobState(e)).state !== 'gone') continue;
     e.job ??= jobIdFor({ ...dataOf(e, null), origin: null }, `lost-${batch()?.card ?? ''}`);
     save();

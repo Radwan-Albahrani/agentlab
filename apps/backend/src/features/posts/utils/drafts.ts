@@ -9,7 +9,16 @@ import { chat } from '@/features/channels/index.ts';
 import { COMP, config, log, owner, publishChannel } from '@/core/companion-config.ts';
 import { notices } from '@/features/outbox/index.ts';
 import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
-import { DRAFT, buttons, prompts, save, state, type Button, type Draft, type Json } from '@/features/tasks/index.ts';
+import {
+  moveDraft,
+  buttons,
+  prompts,
+  save,
+  state,
+  type Button,
+  type Draft,
+  type Json,
+} from '@/features/tasks/index.ts';
 import { firstSentence, quote } from '@agentlab/platform/chat/text';
 import { pyStr as str } from '@agentlab/platform/utils/json';
 
@@ -136,7 +145,7 @@ export function choices(key: string, rev: number, st: Draft, video = false, dm =
   let go: string;
   let stop: string;
   let foot: string;
-  if (DRAFT.is(st.status, 'editing')) {
+  if (st.status === 'editing') {
     const ch = st.posted ? st.posted.channel : publishChannel();
     head = `**Edit of the post in ${chat.channelRef(ch)}** · revision ${rev}`;
     go = 'Update the post';
@@ -189,9 +198,9 @@ async function preview(key: string): Promise<void> {
   let rev = Math.trunc(Number(str(meta['revision'] ?? 1)));
   let st = state.drafts[key];
   if (st && mtime <= (st.mtime ?? 0)) return;
-  if (st && DRAFT.is(st.status, 'revising')) {
-    st.status = DRAFT.to(st.status, 'editing');
-  } else if (st && DRAFT.is(st.status, 'posted', 'discarded')) {
+  if (st?.status === 'revising') {
+    st.status = moveDraft(st.status, { type: 'edit' });
+  } else if (st && (st.status === 'posted' || st.status === 'discarded')) {
     // a new run into a finished draft's folder: a new draft
     delete state.drafts[key];
     st = undefined;
@@ -218,7 +227,7 @@ async function preview(key: string): Promise<void> {
       md: `**:newspaper: Product update draft ready:** ${title}`,
       note: 'The preview below is exactly what will be posted.',
     });
-    st = { revision: 0, dm, thread: head, buttons: null, status: DRAFT.first('pending') };
+    st = { revision: 0, dm, thread: head, buttons: null, status: 'pending' };
     state.drafts[key] = st;
   } else if (st.buttons) {
     // a preview that never finished is tried again quietly, never as a new revision
@@ -279,7 +288,7 @@ function draftHasVideo(key: string): boolean {
 export async function revise(key: string, st: Draft, text: string, ts: string): Promise<boolean> {
   const dm = st.dm ?? '';
   const thread = st.thread ?? null;
-  if (DRAFT.is(st.status, 'discarded')) {
+  if (st.status === 'discarded') {
     await chat.post(dm, thread, 'Discarded', { note: 'This draft was discarded, so there is nothing to change.' });
     return false;
   }
@@ -295,7 +304,7 @@ export async function revise(key: string, st: Draft, text: string, ts: string): 
   if (tid) {
     await chat.react(dm, ts, 'pencil2');
     // a pending or previewed draft just gets its next revision
-    if (DRAFT.is(st.status, 'posted')) st.status = DRAFT.to(st.status, 'revising');
+    if (st.status === 'posted') st.status = moveDraft(st.status, { type: 'revise' });
     save();
     return true;
   }
@@ -329,7 +338,7 @@ export function change(key: string, text: string): Promise<boolean> {
 // The drafts waiting for the owner's Post / Discard (or Update / Keep), by key.
 export function waiting(): Record<string, Draft> {
   return Object.fromEntries(
-    Object.entries(state.drafts).filter(([, st]) => st.buttons && DRAFT.is(st.status, 'pending', 'editing')),
+    Object.entries(state.drafts).filter(([, st]) => st.buttons && (st.status === 'pending' || st.status === 'editing')),
   );
 }
 
@@ -343,7 +352,7 @@ export function finish(key: string, posting: boolean): Promise<void> {
     const thread = st.thread ?? null;
     const btn = String(st.buttons);
     const channel = publishChannel();
-    if (DRAFT.is(st.status, 'editing')) {
+    if (st.status === 'editing') {
       await finishEdit(st, key, btn, posting);
       return;
     }
@@ -364,12 +373,12 @@ export function finish(key: string, posting: boolean): Promise<void> {
         );
         return;
       }
-      st.status = DRAFT.to(st.status, 'posted');
+      st.status = moveDraft(st.status, { type: 'post' });
       await chat.update(dm, btn, 'Posted', {
         note: `:white_check_mark: Posted to ${chat.channelRef(channel)} (revision ${st.revision ?? 0}).`,
       });
     } else {
-      st.status = DRAFT.to(st.status, 'discarded');
+      st.status = moveDraft(st.status, { type: 'discard' });
       await chat.update(dm, btn, 'Discarded', {
         note: `:wastebasket: Discarded (revision ${st.revision ?? 0}). Nothing was posted.`,
       });
@@ -387,7 +396,7 @@ export function finish(key: string, posting: boolean): Promise<void> {
 async function finishEdit(st: Draft, key: string, btn: string, updating: boolean): Promise<void> {
   const dm = st.dm ?? '';
   if (!updating) {
-    st.status = DRAFT.to(st.status, 'posted');
+    st.status = moveDraft(st.status, { type: 'keep' });
     await chat.update(dm, btn, 'Kept', {
       note: `:no_entry_sign: Kept the post as it was (revision ${st.revision ?? 0}).`,
     });
@@ -405,7 +414,7 @@ async function finishEdit(st: Draft, key: string, btn: string, updating: boolean
     });
     return;
   }
-  st.status = DRAFT.to(st.status, 'posted');
+  st.status = moveDraft(st.status, { type: 'post' });
   await chat.update(dm, btn, 'Updated', {
     note: `:pencil2: Updated the post in ${chat.channelRef(channel)} (revision ${st.revision ?? 0}).`,
   });

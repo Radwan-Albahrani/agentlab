@@ -7,7 +7,7 @@ import { chat } from '@/features/channels/index.ts';
 import { GitHubError } from '@/features/github/index.ts';
 import type { Task } from '@/features/tasks/index.ts';
 import type { Origin, ReviewStack } from './shapes.ts';
-import { STACK } from '@/features/reviews/review.machine.ts';
+import { moveStack } from '@/features/reviews/review.machine.ts';
 import { barred, going, queuedEntry, run, stackLabel, stacksNow, verdictOf } from './batch.ts';
 import { show } from './card.ts';
 import { keyOf, log, machine, save, state } from './host.ts';
@@ -189,7 +189,7 @@ export async function askStack(repo: string, number: number, origin: Origin): Pr
     id: sid,
     repo,
     number,
-    state: STACK.first('reviewing'),
+    state: 'reviewing',
     origin,
     current: null,
     seen: [],
@@ -204,7 +204,7 @@ export async function askStack(repo: string, number: number, origin: Origin): Pr
     `:books: ${label}: ${plural(still, 'open pull request')}, reviewed one at a time from the bottom.`,
   );
   await advance(s, members);
-  if (!STACK.is(s.state, 'reviewing')) await endStack(s);
+  if (s.state !== 'reviewing') await endStack(s);
   save();
   log.info(`${sid}: reviewing ${still} of ${members.length} PRs one at a time`);
   return ['', ids];
@@ -214,7 +214,7 @@ export async function askStack(repo: string, number: number, origin: Origin): Pr
 // waited for, not run again; one reviewed since the stack started is skipped. None left: done.
 async function advance(s: ReviewStack, given: pulls.StackPull[] | null = null): Promise<void> {
   if (barred(s.origin?.by, s.origin?.approved_by)) {
-    s.state = STACK.to(s.state, 'stopped'); // the review running now finishes; no next one starts
+    s.state = moveStack(s.state, { type: 'stop' }); // the review running now finishes; no next one starts
     return;
   }
   let members = given;
@@ -252,7 +252,7 @@ async function advance(s: ReviewStack, given: pulls.StackPull[] | null = null): 
     return;
   }
   s.current = null;
-  s.state = STACK.to(s.state, 'done');
+  s.state = moveStack(s.state, { type: 'finish' });
 }
 
 // A review of this PR started at or after `started` (ISO), and has ended.
@@ -270,10 +270,10 @@ export async function stacksTick(): Promise<void> {
       const e = run().findLast((x) => x.id === cur);
       const v = e ? verdictOf(e) : null;
       if (queuedEntry(cur) || (e && (v === null || v === 'asked'))) continue;
-      if (v === 'stopped') s.state = STACK.to(s.state, 'stopped');
+      if (v === 'stopped') s.state = moveStack(s.state, { type: 'stop' });
     }
-    if (STACK.is(s.state, 'reviewing')) await advance(s);
-    if (!STACK.is(s.state, 'reviewing')) await endStack(s);
+    if (s.state === 'reviewing') await advance(s);
+    if (s.state !== 'reviewing') await endStack(s);
     save();
   }
 }
@@ -285,9 +285,10 @@ async function endStack(s: ReviewStack): Promise<void> {
   const stopped = barred(s.origin?.by, s.origin?.approved_by)
     ? `${OFF} The pull requests not reviewed yet were left.`
     : `stopped at ${short(s.current ?? '')}; the PRs above it were left.`;
-  const md = STACK.is(s.state, 'stopped')
-    ? `:black_square_for_stop: ${label}: ${stopped}`
-    : `:checkered_flag: ${label}: every open pull request reviewed.`;
+  const md =
+    s.state === 'stopped'
+      ? `:black_square_for_stop: ${label}: ${stopped}`
+      : `:checkered_flag: ${label}: every open pull request reviewed.`;
   if (s.origin) await chat.noteOnly(s.origin.channel, s.origin.thread_ts, md);
   log.info(`${s.id}: ${s.state}`);
 }

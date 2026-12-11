@@ -12,8 +12,8 @@ import type { LineData, LineKind, LineRow, LineSide, LineState } from '@agentlab
 import { chat } from '@/features/channels/index.ts';
 import { config, isOwner, log } from '@/core/companion-config.ts';
 import {
-  ATTACHMENT,
-  COPY,
+  moveAttachment,
+  moveCopy,
   attachments,
   keyOf,
   later,
@@ -161,10 +161,10 @@ async function syncOnce(task: Task): Promise<void> {
     if (!counted(m, msg, task.channel)) continue;
     const c = m.copies[msg.ts];
     if (msg.deleted) {
-      if (c && !COPY.is(c.state, 'deleted')) await deleted(here, c);
-    } else if (c === undefined || COPY.is(c.state, 'failed')) {
+      if (c && c.state !== 'deleted') await deleted(here, c);
+    } else if (c === undefined || c.state === 'failed') {
       if (!(await copy(task, m, here, there, msg, c ?? null))) break; // the rest wait, so copies keep the thread's order
-    } else if (!COPY.is(c.state, 'deleted') && settled(c, sig(msg, task.channel))) {
+    } else if (c.state !== 'deleted' && settled(c, sig(msg, task.channel))) {
       await edited(task, here, there, msg, c);
     }
   }
@@ -174,7 +174,7 @@ async function syncOnce(task: Task): Promise<void> {
   chat.keep(task.channel, task.thread_ts); // a capped log must not forget what the copy is compared with
   for (const [ts, c] of Object.entries(m.copies)) {
     // only an app that reports deletions can tell "deleted" from "no longer in what was kept"
-    if (chat.knowsDeletions(task.channel) && !present.has(ts) && !COPY.is(c.state, 'deleted')) await deleted(here, c);
+    if (chat.knowsDeletions(task.channel) && !present.has(ts) && c.state !== 'deleted') await deleted(here, c);
   }
   save();
 }
@@ -198,7 +198,7 @@ export async function backfill(): Promise<void> {
 export function progress(task: Task): [number, number] {
   const m = task.mirror;
   if (!m) return [0, 0];
-  const copied = Object.values(m.copies).filter((c) => !COPY.is(c.state, 'failed')).length;
+  const copied = Object.values(m.copies).filter((c) => c.state !== 'failed').length;
   return [copied, Math.max(m.total ?? 0, copied)];
 }
 
@@ -379,7 +379,7 @@ function md(task: Task, there: string, msg: ThreadMessage, mark = ''): string {
 // A line naming the files that didn't come through, and why ('' when all did).
 function missed(files: readonly Attachment[]): string {
   const said = files
-    .filter((a) => !ATTACHMENT.is(a.state, 'sent', 'ready'))
+    .filter((a) => a.state !== 'sent' && a.state !== 'ready')
     .map((a) => `${a.name} ${a.state}${a.note ? ` (${a.note})` : ''}`)
     .join(' · ');
   return said ? `:paperclip: _${said}_` : '';
@@ -422,7 +422,7 @@ async function post(
     );
   }
   const text = md(task, there, msg, mark);
-  const ready = files.filter((a) => ATTACHMENT.is(a.state, 'ready'));
+  const ready = files.filter((a) => a.state === 'ready');
   if (ready.length) {
     try {
       const ts = await chat.upload(
@@ -432,12 +432,12 @@ async function post(
         text,
         true,
       );
-      for (const a of ready) a.state = ATTACHMENT.to(a.state, 'sent');
+      for (const a of ready) a.state = moveAttachment(a.state, { type: 'send' });
       return ts ?? '';
     } catch (error) {
       log.warn('mirror upload failed:', error);
       for (const a of ready) {
-        a.state = ATTACHMENT.to(a.state, 'failed');
+        a.state = moveAttachment(a.state, { type: 'fail' });
         a.note = `${chat.APP()} didn't take it: ${String(error).slice(0, 120)}`;
       }
     }
@@ -474,7 +474,7 @@ async function copy(
     ts: msg.ts,
     who: name,
     copy: ts,
-    state: c ? COPY.to(c.state, outcome) : COPY.first(outcome),
+    state: c ? moveCopy(c.state, { type: outcome === 'copied' ? 'copy' : 'fail' }) : outcome,
     sig: sig(msg, task.channel),
     files,
     note,
@@ -533,14 +533,14 @@ async function edited(
     }
   }
   c.copy = ts || c.copy;
-  c.state = COPY.to(c.state, 'edited');
+  c.state = moveCopy(c.state, { type: 'edit' });
   c.sig = sig(msg, ch);
   c.files = files;
 }
 
 // The message is gone: its copy says so (or, never copied, it is just marked).
 async function deleted(here: [string, string], c: CopyRecord): Promise<void> {
-  if (COPY.is(c.state, 'copied', 'edited')) {
+  if (c.state === 'copied' || c.state === 'edited') {
     try {
       const sm = slackFor(here[0]);
       if (sm) {
@@ -556,5 +556,5 @@ async function deleted(here: [string, string], c: CopyRecord): Promise<void> {
       return;
     }
   }
-  c.state = COPY.to(c.state, 'deleted');
+  c.state = moveCopy(c.state, { type: 'delete' });
 }
