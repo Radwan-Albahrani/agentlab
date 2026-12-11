@@ -2,6 +2,8 @@ import * as stylex from '@stylexjs/stylex';
 import { LargeTitle } from 'liquid-glass-ui-sdk';
 import { colors, font, media, space, type } from 'liquid-glass-ui-sdk/tokens.stylex';
 import {
+  Fragment,
+  isValidElement,
   createContext,
   useContext,
   useEffect,
@@ -66,24 +68,30 @@ const styles = stylex.create({
   head: { display: 'grid', gap: space.sm, minWidth: 0 },
   // whose page it is, above its title, as a contact's picture sits above their name
   mark: { display: 'flex', marginBottom: space.xs },
+  // the row's left edge clips the gap before the first part of each line, which is where a part's dot hangs
+  statusClip: { overflowX: 'clip', marginTop: -6, color: colors.muted, fontFamily: font.sans, fontSize: type.subhead },
   status: {
     display: 'flex',
     alignItems: 'center',
-    gap: space.md,
+    rowGap: space.md,
     flexWrap: 'wrap',
-    marginTop: -6,
-    color: colors.muted,
-    fontFamily: font.sans,
-    fontSize: type.subhead,
+    marginInlineStart: `calc(${space.xl} * -1)`,
   },
-  // a part and its dot wrap together, so a line never ends on a dot
-  // pulled back by half the line's gap, so its dot sits as far from the part before it as from its own text
-  part: {
+  // every part has its line's gap before it; a StatusPart's dot hangs in the middle of it
+  cell: {
     display: 'inline-flex',
     alignItems: 'center',
-    gap: `calc(${space.md} / 2)`,
-    marginInlineStart: `calc(${space.md} / -2)`,
+    marginInlineStart: space.xl,
     minWidth: 0,
+    position: 'relative',
+  },
+  dot: {
+    '::before': {
+      content: '"·"',
+      position: 'absolute',
+      insetInlineStart: `calc(${space.xl} / -2)`,
+      transform: 'translateX(-50%)',
+    },
   },
   // an inline title: the phone's bar shows it small and centred; a desktop, which has no bar title, over the page
   inline: {
@@ -102,13 +110,24 @@ const styles = stylex.create({
   inlineScreen: { gap: { default: space.xxxl, [media.desktop]: space.xxl } },
 });
 
-/** A later part of a screen's status line, after its dot: Live · Slack. */
-export const StatusPart = ({ children }: { children: ReactNode }) => (
-  <span {...stylex.props(styles.part)}>
-    <span aria-hidden>·</span>
-    <span>{children}</span>
-  </span>
-);
+/** A later part of a screen's status line, after a dot: Live · Slack. The screen draws the dot (statusParts), and a
+ * line that wraps never starts or ends on one. */
+export const StatusPart = ({ children }: { children: ReactNode }) => <span>{children}</span>;
+
+// the status line's parts with the fragments opened
+function flatParts(node: ReactNode): ReactNode[] {
+  if (Array.isArray(node)) return node.flatMap(flatParts);
+  if (isValidElement<{ children?: ReactNode }>(node) && node.type === Fragment) return flatParts(node.props.children);
+  return node === null || node === undefined || typeof node === 'boolean' ? [] : [node];
+}
+
+function statusParts(status: ReactNode): ReactNode[] {
+  return flatParts(status).map((part, i) => (
+    <span key={i} {...stylex.props(styles.cell, isValidElement(part) && part.type === StatusPart && styles.dot)}>
+      {part}
+    </span>
+  ));
+}
 
 /**
  * One screen: a large title the bar collapses as you scroll, one quiet status line under it (never a sentence), then
@@ -169,7 +188,11 @@ export function Screen({
         <LargeTitle ref={slot?.largeTitle ?? own} id="screen-title">
           {title}
         </LargeTitle>
-        {status && <div {...stylex.props(styles.status)}>{status}</div>}
+        {status && (
+          <div {...stylex.props(styles.statusClip)}>
+            <div {...stylex.props(styles.status)}>{statusParts(status)}</div>
+          </div>
+        )}
       </header>
       {children}
     </article>
