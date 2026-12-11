@@ -66,6 +66,21 @@ describe('reading the apps', () => {
     expect(page().suggestions).toEqual([]);
   });
 
+  test("each identity carries the address that opens it in its own app: Slack's by the workspace its channel reported", () => {
+    list.workspace(SLACK, 'https://acme.slack.com/');
+    sync(SLACK, [entry('U1', 'Rami Haddad', { phone: '+49 170 1234567' })]);
+    sync(WHATSAPP, [wa('491701234567', 'Ram gym'), entry('998877@lid', 'Hidden')]);
+    sync(TELEGRAM, [entry('77', 'Rami', { handle: 'rami_h' }), entry('78', 'Lena')]);
+    const urls = page().people.flatMap((p) => p.apps.map((a) => [a.app, a.name, a.url]));
+    expect(urls.toSorted((a, b) => `${a[0]}${a[1]}`.localeCompare(`${b[0]}${b[1]}`))).toEqual([
+      ['slack', 'Rami Haddad', 'https://acme.slack.com/team/U1'],
+      ['telegram', 'Lena', ''],
+      ['telegram', 'Rami', 'https://t.me/rami_h'],
+      ['whatsapp', 'Hidden', ''],
+      ['whatsapp', 'Ram gym', 'https://wa.me/491701234567'],
+    ]);
+  });
+
   test('the same number across apps is one person, certain', () => {
     sync(SLACK, [entry('U1', 'Rami Haddad', { phone: '+49 170 1234567' })]);
     sync(WHATSAPP, [wa('491701234567', 'Ram gym')]);

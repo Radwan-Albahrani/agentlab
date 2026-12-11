@@ -8,7 +8,7 @@ export const page = (to: string) => <Link to={to} />;
 
 /** A page elsewhere: a new tab for another site, the same tab for this host's (an agent's terminal or files). */
 export const link = (href: string) =>
-  /^https?:/.test(href) ? <a href={href} target="_blank" rel="noreferrer" /> : <a href={href} />;
+  /^https?:/.test(href) ? <a href={href} target="_blank" rel="noopener noreferrer" /> : <a href={href} />;
 
 /** Something done here. */
 export const press = (onPress: () => void) => <button type="button" onClick={onPress} />;

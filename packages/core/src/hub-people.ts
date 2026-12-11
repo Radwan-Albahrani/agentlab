@@ -15,6 +15,7 @@ export const PersonApp = z.object({
   name: z.string(),
   handle: z.string(), // their @username, '' for none
   phone: z.string(), // as the app gave it, '' for none
+  url: z.string(), // opens them in their app, '' when the app gives no way to
   link: IdentityLink,
   lastMs: z.number(), // when they last talked with the owner or the companion there, 0 for never
   gone: z.boolean(), // no longer in that app's list

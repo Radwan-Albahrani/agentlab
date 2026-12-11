@@ -1,15 +1,13 @@
 import { useState } from 'react';
 import type { PersonApp, PersonRow } from '@agentlab/core/hub-people';
 import { chatApp } from '@/shared/utils/companion';
-import { agoShort } from '@/shared/utils/format';
-import { appNames, commonLink, identityLine, LINK_SENTENCES, LINK_WORDS } from '@/features/channels/utils/people';
-import { AppTile } from '@/shared/components/AppTile';
+import { appNames, commonLink, LINK_SENTENCES, LINK_WORDS } from '@/features/channels/utils/people';
+import { IdentityRow } from '@/features/channels/components/IdentityRow';
 import { Danger, Group, GlyphTile, PageSheet, PersonMark, PickerSheet, Row, RowMenu, Text, press } from '@agentlab/ui';
 import { useAct } from '@/shared/hooks/act';
 
-/** One app's identity of a person: their name there, what tells it from the others (app and handle or number) on a
- * line of its own that stays whole, and when they last talked. Only an app joined another way than the rest says why;
- * the sheet says it once for the others. */
+/** One app's identity of a person, opening them in that app. Only an app joined another way than the rest says why; the
+ * sheet says it once for the others. */
 function Identity({
   person,
   app,
@@ -22,23 +20,16 @@ function Identity({
   const act = useAct();
   const alone = person.apps.length < 2;
   return (
-    <Row
-      icon={<AppTile app={app.app} />}
-      title={
-        <>
-          {app.name}
-          <Text as="div" variant="footnote" tone="muted" clamp>
-            {identityLine(app)}
+    <IdentityRow
+      app={app}
+      note={
+        app.link !== common &&
+        LINK_WORDS[app.link] && (
+          <Text as="div" variant="footnote" tone="muted">
+            {LINK_WORDS[app.link]}
           </Text>
-          {app.link !== common && LINK_WORDS[app.link] && (
-            <Text as="div" variant="footnote" tone="muted">
-              {LINK_WORDS[app.link]}
-            </Text>
-          )}
-        </>
+        )
       }
-      value={app.gone ? 'Gone' : agoShort(app.lastMs)}
-      wrap
       accessory={
         alone ? undefined : (
           <RowMenu
