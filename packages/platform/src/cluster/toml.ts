@@ -83,6 +83,7 @@ export interface HostAgentCfg {
   projects: HostAgentProject[]; // T3 projects it starts with
   context: string; // a file its Claude Code and Codex read at the start of every session ('' for none)
   cpu_weight: number; // its systemd CPUWeight in agentlab.slice (the default, an agent's, is 100)
+  user: string; // the Linux user it runs as, owning its folder ('' for root)
 }
 
 export const HOST_AGENT_RUNTIME_MODES = ['approval-required', 'auto-accept-edits', 'auto'] as const;
@@ -260,6 +261,7 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     projects: [],
     context: '',
     cpu_weight: 50,
+    user: '',
   },
   wsl: {
     watchdog: true,
@@ -457,6 +459,7 @@ function hostAgent(given: unknown, c: Table, mode: AuthMode, taken: number[], pr
     projects: [],
     context: str(s['context']),
     cpu_weight: 50,
+    user: str(s['user']) === 'root' ? '' : str(s['user']),
   };
   const weight = s['cpu_weight'];
   if (Number.isInteger(weight) && (weight as number) >= 1 && (weight as number) <= 10000)
@@ -476,6 +479,8 @@ function hostAgent(given: unknown, c: Table, mode: AuthMode, taken: number[], pr
   else problems.push('[host_agent] thread_mode must be "local" or "worktree"');
   if (typeof s['model'] !== 'string' || /\s/.test(out.model)) problems.push('[host_agent] model must be a model id');
   if (out.context && !out.context.startsWith('/')) problems.push('[host_agent] context must be an absolute path');
+  if (typeof s['user'] !== 'string' || (out.user && !/^[a-z_][a-z0-9_-]*$/.test(out.user)))
+    problems.push('[host_agent] user must be a Linux user name ("" or "root" for root)');
   out.projects = hostAgentProjects(s['projects'], problems);
   if (!out.enabled) return out;
   out.port = port(s['port'], '[host_agent] port', problems);

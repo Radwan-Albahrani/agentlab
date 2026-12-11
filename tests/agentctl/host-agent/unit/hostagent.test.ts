@@ -615,6 +615,33 @@ describe('Setup', () => {
     const error = await failure(ha.ensure.setup(resolve(ONE), { dry: true, root: '' }));
     expect(error.message).toContain('the host agent is off');
   });
+
+  test('rootless, its folder and code index cache are handed to the user when anything there is not theirs', async () => {
+    const [d, done] = tempDir();
+    try {
+      const base = fresh(d);
+      const cfg = { ...base, host_agent: { ...base.host_agent, user: 'sara' } };
+      paths.unit = `${d}/unit`;
+      mocks();
+      let foreign = `${d}/hostagent/home/.claude/settings.json\n`;
+      const real = utilWith();
+      ha = make({
+        run: (cmd, opts) => {
+          ran.push(cmd);
+          return cmd[0] === 'find' ? Effect.succeed([0, foreign] as [number, string]) : real.run(cmd, opts);
+        },
+      });
+      await run(ha.ensure.ensure(cfg, plan(true), false));
+      const chown = ['chown', '-R', 'sara:', hostagent.folder(cfg), dirname(paths.codeIndexCache)];
+      expect(OUT.changes.some((c) => Bun.deepEquals(c.command, chown))).toBe(true);
+      quiet();
+      foreign = '';
+      await run(ha.ensure.ensure(cfg, plan(true), false));
+      expect(OUT.changes.some((c) => c.change.includes('to sara'))).toBe(false);
+    } finally {
+      done();
+    }
+  });
 });
 
 describe('Rendering', () => {
@@ -650,6 +677,16 @@ describe('Rendering', () => {
     expect(hostagent.unit(cfg)).toContain(
       'ExecStart=/usr/bin/supervisord -n -c /srv/agentlab/hostagent/supervisord.conf',
     );
+  });
+
+  test('it runs as root, or rootless as the user set', () => {
+    expect(hostagent.unit(on())).not.toContain('User=');
+    expect(hostagent.unit(on({ host_agent__user: 'root' }))).not.toContain('User=');
+    expect(hostagent.unit(on({ host_agent__user: 'sara' }))).toContain('\nCPUWeight=50\nUser=sara\n');
+    const port = { host_agent__enabled: true, host_agent__port: 7181 };
+    for (const bad of ['Sara', 'a b', 'x\nUser=root', 5]) {
+      expect(problems(ONE, { ...port, host_agent__user: bad })).toContain('user must be a Linux user name');
+    }
   });
 
   test("it runs in the agents' pool at half an agent's CPU weight, or the one set", () => {
