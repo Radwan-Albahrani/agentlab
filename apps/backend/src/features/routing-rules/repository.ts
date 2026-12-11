@@ -107,18 +107,21 @@ export class RoutingRulesRepository extends Context.Service<RoutingRulesReposito
         client.run(`vacuum into '${target.replaceAll("'", "''")}'`);
       };
 
-      // A copy of the Python hub's config.db before the TypeScript hub first changes it:
-      // <dir>/.pre-ts-hub/<step>/config.db. Not the companion's own .pre-ts: a folder the hub (root) made there would
-      // keep the companion from adding to it.
+      // A copy of config.db before the migration about to run changes it: <dir>/.pre-ts-hub/<step>/config.db. Not the
+      // companion's own .pre-ts: a folder the hub (root) made there would keep the companion from adding to it.
       const backup = (client: Database, dir: string): void => {
-        keepCopy(client, join(dir, '.pre-ts-hub', CONFIG_MIGRATIONS[0]?.name ?? 'baseline'));
+        const done = tablesOf(client).has('__drizzle_migrations')
+          ? (client.query('select count(*) as n from __drizzle_migrations').get() as { n: number }).n
+          : 0;
+        const next = CONFIG_MIGRATIONS[done];
+        if (next) keepCopy(client, join(dir, '.pre-ts-hub', next.name));
       };
 
-      // A config.db brought to the current schema, a Python hub's file copied first.
+      // A config.db brought to the current schema, copied first when a migration is to change it.
       const upgraded = (client: Database, existed: boolean, dir: string): SQLiteBunDatabase => {
         client.run('pragma busy_timeout = 3000');
         client.run('pragma journal_mode = delete');
-        if (existed && !tablesOf(client).has('__drizzle_migrations')) backup(client, dir);
+        if (existed) backup(client, dir);
         const db = drizzle({ client });
         migrate(db, CONFIG_MIGRATIONS);
         return db;
@@ -143,7 +146,7 @@ export class RoutingRulesRepository extends Context.Service<RoutingRulesReposito
             tables.has('notice_prefs')
               ? Object.fromEntries(
                   db
-                    .select()
+                    .select({ kind: noticePrefs.kind, dest: noticePrefs.dest })
                     .from(noticePrefs)
                     .all()
                     .map((p) => [p.kind, p.dest]),
@@ -152,14 +155,27 @@ export class RoutingRulesRepository extends Context.Service<RoutingRulesReposito
           ),
         rules: (dir) =>
           reading<RuleRow[]>(pathOf(dir), [], (db, tables) =>
-            tables.has('routing_rules') ? db.select().from(routingRules).orderBy(asc(routingRules.position)).all() : [],
+            tables.has('routing_rules')
+              ? db
+                  .select({
+                    id: routingRules.id,
+                    position: routingRules.position,
+                    enabled: routingRules.enabled,
+                    match: routingRules.match,
+                    action: routingRules.action,
+                    note: routingRules.note,
+                  })
+                  .from(routingRules)
+                  .orderBy(asc(routingRules.position))
+                  .all()
+              : [],
           ),
         instructions: (dir) =>
           reading<Record<string, string>>(pathOf(dir), {}, (db, tables) =>
             tables.has('instructions')
               ? Object.fromEntries(
                   db
-                    .select()
+                    .select({ scope: instructionsTable.scope, text: instructionsTable.text })
                     .from(instructionsTable)
                     .all()
                     .map((i) => [i.scope, i.text]),
@@ -170,7 +186,11 @@ export class RoutingRulesRepository extends Context.Service<RoutingRulesReposito
           reading<Record<string, Record<string, unknown>>>(pathOf(dir), {}, (db, tables) => {
             const out: Record<string, Record<string, unknown>> = {};
             if (!tables.has('channel_features')) return out;
-            for (const f of db.select().from(channelFeatures).all()) (out[f.app] ??= {})[f.feature] = f.value;
+            const rows = db
+              .select({ app: channelFeatures.app, feature: channelFeatures.feature, value: channelFeatures.value })
+              .from(channelFeatures)
+              .all();
+            for (const f of rows) (out[f.app] ??= {})[f.feature] = f.value;
             return out;
           }),
         addRule: (dir, row, by) => {

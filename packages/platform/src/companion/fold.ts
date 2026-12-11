@@ -253,9 +253,7 @@ export function fold(client: Database, dir: string, now = Date.now()): Folded | 
     for (const old of ['tasks_v1', 'items_v1', 'decisions_v1']) client.run(`drop table if exists ${old}`);
     const dropped = client.run("delete from store where key like 'task:%'").changes;
     const folded = { tasks: ids.size, items, reviews, decisions, settings: Object.keys(values).length, dropped };
-    client
-      .query('insert into meta (key, value, at) values (?, ?, ?)')
-      .run(FOLD_STEP, JSON.stringify(folded), now / 1000);
+    client.query('insert into meta (key, value, at_ms) values (?, ?, ?)').run(FOLD_STEP, JSON.stringify(folded), now);
     return folded;
   });
   return run();

@@ -389,11 +389,94 @@ ALTER TABLE pulls ADD COLUMN "ci" TEXT;
 ALTER TABLE pulls ADD COLUMN "review" TEXT;
 `;
 
+// v5: every REAL seconds column becomes an integer ms one named for it; the old column goes once its values are in the new
+// one (an index on it is made again on the new one). The *_ms columns the late-columns pass (store.ts) leaves to this.
+const V5 = `
+DROP INDEX IF EXISTS events_at;
+--> statement-breakpoint
+DROP INDEX IF EXISTS events_kind;
+--> statement-breakpoint
+ALTER TABLE events ADD COLUMN "at_ms" INTEGER NOT NULL DEFAULT 0;
+--> statement-breakpoint
+UPDATE events SET "at_ms" = CAST(ROUND("at" * 1000) AS INTEGER);
+--> statement-breakpoint
+ALTER TABLE events DROP COLUMN "at";
+--> statement-breakpoint
+CREATE INDEX events_at ON events (at_ms);
+--> statement-breakpoint
+CREATE INDEX events_kind ON events (kind, at_ms);
+--> statement-breakpoint
+ALTER TABLE channels ADD COLUMN "since_ms" INTEGER NOT NULL DEFAULT 0;
+--> statement-breakpoint
+ALTER TABLE channels ADD COLUMN "updated_ms" INTEGER;
+--> statement-breakpoint
+UPDATE channels SET "since_ms" = CAST(ROUND("since" * 1000) AS INTEGER), "updated_ms" = CAST(ROUND("updated" * 1000) AS INTEGER);
+--> statement-breakpoint
+ALTER TABLE channels DROP COLUMN "since";
+--> statement-breakpoint
+ALTER TABLE channels DROP COLUMN "updated";
+--> statement-breakpoint
+ALTER TABLE store ADD COLUMN "updated_ms" INTEGER;
+--> statement-breakpoint
+UPDATE store SET "updated_ms" = CAST(ROUND("updated" * 1000) AS INTEGER);
+--> statement-breakpoint
+ALTER TABLE store DROP COLUMN "updated";
+--> statement-breakpoint
+ALTER TABLE meta ADD COLUMN "at_ms" INTEGER NOT NULL DEFAULT 0;
+--> statement-breakpoint
+UPDATE meta SET "at_ms" = CAST(ROUND("at" * 1000) AS INTEGER);
+--> statement-breakpoint
+ALTER TABLE meta DROP COLUMN "at";
+--> statement-breakpoint
+DROP INDEX IF EXISTS thread_task;
+--> statement-breakpoint
+ALTER TABLE thread ADD COLUMN "at_ms" INTEGER NOT NULL DEFAULT 0;
+--> statement-breakpoint
+ALTER TABLE thread ADD COLUMN "updated_ms" INTEGER;
+--> statement-breakpoint
+UPDATE thread SET "at_ms" = CAST(ROUND("at" * 1000) AS INTEGER), "updated_ms" = CAST(ROUND("updated" * 1000) AS INTEGER);
+--> statement-breakpoint
+ALTER TABLE thread DROP COLUMN "at";
+--> statement-breakpoint
+ALTER TABLE thread DROP COLUMN "updated";
+--> statement-breakpoint
+CREATE INDEX thread_task ON thread (task, at_ms);
+--> statement-breakpoint
+ALTER TABLE polls ADD COLUMN "closes_ms" INTEGER;
+--> statement-breakpoint
+ALTER TABLE polls ADD COLUMN "updated_ms" INTEGER;
+--> statement-breakpoint
+ALTER TABLE polls ADD COLUMN "closed_ms" INTEGER;
+--> statement-breakpoint
+UPDATE polls SET "closes_ms" = CAST(ROUND("closes" * 1000) AS INTEGER), "updated_ms" = CAST(ROUND("updated" * 1000) AS INTEGER), "closed_ms" = CAST(ROUND("closed" * 1000) AS INTEGER);
+--> statement-breakpoint
+ALTER TABLE polls DROP COLUMN "closes";
+--> statement-breakpoint
+ALTER TABLE polls DROP COLUMN "updated";
+--> statement-breakpoint
+ALTER TABLE polls DROP COLUMN "closed";
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "last_status_ms" INTEGER;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "quiet_since_ms" INTEGER;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN "down_since_ms" INTEGER;
+--> statement-breakpoint
+UPDATE tasks SET "last_status_ms" = CAST(ROUND("last_status_at" * 1000) AS INTEGER), "quiet_since_ms" = CAST(ROUND("quiet_since" * 1000) AS INTEGER), "down_since_ms" = CAST(ROUND("down_since" * 1000) AS INTEGER);
+--> statement-breakpoint
+ALTER TABLE tasks DROP COLUMN "last_status_at";
+--> statement-breakpoint
+ALTER TABLE tasks DROP COLUMN "quiet_since";
+--> statement-breakpoint
+ALTER TABLE tasks DROP COLUMN "down_since";
+`;
+
 export const COMPANION_MIGRATIONS: MigrationsJournal = [
   { name: '0000_baseline', timestamp: Date.UTC(2026, 11, 3), sql: BASELINE },
   { name: '0001_v2', timestamp: Date.UTC(2026, 11, 8), sql: V2 },
   { name: '0002_columns', timestamp: Date.UTC(2026, 11, 9), sql: V3 },
   { name: '0003_polls_pulls', timestamp: Date.UTC(2026, 11, 10), sql: V4 },
+  { name: '0004_time_ms', timestamp: Date.UTC(2026, 11, 11), sql: V5 },
 ];
 
 // config.db as the hub makes it (the hub runs these; the companion only reads). Home and paused are the channels
@@ -413,6 +496,34 @@ CREATE TABLE IF NOT EXISTS channel_features (app TEXT NOT NULL, feature TEXT NOT
   updated FLOAT NOT NULL, by TEXT NOT NULL DEFAULT '', PRIMARY KEY (app, feature));
 `;
 
+// config.db's times as integer ms in columns named for it, as companion.db's (V5).
+const CONFIG_V1 = `
+ALTER TABLE notice_prefs ADD COLUMN "updated_ms" INTEGER NOT NULL DEFAULT 0;
+--> statement-breakpoint
+UPDATE notice_prefs SET "updated_ms" = CAST(ROUND("updated" * 1000) AS INTEGER);
+--> statement-breakpoint
+ALTER TABLE notice_prefs DROP COLUMN "updated";
+--> statement-breakpoint
+ALTER TABLE routing_rules ADD COLUMN "updated_ms" INTEGER NOT NULL DEFAULT 0;
+--> statement-breakpoint
+UPDATE routing_rules SET "updated_ms" = CAST(ROUND("updated" * 1000) AS INTEGER);
+--> statement-breakpoint
+ALTER TABLE routing_rules DROP COLUMN "updated";
+--> statement-breakpoint
+ALTER TABLE instructions ADD COLUMN "updated_ms" INTEGER NOT NULL DEFAULT 0;
+--> statement-breakpoint
+UPDATE instructions SET "updated_ms" = CAST(ROUND("updated" * 1000) AS INTEGER);
+--> statement-breakpoint
+ALTER TABLE instructions DROP COLUMN "updated";
+--> statement-breakpoint
+ALTER TABLE channel_features ADD COLUMN "updated_ms" INTEGER NOT NULL DEFAULT 0;
+--> statement-breakpoint
+UPDATE channel_features SET "updated_ms" = CAST(ROUND("updated" * 1000) AS INTEGER);
+--> statement-breakpoint
+ALTER TABLE channel_features DROP COLUMN "updated";
+`;
+
 export const CONFIG_MIGRATIONS: MigrationsJournal = [
   { name: '0000_baseline', timestamp: Date.UTC(2026, 11, 3), sql: CONFIG_SQL },
+  { name: '0001_time_ms', timestamp: Date.UTC(2026, 11, 11), sql: CONFIG_V1 },
 ];

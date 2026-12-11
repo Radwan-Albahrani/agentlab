@@ -110,7 +110,8 @@ function addLateColumns(client: Database): void {
     const have = new Set((client.query(`pragma table_info("${name}")`).all() as { name: string }[]).map((c) => c.name));
     if (!have.size) continue;
     for (const col of Object.values(getTableColumns(table)) as SQLiteColumn[]) {
-      if (have.has(col.name)) continue;
+      // a *_ms column is made, with its values, by migration 0004
+      if (have.has(col.name) || col.name.endsWith('_ms')) continue;
       const fallback = col.default;
       const kept =
         col.notNull && (typeof fallback === 'string' || typeof fallback === 'boolean')
@@ -347,28 +348,34 @@ export const readConfigEffect = (path: string): Effect.Effect<ConfigSnapshot, Sq
             ),
           );
           const snap = noConfig();
+          // columns by name, never `select *`: a config.db the hub has not migrated yet reads as it is
           if (names.has('notice_prefs')) {
-            for (const p of db.select().from(noticePrefs).all()) snap.notices[p.kind] = p.dest;
+            for (const p of db.select({ kind: noticePrefs.kind, dest: noticePrefs.dest }).from(noticePrefs).all())
+              snap.notices[p.kind] = p.dest;
           }
           if (names.has('routing_rules')) {
             snap.rules = db
-              .select()
+              .select({
+                id: routingRules.id,
+                position: routingRules.position,
+                enabled: routingRules.enabled,
+                match: routingRules.match,
+                action: routingRules.action,
+                note: routingRules.note,
+              })
               .from(routingRules)
-              .all()
-              .map((r) => ({
-                id: r.id,
-                position: r.position,
-                enabled: r.enabled,
-                match: r.match,
-                action: r.action,
-                note: r.note,
-              }));
+              .all();
           }
           if (names.has('instructions')) {
-            for (const i of db.select().from(instructions).all()) snap.instructions[i.scope] = i.text;
+            for (const i of db.select({ scope: instructions.scope, text: instructions.text }).from(instructions).all())
+              snap.instructions[i.scope] = i.text;
           }
           if (names.has('channel_features')) {
-            for (const f of db.select().from(channelFeatures).all()) {
+            const features = db
+              .select({ app: channelFeatures.app, feature: channelFeatures.feature, value: channelFeatures.value })
+              .from(channelFeatures)
+              .all();
+            for (const f of features) {
               (snap.features[f.app] ??= {})[f.feature] = f.value;
             }
           }

@@ -1,7 +1,7 @@
 // The watches' tables in runs.db (the agent's Accounts app keeps them): a PR watch and its claims, checks, hits, notices, the
 // connectors' sign-ins it saw and what the owner allowed (each allowed call and read with its signed approval).
 import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
-import { secondsMs } from '@/core/utils/seconds-column.ts';
+import { secondsMs } from '@agentlab/platform/utils/seconds-column';
 import {
   CLAIM_STATES,
   FIX_STATES,

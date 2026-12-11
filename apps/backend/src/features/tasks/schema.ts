@@ -3,7 +3,8 @@
 // (a nested value as JSON text); the migrations make the tables, which these describe.
 import type { DecisionKind, DecisionState, ItemKind, ItemState, Phase, RouteBy } from '@agentlab/core/companion-model';
 import type { TaskStatus } from '@agentlab/platform/companion';
-import { index, integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { secondsMs } from '@agentlab/platform/utils/seconds-column';
+import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import type { PartyKind } from './utils/shapes.ts';
 
 export type TaskKind = 'task' | 'errand' | 'review';
@@ -58,8 +59,8 @@ export const tasks = sqliteTable(
     prs: text('prs'),
     workers_said: integer('workers_said'),
     last_status: text('last_status'),
-    last_status_at: real('last_status_at'),
-    quiet_since: real('quiet_since'),
+    last_status_ms: integer('last_status_ms'),
+    quiet_since_ms: integer('quiet_since_ms'),
     options: text('options'),
     own_key: text('own_key'),
     moved: integer('moved'),
@@ -80,7 +81,7 @@ export const tasks = sqliteTable(
     closed: text('closed'),
     poll: text('poll'),
     queue: text('queue'),
-    down_since: real('down_since'),
+    down_since_ms: integer('down_since_ms'),
     own_source: text('own_source'),
     source_ch: text('source_ch'),
     source_im: integer('source_im'),
@@ -143,8 +144,8 @@ export const thread = sqliteTable(
   {
     id: text('id').primaryKey(),
     task: text('task').notNull(),
-    at: real('at').notNull(),
-    updated: real('updated'),
+    at: secondsMs('at_ms').notNull(),
+    updated: secondsMs('updated_ms'),
     ts: text('ts'),
     who: text('who'),
     kind: text('kind'),

@@ -85,7 +85,8 @@ describe('the field lists', () => {
   });
 
   test('a poll that is open keeps its closed time as null, a closed one as the time', () => {
-    expect(toColumns(POLL_FIELDS, POLL)['closed']).toBeNull();
+    expect(toColumns(POLL_FIELDS, POLL)['closed_ms']).toBeNull();
+    expect(toColumns(POLL_FIELDS, { ...POLL, closed: 12.5 })['closed_ms']).toBe(12_500);
     expect(fromColumns(POLL_FIELDS, toColumns(POLL_FIELDS, { ...POLL, closed: 12.5 }))['closed']).toBe(12.5);
   });
 
@@ -105,12 +106,12 @@ describe('0003_polls_pulls on an existing companion.db', () => {
       expect(columnsOf(client, 'polls')).not.toContain('data');
       expect(columnsOf(client, 'pulls')).not.toContain('data');
       const poll = client.query('select * from polls').get() as Record<string, unknown>;
-      expect([poll['id'], poll['task'], poll['open'], poll['closes'], poll['updated']]).toEqual([
+      expect([poll['id'], poll['task'], poll['open'], poll['closes_ms'], poll['updated_ms']]).toEqual([
         'p1',
         't1',
         1,
-        99.5,
-        5.5,
+        99_500,
+        5_500,
       ]);
       expect(fromColumns(POLL_FIELDS, poll)).toEqual(POLL);
       const pull = client.query('select * from pulls').get() as Record<string, unknown>;
@@ -169,7 +170,7 @@ describe('0003_polls_pulls on an existing companion.db', () => {
     const { client } = openCompanionDb(join(dir, 'companion.db'));
     try {
       expect(columnsOf(client, 'polls').toSorted()).toEqual(
-        ['id', 'task', 'open', 'closes', 'updated', ...POLL_FIELDS.map((f) => f.col)].toSorted(),
+        ['id', 'task', 'open', 'closes_ms', 'updated_ms', ...POLL_FIELDS.map((f) => f.col)].toSorted(),
       );
       expect(columnsOf(client, 'pulls').toSorted()).toEqual(
         ['id', 'repo', 'number', 'updated', ...PULL_FIELDS.map((f) => f.col)].toSorted(),
