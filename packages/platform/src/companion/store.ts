@@ -15,7 +15,7 @@ import { migrate } from 'drizzle-orm/bun-sqlite/migrator';
 import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { movePollsPulls, moveToColumns } from './columns.ts';
 import { fold } from './fold.ts';
-import { COMPANION_MIGRATIONS } from './migrations.ts';
+import { COMPANION_MIGRATIONS, LEGACY_COMPANION_MIGRATIONS } from './migrations.ts';
 import {
   WHATSAPP_LINK,
   channelFeatures,
@@ -82,10 +82,12 @@ export function openCompanionDb(path: string): { db: SQLiteBunDatabase & { $clie
     if (!fresh && next) backup(client, path, next.name);
     addLateColumns(client);
     const db = drizzle({ client });
-    migrate(db, COMPANION_MIGRATIONS);
+    // the one-time steps were written for the schema 0004 leaves: they run between it and the later migrations
+    migrate(db, LEGACY_COMPANION_MIGRATIONS);
     fold(client, dirname(path));
     moveToColumns(client);
     movePollsPulls(client);
+    migrate(db, COMPANION_MIGRATIONS);
     return { db, client };
   } catch (error) {
     client.close();

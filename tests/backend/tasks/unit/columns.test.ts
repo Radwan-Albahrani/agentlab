@@ -17,10 +17,11 @@ import {
   toColumns,
   type ColumnField,
 } from '@agentlab/platform/companion';
-import { getTableColumns } from 'drizzle-orm';
+import { eq, getTableColumns } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/bun-sqlite';
 import { migrate } from 'drizzle-orm/bun-sqlite/migrator';
 import { schema } from '#backend/src/features/tasks/index.ts';
+import { recordColumns, recordOf } from '#backend/src/features/tasks/utils/columns.ts';
 
 const dirs: string[] = [];
 afterAll(() => {
@@ -52,7 +53,7 @@ const RECORD = {
   seen: '2026-12-01T10:00:00.000Z',
   step_from: '2026-12-01T10:00:00.000Z',
   asked: ['U1'],
-  prs: [],
+  prs: ['https://github.com/o/r/pull/1', 'https://github.com/o/r/pull/2'],
   workers_said: 2,
   last_status: '',
   last_status_at: 1_764_583_200.5,
@@ -63,15 +64,37 @@ const RECORD = {
   turn: { n: 1, by: 'owner', state: 'ended', outcome: 'answered', at: 1.5, ended: 2.5 },
   source_thread: null,
   summary: { text: 'A summary', count: 3, at: 9 },
-  headline: '',
+  headline: 'The queue',
+  source: 'slack',
+  phase: 'paused',
+  paused: { at: 11.5, resumes_at: 99.25, run: 'r1', why: 'limit', told: 12.5, checked: 13.5 },
+  retry: { state: 'waiting', count: 2, at: 14.5 },
+  ended: '2026-12-02T10:00:00.000Z',
+  poll: 'p1',
 };
+
+// What one column each holds: the fields the card and the tasks' own columns carry are mapped by recordColumns.
+const MAPPED = new Set([
+  'thread',
+  'route',
+  'party',
+  'summary',
+  'prs',
+  'source',
+  'phase',
+  'paused',
+  'retry',
+  'ended',
+  'poll',
+]);
+const PLAIN = Object.fromEntries(Object.entries(RECORD).filter(([key]) => !MAPPED.has(key)));
 
 const ITEM = {
   by: 'Alex',
   text: 'On it.',
   files: ['a.png'],
   private: false,
-  msgs: null,
+  msgs: [['C1', '1.1']],
   history: [['received', 1, '']],
 };
 
@@ -121,12 +144,62 @@ describe('the field lists', () => {
   });
 
   test('a record reads back as it was written: absent fields stay absent, empty and false values stay', () => {
-    const cols = toColumns(TASK_FIELDS, RECORD);
-    expect(cols['own_summary']).toBe(JSON.stringify(RECORD.summary));
+    const cols = toColumns(TASK_FIELDS, PLAIN);
     expect(cols['moved']).toBe(0);
     expect(cols['source_thread']).toBe('null');
     expect(cols['model']).toBeNull();
-    expect(fromColumns(TASK_FIELDS, cols)).toEqual(RECORD);
+    expect(cols['title']).toBe('Check the queue');
+    expect(fromColumns(TASK_FIELDS, cols)).toEqual(PLAIN);
+  });
+
+  test('a record is one column per fact: the party, summary, pause, retry, end and poll are columns, the pull requests rows', () => {
+    const [cols, prs] = recordColumns(RECORD);
+    expect(prs).toEqual(RECORD.prs);
+    expect(cols).toMatchObject({
+      threadId: 'T3-1',
+      source: 'slack',
+      phase: 'paused',
+      project: '/workspace',
+      routeBy: 'default',
+      party: 'colleague',
+      partyUser: 'U_ALEX',
+      summary: 'A summary',
+      summaryCount: 3,
+      summaryMs: 9000,
+      pausedMs: 11_500,
+      resumesAtMs: 99_250,
+      pausedRun: 'r1',
+      pausedWhy: 'limit',
+      pausedToldMs: 12_500,
+      pausedCheckedMs: 13_500,
+      retryState: 'waiting',
+      retryCount: 2,
+      retryMs: 14_500,
+      endedMs: Date.parse('2026-12-02T10:00:00.000Z'),
+      pollId: 'p1',
+    });
+    const dir = folder();
+    const { client } = openCompanionDb(join(dir, 'companion.db'));
+    try {
+      const db = drizzle({ client });
+      db.insert(schema.tasks)
+        .values({ id: 'T1', createdMs: 1, updatedMs: 1, ...cols })
+        .run();
+      const row = db.select().from(schema.tasks).get();
+      expect(row && recordOf(row, prs)).toEqual(RECORD);
+      db.update(schema.tasks)
+        .set({
+          ...recordColumns({ ...RECORD, party: undefined, summary: undefined, paused: undefined, retry: undefined })[0],
+        })
+        .run();
+      const bare = db.select().from(schema.tasks).get();
+      expect(bare && recordOf(bare, [])).not.toHaveProperty('paused');
+      expect(bare && recordOf(bare, [])).not.toHaveProperty('retry');
+      expect(bare && recordOf(bare, [])).not.toHaveProperty('summary');
+      expect(bare && recordOf(bare, [])).not.toHaveProperty('party');
+    } finally {
+      client.close();
+    }
   });
 
   test('a value of the wrong kind is refused, not stored', () => {
@@ -150,10 +223,24 @@ describe('0002_columns on an existing companion.db', () => {
         ['C1:1.1', 1],
         ['C1:2.1', 0],
       ]);
-      expect(fromColumns(TASK_FIELDS, tasks[0] ?? {})).toEqual(RECORD); // the retired nudged and owner_stop are gone
+      const prs = client.query('select url from task_prs where task_id = ? order by position').all('C1:1.1') as {
+        url: string;
+      }[];
+      const row = drizzle({ client }).select().from(schema.tasks).where(eq(schema.tasks.id, 'C1:1.1')).get();
+      expect(
+        row &&
+          recordOf(
+            row,
+            prs.map((p) => p.url),
+          ),
+      ).toEqual(RECORD); // the retired nudged and owner_stop are gone
       expect(tasks[1]?.['channel']).toBeNull();
       const item = client.query('select * from ledger_items').get() as Record<string, unknown>;
-      expect(fromColumns(ITEM_FIELDS, item)).toEqual(ITEM);
+      const { msgs, ...plain } = ITEM;
+      expect(fromColumns(ITEM_FIELDS, item)).toEqual(plain);
+      expect(client.query('select channel, ts from ledger_item_msgs order by position').all()).toEqual([
+        { channel: msgs[0]?.[0], ts: msgs[0]?.[1] },
+      ]);
       expect([item['kind'], item['state'], item['at_ms'], item['updated_ms']]).toEqual(['message', 'sent', 1000, 2000]);
       const line = client.query('select * from thread').get() as Record<string, unknown>;
       expect(fromColumns(LINE_FIELDS, line)).toEqual({

@@ -7,7 +7,7 @@ import { PostsService } from './service.ts';
 // What the posts need from the process: the companion's database.
 export const PostsLayer = Layer.mergeAll(PostsService.layer);
 
-export { polls as pollsTable } from './schema.ts';
+export { pollOptions, pollVoters, polls as pollsTable } from './schema.ts';
 export { PostsRepository } from './repository.ts';
 export { PostsService } from './service.ts';
 export * as drafts from './utils/drafts.ts';

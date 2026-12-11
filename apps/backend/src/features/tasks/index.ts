@@ -15,7 +15,14 @@ export { TURNS_QUEUE, TurnData, turnId, turnJob, waitingId, waitingJob } from '.
 export { TasksJobs } from './jobs.ts';
 export { LINES_SHOWN, TasksReaderRepository } from './reader.repository.ts';
 export { TasksService } from './service.ts';
-export { TasksRepository, type LinesWhole, type StoredTask, type TaskWrite, type TasksBatch } from './repository.ts';
+export {
+  TasksRepository,
+  type ItemWrite,
+  type LinesWhole,
+  type StoredTask,
+  type TaskWrite,
+  type TasksBatch,
+} from './repository.ts';
 export * as schema from './schema.ts';
 export type { CardRow, TaskKind } from './schema.ts';
 export * from './utils/shapes.ts';
@@ -32,6 +39,7 @@ export {
   save,
   showWith,
   state,
+  type Shown,
   taskChat,
   taskIn,
   taskName,

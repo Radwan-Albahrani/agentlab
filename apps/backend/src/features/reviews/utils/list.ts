@@ -1,6 +1,13 @@
 // The open pull requests as the hub lists them: re-read from GitHub through the App, each with its latest review; who can work
 // on their repositories and which private ones the App sees (the hub's pickers); the monthly prune of old QA screenshots.
-import type { Detail, GithubBeat, PullReview, PullRow, RunPos } from '@agentlab/platform/companion';
+import {
+  closedLine,
+  type Detail,
+  type GithubBeat,
+  type PullReview,
+  type PullRow,
+  type RunPos,
+} from '@agentlab/platform/companion';
 import * as triage from '@agentlab/platform/review/triage';
 import { errorText } from '@agentlab/platform/utils/text';
 import { GitHubError, type GitHub } from '@/features/github/index.ts';
@@ -98,7 +105,7 @@ export function rows(card: (k: string, t: Task) => CardRow): PullRow[] {
       const r = reviewOf(t);
       review = {
         status: c.status,
-        outcome: r.summary || c.outcome,
+        outcome: r.summary || c.outcome || closedLine(t.closed),
         task: k,
         head: r.published || r.head || '',
         at: t.start,

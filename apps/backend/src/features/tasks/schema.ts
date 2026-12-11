@@ -4,13 +4,16 @@
 import type { DecisionKind, DecisionState, ItemKind, ItemState, Phase, RouteBy } from '@agentlab/core/companion-model';
 import type { TaskStatus } from '@agentlab/platform/companion';
 import { secondsMs } from '@agentlab/platform/utils/seconds-column';
-import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import type { PartyKind } from './utils/shapes.ts';
 
 export type TaskKind = 'task' | 'errand' | 'review';
 
-// A task: what the hub shows of it (its card) and, when the companion follows it (followed), the fields of its record
-// under the names of TASK_FIELDS. Its ledger, review and decisions are rows of their own tables.
+// A task: its record (what the companion keeps of it) and what the hub shows of it, one column per fact. A fact the card
+// and the record both have is stored once, by the record's name: the thread, phase, source, title (the card's is the
+// headline, else the title), party, project and route, the case summary's text, when it ended and when it resumes (a pause).
+// Only what the card adds (CardRow) is written beside the record. Its ledger, review and decisions are rows of their own
+// tables; the pull requests it mentions are task_prs.
 export const tasks = sqliteTable(
   'tasks',
   {
@@ -18,10 +21,13 @@ export const tasks = sqliteTable(
     kind: text('kind').$type<TaskKind>().notNull().default('task'),
     title: text('title').notNull().default(''),
     requester: text('requester').notNull().default(''),
+    // the card's coarse state: phase, but 'working' while the case's poll is open; kept because the hub filters and counts by it
     status: text('status').$type<TaskStatus>().notNull().default('working'),
     waiting: text('waiting').notNull().default(''),
+    // what the card says of how it went when `closed` doesn't say it ('': the closed line, without its emoji, does)
     outcome: text('outcome').notNull().default(''),
     party: text('party').$type<PartyKind>().notNull().default('owner'),
+    partyUser: text('party_user'), // NULL: the record has no party
     phase: text('phase').$type<Phase | ''>().notNull().default(''),
     threadId: text('thread_id').notNull().default(''),
     chatLink: text('chat_link').notNull().default(''),
@@ -33,19 +39,27 @@ export const tasks = sqliteTable(
     startedBy: text('started_by').notNull().default(''),
     via: text('via').notNull().default(''),
     approvedBy: text('approved_by').notNull().default(''),
-    summary: text('summary').notNull().default(''),
+    summary: text('summary').notNull().default(''), // the case summary's text
+    summaryCount: integer('summary_count'), // NULL: the record has no summary
+    summaryMs: integer('summary_ms'),
     copiedN: integer('copied_n'),
     copiedTotal: integer('copied_total'),
     clearingN: integer('clearing_n'),
     clearingTotal: integer('clearing_total'),
-    resumesAtMs: integer('resumes_at_ms'),
+    resumesAtMs: integer('resumes_at_ms'), // when a usage-limit pause ends (the pause's own), NULL if unknown
+    pausedMs: integer('paused_ms'), // NULL: not paused
+    pausedRun: text('paused_run'),
+    pausedWhy: text('paused_why').$type<'limit' | 'signin' | 'slot'>(),
+    pausedToldMs: integer('paused_told_ms'),
+    pausedCheckedMs: integer('paused_checked_ms'),
+    retryState: text('retry_state').$type<'idle' | 'waiting' | 'sent'>(), // NULL: no retry
+    retryCount: integer('retry_count'),
+    retryMs: integer('retry_ms'),
+    pollId: text('poll_id'),
     createdMs: integer('created_ms').notNull(),
     updatedMs: integer('updated_ms').notNull(),
     endedMs: integer('ended_ms'),
     followed: integer('followed', { mode: 'boolean' }).notNull().default(false),
-    own_thread: text('own_thread'),
-    own_title: text('own_title'),
-    route: text('route'),
     channel: text('channel'),
     thread_ts: text('thread_ts'),
     outbox: text('outbox'),
@@ -56,39 +70,30 @@ export const tasks = sqliteTable(
     seen: text('seen'),
     step_from: text('step_from'),
     asked: text('asked'),
-    prs: text('prs'),
     workers_said: integer('workers_said'),
     last_status: text('last_status'),
     last_status_ms: integer('last_status_ms'),
     quiet_since_ms: integer('quiet_since_ms'),
     options: text('options'),
-    own_key: text('own_key'),
+    key: text('key'),
     moved: integer('moved'),
     audit: text('audit'),
-    own_party: text('own_party'),
     case: text('case'),
     turn: text('turn'),
-    own_phase: text('own_phase'),
     phases: text('phases'),
     items_rev: integer('items_rev'),
     question: integer('question'),
-    paused: text('paused'),
-    retry: text('retry'),
     preview: integer('preview'),
     seen_ts: text('seen_ts'),
     latest: text('latest'),
-    ended: text('ended'),
     closed: text('closed'),
-    poll: text('poll'),
     queue: text('queue'),
     down_since_ms: integer('down_since_ms'),
-    own_source: text('own_source'),
     source_ch: text('source_ch'),
     source_im: integer('source_im'),
     source_thread: text('source_thread'),
     mirror: text('mirror'),
     owner_dm: text('owner_dm'),
-    own_summary: text('own_summary'),
     headline: text('headline'),
     model: text('model'),
     escalated: text('escalated'),
@@ -103,39 +108,54 @@ export const tasks = sqliteTable(
   ],
 );
 
-// What the hub shows of a task: its row's card columns. waiting: the owner's decision or answer it waits on, or 'signin'
-// while paused for sign-in; startedBy: a name, '' for the owner; copied: messages copied into a case's copy thread of those
-// in the colleague's (null outside cases); clearing: an old copy thread being deleted (null when none).
+// What the hub shows of a task beyond its record's columns (the card). waiting: the owner's decision or answer it waits on,
+// or 'signin' while paused for sign-in; startedBy: a name, '' for the owner; copied: messages copied into a case's copy
+// thread of those in the colleague's (null outside cases); clearing: an old copy thread being deleted (null when none).
 export type CardRow = Pick<
   typeof tasks.$inferSelect,
   | 'id'
   | 'kind'
-  | 'title'
   | 'requester'
   | 'status'
   | 'waiting'
   | 'outcome'
-  | 'party'
-  | 'phase'
-  | 'threadId'
   | 'chatLink'
-  | 'source'
   | 'caseLink'
-  | 'project'
-  | 'routeBy'
-  | 'routeWhy'
   | 'startedBy'
   | 'via'
   | 'approvedBy'
-  | 'summary'
   | 'copiedN'
   | 'copiedTotal'
   | 'clearingN'
   | 'clearingTotal'
-  | 'resumesAtMs'
-  | 'createdMs'
-  | 'endedMs'
 >;
+
+// A task's pull requests (the urls it mentions, in the order it saw them).
+export const taskPrs = sqliteTable(
+  'task_prs',
+  {
+    taskId: text('task_id')
+      .notNull()
+      .references(() => tasks.id, { onDelete: 'cascade' }),
+    position: integer('position').notNull(),
+    url: text('url').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.taskId, t.position] }), index('task_prs_url').on(t.url)],
+);
+
+// The messages a ledger item posted: the channel and the message's ts.
+export const ledgerItemMsgs = sqliteTable(
+  'ledger_item_msgs',
+  {
+    itemId: text('item_id')
+      .notNull()
+      .references(() => ledgerItems.id, { onDelete: 'cascade' }),
+    position: integer('position').notNull(),
+    channel: text('channel').notNull(),
+    ts: text('ts').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.itemId, t.position] })],
+);
 
 // One message of a case's thread as it stands in the chat app; id '<task key>|<message ts>', the message's fields under
 // the names of LINE_FIELDS.
@@ -193,7 +213,6 @@ export const ledgerItems = sqliteTable(
     md: text('md'),
     post: text('post'),
     where: text('where'),
-    msgs: text('msgs'),
     reply: text('reply'),
     details: text('details'),
     question: integer('question'),

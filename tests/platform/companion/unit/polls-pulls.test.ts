@@ -57,6 +57,10 @@ const PULL = {
   review: { status: 'done', outcome: '2 findings', counts: { findings: 2 } },
 };
 
+// What the columns hold; options and labels have tables of their own since 0005_tasks_columns.
+const { options: _options, ...POLL_COLUMNS } = POLL;
+const { labels: _labels, ...PULL_COLUMNS } = PULL;
+
 // A companion.db as 0002_columns left it, with these rows in the JSON columns the move empties.
 function before(dir: string): string {
   const path = join(dir, 'companion.db');
@@ -78,9 +82,9 @@ function before(dir: string): string {
 
 describe('the field lists', () => {
   test('a poll and a pull request read back as they were written, absent fields stay absent', () => {
-    expect(fromColumns(POLL_FIELDS, toColumns(POLL_FIELDS, POLL))).toEqual(POLL);
-    expect(fromColumns(PULL_FIELDS, toColumns(PULL_FIELDS, PULL))).toEqual(PULL);
-    const { review: _review, ...open } = PULL;
+    expect(fromColumns(POLL_FIELDS, toColumns(POLL_FIELDS, POLL))).toEqual(POLL_COLUMNS);
+    expect(fromColumns(PULL_FIELDS, toColumns(PULL_FIELDS, PULL))).toEqual(PULL_COLUMNS);
+    const { review: _review, ...open } = PULL_COLUMNS;
     expect(fromColumns(PULL_FIELDS, toColumns(PULL_FIELDS, open))).toEqual(open);
   });
 
@@ -113,7 +117,13 @@ describe('0003_polls_pulls on an existing companion.db', () => {
         99_500,
         5_500,
       ]);
-      expect(fromColumns(POLL_FIELDS, poll)).toEqual(POLL);
+      expect(fromColumns(POLL_FIELDS, poll)).toEqual(POLL_COLUMNS);
+      expect(client.query('select position, label, votes from poll_options where poll_id = ?').all('p1')).toEqual([
+        { position: 0, label: 'Pizza', votes: 2 },
+      ]);
+      expect(
+        client.query('select option, position, name, avatar from poll_voters where poll_id = ?').all('p1'),
+      ).toEqual([{ option: 0, position: 0, name: 'Sara', avatar: '' }]);
       const pull = client.query('select * from pulls').get() as Record<string, unknown>;
       expect([pull['id'], pull['repo'], pull['number'], pull['updated']]).toEqual([
         'o/r#1',
@@ -121,7 +131,10 @@ describe('0003_polls_pulls on an existing companion.db', () => {
         1,
         '2026-12-02T10:00:00Z',
       ]);
-      expect(fromColumns(PULL_FIELDS, pull)).toEqual(PULL);
+      expect(fromColumns(PULL_FIELDS, pull)).toEqual(PULL_COLUMNS);
+      expect(client.query('select position, name, color from pull_labels where pull_id = ?').all('o/r#1')).toEqual([
+        { position: 0, name: 'feature', color: '0e8a16' },
+      ]);
       const step = client.query('select value from meta where key = ?').get(POLLS_PULLS_STEP) as { value: string };
       expect(JSON.parse(step.value)).toEqual({ polls: 1, pulls: 1 });
     } finally {

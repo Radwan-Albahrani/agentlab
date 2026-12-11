@@ -471,12 +471,168 @@ ALTER TABLE tasks DROP COLUMN "quiet_since";
 ALTER TABLE tasks DROP COLUMN "down_since";
 `;
 
-export const COMPANION_MIGRATIONS: MigrationsJournal = [
+// v6: one column per fact in tasks (the record's own_* copies of the card's columns go, the record's title is the title and
+// the card's is derived, a party, a summary, a pause, a retry and a poll are typed columns, the pull requests a task
+// mentions, the messages a ledger item posted, a poll's options and voters and a pull request's labels are rows of their
+// own). Every old value is copied before its column is dropped; the record wins where a card column differed.
+const V6 = `
+UPDATE tasks SET thread_id = own_thread WHERE own_thread IS NOT NULL AND own_thread != thread_id;
+--> statement-breakpoint
+UPDATE tasks SET source = own_source WHERE own_source IS NOT NULL AND own_source != source;
+--> statement-breakpoint
+UPDATE tasks SET phase = own_phase WHERE own_phase IS NOT NULL AND own_phase != phase AND own_phase IN ('', 'working', 'waiting_owner', 'waiting_answer', 'paused', 'answered', 'nothing_to_do', 'stopped', 'failed');
+--> statement-breakpoint
+UPDATE tasks SET title = own_title WHERE own_title IS NOT NULL;
+--> statement-breakpoint
+UPDATE tasks SET project = json_extract(route, '$.project'), route_by = json_extract(route, '$.by'), route_why = json_extract(route, '$.why') WHERE route IS NOT NULL AND json_valid(route) AND json_extract(route, '$.by') IN ('repo', 'named', 'channel', 'thread', 'topic', 'default', 'checkout', 'earlier');
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN party_user TEXT;
+--> statement-breakpoint
+UPDATE tasks SET party = json_extract(own_party, '$.kind'), party_user = json_extract(own_party, '$.user') WHERE own_party IS NOT NULL AND json_valid(own_party) AND json_extract(own_party, '$.kind') IN ('owner', 'colleague', 'errand');
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN summary_count INTEGER;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN summary_ms INTEGER;
+--> statement-breakpoint
+UPDATE tasks SET summary = coalesce(json_extract(own_summary, '$.text'), summary), summary_count = json_extract(own_summary, '$.count'), summary_ms = CAST(ROUND(json_extract(own_summary, '$.at') * 1000) AS INTEGER) WHERE own_summary IS NOT NULL AND json_valid(own_summary);
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN paused_ms INTEGER;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN paused_run TEXT;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN paused_why TEXT CHECK (paused_why IS NULL OR paused_why IN ('limit', 'signin', 'slot'));
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN paused_told_ms INTEGER;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN paused_checked_ms INTEGER;
+--> statement-breakpoint
+UPDATE tasks SET
+  paused_ms = CAST(ROUND(json_extract(paused, '$.at') * 1000) AS INTEGER),
+  resumes_at_ms = CAST(ROUND(json_extract(paused, '$.resumes_at') * 1000) AS INTEGER),
+  paused_run = json_extract(paused, '$.run'),
+  paused_why = coalesce(json_extract(paused, '$.why'), 'limit'),
+  paused_told_ms = CAST(ROUND(json_extract(paused, '$.told') * 1000) AS INTEGER),
+  paused_checked_ms = CAST(ROUND(json_extract(paused, '$.checked') * 1000) AS INTEGER)
+WHERE paused IS NOT NULL AND json_valid(paused);
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN retry_state TEXT CHECK (retry_state IS NULL OR retry_state IN ('idle', 'waiting', 'sent'));
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN retry_count INTEGER;
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN retry_ms INTEGER;
+--> statement-breakpoint
+UPDATE tasks SET
+  retry_state = json_extract(retry, '$.state'),
+  retry_count = json_extract(retry, '$.count'),
+  retry_ms = CAST(ROUND(json_extract(retry, '$.at') * 1000) AS INTEGER)
+WHERE retry IS NOT NULL AND json_valid(retry);
+--> statement-breakpoint
+ALTER TABLE tasks ADD COLUMN poll_id TEXT;
+--> statement-breakpoint
+UPDATE tasks SET poll_id = poll;
+--> statement-breakpoint
+CREATE INDEX tasks_poll ON tasks (poll_id) WHERE poll_id IS NOT NULL;
+--> statement-breakpoint
+UPDATE tasks SET ended_ms = CAST(ROUND(unixepoch(ended, 'subsec') * 1000) AS INTEGER) WHERE ended_ms IS NULL AND ended IS NOT NULL AND ended != '' AND unixepoch(ended, 'subsec') IS NOT NULL;
+--> statement-breakpoint
+CREATE TABLE task_prs (
+  task_id TEXT NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  url TEXT NOT NULL,
+  PRIMARY KEY (task_id, position)
+);
+--> statement-breakpoint
+CREATE INDEX task_prs_url ON task_prs (url);
+--> statement-breakpoint
+INSERT INTO task_prs (task_id, position, url) SELECT t.id, j.key, j.value FROM tasks t, json_each(t.prs) j WHERE t.prs IS NOT NULL AND json_valid(t.prs) AND j.type = 'text';
+--> statement-breakpoint
+CREATE TABLE ledger_item_msgs (
+  item_id TEXT NOT NULL REFERENCES ledger_items (id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  channel TEXT NOT NULL,
+  ts TEXT NOT NULL,
+  PRIMARY KEY (item_id, position)
+);
+--> statement-breakpoint
+INSERT INTO ledger_item_msgs (item_id, position, channel, ts) SELECT i.id, j.key, json_extract(j.value, '$[0]'), json_extract(j.value, '$[1]') FROM ledger_items i, json_each(i.msgs) j WHERE i.msgs IS NOT NULL AND json_valid(i.msgs) AND json_type(i.msgs) = 'array' AND j.type = 'array';
+--> statement-breakpoint
+CREATE TABLE poll_options (
+  poll_id TEXT NOT NULL REFERENCES polls (id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  label TEXT NOT NULL,
+  votes INTEGER NOT NULL,
+  PRIMARY KEY (poll_id, position)
+);
+--> statement-breakpoint
+CREATE TABLE poll_voters (
+  poll_id TEXT NOT NULL,
+  option INTEGER NOT NULL,
+  position INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  avatar TEXT NOT NULL,
+  PRIMARY KEY (poll_id, option, position),
+  FOREIGN KEY (poll_id, option) REFERENCES poll_options (poll_id, position) ON DELETE CASCADE
+);
+--> statement-breakpoint
+INSERT INTO poll_options (poll_id, position, label, votes) SELECT p.id, o.key, json_extract(o.value, '$.label'), json_extract(o.value, '$.votes') FROM polls p, json_each(p.options) o WHERE p.options IS NOT NULL AND json_valid(p.options) AND json_type(p.options) = 'array';
+--> statement-breakpoint
+INSERT INTO poll_voters (poll_id, option, position, name, avatar) SELECT p.id, o.key, v.key, json_extract(v.value, '$.name'), json_extract(v.value, '$.avatar') FROM polls p, json_each(p.options) o, json_each(o.value, '$.voters') v WHERE p.options IS NOT NULL AND json_valid(p.options) AND json_type(p.options) = 'array';
+--> statement-breakpoint
+CREATE TABLE pull_labels (
+  pull_id TEXT NOT NULL REFERENCES pulls (id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  color TEXT NOT NULL,
+  PRIMARY KEY (pull_id, position)
+);
+--> statement-breakpoint
+INSERT INTO pull_labels (pull_id, position, name, color) SELECT p.id, j.key, json_extract(j.value, '$.name'), json_extract(j.value, '$.color') FROM pulls p, json_each(p.labels) j WHERE p.labels IS NOT NULL AND json_valid(p.labels) AND json_type(p.labels) = 'array';
+--> statement-breakpoint
+ALTER TABLE tasks RENAME COLUMN own_key TO "key";
+--> statement-breakpoint
+ALTER TABLE tasks DROP COLUMN own_thread;
+--> statement-breakpoint
+ALTER TABLE tasks DROP COLUMN own_source;
+--> statement-breakpoint
+ALTER TABLE tasks DROP COLUMN own_phase;
+--> statement-breakpoint
+ALTER TABLE tasks DROP COLUMN own_title;
+--> statement-breakpoint
+ALTER TABLE tasks DROP COLUMN own_party;
+--> statement-breakpoint
+ALTER TABLE tasks DROP COLUMN own_summary;
+--> statement-breakpoint
+ALTER TABLE tasks DROP COLUMN route;
+--> statement-breakpoint
+ALTER TABLE tasks DROP COLUMN paused;
+--> statement-breakpoint
+ALTER TABLE tasks DROP COLUMN retry;
+--> statement-breakpoint
+ALTER TABLE tasks DROP COLUMN poll;
+--> statement-breakpoint
+ALTER TABLE tasks DROP COLUMN ended;
+--> statement-breakpoint
+ALTER TABLE tasks DROP COLUMN prs;
+--> statement-breakpoint
+ALTER TABLE ledger_items DROP COLUMN msgs;
+--> statement-breakpoint
+ALTER TABLE polls DROP COLUMN options;
+--> statement-breakpoint
+ALTER TABLE pulls DROP COLUMN labels;
+`;
+
+// 0000 to 0004 are what the one-time steps of columns.ts and fold.ts were written for: they run between them and 0005.
+export const LEGACY_COMPANION_MIGRATIONS: MigrationsJournal = [
   { name: '0000_baseline', timestamp: Date.UTC(2026, 11, 3), sql: BASELINE },
   { name: '0001_v2', timestamp: Date.UTC(2026, 11, 8), sql: V2 },
   { name: '0002_columns', timestamp: Date.UTC(2026, 11, 9), sql: V3 },
   { name: '0003_polls_pulls', timestamp: Date.UTC(2026, 11, 10), sql: V4 },
   { name: '0004_time_ms', timestamp: Date.UTC(2026, 11, 11), sql: V5 },
+];
+
+export const COMPANION_MIGRATIONS: MigrationsJournal = [
+  ...LEGACY_COMPANION_MIGRATIONS,
+  { name: '0005_tasks_columns', timestamp: Date.UTC(2026, 11, 12), sql: V6 },
 ];
 
 // config.db as the hub makes it (the hub runs these; the companion only reads). Home and paused are the channels

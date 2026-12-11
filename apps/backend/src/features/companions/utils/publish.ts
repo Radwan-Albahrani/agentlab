@@ -1,7 +1,14 @@
 // Writes what the hub shows (@agentlab/platform/companion's tables): heartbeat, each chat app's connection, task cards
 // (what changed with more than their task; a task's own change writes its card with it, state.save), polls,
 // decisions, open pull requests. (A case's thread lines are the mirror's, written as they change.)
-import type { ChannelData, DecisionRow, PollRow, PullRow, TaskStatus } from '@agentlab/platform/companion';
+import {
+  closedLine,
+  type ChannelData,
+  type DecisionRow,
+  type PollRow,
+  type PullRow,
+  type TaskStatus,
+} from '@agentlab/platform/companion';
 import type { ChannelState, Phase } from '@agentlab/core/companion-model';
 import { chat } from '@/features/channels/index.ts';
 import { COMP, config, isOwner, mode } from '@/core/companion-config.ts';
@@ -16,6 +23,7 @@ import {
   state,
   writeCards,
   type CardRow,
+  type Shown,
   type Task,
 } from '@/features/tasks/index.ts';
 import { mirror } from '@/features/cases/index.ts';
@@ -78,13 +86,13 @@ function linkOf(channel: string, ts: string): string {
   return chat.attached(channel) ? chat.link(channel, ts) : '';
 }
 
-export function card(k: string, t: Task): CardRow {
+export function card(k: string, t: Task): Shown {
   const phase = t.phase ?? machine.phaseOf(t);
   const poll = state.polls[t.poll ?? ''];
   const pollOpen = Boolean(poll && POLL.is(poll.state, 'open'));
   let status = STATUS[phase];
   if (status === 'done' && pollOpen) status = 'working';
-  const closed = (t.closed ?? '').replace(/:[a-z_]+:\s*/g, '');
+  const closed = closedLine(t.closed);
   const signin = phase === 'paused' && machine.paused(t)?.why === 'signin';
   let outcome = closed || machine.outcome(t).replaceAll('_', ' ');
   if (phase === 'paused') {
@@ -105,39 +113,26 @@ export function card(k: string, t: Task): CardRow {
       ? nameOf(p.user)
       : '';
   const c = t.case;
-  const pause = machine.paused(t);
-  const resumes = phase === 'paused' ? pause?.resumes_at : null;
   const [copiedN, copiedTotal] = t.mirror ? mirror.progress(t) : [null, null];
   const clear = t.mirror?.clearing;
-  const ended = t.ended ? Date.parse(t.ended) : Number.NaN;
+  const said = poll && pollOpen ? polls.summary(poll) : outcome;
   return {
     id: k,
-    title: t.headline || t.title || '', // a case's own title once written, else the ask's start
+    phase,
     kind: p.kind === 'errand' ? 'errand' : Object.keys(reviewOf(t)).length ? 'review' : 'task',
     requester,
     status,
     waiting: status === 'waiting' ? waiting(t) : signin ? 'signin' : '', // paused: 'signin' waits for the owner too
-    outcome: poll && pollOpen ? polls.summary(poll) : outcome,
-    party: p.kind,
-    phase,
-    threadId: t.thread || '',
+    outcome: closed && said === closed ? '' : said, // the closing line is the row's own `closed`
     chatLink: linkOf(t.channel || '', t.thread_ts || ''),
-    source: t.source ?? '',
     caseLink: c ? linkOf(c.private.ch, c.private.ts) : '', // where the owner steers it
-    project: t.route.project,
-    routeBy: t.route.by,
-    routeWhy: t.route.why,
     startedBy: by && !isOwner(by) ? nameOf(by) : '',
     via: a?.via ?? '',
     approvedBy: a?.approved_by ? nameOf(a.approved_by) : '',
-    summary: t.summary?.text ?? '',
     copiedN,
     copiedTotal,
     clearingN: clear ? clear.done : null,
     clearingTotal: clear ? clear.total : null,
-    resumesAtMs: resumes ? Math.round(resumes * 1000) : null,
-    createdMs: Date.parse(t.start) || 0,
-    endedMs: Number.isFinite(ended) ? ended : null,
   };
 }
 
@@ -218,7 +213,10 @@ function channelState(app: string, old: ChannelData, at: number): [ChannelState,
 
 // Every row the hub shows (task cards, ledger items, polls, decisions, pull requests); the newest 300 cards.
 function gather(): [CardRow[], PollRow[], DecisionRow[], PullRow[]] {
-  const cards = Object.entries(state.tasks).map(([k, t]) => card(k, t));
+  const cards = Object.entries(state.tasks).map(([k, t]): CardRow => {
+    const { phase: _phase, ...shown } = card(k, t); // the record's own phase column is the one written
+    return shown;
+  });
   const pollCards = Object.values(state.polls)
     .filter((p) => chat.attached(p.channel)) // its votes and voters live in its app
     .map((p) => polls.card(p));

@@ -5,9 +5,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { POLL_FIELDS, fromColumns, openCompanionDb, type PollRow } from '@agentlab/platform/companion';
+import { and, eq } from 'drizzle-orm';
 import { Effect, Layer } from 'effect';
 import { PostsRepository } from '#backend/src/features/posts/repository.ts';
-import { pollsTable } from '#backend/src/features/posts/index.ts';
+import { pollOptions, pollVoters, pollsTable } from '#backend/src/features/posts/index.ts';
 import { PostsService } from '#backend/src/features/posts/service.ts';
 import { Database } from '#backend/src/core/database.ts';
 
@@ -52,8 +53,36 @@ const stored = (): PollRow[] =>
     .from(pollsTable)
     .all()
     .map(
-      (p) => ({ id: p.id, task: p.task, open: p.open, closes: p.closes, ...fromColumns(POLL_FIELDS, p) }) as PollRow,
+      (p) =>
+        ({
+          id: p.id,
+          task: p.task,
+          open: p.open,
+          closes: p.closes,
+          ...fromColumns(POLL_FIELDS, p),
+          options: optionsOf(p.id),
+        }) as PollRow,
     );
+
+// A poll's options with their voters, from the rows of poll_options and poll_voters.
+const optionsOf = (poll: string): PollRow['options'] =>
+  opened.db
+    .select()
+    .from(pollOptions)
+    .where(eq(pollOptions.pollId, poll))
+    .orderBy(pollOptions.position)
+    .all()
+    .map((o) => ({
+      label: o.label,
+      votes: o.votes,
+      voters: opened.db
+        .select()
+        .from(pollVoters)
+        .where(and(eq(pollVoters.pollId, poll), eq(pollVoters.option, o.position)))
+        .orderBy(pollVoters.position)
+        .all()
+        .map((v) => ({ name: v.name, avatar: v.avatar })),
+    }));
 
 test('a poll is stored as its columns and reads back whole', () => {
   polls([poll('p1')]);

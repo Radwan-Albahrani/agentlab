@@ -1,36 +1,48 @@
 // companion.db's tasks, their ledger items, the lines of a case's thread, reviews and decisions: reads and writes, no
 // rules. (The hub reads the same tables through hub/index.ts, on its own read-only connection.)
+import type { Phase } from '@agentlab/core/companion-model';
 import type { DecisionRow, LineRow } from '@agentlab/platform/companion';
 import { asc, eq, inArray, ne, notInArray, sql } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
 import { Database } from '@/core/database.ts';
 import { reviews } from '@/features/reviews/index.ts';
-import { decisions, ledgerItems, tasks, thread, type CardRow } from './schema.ts';
+import { decisions, ledgerItemMsgs, ledgerItems, taskPrs, tasks, thread, type CardRow } from './schema.ts';
 import { cardColumns, lineInsert, recordColumns, recordOf, type ItemInsert } from './utils/columns.ts';
 
 export type ReviewRowV2 = typeof reviews.$inferInsert;
+
+// A ledger item as stored: its row, with the messages it posted.
+export type StoredItem = typeof ledgerItems.$inferSelect & { msgs: [string, string][] };
 
 // A task the companion follows, as stored: its record, ledger and review.
 export interface StoredTask {
   id: string;
   record: Record<string, unknown>;
-  items: (typeof ledgerItems.$inferSelect)[];
+  items: StoredItem[];
   review: typeof reviews.$inferSelect | null;
 }
 
-// A task's record to write: with its card when the companion has one for it (a new row gets the defaults otherwise).
+// A task's record to write: with its card when the companion has one for it (a new row gets the defaults otherwise), and
+// the phase the card shows (the record's until it has one).
 export interface TaskWrite {
   id: string;
   record: Record<string, unknown>;
   createdMs: number;
   card: CardRow | null;
+  phase?: Phase;
+}
+
+// A ledger item's row and the messages it posted.
+export interface ItemWrite {
+  row: ItemInsert;
+  msgs: [string, string][];
 }
 
 // What one save changed, written in one transaction.
 export interface TasksBatch {
   tasks: TaskWrite[];
   gone: string[]; // task ids: their rows go, with their items, review and decisions
-  items: ItemInsert[];
+  items: ItemWrite[];
   goneItems: string[]; // ledger item ids
   reviews: ReviewRowV2[];
   goneReviews: string[]; // task ids
@@ -59,8 +71,21 @@ export class TasksRepository extends Context.Service<
 
     const followed = Effect.sync((): StoredTask[] => {
       const rows = db.select().from(tasks).where(eq(tasks.followed, true)).all();
+      const prs = Map.groupBy(
+        db.select().from(taskPrs).orderBy(asc(taskPrs.taskId), asc(taskPrs.position)).all(),
+        (p) => p.taskId,
+      );
+      const spots = Map.groupBy(
+        db.select().from(ledgerItemMsgs).orderBy(asc(ledgerItemMsgs.itemId), asc(ledgerItemMsgs.position)).all(),
+        (m) => m.itemId,
+      );
       const items = Map.groupBy(
-        db.select().from(ledgerItems).orderBy(asc(ledgerItems.taskId), asc(ledgerItems.seq)).all(),
+        db
+          .select()
+          .from(ledgerItems)
+          .orderBy(asc(ledgerItems.taskId), asc(ledgerItems.seq))
+          .all()
+          .map((i): StoredItem => ({ ...i, msgs: (spots.get(i.id) ?? []).map((m) => [m.channel, m.ts]) })),
         (i) => i.taskId,
       );
       const shown = new Map(
@@ -72,7 +97,10 @@ export class TasksRepository extends Context.Service<
       );
       return rows.map((r) => ({
         id: r.id,
-        record: recordOf(r),
+        record: recordOf(
+          r,
+          (prs.get(r.id) ?? []).map((p) => p.url),
+        ),
         items: items.get(r.id) ?? [],
         review: shown.get(r.id) ?? null,
       }));
@@ -84,16 +112,27 @@ export class TasksRepository extends Context.Service<
         db.transaction((tx) => {
           for (const t of batch.tasks) {
             const card = t.card ? cardColumns(t.card) : {};
-            const record = recordColumns(t.record);
+            const [record, prs] = recordColumns(t.record);
+            const columns = { ...card, ...record, ...(record.phase || !t.phase ? {} : { phase: t.phase }) };
             tx.insert(tasks)
-              .values({ createdMs: t.createdMs, ...card, ...record, id: t.id, followed: true, updatedMs: at })
-              .onConflictDoUpdate({ target: tasks.id, set: { ...card, ...record, followed: true, updatedMs: at } })
+              .values({ createdMs: t.createdMs, ...columns, id: t.id, followed: true, updatedMs: at })
+              .onConflictDoUpdate({ target: tasks.id, set: { ...columns, followed: true, updatedMs: at } })
               .run();
+            tx.delete(taskPrs).where(eq(taskPrs.taskId, t.id)).run();
+            if (prs.length)
+              tx.insert(taskPrs)
+                .values(prs.map((url, position) => ({ taskId: t.id, position, url })))
+                .run();
           }
           if (batch.gone.length) tx.delete(tasks).where(inArray(tasks.id, batch.gone)).run();
-          for (const i of batch.items) {
-            const { id: _id, ...rest } = i;
-            tx.insert(ledgerItems).values(i).onConflictDoUpdate({ target: ledgerItems.id, set: rest }).run();
+          for (const { row, msgs } of batch.items) {
+            const { id: _id, ...rest } = row;
+            tx.insert(ledgerItems).values(row).onConflictDoUpdate({ target: ledgerItems.id, set: rest }).run();
+            tx.delete(ledgerItemMsgs).where(eq(ledgerItemMsgs.itemId, row.id)).run();
+            if (msgs.length)
+              tx.insert(ledgerItemMsgs)
+                .values(msgs.map(([channel, ts], position) => ({ itemId: row.id, position, channel, ts })))
+                .run();
           }
           if (batch.goneItems.length) tx.delete(ledgerItems).where(inArray(ledgerItems.id, batch.goneItems)).run();
           for (const r of batch.reviews) {

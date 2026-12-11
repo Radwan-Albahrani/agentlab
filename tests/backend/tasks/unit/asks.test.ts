@@ -16,13 +16,13 @@ import { mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { POLL_FIELDS, events, fromColumns } from '@agentlab/platform/companion';
 import type { HubAsk } from '@agentlab/core/hub-companion';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { asks, publish } from '#backend/src/features/companions/index.ts';
 import { useSlack } from '#backend/src/features/channels/index.ts';
 import { migrateAsks as migrateHubAsks } from '#backend/src/features/companions/migrations/hub-asks.ts';
 import { COMP, config } from '#tests/backend/support/companion/env.ts';
 import { outbox } from '#backend/src/features/outbox/index.ts';
-import { pollsTable } from '#backend/src/features/posts/index.ts';
+import { pollOptions, pollVoters, pollsTable } from '#backend/src/features/posts/index.ts';
 import * as polls from '#backend/src/features/posts/utils/polls.ts';
 import * as posts from '#backend/src/features/posts/utils/posts.ts';
 import { bridgeClient as t3, projects } from '#backend/src/features/chats/index.ts';
@@ -529,11 +529,18 @@ test('polls are published for the page with their voters', async () => {
   const data = fromColumns(POLL_FIELDS, row ?? {});
   expect(row?.open).toBe(true);
   expect(data['question']).toBe('Where?');
-  expect((data['options'] as Json[] | undefined)?.[2]).toEqual({
-    label: 'Sushi',
-    votes: 1,
-    voters: [{ name: 'Alex', avatar: 'https://img/U_ALEX.png' }],
-  });
+  const sushi = COMP.db
+    .select()
+    .from(pollOptions)
+    .where(and(eq(pollOptions.pollId, p.id), eq(pollOptions.label, 'Sushi')))
+    .get();
+  expect(sushi?.votes).toBe(1);
+  const voters = COMP.db
+    .select()
+    .from(pollVoters)
+    .where(and(eq(pollVoters.pollId, p.id), eq(pollVoters.option, sushi?.position ?? -1)))
+    .all();
+  expect(voters.map((v) => [v.name, v.avatar])).toEqual([['Alex', 'https://img/U_ALEX.png']]);
 });
 
 test('poll times read as a 12 hour clock', () => {

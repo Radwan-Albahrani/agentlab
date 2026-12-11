@@ -1,8 +1,8 @@
-// The posts feature's table in companion.db (kept by the companion, read by the hub): the polls it runs. A column of the
-// POLL_FIELDS list of @agentlab/platform/companion holds a poll's field (a nested value as JSON text); the migrations make
-// the table, which this describes.
+// The posts feature's tables in companion.db (kept by the companion, read by the hub): the polls it runs, each with its
+// options and the people who voted for each. A column of the POLL_FIELDS list of @agentlab/platform/companion holds a
+// poll's field; the migrations make the tables, which these describe.
 import { secondsMs } from '@agentlab/platform/utils/seconds-column';
-import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { foreignKey, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
 export const polls = sqliteTable('polls', {
   id: text('id').primaryKey(),
@@ -15,7 +15,38 @@ export const polls = sqliteTable('polls', {
   channel: text('channel'),
   link: text('link'),
   multiple: integer('multiple'),
-  options: text('options'),
 });
+
+// A poll's option, in the order it was asked, with the votes it has.
+export const pollOptions = sqliteTable(
+  'poll_options',
+  {
+    pollId: text('poll_id')
+      .notNull()
+      .references(() => polls.id, { onDelete: 'cascade' }),
+    position: integer('position').notNull(),
+    label: text('label').notNull(),
+    votes: integer('votes').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.pollId, t.position] })],
+);
+
+// Who voted for an option: the name and avatar the poll shows.
+export const pollVoters = sqliteTable(
+  'poll_voters',
+  {
+    pollId: text('poll_id').notNull(),
+    option: integer('option').notNull(),
+    position: integer('position').notNull(),
+    name: text('name').notNull(),
+    avatar: text('avatar').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.pollId, t.option, t.position] }),
+    foreignKey({ columns: [t.pollId, t.option], foreignColumns: [pollOptions.pollId, pollOptions.position] }).onDelete(
+      'cascade',
+    ),
+  ],
+);
 
 export type PollInsert = typeof polls.$inferInsert;
