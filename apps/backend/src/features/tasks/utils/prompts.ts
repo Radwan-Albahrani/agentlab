@@ -129,7 +129,7 @@ export function task(t: TaskPrompt): string {
     p +
     '\n\n## Your reply\nIt is posted word for word in this thread, for everyone in it, when you send it with' +
     ' "to": "thread": the answer, readable on its own, not how you got there (no tool or character counts, no "I sent' +
-    ' an edit"). If there is nothing to say, send nothing and end the turn.' +
+    ' an edit"). If there is nothing to say, send {"type": "no_action", "why": "<a few words>"} and end the turn.' +
     sending(
       box,
       t.owner,
@@ -159,7 +159,8 @@ export function standardStart(box: string): string {
 export function nudge(who: string, box: string): string {
   return (
     `You sent nothing to ${who} this turn (${box}/receipts.json says what was refused). If ${who} should get an` +
-    ' answer, send it now through the outbox; if there is nothing to say, end the turn.'
+    ' answer, send it now through the outbox; if there is nothing to say, send {"type": "no_action", "why": "<a few' +
+    ' words>"} and end the turn.'
   );
 }
 
@@ -231,7 +232,7 @@ export function groupRules(
     ` got there. ${owner} does not follow this conversation, so never write to them in it. Anything sensitive` +
     ` (access, money, deleting, live data, sharing, posting elsewhere) needs an "approval" from ${owner} first;` +
     ` tell ${guest} you are checking. Messages may come from several people: each starts with "<name>:".` +
-    ' If there is nothing to say, send nothing and end the turn.' +
+    ' If there is nothing to say, send {"type": "no_action", "why": "<a few words>"} and end the turn.' +
     sending(
       box,
       owner,

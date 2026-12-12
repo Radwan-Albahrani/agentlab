@@ -179,11 +179,11 @@ export function beginTurn(task: Task, by: TurnBy, at: Place, who = ''): void {
 }
 
 // The running turn is taken over by a new message (`by`, written at `at`, by the person `who` unless the owner): it is
-// answered there now.
-export function retakeTurn(task: Task, by: TurnBy, at: Place, who = ''): void {
+// answered there now. `since`: what the agent sent before it (epoch ms) does not stand for it; now by default.
+export function retakeTurn(task: Task, by: TurnBy, at: Place, who = '', since = Date.now()): void {
   check(task, by, at);
   if (!running(task)) beginTurn(task, by, at, who);
-  else send(task, { type: 'retake', by, place: at, at: Date.now(), who });
+  else send(task, { type: 'retake', by, place: at, at: since, who });
 }
 
 // The people the running turn's author waits to hear from, as the ledger's `to` values of the agent's messages; null for
@@ -204,6 +204,8 @@ export function waitingFor(task: Task, owner: string): string[] {
   const p = party(task);
   if (t.by === 'decision' && p.kind === 'colleague') return [p.user, owner];
   if (t.by === 'colleague') return [t.who || (p.kind === 'colleague' ? p.user : owner)];
+  // the owner wrote in the colleague's thread: the colleague reads the answer there
+  if (t.by === 'owner' && p.kind === 'colleague' && task.case && place(task) === 'thread') return [p.user];
   return [owner];
 }
 

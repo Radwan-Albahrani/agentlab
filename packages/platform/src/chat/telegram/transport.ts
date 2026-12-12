@@ -20,7 +20,7 @@ import { GUEST, guestState, moveGuest, type GuestState } from './machines.ts';
 import * as background from '../later.ts';
 import { OUTBOX_FILE_MAX, OUTBOX_FILE_MAX_MB } from '../limits.ts';
 import { pickUser } from '../people.ts';
-import { buttonData, cap, emoji, freeName, head, split } from '../text.ts';
+import { buttonData, cap, chars, emoji, freeName, head, split } from '../text.ts';
 import { asRecord as rec, asRecords as arr, asString as str } from '../../utils/json.ts';
 import { canState } from '../../utils/machine.ts';
 import { say } from '../when.ts';
@@ -54,6 +54,7 @@ export const RICH_LIMIT = 30000; // the API allows 32768 characters per rich mes
 export const RICH_MAX = 32000; // ...counted after escaping
 export const HTML_LIMIT = 3900; // 4096 per sendMessage
 export const PLAIN_LIMIT = 4000;
+const GUEST_CUT = '\n\n(Too long for a reply here: ask me to continue in private.)';
 export const CAPTION_LIMIT = 1024; // per photo/video/document caption
 export const MAX_DOWNLOAD = 20 * 1024 * 1024; // what getFile serves bots
 export const GROUPS_PER_PERSON = 20;
@@ -1417,8 +1418,11 @@ export class TelegramTransport implements Transport {
       }
     }
     if (!refused(failure)) throw failure;
+    // a reply is one message the bot can't add to: plain text that is too long says so instead of just ending
+    const fits = chars(body) <= HTML_LIMIT;
+    const shown = fits ? body : `${fmt.truncate(body, HTML_LIMIT - GUEST_CUT.length)}${GUEST_CUT}`;
     return send({
-      [textKey]: fmt.toHtml(fmt.truncate(body, HTML_LIMIT)).trim() || '·',
+      [textKey]: fmt.toHtml(shown).trim() || '·',
       parse_mode: 'HTML',
       link_preview_options: { is_disabled: true },
     });

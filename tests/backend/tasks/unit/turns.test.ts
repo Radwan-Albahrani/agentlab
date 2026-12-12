@@ -1,6 +1,10 @@
 import { bot, fresh, got, IDLE_RECORD, setSettings, slack, t3Quiet } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { epochMs, stamp } from '@agentlab/t3/db';
+import { outbox } from '#backend/src/features/outbox/index.ts';
+import * as nudge from '#backend/src/features/tasks/utils/nudge.ts';
 import { RESTART_CUT_MS } from '@agentlab/t3/ended';
 import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { useSlack } from '#backend/src/features/channels/index.ts';
@@ -382,6 +386,74 @@ test("the follow-up names whose answer is waited for: a colleague's turn, a deci
   const author = await nudged(group);
   expect(author).toMatch(/You sent nothing to (Bea|U_BEA) this turn/);
   expect(author).not.toMatch(/Alex|U_ALEX/);
+  // the owner writes in the colleague's thread: the colleague reads the answer there, so the colleague is named
+  const inTheirThread = aTask({
+    kind: 'colleague',
+    who: 'U_ALEX',
+    case: CASE,
+    extra: { thread: 'T_T', thread_ts: '60.4' },
+  });
+  if (inTheirThread.turn) inTheirThread.turn = { ...inTheirThread.turn, by: 'owner', place: 'thread' };
+  const ownerWrote = await nudged(inTheirThread);
+  expect(ownerWrote).toMatch(/You sent nothing to (Alex|U_ALEX) this turn/);
+  expect(ownerWrote).not.toMatch(/nothing to \S+ and \S+ this turn/); // the colleague alone
+});
+
+test('an item that went nowhere never counts as handed over: failed, withdrawn, a failed upload', () => {
+  const t = aTask();
+  ledger.add(t, 'message', 'failed', { to: 'thread', text: 'x' });
+  ledger.add(t, 'approval', 'withdrawn', { text: 'a change the agent took back' });
+  const upload = ledger.add(t, 'message', 'sent', {
+    to: 'thread',
+    text: 'with a file',
+    attachments: [{ name: 'a.png', path: '', state: 'failed', note: 'the app did not take it' }],
+  });
+  expect(upload.state).toBe('sent');
+  expect(ledger.handedOver(t)).toBe(false);
+  ledger.add(t, 'message', null, { to: 'thread', text: 'still on its way' }); // received: on its way
+  expect(ledger.handedOver(t)).toBe(true);
+  const waiting = aTask({ extra: { thread: 'T_W', thread_ts: '9.2' } });
+  ledger.add(waiting, 'message', 'awaiting_owner', { to: 'Ali', text: 'a draft the owner will see' });
+  expect(ledger.handedOver(waiting)).toBe(true); // waiting for the owner's approval counts
+});
+
+test('a message whose upload failed gets the follow-up: nothing reached the chat', async () => {
+  t3Quiet();
+  const sent = followUps();
+  const t = aTask({ extra: { channel: 'C9', thread: 'T_U', thread_ts: '9.3', outbox: 'C9-93' } });
+  mkdirSync(join(outbox.outboxFolder(), t.outbox), { recursive: true });
+  writeFileSync(join(outbox.outboxFolder(), t.outbox, 'proof.png'), 'png');
+  spyOn(bot, 'filesUploadV2').mockRejectedValue(new Error('upload broke'));
+  await agentSends(t, [{ type: 'message', to: 'thread', text: 'Proof', files: ['proof.png'] }]);
+  expect(ledger.items(t).at(-1)?.attachments?.[0]?.state).toBe('failed');
+  snap('completed', 'Done.');
+  await tasks.tick(t);
+  expect(sent.at(-1)).toContain('You sent nothing to');
+});
+
+test('a follow-up refused after the turn was stopped meanwhile does not raise', async () => {
+  t3Quiet();
+  const t = aTask();
+  spyOn(t3, 'send').mockImplementation(() => {
+    machine.endTurn(t, 'stopped', true); // the owner's stop lands while the message is in flight
+    return Promise.resolve({ ok: false, error: 'T3 is down' });
+  });
+  expect(await nudge.send(t)).toBe(false);
+  expect(machine.running(t)).toBe(false);
+});
+
+test('an errand that stays silent after its follow-up tells the owner in the errand thread, never the requester', async () => {
+  t3Quiet();
+  followUps();
+  const t = aTask({ who: 'U_ALEX', kind: 'errand', case: ERRAND_CASE, extra: { channel: 'D_OWNER' } });
+  snap('completed', 'The private brief says no.');
+  await tasks.tick(t); // the follow-up
+  snap('completed', 'The private brief says no.', { requested: after(machine.nudgedAt(t)) });
+  await tasks.tick(t);
+  expect(machine.outcome(t)).toBe('silent');
+  const told = bot.messages.filter((m) => String(m['text']).includes('Finished without a reply'));
+  expect(told.map((m) => m['channel'])).toEqual(['D_OWNER']);
+  expect(bot.text()).not.toContain('private brief');
 });
 
 test("a message only to the owner does not answer a colleague's turn, nor one only to the colleague the owner's", async () => {
@@ -862,6 +934,7 @@ test('a task too big for the standard model moves once to the default model in t
   expect(machine.running(t)).toBe(true);
   expect(sent).toHaveLength(1); // only the hand-over itself
   expect(bot.text()).not.toContain('Handing this on');
+  await Bun.sleep(10); // the default model's run is requested a moment after the hand-over, and answers after that
   await answers(t, 'Fixed it: PR #12.');
   snap('completed', 'Fixed it: PR #12.', { requested: after(t.escalated ?? '') }); // the default model's run began
   await tasks.tick(t);
@@ -1073,6 +1146,21 @@ test('a review turn is never asked to answer: its thread gets no message of the 
   await tasks.tick(t);
   expect(sent).toEqual([]);
   expect(machine.running(t)).toBe(false);
+});
+
+test("a message sent before the escalation does not stand for the default model's run", async () => {
+  t3Quiet();
+  const sent = followUps();
+  spyOn(t3, 'escalate').mockResolvedValue({ ok: true });
+  const t = aTask({ extra: { model: 'standard' } });
+  await agentSends(t, [
+    { type: 'message', to: 'thread', text: 'On it: handing this to the stronger model.' },
+    { type: 'escalate', why: 'needs a code change' },
+  ]);
+  snap('completed', 'Fixed it.', { requested: after(t.escalated ?? '') }); // the default model's run began and ended
+  await tasks.tick(t);
+  expect(sent.at(-1)).toContain('You sent nothing to');
+  expect(machine.running(t)).toBe(true);
 });
 
 test('a default model that sends nothing after an escalation is asked once, like any turn', async () => {

@@ -39,7 +39,7 @@ export async function send(task: Task): Promise<boolean> {
   machine.nudged(task, stamp());
   const res = await t3.send(task.thread, prompts.nudge(waiting.join(' and '), prompts.outbox(task.outbox)));
   if (!res.ok) {
-    machine.nudged(task, ''); // not sent: nothing waits for a run
+    if (machine.running(task)) machine.nudged(task, ''); // not sent: nothing waits for a run (unless it was stopped meanwhile)
     log.warn('follow-up for an answer not sent:', t3.replyText(res));
     return false;
   }

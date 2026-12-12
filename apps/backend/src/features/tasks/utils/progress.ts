@@ -1,7 +1,7 @@
 // What a turn shows in the chat: the agent's questions and final reply, a case's reply posted by the owner's rules, and
 // the thinking line's working and closing words.
 import * as policy from '@agentlab/core/policy';
-import { firstSentence, mins, noEmoji } from '@agentlab/platform/chat/text';
+import { firstSentence, MESSAGE_MAX, mins, noEmoji } from '@agentlab/platform/chat/text';
 import { pyStr as str } from '@agentlab/platform/utils/json';
 import { errorText } from '@agentlab/platform/utils/text';
 import { MINUTE_MS, epochMs } from '@agentlab/platform/utils/time';
@@ -215,7 +215,7 @@ async function postByRule(task: Task, md: string): Promise<void> {
   const it = ledger.add(task, 'message', null, {
     to: 'channel',
     label: chat.channelRef(channel),
-    text: clip(md, 2900),
+    text: clip(md, MESSAGE_MAX),
     files: [],
   });
   await posts.offer(task, it);

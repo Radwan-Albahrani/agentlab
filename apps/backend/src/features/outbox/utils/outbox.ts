@@ -304,7 +304,10 @@ async function message(task: Task, it: Item): Promise<void> {
     const text = it.text ?? '';
     const md = text + (held ? `\n:no_entry: Held back: ${held}` : '');
     if (attachments.ready(it).length) await attachments.upload(it, [[ch, tts]], md || null);
-    else if (md) await chat.post(ch, tts, text.slice(0, 150) || 'Files', { md });
+    else if (md && !(await chat.post(ch, tts, text.slice(0, 150) || 'Files', { md }))) {
+      ledger.move(task, it, 'failed', `${chat.APP()} didn't take it: ${chat.lastError()}`.slice(0, 300));
+      return;
+    }
     ledger.move(task, it, 'sent');
   } else if (to === 'requester') {
     await errands.offerReply(task, it);

@@ -82,6 +82,70 @@ test('a message of the longest size reaches Slack whole: split across messages, 
   expect(last(t)?.state).toBe('sent');
 });
 
+test('a long message waiting for the owner keeps working buttons: Send it delivers it whole', async () => {
+  const t = taskIn();
+  const text = longText(11_500);
+  await agentSends(t, [{ type: 'message', to: 'Ali', text }]);
+  const item = got(last(t), 'item');
+  expect(item.state).toBe('awaiting_owner');
+  const cards = bot.messages.filter((m) => JSON.stringify(m['blocks'] ?? '').includes('post_send'));
+  expect(cards).toHaveLength(1); // one message carries the buttons: the one the item's card is
+  expect(bot.messages.filter((m) => m['channel'] === 'D_U_ALI')).toEqual([]);
+  await click('post_send');
+  expect(last(t)?.state).toBe('sent');
+  const cardTs = `${bot.messages.indexOf(got(cards[0], 'card')) + 1}.0`;
+  const rewritten = bot.updates.filter((u) => u['ts'] === cardTs);
+  expect(rewritten.length).toBeGreaterThan(0); // the message with the buttons is the one rewritten
+  expect(JSON.stringify(rewritten)).not.toContain('post_send'); // and it has no buttons now
+  const toAli = bot.messages.filter((m) => m['channel'] === 'D_U_ALI').map((m) => JSON.stringify(m));
+  expect(toAli.length).toBeGreaterThan(1); // split, in order
+  expect(toAli.join('')).toContain((text.split('\n').at(-1) ?? '').slice(-10));
+});
+
+test('a long text with files goes as messages first and then the files, never cut for a caption', async () => {
+  const t = taskIn();
+  put(t, 'proof.png');
+  const text = longText(5000);
+  await agentSends(t, [{ type: 'message', to: 'thread', text, files: ['proof.png'] }]);
+  const inThread = bot.messages.filter((m) => m['channel'] === 'C_TECH' && m['thread_ts'] === '300.1');
+  expect(inThread.map((m) => JSON.stringify(m)).join('')).toContain((text.split('\n').at(-1) ?? '').slice(-10));
+  const up = got(bot.uploads[0], 'upload');
+  expect(up['initial_comment']).toBeUndefined();
+  expect(JSON.stringify(bot.messages)).not.toContain('the rest is in the T3 chat');
+  expect(last(t)?.state).toBe('sent');
+});
+
+test('a short text with files stays the files caption', async () => {
+  const t = taskIn();
+  put(t, 'proof.png');
+  await agentSends(t, [{ type: 'message', to: 'thread', text: 'Proof', files: ['proof.png'] }]);
+  expect(got(bot.uploads[0], 'upload')['initial_comment']).toBe('Proof');
+});
+
+test('a long message that stops partway is failed, never recorded as sent', async () => {
+  const t = taskIn();
+  let posts = 0;
+  const post = bot.chat.postMessage.bind(bot.chat);
+  spyOn(bot.chat, 'postMessage').mockImplementation((kw) => {
+    posts += 1;
+    return posts === 2 ? Promise.reject(new Error('ratelimited')) : post(kw);
+  });
+  await agentSends(t, [{ type: 'message', to: 'thread', text: longText(MESSAGE_MAX) }]);
+  expect(last(t)?.state).toBe('failed');
+  expect(last(t)?.note).toContain('ratelimited');
+  expect(posts).toBeGreaterThanOrEqual(2);
+});
+
+test('the pieces of a long text that opens a thread all go into it', async () => {
+  const opened = await got(slack, 'slack').startThread('C_TECH', 'x', 'Head', { md: longText(11_500) });
+  const [ts] = opened;
+  expect(ts).toBeTruthy();
+  const pieces = bot.messages.filter((m) => m['channel'] === 'C_TECH');
+  expect(pieces.length).toBeGreaterThan(1);
+  expect(pieces[0]?.['thread_ts']).toBeUndefined();
+  for (const m of pieces.slice(1)) expect(m['thread_ts']).toBe(ts);
+});
+
 test("files go into the task's own thread", async () => {
   const t = taskIn();
   writeFileSync(join(outbox.outboxFolder(), t.outbox, 'proof.png'), 'png');

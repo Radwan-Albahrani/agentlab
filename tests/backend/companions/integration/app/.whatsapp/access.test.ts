@@ -65,19 +65,18 @@ test("their trigger in their chat is their request, the owner sees it, and it's 
     ['react', '👀'],
     ['send', 'Thinking…'],
   ]); // it read it, and works on it
+  const status = gowa.sends(FRIEND).find(([path]) => path === '/send/message');
+  expect(status?.[1]['reply_message_id']).toBe(p['id']); // the status line is a reply to their message
   gowa.calls = [];
   await finish(task, 'On the 15th.', 'owner'); // told the owner only: Alex still waits for an answer, so it is asked first
   expect(machine.running(task)).toBe(true);
   expect(inTheirChat(FRIEND)).toEqual([]); // nothing of it shows
   await agentSends(task, [{ type: 'message', to: 'colleague', text: 'It is due on the 15th.' }]);
   // the answer takes over the status message of the call, which already quotes it
-  const answer = gowa
-    .sends(FRIEND)
-    .map(([, b]) => b)
-    .find((b) => String(b['message']).includes('the 15th'));
-  expect(String(answer?.['message']).startsWith(fmt.signature('Leafy'))).toBe(true);
-  expect(inTheirChat(FRIEND).at(-1)).toEqual(['edit', 'It is due on the 15th.']);
-  expect(p['id']).toBeTruthy();
+  const answer = gowa.sends(FRIEND).find(([, b]) => String(b['message']).includes('the 15th'));
+  expect(answer?.[0]).toMatch(/^\/message\/.+\/update$/); // an edit of that status message, not a new message
+  expect(String(answer?.[1]['message']).startsWith(fmt.signature('Leafy'))).toBe(true);
+  expect(inTheirChat(FRIEND)).toEqual([['edit', 'It is due on the 15th.']]);
   expect(new Set(gowa.sends().map(([, b]) => b['phone']))).toEqual(new Set([OWNER, FRIEND]));
 });
 

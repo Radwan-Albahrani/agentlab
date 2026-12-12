@@ -184,7 +184,7 @@ describe.skipIf(!SOCKET)('on a real queue', () => {
     expect(bot.text()).toContain('Start a new conversation with me');
   });
 
-  test("the turn's last words wait for its items still being delivered, so the chat reads as the agent wrote", async () => {
+  test("the turn's end waits for its items still being delivered, and the agent's last words are never posted", async () => {
     const t = aTask({ extra: { channel: 'C_TECH', thread_ts: '310.1', outbox: 'C_TECH-3101', line: null } });
     mkdirSync(join(outbox.outboxFolder(), t.outbox), { recursive: true });
     spyOn(t3, 'snapshot').mockImplementation(snapshot('completed', 'All done: the dead letters are gone.'));
@@ -198,13 +198,39 @@ describe.skipIf(!SOCKET)('on a real queue', () => {
     await Bun.sleep(100);
     await tasks.tick(t); // the turn ended in T3 while its message is still on its way
     expect(machine.running(t)).toBe(true);
+    expect(inThread().some((s) => s.includes('Purged'))).toBe(false); // not out yet: the turn is held for it
     await until('the pass to finish the turn', async () => {
       await tasks.tick(t);
       return !machine.running(t);
     });
     const said = inThread();
-    expect(said.findIndex((s) => s.includes('Purged'))).toBeGreaterThanOrEqual(0);
-    expect(said.findIndex((s) => s.includes('Purged'))).toBeLessThan(said.findIndex((s) => s.includes('All done')));
+    expect(said.filter((s) => s.includes('Purged'))).toHaveLength(1); // delivered once, before the turn closed
+    expect(machine.outcome(t)).toBe('answered');
+    expect(said.some((s) => s.includes('All done'))).toBe(false); // the agent's last words go nowhere
+  });
+
+  test('items are delivered in the order the agent wrote them, and the turn ends after the last', async () => {
+    const t = aTask({ extra: { channel: 'C_TECH', thread_ts: '311.1', outbox: 'C_TECH-3111', line: null } });
+    mkdirSync(join(outbox.outboxFolder(), t.outbox), { recursive: true });
+    spyOn(t3, 'snapshot').mockImplementation(snapshot('completed', 'Both are out.'));
+    const post = bot.chat.postMessage.bind(bot.chat);
+    spyOn(bot.chat, 'postMessage').mockImplementation(async (kw) => {
+      if (String(kw['text']).includes('First')) await Bun.sleep(300); // the first is the slow one
+      return post(kw);
+    });
+    const inThread = () => bot.messages.filter((m) => m['thread_ts'] === '311.1').map((m) => String(m['text']));
+    await agentSends(t, [
+      { type: 'message', to: 'thread', text: 'First: the count' },
+      { type: 'message', to: 'thread', text: 'Second: the cause' },
+    ]);
+    await until('the turn to end', async () => {
+      await tasks.tick(t);
+      return !machine.running(t);
+    });
+    const said = inThread();
+    expect(said.findIndex((s) => s.includes('First'))).toBeGreaterThanOrEqual(0);
+    expect(said.findIndex((s) => s.includes('First'))).toBeLessThan(said.findIndex((s) => s.includes('Second')));
+    expect(said.some((s) => s.includes('Both are out'))).toBe(false);
   });
 
   test('a deliver job is not sent twice for the same item', async () => {

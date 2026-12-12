@@ -155,11 +155,16 @@ function awaitingRun(since: string | undefined, s: t3.Snapshot, at: number): boo
 }
 
 // The default model's run began after the hand-over, or never did within the grace: its own end needs an answer like any
-// turn's, so the hand-over is spent.
+// turn's, so the hand-over is spent. When it began, what the standard model sent before does not stand for the default
+// model's answer: the turn's baseline moves to when that run was requested.
 function escalationBegun(task: Task, s: t3.Snapshot, at: number): void {
   if (!task.escalated) return;
   const begun = Boolean(s.requested && s.requested > task.escalated);
   if (begun || at - epochMs(task.escalated) >= ESCALATE_GRACE_MS) delete task.escalated;
+  const { by, who } = machine.turn(task);
+  if (begun && by && machine.running(task)) {
+    machine.retakeTurn(task, by, machine.place(task), who, epochMs(s.requested ?? ''));
+  }
 }
 
 // Post the agent's new questions with numbered options.

@@ -25,9 +25,10 @@ export function isReview(task: Task): boolean {
 }
 
 // Does only the owner read what is posted at `place` (where the turn answers, by default)? Their private thread in a
-// case, or their own DM with the companion; never a colleague's thread, whoever's turn it is.
+// case, an errand's thread (the owner's own; the requester only gets what the agent sends), or their own DM with the
+// companion; never a colleague's thread, whoever's turn it is.
 export function readByOwnerAlone(task: Task, place: Place = machine.place(task)): boolean {
-  if (place === 'case') return true;
+  if (place === 'case' || task.case?.head === 'errand') return true;
   return place === 'thread' && !task.case && machine.party(task).kind === 'owner' && chat.isDm(task.channel);
 }
 
