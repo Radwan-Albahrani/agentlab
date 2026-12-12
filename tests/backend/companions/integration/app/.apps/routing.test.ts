@@ -40,6 +40,7 @@ import {
   type Json,
   type Task,
 } from '#backend/src/features/tasks/index.ts';
+import { aSnapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
 import { GROUP as WA_GROUP, OWNER as WA_OWNER } from '@agentlab/platform/chat/whatsapp/fake';
 import { group, message, user } from '@agentlab/platform/chat/telegram/fake';
 
@@ -362,7 +363,8 @@ describe('notices across apps', () => {
     const task = onlyTask();
     await tasks.reply(task, 'The release notes are out.', null, 'asked you'); // a question: nothing to post
     expect(bot.messages.filter((m) => m['text'] === 'Post this?')).toEqual([]);
-    await tasks.reply(task, 'The release notes are out.');
+    await agentSends(task, [{ type: 'message', to: 'thread', text: 'The release notes are out.' }]);
+    await tasks.finishTurn(task, aSnapshot('completed', 'Sent.')); // what it sent to the thread is what the rule offers on
     await settled();
     const cards = bot.messages.filter((m) => m['text'] === 'Post this?');
     expect(cards).toHaveLength(1);

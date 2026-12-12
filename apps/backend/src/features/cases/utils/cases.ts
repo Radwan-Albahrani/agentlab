@@ -352,8 +352,9 @@ export async function ask(task: Task, text: string, files: Json[] | null, ts: st
     return;
   }
   const waiting = ledger.pending(task, 'approval');
+  const owner = chat.name(chat.owner(task.channel));
   let msg = prompts.ownerPrivate(
-    chat.name(chat.owner(task.channel)),
+    owner,
     who(task),
     prompts.outbox(task.outbox),
     chat.ask(text).trim(),
@@ -361,6 +362,8 @@ export async function ask(task: Task, text: string, files: Json[] | null, ts: st
   );
   const paths = await chat.download(files, `${task.channel}-${task.thread_ts.replaceAll('.', '')}`);
   if (paths.length) msg += `\n\nFiles (saved for you):\n${paths.map((p) => `- ${p}`).join('\n')}`;
+  const rules = prompts.sendingUpdate(task.sending_rules, prompts.outbox(task.outbox), owner); // an old task, told once
+  msg += rules;
   const res = await t3.send(task.thread, msg);
   if (!res.ok) {
     await chat.post(c[0], c[1], 'Could not ask', { md: `:warning: I couldn't pass that on: ${t3.replyText(res)}` });
@@ -382,6 +385,7 @@ export async function ask(task: Task, text: string, files: Json[] | null, ts: st
     options: {},
     last_status: '',
     last_status_at: 0,
+    ...(rules ? { sending_rules: prompts.sendingFingerprint() } : {}),
   });
   const line = await chat.noteOnly(c[0], c[1], THINKING);
   task.line = line ? { ch: c[0], ts: line, since: Date.now() } : null;

@@ -6,7 +6,7 @@ import { MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { publish } from '#backend/src/features/companions/index.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { machine, tasking as tasks } from '#backend/src/features/tasks/index.ts';
-import { aTask, snapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
+import { aTask, agentSends, snapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
 
 beforeEach(fresh);
 afterEach(() => {
@@ -77,6 +77,7 @@ test('an expired sign-in waits instead of failing and goes on once the login is 
 
   turn('completed', '2026-11-16T21:00:00.000Z');
   t.latest = 'The queue is empty.';
+  await agentSends(t, [{ type: 'message', to: 'thread', text: 'The queue is empty.' }]);
   await tasks.tick(t);
   expect(machine.running(t)).toBe(false);
   expect(machine.outcome(t)).toBe('answered');
@@ -90,6 +91,7 @@ test('the owner continuing the chat in T3 ends the wait and the turn finishes as
   expect(t.paused?.why).toBe('signin');
   turn('completed', '2026-11-16T21:00:00.000Z'); // the owner's "continue" in T3 ran and finished
   t.latest = 'Done after all.';
+  await agentSends(t, [{ type: 'message', to: 'thread', text: 'Done after all.' }]);
   await tasks.tick(t);
   expect(sent).toEqual([]);
   expect(machine.running(t)).toBe(false);

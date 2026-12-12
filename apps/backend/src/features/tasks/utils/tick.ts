@@ -10,6 +10,7 @@ import { where } from './follow-up.ts';
 import { finishTurn, held } from './finish.ts';
 import { config, log } from './host.ts';
 import * as machine from './lifecycle.ts';
+import * as nudge from './nudge.ts';
 import { isReview, postLine, quiet, setLine, THINKING } from './lines.ts';
 import { closeLine, howToAnswer, questionText, reply, workingLine } from './progress.ts';
 import type { Json, Task } from './shapes.ts';
@@ -78,6 +79,7 @@ export async function tick(task: Task): Promise<void> {
   const at = now();
   await syncTitle(task, s);
   await takenToT3(task, s);
+  escalationBegun(task, s);
   machine.setAsking(task, Boolean(s.requests.length || s.asked.length));
   const newest = s.messages.at(-1);
   if (newest) {
@@ -105,11 +107,12 @@ export async function tick(task: Task): Promise<void> {
   if (machine.paused(task)?.why === 'slot') return; // held over "Reviews at a time": the reviews pass resumes it
   if (!task.quiet_since) task.quiet_since = at;
   if (task.workers_said && at - task.quiet_since < config.SETTLE_MS) return; // orchestrators may start more workers
-  if (handingOn(task, s, at)) return;
+  if (handingOn(task, s, at) || awaitingRun(machine.nudgedAt(task) || undefined, s, at)) return;
   if (await restarting(task, s, at)) return;
   if (await holdForSignIn(task, s, at)) return;
   if ((await holdForLimit(task, s, at)) || (await retryTransient(task, s, at))) return;
   if (await held(task)) return; // what the agent sent goes out before its last words
+  if (nudge.needed(task, s) && (await nudge.send(task))) return; // its follow-up's run is the turn's end now
   await finishTurn(task, s);
 }
 
@@ -142,9 +145,18 @@ export const ESCALATE_GRACE_MS = 90 * SECOND_MS; // how long an escalated chat's
 // The standard model handed the task on and the default model's run has yet to start: the turn is not over, and the
 // standard model's last words are never its answer.
 function handingOn(task: Task, s: t3.Snapshot, at: number): boolean {
-  const since = task.escalated;
-  const started = Boolean(since && s.requested && s.requested > since); // a run was asked for after the hand-over
+  return awaitingRun(task.escalated, s, at);
+}
+
+// A message went into the chat at `since` (a stamp) and the run it asks for has yet to start: the turn is not over.
+function awaitingRun(since: string | undefined, s: t3.Snapshot, at: number): boolean {
+  const started = Boolean(since && s.requested && s.requested > since);
   return Boolean(since) && !started && at - epochMs(since) < ESCALATE_GRACE_MS;
+}
+
+// The default model's run began after the hand-over: its own end needs an answer, so the hand-over is spent.
+function escalationBegun(task: Task, s: t3.Snapshot): void {
+  if (task.escalated && s.requested && s.requested > task.escalated) delete task.escalated;
 }
 
 // Post the agent's new questions with numbered options.

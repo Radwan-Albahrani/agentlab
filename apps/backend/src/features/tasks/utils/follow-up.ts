@@ -92,7 +92,7 @@ export function at(task: Task, place: Place): [string, string] {
   return [task.channel, task.thread_ts];
 }
 
-// Where the turn's final message, and the agent's questions, go (machine.finalGoesTo).
+// Where the turn's reply to this thread, and the agent's questions, go (machine.finalGoesTo).
 export function answerPlace(task: Task): [string, string] {
   return at(task, machine.finalGoesTo(task));
 }

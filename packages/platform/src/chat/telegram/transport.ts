@@ -1695,16 +1695,16 @@ export class TelegramTransport implements Transport {
     };
   }
 
-  // A guest chat's turn is over: the reply shows the answer (or how it ended) and the files sent this turn.
+  // A guest chat's turn is over: a failure or a stop shows in the reply, and so does a code line (md); otherwise the reply
+  // keeps what was sent to it.
   async turnEnded(channel: string, _ts: string, md: string, outcome: string): Promise<void> {
     if (!this.isGuest(channel)) return;
     const cid = String(channel);
-    const said = md.trim();
-    const text =
-      ['answered', 'nothing_to_do', 'silent', 'asked'].includes(outcome) && said
-        ? md
-        : (GUEST_ENDS[outcome] ?? 'Done.') + (outcome === 'failed' && said ? `\n\n${md}` : '');
-    await this.guestShow(cid, text, this.turnFiles(cid));
+    // the reply already shows what was sent to it (guestPost): a turn that ended well only closes a reply nothing filled
+    const empty = !this.guestState(cid)?.shown;
+    const bad = outcome === 'failed' || outcome === 'stopped';
+    const text = md.trim() || (bad || empty ? (GUEST_ENDS[outcome] ?? 'Done.') : '');
+    if (text) await this.guestShow(cid, text, this.turnFiles(cid));
     const st = this.guestState(cid);
     if (st && canState(GUEST, st.state, { type: 'answer' })) {
       this.guestSave(cid, { ...st, state: moveGuest(st.state, { type: 'answer' }) });

@@ -3,7 +3,7 @@ import { bot, fresh, t3Quiet } from '#tests/backend/support/companion/harness.ts
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { MINUTE_MS, SECOND_MS, stamp } from '@agentlab/platform/utils/time';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
-import { tasking as tasks } from '#backend/src/features/tasks/index.ts';
+import { tasking as tasks, type Task } from '#backend/src/features/tasks/index.ts';
 import { aSnapshot, aTask, snapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
 
 beforeEach(async () => {
@@ -47,6 +47,15 @@ test('the working line adds the time from a minute on', () => {
   expect(line(7 * MINUTE_MS)).toContain('7 min');
 });
 
+test("the working line shows the agent's step only where the owner alone reads it", () => {
+  const step = { latest: 'Reading the queue state.', seen: '2', step_from: '1' };
+  const line = (extra: Partial<Task>, kind: 'owner' | 'colleague' = 'owner'): string =>
+    tasks.workingLine(aTask({ kind, extra: { ...step, ...extra } }), aSnapshot(null), Date.now());
+  expect(line({ channel: 'D9' })).toContain('Reading the queue state.'); // the owner's own DM
+  expect(line({ channel: 'C9' })).not.toContain('Reading'); // a channel thread others read
+  expect(line({ channel: 'D9' }, 'colleague')).not.toContain('Reading'); // a colleague's chat
+});
+
 test('the status reply says how long the turn has been open', async () => {
   const t = aTask();
   spyOn(t3, 'snapshot').mockImplementation(snapshot(null));
@@ -57,12 +66,12 @@ test('the status reply says how long the turn has been open', async () => {
   expect(JSON.stringify(bot.messages.at(-1) ?? {})).toContain('Still working for 5 min.');
 });
 
-test('the answer ends with how long the turn took, from a minute on', async () => {
+test('the line a failed turn ends with says how long the turn took, from a minute on', async () => {
   const footer = async (ago: number): Promise<string> => {
     bot.reset();
     const t = aTask({ extra: { burst_start: stamp(Date.now() - ago) } });
     if (t.line) t.line.since = Date.now() - ago;
-    spyOn(t3, 'snapshot').mockImplementation(snapshot('completed', 'The queue is empty.'));
+    spyOn(t3, 'snapshot').mockImplementation(snapshot('failed', 'The queue is empty.'));
     await tasks.tick(t);
     return bot.text();
   };

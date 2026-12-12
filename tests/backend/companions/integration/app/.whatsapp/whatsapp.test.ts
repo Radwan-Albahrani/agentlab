@@ -303,10 +303,12 @@ test('a question says to reply to its message', async () => {
   await say('/leafy which invoices?');
   const [, task] = onlyTask();
   const item = { questions: [{ question: 'Which one?', options: [{ label: 'March' }, { label: 'April' }] }] };
-  spyOn(t3, 'snapshot').mockImplementation(snapshot('completed', 'Which month?', { asked: [item] }));
+  spyOn(t3, 'snapshot').mockImplementation(
+    snapshot('', null, { running: true, requests: [['r1', 'user_input', item]] }),
+  );
   await tasks.tick(task);
   await settled();
-  const question = messages().find((m) => String(m['message']).includes('Which month?'));
+  const question = messages().find((m) => String(m['message']).includes('Which one?'));
   expect(String(question?.['message'])).toContain('Reply to this message with a number or in your own words.');
 });
 

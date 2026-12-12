@@ -19,7 +19,8 @@ const BEGIN: TaskEvent = { type: 'begin', by: 'owner', place: 'thread', at: 10 }
 const EVENTS: TaskEvent[] = [
   BEGIN,
   { type: 'begin', by: 't3', place: 't3', at: 10 },
-  { type: 'retake', by: 'colleague', place: 'thread' },
+  { type: 'retake', by: 'colleague', place: 'thread', at: 15 },
+  { type: 'nudged', at: '2026-12-12T10:00:00Z' },
   { type: 'question', asked: true },
   { type: 'question', asked: false },
   { type: 'owner_waiting', waiting: true },
@@ -71,8 +72,8 @@ const LIVE = [...ANYTIME, 'retake', 'pause', 'pause_cancelled', 'end'];
 const TAKES: Record<TaskState, string[]> = {
   idle: [...ANYTIME, 'begin'],
   ended: [...ANYTIME, 'begin'],
-  running: LIVE,
-  asking: LIVE,
+  running: [...LIVE, 'nudged'],
+  asking: [...LIVE, 'nudged'],
   paused: [...LIVE, 'pause_told', 'pause_untold', 'pause_checked'],
 };
 
@@ -90,7 +91,8 @@ describe('the task machine', () => {
     const refused: TaskEvent[] = [
       { type: 'end', outcome: 'answered', at: 1 },
       { type: 'pause', pause: LIMIT },
-      { type: 'retake', by: 'owner', place: 'thread' },
+      { type: 'retake', by: 'owner', place: 'thread', at: 15 },
+      { type: 'nudged', at: '2026-12-12T10:00:00Z' },
     ];
     for (const event of refused) expect(() => apply(taskMachine, idle, event)).toThrow(IllegalStateError);
     expect(() => apply(taskMachine, apply(taskMachine, idle, BEGIN), BEGIN)).toThrow(IllegalStateError); // its turn runs
@@ -127,6 +129,16 @@ describe('the task machine', () => {
       const again = apply(taskMachine, snapshot, BEGIN);
       expect(again.context).toMatchObject({ pause: null, pauseClosed: null, stopCause: null });
       expect(again.context.turn.n).toBe((snapshot.context.turn.n ?? 0) + 1);
+    }
+  });
+
+  test('a turn gets one follow-up, and a message that takes it over is a new thing to answer, with none yet', () => {
+    for (const snapshot of [...at('running'), ...at('asking')]) {
+      const nudged = apply(taskMachine, snapshot, { type: 'nudged', at: 'then' });
+      expect(nudged.context.turn.nudged).toBe('then');
+      const retaken = apply(taskMachine, nudged, { type: 'retake', by: 'owner', place: 'thread', at: 99 });
+      expect(retaken.context.turn).toMatchObject({ since: 99, by: 'owner' });
+      expect(retaken.context.turn).not.toHaveProperty('nudged');
     }
   });
 

@@ -111,7 +111,7 @@ export function place(task: Task): Place {
   return turn(task).place ?? 'thread';
 }
 
-// Where the agent's final message goes: 'case' (the owner, privately), 'thread' or 't3' (nowhere in the chat app).
+// Where what the agent sends "to": "thread" or "owner" goes: 'case' (the owner, privately), 'thread' or 't3' (nowhere in the chat app).
 export function finalGoesTo(task: Task): Place {
   if (inT3(task)) return 't3';
   const c = task.case;
@@ -182,7 +182,17 @@ export function beginTurn(task: Task, by: TurnBy, at: Place): void {
 export function retakeTurn(task: Task, by: TurnBy, at: Place): void {
   check(task, by, at);
   if (!running(task)) beginTurn(task, by, at);
-  else send(task, { type: 'retake', by, place: at });
+  else send(task, { type: 'retake', by, place: at, at: Date.now() });
+}
+
+// When the turn's one follow-up for an answer was sent (a stamp), '' before.
+export function nudgedAt(task: Task): string {
+  return turn(task).nudged ?? '';
+}
+
+// The companion sent the running turn its one follow-up: nothing was handed over (nudge.ts).
+export function nudged(task: Task, at: string): void {
+  send(task, { type: 'nudged', at });
 }
 
 // `person`: T3 shows the turn was stopped by a person there.

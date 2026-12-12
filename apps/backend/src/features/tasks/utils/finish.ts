@@ -10,14 +10,10 @@ import { later } from './later.ts';
 import * as ledger from './ledger.ts';
 import * as machine from './lifecycle.ts';
 import { quiet } from './lines.ts';
-import { withoutTrailingMarker } from './marker.ts';
-import { askByMessage, closeLine, reply } from './progress.ts';
+import { closeAnswered, closeLine, reply } from './progress.ts';
 import { resetRetry } from './retry.ts';
 import type { Outcome, Task } from './shapes.ts';
 import { keyOf, reviewOf, save } from './state.ts';
-
-const NO_ACTION = /^\s*`?NO_ACTION:?\s*([\s\S]*?)`?\s*$/; // an errand that needs nothing from the companion
-const NO_REPLY = /^\s*`?NO_REPLY:?\s*([\s\S]*?)`?\s*$/; // nothing new to say this turn
 
 export type TurnEndListener = (task: Task, outcome: Outcome, completed: boolean) => unknown;
 const turnEndListeners: TurnEndListener[] = []; // as a turn ends: errands' (errands.ts)
@@ -46,51 +42,49 @@ export async function held(task: Task): Promise<boolean> {
   return false;
 }
 
-// The turn is over: its final message goes out (reply), the turn ends with an explicit outcome, and whatever waited
-// for it goes next. Exported for tests.
+// The turn is over: what the agent handed over has gone out already (the outbox), the line closes, the turn ends with an
+// explicit outcome, and whatever waited for it goes next. Nothing the agent wrote last is posted. Exported for tests.
 export async function finishTurn(task: Task, s: t3.Snapshot): Promise<void> {
   resetRetry(task);
   delete task.escalated;
-  let final = task.latest || '';
+  let final = task.latest || ''; // the hub's event only
   const took = s.last_done ? epochMs(s.last_done) - epochMs(task.burst_start) : 0;
   const tookLine = took >= MINUTE_MS ? mins(took) : '';
   const foot = [config.AGENT, task.route.project.split('/').at(-1) ?? '', tookLine].filter(Boolean).join(' · ');
   const status = s.last_status;
   const errand = machine.party(task).kind === 'errand';
-  const noAction = errand ? NO_ACTION.exec(final) : null;
-  const noReply = NO_REPLY.exec(final);
-  final = withoutTrailingMarker(final, errand ? ['NO_REPLY', 'NO_ACTION'] : ['NO_REPLY']); // an answer then a marker
+  const declined = ledger.declined(task);
   let outcome: Outcome;
   let byPerson = false; // T3 shows a person stopped the turn
   if (status === 'failed') {
     outcome = 'failed';
-    if (!quiet(task)) await reply(task, `:x: **That failed.**\n\n${final}`, foot, 'failed'); // a review's: features/reviews
+    if (!quiet(task)) await reply(task, ':x: **That failed.**', foot, 'failed'); // a review's: features/reviews
   } else if (status === 'cancelled' || status === 'interrupted') {
     // restarting() has held a restart's cut: what reaches here was stopped (by its owner in T3)
     outcome = 'stopped';
     byPerson = true;
     if (!quiet(task)) await reply(task, ':black_square_for_stop: Stopped.', foot, 'stopped');
-  } else if (noAction) {
+  } else if (errand && declined) {
     outcome = 'nothing_to_do';
-    final = (noAction[1] ?? '').trim().slice(0, 200) || 'Nothing for me to do.';
+    final = (declined.text ?? '').trim().slice(0, 200) || 'Nothing for me to do.';
     await closeLine(task, `nothing for me to do: ${final}`);
-    ledger.add(task, 'final', 'silent', { to: machine.finalGoesTo(task), text: final });
-  } else if (noReply) {
-    outcome = 'silent';
-    final = (noReply[1] ?? '').trim() || 'Nothing new to say.';
-    await closeLine(task, 'done');
-    ledger.add(task, 'final', 'silent', { to: machine.finalGoesTo(task), text: final });
   } else if (s.asked.length) {
-    outcome = 'asked';
-    if (!machine.inT3(task)) await askByMessage(task, final, s.asked, foot);
-  } else {
+    outcome = 'asked'; // its question box went to the chat when it was asked
+  } else if (quiet(task)) {
+    outcome = 'answered'; // answered in T3, or a review (features/reviews)
+  } else if (ledger.handedOver(task)) {
     outcome = 'answered';
-    if (!quiet(task)) await reply(task, final || '_(no reply)_', foot);
+    await closeAnswered(task);
+  } else {
+    outcome = 'silent';
+    final = (declined?.text ?? '').trim() || 'Nothing new to say.';
+    await closeLine(task, 'done');
+    if (!declined) ledger.add(task, 'final', 'silent', { to: machine.finalGoesTo(task), text: final });
   }
   await ended(task, outcome, status === 'completed');
   if (outcome === 'failed') await chat.react(task.channel, task.trigger_ts, 'eyes', true);
   else await chat.reactDone(task.channel, task.trigger_ts);
-  await chat.turnEnded(task.channel, task.trigger_ts, final, outcome);
+  await chat.turnEnded(task.channel, task.trigger_ts, '', outcome);
   COMP.event(
     outcome === 'failed' ? 'failed' : 'finished',
     `${(task.title || '').slice(0, 80)}: ${outcome.replaceAll('_', ' ')}`,

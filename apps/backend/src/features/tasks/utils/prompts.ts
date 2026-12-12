@@ -100,8 +100,7 @@ export function task(t: TaskPrompt): string {
     p +=
       '\n\nYou are a member of this group chat, so write like a teammate there: short and conversational, in the' +
       ' language people are using, with no headings or report layout unless asked. Never narrate what you sent' +
-      ' (receipts, "I sent X the file"): when your answer already went out as a message, make your final message just' +
-      ' `NO_REPLY`, never added after other text.';
+      ' (receipts, "I sent X the file").';
   }
   p +=
     '\n\nWhen you need an answer, ask it in plain text in your reply and end the turn. Never use a question box' +
@@ -123,19 +122,14 @@ export function task(t: TaskPrompt): string {
   const then = t.channel ? 'Messages to this channel go at once; anywhere else' : 'Everything';
   return (
     p +
-    '\n\n## Your final message\nIt is posted word for word as your reply in this thread, for everyone in it:' +
-    ' the answer, readable on its own, not how you got there (no tool or character counts, no "I sent an edit").' +
-    ' If there is nothing new to say, your whole final message is the one line `NO_REPLY: <short reason>` and' +
-    ' nothing is posted; never add it after an answer, an answer is always posted as it is.' +
-    ` Only if ${t.owner} has sent you a message in T3 during this task (in this T3 chat, not one that came from the` +
-    ' chat app), your final message from then on stays in T3 and is not posted to the chat; if what you end up' +
-    ` with is still meant for the chat, send it yourself (${box}/send.json, "to": "thread"). Otherwise your final` +
-    ' message is posted to the chat.' +
+    '\n\n## Your reply\nIt is posted word for word in this thread, for everyone in it, when you send it with' +
+    ' "to": "thread": the answer, readable on its own, not how you got there (no tool or character counts, no "I sent' +
+    ' an edit"). If there is nothing to say, send nothing and end the turn.' +
     sending(
       box,
       t.owner,
       [
-        '"thread": this thread, at once (files or extra messages to go with your reply)',
+        '"thread": this thread, at once (your reply, with any files)',
         ...priv,
         ...elsewhere(t.owner, t.channels, `${then} waits for ${t.owner} to approve a preview`),
       ],
@@ -151,8 +145,16 @@ export function standardStart(box: string): string {
     '\n\n## You are on the standard model\nDo the work yourself: answers, lookups, gathering information,' +
     ' summaries, research, drafting messages, small code changes. When the request needs a big code change across' +
     ' several files, a pull request review or hard debugging, or when you are stuck, do not carry on: write' +
-    ` {"type": "escalate", "why": "<a few words>"} to ${box}/send.json, then make your whole final` +
-    ' message exactly `NO_REPLY: escalated`. The default model then carries on in this same chat, with everything so far.'
+    ` {"type": "escalate", "why": "<a few words>"} to ${box}/send.json, then end your turn. The default model then` +
+    ' carries on in this same chat, with everything so far.'
+  );
+}
+
+// The one follow-up for a turn that ended having handed nothing over.
+export function nudge(who: string, box: string): string {
+  return (
+    `You sent nothing to ${who} this turn (${box}/receipts.json says what was refused). If ${who} should get an` +
+    ' answer, send it now through the outbox; if there is nothing to say, end the turn.'
   );
 }
 
@@ -169,7 +171,7 @@ export function toPrivate(who: string): string {
   return (
     `"private": when ${who} asks to continue in private (in a DM, "في الخاص"), this conversation moves to a new` +
     ` thread in ${who}'s private chat with ${config.NAME}, at once and with no approval: "text" is the first message` +
-    ' there, and from then on your final message and everything else goes there. Do not send it as a message to' +
+    ' there, and from then on everything you send goes there. Do not send it as a message to' +
     ` ${who} by name.`
   );
 }
@@ -188,16 +190,17 @@ export function colleagueRules(
     ` ${owner}'s tools and logins. You talk to two people and choose what each one hears:` +
     `\n- **${guest}** hears only the messages you send them ("to": "${guest}"). Answer each message from ${guest}` +
     ' this way, written to them, readable on its own: the answer, not how you got there.' +
-    `\n- **${owner}** gets your final message, and only ${owner} does: a line or two on what you did and sent,` +
-    ` and anything they should know or decide. ${owner} also sees a copy of everything ${guest} says and` +
-    ' everything you send them.' +
+    `\n- **${owner}** hears only what you send them ("to": "owner"), and only ${owner} does: a line or two on what` +
+    ` you did and sent, and anything they should know or decide. ${owner} also sees a copy of everything ${guest}` +
+    ' says and everything you send them.' +
     `\nMessages from ${guest} start with "${guest}:". A message without that prefix is ${owner} talking to you` +
-    ` privately: answer in your final message, and send ${guest} something only when ${owner} tells you to.` +
+    ` privately: answer with "to": "owner", and send ${guest} something only when ${owner} tells you to.` +
     sending(
       box,
       owner,
       [
         `"${guest}": their thread, at once`,
+        `"owner": ${owner}, privately, in their own thread`,
         ...priv,
         ...elsewhere(owner, channels, `Anyone else waits for ${owner}'s OK`),
       ],
@@ -218,13 +221,12 @@ export function groupRules(
 ): string {
   const there = opts.inPrivate ? 'in a private chat with someone' : `in a group ${owner} added you to`;
   return (
-    `\n\n## Your final message\n${guest} asked this ${there}. Your final message is posted` +
-    ' word for word as your reply in this thread, for everyone in it: the answer, readable on its own, not how you' +
+    `\n\n## Your reply\n${guest} asked this ${there}. Your reply is posted word for word in this thread, for` +
+    ' everyone in it, when you send it with "to": "thread": the answer, readable on its own, not how you' +
     ` got there. ${owner} does not follow this conversation, so never write to them in it. Anything sensitive` +
     ` (access, money, deleting, live data, sharing, posting elsewhere) needs an "approval" from ${owner} first;` +
     ` tell ${guest} you are checking. Messages may come from several people: each starts with "<name>:".` +
-    ' If there is nothing new to say, your whole final message is the one line `NO_REPLY: <short reason>` and' +
-    ' nothing is posted; never add it after an answer.' +
+    ' If there is nothing to say, send nothing and end the turn.' +
     sending(
       box,
       owner,
@@ -263,11 +265,11 @@ export function answerFrom(who: string, app: string, owner: string): string {
 }
 
 export function colleagueTurn(guest: string, owner: string): string {
-  return `\n\n(${guest} hears only what you send them with "to": "${guest}"; your final message goes to ${owner}.)`;
+  return `\n\n(${guest} hears only what you send them with "to": "${guest}", and ${owner} only what you send with "to": "owner".)`;
 }
 
 export function ownerInThread(owner: string, guest: string): string {
-  return `\n\n(${owner} wrote this in the thread with ${guest}; your final message is posted there, so ${guest} reads it.)`;
+  return `\n\n(${owner} wrote this in the thread with ${guest}: what you send there, "to": "${guest}", ${guest} reads.)`;
 }
 
 export function caseTitle(where: string, lines: readonly string[]): string {
@@ -301,8 +303,8 @@ export function sideAnswer(question: string, record: string): string {
 export function ownerPrivate(owner: string, guest: string, box: string, said: string, pending = ''): string {
   const hold = ` Your approval request (${pending}) still waits for their Approve or Reject: do not make that change.`;
   return (
-    `${owner} (private, not ${guest}): ${said}\n\n---\nAnswer ${owner} in your final message; ${guest} sees none of` +
-    ` this. Send ${guest} something only if ${owner} tells you to (${box}/send.json, "to": "${guest}").` +
+    `${owner} (private, not ${guest}): ${said}\n\n---\nAnswer ${owner} with "to": "owner" (${box}/send.json);` +
+    ` ${guest} sees none of this. Send ${guest} something only if ${owner} tells you to ("to": "${guest}").` +
     (pending ? hold : '')
   );
 }
@@ -332,7 +334,8 @@ export function sending(
   const allowed = [...gate.TYPES].map((t) => t.replace(/^\./, '')).sort();
   const who = [...recipients];
   return (
-    `\n\n## Sending\nYou never post, send, email or upload anything yourself: ${config.NAME} does, from ${box}/send.json` +
+    '\n\n## Sending\nNothing you write at the end of a turn is posted. To answer, send it through the outbox.' +
+    ` You never post, send, email or upload anything yourself: ${config.NAME} does, from ${box}/send.json` +
     ' (one item object, or a JSON list of them; never wrapped in another object). Every item has one of the' +
     ' "type"s below, and a message says who it is "to".' +
     '\n- {"type": "message", "to": "<who>", "text": "<standard markdown>", "files": ["<names>"]}. "to" is one of:' +
@@ -350,13 +353,15 @@ export function sending(
     ' back (zip other file types). receipts.json gives each file of a message its state: sent, held (and why),' +
     ' failed (the upload) or withheld (the message never went).' +
     '\nWrite messages the way people talk there:' +
-    ` short, clear, friendly. ${RULE} That goes for your final message too. It is ${today}` +
+    ` short, clear, friendly. ${RULE} It is ${today}` +
     ' now.' +
     more +
     '\n- {"type": "review", "prs": ["<pull request or stack links>"]}: when someone asks for pull requests to be' +
     ` reviewed (only links, or "review these"), hand them to ${config.NAME}'s PR review instead of reviewing them here:` +
     ' each gets its own full review (a stack: its PRs one at a time, from the bottom), and whoever asked follows' +
-    ' it in their thread. Then end your turn with one line saying you handed them over.' +
+    ' it in their thread. Then tell whoever asked, in one line, that you handed them over.' +
+    '\n- {"type": "no_action", "why": "<a few words>"}: you have nothing to do or to say this turn. Without it, a turn' +
+    ' that sent nothing is asked once whether you meant to answer.' +
     `\nWhat became of each item (sent, waiting for ${owner}, approved, rejected, refused and why) is in` +
     ` ${box}/receipts.json, by "id", and "reached" says who can see a message that was sent. Check it before you say` +
     ' something went out, say only what "reached" says, and fix what was refused.'
@@ -375,7 +380,11 @@ export function sendingFingerprint(): string {
 // The sending rules again, for a turn of a task told an older version of them ('' when it has the current one).
 export function sendingUpdate(told: string | undefined, box: string, owner: string): string {
   if (told === sendingFingerprint()) return '';
-  return `\n\n---\n${sending(box, owner, []).replace('\n\n## Sending', '## How to send (updated)\nThe rules for sending changed; these replace the ones you were given earlier.\n')}`;
+  const changed =
+    '## How to send (updated)\nThe rules for sending changed; these replace the ones you were given earlier. Your final' +
+    ' message is no longer posted anywhere, to anyone (the person you work for included), and a `NO_REPLY` or' +
+    ' `NO_ACTION` line does nothing now: what you want heard, by whom, goes through the items below.\n';
+  return `\n\n---\n${sending(box, owner, []).replace('\n\n## Sending', changed)}`;
 }
 
 export function elsewhere(owner: string, channels: Channels, rule: string): string[] {
@@ -500,10 +509,10 @@ export function errand(
     ' browser logins.' +
     ` First decide: is ${who} asking ${owner} for something you can do yourself (get access or documents, look` +
     ` something up, change something in a service ${owner} manages, check the code)? If not, or it needs` +
-    ` ${owner} personally (a decision, an opinion, a promise), make your whole final message the` +
-    ' one line `NO_ACTION: <short reason>` (never after other text) and stop.' +
-    `\n\nYour final message goes to ${owner}, in this thread. Language: everything for ${owner} is in English,` +
-    ` whatever language ${who} wrote in; only messages to ${who} are in ${who}'s language.` +
+    ` ${owner} personally (a decision, an opinion, a promise), send {"type": "no_action", "why": "<short reason>"}` +
+    ' and stop.' +
+    `\n\nWhat you tell ${owner} goes with "to": "thread" (this thread). Language: everything for ${owner} is in` +
+    ` English, whatever language ${who} wrote in; only messages to ${who} are in ${who}'s language.` +
     TOOL_CHOICE +
     sending(
       outbox(folder),
@@ -513,7 +522,7 @@ export function errand(
           ' first, unless it follows an approval they just gave',
         `"thread": ${owner}, in this thread (files for them to look at)`,
       ],
-      approvals(owner, who, 'end your turn with one line saying you are waiting for approval') +
+      approvals(owner, who, `tell ${owner} in one line ("to": "thread") that you are waiting for approval`) +
         ` An approval may carry "reply": "<what to tell ${who} once it is done>"; it goes to them when your` +
         ' approved turn completes.',
     ) +

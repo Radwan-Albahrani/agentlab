@@ -43,20 +43,174 @@ function kinds(t: Task, ...fields: string[]): unknown[][] {
   return ledger.items(t).map((i) => fields.map((f) => (i as Json)[f]));
 }
 
-test('a finished turn posts the answer', async () => {
+// The agent answers the chat through its outbox: the one way its words reach a thread.
+function answers(t: Task, text = 'The queue is empty.'): Promise<string> {
+  return agentSends(t, [{ type: 'message', to: 'thread', text }]);
+}
+
+// The follow-up the companion sent into the chat (its first message to T3 since `sent` began recording).
+function followUps(): string[] {
+  const sent: string[] = [];
+  spyOn(t3, 'send').mockImplementation((_tid, msg) => {
+    sent.push(msg);
+    return Promise.resolve({ ok: true });
+  });
+  return sent;
+}
+
+test('a finished turn that answered through the outbox ends answered, and the line points at it', async () => {
   t3Quiet();
-  snap('completed', 'The queue is empty.');
   const t = aTask();
+  await answers(t);
+  snap('completed', 'The queue is empty.');
   await tasks.tick(t);
   expect(machine.running(t)).toBe(false);
   expect(machine.outcome(t)).toBe('answered');
   expect(t.phase).toBe('answered');
   expect(bot.text()).toContain('queue is empty');
-  expect(kinds(t, 'kind', 'to', 'state')).toEqual([['final', 'thread', 'sent']]);
+  expect(bot.text()).toContain('answered ↓');
+  expect(kinds(t, 'kind', 'to', 'state')).toEqual([['message', 'thread', 'sent']]);
 });
 
-test('a turn ending in a question answered by message closes and asks', async () => {
+test('what the agent wrote last is never posted: a turn that sent nothing is asked once', async () => {
   t3Quiet();
+  const sent = followUps();
+  snap('completed', 'The queue is empty.');
+  const t = aTask();
+  await tasks.tick(t);
+  expect(machine.running(t)).toBe(true); // its follow-up's run is the turn's end now
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toContain('You sent nothing to');
+  expect(sent[0]).toContain('send it now through the outbox');
+  expect(sent[0]).toContain('end the turn');
+  expect(machine.nudgedAt(t)).not.toBe('');
+  expect(bot.text()).not.toContain('queue is empty');
+});
+
+test('the follow-up goes once: its run has yet to start, then it ends silent, and nothing is asked twice', async () => {
+  t3Quiet();
+  const sent = followUps();
+  snap('completed', 'The queue is empty.');
+  const t = aTask();
+  await tasks.tick(t);
+  await tasks.tick(t); // T3 has not started the run it asked for yet: the turn goes on
+  expect(machine.running(t)).toBe(true);
+  snap('completed', 'Nothing to add.', { requested: stamp(Date.now() + 60 * SECOND_MS) }); // the follow-up's run began and ended
+  await tasks.tick(t);
+  expect(machine.running(t)).toBe(false);
+  expect(machine.outcome(t)).toBe('silent');
+  expect(t.phase).toBe('answered');
+  expect(sent).toHaveLength(1);
+  expect(bot.text()).not.toContain('queue is empty');
+  expect(bot.text()).not.toContain('Nothing to add');
+  expect(bot.text()).toContain('done'); // the line closes
+  expect(kinds(t, 'kind', 'state')).toEqual([['final', 'silent']]);
+});
+
+test('an answer sent after the follow-up is posted, and the turn ends answered', async () => {
+  t3Quiet();
+  const sent = followUps();
+  snap('completed', 'The queue is empty.');
+  const t = aTask();
+  await tasks.tick(t);
+  await answers(t, '3 of 41 runs failed.');
+  snap('completed', 'Sent.', { requested: stamp(Date.now() + 60 * SECOND_MS) });
+  await tasks.tick(t);
+  expect(machine.outcome(t)).toBe('answered');
+  expect(bot.text()).toContain('3 of 41 runs failed.');
+  expect(sent).toHaveLength(1);
+});
+
+test('a turn that says it has nothing to do or say is never asked', async () => {
+  t3Quiet();
+  const sent = followUps();
+  const t = aTask();
+  await agentSends(t, [{ type: 'no_action', why: 'it was only a thanks' }]);
+  snap('completed', 'You are welcome.');
+  await tasks.tick(t);
+  expect(sent).toEqual([]);
+  expect(machine.outcome(t)).toBe('silent');
+  expect(bot.text()).not.toContain('welcome');
+});
+
+test('a message to a channel or an approval counts as sent; a refused item (a bad edit, a poll that is not there) does not', async () => {
+  t3Quiet();
+  const sent = followUps();
+  const nothing = aTask({ extra: { thread: 'T_A', thread_ts: '1.1' } });
+  await agentSends(nothing, [
+    { type: 'message', to: [], text: 'hi' },
+    { type: 'edit', id: '99', text: 'the complete new text' },
+    { type: 'poll_change', poll: '9', text: 'new intro' },
+    { type: 'bogus' },
+  ]);
+  expect(ledger.items(nothing).map((i) => i.state)).toEqual(['refused', 'refused', 'refused', 'refused']);
+  expect(ledger.handedOver(nothing)).toBe(false);
+  snap('completed', 'Done.');
+  await tasks.tick(nothing);
+  expect(sent).toHaveLength(1); // nothing went: asked
+  const counted: [string, unknown][] = [
+    ['2.1', { type: 'message', to: '#random', text: 'for the channel' }],
+    ['3.1', { type: 'approval', action: 'delete the old bucket', details: 'x' }],
+  ];
+  for (const [ts, item] of counted) {
+    const t = aTask({ extra: { thread: `T_${ts}`, thread_ts: ts } });
+    await agentSends(t, [item]);
+    expect(ledger.handedOver(t)).toBe(true);
+    await tasks.tick(t);
+    expect(machine.running(t)).toBe(false);
+  }
+  expect(sent).toHaveLength(1); // no follow-up for either: they were handed over
+});
+
+test('an approval counts as sent; the turn that follows its decision is held to the same rules', async () => {
+  t3Quiet();
+  const sent = followUps();
+  const t = aTask();
+  await agentSends(t, [{ type: 'approval', action: 'delete the old bucket', details: 'x' }]);
+  snap('completed', 'Waiting for your OK.');
+  await tasks.tick(t);
+  expect(machine.running(t)).toBe(false);
+  expect(sent).toEqual([]); // the approval was the hand-over
+  await Bun.sleep(2);
+  await tasks.followUp(t, 'APPROVED: delete the old bucket', null, '9.9', 'thread');
+  expect(machine.running(t)).toBe(true);
+  expect(ledger.handedOver(t)).toBe(false); // the approval belongs to the turn before
+  const n = sent.length;
+  snap('completed', 'Deleted it.');
+  await tasks.tick(t);
+  expect(sent).toHaveLength(n + 1);
+  expect(sent.at(-1)).toContain('You sent nothing to');
+  expect(bot.text()).not.toContain('Deleted it.');
+});
+
+test('a btw that takes the running turn over is a new thing to answer: an answer sent before it does not stand for it', async () => {
+  t3Quiet();
+  const sent = followUps();
+  const t = aTask();
+  await answers(t, 'The first answer.');
+  expect(ledger.handedOver(t)).toBe(true);
+  await Bun.sleep(2);
+  machine.retakeTurn(t, 'owner', 'thread'); // the person writes again while the turn runs
+  expect(ledger.handedOver(t)).toBe(false);
+  snap('completed', 'Done.');
+  await tasks.tick(t);
+  expect(sent).toHaveLength(1); // its answer is missing: asked
+  await answers(t, 'The second answer.');
+  expect(ledger.handedOver(t)).toBe(true);
+});
+
+test("a btw after the follow-up gets its own: the turn's follow-up is for the message it answers", () => {
+  t3Quiet();
+  const t = aTask();
+  machine.nudged(t, stamp());
+  expect(machine.nudgedAt(t)).not.toBe('');
+  machine.retakeTurn(t, 'owner', 'thread');
+  expect(machine.nudgedAt(t)).toBe('');
+});
+
+test('a turn ending in a question answered by message closes and waits; the question went out when it was asked', async () => {
+  t3Quiet();
+  const sent = followUps();
   const item = { questions: [{ question: 'Which one?', options: [{ label: 'Staging' }, { label: 'Prod' }] }] };
   snap('completed', 'Could you send a link to the new feedback?', { asked: [item] });
   const t = aTask();
@@ -65,9 +219,64 @@ test('a turn ending in a question answered by message closes and asks', async ()
   expect(machine.outcome(t)).toBe('asked');
   expect(t.phase).toBe('waiting_answer');
   expect(t.question).toBeTruthy();
+  expect(sent).toEqual([]); // a question is never asked for an answer
+  expect(bot.text()).not.toContain('send a link');
+});
+
+test('a question box the agent opens is posted from its request, with the options a reply can pick', async () => {
+  t3Quiet();
+  const item = { questions: [{ question: 'Which one?', options: [{ label: 'Staging' }, { label: 'Prod' }] }] };
+  snap('', null, { running: true, requests: [['r1', 'user_input', item]] });
+  const t = aTask();
+  await tasks.tick(t);
   expect(t.options).toEqual({ '1': 'Staging', '2': 'Prod' });
-  expect(bot.text()).toContain('send a link');
+  expect(bot.text()).toContain('Which one?');
   expect(bot.text()).toContain('Staging');
+});
+
+test('workers still running hold the turn: no follow-up until they settle', async () => {
+  t3Quiet();
+  const sent = followUps();
+  snap('completed', 'Waiting on the lanes.', { workers: [['T_LANE', 'lane', true]] });
+  const t = aTask();
+  await tasks.tick(t);
+  expect(machine.running(t)).toBe(true);
+  expect(sent).toEqual([]);
+});
+
+test('a failed, stopped, cut, limited or restarting run is never asked for an answer', async () => {
+  t3Quiet();
+  const sent = followUps();
+  for (const [status, extra] of [
+    ['failed', { error: 'boom' }],
+    ['cancelled', { last_done: stamp(Date.now() - tasks.CANCEL_GRACE_MS - SECOND_MS) }],
+    [
+      'interrupted',
+      {
+        last_done: ago(RESTART_CUT_MS + 5 * SECOND_MS),
+        interrupted_at: ago(RESTART_CUT_MS + 5 * SECOND_MS),
+        interrupted_cut: 'owner',
+      },
+    ],
+  ] as const) {
+    snap(status, 'text', extra);
+    const t = aTask({ extra: { thread: `T_${status}`, thread_ts: status } });
+    await tasks.tick(t);
+    expect(sent).toEqual([]);
+    expect(['failed', 'stopped']).toContain(machine.outcome(t));
+  }
+  snap('completed', 'text', { limit: [true, Date.now() + 60_000] });
+  await tasks.tick(aTask({ extra: { thread: 'T_L', thread_ts: 'limit' } }));
+  expect(sent).toEqual([]);
+});
+
+test('a follow-up T3 refuses is not retried: the turn ends as it stands', async () => {
+  t3Quiet();
+  spyOn(t3, 'send').mockResolvedValue({ ok: false, error: 'T3 is down' });
+  snap('completed', 'Done.');
+  const t = aTask();
+  await tasks.tick(t);
+  expect(machine.outcome(t)).toBe('silent');
 });
 
 test('a busy model gets an automatic continue', async () => {
@@ -93,8 +302,9 @@ test('with auto retry off the failure is reported', async () => {
 
 test('an errand that needs nothing closes quietly', async () => {
   t3Quiet();
-  snap('completed', 'NO_ACTION: only Sam can decide this');
+  snap('completed', 'Only Sam can decide this.');
   const t = aTask({ who: 'U_ALEX', kind: 'errand', case: ERRAND_CASE, extra: { channel: 'D_OWNER' } });
+  await agentSends(t, [{ type: 'no_action', why: 'only Sam can decide this' }]);
   await tasks.tick(t);
   expect(machine.outcome(t)).toBe('nothing_to_do');
   expect(t.phase).toBe('nothing_to_do');
@@ -104,9 +314,9 @@ test('an errand that needs nothing closes quietly', async () => {
   expect([last?.state, last?.text]).toEqual(['silent', 'only Sam can decide this']);
 });
 
-// An errand whose turn ends with `answer`; -> [task, what the errand saw of its turn's end, in order].
-async function errandTurn(answer: string): Promise<[Task, unknown[][]]> {
-  snap('completed', answer);
+// An errand whose agent handed over `items` and whose turn ended; -> [task, what the errand saw of its turn's end, in order].
+async function errandTurn(items: unknown[]): Promise<[Task, unknown[][]]> {
+  snap('completed', 'Done.');
   const seen: unknown[][] = [];
   const closeHead = errands.closeHead;
   const afterTurn = errands.afterTurn;
@@ -119,13 +329,14 @@ async function errandTurn(answer: string): Promise<[Task, unknown[][]]> {
     await afterTurn(t, completed);
   });
   const t = aTask({ who: 'U_ALEX', kind: 'errand', case: ERRAND_CASE, extra: { channel: 'D_OWNER' } });
+  await agentSends(t, items);
   await tasks.tick(t);
   return [t, seen];
 }
 
 test('an errand needing nothing closes its head then sends what waited while its turn still runs', async () => {
   t3Quiet();
-  const [t, seen] = await errandTurn('NO_ACTION: only Sam can decide this');
+  const [t, seen] = await errandTurn([{ type: 'no_action', why: 'only Sam can decide this' }]);
   expect(seen).toEqual([
     ['head', ':white_check_mark: Nothing needed', true],
     ['after_turn', true, true],
@@ -136,7 +347,7 @@ test('an errand needing nothing closes its head then sends what waited while its
 
 test('any other errand turn leaves the head and sends what waited', async () => {
   t3Quiet();
-  const [t, seen] = await errandTurn('Done: Alex has access now.');
+  const [t, seen] = await errandTurn([{ type: 'message', to: 'thread', text: 'Done: Alex has access now.' }]);
   expect(seen).toEqual([['after_turn', true, true]]);
   expect(machine.outcome(t)).toBe('answered');
 });
@@ -146,31 +357,20 @@ test("a failure at the turn's end stops it there", async () => {
   snap('completed', 'Done.');
   spyOn(errands, 'afterTurn').mockRejectedValue(new Error('division by zero'));
   const t = aTask({ who: 'U_ALEX', kind: 'errand', extra: { channel: 'D_OWNER' } });
+  await agentSends(t, [{ type: 'no_action', why: 'nothing to do' }]);
   expect(tasks.tick(t)).rejects.toThrow('division by zero');
   await Bun.sleep(0);
   expect(machine.running(t)).toBe(true);
 });
 
-test('a turn with nothing new posts nothing', async () => {
+test('NO_REPLY and NO_ACTION lines mean nothing now', async () => {
   t3Quiet();
-  snap('completed', 'NO_REPLY: edited the earlier reply to add #6291');
+  const sent = followUps();
+  snap('completed', 'NO_REPLY: nothing new');
   const t = aTask();
   await tasks.tick(t);
-  expect(machine.running(t)).toBe(false);
-  expect(machine.outcome(t)).toBe('silent');
+  expect(sent).toHaveLength(1); // asked like any turn that sent nothing
   expect(bot.text()).not.toContain('NO_REPLY');
-  expect(bot.text()).not.toContain('6291');
-});
-
-test('an answer followed by a NO_REPLY line is posted without the marker', async () => {
-  t3Quiet();
-  snap('completed', 'The build passed on all three targets.\n\nNO_REPLY: nothing to post, answer stays in T3');
-  const t = aTask();
-  await tasks.tick(t);
-  expect(machine.outcome(t)).toBe('answered');
-  expect(bot.text()).toContain('The build passed on all three targets.');
-  expect(bot.text()).not.toContain('NO_REPLY');
-  expect(bot.text()).not.toContain('stays in T3');
 });
 
 test.each([
@@ -214,6 +414,7 @@ test('a helper cut well before the lead ran and ended again does not hold the tu
     interrupted_cut: 'restart',
   });
   const t = aTask();
+  await answers(t, 'The review is published.');
   await tasks.tick(t);
   expect(machine.running(t)).toBe(false);
   expect(machine.outcome(t)).toBe('answered');
@@ -222,6 +423,7 @@ test('a helper cut well before the lead ran and ended again does not hold the tu
 test('a helper cut just before the lead ended still holds the turn for T3 to resume it', async () => {
   // a restart cut QA and the lead's carried-on turn ended at once, before T3 got to QA
   t3Quiet();
+  const sent = followUps();
   const cut = new Date(Date.now() - 30_000).toISOString();
   snap('completed', 'Waiting on the QA child thread.', {
     last_done: stamp(),
@@ -231,6 +433,7 @@ test('a helper cut just before the lead ended still holds the turn for T3 to res
   const t = aTask();
   await tasks.tick(t);
   expect(machine.running(t)).toBe(true);
+  expect(sent).toEqual([]); // the work is not over: no follow-up yet
 });
 
 test('a cut off run that T3 never resumes ends the turn after the grace', async () => {
@@ -240,15 +443,18 @@ test('a cut off run that T3 never resumes ends the turn after the grace', async 
     interrupted_cut: 'restart',
   });
   const t = aTask();
+  await answers(t, 'The QA lane did not finish.');
   await tasks.tick(t);
   expect(machine.running(t)).toBe(false);
 });
 
 test('nothing is concluded while the agent is down', async () => {
   t3Quiet();
+  const sent = followUps();
   snap('completed', 'Done.');
   spyOn(t3, 'agentUp').mockResolvedValue(false);
   const t = aTask();
+  await answers(t, 'Done.');
   await tasks.tick(t);
   expect(machine.running(t)).toBe(true);
   expect(t.down_since).toBeTruthy();
@@ -256,6 +462,7 @@ test('nothing is concluded while the agent is down', async () => {
   await tasks.tick(t);
   expect(machine.running(t)).toBe(false);
   expect(machine.outcome(t)).toBe('answered');
+  expect(sent).toEqual([]);
 });
 
 test('history lists what was done with the person lately', () => {
@@ -430,6 +637,7 @@ test('a question starts on the standard model and is answered there', async () =
   expect(prompt).toContain('"type": "escalate"');
   const t = onlyTask();
   expect(t.model).toBe('standard');
+  await answers(t, '3 of 41.');
   snap('completed', '3 of 41.');
   await tasks.tick(t);
   expect(machine.outcome(t)).toBe('answered');
@@ -459,10 +667,11 @@ test('a big ask still starts on the standard model: nothing sizes it, and only t
   expect(asked).toEqual([]);
   expect(tier).toBe('leafy');
   expect(prompt).toContain('"type": "escalate"');
-  // the owner writing in T3 keeps the answer there unless the agent sends it
-  expect(prompt).toContain('has sent you a message in T3 during this task');
-  expect(prompt).toContain('your final message from then on stays in T3');
-  expect(prompt).toContain('Otherwise your final message is posted to the chat');
+  // nothing the agent writes at the end of a turn is posted: it answers through the outbox
+  expect(prompt).toContain('Nothing you write at the end of a turn is posted. To answer, send it through the outbox.');
+  expect(prompt).not.toContain('NO_REPLY');
+  expect(prompt).not.toContain('NO_ACTION');
+  expect(prompt).not.toContain('your final message');
   expect(onlyTask().model).toBe('standard');
 });
 
@@ -485,15 +694,17 @@ test('a task too big for the standard model moves once to the default model in t
   expect(sent).toHaveLength(1);
   expect(sent[0]?.[0]).toBe('T1');
   expect(sent[0]?.[1]).toContain('needs a code change'); // the same chat: it has the whole conversation
-  snap('completed', 'NO_REPLY: escalated');
-  await tasks.tick(t); // the standard run is over, the default model's has yet to start: the turn goes on
+  snap('completed', 'Handing this on.');
+  await tasks.tick(t); // the standard run is over, the default model's has yet to start: the turn goes on, never asked
   expect(machine.running(t)).toBe(true);
-  expect(bot.text()).not.toContain('escalated');
+  expect(sent).toHaveLength(1); // only the hand-over itself
+  expect(bot.text()).not.toContain('Handing this on');
+  await answers(t, 'Fixed it: PR #12.');
   snap('completed', 'Fixed it: PR #12.', { requested: stamp(Date.now() + 60 * SECOND_MS) }); // the default model's run began
   await tasks.tick(t);
   expect(machine.outcome(t)).toBe('answered');
   expect(bot.text()).toContain('Fixed it');
-  expect(kinds(t, 'kind', 'text')).toEqual([['final', 'Fixed it: PR #12.']]); // one answer
+  expect(kinds(t, 'kind', 'text')).toEqual([['message', 'Fixed it: PR #12.']]); // one answer
   expect('escalated' in t).toBe(false);
   await agentSends(t, [{ type: 'escalate', why: 'again' }]); // already on the default model: nothing happens
   expect(switched).toEqual(['T1']);
@@ -507,6 +718,7 @@ test('a run a T3 restart cancelled holds the turn until T3 carries on', async ()
   await tasks.tick(t);
   expect(machine.running(t)).toBe(true);
   expect(bot.text()).not.toContain('Stopped');
+  await answers(t, 'Carried on and done.');
   snap('completed', 'Carried on and done.');
   await tasks.tick(t);
   expect(machine.outcome(t)).toBe('answered');
@@ -650,6 +862,7 @@ test('a message typed in T3 mid-turn takes the turn there and nothing reaches Sl
 test('a bare continue typed in T3 keeps the turn in Slack', async () => {
   t3Quiet();
   const t = aTask();
+  await answers(t, 'Found it: she was signed out.');
   midTurn('Continue', 'completed', 'Found it: she was signed out.');
   await tasks.tick(t);
   expect(machine.inT3(t)).toBe(false);
@@ -666,9 +879,49 @@ test('after a T3 turn the next Slack message is answered in Slack', async () => 
   await tasks.followUp(t, 'deploy it to prod', null, '9.7', 'thread');
   expect(machine.running(t)).toBe(true);
   expect(machine.inT3(t)).toBe(false);
+  await answers(t, 'Deployed.');
   midTurn(null, 'completed', 'Deployed.'); // the companion's own send
   await tasks.tick(t);
   expect(bot.text()).toContain('Deployed.');
   expect(bot.text()).not.toContain('6832');
-  expect(kinds(t, 'kind', 'to', 'text')).toEqual([['final', 'thread', 'Deployed.']]);
+  expect(kinds(t, 'kind', 'to', 'text')).toEqual([['message', 'thread', 'Deployed.']]);
+});
+
+test('a turn the owner typed in T3 is answered there: never asked to answer the chat', async () => {
+  t3Quiet();
+  const sent = followUps();
+  const t = aTask();
+  midTurn('Why the PR title change');
+  await tasks.tick(t); // the owner took the turn over in T3
+  expect(machine.inT3(t)).toBe(true);
+  midTurn('Why the PR title change', 'completed', "I didn't rename #6832.");
+  await tasks.tick(t);
+  expect(sent).toEqual([]);
+  expect(machine.outcome(t)).toBe('answered');
+  expect(machine.nudgedAt(t)).toBe('');
+});
+
+test('a review turn is never asked to answer: its thread gets no message of the agent', async () => {
+  t3Quiet();
+  const sent = followUps();
+  const review = { id: 'example/app#57', title: 'group trees', author: 'Alex-GH', asked_by: [] };
+  const t = aTask({ extra: { review } });
+  snap('completed', 'Looks fine.');
+  await tasks.tick(t);
+  expect(sent).toEqual([]);
+  expect(machine.running(t)).toBe(false);
+});
+
+test('a default model that sends nothing after an escalation is asked once, like any turn', async () => {
+  t3Quiet();
+  const sent = followUps();
+  spyOn(t3, 'escalate').mockResolvedValue({ ok: true });
+  const t = aTask({ extra: { model: 'standard' } });
+  await agentSends(t, [{ type: 'escalate', why: 'needs a code change' }]);
+  expect(sent).toHaveLength(1);
+  snap('completed', 'Fixed it.', { requested: stamp(Date.now() + 60 * SECOND_MS) }); // the default model's run began and ended
+  await tasks.tick(t);
+  expect(sent).toHaveLength(2);
+  expect(sent[1]).toContain('You sent nothing to');
+  expect(machine.running(t)).toBe(true);
 });

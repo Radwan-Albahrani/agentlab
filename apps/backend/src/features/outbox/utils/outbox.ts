@@ -18,6 +18,7 @@
 //   {"type": "poll_change", "poll": "<id>", ...the fields that change}
 //   {"type": "review", "prs": ["<pull request or stack links>"]}  hands them to the review queue (reviews.fromTask)
 //   {"type": "escalate", "why": "..."}                      a chat on the standard model hands on (tasks.escalate)
+//   {"type": "no_action", "why": "..."}                     nothing to do or to say this turn (an errand: nothing for the agent to do)
 //   {"type": "fetch", "file": "<id or link>"}              a file found by search or history into the outbox folder
 // review.json is a PR review's own hand-over (features/reviews).
 import { basename, join } from 'node:path';
@@ -54,6 +55,7 @@ const deliver = () => useService(OutboxJobs, (j) => Effect.succeed(j));
 // The folder of the agent's outboxes, one per task.
 export const outboxFolder = (): string => join(config.FILES, 'outbox');
 const CHANNEL_ID = /^[CG][A-Z0-9]{6,}$/;
+const MESSAGE_MAX = 12_000; // characters of a message the chat apps take (a few messages, then a file)
 
 // Kinds whose item, once recorded, is acted on by a deliver job; the others act at once (withdraw, credential, fetch and
 // escalate leave no item to key a job on, and a credential's password never goes into job data).
@@ -155,6 +157,10 @@ export async function take(task: Task, box: string, raw: unknown): Promise<void>
     await tasks.escalate(task, str(raw['why']).trim().slice(0, 200));
     return;
   }
+  if (kind === 'no_action') {
+    ledger.add(task, 'final', 'silent', { to: machine.finalGoesTo(task), text: str(raw['why']).trim().slice(0, 200) });
+    return;
+  }
   const it = record(task, box, kind, raw);
   if (it && DELIVERED.has(it.kind) && it.state === 'received') await enqueue(task, it);
 }
@@ -165,7 +171,7 @@ function record(task: Task, box: string, kind: string, raw: Record<string, unkno
     const links = raw['prs'];
     return ledger.add(task, 'review', null, { text: Array.isArray(links) ? links.map(str).join(' ') : str(links) });
   }
-  const text = str(raw['text']).trim().slice(0, 3000);
+  const text = str(raw['text']).trim().slice(0, MESSAGE_MAX); // a reply is no longer posted from the final message, so long ones fit
   const files = (Array.isArray(raw['files']) ? raw['files'] : [])
     .map(str)
     .filter((f) => f.trim())

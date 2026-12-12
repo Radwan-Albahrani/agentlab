@@ -148,6 +148,7 @@ test('progress shows as a draft and the answer is posted into the topic', async 
   api.calls.length = 0;
   task.quiet_since = 1;
   task.workers_said = 0;
+  await agentSends(task, [{ type: 'message', to: 'thread', text: 'The queue is empty. **Nothing** to do.' }]);
   snap('completed', 'The queue is empty. **Nothing** to do.');
   await tasks.tick(task);
   const answers = sent(api)
@@ -536,7 +537,7 @@ test('a question from the agent lists numbered options and a number answers', as
   await say('deploy it');
   const [, task] = onlyTask();
   const item = { questions: [{ question: 'Which one?', options: [{ label: 'Staging' }, { label: 'Prod' }] }] };
-  snap('completed', 'Pick one.', { asked: [item] });
+  snap('', null, { running: true, requests: [['r1', 'user_input', item]] });
   task.quiet_since = 1;
   api.calls.length = 0;
   await tasks.tick(task);

@@ -324,7 +324,8 @@ test("a colleague's task says who hears what and what needs approval", () => {
   expect(p).toContain("Needs Sam's OK first");
   expect(p).toContain('"type": "approval"');
   expect(p).toContain('Alex** hears only the messages you send them ("to": "Alex")');
-  expect(p).toContain('Sam** gets your final message');
+  expect(p).toContain('Sam** hears only what you send them ("to": "owner")');
+  expect(p).toContain('Nothing you write at the end of a turn is posted');
   expect(p).toContain('receipts.json');
   expect(p).not.toContain('work accounts'); // neither is theirs to use
   expect(p).not.toContain('poll');

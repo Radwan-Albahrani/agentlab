@@ -20,8 +20,8 @@ What it does:
   bigger writes `{"type": "escalate", "why": "..."}` to its outbox: the same chat switches to the default model
   (`/api/t3/escalate`) and carries on, once, with its whole conversation; the reason is in the run's log.
 - **Answered where it was asked.** Every message is answered in the thread it was written in: its side answer, the
-  "queued" note, the thinking line and the turn's final message. Each turn records its `place` (`thread` or `case`);
-  the one exception is a colleague's turn in a private case, whose final message is yours. The thinking line knows
+  "queued" note, the thinking line and what the agent sends back to the thread. Each turn records its `place` (`thread` or
+  `case`); the one exception is a colleague's turn in a private case, where what it sends "to the owner" is yours. The thinking line knows
   where it was posted and is edited there; when a newer message moves the turn, the line moves with it. An edit that
   adds the companion's tag to a message counts as a new message.
 - **Where a chat starts.** Every new T3 chat is routed by `src/projects.ts`: only work projects (the codebases) are
@@ -31,9 +31,10 @@ What it does:
 - **Cases.** Every conversation someone else has with it (a colleague's DM or tag, the requests channel, an errand,
   a review they asked for once they talk in it) is a case you follow from two threads in your DM. 📋 _the copy_ is
   their conversation exactly as it is (who said what, files, edits), and nothing else; 🔒 _You ↔ the companion_ is
-  where it talks to you alone (its final word, cards, questions, warnings) and where you steer it. The agent talks to
-  the two of you on purpose: they hear only the messages it chooses to send them, and its final message every turn is
-  yours (a turn that sent them nothing says so). Your own messages in 🔒 (or in the T3 chat directly) are private;
+  where it talks to you alone (what it sends you, cards, questions, warnings) and where you steer it. The agent talks
+  to the two of you on purpose: each hears only the messages it chooses to send them. Nothing the agent writes at the
+  end of a turn is posted anywhere; a turn that sent nobody anything is asked once whether it meant to answer, then
+  closes silently. Your own messages in 🔒 (or in the T3 chat directly) are private;
   theirs wait while you talk to it. Something you write in the copy is moved to 🔒 and taken as written there.
   What you write in their thread is public and answered there. Everything waiting on you (approvals, posts, replies,
   logins) has its own card, and a card that is no longer waiting decides nothing. The hub's Cases tab shows each case

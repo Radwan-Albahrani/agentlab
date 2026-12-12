@@ -2,7 +2,7 @@
 // One list per task (task.items): the only record of what was said, sent, refused or decided; the case threads in the
 // owner's DM, the agent's receipts file and the hub's Cases tab are all views of it.
 //   in           a message to the companion: from the colleague, or the owner's private word in a case
-//   final        the agent's final message of a turn
+//   final        a turn that sent nothing (silent, no_action) or its old final message, in earlier data
 //   message      something the agent sent or wants to send (send.json "message")
 //   edit         a change to a message it sent before
 //   approval     a sensitive step that needs the owner's OK
@@ -142,6 +142,26 @@ export function latest(task: Task, kind: ItemKind, states: readonly ItemState[] 
 export function turnItems(task: Task): Item[] {
   const since = task.turn?.at ?? 0;
   return items(task).filter((i) => i.at >= since);
+}
+
+// What the agent did since the message it is answering now: the turn's, or the latest one that took the running turn over
+// (a "btw"), so an answer to the first never stands for the second.
+function sinceMessage(task: Task): Item[] {
+  const since = task.turn?.since ?? task.turn?.at ?? 0;
+  return items(task).filter((i) => i.at >= since);
+}
+
+const HANDED: ReadonlySet<ItemKind> = new Set(['message', 'edit', 'approval', 'credential', 'poll_change', 'review']);
+
+// Did the agent hand something over (a message, a file, a poll, an edit, an approval)? A refused item went nowhere, so it
+// does not count.
+export function handedOver(task: Task): boolean {
+  return sinceMessage(task).some((i) => HANDED.has(i.kind) && i.state !== 'refused');
+}
+
+// The agent's no_action since then (it has nothing to do or to say): its record, else undefined.
+export function declined(task: Task): Item | undefined {
+  return sinceMessage(task).findLast((i) => i.kind === 'final' && i.state === 'silent');
 }
 
 function changed(task: Task, it: Item, old: ItemState | null): void {

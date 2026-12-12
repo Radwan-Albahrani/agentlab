@@ -35,6 +35,8 @@ export const Turn = z.strictObject({
   state: z.enum(['running', 'ended']).optional(),
   outcome: z.union([z.enum(OUTCOMES), z.literal('')]).optional(),
   at: z.number().optional(), // epoch ms
+  since: z.number().optional(), // epoch ms of the latest message that took the running turn over (a "btw"), when later than `at`
+  nudged: z.string().optional(), // a stamp: when the turn got its one follow-up for an answer
   ended: z.number().optional(), // epoch ms
 });
 export type Turn = z.infer<typeof Turn>;

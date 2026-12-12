@@ -8,6 +8,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { chat } from '#backend/src/features/channels/index.ts';
 import { connection } from '@agentlab/platform/queue';
 import type { Worker } from 'bullmq';
 import { config } from '#tests/backend/support/companion/env.ts';
@@ -56,9 +57,12 @@ function onlyTask(): Task {
   return all[0] as Task;
 }
 
-// The turn's end as the chat sees it: T3 says it completed with this answer.
+// The turn's end as the chat sees it: the agent sent this answer through its outbox, and T3 says the run is over.
 async function finish(task: Task, status: string, answer: string): Promise<void> {
   Object.assign(task, { quiet_since: 1, workers_said: 0 });
+  const party = machine.party(task);
+  const to = party.kind === 'owner' ? 'thread' : chat.name(party.user); // a guest's own thread is written by their name
+  if (status === 'completed' && answer) await agentSends(task, [{ type: 'message', to, text: answer }]);
   spyOn(t3, 'snapshot').mockImplementation(snapshot(status, answer));
   await tasks.tick(task);
 }
@@ -136,6 +140,18 @@ test('the answer is the one reply', async () => {
   expect(toOwner()).toEqual([]);
 });
 
+test('a turn that sends nothing closes the held reply with a plain Done, never with what the agent wrote', async () => {
+  agent();
+  const m = await guest('@companion_bot thanks!');
+  const task = onlyTask();
+  await agentSends(task, [{ type: 'no_action', why: 'only a thanks' }]);
+  spyOn(t3, 'snapshot').mockImplementation(snapshot('completed', 'You are welcome.'));
+  Object.assign(task, { quiet_since: 1, workers_said: 0 });
+  await tasks.tick(task);
+  expect(machine.outcome(task)).toBe('silent');
+  expect(lastMd(m)).toBe('Done.');
+});
+
 test('a long task holds the reply with a bare ellipsis, and the answer replaces it', async () => {
   agent();
   const m = await guest('@companion_bot long job');
@@ -188,7 +204,7 @@ test('a failed turn says so', async () => {
   const m = await guest('@companion_bot do the thing');
   await finish(onlyTask(), 'failed', 'boom');
   expect(lastMd(m)).toContain('That failed');
-  expect(lastMd(m)).toContain('boom');
+  expect(lastMd(m)).not.toContain('boom'); // the agent's words are never posted on their own
 });
 
 test("a stranger's guest mention gets no answer and no task", async () => {
