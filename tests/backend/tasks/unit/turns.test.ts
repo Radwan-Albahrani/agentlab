@@ -162,6 +162,17 @@ test('a turn with nothing new posts nothing', async () => {
   expect(bot.text()).not.toContain('6291');
 });
 
+test('an answer followed by a NO_REPLY line is posted without the marker', async () => {
+  t3Quiet();
+  snap('completed', 'The build passed on all three targets.\n\nNO_REPLY: nothing to post, answer stays in T3');
+  const t = aTask();
+  await tasks.tick(t);
+  expect(machine.outcome(t)).toBe('answered');
+  expect(bot.text()).toContain('The build passed on all three targets.');
+  expect(bot.text()).not.toContain('NO_REPLY');
+  expect(bot.text()).not.toContain('stays in T3');
+});
+
 test.each([
   ['status?', true],
   ["how's it going", true],
@@ -449,7 +460,9 @@ test('a big ask still starts on the standard model: nothing sizes it, and only t
   expect(tier).toBe('leafy');
   expect(prompt).toContain('"type": "escalate"');
   // the owner writing in T3 keeps the answer there unless the agent sends it
-  expect(prompt).toContain('writes to you in T3 during this task, your final message from then on stays in T3');
+  expect(prompt).toContain('has sent you a message in T3 during this task');
+  expect(prompt).toContain('your final message from then on stays in T3');
+  expect(prompt).toContain('Otherwise your final message is posted to the chat');
   expect(onlyTask().model).toBe('standard');
 });
 
