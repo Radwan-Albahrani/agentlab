@@ -101,6 +101,7 @@ export const ItemData = z.strictObject({
   card: Card.optional(),
   ref: z.string().optional(),
   side: z.boolean().optional(),
+  apart: z.boolean().optional(), // its text went as messages of their own, so a failed upload lost only the files
   attachments: z.array(Attachment).optional(),
   after: z.literal('turn').optional(),
   action: z.string().optional(),
@@ -206,7 +207,12 @@ export const Poll = z.strictObject({
 });
 export type Poll = z.infer<typeof Poll>;
 
-export const Posted = z.strictObject({ channel: z.string(), ts: z.string().nullable(), files: z.boolean().optional() });
+export const Posted = z.strictObject({
+  channel: z.string(),
+  ts: z.string().nullable(),
+  files: z.boolean().optional(),
+  apart: z.boolean().optional(), // its text went as messages of their own, not as the files' caption
+});
 
 export const Draft = z.strictObject({
   status: z.enum(['pending', 'posted', 'revising', 'editing', 'discarded']).optional(),

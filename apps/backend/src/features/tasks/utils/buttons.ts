@@ -27,7 +27,7 @@ export function ownerAction(handler: (task: Task, k: string, card: string) => Pr
 export async function updateCard(task: Task, it: Item, card: string, text: string, line: string): Promise<boolean> {
   const at = it.card;
   if (!at) return false;
-  if (await chat.update(at.ch, card, text, { md: it.md ?? null, note: line })) return true;
+  if (await chat.update(at.ch, card, text, { md: it.md ?? null, note: line, firstPiece: true })) return true;
   log.warn('could not update the card', keyOf(task), it.id, chat.lastError());
   let where: [string, string | null] = await cases.ownerPlace(task);
   if (at.ch !== where[0]) where = [at.ch, null];

@@ -23,7 +23,7 @@
 // review.json is a PR review's own hand-over (features/reviews).
 import { basename, join } from 'node:path';
 import { handleOf } from '@agentlab/core/docket-rules';
-import { MESSAGE_MAX } from '@agentlab/platform/chat/text';
+import { CAPTION_MAX, chars, MESSAGE_MAX } from '@agentlab/platform/chat/text';
 import { handle } from '@agentlab/platform/queue';
 import { isRecord, pyStr as str } from '@agentlab/platform/utils/json';
 import type { Job } from 'bullmq';
@@ -303,12 +303,25 @@ async function message(task: Task, it: Item): Promise<void> {
     const held = attachments.held(it);
     const text = it.text ?? '';
     const md = text + (held ? `\n:no_entry: Held back: ${held}` : '');
-    if (attachments.ready(it).length) await attachments.upload(it, [[ch, tts]], md || null);
-    else if (md && !(await chat.post(ch, tts, text.slice(0, 150) || 'Files', { md }))) {
-      ledger.move(task, it, 'failed', `${chat.APP()} didn't take it: ${chat.lastError()}`.slice(0, 300));
-      return;
+    const files = attachments.ready(it).length > 0;
+    const apart = files && chars(md) > CAPTION_MAX; // too long for a caption: it goes as messages first, then the files
+    let cut = '';
+    if (md && (!files || apart)) {
+      if (!(await chat.post(ch, tts, text.slice(0, 150) || 'Files', { md }))) {
+        ledger.move(task, it, 'failed', `${chat.APP()} didn't take it: ${chat.lastError()}`.slice(0, 300));
+        return;
+      }
+      cut = chat.partial();
     }
-    ledger.move(task, it, 'sent');
+    if (files) await attachments.upload(it, [[ch, tts]], apart ? null : md || null);
+    ledger.move(
+      task,
+      it,
+      'sent',
+      cut ? `${cut} (the first part is in the chat; not sent again)`.slice(0, 300) : '',
+      apart ? { apart: true } : {},
+    );
+    if (cut) await cases.warnPartly(task, cut);
   } else if (to === 'requester') {
     await errands.offerReply(task, it);
   } else if (to === 'private') {

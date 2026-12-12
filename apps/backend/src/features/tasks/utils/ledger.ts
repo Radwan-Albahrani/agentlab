@@ -158,7 +158,8 @@ const OF_THE_CASE: ReadonlySet<string> = new Set(['owner', 'colleague', 'thread'
 const LOST_ON_THE_WAY: ReadonlySet<ItemState> = new Set(['refused', 'failed', 'withdrawn', 'lost']);
 
 // Did the agent hand something over (a message, a file, a poll, an edit, an approval)? An item that went nowhere
-// (refused, failed, withdrawn, lost, or a message whose upload failed) and a side answer (the companion's) do not count;
+// (refused, failed, withdrawn, lost, or a message whose upload failed, unless its text had gone out as messages of their
+// own) and a side answer (the companion's) do not count;
 // one still on its way or waiting for the owner does. `audience`: whose answer the turn's author waits for; a message
 // to the owner or the colleague that is not theirs does not answer it (null: any).
 export function handedOver(task: Task, audience: ReadonlySet<string> | null = null): boolean {
@@ -166,7 +167,7 @@ export function handedOver(task: Task, audience: ReadonlySet<string> | null = nu
     (i) =>
       HANDED.has(i.kind) &&
       !LOST_ON_THE_WAY.has(i.state) &&
-      !(i.attachments ?? []).some((a) => a.state === 'failed') &&
+      (i.apart === true || !(i.attachments ?? []).some((a) => a.state === 'failed')) &&
       !i.side &&
       (i.kind !== 'message' || !audience || !OF_THE_CASE.has(i.to ?? '') || audience.has(i.to ?? '')),
   );

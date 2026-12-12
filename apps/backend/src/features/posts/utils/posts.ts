@@ -25,7 +25,7 @@ import {
   type Task,
 } from '@/features/tasks/index.ts';
 import { isAmbiguous } from '@agentlab/platform/chat/people';
-import { firstSentence, MESSAGE_MAX, quote } from '@agentlab/platform/chat/text';
+import { chars, firstSentence, MESSAGE_MAX, PIECE_MAX, quote } from '@agentlab/platform/chat/text';
 import { pyStr as str } from '@agentlab/platform/utils/json';
 import { DAY_MS } from '@agentlab/platform/utils/time';
 import { say } from '@agentlab/platform/chat/when';
@@ -535,6 +535,7 @@ export async function send(task: Task, it: Item): Promise<void> {
   const at: [string, string][] = [];
   const places: [string, string | null][] = [];
   let ts = '';
+  let cut = '';
   const files = attachments.ready(it);
   try {
     if (post.poll) {
@@ -550,6 +551,7 @@ export async function send(task: Task, it: Item): Promise<void> {
             await chat.post(destId, null, firstSentence(post.text, 200), { md: post.text, previews: true }),
             'the message',
           );
+          cut ||= chat.partial(); // the first part is out: never sent again
           at.push([destId, ts]);
         }
       }
@@ -584,10 +586,12 @@ export async function send(task: Task, it: Item): Promise<void> {
   }
   const [ch, thread] = await cases.ownerPlace(task);
   await chat.noteOnly(ch, thread, line);
-  ledger.move(task, it, 'sent', `${what} ${sent}`, {
+  ledger.move(task, it, 'sent', `${what} ${sent}${cut ? ` · ${cut} (not sent again)` : ''}`.slice(0, 400), {
     where: post.to?.length ? `to ${dest}` : `in ${dest}`,
     msgs: at.length ? at : null,
+    apart: post.text ? true : undefined, // the text went as its own message, the files after
   });
+  if (cut) await cases.warnPartly(task, cut);
   COMP.event('sent', `${what} ${sent}`, { task: k, to: dest, detail: post.poll ? post.poll.question : post.text });
 }
 
@@ -596,6 +600,12 @@ async function applyEdit(task: Task, it: Item, post: Post): Promise<void> {
   const msgs = post.msgs ?? [];
   const text = post.text ?? '';
   try {
+    // a message over one piece may have gone as several, and only the first is known: an edit would be half done
+    if (chars(ledger.get(task, post.edit ?? '')?.text ?? '') > PIECE_MAX) {
+      throw new Error(
+        `it is over ${PIECE_MAX} characters, so it may be several messages that can't be edited in place`,
+      );
+    }
     for (const [at, ts] of msgs)
       chat.must(await chat.update(at, ts, firstSentence(text, 200), { md: text }), 'the edit');
   } catch (error) {

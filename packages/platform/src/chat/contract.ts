@@ -109,6 +109,7 @@ export interface PostOptions {
   noteBelow?: boolean;
   previews?: boolean;
   aloud?: string | null; // plain words a WhatsApp call's status message may show too (it otherwise says only how long)
+  firstPiece?: boolean; // an update of the message that carries a longer text's first part (a card): rewrite just that part
 }
 
 export interface Transport {

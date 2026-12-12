@@ -7,6 +7,7 @@ import { routing } from '#backend/src/features/companions/index.ts';
 import { prompts, state, type Draft, type Json } from '#backend/src/features/tasks/index.ts';
 import * as time from '@agentlab/platform/io/time';
 import { pyStr as str } from '@agentlab/platform/utils/json';
+import { longText } from '#tests/backend/support/companion/long-text.ts';
 import '#tests/backend/support/companion/helpers-decisions.ts'; // the Slack transport for the Slack-only features
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 
@@ -104,6 +105,24 @@ test('a reply after posting edits the post', async () => {
   const edit = bot.updates.find((u) => u['ts'] === POSTED_TS);
   expect(edit?.['text']).toBe('Second version');
   expect(st.status).toBe('posted');
+});
+
+test('a post whose text went as messages of its own is never edited by writing a cut copy on its files', async () => {
+  const first = longText(5000);
+  write(first, 1);
+  await drafts.tick();
+  await press('draft_post');
+  const st = draft();
+  expect(st.posted?.apart).toBe(true);
+  expect(bot.uploads.at(-1)?.['initial_comment']).toBeUndefined(); // the text went as messages, then the files
+  expect(bot.messages.filter((m) => String(m['text']).includes('line 0 ')).length).toBeGreaterThan(0);
+  await ownerSays('20.0', 'fix');
+  write(longText(4800), 2);
+  await drafts.tick();
+  await press('draft_post');
+  expect(bot.updates.some((u) => u['ts'] === POSTED_TS)).toBe(false); // nothing written onto the files' message
+  expect(bot.text()).toContain('Edit failed');
+  expect(bot.text()).toContain('messages of their own');
 });
 
 test('keeping the post changes nothing', async () => {

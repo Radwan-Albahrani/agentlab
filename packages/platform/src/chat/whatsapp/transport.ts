@@ -46,7 +46,7 @@ import {
 import * as background from '../later.ts';
 import { OUTBOX_FILE_MAX, OUTBOX_FILE_MAX_MB } from '../limits.ts';
 import { pickUser } from '../people.ts';
-import { EMOJI } from '../text.ts';
+import { EMOJI, partly } from '../text.ts';
 import { asRecord as rec, asRecords as arr, asScalarString as str } from '../../utils/json.ts';
 import { canState } from '../../utils/machine.ts';
 import { say } from '../when.ts';
@@ -1543,12 +1543,15 @@ export class WhatsappTransport implements WebhookTransport {
     const parts = fmt.pieces(text);
     if (!parts.length) return this.asFile(chat, thread, body);
     let first: string | null = null;
+    let sent = 0;
     for (const part of parts) {
       const got = await this.send('/send/message', chat, { phone: chat, message: part, ...this.reply(chat, thread) });
       if (got === null) break;
       const ts = this.sentEntry(chat, thread, got, part);
       first ??= ts;
+      sent += 1;
     }
+    if (first && sent < parts.length) this.failedWhy = partly(sent, parts.length, this.failedWhy); // never sent again
     this.flush();
     if (first) this.changed(chat, thread ?? first);
     return first;

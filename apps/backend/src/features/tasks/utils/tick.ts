@@ -112,7 +112,10 @@ export async function tick(task: Task): Promise<void> {
   if (await holdForSignIn(task, s, at)) return;
   if ((await holdForLimit(task, s, at)) || (await retryTransient(task, s, at))) return;
   if (await held(task)) return; // what the agent sent goes out before its last words
-  if (nudge.needed(task, s) && (await nudge.send(task))) return; // its follow-up's run is the turn's end now
+  if (nudge.needed(task, s)) {
+    if (await nudge.send(task)) return; // its follow-up's run is the turn's end now
+    if (!machine.running(task)) return; // stopped while the follow-up was on its way: the turn already ended
+  }
   await finishTurn(task, s);
 }
 

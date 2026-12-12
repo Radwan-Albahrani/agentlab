@@ -416,7 +416,22 @@ export async function deliver(task: Task, it: Item): Promise<void> {
     ledger.move(task, it, 'failed', why);
     return;
   }
+  const cut = text ? chat.partial() : '';
   if (attachments.ready(it).length) await attachments.upload(it, [[task.channel, task.thread_ts]]);
-  ledger.move(task, it, 'sent');
+  ledger.move(
+    task,
+    it,
+    'sent',
+    cut ? `${cut} (the first part is in the chat; not sent again)`.slice(0, 300) : '',
+    text ? { apart: true } : {}, // the text went as messages, the files after: a failed upload lost only the files
+  );
+  if (cut) await warnPartly(task, cut);
   COMP.event('sent', `Message to ${who(task)}`, { task: keyOf(task), to: who(task), detail: text });
+}
+
+// A long text that stopped partway: the first part is in the chat and is never sent again; the owner is told how far it got.
+export async function warnPartly(task: Task, how: string): Promise<void> {
+  log.warn('a message went only partly:', task.thread, how);
+  const [ch, thread] = await ownerPlace(task);
+  await chat.noteOnly(ch, thread, `:warning: ${how}. What is out stays; the rest was not sent again.`);
 }

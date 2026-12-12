@@ -13,6 +13,7 @@ import {
   joinGroup,
   say,
   sent,
+  tg,
   topicOf,
 } from './harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
@@ -48,6 +49,15 @@ test('a message of the longest size the agent can send reaches Telegram whole', 
   const shown = everything(api);
   expect(shown).toContain('line 0 ');
   expect(shown).toContain(text.split('\n').at(-1) ?? '?');
+});
+
+test('a text that stops partway returns its first message and says how far it got', async () => {
+  await aTask();
+  api.fail['sendRichMessage'] = [null, apiError(403, 'Forbidden: the bot was blocked')]; // the second message is refused
+  const ts = await tg.post(OWNER, null, 'x', { md: longText(40_000) });
+  expect(ts).toBeTruthy(); // the first message is out: nothing sends it again
+  expect(tg.lastError()).toMatch(/^only 1 of 2 messages were sent: /);
+  expect(api.calls.filter(([m, p]) => m === 'sendRichMessage' && body(p).includes('line 0 '))).toHaveLength(1);
 });
 
 interface Button {

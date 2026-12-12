@@ -20,7 +20,7 @@ import { GUEST, guestState, moveGuest, type GuestState } from './machines.ts';
 import * as background from '../later.ts';
 import { OUTBOX_FILE_MAX, OUTBOX_FILE_MAX_MB } from '../limits.ts';
 import { pickUser } from '../people.ts';
-import { buttonData, cap, chars, emoji, freeName, head, split } from '../text.ts';
+import { buttonData, cap, chars, emoji, freeName, head, partly, split } from '../text.ts';
 import { asRecord as rec, asRecords as arr, asString as str } from '../../utils/json.ts';
 import { canState } from '../../utils/machine.ts';
 import { say } from '../when.ts';
@@ -2310,18 +2310,22 @@ export class TelegramTransport implements Transport {
     if (!(rich || text)) return [];
     const ids: string[] = [];
     this.failedWhy = '';
+    let sent = 0;
+    let total = 0;
     try {
       await this.ensureMe();
       const route = this.route(channel, thread);
       const chunks = rich ? this.richSplit(emoji(md ?? ''), note) : split(emoji(text), PLAIN_LIMIT);
+      total = chunks.length;
       for (const [i, chunk] of chunks.entries()) {
         const last = i === chunks.length - 1;
         const extra = opts.kb && last ? { reply_markup: { inline_keyboard: opts.kb } } : {};
         ids.push(...(await this.sendOne(route, chunk, last ? note : null, rich, extra, opts.previews ?? false)));
+        sent = i + 1;
       }
     } catch (error) {
       this.log.warn('telegram send failed:', this.scrub(error));
-      this.failedWhy = this.scrub(error);
+      this.failedWhy = sent ? partly(sent, total, this.scrub(error)) : this.scrub(error); // the first is out: never again
     }
     return ids;
   }

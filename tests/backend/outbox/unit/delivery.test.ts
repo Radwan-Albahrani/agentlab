@@ -122,18 +122,101 @@ test('a short text with files stays the files caption', async () => {
   expect(got(bot.uploads[0], 'upload')['initial_comment']).toBe('Proof');
 });
 
-test('a long message that stops partway is failed, never recorded as sent', async () => {
-  const t = taskIn();
+// Slack refuses the nth message posted from now on; -> a counter of the posts tried.
+function secondPostFails(): { tried: () => number } {
   let posts = 0;
   const post = bot.chat.postMessage.bind(bot.chat);
   spyOn(bot.chat, 'postMessage').mockImplementation((kw) => {
     posts += 1;
     return posts === 2 ? Promise.reject(new Error('ratelimited')) : post(kw);
   });
+  return { tried: () => posts };
+}
+
+const piecesWith = (channel: string, mark: string): number =>
+  bot.messages.filter((m) => m['channel'] === channel && JSON.stringify(m).includes(mark)).length;
+
+test('a long message that stops partway keeps its first part, says so, and is never sent again', async () => {
+  const t = taskIn();
+  const failing = secondPostFails();
   await agentSends(t, [{ type: 'message', to: 'thread', text: longText(MESSAGE_MAX) }]);
-  expect(last(t)?.state).toBe('failed');
+  expect(failing.tried()).toBeGreaterThanOrEqual(2);
+  expect(last(t)?.state).toBe('sent'); // what is out stays out, and the agent is not asked to send it all again
+  expect(last(t)?.note).toContain('only 1 of 2 messages were sent');
   expect(last(t)?.note).toContain('ratelimited');
-  expect(posts).toBeGreaterThanOrEqual(2);
+  expect(piecesWith('C_TECH', 'line 0 ')).toBe(1); // the first part, once
+  expect(bot.text()).toContain('only 1 of 2 messages were sent'); // the owner is told how far it got
+  expect(ledger.handedOver(t)).toBe(true);
+});
+
+test('a long preview that stops partway when the owner says send is not sent twice by pressing again', async () => {
+  const t = taskIn();
+  await agentSends(t, [{ type: 'message', to: 'Ali', text: longText(MESSAGE_MAX) }]);
+  secondPostFails(); // the card's own pieces are out; the next posts are the delivery to Ali
+  const before = bot.messages.length;
+  await click('post_send');
+  expect(piecesWith('D_U_ALI', 'line 0 ')).toBe(1);
+  expect(last(t)?.state).toBe('sent');
+  expect(last(t)?.note).toContain('only');
+  await click('post_send'); // a second press on the same card
+  expect(piecesWith('D_U_ALI', 'line 0 ')).toBe(1); // still once: nothing is sent again
+  expect(bot.messages.length).toBeGreaterThan(before);
+});
+
+test('a thread opened with a long text that stops partway still returns its head', async () => {
+  const failing = secondPostFails();
+  const [ts] = await got(slack, 'slack').startThread('C_TECH', 'x', 'Head', { md: longText(11_500) });
+  expect(failing.tried()).toBeGreaterThanOrEqual(2);
+  expect(ts).toBeTruthy(); // so no caller opens a second thread
+  expect(piecesWith('C_TECH', 'line 0 ')).toBe(1);
+  expect(got(slack, 'slack').lastError()).toContain('only 1 of 2 messages were sent');
+});
+
+test('only the first piece of a long text is also sent to the channel', async () => {
+  await got(slack, 'slack').post('C_TECH', '300.1', 'x', { md: longText(11_500), broadcast: true });
+  const pieces = bot.messages.filter((m) => m['channel'] === 'C_TECH');
+  expect(pieces.length).toBeGreaterThan(1);
+  expect(pieces[0]?.['reply_broadcast']).toBe(true);
+  for (const m of pieces.slice(1)) expect(m['reply_broadcast']).toBeUndefined();
+});
+
+test('a long text is edited in place only as a card’s first piece, never half done', async () => {
+  const s = got(slack, 'slack');
+  const ts = (await s.post('C_TECH', '300.1', 'x', { md: longText(11_500) })) ?? '';
+  expect(await s.update('C_TECH', ts, 'x', { md: longText(11_500) })).toBe(false);
+  expect(s.lastError()).toContain('too long to edit in place');
+  expect(bot.updates).toEqual([]);
+  expect(await s.update('C_TECH', ts, 'x', { md: longText(11_500), firstPiece: true })).toBe(true);
+  expect(bot.updates).toHaveLength(1);
+  expect(await s.update('C_TECH', ts, 'x', { md: 'short again' })).toBe(true); // a short text edits as ever
+  const failure = await Promise.resolve()
+    .then(() => s.updateCaption('C_TECH', ts, longText(5000)))
+    .then(() => '', String);
+  expect(failure).toContain('too long for a caption');
+});
+
+test('an edit of a long message the task sent fails loudly instead of editing only its first message', async () => {
+  const t = taskIn('D_OWNER', '302.1');
+  await agentSends(t, [{ type: 'message', to: '#ask-tech', text: longText(11_000) }]);
+  await click('post_send');
+  const sent = got(ledger.items(t)[0], 'item');
+  expect(sent.state).toBe('sent');
+  await agentSends(t, [{ type: 'edit', id: sent.id, text: 'a short correction' }]);
+  await click('post_send');
+  expect(bot.updates.filter((u) => u['channel'] === 'C_TECH')).toEqual([]); // nothing was changed
+  expect(last(t)?.state).toBe('failed');
+  expect(last(t)?.note).toContain("can't be edited in place");
+});
+
+test('a long text with files whose upload fails still counts as sent: only the files were lost', async () => {
+  const t = taskIn();
+  put(t, 'proof.png');
+  spyOn(bot, 'filesUploadV2').mockRejectedValue(new Error('upload broke'));
+  await agentSends(t, [{ type: 'message', to: 'thread', text: longText(5000), files: ['proof.png'] }]);
+  expect(piecesWith('C_TECH', 'line 0 ')).toBe(1);
+  expect(states(last(t))[0]?.[1]).toBe('failed');
+  expect(last(t)?.apart).toBe(true);
+  expect(ledger.handedOver(t)).toBe(true); // the text reached them
 });
 
 test('the pieces of a long text that opens a thread all go into it', async () => {

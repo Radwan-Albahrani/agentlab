@@ -442,6 +442,20 @@ test('a follow-up refused after the turn was stopped meanwhile does not raise', 
   expect(machine.running(t)).toBe(false);
 });
 
+test('a tick whose follow-up is refused after the turn was stopped meanwhile leaves the ended turn alone', async () => {
+  t3Quiet();
+  const t = aTask();
+  spyOn(t3, 'send').mockImplementation(() => {
+    machine.endTurn(t, 'stopped', true); // the owner's stop lands while the follow-up is in flight
+    return Promise.resolve({ ok: false, error: 'T3 is down' });
+  });
+  snap('completed', 'Done.');
+  await tasks.tick(t); // must not finish a turn that already ended
+  expect(machine.running(t)).toBe(false);
+  expect(machine.outcome(t)).toBe('stopped');
+  expect(bot.text()).not.toContain('Finished without a reply');
+});
+
 test('an errand that stays silent after its follow-up tells the owner in the errand thread, never the requester', async () => {
   t3Quiet();
   followUps();
