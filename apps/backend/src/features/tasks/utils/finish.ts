@@ -10,6 +10,7 @@ import { later } from './later.ts';
 import * as ledger from './ledger.ts';
 import * as machine from './lifecycle.ts';
 import { quiet } from './lines.ts';
+import { withoutTrailingMarker } from './marker.ts';
 import { askByMessage, closeLine, reply } from './progress.ts';
 import { resetRetry } from './retry.ts';
 import type { Outcome, Task } from './shapes.ts';
@@ -55,8 +56,10 @@ export async function finishTurn(task: Task, s: t3.Snapshot): Promise<void> {
   const tookLine = took >= MINUTE_MS ? mins(took) : '';
   const foot = [config.AGENT, task.route.project.split('/').at(-1) ?? '', tookLine].filter(Boolean).join(' · ');
   const status = s.last_status;
-  const noAction = machine.party(task).kind === 'errand' ? NO_ACTION.exec(final) : null;
+  const errand = machine.party(task).kind === 'errand';
+  const noAction = errand ? NO_ACTION.exec(final) : null;
   const noReply = NO_REPLY.exec(final);
+  final = withoutTrailingMarker(final, errand ? ['NO_REPLY', 'NO_ACTION'] : ['NO_REPLY']); // an answer then a marker
   let outcome: Outcome;
   let byPerson = false; // T3 shows a person stopped the turn
   if (status === 'failed') {

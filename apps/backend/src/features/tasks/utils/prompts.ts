@@ -100,7 +100,8 @@ export function task(t: TaskPrompt): string {
     p +=
       '\n\nYou are a member of this group chat, so write like a teammate there: short and conversational, in the' +
       ' language people are using, with no headings or report layout unless asked. Never narrate what you sent' +
-      ' (receipts, "I sent X the file"): when your answer already went out as a message, end with NO_REPLY.';
+      ' (receipts, "I sent X the file"): when your answer already went out as a message, make your final message just' +
+      ' `NO_REPLY`, never added after other text.';
   }
   p +=
     '\n\nWhen you need an answer, ask it in plain text in your reply and end the turn. Never use a question box' +
@@ -124,10 +125,12 @@ export function task(t: TaskPrompt): string {
     p +
     '\n\n## Your final message\nIt is posted word for word as your reply in this thread, for everyone in it:' +
     ' the answer, readable on its own, not how you got there (no tool or character counts, no "I sent an edit").' +
-    ' If there is nothing new to say, end with exactly one line `NO_REPLY: <short reason>` and nothing is posted.' +
-    ` If ${t.owner} writes to you in T3 during this task, your final message from then on stays in T3 and is not` +
-    ' posted to the chat; if what you end up with is still meant for the chat, send it yourself' +
-    ` (${box}/send.json, "to": "thread").` +
+    ' If there is nothing new to say, your whole final message is the one line `NO_REPLY: <short reason>` and' +
+    ' nothing is posted; never add it after an answer, an answer is always posted as it is.' +
+    ` Only if ${t.owner} has sent you a message in T3 during this task (in this T3 chat, not one that came from the` +
+    ' chat app), your final message from then on stays in T3 and is not posted to the chat; if what you end up' +
+    ` with is still meant for the chat, send it yourself (${box}/send.json, "to": "thread"). Otherwise your final` +
+    ' message is posted to the chat.' +
     sending(
       box,
       t.owner,
@@ -148,8 +151,8 @@ export function standardStart(box: string): string {
     '\n\n## You are on the standard model\nDo the work yourself: answers, lookups, gathering information,' +
     ' summaries, research, drafting messages, small code changes. When the request needs a big code change across' +
     ' several files, a pull request review or hard debugging, or when you are stuck, do not carry on: write' +
-    ` {"type": "escalate", "why": "<a few words>"} to ${box}/send.json, then end your turn with exactly` +
-    ' `NO_REPLY: escalated`. The default model then carries on in this same chat, with everything so far.'
+    ` {"type": "escalate", "why": "<a few words>"} to ${box}/send.json, then make your whole final` +
+    ' message exactly `NO_REPLY: escalated`. The default model then carries on in this same chat, with everything so far.'
   );
 }
 
@@ -220,7 +223,8 @@ export function groupRules(
     ` got there. ${owner} does not follow this conversation, so never write to them in it. Anything sensitive` +
     ` (access, money, deleting, live data, sharing, posting elsewhere) needs an "approval" from ${owner} first;` +
     ` tell ${guest} you are checking. Messages may come from several people: each starts with "<name>:".` +
-    ' If there is nothing new to say, end with exactly one line `NO_REPLY: <short reason>` and nothing is posted.' +
+    ' If there is nothing new to say, your whole final message is the one line `NO_REPLY: <short reason>` and' +
+    ' nothing is posted; never add it after an answer.' +
     sending(
       box,
       owner,
@@ -496,8 +500,8 @@ export function errand(
     ' browser logins.' +
     ` First decide: is ${who} asking ${owner} for something you can do yourself (get access or documents, look` +
     ` something up, change something in a service ${owner} manages, check the code)? If not, or it needs` +
-    ` ${owner} personally (a decision, an opinion, a promise), reply with exactly one line` +
-    ' `NO_ACTION: <short reason>` and stop.' +
+    ` ${owner} personally (a decision, an opinion, a promise), make your whole final message the` +
+    ' one line `NO_ACTION: <short reason>` (never after other text) and stop.' +
     `\n\nYour final message goes to ${owner}, in this thread. Language: everything for ${owner} is in English,` +
     ` whatever language ${who} wrote in; only messages to ${who} are in ${who}'s language.` +
     TOOL_CHOICE +
