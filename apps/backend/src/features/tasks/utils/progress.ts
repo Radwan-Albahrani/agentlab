@@ -1,7 +1,7 @@
 // What a turn shows in the chat: the agent's questions and final reply, a case's reply posted by the owner's rules, and
 // the thinking line's working and closing words.
 import * as policy from '@agentlab/core/policy';
-import { firstSentence, mins, noEmoji } from '@agentlab/platform/chat/text';
+import { firstSentence, MESSAGE_MAX, mins, noEmoji } from '@agentlab/platform/chat/text';
 import { pyStr as str } from '@agentlab/platform/utils/json';
 import { errorText } from '@agentlab/platform/utils/text';
 import { MINUTE_MS, epochMs } from '@agentlab/platform/utils/time';
@@ -13,7 +13,7 @@ import { answerPlace } from './follow-up.ts';
 import { COMP, cases, config, log, notices, posts } from './host.ts';
 import * as ledger from './ledger.ts';
 import * as machine from './lifecycle.ts';
-import { isReview, postLine, THINKING } from './lines.ts';
+import { isReview, postLine, readByOwnerAlone, THINKING } from './lines.ts';
 import type { Item, Json, Task } from './shapes.ts';
 import { key, keyOf, reviewOf, save } from './state.ts';
 
@@ -38,13 +38,14 @@ export function questionText(item: Json): [string, Record<string, string>] {
   return [out.join('\n\n') || 'The agent is waiting for your answer.', opts];
 }
 
-// Text of the live 'thinking' line.
+// Text of the live 'thinking' line; the agent's current step is shown where only the owner reads it, never in a thread
+// others read (its words reach a chat only through its outbox).
 export function workingLine(task: Task, s: t3.Snapshot, at: number): string {
   const elapsed = at - epochMs(task.burst_start);
   const running = s.workers.filter(([, , r]) => r).length;
   const bits = elapsed >= MINUTE_MS ? [mins(elapsed)] : [];
   if (running) bits.push(`${running} worker${running > 1 ? 's' : ''} running`);
-  const step = (task.step_from || '') < task.seen ? firstSentence(task.latest ?? '') : '';
+  const step = (task.step_from || '') < task.seen && readByOwnerAlone(task) ? firstSentence(task.latest ?? '') : '';
   return `:seedling: ${step || 'thinking…'}` + (bits.length ? `  ·  ${bits.join(' · ')}` : '');
 }
 
@@ -74,9 +75,9 @@ function sentToColleague(task: Task): boolean {
 
 const ENDS: Readonly<Record<string, string>> = { failed: "that didn't work", stopped: 'stopped' };
 
-// The agent's final message (or question) of the turn, where machine.finalGoesTo says, as a new message (chat apps
-// notify on new messages, not edits), recorded in the ledger. The thinking line closes after it is out, so it never
-// says done before the answer is there.
+// A line the companion writes itself (a failure, a stop, the agent's question box), where machine.finalGoesTo says, as a
+// new message (chat apps notify on new messages, not edits), recorded in the ledger. The agent's own words reach a chat
+// only through its outbox. The thinking line closes after it is out, so it never says done before the line is there.
 export async function reply(
   task: Task,
   md: string,
@@ -120,7 +121,47 @@ export async function reply(
     text: clip(md, 2900),
     question: asked,
   });
-  if (kind === 'finished' && outcome !== 'stopped') await postByRule(task, md);
+}
+
+// A turn ended after its follow-up with nothing sent to anyone: where only the owner reads (their DM, a case's private
+// thread) one code-written line says so, never the agent's words; nowhere else.
+export async function silentNote(task: Task): Promise<void> {
+  const md = ':speech_balloon: Finished without a reply. Open the chat in T3 to see why.';
+  if (machine.finalGoesTo(task) === 'case') await cases.note(task, md);
+  else if (readByOwnerAlone(task)) await chat.post(task.channel, task.thread_ts, 'Finished without a reply', { md });
+}
+
+// The turn ended on a question box answered by a plain message: its question goes to the chat with its numbered options
+// (the agent's deliberate question tool, not its last words), unless it was posted when it was asked.
+export async function askBox(task: Task, boxes: Json[], foot: string): Promise<void> {
+  if (ledger.turnItems(task).some((i) => i.kind === 'final' && i.question)) return;
+  const questions = boxes.flatMap((b) => (Array.isArray(b['questions']) ? (b['questions'] as Json[]) : []));
+  const [body, opts] = questionText({ questions });
+  task.options = opts;
+  await reply(task, body, [howToAnswer(task, opts), foot].filter(Boolean).join(' · '), 'asked you');
+}
+
+const HERE: ReadonlySet<string> = new Set(['thread', 'owner', 'colleague', 'requester']);
+
+// The turn ended after the agent handed something over: the thinking line closes (pointing down at what came to the
+// task's own threads), the owner is pointed to it, and a post rule that matches offers the last of it on.
+export async function closeAnswered(task: Task): Promise<void> {
+  const here = ledger.turnItems(task).filter((i) => i.kind === 'message' && i.state === 'sent' && HERE.has(i.to ?? ''));
+  const last = here.at(-1);
+  if (!last) {
+    await closeLine(task, 'done');
+    return;
+  }
+  await closeLine(task, here.some((i) => i.to === 'colleague') ? 'replied ↓' : 'answered ↓');
+  const spot = machine.finalGoesTo(task) === 'case' ? await cases.ownerPlace(task) : answerPlace(task);
+  await notices.point(
+    'finished',
+    task,
+    spot,
+    `${config.NAME}: ${firstSentence(task.title || 'your task', 80)} · answered`,
+  );
+  const toThread = here.findLast((i) => i.to === 'thread'); // only what came to this thread is offered on, never a private word
+  if (toThread?.text) await postByRule(task, toThread.text);
 }
 
 // A guest mention's conversation moves to a new thread in the asker's private chat with the bot: the message opens it,
@@ -174,7 +215,7 @@ async function postByRule(task: Task, md: string): Promise<void> {
   const it = ledger.add(task, 'message', null, {
     to: 'channel',
     label: chat.channelRef(channel),
-    text: clip(md, 2900),
+    text: clip(md, MESSAGE_MAX),
     files: [],
   });
   await posts.offer(task, it);
@@ -194,18 +235,6 @@ export function howToAnswer(task: Task, opts: Record<string, string>): string {
   }
   const r = reviewOf(task);
   return how + (isReview(task) ? ` If other reviews here ask too, start with #${r.number ?? ''}.` : '');
-}
-
-// The turn ended on a question answered by a plain message: post it with its numbered options, if any.
-export async function askByMessage(task: Task, final: string, items: Json[], foot: string): Promise<void> {
-  const opts: Record<string, string> = {};
-  for (const item of items) Object.assign(opts, questionText(item)[1]);
-  task.options = opts;
-  const listed = Object.entries(opts)
-    .map(([n, label]) => `${n}️⃣ **${label}**`)
-    .join('\n');
-  const md = (final || 'The agent is waiting for your answer.') + (listed ? `\n\n${listed}` : '');
-  await reply(task, md, [howToAnswer(task, opts), foot].filter(Boolean).join(' · '), 'asked you');
 }
 
 function clip(md: string, limit: number): string {

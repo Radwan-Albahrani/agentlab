@@ -2,7 +2,7 @@
 // One list per task (task.items): the only record of what was said, sent, refused or decided; the case threads in the
 // owner's DM, the agent's receipts file and the hub's Cases tab are all views of it.
 //   in           a message to the companion: from the colleague, or the owner's private word in a case
-//   final        the agent's final message of a turn
+//   final        a turn that sent nothing (silent, no_action) or its old final message, in earlier data
 //   message      something the agent sent or wants to send (send.json "message")
 //   edit         a change to a message it sent before
 //   approval     a sensitive step that needs the owner's OK
@@ -142,6 +142,40 @@ export function latest(task: Task, kind: ItemKind, states: readonly ItemState[] 
 export function turnItems(task: Task): Item[] {
   const since = task.turn?.at ?? 0;
   return items(task).filter((i) => i.at >= since);
+}
+
+// What the agent did since the message it is answering now: the turn's, or the latest one that took the running turn over
+// (a "btw"), so an answer to the first never stands for the second.
+function sinceMessage(task: Task): Item[] {
+  const since = task.turn?.since ?? task.turn?.at ?? 0;
+  return items(task).filter((i) => i.at >= since);
+}
+
+const HANDED: ReadonlySet<ItemKind> = new Set(['message', 'edit', 'approval', 'credential', 'poll_change', 'review']);
+
+const OF_THE_CASE: ReadonlySet<string> = new Set(['owner', 'colleague', 'thread']); // the audiences a case's turn can wait on
+
+const LOST_ON_THE_WAY: ReadonlySet<ItemState> = new Set(['refused', 'failed', 'withdrawn', 'lost']);
+
+// Did the agent hand something over (a message, a file, a poll, an edit, an approval)? An item that went nowhere
+// (refused, failed, withdrawn, lost, or a message whose upload failed, unless its text had gone out as messages of their
+// own) and a side answer (the companion's) do not count;
+// one still on its way or waiting for the owner does. `audience`: whose answer the turn's author waits for; a message
+// to the owner or the colleague that is not theirs does not answer it (null: any).
+export function handedOver(task: Task, audience: ReadonlySet<string> | null = null): boolean {
+  return sinceMessage(task).some(
+    (i) =>
+      HANDED.has(i.kind) &&
+      !LOST_ON_THE_WAY.has(i.state) &&
+      (i.apart === true || !(i.attachments ?? []).some((a) => a.state === 'failed')) &&
+      !i.side &&
+      (i.kind !== 'message' || !audience || !OF_THE_CASE.has(i.to ?? '') || audience.has(i.to ?? '')),
+  );
+}
+
+// The agent's no_action since then (it has nothing to do or to say): its record, else undefined.
+export function declined(task: Task): Item | undefined {
+  return sinceMessage(task).findLast((i) => i.kind === 'final' && i.state === 'silent');
 }
 
 function changed(task: Task, it: Item, old: ItemState | null): void {

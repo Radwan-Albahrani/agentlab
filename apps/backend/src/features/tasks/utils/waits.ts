@@ -191,7 +191,7 @@ async function endClosedPause(task: Task, why: string): Promise<void> {
   machine.cancelPause(task, why);
   await closeLine(task, `cancelled: ${why}`);
   await ended(task, 'stopped', false);
-  await chat.turnEnded(task.channel, task.trigger_ts, task.latest || '', 'stopped');
+  await chat.turnEnded(task.channel, task.trigger_ts, '', 'stopped');
   COMP.event('stopped', `Cancelled while paused for the usage limit: ${(task.title || '').slice(0, 80)}`, {
     task: keyOf(task),
     detail: why,

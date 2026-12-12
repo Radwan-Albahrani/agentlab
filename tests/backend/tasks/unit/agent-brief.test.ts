@@ -11,7 +11,7 @@ import {
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { useSlack } from '#backend/src/features/channels/index.ts';
 import { bridgeClient as t3, projects } from '#backend/src/features/chats/index.ts';
-import { tasking as tasks } from '#backend/src/features/tasks/index.ts';
+import { prompts, tasking as tasks } from '#backend/src/features/tasks/index.ts';
 import { aTask } from '#tests/backend/support/companion/helpers-tasks.ts';
 
 beforeEach(async () => {
@@ -43,12 +43,29 @@ test('every brief asks for reports, charts and exports as files', async () => {
   expect(await briefOf()).toContain('make it a file (PDF, PNG, XLSX or CSV)');
 });
 
-test('every brief asks for questions in plain text, never in a question box', async () => {
+test('every brief asks for questions through the outbox, to whoever must answer, not in a question box', async () => {
   const brief = await briefOf();
-  expect(brief).toContain('ask it in plain text in your reply and end the turn');
-  expect(brief).toContain(
-    "Never use a question box (ask_user_question, AskUserQuestion or a similar tool): Slack can't",
-  );
+  expect(brief).toContain('send the question through the outbox ("to": "thread") and end the turn');
+  expect(brief).toContain('Do not use a question box (ask_user_question, AskUserQuestion or a similar tool)');
+  expect(brief).not.toContain('plain text in your reply');
+  const base = { ask: 'x', owner: 'Sam', where: 'Slack channel C1', lines: [], files: [], folder: 'f', channel: 'C1' };
+  const colleague = prompts.task({ ...base, channels: [], openPolls: '', guest: 'Alex' });
+  expect(colleague).toContain('send the question through the outbox ("to": "Alex", or "to": "owner" when only Sam can');
+  const group = prompts.task({ ...base, channels: [], openPolls: '', guest: 'Alex', direct: true });
+  expect(group).toContain('send the question through the outbox ("to": "Alex") and end the turn');
+  for (const p of [colleague, group]) expect(p).not.toContain('plain text in your reply');
+});
+
+test('a turn with nothing to say is told to send no_action, in every brief and in the follow-up', async () => {
+  const none = '"type": "no_action", "why": "<a few words>"';
+  const base = { ask: 'x', owner: 'Sam', where: 'Slack channel C1', lines: [], files: [], folder: 'f', channel: 'C1' };
+  const owner = await briefOf();
+  const colleague = prompts.task({ ...base, channels: [], openPolls: '', guest: 'Alex' });
+  const group = prompts.task({ ...base, channels: [], openPolls: '', guest: 'Alex', direct: true });
+  for (const p of [owner, group]) expect(p).toContain(`nothing to say, send {${none}} and end the turn`);
+  expect(colleague).toContain('{"type": "no_action", "why": "<a few words>"}: you have nothing to do or to say');
+  for (const p of [owner, colleague, group]) expect(p).not.toContain('send nothing and end the turn');
+  expect(prompts.nudge('Alex', '/box')).toContain(`nothing to say, send {${none}} and end the turn`);
 });
 
 test('with auto settle on, the chat is told to settle itself when a turn ends', async () => {

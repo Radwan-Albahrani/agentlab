@@ -38,6 +38,8 @@ test('an old task gets the current sending rules on its next turn, once', async 
   expect(sent).toHaveLength(2);
   expect(sent[0]).toContain(HEADING);
   expect(sent[0]).toContain('/send.json');
+  expect(sent[0]).toContain('no longer posted anywhere'); // the old final message and its NO_REPLY and NO_ACTION lines
+  expect(sent[0]).toContain('`NO_REPLY` or `NO_ACTION` line does nothing now');
   expect(sent[1]).not.toContain(HEADING);
   expect(task.sending_rules).toBe(prompts.sendingFingerprint());
 });

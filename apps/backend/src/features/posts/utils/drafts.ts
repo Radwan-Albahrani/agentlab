@@ -19,7 +19,7 @@ import {
   type Draft,
   type Json,
 } from '@/features/tasks/index.ts';
-import { firstSentence, quote } from '@agentlab/platform/chat/text';
+import { CAPTION_MAX, chars, firstSentence, quote } from '@agentlab/platform/chat/text';
 import { pyStr as str } from '@agentlab/platform/utils/json';
 
 // The folder the agent writes the drafts in, as the companion sees it and as the agent does.
@@ -106,7 +106,7 @@ async function send(
     const since = Date.now() - 5 * SECOND_MS;
     const landed = await chat.upload(channel, threadTs, images, textMd, !threadTs); // a video: processed
     const ts = threadTs ? null : landed || (await findUpload(channel, since));
-    return { channel, ts, files: true };
+    return { channel, ts, files: true, ...(chars(textMd) > CAPTION_MAX ? { apart: true } : {}) };
   }
   return { channel, ts: await chat.post(channel, threadTs, firstSentence(textMd, 300), { md: textMd }) };
 }
@@ -133,8 +133,15 @@ async function edit(st: Draft, textMd: string): Promise<string> {
     if (!p.ts) throw new Error(`couldn't find the posted message in ${chat.channelRef(p.channel)}`);
     st.posted = p;
   }
-  if (p.files) await chat.updateCaption(p.channel, p.ts, textMd);
-  else await chat.update(p.channel, p.ts, firstSentence(textMd, 300), { md: textMd });
+  if (p.files) {
+    // a text that went as messages of its own has no caption to rewrite, and a cut copy must not be written onto the files
+    if (p.apart || chars(textMd) > CAPTION_MAX) {
+      throw new Error("its text went as messages of their own, so it can't be edited in place: post the new one again");
+    }
+    await chat.updateCaption(p.channel, p.ts, textMd);
+  } else {
+    chat.must(await chat.update(p.channel, p.ts, firstSentence(textMd, 300), { md: textMd }), 'the edit');
+  }
   return p.channel;
 }
 

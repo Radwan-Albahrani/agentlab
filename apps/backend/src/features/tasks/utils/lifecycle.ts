@@ -111,7 +111,7 @@ export function place(task: Task): Place {
   return turn(task).place ?? 'thread';
 }
 
-// Where the agent's final message goes: 'case' (the owner, privately), 'thread' or 't3' (nowhere in the chat app).
+// Where what the agent sends "to": "thread" or "owner" goes: 'case' (the owner, privately), 'thread' or 't3' (nowhere in the chat app).
 export function finalGoesTo(task: Task): Place {
   if (inT3(task)) return 't3';
   const c = task.case;
@@ -173,16 +173,50 @@ function send(task: Task, event: TaskEvent): void {
 }
 
 // A new turn: whoever's message (or decision) the agent is now answering, and where it was written.
-export function beginTurn(task: Task, by: TurnBy, at: Place): void {
+export function beginTurn(task: Task, by: TurnBy, at: Place, who = ''): void {
   check(task, by, at);
-  send(task, { type: 'begin', by, place: at, at: Date.now() });
+  send(task, { type: 'begin', by, place: at, at: Date.now(), who });
 }
 
-// The running turn is taken over by a new message (`by`, written at `at`): it is answered there now.
-export function retakeTurn(task: Task, by: TurnBy, at: Place): void {
+// The running turn is taken over by a new message (`by`, written at `at`, by the person `who` unless the owner): it is
+// answered there now. `since`: what the agent sent before it (epoch ms) does not stand for it; now by default.
+export function retakeTurn(task: Task, by: TurnBy, at: Place, who = '', since = Date.now()): void {
   check(task, by, at);
-  if (!running(task)) beginTurn(task, by, at);
-  else send(task, { type: 'retake', by, place: at });
+  if (!running(task)) beginTurn(task, by, at, who);
+  else send(task, { type: 'retake', by, place: at, at: since, who });
+}
+
+// The people the running turn's author waits to hear from, as the ledger's `to` values of the agent's messages; null for
+// anyone (no case, an errand, a turn in T3 or the system's).
+export function audience(task: Task): ReadonlySet<string> | null {
+  const c = task.case;
+  if (!c || c.head === 'errand' || inT3(task)) return null;
+  const t = turn(task);
+  if (t.by === 'colleague') return new Set(['colleague']);
+  if (t.by === 'decision') return new Set(['colleague', 'owner']);
+  if (t.by === 'owner') return new Set(place(task) === 'case' ? ['owner'] : ['colleague', 'thread']);
+  return null;
+}
+
+// Who the running turn's follow-up names: the people waiting for an answer.
+export function waitingFor(task: Task, owner: string): string[] {
+  const t = turn(task);
+  const p = party(task);
+  if (t.by === 'decision' && p.kind === 'colleague') return [p.user, owner];
+  if (t.by === 'colleague') return [t.who || (p.kind === 'colleague' ? p.user : owner)];
+  // the owner wrote in the colleague's thread: the colleague reads the answer there
+  if (t.by === 'owner' && p.kind === 'colleague' && task.case && place(task) === 'thread') return [p.user];
+  return [owner];
+}
+
+// When the turn's one follow-up for an answer was sent (a stamp), '' before.
+export function nudgedAt(task: Task): string {
+  return turn(task).nudged ?? '';
+}
+
+// The companion sent the running turn its one follow-up: nothing was handed over (nudge.ts).
+export function nudged(task: Task, at: string): void {
+  send(task, { type: 'nudged', at });
 }
 
 // `person`: T3 shows the turn was stopped by a person there.

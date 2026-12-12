@@ -43,6 +43,7 @@ export function lookOf(l: Look | undefined, sign: (md: string) => string): PostO
     ...(l?.note ? { note: l.note } : {}),
     ...(l?.buttons ? { buttons: l.buttons.map((b): Button => [b[0], b[1], b[2], b[3]]) } : {}),
     ...(l?.aloud ? { aloud: l.aloud } : {}),
+    ...(l?.firstPiece ? { firstPiece: true } : {}),
   };
 }
 

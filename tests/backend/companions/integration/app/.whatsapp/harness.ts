@@ -26,6 +26,7 @@ import {
 import { FakeGOWA, SECRET, event, payload } from '@agentlab/platform/chat/whatsapp/fake';
 import { signature } from '@agentlab/platform/chat/whatsapp/format';
 import { snapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
+import { agentSends } from '#tests/backend/support/companion/helpers-decisions.ts';
 import { channelContext } from '#backend/src/features/channels/utils/companion-context.ts';
 
 export { agentSends } from '#tests/backend/support/companion/helpers-decisions.ts';
@@ -107,8 +108,11 @@ export async function say(text: string, opts: Parameters<typeof payload>[1] = {}
   return p;
 }
 
-// The agent's turn ends with `answer`: the bot posts it.
-export async function finish(task: Task, answer: string): Promise<void> {
+// The agent's turn ends after it sent `answer` through its outbox (the one way it reaches the chat).
+export async function finish(task: Task, answer: string, sentTo?: string): Promise<void> {
+  const party = machine.party(task);
+  const to = sentTo ?? (party.kind === 'owner' ? 'thread' : chat.name(party.user));
+  await agentSends(task, [{ type: 'message', to, text: answer }]);
   spyOn(t3, 'snapshot').mockImplementation(snapshot('completed', answer));
   task.quiet_since = 1;
   task.workers_said = 0;

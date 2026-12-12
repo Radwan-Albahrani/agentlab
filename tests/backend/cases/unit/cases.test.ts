@@ -17,7 +17,7 @@ import {
 import { afterEach, beforeEach, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { canState, IllegalStateError as Refused } from '@agentlab/platform/utils/machine';
-import { MINUTE_MS } from '@agentlab/platform/utils/time';
+import { MINUTE_MS, epochMs, stamp } from '@agentlab/platform/utils/time';
 import { join } from 'node:path';
 import { useSlack } from '#backend/src/features/channels/index.ts';
 import { routing } from '#backend/src/features/companions/index.ts';
@@ -28,6 +28,7 @@ import {
   ledger,
   machine,
   newTask,
+  prompts,
   settled,
   tasking as tasks,
   type Json,
@@ -101,6 +102,17 @@ async function finish(t: Task, answer: string, status = 'completed', more: Parti
   await settled();
 }
 
+// The turn ends with the agent saying it has nothing to do or say.
+async function ended(t: Task): Promise<void> {
+  await agentSends(t, [{ type: 'no_action', why: 'nothing to add' }]);
+  await finish(t, 'Done.');
+}
+
+// The agent tells the owner privately, the one way its words reach them.
+async function tellsOwner(t: Task, text: string): Promise<void> {
+  await agentSends(t, [{ type: 'message', to: 'owner', text }]);
+}
+
 async function ownerSays(t: Task, ts: string, text: string, thread = t.case?.private.ts ?? ''): Promise<void> {
   await receive(route, { channel: 'D_OWNER', channel_type: 'im', ts, thread_ts: thread, user: OWNER, text });
 }
@@ -125,31 +137,34 @@ test("a colleague's message opens a case with every state named", async () => {
   for (const k of ['guest', 'active', 'outcome', 'answer_to']) expect(k in t).toBe(false);
 });
 
-test("the colleague hears only what the agent sends, and its final message is the owner's", async () => {
+test('the colleague hears only what the agent sends them, and the owner only what it sends the owner', async () => {
   const t = await aCase();
   await agentSends(t, [{ type: 'message', to: 'Alex', text: 'All 16 PRs check out.' }]);
-  await finish(t, 'Told Alex the stack is fine; #6257 still needs a test.');
+  await tellsOwner(t, 'Told Alex the stack is fine; #6257 still needs a test.');
+  await finish(t, 'Something it wrote last, that nobody is sent.');
   const theirs = textOf(posted(ALEX_DM, '60.1'));
   expect(theirs).toContain('All 16 PRs');
   expect(theirs).not.toContain('needs a test');
+  expect(theirs).not.toContain('wrote last');
   const copy = inCopy(t);
   const priv = inPrivate(t);
   expect(copy).toContain('*Leafy*  ·  '); // what went, copied
   expect(copy).toContain('All 16 PRs');
-  expect(priv).toContain('Leafy → you'); // the agent's word to the owner, apart
-  expect(priv).toContain('needs a test');
+  expect(priv).toContain('needs a test'); // the agent's word to the owner, apart
+  expect(priv).not.toContain('wrote last');
   expect(copy).not.toContain('needs a test'); // neither thread holds the other's
   expect(priv).not.toContain('All 16 PRs');
   expect(priv).not.toContain('Nothing was sent');
   expect(kinds(t)).toEqual([
     ['in', '', 'received'],
     ['message', 'colleague', 'sent'],
-    ['final', 'case', 'sent'],
+    ['message', 'owner', 'sent'],
   ]);
   expect({ ...t.turn, at: 0, ended: 0 }).toEqual({
     n: 1,
     by: 'colleague',
     place: 'thread',
+    who: 'U_ALEX',
     state: 'ended',
     outcome: 'answered',
     at: 0,
@@ -158,11 +173,16 @@ test("the colleague hears only what the agent sends, and its final message is th
   expect(t.phase).toBe('answered');
 });
 
-test('a turn that sent the colleague nothing says so in the case', async () => {
+test('a turn that sent the colleague nothing is asked once, by name, and what it wrote last reaches no one', async () => {
   const t = await aCase();
+  const before = sent.length;
   await finish(t, 'Alex wants the logs; asking you first.');
+  expect(sent.slice(before)).toHaveLength(1);
+  expect(sent.at(-1)).toContain('You sent nothing to Alex this turn');
+  expect(machine.running(t)).toBe(true);
   expect(textOf(posted(ALEX_DM, '60.1'))).not.toContain('asking you first');
-  expect(inPrivate(t)).toContain('Nothing was sent to Alex this turn');
+  expect(inPrivate(t)).not.toContain('asking you first');
+  expect(inCopy(t)).not.toContain('asking you first');
 });
 
 test("a message for anyone else waits for the owner's preview", async () => {
@@ -183,7 +203,7 @@ test("a message for anyone else waits for the owner's preview", async () => {
 
 test('the owner talks to the agent privately in the case', async () => {
   const t = await aCase();
-  await finish(t, 'Done.');
+  await ended(t);
   const before = posted(ALEX_DM).length;
   await ownerSays(t, '90.1', 'is the engine real?');
   expect(sent.at(-1)).toContain('is the engine real?');
@@ -191,6 +211,7 @@ test('the owner talks to the agent privately in the case', async () => {
   expect([t.turn?.by, t.turn?.n]).toEqual(['owner', 2]);
   const last = ledger.items(t).at(-1);
   expect([last?.kind, last?.private, last?.by]).toEqual(['in', true, OWNER]);
+  await tellsOwner(t, 'No: the engine repo does not exist.');
   await finish(t, 'No: the engine repo does not exist.');
   expect(inPrivate(t)).toContain('engine repo');
   expect(posted(ALEX_DM)).toHaveLength(before); // nothing reached Alex, not even a thinking line
@@ -222,7 +243,7 @@ test("on the owner's word the agent sends the colleague a message", async () => 
 
 test('a colleague writing while the owner talks waits their turn', async () => {
   const t = await aCase();
-  await finish(t, 'Done.');
+  await ended(t);
   await ownerSays(t, '91.1', 'hold on');
   const n = sent.length;
   slack?.noticed(bot.say(ALEX_DM, '60.1', '92.1', 'U_ALEX', 'the staging log is attached now'));
@@ -231,6 +252,7 @@ test('a colleague writing while the owner talks waits their turn', async () => {
   expect(sent).toHaveLength(n);
   expect(t.queue?.[0]?.text).toBe('the staging log is attached now');
   expect(inCopy(t)).toContain('the staging log is attached now'); // the owner sees it at once
+  await tellsOwner(t, 'Holding.');
   await finish(t, 'Holding.'); // the owner's turn ends: Alex's message goes to the agent now, as his turn
   expect(sent).toHaveLength(n + 1);
   expect(sent.at(-1)).toContain('Alex');
@@ -238,9 +260,45 @@ test('a colleague writing while the owner talks waits their turn', async () => {
   expect([t.turn?.by, t.turn?.state]).toEqual(['colleague', 'running']);
 });
 
+test("a queued message waits for the turn's one follow-up, and goes in right after it, as its own turn", async () => {
+  const t = await aCase();
+  await ended(t);
+  wait(10); // the next turn starts after what the last one recorded
+  await ownerSays(t, '91.1', 'hold on');
+  slack?.noticed(bot.say(ALEX_DM, '60.1', '92.1', 'U_ALEX', 'the staging log is attached now'));
+  await tasks.followUp(t, 'the staging log is attached now', null, '92.1', 'thread', 'U_ALEX');
+  await settled();
+  const n = sent.length;
+  await finish(t, 'Holding.'); // the owner's turn sent nothing: asked first, and Alex's message still waits
+  expect(sent).toHaveLength(n + 1);
+  expect(sent.at(-1)).toContain('You sent nothing to');
+  expect(t.queue).toHaveLength(1);
+  expect(t.turn?.by).toBe('owner');
+  await finish(t, 'Still nothing.', 'completed', { requested: stamp(epochMs(machine.nudgedAt(t)) + 5) }); // the follow-up's run ended
+  expect(sent).toHaveLength(n + 2);
+  expect(sent.at(-1)).toContain('the staging log is attached now');
+  expect(sent.at(-1)).not.toContain('You sent nothing');
+  expect([t.turn?.by, t.turn?.state]).toEqual(['colleague', 'running']);
+  expect(t.queue ?? []).toHaveLength(0);
+});
+
+test("an old case learns the sending rules from the owner's private word once", async () => {
+  const t = await aCase();
+  await ended(t);
+  delete t.sending_rules; // a case opened before the rules changed
+  await ownerSays(t, '90.1', 'is the engine real?');
+  expect(sent.at(-1)).toContain('## How to send (updated)');
+  expect(sent.at(-1)).toContain('Nothing you write at the end of a turn is posted');
+  expect(t.sending_rules as string | undefined).toBe(prompts.sendingFingerprint());
+  await tellsOwner(t, 'No.');
+  await finish(t, 'No.');
+  await ownerSays(t, '90.2', 'and the other one?');
+  expect(sent.at(-1)).not.toContain('## How to send (updated)');
+});
+
 test('a T3 turn has no place in Slack, and nothing else is at T3', async () => {
   const t = await aCase();
-  await finish(t, 'Done.');
+  await ended(t);
   for (const [by, place] of [
     ['t3', 'thread'],
     ['t3', 'case'],
@@ -272,7 +330,7 @@ test.each(['colleague', 'own'])('a turn the owner starts in T3 stays in T3: %s',
     await settled();
     t = taskAt('C_GEN', '70.1');
   }
-  await finish(t, 'Done.');
+  await ended(t);
   const before = [bot.messages.length, bot.updates.length] as const;
   spyOn(t3, 'hasOpenRun').mockResolvedValue(true);
   const asked: t3.Snapshot['requests'] = [['R1', 'user_input', { questions: [{ question: 'Update them?' }] }]];
@@ -394,7 +452,7 @@ test("the owner's own task keeps no case", async () => {
 // what the agent is doing is its work for the owner: the colleague hears only what it chooses to send them
 test("a colleague's side question goes to the agent and never gets the record", async () => {
   const t = await aCase();
-  await finish(t, 'Done.');
+  await ended(t);
   const n = sent.length;
   await tasks.followUp(t, '/btw what is it doing?', null, '94.1', 'thread', 'U_ALEX');
   await settled();
@@ -416,7 +474,7 @@ test("a colleague's queued message gets a plain receipt", async () => {
 
 test("the owner's side questions are answered on the side and start no turn", async () => {
   const t = await aCase();
-  await finish(t, 'Done.');
+  await ended(t);
   const n = sent.length;
   const turn = { ...t.turn };
   await ownerSays(t, '95.1', 'status?');
@@ -501,7 +559,7 @@ test.each([
 
 test('the owner writing in the copy is moved to the private thread and steers from there', async () => {
   const t = await aCase();
-  await finish(t, 'Done.');
+  await ended(t);
   const copyBefore = posted('D_OWNER', t.case?.copy?.ts ?? '').length;
   await ownerSays(t, '97.1', "don't send him the full list, only the counts", t.case?.copy?.ts ?? '');
   const priv = inPrivate(t);
@@ -513,14 +571,15 @@ test('the owner writing in the copy is moved to the private thread and steers fr
   expect(textOf(added)).not.toContain('only the counts');
   expect(sent.at(-1)).toContain('only the counts');
   expect([t.turn?.by, t.turn?.place]).toEqual(['owner', 'case']);
+  await tellsOwner(t, 'Will send only the counts.');
   await finish(t, 'Will send only the counts.');
-  expect(inPrivate(t)).toContain('only the counts');
+  expect(inPrivate(t)).toContain('Will send only the counts.');
   expect(inCopy(t)).not.toContain('Will send only');
 });
 
 test("a case opened with one thread takes the owner's words there, as before", async () => {
   const t = await aCase();
-  await finish(t, 'Done.');
+  await ended(t);
   if (t.case) t.case.copy = { ...t.case.private }; // as cases opened before the copy was kept apart
   expect(machine.split(t)).toBe(false);
   await ownerSays(t, '98.1', 'is the engine real?');
@@ -535,7 +594,7 @@ test("the owner asking in the colleague's thread is answered in that thread", as
   await tasks.followUp(t, '<@BCOMPANION> bro why is there n+1', null, '60.3', 'thread');
   await settled();
   expect([t.turn?.by, t.turn?.place, machine.finalGoesTo(t)]).toEqual(['owner', 'thread', 'thread']);
-  expect(sent.at(-1)).toContain('your final message is posted there, so Alex reads it');
+  expect(sent.at(-1)).toContain('what you send there, "to": "Alex", Alex reads');
   bot.messages.length = 0;
   await tasks.followUp(t, '<@BCOMPANION> updates?', null, '60.4', 'thread');
   await settled();

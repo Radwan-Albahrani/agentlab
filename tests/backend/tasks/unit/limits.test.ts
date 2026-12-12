@@ -8,7 +8,7 @@ import { publish } from '#backend/src/features/companions/index.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { machine, tasking as tasks } from '#backend/src/features/tasks/index.ts';
 import { say } from '@agentlab/platform/chat/when';
-import { aTask, snapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
+import { aTask, agentSends, snapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
 
 beforeEach(fresh);
 afterEach(() => {
@@ -59,6 +59,7 @@ test('a usage limit pauses until T3 resumes, then finishes without a failure', a
 
   turn('completed', '2026-11-16T23:00:00.000Z');
   t.latest = 'The queue is empty.';
+  await agentSends(t, [{ type: 'message', to: 'thread', text: 'The queue is empty.' }]);
   await tasks.tick(t);
   expect(machine.running(t)).toBe(false);
   expect(machine.outcome(t)).toBe('answered');

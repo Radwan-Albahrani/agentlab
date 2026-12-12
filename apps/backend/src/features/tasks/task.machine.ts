@@ -18,8 +18,9 @@ export interface TaskContext {
 }
 
 export type TaskEvent =
-  | { type: 'begin'; by: TurnBy; place: Place; at: number } // a message (the owner's, a colleague's, a decision) starts a turn
-  | { type: 'retake'; by: TurnBy; place: Place } // the running turn is taken over by a newer message
+  | { type: 'begin'; by: TurnBy; place: Place; at: number; who?: string } // a message (the owner's, a colleague's, a decision) starts a turn
+  | { type: 'retake'; by: TurnBy; place: Place; at: number; who?: string } // the running turn is taken over by a newer message
+  | { type: 'nudged'; at: string } // the running turn got its one follow-up for an answer
   | { type: 'question'; asked: boolean }
   | { type: 'owner_waiting'; waiting: boolean } // the ledger's item waiting on the owner came or went
   | { type: 'pause'; pause: Pause } // a usage limit, an expired sign-in or a held review slot
@@ -47,6 +48,7 @@ export const taskMachine = setup({
               n: (context.turn.n ?? 0) + 1,
               by: event.by,
               place: event.place,
+              ...(event.who ? { who: event.who } : {}),
               state: 'running' as const,
               outcome: '' as const,
               at: event.at,
@@ -58,8 +60,16 @@ export const taskMachine = setup({
           }
         : {},
     ),
-    retake: assign(({ context, event }) =>
-      event.type === 'retake' ? { turn: { ...context.turn, by: event.by, place: event.place } } : {},
+    // a newer message is a new thing to answer: the earlier answers and the follow-up do not stand for it
+    retake: assign(({ context, event }) => {
+      if (event.type !== 'retake') return {};
+      const { nudged: _nudged, who: _who, ...rest } = context.turn;
+      return {
+        turn: { ...rest, by: event.by, place: event.place, since: event.at, ...(event.who ? { who: event.who } : {}) },
+      };
+    }),
+    nudged: assign(({ context, event }) =>
+      event.type === 'nudged' ? { turn: { ...context.turn, nudged: event.at } } : {},
     ),
     question: assign(({ event }) => (event.type === 'question' ? { question: event.asked } : {})),
     ownerWaiting: assign(({ event }) => (event.type === 'owner_waiting' ? { waitingOwner: event.waiting } : {})),
@@ -124,6 +134,7 @@ export const taskMachine = setup({
       on: {
         question: [{ guard: 'asking', target: 'asking', actions: 'question' }, { actions: 'question' }],
         retake: { actions: 'retake' },
+        nudged: { actions: 'nudged' },
         pause: { target: 'paused', actions: 'pause' },
         pause_cancelled: { actions: 'cancelPause' },
         end: { target: 'ended', actions: 'end' },
@@ -133,6 +144,7 @@ export const taskMachine = setup({
       on: {
         question: [{ guard: 'notAsking', target: 'running', actions: 'question' }, { actions: 'question' }],
         retake: { actions: 'retake' },
+        nudged: { actions: 'nudged' },
         pause: { target: 'paused', actions: 'pause' },
         pause_cancelled: { actions: 'cancelPause' },
         end: { target: 'ended', actions: 'end' },

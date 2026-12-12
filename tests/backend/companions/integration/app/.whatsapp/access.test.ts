@@ -65,13 +65,18 @@ test("their trigger in their chat is their request, the owner sees it, and it's 
     ['react', '👀'],
     ['send', 'Thinking…'],
   ]); // it read it, and works on it
+  const status = gowa.sends(FRIEND).find(([path]) => path === '/send/message');
+  expect(status?.[1]['reply_message_id']).toBe(p['id']); // the status line is a reply to their message
   gowa.calls = [];
-  await finish(task, 'On the 15th.');
-  expect(inTheirChat(FRIEND)).toEqual([['edit', 'Done.']]); // the turn ends with the owner: nothing of it shows
+  await finish(task, 'On the 15th.', 'owner'); // told the owner only: Alex still waits for an answer, so it is asked first
+  expect(machine.running(task)).toBe(true);
+  expect(inTheirChat(FRIEND)).toEqual([]); // nothing of it shows
   await agentSends(task, [{ type: 'message', to: 'colleague', text: 'It is due on the 15th.' }]);
-  const answer = messages(FRIEND).find((m) => String(m['message']).includes('the 15th'));
-  expect(String(answer?.['message']).startsWith(fmt.signature('Leafy'))).toBe(true);
-  expect(answer?.['reply_message_id']).toBe(p['id']);
+  // the answer takes over the status message of the call, which already quotes it
+  const answer = gowa.sends(FRIEND).find(([, b]) => String(b['message']).includes('the 15th'));
+  expect(answer?.[0]).toMatch(/^\/message\/.+\/update$/); // an edit of that status message, not a new message
+  expect(String(answer?.[1]['message']).startsWith(fmt.signature('Leafy'))).toBe(true);
+  expect(inTheirChat(FRIEND)).toEqual([['edit', 'It is due on the 15th.']]);
   expect(new Set(gowa.sends().map(([, b]) => b['phone']))).toEqual(new Set([OWNER, FRIEND]));
 });
 
@@ -255,7 +260,7 @@ test('their status says only how long while it works, and the case ticks and mir
     await settled();
   }
   await tasks.tick(task); // throttled: no edit within STATUS_GAP of the last
-  await finish(task, 'Sorted.');
+  await finish(task, 'Sorted.', 'owner');
   await agentSends(task, [{ type: 'message', to: 'colleague', text: 'Sorted them by month.' }]);
   await mirror.sync(task);
   await settled();
@@ -292,7 +297,7 @@ test('the status becomes the answer when it comes before the turn ends', async (
     ['edit', 'Here you go.'],
   ];
   expect(inTheirChat(FRIEND).slice(1)).toEqual(once); // one message, not two
-  await finish(task, 'Sent it.');
+  await finish(task, 'Sent it.', 'owner');
   expect(inTheirChat(FRIEND).slice(1)).toEqual(once); // never "Done." over it
 });
 
@@ -386,7 +391,7 @@ describe('after it was down an hour', () => {
     gowa.history[FRIEND] = [stored('/leafy when is it due?', CALL_WINDOW_MS - MINUTE_MS, 'W1')];
     await restart();
     const [, task] = onlyTask();
-    await finish(task, 'On the 15th.');
+    await finish(task, 'On the 15th.', 'owner');
     const guest = wa.meta.guests[FRIEND];
     if (guest) guest.at -= 2 * MINUTE_MS; // the agent took longer than the minute left
     gowa.calls = [];

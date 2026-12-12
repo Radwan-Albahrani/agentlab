@@ -14,6 +14,7 @@ export const ITEM_TYPES = [
   'poll_change',
   'review',
   'escalate',
+  'no_action',
   'fetch',
 ];
 export const TYPE_ALIASES: Readonly<Record<string, string>> = {

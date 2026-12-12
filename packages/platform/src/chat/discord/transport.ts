@@ -26,7 +26,7 @@ import { pause } from '../../io/time.ts';
 import { DiscordError, DiscordJs, type Call, type Link, type Packet } from './link.ts';
 import * as background from '../later.ts';
 import { pickUser } from '../people.ts';
-import { EMOJI, buttonData, cap, freeName, head, emoji as shortcodes } from '../text.ts';
+import { EMOJI, buttonData, cap, freeName, head, partly, emoji as shortcodes } from '../text.ts';
 import { asRecord as rec, asRecords as arr, asScalarString as str } from '../../utils/json.ts';
 import { say } from '../when.ts';
 import * as fmt from './format.ts';
@@ -1199,9 +1199,11 @@ export class DiscordTransport implements Transport {
     if (!content && !components.length) return [];
     this.failedWhy = '';
     const ids: string[] = [];
+    let total = 0;
     try {
       const to = await this.target(channel, thread);
       const pieces = content ? fmt.chunks(content) : [''];
+      total = pieces.length;
       for (const [i, piece] of pieces.entries()) {
         const body: Json = {
           content: piece,
@@ -1217,7 +1219,7 @@ export class DiscordTransport implements Transport {
       }
     } catch (error) {
       this.log.warn('discord send failed:', this.scrub(error));
-      this.failedWhy = this.scrub(error);
+      this.failedWhy = ids.length ? partly(ids.length, total, this.scrub(error)) : this.scrub(error); // the first is out: never again
     }
     return ids;
   }

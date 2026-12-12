@@ -280,23 +280,26 @@ test("in someone's private chat the agent is told so, not that it is a group", (
   expect(inGroup).not.toContain('private chat with someone');
 });
 
-test("a guest turn's end reaches the guest chat with the final message and its outcome", async () => {
+test("a guest turn's end reaches the guest chat with its outcome and no words of the agent's", async () => {
   const task = aTask({
     extra: { channel: GUEST, thread_ts: '5', trigger_ts: '5', line: { ch: GUEST, ts: 'line5', since: 0 } },
   });
   Object.assign(task, { quiet_since: 1, workers_said: 0 });
-  spyOn(t3, 'snapshot').mockImplementation(snapshot('completed', 'It is green.'));
+  await agentSends(task, [{ type: 'message', to: 'thread', text: 'It is green.' }]);
+  spyOn(t3, 'snapshot').mockImplementation(snapshot('completed', 'Something else it wrote last.'));
   await tasks.tick(task);
-  expect(app.of('turnEnded')).toEqual([[GUEST, '5', 'It is green.', 'answered']]);
-  expect(app.of('post').map(([ch]) => ch)).toEqual([GUEST]); // and nothing went anywhere else
+  expect(app.of('turnEnded')).toEqual([[GUEST, '5', '', 'answered']]);
+  expect(app.of('post').map(([ch]) => ch)).toEqual([GUEST]); // what it sent, and nothing anywhere else
+  expect(JSON.stringify(app.calls)).not.toContain('Something else it wrote last.');
 });
 
 test('a turn ending in Slack has no guest reply to rewrite', async () => {
   const task = aTask();
   Object.assign(task, { quiet_since: 1, workers_said: 0 });
+  await agentSends(task, [{ type: 'message', to: 'thread', text: 'Done.' }]);
   spyOn(t3, 'snapshot').mockImplementation(snapshot('completed', 'Done.'));
   const spy = spyOn(chat, 'turnEnded');
   await tasks.tick(task);
-  expect(spy).toHaveBeenCalledWith('C9', '9.1', 'Done.', 'answered');
+  expect(spy).toHaveBeenCalledWith('C9', '9.1', '', 'answered');
   expect(app.of('turnEnded')).toEqual([]);
 });

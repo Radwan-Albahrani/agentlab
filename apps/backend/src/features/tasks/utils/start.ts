@@ -108,7 +108,7 @@ export async function start(
   });
   if (notices.needsApproval(notices.event(task))) task.preview = true; // a routing rule: every post waits for the owner
   task.model = tier;
-  machine.beginTurn(task, machine.isColleague(task) ? 'colleague' : 'owner', 'thread');
+  machine.beginTurn(task, machine.isColleague(task) ? 'colleague' : 'owner', 'thread', guest || '');
   let opening: z.input<typeof Opening> | null = null;
   if (machine.isColleague(task) && !chat.groupDirect(channel)) {
     const threaded = !elsewhere && threadTs !== triggerTs;

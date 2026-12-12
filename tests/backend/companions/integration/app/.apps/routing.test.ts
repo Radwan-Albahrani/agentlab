@@ -20,6 +20,8 @@ import {
 } from './harness.ts';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { MESSAGE_MAX } from '@agentlab/platform/chat/text';
+import { longText } from '#tests/backend/support/companion/long-text.ts';
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { asks, publish } from '#backend/src/features/companions/index.ts';
 import * as cases from '#backend/src/features/cases/utils/cases.ts';
@@ -40,6 +42,7 @@ import {
   type Json,
   type Task,
 } from '#backend/src/features/tasks/index.ts';
+import { aSnapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
 import { GROUP as WA_GROUP, OWNER as WA_OWNER } from '@agentlab/platform/chat/whatsapp/fake';
 import { group, message, user } from '@agentlab/platform/chat/telegram/fake';
 
@@ -362,7 +365,8 @@ describe('notices across apps', () => {
     const task = onlyTask();
     await tasks.reply(task, 'The release notes are out.', null, 'asked you'); // a question: nothing to post
     expect(bot.messages.filter((m) => m['text'] === 'Post this?')).toEqual([]);
-    await tasks.reply(task, 'The release notes are out.');
+    await agentSends(task, [{ type: 'message', to: 'thread', text: 'The release notes are out.' }]);
+    await tasks.finishTurn(task, aSnapshot('completed', 'Sent.')); // what it sent to the thread is what the rule offers on
     await settled();
     const cards = bot.messages.filter((m) => m['text'] === 'Post this?');
     expect(cards).toHaveLength(1);
@@ -370,6 +374,40 @@ describe('notices across apps', () => {
     expect(cards[0]?.channel).toBe('C_TECH');
     expect(bot.messages.filter((m) => m.channel === 'C_RANDOM')).toEqual([]); // it waits for the owner
     expect(ledger.items(task).at(-1)?.state).toBe('awaiting_owner');
+  });
+
+  test('a post rule offers the whole of a long reply, not a clipped part of it', async () => {
+    agent();
+    noticesTo({});
+    spyOn(config, 'rules').mockReturnValue([
+      { id: 'a', position: 0, match: { words: ['release'] }, action: { do: 'post', channel: 'C_RANDOM' } },
+    ]);
+    noHistory();
+    await onSlack('C_TECH', '502.1', SLACK_OWNER, '<@BCOMPANION> ship the release notes', true);
+    const task = onlyTask();
+    const text = longText(MESSAGE_MAX);
+    await agentSends(task, [{ type: 'message', to: 'thread', text }]);
+    await tasks.finishTurn(task, aSnapshot('completed', 'Sent.'));
+    await settled();
+    const sent = ledger.items(task).find((i) => i.to === 'thread');
+    const offered = ledger.items(task).findLast((i) => i.to === 'channel');
+    expect(offered?.text).toBe(sent?.text);
+    expect(offered?.text?.length ?? 0).toBeGreaterThan(11_000);
+  });
+
+  test('a post rule never offers a private word to the owner on to its channel', async () => {
+    agent();
+    noticesTo({});
+    spyOn(config, 'rules').mockReturnValue([
+      { id: 'a', position: 0, match: { words: ['release'] }, action: { do: 'post', channel: 'C_RANDOM' } },
+    ]);
+    noHistory();
+    await onSlack('C_TECH', '501.1', SLACK_OWNER, '<@BCOMPANION> ship the release notes', true);
+    const task = onlyTask();
+    await agentSends(task, [{ type: 'message', to: 'owner', text: 'The private brief says wait.' }]);
+    await tasks.finishTurn(task, aSnapshot('completed', 'Sent.'));
+    await settled();
+    expect(bot.messages.filter((m) => m['text'] === 'Post this?')).toEqual([]);
   });
 
   test('an inbox ask card on Telegram still relays the owner reply', async () => {

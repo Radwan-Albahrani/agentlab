@@ -21,6 +21,7 @@ import type {
   Transport,
 } from '@agentlab/platform/chat';
 import { FILE_CHANNEL, SEPARATOR } from '@agentlab/platform/chat/remote';
+import { PARTLY } from '@agentlab/platform/chat/text';
 import { companion, useCompanion, type Companion } from './companion.ts';
 
 export let KEYS: readonly string[] = [];
@@ -497,6 +498,13 @@ export function lastError(): string {
   return (last ?? on(null, MAIN_KEY)).lastError();
 }
 
+// After a post that returned the first message's ts: how far a text sent as several messages got when it stopped
+// partway ('only 1 of 3 messages were sent: …'), else ''. What is out stays out: it is never sent again.
+export function partial(): string {
+  const why = lastError();
+  return PARTLY.test(why) ? why : '';
+}
+
 export class RefusedError extends Error {
   constructor(message: string) {
     super(message);
@@ -519,7 +527,13 @@ export async function update(
   channel: string,
   ts: string,
   text: string,
-  opts: { md?: string | null; note?: string | null; buttons?: readonly Button[] | null; aloud?: string | null } = {},
+  opts: {
+    md?: string | null;
+    note?: string | null;
+    buttons?: readonly Button[] | null;
+    aloud?: string | null;
+    firstPiece?: boolean;
+  } = {},
 ): Promise<boolean> {
   if (isPaused(channel)) return false;
   const t = on(channel);

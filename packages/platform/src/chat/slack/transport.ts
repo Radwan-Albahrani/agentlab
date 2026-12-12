@@ -13,7 +13,7 @@ import { ownerClient, slackApp } from './link.ts';
 import * as background from '../later.ts';
 import { OUTBOX_FILE_MAX, OUTBOX_FILE_MAX_MB } from '../limits.ts';
 import { pickUser } from '../people.ts';
-import { toSlack, withoutMention } from '../text.ts';
+import { CAPTION_MAX, chars, PARTLY, partly, PIECE_MAX, split, toSlack, withoutMention } from '../text.ts';
 import { asRecord as rec, asRecords as arr, asString as str } from '../../utils/json.ts';
 import { say } from '../when.ts';
 import {
@@ -43,6 +43,7 @@ import { MINUTE_MS, SECOND_MS } from '../../utils/time.ts';
 export const IGNORED = ['message_changed', 'message_deleted', 'bot_message', 'channel_join'];
 export const WORDS = [undefined, 'thread_broadcast', 'file_share', 'bot_message', 'tombstone'];
 const VIDEOS = ['.mp4', '.mov', '.webm'];
+const SLACK_PIECE = PIECE_MAX;
 const SHARE_TRIES = 30;
 const SHARE_EVERY = 2_000;
 const FILE_ID = /\bF[A-Z0-9]{8,}\b/;
@@ -575,7 +576,30 @@ export class SlackTransport implements ApiTransport {
     return this.failedWhy;
   }
 
-  async post(channel: string, thread: string | null, text: string, opts: PostOptions = {}): Promise<string | null> {
+  // Slack takes about 12000 characters of markdown in one message: a longer text goes as several, in order; the note and
+  // buttons stay on the first, whose ts it returns (the card's message), and the rest follow in `thread` (or, when a new
+  // thread starts here, in it); only the first is also sent to the channel (broadcast). null when the first fails; when
+  // a later one fails the first is out, so its ts is returned and lastError() says how far it got (never sent again).
+  async post(
+    channel: string,
+    thread: string | null,
+    text: string,
+    opts: PostOptions = {},
+    opening = false,
+  ): Promise<string | null> {
+    const parts = opts.md ? split(opts.md, SLACK_PIECE) : [];
+    if (parts.length > 1) {
+      const { note: _note, buttons: _buttons, broadcast: _broadcast, ...rest } = opts;
+      const first = await this.post(channel, thread, text, { ...opts, md: parts[0] ?? '' });
+      if (!first) return null;
+      for (const [i, md] of parts.slice(1).entries()) {
+        if (!(await this.post(channel, thread ?? (opening ? first : null), md, { ...rest, md }))) {
+          this.failedWhy = partly(i + 1, parts.length, this.failedWhy);
+          return first;
+        }
+      }
+      return first;
+    }
     const r = await this.send(
       async (blocks, t) =>
         rec(
@@ -607,7 +631,7 @@ export class SlackTransport implements ApiTransport {
     text: string,
     opts: Omit<PostOptions, 'broadcast' | 'noteBelow' | 'previews'> = {},
   ): Promise<[string | null, string | null]> {
-    const ts = await this.post(channel, null, text, opts);
+    const ts = await this.post(channel, null, text, opts, true);
     return [ts, ts];
   }
 
@@ -617,6 +641,14 @@ export class SlackTransport implements ApiTransport {
     text: string,
     opts: Omit<PostOptions, 'broadcast' | 'noteBelow' | 'previews'> = {},
   ): Promise<boolean> {
+    // a text over one message was posted as several and only one ts is known: it is rewritten only as a card's first
+    // part (firstPiece); any other edit fails loudly, never half done
+    const long = opts.md ? split(opts.md, SLACK_PIECE) : [];
+    if (long.length > 1 && !opts.firstPiece) {
+      this.failedWhy = `too long to edit in place (over ${SLACK_PIECE} characters: it was sent as several messages)`;
+      return false;
+    }
+    const md = long.length > 1 ? long[0] : opts.md;
     const r = await this.send(
       async (blocks, t) =>
         rec(
@@ -628,7 +660,7 @@ export class SlackTransport implements ApiTransport {
           }),
         ),
       text,
-      opts.md,
+      md,
       opts.note,
       opts.buttons,
     );
@@ -641,8 +673,13 @@ export class SlackTransport implements ApiTransport {
     await this.update(channel, ts, text, { note });
   }
 
+  // A text over a caption went as messages of its own: it can't be written onto the files' message as a cut copy.
   async updateCaption(channel: string, ts: string, md: string): Promise<void> {
-    await this.client.chat.update({ channel, ts, text: toSlack(this.tagNames(md), 3900) });
+    const caption = toSlack(this.tagNames(md), Infinity);
+    if (chars(caption) > CAPTION_MAX) {
+      throw new Error(`too long for a caption (over ${CAPTION_MAX} characters): it goes as messages of its own`);
+    }
+    await this.client.chat.update({ channel, ts, text: caption });
     this.changed(channel, ts);
   }
 
@@ -723,11 +760,18 @@ export class SlackTransport implements ApiTransport {
     find = false,
   ): Promise<string | null> {
     const video = paths.some((p) => VIDEOS.some((v) => p.toLowerCase().endsWith(v)));
+    // a caption Slack would cut goes first as messages of its own, then the files
+    const long = Boolean(comment) && chars(toSlack(this.tagNames(comment ?? ''), Infinity)) > CAPTION_MAX;
+    if (long && comment && !(await this.post(channel, thread, comment, { md: comment }))) {
+      throw new Error(this.failedWhy || 'Slack refused the text');
+    }
+    if (long && PARTLY.test(this.failedWhy))
+      this.log.warn('slack: the text of an upload went only partly:', this.failedWhy);
     const r = rec(
       await this.client.filesUploadV2({
         channel_id: channel,
         ...(thread ? { thread_ts: thread } : {}),
-        ...(comment ? { initial_comment: toSlack(this.tagNames(comment), 3900) } : {}),
+        ...(comment && !long ? { initial_comment: toSlack(this.tagNames(comment), CAPTION_MAX) } : {}),
         file_uploads: paths.map((p) => ({ file: p, filename: basename(p) })),
       }),
     );

@@ -18,6 +18,7 @@ import {
   type Post,
   type Task,
 } from '@/features/tasks/index.ts';
+import { MESSAGE_MAX } from '@agentlab/platform/chat/text';
 import { pyStr as str } from '@agentlab/platform/utils/json';
 import { say } from '@agentlab/platform/chat/when';
 
@@ -238,7 +239,7 @@ export async function change(c: Readonly<Record<string, unknown>>, task: Task | 
     done.push(`now closes ${say(closes, 'day')}`);
   }
   if ('text' in c) {
-    const text = (typeof c['text'] === 'string' ? c['text'] : '').trim().slice(0, 3000);
+    const text = (typeof c['text'] === 'string' ? c['text'] : '').trim().slice(0, MESSAGE_MAX);
     if (text !== poll.text) {
       poll.text = text;
       done.push('new intro');

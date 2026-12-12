@@ -9,6 +9,14 @@ import { EMOJI } from '@agentlab/core/emoji';
 export { EMOJI };
 
 const SHORTCODE = /(?<![\w:]):([a-z+-][a-z_0-9+-]*):(?![\w:])( ?)/g;
+export const MESSAGE_MAX = 12_000; // characters of one message the agent sends: the apps split it, or send the rest as a file
+export const PIECE_MAX = 10_000; // characters of markdown Slack takes in one message (its block holds about 12000); a longer text is sent as several
+export const CAPTION_MAX = 3900; // characters of a text a file's caption can carry; longer goes as messages of its own
+export const PARTLY = /^only \d+ of \d+ messages were sent/;
+// A text sent as several messages that stopped partway: the first is out, and lastError() says how far it got.
+export function partly(sent: number, total: number, why: string): string {
+  return `only ${sent} of ${total} messages were sent${why ? `: ${why}` : ''}`;
+}
 export const CODE_SPANS = /(```[\s\S]*?```|`[^`\n]*`)/; // split by it: odd parts are code spans and fences
 
 export function firstSentence(text: string | null | undefined, limit = 180): string {

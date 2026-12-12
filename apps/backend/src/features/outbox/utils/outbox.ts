@@ -18,10 +18,12 @@
 //   {"type": "poll_change", "poll": "<id>", ...the fields that change}
 //   {"type": "review", "prs": ["<pull request or stack links>"]}  hands them to the review queue (reviews.fromTask)
 //   {"type": "escalate", "why": "..."}                      a chat on the standard model hands on (tasks.escalate)
+//   {"type": "no_action", "why": "..."}                     nothing to do or to say this turn (an errand: nothing for the agent to do)
 //   {"type": "fetch", "file": "<id or link>"}              a file found by search or history into the outbox folder
 // review.json is a PR review's own hand-over (features/reviews).
 import { basename, join } from 'node:path';
 import { handleOf } from '@agentlab/core/docket-rules';
+import { CAPTION_MAX, chars, MESSAGE_MAX } from '@agentlab/platform/chat/text';
 import { handle } from '@agentlab/platform/queue';
 import { isRecord, pyStr as str } from '@agentlab/platform/utils/json';
 import type { Job } from 'bullmq';
@@ -155,6 +157,10 @@ export async function take(task: Task, box: string, raw: unknown): Promise<void>
     await tasks.escalate(task, str(raw['why']).trim().slice(0, 200));
     return;
   }
+  if (kind === 'no_action') {
+    ledger.add(task, 'final', 'silent', { to: machine.finalGoesTo(task), text: str(raw['why']).trim().slice(0, 200) });
+    return;
+  }
   const it = record(task, box, kind, raw);
   if (it && DELIVERED.has(it.kind) && it.state === 'received') await enqueue(task, it);
 }
@@ -165,7 +171,7 @@ function record(task: Task, box: string, kind: string, raw: Record<string, unkno
     const links = raw['prs'];
     return ledger.add(task, 'review', null, { text: Array.isArray(links) ? links.map(str).join(' ') : str(links) });
   }
-  const text = str(raw['text']).trim().slice(0, 3000);
+  const text = str(raw['text']).trim().slice(0, MESSAGE_MAX); // a reply no longer comes from the unbounded final message
   const files = (Array.isArray(raw['files']) ? raw['files'] : [])
     .map(str)
     .filter((f) => f.trim())
@@ -297,9 +303,25 @@ async function message(task: Task, it: Item): Promise<void> {
     const held = attachments.held(it);
     const text = it.text ?? '';
     const md = text + (held ? `\n:no_entry: Held back: ${held}` : '');
-    if (attachments.ready(it).length) await attachments.upload(it, [[ch, tts]], md || null);
-    else if (md) await chat.post(ch, tts, text.slice(0, 150) || 'Files', { md });
-    ledger.move(task, it, 'sent');
+    const files = attachments.ready(it).length > 0;
+    const apart = files && chars(md) > CAPTION_MAX; // too long for a caption: it goes as messages first, then the files
+    let cut = '';
+    if (md && (!files || apart)) {
+      if (!(await chat.post(ch, tts, text.slice(0, 150) || 'Files', { md }))) {
+        ledger.move(task, it, 'failed', `${chat.APP()} didn't take it: ${chat.lastError()}`.slice(0, 300));
+        return;
+      }
+      cut = chat.partial();
+    }
+    if (files) await attachments.upload(it, [[ch, tts]], apart ? null : md || null);
+    ledger.move(
+      task,
+      it,
+      'sent',
+      cut ? `${cut} (the first part is in the chat; not sent again)`.slice(0, 300) : '',
+      apart ? { apart: true } : {},
+    );
+    if (cut) await cases.warnPartly(task, cut);
   } else if (to === 'requester') {
     await errands.offerReply(task, it);
   } else if (to === 'private') {

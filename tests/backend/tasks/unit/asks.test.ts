@@ -414,16 +414,22 @@ test('a poll asked for in a channel is a new message there at once', async () =>
   expect(p.channel).toBe('C_RANDOM');
 });
 
-test('once posted the agent says so or stays silent on purpose', async () => {
+test('once posted, the turn ends answered with nothing more in the thread; or silent on purpose', async () => {
   const [task] = await tagged();
   await agentSends(task, [LUNCH]);
   const before = bot.messages.length;
-  task.latest = 'NO_REPLY: the poll is up';
+  task.latest = 'The poll is up.';
   await tasks.finishTurn(task, { ...aSnapshot('completed'), last_done: null });
   await settled();
   expect(bot.messages).toHaveLength(before);
-  expect(machine.outcome(task)).toBe('silent');
-  expect(ledger.items(task).at(-1)?.state).toBe('silent');
+  expect(machine.outcome(task)).toBe('answered');
+  const [other] = await tagged();
+  await agentSends(other, [{ type: 'no_action', why: 'the poll is up' }]);
+  other.latest = 'The poll is up.';
+  await tasks.finishTurn(other, { ...aSnapshot('completed'), last_done: null });
+  await settled();
+  expect(machine.outcome(other)).toBe('silent');
+  expect(ledger.items(other).at(-1)?.state).toBe('silent');
 });
 
 test('a post for another channel still asks first', async () => {

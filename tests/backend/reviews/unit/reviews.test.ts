@@ -1076,8 +1076,7 @@ describe('reminders', () => {
     expect(sent).toHaveLength(1);
     expect(e?.state).toBe('failed');
     expect(machine.running(task)).toBe(false);
-    const said = 'No findings · QA: 7 of 7 claims pass';
-    expect(e?.detail).toBe(`It ended without posting a review, even after a reminder: ${said}`);
+    expect(e?.detail).toBe('It ended without posting a review, even after a reminder.');
   });
 
   // A review that ended on a question, its batch over, answered from its thread: a re-run.
@@ -1108,7 +1107,8 @@ describe('reminders', () => {
     const last = messages().at(-1);
     expect(last?.['text']).toBe(`${REPO}#5922: failed`);
     expect(threadOf(last)).toBe(task.thread_ts);
-    expect(blockText(last)).toContain('It ended without posting a review, even after a reminder: No findings');
+    expect(blockText(last)).toContain('It ended without posting a review, even after a reminder.');
+    expect(blockText(last)).not.toContain('No findings');
   });
 
   test('a reminded rerun that hands over a clean review is approved', async () => {
@@ -1289,7 +1289,7 @@ describe('reminders', () => {
     expect(done?.['text']).toBe('All 2 reviews done');
     const lines = blockText(done).split('\n').slice(1);
     expect(lines[0]).toContain(' · changes requested');
-    expect(lines[1]).toEndWith('· failed · It ended without posting a review, even after a reminder: No findings');
+    expect(lines[1]).toEndWith('· failed · It ended without posting a review, even after a reminder.');
   });
 
   for (const outcome of ['stopped', 'asked', 'failed'] as const) {
@@ -1415,7 +1415,8 @@ describe('batches', () => {
     expect(top.map((m) => m['text'])).toEqual(['Reviewing 1 pull request · 1 queued', 'All 3 reviews done']);
     lines = blockText(top[1]).split('\n').slice(1);
     expect(lines.map((l) => l.split(' · ')[1])).toEqual(['changes requested', 'approved', 'failed']);
-    expect(lines[2]).toContain('The build broke on install.');
+    expect(lines[2]).toContain('The agent run failed.');
+    expect(lines[2]).not.toContain('The build broke on install.'); // the agent's words are never quoted
     expect(cardNow(ts)).toStartWith(':checkered_flag: **Reviewed 3 pull requests** · 2 done · 1 failed\n');
     expect(state.review_batch).toBeUndefined();
   });

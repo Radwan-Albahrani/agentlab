@@ -2,7 +2,6 @@
 // colleague who asked told, the one reminder to a chat that ended without handing the review over, reviews that run again
 // after their batch ended, and the batch's wrap-up.
 import { prUrl } from '@agentlab/core/pull-rules';
-import { firstSentence, noEmoji } from '@agentlab/platform/chat/text';
 import { say } from '@agentlab/platform/chat/when';
 import { stamp } from '@agentlab/platform/utils/time';
 import { chat } from '@/features/channels/index.ts';
@@ -115,10 +114,9 @@ export function ended(t: Task | undefined, reminded = false): [ReviewState, stri
   const outcome = t ? machine.outcome(t) : '';
   if (outcome === 'stopped') return ['stopped', t?.pause_closed ? `${CANCELLED}${t.pause_closed}` : ''];
   if (outcome === 'asked') return ['asked', 'It asked you a question in the thread.'];
-  if (outcome === 'failed') return ['failed', firstSentence(noEmoji(t?.latest ?? ''), 200) || 'The agent run failed.'];
-  const said = firstSentence(noEmoji(t?.latest ?? ''), 200);
+  if (outcome === 'failed') return ['failed', 'The agent run failed.'];
   const how = reminded ? ', even after a reminder' : '';
-  return ['failed', `It ended without posting a review${how}${said ? `: ${said}` : '.'}`];
+  return ['failed', `It ended without posting a review${how}.`];
 }
 
 // Send the review's chat NUDGE and follow the turn it starts; false when T3 refused it.

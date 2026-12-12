@@ -2,7 +2,7 @@
 import { chat } from '@/features/channels/index.ts';
 import { now } from '@/core/utils/clock.ts';
 import * as machine from './lifecycle.ts';
-import type { Line, Task } from './shapes.ts';
+import type { Line, Place, Task } from './shapes.ts';
 import { reviewOf } from './state.ts';
 
 export const THINKING = ':seedling: thinking…';
@@ -22,6 +22,14 @@ export async function setLine(task: Task, text: string, note: string): Promise<v
 
 export function isReview(task: Task): boolean {
   return Object.keys(reviewOf(task)).length > 0;
+}
+
+// Does only the owner read what is posted at `place` (where the turn answers, by default)? Their private thread in a
+// case, an errand's thread (the owner's own; the requester only gets what the agent sends), or their own DM with the
+// companion; never a colleague's thread, whoever's turn it is.
+export function readByOwnerAlone(task: Task, place: Place = machine.place(task)): boolean {
+  if (place === 'case' || task.case?.head === 'errand') return true;
+  return place === 'thread' && !task.case && machine.party(task).kind === 'owner' && chat.isDm(task.channel);
 }
 
 // No progress or final message in the chat app: a PR review (its progress shows on the batch card, features/reviews, so its

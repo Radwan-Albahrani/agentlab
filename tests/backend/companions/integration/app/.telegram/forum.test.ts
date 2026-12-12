@@ -1,6 +1,20 @@
 // Forum topics as task threads in a Telegram group: each topic is one task, an ask in General opens a topic of its own,
 // "@bot done" closes one, a renamed T3 chat renames its topic, a reply chain's root keeps its chain.
-import { agent, api, body, feed, fresh, joinGroup, say, setFeatures, sent, snapshot, topicOf, tg } from './harness.ts';
+import {
+  agent,
+  agentSends,
+  api,
+  body,
+  feed,
+  fresh,
+  joinGroup,
+  say,
+  setFeatures,
+  sent,
+  snapshot,
+  topicOf,
+  tg,
+} from './harness.ts';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { config } from '#tests/backend/support/companion/env.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
@@ -133,6 +147,7 @@ test('without the right to manage topics, the ask becomes a reply chain, and the
   for (const p of typing) expect(p['message_thread_id']).toBeUndefined();
   const task = state.tasks[`${CID}:${ask}`];
   if (!task) throw new Error('no task');
+  await agentSends(task, [{ type: 'message', to: 'thread', text: 'It is green.' }]);
   spyOn(t3, 'snapshot').mockImplementation(snapshot('completed', 'It is green.'));
   await tasks.tick(task);
   const out = sent(api).map(([, p]) => p);

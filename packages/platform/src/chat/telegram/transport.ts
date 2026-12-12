@@ -20,7 +20,7 @@ import { GUEST, guestState, moveGuest, type GuestState } from './machines.ts';
 import * as background from '../later.ts';
 import { OUTBOX_FILE_MAX, OUTBOX_FILE_MAX_MB } from '../limits.ts';
 import { pickUser } from '../people.ts';
-import { buttonData, cap, emoji, freeName, head, split } from '../text.ts';
+import { buttonData, cap, chars, emoji, freeName, head, partly, split } from '../text.ts';
 import { asRecord as rec, asRecords as arr, asString as str } from '../../utils/json.ts';
 import { canState } from '../../utils/machine.ts';
 import { say } from '../when.ts';
@@ -54,6 +54,7 @@ export const RICH_LIMIT = 30000; // the API allows 32768 characters per rich mes
 export const RICH_MAX = 32000; // ...counted after escaping
 export const HTML_LIMIT = 3900; // 4096 per sendMessage
 export const PLAIN_LIMIT = 4000;
+const GUEST_CUT = '\n\n(Too long for a reply here: ask me to continue in private.)';
 export const CAPTION_LIMIT = 1024; // per photo/video/document caption
 export const MAX_DOWNLOAD = 20 * 1024 * 1024; // what getFile serves bots
 export const GROUPS_PER_PERSON = 20;
@@ -1417,8 +1418,11 @@ export class TelegramTransport implements Transport {
       }
     }
     if (!refused(failure)) throw failure;
+    // a reply is one message the bot can't add to: plain text that is too long says so instead of just ending
+    const fits = chars(body) <= HTML_LIMIT;
+    const shown = fits ? body : `${fmt.truncate(body, HTML_LIMIT - GUEST_CUT.length)}${GUEST_CUT}`;
     return send({
-      [textKey]: fmt.toHtml(fmt.truncate(body, HTML_LIMIT)).trim() || '·',
+      [textKey]: fmt.toHtml(shown).trim() || '·',
       parse_mode: 'HTML',
       link_preview_options: { is_disabled: true },
     });
@@ -1695,16 +1699,16 @@ export class TelegramTransport implements Transport {
     };
   }
 
-  // A guest chat's turn is over: the reply shows the answer (or how it ended) and the files sent this turn.
+  // A guest chat's turn is over: a failure or a stop shows in the reply, and so does a code line (md); otherwise the reply
+  // keeps what was sent to it.
   async turnEnded(channel: string, _ts: string, md: string, outcome: string): Promise<void> {
     if (!this.isGuest(channel)) return;
     const cid = String(channel);
-    const said = md.trim();
-    const text =
-      ['answered', 'nothing_to_do', 'silent', 'asked'].includes(outcome) && said
-        ? md
-        : (GUEST_ENDS[outcome] ?? 'Done.') + (outcome === 'failed' && said ? `\n\n${md}` : '');
-    await this.guestShow(cid, text, this.turnFiles(cid));
+    // the reply already shows what was sent to it (guestPost): a turn that ended well only closes a reply nothing filled
+    const empty = !this.guestState(cid)?.shown;
+    const bad = outcome === 'failed' || outcome === 'stopped';
+    const text = md.trim() || (bad || empty ? (GUEST_ENDS[outcome] ?? 'Done.') : '');
+    if (text) await this.guestShow(cid, text, this.turnFiles(cid));
     const st = this.guestState(cid);
     if (st && canState(GUEST, st.state, { type: 'answer' })) {
       this.guestSave(cid, { ...st, state: moveGuest(st.state, { type: 'answer' }) });
@@ -2306,18 +2310,22 @@ export class TelegramTransport implements Transport {
     if (!(rich || text)) return [];
     const ids: string[] = [];
     this.failedWhy = '';
+    let sent = 0;
+    let total = 0;
     try {
       await this.ensureMe();
       const route = this.route(channel, thread);
       const chunks = rich ? this.richSplit(emoji(md ?? ''), note) : split(emoji(text), PLAIN_LIMIT);
+      total = chunks.length;
       for (const [i, chunk] of chunks.entries()) {
         const last = i === chunks.length - 1;
         const extra = opts.kb && last ? { reply_markup: { inline_keyboard: opts.kb } } : {};
         ids.push(...(await this.sendOne(route, chunk, last ? note : null, rich, extra, opts.previews ?? false)));
+        sent = i + 1;
       }
     } catch (error) {
       this.log.warn('telegram send failed:', this.scrub(error));
-      this.failedWhy = this.scrub(error);
+      this.failedWhy = sent ? partly(sent, total, this.scrub(error)) : this.scrub(error); // the first is out: never again
     }
     return ids;
   }
