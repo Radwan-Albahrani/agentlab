@@ -11,7 +11,7 @@ import { queued } from './queued.ts';
 import { cases, config, isOwner, polls, posts } from './host.ts';
 import * as ledger from './ledger.ts';
 import * as machine from './lifecycle.ts';
-import { quiet } from './lines.ts';
+import { quiet, readByOwnerAlone } from './lines.ts';
 import * as prompts from './prompts.ts';
 import * as jobs from './runner.ts';
 import type { Json, Message, Place, Task } from './shapes.ts';
@@ -218,7 +218,7 @@ export async function statusReply(task: Task, ts: string, place: Place): Promise
   const since = rec.open_since ? ` for ${mins(now() - epochMs(rec.open_since))}` : '';
   const out = [`:hourglass_flowing_sand: **Still working${since}.**`];
   const last = rec.last_answer;
-  if (last) out.push(`Latest: ${firstSentence(last, 300)}`);
+  if (last && (place === 'case' || readByOwnerAlone(task))) out.push(`Latest: ${firstSentence(last, 300)}`); // the agent's words, for the owner only
   const running = s.workers.filter(([, , r]) => r).map(([, t]) => t || 'a worker');
   const done = s.workers.filter(([, , r]) => !r);
   if (running.length) {

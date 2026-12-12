@@ -13,7 +13,7 @@ import { answerPlace } from './follow-up.ts';
 import { COMP, cases, config, log, notices, posts } from './host.ts';
 import * as ledger from './ledger.ts';
 import * as machine from './lifecycle.ts';
-import { isReview, postLine, THINKING } from './lines.ts';
+import { isReview, postLine, readByOwnerAlone, THINKING } from './lines.ts';
 import type { Item, Json, Task } from './shapes.ts';
 import { key, keyOf, reviewOf, save } from './state.ts';
 
@@ -38,11 +38,6 @@ export function questionText(item: Json): [string, Record<string, string>] {
   return [out.join('\n\n') || 'The agent is waiting for your answer.', opts];
 }
 
-// Only the owner reads the thread: their private chat with the companion (a DM, or a case's private thread).
-function ownerOnly(task: Task): boolean {
-  return machine.finalGoesTo(task) === 'case' || (machine.party(task).kind === 'owner' && chat.isDm(task.channel));
-}
-
 // Text of the live 'thinking' line; the agent's current step is shown where only the owner reads it, never in a thread
 // others read (its words reach a chat only through its outbox).
 export function workingLine(task: Task, s: t3.Snapshot, at: number): string {
@@ -50,7 +45,7 @@ export function workingLine(task: Task, s: t3.Snapshot, at: number): string {
   const running = s.workers.filter(([, , r]) => r).length;
   const bits = elapsed >= MINUTE_MS ? [mins(elapsed)] : [];
   if (running) bits.push(`${running} worker${running > 1 ? 's' : ''} running`);
-  const step = (task.step_from || '') < task.seen && ownerOnly(task) ? firstSentence(task.latest ?? '') : '';
+  const step = (task.step_from || '') < task.seen && readByOwnerAlone(task) ? firstSentence(task.latest ?? '') : '';
   return `:seedling: ${step || 'thinking…'}` + (bits.length ? `  ·  ${bits.join(' · ')}` : '');
 }
 

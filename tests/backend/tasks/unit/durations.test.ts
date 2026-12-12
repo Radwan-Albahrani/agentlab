@@ -66,6 +66,19 @@ test('the status reply says how long the turn has been open', async () => {
   expect(JSON.stringify(bot.messages.at(-1) ?? {})).toContain('Still working for 5 min.');
 });
 
+test("the status reply quotes the agent's last words only where the owner alone reads them", async () => {
+  spyOn(t3, 'snapshot').mockImplementation(snapshot(null));
+  spyOn(t3, 'record').mockResolvedValue({ last_answer: 'Reading the private brief.' } as Awaited<
+    ReturnType<typeof t3.record>
+  >);
+  await tasks.statusReply(aTask({ extra: { channel: 'D9' } }), '9.2', 'thread');
+  expect(JSON.stringify(bot.messages.at(-1) ?? {})).toContain('Reading the private brief.');
+  bot.reset();
+  await tasks.statusReply(aTask({ extra: { channel: 'C9' } }), '9.2', 'thread');
+  expect(JSON.stringify(bot.messages.at(-1) ?? {})).toContain('Still working');
+  expect(JSON.stringify(bot.messages.at(-1) ?? {})).not.toContain('private brief');
+});
+
 test('the line a failed turn ends with says how long the turn took, from a minute on', async () => {
   const footer = async (ago: number): Promise<string> => {
     bot.reset();

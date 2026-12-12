@@ -555,8 +555,12 @@ test('without the quick model a status ask gets the plain summary', async () => 
   spyOn(t3, 'triage').mockResolvedValue({ ok: false, text: '', error: 'down' });
   snap('completed', 'x', { running: true });
   spyOn(t3, 'record').mockResolvedValue({ ...IDLE_RECORD, last_answer: 'Half way through the migration.' });
-  await tasks.followUp(aTask(), 'status?', null, '9.6', 'thread');
+  await tasks.followUp(aTask({ extra: { channel: 'D9' } }), 'status?', null, '9.6', 'thread'); // the owner's own DM
   expect(bot.text()).toContain('Half way through the migration');
+  bot.reset();
+  await tasks.followUp(aTask(), 'status?', null, '9.7', 'thread'); // a channel thread: others read it
+  expect(bot.text()).toContain('Still working');
+  expect(bot.text()).not.toContain('Half way through the migration');
 });
 
 for (const mode of ['private', 'shared'] as const) {

@@ -24,6 +24,11 @@ export function isReview(task: Task): boolean {
   return Object.keys(reviewOf(task)).length > 0;
 }
 
+// Only the owner reads this task's thread: their private chat with the companion (a DM, or a case's private thread).
+export function readByOwnerAlone(task: Task): boolean {
+  return machine.finalGoesTo(task) === 'case' || (machine.party(task).kind === 'owner' && chat.isDm(task.channel));
+}
+
 // No progress or final message in the chat app: a PR review (its progress shows on the batch card, features/reviews, so its
 // thread gets only questions), or a turn the owner started in T3 (machine.inT3: not even questions).
 export function quiet(task: Task): boolean {
