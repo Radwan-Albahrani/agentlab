@@ -48,6 +48,11 @@ function answers(t: Task, text = 'The queue is empty.'): Promise<string> {
   return agentSends(t, [{ type: 'message', to: 'thread', text }]);
 }
 
+// When T3 asked for the run a message started: a moment after that message went in, as it does in life.
+function after(sentAt: string): string {
+  return stamp(epochMs(sentAt) + 5);
+}
+
 // The follow-up the companion sent into the chat (its first message to T3 since `sent` began recording).
 function followUps(): string[] {
   const sent: string[] = [];
@@ -95,7 +100,7 @@ test('the follow-up goes once: its run has yet to start, then it ends silent, an
   await tasks.tick(t);
   await tasks.tick(t); // T3 has not started the run it asked for yet: the turn goes on
   expect(machine.running(t)).toBe(true);
-  snap('completed', 'Nothing to add.', { requested: stamp(Date.now() + 60 * SECOND_MS) }); // the follow-up's run began and ended
+  snap('completed', 'Nothing to add.', { requested: after(machine.nudgedAt(t)) }); // the follow-up's run began and ended
   await tasks.tick(t);
   expect(machine.running(t)).toBe(false);
   expect(machine.outcome(t)).toBe('silent');
@@ -114,7 +119,7 @@ test('an answer sent after the follow-up is posted, and the turn ends answered',
   const t = aTask();
   await tasks.tick(t);
   await answers(t, '3 of 41 runs failed.');
-  snap('completed', 'Sent.', { requested: stamp(Date.now() + 60 * SECOND_MS) });
+  snap('completed', 'Sent.', { requested: after(machine.nudgedAt(t)) });
   await tasks.tick(t);
   expect(machine.outcome(t)).toBe('answered');
   expect(bot.text()).toContain('3 of 41 runs failed.');
@@ -208,7 +213,7 @@ test("a btw after the follow-up gets its own: the turn's follow-up is for the me
   expect(machine.nudgedAt(t)).toBe('');
 });
 
-test('a turn ending in a question answered by message closes and waits; the question went out when it was asked', async () => {
+test("a turn ending in a question box answered by message posts the box's question with its options, and waits", async () => {
   t3Quiet();
   const sent = followUps();
   const item = { questions: [{ question: 'Which one?', options: [{ label: 'Staging' }, { label: 'Prod' }] }] };
@@ -220,7 +225,24 @@ test('a turn ending in a question answered by message closes and waits; the ques
   expect(t.phase).toBe('waiting_answer');
   expect(t.question).toBeTruthy();
   expect(sent).toEqual([]); // a question is never asked for an answer
-  expect(bot.text()).not.toContain('send a link');
+  expect(bot.text()).toContain('Which one?');
+  expect(bot.text()).toContain('Staging');
+  expect(bot.text()).toContain('Prod');
+  expect(t.options).toEqual({ '1': 'Staging', '2': 'Prod' });
+  expect(bot.text()).not.toContain('send a link'); // never the agent's last words
+});
+
+test('a question box already posted when it was asked is not posted again when the turn ends', async () => {
+  t3Quiet();
+  const item = { questions: [{ question: 'Which one?', options: [{ label: 'Staging' }, { label: 'Prod' }] }] };
+  snap('', null, { running: true, requests: [['r1', 'user_input', item]] });
+  const t = aTask();
+  await tasks.tick(t);
+  const posted = bot.messages.length;
+  snap('completed', 'x', { asked: [item] });
+  await tasks.tick(t);
+  expect(machine.outcome(t)).toBe('asked');
+  expect(bot.messages).toHaveLength(posted);
 });
 
 test('a question box the agent opens is posted from its request, with the options a reply can pick', async () => {
@@ -270,13 +292,150 @@ test('a failed, stopped, cut, limited or restarting run is never asked for an an
   expect(sent).toEqual([]);
 });
 
-test('a follow-up T3 refuses is not retried: the turn ends as it stands', async () => {
+test('a follow-up T3 refuses is not retried: the turn ends as it stands, saying so where only the owner reads', async () => {
   t3Quiet();
   spyOn(t3, 'send').mockResolvedValue({ ok: false, error: 'T3 is down' });
   snap('completed', 'Done.');
-  const t = aTask();
+  const t = aTask({ extra: { channel: 'D9' } });
   await tasks.tick(t);
   expect(machine.outcome(t)).toBe('silent');
+  expect(machine.nudgedAt(t)).toBe(''); // never sent: nothing waits for a run
+  expect(bot.text()).toContain('Finished without a reply. Open the chat in T3 to see why.');
+  expect(bot.text()).not.toContain('Done.');
+});
+
+test('the follow-up is stamped before it is sent, so the run it starts is requested after the stamp', async () => {
+  t3Quiet();
+  let stampedWhenSent = '';
+  const t = aTask();
+  spyOn(t3, 'send').mockImplementation(() => {
+    stampedWhenSent = machine.nudgedAt(t);
+    return Promise.resolve({ ok: true });
+  });
+  snap('completed', 'Done.');
+  await tasks.tick(t);
+  expect(stampedWhenSent).not.toBe('');
+  expect(machine.nudgedAt(t)).toBe(stampedWhenSent);
+});
+
+test('a turn that stays silent after its follow-up says so only where the owner alone reads', async () => {
+  t3Quiet();
+  followUps();
+  for (const [channel, shown] of [
+    ['D9', true], // the owner's own DM
+    ['C9', false], // a channel thread others read
+  ] as const) {
+    bot.reset();
+    const t = aTask({ extra: { channel, thread: `T_${channel}` } });
+    snap('completed', 'The private brief says no.');
+    await tasks.tick(t); // the follow-up
+    snap('completed', 'The private brief says no.', { requested: after(machine.nudgedAt(t)) });
+    await tasks.tick(t); // its run ended with nothing sent
+    expect(machine.outcome(t)).toBe('silent');
+    expect(bot.text().includes('Finished without a reply')).toBe(shown);
+    expect(bot.text()).not.toContain('private brief');
+  }
+});
+
+test('a turn that said it had nothing to say, or answered, gets no silent line', async () => {
+  t3Quiet();
+  followUps();
+  const quiet = aTask({ extra: { channel: 'D9', thread: 'T_Q' } });
+  await agentSends(quiet, [{ type: 'no_action', why: 'a thanks' }]);
+  snap('completed', 'x');
+  await tasks.tick(quiet);
+  const answered = aTask({ extra: { channel: 'D8', thread: 'T_A', thread_ts: '8.1' } });
+  await answers(answered, 'Here.');
+  await tasks.tick(answered);
+  expect(bot.text()).not.toContain('Finished without a reply');
+});
+
+test("the follow-up names whose answer is waited for: a colleague's turn, a decision (both), a group's author", async () => {
+  t3Quiet();
+  const nudged = async (t: Task): Promise<string> => {
+    const sent = followUps();
+    snap('completed', 'x');
+    await tasks.tick(t);
+    return sent[0] ?? '';
+  };
+  const CASE: Task['case'] = {
+    head: 'own',
+    mode: 'private',
+    copy: { ch: 'D_OWNER', ts: '61.0' },
+    private: { ch: 'D_OWNER', ts: '61.1' },
+  };
+  const colleague = aTask({
+    kind: 'colleague',
+    who: 'U_ALEX',
+    case: CASE,
+    extra: { thread: 'T_C', thread_ts: '60.1' },
+  });
+  expect(await nudged(colleague)).toMatch(/You sent nothing to (Alex|U_ALEX) this turn/); // known by name or not
+  const decision = aTask({ kind: 'colleague', who: 'U_ALEX', case: CASE, extra: { thread: 'T_D', thread_ts: '60.2' } });
+  if (decision.turn) decision.turn = { ...decision.turn, by: 'decision' };
+  const told = await nudged(decision);
+  expect(told).toMatch(/You sent nothing to (Alex|U_ALEX) and \S+ this turn/); // the colleague, and the owner too
+  // a group chat where another member wrote: that member, not the first colleague of the task
+  const group = aTask({ kind: 'colleague', who: 'U_ALEX', extra: { thread: 'T_G', thread_ts: '60.3' } });
+  machine.retakeTurn(group, 'colleague', 'thread', 'U_BEA'); // Bea writes in the group while Alex's turn runs
+  expect(machine.turn(group).who).toBe('U_BEA');
+  const author = await nudged(group);
+  expect(author).toMatch(/You sent nothing to (Bea|U_BEA) this turn/);
+  expect(author).not.toMatch(/Alex|U_ALEX/);
+});
+
+test("a message only to the owner does not answer a colleague's turn, nor one only to the colleague the owner's", async () => {
+  t3Quiet();
+  const CASE: Task['case'] = {
+    head: 'own',
+    mode: 'private',
+    copy: { ch: 'D_OWNER', ts: '61.0' },
+    private: { ch: 'D_OWNER', ts: '61.1' },
+  };
+  const colleagueTurn = aTask({
+    kind: 'colleague',
+    who: 'U_ALEX',
+    case: CASE,
+    extra: { thread: 'T_C', thread_ts: '60.1' },
+  });
+  await agentSends(colleagueTurn, [{ type: 'message', to: 'owner', text: 'For you only.' }]);
+  expect(ledger.handedOver(colleagueTurn)).toBe(true); // anyone
+  expect(ledger.handedOver(colleagueTurn, machine.audience(colleagueTurn))).toBe(false); // Alex waits
+  await agentSends(colleagueTurn, [{ type: 'message', to: 'colleague', text: 'For Alex.' }]);
+  expect(ledger.handedOver(colleagueTurn, machine.audience(colleagueTurn))).toBe(true);
+  const ownerTurn = aTask({
+    kind: 'colleague',
+    who: 'U_ALEX',
+    case: CASE,
+    extra: { thread: 'T_O', thread_ts: '60.2' },
+  });
+  if (ownerTurn.turn) ownerTurn.turn = { ...ownerTurn.turn, by: 'owner', place: 'case' };
+  await agentSends(ownerTurn, [{ type: 'message', to: 'colleague', text: 'For Alex.' }]);
+  expect(ledger.handedOver(ownerTurn, machine.audience(ownerTurn))).toBe(false); // the owner wrote privately
+  await agentSends(ownerTurn, [{ type: 'message', to: 'owner', text: 'Done.' }]);
+  expect(ledger.handedOver(ownerTurn, machine.audience(ownerTurn))).toBe(true);
+  // a side answer is the companion's, never the agent's hand-over
+  const side = aTask({ extra: { thread: 'T_S', thread_ts: '70.1' } });
+  ledger.add(side, 'message', 'sent', { to: 'owner', text: 'Right now: ...', side: true });
+  expect(ledger.handedOver(side)).toBe(false);
+});
+
+test('an escalation whose default run never starts is treated as any turn after the grace: asked once', async () => {
+  t3Quiet();
+  const sent = followUps();
+  spyOn(t3, 'escalate').mockResolvedValue({ ok: true });
+  const t = aTask({ extra: { model: 'standard' } });
+  await agentSends(t, [{ type: 'escalate', why: 'needs a code change' }]);
+  expect(t.escalated).toBeTruthy();
+  const handed = sent.length;
+  snap('completed', 'Handing this on.');
+  await tasks.tick(t);
+  expect(sent).toHaveLength(handed); // within the grace: the turn goes on
+  t.escalated = stamp(Date.now() - tasks.ESCALATE_GRACE_MS - SECOND_MS); // the run never began
+  await tasks.tick(t);
+  expect(t.escalated).toBeUndefined();
+  expect(sent).toHaveLength(handed + 1);
+  expect(sent.at(-1)).toContain('You sent nothing to');
 });
 
 test('a busy model gets an automatic continue', async () => {
@@ -704,7 +863,7 @@ test('a task too big for the standard model moves once to the default model in t
   expect(sent).toHaveLength(1); // only the hand-over itself
   expect(bot.text()).not.toContain('Handing this on');
   await answers(t, 'Fixed it: PR #12.');
-  snap('completed', 'Fixed it: PR #12.', { requested: stamp(Date.now() + 60 * SECOND_MS) }); // the default model's run began
+  snap('completed', 'Fixed it: PR #12.', { requested: after(t.escalated ?? '') }); // the default model's run began
   await tasks.tick(t);
   expect(machine.outcome(t)).toBe('answered');
   expect(bot.text()).toContain('Fixed it');
@@ -923,7 +1082,7 @@ test('a default model that sends nothing after an escalation is asked once, like
   const t = aTask({ extra: { model: 'standard' } });
   await agentSends(t, [{ type: 'escalate', why: 'needs a code change' }]);
   expect(sent).toHaveLength(1);
-  snap('completed', 'Fixed it.', { requested: stamp(Date.now() + 60 * SECOND_MS) }); // the default model's run began and ended
+  snap('completed', 'Fixed it.', { requested: after(t.escalated ?? '') }); // the default model's run began and ended
   await tasks.tick(t);
   expect(sent).toHaveLength(2);
   expect(sent[1]).toContain('You sent nothing to');

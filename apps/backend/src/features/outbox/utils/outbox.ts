@@ -23,6 +23,7 @@
 // review.json is a PR review's own hand-over (features/reviews).
 import { basename, join } from 'node:path';
 import { handleOf } from '@agentlab/core/docket-rules';
+import { MESSAGE_MAX } from '@agentlab/platform/chat/text';
 import { handle } from '@agentlab/platform/queue';
 import { isRecord, pyStr as str } from '@agentlab/platform/utils/json';
 import type { Job } from 'bullmq';
@@ -55,7 +56,6 @@ const deliver = () => useService(OutboxJobs, (j) => Effect.succeed(j));
 // The folder of the agent's outboxes, one per task.
 export const outboxFolder = (): string => join(config.FILES, 'outbox');
 const CHANNEL_ID = /^[CG][A-Z0-9]{6,}$/;
-const MESSAGE_MAX = 12_000; // characters of a message the chat apps take (a few messages, then a file)
 
 // Kinds whose item, once recorded, is acted on by a deliver job; the others act at once (withdraw, credential, fetch and
 // escalate leave no item to key a job on, and a credential's password never goes into job data).
@@ -171,7 +171,7 @@ function record(task: Task, box: string, kind: string, raw: Record<string, unkno
     const links = raw['prs'];
     return ledger.add(task, 'review', null, { text: Array.isArray(links) ? links.map(str).join(' ') : str(links) });
   }
-  const text = str(raw['text']).trim().slice(0, MESSAGE_MAX); // a reply is no longer posted from the final message, so long ones fit
+  const text = str(raw['text']).trim().slice(0, MESSAGE_MAX); // a reply no longer comes from the unbounded final message
   const files = (Array.isArray(raw['files']) ? raw['files'] : [])
     .map(str)
     .filter((f) => f.trim())

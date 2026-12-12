@@ -9,6 +9,7 @@ import { EMOJI } from '@agentlab/core/emoji';
 export { EMOJI };
 
 const SHORTCODE = /(?<![\w:]):([a-z+-][a-z_0-9+-]*):(?![\w:])( ?)/g;
+export const MESSAGE_MAX = 12_000; // characters of one message the agent sends: the apps split it, or send the rest as a file
 export const CODE_SPANS = /(```[\s\S]*?```|`[^`\n]*`)/; // split by it: odd parts are code spans and fences
 
 export function firstSentence(text: string | null | undefined, limit = 180): string {

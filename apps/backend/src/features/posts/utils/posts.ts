@@ -25,7 +25,7 @@ import {
   type Task,
 } from '@/features/tasks/index.ts';
 import { isAmbiguous } from '@agentlab/platform/chat/people';
-import { firstSentence, quote } from '@agentlab/platform/chat/text';
+import { firstSentence, MESSAGE_MAX, quote } from '@agentlab/platform/chat/text';
 import { pyStr as str } from '@agentlab/platform/utils/json';
 import { DAY_MS } from '@agentlab/platform/utils/time';
 import { say } from '@agentlab/platform/chat/when';
@@ -268,7 +268,7 @@ function direct(
     const where = [...apps].map((a) => chat.appLabel(a)).join(' and ');
     return [null, `those people are on ${where}: a message goes to one app, so send one to each`];
   }
-  const said = text.trim().slice(0, 3000);
+  const said = text.trim().slice(0, MESSAGE_MAX);
   if (!said && !files) return [null, 'there is nothing to send'];
   const app = [...apps][0];
   const via = vias.has('last') ? 'last' : vias.has('only') ? 'only' : undefined;
@@ -316,7 +316,7 @@ function toChannel(
     const how = chat.slackTransport(ch) ? `Invite me there with \`/invite @${config.NAME}\`` : 'Add me to that group';
     return [null, `I am not in ${chat.channelRef(ch)}. ${how}, then reply here to try again`];
   }
-  const post: Post = { channel: ch, text: text.trim().slice(0, 3000) };
+  const post: Post = { channel: ch, text: text.trim().slice(0, MESSAGE_MAX) };
   if (rawPoll && files) return [null, "a poll can't carry files: send them in a message of their own"];
   if (rawPoll) {
     const [poll, problem] = isJson(rawPoll)

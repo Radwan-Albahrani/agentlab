@@ -26,22 +26,23 @@ export function needed(task: Task, s: t3.Snapshot): boolean {
     !task.escalated &&
     !quiet(task) &&
     !machine.nudgedAt(task) &&
-    !ledger.handedOver(task) &&
+    !ledger.handedOver(task, machine.audience(task)) &&
     !ledger.declined(task) &&
     !pathExists(join(config.FILES, 'outbox', task.outbox, 'send.json')) // written, not taken yet
   );
 }
 
-// Send the follow-up into the chat; false when T3 refused it (the turn then ends as it stands).
+// Send the follow-up into the chat; false when T3 refused it (the turn then ends as it stands). Stamped first, so the
+// run the follow-up starts is requested after the stamp.
 export async function send(task: Task): Promise<boolean> {
-  const p = machine.party(task);
-  const to = p.kind === 'colleague' && machine.turn(task).by === 'colleague' ? p.user : chat.owner(task.channel);
-  const res = await t3.send(task.thread, prompts.nudge(chat.name(to), prompts.outbox(task.outbox)));
+  const waiting = machine.waitingFor(task, chat.owner(task.channel)).map((u) => chat.name(u));
+  machine.nudged(task, stamp());
+  const res = await t3.send(task.thread, prompts.nudge(waiting.join(' and '), prompts.outbox(task.outbox)));
   if (!res.ok) {
+    machine.nudged(task, ''); // not sent: nothing waits for a run
     log.warn('follow-up for an answer not sent:', t3.replyText(res));
     return false;
   }
-  machine.nudged(task, stamp());
   task.quiet_since = 0;
   save();
   log.info('asked for an answer', task.thread);

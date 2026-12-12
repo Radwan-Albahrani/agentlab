@@ -10,7 +10,7 @@ import { later } from './later.ts';
 import * as ledger from './ledger.ts';
 import * as machine from './lifecycle.ts';
 import { quiet } from './lines.ts';
-import { closeAnswered, closeLine, reply } from './progress.ts';
+import { askBox, closeAnswered, closeLine, reply, silentNote } from './progress.ts';
 import { resetRetry } from './retry.ts';
 import type { Outcome, Task } from './shapes.ts';
 import { keyOf, reviewOf, save } from './state.ts';
@@ -69,17 +69,21 @@ export async function finishTurn(task: Task, s: t3.Snapshot): Promise<void> {
     final = (declined.text ?? '').trim().slice(0, 200) || 'Nothing for me to do.';
     await closeLine(task, `nothing for me to do: ${final}`);
   } else if (s.asked.length) {
-    outcome = 'asked'; // its question box went to the chat when it was asked
+    outcome = 'asked';
+    if (!machine.inT3(task)) await askBox(task, s.asked, foot);
   } else if (quiet(task)) {
     outcome = 'answered'; // answered in T3, or a review (features/reviews)
-  } else if (ledger.handedOver(task)) {
+  } else if (ledger.handedOver(task, machine.audience(task))) {
     outcome = 'answered';
     await closeAnswered(task);
   } else {
     outcome = 'silent';
     final = (declined?.text ?? '').trim() || 'Nothing new to say.';
     await closeLine(task, 'done');
-    if (!declined) ledger.add(task, 'final', 'silent', { to: machine.finalGoesTo(task), text: final });
+    if (!declined) {
+      ledger.add(task, 'final', 'silent', { to: machine.finalGoesTo(task), text: final });
+      await silentNote(task); // it did not say it had nothing to say
+    }
   }
   await ended(task, outcome, status === 'completed');
   if (outcome === 'failed') await chat.react(task.channel, task.trigger_ts, 'eyes', true);

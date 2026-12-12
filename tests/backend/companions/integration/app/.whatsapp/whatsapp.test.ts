@@ -18,6 +18,9 @@ import {
   wa,
 } from './harness.ts';
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { MESSAGE_MAX } from '@agentlab/platform/chat/text';
+import { longText } from '#tests/backend/support/companion/long-text.ts';
 import { beforeEach, expect, spyOn, test } from 'bun:test';
 import { stamp } from '@agentlab/t3/db';
 import { chat } from '#backend/src/features/channels/index.ts';
@@ -601,6 +604,22 @@ test('long answers are at most three messages and the rest a file', async () => 
   const sends = gowa.sends(OWNER);
   expect(sends.map(([p]) => p)).toEqual(['/send/message', '/send/file']);
   expect(String(sends[1]?.[1]['file']).startsWith('file:answer-')).toBe(true);
+});
+
+test('a message of the longest size the agent can send reaches WhatsApp whole: its start, and all of it as a file', async () => {
+  agent();
+  await say('/leafy explain the invoices');
+  const [, task] = onlyTask();
+  gowa.calls = [];
+  const text = longText(MESSAGE_MAX);
+  await agentSends(task, [{ type: 'message', to: 'thread', text }]);
+  const sends = gowa.sends(OWNER);
+  expect(sends.map(([p]) => p)).toEqual(['/send/message', '/send/file']);
+  const name = String(sends[1]?.[1]['file']).replace(/^file:/, '');
+  const kept = readFileSync(join(config.FILES, 'whatsapp', name), 'utf8');
+  expect(kept).toContain('line 0 ');
+  expect(kept).toContain(text.split('\n').at(-1) ?? '?');
+  expect(String(sends[0]?.[1]['message'])).toContain('line 0 ');
 });
 
 test('sends are paced', async () => {

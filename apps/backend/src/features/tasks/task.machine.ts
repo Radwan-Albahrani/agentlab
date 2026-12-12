@@ -18,8 +18,8 @@ export interface TaskContext {
 }
 
 export type TaskEvent =
-  | { type: 'begin'; by: TurnBy; place: Place; at: number } // a message (the owner's, a colleague's, a decision) starts a turn
-  | { type: 'retake'; by: TurnBy; place: Place; at: number } // the running turn is taken over by a newer message
+  | { type: 'begin'; by: TurnBy; place: Place; at: number; who?: string } // a message (the owner's, a colleague's, a decision) starts a turn
+  | { type: 'retake'; by: TurnBy; place: Place; at: number; who?: string } // the running turn is taken over by a newer message
   | { type: 'nudged'; at: string } // the running turn got its one follow-up for an answer
   | { type: 'question'; asked: boolean }
   | { type: 'owner_waiting'; waiting: boolean } // the ledger's item waiting on the owner came or went
@@ -48,6 +48,7 @@ export const taskMachine = setup({
               n: (context.turn.n ?? 0) + 1,
               by: event.by,
               place: event.place,
+              ...(event.who ? { who: event.who } : {}),
               state: 'running' as const,
               outcome: '' as const,
               at: event.at,
@@ -62,8 +63,10 @@ export const taskMachine = setup({
     // a newer message is a new thing to answer: the earlier answers and the follow-up do not stand for it
     retake: assign(({ context, event }) => {
       if (event.type !== 'retake') return {};
-      const { nudged: _nudged, ...rest } = context.turn;
-      return { turn: { ...rest, by: event.by, place: event.place, since: event.at } };
+      const { nudged: _nudged, who: _who, ...rest } = context.turn;
+      return {
+        turn: { ...rest, by: event.by, place: event.place, since: event.at, ...(event.who ? { who: event.who } : {}) },
+      };
     }),
     nudged: assign(({ context, event }) =>
       event.type === 'nudged' ? { turn: { ...context.turn, nudged: event.at } } : {},

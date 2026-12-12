@@ -374,6 +374,21 @@ describe('notices across apps', () => {
     expect(ledger.items(task).at(-1)?.state).toBe('awaiting_owner');
   });
 
+  test('a post rule never offers a private word to the owner on to its channel', async () => {
+    agent();
+    noticesTo({});
+    spyOn(config, 'rules').mockReturnValue([
+      { id: 'a', position: 0, match: { words: ['release'] }, action: { do: 'post', channel: 'C_RANDOM' } },
+    ]);
+    noHistory();
+    await onSlack('C_TECH', '501.1', SLACK_OWNER, '<@BCOMPANION> ship the release notes', true);
+    const task = onlyTask();
+    await agentSends(task, [{ type: 'message', to: 'owner', text: 'The private brief says wait.' }]);
+    await tasks.finishTurn(task, aSnapshot('completed', 'Sent.'));
+    await settled();
+    expect(bot.messages.filter((m) => m['text'] === 'Post this?')).toEqual([]);
+  });
+
   test('an inbox ask card on Telegram still relays the owner reply', async () => {
     noticesTo({ approval: 'telegram' });
     setSettings({ requests_channel: 'C_REQ' });

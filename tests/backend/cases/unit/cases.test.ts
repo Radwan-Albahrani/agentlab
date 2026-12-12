@@ -17,7 +17,7 @@ import {
 import { afterEach, beforeEach, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { canState, IllegalStateError as Refused } from '@agentlab/platform/utils/machine';
-import { MINUTE_MS, SECOND_MS, stamp } from '@agentlab/platform/utils/time';
+import { MINUTE_MS, epochMs, stamp } from '@agentlab/platform/utils/time';
 import { join } from 'node:path';
 import { useSlack } from '#backend/src/features/channels/index.ts';
 import { routing } from '#backend/src/features/companions/index.ts';
@@ -164,6 +164,7 @@ test('the colleague hears only what the agent sends them, and the owner only wha
     n: 1,
     by: 'colleague',
     place: 'thread',
+    who: 'U_ALEX',
     state: 'ended',
     outcome: 'answered',
     at: 0,
@@ -273,7 +274,7 @@ test("a queued message waits for the turn's one follow-up, and goes in right aft
   expect(sent.at(-1)).toContain('You sent nothing to');
   expect(t.queue).toHaveLength(1);
   expect(t.turn?.by).toBe('owner');
-  await finish(t, 'Still nothing.', 'completed', { requested: stamp(Date.now() + 60 * SECOND_MS) }); // the follow-up's run ended
+  await finish(t, 'Still nothing.', 'completed', { requested: stamp(epochMs(machine.nudgedAt(t)) + 5) }); // the follow-up's run ended
   expect(sent).toHaveLength(n + 2);
   expect(sent.at(-1)).toContain('the staging log is attached now');
   expect(sent.at(-1)).not.toContain('You sent nothing');

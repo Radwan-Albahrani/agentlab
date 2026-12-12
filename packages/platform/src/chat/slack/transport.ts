@@ -13,7 +13,7 @@ import { ownerClient, slackApp } from './link.ts';
 import * as background from '../later.ts';
 import { OUTBOX_FILE_MAX, OUTBOX_FILE_MAX_MB } from '../limits.ts';
 import { pickUser } from '../people.ts';
-import { toSlack, withoutMention } from '../text.ts';
+import { split, toSlack, withoutMention } from '../text.ts';
 import { asRecord as rec, asRecords as arr, asString as str } from '../../utils/json.ts';
 import { say } from '../when.ts';
 import {
@@ -43,6 +43,7 @@ import { MINUTE_MS, SECOND_MS } from '../../utils/time.ts';
 export const IGNORED = ['message_changed', 'message_deleted', 'bot_message', 'channel_join'];
 export const WORDS = [undefined, 'thread_broadcast', 'file_share', 'bot_message', 'tombstone'];
 const VIDEOS = ['.mp4', '.mov', '.webm'];
+const SLACK_PIECE = 10_000; // characters of markdown per message, under what a markdown block takes (about 12000)
 const SHARE_TRIES = 30;
 const SHARE_EVERY = 2_000;
 const FILE_ID = /\bF[A-Z0-9]{8,}\b/;
@@ -575,7 +576,27 @@ export class SlackTransport implements ApiTransport {
     return this.failedWhy;
   }
 
+  // Slack takes about 12000 characters of markdown in one message: a longer text goes as several, in order, the note and
+  // buttons on the last; -> the first one's ts.
   async post(channel: string, thread: string | null, text: string, opts: PostOptions = {}): Promise<string | null> {
+    const parts = opts.md ? split(opts.md, SLACK_PIECE) : [];
+    if (parts.length > 1) {
+      let first: string | null = null;
+      for (const [i, md] of parts.entries()) {
+        const last = i === parts.length - 1;
+        const { note, buttons, ...rest } = opts;
+        const piece: PostOptions = {
+          ...rest,
+          md,
+          ...(last && note ? { note } : {}),
+          ...(last && buttons ? { buttons } : {}),
+        };
+        const ts = await this.post(channel, thread, i === 0 ? text : md, piece);
+        if (!ts) return first;
+        first ??= ts;
+      }
+      return first;
+    }
     const r = await this.send(
       async (blocks, t) =>
         rec(

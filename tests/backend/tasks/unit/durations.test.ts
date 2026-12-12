@@ -56,6 +56,40 @@ test("the working line shows the agent's step only where the owner alone reads i
   expect(line({ channel: 'D9' }, 'colleague')).not.toContain('Reading'); // a colleague's chat
 });
 
+const CASE: Task['case'] = {
+  head: 'own',
+  mode: 'private',
+  copy: { ch: 'D_OWNER', ts: '61.0' },
+  private: { ch: 'D_OWNER', ts: '61.1' },
+};
+
+// A colleague's private case starts its turn in their thread: the agent's words stay out of it, the owner's own
+// private thread of the case has them.
+test("in a private case the step and the latest words show in the owner's thread, never in the colleague's", async () => {
+  const step = { latest: 'Reading the private brief.', seen: '2', step_from: '1' };
+  const colleague = (): Task =>
+    aTask({
+      kind: 'colleague',
+      who: 'U_ALEX',
+      case: CASE,
+      extra: { ...step, channel: 'D_U_ALEX', thread_ts: '60.1' },
+    });
+  const theirs = colleague();
+  expect(tasks.workingLine(theirs, aSnapshot(null), Date.now())).not.toContain('private brief');
+  spyOn(t3, 'snapshot').mockImplementation(snapshot(null));
+  spyOn(t3, 'record').mockResolvedValue({ last_answer: 'Reading the private brief.' } as Awaited<
+    ReturnType<typeof t3.record>
+  >);
+  await tasks.statusReply(theirs, '9.2', 'thread');
+  expect(JSON.stringify(bot.messages.at(-1) ?? {})).not.toContain('private brief');
+  bot.reset();
+  const mine = colleague();
+  if (mine.turn) mine.turn = { ...mine.turn, by: 'owner', place: 'case' };
+  expect(tasks.workingLine(mine, aSnapshot(null), Date.now())).toContain('Reading the private brief.');
+  await tasks.statusReply(mine, '9.3', 'case');
+  expect(JSON.stringify(bot.messages.at(-1) ?? {})).toContain('Reading the private brief.');
+});
+
 test('the status reply says how long the turn has been open', async () => {
   const t = aTask();
   spyOn(t3, 'snapshot').mockImplementation(snapshot(null));

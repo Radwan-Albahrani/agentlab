@@ -18,6 +18,8 @@ import {
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { MESSAGE_MAX } from '@agentlab/platform/chat/text';
+import { longText } from '#tests/backend/support/companion/long-text.ts';
 import { asks } from '#backend/src/features/companions/index.ts';
 import * as drafts from '#backend/src/features/posts/utils/drafts.ts';
 import * as polls from '#backend/src/features/posts/utils/polls.ts';
@@ -38,6 +40,15 @@ function onlyTask(): [string, Task] {
   expect(all).toHaveLength(1);
   return got(all[0], 'task');
 }
+
+test('a message of the longest size the agent can send reaches Telegram whole', async () => {
+  const t = await aTask();
+  const text = longText(MESSAGE_MAX);
+  await agentSends(t, [{ type: 'message', to: 'thread', text }]);
+  const shown = everything(api);
+  expect(shown).toContain('line 0 ');
+  expect(shown).toContain(text.split('\n').at(-1) ?? '?');
+});
 
 interface Button {
   text: string;

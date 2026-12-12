@@ -173,16 +173,38 @@ function send(task: Task, event: TaskEvent): void {
 }
 
 // A new turn: whoever's message (or decision) the agent is now answering, and where it was written.
-export function beginTurn(task: Task, by: TurnBy, at: Place): void {
+export function beginTurn(task: Task, by: TurnBy, at: Place, who = ''): void {
   check(task, by, at);
-  send(task, { type: 'begin', by, place: at, at: Date.now() });
+  send(task, { type: 'begin', by, place: at, at: Date.now(), who });
 }
 
-// The running turn is taken over by a new message (`by`, written at `at`): it is answered there now.
-export function retakeTurn(task: Task, by: TurnBy, at: Place): void {
+// The running turn is taken over by a new message (`by`, written at `at`, by the person `who` unless the owner): it is
+// answered there now.
+export function retakeTurn(task: Task, by: TurnBy, at: Place, who = ''): void {
   check(task, by, at);
-  if (!running(task)) beginTurn(task, by, at);
-  else send(task, { type: 'retake', by, place: at, at: Date.now() });
+  if (!running(task)) beginTurn(task, by, at, who);
+  else send(task, { type: 'retake', by, place: at, at: Date.now(), who });
+}
+
+// The people the running turn's author waits to hear from, as the ledger's `to` values of the agent's messages; null for
+// anyone (no case, an errand, a turn in T3 or the system's).
+export function audience(task: Task): ReadonlySet<string> | null {
+  const c = task.case;
+  if (!c || c.head === 'errand' || inT3(task)) return null;
+  const t = turn(task);
+  if (t.by === 'colleague') return new Set(['colleague']);
+  if (t.by === 'decision') return new Set(['colleague', 'owner']);
+  if (t.by === 'owner') return new Set(place(task) === 'case' ? ['owner'] : ['colleague', 'thread']);
+  return null;
+}
+
+// Who the running turn's follow-up names: the people waiting for an answer.
+export function waitingFor(task: Task, owner: string): string[] {
+  const t = turn(task);
+  const p = party(task);
+  if (t.by === 'decision' && p.kind === 'colleague') return [p.user, owner];
+  if (t.by === 'colleague') return [t.who || (p.kind === 'colleague' ? p.user : owner)];
+  return [owner];
 }
 
 // When the turn's one follow-up for an answer was sent (a stamp), '' before.

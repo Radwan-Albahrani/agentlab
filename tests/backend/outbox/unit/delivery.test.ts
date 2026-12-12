@@ -2,6 +2,8 @@ import { bot, click, fresh, got, ROUTE, slack } from '#tests/backend/support/com
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { MESSAGE_MAX } from '@agentlab/platform/chat/text';
+import { longText } from '#tests/backend/support/companion/long-text.ts';
 import { noConfig } from '@agentlab/platform/companion';
 import { useSlack } from '#backend/src/features/channels/index.ts';
 import { COMP, config } from '#tests/backend/support/companion/env.ts';
@@ -62,6 +64,23 @@ function put(t: Task, ...names: string[]): void {
 function last(t: Task): Item | undefined {
   return ledger.items(t).at(-1);
 }
+
+test('a message of the longest size reaches Slack whole: split across messages, nothing dropped', async () => {
+  const t = taskIn();
+  const text = longText(MESSAGE_MAX);
+  expect(text).toHaveLength(MESSAGE_MAX);
+  await agentSends(t, [{ type: 'message', to: 'thread', text: text + 'X'.repeat(500) }]); // more than the cap is cut
+  expect(last(t)?.text).toBe(text.trimEnd());
+  expect(last(t)?.text).not.toContain('XXXX');
+  const shown = bot.messages.filter((m) => m['channel'] === 'C_TECH').map((m) => JSON.stringify(m));
+  expect(shown.length).toBeGreaterThan(1);
+  const all = shown.join('');
+  const lastLine = text.split('\n').at(-1) ?? '';
+  expect(all).toContain('line 0 ');
+  expect(all).toContain(lastLine.slice(0, 20));
+  expect(all).toContain(lastLine.slice(-10));
+  expect(last(t)?.state).toBe('sent');
+});
 
 test("files go into the task's own thread", async () => {
   const t = taskIn();

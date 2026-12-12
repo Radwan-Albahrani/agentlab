@@ -79,7 +79,7 @@ export async function tick(task: Task): Promise<void> {
   const at = now();
   await syncTitle(task, s);
   await takenToT3(task, s);
-  escalationBegun(task, s);
+  escalationBegun(task, s, at);
   machine.setAsking(task, Boolean(s.requests.length || s.asked.length));
   const newest = s.messages.at(-1);
   if (newest) {
@@ -154,9 +154,12 @@ function awaitingRun(since: string | undefined, s: t3.Snapshot, at: number): boo
   return Boolean(since) && !started && at - epochMs(since) < ESCALATE_GRACE_MS;
 }
 
-// The default model's run began after the hand-over: its own end needs an answer, so the hand-over is spent.
-function escalationBegun(task: Task, s: t3.Snapshot): void {
-  if (task.escalated && s.requested && s.requested > task.escalated) delete task.escalated;
+// The default model's run began after the hand-over, or never did within the grace: its own end needs an answer like any
+// turn's, so the hand-over is spent.
+function escalationBegun(task: Task, s: t3.Snapshot, at: number): void {
+  if (!task.escalated) return;
+  const begun = Boolean(s.requested && s.requested > task.escalated);
+  if (begun || at - epochMs(task.escalated) >= ESCALATE_GRACE_MS) delete task.escalated;
 }
 
 // Post the agent's new questions with numbered options.

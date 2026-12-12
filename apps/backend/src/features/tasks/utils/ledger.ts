@@ -153,10 +153,19 @@ function sinceMessage(task: Task): Item[] {
 
 const HANDED: ReadonlySet<ItemKind> = new Set(['message', 'edit', 'approval', 'credential', 'poll_change', 'review']);
 
-// Did the agent hand something over (a message, a file, a poll, an edit, an approval)? A refused item went nowhere, so it
-// does not count.
-export function handedOver(task: Task): boolean {
-  return sinceMessage(task).some((i) => HANDED.has(i.kind) && i.state !== 'refused');
+const OF_THE_CASE: ReadonlySet<string> = new Set(['owner', 'colleague', 'thread']); // the audiences a case's turn can wait on
+
+// Did the agent hand something over (a message, a file, a poll, an edit, an approval)? A refused item went nowhere, and
+// a side answer is the companion's, so neither counts. `audience`: whose answer the turn's author waits for; a message
+// to the owner or the colleague that is not theirs does not answer it (null: any).
+export function handedOver(task: Task, audience: ReadonlySet<string> | null = null): boolean {
+  return sinceMessage(task).some(
+    (i) =>
+      HANDED.has(i.kind) &&
+      i.state !== 'refused' &&
+      !i.side &&
+      (i.kind !== 'message' || !audience || !OF_THE_CASE.has(i.to ?? '') || audience.has(i.to ?? '')),
+  );
 }
 
 // The agent's no_action since then (it has nothing to do or to say): its record, else undefined.

@@ -123,6 +123,24 @@ export async function reply(
   });
 }
 
+// A turn ended after its follow-up with nothing sent to anyone: where only the owner reads (their DM, a case's private
+// thread) one code-written line says so, never the agent's words; nowhere else.
+export async function silentNote(task: Task): Promise<void> {
+  const md = ':speech_balloon: Finished without a reply. Open the chat in T3 to see why.';
+  if (machine.finalGoesTo(task) === 'case') await cases.note(task, md);
+  else if (readByOwnerAlone(task)) await chat.post(task.channel, task.thread_ts, 'Finished without a reply', { md });
+}
+
+// The turn ended on a question box answered by a plain message: its question goes to the chat with its numbered options
+// (the agent's deliberate question tool, not its last words), unless it was posted when it was asked.
+export async function askBox(task: Task, boxes: Json[], foot: string): Promise<void> {
+  if (ledger.turnItems(task).some((i) => i.kind === 'final' && i.question)) return;
+  const questions = boxes.flatMap((b) => (Array.isArray(b['questions']) ? (b['questions'] as Json[]) : []));
+  const [body, opts] = questionText({ questions });
+  task.options = opts;
+  await reply(task, body, [howToAnswer(task, opts), foot].filter(Boolean).join(' · '), 'asked you');
+}
+
 const HERE: ReadonlySet<string> = new Set(['thread', 'owner', 'colleague', 'requester']);
 
 // The turn ended after the agent handed something over: the thinking line closes (pointing down at what came to the
@@ -142,7 +160,8 @@ export async function closeAnswered(task: Task): Promise<void> {
     spot,
     `${config.NAME}: ${firstSentence(task.title || 'your task', 80)} · answered`,
   );
-  if (last.text) await postByRule(task, last.text);
+  const toThread = here.findLast((i) => i.to === 'thread'); // only what came to this thread is offered on, never a private word
+  if (toThread?.text) await postByRule(task, toThread.text);
 }
 
 // A guest mention's conversation moves to a new thread in the asker's private chat with the bot: the message opens it,

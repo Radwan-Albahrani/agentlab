@@ -34,7 +34,7 @@ What it does:
   where it talks to you alone (what it sends you, cards, questions, warnings) and where you steer it. The agent talks
   to the two of you on purpose: each hears only the messages it chooses to send them. Nothing the agent writes at the
   end of a turn is posted anywhere; a turn that sent nobody anything is asked once whether it meant to answer, then
-  closes silently. Your own messages in 🔒 (or in the T3 chat directly) are private;
+  closes silently; where only you read (your DM, 🔒) the closing line says "Finished without a reply". Your own messages in 🔒 (or in the T3 chat directly) are private;
   theirs wait while you talk to it. Something you write in the copy is moved to 🔒 and taken as written there.
   What you write in their thread is public and answered there. Everything waiting on you (approvals, posts, replies,
   logins) has its own card, and a card that is no longer waiting decides nothing. The hub's Cases tab shows each case

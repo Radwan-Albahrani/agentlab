@@ -102,10 +102,15 @@ export function task(t: TaskPrompt): string {
       ' language people are using, with no headings or report layout unless asked. Never narrate what you sent' +
       ' (receipts, "I sent X the file").';
   }
+  const asking = !t.guest
+    ? '"to": "thread"'
+    : t.direct
+      ? `"to": "${who}"`
+      : `"to": "${who}", or "to": "owner" when only ${t.owner} can answer`;
   p +=
-    '\n\nWhen you need an answer, ask it in plain text in your reply and end the turn. Never use a question box' +
-    ` (ask_user_question, AskUserQuestion or a similar tool): ${chat.appName(t.conversation)} can't answer it, so` +
-    ' the chat would stall.';
+    `\n\nWhen you need an answer, send the question through the outbox (${asking}) and end the turn: the answer comes as` +
+    ' your next message. Do not use a question box (ask_user_question, AskUserQuestion or a similar tool): a chat' +
+    ` in ${chat.appName(t.conversation)} can only answer it by a typed reply.`;
   if (t.autoSettle) {
     p +=
       '\n\nAt the end of every turn, settle this T3 chat: call t3_thread_organize with action "settle" and no' +

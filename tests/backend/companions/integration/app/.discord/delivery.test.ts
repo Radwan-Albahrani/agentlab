@@ -21,6 +21,8 @@ import {
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { MESSAGE_MAX } from '@agentlab/platform/chat/text';
+import { longText } from '#tests/backend/support/companion/long-text.ts';
 import { asks } from '#backend/src/features/companions/index.ts';
 import * as drafts from '#backend/src/features/posts/utils/drafts.ts';
 import * as polls from '#backend/src/features/posts/utils/polls.ts';
@@ -51,6 +53,15 @@ async function aTask(): Promise<Task> {
   api.calls.length = 0;
   return t;
 }
+
+test('a message of the longest size the agent can send reaches Discord whole, in as many messages as it takes', async () => {
+  const task = await aTask();
+  const text = longText(MESSAGE_MAX);
+  await agentSends(task, [{ type: 'message', to: 'thread', text }]);
+  const shown = everything();
+  expect(shown).toContain('line 0 ');
+  expect(shown).toContain(text.split('\n').at(-1) ?? '?');
+});
 
 async function sendItem(task: Task, item: Json): Promise<void> {
   await agentSends(task, [{ type: 'message', ...item }]);

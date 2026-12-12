@@ -36,6 +36,7 @@ export const Turn = z.strictObject({
   outcome: z.union([z.enum(OUTCOMES), z.literal('')]).optional(),
   at: z.number().optional(), // epoch ms
   since: z.number().optional(), // epoch ms of the latest message that took the running turn over (a "btw"), when later than `at`
+  who: z.string().optional(), // the person whose message the turn answers, when it is not the owner
   nudged: z.string().optional(), // a stamp: when the turn got its one follow-up for an answer
   ended: z.number().optional(), // epoch ms
 });

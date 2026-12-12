@@ -161,9 +161,9 @@ async function afterSend(task: Task, d: SendData): Promise<void> {
   const stamped = stamp();
   machine.setAsking(task, false); // this message answers any question it asked
   if (machine.running(task)) {
-    machine.retakeTurn(task, turnBy, turnPlace);
+    machine.retakeTurn(task, turnBy, turnPlace, d.other ? d.by : '');
   } else {
-    machine.beginTurn(task, turnBy, turnPlace);
+    machine.beginTurn(task, turnBy, turnPlace, d.other ? d.by : '');
     Object.assign(task, { burst_start: stamped, step_from: stamped, line: null, ended: '' });
   }
   Object.assign(task, {

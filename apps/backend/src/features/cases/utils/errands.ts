@@ -144,7 +144,7 @@ export async function track(
     source_thread: p.thread_ts || (p.im ? null : p.ts),
   });
   machine.openCase(task, 'errand', { ch: dm, ts: head }); // the errand's thread is the owner's: no copy
-  machine.beginTurn(task, 'colleague', 'thread');
+  machine.beginTurn(task, 'colleague', 'thread', p.user);
   cases.heard(task, p.user, p.texts.join('\n'), p.files, { first: true });
   log.info('errand started for', p.user, tid);
   COMP.event('started', title, { task: key(dm, head), detail: `errand for ${chat.name(p.user)}` });
