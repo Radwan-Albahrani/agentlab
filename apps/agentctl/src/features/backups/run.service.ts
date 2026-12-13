@@ -18,6 +18,8 @@ import { BackupsSetsService, type BackupsSets } from './sets.service.ts';
 import {
   AGENT_QUEUE_DIR,
   day,
+  lostText,
+  type Lost,
   newestTooBig,
   PRIVATE_FOLDERS,
   root,
@@ -83,12 +85,12 @@ export class BackupsRunService extends Context.Service<BackupsRunService, Backup
           mkdirSync(dest, { recursive: true, mode: 0o700 });
         });
         let copied = 0;
-        const failed: string[] = [];
+        const failed: Lost[] = [];
         for (const [name, base, sub] of databaseSources(cfg)) {
           for (const rel of yield* copy.databases(base, sub)) {
             const error = yield* failure(copy.copyDb(base, join(sub, rel), join(dest, name, rel)));
             if (error === undefined) copied++;
-            else failed.push(`${name}/${rel}: ${error}`);
+            else failed.push({ name: `${name}/${rel}`, why: error });
           }
         }
         let snapshots = 0;
@@ -120,7 +122,7 @@ export class BackupsRunService extends Context.Service<BackupsRunService, Backup
             Effect.catchCause((cause) => Effect.succeed(errorText(Cause.squash(cause)))),
           );
           if (outcome === 'taken') snapshots++;
-          else if (outcome !== 'skipped') failed.push(`queues/${name}: ${outcome}`);
+          else if (outcome !== 'skipped') failed.push({ name: `queues/${name}`, why: outcome });
         }
         yield* Effect.sync(() => {
           copyFileSync(configPath, `${dest}/cluster.toml`);
@@ -148,7 +150,7 @@ export class BackupsRunService extends Context.Service<BackupsRunService, Backup
         );
         const tooBig = newestTooBig(capped);
         if (tooBig) yield* util.warn(tooBig);
-        if (failed.length) return yield* new Failed(`some databases could not be backed up:\n  ${failed.join('\n  ')}`);
+        if (failed.length) return yield* new Failed(lostText(failed, copied + snapshots + failed.length));
         return { date, databases: copied, queues: snapshots, pruned: [...pruned, ...capped.gone.map(([d]) => d)] };
       });
 

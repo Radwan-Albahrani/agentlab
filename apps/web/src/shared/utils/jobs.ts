@@ -1,6 +1,6 @@
 import type { HubJob } from '@agentlab/core/hub-system';
 import type { JobAction, JobView } from '@agentlab/core/jobs';
-import { ago, capitalize, clock, plural, timeOfDay } from './format';
+import { ago, capitalize, clock, plural, reasonLine, timeOfDay } from './format';
 import { HOUR_MS } from './time-units';
 
 /** A time to come (ms): the clock within the next 20 hours, else with its weekday. */
@@ -54,8 +54,6 @@ export const ACTION_LOOK: Record<JobAction, { label: string; icon: string }> = {
   dismiss: { label: 'Dismiss', icon: 'trash' },
 };
 
-const firstLine = (s: string) => (s.split('\n')[0] ?? '').trim();
-
 /** Where the job is and why, in a line: "Waiting for the usage limit · until 2:30 PM". Times in ms. */
 /** The state in a word or two, for the job sheet's State value: "Failed", "Retrying"; stateWords says the rest. */
 export function stateLabel(j: JobView): string {
@@ -89,11 +87,11 @@ export function stateWords(j: JobView, now = Date.now()): string {
       if (j.why) return `Waiting for ${j.why}${j.nextTryAt ? ` · until ${at(j.nextTryAt)}` : ''}`;
       return 'Set to start later';
     case 'retrying':
-      return `Try ${j.attempt + 1} of ${j.attempts}${j.nextTryAt ? ` at ${at(j.nextTryAt)}` : ''}${j.failedReason ? ` · last: ${firstLine(j.failedReason)}` : ''}`;
+      return `Try ${j.attempt + 1} of ${j.attempts}${j.nextTryAt ? ` at ${at(j.nextTryAt)}` : ''}${j.failedReason ? ` · last: ${reasonLine(j.failedReason)}` : ''}`;
     case 'failed':
-      return firstLine(j.failedReason ?? '') || `Failed after ${plural(j.attempt, 'try', 'tries')}`;
+      return reasonLine(j.failedReason ?? '') || `Failed after ${plural(j.attempt, 'try', 'tries')}`;
     case 'cancelled':
-      return firstLine(j.failedReason ?? '') || 'Cancelled';
+      return reasonLine(j.failedReason ?? '') || 'Cancelled';
     case 'completed':
       return 'Done';
   }
@@ -137,7 +135,7 @@ export function timeline(j: JobView, now = Date.now()): string {
 export function lastRun(last: { at: number; ok: boolean; reason: string | null } | null | undefined, now = Date.now()) {
   if (!last) return 'not run yet';
   const when = ago(last.at, now);
-  return last.ok ? `last ran ${when}` : `last run failed ${when}${last.reason ? `: ${firstLine(last.reason)}` : ''}`;
+  return last.ok ? `last ran ${when}` : `last run failed ${when}${last.reason ? `: ${reasonLine(last.reason)}` : ''}`;
 }
 
 /** When the row's time is: finished, else started, else made (ms). */

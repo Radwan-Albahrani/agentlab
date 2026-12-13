@@ -10,6 +10,7 @@ import {
   gb,
   gbFromMB,
   named,
+  reasonLine,
   span,
   thousands,
   timeOfDay,
@@ -124,5 +125,16 @@ describe('a time ahead', () => {
     expect(named(['Fix login'])).toBe('Fix login');
     expect(named(['Fix login', 'b', 'c'])).toBe('Fix login +2');
     expect(named(['Migrate billing to the new API', 'b'])).toBe('Migrate billing to the ne… +1');
+  });
+
+  it('shows a failure’s first line, a trailing colon joined to the next line', () => {
+    expect(reasonLine('')).toBe('');
+    expect(reasonLine('GitHub said no\nstack')).toBe('GitHub said no');
+    expect(reasonLine('\n  \n  spaced out  \nmore')).toBe('spaced out');
+    expect(reasonLine('some databases could not be backed up:\n  a\n  b')).toBe(
+      'some databases could not be backed up: a',
+    );
+    expect(reasonLine('it failed:')).toBe('it failed:');
+    expect(reasonLine('it failed:\n\n  ')).toBe('it failed:');
   });
 });
