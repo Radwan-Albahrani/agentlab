@@ -1,6 +1,5 @@
 // Where the host's files are and how often it looks; the cluster's data folder decides most of it.
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { WARN_AT } from '@agentlab/core/storage';
 import { HOUR_MS, MINUTE_MS } from '@agentlab/platform/utils/time';
 
@@ -14,9 +13,9 @@ export const CURRENT_RELEASE = process.env['AGENTLAB_RELEASE'] ?? '/opt/agentlab
 // the host's own Valkey (host/install/15-valkey.sh): the dependency job's queue tests each start one of their own
 export const HOST_VALKEY = process.env['AGENTLAB_VALKEY'] ?? '/opt/agentlab/valkey/valkey-server';
 // the registry of secret files and what to do when one changes (agentctl's, in @agentlab/platform/cluster)
+// a path, never a module lookup: a service imports this file at start, and a missing map only fails the secrets check
 export const SECRETS_MAP =
-  process.env['AGENTLAB_SECRETS_MAP'] ??
-  fileURLToPath(import.meta.resolve('@agentlab/platform/cluster/secrets-map.json'));
+  process.env['AGENTLAB_SECRETS_MAP'] ?? join(RELEASE, 'packages', 'platform', 'src', 'cluster', 'secrets-map.json');
 
 export const ALERT_LEVELS = [80, 90, 95] as const; // % full
 export const REARM_BELOW = 5; // points below a level before it alerts again

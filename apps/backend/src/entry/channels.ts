@@ -111,10 +111,12 @@ const program = Effect.gen(function* channelsProgram() {
   return yield* Effect.never;
 });
 
-runMain(
-  Effect.scoped(program).pipe(
-    Effect.provide(
-      Layer.mergeAll(Log.layer('channels'), Http.layer, ChannelsDatabaseService.layer, ChannelsKeysService.layer),
+if (import.meta.main) {
+  runMain(
+    Effect.scoped(program).pipe(
+      Effect.provide(
+        Layer.mergeAll(Log.layer('channels'), Http.layer, ChannelsDatabaseService.layer, ChannelsKeysService.layer),
+      ),
     ),
-  ),
-);
+  );
+}
