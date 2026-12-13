@@ -16,6 +16,7 @@ const Id = z.object({ watchId: z.string().min(1) });
 const Step = Id.extend({
   sent: z.boolean().default(false),
   reminded: z.boolean().default(false),
+  retried: z.boolean().default(false), // a turn a provider error cut was tried again once
   sinceMs: z.number().optional(), // a job queued before ms (`since`, seconds) starts its chat's clock again
 });
 const HitStep = Step.extend({ hitId: z.string().min(1) });

@@ -9,7 +9,7 @@
 // connector tool is declined and the turn goes on without it, any other request (a shell command, a file write) is
 // declined and the turn stopped. Triage, the looks into
 // claims and the fix run in the watch's own chat on the standard tier's model, set on each of those turns.
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { DAY_MS, HOUR_MS, MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { getDomain } from 'tldts';
 import type { ActInput, Called, Evidence, NoticeButton } from '@agentlab/core/watch';
@@ -272,20 +272,101 @@ async function projectOf(d: WatchDeps, repo: string): Promise<string> {
 
 const STOPPED = Symbol('the owner stopped the watch');
 
-// Waits for the chat to end and hands back its file: after one reminder when it is missing, undefined when still not
-// there; 'late' when the chat ran past its cap (it is stopped); STOPPED once the owner stopped the watch (a look into
-// a claim runs after the window ends, so only a Stop ends a step).
+// A chat's file that never came: why, for the failure's detail.
+class Missing {
+  readonly why: string;
+  constructor(why: string) {
+    this.why = why;
+  }
+}
+const whyOf = (got: unknown, otherwise: string): string => (got instanceof Missing ? got.why : otherwise);
+
+export const REMIND_START_MS = 2 * MINUTE_MS; // a reminder's turn has this long to start before it counts as unanswered
+export const RETRY_AFTER_MS = 2 * MINUTE_MS; // a turn a provider error or an interruption cut is tried again after this
+export const LIMIT_AFTER_MS = 2 * MINUTE_MS; // a usage limit's wait ends this long after the reset: the waits feature's "continue" is in by then
+const LIMIT_UNKNOWN_MS = HOUR_MS; // a limit that says nothing of its reset is taken to reset this long after the stop (as the waits do)
+const LIMIT_GIVE_UP_MS = 30 * MINUTE_MS; // a chat still stopped this long after its reset is not coming back: the step treats it as ended
+
+// The data every chat step carries between its tries.
+interface StepData {
+  sent?: boolean;
+  reminded?: boolean;
+  retried?: boolean;
+  sinceMs?: number | undefined;
+}
+
+// How the chat's newest turn ended, when it ended after `since`: undefined while none did. retry: a provider error or
+// an interruption (not the agent's own choice), which a second try may get past. limit: a usage limit stopped it, and
+// when it resets (epoch ms), whenever it stopped: the chat is continued after the reset, so the step waits, unless the
+// reset was long ago and nothing continued it.
+async function endOf(
+  d: WatchDeps,
+  thread: string,
+  path: string,
+  since: number,
+): Promise<{ why: string; retry: boolean; limit?: number } | undefined> {
+  const runs = await d.chats.runs(thread).catch(() => undefined);
+  if (runs?.limit !== undefined) {
+    const resetsAt = runs.limit ?? runs.ended + LIMIT_UNKNOWN_MS;
+    if (d.ctx.now() < resetsAt + LIMIT_GIVE_UP_MS)
+      return { why: 'a usage limit stopped the chat', retry: false, limit: resetsAt };
+  }
+  if (!runs?.last || runs.ended < since) return undefined;
+  if (runs.last === 'failed') {
+    return {
+      why: `the chat's turn failed${runs.error ? `: ${runs.error}` : ' (a provider error)'}`,
+      retry: true,
+    };
+  }
+  if (runs.last === 'interrupted' || runs.last === 'cancelled') {
+    return { why: 'the chat’s turn was interrupted before it wrote the file', retry: true };
+  }
+  return { why: `the turn ended without writing ${basename(path)}`, retry: false };
+}
+
+// Waits for the chat to end and hands back its file. When it is missing after the turn: one reminder, whose turn has
+// REMIND_START_MS to start and then the cap to finish; a Missing (with why) when still not there. A turn a provider
+// error or an interruption cut is tried again once, from the top of its step, after RETRY_AFTER_MS (Later). 'late'
+// when the chat ran past its cap (it is stopped); STOPPED once the owner stopped the watch (a look into a claim runs
+// after the window ends, so only a Stop ends a step).
 async function awaitFile(
   d: WatchDeps,
   thread: string,
   path: string,
-  o: { watchId: string; sinceMs: number; capMs: number; reminded: boolean; checkpoint: Checkpoint; what: string },
+  o: {
+    watchId: string;
+    sinceMs: number;
+    capMs: number;
+    reminded: boolean;
+    retried: boolean;
+    checkpoint: Checkpoint;
+    what: string;
+  },
 ): Promise<unknown> {
-  let reminded = o.reminded;
+  let remindedAt: number | undefined = o.reminded ? d.ctx.now() : undefined;
+  let after = o.reminded ? o.sinceMs : 0; // a turn ended after this is the reminder's (a reminder from before a crash: its start is unknown)
+  let answered = false; // the reminder's turn was seen running, or ended after it was sent
+  const missing = async (why: string, retry: boolean): Promise<Missing> => {
+    if (retry && !o.retried) {
+      await o.checkpoint({ sent: false, reminded: false, retried: true });
+      throw new Later(d.ctx.now() + RETRY_AFTER_MS);
+    }
+    return new Missing(why);
+  };
+  // A usage limit is no failure: the step goes back to the queue until the reset and looks again, its cap's clock
+  // starting then, the watch saying when.
+  const waitOutLimit = async (resetsAt: number): Promise<never> => {
+    const at = Math.max(resetsAt + LIMIT_AFTER_MS, d.ctx.now() + MINUTE_MS);
+    const said = `waiting for the usage limit to reset at ${prompts.clock(at)}`;
+    if (store.watchRow(d, o.watchId)?.log.at(-1)?.what !== said) store.log(d, o.watchId, 'the agent', said);
+    await o.checkpoint({ sinceMs: at });
+    throw new Later(at);
+  };
   for (;;) {
     going(d.stopped);
     if ((store.watchRow(d, o.watchId)?.state ?? 'stopped') === 'stopped') return STOPPED;
     if (await d.chats.running(thread)) {
+      answered ||= remindedAt !== undefined;
       if (d.ctx.now() - o.sinceMs > o.capMs) {
         await d.chats.stop(thread).catch(() => undefined);
         return 'late';
@@ -294,10 +375,27 @@ async function awaitFile(
       continue;
     }
     if (d.files.exists(path)) return readJsonLoose(path) ?? { unreadable: true };
-    if (reminded) return undefined;
-    await d.chats.send(thread, `The watch is waiting for ${path} (${o.what}). Write it now, then end your turn.`);
-    reminded = true;
-    await o.checkpoint({ reminded: true });
+    if (remindedAt === undefined) {
+      const ended = await endOf(d, thread, path, o.sinceMs);
+      if (ended?.limit !== undefined) return waitOutLimit(ended.limit);
+      if (ended?.retry) return missing(ended.why, true);
+      await d.chats.send(thread, `The watch is waiting for ${path} (${o.what}). Write it now, then end your turn.`);
+      remindedAt = d.ctx.now();
+      after = remindedAt;
+      await o.checkpoint({ reminded: true });
+      await pause(d.stopped, d.pollMs);
+      continue;
+    }
+    // the reminder is in: its turn may not have started yet (queued, or the chat server slow)
+    const ended = await endOf(d, thread, path, after);
+    if (ended?.limit !== undefined) return waitOutLimit(ended.limit);
+    answered ||= ended !== undefined;
+    if (answered)
+      return missing(ended?.why ?? `the turn ended without writing ${basename(path)}`, ended?.retry ?? false);
+    if (d.ctx.now() - o.sinceMs > o.capMs) return 'late';
+    if (d.ctx.now() - remindedAt >= REMIND_START_MS) {
+      return missing(`the reminder to write ${basename(path)} was never answered: its turn did not start`, false);
+    }
     await pause(d.stopped, d.pollMs);
   }
 }
@@ -351,7 +449,7 @@ async function tellStandard(
 
 export async function explore(
   d: WatchDeps,
-  data: { watchId: string; sent?: boolean; reminded?: boolean; sinceMs?: number | undefined },
+  data: { watchId: string } & StepData,
   checkpoint: Checkpoint,
 ): Promise<void> {
   const w = must(d, data.watchId);
@@ -375,7 +473,10 @@ export async function explore(
     });
     const told = await tell(d, w, prompt);
     if ('error' in told) {
-      store.move(d, w.id, { type: 'failed', detail: `Could not start the exploration chat: ${told.error}` });
+      store.move(d, w.id, {
+        type: 'failed',
+        detail: `Could not start the exploration chat: ${told.error}`,
+      });
       store.notify(d, w.id, 'needs', prompts.say.error(must(d, w.id), hubOf(d.ctx)));
       askBatch(d, must(d, w.id));
       return;
@@ -385,7 +486,12 @@ export async function explore(
     store.patchWatch(d, w.id, { models: { ...w.models, explore: await d.t3.model(thread) } });
     await checkpoint({ sent: true, sinceMs });
   }
-  await handOver(d, w.id, thread, file, { sinceMs, reminded: Boolean(data.reminded), checkpoint });
+  await handOver(d, w.id, thread, file, {
+    sinceMs,
+    reminded: Boolean(data.reminded),
+    retried: Boolean(data.retried),
+    checkpoint,
+  });
   askBatch(d, must(d, w.id)); // a PR that couldn't be read no longer holds the others' sheet
 }
 
@@ -443,7 +549,7 @@ async function handOver(
   id: string,
   thread: string,
   file: string,
-  o: { sinceMs: number; reminded: boolean; checkpoint: Checkpoint },
+  o: { sinceMs: number; reminded: boolean; retried: boolean; checkpoint: Checkpoint },
 ): Promise<void> {
   const got = await awaitFile(d, thread, file, {
     ...o,
@@ -452,11 +558,11 @@ async function handOver(
     what: 'the claims and what to check',
   });
   if (got === STOPPED || must(d, id).state !== 'mapping') return; // stopped meanwhile
-  if (got === 'late' || got === undefined) {
+  if (got === 'late' || got instanceof Missing) {
     const detail =
       got === 'late'
         ? 'the exploration ran past 15 minutes and was stopped'
-        : 'the exploration ended without handing over its claims';
+        : `the exploration ended without handing over its claims: ${got.why}`;
     store.move(d, id, { type: 'failed', detail });
     store.notify(d, id, 'needs', prompts.say.error(must(d, id), hubOf(d.ctx)));
     return;
@@ -472,7 +578,10 @@ async function handOver(
       await o.checkpoint({ reminded: true });
       return handOver(d, id, thread, file, { ...o, reminded: true });
     }
-    store.move(d, id, { type: 'failed', detail: 'the exploration handed over claims that do not parse' });
+    store.move(d, id, {
+      type: 'failed',
+      detail: 'the exploration handed over claims that do not parse',
+    });
     return;
   }
   const h = parsed.data;
@@ -496,7 +605,13 @@ async function handOver(
   d.repo.dropClaims(id);
   const claim = freshClaim();
   for (const c of h.claims) {
-    d.repo.addClaim({ id: `${id}/${c.id}`, watchId: id, spec: c, state: 'proposed', context: claim.context });
+    d.repo.addClaim({
+      id: `${id}/${c.id}`,
+      watchId: id,
+      spec: c,
+      state: 'proposed',
+      context: claim.context,
+    });
   }
   for (const row of store.claimsOf(d, id)) {
     if (row.spec.cannot_observe) store.moveClaimRow(d, row, { type: 'unobservable', why: row.spec.cannot_observe });
@@ -620,7 +735,11 @@ export async function validate(d: WatchDeps, data: { watchId: string }): Promise
   // a connector that isn't signed in holds it on the owner before anything runs
   const signedOut = reads.find((r) => specOf(d.ctx, r) === 'not_signed_in');
   if (signedOut) {
-    store.move(d, w.id, { type: 'signin_lost', server: signedOut, detail: `${signedOut} isn’t signed in` });
+    store.move(d, w.id, {
+      type: 'signin_lost',
+      server: signedOut,
+      detail: `${signedOut} isn’t signed in`,
+    });
     store.notify(d, w.id, 'needs', prompts.say.signin(must(d, w.id), signedOut));
     await schedule(d, w.id);
     return;
@@ -628,7 +747,9 @@ export async function validate(d: WatchDeps, data: { watchId: string }): Promise
   if (!w.config) {
     const release = { kind: 'github-deployment' as const, environment: 'production' };
     const production = w.plan.production ?? [];
-    store.patchWatch(d, w.id, { config: { release, hours: w.context.hours, learned: '', production } });
+    store.patchWatch(d, w.id, {
+      config: { release, hours: w.context.hours, learned: '', production },
+    });
   }
   const s = w.config?.release;
   const asks: Ask[] = signal === 'asks' && s?.kind === 'mcp' ? [{ server: s.server, tool: s.tool, args: s.args }] : [];
@@ -657,7 +778,12 @@ function askConfirmOf(d: store.Store, w: store.WatchRow): void {
 // an Allow whose value carries their hash, so it approves only those.
 function askConfirm(d: store.Store, w: store.WatchRow): void {
   store.notify(d, w.id, 'needs', prompts.say.confirm(w, hubOf(d.ctx)), [
-    { action: 'confirm', label: 'Allow', hit: '', seen: planSeen(w.repo, w.plan.reads, w.asks, w.plan.tools) },
+    {
+      action: 'confirm',
+      label: 'Allow',
+      hit: '',
+      seen: planSeen(w.repo, w.plan.reads, w.asks, w.plan.tools),
+    },
     { action: 'stop', label: 'Stop watching', hit: '', seen: '' },
   ]);
 }
@@ -671,7 +797,10 @@ export async function release(d: WatchDeps, data: { watchId: string }): Promise<
     return;
   }
   const pr = await prInfo(d.gh, w.repo, w.number);
-  store.patchWatch(d, w.id, { pr: stagesOf(pr), ...(pr.title && pr.title !== w.title ? { title: pr.title } : {}) });
+  store.patchWatch(d, w.id, {
+    pr: stagesOf(pr),
+    ...(pr.title && pr.title !== w.title ? { title: pr.title } : {}),
+  });
   if (pr.state === 'CLOSED' && store.moveIf(d, w.id, { type: 'closed' })) {
     store.notify(d, w.id, 'summary', prompts.say.expired(must(d, w.id), 'it was closed without merging'));
     await schedule(d, w.id);
@@ -822,7 +951,9 @@ export async function schedule(d: WatchDeps, id: string): Promise<void> {
   const releaseEvery = late ? 10 : w.context.merged ? (w.context.releasedAt ? 5 : 2) : 10;
   await d.jobs.every(releaseKey, releaseEvery * MINUTE_MS, 'watch-release', { watchId: id });
   if (checking(w))
-    await d.jobs.every(checkKey, checkEveryMs(w.context.releasedAt, d.ctx.now()), 'watch-check', { watchId: id });
+    await d.jobs.every(checkKey, checkEveryMs(w.context.releasedAt, d.ctx.now()), 'watch-check', {
+      watchId: id,
+    });
   else await d.jobs.unschedule(checkKey);
   await scheduleSignins(d);
 }
@@ -995,7 +1126,9 @@ async function awaitCheck(d: WatchDeps, rows: store.CheckRow[]): Promise<Came> {
     if (ENDED.has(status)) return { missed: `its turn ended ${status}` };
     if (d.ctx.now() - first.at > turnCapMs(rows.length)) {
       await d.chats.stop(first.thread).catch(() => undefined);
-      return { missed: `it ran past ${turnCapMs(rows.length) / MINUTE_MS} minutes and was stopped` };
+      return {
+        missed: `it ran past ${turnCapMs(rows.length) / MINUTE_MS} minutes and was stopped`,
+      };
     }
     await pause(d.stopped, d.pollMs);
   }
@@ -1007,7 +1140,12 @@ async function awaitCheck(d: WatchDeps, rows: store.CheckRow[]): Promise<Came> {
 // had a chat of its own: its claims move, what broke is added, a connector it couldn't reach holds it.
 export async function check(
   d: WatchDeps,
-  data: { watchId: string; checkId?: string | undefined; t3Down?: number | undefined; now?: boolean | undefined },
+  data: {
+    watchId: string;
+    checkId?: string | undefined;
+    t3Down?: number | undefined;
+    now?: boolean | undefined;
+  },
   checkpoint: Checkpoint,
 ): Promise<void> {
   let rows: store.CheckRow[];
@@ -1236,7 +1374,13 @@ async function judged(
     const c = store.claimsOf(d, id).find((x) => x.spec.id === v.id);
     if (!c || !claimChecked(c.state)) continue;
     const evidence = links(d, w, v.evidence);
-    const state = store.moveClaimRow(d, c, { type: 'checked', verdict: v.verdict, why: v.why, evidence, at: now });
+    const state = store.moveClaimRow(d, c, {
+      type: 'checked',
+      verdict: v.verdict,
+      why: v.why,
+      evidence,
+      at: now,
+    });
     if (state === 'confirmed' && c.state !== 'confirmed')
       store.notify(d, id, 'claim', prompts.say.confirmed(must(d, id), c.spec.text));
     if (state !== 'failing' || c.state === 'failing') continue;
@@ -1410,19 +1554,11 @@ const wakeJob = (w: store.WatchRow) => ({ id: `wake-${w.id}-${w.context.wakes}` 
 // --- a wake: triage, then the fix ------------------------------------------------------------------------------------
 
 // A wake looks at every issue the watch took for it at once: one turn in the watch's chat, one verdict for each.
-export function wake(
-  d: WatchDeps,
-  data: { watchId: string; sent?: boolean; reminded?: boolean; sinceMs?: number | undefined },
-  checkpoint: Checkpoint,
-): Promise<void> {
+export function wake(d: WatchDeps, data: { watchId: string } & StepData, checkpoint: Checkpoint): Promise<void> {
   return aloneInChat(d, data.watchId, () => triageIssues(d, data, checkpoint));
 }
 
-async function triageIssues(
-  d: WatchDeps,
-  data: { watchId: string; sent?: boolean; reminded?: boolean; sinceMs?: number | undefined },
-  checkpoint: Checkpoint,
-): Promise<void> {
+async function triageIssues(d: WatchDeps, data: { watchId: string } & StepData, checkpoint: Checkpoint): Promise<void> {
   const w = must(d, data.watchId);
   const hits = store.triageHits(d, w.id);
   if (w.state !== 'hit' || !hits.length) return;
@@ -1435,7 +1571,10 @@ async function triageIssues(
     d.files.make(folder(d, w.id), 0o700);
     d.files.remove(file);
     const claims = store.claimsOf(d, w.id);
-    const issues = hits.map((hit) => ({ hit, claim: claims.find((c) => c.spec.id === hit.claim)?.spec ?? null }));
+    const issues = hits.map((hit) => ({
+      hit,
+      claim: claims.find((c) => c.spec.id === hit.claim)?.spec ?? null,
+    }));
     const sent = await tellStandard(d, w, prompts.wakePrompt({ watch: w, issues, handover: file }));
     if ('error' in sent) throw new Error(`Could not wake the watch's chat: ${sent.error}`);
     thread = sent.thread;
@@ -1448,6 +1587,7 @@ async function triageIssues(
     sinceMs,
     capMs: CAPS.wakeMs,
     reminded: Boolean(data.reminded),
+    retried: Boolean(data.retried),
     checkpoint,
     what: 'your triage',
   });
@@ -1464,9 +1604,9 @@ async function triageIssues(
       w.id,
       got === 'late'
         ? 'triage ran past 10 minutes'
-        : got
-          ? 'the triage did not match the issues'
-          : 'no triage handed over',
+        : got instanceof Missing
+          ? `no triage handed over: ${got.why}`
+          : 'the triage did not match the issues',
     );
     await schedule(d, w.id);
     return;
@@ -1480,7 +1620,10 @@ async function triageIssues(
     store.notify(d, w.id, 'hit', prompts.say.reported(w, chatHit(d, hit)));
   }
   const lead = verdicts.find((v) => v.t.verdict === 'ours')?.hit; // the most severe: its fix PR covers the other ours
-  const state = store.move(d, w.id, { type: 'triaged', open: Boolean(lead) || store.fixesOpen(d, w.id) });
+  const state = store.move(d, w.id, {
+    type: 'triaged',
+    open: Boolean(lead) || store.fixesOpen(d, w.id),
+  });
   for (const { hit, t } of verdicts) {
     const words = chatHit(d, hit);
     if (t.verdict === 'ours' && lead && hit.id !== lead.id) {
@@ -1550,7 +1693,11 @@ export async function fixRefused(
   if (!info.head) return { why: `GitHub showed no head commit for #${pr.number}` }; // a merge is always pinned to one
   if (info.state === 'MERGED') {
     if (pr.number === w.number) return { why: `#${pr.number} is the PR being watched` };
-    return { head: info.head, adopted: { by: info.author, title: info.title }, mergedBy: info.mergedBy || 'someone' };
+    return {
+      head: info.head,
+      adopted: { by: info.author, title: info.title },
+      mergedBy: info.mergedBy || 'someone',
+    };
   }
   if (adopt || info.author !== login) {
     if (pr.number === w.number) return { why: `#${pr.number} is the PR being watched` };
@@ -1565,7 +1712,7 @@ export async function fixRefused(
 
 export function fix(
   d: WatchDeps,
-  data: { watchId: string; hitId: string; sent?: boolean; reminded?: boolean; sinceMs?: number | undefined },
+  data: { watchId: string; hitId: string } & StepData,
   checkpoint: Checkpoint,
 ): Promise<void> {
   return aloneInChat(d, data.watchId, () => draftFix(d, data, checkpoint));
@@ -1573,7 +1720,7 @@ export function fix(
 
 async function draftFix(
   d: WatchDeps,
-  data: { watchId: string; hitId: string; sent?: boolean; reminded?: boolean; sinceMs?: number | undefined },
+  data: { watchId: string; hitId: string } & StepData,
   checkpoint: Checkpoint,
 ): Promise<void> {
   const w = must(d, data.watchId);
@@ -1590,8 +1737,18 @@ async function draftFix(
       const also = store
         .hitsOf(d, w.id)
         .filter((h) => h.fixContext?.coveredBy === hit?.id)
-        .map((h) => ({ title: h.title, summary: h.fixContext?.summary ?? '', url: h.evidence[0]?.url ?? '' }));
-      const prompt = prompts.fixPrompt({ watch: w, hit, summary: hit.fixContext?.summary ?? '', also, handover: file });
+        .map((h) => ({
+          title: h.title,
+          summary: h.fixContext?.summary ?? '',
+          url: h.evidence[0]?.url ?? '',
+        }));
+      const prompt = prompts.fixPrompt({
+        watch: w,
+        hit,
+        summary: hit.fixContext?.summary ?? '',
+        also,
+        handover: file,
+      });
       const told = await tellStandard(d, w, prompt);
       if ('error' in told) {
         fixFailed(d, w, hit.id, `T3 did not take the fix: ${told.error}`);
@@ -1606,13 +1763,19 @@ async function draftFix(
       sinceMs,
       capMs: CAPS.fixMs,
       reminded: Boolean(data.reminded),
+      retried: Boolean(data.retried),
       checkpoint,
       what: 'the fix PR',
     });
     if (got === STOPPED) return;
     const parsed = FixHandover.safeParse(got);
     if (!parsed.success) {
-      fixFailed(d, w, hit.id, got === 'late' ? 'the fix ran past 45 minutes' : 'no fix PR handed over');
+      fixFailed(
+        d,
+        w,
+        hit.id,
+        got === 'late' ? 'the fix ran past 45 minutes' : `no fix PR handed over: ${whyOf(got, 'nothing came back')}`,
+      );
       return;
     }
     const named = 'adopt' in parsed.data ? { repo: w.repo, number: parsed.data.adopt } : parsed.data.pr;
@@ -1659,7 +1822,10 @@ async function draftFix(
     const pr = hit.fixContext.pr;
     await d.gh(pulls.ready(pr));
     if (!d.hasBot()) {
-      store.moveFixRow(d, hit.id, { type: 'review_skipped', why: 'no companion with a GitHub App' });
+      store.moveFixRow(d, hit.id, {
+        type: 'review_skipped',
+        why: 'no companion with a GitHub App',
+      });
       offer(d, w.id, hit.id);
       return;
     }
@@ -1678,7 +1844,10 @@ async function draftFix(
 }
 
 // The job that reviews an adopted PR at one commit: a new commit is a new job.
-const adoptJob = (hitId: string, head: string) => ({ id: `adopt-${safeId(hitId)}-${head.slice(0, 12)}`, fresh: true });
+const adoptJob = (hitId: string, head: string) => ({
+  id: `adopt-${safeId(hitId)}-${head.slice(0, 12)}`,
+  fresh: true,
+});
 
 // The watch's chat reviews the adopted PR at its adopted commit, read-only: the companion's review posts on the PR as
 // its GitHub App, and nothing may be posted on a colleague's PR. Its verdict and findings stay on the hub; the owner is
@@ -1687,7 +1856,7 @@ async function reviewAdopted(
   d: WatchDeps,
   w: store.WatchRow,
   hit: store.HitRow,
-  data: { sent?: boolean; reminded?: boolean; sinceMs?: number | undefined },
+  data: StepData,
   checkpoint: Checkpoint,
 ): Promise<void> {
   const c = hit.fixContext;
@@ -1725,6 +1894,7 @@ async function reviewAdopted(
     sinceMs,
     capMs: CAPS.reviewMs,
     reminded: Boolean(data.reminded),
+    retried: Boolean(data.retried),
     checkpoint,
     what: 'your review of the colleague’s PR',
   });
@@ -1744,7 +1914,10 @@ async function reviewAdopted(
   else
     store.moveFixRow(d, hit.id, {
       type: 'review_skipped',
-      why: got === 'late' ? 'its review ran past 20 minutes' : 'its review did not come back',
+      why:
+        got === 'late'
+          ? 'its review ran past 20 minutes'
+          : `its review did not come back: ${whyOf(got, 'nothing came back')}`,
     });
   offer(d, w.id, hit.id);
 }
@@ -1826,7 +1999,10 @@ export async function review(d: WatchDeps, data: { watchId: string; hitId: strin
   if (verdict && row && sha) store.moveFixRow(d, hit.id, { type: 'reviewed', verdict, url: row.url, sha });
   else {
     const problem = verdict ? 'GitHub did not show the commit the review saw' : row?.problem;
-    store.moveFixRow(d, hit.id, { type: 'review_skipped', why: problem || 'the companion did not review it' });
+    store.moveFixRow(d, hit.id, {
+      type: 'review_skipped',
+      why: problem || 'the companion did not review it',
+    });
   }
   offer(d, data.watchId, hit.id);
 }
@@ -1997,7 +2173,7 @@ export function summaryFacts(d: store.Store, w: store.WatchRow): prompts.Summary
 // there's a clear one. Its report is kept on the claim and told.
 export async function investigate(
   d: WatchDeps,
-  data: { watchId: string; claimId: string; sent?: boolean; reminded?: boolean; sinceMs?: number | undefined },
+  data: { watchId: string; claimId: string } & StepData,
   checkpoint: Checkpoint,
 ): Promise<void> {
   const w = must(d, data.watchId);
@@ -2033,6 +2209,7 @@ export async function investigate(
     sinceMs,
     capMs: CAPS.wakeMs,
     reminded: Boolean(data.reminded),
+    retried: Boolean(data.retried),
     checkpoint,
     what: 'what you found',
   });
@@ -2041,6 +2218,8 @@ export async function investigate(
   const text = parsed.success
     ? `${parsed.data.summary}${parsed.data.follow_up ? `\nFollow-up: ${parsed.data.follow_up}` : ''}`
     : 'The look into it did not come back.';
+  if (!parsed.success)
+    store.log(d, w.id, 'the agent', `the look into a claim did not come back: ${whyOf(got, 'it did not match')}`);
   const now = store.claimsOf(d, w.id).find((c) => c.id === claim.id);
   if (now) store.moveClaimRow(d, now, { type: 'report', text });
   if (parsed.success) store.notify(d, w.id, 'claim', prompts.say.looked(w, claim.spec.text, hubOf(d.ctx)));
@@ -2072,7 +2251,10 @@ export async function jobFailed(
       break;
     case 'watch-review':
       if (store.hitRow(d, hitId)?.fixState === 'pr_open') {
-        store.moveFixRow(d, hitId, { type: 'review_skipped', why: `the review could not be read: ${detail}` });
+        store.moveFixRow(d, hitId, {
+          type: 'review_skipped',
+          why: `the review could not be read: ${detail}`,
+        });
         offer(d, w.id, hitId);
       }
       break;
@@ -2302,7 +2484,12 @@ export async function act(d: WatchDeps, input: ActInput): Promise<string> {
       const allowed: store.WatchRow[] = [];
       for (const m of members) {
         if (!store.moveIf(d, m.id, { type: 'confirmed' })) continue;
-        const shown = { reads: m.plan.reads, asks: m.asks, tools: m.plan.tools, ...(stand && { batch: plans }) };
+        const shown = {
+          reads: m.plan.reads,
+          asks: m.asks,
+          tools: m.plan.tools,
+          ...(stand && { batch: plans }),
+        };
         store.approve(d, m.repo, shown, by, input.approval);
         store.patchWatch(d, m.id, { asks: [] });
         const what = [...m.plan.reads.map((s) => `reading ${s}`), ...m.asks.map((a) => `${a.server}/${a.tool}`)];
