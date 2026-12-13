@@ -8,6 +8,9 @@ import { STEADY_S } from './codekey.ts';
 export const SUPERVISOR = ['supervisorctl', '-c', '/etc/agent-supervisord.conf'];
 export const ACCOUNTS_HEALTH = 'http://localhost:8790/health';
 
+export const RESTART_S = 120; // a program's restart waits this long for the program to stop
+export const TIMED_OUT = 124; // what a command that ran out of time answers with (the shell's timeout)
+
 export interface Program {
   name: string; // the supervisor program
   bin?: string; // its command's bundle in the release's bin/; else it runs the Accounts app

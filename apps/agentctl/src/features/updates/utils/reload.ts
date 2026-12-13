@@ -9,9 +9,9 @@ import { join } from 'node:path';
 import type { Cluster } from '@/core/config.ts';
 import { isObject, type Json } from '@/core/util.ts';
 import { channels, release, render } from '@/features/stacks/index.ts';
-import { READY_S, STEADY_S, WORKSPACE_FILES, type Job, type Part, type Runs } from './codekey.ts';
+import { READY_S, STEADY_S, WORKSPACE_FILES, type Job, type Part, type Runs, type Stuck } from './codekey.ts';
 
-export { READY_S, STEADY_S, WORKSPACE_FILES, type Job, type Part };
+export { READY_S, STEADY_S, WORKSPACE_FILES, type Job, type Part, type Stuck };
 
 export interface Unit extends Runs {
   id: string; // what code.json calls it: hub, gate, docket, channels-<person>
@@ -137,6 +137,7 @@ export interface Reloaded {
   restarted: string[]; // the units restarted, healthy
   recorded: string[]; // the units that started on this release already
   containers: string[]; // the containers of those restarted, which have shown they stay up
+  stuck: Stuck[]; // the agents whose programs would not stop: left as they are, not recorded, for a person to restart
 }
 
 // A reload while its jobs restart side by side: how far they are, what failed, and what code.json will say.

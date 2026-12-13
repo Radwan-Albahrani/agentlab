@@ -17,7 +17,7 @@ import {
 import { UpdatesRecordsService, type UpdatesRecords } from '@/features/updates/index.ts';
 import { StatusCollectService, type StatusCollect } from './collect.service.ts';
 import type { Fails } from '@/core/utils/calling.ts';
-import { agentLine, budgetLine, headline, jobLine, type Status } from './utils/status.ts';
+import { agentLine, budgetLine, headline, jobLine, whyLine, type Status } from './utils/status.ts';
 
 export interface StatusRun {
   // the cluster's state, said line by line and returned whole (for --json)
@@ -61,7 +61,9 @@ export class StatusCommand extends Context.Service<StatusCommand, StatusRun>()('
           yield* util.say(`  disk budget: ${s.budget ? budgetLine(s.budget) : 'not measured yet'}`);
           for (const c of s.companions) {
             const mine = c.status ? `  ${c.status}` : '';
-            yield* util.say(`  companion ${c.name.padEnd(10)} ${c.state} ${c.health}${mine}  (agent ${c.agent})`);
+            yield* util.say(
+              `  companion ${c.name.padEnd(10)} ${c.state} ${c.health}${mine}  (agent ${c.agent})${whyLine(c)}`,
+            );
           }
           if (cfg.host_agent.enabled) {
             const h = yield* hostAgent.collect(cfg);

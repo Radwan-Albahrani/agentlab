@@ -69,6 +69,7 @@ test('the script restarts a container unhealthy for 6 checks and records it for 
   expect(text).toContain('docker restart -t 30');
   expect(text).toContain('log=/srv/agentlab/hub/watch/autoheal.jsonl');
   expect(guards.service()).toContain('MemoryMax=128M');
+  expect(guards.service()).toContain('MemoryHigh=96M');
   expect(guards.timer()).toContain('OnUnitActiveSec=1min');
   expect(guards.reserve()).toContain('MemoryLow=6G');
 });
@@ -115,6 +116,14 @@ test('apply replaces the hand-made autoheal, writes its own and turns the timer 
   await Effect.runPromise(service.ensureAutoheal(cfg, plan(false)));
   expect(calls).toEqual([]);
   expect(OUT.changes).toEqual([]);
+});
+
+test('every script unit is capped at 128M and reclaims its page cache from 96M, before the limit kills it', () => {
+  for (const unit of [guards.service(), guards.zramService(), guards.trimService(), guards.fstrimService()]) {
+    expect(unit).toMatch(/^MemoryHigh=96M$/m);
+    expect(unit).toMatch(/^MemoryMax=128M$/m);
+    expect(unit.indexOf('MemoryHigh=')).toBeLessThan(unit.indexOf('MemoryMax='));
+  }
 });
 
 test('zram is a quarter of the RAM, at most 8 GiB, and leaves a zram swap already on alone', () => {

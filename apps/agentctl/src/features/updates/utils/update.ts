@@ -12,6 +12,7 @@ import type { template } from '@/features/companions/index.ts';
 import type { Applied } from '@/features/apply/index.ts';
 import type { convert } from '@/features/storage/index.ts';
 import type { Step, UpdateState } from '@/features/updates/machine.ts';
+import type { Stuck } from './codekey.ts';
 import { HEAVY_WAIT_S } from './safeupdate.ts';
 
 export const CHECK_EVERY_S = 300;
@@ -63,6 +64,7 @@ export interface UpdateRecord {
   commit?: string;
   agents_updated?: string[];
   agents_deferred?: string[];
+  agents_stuck?: Stuck[]; // agents whose programs would not stop: not reloaded, for a person to restart
   chats_resumed?: Record<string, string[]>;
   companion_templates?: Record<string, template.Result>;
   conversions?: convert.Launch[]; // error names those that did not start
@@ -118,6 +120,12 @@ export function summaryLine(seconds: number, rolledOut: boolean, armed: boolean)
   ].join(' · ');
 }
 
+// What the update fails with when agents were left unreloaded: it did everything else.
+export function stuckError(stuck: Stuck[]): string {
+  const left = stuck.map((s) => `agent ${s.agent}: ${s.why} (restart it: docker restart ${s.container})`);
+  return `everything else was updated, but ${left.join('; ')}`;
+}
+
 // Whether the host agent's sign-ins are worth checking in what an update ended at.
 export function signInsMatter(cfg: Cluster, r: UpdateRecord): boolean {
   return cfg.host_agent.enabled && r.result !== 'held' && r.result !== 'postponed';
@@ -141,6 +149,8 @@ export function nextStepsOf(cfg: Cluster, r: UpdateRecord, signedOut: string[], 
       run: 'agentctl update --resume',
     });
   }
+  for (const s of r.agents_stuck ?? [])
+    out.push({ what: `agent ${s.agent}: ${s.why}`, run: `docker restart ${s.container}` });
   if (r.result === 'held') {
     out.push({
       what: `release ${r.release ?? ''} is held after a rollback: deploy it anyway`,

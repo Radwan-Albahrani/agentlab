@@ -2,7 +2,7 @@
 // container mounts, and each has a key (reload.service.ts records it). The programs and how supervisorctl's text reads
 // are utils/agentreload.ts.
 import { Context, Effect, Layer } from 'effect';
-import type { Cluster } from '@/core/config.ts';
+import type { AgentCfg, Cluster } from '@/core/config.ts';
 import { Treehash, type TreehashApi } from '@/core/treehash.ts';
 import { Util, type UtilApi } from '@/core/util.ts';
 import { release, StacksDeployService, StacksLayoutService } from '@/features/stacks/index.ts';
@@ -12,12 +12,14 @@ import {
   parseStatus,
   PROGRAMS,
   restartFailed,
+  RESTART_S,
   supervisor,
+  TIMED_OUT,
   whyNotSteady,
   type Program,
   type Status,
 } from './utils/agentreload.ts';
-import { READY_S, type Job, type Part } from './utils/codekey.ts';
+import { READY_S, type Job, type Part, type Stuck } from './utils/codekey.ts';
 import type { RunFailure } from './utils/types.ts';
 
 export interface UpdatesAgentreload {
@@ -31,6 +33,8 @@ export interface UpdatesAgentreload {
   // one job per agent running our image
   agentJobs(cfg: Cluster, dir: string): Effect.Effect<Job[], RunFailure>;
 }
+
+const CONTAINER_RESTART_S = 180;
 
 export class UpdatesAgentreloadService extends Context.Service<UpdatesAgentreloadService, UpdatesAgentreload>()(
   'agentlab/updates/UpdatesAgentreloadService',
@@ -104,9 +108,46 @@ export class UpdatesAgentreloadService extends Context.Service<UpdatesAgentreloa
         return true;
       });
 
+    // a command that ran out of time answers like a failed one
+    const orTimedOut = (run: Effect.Effect<[number, string], RunFailure>, seconds: number) =>
+      Effect.catchTag(run, 'TimeoutExpired', () =>
+        Effect.succeed<[number, string]>([TIMED_OUT, `timed out after ${seconds} s`]),
+      );
+
+    // programs that would not stop (a process in uninterruptible I/O ignores every signal): the agent's container is
+    // restarted, unless a T3 turn runs in it (or T3 does not answer), which a restart would cut off; then the agent is left
+    // as it is for a person, and the update goes on
+    const unstick = (
+      cfg: Cluster,
+      agent: AgentCfg,
+      container: string,
+      names: string[],
+      hung: string[],
+    ): Effect.Effect<string | Stuck, RunFailure> =>
+      Effect.gen(function* unsticking() {
+        const left = (why: string): Stuck => ({ job: `agent-${agent.id}`, agent: agent.id, container, why });
+        const wouldNot = `${hung.join(', ')} would not stop (no answer from supervisorctl in ${RESTART_S} s)`;
+        if (yield* deploy.agentBusy(cfg, agent)) {
+          return left(`${wouldNot}, and a T3 turn is running (or T3 does not answer): its container was not restarted`);
+        }
+        yield* util.say(`  ${agent.id}: ${wouldNot}: restarting its container`);
+        const [rc, out] = yield* orTimedOut(
+          util.runAsync(['docker', 'restart', '-t', '30', container], { check: false, timeout: CONTAINER_RESTART_S }),
+          CONTAINER_RESTART_S,
+        );
+        if (rc) return left(`${wouldNot}; docker restart failed: ${out.slice(-200)}`);
+        const why = yield* ready(container, names);
+        return why ? left(`${wouldNot}; its container restarted, but ${why}`) : '';
+      });
+
     // restart `moved` of the agent's programs, side by side: one restart of several programs stops and starts them one
     // after another, each stop waiting for its program to end (up to its stopwaitsecs)
-    const restartPrograms = (agent: string, container: string, moved: Part[]): Effect.Effect<string, RunFailure> =>
+    const restartPrograms = (
+      cfg: Cluster,
+      agent: AgentCfg,
+      container: string,
+      moved: Part[],
+    ): Effect.Effect<string | Stuck, RunFailure> =>
       Effect.gen(function* restarting() {
         const wanted = moved.map((p) => p.id.slice(p.id.indexOf('/') + 1));
         const seen = yield* statuses(container, wanted);
@@ -118,14 +159,19 @@ export class UpdatesAgentreloadService extends Context.Service<UpdatesAgentreloa
         const results = yield* Effect.all(
           names.map((n) =>
             Effect.map(
-              util.runAsync(supervisor(container, 'restart', n), { check: false, timeout: 120 }),
+              orTimedOut(
+                util.runAsync(supervisor(container, 'restart', n), { check: false, timeout: RESTART_S }),
+                RESTART_S,
+              ),
               ([rc, out]): [string, number, string] => [n, rc, out],
             ),
           ),
           { concurrency: 'unbounded' },
         );
+        const hung = results.filter(([, rc]) => rc === TIMED_OUT).map(([n]) => n);
+        if (hung.length) return yield* unstick(cfg, agent, container, names, hung);
         const failed = results.filter(([, rc]) => rc);
-        if (failed.length) return restartFailed(agent, failed);
+        if (failed.length) return restartFailed(agent.id, failed);
         return yield* ready(container, names);
       });
 
@@ -148,7 +194,7 @@ export class UpdatesAgentreloadService extends Context.Service<UpdatesAgentreloa
                 Effect.gen(function* running() {
                   const container = (yield* containers)[0];
                   if (!container) return `agent ${a.id} has no running container`;
-                  return yield* restartPrograms(a.id, container, moved);
+                  return yield* restartPrograms(cfg, a, container, moved);
                 }),
             };
             return job;

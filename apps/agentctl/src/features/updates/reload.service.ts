@@ -54,8 +54,9 @@ export interface UpdatesReload {
   reloadHost(cfg: Cluster, plan: Plan, dir: string): Effect.Effect<string[], RunFailure>;
   // bring every unit to the code of `current`: restart those whose key moved, side by side; the first failure's reason
   // (after the others finished) fails, so the caller can go back to the release before; units that came up are
-  // recorded either way
-  reload(cfg: Cluster, plan: Plan, releases?: string): Effect.Effect<Reloaded, Failed | RunFailure>;
+  // recorded either way. A job that cannot be restarted and is left for a person (an agent whose programs would not stop)
+  // does not fail the reload: it is in `stuck`, and `skip` (job ids) leaves jobs out, so a second reload does not retry them
+  reload(cfg: Cluster, plan: Plan, releases?: string, skip?: string[]): Effect.Effect<Reloaded, Failed | RunFailure>;
 }
 
 export class UpdatesReloadService extends Context.Service<UpdatesReloadService, UpdatesReload>()(
@@ -197,6 +198,10 @@ export class UpdatesReloadService extends Context.Service<UpdatesReloadService, 
         const took = (yield* util.monotonic) - began;
         running.done++;
         yield* steps.progress({ done: running.done, total: running.total, item: running.names });
+        if (typeof why === 'object') {
+          running.out.stuck.push(why);
+          return;
+        }
         if (why) {
           running.failures.push(why);
           return;
@@ -211,9 +216,10 @@ export class UpdatesReloadService extends Context.Service<UpdatesReloadService, 
       cfg: Cluster,
       plan: Plan,
       releases: string = release.DIR,
+      skip: string[] = [],
     ): Effect.Effect<Reloaded, Failed | RunFailure> =>
       Effect.gen(function* reloading() {
-        const out: Reloaded = { host: [], restarted: [], recorded: [], containers: [] };
+        const out: Reloaded = { host: [], restarted: [], recorded: [], containers: [], stuck: [] };
         const current = yield* currentRelease(join(releases, 'current'));
         if (!current)
           return yield* new Failed(`${join(releases, 'current')} is not there: the launcher builds the release first`);
@@ -226,7 +232,7 @@ export class UpdatesReloadService extends Context.Service<UpdatesReloadService, 
         out.host = yield* reloadHost(cfg, plan, current.dir); // before `known` is read: it rewrites code.json
         const known = yield* recorded(cfg);
         const todo = yield* needs(cfg, current.dir, known);
-        const going = todo.filter((t) => t.action === 'restart');
+        const going = todo.filter((t) => t.action === 'restart' && !skip.includes(t.job.id));
         if (plan.dry) {
           for (const t of going) yield* plan.change(`restart ${t.job.id} onto release ${current.name}`);
           return out;
@@ -248,6 +254,14 @@ export class UpdatesReloadService extends Context.Service<UpdatesReloadService, 
           going.map(({ job, parts }) => restartJob(job, parts, current.name, running)),
           { concurrency: 'unbounded', discard: true },
         );
+        // a part left as it was still runs what it ran: its record stays, so the next reload restarts it again
+        for (const { job, parts } of going) {
+          if (!out.stuck.some((s) => s.job === job.id)) continue;
+          for (const p of parts) {
+            const was = known[p.id];
+            if (was) now[p.id] = was;
+          }
+        }
         yield* util.writeJson(recordPath(cfg), now, 2);
         yield* keepReleases(cfg, current.name, releases);
         if (running.failures.length) return yield* new Failed(running.failures.join('; '));

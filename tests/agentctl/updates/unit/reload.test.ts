@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'nod
 import { join } from 'node:path';
 import { parseStatus } from '#agentctl/src/features/updates/utils/agentreload.ts';
 import { units } from '#agentctl/src/features/updates/utils/reload.ts';
-import { Failed, OUT, Plan, REPO, type UtilApi } from '#agentctl/src/core/util.ts';
+import { Failed, OUT, Plan, REPO, TimeoutExpired, type UtilApi } from '#agentctl/src/core/util.ts';
 import { importedFiles } from '@agentlab/platform/imports';
 import { BASE, ONE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
@@ -53,13 +53,24 @@ function switchTo(name: string): void {
 interface Calls {
   restarted: string[][];
   systemctl: string[][];
+  containers: string[]; // the agent containers restarted whole, after a program would not stop
 }
 
 // The host as reload reads it: running containers per stack service, their health, and the restarts asked of Docker.
+// `hung`: agents whose supervisor never answers a restart; `busy`: agents with a T3 turn running.
 function docker(
-  opts: { unhealthy?: string[]; down?: string[]; unmounted?: string[]; running?: string[]; stopped?: boolean } = {},
+  opts: {
+    unhealthy?: string[];
+    down?: string[];
+    unmounted?: string[];
+    running?: string[];
+    stopped?: boolean;
+    hung?: string[];
+    busy?: string[];
+    failsAfterRestart?: boolean; // the programs of a restarted container do not come up
+  } = {},
 ) {
-  const calls: Calls = { restarted: [], systemctl: [] };
+  const calls: Calls = { restarted: [], systemctl: [], containers: [] };
   const state = JSON.stringify({ Running: true, Restarting: false, StartedAt: 't', Health: { Status: 'healthy' } });
   const util: Partial<UtilApi> = {
     run: fakeRun((cmd) => {
@@ -69,7 +80,9 @@ function docker(
         const lines = names.map((n) =>
           n === 'code-mode' && !opts.running?.includes(n)
             ? `${n} STOPPED Dec 08 05:14 PM`
-            : `${n} RUNNING pid 9, uptime 0:00:10`,
+            : opts.failsAfterRestart && calls.containers.some((c) => cmd[2] === c)
+              ? `${n} FATAL Exited too quickly`
+              : `${n} RUNNING pid 9, uptime 0:00:10`,
         );
         return [0, lines.join('\n')];
       }
@@ -86,6 +99,9 @@ function docker(
     }),
     runAsync: (cmd) => {
       calls.restarted.push(cmd.slice(2));
+      if (cmd.includes('supervisorctl') && opts.hung?.some((a) => cmd[2]?.includes(`agent-${a}-`)))
+        return Effect.fail(new TimeoutExpired(`${cmd.join(' ')} timed out`));
+      if (cmd[1] === 'restart' && cmd[2] === '-t') calls.containers.push(cmd[4] ?? '');
       return Effect.succeed([0, '']);
     },
     now: Effect.sync(() => now),
@@ -98,6 +114,7 @@ function docker(
     containers: (_cfg: unknown, stack: string, service?: string) =>
       Effect.succeed(opts.down?.includes(`${stack}/${service}`) ? [] : [`c-${stack}-${service ?? ''}`]),
     deployedThisRun: (stack: string) => Effect.succeed(deployed.has(stack)),
+    agentBusy: (_cfg: unknown, agent: { id: string }) => Effect.succeed(opts.busy?.includes(agent.id) ?? false),
   };
   const parts = updatesWith({
     util,
@@ -303,7 +320,7 @@ describe('reload', () => {
     release('old', {}, null);
     switchTo('old');
     const host = docker();
-    expect(await go(host, cfg())).toEqual({ host: [], restarted: [], recorded: [], containers: [] });
+    expect(await go(host, cfg())).toEqual({ host: [], restarted: [], recorded: [], containers: [], stuck: [] });
     expect(host.calls.restarted).toEqual([]);
   });
 
@@ -415,6 +432,55 @@ describe('the agents', () => {
     const out = await go(host, c);
     expect(out.restarted).toEqual(['docket', 'gate', 'hub']);
     expect(host.calls.restarted.some((r) => r.includes('supervisorctl'))).toBe(false);
+  });
+
+  test('an agent whose program would not stop has its container restarted, and the others are reloaded as usual', async () => {
+    const c = cfg();
+    await first(c);
+    agentRelease('b', { 'bin/agent-worker': 'worker 2' });
+    switchTo('b');
+    const host = docker({ hung: ['omar'] });
+    const out = await go(host, c);
+    expect(out.restarted).toEqual(['agent-omar', 'agent-sara']);
+    expect(out.stuck).toEqual([]);
+    expect(host.calls.containers).toEqual(['c-agentlab-agent-omar-agent']);
+    expect(programs(host.calls, 'sara')).toEqual(['agent-worker']);
+    expect((await Effect.runPromise(host.reload.recorded(c)))['agent-omar/agent-worker']?.release).toBe('b');
+  });
+
+  test('a busy agent whose program would not stop keeps its container and its turn: it is left, named, and the others go on', async () => {
+    const c = cfg();
+    await first(c);
+    agentRelease('b', { 'bin/agent-worker': 'worker 2' });
+    switchTo('b');
+    const host = docker({ hung: ['omar'], busy: ['omar'] });
+    const out = await go(host, c);
+    expect(out.restarted).toEqual(['agent-sara']);
+    expect(host.calls.containers).toEqual([]);
+    expect(out.stuck).toHaveLength(1);
+    expect(out.stuck[0]).toMatchObject({ job: 'agent-omar', agent: 'omar', container: 'c-agentlab-agent-omar-agent' });
+    expect(out.stuck[0]?.why).toContain('agent-worker would not stop');
+    expect(out.stuck[0]?.why).toContain('a T3 turn is running');
+    // still on the code it had: the next reload restarts it again; a second reload of this run leaves it be
+    const recorded = await Effect.runPromise(host.reload.recorded(c));
+    expect(recorded['agent-omar/agent-worker']?.release).toBe('a');
+    expect(recorded['agent-sara/agent-worker']?.release).toBe('b');
+    const again = docker({ hung: ['omar'], busy: ['omar'] });
+    const second = await Effect.runPromise(host.reload.reload(c, new Plan(false, again.util), dir, ['agent-omar']));
+    expect(second.stuck).toEqual([]);
+    expect(programs(again.calls, 'omar')).toEqual([]);
+  });
+
+  test('an agent whose container restart leaves its programs down is left too', async () => {
+    const c = cfg();
+    await first(c);
+    agentRelease('b', { 'bin/agent-worker': 'worker 2' });
+    switchTo('b');
+    const host = docker({ hung: ['omar'], failsAfterRestart: true });
+    const out = await go(host, c);
+    expect(host.calls.containers).toEqual(['c-agentlab-agent-omar-agent']);
+    expect(out.restarted).toEqual(['agent-sara']);
+    expect(out.stuck[0]?.why).toContain('its container restarted, but agent-worker FATAL');
   });
 
   test('an agent recreated this run started on the release: recorded, not restarted', async () => {

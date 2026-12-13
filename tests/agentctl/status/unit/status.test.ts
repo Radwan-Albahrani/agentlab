@@ -10,7 +10,7 @@ import type { Cluster } from '#agentctl/src/core/config.ts';
 import { deps, DepsService } from '#agentctl/src/features/deps/index.ts';
 import { UpdatesRecordsService } from '#agentctl/src/features/updates/index.ts';
 import { type Check, Checks, StacksPinsService } from '#agentctl/src/features/stacks/index.ts';
-import { budgetLine, headline } from '#agentctl/src/features/status/utils/status.ts';
+import { agentLine, budgetLine, containerState, headline } from '#agentctl/src/features/status/utils/status.ts';
 import * as util from '#agentctl/src/core/util.ts';
 import { OUT } from '#agentctl/src/core/util.ts';
 import { doctorWith } from '#tests/agentctl/support/doctor-with.ts';
@@ -64,6 +64,43 @@ function job(title: string, state: JobView['state'], failedReason: string | null
     finishedAt: null,
   };
 }
+
+describe('Unhealthy', () => {
+  const info = (status: string, outputs: string[]) => ({
+    Status: 'running',
+    Health: { Status: status, Log: outputs.map((Output) => ({ Output })) },
+  });
+
+  test('an unhealthy container says what its last health check printed, on one line', () => {
+    const got = containerState(info('unhealthy', ['old', 'curl: (28) Operation timed out\nafter 5001 ms']), 'c1');
+    expect(got).toMatchObject({
+      state: 'running',
+      health: 'unhealthy',
+      why: 'curl: (28) Operation timed out after 5001 ms',
+    });
+  });
+
+  test('a healthy or starting container has no reason', () => {
+    expect(containerState(info('healthy', ['ok']), 'c1')).not.toHaveProperty('why');
+    expect(containerState(info('unhealthy', []), 'c1')).not.toHaveProperty('why');
+  });
+
+  test('the status line of an unhealthy agent carries the reason under it', () => {
+    const agent = {
+      ...containerState(info('unhealthy', ['no answer']), 'c1'),
+      id: 'sara',
+      owner: 'sara@example.com',
+      memory_limit: '8g',
+      disk_used_gib: 1,
+      disk_size_gib: 10,
+      disk_fs: 'btrfs',
+      stored_gib: 1,
+    };
+    expect(agentLine(agent)).toContain('running unhealthy');
+    expect(agentLine(agent).split('\n')[1]).toBe('    unhealthy: no answer');
+    expect(agentLine({ ...agent, health: 'healthy', why: '' })).not.toContain('\n');
+  });
+});
 
 describe('Headline', () => {
   test('a published hub on the short tailnet name, the full one beside it; HTTPS stays on its own name', () => {

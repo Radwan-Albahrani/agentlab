@@ -43,6 +43,9 @@ export const AUTOHEAL = 'agentlab-autoheal';
 export const CHECK_LABEL = 'agentlab.check'; // scripts/check.sh and apps/web/test.sh label their containers with it
 export const FAILED_CHECKS = 6; // health checks failed in a row before a restart (several minutes)
 export const SYSTEM_RESERVE = '6G'; // system.slice's MemoryLow: the host's services keep this much
+// The units that run a short script stay under MemoryMax=128M; past MemoryHigh the kernel reclaims their page cache and
+// slows their writes, so a burst of cache is paid back before it reaches the limit and an OOM kill.
+export const SCRIPT_MEMORY_HIGH = '96M';
 
 // Where each restart is recorded, one JSON line, for the watcher (apps/backend/src/features/alerts).
 export function autohealLog(cfg: Pick<Cluster, 'data'>): string {
@@ -79,6 +82,7 @@ export function service(): string {
     '[Service]',
     'Type=oneshot',
     `ExecStart=${files.script}`,
+    `MemoryHigh=${SCRIPT_MEMORY_HIGH}`,
     'MemoryMax=128M',
     'MemorySwapMax=0',
     '',
@@ -150,6 +154,7 @@ export function zramService(): string {
     'Type=oneshot',
     'RemainAfterExit=yes',
     `ExecStart=${files.zramScript}`,
+    `MemoryHigh=${SCRIPT_MEMORY_HIGH}`,
     'MemoryMax=128M',
     'MemorySwapMax=0',
     '[Install]',
@@ -189,6 +194,7 @@ export function trimService(): string {
     '[Service]',
     'Type=oneshot',
     `ExecStart=${files.trimScript}`,
+    `MemoryHigh=${SCRIPT_MEMORY_HIGH}`,
     'MemoryMax=128M',
     'MemorySwapMax=0',
     '',
@@ -299,6 +305,7 @@ export function fstrimService(): string {
     'Type=oneshot',
     `ExecStart=${files.fstrimScript}`,
     'Slice=agentlab.slice',
+    `MemoryHigh=${SCRIPT_MEMORY_HIGH}`,
     'MemoryMax=128M',
     'MemorySwapMax=0',
     'IOSchedulingClass=idle',

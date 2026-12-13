@@ -241,6 +241,22 @@ test('supervisord starts the engine through the wrapper', () => {
   expect(section).toContain('autostart=false');
 });
 
+// The programs whose children are the people's own work (T3's turns, the shells), which a restart of the program leaves be.
+const KEEPS_CHILDREN = new Set(['t3', 'terminal', 'herdr']);
+
+test('every supervisord program that starts children stops them with itself, so a stop never waits on a stray', () => {
+  const conf = readFileSync(join(IMAGE, 'supervisord.conf'), 'utf8');
+  const sections = conf.split(/^\[program:/m).slice(1);
+  const names = sections.map((s) => s.slice(0, s.indexOf(']')));
+  expect(names).toContain('agent-worker');
+  const loose = sections
+    .filter((s) => !KEEPS_CHILDREN.has(s.slice(0, s.indexOf(']'))))
+    .filter((s) => !/^stopasgroup=true$/m.test(s) || !/^killasgroup=true$/m.test(s))
+    .map((s) => s.slice(0, s.indexOf(']')));
+  // single processes with no children of their own: the display, the VNC server, noVNC's proxy and the queue
+  expect(loose).toEqual(['xvfb', 'vnc', 'novnc', 'queue']);
+});
+
 test('the engine scripts are bash', () => {
   for (const name of ['agent-dockerd', 'agent-dockerd-root'])
     expect(readFileSync(join(IMAGE, name), 'utf8').split('\n')[0]).toBe('#!/bin/bash');

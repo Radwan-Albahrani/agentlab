@@ -410,4 +410,66 @@ describe('Update', () => {
       done();
     }
   });
+
+  test('an agent left unreloaded fails the update after everything else finished, naming the agent and its restart', async () => {
+    const [d, done] = tempDir();
+    try {
+      const cfg = cluster(d);
+      const reloaded = { host: [], restarted: ['hub'], recorded: [], containers: [] };
+      const stuck = {
+        job: 'agent-omar',
+        agent: 'omar',
+        container: 'c-omar',
+        why: 'agent-worker would not stop (no answer from supervisorctl in 120 s)',
+      };
+      const host = new Stack(d, {
+        needRoot: () => Effect.void,
+        run: fakeRun((cmd): Answer => (cmd[1] === 'rev-parse' ? [0, 'abc'] : undefined)),
+      });
+      mkdirSync(join(d, 'releases', 'current'), { recursive: true });
+      let companions = 0;
+      const { command } = host.updates({
+        releases: join(d, 'releases'),
+        apply: {
+          apply: () => Effect.succeed({ changed_files: [], companion_templates: {}, conversions: [] }),
+          bridgedSeeds: () => Effect.void,
+        },
+        reload: { reload: () => Effect.succeed({ ...reloaded, stuck: [stuck] }) },
+        template: {
+          updateAll: () =>
+            Effect.sync(() => {
+              companions += 1; // the update went on after the agent was left
+              return {};
+            }),
+        },
+        health: { state: () => Effect.succeed(['healthy', '']) },
+        index: { survey: () => Effect.succeed([]) },
+        treehash: { hashTree: () => Effect.succeed('k') },
+        images: { stale: () => Effect.succeed([]), ids: () => Effect.succeed([]), pull: () => Effect.void },
+        pins: { pruneRolledBack: () => Effect.void },
+        rollout: { build: () => Effect.succeed([]) },
+        safe: {
+          rollbackTarget: () => Effect.succeed(null),
+          servicesDown: () => Effect.succeed(''),
+          markGood: Effect.succeed(''),
+        },
+        install: { basePackages: () => Effect.void },
+        storagegc: {
+          guard: () => Effect.void,
+          growth: () => Effect.succeed(0),
+          clean: () => Effect.succeed({ images: [], volumes: [], build_cache: 0, freed: 0 }),
+        },
+      });
+      const message = await failureOf(command.runUpdate(cfg, '/dev/null', { pulled: true }));
+      expect(companions).toBe(1);
+      expect(message).toContain('everything else was updated');
+      expect(message).toContain('agent omar: agent-worker would not stop');
+      expect(message).toContain('docker restart c-omar');
+      const record = JSON.parse(readFileSync(join(d, 'state', 'update.json'), 'utf8')) as Record<string, unknown>;
+      expect(record['result']).toBe('failed');
+      expect(record['agents_stuck']).toEqual([stuck]);
+    } finally {
+      done();
+    }
+  });
 });
