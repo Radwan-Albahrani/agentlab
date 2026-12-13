@@ -45,6 +45,8 @@ export function writeRuns(path: string, runs: FixtureRun[], workers: [string, st
   try {
     db.run(`create table if not exists orchestration_v2_projection_runs (run_id text primary key, thread_id text not null,
       status text, requested_at text, completed_at text)`);
+    db.run(`create table if not exists orchestration_v2_projection_turn_items (turn_item_id text primary key,
+      thread_id text not null, run_id text, ordinal integer, type text, status text, payload_json text not null)`);
     const add = db.prepare('insert or replace into orchestration_v2_projection_runs values (?, ?, ?, ?, ?)');
     for (const r of runs) add.run(r.id, r.thread, r.status, r.requested, r.completed);
     const worker = db.prepare(
