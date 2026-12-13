@@ -49,9 +49,11 @@ export type FrontendConfig = z.infer<typeof FrontendConfig>;
 // The messages between the hub (in an iframe) and the T3 fork around it. Each side checks the other's origin.
 export const HubMessage = z.discriminatedUnion('type', [
   z.object({ source: z.literal('agentlab'), type: z.literal('ready') }),
+  z.object({ source: z.literal('agentlab'), type: z.literal('shown') }),
   z.object({ source: z.literal('agentlab'), type: z.literal('navigate'), path: z.string() }),
   z.object({ source: z.literal('agentlab'), type: z.literal('title'), title: z.string() }),
   z.object({ source: z.literal('agentlab'), type: z.literal('badge'), count: z.number().int() }),
+  z.object({ source: z.literal('agentlab'), type: z.literal('open-url'), url: z.string() }),
   z.object({
     source: z.literal('agentlab'),
     type: z.literal('open-thread'),
@@ -63,7 +65,12 @@ export const HubMessage = z.discriminatedUnion('type', [
 export type HubMessage = z.infer<typeof HubMessage>;
 
 export const ParentMessage = z.discriminatedUnion('type', [
-  z.object({ source: z.literal('t3'), type: z.literal('theme'), scheme: z.enum(['light', 'dark']) }),
+  z.object({
+    source: z.literal('t3'),
+    type: z.literal('theme'),
+    scheme: z.enum(['light', 'dark']),
+    tokens: z.record(z.string(), z.string()).optional(),
+  }),
   z.object({ source: z.literal('t3'), type: z.literal('go'), path: z.string() }),
 ]);
 export type ParentMessage = z.infer<typeof ParentMessage>;

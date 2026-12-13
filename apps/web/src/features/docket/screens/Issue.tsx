@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useParams } from 'react-router';
 import { ApiError } from '@/shared/api/client';
+import { openOutside } from '@/shared/api/embed';
 import { errorText } from '@agentlab/core/text-rules';
 import {
   useDocketAct,
@@ -276,7 +277,9 @@ function Body({
           {
             label: 'Open in Linear',
             icon: 'external',
-            onSelect: () => window.open(card.linear.url, '_blank', 'noopener'),
+            onSelect: () => {
+              openOutside(card.linear.url);
+            },
           },
         ]
       : []),
@@ -425,7 +428,9 @@ function Body({
                   <RailRow
                     name="Pull request"
                     icon={<Icon name="branch" />}
-                    onPress={() => window.open(card.pr?.url, '_blank', 'noopener')}
+                    onPress={() => {
+                      if (card.pr) openOutside(card.pr.url);
+                    }}
                   >
                     {`#${card.pr.number} · ${card.pr.repo}`}
                   </RailRow>
@@ -892,7 +897,14 @@ function Agent({ card, d, canEdit, act }: { card: DocketCard; d: DocketBoard; ca
     ),
     // a desktop's pull request sits atop the rail
     pr && !wide && (
-      <Button key="pr" variant="gray" size="sm" onClick={() => window.open(pr.url, '_blank', 'noopener')}>
+      <Button
+        key="pr"
+        variant="gray"
+        size="sm"
+        onClick={() => {
+          openOutside(pr.url);
+        }}
+      >
         <Icon name="branch" />
         {`Open #${pr.number}`}
       </Button>

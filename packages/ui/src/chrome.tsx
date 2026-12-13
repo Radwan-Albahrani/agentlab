@@ -2,6 +2,7 @@ import * as stylex from '@stylexjs/stylex';
 import {
   BackButton,
   backdrop,
+  Button,
   Icon,
   Menu,
   MenuContent,
@@ -26,9 +27,9 @@ import {
 import { colors, font, layer, media, space, type } from 'liquid-glass-ui-sdk/tokens.stylex';
 import type { CSSProperties, MouseEvent, ReactNode, RefObject } from 'react';
 import { Link } from 'react-router';
-import { page } from './page.stylex';
+import { page, t3 } from './page.stylex';
 import { MenuActions } from './RowMenu';
-import { useScreenMenu, type ScreenWidth } from './Screen';
+import { useScreenMenu, useScreenStatus, type ScreenWidth } from './Screen';
 
 // The frame. Glass floats over solid content and never more than three surfaces at once (DESIGN.md): on a phone
 // the back circle, one capsule of actions and the tab bar; on a desktop the sidebar, the back capsule and the
@@ -47,13 +48,33 @@ const styles = stylex.create({
     },
     paddingInlineEnd: { default: `max(${space.xl}, env(safe-area-inset-right))`, [media.desktop]: page.gutter },
   },
-  // framed by the T3 desktop: no bars or sidebar around the page, so the page sits in the frame with a plain margin
+  // framed by T3's desktop: T3's own page margins (a page there is 20px in from the side, 24 from T3's `sm` up)
   bare: {
-    paddingTop: { default: space.xl, [media.desktop]: space.xl },
-    paddingBottom: { default: space.xxxl, [media.desktop]: space.xxxl },
-    paddingInlineStart: { default: space.xl, [media.desktop]: space.xxxl },
-    paddingInlineEnd: { default: space.xl, [media.desktop]: space.xxxl },
+    minHeight: 0,
+    paddingTop: space.xxxl,
+    paddingBottom: 48,
+    paddingInlineStart: { default: space.xxl, [t3.sm]: space.xxxl },
+    paddingInlineEnd: { default: space.xxl, [t3.sm]: space.xxxl },
   },
+  // the page's column in T3's frame: T3's wide page (72rem), its reading width (56rem) for a form
+  bareInner: { maxWidth: { default: null, [media.desktop]: 1152 } },
+  bareReadable: { maxWidth: { default: null, [media.desktop]: 896 } },
+  // T3's page header is 52px (its --workspace-topbar-height, which the frame sends); the hub's row sits under it
+  embedBar: {
+    position: 'sticky',
+    top: 0,
+    zIndex: layer.bar,
+    display: 'flex',
+    alignItems: 'center',
+    boxSizing: 'border-box',
+    minHeight: 'var(--t3-topbar, 52px)',
+    paddingInlineStart: { default: space.xxl, [t3.sm]: space.xxxl },
+    paddingInlineEnd: { default: space.xxl, [t3.sm]: space.xxxl },
+    backgroundColor: colors.bg,
+    boxShadow: `inset 0 -1px 0 ${colors.separator}`,
+  },
+  embedRow: { display: 'flex', alignItems: 'center', gap: space.md, width: '100%', minWidth: 0 },
+  embedActions: { display: 'flex', alignItems: 'center', flexShrink: 0, gap: space.sm, marginInlineStart: 'auto' },
   // room for the live pin over the tab bar
   pinned: { paddingBottom: { default: 'calc(env(safe-area-inset-bottom) + 172px)', [media.desktop]: 64 } },
   // the page's column, and the desktop bar's row over it: the same width, so the actions end where the content does
@@ -164,7 +185,15 @@ export function Page({
 }) {
   return (
     <main ref={pageRef} {...backdrop} {...stylex.props(styles.main, pinned && styles.pinned, bare && styles.bare)}>
-      <div {...stylex.props(styles.inner, width && styles[width])}>{children}</div>
+      <div
+        {...stylex.props(
+          styles.inner,
+          width && styles[width],
+          bare && (width === 'readable' ? styles.bareReadable : width === 'wide' ? styles.wide : styles.bareInner),
+        )}
+      >
+        {children}
+      </div>
     </main>
   );
 }
@@ -273,6 +302,60 @@ export function Bars({
         </div>
       </div>
     </>
+  );
+}
+
+/**
+ * The row under T3's page header in the T3 desktop's frame: where back goes and the screen's own actions, as T3 sets
+ * a page's toolbar. The page's title is T3's header, so it has none; a page with no back and no actions has no row.
+ */
+export function EmbedBar({
+  back,
+  onBack,
+  actions,
+  width,
+}: {
+  back?: string;
+  onBack: () => void;
+  actions?: ReactNode;
+  width?: ScreenWidth;
+}) {
+  const items = useScreenMenu();
+  const status = useScreenStatus();
+  if (!back && !actions && !items.length) return null;
+  return (
+    <div {...stylex.props(styles.embedBar)}>
+      <div
+        {...stylex.props(
+          styles.inner,
+          width === 'readable' ? styles.bareReadable : width === 'wide' ? styles.wide : styles.bareInner,
+          styles.embedRow,
+        )}
+      >
+        {back && (
+          <Button variant="plain" size="sm" aria-label={`Back to ${back}`} onClick={onBack}>
+            <Icon name="back" />
+            {back}
+          </Button>
+        )}
+        {status}
+        <div {...stylex.props(styles.embedActions)}>
+          <Toolbar aria-label="Actions">
+            {actions}
+            {items.length > 0 && (
+              <Menu>
+                <MenuTrigger variant="circle" bare aria-label="More">
+                  <Icon name="more" />
+                </MenuTrigger>
+                <MenuContent align="end">
+                  <MenuActions actions={items} />
+                </MenuContent>
+              </Menu>
+            )}
+          </Toolbar>
+        </div>
+      </div>
+    </div>
   );
 }
 

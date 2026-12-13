@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { openOutside } from '@/shared/api/embed';
 import { useCompanionTasks } from '@/shared/api/queries';
 import { useOpenT3 } from '@/shared/api/t3';
 import type { Channel, Companion, Poll, Task, TaskKindFilter, TaskOutcome } from '@agentlab/core/hub-companions';
@@ -93,7 +94,9 @@ function taskActions(t: Task, app: string, openT3: (href: string) => () => void,
     ...linksIn(tidy(t.outcome)).map(([text, url]) => ({
       label: `Open ${text}`,
       icon: 'external',
-      onSelect: () => window.open(url, '_blank', 'noopener'),
+      onSelect: () => {
+        openOutside(url);
+      },
     })),
     ...(stop && RUNNING.has(t.status)
       ? [{ label: stopLabel(t.kind), icon: 'close', danger: true, onSelect: stop }]

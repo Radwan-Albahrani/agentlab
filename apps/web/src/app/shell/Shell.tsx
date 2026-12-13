@@ -32,7 +32,7 @@ import { usePresentingSwitch } from '@/features/display';
 import { useScheme } from '@agentlab/ui/mode';
 import { useEmbedBridge } from './embed';
 import { FeedbackBridge } from './feedback';
-import { Bars, Edges, Page, Reconnecting, SideNav, Tabs, Toasts, type MoreItem } from '@agentlab/ui/chrome';
+import { Bars, Edges, EmbedBar, Page, Reconnecting, SideNav, Tabs, Toasts, type MoreItem } from '@agentlab/ui/chrome';
 import { BarContext } from '@agentlab/ui/Screen';
 import { useLive } from '@/features/overview';
 import { ShellContext, type IssuePreset, type PageFoot, type ShellApi } from '@/shared/hooks/shell';
@@ -223,9 +223,10 @@ export function Shell() {
   const compose = () => {
     newIssue();
   };
+  // T3's frame has no global "new issue": a page shows the actions it has
   const actions =
     bar.actions ??
-    (bar.back ? undefined : <BarButton icon="plus" label="New issue" perf="open-sheet" onClick={compose} />);
+    (bar.back || embed ? undefined : <BarButton icon="plus" label="New issue" perf="open-sheet" onClick={compose} />);
   const lost = navQuery.isError || (navQuery.dataUpdatedAt > 0 && now - navQuery.dataUpdatedAt > LOST_MS);
   const away = keyboard || issue.open || palette || ownSheet;
   // Needs you shows every live card itself; elsewhere the first is pinned
@@ -258,6 +259,16 @@ export function Shell() {
                     value={placeOf(pathname)}
                     onSearch={openPalette}
                     onBrand={presenting}
+                  />
+                )}
+                {embed && (
+                  <EmbedBar
+                    back={backLabel}
+                    onBack={() => {
+                      goBack(bar.back?.to ?? '/');
+                    }}
+                    actions={actions}
+                    width={bar.width}
                   />
                 )}
                 <Page pageRef={page} pinned={!!pinned && foot === 'none'} bare={embed} width={bar.width}>

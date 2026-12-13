@@ -98,17 +98,121 @@ export function placeOfPath(path: string): AgentlabPlace['key'] | null {
   return SYSTEM_SEGMENTS.has(first) ? 'system' : null;
 }
 
+// What the hub is told of T3's look: each token's name for the hub, T3's own variable it is read from and what kind of
+// value it is. T3's variables (not its Tailwind names) so a custom theme and Increase Contrast come through as drawn.
+export type ThemeToken =
+  | 'background'
+  | 'foreground'
+  | 'card'
+  | 'popover'
+  | 'muted'
+  | 'mutedForeground'
+  | 'accent'
+  | 'border'
+  | 'input'
+  | 'primary'
+  | 'primaryForeground'
+  | 'ring'
+  | 'error'
+  | 'errorForeground'
+  | 'success'
+  | 'successForeground'
+  | 'warning'
+  | 'warningForeground'
+  | 'info'
+  | 'infoForeground'
+  | 'radius'
+  | 'controlRadius'
+  | 'topbar'
+  | 'gutter'
+  | 'fontSans'
+  | 'fontMono'
+  | 'scale';
+
+export interface ThemeSource {
+  token: ThemeToken;
+  from: string; // the CSS variable on <html>
+  kind: 'color' | 'length' | 'font';
+}
+
+export const THEME_SOURCES: readonly ThemeSource[] = [
+  { token: 'background', from: '--background', kind: 'color' },
+  { token: 'foreground', from: '--contrast-foreground', kind: 'color' },
+  { token: 'card', from: '--card', kind: 'color' },
+  { token: 'popover', from: '--popover', kind: 'color' },
+  { token: 'muted', from: '--muted', kind: 'color' },
+  { token: 'mutedForeground', from: '--contrast-muted-foreground', kind: 'color' },
+  { token: 'accent', from: '--contrast-accent', kind: 'color' },
+  { token: 'border', from: '--contrast-border', kind: 'color' },
+  { token: 'input', from: '--contrast-input', kind: 'color' },
+  { token: 'primary', from: '--primary', kind: 'color' },
+  { token: 'primaryForeground', from: '--primary-foreground', kind: 'color' },
+  { token: 'ring', from: '--contrast-ring', kind: 'color' },
+  { token: 'error', from: '--error', kind: 'color' },
+  { token: 'errorForeground', from: '--error-foreground', kind: 'color' },
+  { token: 'success', from: '--success', kind: 'color' },
+  { token: 'successForeground', from: '--success-foreground', kind: 'color' },
+  { token: 'warning', from: '--warning', kind: 'color' },
+  { token: 'warningForeground', from: '--warning-foreground', kind: 'color' },
+  { token: 'info', from: '--info', kind: 'color' },
+  { token: 'infoForeground', from: '--info-foreground', kind: 'color' },
+  { token: 'radius', from: '--radius', kind: 'length' },
+  { token: 'controlRadius', from: '--control-radius', kind: 'length' },
+  { token: 'topbar', from: '--workspace-topbar-height', kind: 'length' },
+  { token: 'gutter', from: '--workspace-gutter', kind: 'length' },
+];
+
+/** The tokens' values as the browser resolved them (colours as rgb or color(), lengths in px), by name; a value that
+ * is empty, or a length that did not resolve to px, is left out and the hub keeps its own. */
+export function themeTokens(
+  read: (source: ThemeSource) => string,
+  fonts: { sans: string; mono: string },
+  rootFontPx: number,
+): ThemeTokens {
+  const out: ThemeTokens = {};
+  for (const source of THEME_SOURCES) {
+    const value = read(source).trim();
+    if (value === '' || (source.kind === 'length' && !/^\d+(?:\.\d+)?px$/.test(value))) continue;
+    out[source.token] = value;
+  }
+  if (fonts.sans.trim() !== '') out.fontSans = fonts.sans.trim();
+  if (fonts.mono.trim() !== '') out.fontMono = fonts.mono.trim();
+  if (Number.isFinite(rootFontPx) && rootFontPx > 0) out.scale = String(Math.round((rootFontPx / 16) * 1000) / 1000);
+  return out;
+}
+
+/** An address the hub asks T3 to open outside the app: http(s) only, nothing T3 or the machine would run. */
+export function externalUrl(value: unknown): string | null {
+  if (typeof value !== 'string' || value.length > 2048) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
 export type HubMessage =
   | { type: 'ready' }
+  | { type: 'shown' }
+  | { type: 'open-url'; url: string }
   | { type: 'navigate'; path: string }
   | { type: 'open-thread'; threadId: string; environmentId: string | undefined; t3Url: string | undefined }
   | { type: 'title'; title: string }
   | { type: 'badge'; count: number };
 
-export type ParentMessage =
-  { source: 't3'; type: 'theme'; scheme: 'light' | 'dark' } | { source: 't3'; type: 'go'; path: string };
+export type ThemeTokens = Partial<Record<ThemeToken, string>>;
 
-export const themeMessage = (scheme: 'light' | 'dark'): ParentMessage => ({ source: 't3', type: 'theme', scheme });
+export type ParentMessage =
+  | { source: 't3'; type: 'theme'; scheme: 'light' | 'dark'; tokens: ThemeTokens }
+  | { source: 't3'; type: 'go'; path: string };
+
+export const themeMessage = (scheme: 'light' | 'dark', tokens: ThemeTokens = {}): ParentMessage => ({
+  source: 't3',
+  type: 'theme',
+  scheme,
+  tokens,
+});
 export const goMessage = (path: string): ParentMessage => ({ source: 't3', type: 'go', path });
 
 const text = (value: unknown, max: number): string | undefined =>
@@ -122,6 +226,12 @@ export function parseHubMessage(data: unknown, origin: string, hubOrigin: string
   switch (m['type']) {
     case 'ready':
       return { type: 'ready' };
+    case 'shown':
+      return { type: 'shown' };
+    case 'open-url': {
+      const url = externalUrl(m['url']);
+      return url === null ? null : { type: 'open-url', url };
+    }
     case 'navigate': {
       const path = normalizeHubPath(m['path']);
       return path === null ? null : { type: 'navigate', path };
