@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   diskAt,
+  freshStored,
   measureParts,
   sourceOf,
   type Kept,
@@ -87,6 +88,13 @@ describe('the parts kept in the pool', () => {
     expect(measureParts(places, exec(sizes)).pool).toBe(498e9);
     expect(measureParts(places, exec(sizes), undefined, 142e9).pool).toBe(142e9);
     expect(measureParts(places, exec(sizes), undefined, 0).pool).toBe(0);
+  });
+
+  test("the scan's stored total stands in only while it is under 6 h old, and only with rows", () => {
+    const at = 1_800_000_000_000;
+    expect(freshStored([100e9, 42e9], at - 5 * 3_600_000, at)).toBe(142e9);
+    expect(freshStored([100e9, 42e9], at - 7 * 3_600_000, at)).toBeUndefined();
+    expect(freshStored([], at, at)).toBeUndefined();
   });
 
   test('the WSL disk only where there is one', () => {

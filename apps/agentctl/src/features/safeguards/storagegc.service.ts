@@ -11,7 +11,7 @@ import {
   type Removal,
   type SystemDf,
 } from '@agentlab/platform/storage/docker';
-import { buildCache, dockerDf, measure, placesOf, STORED_MAX_AGE_H } from '@agentlab/platform/storage/measure';
+import { buildCache, dockerDf, freshStored, measure, placesOf } from '@agentlab/platform/storage/measure';
 import { Context, Effect, Layer } from 'effect';
 import type { Cluster } from '@/core/config.ts';
 import { Failed, Util, type Plan, type TimeoutExpired, type UtilApi } from '@/core/util.ts';
@@ -59,11 +59,9 @@ export class SafeguardsStoragegcService extends Context.Service<SafeguardsStorag
     return {
       df: Effect.sync(() => dockerDf(sh)),
       budget: (cfg) =>
-        Effect.map(disks.stored(cfg), ([agents, at]) => {
-          const fresh = agents.size && Date.now() / 1000 - at <= STORED_MAX_AGE_H * 3600;
-          const stored = fresh ? [...agents.values()].reduce((n, b) => n + b, 0) : undefined;
-          return measure(placesOf(publicCluster(cfg)), sh, undefined, stored);
-        }),
+        Effect.map(disks.stored(cfg), ([agents, at]) =>
+          measure(placesOf(publicCluster(cfg)), sh, undefined, freshStored([...agents.values()], at * 1000)),
+        ),
       measured: (cfg) => disks.budget(cfg),
       cache: (cfg, df) => Effect.sync(() => buildCache(publicCluster(cfg), df, sh)),
     };

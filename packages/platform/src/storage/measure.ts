@@ -143,7 +143,13 @@ export function dockerDf(sh: Run = run): SystemDf | null {
 
 // How old the storage scan's stored bytes may be and still stand in for du over the agents' plain folders (it runs
 // every 3 h): on btrfs, du counts compressed and shared data in full, several times what the disk holds.
-export const STORED_MAX_AGE_H = 6;
+const STORED_MAX_AGE_MS = 6 * 3_600_000;
+
+// The agents' total as the scan stored it (each agent's bytes, the scan's time in epoch ms) while it is fresh enough
+// to stand in for du; undefined without one.
+export function freshStored(bytes: number[], scanAtMs: number, nowMs = Date.now()): number | undefined {
+  return bytes.length && nowMs - scanAtMs <= STORED_MAX_AGE_MS ? bytes.reduce((n, b) => n + b, 0) : undefined;
+}
 
 // The pool holds its agents and the folders kept in it: those count as their own parts, so the agents' part is what
 // the pool's filesystem holds less them. A folder not moved in yet counts where it is; so does the build cache in

@@ -5,7 +5,7 @@ import type { ClusterJson } from '@agentlab/platform/cluster';
 import { gigabytes } from '@agentlab/core/size-rules';
 import type { Usage, Use } from '@agentlab/core/host';
 import { BLOCK_AT, Budget, type Disk, gb, type Level, levelOf, refusal, STALE_MS, worst } from '@agentlab/core/storage';
-import { measure, placesOf, STORED_MAX_AGE_H } from '@agentlab/platform/storage/measure';
+import { freshStored, measure, placesOf } from '@agentlab/platform/storage/measure';
 import type { Host } from '@/core/host-context.ts';
 import {
   ALERT_LEVELS,
@@ -191,8 +191,8 @@ export function scannedRows(store: WatchStore): [string, string, number][] {
 export function measureBudget(host: Host): void {
   const at = now();
   const scan = usageOf(host.store)?.scan;
-  const fresh = scan?.stored && at - scan.at <= STORED_MAX_AGE_H * 3_600_000;
-  const stored = fresh ? scan.items.filter((i) => i.path === '').reduce((n, i) => n + i.bytes, 0) : undefined;
+  const rows = scan?.stored ? scan.items.filter((i) => i.path === '').map((i) => i.bytes) : [];
+  const stored = scan ? freshStored(rows, scan.at, at) : undefined;
   const budget = measure(placesOf(host.cluster()), undefined, at, stored);
   saveUsage(host.store, { ...usageOf(host.store), budget });
 }
