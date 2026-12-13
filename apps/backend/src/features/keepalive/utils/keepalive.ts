@@ -1,13 +1,13 @@
 // Keeping each signed-in provider's usage window running: the switch, one job per provider on the agent's queue, and
 // the step each job runs. Everything here asks `Deps` for the provider, its sign-in, its reset time and the call, so
 // no provider is named: what differs between them is data (plan.ts).
-import type { Queue } from 'bullmq';
+import type { Job, Queue } from 'bullmq';
 import type { KeepalivePing, KeepaliveProvider, KeepaliveView } from '@agentlab/core/keepalive';
 import { nextTry, add } from '@agentlab/platform/queue';
 import { errorText } from '@agentlab/platform/utils/text';
 import { readSettings, writeSetting } from '@/features/agent-settings/index.ts';
 import { usagePing, type PingData } from './ping-job.ts';
-import { backoffMs, nextPing, PING_PROMPT, rollingOf, SIGNED_OUT_LOOK_MS } from './plan.ts';
+import { backoffMs, farAheadMs, nextPing, PING_PROMPT, rollingOf, SIGNED_OUT_LOOK_MS } from './plan.ts';
 
 export const SETTING = 'usage_keepalive';
 
@@ -68,6 +68,13 @@ export async function step(deps: Deps, data: PingData): Promise<{ data: PingData
 
 const OPEN = new Set(['delayed', 'waiting', 'active', 'prioritized', 'waiting-children']);
 
+// A delayed job whose next try is further ahead than any window can be: it is put back to ping now.
+async function farAhead(queue: Queue, job: Job, now: number): Promise<boolean> {
+  if ((await job.getState()) !== 'delayed') return false;
+  const at = await nextTry(queue, String(job.id));
+  return at !== null && at > now + farAheadMs();
+}
+
 // The jobs in step with the switch: on, each pingable provider has exactly one job (its id says so, so a redeploy or
 // a second reconcile adds none) and a new one pings at once; off, every job is removed.
 export async function reconcile(queue: Queue, deps: Deps): Promise<void> {
@@ -80,7 +87,7 @@ export async function reconcile(queue: Queue, deps: Deps): Promise<void> {
   for (const provider of await deps.providers()) {
     const id = jobId(provider.instance);
     const job = await queue.getJob(id);
-    if (job && OPEN.has(await job.getState())) continue;
+    if (job && OPEN.has(await job.getState()) && !(await farAhead(queue, job, deps.now()))) continue;
     if (job) await job.remove().catch(() => undefined);
     await add(queue, usagePing, { instance: provider.instance }, { jobId: id });
   }

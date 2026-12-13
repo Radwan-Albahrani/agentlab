@@ -51,7 +51,7 @@ export const Connector = z.object({
 });
 export type Connector = z.infer<typeof Connector>;
 
-// used: 0-100; resetsAt: epoch seconds, null when unknown
+// used: 0-100; resetsAt: epoch seconds on the wire, epoch ms once pageFromWire read it; null when unknown
 export const PoolWindow = z.object({ label: z.string(), used: z.number(), resetsAt: z.number().nullable() });
 export type PoolWindow = z.infer<typeof PoolWindow>;
 

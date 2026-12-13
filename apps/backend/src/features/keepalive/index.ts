@@ -20,11 +20,14 @@ export { PingData, usagePing } from './utils/ping-job.ts';
 export { isOn, jobId, reconcile, SETTING, step, turn, view, type Deps, type Provider } from './utils/keepalive.ts';
 export {
   AFTER_RESET_MS,
+  AHEAD_MARGIN_MS,
   backoffMs,
   BACKOFF_MAX_MS,
   BACKOFF_MS,
+  farAheadMs,
   nextPing,
   PING_PROMPT,
+  resetOf,
   rollingOf,
   ROLLING,
   SIGNED_OUT_LOOK_MS,

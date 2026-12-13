@@ -1,5 +1,6 @@
 // When each provider's usage window is pinged. A provider's facts are data here, never a branch in the code that
 // schedules or pings: a new provider with a rolling window is one more row, and one not listed gets the defaults.
+import type { PoolAccount } from '@agentlab/core/accounts';
 import { HOUR_MS, MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 
 export interface Rolling {
@@ -27,6 +28,21 @@ export const SIGNED_OUT_LOOK_MS = 30 * MINUTE_MS; // a provider that isn't signe
 
 // The one short prompt: the smallest answer the provider can give.
 export const PING_PROMPT = 'Reply with the single word: ok';
+
+// A ping scheduled further ahead than the longest window plus this can never be right (a reset read in the wrong unit).
+export const AHEAD_MARGIN_MS = HOUR_MS;
+export const farAheadMs = (): number =>
+  Math.max(DEFAULT_ROLLING.windowMs, ...Object.values(ROLLING).map((r) => r.windowMs)) + AHEAD_MARGIN_MS;
+
+// When a provider's current window resets (epoch ms): the first reset still ahead among its usable accounts' windows of
+// the label, the account requests go to first.
+export function resetOf(accounts: PoolAccount[], flow: string | undefined, label: string, now: number): number | null {
+  const resets = accounts
+    .filter((acc) => acc.provider === flow && !acc.disabled && !acc.problem)
+    .toSorted((x, y) => Number(y.current) - Number(x.current))
+    .flatMap((acc) => acc.windows.filter((w) => w.label === label).map((w) => w.resetsAt));
+  return resets.find((at) => at !== null && at > now) ?? null;
+}
 
 // When the next ping runs (epoch ms): just after the window's reset when that is known and still ahead, else a window's
 // length from now.
