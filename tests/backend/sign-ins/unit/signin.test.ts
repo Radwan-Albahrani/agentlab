@@ -67,6 +67,15 @@ describe('sign-ins', () => {
     expect(ctx.logins.phase('codex')).toBe('finished');
   });
 
+  test('the link stays while the session runs, after the screen moved on, and not into a new one', async () => {
+    const { ctx, signIns } = onScreen('codex', 'Visit https://auth.openai.com/codex/device.\nCode: WXYZ-1234');
+    await state(ctx, signIns, 'codex');
+    ctx.sessions.screens.set('codex', 'Signed in\n[login finished]');
+    expect((await state(ctx, signIns, 'codex')).url).toBe('https://auth.openai.com/codex/device');
+    await start(ctx, 'codex');
+    expect((await state(ctx, signIns, 'codex')).url).toBe('');
+  });
+
   test("Claude's status names the account and its plan", async () => {
     const ctx = testCtx();
     const said = { authMethod: 'claude.ai', account: { email: 'me@example.com' }, subscriptionType: 'max' };

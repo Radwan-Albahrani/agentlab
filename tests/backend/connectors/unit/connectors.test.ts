@@ -125,6 +125,32 @@ describe('connectors', () => {
     expect((await connectors.loginState(ctx, 'posthog')).url).toBe(link);
   });
 
+  test('once the address is pasted, the sign-in stays finished and ready, and keeps the link it showed', async () => {
+    const ctx = home();
+    const url = connectors.CATALOG['axiom']?.url ?? '';
+    await connectors.addShared(ctx, 'axiom', url);
+    await connectors.startLogin(ctx, 'axiom');
+    const link = 'https://mcp.axiom.co/authorize?response_type=code&client_id=x';
+    ctx.sessions.screens.set('mcp-axiom', `Please authorize this client by visiting:\n${link}`);
+    expect(await connectors.loginState(ctx, 'axiom')).toMatchObject({ url: link, finished: false, ok: false });
+    // the callback lands: mcp-remote keeps the token, then logs on until the link has scrolled away
+    const folder = join(ctx.paths.mcpAuth, 'mcp-remote-0.1');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, `${createHash('md5').update(url).digest('hex')}_tokens.json`), '{}');
+    ctx.sessions.screens.set('mcp-axiom', 'Connected to remote server\nProxy established successfully');
+    expect(await connectors.loginState(ctx, 'axiom')).toMatchObject({
+      active: true,
+      url: link,
+      finished: true,
+      ok: true,
+    });
+    expect(ctx.logins.phase('mcp-axiom')).toBe('finished');
+    const shown = (await page(ctx, new SignIns(ctx), [])).connectors.find((c) => c.key === 'axiom');
+    expect(shown).toMatchObject({ ready: true, flow: { finished: true, ok: true } });
+    await ctx.logins.stop('mcp-axiom');
+    expect((await connectors.loginState(ctx, 'axiom')).url).toBe('');
+  });
+
   test("shared connectors made with npm's mcp-remote move to Bun's, once, keeping their sign-in", async () => {
     const ctx = home();
     connectors.save(ctx, {

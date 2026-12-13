@@ -1,6 +1,7 @@
 // Sign-in sessions: each official CLI's login (claude, codex, gh, eas, mcp-remote, TeamClaude) runs in a tmux session
 // that stays open after it finishes, so the page can read the link, the code and the result from its screen. A
-// session's life (idle, running, finished) and how it was started (Codex's browser sign-in) are one machine per flow.
+// session's life (idle, running, finished), how it was started (Codex's browser sign-in) and the sign-in link it showed
+// are one machine per flow.
 import { assign, createActor, setup, type Actor } from 'xstate';
 import type { ShellRunner } from '@/core/shell.ts';
 
@@ -43,17 +44,19 @@ export function tmuxSessions(sh: ShellRunner): Sessions {
   };
 }
 
-type LoginEvent = { type: 'START'; how: string } | { type: 'FINISHED' } | { type: 'STOP' };
+type LoginEvent =
+  { type: 'START'; how: string } | { type: 'LINK'; url: string } | { type: 'FINISHED' } | { type: 'STOP' };
 
 export const loginMachine = setup({
-  types: { context: {} as { how: string }, events: {} as LoginEvent },
+  types: { context: {} as { how: string; link: string }, events: {} as LoginEvent },
 }).createMachine({
   id: 'login',
   initial: 'idle',
-  context: { how: 'default' },
+  context: { how: 'default', link: '' },
   on: {
-    START: { target: '.running', reenter: true, actions: assign({ how: ({ event }) => event.how }) },
-    STOP: '.idle',
+    START: { target: '.running', reenter: true, actions: assign({ how: ({ event }) => event.how, link: '' }) },
+    LINK: { actions: assign({ link: ({ event }) => event.url }) },
+    STOP: { target: '.idle', actions: assign({ link: '' }) },
   },
   states: {
     idle: {},
@@ -93,6 +96,12 @@ export class Logins {
   // its screen showed the end of the login
   finished(flow: string): void {
     this.actor(flow).send({ type: 'FINISHED' });
+  }
+
+  // The sign-in link the session showed: the screen moves on once the login is done, the link stays until it ends.
+  link(flow: string, onScreen: string): string {
+    if (onScreen) this.actor(flow).send({ type: 'LINK', url: onScreen });
+    return this.actors.get(flow)?.getSnapshot().context.link ?? '';
   }
 
   mode(flow: string): string {
