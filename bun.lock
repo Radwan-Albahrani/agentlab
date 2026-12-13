@@ -64,6 +64,9 @@
         "zod": "4.6.7",
       },
     },
+    "apps/t3-frontend": {
+      "name": "@agentlab/t3-frontend",
+    },
     "apps/web": {
       "name": "@agentlab/web",
       "dependencies": {
@@ -173,6 +176,8 @@
     "@agentlab/platform": ["@agentlab/platform@workspace:packages/platform"],
 
     "@agentlab/t3": ["@agentlab/t3@workspace:packages/t3"],
+
+    "@agentlab/t3-frontend": ["@agentlab/t3-frontend@workspace:apps/t3-frontend"],
 
     "@agentlab/ui": ["@agentlab/ui@workspace:packages/ui"],
 
