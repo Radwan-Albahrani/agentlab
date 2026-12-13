@@ -3,6 +3,7 @@
 // reads are files.service.ts.
 import type { AlertNotice } from '@agentlab/core/host';
 import { runtime } from '@agentlab/core/runtime';
+import { StallWatch } from '@agentlab/core/stall-rules';
 import { wide } from '@agentlab/platform/log/wide';
 import { errorText } from '@agentlab/platform/utils/text';
 import { basename } from 'node:path';
@@ -34,6 +35,8 @@ import {
   plain,
   recentRestarts,
   servicesReadings,
+  STALL_KEY,
+  stallReading,
   storageReadings,
   watchdogReadings,
   whoIs,
@@ -103,7 +106,7 @@ export class AlertsApplierService extends Context.Service<AlertsApplierService, 
           out.push(cappedReading(`memory:${name}`, who, cap));
         }
         for (const key of open(file, 'memory')) {
-          if (key === 'memory' || seen.has(key)) continue;
+          if (key === 'memory' || key === STALL_KEY || seen.has(key)) continue;
           const name = key.slice('memory:'.length);
           out.push(cappedReading(key, file.names[name] ?? plain(name), null));
         }
@@ -113,6 +116,17 @@ export class AlertsApplierService extends Context.Service<AlertsApplierService, 
           top.push(`${(yield* cgroupWho(file, st.path))[1].name} (${Math.round(st.some)}%)`);
         }
         return [memoryReading(s, { explained: capped(stalls), top }), ...out];
+      });
+
+    // The server stalling under its VM; the verdict is kept for `agentctl status` and the autoheal script to read.
+    const stallWatch = new StallWatch();
+    const stallReadings = (at: number): Effect.Effect<Reading[]> =>
+      Effect.gen(function* sensing() {
+        const sample = yield* files.stall(at);
+        if (!sample) return [];
+        const verdict = stallWatch.look(sample);
+        host.store.dump('stall.json', { at, stalled: verdict.stalled, numbers: verdict.numbers });
+        return [stallReading(verdict)];
       });
 
     const autohealReadings = (file: AlertsFile, at: number): Effect.Effect<Reading[]> =>
@@ -199,6 +213,7 @@ export class AlertsApplierService extends Context.Service<AlertsApplierService, 
             ),
           );
         yield* sense('memory', memoryReadings(file));
+        yield* sense('stall', stallReadings(at));
         yield* sense('autoheal', autohealReadings(file, at));
         yield* sense(
           'services',

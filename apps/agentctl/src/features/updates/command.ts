@@ -621,10 +621,14 @@ export class UpdatesCommand extends Context.Service<UpdatesCommand, UpdatesComma
         // apply cleans after a deploy only
         if (built.length && !stackFiles.DEPLOYED.size) yield* storagegc.clean(cfg, plan);
         // the services whose code the new release changed restart where they are, side by side, each on its own health gate
-        const reloaded: Reloaded = yield* steps.run('reload', reload.reload(cfg, plan), (r) => {
-          const moved = [...r.restarted, ...r.host.map((u) => u.replace(/^agentlab-|\.service$/g, ''))];
-          return moved.length ? `${moved.join(', ')} restarted in place` : 'no service needed a restart';
-        });
+        const reloaded: Reloaded = yield* steps.run(
+          'reload',
+          reload.reload(cfg, plan, undefined, [], opts.resumeNow ?? false),
+          (r) => {
+            const moved = [...r.restarted, ...r.host.map((u) => u.replace(/^agentlab-|\.service$/g, ''))];
+            return moved.length ? `${moved.join(', ')} restarted in place` : 'no service needed a restart';
+          },
+        );
         // the companions come after the services they reach (the channels service, the hub), so none starts while one restarts
         const templates = yield* template.updateAll(cfg, plan);
         const line = templatesLine(templates);

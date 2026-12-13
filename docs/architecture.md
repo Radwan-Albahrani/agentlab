@@ -1023,8 +1023,23 @@ Docker, containerd, the data stores, Coolify, sshd, tailscaled or a media server
 - The always-on host units (`agentlab-queue`, `-throttle`, `-watch`, `cloudflared`, the host agent) are
   `Restart=always` with `StartLimitIntervalSec=0`: systemd never gives up on them. All are enabled at boot.
 - `agentlab-autoheal.timer` runs `/usr/local/sbin/agentlab-autoheal` every minute: a container whose health check has
-  failed 6 times in a row is restarted (Docker never does that by itself), logged to the journal and recorded in
-  `<data>/hub/watch/autoheal.jsonl` for the alerts. `apply` replaces a hand-made `homelab-autoheal` timer.
+  failed 6 times in a row is restarted (Docker never does that by itself), logged to the journal with its last health
+  check's output and recorded in `<data>/hub/watch/autoheal.jsonl` for the alerts. An agent's restart ends every chat in
+  it, so an agent waits for 60 failed checks; and nothing is restarted while the server stalls (below), since a restart
+  clears no frozen process. `apply` replaces a hand-made `homelab-autoheal` timer.
+- **The server stalling under its VM** (a provider's memory balloon taking pages back, processes frozen in D waiting on
+  the hypervisor) is none of agentlab's doing. Each alert look reads `/proc/vmstat` (`balloon_inflate` against
+  `balloon_deflate`), the hung-task count (`hung_task_detect_count`, else the kernel log), agentlab's processes in
+  uninterruptible sleep with their `wchan`, and the memory and I/O pressure (`packages/core/src/stall-rules.ts`). A
+  balloon taking over 200 MB a minute, a process frozen for 3 minutes or a hung-task warning is one `memory:server-stall`
+  incident: one alert ("The server is stalling ... contact the provider; a reboot clears frozen processes") with the
+  numbers, one note when it clears. The last verdict is `<data>/hub/watch/stall.json`, which `agentctl status`, `doctor`
+  and the autoheal script read.
+- An update never stops a whole agent for a reload: a program that will not stop (`supervisorctl restart` past 120 s)
+  gets its container restarted only when no T3 turn runs in it (or with `--resume`), logged with the reason; else the
+  agent is left, the rest of the update finishes, and the update ends failed naming it and `agentctl update --resume`.
+  Every `docker exec` of a reload is bounded (30 s). The scan and budget units end after their time (`RuntimeMaxSec`)
+  and are killed 30 s later, and agentctl's units 60 s after a stop.
 
 **Alerts reach the admins before things die** (Bark, on each admin's iPhone). Every 15 s the watcher reads memory
 pressure (`/proc/pressure/memory` some avg10 ≥ 20% or full ≥ 5%, or under 10% available, for 2 minutes), new autoheal

@@ -163,6 +163,38 @@ test('the storage check reports every agent', async () => {
   expect(budget).toContain('IOSchedulingClass=idle');
 });
 
+describe('a scan or budget run that freezes', () => {
+  test('its unit ends on its own after its time and is killed shortly after, so a frozen run does not hold the next', async () => {
+    const { host, calls } = fakeHost();
+    await check(host, {});
+    const props = (unit: string): string[] =>
+      calls
+        .find((c) => c.cmd[0] === 'systemd-run' && c.cmd.includes(unit))
+        ?.cmd.filter((p) => /^(Runtime|TimeoutStop)/.test(p)) ?? [];
+    expect(props('agentlab-watch-scan')).toEqual(['RuntimeMaxSec=7200', 'TimeoutStopSec=30']);
+    expect(props('agentlab-watch-budget')).toEqual(['RuntimeMaxSec=900', 'TimeoutStopSec=30']);
+  });
+
+  test('a unit stuck stopping (a process frozen in D) is not started over, and is said once', async () => {
+    const fake = fakeHost();
+    fake.answer = (cmd) => ({ code: 0, out: cmd[1] === 'is-active' ? 'deactivating' : '' });
+    await check(fake.host, {});
+    await check(fake.host, {});
+    expect(fake.calls.some((c) => c.cmd[0] === 'systemd-run')).toBe(false);
+    const said = fake.host.events.list(undefined, 50).filter((e) => e.title === 'agentlab-watch-scan is stuck');
+    expect(said).toHaveLength(1);
+    expect(said[0]?.detail).toContain('frozen in uninterruptible I/O');
+    expect(said[0]?.ok).toBe(false);
+  });
+
+  test('a unit that is running is left alone', async () => {
+    const fake = fakeHost();
+    fake.answer = (cmd) => ({ code: 0, out: cmd[1] === 'is-active' ? 'active' : '' });
+    await check(fake.host, {});
+    expect(fake.calls.some((c) => c.cmd[0] === 'systemd-run')).toBe(false);
+  });
+});
+
 describe('the disk budget', () => {
   const GB = 1e9;
   // the agents' part: `bytes` of a `cap` (0: no share to speak of)

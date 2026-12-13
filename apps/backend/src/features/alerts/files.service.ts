@@ -4,6 +4,15 @@ import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } fr
 import { join } from 'node:path';
 import { Context, Effect, Layer } from 'effect';
 import {
+  balloonOf,
+  hungCountOf,
+  hungInLog,
+  isAgentlab,
+  statOf,
+  type DProc,
+  type StallSample,
+} from '@agentlab/core/stall-rules';
+import {
   avg10,
   bytesOf,
   CGROUP_DEPTH,
@@ -22,6 +31,8 @@ import {
 export interface AlertsFiles {
   // the host's memory and pressure; null when /proc/meminfo can't be read
   readonly memory: Effect.Effect<MemorySample | null>;
+  // what says the server itself stalls, as of `at`; null when it is not looked for or /proc can't be read
+  readonly stall: (at: number) => Effect.Effect<StallSample | null>;
   // every leaf cgroup's stall: a parent's memory.pressure already counts its children's
   readonly stalls: Effect.Effect<Stall[]>;
   // new lines of the autoheal script's log since `offset`; the offset to read from next time
@@ -111,7 +122,58 @@ export class AlertsFilesService extends Context.Service<AlertsFilesService, Aler
       }
     };
 
+    // The end of the kernel log; null when it can't be read.
+    const dmesg = Effect.sync(() => {
+      const got = Bun.spawnSync(['dmesg'], { timeout: 5000, stdout: 'pipe', stderr: 'ignore' });
+      return got.success ? got.stdout.toString().split('\n').slice(-400).join('\n') : null;
+    });
+
+    // Processes of agentlab's in D, the balloon, the hung-task count and the pressure of memory and I/O, now.
+    const sampleStall = (at: number, log: string | null): StallSample | null => {
+      const s = files.stall;
+      if (!s) return null;
+      const dstate: DProc[] = [];
+      let names: string[] = [];
+      try {
+        names = readdirSync(s.proc).filter((n) => /^\d+$/.test(n));
+      } catch {
+        return null;
+      }
+      for (const pid of names) {
+        const stat = statOf(readText(join(s.proc, pid, 'stat')) ?? '');
+        if (stat?.state !== 'D') continue;
+        const cgroup = readText(join(s.proc, pid, 'cgroup')) ?? '';
+        if (!isAgentlab(cgroup)) continue;
+        const wchan = (readText(join(s.proc, pid, 'wchan')) ?? '').trim();
+        dstate.push({
+          key: `${pid}:${stat.start}`,
+          pid: Number(pid),
+          comm: stat.comm,
+          wchan: wchan === '0' ? '' : wchan,
+          cgroup,
+        });
+      }
+      const counted = hungCountOf(readText(s.hungCount));
+      return {
+        at,
+        memoryFull: avg10(readText(join(s.proc, 'pressure', 'memory')) ?? '', 'full'),
+        ioFull: avg10(readText(join(s.proc, 'pressure', 'io')) ?? '', 'full'),
+        hungTasks: counted ?? hungInLog(log),
+        dstate,
+        balloon: balloonOf(readText(join(s.proc, 'vmstat')) ?? ''),
+      };
+    };
+
     return {
+      stall: (at) =>
+        Effect.gen(function* sampling() {
+          const s = files.stall;
+          if (!s) return null;
+          // a kernel with no hung-task counter: its log says it
+          const counts = hungCountOf(readText(s.hungCount)) !== null;
+          const log = counts ? null : s.kernelLog ? s.kernelLog() : yield* dmesg;
+          return sampleStall(at, log);
+        }),
       memory: Effect.sync(() => memoryOf(readText(files.meminfo), readText(files.pressure) ?? '')),
       stalls: Effect.sync(() => readStalls(files.cgroup)),
       restarts: (path, offset) => Effect.sync(() => newRestarts(path, offset)),

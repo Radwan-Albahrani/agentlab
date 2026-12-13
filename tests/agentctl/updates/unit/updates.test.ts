@@ -465,6 +465,7 @@ describe('Update', () => {
       expect(message).toContain('everything else was updated');
       expect(message).toContain('agent omar: agent-worker would not stop');
       expect(message).toContain('docker restart c-omar');
+      expect(message).toContain('agentctl update --resume` retries just it');
       const record = JSON.parse(readFileSync(join(d, 'state', 'update.json'), 'utf8')) as Record<string, unknown>;
       expect(record['result']).toBe('failed');
       expect(record['agents_stuck']).toEqual([stuck]);

@@ -291,7 +291,7 @@ describe('units', () => {
   });
 
   test('the update and the backup run below the agents, capped in their pool, and a stuck backup is stopped', async () => {
-    const pool = ['Slice=agentlab.slice', 'MemoryHigh=3G', 'MemoryMax=4G', 'MemorySwapMax=0'];
+    const pool = ['Slice=agentlab.slice', 'MemoryHigh=3G', 'MemoryMax=4G', 'MemorySwapMax=0', 'TimeoutStopSec=60'];
     for (const [name, props] of [
       ['update', [...pool, 'Nice=10', 'IOSchedulingClass=idle']],
       ['backup', [...pool, 'Nice=10', 'IOSchedulingClass=idle', 'RuntimeMaxSec=3h']],

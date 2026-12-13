@@ -51,6 +51,7 @@ export interface Status {
   budget?: Budget | null; // the disk budget as the watcher last measured it
   update?: UpdateRecord;
   companion_templates?: Json; // template's state file: companion name -> its template record
+  stall?: string; // while the server stalls under its VM (the watcher's last verdict)
   host_agent?: hostagent.HostAgentStatus;
   dependencies?: deps.Dependencies & { line: string };
   jobs?: JobView[] | null; // the host queue's failed, running and retrying jobs; null when it can't be reached

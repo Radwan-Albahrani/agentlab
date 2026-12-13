@@ -1,4 +1,5 @@
 // `agentctl status`: agents, health, memory and disk at a glance, plus the host's jobs and dependencies.
+import { stallFile, stallLine } from '@agentlab/core/stall-rules';
 import { Context, Effect, Layer } from 'effect';
 import type { Cluster } from '@/core/config.ts';
 import { Needs } from '@/core/errors.ts';
@@ -54,6 +55,11 @@ export class StatusCommand extends Context.Service<StatusCommand, StatusRun>()('
               .map(([k, v]) => `${k} ${v}`)
               .join('  ')}`,
           );
+          const stalled = stallLine(yield* util.loadObject(stallFile(cfg)), (yield* util.now) * 1000);
+          if (stalled) {
+            s.stall = stalled;
+            yield* util.say(`  ! ${stalled}`);
+          }
           for (const a of s.agents) yield* util.say(agentLine(a));
           s.conversions = Object.fromEntries([...(yield* convert.lines(cfg))].map(([disk, [, text]]) => [disk, text]));
           for (const [disk, text] of Object.entries(s.conversions)) yield* util.say(`  ${disk} disk: ${text}`);

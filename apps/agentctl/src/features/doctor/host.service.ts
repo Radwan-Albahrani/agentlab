@@ -1,5 +1,6 @@
 // The checks of the machine itself: OS, kernel, isolation, memory, what the install steps need, Docker, Sysbox, Android.
 import { gigabytes } from '@agentlab/core/size-rules';
+import { stallFile, stallLine } from '@agentlab/core/stall-rules';
 import { Context, Effect, Layer } from 'effect';
 import { constants } from 'node:fs';
 import * as config from '@/core/config.ts';
@@ -90,6 +91,14 @@ export class DoctorHostService extends Context.Service<DoctorHostService, Doctor
           `limits.total_memory ${cfg.limits.total_memory} of ${gigabytes(total, 0)} GiB RAM`,
           `leave [limits] host_reserve (${reserve}) to the host: lower total_memory, or set it to "auto"`,
           want > total ? 'error' : 'warning',
+        );
+        const stalled = stallLine(yield* util.loadObject(stallFile(cfg)), (yield* util.now) * 1000);
+        c.add(
+          'server-stall',
+          !stalled,
+          stalled ? stalled.slice(0, stalled.indexOf('. ') + 1) : 'the server is not stalling',
+          stalled ? stalled.slice(stalled.indexOf('. ') + 2) : '',
+          'warning',
         );
         yield* storage.storage(cfg, c);
       });

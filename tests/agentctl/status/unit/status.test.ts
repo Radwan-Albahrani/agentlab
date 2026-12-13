@@ -223,6 +223,53 @@ describe('OldDocket', () => {
   });
 });
 
+describe('ServerStall', () => {
+  const stalled = (at: number) => {
+    mkdirSync(`${tmp}/hub/watch`, { recursive: true });
+    writeFileSync(
+      `${tmp}/hub/watch/stall.json`,
+      JSON.stringify({
+        at,
+        stalled: true,
+        numbers: ['1 agentlab process frozen in uninterruptible I/O for up to 4 min'],
+      }),
+    );
+  };
+
+  test('status says the server is stalling, with the numbers, while the watcher says so', async () => {
+    stalled(Date.now());
+    const { command } = statusWith({
+      util: { isRoot: Effect.succeed(true) },
+      collect: { collect: () => Effect.succeed({ core: {}, agents: [], companions: [] }) },
+      convert: { lines: () => Effect.succeed(new Map()) },
+      disks: disksWith(utilWith()),
+      records: UpdatesRecordsService.make(utilWith()),
+      deps: DepsService.make(utilWith(), StacksPinsService.make(utilWith())),
+      companionState: { summary: () => Effect.succeed([]) },
+      queues: { hostJobs: () => Effect.succeed([]) },
+    });
+    const s = await Effect.runPromise(command.show(cfg));
+    expect(s.stall).toStartWith('The server is stalling: ');
+    expect(s.stall).toContain('contact the provider');
+    expect(OUT.messages.join('\n')).toContain('frozen in uninterruptible I/O for up to 4 min');
+  });
+
+  test('doctor warns of it, and passes once the verdict is old', async () => {
+    const { host } = doctorWith({
+      util: { loadObject: () => Effect.succeed({ at: Date.now(), stalled: true, numbers: ['x'] }) },
+    });
+    const c = new Checks();
+    await Effect.runPromise(host.hostChecks(cfg, c)).catch(() => undefined);
+    const item = c.items.find((i) => i.id === 'server-stall');
+    expect(item).toMatchObject({ ok: false, severity: 'warning' });
+    expect(item?.fix).toContain('A reboot clears frozen processes');
+    const old = doctorWith({ util: { loadObject: () => Effect.succeed({ at: 1, stalled: true, numbers: [] }) } });
+    const d = new Checks();
+    await Effect.runPromise(old.host.hostChecks(cfg, d)).catch(() => undefined);
+    expect(d.items.find((i) => i.id === 'server-stall')?.ok).toBe(true);
+  });
+});
+
 describe('Budget', () => {
   const GB = 1e9;
   const measured = (pool: number, buildCache = 0, wsl: Disk | null = null): Budget =>

@@ -9,6 +9,7 @@ export const SUPERVISOR = ['supervisorctl', '-c', '/etc/agent-supervisord.conf']
 export const ACCOUNTS_HEALTH = 'http://localhost:8790/health';
 
 export const RESTART_S = 120; // a program's restart waits this long for the program to stop
+export const EXEC_S = 30; // a docker exec into an agent that only reads (status, a health check, a log) waits this long
 export const TIMED_OUT = 124; // what a command that ran out of time answers with (the shell's timeout)
 
 export interface Program {

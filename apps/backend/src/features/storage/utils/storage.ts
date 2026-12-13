@@ -7,7 +7,6 @@ import type { Usage, Use } from '@agentlab/core/host';
 import { BLOCK_AT, Budget, type Disk, gb, type Level, levelOf, refusal, STALE_MS, worst } from '@agentlab/core/storage';
 import { measure, placesOf } from '@agentlab/platform/storage/measure';
 import type { Host } from '@/core/host-context.ts';
-import { unitActive } from '@/core/run.ts';
 import {
   ALERT_LEVELS,
   CLUSTER_PATH,
@@ -93,16 +92,43 @@ export function cleanedSince(host: Host, at: number): boolean {
 }
 
 export function startScan(host: Host): Promise<void> {
-  return inUnit(host, SCAN_UNIT, 'scan');
+  return inUnit(host, SCAN_UNIT, 'scan', SCAN_MAX_S);
 }
 
 export function startBudget(host: Host): Promise<void> {
-  return inUnit(host, BUDGET_UNIT, 'budget');
+  return inUnit(host, BUDGET_UNIT, 'budget', BUDGET_MAX_S);
 }
 
-// `main.ts <command>` in a transient unit of its own at idle priority, unless one runs already.
-async function inUnit(host: Host, unit: string, command: string): Promise<void> {
-  if (await unitActive(host.run, unit)) return;
+export const SCAN_MAX_S = 2 * 3600; // a breakdown walks every agent's files
+export const BUDGET_MAX_S = 15 * 60;
+export const STOP_MAX_S = 30; // after its time, or a stop, a unit is killed this long after it was asked to end
+
+const frozenSaid = new Set<string>();
+
+// A unit that was asked to stop and still has not: a process of it is frozen in uninterruptible I/O (a stalling server),
+// which not even a kill ends, and its name stays taken until it does. Said once, so the watcher's log is not filled.
+function frozen(host: Host, unit: string): void {
+  if (frozenSaid.has(unit)) return;
+  frozenSaid.add(unit);
+  host.events.record(
+    'scan',
+    `${unit} is stuck`,
+    'A process of it is frozen in uninterruptible I/O and cannot be killed; the next run waits until it ends. ' +
+      'The server is likely stalling (see the alerts); a reboot clears it.',
+    false,
+  );
+}
+
+// `main.ts <command>` in a transient unit of its own at idle priority, unless one runs already. It ends after `maxS`
+// (and is killed STOP_MAX_S later), so a frozen run is cut off and the next one is not held up behind it.
+async function inUnit(host: Host, unit: string, command: string, maxS: number): Promise<void> {
+  const state = (await host.run(['systemctl', 'is-active', unit])).out;
+  if (state === 'active') return;
+  if (state === 'deactivating') {
+    frozen(host, unit);
+    return;
+  }
+  frozenSaid.delete(unit);
   await host.run(['systemctl', 'reset-failed', unit]);
   await host.run([
     'systemd-run',
@@ -117,6 +143,8 @@ async function inUnit(host: Host, unit: string, command: string): Promise<void> 
       'MemoryHigh=512M',
       'MemoryMax=1G',
       'MemorySwapMax=0',
+      `RuntimeMaxSec=${maxS}`,
+      `TimeoutStopSec=${STOP_MAX_S}`,
     ].flatMap((p) => ['-p', p]),
     process.execPath,
     MAIN,

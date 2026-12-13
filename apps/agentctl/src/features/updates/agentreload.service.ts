@@ -4,7 +4,7 @@
 import { Context, Effect, Layer } from 'effect';
 import type { AgentCfg, Cluster } from '@/core/config.ts';
 import { Treehash, type TreehashApi } from '@/core/treehash.ts';
-import { Util, type UtilApi } from '@/core/util.ts';
+import { Util, type Failed, type UtilApi } from '@/core/util.ts';
 import { release, StacksDeployService, StacksLayoutService } from '@/features/stacks/index.ts';
 import { UpdatesCodekeyService, type UpdatesCodekey } from './codekey.service.ts';
 import {
@@ -12,6 +12,7 @@ import {
   parseStatus,
   PROGRAMS,
   restartFailed,
+  EXEC_S,
   RESTART_S,
   supervisor,
   TIMED_OUT,
@@ -31,7 +32,7 @@ export interface UpdatesAgentreload {
   // '' once every program runs and has stayed up, and Accounts answers; else why not
   ready(container: string, names: string[]): Effect.Effect<string, RunFailure>;
   // one job per agent running our image
-  agentJobs(cfg: Cluster, dir: string): Effect.Effect<Job[], RunFailure>;
+  agentJobs(cfg: Cluster, dir: string, resume?: boolean): Effect.Effect<Job[], RunFailure>;
 }
 
 const CONTAINER_RESTART_S = 180;
@@ -64,8 +65,16 @@ export class UpdatesAgentreloadService extends Context.Service<UpdatesAgentreloa
         return yield* treehash.hashTree(dir, [`${release.BIN}/${p.bin}`], p.name);
       });
 
+    // a command that ran out of time answers like a failed one
+    const orTimedOut = (run: Effect.Effect<[number, string], RunFailure>, seconds: number) =>
+      Effect.catchTag(run, 'TimeoutExpired', () =>
+        Effect.succeed<[number, string]>([TIMED_OUT, `timed out after ${seconds} s`]),
+      );
+
     const statuses = (container: string, names: string[]): Effect.Effect<Record<string, Status>, RunFailure> =>
-      Effect.map(util.run(supervisor(container, 'status', ...names), { check: false }), ([, out]) => parseStatus(out));
+      Effect.map(util.run(supervisor(container, 'status', ...names), { check: false, timeout: EXEC_S }), ([, out]) =>
+        parseStatus(out),
+      );
 
     const ready = (container: string, names: string[]): Effect.Effect<string, RunFailure> =>
       Effect.gen(function* waiting() {
@@ -78,15 +87,14 @@ export class UpdatesAgentreloadService extends Context.Service<UpdatesAgentreloa
               ? 0
               : (yield* util.run(['docker', 'exec', container, 'curl', '-fs', '-o', '/dev/null', ACCOUNTS_HEALTH], {
                   check: false,
+                  timeout: EXEC_S,
                 }))[0];
           if (!bad && !answers) return '';
           why = bad || 'the Accounts page does not answer';
           if ((yield* util.now) >= deadline) {
             const [, log] = yield* util.run(
               ['docker', 'exec', container, 'tail', '-n', '15', '/home/agent/logs/accounts.log'],
-              {
-                check: false,
-              },
+              { check: false, timeout: EXEC_S },
             );
             return `${why} after ${READY_S} s${names.includes('accounts') ? `: ${log.slice(-600)}` : ''}`;
           }
@@ -95,10 +103,17 @@ export class UpdatesAgentreloadService extends Context.Service<UpdatesAgentreloa
       });
 
     // whether the container mounts the releases folder (an agent not recreated since the mount came keeps its own code)
-    const mountsReleases = (container: string): Effect.Effect<boolean, RunFailure> =>
+    // (a docker that does not answer in time counts as mounting it: the restart that follows finds the agent stuck)
+    const mountsReleases = (container: string): Effect.Effect<boolean, Failed> =>
       Effect.map(
-        util.run(['docker', 'inspect', '-f', '{{range .Mounts}}{{.Destination}} {{end}}', container], { check: false }),
-        ([rc, out]) => rc === 0 && out.split(/\s+/).includes(release.DIR),
+        orTimedOut(
+          util.run(['docker', 'inspect', '-f', '{{range .Mounts}}{{.Destination}} {{end}}', container], {
+            check: false,
+            timeout: EXEC_S,
+          }),
+          EXEC_S,
+        ),
+        ([rc, out]) => rc === TIMED_OUT || (rc === 0 && out.split(/\s+/).includes(release.DIR)),
       );
 
     // the first container that doesn't ends the look
@@ -107,12 +122,6 @@ export class UpdatesAgentreloadService extends Context.Service<UpdatesAgentreloa
         for (const container of containers) if (!(yield* mountsReleases(container))) return false;
         return true;
       });
-
-    // a command that ran out of time answers like a failed one
-    const orTimedOut = (run: Effect.Effect<[number, string], RunFailure>, seconds: number) =>
-      Effect.catchTag(run, 'TimeoutExpired', () =>
-        Effect.succeed<[number, string]>([TIMED_OUT, `timed out after ${seconds} s`]),
-      );
 
     // programs that would not stop (a process in uninterruptible I/O ignores every signal): the agent's container is
     // restarted, unless a T3 turn runs in it (or T3 does not answer), which a restart would cut off; then the agent is left
@@ -123,14 +132,20 @@ export class UpdatesAgentreloadService extends Context.Service<UpdatesAgentreloa
       container: string,
       names: string[],
       hung: string[],
+      resume: boolean,
     ): Effect.Effect<string | Stuck, RunFailure> =>
       Effect.gen(function* unsticking() {
         const left = (why: string): Stuck => ({ job: `agent-${agent.id}`, agent: agent.id, container, why });
         const wouldNot = `${hung.join(', ')} would not stop (no answer from supervisorctl in ${RESTART_S} s)`;
-        if (yield* deploy.agentBusy(cfg, agent)) {
+        const busy = yield* deploy.agentBusy(cfg, agent);
+        if (busy && !resume) {
           return left(`${wouldNot}, and a T3 turn is running (or T3 does not answer): its container was not restarted`);
         }
-        yield* util.say(`  ${agent.id}: ${wouldNot}: restarting its container`);
+        // the one place a reload stops a whole agent: said with its reason
+        yield* util.say(
+          `  ${agent.id}: ${wouldNot}: restarting its container ` +
+            (busy ? '(--resume: a T3 turn was running, T3 resumes it)' : '(no T3 turn is running)'),
+        );
         const [rc, out] = yield* orTimedOut(
           util.runAsync(['docker', 'restart', '-t', '30', container], { check: false, timeout: CONTAINER_RESTART_S }),
           CONTAINER_RESTART_S,
@@ -147,6 +162,7 @@ export class UpdatesAgentreloadService extends Context.Service<UpdatesAgentreloa
       agent: AgentCfg,
       container: string,
       moved: Part[],
+      resume: boolean,
     ): Effect.Effect<string | Stuck, RunFailure> =>
       Effect.gen(function* restarting() {
         const wanted = moved.map((p) => p.id.slice(p.id.indexOf('/') + 1));
@@ -169,13 +185,13 @@ export class UpdatesAgentreloadService extends Context.Service<UpdatesAgentreloa
           { concurrency: 'unbounded' },
         );
         const hung = results.filter(([, rc]) => rc === TIMED_OUT).map(([n]) => n);
-        if (hung.length) return yield* unstick(cfg, agent, container, names, hung);
+        if (hung.length) return yield* unstick(cfg, agent, container, names, hung, resume);
         const failed = results.filter(([, rc]) => rc);
         if (failed.length) return restartFailed(agent.id, failed);
         return yield* ready(container, names);
       });
 
-    const agentJobs = (cfg: Cluster, dir: string): Effect.Effect<Job[], RunFailure> =>
+    const agentJobs = (cfg: Cluster, dir: string, resume = false): Effect.Effect<Job[], RunFailure> =>
       Effect.forEach(
         cfg.agents.filter((a) => !a.image),
         (a) =>
@@ -194,7 +210,17 @@ export class UpdatesAgentreloadService extends Context.Service<UpdatesAgentreloa
                 Effect.gen(function* running() {
                   const container = (yield* containers)[0];
                   if (!container) return `agent ${a.id} has no running container`;
-                  return yield* restartPrograms(cfg, a, container, moved);
+                  // a docker or supervisor that stops answering leaves the agent stuck: nothing is retried
+                  return yield* restartPrograms(cfg, a, container, moved, resume).pipe(
+                    Effect.catchTag('TimeoutExpired', () =>
+                      Effect.succeed<Stuck>({
+                        job: job.id,
+                        agent: a.id,
+                        container,
+                        why: `docker exec into it did not answer within ${EXEC_S} s`,
+                      }),
+                    ),
+                  );
                 }),
             };
             return job;

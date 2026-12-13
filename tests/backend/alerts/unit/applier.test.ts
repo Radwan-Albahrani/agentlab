@@ -699,3 +699,78 @@ describe('the disk budget and agents disks', () => {
     expect(fake.calls.filter((c) => c.cmd.at(-1)?.endsWith('/api/t3/notice'))).toHaveLength(3);
   });
 });
+
+describe('the server stalling under its VM', () => {
+  // A /proc under the fake host's data: a balloon counter, the pressure files and, while `frozen`, one process of
+  // agentlab's in D. The same folder is rewritten between looks.
+  function proc(host: Host) {
+    const root = join(host.paths.data, 'stallproc');
+    const files: alerts.MemoryFiles = {
+      ...NO_MEMORY,
+      stall: { proc: root, hungCount: join(root, 'hung'), kernelLog: () => null },
+    };
+    const write = (inflate: number, frozen: boolean): void => {
+      rmSync(root, { recursive: true, force: true });
+      mkdirSync(join(root, 'pressure'), { recursive: true });
+      const psi = 'some avg10=0.00 avg60=0 avg300=0 total=1\nfull avg10=0.00 avg60=0 avg300=0 total=1\n';
+      writeFileSync(join(root, 'pressure', 'memory'), psi);
+      writeFileSync(join(root, 'pressure', 'io'), psi);
+      writeFileSync(join(root, 'vmstat'), `balloon_inflate ${inflate}\nballoon_deflate 0\n`);
+      writeFileSync(join(root, 'hung'), '0\n');
+      if (!frozen) return;
+      mkdirSync(join(root, '4242'));
+      const stat = `4242 (bun) D 1 ${Array.from({ length: 17 }, () => '0').join(' ')} 555 0`;
+      writeFileSync(join(root, '4242', 'stat'), stat);
+      writeFileSync(join(root, '4242', 'cgroup'), '0::/agentlab.slice/docker-ab.scope\n');
+      writeFileSync(join(root, '4242', 'wchan'), 'kvm_async_pf_task_wait_schedule');
+    };
+    return { files, write };
+  }
+
+  test('a squeezing balloon and a frozen process raise one alert with the numbers, and clear on their own', async () => {
+    const { host } = fakeHost();
+    const { files, write } = proc(host);
+    const applier = AlertsApplierService.make(host, AlertsFilesService.make(files), StacksInventoryService.make());
+    const look = (s: number) => Effect.runPromise(applier.look(T0 + s * MINUTE_MS));
+    write(0, true);
+    expect(await look(0)).toEqual([]);
+    const kept = (): { stalled: boolean; numbers: string[] } => host.store.load('stall.json') as never;
+    expect(kept().stalled).toBe(false);
+    for (const [m, inflate] of [
+      [1, 120_000],
+      [2, 240_000],
+    ] as const) {
+      write(inflate, true);
+      expect(await look(m)).toEqual([]); // held for two minutes before it alerts
+    }
+    write(360_000, true);
+    const raised = await look(3);
+    expect(raised).toHaveLength(1);
+    expect(raised[0]).toMatchObject({
+      kind: 'memory',
+      key: alerts.STALL_KEY,
+      phase: 'alert',
+      title: 'The server is stalling',
+    });
+    expect(raised[0]?.body).toContain('contact the provider');
+    expect(raised[0]?.body).toContain('A reboot clears frozen processes');
+    expect(raised[0]?.body).toMatch(/balloon is taking \d+ MB a minute/);
+    expect(raised[0]?.body).toContain('frozen in uninterruptible I/O');
+    expect(kept().stalled).toBe(true);
+    write(360_000, true);
+    expect(await look(4)).toEqual([]); // one alert per incident
+    // the balloon stops and the process wakes: it clears after its hold, with a recovery note
+    write(360_000, false);
+    expect(await look(5)).toEqual([]);
+    expect(kept().stalled).toBe(false);
+    const cleared = await look(11);
+    expect(cleared).toHaveLength(1);
+    expect(cleared[0]).toMatchObject({ key: alerts.STALL_KEY, phase: 'recovered' });
+  });
+
+  test('a host without the files is not looked at, and writes no verdict', async () => {
+    const { host } = fakeHost();
+    expect(await check(host, NO_MEMORY, T0)).toEqual([]);
+    expect(host.store.load('stall.json')).toBeUndefined();
+  });
+});

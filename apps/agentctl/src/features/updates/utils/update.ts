@@ -123,7 +123,7 @@ export function summaryLine(seconds: number, rolledOut: boolean, armed: boolean)
 // What the update fails with when agents were left unreloaded: it did everything else.
 export function stuckError(stuck: Stuck[]): string {
   const left = stuck.map((s) => `agent ${s.agent}: ${s.why} (restart it: docker restart ${s.container})`);
-  return `everything else was updated, but ${left.join('; ')}`;
+  return `everything else was updated, but ${left.join('; ')}. \`agentctl update --resume\` retries just ${left.length === 1 ? 'it' : 'them'} (and restarts a busy agent whole, T3 resumes its turns)`;
 }
 
 // Whether the host agent's sign-ins are worth checking in what an update ended at.
