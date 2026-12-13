@@ -43,6 +43,7 @@ export interface Reading {
   recovered: Text;
   quiet?: boolean; // its alert is not urgent, and its recovery is not worth a push
   tell?: Tell; // agents told in their T3 when it alerts
+  atLevel?: boolean; // a storage warning: the disk is at its level now (an open incident lasts a few points below it)
 }
 
 export interface AlertsFile {
@@ -51,6 +52,13 @@ export interface AlertsFile {
   autoheal: { offset: number };
   watchdog: { seen: number | null }; // the newest firing already reported (epoch ms)
   names: Record<string, Who>; // by container, worked out when its incident started, kept while it is open
+  held: Record<string, Held>; // by incident: a notice to agents waiting for the cleanup its crossing started
+}
+
+// A storage warning's notice to agents, kept until the cleanup has run: it goes only if the disk is still that full.
+export interface Held {
+  tell: Tell;
+  at: number; // epoch ms of the crossing
 }
 
 // The file as alerts.json has it (missing parts filled in).
@@ -62,8 +70,14 @@ export function loadFile(raw: unknown): AlertsFile {
     autoheal: file?.autoheal ?? { offset: 0 },
     watchdog: file?.watchdog ?? { seen: null },
     names: file?.names ?? {},
+    held: file?.held ?? {},
   };
 }
+
+// The incidents whose crossing starts the cleanup at once (the WSL disk, an agent's disk share; storage.ts): their warning to
+// agents waits for it. The disk budget's does not (nothing starts a cleanup then), and a block warning never waits.
+export const waitsForCleanup = (key: string): boolean =>
+  key.startsWith('storage:') && !key.endsWith(':block') && key !== 'storage:budget';
 
 // A container as the owner knows it, and whether it is an agent (its chats are what a restart touches).
 export interface Who {
@@ -476,7 +490,7 @@ function levels(file: AlertsFile, key: string, pct: number, warn: Said, block: O
   const blockKey = `${key}:block`;
   const blocked = past(file, blockKey, pct, disk.BLOCK_AT);
   return [
-    { key, kind: 'storage', event: past(file, key, pct, disk.WARN_AT), ...warn },
+    { key, kind: 'storage', event: past(file, key, pct, disk.WARN_AT), atLevel: pct >= disk.WARN_AT, ...warn },
     {
       key: blockKey,
       kind: 'storage',

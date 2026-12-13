@@ -1,10 +1,11 @@
-// The cleanup, the host queue's `janitor` job (twice a day, at 90 % full, or from the hub; `janitor-preview` is the
+// The cleanup, the host queue's `janitor` job (twice a day, at 80 % full, or from the hub; `janitor-preview` is the
 // same with `dry`, which only lists, in seconds: it sizes no folder by walking it and leaves sharing package files to the
 // real run). Per agent: orphaned processes (procs.service.ts), Docker leftovers (old unused volumes
 // too), idle worktrees, rebuildable folders in scratch projects left alone for a week, old Turborepo cache entries, old
 // agent transcripts, shared package files, and caches (caches.service.ts). The host agent's idle T3 worktrees and its
-// caches (hostagent.service.ts). On the host: agentlab's own leftover containers, networks, volumes and temporary
-// folders (leftovers.service.ts). Each run is kept in cleanup.json for the hub. The rules and constants are here.
+// caches (hostagent.service.ts), and Claude Code's session scratch, the host agent's and each agent's (scratch.service.ts).
+// On the host: agentlab's own leftover containers, networks, volumes, temporary folders and, on a filling disk, Docker's
+// old build cache (leftovers.service.ts). Each run is kept in cleanup.json for the hub. The rules and constants are here.
 import { gigabytes } from '@agentlab/core/size-rules';
 import type { CleanupItem } from '@agentlab/core/host';
 
@@ -76,3 +77,10 @@ export interface Tidied {
 }
 
 export type Step = (text: string) => void; // what the cleanup is doing now, for the hub's page
+
+// One report line for what a part of the cleanup removed: "host: removed 3 folders (1.2 GB), 2 caches (0.4 GB)".
+export function reportLine(who: string, items: readonly CleanupItem[], dry: boolean): string {
+  const done = items.filter((i) => i.outcome === 'cleaned');
+  if (!done.length) return '';
+  return `${who}: ${dry ? 'would remove' : 'removed'} ${done.map((i) => `${i.name} (${gb(i.bytes)} GB)`).join(', ')}`;
+}

@@ -160,12 +160,12 @@ hub is and never less protected than it (`t3FrontendAccess`, `packages/platform/
 decides; the card, the edge, the install step and doctor all ask it). The T3 desktop app loads only private addresses
 (`*.ts.net`, private IPs, `.lan`) and fetches from its main process with no cookies and no custom headers, so:
 
-| Access method                                 | Frontend                                                                                                                                                   |
-| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Tailscale ingress (`tailscale serve`, edge)   | `https://<domain>:<t3_frontend_https_port>` (default 8444): `tailscale serve` → edge entrypoint `t3ingress` (`127.0.0.1:8091`) → the gate, site `hub`, as the hub → `t3-frontend`. The desktop's fetches carry the tailnet identity `tailscale serve` adds. |
-| Published ports (`[hub] publish`)             | `http://<domain>:<t3_frontend_port>`, the hub's own exposure (tailnet or LAN, no gate). With `t3_frontend_https_port` set, agentctl's install step also runs `tailscale serve` (tailnet only) for it and for the hub on `hub_port`: `https://<domain>:<t3_frontend_https_port>`. Without it the desktop reaches the hub over plain http too (its page is `t3code://app`, not an `https:` origin, so the renderer may load http on the tailnet). |
-| Cloudflare Access, tinyauth (public names)    | Not served: those names are public hosts behind a cookie sign-in. The card says why and to use Tailscale or published ports. No route is made.            |
-| `none` without published ports                | Not served; the card says to publish the hub.                                                                                                              |
+| Access method                               | Frontend                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tailscale ingress (`tailscale serve`, edge) | `https://<domain>:<t3_frontend_https_port>` (default 8444): `tailscale serve` → edge entrypoint `t3ingress` (`127.0.0.1:8091`) → the gate, site `hub`, as the hub → `t3-frontend`. The desktop's fetches carry the tailnet identity `tailscale serve` adds.                                                                                                                                                                                     |
+| Published ports (`[hub] publish`)           | `http://<domain>:<t3_frontend_port>`, the hub's own exposure (tailnet or LAN, no gate). With `t3_frontend_https_port` set, agentctl's install step also runs `tailscale serve` (tailnet only) for it and for the hub on `hub_port`: `https://<domain>:<t3_frontend_https_port>`. Without it the desktop reaches the hub over plain http too (its page is `t3code://app`, not an `https:` origin, so the renderer may load http on the tailnet). |
+| Cloudflare Access, tinyauth (public names)  | Not served: those names are public hosts behind a cookie sign-in. The card says why and to use Tailscale or published ports. No route is made.                                                                                                                                                                                                                                                                                                  |
+| `none` without published ports              | Not served; the card says to publish the hub.                                                                                                                                                                                                                                                                                                                                                                                                   |
 
 Nothing is ever exposed with Funnel or a tunnel, and no mode opens a route with less in front of it than the hub's
 (tests/platform: every mode). The server speaks the desktop's frontend protocol (the watch at `/@t3code/desktop-frontend`,
@@ -914,7 +914,10 @@ together could fill it before the pool fills.
 
 **Levels** (one rule, `WARN_AT`/`BLOCK_AT`, `levelOf`). At 80% of the pool, of the WSL disk (or under 8 GB free on it),
 or of an agent's share (the disk it lives on), the admins get a push and every affected agent gets a short notice in
-its active T3 chat (through `@agentlab/t3`), once per crossing. At 95% (on the WSL disk, or under 4 GB free), new image
+its active T3 chat (through `@agentlab/t3`), once per crossing. The janitor starts at that same crossing (80%), so the
+disk is cleaned before agents are asked to clean it: the push goes out at once, but an agent's notice for the WSL disk
+or its own share waits (kept in `alerts.json`, `held`) until that cleanup has finished and the disks were measured again,
+and goes only if the disk is still at its level then (or after 30 minutes, if the cleanup never finishes). At 95% (on the WSL disk, or under 4 GB free), new image
 builds, deploys and heavy jobs are refused with the reason until space is freed; `agentctl update` and `images build`
 clean first and refuse only if that was not enough, and a WSL disk reaching it starts the janitor's Docker cleanup.
 
@@ -963,7 +966,7 @@ The host programs run on Bun from the current release (`/opt/agentlab/releases/c
 
 | Schedule          | What                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `janitor`         | twice a day, and at once when an agent's disk passes 90 %: finished worktrees, package caches, agents' Docker leftovers, orphaned processes in agents, and what agentlab itself left on the host (below)                                                                                                                                                                                                                                                                                                                               |
+| `janitor`         | twice a day, and at once when an agent's disk or the WSL disk reaches its warning level (80 %): finished worktrees, package caches, session scratch, agents' Docker leftovers, orphaned processes in agents, and what agentlab itself left on the host (below)                                                                                                                                                                                                                                                                         |
 | `backup`          | nightly backups (`backups.time`), keeps `backups.keep_days`; only with `backups.enabled`                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `update`          | nightly `agentctl update --scheduled` at `updates.time`; only with `updates.agentlab = "daily"`                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `janitor-preview` | only from the hub's Cleanup page: the same cleanup, dry (changes nothing) and in seconds: it walks no folder to size it (sizes come from the storage page's last scan) and leaves sharing identical package files, which reads every one, to the real run                                                                                                                                                                                                                                                                              |
@@ -979,8 +982,35 @@ disk mounted in it. Inside each running agent (read from the host's `/proc`), an
 container's init and not one of supervisord's programs) is stopped with what it started only when it is a test run, a
 headless browser or node/bun, has lived 2 h, runs as the agent user, and its folder is not a live or just-finished
 chat's worktree (and, outside any worktree, no chat is running); when the agent's T3 or supervisord can't answer,
-nothing is stopped. Zombies are reported (they go when their orphaned parent is stopped). Each run, with every thing
-cleaned, left alone or failed and why, is kept in `<data>/hub/watch/cleanup.json` (the last 30, plus the last dry run)
+nothing is stopped. Zombies are reported (they go when their orphaned parent is stopped).
+
+**What fills a disk between runs goes too, by rules with no setting** (`cleanup/utils/*.ts` has the constants):
+
+- _Session scratch._ Claude Code's per-session scratch (`<tmp>/claude-<uid>/<project>/<session>/scratchpad/`; T3 frontend
+  builds put gigabytes of caches there): the host agent's in the host's `/tmp`, each agent's in its own `/tmp` (read through
+  its init's `/proc` root, opened without following links). A session folder with nothing touched in it for 2 days goes;
+  while the disk holding it is above 80 %, every folder in a session's scratchpad of 256 MB or more untouched for 6 h goes
+  too. A session with a process working in it (its working folder, read from `/proc`) is never touched.
+- _The host agent's T3 worktrees_ (`<home>/.t3/worktrees/<project>/*`) by their branch's PR, asked of GitHub with the host
+  agent's own `gh` login (`gh pr list --head <branch> --state all`): an open PR keeps its worktree; a merged or closed PR
+  lets a clean worktree (no changes, no commit the PR does not hold) go once its chat was quiet for a day, instead of 7
+  days; unsaved changes whose PR is merged go after 3 days untouched, kept first as `refs/agentlab/removed/<name>` in its
+  repository; a branch with no PR, or with changes or commits nowhere else, is reported ("kept: why"), never removed.
+  Removal is `git worktree remove` then `git worktree prune` through the main checkout. When `gh` can't answer, git alone
+  decides: a HEAD that `origin/main` holds counts as merged (clean ones only), a branch whose remote branch is deleted as
+  closed. Agents' own worktrees keep their rule (idle and nothing unsaved, `agent-worktree-remove`, inside the agent).
+- _Docker, on the host_, while its disk is above 80 %: BuildKit's cache and untagged images unused for 24 h are pruned
+  (the cap's prune of agentlab's builder and images runs on every run, as before).
+- _Temporary folders_ in `/tmp` made by agentctl (`agentlab-template|objects|merge|peek-*`), by a release's check runs
+  (`agentlab-release-run-*`) and by the hub tests (`hub-test-*`), untouched 2 days, are removed unless a disk is mounted in
+  one or a process is working in it.
+- _The T3 frontend's builds_ keep the one `current` serves and the one before it, and the build script's cache keeps only the
+  built tag (`build.service.ts`, after each build); the janitor has nothing more to do there.
+
+Each of these is one line in the run's report with its size ("host agent: removed 14 scratch folders of finished sessions
+(13.0 GB)"; "host: Docker: removed build cache (3.2 GB)"), never a file's name or a chat's words.
+
+Each run, with every thing cleaned, left alone or failed and why, is kept in `<data>/hub/watch/cleanup.json` (the last 30, plus the last dry run)
 and shown on the hub's Cleanup page (admins), where another person's worktree is only "a worktree". While a cleanup
 runs, its job's progress names the step it is on ("Checking demo's processes…") and the page shows it.
 

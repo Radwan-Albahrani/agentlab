@@ -9,6 +9,7 @@ import { logger } from '@agentlab/platform/log';
 import { SECOND_MS } from '@agentlab/platform/utils/time';
 import type { Job } from 'bullmq';
 import { Effect } from 'effect';
+import type { CleanupScratch } from '#backend/src/features/cleanup/scratch.service.ts';
 import { EventsLayer, eventSink, EventsService } from '#backend/src/features/events/index.ts';
 import { handlers as workerHandlers, type WorkerEnv } from '#backend/src/features/jobs/utils/worker.ts';
 import type { Enqueue, EventSink, Host, JobRef } from '#backend/src/core/host-context.ts';
@@ -150,6 +151,13 @@ export async function rejection(promise: Promise<unknown> | undefined): Promise<
   }
   throw new Error('expected a rejection');
 }
+
+// The cleanup's session scratch with nothing in it, for tests of the other parts.
+export const NO_SCRATCH: CleanupScratch = {
+  sweep: () => Effect.succeed([]),
+  host: () => Effect.succeed([]),
+  agent: () => Effect.succeed([]),
+};
 
 export function write(path: string, text: string): void {
   mkdirSync(join(path, '..'), { recursive: true });

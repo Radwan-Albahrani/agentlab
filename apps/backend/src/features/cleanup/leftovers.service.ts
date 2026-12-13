@@ -4,9 +4,10 @@ import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { sizeBytes } from '@agentlab/platform/cluster';
 import type { CleanupItem } from '@agentlab/core/host';
-import { caps, gb } from '@agentlab/core/storage';
+import { caps, gb, WARN_AT, type Disk } from '@agentlab/core/storage';
 import { rm } from '@agentlab/platform/files/fs';
 import {
+  BUILDER,
   BUILT_DANGLING,
   gcPlan,
   isAgentlabVolume,
@@ -14,7 +15,7 @@ import {
   prunedBytes,
   SystemDf,
 } from '@agentlab/platform/storage/docker';
-import { buildCache } from '@agentlab/platform/storage/measure';
+import { buildCache, diskAt } from '@agentlab/platform/storage/measure';
 import { Context, Effect, Layer } from 'effect';
 import { failing, type CheckFailed } from '@/core/errors.ts';
 import { HostContext, type Host } from '@/core/host-context.ts';
@@ -26,6 +27,7 @@ import {
   CHECK,
   CHECK_HOURS,
   epochMs,
+  DOCKER_OLD_HOURS,
   FINISHED,
   item,
   LEFTOVER_HOURS,
@@ -39,6 +41,7 @@ import {
   TEMP,
   TEMP_DAYS,
 } from './utils/leftovers.ts';
+import { inside } from './utils/walk.ts';
 import { CleanupWalkService, type Walk } from './walk.service.ts';
 
 export interface CleanupLeftovers {
@@ -49,20 +52,29 @@ export interface CleanupLeftovers {
   // agentlab's images nothing uses (the tags the stacks run and a rollback needs stay) and the build cache past its cap
   // ([storage] budget's share), by the same rules agentctl applies after each build and deploy
   readonly images: (dry: boolean) => Effect.Effect<CleanupItem[]>;
-  // agentctl's temporary folders untouched TEMP_DAYS; never one with a disk mounted in it (a peek in progress)
+  // agentlab's temporary folders (utils/leftovers.ts TEMP) untouched TEMP_DAYS; never one with a disk mounted in it (a peek
+  // in progress) or a process working in it (`live`: the processes' working folders, /proc's by default)
   readonly temps: (
     dry: boolean,
     now?: number,
     dir?: string,
     mounts?: string,
+    live?: readonly string[],
   ) => Effect.Effect<CleanupItem[], CheckFailed>;
+  // While the host's disk is above its warning level: BuildKit's cache and untagged images unused for DOCKER_OLD_HOURS
+  // (the cap's prune, in `images`, runs always). Nothing else in Docker is touched.
+  readonly dockerFull: (dry: boolean) => Effect.Effect<CleanupItem[]>;
   readonly all: (dry: boolean) => Effect.Effect<CleanupItem[], CheckFailed>;
 }
 
 export class CleanupLeftoversService extends Context.Service<CleanupLeftoversService, CleanupLeftovers>()(
   'agentlab/cleanup/CleanupLeftoversService',
 ) {
-  static make(host: Host, walk: Walk = CleanupWalkService.make()): CleanupLeftovers {
+  static make(
+    host: Host,
+    walk: Walk = CleanupWalkService.make(),
+    usage: (path: string) => Disk | null = diskAt,
+  ): CleanupLeftovers {
     const mountPoints = (mounts: string): string[] => {
       try {
         return mountPointsOf(readFileSync(mounts, 'utf8'));
@@ -281,6 +293,7 @@ export class CleanupLeftoversService extends Context.Service<CleanupLeftoversSer
       now = Date.now(),
       dir = tmpdir(),
       mounts = MOUNTS,
+      live: readonly string[] = walk.cwds(),
     ): Effect.Effect<CleanupItem[], CheckFailed> =>
       Effect.gen(function* looking() {
         const mounted = mountPoints(mounts);
@@ -288,6 +301,10 @@ export class CleanupLeftoversService extends Context.Service<CleanupLeftoversSer
         for (const e of walk.entries(dir).filter((x) => x.dir && TEMP.test(x.name))) {
           if (mounted.some((m) => m === e.path || m.startsWith(`${e.path}/`))) {
             out.push(item('temp', e.name, 'skipped', 'a disk is mounted in it'));
+            continue;
+          }
+          if (live.some((cwd) => inside(e.path, cwd))) {
+            out.push(item('temp', e.name, 'skipped', 'a process is running in it'));
             continue;
           }
           const age = now - walk.newest(e.path);
@@ -302,12 +319,38 @@ export class CleanupLeftoversService extends Context.Service<CleanupLeftoversSer
         return out;
       });
 
+    const dockerFull = (dry: boolean): Effect.Effect<CleanupItem[]> =>
+      Effect.gen(function* pruning() {
+        if ((usage('/')?.level ?? 'ok') === 'ok') return [];
+        const age = ['-f', '--filter', `until=${DOCKER_OLD_HOURS}h`];
+        // the build cache of agentlab's own builder (a cluster without it answers with an error, which is no failure) and Docker's
+        const steps: [string, string[], boolean][] = [
+          ['build cache', ['docker', 'builder', 'prune', ...age], true],
+          ['build cache of agentlab', ['docker', 'buildx', 'prune', '--builder', BUILDER, ...age], false],
+          ['untagged images', ['docker', 'image', 'prune', ...age], true],
+        ];
+        const out: CleanupItem[] = [];
+        for (const [name, cmd, expected] of steps) {
+          const why = `unused for ${DOCKER_OLD_HOURS} h, while the disk is above ${WARN_AT} %`;
+          const done = item('docker', name, 'cleaned', why);
+          if (dry) {
+            if (expected) out.push(done);
+            continue;
+          }
+          const got = yield* run(cmd, 600_000);
+          if (got.code && expected) out.push({ ...done, outcome: 'failed', why: refusal(got.out) });
+          else if (!got.code && prunedBytes(got.out)) out.push({ ...done, bytes: prunedBytes(got.out) });
+        }
+        return out;
+      });
+
     return {
       containers,
       networks,
       volumes,
       images,
       temps,
+      dockerFull,
       all: (dry) =>
         Effect.gen(function* all() {
           return [
@@ -315,6 +358,7 @@ export class CleanupLeftoversService extends Context.Service<CleanupLeftoversSer
             ...(yield* networks(dry)),
             ...(yield* volumes(dry)),
             ...(yield* images(dry)),
+            ...(yield* dockerFull(dry)),
             ...(yield* temps(dry)),
           ];
         }),

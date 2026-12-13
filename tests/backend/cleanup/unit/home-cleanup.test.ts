@@ -15,11 +15,11 @@ import { CleanupLogService } from '#backend/src/features/cleanup/log.service.ts'
 import { CleanupScanService } from '#backend/src/features/cleanup/scan.service.ts';
 import { CleanupService } from '#backend/src/features/cleanup/service.ts';
 import { CACHE_DAYS } from '#backend/src/features/cleanup/utils/caches.ts';
-import { T3_TREES } from '#backend/src/features/cleanup/utils/hostagent.ts';
+import { T3_TREES, type PrLook } from '#backend/src/features/cleanup/utils/hostagent.ts';
 import { CleanupWalkService } from '#backend/src/features/cleanup/walk.service.ts';
 import { run } from '#backend/src/core/run.ts';
 import type { Host } from '#backend/src/core/host-context.ts';
-import { accountsAnswer, fakeHost, worktreesAnswer, write } from '#tests/backend/support/host/helpers.ts';
+import { accountsAnswer, fakeHost, NO_SCRATCH, worktreesAnswer, write } from '#tests/backend/support/host/helpers.ts';
 
 const DAY = DAY_MS;
 const caches = CleanupCachesService.make(CleanupWalkService.make());
@@ -265,10 +265,159 @@ describe.skipIf(!hasGit)("the host agent's T3 worktrees", () => {
       own,
       { ...CleanupLeftoversService.make(fake.host), all: () => Effect.succeed([]) },
       CleanupLogService.make(fake.host),
+      NO_SCRATCH,
     );
     const real = await Effect.runPromise(cleanup.run(false));
     expect(real.report).toContain('host agent: removed 3 worktrees, trimmed 0 caches (0.0 GB)');
     expect(existsSync(tree('stale'))).toBe(false);
+  });
+
+  describe("by their branch's pull request", () => {
+    const OLD = new Date(Date.now() - 10 * DAY).toISOString();
+    const commit = (cwd: string, file: string, when?: string): string => {
+      writeFileSync(join(cwd, file), file);
+      git(['add', file], cwd);
+      const env = when ? { GIT_AUTHOR_DATE: when, GIT_COMMITTER_DATE: when } : {};
+      const p = Bun.spawnSync(['git', 'commit', '-qm', file], { cwd, env: { ...process.env, ...ident, ...env } });
+      if (p.exitCode !== 0) throw new Error(p.stderr.toString());
+      return git(['rev-parse', 'HEAD'], cwd).trim();
+    };
+
+    // A repository pushed to a remote, and a worktree on a branch of its own per name.
+    function repoWithBranches(names: string[]): {
+      home: string;
+      repo: string;
+      tree: (n: string) => string;
+      now: number;
+    } {
+      const folder = temp('prs-');
+      const home = join(folder, 'home');
+      mkdirSync(home);
+      const remote = join(home, 'remote.git');
+      git(['init', '-q', '--bare', '-b', 'main', remote], home);
+      const repo = join(home, 'src/app');
+      mkdirSync(repo, { recursive: true });
+      git(['init', '-q', '-b', 'main'], repo);
+      commit(repo, 'README', OLD);
+      git(['remote', 'add', 'origin', remote], repo);
+      git(['push', '-q', 'origin', 'main'], repo);
+      const tree = (n: string): string => join(home, T3_TREES, 'app', n);
+      for (const n of names) git(['worktree', 'add', '-q', '-b', `feat/${n}`, tree(n)], repo);
+      return { home, repo, tree, now: Date.now() };
+    }
+
+    const idle = (trees: Record<string, string>, now: number): Map<string, WorktreeUse> =>
+      new Map(
+        Object.values(trees).map((wt) => [wt, { done: now - 5 * DAY, running: false, open: 0, last: now - 5 * DAY }]),
+      );
+    const paths = (n: string[], tree: (n: string) => string): Record<string, string> =>
+      Object.fromEntries(n.map((x) => [x, tree(x)]));
+
+    test('an open PR keeps its worktree; a merged or closed PR lets a finished clean one go', async () => {
+      const names = ['open', 'merged', 'closed', 'none', 'merged-more', 'closed-dirty'];
+      const { home, repo, tree, now } = repoWithBranches(names);
+      const heads: Record<string, string> = {};
+      for (const n of names) heads[n] = commit(tree(n), `${n}.txt`, OLD); // each branch has a commit, pushed nowhere
+      commit(tree('merged-more'), 'more.txt', OLD); // after what the merged PR held
+      write(join(tree('closed-dirty'), 'notes.txt'), 'unsaved');
+      git(['push', '-q', 'origin', 'feat/none'], tree('none')); // no PR, but nothing unpushed
+      const prs = (_wt: string, branch: string): Effect.Effect<PrLook> => {
+        const n = branch.replace('feat/', '');
+        if (n === 'open') return Effect.succeed({ state: 'open', head: '' });
+        if (n === 'merged' || n === 'merged-more') return Effect.succeed({ state: 'merged', head: heads[n] ?? '' });
+        if (n === 'closed' || n === 'closed-dirty') return Effect.succeed({ state: 'closed', head: '' });
+        return Effect.succeed({ state: 'none', head: '' });
+      };
+      const uses = idle(paths(names, tree), now);
+      const done = await pruneTrees(gitRun, home, 'host', uses, false, now, undefined, prs);
+      expect(byName(done)).toEqual({
+        open: 'skipped: its PR is open',
+        merged: 'cleaned: its PR is merged',
+        closed: 'skipped: 1 commits on no remote branch', // closed, never merged: its commit is nowhere else
+        none: 'cleaned: its chats are archived or deleted',
+        'merged-more': 'skipped: 2 commits on no remote branch', // one more than the PR held
+        'closed-dirty': 'skipped: 1 uncommitted or untracked changes',
+      });
+      expect(existsSync(tree('merged'))).toBe(false);
+      expect(existsSync(tree('none'))).toBe(false);
+      for (const n of ['open', 'closed', 'merged-more', 'closed-dirty']) expect(existsSync(tree(n))).toBe(true);
+      expect(git(['worktree', 'list'], repo)).not.toContain('app/merged ');
+    });
+
+    test('a closed PR whose commits are on the remote lets its clean worktree go', async () => {
+      const { home, tree, now } = repoWithBranches(['pushed']);
+      commit(tree('pushed'), 'p.txt', OLD);
+      git(['push', '-q', 'origin', 'feat/pushed'], tree('pushed'));
+      const prs = (): Effect.Effect<PrLook> => Effect.succeed({ state: 'closed', head: '' });
+      const done = await pruneTrees(
+        gitRun,
+        home,
+        'host',
+        idle({ pushed: tree('pushed') }, now),
+        false,
+        now,
+        undefined,
+        prs,
+      );
+      expect(byName(done)).toEqual({ pushed: 'cleaned: its PR is closed' });
+    });
+
+    test('unsaved changes of a merged PR stay for three days, then go, kept as a ref', async () => {
+      const { home, repo, tree, now } = repoWithBranches(['fresh', 'stale']);
+      const heads: Record<string, string> = {};
+      for (const n of ['fresh', 'stale']) {
+        heads[n] = commit(tree(n), `${n}.txt`, OLD);
+        write(join(tree(n), 'wip.txt'), `${n} work in progress`);
+      }
+      const longAgo = (now - 5 * DAY) / SECOND_MS;
+      utimesSync(join(tree('stale'), 'wip.txt'), longAgo, longAgo);
+      const prs = (_wt: string, branch: string): Effect.Effect<PrLook> =>
+        Effect.succeed({ state: 'merged', head: heads[branch.replace('feat/', '')] ?? '' });
+      const uses = idle({ fresh: tree('fresh'), stale: tree('stale') }, now);
+      const dry = await pruneTrees(gitRun, home, 'host', uses, true, now, undefined, prs);
+      expect(byName(dry).stale).toContain('cleaned: its PR is merged; 1 unsaved changes left over, kept as a ref');
+      expect(existsSync(tree('stale'))).toBe(true);
+      const done = await pruneTrees(gitRun, home, 'host', uses, false, now, undefined, prs);
+      expect(byName(done).fresh).toContain(
+        'skipped: 1 unsaved changes; its PR is merged, so it goes 3 days after the last one',
+      );
+      expect(existsSync(tree('fresh'))).toBe(true);
+      expect(existsSync(tree('stale'))).toBe(false);
+      const saved = git(['rev-parse', '--verify', 'refs/agentlab/removed/app-stale'], repo).trim();
+      expect(git(['show', '--stat', '--format=', saved], repo)).toContain('wip.txt');
+    });
+
+    test('without GitHub, git decides: a HEAD that main holds goes, a branch with its own work stays', async () => {
+      const { folder, home, tree, now } = (() => {
+        const base = repoWithBranches(['inmain', 'work']);
+        commit(base.tree('work'), 'w.txt', OLD);
+        return { ...base, folder: join(base.home, '..') };
+      })();
+      const fake = fakeHost({ cluster: { agents: [], host_agent: { id: 'host', folder } } });
+      const wt = { inmain: tree('inmain'), work: tree('work') };
+      const wire = Object.fromEntries(
+        Object.values(wt).map((p) => [
+          p,
+          { done: (now - 5 * DAY) / SECOND_MS, running: false, open: 0, last: (now - 5 * DAY) / SECOND_MS },
+        ]),
+      );
+      fake.answer = (cmd, opts) => {
+        if (cmd.at(-1)?.endsWith('/api/t3/worktrees')) return accountsAnswer({ known: true, trees: wire });
+        if (cmd[0] === 'gh') return { code: 1, out: 'gh: not logged in' }; // GitHub can't say
+        return run(cmd, opts);
+      };
+      git(['fetch', '-q', 'origin'], join(home, 'src/app'));
+      const items = await Effect.runPromise(hostagent(fake.host).tidy(false, now));
+      const trees = items.filter((i) => i.kind === 'worktree');
+      expect(byName(trees)).toEqual({
+        inmain: 'cleaned: its PR is merged',
+        work: 'skipped: 1 commits on no remote branch',
+      });
+      expect(existsSync(wt.inmain)).toBe(false);
+      expect(existsSync(wt.work)).toBe(true);
+      const asked = fake.calls.find((c) => c.cmd[0] === 'gh');
+      expect(asked?.opts.env?.['HOME']).toBe(home); // the host agent's own gh login
+    });
   });
 });
 
