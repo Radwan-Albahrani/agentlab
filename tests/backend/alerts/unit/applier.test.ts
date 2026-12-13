@@ -698,6 +698,80 @@ describe('the disk budget and agents disks', () => {
     expect(await check(host, NO_MEMORY, t + 15 * SECOND_MS)).toEqual([]);
     expect(fake.calls.filter((c) => c.cmd.at(-1)?.endsWith('/api/t3/notice'))).toHaveLength(3);
   });
+
+  describe('a warning to agents waits for the cleanup its crossing started', () => {
+    const WSL_FREE = (pct: number): Disk => diskOf(120 * GB, ((100 - pct) / 100) * 120 * GB);
+
+    // A host whose disk reads `pct` % full (the WSL disk), and the notices told to agents so far.
+    function setup(
+      pct: number,
+      at: number,
+    ): { fake: Fake; told: () => number; read: (pct: number, at: number) => void } {
+      const fake = storageHost();
+      fake.answer = (cmd) => (cmd[1] === 'ps' ? { code: 0, out: 'c-1\n' } : accountsAnswer({ chat: 'newest' }));
+      const read = (p: number, t: number): void => {
+        saveUsage(fake.host.store, { at: t, budget: budgetAt(40, t, WSL_FREE(p)) });
+      };
+      read(pct, at);
+      const told = (): number => fake.calls.filter((c) => c.cmd.at(-1)?.endsWith('/api/t3/notice')).length;
+      return { fake, told, read };
+    }
+
+    test('the push goes out at once, the agents are told only if the disk is still that full after the cleanup', async () => {
+      const t0 = Date.now() - 20 * SECOND_MS;
+      const { fake, told, read } = setup(83, t0);
+      const first = await check(fake.host, NO_MEMORY, t0);
+      expect(first.map((n) => n.key)).toEqual(['storage:wsl']); // the admins' push is not held
+      expect(told()).toBe(0);
+      expect(load(fake.host).held['storage:wsl']?.tell.text).toContain("the machine's disk is 83% full");
+      await check(fake.host, NO_MEMORY, t0 + 15 * SECOND_MS); // no cleanup has finished
+      expect(told()).toBe(0);
+      fake.host.events.record('cleanup', 'Cleanup freed 3.0 GB');
+      await check(fake.host, NO_MEMORY, t0 + 16 * SECOND_MS); // finished, but the disks are not measured again yet
+      expect(told()).toBe(0);
+      const measured = Date.now() + 1000;
+      read(83, measured);
+      await check(fake.host, NO_MEMORY, measured);
+      expect(told()).toBe(2);
+      expect(load(fake.host).held).toEqual({});
+      await check(fake.host, NO_MEMORY, measured + 15 * SECOND_MS);
+      expect(told()).toBe(2);
+    });
+
+    test('nobody is told when the cleanup brought the disk under its level', async () => {
+      for (const after of [70, 78]) {
+        // 78 %: the incident stays open a few points under its level, but the disk is no longer at it
+        const t0 = Date.now() - 20 * SECOND_MS;
+        const { fake, told, read } = setup(83, t0);
+        await check(fake.host, NO_MEMORY, t0);
+        fake.host.events.record('cleanup', 'Cleanup freed 15.0 GB');
+        const measured = Date.now() + 1000;
+        read(after, measured);
+        await check(fake.host, NO_MEMORY, measured);
+        expect([after, told(), load(fake.host).held]).toEqual([after, 0, {}]);
+      }
+    });
+
+    test('a cleanup that never finishes holds the notice for half an hour at most', async () => {
+      const t0 = Date.now() - HOUR_MS;
+      const { fake, told, read } = setup(83, t0);
+      await check(fake.host, NO_MEMORY, t0);
+      read(83, t0 + 29 * MINUTE_MS);
+      await check(fake.host, NO_MEMORY, t0 + 29 * MINUTE_MS);
+      expect(told()).toBe(0);
+      read(83, t0 + 31 * MINUTE_MS);
+      await check(fake.host, NO_MEMORY, t0 + 31 * MINUTE_MS);
+      expect(told()).toBe(2);
+    });
+
+    test('the block level is told at once: new builds are refused already', async () => {
+      const t0 = Date.now();
+      const { fake, told } = setup(97, t0);
+      await check(fake.host, NO_MEMORY, t0);
+      expect(told()).toBe(2);
+      expect(load(fake.host).held).toEqual({});
+    });
+  });
 });
 
 describe('the server stalling under its VM', () => {

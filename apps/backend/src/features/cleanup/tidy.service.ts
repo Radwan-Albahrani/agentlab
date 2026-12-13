@@ -14,6 +14,7 @@ import { CleanupDedupeService, type CleanupDedupe } from './dedupe.service.ts';
 import { CleanupLogService, type CleanupLogApi } from './log.service.ts';
 import { CleanupProcsService, type CleanupProcs } from './procs.service.ts';
 import { CleanupScanService, type CleanupScan } from './scan.service.ts';
+import { CleanupScratchService, type CleanupScratch } from './scratch.service.ts';
 import {
   CACHES_AT,
   CLEAR_CACHES,
@@ -23,6 +24,7 @@ import {
   LONG,
   NOTICE_DAYS,
   ORPHAN_DAYS,
+  reportLine,
   SCRATCH_DAYS,
   SCRATCH_FULL_DAYS,
   SETTLED_HOURS,
@@ -59,6 +61,7 @@ export class CleanupTidyService extends Context.Service<CleanupTidyService, Clea
     log: CleanupLogApi,
     inventory: StacksInventoryService['Service'],
     disks: StorageDisksService['Service'],
+    scratch: CleanupScratch,
   ): CleanupTidy {
     const used = (path: string): [number, number] => {
       const s = statfsSync(path);
@@ -179,6 +182,11 @@ export class CleanupTidyService extends Context.Service<CleanupTidyService, Clea
           lines.push(`${id}: ${verb} ${c.name} (${gb(c.bytes)} GB)`);
           items.push(c);
         }
+        step(`Clearing ${id}'s session scratch…`);
+        const scratched = yield* scratch.agent(id, cid, dry);
+        const scratchLine = reportLine(id, scratched, dry);
+        if (scratchLine) lines.push(scratchLine);
+        items.push(...scratched);
         if (dry) {
           // reading every package file takes minutes: only a real run does it
           items.push(files('identical package files', 'skipped', `shared by the real run; ${yield* lastShared(id)}`));
@@ -238,6 +246,7 @@ export class CleanupTidyService extends Context.Service<CleanupTidyService, Clea
     | CleanupLogService
     | StacksInventoryService
     | StorageDisksService
+    | CleanupScratchService
   > = Layer.effect(
     CleanupTidyService,
     Effect.gen(function* make() {
@@ -252,6 +261,7 @@ export class CleanupTidyService extends Context.Service<CleanupTidyService, Clea
           yield* CleanupLogService,
           yield* StacksInventoryService,
           yield* StorageDisksService,
+          yield* CleanupScratchService,
         ),
       );
     }),

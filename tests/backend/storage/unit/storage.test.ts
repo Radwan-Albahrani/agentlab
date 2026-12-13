@@ -42,16 +42,18 @@ describe('fill alerts', () => {
     expect(storage.alertChange(74, 80)).toEqual(['down', 0]);
   });
 
-  test('a disk past 90 % starts the cleanup now, once per level', async () => {
+  test('a disk reaching its warning level (80 %) starts the cleanup now, once per level', async () => {
     const { host, enqueued } = fakeHost();
     const state: storage.StorageState = {};
-    const use = { size: 100, used: 85, avail: 15 };
+    const use = { size: 100, used: 75, avail: 25 };
     await storage.alert(host, state, '/p/sara', 'sara disk', use);
-    expect(enqueued).toEqual([]); // 80 % only alerts
+    expect(enqueued).toEqual([]); // under the level: nothing
+    await storage.alert(host, state, '/p/sara', 'sara disk', { ...use, used: 85, avail: 15 });
+    expect(enqueued.map((e) => [e.kind, e.data])).toEqual([['janitor', { why: 'sara disk at 85%' }]]);
+    await storage.alert(host, state, '/p/sara', 'sara disk', { ...use, used: 86, avail: 14 });
+    expect(enqueued).toHaveLength(1); // the same level again: no new run
     await storage.alert(host, state, '/p/sara', 'sara disk', { ...use, used: 92, avail: 8 });
-    expect(enqueued.map((e) => e.kind)).toEqual(['janitor']);
-    await storage.alert(host, state, '/p/sara', 'sara disk', { ...use, used: 93, avail: 7 });
-    expect(enqueued).toHaveLength(1);
+    expect(enqueued).toHaveLength(2); // the next level
     expect(host.events.list(['alert']).map((e) => e.title)).toEqual(['💾 sara disk 92% full', '💾 sara disk 85% full']);
   });
 

@@ -16,6 +16,7 @@ export { StorageService } from './service.ts';
 export { StorageStoredService } from './stored.service.ts';
 export {
   budgetRefusal,
+  cleanedAfter,
   heavyRefusals,
   hostAgentFolder,
   lastBudget,

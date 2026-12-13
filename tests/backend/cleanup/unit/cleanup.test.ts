@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, wr
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CleanupItem } from '@agentlab/core/host';
+import { diskOf, type Disk } from '@agentlab/core/storage';
 import { DAY_MS, HOUR_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { Effect } from 'effect';
 import { CleanupLeftoversService } from '#backend/src/features/cleanup/leftovers.service.ts';
@@ -12,11 +13,19 @@ import { CleanupLogService } from '#backend/src/features/cleanup/log.service.ts'
 import { CleanupProcsService } from '#backend/src/features/cleanup/procs.service.ts';
 import { CleanupScanService } from '#backend/src/features/cleanup/scan.service.ts';
 import { CleanupService } from '#backend/src/features/cleanup/service.ts';
+import { CleanupWalkService } from '#backend/src/features/cleanup/walk.service.ts';
 import { worktreeItems } from '#backend/src/features/cleanup/utils/janitor.ts';
 import { epochMs } from '#backend/src/features/cleanup/utils/leftovers.ts';
 import { RUNS_KEPT } from '#backend/src/features/cleanup/utils/log.ts';
 import { kindOf } from '#backend/src/features/cleanup/utils/procs.ts';
-import { accountsAnswer, fakeHost, worktreesAnswer, write, type Fake } from '#tests/backend/support/host/helpers.ts';
+import {
+  accountsAnswer,
+  fakeHost,
+  NO_SCRATCH,
+  worktreesAnswer,
+  write,
+  type Fake,
+} from '#tests/backend/support/host/helpers.ts';
 
 const NOW = 1_800_000_000_000; // epoch ms
 const BOOT = NOW - 10 * DAY_MS;
@@ -494,6 +503,70 @@ describe("agentlab's leftovers on the host", () => {
     expect(existsSync(join(dir, 'agentlab-merge-a1'))).toBe(false);
     expect(existsSync(join(dir, 'other-thing'))).toBe(true);
   });
+
+  test('old hub-test and release-run folders go, but not while a process works in one', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'tmp-'));
+    const now = Date.now();
+    for (const rel of ['hub-test-a1', 'hub-test-live', 'agentlab-release-run-9', 'hub-testing-x']) {
+      write(join(dir, rel, 'file'), 'x'.repeat(5000));
+      const t = (now - 3 * DAY_MS) / SECOND_MS;
+      utimesSync(join(dir, rel), t, t);
+      utimesSync(join(dir, rel, 'file'), t, t);
+    }
+    const live = [join(dir, 'hub-test-live', 'sub'), '/somewhere/else'];
+    const items = await Effect.runPromise(
+      CleanupLeftoversService.make(fakeHost().host).temps(false, now, dir, join(dir, 'no-mounts'), live),
+    );
+    expect(items.map((i) => [i.name, i.outcome, i.why.replace(/ \d+ d.*/, '')])).toEqual([
+      ['agentlab-release-run-9', 'cleaned', "agentctl's, untouched"],
+      ['hub-test-a1', 'cleaned', "agentctl's, untouched"],
+      ['hub-test-live', 'skipped', 'a process is running in it'],
+    ]);
+    expect(existsSync(join(dir, 'hub-test-a1'))).toBe(false);
+    expect(existsSync(join(dir, 'hub-test-live'))).toBe(true);
+    expect(existsSync(join(dir, 'hub-testing-x'))).toBe(true); // not a prefix of its own
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  describe('Docker, while the disk is above its warning level', () => {
+    const level = (pct: number): Disk => diskOf(100e9, 100e9 - pct * 1e9);
+    const pruned = (fake: Fake): string[][] =>
+      fake.calls
+        .filter((c) => c.cmd[1] === 'builder' || c.cmd[1] === 'buildx' || c.cmd[1] === 'image')
+        .map((c) => c.cmd.slice(1));
+
+    test('build cache and untagged images unused for a day are pruned, and the sizes reported', async () => {
+      const fake = fakeHost();
+      fake.answer = (cmd) => {
+        if (cmd[1] === 'builder') return { code: 0, out: 'Total:\t3.2GB' };
+        if (cmd[1] === 'buildx') return { code: 1, out: 'no builder "agentlab"' }; // none on this cluster: no failure
+        return { code: 0, out: 'Total reclaimed space: 1.5GB' };
+      };
+      const left = CleanupLeftoversService.make(fake.host, CleanupWalkService.make(), () => level(85));
+      const items = await Effect.runPromise(left.dockerFull(false));
+      expect(items.map((i) => [i.name, i.outcome, i.bytes])).toEqual([
+        ['build cache', 'cleaned', 3.2e9],
+        ['untagged images', 'cleaned', 1.5e9],
+      ]);
+      expect(pruned(fake)).toEqual([
+        ['builder', 'prune', '-f', '--filter', 'until=24h'],
+        ['buildx', 'prune', '--builder', 'agentlab', '-f', '--filter', 'until=24h'],
+        ['image', 'prune', '-f', '--filter', 'until=24h'],
+      ]);
+    });
+
+    test('a dry run only lists, and a disk with room is left alone', async () => {
+      const fake = fakeHost();
+      const full = CleanupLeftoversService.make(fake.host, CleanupWalkService.make(), () => level(85));
+      expect((await Effect.runPromise(full.dockerFull(true))).map((i) => i.name)).toEqual([
+        'build cache',
+        'untagged images',
+      ]);
+      const roomy = CleanupLeftoversService.make(fake.host, CleanupWalkService.make(), () => level(60));
+      expect(await Effect.runPromise(roomy.dockerFull(false))).toEqual([]);
+      expect(pruned(fake)).toEqual([]);
+    });
+  });
 });
 
 describe('the record', () => {
@@ -522,6 +595,7 @@ describe('the record', () => {
       { pruneTrees: () => Effect.succeed([]), tidy: () => Effect.succeed([]) },
       { ...CleanupLeftoversService.make(host), all: () => Effect.succeed([item]) },
       store,
+      NO_SCRATCH,
     );
     await Effect.runPromise(cleanup.run(true, 'preview'));
     expect(await Effect.runPromise(store.read)).toMatchObject({

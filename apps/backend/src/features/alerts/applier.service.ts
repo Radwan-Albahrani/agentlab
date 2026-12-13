@@ -12,9 +12,9 @@ import { askAccounts } from '@/core/accounts-client.ts';
 import { failing, CheckFailed } from '@/core/errors.ts';
 import { now } from '@/core/utils/clock.ts';
 import { HostContext, type Host, type Tell } from '@/core/host-context.ts';
-import { MEMORY_STALL_MIN, MEMORY_SOME_AVG10, MEMORY_FULL_AVG10 } from '@/core/utils/host-settings.ts';
+import { HOLD_NOTICE_MS, MEMORY_STALL_MIN, MEMORY_SOME_AVG10, MEMORY_FULL_AVG10 } from '@/core/utils/host-settings.ts';
 import { containersOf, StacksInventoryService } from '@/features/stacks/index.ts';
-import { hostAgentFolder, usageOf } from '@/features/storage/index.ts';
+import { cleanedAfter, hostAgentFolder, usageOf } from '@/features/storage/index.ts';
 import { AlertsFilesService, type AlertsFiles } from './files.service.ts';
 import {
   apply,
@@ -38,6 +38,7 @@ import {
   STALL_KEY,
   stallReading,
   storageReadings,
+  waitsForCleanup,
   watchdogReadings,
   whoIs,
   type AlertsFile,
@@ -194,6 +195,31 @@ export class AlertsApplierService extends Context.Service<AlertsApplierService, 
         }
       });
 
+    // The held warnings that are due: the cleanup their crossing started has finished and the disks were measured after it,
+    // and the disk is still at its level (then it is told; below it, nothing is), or HOLD_NOTICE_MS passed (then it is told).
+    // One whose incident ended is dropped.
+    const releaseHeld = (file: AlertsFile, readings: readonly Reading[], at: number): Tell[] => {
+      const out: Tell[] = [];
+      const usage = usageOf(host.store);
+      for (const [key, held] of Object.entries(file.held)) {
+        if (!file.machines[key]) {
+          delete file.held[key];
+          continue;
+        }
+        const cleaned = cleanedAfter(host, held.at);
+        const measured = cleaned > 0 && (usage?.at ?? 0) >= cleaned && (usage?.budget?.at ?? 0) >= cleaned;
+        const level = readings.find((r) => r.key === key)?.atLevel;
+        if (measured && level !== undefined) {
+          if (level) out.push(held.tell);
+          delete file.held[key];
+        } else if (at - held.at >= HOLD_NOTICE_MS) {
+          out.push(held.tell);
+          delete file.held[key];
+        }
+      }
+      return out;
+    };
+
     const look = (at = now()): Effect.Effect<AlertNotice[], CheckFailed> =>
       Effect.gen(function* looking() {
         const file = load();
@@ -230,11 +256,16 @@ export class AlertsApplierService extends Context.Service<AlertsApplierService, 
         for (const n of applied) host.events.record('alert', n.title, n.body, n.phase !== 'alert');
         const notices = oneCrossing(file, applied);
         forget(file);
-        host.store.dump('alerts.json', file);
+        const tells: Tell[] = [];
         for (const n of notices) {
           const tell = n.phase === 'alert' ? readings.find((r) => r.key === n.key)?.tell : undefined;
-          if (tell) yield* tellAgents(tell);
+          if (!tell) continue;
+          if (waitsForCleanup(n.key)) file.held[n.key] = { tell, at };
+          else tells.push(tell);
         }
+        tells.push(...releaseHeld(file, readings, at));
+        host.store.dump('alerts.json', file);
+        for (const tell of tells) yield* tellAgents(tell);
         if (failed.length)
           return yield* Effect.fail(new CheckFailed({ check: 'alerts', why: `Error: ${failed.join('; ')}` }));
         return notices;

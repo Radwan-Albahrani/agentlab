@@ -16,6 +16,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
+import type { CleanupItem } from '@agentlab/core/host';
 import { replaceFile } from '@agentlab/platform/files/safe';
 import { DAY_MS, HOUR_MS, MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { Effect } from 'effect';
@@ -25,6 +26,7 @@ import { CleanupLeftoversService } from '#backend/src/features/cleanup/leftovers
 import { CleanupLogService } from '#backend/src/features/cleanup/log.service.ts';
 import { CleanupProcsService } from '#backend/src/features/cleanup/procs.service.ts';
 import { CleanupScanService } from '#backend/src/features/cleanup/scan.service.ts';
+import type { CleanupScratch } from '#backend/src/features/cleanup/scratch.service.ts';
 import { CleanupService } from '#backend/src/features/cleanup/service.ts';
 import { CleanupTidyService } from '#backend/src/features/cleanup/tidy.service.ts';
 import { StacksInventoryService } from '#backend/src/features/stacks/inventory.service.ts';
@@ -37,7 +39,7 @@ import {
 } from '#backend/src/features/cleanup/utils/janitor.ts';
 import { CleanupWalkService, type Walk } from '#backend/src/features/cleanup/walk.service.ts';
 import type { Host } from '#backend/src/core/host-context.ts';
-import { accountsAnswer, fakeHost, worktreesAnswer, write } from '#tests/backend/support/host/helpers.ts';
+import { accountsAnswer, fakeHost, NO_SCRATCH, worktreesAnswer, write } from '#tests/backend/support/host/helpers.ts';
 import { REPO } from '#tests/support/repo.ts';
 
 const DAY = DAY_MS;
@@ -48,7 +50,7 @@ const stamped = (path: string, atMs: number): void => {
 };
 
 // The cleanup's parts over a host, with the walk or the dedupe replaced where a test spies on it.
-function parts(host: Host, over: { walk?: Walk; dedupe?: CleanupDedupe } = {}) {
+function parts(host: Host, over: { walk?: Walk; dedupe?: CleanupDedupe; scratch?: CleanupScratch } = {}) {
   const walk = over.walk ?? CleanupWalkService.make();
   const scan = CleanupScanService.make(host, walk);
   const log = CleanupLogService.make(host);
@@ -62,6 +64,7 @@ function parts(host: Host, over: { walk?: Walk; dedupe?: CleanupDedupe } = {}) {
     log,
     StacksInventoryService.make(),
     StorageDisksService.make(),
+    over.scratch ?? NO_SCRATCH,
   );
   return { scan, tidy, log, dedupe };
 }
@@ -269,6 +272,78 @@ test('a fixed WSL disk is never asked to compact, however much a cleanup freed',
   expect(fake.calls).toEqual([]);
 });
 
+describe('session scratch, temporary folders and Docker in a run', () => {
+  const scratched: CleanupItem = {
+    kind: 'files',
+    agent: 'host',
+    name: '14 scratch folders of finished sessions',
+    outcome: 'cleaned',
+    why: 'untouched 2 days',
+    bytes: 13 * 10 ** 9,
+  };
+  const temp: CleanupItem = { kind: 'temp', agent: '', name: '3 folders', outcome: 'cleaned', why: '', bytes: 2e9 };
+  const docker: CleanupItem = {
+    kind: 'docker',
+    agent: '',
+    name: 'build cache',
+    outcome: 'cleaned',
+    why: '',
+    bytes: 4e9,
+  };
+
+  test('a run reports one line per kind with its size, and counts it in what it freed', async () => {
+    const { host } = fakeHost();
+    const cleanup = CleanupService.make(
+      host,
+      {
+        tidy: () => Effect.succeed({ lines: [], freed: 0, items: [] }),
+        trim: () => Effect.succeed([]),
+        compact: () => Effect.succeed(''),
+      },
+      { pruneTrees: () => Effect.succeed([]), tidy: () => Effect.succeed([]) },
+      { ...CleanupLeftoversService.make(host), all: () => Effect.succeed([temp, docker]) },
+      CleanupLogService.make(host),
+      { ...NO_SCRATCH, host: () => Effect.succeed([scratched]) },
+    );
+    const real = await Effect.runPromise(cleanup.run(false));
+    expect(real.report).toEqual([
+      'host agent: removed 14 scratch folders of finished sessions (13.0 GB)',
+      'host: temporary folders: removed 3 folders (2.0 GB)',
+      'host: Docker: removed build cache (4.0 GB)',
+      'stopped or removed 1 leftovers',
+    ]);
+    expect(real.freed).toBe(19 * 10 ** 9);
+    const dry = await Effect.runPromise(cleanup.run(true));
+    expect(dry.report[0]).toBe('host agent: would remove 14 scratch folders of finished sessions (13.0 GB)');
+  });
+
+  test("an agent's own scratch is cleared with its caches and reported under its name", async () => {
+    const fake = fakeHost();
+    const sara = fake.cfg.agents[0];
+    if (!sara) throw new Error('no agent');
+    fake.answer = (cmd) => {
+      const line = cmd.join(' ');
+      if (line.startsWith('docker ps -q')) return { code: 0, out: 'c1' };
+      if (line.endsWith('/api/t3/worktrees')) return worktreesAnswer({});
+      if (line.includes('agent-worktree-remove')) return { code: 0, out: 'removed 0 worktrees: none' };
+      return { code: 0, out: '' };
+    };
+    const asked: [string, string, boolean][] = [];
+    const scratch: CleanupScratch = {
+      ...NO_SCRATCH,
+      agent: (agent, cid, dry) => {
+        asked.push([agent, cid, dry]);
+        return Effect.succeed([{ ...scratched, agent }]);
+      },
+    };
+    const { tidy } = parts(fake.host, { scratch });
+    const got = await Effect.runPromise(tidy.tidy(sara, false));
+    expect(asked).toEqual([['sara', 'c1', false]]);
+    expect(got.lines).toContain('sara: removed 14 scratch folders of finished sessions (13.0 GB)');
+    expect(got.items.some((i) => i.agent === 'sara' && i.name === scratched.name)).toBe(true);
+  });
+});
+
 test("the cleanup reports on the hub's event feed in the same shape", async () => {
   const { host } = fakeHost();
   const cleanup = CleanupService.make(
@@ -281,6 +356,7 @@ test("the cleanup reports on the hub's event feed in the same shape", async () =
     { pruneTrees: () => Effect.succeed([]), tidy: () => Effect.succeed([]) },
     { ...CleanupLeftoversService.make(host), all: () => Effect.succeed([]) },
     CleanupLogService.make(host),
+    NO_SCRATCH,
   );
   const result = await Effect.runPromise(cleanup.run(false));
   expect(result.freed).toBe(4 * 10 ** 9);
@@ -370,6 +446,7 @@ describe('the preview', () => {
       { pruneTrees: () => Effect.succeed([]), tidy: () => Effect.succeed([]) },
       { ...CleanupLeftoversService.make(fake.host), all: () => Effect.succeed([]) },
       CleanupLogService.make(fake.host),
+      NO_SCRATCH,
     );
     const dry = await Effect.runPromise(cleanup.run(true));
     expect([most, together]).toEqual([2, true]);

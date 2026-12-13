@@ -1,5 +1,6 @@
 // Where the host's files are and how often it looks; the cluster's data folder decides most of it.
 import { dirname, join } from 'node:path';
+import { WARN_AT } from '@agentlab/core/storage';
 import { HOUR_MS, MINUTE_MS } from '@agentlab/platform/utils/time';
 
 export const CLUSTER_PATH = process.env['AGENTLAB_CLUSTER'] ?? '/srv/agentlab/rendered/cluster.json';
@@ -17,7 +18,8 @@ export const SECRETS_MAP =
 
 export const ALERT_LEVELS = [80, 90, 95] as const; // % full
 export const REARM_BELOW = 5; // points below a level before it alerts again
-export const JANITOR_AT = 90; // % full: the cleanup runs now rather than at its next scheduled time
+export const JANITOR_AT = WARN_AT; // % full: the cleanup runs now rather than at its next scheduled time, before agents are told
+export const HOLD_NOTICE_MS = 30 * MINUTE_MS; // a storage warning to agents waits this long at most for the cleanup it started
 export const SCAN_EVERY_MS = 3 * HOUR_MS; // per-folder breakdown of what each agent stores
 export const SCAN_MIN_BYTES = 200_000_000; // smaller folders are left out of the breakdown
 export const SCAN_DEPTH = 4; // deep enough to name what fills a folder (home/.local/share/docker)

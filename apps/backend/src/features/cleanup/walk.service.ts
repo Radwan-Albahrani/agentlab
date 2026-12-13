@@ -1,7 +1,7 @@
 // Folder walks the cleanup shares: what is in a folder, when anything in it last changed, and what removing it frees.
 // Agents' folders are walked through open folder handles (SafeFolder), so a link an agent plants is never followed. The
 // walks are synchronous: a handle is closed with `using` where it is opened.
-import { lstatSync, readdirSync } from 'node:fs';
+import { lstatSync, readdirSync, readlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { MAX_DEPTH, SafeFolder } from '@agentlab/platform/files/safe';
 import { Context, Layer } from 'effect';
@@ -20,6 +20,8 @@ export interface Walk {
   readonly size: (path: string) => number;
   // `name` in an open folder removed with all it holds, never through a link; the space it gave back
   readonly removeTree: (parent: SafeFolder, name: string) => number;
+  // the working folders of the processes /proc (the host's) shows, as each process sees them
+  readonly cwds: (proc?: string) => string[];
 }
 
 export class CleanupWalkService extends Context.Service<CleanupWalkService, Walk>()(
@@ -103,6 +105,17 @@ export class CleanupWalkService extends Context.Service<CleanupWalkService, Walk
       newestIn,
       size,
       removeTree: (parent, name) => parent.removeTree(name),
+      cwds: (proc = '/proc') => {
+        const out: string[] = [];
+        for (const pid of readdirSync(proc).filter((name) => /^\d+$/.test(name))) {
+          try {
+            out.push(readlinkSync(join(proc, pid, 'cwd')));
+          } catch {
+            continue; // gone meanwhile, or not ours to read
+          }
+        }
+        return out;
+      },
     };
   }
 
