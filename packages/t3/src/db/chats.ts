@@ -2,8 +2,9 @@
 // workers', its activity, the approvals it waits on, what a check run handed back, its model and mode.
 import { and, desc, eq, inArray, isNull, like, max, notInArray, sql } from 'drizzle-orm';
 import { Effect } from 'effect';
-import { dbError, epochMs, parentOf, query, SETTLED, type T3, type T3DbError } from './index.ts';
-import { asString as str } from '@agentlab/platform/utils/json';
+import { dbError, epochMs, field, parentOf, query, SETTLED, type T3, type T3DbError } from './index.ts';
+import { asString as str, isRecord } from '@agentlab/platform/utils/json';
+import { limitStops } from './stopped.ts';
 import { Message, Project, Request, Run, Thread, TurnItem } from './schema.ts';
 
 // The chats a chat started (its workers, its subagents).
@@ -23,6 +24,18 @@ export interface RunsRead {
   going: { thread: string; status: string }[]; // its runs, and those of chats it started, with no finished status
   last: string; // the status of its own run that ended last, or that started last while it goes ('' : none)
   ended: number; // when that run ended (epoch ms, 0: none or not yet)
+  error?: string; // why that run failed, from its error item (set only when it failed and T3 said)
+  limit?: number | null; // a usage limit stopped that run: when it resets (epoch ms, null: nothing says); unset otherwise
+}
+
+// The words of a T3 `error` turn item (JSON): its failure message, else its title or message.
+function errorWords(payload: unknown): string {
+  if (!isRecord(payload)) return '';
+  const failure = isRecord(payload['failure']) ? payload['failure'] : undefined;
+  const words = [failure?.['message'], payload['title'], payload['message']].find(
+    (w): w is string => typeof w === 'string' && w !== '',
+  );
+  return (words ?? '').slice(0, 300);
 }
 
 // The chat's runs and those of the chats it started (which T3's stop stops with it).
@@ -38,14 +51,47 @@ export function runsOf(db: T3, thread: string): Effect.Effect<RunsRead, T3DbErro
     )).map((r) => ({ thread: r.thread, status: r.status ?? '' }));
     const last = yield* query(() =>
       db
-        .select({ status: Run.status, ended: Run.completedAt })
+        .select({ run: Run.runId, status: Run.status, ended: Run.completedAt })
         .from(Run)
         .where(eq(Run.threadId, thread))
         .orderBy(desc(sql`coalesce(${Run.completedAt}, ${Run.requestedAt})`), desc(Run.requestedAt))
         .limit(1)
         .get(),
     );
-    return { going, last: last?.status ?? '', ended: epochMs(last?.ended) };
+    const failed = last?.status === 'failed' ? last.run : undefined;
+    const item = failed
+      ? yield* query(() =>
+          db
+            .select({ payload: TurnItem.payload })
+            .from(TurnItem)
+            .where(
+              and(
+                eq(TurnItem.threadId, thread),
+                eq(TurnItem.type, 'error'),
+                eq(field(TurnItem.payload, 'runId'), failed),
+              ),
+            )
+            .orderBy(desc(TurnItem.ordinal))
+            .limit(1)
+            .get(),
+        )
+      : undefined;
+    const error = errorWords(item?.payload);
+    // a usage limit is read only off a settled newest run that finished or failed
+    const settled = last && !going.length && (last.status === 'completed' || last.status === 'failed');
+    const [limited, resetsAt] = settled
+      ? ((yield* limitStops(db, [{ run: last.run, thread, status: last.status, done: last.ended }])).get(last.run) ?? [
+          false,
+          null,
+        ])
+      : [false, null];
+    return {
+      going,
+      last: last?.status ?? '',
+      ended: epochMs(last?.ended),
+      ...(error && { error }),
+      ...(limited && { limit: resetsAt }),
+    };
   });
 }
 

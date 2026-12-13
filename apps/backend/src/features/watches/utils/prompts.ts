@@ -425,7 +425,7 @@ export function confirmBatchWords(o: {
   return `The watches on ${joined(o.numbers)} ask first, together. ${allowWords(o.reads, o.asks, o.tools)}${left} Allow?`;
 }
 
-function clock(at: number): string {
+export function clock(at: number): string {
   return new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 }
 

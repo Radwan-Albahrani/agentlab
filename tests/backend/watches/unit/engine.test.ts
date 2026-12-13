@@ -592,6 +592,151 @@ describe('a PR watch', () => {
     expect([rig.sent.length, state(id)]).toEqual([sent, 'mapping']);
   });
 
+  describe('a chat that ends without its file', () => {
+    // The chat as T3 shows it after the first turn wrote nothing: each look at `running` is one poll, `after` says
+    // what a poll sees once the reminder is sent, the clock moving `tick` on each.
+    async function reminded(
+      after: (poll: number, write: () => void) => { running: boolean; ended?: boolean; last?: string; error?: string },
+      tick = 0,
+    ) {
+      const { id } = await engine.start(rig.d, { pr: 'acme/api#123', by: 'the owner in Slack', called: FROM_SLACK });
+      let path = '';
+      let polls = -1; // -1: the reminder not sent yet
+      let view: ReturnType<typeof after> = { running: false };
+      const send = rig.d.chats.send.bind(rig.d.chats);
+      rig.d.chats.send = (thread, message) => {
+        path = /(\/\S+\/watch-[^\s]+\/[\w.-]+\.json)/.exec(message)?.[1] ?? path;
+        if (message.includes('is waiting for')) polls = 0;
+        return send(thread, message);
+      };
+      rig.d.chats.running = () => {
+        if (polls >= 0) {
+          rig.ctx.clock += tick;
+          view = after(polls++, () => {
+            mkdirSync(join(path, '..'), { recursive: true });
+            writeFileSync(path, JSON.stringify(PLAN));
+          });
+        }
+        return Promise.resolve(view.running);
+      };
+      rig.d.chats.runs = () =>
+        Promise.resolve({
+          going: [],
+          last: view.last ?? 'completed',
+          ended: view.ended ? rig.ctx.clock : 0,
+          restarted: 0,
+          ...(view.error && { error: view.error }),
+        });
+      const saved: Record<string, unknown>[] = [];
+      const step = (data: { retried?: boolean; sent?: boolean; sinceMs?: number } = {}) =>
+        engine.explore(rig.d, { watchId: id, ...data }, (patch) => {
+          saved.push(patch);
+          return Promise.resolve();
+        });
+      return { id, step, saved };
+    }
+
+    test('a reminder whose turn starts late is waited for, and its file counts', async () => {
+      // two polls with nothing running (the turn is still starting), two running, then it wrote the file and ended
+      const { id, step } = await reminded((poll, write) => {
+        if (poll === 3) write();
+        return { running: poll === 2 || poll === 3 };
+      });
+      await step();
+      expect([state(id), rig.sent.filter((m) => m.includes('is waiting for')).length]).toEqual(['validating', 1]);
+    });
+
+    test('a reminder nobody answers fails saying its turn never started', async () => {
+      const { id, step } = await reminded(() => ({ running: false }), 30 * SECOND_MS);
+      await step();
+      expect([state(id), row(id).context.need?.kind]).toEqual(['needs_you', 'error']);
+      expect(row(id).context.need?.detail).toBe(
+        'the exploration ended without handing over its claims: the reminder to write watch.json was never answered: its turn did not start',
+      );
+    });
+
+    test('a reminder turn that ends without the file says the turn ended without it', async () => {
+      const { id, step } = await reminded(() => ({ running: false, ended: true, last: 'completed' }));
+      await step();
+      expect(row(id).context.need?.detail).toBe(
+        'the exploration ended without handing over its claims: the turn ended without writing watch.json',
+      );
+    });
+
+    test('a provider error ends the step once for a try later; the second says why', async () => {
+      const { id, step, saved } = await reminded(() => ({ running: false }));
+      rig.d.chats.runs = () =>
+        Promise.resolve({ going: [], last: 'failed', ended: rig.ctx.clock, restarted: 0, error: 'overloaded_error' });
+      const later = await step().catch((e: unknown) => e);
+      expect(later).toBeInstanceOf(engine.Later);
+      expect((later as engine.Later).untilMs).toBe(rig.ctx.clock + engine.RETRY_AFTER_MS);
+      const nudges = () => rig.sent.filter((m) => m.includes('is waiting for')).length;
+      expect([state(id), saved.at(-1), nudges()]).toEqual([
+        'mapping',
+        { sent: false, reminded: false, retried: true },
+        0,
+      ]);
+      await step({ retried: true }); // the second try fails again: now it goes to the owner
+      expect(row(id).context.need?.detail).toBe(
+        "the exploration ended without handing over its claims: the chat's turn failed: overloaded_error",
+      );
+    });
+
+    test('a usage limit is no failure: the step waits for the reset, says when, and goes on once the chat is continued', async () => {
+      const { id, step, saved } = await reminded(() => ({ running: false }));
+      const resetsAt = rig.ctx.clock + HOUR_MS;
+      rig.d.chats.runs = () =>
+        Promise.resolve({ going: [], last: 'failed', ended: rig.ctx.clock, restarted: 0, limit: resetsAt });
+      const later = await step().catch((e: unknown) => e);
+      const at = resetsAt + engine.LIMIT_AFTER_MS;
+      expect(later).toBeInstanceOf(engine.Later);
+      expect((later as engine.Later).untilMs).toBe(at);
+      const nudges = () => rig.sent.filter((m) => m.includes('is waiting for')).length;
+      expect([state(id), row(id).context.need, saved.at(-1), nudges()]).toEqual(['mapping', null, { sinceMs: at }, 0]);
+      expect(row(id).log.at(-1)?.what).toBe(`waiting for the usage limit to reset at ${prompts.clock(at)}`);
+      // after the reset the waits feature has continued the chat: its turn runs, writes the file and ends
+      rig.ctx.clock = at;
+      let polls = 0;
+      rig.d.chats.running = () => {
+        if (++polls === 3) {
+          const path = /(\/\S+\/watch-[^\s]+\/[\w.-]+\.json)/.exec(rig.sent[0] ?? '')?.[1] ?? '';
+          writeFileSync(path, JSON.stringify(PLAN));
+        }
+        return Promise.resolve(polls < 3);
+      };
+      rig.d.chats.runs = () => Promise.resolve({ going: [], last: 'completed', ended: rig.ctx.clock, restarted: 0 });
+      await step({ sent: true, sinceMs: at });
+      expect([state(id), nudges()]).toEqual(['validating', 0]);
+    });
+
+    test('a limit that says nothing of its reset is taken to reset an hour after the stop; one long past is no wait', async () => {
+      const { id, step } = await reminded(() => ({ running: false }), 30 * SECOND_MS);
+      const stopped = rig.ctx.clock;
+      rig.d.chats.runs = () =>
+        Promise.resolve({ going: [], last: 'completed', ended: stopped, restarted: 0, limit: null });
+      const nudges = () => rig.sent.filter((m) => m.includes('is waiting for')).length;
+      const later = await step().catch((e: unknown) => e);
+      expect((later as engine.Later).untilMs).toBe(stopped + HOUR_MS + engine.LIMIT_AFTER_MS);
+      rig.ctx.clock = stopped + 2 * HOUR_MS; // nothing continued it: the wait is over, the step ends as any other
+      await step({ sent: true });
+      expect([state(id), nudges()]).toEqual(['needs_you', 1]); // reminded once, then failed as any other
+    });
+
+    test('an interrupted turn is a try later too, and Retry on the failed watch explores again', async () => {
+      const { id, step } = await reminded(() => ({ running: false }));
+      rig.d.chats.runs = () => Promise.resolve({ going: [], last: 'interrupted', ended: rig.ctx.clock, restarted: 0 });
+      expect(await step().catch((e: unknown) => e)).toBeInstanceOf(engine.Later);
+      await step({ retried: true });
+      expect(row(id).context.need?.detail).toContain('the chat’s turn was interrupted');
+      expect(await engine.act(rig.d, { id, action: 'retry', by: 'the owner' })).toBe('Going on.');
+      expect([state(id), job('watch-explore')?.data]).toEqual(['mapping', { watchId: id }]);
+      rig.handOver((file) => (file.endsWith('watch.json') ? [file, PLAN] : undefined));
+      rig.d.chats.runs = () => Promise.resolve({ going: [], last: 'completed', ended: 0, restarted: 0 });
+      await engine.explore(rig.d, { watchId: id }, noop);
+      expect(state(id)).toBe('validating');
+    });
+  });
+
   test('started and mapped: its checks read a connector new to the repository, so the owner allows the plan once', async () => {
     const started = await engine.start(rig.d, {
       pr: 'acme/api#123',
