@@ -17,6 +17,7 @@ import {
   VACATION_REPLY_GAP_MS,
   VACATION_SEARCH_MS,
   VACATION_SETTLE_MS,
+  VACATION_TEAM,
   VACATION_TOKEN_NOTE,
   VACATION_UNKNOWN_RESET_MS,
   VACATION_UNTIL,
@@ -41,6 +42,7 @@ import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
 import * as requests from './requests.ts';
 import * as review from './vacation-review.ts';
 import { current, active, convKey, event, record, isVacation, untilWord } from './vacation-reply.ts';
+import * as vacationTeam from './vacation-team.ts';
 import { key, later, prompts, save, state, tasking as tasks, type Json, type Request } from '@/features/tasks/index.ts';
 import { firstSentence, quote } from '@agentlab/platform/chat/text';
 import { asString as str } from '@agentlab/platform/utils/json';
@@ -239,6 +241,7 @@ export function tick(): void {
   } else if (on && now - rec.digest >= DAY_MS) {
     later('vacation digest', () => digest('daily'));
   }
+  if (on) vacationTeam.tick(later);
 }
 
 // The owner told what came in and what was done since the last digest (nothing, nothing said).
@@ -251,13 +254,20 @@ export async function digest(when: 'daily' | 'ended'): Promise<void> {
   rec.stats = {};
   rec.digest = Date.now();
   save();
-  if (!total && !count(VACATION_EVENTS.sent) && !count(VACATION_EVENTS.holding)) return;
+  const teamLines = vacationTeam.digestLines(n);
+  const holding = count(VACATION_EVENTS.holding);
+  if (!total && !count(VACATION_EVENTS.sent) && !holding && !teamLines.length) return;
   const lines = [
-    `${count(VACATION_EVENTS.seen)} to answer`,
-    `${count(VACATION_EVENTS.sent)} answered for you`,
-    `${count(VACATION_EVENTS.holding)} given a holding reply and waiting for your answer (only you could answer them)`,
-    `${left} left alone (outside your places, or already answered)`,
-    ...(count(VACATION_EVENTS.failed) ? [`${count(VACATION_EVENTS.failed)} that could not be sent`] : []),
+    ...(total || count(VACATION_EVENTS.sent) || holding
+      ? [
+          `${count(VACATION_EVENTS.seen)} to answer`,
+          `${count(VACATION_EVENTS.sent)} answered for you`,
+          `${holding} given a holding reply and waiting for your answer (only you could answer them)`,
+          `${left} left alone (outside your places, or already answered)`,
+          ...(count(VACATION_EVENTS.failed) ? [`${count(VACATION_EVENTS.failed)} that could not be sent`] : []),
+        ]
+      : []),
+    ...teamLines,
   ];
   const head = when === 'ended' ? 'While you were away' : 'Vacation mode, the last day';
   try {
@@ -543,6 +553,14 @@ export function refusal(values: Record<string, unknown>): string {
     after(VACATION_NOTE, config.setting(VACATION_NOTE)),
     after(VACATION_PLACES, config.setting(VACATION_PLACES)),
   );
+  if (VACATION_TEAM in values) {
+    const picked = values[VACATION_TEAM];
+    const list = Array.isArray(picked) ? picked : [];
+    if (list.includes(ownerIn('slack'))) return 'The team is the people you work with: you are not on it.';
+    if (list.some((id) => typeof id !== 'string' || !/^[UW][A-Z0-9_]+$/.test(id))) {
+      return `Pick people from Slack: ${config.NAME} reminds them there.`;
+    }
+  }
   if (!next.on) return '';
   if (!chat.actsAsOwnerAnywhere())
     return `Vacation mode reads your messages with your Slack user token. ${VACATION_TOKEN_NOTE}`;

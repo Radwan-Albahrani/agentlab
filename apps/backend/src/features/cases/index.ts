@@ -17,6 +17,7 @@ export * as requests from './utils/requests.ts';
 export * as summary from './utils/summary.ts';
 export * as vacation from './utils/vacation.ts';
 export * as vacationReply from './utils/vacation-reply.ts';
+export * as vacationTeam from './utils/vacation-team.ts';
 
 // Slack's copies of a thread: loaded only when Slack is attached, as it needs the Slack transport.
 export const loadSlackMirror = () => import('./utils/slack-mirror.ts');

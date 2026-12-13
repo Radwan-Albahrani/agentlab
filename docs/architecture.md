@@ -537,7 +537,20 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   reset, and the sender is told at once that a reply is on its way; so does a message whose chat could not start for
   the same reason; neither fails. The owner is told of each reply in their direct message with the
   companion, a daily digest says what came in, and the mode switches itself off at its end date. The hub lists what came in and what became of each (read from the
-  companion's events); an admin sees only that it is on. If the
+  companion's events); an admin sees only that it is on. Vacation mode can also keep the team moving: the owner picks
+  teammates from the People list (the page says what is missing for each, for example no GitHub link) and writes the
+  goals and criteria they are judged against; those two are the only settings. Every few hours a quiet chat of the
+  agent (`audit.via` = `vacation team`, no progress in Slack) judges from what it sees (Linear activity through the
+  Docket tools, pull requests, commits pushed, reviews, CI) whether each teammate is moving; whoever is clearly moving
+  toward the goals is left alone, and it writes a reminder only for what is necessary against them, or urgent (CI
+  broken on main, a blocker). The code caps this whatever the agent wrote, with limits that are built in and not
+  settings: the messages for one teammate in a look are joined into one, a teammate gets at most one a day (their local
+  day) and only inside their working hours (their own time zone from their Slack profile, the owner's when unknown;
+  Sunday to Thursday in the zones whose weekend is Friday and Saturday, else Monday to Friday; the hours their
+  activity shows, 9 to 18 while too little is known), the same reminder is not sent again for 3 days, and nothing goes
+  to a teammate who answered `snooze` (paused 3 days; every reminder says so). Each reminder is a case and goes through
+  the outbox as the companion, to that teammate only; the team's progress and what was sent or held back is part of the
+  daily digest and the hub's activity. If the
   checkout's `bun.lock` differs from the image's, its dependencies
   are installed into the companion's data folder on start. A checkout that fails to start leaves the companion down and
   the error in its logs; it never affects other companions or agents. The hub reaches the companion's API (asks, its

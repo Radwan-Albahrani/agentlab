@@ -49,7 +49,7 @@ import { OutboxService } from '@/features/outbox/service.ts';
 import { fetchFor } from './fetch.ts';
 import type { DeliverData } from './deliver.ts';
 import * as gate from './gate.ts';
-import { cases, config, errands, log, owner, polls, posts } from './host.ts';
+import { cases, config, errands, log, owner, polls, posts, vacationTeam } from './host.ts';
 
 const deliver = () => useService(OutboxJobs, (j) => Effect.succeed(j));
 
@@ -64,7 +64,11 @@ const DELIVERED: ReadonlySet<string> = new Set(['message', 'edit', 'approval', '
 export async function tick(task: Task): Promise<void> {
   if (!task.outbox) return;
   const box = join(outboxFolder(), task.outbox);
-  const raw = useService(OutboxService, (s) => s.items(box));
+  const written = useService(OutboxService, (s) => s.items(box));
+  // the team look's messages to one teammate go as one: a teammate gets one a day
+  const raw = vacationTeam.isTeam(task)
+    ? vacationTeam.batch(written, (one) => gate.itemType(one)[0] === 'message')
+    : written;
   for (const [i, one] of raw.entries()) {
     try {
       await take(task, box, one);
@@ -79,6 +83,11 @@ export async function tick(task: Task): Promise<void> {
 
 // [target, label, problem] for a message's "to"; the target is one of the ledger's `to` values.
 export function resolve(task: Task, to: unknown): [string, string, string] {
+  // vacation mode's team look writes to the teammates it was given, and to the owner's digest
+  if (vacationTeam.isTeam(task)) {
+    const [id, label, problem] = vacationTeam.resolve(to);
+    return [problem ? '' : id === 'report' ? 'report' : 'teammate', label, problem];
+  }
   const p = machine.party(task);
   if (Array.isArray(to)) {
     const names = to.map((x) => str(x).trim()).filter(Boolean);
@@ -186,6 +195,7 @@ function record(task: Task, box: string, kind: string, raw: Record<string, unkno
     if (raw['safe'] === true || raw['safe'] === false) fields.safe = raw['safe'];
     if (typeof raw['details'] === 'string' && raw['details'].trim())
       fields.details = raw['details'].trim().slice(0, 300);
+    if (target === 'teammate') fields.nudge = vacationTeam.nudgeOf(raw, vacationTeam.resolve(raw['to'])[0]);
     if (raw['to'] !== undefined && raw['to'] !== null) fields.raw_to = raw['to'] as ItemData['raw_to'];
     // the post is built when the message is checked (posts.offer); until then it holds the app the agent named
     if (app) fields.post = { app };
@@ -297,6 +307,10 @@ async function message(task: Task, it: Item): Promise<void> {
   const to = it.to ?? '';
   if (to === 'colleague') {
     await cases.deliver(task, it);
+  } else if (to === 'teammate') {
+    await vacationTeam.deliver(task, it);
+  } else if (to === 'report') {
+    vacationTeam.reported(task, it);
   } else if (to === 'owner' || to === 'thread') {
     let ch = task.channel;
     let tts: string | null = task.thread_ts;

@@ -4,9 +4,7 @@ import type { Companion, VacationRow, VacationStatus } from '@agentlab/core/hub-
 import { PLACE_DMS, VACATION_NOTE, VACATION_ON, VACATION_PLACES, VACATION_UNTIL } from '@agentlab/core/vacation-rules';
 import { dayLabel, dayMonth, dateLabel, timeOfDay } from '@/shared/utils/format';
 import {
-  BodyField,
   EmptyState,
-  FormSheet,
   GlyphTile,
   Group,
   Icon,
@@ -25,6 +23,7 @@ import {
   type Tone,
 } from '@agentlab/ui';
 import { chatApp } from '@/shared/utils/companion';
+import { TeamActivity, TeamSettings, TextSheet } from './vacationTeam';
 import { useAct } from '@/shared/hooks/act';
 
 // Vacation mode on a companion's page: the switch (also on its overview), when it ends, where it answers, a note for it,
@@ -181,46 +180,6 @@ function Activity({ d, rows }: { d: Companion; rows: VacationRow[] }) {
   );
 }
 
-function NoteSheet({ d, value, onClose }: { d: Companion; value: string; onClose: () => void }) {
-  const act = useAct();
-  const [open, setOpen] = useState(true);
-  const [text, setText] = useState(value);
-  const [busy, setBusy] = useState(false);
-  const shut = (o: boolean) => {
-    setOpen(o);
-    if (!o) onClose();
-  };
-  return (
-    <FormSheet
-      open={open}
-      onOpenChange={shut}
-      title="Note"
-      submit="Save"
-      busy={busy}
-      canSubmit={text !== value}
-      onSubmit={() => {
-        setBusy(true);
-        void act(url(d), { key: VACATION_NOTE, value: text.trim() })
-          .then((ok) => {
-            if (ok) shut(false);
-          })
-          .finally(() => {
-            setBusy(false);
-          });
-      }}
-    >
-      <BodyField
-        aria-label="Note for the companion"
-        placeholder={`Away until Monday. Urgent things go to Sam. Do not promise dates. (${d.display} uses this when it answers.)`}
-        value={text}
-        onChange={(e) => {
-          setText(e.target.value);
-        }}
-      />
-    </FormSheet>
-  );
-}
-
 /** Where it answers: direct messages as one choice, and each channel it is in. One it is not in is told to be invited. */
 function Places({ d }: { d: Companion }) {
   const act = useAct();
@@ -344,15 +303,21 @@ export function VacationPage({ d }: { d: Companion }) {
         />
       </Group>
       {noting && (
-        <NoteSheet
+        <TextSheet
           d={d}
+          field={VACATION_NOTE}
+          title="Note"
+          label="Note for the companion"
+          placeholder={`Away until Monday. Urgent things go to Sam. Do not promise dates. (${d.display} uses this when it answers.)`}
           value={v.note ?? ''}
           onClose={() => {
             setNoting(false);
           }}
         />
       )}
+      <TeamSettings d={d} />
       {read.data ? <Activity d={d} rows={read.data.rows} /> : <SkeletonRows count={3} />}
+      {read.data && <TeamActivity d={d} rows={read.data.team} digest={read.data.digest} />}
     </>
   );
 }

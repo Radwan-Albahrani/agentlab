@@ -1,6 +1,14 @@
 // What a companion's settings and features are, as data: the hub-editable settings (grouped by the question a person
 // comes to settings with), the choices of its modes, and the features each chat app's transport makes possible.
-import { PLACE_DMS, VACATION_NOTE, VACATION_ON, VACATION_PLACES, VACATION_UNTIL } from '@agentlab/core/vacation-rules';
+import {
+  PLACE_DMS,
+  VACATION_MATTERS,
+  VACATION_NOTE,
+  VACATION_ON,
+  VACATION_PLACES,
+  VACATION_TEAM,
+  VACATION_UNTIL,
+} from '@agentlab/core/vacation-rules';
 import type { Choice, Field } from '@agentlab/platform/companion';
 import { z } from 'zod';
 
@@ -73,6 +81,29 @@ function vacationFields(name: string): Field[] {
       type: 'places',
       default: [PLACE_DMS],
       help: `Direct messages, and the channels you pick (${name} has to be in each). Nothing outside them is answered.`,
+      group: 'vacation',
+    },
+    ...vacationTeamFields(name),
+  ];
+}
+
+// The team the companion keeps moving while the person is away: who, and the goals it judges their work against.
+function vacationTeamFields(name: string): Field[] {
+  return [
+    {
+      key: VACATION_TEAM,
+      label: 'Your team',
+      type: 'people',
+      default: [],
+      help: `${name} watches their Linear and GitHub work while you are away and leaves alone whoever is moving.`,
+      group: 'vacation',
+    },
+    {
+      key: VACATION_MATTERS,
+      label: 'Goals and criteria',
+      type: 'text',
+      default: '',
+      help: `${name} reminds someone only when the work has stalled against this (and of a broken main or a blocker), at most once a day, in their working hours.`,
       group: 'vacation',
     },
   ];
