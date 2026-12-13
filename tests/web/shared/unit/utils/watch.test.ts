@@ -3,6 +3,11 @@ import type { AgentWatch as Watch } from '@agentlab/core/hub-agents';
 import type { ClaimView as WatchClaim, FixState, HitView as WatchHit, WatchState } from '@agentlab/core/watch';
 import {
   activityOf,
+  badLinesLine,
+  canExtend,
+  defaultHours,
+  hourChoices,
+  WATCH_HOURS,
   checksLine,
   claimChip,
   claimLine,
@@ -16,7 +21,7 @@ import {
   NEED,
   askLine,
   groupLine,
-  pullsOf,
+  readPulls,
   sharedSheet,
   toolsLine,
   stagesOf,
@@ -458,12 +463,40 @@ describe('PRs watched together', () => {
   });
 
   it('reads the PRs a text names, once each, from links and owner/repo#N split by spaces, commas and lines', () => {
-    expect(pullsOf('https://github.com/acme/shop/pull/7, acme/shop#8\nacme/api#9 acme/SHOP#8 nonsense #11')).toEqual([
+    expect(readPulls('https://github.com/acme/shop/pull/7, acme/shop#8\nacme/api#9 acme/SHOP#8').prs).toEqual([
       'https://github.com/acme/shop/pull/7',
       'acme/shop#8',
       'acme/api#9',
     ]);
-    expect(pullsOf('')).toEqual([]);
+    expect(readPulls('')).toEqual({ prs: [], bad: [], filled: 0 });
+  });
+
+  it('says which lines are not PR links, and when there is only one', () => {
+    const two = readPulls('acme/shop#8\nnonsense\n\nacme/api#9 #11');
+    expect(two).toEqual({ prs: ['acme/shop#8', 'acme/api#9'], bad: [2, 4], filled: 3 });
+    expect(badLinesLine(two)).toBe('Lines 2 and 4 aren’t PR links.');
+    expect(badLinesLine(readPulls('acme/shop#8\nnonsense'))).toBe('Line 2 isn’t a PR link.');
+    expect(badLinesLine(readPulls('nonsense'))).toBe('That isn’t a PR link. Use its link or owner/repo#123.');
+    expect(badLinesLine(readPulls('x\ny\nz\nacme/shop#8'))).toBe('Lines 1, 2 and 3 aren’t PR links.');
+    expect(badLinesLine(readPulls('acme/shop#8\n  \n'))).toBe('');
+  });
+
+  it('offers 2 to 24 hours, the repository’s own window first, else 4', () => {
+    expect(WATCH_HOURS).toEqual([2, 4, 6, 12, 24]);
+    const own = { 'acme/Shop': 12, 'acme/api': 3 };
+    expect(defaultHours([], own)).toBe(4);
+    expect(defaultHours(['https://github.com/acme/shop/pull/7'], own)).toBe(12);
+    expect(defaultHours(['acme/other#1'], own)).toBe(4);
+    expect(hourChoices(12)).toEqual([2, 4, 6, 12, 24]);
+    expect(hourChoices(3)).toEqual([2, 3, 4, 6, 12, 24]);
+  });
+
+  it('offers one more hour only while the window stays within 24 h of the release', () => {
+    const live = { releasedAt: NOW, endsAt: NOW + 12 * HOUR };
+    expect(canExtend(watch('watching', live))).toBe(true);
+    expect(canExtend(watch('watching', { ...live, endsAt: NOW + 23 * HOUR }))).toBe(true);
+    expect(canExtend(watch('watching', { ...live, endsAt: NOW + 24 * HOUR }))).toBe(false);
+    expect(canExtend(watch('done', live))).toBe(false);
   });
 
   it('says the read tools of each connector, and the shared chat', () => {

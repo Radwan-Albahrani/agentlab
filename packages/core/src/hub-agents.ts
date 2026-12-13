@@ -138,6 +138,7 @@ export const WatchesPage = z.object({
   // the one check chat every running watch shares, with its link
   group: GroupView.extend({ link: ChatLink }),
   connectors: z.array(z.string()),
+  repoHours: z.record(z.string(), z.number()), // each repository's own watch window, "owner/repo" to hours
   waiting: z.number().int(), // asks that wait on the owner, as Needs you lists them: each need and each fix to merge
 });
 export type WatchesPage = z.infer<typeof WatchesPage>;

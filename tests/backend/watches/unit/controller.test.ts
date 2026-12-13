@@ -378,6 +378,13 @@ describe('the watch list', () => {
     ).toEqual(['w-mine', 'w-other']);
   });
 
+  test('the list says each repository’s own watch window, for the hub’s start sheet to open on', async () => {
+    const release = { kind: 'github-deployment' as const, environment: 'production' };
+    store.keepConfig(d, 'acme/api', { release, hours: 12, learned: '', production: [] }, 'test');
+    const r = await app.inject({ method: 'GET', url: '/api/watches' });
+    expect(r.json<{ repoHours: Record<string, number> }>().repoHours).toEqual({ 'acme/api': 12 });
+  });
+
   test('a watch whose view breaks the contract is logged with its issues and left out, the others answer', async () => {
     const logged = spyOn(d.ctx.log, 'error');
     d.db.update(watches).set({ number: 1.5 }).where(eq(watches.id, 'w-other')).run();

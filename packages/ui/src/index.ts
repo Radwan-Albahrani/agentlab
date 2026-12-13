@@ -50,7 +50,7 @@ export { ChipMenu, RowChipGroup, SheetChip, ToggleChip } from './ChipMenu';
 export { Group } from './Group';
 export { QuickActions } from './QuickActions';
 export { say, sayError } from './feedback';
-export { BodyField, FieldRow, SettingRow, TextField, TitleField } from './fields';
+export { AreaField, BodyField, FieldNote, FieldRow, SettingRow, TextField, TitleField } from './fields';
 export { FormSheet } from './FormSheet';
 export { TypedConfirm } from './TypedConfirm';
 export {

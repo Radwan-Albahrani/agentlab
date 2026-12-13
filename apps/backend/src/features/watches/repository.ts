@@ -110,6 +110,8 @@ export class WatchesRepository extends Context.Service<
     readonly get: (id: string) => Effect.Effect<WatchRow | undefined>;
     // the newest watches first
     readonly all: (limit?: number) => Effect.Effect<WatchRow[]>;
+    // each repository's own watch window in hours (what a watch of it starts with when none is asked for)
+    readonly repoHours: () => Effect.Effect<Record<string, number>>;
     // the notices no companion posted yet, oldest first
     readonly waiting: () => Effect.Effect<WaitingNotice[]>;
     // a companion posted it
@@ -221,6 +223,16 @@ export class WatchesRepository extends Context.Service<
       store,
       get: (id) => Effect.sync(() => store.watch(id)),
       all: (limit = 30) => Effect.sync(() => store.watches(limit)),
+      repoHours: () =>
+        Effect.sync(() =>
+          Object.fromEntries(
+            db
+              .select()
+              .from(watchRepos)
+              .all()
+              .map((r) => [r.repo, r.config.hours]),
+          ),
+        ),
       waiting: () => Effect.sync(() => store.notices()),
       taken: (id, at) =>
         Effect.sync(() => {

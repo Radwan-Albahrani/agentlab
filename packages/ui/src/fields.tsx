@@ -1,7 +1,7 @@
 import * as stylex from '@stylexjs/stylex';
 import { colors, font, media, radius, size, space, type } from 'liquid-glass-ui-sdk/tokens.stylex';
 import { Button } from 'liquid-glass-ui-sdk';
-import { forwardRef, useState, type ComponentProps } from 'react';
+import { forwardRef, useState, type ComponentProps, type ReactNode } from 'react';
 
 // Text entry. 17px on a phone always: iOS zooms into anything smaller.
 
@@ -37,6 +37,28 @@ const styles = stylex.create({
     fieldSizing: 'content',
     minHeight: '4.4em',
   },
+  // a filled well of several lines in a form: padded like a row, two lines tall at rest, growing with what is typed
+  area: {
+    padding: `${space.lg} ${space.xl}`,
+    borderRadius: radius.md,
+    // the page's own grey: a sheet and a dialog are white in light, so the panel colour would not show as a well
+    backgroundColor: colors.bg,
+    fontSize: { default: '17px', [media.desktop]: type.body },
+    lineHeight: 1.45,
+    resize: 'none',
+    fieldSizing: 'content',
+    minHeight: `calc(2.9em + 2 * ${space.lg})`,
+    maxHeight: `calc(11.6em + 2 * ${space.lg})`,
+    overflowY: 'auto',
+    boxShadow: {
+      default: `inset 0 0 0 1px ${colors.line}`,
+      ':focus-visible': {
+        default: `inset 0 0 0 2px ${colors.focus}`,
+        ':is([aria-invalid="true"])': `inset 0 0 0 2px ${colors.bad}`,
+      },
+      ':is([aria-invalid="true"])': `inset 0 0 0 2px ${colors.bad}`,
+    },
+  },
   // a field in a form or a settings group
   field: {
     minHeight: size.touch,
@@ -59,8 +81,34 @@ export const BodyField = forwardRef<HTMLTextAreaElement, ComponentProps<'textare
   return <textarea ref={ref} rows={3} {...props} {...stylex.props(styles.base, styles.body)} />;
 });
 
+/** Several lines in a form, as a padded filled well that grows from two lines; `aria-invalid` rings it red. */
+export const AreaField = forwardRef<HTMLTextAreaElement, ComponentProps<'textarea'>>(function AreaField(props, ref) {
+  return <textarea ref={ref} rows={2} {...props} {...stylex.props(styles.base, styles.area)} />;
+});
+
+/** A form field's note under it, as a group's footnote: quiet, or red when it says what is wrong with the field. */
+export function FieldNote({ bad, children }: { bad?: boolean; children: ReactNode }) {
+  return (
+    <p aria-live="polite" {...stylex.props(note.base, bad && note.bad)}>
+      {children}
+    </p>
+  );
+}
+
 export const TextField = forwardRef<HTMLInputElement, ComponentProps<'input'>>(function TextField(props, ref) {
   return <input ref={ref} size={10} {...props} {...stylex.props(styles.base, styles.field)} />;
+});
+
+const note = stylex.create({
+  base: {
+    margin: 0,
+    paddingInline: space.xl,
+    fontFamily: font.sans,
+    fontSize: type.footnote,
+    lineHeight: 1.38,
+    color: colors.muted,
+  },
+  bad: { color: colors.bad },
 });
 
 const row = stylex.create({

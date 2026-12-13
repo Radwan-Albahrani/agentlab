@@ -834,16 +834,24 @@ test('PR watches: several pull requests, one a line, start together (intercepted
   await page.goto('/agents/admin#watches');
   await settled(page);
   await page.getByRole('main').getByRole('button', { name: 'Watch a PR…' }).click();
-  const sheet = await opened(page.getByRole('dialog', { name: 'Watch a PR' }));
+  const sheet = await opened(page.getByRole('dialog', { name: 'Watch', exact: true }));
   await expect(sheet.getByRole('button', { name: 'Watch', exact: true })).toBeDisabled();
-  await sheet
-    .getByRole('textbox', { name: 'Pull requests' })
-    .fill('https://github.com/acme/shop/pull/440\nacme/shop#441');
+  const field = sheet.getByRole('textbox', { name: 'Pull requests' });
+  // a line that is no PR link is named, and holds Watch back
+  await field.fill('acme/shop#440\nnot a link');
+  await expect(sheet.getByText('Line 2 isn’t a PR link.')).toBeVisible();
+  await expect(sheet.getByRole('button', { name: 'Watch', exact: true })).toBeDisabled();
+  // a repository with its own window starts on it
+  await field.fill('acme/api#5');
+  await expect(sheet.getByRole('radio', { name: /^12/ })).toBeChecked();
+  await field.fill('https://github.com/acme/shop/pull/440\nacme/shop#441');
+  await expect(sheet.getByRole('radio', { name: /^4/ })).toBeChecked();
+  await sheet.getByRole('radio', { name: /^24/ }).click({ force: true });
   if (shots) await page.screenshot({ path: shotName(info, '/agents/admin#watches-start-several') });
-  await sheet.getByRole('button', { name: 'Watch 2', exact: true }).click();
+  await sheet.getByRole('button', { name: 'Watch', exact: true }).click();
   await expect
     .poll(() => started)
-    .toEqual([{ prs: ['https://github.com/acme/shop/pull/440', 'acme/shop#441'], hours: expect.any(Number) }]);
+    .toEqual([{ prs: ['https://github.com/acme/shop/pull/440', 'acme/shop#441'], hours: 24 }]);
   await expect(toast(page, 'Watching 2 pull requests')).toBeVisible();
   expect(errors).toEqual([]);
 });
@@ -859,15 +867,15 @@ for (const width of [390, 320])
     await page.goto('/agents/admin#watches');
     await settled(page);
     await page.getByRole('main').getByRole('button', { name: 'Watch a PR…' }).tap();
-    const sheet = page.getByRole('dialog', { name: 'Watch a PR' });
+    const sheet = page.getByRole('dialog', { name: 'Watch', exact: true });
     await expect(sheet).toBeVisible();
     const field = sheet.getByRole('textbox', { name: 'Pull requests' });
     await field.fill('https://github.com/acme/shop/pull/440\nacme/shop#441\nacme/shop#442');
     await field.focus();
     await keyboard(page, 300);
-    // the field and its Watch 3 sit above the keyboard
+    // the field and its Watch button sit above the keyboard
     await expect.poll(async () => bottom(await sheet.boundingBox())).toBeLessThanOrEqual(700 - 300);
-    for (const part of [sheet.getByRole('button', { name: 'Watch 3', exact: true }), field]) {
+    for (const part of [sheet.getByRole('button', { name: 'Watch', exact: true }), field]) {
       const box = await part.boundingBox();
       expect(box?.y).toBeGreaterThanOrEqual(0);
       expect(bottom(box)).toBeLessThanOrEqual(700 - 300);
@@ -973,7 +981,7 @@ test('PR watches: a tap opens the full words behind a claim, an issue, a line of
 test('PR watches: none yet says what a watch is and how to start one @one-theme', async ({ page }, info) => {
   const errors = await guard(page);
   await page.route(/\/api\/agents\/admin\/watches$/, (route) =>
-    route.fulfill({ json: { watches: [], connectors: [], waiting: 0 } }),
+    route.fulfill({ json: { watches: [], connectors: [], repoHours: {}, waiting: 0 } }),
   );
   await page.goto('/agents/admin#watches');
   await settled(page);
@@ -1007,7 +1015,7 @@ for (const width of [390, 320])
     await claim.getByRole('button', { name: 'Done' }).tap();
     await expect(claim).toBeHidden();
     await page.getByRole('main').getByRole('button', { name: 'Watch a PR…' }).tap();
-    const start = await opened(page.getByRole('dialog', { name: 'Watch a PR' }));
+    const start = await opened(page.getByRole('dialog', { name: 'Watch', exact: true }));
     await start.getByRole('textbox', { name: 'Pull request' }).fill('https://github.com/acme/shop/pull/420');
     // the sheet holds the focus over the tab bar (the shell moves the bar aside once a real keyboard is up)
     await expect(start.getByRole('textbox', { name: 'Pull request' })).toBeFocused();

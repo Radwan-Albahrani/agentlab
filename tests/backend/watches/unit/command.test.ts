@@ -32,7 +32,7 @@ function fake(watches: WatchView[]): WatchCalls & { acted: unknown[]; started: u
   return {
     acted,
     started,
-    list: () => Promise.resolve({ watches, connectors: [], group }),
+    list: () => Promise.resolve({ watches, connectors: [], group, repoHours: {} }),
     start: (input) => {
       started.push(input);
       return Promise.resolve({ id: 'w9', repo: 'acme/api', number: 7, hours: input.hours ?? 4, again: false });

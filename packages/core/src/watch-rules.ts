@@ -18,3 +18,7 @@ export type WatchState = (typeof WATCH_STATES)[number];
 // The states a watch ends in: nothing moves it on from them.
 export const WATCH_OVER: readonly WatchState[] = ['done', 'stopped', 'expired'];
 export const watchOver = (state: WatchState): boolean => WATCH_OVER.includes(state);
+
+// How long a watch may check production after its release, in hours.
+export const MIN_HOURS = 1;
+export const MAX_HOURS = 24;

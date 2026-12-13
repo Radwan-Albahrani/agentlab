@@ -70,6 +70,9 @@ The hub framed by the T3 desktop (`?embed=t3`) is T3's, not ours: one theme laye
   needs more, it is a page.
 - **Controls sit at the end of their row.** A switch is a `SwitchRow`, a choice a `ChipMenu` in `trailing`, a short
   value a `TextField` in `trailing`. A label above a control is a form, and forms live in sheets (`FormSheet`).
+- **A form's own controls.** Several lines to type are an `AreaField` (a padded well that grows from two lines) with a
+  `FieldNote` under it, red when it says what is wrong; one pick from up to five short choices is a stretched
+  `SegmentedControl` under a `GroupHeader`, not a chip.
 - **Advanced goes last.** Destructive and rarely used actions are the last group, titled "Advanced", each behind a
   `ConfirmDialog` that says what will happen.
 - **Every list has four states.** Loading: `SkeletonRows` in the list's shape, never a spinner page. Empty:
