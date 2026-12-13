@@ -102,9 +102,10 @@ export function vacationActive(v: Vacation, now: number): boolean {
 // What Slack's message event is, for vacation mode: the kind it is in scope as, or null when it is out of scope.
 // dm: a direct message to the person; group: a group DM that has them in it; mention: a channel message that names them;
 // thread: a reply in a channel thread the person started or wrote in, that is addressed to them (it names nobody else).
+// bot: a message to the companion itself (a tag of it, or a direct message to it) from someone who may not give it work.
 // Never: bots, the person themselves, edits and other service messages, and a channel message that only hit @channel,
 // @here or @everyone (it holds no mention of the person).
-export type Scope = 'dm' | 'group' | 'mention' | 'thread';
+export type Scope = 'dm' | 'group' | 'mention' | 'thread' | 'bot';
 
 export interface Seen {
   channelType: string;
@@ -114,6 +115,7 @@ export interface Seen {
   bot: boolean;
   subtype: string;
   inThread: boolean; // a reply in a thread the person is part of (started, or wrote in)
+  toBot?: boolean; // it tags the companion, or is in the companion's own direct message
 }
 
 const PLAIN_SUBTYPES = new Set(['', 'thread_broadcast', 'file_share']);
@@ -121,6 +123,7 @@ const NAMES_SOMEONE = /<@[UW][A-Z0-9_]+>/;
 
 export function scopeOf(m: Seen): Scope | null {
   if (m.bot || !m.user || !m.owner || m.user === m.owner || !PLAIN_SUBTYPES.has(m.subtype)) return null;
+  if (m.toBot) return ['im', 'mpim', 'channel', 'group'].includes(m.channelType) ? 'bot' : null;
   if (m.channelType === 'im') return 'dm';
   if (m.channelType === 'mpim') return 'group';
   if (m.channelType !== 'channel' && m.channelType !== 'group') return null;
@@ -130,8 +133,10 @@ export function scopeOf(m: Seen): Scope | null {
 }
 
 // Whether the person's chosen places include where this message came from: direct and group messages are one choice, a
-// channel's messages need that channel picked.
+// channel's messages need that channel picked. A message to the companion itself is in every place it can see: the places
+// limit only what is addressed to the person.
 export function inPlaces(v: Vacation, scope: Scope, channel: string): boolean {
+  if (scope === 'bot') return true;
   return scope === 'mention' || scope === 'thread' ? v.places.includes(channel) : v.places.includes(PLACE_DMS);
 }
 
@@ -141,6 +146,7 @@ export const SCOPE_WORDS: Record<Scope, string> = {
   group: 'a group message',
   mention: 'a mention',
   thread: 'a reply in their thread',
+  bot: 'a message to the companion',
 };
 
 // --- the advisor's review of a draft ------------------------------------------------------------------------------------
@@ -189,4 +195,41 @@ export function textProblems(text: string): string[] {
   if (text.length > VACATION_AUTO_MAX_CHARS) found.push('it is long');
   if (/<#[CG][A-Z0-9]+|slack\.com\/archives\//i.test(text)) found.push('it points at another conversation');
   return found;
+}
+
+// --- the cheap first look: only a message that asks nothing is answered without the full process -------------------------
+
+// Messages from one person that arrive within this long of each other are one conversation, answered once.
+export const VACATION_BATCH_MS = 2 * 60_000;
+
+export interface Triage {
+  trivial: boolean; // a greeting, thanks, an FYI or "are you around?": nothing in it asks the person for anything
+  why: string;
+}
+
+// What is assumed when the first look gave nothing usable: the full process.
+export const TRIAGE_UNKNOWN: Triage = { trivial: false, why: 'the first look gave no verdict' };
+
+// The first look's answer: one JSON object somewhere in its words; null when there is none or it says nothing usable.
+export function parseTriage(answer: string): Triage | null {
+  const open = answer.indexOf('{');
+  const close = answer.lastIndexOf('}');
+  if (open < 0 || close <= open) return null;
+  let value: unknown;
+  try {
+    value = JSON.parse(answer.slice(open, close + 1));
+  } catch {
+    return null;
+  }
+  if (typeof value !== 'object' || value === null) return null;
+  const v = value as Record<string, unknown>;
+  if (typeof v['trivial'] !== 'boolean') return null;
+  return { trivial: v['trivial'], why: typeof v['why'] === 'string' ? v['why'].trim().slice(0, 300) : '' };
+}
+
+// The whole reply to a trivial message, from a template: the person is away and will see it, and their own note. Nothing
+// is said on their behalf.
+export function awayText(person: string, until: string, note: string): string {
+  const name = firstName(person) || person;
+  return `${name} is away${until ? ` until ${until}` : ''} and will see this when back.${note ? ` ${note.trim()}` : ''}`;
 }

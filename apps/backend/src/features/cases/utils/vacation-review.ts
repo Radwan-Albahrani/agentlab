@@ -16,6 +16,7 @@ import {
   VACATION_REVIEW_ROUNDS,
   VACATION_REVIEW_TRIES,
   VACATION_UNKNOWN_RESET_MS,
+  awayText,
   holdingText,
   parseVerdict,
   textProblems,
@@ -30,6 +31,7 @@ import { AUTO_NOTE, asked, current, event, record, stopReason, whereOf } from '.
 import {
   keyOf,
   ledger,
+  machine,
   prompts,
   save,
   state,
@@ -157,15 +159,17 @@ export async function look(k: string): Promise<void> {
 
 // What the case keeps of a review: the agent's draft, each look, and what went.
 function record_(r: VacationReview, sentText: string, how: string): string {
+  const advisor = `advisor: deep tier, ${r.round} look${r.round === 1 ? '' : 's'}`;
   return (
     `**Advisor review** · ${how}\n**Draft:**\n${quote(r.first)}\n` +
     (r.notes.length ? `${r.notes.map((n) => `- ${n}`).join('\n')}\n` : '') +
+    `**Tiers:** ${[...r.tiers, advisor].join(' · ')}\n` +
     (sentText ? `**Sent:**\n${quote(sentText)}` : '')
   );
 }
 
-async function keep(task: Task, r: VacationReview, sentText: string, how: string): Promise<void> {
-  const md = record_(r, sentText, how);
+// A note in the case, kept in its ledger and shown in its thread.
+async function caseNote(task: Task, md: string): Promise<void> {
   ledger.add(task, 'final', 'silent', { to: 'thread', text: md.slice(0, 3000) });
   try {
     await chat.post(task.channel, task.thread_ts, 'Advisor review', { md });
@@ -173,6 +177,9 @@ async function keep(task: Task, r: VacationReview, sentText: string, how: string
     log.warn('vacation: the review note failed:', errorText(error));
   }
 }
+
+const keep = (task: Task, r: VacationReview, sentText: string, how: string): Promise<void> =>
+  caseNote(task, record_(r, sentText, how));
 
 async function tellOwner(task: Task, md: string, title: string): Promise<void> {
   try {
@@ -260,4 +267,40 @@ async function stopped(k: string, task: Task, it: Item, why: string): Promise<vo
     detail: JSON.stringify({ why }),
   });
   if (r) await keep(task, r, '', `not sent: ${why}`);
+}
+
+// A message that asks nothing (a greeting, thanks, an FYI): the cheap first look settled it, so there is no draft turn and no
+// advisor. The reply is a template (the person is away, their note); the case keeps what was done and the tiers used.
+export async function acknowledge(task: Task, tiers: readonly string[]): Promise<void> {
+  const who = cases.who(task);
+  const text = awayText(chat.name(ownerIn('slack')), untilWord(), current().note);
+  machine.endTurn(task, 'answered'); // no turn is running: the first look was the whole work
+  const it = ledger.add(task, 'message', 'received', { to: 'requester', text });
+  const stop = await stopReason(task);
+  if (stop) {
+    ledger.move(task, it, 'refused', stop);
+    save();
+    event(VACATION_EVENTS.skipped, `Left alone: ${who}`, {
+      task: keyOf(task),
+      to: who,
+      detail: JSON.stringify({ who, why: stop }),
+    });
+    return;
+  }
+  const how = 'a plain acknowledgement: no draft turn and no advisor';
+  ledger.move(task, it, 'approved', `${AUTO_NOTE}: ${how}`, { text });
+  save();
+  await errands.sendToRequester(task, it);
+  await caseNote(
+    task,
+    `**Plain acknowledgement** · ${how}\n**Tiers:** ${[...tiers, 'draft: none', 'advisor: none'].join(' · ')}\n` +
+      `**Sent:**\n${quote(text)}`,
+  );
+  if (it.state !== 'sent') return;
+  await tellOwner(
+    task,
+    `:herb: **Replied for you** to **${who}** ${whereOf(task)}\n**They said:**\n${quote(firstSentence(asked(task), 300))}\n` +
+      `**${config.NAME} said:**\n${quote(text)}\n_${how}._`,
+    `Replied for you to ${who}`,
+  );
 }

@@ -30,8 +30,8 @@ import {
 } from '@/features/tasks/index.ts';
 import { firstSentence, quote } from '@agentlab/platform/chat/text';
 
-// What the ledger notes on a reply vacation mode sent without the owner's OK: one the advisor approved.
-export const AUTO_NOTE = 'vacation mode: reviewed by the advisor, sent without your OK';
+// What the ledger notes on a reply vacation mode sent without the owner's OK.
+export const AUTO_NOTE = 'vacation mode: sent without your OK';
 
 // A task vacation mode started says so in how it came (a stored fact, so a restart keeps it).
 export const isVacation = (task: Task): boolean => task.audit?.via === VACATION_VIA;
@@ -112,6 +112,8 @@ export function begin(task: Task, it: Item): void {
   attachments.settle(it, 'withhold', 'a reply for the person carries no files'); // text only goes
   const lines = rec.context?.[keyOf(task)] ?? [];
   delete rec.context?.[keyOf(task)];
+  const tiers = rec.tiers?.[keyOf(task)] ?? [];
+  delete rec.tiers?.[keyOf(task)];
   (rec.reviews ??= {})[k] = {
     task: keyOf(task),
     item: it.id,
@@ -123,6 +125,7 @@ export function begin(task: Task, it: Item): void {
     notes: [],
     limited: false,
     context: lines,
+    tiers: [...tiers, 'draft: standard tier'],
   };
   save();
 }

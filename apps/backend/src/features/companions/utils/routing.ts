@@ -90,8 +90,12 @@ export async function route(msg: Message): Promise<void> {
     return;
   }
   if (msg.reply) return; // a contact's answer no task is waiting for: dropped, never a call
-  // vacation mode (the owner's Slack token): a message to the owner while they are away, not one that calls the bot
-  if (!mentioned && chat.actsAsOwner(ch) && (await vacation.noticed(ev))) return;
+  // vacation mode (the owner's Slack token): a message to the owner while they are away. A message to the bot itself (a tag,
+  // or its own direct message) is the owner's too when its sender may not give the bot work; the owner's own and an allowed
+  // person's go on as tasks.
+  const toBot = mentioned || (inDm && (await ownDm(ch)));
+  const vacationHears = !toBot || (!isOwner(user) && !chat.hasAccessIn(ch, user));
+  if (vacationHears && chat.actsAsOwner(ch) && (await vacation.noticed(ev, toBot))) return;
   if (ch === config.requestsChannel() && inbox.route(msg)) return;
   const words = chat.ask(text, ch).trim();
   if (

@@ -12,16 +12,20 @@ import {
   VACATION_NOTE,
   VACATION_ON,
   VACATION_PLACES,
+  TRIAGE_UNKNOWN,
   VACATION_AFTER_RESET_MS,
+  VACATION_BATCH_MS,
   VACATION_REPLY_GAP_MS,
   VACATION_TOKEN_NOTE,
   VACATION_UNKNOWN_RESET_MS,
   VACATION_UNTIL,
   VACATION_VIA,
   inPlaces,
+  parseTriage,
   scopeOf,
   vacationOf,
   type Scope,
+  type Triage,
   type Vacation,
 } from '@agentlab/core/vacation-rules';
 import { DAY_MS } from '@agentlab/platform/utils/time';
@@ -33,7 +37,7 @@ import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
 import * as requests from './requests.ts';
 import * as review from './vacation-review.ts';
 import { current, active, convKey, event, record, isVacation } from './vacation-reply.ts';
-import { key, later, prompts, save, tasking as tasks, type Json, type Request } from '@/features/tasks/index.ts';
+import { key, later, prompts, save, state, tasking as tasks, type Json, type Request } from '@/features/tasks/index.ts';
 import { firstSentence, quote } from '@agentlab/platform/chat/text';
 import { asString as str } from '@agentlab/platform/utils/json';
 import { errorText } from '@agentlab/platform/utils/text';
@@ -70,16 +74,30 @@ export function forgetThreads(): void {
 
 // --- what comes in --------------------------------------------------------------------------------------------------
 
-function whereOf(scope: Scope, ch: string): string {
-  return scope === 'dm' || scope === 'group' ? `in ${SCOPE_WORDS[scope]}` : `in ${chat.channelRef(ch)}`;
+function whereOf(scope: Scope, ch: string, im: boolean): string {
+  if (scope === 'dm' || scope === 'group') return `in ${SCOPE_WORDS[scope]}`;
+  return im ? 'in a direct message' : `in ${chat.channelRef(ch)}`;
+}
+
+// The key messages are collected under, so a burst from one person is one conversation answered once: a direct message
+// or a thread is one by itself; messages of one person in a channel (outside any thread) are one.
+function batchKey(p: { ch: string; thread_ts?: string | null; ts: string; im: boolean; user: string }): string {
+  if (p.im || p.thread_ts) return convKey(p.ch, p.thread_ts ?? null, p.im);
+  return `${p.ch} u:${p.user}`;
 }
 
 // What the activity list shows of a message: who, where, what, and a link to it.
-function seenDetail(who: string, scope: Scope, p: { ch: string; ts: string }, asked: string, why = ''): string {
+function seenDetail(
+  who: string,
+  scope: Scope,
+  p: { ch: string; ts: string; im: boolean },
+  asked: string,
+  why = '',
+): string {
   return JSON.stringify({
     who,
     scope,
-    where: whereOf(scope, p.ch),
+    where: whereOf(scope, p.ch, p.im),
     asked: firstSentence(asked, 300),
     link: slack().permalink(p.ch, p.ts),
     ...(why ? { why } : {}),
@@ -100,8 +118,10 @@ function ownerWrote(ev: Json): void {
 }
 
 // A message that may be for the owner, while vacation mode is on: true when it is in scope (taken in, or noted as left
-// alone) so nothing else handles it too; false when it is not vacation mode's.
-export async function noticed(ev: Json): Promise<boolean> {
+// alone) so nothing else handles it too; false when it is not vacation mode's. `toBot`: it tags the companion or is in its
+// own direct message, from someone who may not give it work (routing.ts decides that): it counts as a message for the
+// owner in every place the companion can see, whatever places the owner picked.
+export async function noticed(ev: Json, toBot = false): Promise<boolean> {
   const v = current();
   if (!active()) return false;
   const owner = ownerIn('slack');
@@ -127,21 +147,22 @@ export async function noticed(ev: Json): Promise<boolean> {
     bot: Boolean(ev['bot_id']),
     subtype: str(ev['subtype']),
   };
-  const scope = scopeOf({ ...base, inThread: lookup && (await ownerInThread(ch, thr)) });
+  const scope = scopeOf({ ...base, toBot, inThread: lookup && (await ownerInThread(ch, thr)) });
   if (!scope) return false;
   // the companion's own direct messages are its conversation with the owner, not a message to them
   if (scope === 'dm' && (await requests.ownDm(ch))) return false;
   const s = slack();
   const who = s.name(user);
-  const asked = s.readable(text);
+  const asked = s.readable(scope === 'bot' ? chat.ask(text, ch) : text);
+  const im = type === 'im' || type === 'mpim';
   if (!inPlaces(v, scope, ch)) {
     event(VACATION_EVENTS.skipped, `${who}: ${firstSentence(asked, 80)}`, {
       to: who,
-      detail: seenDetail(who, scope, { ch, ts }, asked, 'outside the places you chose'),
+      detail: seenDetail(who, scope, { ch, ts, im }, asked, 'outside the places you chose'),
     });
     return true;
   }
-  collect(ev, scope, ch, user, thr, ts, asked);
+  collect(ev, scope, ch, user, thr, ts, asked, im);
   return true;
 }
 
@@ -153,9 +174,9 @@ function collect(
   thr: string | null,
   ts: string,
   asked: string,
+  im: boolean,
 ): void {
-  const im = scope === 'dm' || scope === 'group';
-  const k = convKey(ch, thr ?? (im ? null : ts), im);
+  const k = batchKey({ ch, thread_ts: thr, ts, im, user });
   const pending = record().pending;
   pending[k] ??= { ch, ts, thread_ts: thr, user, im, texts: [], files: [], scope };
   const p = pending[k];
@@ -168,12 +189,12 @@ function collect(
 
 // --- what is done with it -------------------------------------------------------------------------------------------
 
-// The conversations that went quiet for REQ_SETTLE_MS are handled; the mode's start, end and daily digest. Every pass.
+// The conversations that went quiet for VACATION_BATCH_MS are handled; the mode's start, end and daily digest. Every pass.
 export function tick(): void {
   const rec = record();
   const now = Date.now();
   for (const [k, p] of Object.entries(rec.pending)) {
-    if (now - (p.last ?? 0) < config.REQ_SETTLE_MS) continue;
+    if (now - (p.last ?? 0) < VACATION_BATCH_MS) continue;
     delete rec.pending[k];
     save();
     later('vacation reply', () => handle(p));
@@ -319,6 +340,29 @@ export async function pastReplies(p: Request, asked: string): Promise<[string[],
 
 // --- the turn -------------------------------------------------------------------------------------------------------
 
+// The cheap first look (the quick tier): is this a message that asks nothing? null when the agent is out of usage: the
+// message then waits for the reset.
+async function firstLook(p: Request, who: string, owner: string, where: string, asked: string): Promise<Triage | null> {
+  const res = await t3.triage(
+    prompts.vacationLook({ who, owner, where: where.replace(/^in /, ''), asked }),
+    'quick',
+    'lowest',
+  );
+  if (res.limited) {
+    waitForLimit(p, res.limited.resetsAt);
+    return null;
+  }
+  return (res.ok ? parseTriage(res.text) : null) ?? TRIAGE_UNKNOWN;
+}
+
+// Out of usage: the message waits for the reset and is taken up again then (it never fails).
+function waitForLimit(p: Request, resetsAt: number | null): void {
+  p.last = (resetsAt ?? Date.now() + VACATION_UNKNOWN_RESET_MS) + VACATION_AFTER_RESET_MS - VACATION_BATCH_MS;
+  record().pending[batchKey(p)] = p;
+  save();
+  log.info('vacation: out of usage, the reply waits for the reset', p.last);
+}
+
 async function start(p: Request, scope: Scope, v: Vacation): Promise<void> {
   const s = slack();
   const who = s.name(p.user);
@@ -326,8 +370,11 @@ async function start(p: Request, scope: Scope, v: Vacation): Promise<void> {
   const ch = p.ch;
   const asked = p.texts.join('\n').trim();
   const link = s.permalink(ch, p.ts);
-  const where = whereOf(scope, ch);
+  const where = whereOf(scope, ch, p.im);
   const dm = s.dmOwner();
+  const look = await firstLook(p, who, owner, where, asked);
+  if (!look) return;
+  const tiers = [`first look: quick tier (${look.trivial ? 'trivial' : 'not trivial'})`];
   const md =
     `:herb: **${who}** wrote to you ${where} while you are away` +
     (link ? ` · <${link}|open>` : '') +
@@ -337,16 +384,36 @@ async function start(p: Request, scope: Scope, v: Vacation): Promise<void> {
     channel: dm,
     text: `${who} wrote to you while you are away: ${firstSentence(asked, 120)}`,
     blocks: [
-      ...s.blocks(md, 'Working on a reply. Anything it is not sure of waits for your OK here.'),
-      s.buttonsBlock([['errand_stop', 'Stop', 'stop', 'danger']]),
+      ...s.blocks(
+        md,
+        look.trivial
+          ? 'A plain note that you are away goes back.'
+          : 'Working on a reply. Anything only you can answer waits for you here.',
+      ),
+      ...(look.trivial ? [] : [s.buttonsBlock([['errand_stop', 'Stop', 'stop', 'danger']])]),
     ] as never,
   });
   const head = String(posted.ts ?? '');
   const folder = `req-${ch}-${p.ts.replace('.', '')}`;
-  const [lines, files] = await errands.gather(p, folder);
-  const [toThem, similar] = await pastReplies(p, asked);
   const title = `${who}: ${firstSentence(asked, 60)}`;
   const whereTo = await projects.route('errand');
+  const seen = (): void => {
+    event(VACATION_EVENTS.seen, `${who}: ${firstSentence(asked, 80)}`, {
+      task: key(dm, head),
+      to: who,
+      detail: seenDetail(who, scope, p, asked),
+    });
+  };
+  if (look.trivial) {
+    // no draft turn and no advisor: the case is the record, and the away note is the whole reply
+    await errands.track(p, dm, head, '', title, folder, link, whereTo, VACATION_VIA);
+    seen();
+    const task = state.tasks[key(dm, head)];
+    if (task) await review.acknowledge(task, tiers);
+    return;
+  }
+  const [lines, files] = await errands.gather(p, folder);
+  const [toThem, similar] = await pastReplies(p, asked);
   const until = v.until === null ? '' : `until ${new Date(v.until).toDateString()}`;
   let prompt = prompts.vacation({
     who,
@@ -363,14 +430,10 @@ async function start(p: Request, scope: Scope, v: Vacation): Promise<void> {
   });
   prompt += tasks.instructionsFor(dm, notices.about(ch, 'errand', p.user, whereTo.project, asked));
   // the request names the chat, so a retried start gets the one the first opened
-  const [tid, err, limit] = await t3.startThread(whereTo.project, title, prompt, `vacation-${folder}`);
+  const [tid, err, limit] = await t3.startThread(whereTo.project, title, prompt, `vacation-${folder}`, 'standard');
   if (!tid && limit !== undefined) {
-    // out of usage: the message waits for the reset and is taken up again then (it never fails)
     await chat.del(dm, head);
-    p.last = (limit ?? Date.now() + VACATION_UNKNOWN_RESET_MS) + VACATION_AFTER_RESET_MS;
-    record().pending[convKey(p.ch, p.thread_ts ?? (p.im ? null : p.ts), p.im)] = p;
-    save();
-    log.info('vacation: out of usage, the reply waits for the reset', p.last);
+    waitForLimit(p, limit);
     return;
   }
   if (!tid) {
@@ -380,12 +443,9 @@ async function start(p: Request, scope: Scope, v: Vacation): Promise<void> {
   }
   await errands.track(p, dm, head, tid, title, folder, link, whereTo, VACATION_VIA);
   (record().context ??= {})[key(dm, head)] = lines.slice(-15).map((l) => l.slice(0, 300)); // for the advisor, later
+  (record().tiers ??= {})[key(dm, head)] = tiers;
   save();
-  event(VACATION_EVENTS.seen, `${who}: ${firstSentence(asked, 80)}`, {
-    task: key(dm, head),
-    to: who,
-    detail: seenDetail(who, scope, p, asked),
-  });
+  seen();
 }
 
 // A task vacation mode started whose turn found nothing to say: noted as left alone.

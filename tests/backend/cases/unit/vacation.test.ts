@@ -1,10 +1,11 @@
 import { OWNER, bot, click, fresh, receive, setSettings, user } from '#tests/backend/support/companion/harness.ts';
 import { beforeEach, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
-import { VACATION_MARKER, VACATION_REPLY_GAP_MS } from '@agentlab/core/vacation-rules';
+import { VACATION_BATCH_MS, VACATION_MARKER, VACATION_REPLY_GAP_MS } from '@agentlab/core/vacation-rules';
 import { COMP, config } from '#tests/backend/support/companion/env.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
-import { chat } from '#backend/src/features/channels/index.ts';
+import { chat, slack } from '#backend/src/features/channels/index.ts';
 import { routing } from '#backend/src/features/companions/index.ts';
+import * as requests from '#backend/src/features/cases/utils/requests.ts';
 import * as vacation from '#backend/src/features/cases/utils/vacation.ts';
 import * as reply from '#backend/src/features/cases/utils/vacation-reply.ts';
 import { decisions, keyOf, ledger, settled, state, type Json, type Task } from '#backend/src/features/tasks/index.ts';
@@ -30,17 +31,29 @@ beforeEach(async () => {
   vacation.forgetThreads();
   prompts = [];
   user.rootUser = 'U_NOBODY'; // the person is in no thread, unless a test says so
-  spyOn(t3, 'startThread').mockImplementation((_project, _title, prompt) => {
+  spyOn(t3, 'startThread').mockImplementation((_project, _title, prompt, _key, tier) => {
     prompts.push(prompt);
+    startedOn.push(String(tier));
     return Promise.resolve(['T_VAC', '']);
   });
+  startedOn = [];
   advised = [];
   advice = [];
   answers = [];
   limits = [];
   failures = [];
-  // the advisor: approves unless the test queued another answer, a usage limit or a failure
+  looked = [];
+  firstLooks = [];
+  firstLimits = [];
+  // the first look (the quick tier) says "not trivial" unless the test queued another answer or a usage limit
+  // the advisor (the deep tier): approves unless the test queued another answer, a usage limit or a failure
   spyOn(t3, 'triage').mockImplementation((prompt, model, effort) => {
+    if (model === 'quick') {
+      looked.push([prompt, effort]);
+      const limited = firstLimits.shift();
+      if (limited) return Promise.resolve({ ok: false, text: '', error: 'usage limit', limited });
+      return Promise.resolve({ ok: true, text: firstLooks.shift() ?? '{"trivial": false}', error: '' });
+    }
     advised.push(prompt);
     advice.push([model, effort]);
     const limited = limits.shift();
@@ -51,6 +64,10 @@ beforeEach(async () => {
   });
 });
 
+let startedOn: string[] = []; // the tier each draft turn ran on
+let looked: (string | undefined)[][] = []; // each first look: its prompt and effort
+let firstLooks: string[] = [];
+let firstLimits: { resetsAt: number | null }[] = [];
 let advised: string[] = []; // each prompt the advisor was asked
 let advice: (string | undefined)[][] = []; // its tier and effort
 let answers: string[] = [];
@@ -536,7 +553,7 @@ test('a message whose chat cannot start for the usage limit waits for the reset 
   vacation.tick(); // the reset is hours away: nothing is taken up
   await settled();
   expect(Object.values(state.tasks).filter(reply.isVacation)).toEqual([]);
-  setSystemTime(new Date(reset + 60_000 + config.REQ_SETTLE_MS + 1000));
+  setSystemTime(new Date(reset + 60_000 + VACATION_BATCH_MS + 1000));
   vacation.tick();
   await settled();
   expect(Object.values(state.tasks).filter(reply.isVacation)).toHaveLength(1);
@@ -581,6 +598,178 @@ test('files on a draft never go: the text does', async () => {
   const task = await aMessageFromAlex();
   await draft(task, 'Back Monday.', { files: ['inv.pdf'] });
   expect(sentTo('D_U_ALEX')).toHaveLength(1);
+});
+
+// --- the cheap first look and the full process -----------------------------------------------------------------------------
+
+test('every message first gets a cheap look on the quick tier: small, and nothing but the message', async () => {
+  on({ vacation_note: 'Urgent things go to Jo.' });
+  await aMessageFromAlex('can you confirm the date?');
+  expect(looked).toHaveLength(1);
+  expect(looked[0]?.[1]).toBe('lowest');
+  expect(String(looked[0]?.[0])).toContain('can you confirm the date?');
+  expect(String(looked[0]?.[0])).not.toContain('Urgent things go to Jo.'); // no notes, no conversation
+  expect(String(looked[0]?.[0]).length).toBeLessThan(1500);
+});
+
+test('a substantive message gets the full process: the persons history, a standard-tier draft, the deep-tier advisor', async () => {
+  on();
+  const task = await aMessageFromAlex('where is the runbook for deploys?');
+  expect(user.searches.length).toBeGreaterThan(1);
+  expect(startedOn).toEqual(['standard']);
+  await draft(task, 'The runbook is in the wiki.');
+  expect(advice[0]).toEqual(['deep', 'highest']);
+  expect(sentTo('D_U_ALEX')).toHaveLength(1);
+  // the case shows which tier did what
+  const note = ledger.items(task).find((i) => i.kind === 'final')?.text ?? '';
+  expect(note).toContain('first look: quick tier (not trivial)');
+  expect(note).toContain('draft: standard tier');
+  expect(note).toContain('advisor: deep tier, 1 look');
+});
+
+test('a message with no usable first look gets the full process', async () => {
+  on();
+  firstLooks.push('I am not sure!');
+  await aMessageFromAlex('can you confirm Monday?');
+  expect(startedOn).toEqual(['standard']);
+});
+
+test('a trivial message is answered with the away note: no draft turn, no history search, no advisor', async () => {
+  on({ vacation_until: new Date(Date.UTC(2030, 11, 20, 12)).toISOString(), vacation_note: 'Urgent things go to Jo.' });
+  firstLooks.push('{"trivial": true, "why": "a greeting"}');
+  await hear(dm('hi, are you around?'));
+  await settle();
+  expect(startedOn).toEqual([]);
+  expect(user.searches).toEqual([]);
+  expect(advised).toEqual([]);
+  const out = sentTo('D_U_ALEX');
+  expect(out).toHaveLength(1);
+  expect(String(out[0]?.text).startsWith(`${VACATION_MARKER} On Sam's behalf while they're away:`)).toBe(true);
+  expect(JSON.stringify(out[0])).toContain(
+    'Sam is away until Dec 20 and will see this when back. Urgent things go to Jo.',
+  );
+  const task = theTask();
+  expect(ledger.items(task).find((i) => i.kind === 'message')?.state).toBe('sent');
+  expect(events('vacation_seen')).toHaveLength(1);
+  expect(events('vacation_sent')).toHaveLength(1);
+  const note = ledger.items(task).find((i) => i.kind === 'final')?.text ?? '';
+  expect(note).toContain('first look: quick tier (trivial)');
+  expect(note).toContain('draft: none');
+  expect(note).toContain('advisor: none');
+  expect(JSON.stringify(sentTo('D_OWNER'))).toContain('Replied for you');
+  expect(waitingRow(task)).toBeUndefined();
+});
+
+test("a trivial message is still held to the person's rules: a sender outside the team gets nothing", async () => {
+  on();
+  firstLooks.push('{"trivial": true}');
+  spyOn(bot.users, 'info').mockResolvedValue({ ok: true, user: { id: 'U_ALEX', is_restricted: true } });
+  await hear(dm('thanks!'));
+  await settle();
+  expect(sentTo('D_U_ALEX')).toEqual([]);
+  expect(events('vacation_skipped').some((e) => e.detail?.includes('outside the team'))).toBe(true);
+});
+
+test('out of usage at the first look: the message waits for the reset and is looked at then, never failing', async () => {
+  on();
+  const reset = Date.now() + 2 * 3_600_000;
+  firstLimits.push({ resetsAt: reset });
+  await hear(dm('are you around?'));
+  await settle();
+  expect(events('vacation_failed')).toEqual([]);
+  expect(pending()).toHaveLength(1);
+  expect(prompts).toEqual([]);
+  vacation.tick(); // the reset is hours away
+  await settled();
+  expect(prompts).toEqual([]);
+  setSystemTime(new Date(reset + 60_000 + 1000));
+  vacation.tick();
+  await settled();
+  expect(prompts).toHaveLength(1);
+});
+
+test('messages from one person in a burst are one conversation, answered once', async () => {
+  on();
+  await hear(inChannel(`<@${OWNER}> can you review the deploy?`, { user: 'U_ALI', ts: '810.0002' }));
+  await hear(inChannel(`<@${OWNER}> also the config change`, { user: 'U_ALI', ts: '811.0002' }));
+  await hear(inChannel(`<@${OWNER}> and the docs`, { user: 'U_ALEX', ts: '812.0002' })); // someone else: another conversation
+  expect(pending()).toHaveLength(2);
+  vacation.tick(); // not quiet yet: nothing starts
+  await settled();
+  expect(prompts).toEqual([]);
+  setSystemTime(new Date(Date.now() + VACATION_BATCH_MS + 1000));
+  vacation.tick();
+  await settled();
+  expect(prompts).toHaveLength(2);
+  const both = prompts.find((p) => p.includes('review the deploy')) ?? '';
+  expect(both).toContain('also the config change');
+  expect(both).not.toContain('and the docs');
+  expect(looked).toHaveLength(2); // one first look each, not one per message
+});
+
+// --- a message to the companion itself ---------------------------------------------------------------------------------------
+
+const TAG = (): string => `<@${slack().botUser()}>`;
+const tagged = (text: string, over: Json = {}): Json =>
+  inChannel(`${TAG()} ${text}`, { channel: 'C_ELSEWHERE', ...over });
+
+test('a person who may not give work tags the companion in any channel: a message for the person, places or not', async () => {
+  on({ vacation_places: ['dms'] }); // C_ELSEWHERE is not picked
+  await receive(routing.route, tagged('can you check the deploy?', { ts: '820.0002' }), true);
+  expect(pending()).toHaveLength(1);
+  expect(events('vacation_skipped')).toEqual([]);
+  await settle();
+  const task = theTask();
+  expect(prompts[0]).toContain('can you check the deploy?');
+  expect(prompts[0]).not.toContain(TAG());
+  await draft(task, 'I will look at it on Monday.');
+  const there = sentTo('C_ELSEWHERE').filter((m) => JSON.stringify(m).includes('I will look at it on Monday.'));
+  expect(there).toHaveLength(1);
+  expect(there[0]?.['thread_ts']).toBe('820.0002');
+  expect(String(there[0]?.text).startsWith(VACATION_MARKER)).toBe(true);
+  expect(events('vacation_seen')[0]?.detail).toContain('"scope":"bot"');
+});
+
+test('the same message to the companion from an allowed person is a normal task, never the vacation process', async () => {
+  on({ access: ['U_ALEX'] });
+  await receive(routing.route, tagged('can you check the deploy?', { ts: '830.0002' }), true);
+  await settle();
+  expect(pending()).toEqual([]);
+  expect(Object.values(state.tasks).filter(reply.isVacation)).toEqual([]);
+  expect(Object.values(state.tasks).some((t) => t.party?.user === 'U_ALEX')).toBe(true);
+  expect(looked).toEqual([]);
+});
+
+test('the person tagging the companion is always a normal task', async () => {
+  on();
+  await receive(routing.route, tagged('check the deploy', { ts: '840.0002', user: OWNER }), true);
+  await settle();
+  expect(pending()).toEqual([]);
+  expect(Object.values(state.tasks).filter(reply.isVacation)).toEqual([]);
+  expect(looked).toEqual([]);
+  expect(Object.values(state.tasks)).toHaveLength(1);
+});
+
+test("a direct message to the companion from a person who may not give work is answered for the person; an allowed person's is a task", async () => {
+  spyOn(requests, 'ownDm').mockImplementation((ch) => Promise.resolve(ch === 'D_LEAFY_ALEX' || ch === 'D_LEAFY_ALI'));
+  on({ access: ['U_ALI'] });
+  await hear(dm('can you help me with the release?', { channel: 'D_LEAFY_ALEX' }));
+  expect(pending()).toHaveLength(1);
+  await settle();
+  const task = theTask();
+  expect(prompts[0]).toContain('can you help me with the release?');
+  await draft(task, 'I will pass this on.');
+  expect(sentTo('D_U_ALEX')).toHaveLength(1);
+  prompts = [];
+  await hear(dm('and me?', { channel: 'D_LEAFY_ALI', user: 'U_ALI' }));
+  expect(pending()).toEqual([]);
+  expect(Object.values(state.tasks).filter(reply.isVacation)).toHaveLength(1); // still only the first
+});
+
+test('with vacation mode off, a tag of the companion is not the vacation process', async () => {
+  setSettings({ vacation: false });
+  await receive(routing.route, tagged('hello', { ts: '850.0002' }), true);
+  expect(pending()).toEqual([]);
 });
 
 // --- rate limit -----------------------------------------------------------------------------------------------------

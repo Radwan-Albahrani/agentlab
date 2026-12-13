@@ -500,12 +500,18 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   messages as one choice, and each channel, which the companion must be a member of (the setting refuses a channel it
   cannot post in). A message is in scope when it is a direct message, a group message with the owner, or in a picked
   channel names the owner or replies to them in a thread they started or wrote in; bots, the owner, edits, and a bare
-  @channel or @here are never in scope. The owner's user token (with `search:read`) is only ever used to read: to hear
+  @channel or @here are never in scope. A message to the companion itself (a tag of it in any channel it can see, or a
+  direct message to it) counts too, in every place whatever the owner picked, unless its sender may give the companion
+  work (the access list; the owner always may): theirs is an ordinary task. Messages of one person within two minutes
+  are one conversation, answered once. A first look on the cheapest tier of the agent's provider (the message and
+  nothing else) tells whether the message asks nothing (a greeting, thanks, an FYI); that one gets a plain template
+  note that the owner is away, with no draft turn and no advisor. Everything else gets the full process below, and the
+  case records which tier did each step. The owner's user token (with `search:read`) is only ever used to read: to hear
   those messages and to search the owner's own earlier words for tone, never to write. The companion answers in its own
   name, in the thread for a channel and in its own direct message with the sender for a direct one, and every reply
   starts with a fixed marker line saying it is written on the owner's behalf. Each message is an errand-like case
   (`audit.via` = `vacation mode`) drafted by a turn that sees only that conversation, the owner's records and the
-  owner's own earlier words (never another conversation's name or content). The owner wants to be off the loop: every
+  owner's own earlier words (never another conversation's name or content), on the standard tier. The owner wants to be off the loop: every
   draft is read by an advisor, one model call on the strongest tier of the agent's provider, which approves it (it goes
   without the owner's OK) or writes a better one for a second look (one revision at most). Missing information or
   uncertainty is no reason to ask the owner: the reply says what is known and that they will confirm when back. Only a

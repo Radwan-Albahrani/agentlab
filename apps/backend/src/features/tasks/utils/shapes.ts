@@ -251,7 +251,7 @@ export const Request = z.strictObject({
   files: z.array(Any),
   tagged: z.boolean().optional(),
   last: z.number().optional(),
-  scope: z.enum(['dm', 'group', 'mention', 'thread']).optional(), // vacation mode's: what kind of message it is
+  scope: z.enum(['dm', 'group', 'mention', 'thread', 'bot']).optional(), // vacation mode's: what kind of message it is
 });
 export type Request = z.infer<typeof Request>;
 
@@ -268,12 +268,14 @@ export const VacationReview = z.strictObject({
   notes: z.array(z.string()), // what the advisor said of each look
   limited: z.boolean(), // the next look waits for a usage limit's reset
   context: z.array(z.string()), // the conversation around the message (this conversation's words only)
+  tiers: z.array(z.string()), // which tier did each step, for the case's cost record
 });
 export type VacationReview = z.infer<typeof VacationReview>;
 
 export const VacationRecord = z.strictObject({
   reviews: z.record(z.string(), VacationReview).optional(), // drafts waiting for the advisor, by task and item
   context: z.record(z.string(), z.array(z.string())).optional(), // a started case's conversation, until its draft is reviewed
+  tiers: z.record(z.string(), z.array(z.string())).optional(), // the tiers a started case has used so far, until its draft is handed in
   editing: z.record(z.string(), z.string()).optional(), // a case's reply the person is writing instead, task key -> item id
   pending: z.record(z.string(), Request),
   replied: z.record(z.string(), z.number()),

@@ -596,6 +596,24 @@ export function vacation(a: VacationAsk): string {
   );
 }
 
+export interface VacationLook {
+  who: string; // the sender
+  owner: string; // the person who is away
+  where: string;
+  asked: string; // what the sender wrote
+}
+
+// Vacation mode's first look, on the cheapest tier: is this a message that asks nothing (a greeting, thanks, an FYI), which
+// gets a plain away note without a draft turn. Anything else gets the full process. Small on purpose.
+export function vacationLook(a: VacationLook): string {
+  return (
+    `${a.who} wrote to ${a.owner}, who is away, in Slack (${a.where}):\n"""\n${a.asked.slice(0, 1500)}\n"""\n\n` +
+    `Is this trivial: a greeting, thanks, an FYI or "are you around?", where nothing in it asks ${a.owner} for an answer, ` +
+    'a fact, an action or a decision, so a plain "they are away" note is the whole reply? When in doubt, it is not trivial.\n' +
+    'One JSON object and nothing else: {"trivial": true or false, "why": "<one short line>"}'
+  );
+}
+
 export interface VacationAdvice {
   who: string; // the sender
   owner: string; // the person who is away
