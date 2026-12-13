@@ -24,6 +24,8 @@ export interface CompanionConfigOptions {
   settings: {
     value(key: string): unknown; // a setting's value as the settings rule reads it (else its default)
     set(values: Record<string, unknown>): void; // the companion's own change of its settings
+    stored(key: string): unknown; // what is saved under a key as it was saved, undefined when nothing is
+    retire(keys: readonly string[]): void; // takes retired keys out of the saved settings
     // the hub's or the host's change (contracts' hubCompanion.settings): -> the new version; throws a refusal's reason
     patch(change: SettingsPatch): number;
   };
@@ -102,6 +104,12 @@ function build({ env, settings: kept }: CompanionConfigOptions) {
   // The companion's own change of its settings (the owner's /allow in a chat, a group's new id).
   const setSettings = (values: Record<string, unknown>): void => {
     kept.set(values);
+  };
+
+  // What is saved under a key as it was saved (undefined when nothing is), and taking a retired key out: for an upgrade.
+  const stored = (key: string): unknown => kept.stored(key);
+  const retire = (keys: readonly string[]): void => {
+    kept.retire(keys);
   };
 
   // The hub's or the host's change of its settings, checked first.
@@ -266,6 +274,8 @@ function build({ env, settings: kept }: CompanionConfigOptions) {
     log,
     setting,
     setSettings,
+    stored,
+    retire,
     patchSettings,
     mode,
     config,

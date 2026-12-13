@@ -427,7 +427,7 @@ export const VacationInfo = z.object({
   on: z.boolean(), // in force now: switched on and not past its end
   until: EpochMs.nullable(),
   note: z.string().optional(),
-  places: z.array(z.string()).optional(), // 'dms' and the ids of channels it answers in
+  off: z.array(z.string()).optional(), // 'dms' and the ids of channels the owner turned off (it answers in the rest)
   can: z.boolean().optional(),
   why: z.string().optional(),
   // the team it keeps moving: each person's Slack id, their linked GitHub logins and what is missing for it to see their work

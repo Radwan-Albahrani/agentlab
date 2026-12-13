@@ -18,8 +18,18 @@ import {
   Stack,
   Status,
   Text,
+  TextField,
   type Tone,
 } from '@agentlab/ui';
+import { authorsOf, type Link } from '@/features/companions/utils/settings';
+import {
+  GITHUB_LOGIN,
+  loginOf,
+  owners,
+  suggest,
+  withGithub,
+  withoutGithub,
+} from '@/features/companions/utils/teamLink';
 import { useAct } from '@/shared/hooks/act';
 import { dayLabel, timeOfDay } from '@/shared/utils/format';
 import { chatApp } from '@/shared/utils/companion';
@@ -97,10 +107,12 @@ function Team({ d }: { d: Companion }) {
   const byId = Object.fromEntries(options.map((o) => [o.value, o]));
   const ids = team.map((m) => m.id);
   const set = (next: string[]) => void act(url(d), { key: VACATION_TEAM, value: next });
+  const [linking, setLinking] = useState('');
+  const person = team.find((m) => m.id === linking);
   return (
     <Group
       header="Your team"
-      footer={`${d.display} watches their Linear and GitHub work while you are away and leaves alone whoever is moving. Link a person's GitHub name under Reviews so it can see their pull requests.`}
+      footer={`${d.display} watches their Linear and GitHub work while you are away and leaves alone whoever is moving. Tap a person to link their GitHub name, so it can see their pull requests (the same link as under Reviews).`}
     >
       {team.map((m) => {
         const label = byId[m.id]?.label ?? m.id;
@@ -112,16 +124,26 @@ function Team({ d }: { d: Companion }) {
             detail={
               <Inline gap="sm">
                 {m.missing.includes('github') ? (
-                  <Status tone="warn">No GitHub link</Status>
+                  <Status tone="info">Link GitHub</Status>
                 ) : (
                   <Status tone="ok">{`GitHub: ${m.github.join(', ')}`}</Status>
                 )}
               </Inline>
             }
+            render={press(() => {
+              setLinking(m.id);
+            })}
             trailing={
               <RowMenu
                 label={`${label} options`}
                 actions={[
+                  {
+                    label: m.missing.includes('github') ? 'Link GitHub' : 'Change GitHub',
+                    icon: 'branch',
+                    onSelect: () => {
+                      setLinking(m.id);
+                    },
+                  },
                   {
                     label: 'Remove',
                     icon: 'close',
@@ -157,7 +179,123 @@ function Team({ d }: { d: Companion }) {
         placeholder="Search people"
         empty="Nobody matches"
       />
+      {person && (
+        <GithubSheet
+          key={person.id}
+          d={d}
+          who={{ value: person.id, label: byId[person.id]?.label ?? person.id }}
+          current={person.github}
+          onClose={() => {
+            setLinking('');
+          }}
+        />
+      )}
     </Group>
+  );
+}
+
+/** A teammate's GitHub name, saved to the pairs the Reviews link keeps (one setting): typed, or picked from the names the
+ * companion already knows (pull request authors and the repositories' people) that nobody else is linked to. */
+function GithubSheet({
+  d,
+  who,
+  current,
+  onClose,
+}: {
+  d: Companion;
+  who: { value: string; label: string };
+  current: string[];
+  onClose: () => void;
+}) {
+  const act = useAct();
+  const [open, setOpen] = useState(true);
+  const [typed, setTyped] = useState(current[0] ?? '');
+  const [busy, setBusy] = useState(false);
+  const field = d.settings?.find((f) => f.key === 'github_people');
+  const pairs = Array.isArray(field?.value) ? (field.value as Link[]) : [];
+  const known = [...authorsOf(d).map((a) => ({ login: a.login, avatar: a.avatar })), ...(d.pulls?.github.people ?? [])];
+  const options = suggest(who, known, pairs);
+  const login = loginOf(typed);
+  const holder = owners(pairs).get(login.toLowerCase());
+  const taken = holder !== undefined && holder !== who.value;
+  const valid = GITHUB_LOGIN.test(login);
+  const shut = (o: boolean) => {
+    setOpen(o);
+    if (!o) onClose();
+  };
+  const save = (next: Link[]) => {
+    setBusy(true);
+    void act(`/api/companions/${d.name}/settings`, { key: 'github_people', value: next })
+      .then((ok) => {
+        if (ok) shut(false);
+      })
+      .finally(() => {
+        setBusy(false);
+      });
+  };
+  return (
+    <FormSheet
+      open={open}
+      onOpenChange={shut}
+      title={`GitHub for ${who.label}`}
+      submit="Save"
+      busy={busy}
+      canSubmit={valid && !taken && login !== (current[0] ?? '')}
+      onSubmit={() => {
+        save(withGithub(pairs, who.value, login));
+      }}
+    >
+      <Stack gap="section">
+        <Group
+          footer={
+            taken
+              ? `${login} is already linked to ${field?.options?.find((o) => o.value === holder)?.label ?? 'someone else'}.`
+              : undefined
+          }
+        >
+          <Row
+            title={
+              <TextField
+                aria-label="GitHub username"
+                placeholder="GitHub username"
+                value={typed}
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                onChange={(e) => {
+                  setTyped(e.target.value);
+                }}
+              />
+            }
+          />
+        </Group>
+        {options.length > 0 && (
+          <Group header={options.some((o) => o.likely) ? 'Looks like them' : 'Names it knows'}>
+            {options.map((o) => (
+              <Row
+                key={o.login}
+                icon={<PersonMark name={o.login} src={o.avatar || undefined} />}
+                title={o.login}
+                detail={o.likely ? `Probably ${who.label}` : undefined}
+                trailing={login.toLowerCase() === o.login.toLowerCase() ? <Icon name="check" /> : undefined}
+                render={press(() => {
+                  setTyped(o.login);
+                })}
+              />
+            ))}
+          </Group>
+        )}
+        {current.length > 0 && (
+          <Row
+            title="Unlink"
+            variant="action"
+            render={press(() => {
+              save(withoutGithub(pairs, who.value));
+            })}
+          />
+        )}
+      </Stack>
+    </FormSheet>
   );
 }
 

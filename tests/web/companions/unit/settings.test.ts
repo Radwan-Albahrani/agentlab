@@ -126,10 +126,10 @@ describe('vacation mode settings', () => {
     group: 'vacation',
   };
   const places: SettingField = {
-    key: 'vacation_places',
-    label: 'Where it answers',
+    key: 'vacation_off',
+    label: 'Where it does not answer',
     type: 'places',
-    value: ['dms'],
+    value: [],
     group: 'vacation',
   };
 

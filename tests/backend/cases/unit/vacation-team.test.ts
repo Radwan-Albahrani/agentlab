@@ -23,7 +23,6 @@ let prompts: string[] = [];
 function on(over: Json = {}): void {
   setSettings({
     vacation: true,
-    vacation_places: ['dms'],
     vacation_team: TEAMMATES,
     vacation_matters: 'The release on the 20th must not slip. Payments first. Do not nag about docs.',
     github_people: [{ github: 'ali-dev', slack: 'U_ALI' }],

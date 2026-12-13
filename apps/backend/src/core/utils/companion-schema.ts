@@ -1,11 +1,10 @@
 // What a companion's settings and features are, as data: the hub-editable settings (grouped by the question a person
 // comes to settings with), the choices of its modes, and the features each chat app's transport makes possible.
 import {
-  PLACE_DMS,
   VACATION_MATTERS,
   VACATION_NOTE,
+  VACATION_OFF,
   VACATION_ON,
-  VACATION_PLACES,
   VACATION_TEAM,
   VACATION_UNTIL,
 } from '@agentlab/core/vacation-rules';
@@ -76,11 +75,11 @@ function vacationFields(name: string): Field[] {
       group: 'vacation',
     },
     {
-      key: VACATION_PLACES,
-      label: 'Where it answers',
+      key: VACATION_OFF,
+      label: 'Where it does not answer',
       type: 'places',
-      default: [PLACE_DMS],
-      help: `Direct messages, and the channels you pick (${name} has to be in each). Nothing outside them is answered.`,
+      default: [],
+      help: `${name} answers in direct messages and in every channel it is in, now or later, except the ones you turn off here.`,
       group: 'vacation',
     },
     ...vacationTeamFields(name),

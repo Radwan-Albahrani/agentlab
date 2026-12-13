@@ -71,9 +71,9 @@ test('a message to the companion itself is in scope in every kind of chat, and i
   expect(scopeOf({ ...base, channelType: 'im', bot: true })).toBeNull();
   expect(scopeOf({ ...base, channelType: 'im', user: 'U_OWNER' })).toBeNull();
   expect(scopeOf({ ...base, channelType: 'im', subtype: 'message_changed' })).toBeNull();
-  const none = vacationOf(true, null, '', []);
-  expect(inPlaces(none, 'bot', 'C_ANY')).toBe(true);
-  expect(inPlaces(none, 'mention', 'C_ANY')).toBe(false);
+  const off = vacationOf(true, null, '', ['C_ANY', 'dms']);
+  expect(inPlaces(off, 'bot', 'C_ANY')).toBe(true);
+  expect(inPlaces(off, 'mention', 'C_ANY')).toBe(false);
 });
 
 test('the first look: trivial or not, and anything unclear is the full process', () => {
