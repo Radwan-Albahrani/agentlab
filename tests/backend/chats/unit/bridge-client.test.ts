@@ -92,6 +92,15 @@ test('a usage-limit wait is closed when the agent says its chat settled or its r
   expect(await t3.pauseClosed('waiting')).toBe(''); // nobody can say
 });
 
+test('the agent says when a usage limit holds it until, in ms; nothing when it is not held or cannot say', async () => {
+  agent({ '/api/t3/paused': { until: 1794783240 } });
+  expect(await t3.pausedUntil()).toBe(1794783240 * SECOND_MS); // the wire says seconds
+  agent({ '/api/t3/paused': { until: null } });
+  expect(await t3.pausedUntil()).toBeNull();
+  agent({ '/api/t3/paused': () => Response.json({ error: 'T3 is down' }, { status: 502 }) });
+  expect(await t3.pausedUntil()).toBeNull();
+});
+
 test('a chat that settles within the wait is settled, one the agent still sees running is not', async () => {
   let settled = true;
   agent({ '/api/t3/settled': () => ({ settled }) });

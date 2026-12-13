@@ -1,7 +1,7 @@
 // A turn that waits instead of ending: an automatic "continue" after a transient failure, the usage limit's wait, the
 // agent's expired sign-in, a review held over "Reviews at a time".
 import { say } from '@agentlab/platform/chat/when';
-import { HOUR_MS, MINUTE_MS, SECOND_MS, stamp } from '@agentlab/platform/utils/time';
+import { DAY_MS, HOUR_MS, MINUTE_MS, SECOND_MS, stamp } from '@agentlab/platform/utils/time';
 import { chat } from '@/features/channels/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { moveRetry } from '@/features/tasks/machine.ts';
@@ -10,10 +10,10 @@ import { where } from './follow-up.ts';
 import { ended, finishTurn, nextInLine } from './finish.ts';
 import { COMP, autoRetry, config, log } from './host.ts';
 import * as machine from './lifecycle.ts';
-import { postLine, quiet, setLine } from './lines.ts';
+import { isReview, postLine, quiet, setLine } from './lines.ts';
 import { closeLine } from './progress.ts';
 import { resetRetry, retryOf } from './retry.ts';
-import type { Task } from './shapes.ts';
+import type { Pause, Task } from './shapes.ts';
 import { keyOf } from './state.ts';
 
 // A failed run's error worth a "continue" (retryTransient). A usage limit can read alike: holdForLimit runs first.
@@ -65,6 +65,20 @@ export const LIMIT_GRACE_MS = 15 * MINUTE_MS; // after the reset, the agent's re
 export const LIMIT_UNKNOWN_MS = 5 * HOUR_MS; // no reset time given: the 5-hour window at most
 
 export const RESUMER_AFTER_MS = MINUTE_MS; // the agent's resumer says "continue" this long after the reset
+
+export const LIMIT_TELL_EVERY_MS = 5 * MINUTE_MS; // a review the resumer never started: between two "continue"s from here
+export const LIMIT_GIVE_UP_MS = DAY_MS; // how long past its reset a review's chat is waited for before the review ends failed
+export const LIMIT_NUDGE =
+  'Continue: the usage limit has reset (the companion carries on chats it stopped). Nothing failed: this chat and ' +
+  'every helper it started (subagents, T3 child threads, delegated tasks) stopped only because of the limit. Pick up ' +
+  'exactly where you left off. Start again, with the same brief, any helper whose run ended on the limit; do not ' +
+  "take a helper's work over yourself or treat it as failed because of that error.";
+
+// When a limit wait is due to end: the reset, never before the wait began (a notice whose reset is already behind us
+// reads as the wait's start), else the 5-hour window at most.
+export function limitDue(p: Pause): number {
+  return Math.max(p.resumes_at || p.at + LIMIT_UNKNOWN_MS, p.at);
+}
 
 // What a turn waiting out the usage limit says where it was asked: when the agent can answer again.
 export function pausedLine(resumesAt: number | null): string {
@@ -202,6 +216,21 @@ async function endClosedPause(task: Task, why: string): Promise<void> {
   nextInLine(task);
 }
 
+// The agent's resumer did not start a limited review's chat after the reset: say "continue" here, every
+// LIMIT_TELL_EVERY_MS. If the run ends on the limit again, the wait starts anew with its new reset.
+async function tellToGoOn(task: Task, p: Pause, at: number): Promise<void> {
+  if (at - (p.told ?? 0) < LIMIT_TELL_EVERY_MS) return;
+  machine.pauseTold(task, at);
+  const res = await t3.send(task.thread, LIMIT_NUDGE);
+  if (res.ok) log.info('the usage limit reset, said continue', task.thread);
+  else log.warn('the usage limit reset, but T3 refused the continue:', task.thread, t3.replyText(res));
+  COMP.event('retry', `The limit reset, said "continue": ${(task.title || '').slice(0, 80)}`, {
+    task: keyOf(task),
+    detail: res.ok ? 'the chat carries on' : `T3 refused it (${t3.replyText(res).slice(0, 200)}); I try again`,
+    ok: res.ok,
+  });
+}
+
 // True while a usage-limited chat waits for the agent to start it again after the reset (its resumer says "continue";
 // the companion only waits), or once that wait has been closed.
 export async function holdForLimit(task: Task, s: t3.Snapshot, at: number): Promise<boolean> {
@@ -216,7 +245,14 @@ export async function holdForLimit(task: Task, s: t3.Snapshot, at: number): Prom
         return true;
       }
     }
-    if (at < (p.resumes_at || p.at + LIMIT_UNKNOWN_MS) + LIMIT_GRACE_MS) return true;
+    const due = limitDue(p);
+    if (at < due + LIMIT_GRACE_MS) return true;
+    // a review is never over because the resumer is late (it would free its slot for a review that hits the limit
+    // too): it is told to go on from here
+    if (isReview(task) && at < due + LIMIT_GIVE_UP_MS) {
+      await tellToGoOn(task, p, at);
+      return true;
+    }
     machine.unpause(task); // it was never started again: the turn ends as it stands
     await finishTurn(task, s);
     return true;

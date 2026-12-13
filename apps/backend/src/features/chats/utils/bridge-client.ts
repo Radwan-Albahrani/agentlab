@@ -193,6 +193,15 @@ export async function loginChangedAt(): Promise<number | null> {
   return at;
 }
 
+// When a usage limit holds the agent until (epoch ms), null when it is not held or the agent can't say.
+export async function pausedUntil(): Promise<number | null> {
+  try {
+    return fromWireSecondsOrNull((await api().paused({})).until);
+  } catch {
+    return null;
+  }
+}
+
 // Why a chat waiting out the usage limit will not be started again: its chat settled in T3 (marked settled, archived,
 // deleted) or the owner cancelled its restart; '' while it still waits or nobody can say.
 export async function pauseClosed(tid: string): Promise<string> {

@@ -6,6 +6,7 @@ import { Effect, Layer, type Context } from 'effect';
 import { T3, type T3Client } from '@agentlab/t3';
 import { AgentCtx, type Ctx } from '#backend/src/core/agent-ctx.ts';
 import { Database, type Db } from '#backend/src/core/database.ts';
+import { Pause } from '#backend/src/core/pause.ts';
 import { AgentQueue, IndexQueue } from '#backend/src/core/queue.ts';
 import { Runner } from '#backend/src/core/runner.ts';
 import type { ShellRunner } from '#backend/src/core/shell.ts';
@@ -248,8 +249,8 @@ export function mentionsOf(db: Db, host: MentionHostApi): MentionsShape {
 
 // The agent's HTTP side into its chats: its T3 for the owner's and a companion's key, and the companion bridge.
 // `cancelled` says which runs of a chat the owner cancelled the restart of; `db` is runs.db for the routes that read it
-// (a test that calls none leaves it out).
-export function chatsRoutesOf(ctx: Ctx, cancelled: Cancelled, db: Db = {} as Db) {
+// (a test that calls none leaves it out); `pausedUntil` is when a usage limit holds the agent until (epoch ms; none).
+export function chatsRoutesOf(ctx: Ctx, cancelled: Cancelled, db: Db = {} as Db, pausedUntil?: number) {
   const routes = Effect.gen(function* routes() {
     return {
       bridge: yield* ChatsBridgeController,
@@ -268,6 +269,7 @@ export function chatsRoutesOf(ctx: Ctx, cancelled: Cancelled, db: Db = {} as Db)
         Layer.succeed(ChatsRuntimeHost, { cancelled }),
         Database.layer(db),
         Runner.layer(Effect),
+        Pause.layer({ until: Effect.succeed(pausedUntil), promise: () => Promise.resolve(pausedUntil) }),
       ),
     ),
   );

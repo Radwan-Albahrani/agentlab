@@ -20,10 +20,11 @@ import { openChat, PrNotOpenError, ReviewsOffError, StartFailedError } from './o
 import { publishing } from './posted.ts';
 import { batchIdOf, dataOf, enqueue, jobIdFor, jobState, onQueue, reviewsQueue } from './queue.ts';
 import type { Queued } from './read.ts';
-import { held, working } from './slots.ts';
+import { held, limitedUntil, working } from './slots.ts';
 
 const AGENT_WAIT_MS = 15 * SECOND_MS; // a start waits this long while the agent restarts, without using up a try
 const SLOT_LOOK_MS = 3 * SECOND_MS; // a start waits this long for "Reviews at a time" to have room, without using up a try
+const LIMIT_LOOK_MS = 10 * MINUTE_MS; // a start held by the usage limit looks again this often at the latest
 
 // The entry a review job runs, in the current batch.
 function entryOf(jobId: string): ReviewEntry | null {
@@ -87,6 +88,10 @@ export async function runReview(data: z.output<typeof ReviewData>, job: Job, can
     if (!e || verdictOf(e)) e = await joinBatch(item, id); // retried after it failed, or its batch ended
     if (barredEntry(e)) return declined(e);
     if (!(await t3.agentUp())) await later_(job, AGENT_WAIT_MS, 'the agent is restarting');
+    // a review started now would hit the limit too: the job sleeps until it resets, looking again every LIMIT_LOOK_MS
+    const limited = await limitedUntil();
+    if (limited)
+      await later_(job, Math.min(Math.max(limited - Date.now(), SLOT_LOOK_MS), LIMIT_LOOK_MS), 'the usage limit');
     // a slot of the queue is not enough: reviews working (or held, and first in line) fill "Reviews at a time" too
     if (onQueue() && working().length + held().length >= config.reviewSlots())
       await later_(job, SLOT_LOOK_MS, 'a free slot');

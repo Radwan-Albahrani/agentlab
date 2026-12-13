@@ -108,6 +108,20 @@ describe.skipIf(!SOCKET)('the reviews queue', () => {
     expect(reviewing()).toHaveLength(3);
   });
 
+  test('a review waits out the usage limit in the queue, without using up a try, and starts once it resets', async () => {
+    const resets = Date.now() + 4_000;
+    spyOn(t3, 'pausedUntil').mockImplementation(() => Promise.resolve(Date.now() < resets ? resets : null));
+    expect(await reviews.request(REPO, 5922)).toBe('');
+    const id = entry(5922)?.job ?? '';
+    await until('the job delayed', async () => (await jobs.queue('reviews').getJobState(id)) === 'delayed');
+    await Bun.sleep(500);
+    expect(told).toEqual([]); // nothing started while the agent is out of usage
+    expect((await jobs.queue('reviews').getJob(id))?.attemptsMade).toBe(0);
+    expect(entry(5922)?.state).toBe('queued');
+    await until('the review started after the reset', () => told.length === 1, 20_000);
+    expect(told).toEqual([id]);
+  });
+
   test('a queued review nobody asked for in chat is dropped before it starts, and its slot goes to none', async () => {
     setSettings({ review_slots: '1' });
     await reviews.useSlots();

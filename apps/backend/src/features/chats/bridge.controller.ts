@@ -2,12 +2,13 @@
 // (~/.config/agent/bridge-keys/<name>.key), and the key says which companion calls: it starts chats as itself only,
 // sends to, stops and ends only the chats it started (or Docket granted it), and answers only the hand-overs it took.
 import { bridge, KEY_HEADER } from '@agentlab/core/bridge';
-import { wireSeconds } from '@agentlab/core/wire-time';
+import { wireSeconds, wireSecondsOrNull } from '@agentlab/core/wire-time';
 import { refuse, serve } from '@agentlab/platform/rpc/fastify';
 import { HOUR_MS } from '@agentlab/platform/utils/time';
 import { Context, Effect, Layer } from 'effect';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { AgentCtx } from '@/core/agent-ctx.ts';
+import { Pause } from '@/core/pause.ts';
 import { Runner } from '@/core/runner.ts';
 import type { Answer } from '@/features/reviews/index.ts';
 import { ChatsBridgeService } from './bridge.service.ts';
@@ -25,6 +26,7 @@ export class ChatsBridgeController extends Context.Service<
   make: Effect.gen(function* chatsBridgeController() {
     const ctx = yield* AgentCtx;
     const run = (yield* Runner).promise;
+    const pause = yield* Pause;
     const rules = yield* ChatsBridgeService;
     const model = yield* ChatsTriageService;
     const runtime = yield* ChatsRuntimeController;
@@ -141,6 +143,9 @@ export class ChatsBridgeController extends Context.Service<
           );
           serve(scope, bridge.models, () => run(b.features.models.view));
           serve(scope, bridge.login, () => Promise.resolve({ changedAt: wireSeconds(b.changedAt()) }));
+          serve(scope, bridge.paused, () =>
+            run(Effect.map(pause.until, (until) => ({ until: wireSecondsOrNull(until ?? null) }))),
+          );
           serve(scope, bridge.restarts, (input, req) =>
             run(
               Effect.gen(function* restarts() {
