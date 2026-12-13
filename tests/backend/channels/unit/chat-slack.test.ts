@@ -49,6 +49,7 @@ const SLACK_ONLY = new Set([
   'features/cases/utils/errands.ts',
   'features/cases/utils/vacation.ts',
   'features/cases/utils/vacation-reply.ts',
+  'features/cases/utils/vacation-review.ts',
   'chat/adapters.ts',
   'features/channels/utils/chat.ts',
   'main.ts',

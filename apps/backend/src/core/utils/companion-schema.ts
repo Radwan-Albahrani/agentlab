@@ -48,7 +48,7 @@ function vacationFields(name: string): Field[] {
       label: 'Vacation mode',
       type: 'bool',
       default: false,
-      help: `While you are away, ${name} answers people who write to you in the places you choose, in its own name, and tells you what it said. Anything it is not sure of waits for your OK.`,
+      help: `While you are away, ${name} answers people who write to you in the places you choose, in its own name, and tells you what it said. An advisor reads every reply before it goes; what only you can answer (a commitment, money, a contract, something personal) waits for you in Slack and in Needs you, and the sender is told you are away.`,
       group: 'vacation',
     },
     {

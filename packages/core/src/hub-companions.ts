@@ -433,9 +433,9 @@ export const VacationInfo = z.object({
 });
 export type VacationInfo = z.infer<typeof VacationInfo>;
 
-// Where one message that came in stands: being answered, answered, a draft waiting for the owner's OK, not sent for want
-// of a way, or left alone (with why in `note`).
-export const VacationStatus = z.enum(['working', 'sent', 'waiting', 'failed', 'left']);
+// Where one message that came in stands: being answered, answered, given a holding reply while the owner is asked (only
+// they can answer it), not sent for want of a way, or left alone (with why in `note`).
+export const VacationStatus = z.enum(['working', 'sent', 'holding', 'failed', 'left']);
 export type VacationStatus = z.infer<typeof VacationStatus>;
 
 // One message that came in while vacation mode was on, and what became of it.
@@ -447,8 +447,8 @@ export const VacationRow = z.object({
   asked: z.string(),
   link: z.string(), // the message itself, '' when unknown
   status: VacationStatus,
-  said: z.string(), // the reply that went, or the draft that waits ('' when none)
-  note: z.string(), // why it was left alone or could not go, or why the draft waits
+  said: z.string(), // the reply that went ('' when none)
+  note: z.string(), // why it was left alone, could not go, or is the owner's to answer
   task: z.string(), // its case ('' when none)
 });
 export type VacationRow = z.infer<typeof VacationRow>;

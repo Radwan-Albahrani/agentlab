@@ -1,8 +1,8 @@
-// Vacation mode's reply to the person who wrote: whether it may go without the owner's OK, what it says (always marked as
-// written on the owner's behalf, in the companion's own name) and the owner told after it went. The reply itself goes
-// through errands.sendToRequester like any errand's, so it is the outbox's send, recorded in the ledger.
+// Vacation mode's reply to the person who wrote: the state it keeps (review.ts looks at each draft with the advisor), what
+// stops a reply outright, and what it says (always marked as written on the owner's behalf, in the companion's own
+// name). The reply itself goes through errands.sendToRequester like any errand's, so it is the outbox's send, recorded in
+// the ledger.
 import {
-  VACATION_AUTO_MAX_CHARS,
   VACATION_EVENTS,
   VACATION_NOTE,
   VACATION_ON,
@@ -16,7 +16,7 @@ import {
   type Vacation,
 } from '@agentlab/core/vacation-rules';
 import { chat, slack } from '@/features/channels/index.ts';
-import { COMP, config, log, ownerIn } from '@/core/companion-config.ts';
+import { COMP, config, ownerIn } from '@/core/companion-config.ts';
 import * as cases from './cases.ts';
 import {
   attachments,
@@ -29,10 +29,9 @@ import {
   type VacationRecord,
 } from '@/features/tasks/index.ts';
 import { firstSentence, quote } from '@agentlab/platform/chat/text';
-import { errorText } from '@agentlab/platform/utils/text';
 
-// What the ledger notes on a reply vacation mode sent without the owner's OK.
-export const AUTO_NOTE = 'vacation mode: safe to send without your OK';
+// What the ledger notes on a reply vacation mode sent without the owner's OK: one the advisor approved.
+export const AUTO_NOTE = 'vacation mode: reviewed by the advisor, sent without your OK';
 
 // A task vacation mode started says so in how it came (a stored fact, so a restart keeps it).
 export const isVacation = (task: Task): boolean => task.audit?.via === VACATION_VIA;
@@ -83,16 +82,10 @@ export function whereOf(task: Task): string {
   return task.source_im ? 'in a direct message' : `in ${chat.channelRef(task.source_ch ?? '')}`;
 }
 
-// Why this reply must wait for the owner's OK, or '' when it may go. The agent's own call ("safe") is only the first
-// condition: the rest are checks the code makes whatever the agent said.
-export async function blocked(task: Task, it: Item): Promise<string> {
-  const text = it.text ?? '';
-  if (it.safe !== true) return it.details || 'the draft is not one to send unseen';
+// Why no reply may go to this sender at all, whatever it says ('' when one may): the person's own rules, which the
+// advisor cannot change. The draft's own words are checked apart (textProblems).
+export async function stopReason(task: Task): Promise<string> {
   if (!active()) return 'vacation mode ended before it could go';
-  if (attachments.ready(it).length || (it.files ?? []).length) return 'it carries files';
-  if (text.length > VACATION_AUTO_MAX_CHARS) return 'it is long';
-  // a reference to another conversation could carry its content over
-  if (/<#[CG][A-Z0-9]+|slack\.com\/archives\//i.test(text)) return 'it points at another conversation';
   const last = record().replied[taskConv(task)] ?? 0;
   if (Date.now() - last < VACATION_REPLY_GAP_MS) return 'it answered this conversation a moment ago';
   if (ledger.items(task).some((i) => i.kind === 'message' && i.to === 'requester' && i.state === 'sent')) {
@@ -100,6 +93,38 @@ export async function blocked(task: Task, it: Item): Promise<string> {
   }
   if (!(await teamMember(task))) return 'the sender is outside the team';
   return '';
+}
+
+// The agent's draft goes to the advisor: the item stays received while review.ts makes its looks, and is approved only
+// when they are done. A second draft for a message that has one under review, or one sent, is refused; the same draft
+// again (a restart takes the item up once more) is the same review.
+export function begin(task: Task, it: Item): void {
+  const rec = record();
+  const k = `${keyOf(task)}|${it.id}`;
+  if (rec.reviews?.[k]) return;
+  const taken = Object.values(rec.reviews ?? {}).some((r) => r.task === keyOf(task));
+  const answered = (i: Item): boolean =>
+    i.id !== it.id && i.to === 'requester' && ['sent', 'awaiting_owner'].includes(i.state);
+  if (taken || ledger.items(task).some(answered)) {
+    ledger.move(task, it, 'refused', 'one reply to this message is already under review, sent or waiting for you');
+    return;
+  }
+  attachments.settle(it, 'withhold', 'a reply for the person carries no files'); // text only goes
+  const lines = rec.context?.[keyOf(task)] ?? [];
+  delete rec.context?.[keyOf(task)];
+  (rec.reviews ??= {})[k] = {
+    task: keyOf(task),
+    item: it.id,
+    first: it.text ?? '',
+    draft: it.text ?? '',
+    round: 0,
+    tries: 0,
+    notBefore: 0,
+    notes: [],
+    limited: false,
+    context: lines,
+  };
+  save();
 }
 
 // Not a bot, deactivated, guest or Slack Connect user (the sender of a reply that goes unseen is one of the team).
@@ -123,51 +148,49 @@ export function frame(task: Task, text: string): string {
   return `${markerLine(owner)}\n${context}${text.trim()}`;
 }
 
-// A reply went: it counts against this conversation's gap, and the owner is told what was said, to whom and where.
-export async function sent(task: Task, it: Item): Promise<void> {
+// A reply went: it counts against this conversation's gap, and is one of the day's sent replies.
+export function sent(task: Task, it: Item): void {
   record().replied[taskConv(task)] = Date.now();
   save();
   const who = cases.who(task);
-  const where = whereOf(task);
-  const text = it.text ?? '';
-  event(VACATION_EVENTS.sent, `Replied to ${who}`, { task: keyOf(task), to: who, detail: text });
-  // a draft the owner sent themselves needs no telling
-  if (!it.history.some(([state, , note]) => state === 'approved' && note.startsWith(AUTO_NOTE))) return;
-  const link = chat.permalink(task.channel, task.thread_ts);
-  const md =
-    `:herb: **Replied for you** to **${who}** ${where}\n**They asked:**\n${quote(firstSentence(asked(task), 300))}\n` +
-    `**${config.NAME} said:**\n${quote(firstSentence(text, 500))}` +
-    (link ? `\n<${link}|Open the case>` : '');
-  try {
-    await chat.post(slack().dmOwner(), null, `Replied for you to ${who}`, { md });
-  } catch (error) {
-    log.warn('vacation: telling the owner failed:', errorText(error));
-  }
+  event(VACATION_EVENTS.sent, `Replied to ${who}`, { task: keyOf(task), to: who, detail: it.text ?? '' });
 }
 
-// A reply that could not be sent, or that waits for the owner's OK.
+// The holding reply went: it counts against this conversation's gap too, so a second message there is not asked again.
+export function holdingSent(task: Task): void {
+  record().replied[taskConv(task)] = Date.now();
+  save();
+}
+
+// The person chose not to reply (or to write the reply themselves, which is `sent`).
+export function declined(task: Task): void {
+  const who = cases.who(task);
+  event(VACATION_EVENTS.skipped, `Left alone: ${who}`, {
+    task: keyOf(task),
+    to: who,
+    detail: JSON.stringify({ why: 'you chose not to reply' }),
+  });
+}
+
+// The reply a person is writing instead of the draft (Edit on the card): its item id, '' when none.
+export const editing = (task: Task): string => record().editing?.[keyOf(task)] ?? '';
+
+export function startEditing(task: Task, itemId: string): void {
+  (record().editing ??= {})[keyOf(task)] = itemId;
+  save();
+}
+
+export function doneEditing(task: Task): void {
+  if (record().editing) delete record().editing?.[keyOf(task)];
+  save();
+}
+
+// A reply that could not be sent.
 export function failed(task: Task, why: string): void {
   event(VACATION_EVENTS.failed, `Could not reply to ${cases.who(task)}`, {
     task: keyOf(task),
     to: cases.who(task),
     detail: why,
     ok: false,
-  });
-}
-
-// The owner chose not to send a draft.
-export function declined(task: Task): void {
-  event(VACATION_EVENTS.skipped, `Left alone: ${cases.who(task)}`, {
-    task: keyOf(task),
-    to: cases.who(task),
-    detail: JSON.stringify({ why: 'you chose not to send the draft' }),
-  });
-}
-
-export function waiting(task: Task, it: Item, why: string): void {
-  event(VACATION_EVENTS.waiting, `Waiting for you: a reply to ${cases.who(task)}`, {
-    task: keyOf(task),
-    to: cases.who(task),
-    detail: JSON.stringify({ text: it.text ?? '', why }),
   });
 }

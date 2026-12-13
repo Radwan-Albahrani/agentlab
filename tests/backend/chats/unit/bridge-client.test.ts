@@ -115,6 +115,22 @@ test('a start the agent refuses for its usage limit says when the limit resets',
   expect(await t3.startThread('/workspace/app', 'A chat', 'Hi', 'req-2')).toEqual([null, 'no model']);
 });
 
+test('a model call the agent refuses for its usage limit says when the limit resets, and is not a failure to retry blindly', async () => {
+  agent({
+    '/api/t3/triage': () =>
+      Response.json(
+        { error: 'the model call: usage limit reached', offer: { resets_at: 1794783240 } },
+        { status: LIMITED },
+      ),
+  });
+  const r = await t3.triage('look at this', 'deep', 'highest');
+  expect(r.ok).toBe(false);
+  expect(r.limited).toEqual({ resetsAt: 1794783240 * SECOND_MS });
+  agent({ '/api/t3/triage': () => Response.json({ error: 'no model' }, { status: 502 }) });
+  const other = await t3.triage('look at this', 'deep', 'highest');
+  expect([other.ok, other.limited]).toEqual([false, undefined]);
+});
+
 test("the agent's default model tells whether the review tiers are Claude's", async () => {
   let model = 'claude-opus-4-5';
   agent({ '/api/t3/model': () => ({ model }) });

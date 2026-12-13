@@ -18,7 +18,7 @@ import type { AppLink, Setting } from './view.ts';
 
 type Json = Record<string, unknown>;
 
-const STATUSES = ['working', 'sent', 'waiting', 'failed', 'left'] as const;
+const STATUSES = ['working', 'sent', 'holding', 'failed', 'left'] as const;
 type Status = (typeof STATUSES)[number];
 
 // The switch as the page shows it, or undefined for a companion that has none (no Slack workspace). Slack's errands
@@ -59,7 +59,7 @@ function parsed(detail: string | null): Json {
 const STATUS_OF: Record<string, Status> = {
   [VACATION_EVENTS.seen]: 'working',
   [VACATION_EVENTS.sent]: 'sent',
-  [VACATION_EVENTS.waiting]: 'waiting',
+  [VACATION_EVENTS.holding]: 'holding',
   [VACATION_EVENTS.failed]: 'failed',
   [VACATION_EVENTS.skipped]: 'left',
 };
@@ -80,9 +80,9 @@ export function vacationRows(events: readonly EventRow[]): Json[] {
     const first = list.findLast((e) => e.kind === VACATION_EVENTS.seen || e.kind === VACATION_EVENTS.skipped) ?? newest;
     const came = parsed(first.detail) as Came;
     const status = STATUS_OF[newest.kind ?? ''] ?? 'working';
-    const waiting = list.find((e) => e.kind === VACATION_EVENTS.waiting);
+    const holding = list.find((e) => e.kind === VACATION_EVENTS.holding);
     const sent = list.find((e) => e.kind === VACATION_EVENTS.sent);
-    const draft = waiting ? parsed(waiting.detail) : {};
+    const draft = holding ? parsed(holding.detail) : {};
     const lately = parsed(newest.detail) as Came;
     rows.push({
       id,
@@ -92,8 +92,8 @@ export function vacationRows(events: readonly EventRow[]): Json[] {
       asked: text(came.asked ?? ''),
       link: text(came.link ?? ''),
       status,
-      said: status === 'sent' ? text(sent?.detail ?? '') : status === 'waiting' ? text(draft['text']) : '',
-      note: status === 'waiting' ? text(draft['why']) : text(lately.why ?? (status === 'failed' ? newest.detail : '')),
+      said: status === 'sent' ? text(sent?.detail ?? '') : status === 'holding' ? text(draft['text']) : '',
+      note: status === 'holding' ? text(draft['why']) : text(lately.why ?? (status === 'failed' ? newest.detail : '')),
       task: newest.task ?? '',
     });
   }

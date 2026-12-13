@@ -24,18 +24,28 @@ export const VACATION_EVENTS = {
   seen: 'vacation_seen', // a message in scope was noticed
   skipped: 'vacation_skipped', // ... and not answered (why in its detail)
   sent: 'vacation_sent', // a reply went out for the person
-  waiting: 'vacation_waiting', // a draft waits for the person's OK
+  holding: 'vacation_holding', // a matter only the person can answer: a holding reply went, and they were asked
   failed: 'vacation_failed', // a reply could not go out
   digest: 'vacation_digest',
 } as const;
 export const VACATION_EVENT_KINDS: readonly string[] = Object.values(VACATION_EVENTS);
 
-// At most one automatic reply per conversation in this long; the person's own OK on a draft is not counted.
+// At most one automatic reply per conversation in this long.
 export const VACATION_REPLY_GAP_MS = 30 * 60_000;
-// A message that waits this long without a verdict from its turn is listed as unanswered.
-export const VACATION_TURN_TIMEOUT_MS = 30 * 60_000;
-// The longest reply that goes without the person's OK.
+// The longest reply that goes out for the person.
 export const VACATION_AUTO_MAX_CHARS = 1500;
+
+// Every draft is read by an advisor (the strongest tier of the agent's provider) before it goes: it approves it, or writes
+// a better one for a second look (one revision at most). A draft not approved at the second look is the person's to answer.
+export const VACATION_REVIEW_ROUNDS = 2;
+// A look the advisor could not make (the agent is away, a failed call) is made again after this long, this many times;
+// then the person is asked. A usage limit is not counted: it waits for the reset and carries on.
+export const VACATION_REVIEW_RETRY_MS = 2 * 60_000;
+export const VACATION_REVIEW_TRIES = 8;
+// How long after a limit's reset the advisor is asked again.
+export const VACATION_AFTER_RESET_MS = 60_000;
+// When a limit names no reset, the advisor is asked again after this long.
+export const VACATION_UNKNOWN_RESET_MS = 15 * 60_000;
 
 // The marker every reply sent for the person starts with. It is posted by the companion (its name is the poster's), the
 // person's first name comes from data; the emoji is the one fixed part.
@@ -132,3 +142,51 @@ export const SCOPE_WORDS: Record<Scope, string> = {
   mention: 'a mention',
   thread: 'a reply in their thread',
 };
+
+// --- the advisor's review of a draft ------------------------------------------------------------------------------------
+
+export interface Verdict {
+  verdict: 'approve' | 'revise' | 'escalate';
+  text: string; // the better draft ('' unless revise)
+  why: string;
+}
+
+// The advisor's answer: one JSON object somewhere in its words. null when there is none or it says nothing usable.
+export function parseVerdict(answer: string): Verdict | null {
+  const open = answer.indexOf('{');
+  const close = answer.lastIndexOf('}');
+  if (open < 0 || close <= open) return null;
+  let value: unknown;
+  try {
+    value = JSON.parse(answer.slice(open, close + 1));
+  } catch {
+    return null;
+  }
+  if (typeof value !== 'object' || value === null) return null;
+  const v = value as Record<string, unknown>;
+  const verdict = v['verdict'];
+  if (verdict !== 'approve' && verdict !== 'revise' && verdict !== 'escalate') return null;
+  const text = typeof v['text'] === 'string' ? v['text'].trim() : '';
+  if (verdict === 'revise' && !text) return null;
+  return {
+    verdict,
+    text: verdict === 'revise' ? text : '',
+    why: typeof v['why'] === 'string' ? v['why'].trim().slice(0, 500) : '',
+  };
+}
+
+// What goes at once when the matter is the person's to answer: it says they are away and that it was passed to them, and
+// nothing of what was asked or drafted. `until` is a day ("Dec 20") or ''.
+export function holdingText(person: string, until: string): string {
+  const name = firstName(person) || person;
+  return `${name} is away${until ? ` until ${until}` : ''}. I've passed this to them and they'll get back to you.`;
+}
+
+// What the code finds wrong with a reply's text whatever the advisor said ([] when nothing): it is long, or it points at
+// another conversation (a reference to one could carry its content over).
+export function textProblems(text: string): string[] {
+  const found: string[] = [];
+  if (text.length > VACATION_AUTO_MAX_CHARS) found.push('it is long');
+  if (/<#[CG][A-Z0-9]+|slack\.com\/archives\//i.test(text)) found.push('it points at another conversation');
+  return found;
+}

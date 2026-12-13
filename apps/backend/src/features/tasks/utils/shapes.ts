@@ -257,7 +257,24 @@ export type Request = z.infer<typeof Request>;
 
 // Vacation mode's own record: what it is collecting, when it last answered each conversation, whether it was on at the
 // last look (so its end is noticed once) and when the owner was last told what it did.
+export const VacationReview = z.strictObject({
+  task: z.string(),
+  item: z.string(), // the ledger item holding the agent's draft
+  first: z.string(), // the agent's own draft
+  draft: z.string(), // the draft as the last look left it
+  round: z.number().int(), // looks made so far
+  tries: z.number().int(), // looks that could not be made (the agent was away), not counting a usage limit
+  notBefore: z.number(), // the next look is not before this (epoch ms)
+  notes: z.array(z.string()), // what the advisor said of each look
+  limited: z.boolean(), // the next look waits for a usage limit's reset
+  context: z.array(z.string()), // the conversation around the message (this conversation's words only)
+});
+export type VacationReview = z.infer<typeof VacationReview>;
+
 export const VacationRecord = z.strictObject({
+  reviews: z.record(z.string(), VacationReview).optional(), // drafts waiting for the advisor, by task and item
+  context: z.record(z.string(), z.array(z.string())).optional(), // a started case's conversation, until its draft is reviewed
+  editing: z.record(z.string(), z.string()).optional(), // a case's reply the person is writing instead, task key -> item id
   pending: z.record(z.string(), Request),
   replied: z.record(z.string(), z.number()),
   active: z.boolean(),

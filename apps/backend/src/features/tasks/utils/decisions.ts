@@ -11,6 +11,7 @@
 // Ids name where the decision lives: item|<task key>|<item id>, ask|<ask key>, draft|<draft key>.
 import { join } from 'node:path';
 import type { DecisionKind } from '@agentlab/core/companion-model';
+import { VACATION_VIA } from '@agentlab/core/vacation-rules';
 import { firstSentence } from '@agentlab/platform/chat/text';
 import { say } from '@agentlab/platform/chat/when';
 import type { DecisionRow } from '@agentlab/platform/companion';
@@ -118,6 +119,9 @@ function itemRow(k: string, task: Task, it: Item): DecisionRow | null {
       return row(id, 'post', at, title, md, who, k, yes, no);
     }
     case 'reply':
+      if (task.audit?.via === VACATION_VIA) {
+        return row(id, 'reply', at, `Reply to ${who} for you?`, md, who, k, 'Send as is', "Don't reply");
+      }
       return row(id, 'reply', at, `Send to ${who}?`, md, who, k, `Send to ${who}`, "Don't send");
     case null:
       return null;
@@ -293,6 +297,8 @@ async function redo(id: string, text: string): Promise<boolean> {
   const kind = kindOf(it);
   if (kind === null || kind === 'login') return false;
   const card = it.card.ts;
+  // a vacation reply's change is the owner's own reply, sent in place of the draft (not redone by the agent)
+  if (kind === 'reply' && task.audit?.via === VACATION_VIA) return errands.sendEdited(task, it.id, text);
   ledger.move(task, it, 'replaced', `Changed: ${text}`.slice(0, 300)); // before any await: the card decides no more
   save();
   await buttons.updateCard(task, it, card, 'Changed', `:pencil2: Changed by you at ${say()}: ${text}`);

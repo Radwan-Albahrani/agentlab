@@ -505,12 +505,24 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   name, in the thread for a channel and in its own direct message with the sender for a direct one, and every reply
   starts with a fixed marker line saying it is written on the owner's behalf. Each message is an errand-like case
   (`audit.via` = `vacation mode`) drafted by a turn that sees only that conversation, the owner's records and the
-  owner's own earlier words (never another conversation's name or content). The agent says whether a draft is safe;
-  the code checks again (no files, short, no link to another conversation, the sender is a team member, one reply per
-  message, one per conversation per half hour) before it goes without the owner's OK, through the outbox like any send
-  (recorded in the ledger with a note saying it was automatic). Anything else waits as a draft in Needs you. The owner is
-  told of each automatic reply in their direct message with the companion, a daily digest says what came in, and the
-  mode switches itself off at its end date. The hub lists what came in and what became of each (read from the
+  owner's own earlier words (never another conversation's name or content). The owner wants to be off the loop: every
+  draft is read by an advisor, one model call on the strongest tier of the agent's provider, which approves it (it goes
+  without the owner's OK) or writes a better one for a second look (one revision at most). Missing information or
+  uncertainty is no reason to ask the owner: the reply says what is known and that they will confirm when back. Only a
+  matter the owner alone may answer (a commitment or decision on money, a contract, hiring or HR, legal, a security
+  incident or a date or scope; something personal; anything where a wrong answer would cause real harm), or a draft not
+  approved at the second look, is escalated: the sender gets a short holding reply at once (the owner is away and it was
+  passed to them, nothing of the matter or the draft), and the owner is asked in two places that are one decision, the
+  reply decision of the outbox: a card in the case's thread in their direct message and an item in Needs you, each
+  with who, where, what was asked, the draft and the advisor's reason, and Send as is, Edit and Don't reply (Edit: the
+  owner's next message in the thread, or the text typed in Needs you, is sent instead of the draft). Acting in either
+  place settles both, and the real reply follows in the sender's thread or direct message. The code keeps its own rules
+  whatever the advisor says (no files, short, no link to another conversation, the sender is a team member, one
+  reply per message, one per conversation per half hour). The reply goes through the outbox like any send (recorded
+  in the ledger with a note saying it was automatic); the draft and what the advisor said are kept in the case. A look
+  that meets the provider's usage limit waits for its reset and carries on, as does a message whose chat could not
+  start for the same reason; neither fails. The owner is told of each reply in their direct message with the
+  companion, a daily digest says what came in, and the mode switches itself off at its end date. The hub lists what came in and what became of each (read from the
   companion's events); an admin sees only that it is on. If the
   checkout's `bun.lock` differs from the image's, its dependencies
   are installed into the companion's data folder on start. A checkout that fails to start leaves the companion down and

@@ -1,6 +1,6 @@
 // Routes each chat message (chat.onMessage: new words, deduplicated, edits and bots dropped by the transport); the
 // owner and people they gave access give work, anyone else gets one refusal.
-import { cases, inbox, requests, vacation } from '@/features/cases/index.ts';
+import { cases, errands, inbox, requests, vacation, vacationReply } from '@/features/cases/index.ts';
 import { chat } from '@/features/channels/index.ts';
 import { config, dryRun, isOwner } from '@/core/companion-config.ts';
 import { drafts, posts } from '@/features/posts/index.ts';
@@ -158,6 +158,15 @@ export async function route(msg: Message): Promise<void> {
     else if (mentioned || !thr || topicDm(ch, inDm, thr)) {
       later('task', () => tasks.start(ch, tts, ts, text, null, user));
     }
+    return;
+  }
+  // the owner writing the reply of a vacation case that asked them (Edit on its card)
+  const writing = thr ? taskIn(ch, thr) : undefined;
+  const writes = writing ? vacationReply.editing(writing) : '';
+  if (writing && writes && files === null) {
+    later('vacation reply', async () => {
+      await errands.sendEdited(writing, writes, words);
+    });
     return;
   }
   const found = inDm && thr && !taskIn(ch, thr) ? cases.at(ch, thr) : null;

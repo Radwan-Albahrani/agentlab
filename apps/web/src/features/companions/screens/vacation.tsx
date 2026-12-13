@@ -70,7 +70,7 @@ export function VacationSwitch({ d }: { d: Companion }) {
   const { on, set } = useSwitch(d);
   const data = useVacation(d.name, !!v);
   if (!v) return null;
-  const waiting = data.data?.counts.waiting ?? 0;
+  const holding = data.data?.counts.holding ?? 0;
   return (
     <Group header="Vacation mode" footer={v.can === false ? v.why : undefined}>
       <SwitchRow
@@ -84,7 +84,7 @@ export function VacationSwitch({ d }: { d: Companion }) {
         icon={<GlyphTile icon="calendar" />}
         title="Settings and activity"
         detail="Where it answers, a note, what came in"
-        value={waiting ? `${waiting} waiting` : undefined}
+        value={holding ? `${holding} need you` : undefined}
         chevron
         render={page(`/companions/${d.name}/vacation`)}
       />
@@ -111,7 +111,7 @@ export function VacationChip({ d }: { d: Companion }) {
 const STATUS: Record<VacationStatus, { word: string; tone: Tone; icon: string }> = {
   working: { word: 'Working on it', tone: 'info', icon: 'clock' },
   sent: { word: 'Sent', tone: 'ok', icon: 'send' },
-  waiting: { word: 'Needs you', tone: 'warn', icon: 'edit' },
+  holding: { word: 'Needs you', tone: 'warn', icon: 'edit' },
   failed: { word: 'Not sent', tone: 'bad', icon: 'alert' },
   left: { word: 'Left alone', tone: 'idle', icon: 'eye' },
 };
@@ -290,7 +290,7 @@ export function VacationPage({ d }: { d: Companion }) {
         footer={
           v.can === false
             ? v.why
-            : `While it is on, ${d.display} answers what reaches you in Slack, as itself and marked as for you. What it is unsure of waits in Needs you.`
+            : `While it is on, ${d.display} answers what reaches you in Slack, as itself and marked as for you. An advisor reads every reply before it goes; what only you can answer waits for you in Slack and in Needs you.`
         }
       >
         <SwitchRow

@@ -80,7 +80,7 @@ test('each message is one row, with the status its newest event gives, newest fi
   const rows = vacationRows([
     ev(900, VACATION_EVENTS.skipped, null, { ...CAME, why: 'outside the places you chose' }, 'Jo'),
     ev(500, VACATION_EVENTS.sent, 'k1', 'Back Monday.'),
-    ev(400, VACATION_EVENTS.waiting, 'k2', { text: 'Yes, approved.', why: 'a commitment' }),
+    ev(400, VACATION_EVENTS.holding, 'k2', { text: 'Sam is away. I have noted this.', why: 'a commitment' }),
     ev(300, VACATION_EVENTS.seen, 'k2', CAME),
     ev(200, VACATION_EVENTS.seen, 'k1', CAME),
     ev(100, 'sent', 'k3', 'not vacation mode'),
@@ -89,9 +89,9 @@ test('each message is one row, with the status its newest event gives, newest fi
   expect(rows.map((r) => [r.task, r.status])).toEqual([
     ['', 'left'],
     ['k1', 'sent'],
-    ['k2', 'waiting'],
+    ['k2', 'holding'],
   ]);
-  const [left, sent, waiting] = rows;
+  const [left, sent, holding] = rows;
   expect(left?.note).toBe('outside the places you chose');
   expect([sent?.who, sent?.where, sent?.asked, sent?.said]).toEqual([
     'Alex',
@@ -99,11 +99,11 @@ test('each message is one row, with the status its newest event gives, newest fi
     'Are you around?',
     'Back Monday.',
   ]);
-  expect([waiting?.said, waiting?.note]).toEqual(['Yes, approved.', 'a commitment']);
-  expect(vacationCounts(rows)).toEqual({ working: 0, sent: 1, waiting: 1, failed: 0, left: 1 });
+  expect([holding?.said, holding?.note]).toEqual(['Sam is away. I have noted this.', 'a commitment']);
+  expect(vacationCounts(rows)).toEqual({ working: 0, sent: 1, holding: 1, failed: 0, left: 1 });
 });
 
 test('a list with nothing in it is empty', () => {
   expect(vacationRows([])).toEqual([]);
-  expect(vacationCounts([])).toEqual({ working: 0, sent: 0, waiting: 0, failed: 0, left: 0 });
+  expect(vacationCounts([])).toEqual({ working: 0, sent: 0, holding: 0, failed: 0, left: 0 });
 });

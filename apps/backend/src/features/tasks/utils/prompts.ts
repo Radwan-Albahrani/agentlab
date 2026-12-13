@@ -574,12 +574,12 @@ export function vacation(a: VacationAsk): string {
     ` promise or a decision: say only what you can back from that context. Use nothing from any other conversation of` +
     ` ${a.owner}'s: what ${a.who} reads must come from ${a.who}'s own message, ${a.owner}'s own records and general` +
     ' knowledge. Write one short, plain reply in the language they wrote in.' +
-    `\n\nSay with "safe" whether ${a.owner} may leave it unseen. "safe": true only for an acknowledgement, an answer you` +
-    ` fully back from ${a.owner}'s own records, or "${a.owner} is away${a.until ? ` ${a.until}` : ''}, I have flagged this".` +
-    ' "safe": false (it waits for their OK) for anything that commits them (a promise, a date, a decision, an approval),' +
-    ' money, legal, HR or contracts, anything personal, anything that needs their judgement or opinion, and anything you' +
-    ' cannot back. When in doubt, false. With "safe": false you may also send a second, safe message that only says' +
-    ` ${a.owner} is away and that you have passed it on.` +
+    `\n\n${a.owner} wants to be off the loop: do your best to get ${a.who} a useful reply. An advisor reads your draft` +
+    ' before it goes. When you cannot answer fully, answer with what is known and say what you cannot answer and that' +
+    ` ${a.owner} will confirm when back: that is a good reply. Never commit them (a promise, a date, a scope, a decision,` +
+    ' an approval), and never touch money, contracts, hiring or HR, legal, a security incident or anything personal:' +
+    ` those are for ${a.owner} to answer, and the advisor asks them. Merely not being sure is no reason to hold back a` +
+    ' reply. Say in "safe": false and "details" when you doubt it, so the advisor weighs it.' +
     ` If nothing needs an answer (a thanks, a message not for ${a.owner}), send {"type": "no_action", "why": "..."}.` +
     TOOL_CHOICE +
     sending(
@@ -587,12 +587,66 @@ export function vacation(a: VacationAsk): string {
       a.owner,
       [
         `"${a.who}": the one person you answer. {"type": "message", "to": "${a.who}", "text": "...", "safe": true or` +
-          ' false, "details": "<one line: why you called it safe or not>"}. Never message anyone else, never use' +
+          ' false, "details": "<one line: what you rely on, or what you are unsure of>"}. Never message anyone else, never use' +
           ` "thread" or "owner" for ${a.who}'s reply, and attach no files`,
         `"thread": ${a.owner}, in this thread, for something they should see (a short note, no reply to ${a.who})`,
       ],
       '',
     )
+  );
+}
+
+export interface VacationAdvice {
+  who: string; // the sender
+  owner: string; // the person who is away
+  where: string;
+  until: string; // "until Dec 20" or ''
+  note: string;
+  asked: string; // what the sender wrote
+  lines: readonly string[]; // the conversation around it (that conversation's words only)
+  draft: string; // the reply as it stands
+  agentNotes: string; // what the drafting agent said of it
+  agentUnsure: boolean; // the drafting agent said it is not sure it is safe
+  problems: readonly string[]; // what the code found wrong with the draft's words
+  round: number;
+  rounds: number;
+}
+
+// Vacation mode's advisor: a draft reply the companion wants to send for the person who is away, without asking them.
+export function vacationAdvice(a: VacationAdvice): string {
+  return (
+    `You are the advisor of ${config.NAME}, an assistant that answers for ${a.owner} while they are away${a.until ? ` ${a.until}` : ''}. ` +
+    `${a.who} wrote to ${a.owner} in Slack (${a.where}). ${config.NAME} drafted a reply that goes to ${a.who} in its own ` +
+    `name, marked as written on ${a.owner}'s behalf, and ${a.owner} will not see it first. You are the one who decides ` +
+    `whether it may go.\n\n${a.who} wrote:\n${a.asked || '(nothing)'}\n\nThe conversation around it:\n` +
+    `${
+      a.lines
+        .slice(-20)
+        .map((l) => `- ${l.replace(/\s+/g, ' ').slice(0, 300)}`)
+        .join('\n') || '(nothing else)'
+    }\n` +
+    (a.note ? `\n${a.owner}'s note for people who write: ${a.note}\n` : '') +
+    `\nThe draft:\n"""\n${a.draft}\n"""\n` +
+    (a.agentNotes ? `${config.NAME}'s own notes on it: ${a.agentNotes}\n` : '') +
+    (a.agentUnsure ? `${config.NAME} said it is NOT sure the draft is safe.\n` : '') +
+    (a.problems.length ? `The code found a problem with the draft's words: ${a.problems.join('; ')}. Fix it.\n` : '') +
+    `\nThis is look ${a.round} of ${a.rounds}.\n\n## Your job\n${a.owner} wants to be off the loop: your job is to get ` +
+    `${a.who} a reply. Try your best: revise the draft, answer from what the conversation and ${a.owner}'s own context ` +
+    `back, and where something cannot be answered give a partial answer that says ${a.owner} will confirm when back. ` +
+    `Not knowing, or missing information, is NOT a reason to ask ${a.owner}: reply with what is known and say they will ` +
+    `follow up.\n\n## What may go\nA plain answer backed by the conversation above, by ${a.owner}'s own context or by ` +
+    `general knowledge; an acknowledgement; a partial answer that says ${a.owner} will confirm. Short, plain, in the ` +
+    `language ${a.who} wrote in. Never: a fact nobody backs; anything from another conversation or about other people; a ` +
+    `link to another conversation; a promise, date, scope or decision in ${a.owner}'s name.\n\n## What only ${a.owner} may ` +
+    'answer\nOnly these are escalated: a commitment or decision only they can make (money, contracts, hiring or HR, ' +
+    'legal, a security incident, a promise on a date or scope); a personal or private matter; anything where a wrong ' +
+    `answer would cause real harm. ${a.owner} is asked first, and ${a.who} is told they are away meanwhile.\n\n` +
+    '## Your answer\nOne JSON object and nothing else:\n' +
+    '{"verdict": "approve", "why": "<one short line>"}  the draft may go exactly as it is;\n' +
+    '{"verdict": "revise", "text": "<the better reply>", "why": "<what you changed>"}  write the reply yourself, and it ' +
+    'is looked at again (only once more);\n' +
+    `{"verdict": "escalate", "why": "<one short line, for ${a.owner}: why only they can answer>"}  one of the matters ` +
+    'above.'
   );
 }
 

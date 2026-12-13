@@ -1,9 +1,8 @@
 // Vacation mode: while the owner is away, the messages in its scope (direct messages, group messages, and in the channels
 // they picked a mention of them or a reply to them in a thread they are in) get a reply from the companion, in its own
 // name and marked as written on the owner's behalf. Each one is an errand-like case in the owner's DM: the agent drafts
-// the reply from the owner's own context, says whether it is safe to send unseen (vacation-reply.ts checks it again), and
-// a safe one is sent while any other waits in Needs you. Reading uses the owner's Slack user token; nothing is written
-// with it.
+// the reply from the owner's own context, and an advisor reads the draft before it goes (vacation-review.ts): an approved
+// reply goes without the owner's OK, and what only the owner may answer is asked in Slack and Needs you. Reading uses the owner's Slack user token; nothing is written with it.
 //
 // Slack-only (chat.actsAsOwner): routing.ts calls it for Slack messages only.
 import {
@@ -13,8 +12,10 @@ import {
   VACATION_NOTE,
   VACATION_ON,
   VACATION_PLACES,
+  VACATION_AFTER_RESET_MS,
   VACATION_REPLY_GAP_MS,
   VACATION_TOKEN_NOTE,
+  VACATION_UNKNOWN_RESET_MS,
   VACATION_UNTIL,
   VACATION_VIA,
   inPlaces,
@@ -30,6 +31,7 @@ import * as errands from './errands.ts';
 import { notices } from '@/features/outbox/index.ts';
 import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
 import * as requests from './requests.ts';
+import * as review from './vacation-review.ts';
 import { current, active, convKey, event, record, isVacation } from './vacation-reply.ts';
 import { key, later, prompts, save, tasking as tasks, type Json, type Request } from '@/features/tasks/index.ts';
 import { firstSentence, quote } from '@agentlab/platform/chat/text';
@@ -176,6 +178,7 @@ export function tick(): void {
     save();
     later('vacation reply', () => handle(p));
   }
+  review.tick(later);
   const v = current();
   const on = active(now);
   if (on && !rec.active) {
@@ -205,11 +208,11 @@ export async function digest(when: 'daily' | 'ended'): Promise<void> {
   rec.stats = {};
   rec.digest = Date.now();
   save();
-  if (!total && !count(VACATION_EVENTS.sent) && !count(VACATION_EVENTS.waiting)) return;
+  if (!total && !count(VACATION_EVENTS.sent) && !count(VACATION_EVENTS.holding)) return;
   const lines = [
     `${count(VACATION_EVENTS.seen)} to answer`,
     `${count(VACATION_EVENTS.sent)} answered for you`,
-    `${count(VACATION_EVENTS.waiting)} waiting for your OK`,
+    `${count(VACATION_EVENTS.holding)} given a holding reply and waiting for your answer (only you could answer them)`,
     `${left} left alone (outside your places, or already answered)`,
     ...(count(VACATION_EVENTS.failed) ? [`${count(VACATION_EVENTS.failed)} that could not be sent`] : []),
   ];
@@ -360,13 +363,24 @@ async function start(p: Request, scope: Scope, v: Vacation): Promise<void> {
   });
   prompt += tasks.instructionsFor(dm, notices.about(ch, 'errand', p.user, whereTo.project, asked));
   // the request names the chat, so a retried start gets the one the first opened
-  const [tid, err] = await t3.startThread(whereTo.project, title, prompt, `vacation-${folder}`);
+  const [tid, err, limit] = await t3.startThread(whereTo.project, title, prompt, `vacation-${folder}`);
+  if (!tid && limit !== undefined) {
+    // out of usage: the message waits for the reset and is taken up again then (it never fails)
+    await chat.del(dm, head);
+    p.last = (limit ?? Date.now() + VACATION_UNKNOWN_RESET_MS) + VACATION_AFTER_RESET_MS;
+    record().pending[convKey(p.ch, p.thread_ts ?? (p.im ? null : p.ts), p.im)] = p;
+    save();
+    log.info('vacation: out of usage, the reply waits for the reset', p.last);
+    return;
+  }
   if (!tid) {
     event(VACATION_EVENTS.failed, `Could not start a reply to ${who}`, { to: who, detail: err, ok: false });
     await s.post(dm, head, `:warning: I couldn't start on it: ${err}`);
     return;
   }
   await errands.track(p, dm, head, tid, title, folder, link, whereTo, VACATION_VIA);
+  (record().context ??= {})[key(dm, head)] = lines.slice(-15).map((l) => l.slice(0, 300)); // for the advisor, later
+  save();
   event(VACATION_EVENTS.seen, `${who}: ${firstSentence(asked, 80)}`, {
     task: key(dm, head),
     to: who,

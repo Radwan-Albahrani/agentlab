@@ -414,6 +414,7 @@ const OWNER_BUTTONS = [
   'errand_stop',
   'reply_send',
   'reply_skip',
+  'reply_edit',
   'cred_send',
   'cred_skip',
   'post_send',
