@@ -113,7 +113,7 @@ export async function viewOf(d: store.Store & { jobs: WatchJobs }, w: store.Watc
       text: c.spec.text,
       how: c.spec.how,
       state: c.state,
-      waiting: claimWaiting(c.state, c.context),
+      waiting: !watchOver(w.state) && claimWaiting(c.state, c.context),
       setAside: c.context.aside,
       verdict: c.context.verdict,
       checkedAt: c.context.checkedAt,

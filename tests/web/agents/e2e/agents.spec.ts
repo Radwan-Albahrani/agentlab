@@ -706,13 +706,23 @@ test('PR watches: a card per PR on its way to production: a summary, claims and 
   ).toBeVisible();
   await expect(card(page, 410)).toContainText('Set aside (can’t be checked from production)');
   await expect(card(page, 410)).toContainText('Set aside by you');
-  await expect(card(page, 410)).not.toContainText('can’t be seen in production logs');
-  await card(page, 410)
-    .getByRole('button', { name: /^Set aside \(can’t be checked from production\)/ })
-    .click();
-  await expect(card(page, 410)).toContainText(
-    'Can’t be checked from production: an email’s words can’t be seen in production logs',
-  );
+  // both set-aside rows are collapsed, and open and close the same way
+  const asideRows = [
+    {
+      row: /^Set aside \(can’t be checked from production\)/,
+      words: 'Can’t be checked from production: an email’s words can’t be seen in production logs',
+    },
+    { row: /^Set aside by you/, words: 'Set aside by you: the watch no longer waits for it' },
+  ];
+  for (const { words } of asideRows) await expect(card(page, 410)).not.toContainText(words);
+  for (const { row, words } of asideRows) {
+    await card(page, 410).getByRole('button', { name: row }).click();
+    await expect(card(page, 410)).toContainText(words);
+  }
+  for (const { row, words } of asideRows) {
+    await card(page, 410).getByRole('button', { name: row }).click();
+    await expect(card(page, 410)).not.toContainText(words);
+  }
   await expect(card(page, 400)).not.toContainText('p95 is 315 ms');
   await expect(card(page, 400)).not.toContainText('Checked in');
   await expect(card(page, 409)).toContainText(

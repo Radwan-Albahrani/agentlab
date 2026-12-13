@@ -43,8 +43,8 @@ const MATRIX: [ClaimState, Partial<Record<ClaimEvent['type'], ClaimState>>][] = 
   ['confirmed', { checked: 'confirmed' }],
   ['not_confirmed', { report: 'not_confirmed' }],
   ['failing', { checked: 'failing', report: 'failing' }],
-  // a claim waiting for traffic is checked again and can be set aside; one never seen from a check is neither
-  ['not_observable', {}],
+  // a claim waiting for traffic is checked again (unclear stays, so the matrix's event does) and can be set aside
+  ['not_observable', { checked: 'not_observable', unconfirmable: 'set_aside', set_aside: 'set_aside' }],
   ['set_aside', { restore: 'not_observable' }],
 ];
 
@@ -132,13 +132,14 @@ describe('a claim waiting for traffic', () => {
     expect(moveClaim(waiting(), checked('not_working', 'errors', 4)).value).toBe('failing');
   });
 
-  test('one nothing connected could ever show is not waiting, and is never checked again', () => {
-    const never = at('not_observable', { unclear: 0 });
-    expect([claimWaiting(never.value, never.context), claimChecked(never.value, never.context)]).toEqual([
-      false,
-      false,
-    ]);
-    expect(() => moveClaim(never, checked('working'))).toThrow();
+  test('a claim stored as not observable before waiting existed waits for traffic too, and each check moves it on', () => {
+    const old = () => at('not_observable', { unclear: 0, detail: 'the old tables are dropped' });
+    expect([claimWaiting(old().value, old().context), claimChecked(old().value, old().context)]).toEqual([true, true]);
+    expect(moveClaim(old(), checked('working', 'used', 4)).value).toBe('watching');
+    expect(moveClaim(old(), checked('not_working', 'errors', 4)).value).toBe('failing');
+    expect(moveClaim(old(), checked('unclear', 'no requests', 4)).value).toBe('not_observable');
+    const aside = moveClaim(old(), { type: 'unconfirmable', why: 'the old tables are dropped, nothing to compare' });
+    expect([aside.value, aside.context.aside]).toEqual(['set_aside', 'unconfirmable']);
   });
 });
 

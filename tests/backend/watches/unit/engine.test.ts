@@ -3212,6 +3212,75 @@ describe('notices and the owner’s controls', () => {
     expect([state(id), extendedLogs(id).length]).toEqual(['watching', 1]); // it waits for traffic on the one put back
   });
 
+  // a claim as an older version stored it: not observable at plan time, never counted as waiting
+  const storedBefore = (id: string, c = 'retry') => {
+    const old = claim(id, c);
+    if (!old) throw new Error('no such claim');
+    rig.d.repo.setClaim(old.id, {
+      state: 'not_observable',
+      context: { ...old.context, unclear: 0, detail: 'the old tables are dropped' },
+    });
+  };
+
+  describe('a claim stored as not observable before waiting existed', () => {
+    test('on an active watch it waits for traffic, and keeps the watch open past its window', async () => {
+      const id = await released();
+      storedBefore(id);
+      const view = await viewOf(rig.d, row(id));
+      expect([view.claims[0]?.state, view.claims[0]?.waiting]).toEqual(['not_observable', true]);
+      await ended(id);
+      expect([state(id), extendedLogs(id).length]).toEqual(['watching', 1]);
+      expect(rig.jobs.every.get(`check-${id}`)).toBe(6 * HOUR_MS);
+    });
+
+    test('its next check says what it is: unconfirmable is set aside with the reason, and the watch ends', async () => {
+      const id = await released();
+      storedBefore(id);
+      await ended(id);
+      await checked(id, {
+        claims: [
+          {
+            id: 'retry',
+            verdict: 'unclear',
+            why: 'no data',
+            unconfirmable: 'the old tables are dropped, nothing to compare',
+            evidence: [],
+            source: '',
+            environment: '',
+          },
+        ],
+      });
+      const c = claim(id);
+      expect([c?.state, c?.context.aside, c?.context.detail, state(id)]).toEqual([
+        'set_aside',
+        'unconfirmable',
+        'the old tables are dropped, nothing to compare',
+        'done',
+      ]);
+    });
+
+    test('traffic moves it on like any waiting claim, and a check unsure which kind leaves it waiting', async () => {
+      const id = await released();
+      storedBefore(id);
+      await checked(id, verdict('unclear', 'no requests yet'));
+      expect(claim(id)?.state).toBe('not_observable');
+      await checked(id, verdict('not_working', 'it errors on every request'));
+      expect([claim(id)?.state, state(id)]).toEqual(['failing', 'hit']);
+    });
+
+    test('a watch that ended because of it is not reopened, and its card does not say it waits', async () => {
+      const id = await released();
+      await windowOver(id);
+      expect(state(id)).toBe('done');
+      storedBefore(id);
+      await engine.schedule(rig.d, id);
+      await engine.end(rig.d, { watchId: id });
+      const view = await viewOf(rig.d, row(id));
+      expect([state(id), view.claims[0]?.state, view.claims[0]?.waiting]).toEqual(['done', 'not_observable', false]);
+      expect(rig.jobs.every.get(`check-${id}`)).toBeUndefined();
+    });
+  });
+
   test.each([
     [
       'confirmed',

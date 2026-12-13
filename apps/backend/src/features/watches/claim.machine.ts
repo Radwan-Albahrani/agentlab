@@ -1,7 +1,8 @@
 // One claim of a PR as a machine: proposed (the exploration wrote it down) -> watching (released: each check judges it)
 // -> confirmed (two checks in a row saw it working) / failing (a check saw it not working) / not_confirmed (the window
-// ended first) / not_observable (three checks in a row couldn't tell: no traffic has shown it yet, and its checks go
-// on until one does, moving it to working or failing) / set_aside. A claim no data source can ever show
+// ended first) / not_observable (waiting for traffic: three checks in a row couldn't tell, so no traffic has shown it
+// yet, and its checks go on until one does, moving it to working or failing; a row stored so before this waits too) /
+// set_aside. A claim no data source can ever show
 // (`unconfirmable`: the planner or a check says so, with a reason) is set aside by itself and never holds the watch;
 // the owner can set a claim waiting for traffic aside too, and put either back. A confirmed claim can still fail on a
 // later check. A claim not confirmed or failing wakes the model: its report is kept here. Pure; the claim's row keeps
@@ -46,7 +47,6 @@ export const claimMachine = setup({
     verdictIs: ({ event }, params: { v: CheckVerdict }) => event.type === 'checked' && event.verdict === params.v,
     confirms: ({ context }) => context.working + 1 >= CONFIRM_AFTER,
     unseen: ({ context }) => context.unclear + 1 >= UNCLEAR_AFTER,
-    waiting: ({ context }) => context.unclear >= UNCLEAR_AFTER,
   },
   actions: {
     checked: assign(({ context, event }) => {
@@ -108,15 +108,15 @@ export const claimMachine = setup({
     failing: { on: { checked: { actions: 'checked' }, report: { actions: 'report' } } },
     not_observable: {
       on: {
-        // a claim waiting for traffic is checked again; an old one no connected tool could show never is
+        // a claim waiting for traffic is checked again, also one stored before waiting existed
         checked: [
-          { guard: and(['waiting', verdictIs('not_working')]), target: 'failing', actions: 'checked' },
-          { guard: and(['waiting', verdictIs('working'), 'confirms']), target: 'confirmed', actions: 'checked' },
-          { guard: and(['waiting', verdictIs('working')]), target: 'watching', actions: 'checked' },
-          { guard: and(['waiting', verdictIs('unclear')]), actions: 'checked' },
+          { guard: verdictIs('not_working'), target: 'failing', actions: 'checked' },
+          { guard: and([verdictIs('working'), 'confirms']), target: 'confirmed', actions: 'checked' },
+          { guard: verdictIs('working'), target: 'watching', actions: 'checked' },
+          { actions: 'checked' },
         ],
-        unconfirmable: { guard: 'waiting', target: 'set_aside', actions: 'asideAuto' },
-        set_aside: { guard: 'waiting', target: 'set_aside', actions: 'asideOwner' },
+        unconfirmable: { target: 'set_aside', actions: 'asideAuto' },
+        set_aside: { target: 'set_aside', actions: 'asideOwner' },
       },
     },
     set_aside: { on: { restore: { target: 'not_observable', actions: 'restored' } } },
@@ -139,9 +139,10 @@ export function moveClaim(snapshot: ClaimSnapshot, event: ClaimEvent): ClaimSnap
   return transition(claimMachine, snapshot, event)[0];
 }
 
-// Not observable for lack of traffic: its checks go on, and the watch does not end while it waits.
-export function claimWaiting(state: ClaimState, context: ClaimContext): boolean {
-  return state === 'not_observable' && context.unclear >= UNCLEAR_AFTER;
+// Not observable for lack of traffic: its checks go on, and the watch does not end while it waits. A claim stored as
+// not observable before this existed waits too; its next check says whether it can ever be seen.
+export function claimWaiting(state: ClaimState, _context: ClaimContext): boolean {
+  return state === 'not_observable';
 }
 
 // Whether its checks still judge it.
