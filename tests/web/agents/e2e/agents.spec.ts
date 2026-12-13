@@ -654,6 +654,8 @@ async function cardShots(page: Page, info: TestInfo, tag: string) {
     ['fix', 409],
     ['issue', 412],
     ['fresh', 395],
+    ['limit', 411],
+    ['traffic', 410],
   ] as const)
     await shot(name, card(page, n));
   await shot('finished', group(page, 'Finished'));
@@ -671,7 +673,7 @@ test('PR watches: a card per PR on its way to production: a summary, claims and 
   await page.goto('/agents/admin');
   await settled(page);
   const row = page.getByRole('main').getByRole('link', { name: /^PR watches/ });
-  await expect(row).toContainText(/17 running: #412 .+ \+16 · 8 need you/);
+  await expect(row).toContainText(/19 running: #412 .+ \+18 · 8 need you/);
   await row.click();
   await expect(page).toHaveURL(/\/agents\/admin#watches$/);
   await settled(page);
@@ -694,6 +696,33 @@ test('PR watches: a card per PR on its way to production: a summary, claims and 
   await expect(
     card(page, 400).getByRole('button', { name: /^Serves repeat board loads from cache\s*Unclear$/ }),
   ).toBeVisible();
+  // a usage limit holds its checks: the card says when they resume, and the window waits
+  await expect(card(page, 411)).toContainText(/Waiting for the usage limit · resumes .+ · window extended to /);
+  // past its window with claims only traffic can show, it waits for them, and the owner can stop it from there
+  await expect(card(page, 410)).toContainText('Waiting for traffic on 2 claims · checks every 6 h');
+  await expect(card(page, 410).getByRole('button', { name: /^Stop watching/ })).toBeVisible();
+  await expect(
+    card(page, 410).getByRole('button', { name: /^Sends a receipt to the gift recipient\s*Waiting for traffic$/ }),
+  ).toBeVisible();
+  await expect(card(page, 410)).toContainText('Set aside (can’t be checked from production)');
+  await expect(card(page, 410)).toContainText('Set aside by you');
+  // both set-aside rows are collapsed, and open and close the same way
+  const asideRows = [
+    {
+      row: /^Set aside \(can’t be checked from production\)/,
+      words: 'Can’t be checked from production: an email’s words can’t be seen in production logs',
+    },
+    { row: /^Set aside by you/, words: 'Set aside by you: the watch no longer waits for it' },
+  ];
+  for (const { words } of asideRows) await expect(card(page, 410)).not.toContainText(words);
+  for (const { row, words } of asideRows) {
+    await card(page, 410).getByRole('button', { name: row }).click();
+    await expect(card(page, 410)).toContainText(words);
+  }
+  for (const { row, words } of asideRows) {
+    await card(page, 410).getByRole('button', { name: row }).click();
+    await expect(card(page, 410)).not.toContainText(words);
+  }
   await expect(card(page, 400)).not.toContainText('p95 is 315 ms');
   await expect(card(page, 400)).not.toContainText('Checked in');
   await expect(card(page, 409)).toContainText(
@@ -722,7 +751,7 @@ test('PR watches: a card per PR on its way to production: a summary, claims and 
   );
   // a confirm shows the plan: what its checks read and a release call that isn't marked read-only, with its arguments
   await expect(card(page, 403)).toContainText(
-    '#403’s watch asks first. Its checks will read errors, logs, metrics with only the read tools named below, on a quick model, every 15 minutes at first. To see the release it calls deploys/run_query, which isn’t marked read-only, so it could change data. Allow?',
+    '#403’s watch needs your OK for a call that isn’t read-only. To see the release it calls deploys/run_query, which isn’t marked read-only, so it could change data. Its checks read errors, logs, metrics with only the read tools named below (allowed on their own), on a quick model, every 15 minutes at first. Allow?',
   );
   // and each connector's read tools by name, which the Allow covers
   await expect(card(page, 403)).toContainText('Reads logs');
@@ -818,6 +847,53 @@ test('PR watches: PRs watched together are one group card with one Allow, and on
     expect.objectContaining({ id: 'w-batch-a', action: 'confirm', seen: 'batch-seen-1' }),
     { id: 'w-batch-a', action: 'stop' },
     { id: 'w-batch-a', action: 'stop', all: true },
+  ]);
+  expect(errors).toEqual([]);
+});
+
+test('PR watches: a claim waiting for traffic is set aside from its sheet, and one set aside is put back (intercepted)', async ({
+  page,
+}, info) => {
+  const errors = await guard(page);
+  const acted: unknown[] = [];
+  await page.route(/\/api\/agents\/admin\/watches\/act$/, async (route) => {
+    acted.push(route.request().postDataJSON());
+    await route.fulfill({ json: { ok: true, message: '(test) not sent' } });
+  });
+  await page.goto('/agents/admin#watches');
+  await settled(page);
+  await card(page, 410)
+    .getByRole('button', { name: /^Sends a receipt to the gift recipient/ })
+    .click();
+  const sheet = detail(page);
+  await expect(sheet).toContainText(
+    'No order with a gift flag has been placed yet · checks go on until traffic shows it',
+  );
+  await expect(sheet).toContainText('The watch stops waiting for it; you can put it back.');
+  if (shots) {
+    await still(sheet);
+    await page.screenshot({ path: shotName(info, '/agents/admin#watches-claim-waiting') });
+  }
+  await sheet.getByRole('button', { name: 'Set aside', exact: true }).click();
+  await expect.poll(() => acted.length).toBe(1);
+  await page.keyboard.press('Escape');
+  await expect(sheet).toBeHidden();
+  await card(page, 410)
+    .getByRole('button', { name: /^Set aside by you/ })
+    .click();
+  await card(page, 410)
+    .getByRole('button', { name: /^Attaches the receipt as a PDF/ })
+    .click();
+  await expect(sheet).toContainText('Set aside by you: the watch no longer waits for it');
+  if (shots) {
+    await still(sheet);
+    await page.screenshot({ path: shotName(info, '/agents/admin#watches-claim-aside') });
+  }
+  await sheet.getByRole('button', { name: 'Put it back' }).click();
+  await expect.poll(() => acted.length).toBe(2);
+  expect(acted).toEqual([
+    { id: 'w-traffic', action: 'aside', claim: 'receipt-gift' },
+    { id: 'w-traffic', action: 'aside', claim: 'receipt-pdf', undo: true },
   ]);
   expect(errors).toEqual([]);
 });

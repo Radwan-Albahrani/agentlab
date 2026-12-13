@@ -99,6 +99,17 @@ const PRODUCTION = [
 ];
 const GITHUB = { kind: 'github-deployment' };
 const PLAN = { claims: [CLAIM], watch_for: [WATCH_FOR], release: GITHUB };
+// a release read by a tool the server doesn't mark read-only: the one thing that still asks the owner
+const MCP_RELEASE = {
+  kind: 'mcp' as const,
+  server: 'logs',
+  tool: 'run_query',
+  args: { q: 'deploys' },
+  rows: ['r'],
+  sha: ['s'],
+  at: ['a'],
+};
+const ASKS_PLAN = { ...PLAN, release: MCP_RELEASE };
 const FROM_SLACK = { companion: 'sprout', app: 'slack', channel: 'C1', thread: null };
 const LOGS_LINK = 'https://logs.example.com/q/1';
 const LOG_TOOLS = { logs: ['query_logs'] }; // the fake connector's read tools: one marked read-only, the others not reads
@@ -503,10 +514,17 @@ async function checked(id: string, out: Out = {}, minutes = 15): Promise<void> {
   await engine.check(rig.d, { watchId: id, now: true }, noop);
 }
 
-// The window's end at its cap, 24 h after release, where a claim still unsure no longer extends it.
-function atTheCap(id: string): void {
-  store.move(rig.d, id, { type: 'extend', endsAt: row(id).context.releasedAt + 24 * HOUR_MS });
+// The clock at the window's end.
+function atTheEnd(id: string): void {
   rig.ctx.clock = row(id).context.endsAt;
+}
+
+// The window's end as the machine takes it, leaving out the engine's extension for a claim still unsure (which has no
+// limit, so it would never end).
+async function windowOver(id: string): Promise<void> {
+  atTheEnd(id);
+  store.moveIf(rig.d, id, { type: 'window_over', at: rig.ctx.clock });
+  await engine.schedule(rig.d, id);
 }
 
 const BROKE = {
@@ -737,7 +755,7 @@ describe('a PR watch', () => {
     });
   });
 
-  test('started and mapped: its checks read a connector new to the repository, so the owner allows the plan once', async () => {
+  test('started and mapped: its checks read a connector new to the repository, and the read tools are allowed by the watch itself', async () => {
     const started = await engine.start(rig.d, {
       pr: 'acme/api#123',
       by: 'the owner in Slack',
@@ -754,12 +772,10 @@ describe('a PR watch', () => {
     expect(row(started.id).models.explore).toBe(SONNET); // the exploration runs on the agent's default
     await engine.validate(rig.d, { watchId: started.id });
     const id = started.id;
-    expect([state(id), row(id).context.need?.kind, row(id).plan.reads]).toEqual(['needs_you', 'confirm', ['logs']]);
-    expect(notices().at(-1)).toEqual([
-      'needs',
-      `#123's watch asks first. Its checks may call only these read tools, on a quick model, every 15 minutes at first: logs: query_logs. Allow? Details on the hub: ${HUB_LINK}`,
-      ['confirm', 'stop'],
-    ]);
+    // nothing but read tools: no ask, the watch starts, and says in its log that it allowed them itself
+    expect([state(id), row(id).context.need, row(id).plan.reads]).toEqual(['armed', null, ['logs']]);
+    expect(notices().filter(([kind]) => kind === 'needs')).toEqual([]);
+    expect(row(id).log.at(-1)?.what).toBe('allowed reading logs automatically: query_logs (read-only)');
     const view = await viewOf(rig.d, row(id));
     expect([view.plan, view.seen, view.asks, view.noSignal, view.app]).toEqual([
       {
@@ -767,17 +783,19 @@ describe('a PR watch', () => {
         tools: LOG_TOOLS,
         watchFor: [{ title: WATCH_FOR.title, how: WATCH_FOR.how }],
       },
-      planSeen('acme/api', ['logs'], [], LOG_TOOLS),
+      '',
       [],
       ['the admin page'],
       'slack',
     ]);
-    await allow(id);
-    expect([state(id), store.approvedRead(rig.d, 'acme/api', 'logs')?.tools, rig.calls()]).toEqual([
-      'armed',
-      ['query_logs'],
-      [],
-    ]);
+    expect([store.approvedRead(rig.d, 'acme/api', 'logs')?.tools, rig.calls()]).toEqual([['query_logs'], []]);
+    expect(
+      rig.d.db
+        .select()
+        .from(watchReads)
+        .all()
+        .map((r) => [r.by, r.approval]),
+    ).toEqual([[store.AUTO_READ, '']]);
     expect(await refused(engine.act(rig.d, { id, action: 'confirm', by: 'the owner', approval: '' }))).toBe(
       'Nothing to approve.',
     );
@@ -804,7 +822,7 @@ describe('a PR watch', () => {
       [{ server: 'logs', tool: 'run_query', args: { q: 'deploys' } }],
     ]);
     expect(notices().at(-1)?.[1]).toBe(
-      `#123's watch asks first. Its checks may call only these read tools, on a quick model, every 15 minutes at first: logs: query_logs. To see the release it calls logs/run_query with \`{"q":"deploys"}\`, which isn’t marked read-only, so it could change data. Allow? Details on the hub: ${HUB_LINK}`,
+      `#123's watch needs your OK for a call that isn’t read-only. To see the release it calls logs/run_query with \`{"q":"deploys"}\`, which isn’t marked read-only, so it could change data. Its checks may call only these read tools (allowed on their own), on a quick model, every 15 minutes at first: logs: query_logs. Allow? Details on the hub: ${HUB_LINK}`,
     );
     const call = { server: 'logs', tool: 'run_query', args: { q: 'deploys' } };
     expect(store.approvedTool(rig.d, 'acme/api', { ...call, args: { q: 'deploys | take 100000' } })).toBe(false);
@@ -854,20 +872,25 @@ describe('a PR watch', () => {
     expect(state(id)).toBe('watching');
   });
 
-  test('the release is not polled until the owner allows the plan', async () => {
-    const id = await mapped(PLAN);
+  test('a release call that is not read-only is not made until the owner allows the plan', async () => {
+    const id = await mapped(ASKS_PLAN);
     deployed();
     await engine.release(rig.d, { watchId: id });
-    expect(rig.asked.some((a) => a.includes('deployments'))).toBe(false);
+    expect(rig.calls()).toEqual([]);
     expect([state(id), row(id).context.merged, row(id).context.releasedAt]).toEqual(['needs_you', true, 0]);
     await allow(id);
     await engine.release(rig.d, { watchId: id });
-    expect(state(id)).toBe('watching');
+    expect(rig.calls().some((c) => c.name === 'run_query')).toBe(true);
   });
 
-  test('a watch started on the hub or in T3 posts to no chat app', async () => {
+  test('a read-only plan starts at once, with no ask, and a watch started on the hub or in T3 posts to no chat app', async () => {
+    const asking = await mapped(ASKS_PLAN, null, 124);
+    expect([state(asking), notices()]).toEqual(['needs_you', []]);
     const id = await mapped(PLAN, null);
-    expect([state(id), notices()]).toEqual(['needs_you', []]);
+    expect([state(id), notices()]).toEqual(['armed', []]);
+    deployed();
+    await engine.release(rig.d, { watchId: id });
+    expect(state(id)).toBe('watching');
   });
 
   test('a claim a check can’t follow is sent back once; still not, it can’t be checked, and nothing to follow asks the owner', async () => {
@@ -879,11 +902,7 @@ describe('a PR watch', () => {
     expect([state(id), job('watch-explore')?.data['sent']]).toEqual(['mapping', true]);
     await engine.explore(rig.d, { watchId: id, sent: true }, noop);
     await engine.validate(rig.d, { watchId: id });
-    expect([state(id), row(id).context.need?.kind, claim(id)?.state]).toEqual([
-      'needs_you',
-      'no_signal',
-      'not_observable',
-    ]);
+    expect([state(id), row(id).context.need?.kind, claim(id)?.state]).toEqual(['needs_you', 'no_signal', 'set_aside']);
     expect(notices().at(-1)?.[1]).toContain("I can't see production for acme/api.");
     expect(
       await engine.act(rig.d, {
@@ -906,7 +925,7 @@ describe('a PR watch', () => {
     ]);
   });
 
-  test('a claim nothing connected can show is said plainly, and does not hold the watch', async () => {
+  test('a claim no data source can show is set aside at plan time with its reason, logged, and never holds the watch', async () => {
     const email = {
       id: 'email',
       kind: 'feature',
@@ -915,11 +934,30 @@ describe('a PR watch', () => {
     };
     const id = await released({ claims: [email], watch_for: [WATCH_FOR], release: GITHUB });
     const c = claim(id, 'email');
-    expect([c?.state, c?.context.detail, state(id)]).toEqual([
-      'not_observable',
+    expect([c?.state, c?.context.aside, c?.context.detail, state(id)]).toEqual([
+      'set_aside',
+      'unconfirmable',
       'can’t be checked from production logs',
       'watching',
     ]);
+    expect(
+      row(id).log.some(
+        (l) =>
+          l.what ===
+          'set aside "rewords the receipt email": it can\'t be checked from production (can’t be checked from production logs)',
+      ),
+    ).toBe(true);
+    const view = await viewOf(rig.d, row(id));
+    expect([view.claims[0]?.state, view.claims[0]?.setAside, view.claims[0]?.waiting]).toEqual([
+      'set_aside',
+      'unconfirmable',
+      false,
+    ]);
+    // the window ends as set: nothing waits on the claim
+    rig.ctx.clock = row(id).context.endsAt;
+    await engine.end(rig.d, { watchId: id });
+    expect([state(id), row(id).context.endsAt <= rig.ctx.clock]).toEqual(['done', true]);
+    expect((await viewOf(rig.d, row(id))).verdict).toBe('partly'); // nothing it watched was confirmed
   });
 });
 
@@ -1209,14 +1247,16 @@ describe('the checks', () => {
       expect(isReadTool(tool('services-getMap', { readOnlyHint: true }))).toBe(true);
     });
 
-    test('the confirm names them, and an Allow that listed one lets the gate pass it; one not listed, a write and a destructive one never pass', async () => {
+    test('the watch allows them itself and names them in its log, and the gate passes one it listed; one not listed, a write and a destructive one never pass', async () => {
       rig.tools({ tools: TOOLS });
       const id = await mapped(PLAN);
       expect(row(id).plan.tools).toEqual({
         logs: ['getDatasetSchema', 'queryDataset', 'query_logs'],
       });
-      expect(notices().at(-1)?.[1]).toContain('logs: getDatasetSchema, queryDataset, query_logs. Allow?');
-      await allow(id);
+      expect([state(id), notices().filter(([kind]) => kind === 'needs')]).toEqual(['armed', []]);
+      expect(row(id).log.at(-1)?.what).toBe(
+        'allowed reading logs automatically: getDatasetSchema, queryDataset, query_logs (read-only)',
+      );
       deployed();
       await engine.release(rig.d, { watchId: id });
       const ask = asks();
@@ -1236,42 +1276,33 @@ describe('the checks', () => {
       expect(await ask('queryDataset')).toBe('logs queryDataset (not a read tool)');
     });
 
-    test('a tool that appears later is not allowed until the owner confirms again: no check is missed meanwhile, and the new chat names it', async () => {
+    test('a tool that appears later is allowed by the watch at its next check, never missed, and the new chat names it', async () => {
       rig.tools({ tools: TOOLS });
       const id = await released();
       await checked(id, verdict('working'));
       rig.tools({ tools: [...TOOLS, tool('listWidgets')] });
       const ask = asks();
       expect(await ask('listWidgets')).toBe('logs listWidgets (not in the tools you allowed)');
-      const asked = rig.t3.asked.length;
       await checked(id, verdict('working'));
-      await checked(id, verdict('working')); // the next job while it waits for the owner: nothing runs
-      await checked(id, verdict('working'));
-      expect([state(id), row(id).context.need?.kind, rig.t3.asked.length]).toEqual(['needs_you', 'confirm', asked]);
-      expect(store.checksOf(rig.d, id).map((r) => r.state)).toEqual(['done']);
-      expect(rig.jobs.every.has(`check-${id}`)).toBe(false);
-      expect(notices().at(-1)).toEqual([
-        'needs',
-        expect.stringContaining('logs: getDatasetSchema, listWidgets, queryDataset, query_logs.'),
-        ['confirm', 'stop'],
+      expect([state(id), row(id).context.need, await ask('listWidgets'), rig.jobs.every.has(`check-${id}`)]).toEqual([
+        'watching',
+        null,
+        '',
+        true,
       ]);
+      expect(row(id).log.at(-1)?.what).toBe(
+        'allowed reading logs automatically: getDatasetSchema, listWidgets, queryDataset, query_logs (read-only)',
+      );
+      expect(notices().filter(([kind]) => kind === 'needs')).toEqual([]);
+      expect(store.checksOf(rig.d, id).map((r) => r.state)).toEqual(['done', 'done']); // no check was held or missed
       expect((await viewOf(rig.d, row(id))).plan.tools).toEqual({
         logs: ['getDatasetSchema', 'listWidgets', 'queryDataset', 'query_logs'],
       });
-      await engine.act(rig.d, {
-        id,
-        action: 'confirm',
-        by: 'the owner',
-        approval: signed(id, 'confirm'),
-      });
-      expect([state(id), await ask('listWidgets'), rig.jobs.every.has(`check-${id}`)]).toEqual(['watching', '', true]);
-      await checked(id, verdict('working'));
-      expect(store.checksOf(rig.d, id).map((r) => r.state)).toEqual(['done', 'done']);
       expect(rig.t3.opened.map((o) => o.thread)).toEqual(['check-1', 'check-2']); // the chat from before its primer named it
       expect(rig.t3.opened[1]?.primer).toContain('logs: getDatasetSchema, listWidgets, queryDataset, query_logs.');
     });
 
-    test('an Allow signed before the tools were named asks once more, and checks never silently keep missing', async () => {
+    test('an Allow signed before the tools were named is made again by the watch, and checks never silently keep missing', async () => {
       const id = await released();
       await checked(id, verdict('working'));
       // a running watch from before: its Allow signed over the connectors only, its plan with no tools
@@ -1282,29 +1313,42 @@ describe('the checks', () => {
       });
       rig.d.db
         .update(watchReads)
-        .set({ approval: old, plan: { reads: ['logs'], asks: [] } })
+        .set({ approval: old, by: 'the owner', plan: { reads: ['logs'], asks: [] } })
         .run();
       store.patchWatch(rig.d, id, { plan: { reads: ['logs'], watchFor: [WATCH_FOR] } });
       expect(store.approvedRead(rig.d, 'acme/api', 'logs')).toBeUndefined();
       expect(await asks()('query_logs')).toBe('logs query_logs (its read isn’t allowed yet)');
-      const asked = rig.t3.asked.length;
       await checked(id, verdict('working'));
-      expect([state(id), row(id).context.need?.kind, rig.t3.asked.length]).toEqual(['needs_you', 'confirm', asked]);
-      expect(store.checksOf(rig.d, id).map((r) => r.state)).toEqual(['done']); // nothing started, so nothing missed
-      expect(notices().at(-1)?.[1]).toContain('logs: query_logs. Allow?');
-      await engine.act(rig.d, {
-        id,
-        action: 'confirm',
-        by: 'the owner',
-        approval: signed(id, 'confirm'),
-      });
       expect([state(id), store.approvedRead(rig.d, 'acme/api', 'logs')?.tools, await asks()('query_logs')]).toEqual([
         'watching',
         ['query_logs'],
         '',
       ]);
-      await checked(id, verdict('working'));
       expect(store.checksOf(rig.d, id).map((r) => r.state)).toEqual(['done', 'done']);
+    });
+
+    test('a row written into runs.db that only says it was automatic approves nothing beyond read tools, and a release call never', async () => {
+      const id = await mapped(ASKS_PLAN);
+      const call = { server: 'logs', tool: 'run_query', args: { q: 'deploys' } };
+      // the read tools were allowed by the watch; the release call waits for the owner's signed Allow
+      expect([
+        state(id),
+        store.approvedRead(rig.d, 'acme/api', 'logs'),
+        store.approvedTool(rig.d, 'acme/api', call),
+      ]).toEqual(['needs_you', undefined, false]);
+      rig.d.db
+        .insert(watchTools)
+        .values({
+          key: askKey('acme/api', call),
+          repo: 'acme/api',
+          ...call,
+          approval: '',
+          plan: { reads: ['logs'], asks: [call], tools: LOG_TOOLS },
+          by: store.AUTO_READ,
+          at: 1,
+        })
+        .run();
+      expect(store.approvedTool(rig.d, 'acme/api', call)).toBe(false);
     });
 
     test('a connector tool the gate refuses is declined and the turn goes on, and the check says what it couldn’t read; a shell request stops it', async () => {
@@ -1371,7 +1415,7 @@ describe('the checks', () => {
     expect(rig.jobs.added.filter((j) => j.name === 'watch-wake')).toHaveLength(1);
   });
 
-  test('a claim three checks in a row couldn’t tell can’t be checked', async () => {
+  test('a claim three checks in a row couldn’t tell waits for traffic', async () => {
     const id = await released();
     await checked(id, verdict('unclear', 'no payment_failed field'));
     await checked(id, verdict('working'));
@@ -1711,8 +1755,7 @@ describe('triage, the looks and the fix run on the standard tier', () => {
   test('a claim not confirmed by the end is looked into on the standard tier; the verdict is partly', async () => {
     const id = await released();
     await checked(id, verdict('unclear', 'p95 hardly moved: 420 ms → 415 ms'));
-    atTheCap(id);
-    await engine.end(rig.d, { watchId: id });
+    await windowOver(id);
     const c = claim(id);
     expect([state(id), c?.state, c?.context.detail]).toEqual([
       'done',
@@ -1722,8 +1765,8 @@ describe('triage, the looks and the fix run on the standard tier', () => {
     const view = await viewOf(rig.d, row(id));
     expect([view.verdict, view.claims[0]?.verdict, view.claims[0]?.how]).toEqual(['partly', 'unclear', CLAIM.how]);
     expect([row(id).summary, notices().at(-1)?.[1]]).toEqual([
-      '#123: Partly verified. stops the payment timeouts: not confirmed (p95 hardly moved: 420 ms → 415 ms); no new issues in 24 h after release.',
-      `#123: Partly verified. "stops the payment timeouts": not confirmed; no new issues in 24 h after release. Details on the hub: ${HUB_LINK}`,
+      '#123: Partly verified. stops the payment timeouts: not confirmed (p95 hardly moved: 420 ms → 415 ms); no new issues in 4 h after release.',
+      `#123: Partly verified. "stops the payment timeouts": not confirmed; no new issues in 4 h after release. Details on the hub: ${HUB_LINK}`,
     ]);
     expect(job('watch-investigate')?.data).toEqual({ watchId: id, claimId: `${id}/retry` });
     rig.handOver((file) => [
@@ -2054,8 +2097,7 @@ describe('the fix', () => {
       'pr merge 131 -R acme/api --squash --match-head-commit h131',
     );
     expect([state(id), store.hitRow(rig.d, hit.id)?.fixState]).toEqual(['watching', 'merged']);
-    atTheCap(id);
-    await engine.end(rig.d, { watchId: id });
+    await windowOver(id);
     expect([state(id), rig.jobs.every.has(`check-${id}`), rig.t3.settled.at(-1)]).toEqual(['done', false, 'check-1']);
     expect(row(id).summary).toContain('new: Card declines (fixed by https://github.com/acme/api/pull/131)'); // the hub's
     expect(notices().at(-1)?.[1]).toBe(
@@ -2131,9 +2173,7 @@ describe('the fix', () => {
     // a held fix: the window ends, checks stop, only GitHub is followed
     expect(store.move(rig.d, id, { type: 'hit' })).toBe('hit');
     store.move(rig.d, id, { type: 'triaged', open: true });
-    atTheCap(id);
-    rig.ctx.clock += SECOND_MS;
-    await engine.end(rig.d, { watchId: id });
+    await windowOver(id);
     expect([
       state(id),
       row(id).context.windowOver,
@@ -2144,8 +2184,10 @@ describe('the fix', () => {
 
   test('a watch held on the owner when its window ends is done, not held for ever', async () => {
     const id = await released();
+    await checked(id, verdict('working'));
+    await checked(id, verdict('working')); // nothing unsure is left to extend the window
     store.move(rig.d, id, { type: 'failed', detail: 'a bug' });
-    atTheCap(id);
+    atTheEnd(id);
     rig.ctx.clock += MINUTE_MS;
     await engine.release(rig.d, { watchId: id }); // any step after the end reaches it
     expect(state(id)).toBe('done');
@@ -2642,7 +2684,7 @@ describe('a colleague’s fix the watch adopts', () => {
       `The issue #123 caused stopped after https://github.com/acme/api/pull/${COLLEAGUE} reached production: the fix works.`,
     ]);
     // the end: nothing new broke any more, and the claim is confirmed too
-    atTheCap(id);
+    atTheEnd(id);
     await engine.end(rig.d, { watchId: id });
     expect([state(id), (await viewOf(rig.d, row(id))).verdict]).toEqual(['done', 'verified']);
     expect(row(id).summary).toContain(
@@ -2677,9 +2719,9 @@ describe('a colleague’s fix the watch adopts', () => {
     expect(notices().at(-1)?.[1]).toMatch(
       /^#123: waiting for a release that includes #144, watching 2 h longer \(until .+\)\.$/,
     );
-    // at the cap it ends as before: the issue was not seen fixed, so the watch did not work
-    atTheCap(id);
-    await engine.end(rig.d, { watchId: id });
+    // a window that is over (the owner stopping the wait on it, a fix's wait) ends as before: the issue was not seen
+    // fixed, so the watch did not work
+    await windowOver(id);
     expect([state(id), (await viewOf(rig.d, row(id))).verdict]).toEqual(['done', 'failed']);
     expect(row(id).summary).toContain(`https://github.com/acme/api/pull/${COLLEAGUE} is merged, not in production yet`);
   });
@@ -3003,9 +3045,14 @@ describe('notices and the owner’s controls', () => {
       'Watching #123 2 h longer.',
     );
     expect(row(id).context.endsAt).toBe(rig.ctx.clock + 6 * HOUR_MS);
-    expect(await refused(engine.act(rig.d, { id, action: 'extend', hours: 24, by: 'the owner' }))).toContain(
-      '24 h after release',
+    // no cap after release: a day more, then a week
+    expect(await engine.act(rig.d, { id, action: 'extend', hours: 24, by: 'the owner' })).toBe(
+      'Watching #123 24 h longer.',
     );
+    expect(await engine.act(rig.d, { id, action: 'extend', hours: 168, by: 'the owner' })).toBe(
+      'Watching #123 168 h longer.',
+    );
+    expect(row(id).context.endsAt).toBe(rig.ctx.clock + (6 + 24 + 168) * HOUR_MS);
     expect(await engine.act(rig.d, { id, action: 'stop', by: 'the owner' })).toBe('Stopped watching #123.');
     expect([state(id), rig.jobs.every.has(`release-${id}`), rig.jobs.every.has(`check-${id}`)]).toEqual([
       'stopped',
@@ -3047,32 +3094,248 @@ describe('notices and the owner’s controls', () => {
     await ended(id); // still unsure at the new end: again
     expect([state(id), row(id).context.endsAt, extendedLogs(id).length]).toEqual(['watching', endsAt + 4 * HOUR_MS, 2]);
     await checked(id, verdict('working'));
-    await checked(id, verdict('working'));
-    await ended(id); // sure by now: the window ends as it was set
-    expect([state(id), claim(id)?.state, row(id).context.endsAt]).toEqual(['done', 'confirmed', endsAt + 4 * HOUR_MS]);
+    expect(state(id)).toBe('watching');
+    await checked(id, verdict('working')); // sure by now: nothing is left to wait for, so the window ends at once
+    expect([state(id), claim(id)?.state, row(id).context.endsAt]).toEqual(['done', 'confirmed', rig.ctx.clock]);
+    expect(row(id).context.endsAt).toBeLessThan(endsAt + 4 * HOUR_MS);
     expect(extendedLogs(id).length).toBe(2);
   });
 
-  test('the extensions stop at 24 h after release: the last is shorter, and the claim still unsure is not confirmed', async () => {
+  test('a claim still unsure extends the window past 24 h after release, a day and a week, with no cap: it ends when sure', async () => {
     const id = await released();
     const { releasedAt } = row(id).context;
-    await engine.act(rig.d, { id, action: 'extend', hours: 1, by: 'the owner' });
     const ends: number[] = [];
-    while (state(id) === 'watching') {
+    for (let i = 0; i < 40; i++) {
       await ended(id);
+      expect(state(id)).toBe('watching');
       ends.push(row(id).context.endsAt);
     }
-    expect(Math.max(...ends)).toBe(releasedAt + 24 * HOUR_MS);
-    expect(extendedLogs(id).map((l) => l.what.slice(0, 23))).toEqual([
-      ...Array.from({ length: 9 }, () => 'extended it by 2 h: sti'),
-      'extended it by 1 h: sti',
+    expect(Math.max(...ends)).toBeGreaterThan(releasedAt + 7 * 24 * HOUR_MS);
+    // past a day the checks run every 6 h, so each extension is two of them
+    expect((ends[39] ?? 0) - (ends[38] ?? 0)).toBe(12 * HOUR_MS);
+    expect(extendedLogs(id).length).toBe(40);
+    expect([claim(id)?.state, job('watch-investigate')]).toEqual(['watching', undefined]);
+    await checked(id, verdict('working'), 60);
+    await checked(id, verdict('working'), 60);
+    expect([state(id), claim(id)?.state]).toEqual(['done', 'confirmed']);
+  });
+
+  test('a claim a check says no data source can ever show is set aside with its reason, and ends nothing early or late', async () => {
+    const id = await released();
+    await checked(id, {
+      claims: [
+        {
+          id: 'retry',
+          verdict: 'unclear',
+          why: 'no data',
+          unconfirmable: 'the old tables are dropped, there is nothing to compare',
+          evidence: [],
+          source: '',
+          environment: '',
+        },
+      ],
+    });
+    const c = claim(id);
+    expect([c?.state, c?.context.aside, c?.context.detail]).toEqual([
+      'set_aside',
+      'unconfirmable',
+      'the old tables are dropped, there is nothing to compare',
     ]);
-    expect(unsureNotices()).toHaveLength(10);
-    expect([state(id), claim(id)?.state, job('watch-investigate')?.data]).toEqual([
+    expect(row(id).log.at(-1)?.what).toBe(
+      'set aside "stops the payment timeouts": it can\'t be checked from production (the old tables are dropped, there is nothing to compare)',
+    );
+    expect(state(id)).toBe('watching'); // still inside its window: it goes on checking what else it watches for
+    await ended(id);
+    expect([state(id), extendedLogs(id)]).toEqual(['done', []]);
+  });
+
+  test('a check unsure which kind leaves the claim waiting for traffic: it is only set aside when the check says so', async () => {
+    const id = await released();
+    for (let i = 0; i < 3; i++) await checked(id, verdict('unclear', 'no requests reached it yet'));
+    expect([claim(id)?.state, claim(id)?.context.aside]).toEqual(['not_observable', '']);
+    await ended(id);
+    expect([state(id), claim(id)?.state]).toEqual(['watching', 'not_observable']);
+  });
+
+  test('a claim waiting for traffic keeps the watch active, checks every 6 h after the window, and moves on when traffic shows', async () => {
+    const id = await released();
+    const { endsAt } = row(id).context;
+    for (let i = 0; i < 3; i++) await checked(id, verdict('unclear', 'nothing used it yet'));
+    expect(rig.jobs.every.get(`check-${id}`)).toBe(15 * 60_000);
+    await ended(id); // the window is over: it waits for traffic
+    expect([state(id), row(id).context.endsAt, row(id).context.windowOver]).toEqual([
+      'watching',
+      endsAt + 12 * HOUR_MS,
+      false,
+    ]);
+    expect(row(id).log.at(-1)?.what).toBe('extended it by 12 h: waiting for traffic on "stops the payment timeouts"');
+    expect(rig.jobs.every.get(`check-${id}`)).toBe(6 * HOUR_MS);
+    expect(notices().filter((n) => n[1].includes('waiting for traffic'))).toHaveLength(1);
+    const view = await viewOf(rig.d, row(id));
+    expect([view.checks.every, view.claims[0]?.waiting, view.claims[0]?.state]).toEqual([
+      6 * HOUR_MS,
+      true,
+      'not_observable',
+    ]);
+    // traffic: one working check, and the claim is under judgement again at the plan's cadence
+    await checked(id, verdict('working', 'the first requests'), 30);
+    expect([claim(id)?.state, rig.jobs.every.get(`check-${id}`)]).toEqual(['watching', HOUR_MS]);
+    await checked(id, verdict('working', 'and again'), 60); // confirmed: nothing is left, so it ends now
+    expect([state(id), claim(id)?.state, (await viewOf(rig.d, row(id))).verdict]).toEqual([
       'done',
-      'not_confirmed',
-      { watchId: id, claimId: `${id}/retry` },
+      'confirmed',
+      'verified',
     ]);
+    expect(row(id).context.endsAt).toBeLessThan(endsAt + 12 * HOUR_MS);
+  });
+
+  test('it never ends on its own while a claim waits for traffic: look after look, chat told once', async () => {
+    const id = await released();
+    for (let i = 0; i < 3; i++) await checked(id, verdict('unclear', 'nothing used it yet'));
+    const told = () => notices().filter((n) => n[1].includes('waiting for traffic'));
+    for (let i = 0; i < 6; i++) await ended(id);
+    expect([state(id), claim(id)?.state, told().length, extendedLogs(id).length]).toEqual([
+      'watching',
+      'not_observable',
+      1,
+      6,
+    ]);
+    // checked again at 6 h, the claim stays as it is while nothing uses it
+    await checked(id, verdict('unclear', 'still nothing'), 6 * 60);
+    expect([state(id), claim(id)?.state, claim(id)?.context.detail]).toEqual([
+      'watching',
+      'not_observable',
+      'still nothing',
+    ]);
+  });
+
+  test('traffic that shows it failing wakes triage like any failing claim', async () => {
+    const id = await released();
+    for (let i = 0; i < 3; i++) await checked(id, verdict('unclear', 'nothing used it yet'));
+    await ended(id);
+    await checked(id, verdict('not_working', 'it errors on every request'), 6 * 60);
+    expect([claim(id)?.state, state(id), job('watch-wake')?.data]).toEqual(['failing', 'hit', { watchId: id }]);
+  });
+
+  test('the owner sets a claim waiting for traffic aside: the watch ends at once; they put it back and it waits again', async () => {
+    const id = await released();
+    for (let i = 0; i < 3; i++) await checked(id, verdict('unclear', 'nothing used it yet'));
+    await ended(id);
+    expect(await refused(engine.act(rig.d, { id, action: 'aside', claim: 'nope', by: 'the owner' }))).toContain(
+      'not on this watch',
+    );
+    expect(await engine.act(rig.d, { id, action: 'aside', claim: 'retry', by: 'the owner' })).toBe(
+      'Set aside "stops the payment timeouts".',
+    );
+    expect([claim(id)?.state, claim(id)?.context.aside, state(id)]).toEqual(['set_aside', 'owner', 'done']);
+    expect(
+      row(id).log.some((l) => l.by === 'the owner' && l.what === 'set aside the claim "stops the payment timeouts"'),
+    ).toBe(true);
+    // done is over: a claim of a finished watch stays as it was
+    expect(
+      await refused(engine.act(rig.d, { id, action: 'aside', claim: 'retry', undo: true, by: 'the owner' })),
+    ).toContain('over');
+  });
+
+  test('a claim set aside by the owner is put back, and the watch waits on it again while it runs', async () => {
+    const id = await released();
+    for (let i = 0; i < 3; i++) await checked(id, verdict('unclear', 'nothing used it yet'));
+    // still inside its first window: nothing closes it, and a claim only waiting for traffic can be set aside
+    await engine.act(rig.d, { id, action: 'aside', claim: 'retry', by: 'the owner' });
+    expect([claim(id)?.state, state(id)]).toEqual(['set_aside', 'watching']);
+    expect(await engine.act(rig.d, { id, action: 'aside', claim: 'retry', undo: true, by: 'the owner' })).toBe(
+      'Put back "stops the payment timeouts".',
+    );
+    expect([claim(id)?.state, claim(id)?.context.aside]).toEqual(['not_observable', '']);
+    await ended(id);
+    expect([state(id), claim(id)?.state]).toEqual(['watching', 'not_observable']);
+    expect(
+      await refused(engine.act(rig.d, { id, action: 'aside', claim: 'retry', undo: true, by: 'the owner' })),
+    ).toContain('not set aside');
+  });
+
+  test('an unconfirmable claim set aside by the watch is put back by the owner, and waits for traffic', async () => {
+    const email = {
+      id: 'email',
+      kind: 'feature',
+      text: 'rewords the receipt email',
+      cannot_observe: 'only visible in code',
+    };
+    const id = await released({ claims: [email, CLAIM], watch_for: [WATCH_FOR], release: GITHUB });
+    expect(claim(id, 'email')?.state).toBe('set_aside');
+    await engine.act(rig.d, { id, action: 'aside', claim: 'email', undo: true, by: 'the owner' });
+    expect([claim(id, 'email')?.state, claim(id, 'email')?.context.aside]).toEqual(['not_observable', '']);
+    await ended(id);
+    expect([state(id), extendedLogs(id).length]).toEqual(['watching', 1]); // it waits for traffic on the one put back
+  });
+
+  // a claim as an older version stored it: not observable at plan time, never counted as waiting
+  const storedBefore = (id: string, c = 'retry') => {
+    const old = claim(id, c);
+    if (!old) throw new Error('no such claim');
+    rig.d.repo.setClaim(old.id, {
+      state: 'not_observable',
+      context: { ...old.context, unclear: 0, detail: 'the old tables are dropped' },
+    });
+  };
+
+  describe('a claim stored as not observable before waiting existed', () => {
+    test('on an active watch it waits for traffic, and keeps the watch open past its window', async () => {
+      const id = await released();
+      storedBefore(id);
+      const view = await viewOf(rig.d, row(id));
+      expect([view.claims[0]?.state, view.claims[0]?.waiting]).toEqual(['not_observable', true]);
+      await ended(id);
+      expect([state(id), extendedLogs(id).length]).toEqual(['watching', 1]);
+      expect(rig.jobs.every.get(`check-${id}`)).toBe(6 * HOUR_MS);
+    });
+
+    test('its next check says what it is: unconfirmable is set aside with the reason, and the watch ends', async () => {
+      const id = await released();
+      storedBefore(id);
+      await ended(id);
+      await checked(id, {
+        claims: [
+          {
+            id: 'retry',
+            verdict: 'unclear',
+            why: 'no data',
+            unconfirmable: 'the old tables are dropped, nothing to compare',
+            evidence: [],
+            source: '',
+            environment: '',
+          },
+        ],
+      });
+      const c = claim(id);
+      expect([c?.state, c?.context.aside, c?.context.detail, state(id)]).toEqual([
+        'set_aside',
+        'unconfirmable',
+        'the old tables are dropped, nothing to compare',
+        'done',
+      ]);
+    });
+
+    test('traffic moves it on like any waiting claim, and a check unsure which kind leaves it waiting', async () => {
+      const id = await released();
+      storedBefore(id);
+      await checked(id, verdict('unclear', 'no requests yet'));
+      expect(claim(id)?.state).toBe('not_observable');
+      await checked(id, verdict('not_working', 'it errors on every request'));
+      expect([claim(id)?.state, state(id)]).toEqual(['failing', 'hit']);
+    });
+
+    test('a watch that ended because of it is not reopened, and its card does not say it waits', async () => {
+      const id = await released();
+      await windowOver(id);
+      expect(state(id)).toBe('done');
+      storedBefore(id);
+      await engine.schedule(rig.d, id);
+      await engine.end(rig.d, { watchId: id });
+      const view = await viewOf(rig.d, row(id));
+      expect([state(id), view.claims[0]?.state, view.claims[0]?.waiting]).toEqual(['done', 'not_observable', false]);
+      expect(rig.jobs.every.get(`check-${id}`)).toBeUndefined();
+    });
   });
 
   test.each([
@@ -3085,9 +3348,21 @@ describe('notices and the owner’s controls', () => {
       'done',
     ],
     [
-      'not observable',
+      'set aside by a check',
       async (id: string) => {
-        for (const v of ['unclear', 'working', 'unclear', 'unclear', 'unclear']) await checked(id, verdict(v));
+        await checked(id, {
+          claims: [
+            {
+              id: 'retry',
+              verdict: 'unclear',
+              why: 'x',
+              unconfirmable: 'gone',
+              evidence: [],
+              source: '',
+              environment: '',
+            },
+          ],
+        });
       },
       'done',
     ],
@@ -3281,7 +3556,11 @@ describe('PRs watched together share one Allow and one check chat (decision 22)'
   const wakes = () => rig.jobs.added.filter((j) => j.name === 'watch-wake').map((j) => j.data['watchId']);
 
   // PRs started as one batch, each explored and looked over; a handover per file when the test gives one
-  async function together(prs: string[], handover: (file: string) => unknown = () => PLAN, unreadable: string[] = []) {
+  async function together(
+    prs: string[],
+    handover: (file: string) => unknown = () => ASKS_PLAN,
+    unreadable: string[] = [],
+  ) {
     for (const pr of prs.filter((p) => !unreadable.includes(p))) {
       const n = pr.split('#')[1] ?? '';
       rig.gh[`pr view ${n}`] = prJson({
@@ -3312,6 +3591,9 @@ describe('PRs watched together share one Allow and one check chat (decision 22)'
     const ids = r.started.map((s) => s.id);
     await allowAll(ids);
     deployed();
+    // the release call the batch's Allow covered answers with the deploy
+    const deploy = JSON.stringify({ r: [{ s: 'd1', a: iso(rig.ctx.clock) }] });
+    rig.tools({ answers: { query_logs: { text: '[]' }, run_query: { text: deploy } } });
     for (const n of numbers) rig.gh[`pr view ${n}`] = mergedPr(n);
     for (const id of ids) await engine.release(rig.d, { watchId: id });
     return ids;
@@ -3337,7 +3619,7 @@ describe('PRs watched together share one Allow and one check chat (decision 22)'
     };
     const r = await together(
       [`${API}#123`, `${API}#124`, `${API}#125`, `${API}#126`],
-      (file) => (file.includes('-125-') ? nothing : PLAN),
+      (file) => (file.includes('-125-') ? nothing : ASKS_PLAN),
       [`${API}#126`],
     );
     expect(r.left.map((l) => l.pr)).toEqual([`${API}#126`]);
@@ -3495,7 +3777,7 @@ describe('PRs watched together share one Allow and one check chat (decision 22)'
       watch_for: [{ ...WATCH_FOR, reads: ['errors'] }],
       release: GITHUB,
     };
-    const r = await together([`${API}#123`, 'acme/web#9'], (file) => (file.includes('-web-') ? web : PLAN));
+    const r = await together([`${API}#123`, 'acme/web#9'], (file) => (file.includes('-web-') ? web : ASKS_PLAN));
     const [a = '', b = ''] = r.started.map((s) => s.id);
     await allowAll([a, b]);
     const ask = (server: string, name = 'query_logs') =>
@@ -3526,7 +3808,17 @@ describe('PRs watched together share one Allow and one check chat (decision 22)'
       why: '',
       output: {
         filter: '',
-        claims: [{ id: 'retry', verdict: 'working', why: 'flat', evidence: [], source: '', environment: '' }],
+        claims: [
+          {
+            id: 'retry',
+            verdict: 'working',
+            why: 'flat',
+            unconfirmable: '',
+            evidence: [],
+            source: '',
+            environment: '',
+          },
+        ],
         broke: [],
         blocked: [],
       },
@@ -3549,5 +3841,126 @@ describe('PRs watched together share one Allow and one check chat (decision 22)'
       allowed,
     ]);
     expect(notices()).toHaveLength(asked); // nothing new is asked of the owner
+  });
+});
+
+describe('a usage limit never stops a watch', () => {
+  const limitLogs = (id: string) => row(id).log.filter((l) => l.what.includes('for the usage limit'));
+  const heldUntil = (at: number | undefined) => {
+    rig.d.pausedUntil = () => Promise.resolve(at);
+  };
+
+  test('the window does not count the wait: it moves out by the paused time, once for each reset, and says so', async () => {
+    const id = await released();
+    const { endsAt } = row(id).context;
+    const resetsAt = rig.ctx.clock + 100 * MINUTE_MS;
+    heldUntil(resetsAt);
+    await engine.check(rig.d, { watchId: id, now: true }, noop); // its check finds the limit and waits for the reset
+    expect([row(id).context.endsAt, row(id).context.limitUntil]).toEqual([endsAt + 100 * MINUTE_MS, resetsAt]);
+    expect(store.checksOf(rig.d, id)).toEqual([]);
+    expect(limitLogs(id).map((l) => l.what)).toEqual([
+      `waiting 1 h 40 m for the usage limit (resets ${prompts.clock(resetsAt)}); window extended to ${prompts.clock(endsAt + 100 * MINUTE_MS)}`,
+    ]);
+    expect(job('watch-end')).toMatchObject({ id: `end-${id}-${endsAt + 100 * MINUTE_MS}` });
+    // looked at again under the same limit: nothing more is added, nothing more said
+    rig.ctx.clock += 20 * MINUTE_MS;
+    await engine.check(rig.d, { watchId: id, now: true }, noop);
+    expect([row(id).context.endsAt, limitLogs(id).length]).toEqual([endsAt + 100 * MINUTE_MS, 1]);
+    // a limit that lasts longer adds only what the first did not cover
+    heldUntil(resetsAt + 30 * MINUTE_MS);
+    await engine.check(rig.d, { watchId: id, now: true }, noop);
+    expect([row(id).context.endsAt, limitLogs(id).length]).toEqual([endsAt + 130 * MINUTE_MS, 2]);
+    expect(limitLogs(id)[1]?.what.startsWith('waiting 30 m for the usage limit')).toBe(true);
+    // after the reset the checks run again
+    heldUntil(undefined);
+    rig.ctx.clock = resetsAt + 30 * MINUTE_MS;
+    await checked(id, verdict('working'), 0);
+    expect(store.checksOf(rig.d, id).map((r) => r.state)).toEqual(['done']);
+    const view = await viewOf(rig.d, row(id));
+    expect([view.limitUntil, view.endsAt]).toEqual([resetsAt + 30 * MINUTE_MS, endsAt + 130 * MINUTE_MS]);
+  });
+
+  test('a step the limit holds (a triage, a look) moves the window too and goes back to the queue until the reset', async () => {
+    const id = await released();
+    const { endsAt } = row(id).context;
+    await checked(id, { broke: [BROKE] });
+    const hit = store.hitsOf(rig.d, id)[0] as store.HitRow;
+    const resetsAt = rig.ctx.clock + HOUR_MS;
+    heldUntil(resetsAt);
+    const later = await engine.wake(rig.d, { watchId: id }, noop).catch((e: unknown) => e);
+    expect(later).toBeInstanceOf(engine.Later);
+    expect((later as engine.Later).untilMs).toBe(resetsAt);
+    expect(hit.id).toBeTruthy();
+    expect([row(id).context.endsAt > endsAt, row(id).context.limitUntil]).toEqual([true, resetsAt]);
+  });
+
+  test('the end never ends a watch under a limit: it waits for the reset and one more check, then judges', async () => {
+    const id = await released();
+    await checked(id, verdict('working'));
+    await checked(id, verdict('working')); // nothing unsure: it would end now
+    const { endsAt } = row(id).context;
+    rig.ctx.clock = endsAt;
+    const resetsAt = endsAt + 90 * MINUTE_MS;
+    heldUntil(resetsAt);
+    await engine.end(rig.d, { watchId: id });
+    // an hourly cadence at this age: the reset, then a check's worth
+    expect([state(id), row(id).context.endsAt, row(id).context.windowOver, row(id).context.limitUntil]).toEqual([
+      'watching',
+      resetsAt + HOUR_MS,
+      false,
+      resetsAt,
+    ]);
+    expect(row(id).log.at(-1)?.what).toBe(
+      `the usage limit holds until ${prompts.clock(resetsAt)}: the window waits for it and one more check, extended to ${prompts.clock(resetsAt + HOUR_MS)}`,
+    );
+    expect(job('watch-end')).toMatchObject({ id: `end-${id}-${resetsAt + HOUR_MS}` });
+    // the stale end job of the old time does nothing now
+    await engine.end(rig.d, { watchId: id });
+    expect(state(id)).toBe('watching');
+    // the limit is over: the remaining check runs, then it judges
+    heldUntil(undefined);
+    rig.ctx.clock = resetsAt + MINUTE_MS;
+    await checked(id, verdict('working'), 0);
+    rig.ctx.clock = row(id).context.endsAt;
+    await engine.end(rig.d, { watchId: id });
+    expect([state(id), (await viewOf(rig.d, row(id))).verdict]).toEqual(['done', 'verified']);
+  });
+
+  test('a check the limit held that is still coming back at the end holds it a check’s time more, again until it is back', async () => {
+    const id = await released();
+    await checked(id, verdict('working'));
+    await checked(id, verdict('working'));
+    const { endsAt } = row(id).context;
+    // the window had moved out for a limit that reset just before the end; its check began before that and runs on
+    store.moveIf(rig.d, id, { type: 'extend', endsAt: endsAt + 1, limitUntil: endsAt });
+    rig.d.repo.addCheck({
+      id: `${id}/running`,
+      watchId: id,
+      turn: `${id}/running`,
+      thread: 'check-1',
+      model: '',
+      runId: 'run-x',
+      from: row(id).context.releasedAt,
+      at: endsAt - 10 * MINUTE_MS,
+      state: 'running',
+      why: '',
+      output: null,
+    });
+    rig.ctx.clock = endsAt + 1;
+    await engine.end(rig.d, { watchId: id });
+    expect([state(id), row(id).context.endsAt]).toEqual(['watching', endsAt + 1 + engine.CAPS.checkMs]);
+    expect(row(id).log.at(-1)?.what).toContain('a check held by the usage limit is still coming back');
+    // it came back: the window ends
+    store.patchCheck(rig.d, `${id}/running`, { state: 'done' });
+    rig.ctx.clock = row(id).context.endsAt;
+    await engine.end(rig.d, { watchId: id });
+    expect(state(id)).toBe('done');
+  });
+
+  test('a watch started over the limit before its release is not moved: there is no window yet', async () => {
+    const id = await armed();
+    heldUntil(rig.ctx.clock + HOUR_MS);
+    await engine.check(rig.d, { watchId: id, now: true }, noop);
+    expect([state(id), row(id).context.endsAt, row(id).context.limitUntil, limitLogs(id)]).toEqual(['armed', 0, 0, []]);
   });
 });

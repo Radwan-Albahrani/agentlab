@@ -282,9 +282,24 @@ export function approvedTool(s: Store, repo: string, a: Ask): boolean {
 export function approvedRead(s: Store, repo: string, server: string): { tools: string[]; at: number } | undefined {
   const row = s.repo.read(`${repo} ${server}`);
   const tools = row?.plan.tools?.[server];
-  return row && tools && row.plan.reads.includes(server) && allowed(s, repo, row.approval, row.plan)
-    ? { tools, at: row.at }
-    : undefined;
+  if (!row || !tools || !row.plan.reads.includes(server)) return undefined;
+  // a read-only connector is allowed by the watch itself, with no signed Allow; a release call never is
+  const auto = row.by === AUTO_READ && row.approval === '' && row.plan.asks.length === 0;
+  return auto || allowed(s, repo, row.approval, row.plan) ? { tools, at: row.at } : undefined;
+}
+
+export const AUTO_READ = 'automatically, read-only';
+
+// A connector's read tools (the ones a check may call, never one that can write) allowed by the watch itself, kept as
+// such: it is no owner's signed Allow, and a release call that isn't read-only still needs one.
+export function approveReads(s: Store, repo: string, server: string, tools: string[]): void {
+  const kept = {
+    approval: '',
+    plan: { reads: [server], asks: [], tools: { [server]: tools } },
+    by: AUTO_READ,
+    at: s.ctx.now(),
+  };
+  s.repo.saveRead({ key: `${repo} ${server}`, repo, server, ...kept }, kept);
 }
 
 // The owner approved a watch's plan on its confirm: the connectors its checks read with their read tools, and the

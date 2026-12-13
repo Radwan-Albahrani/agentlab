@@ -4,7 +4,7 @@ import { minutes } from '@agentlab/core/convert-rules';
 import type { Tone } from '@agentlab/core/hub-parts';
 import { resumesLabel, SIGNIN_LABEL } from '@/shared/utils/companion';
 import { ago, capitalize, plural, thousands } from '@/shared/utils/format';
-import { watchOver, watchPill } from '@/shared/utils/watch';
+import { trafficClaims, watchOver, watchPill } from '@/shared/utils/watch';
 
 export type PullSort = 'updated' | 'created' | 'smallest' | 'largest';
 export type PullFilter = 'all' | PullOutcome;
@@ -195,7 +195,11 @@ export function watchState(w: Watch, now = Date.now()): StateWord {
     case 'watching':
       return {
         word: 'Watching',
-        detail: w.endsAt > now ? `${minutes(w.endsAt - now)} left` : undefined,
+        detail: trafficClaims(w, now).length
+          ? 'waiting for traffic'
+          : w.endsAt > now
+            ? `${minutes(w.endsAt - now)} left`
+            : undefined,
         tone: 'ok',
         live: true,
       };
