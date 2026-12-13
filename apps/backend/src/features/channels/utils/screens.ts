@@ -136,11 +136,11 @@ export async function channelsPage(v: View): Promise<Json> {
 
 // The People page: the viewer's own people across their chat apps (their channels service's list). Nobody else's, an
 // admin's included: the list is read from the viewer's own service alone.
-export async function peoplePage(v: View): Promise<PeoplePage> {
+export async function peoplePage(v: View, find = ''): Promise<PeoplePage> {
   const who = viewerPerson(v);
-  const none: PeoplePage = { person: who, reachable: true, people: [], suggestions: [], ambiguous: 0 };
+  const none: PeoplePage = { person: who, reachable: true, people: [], found: [], suggestions: [], ambiguous: 0 };
   if (!who || !v.ctx.cluster.channels.some((c) => c.owner === who)) return none;
-  const list = await v.services.channels.people(who);
+  const list = await v.services.channels.people(who, find.slice(0, 100));
   return list ? { person: who, reachable: true, ...list } : { ...none, reachable: false };
 }
 

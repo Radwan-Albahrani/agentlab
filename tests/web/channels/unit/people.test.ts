@@ -10,6 +10,7 @@ import {
   identityLine,
   LINK_SENTENCES,
   LINK_WORDS,
+  markName,
   maskPhone,
   openLabel,
   REASON_WORDS,
@@ -142,24 +143,31 @@ describe('a long list', () => {
     return person(`p${i}`, name, apps);
   });
 
-  it('people on more than one app and people talked with lately come first, then the rest by name', () => {
-    const sorted = sortPeople(many, NOW);
+  it('the latest talk comes first, then the rest by name', () => {
+    const sorted = sortPeople(many);
     expect(sorted).toHaveLength(2500);
-    const front = (p: PersonRow) => p.apps.length > 1 || p.apps.some((a) => a.lastMs > 0);
-    const count = many.filter(front).length;
-    expect(sorted.slice(0, count).every(front)).toBe(true);
-    expect(sorted.slice(count).some(front)).toBe(false);
-    const rest = sorted.slice(count).map((p) => p.name.toLowerCase());
-    expect(rest).toEqual(rest.toSorted((a, b) => a.localeCompare(b)));
-    // among the front ones, the latest talk is first
-    const lastTalks = sorted.slice(0, count).map((p) => Math.max(...p.apps.map((a) => a.lastMs)));
+    const talked = many.filter((p) => p.apps.some((a) => a.lastMs > 0)).length;
+    const lastTalks = sorted.slice(0, talked).map((p) => Math.max(...p.apps.map((a) => a.lastMs)));
+    expect(lastTalks.every((t) => t > 0)).toBe(true);
     expect(lastTalks).toEqual(lastTalks.toSorted((a, b) => b - a));
+    const rest = sorted.slice(talked).map((p) => p.name.toLowerCase());
+    expect(rest).toEqual(rest.toSorted((a, b) => a.localeCompare(b)));
   });
 
-  it('a talk long ago does not put a person first', () => {
+  it('a talk long ago still comes before no talk at all', () => {
     const old = person('old', 'Zed Old', [app('whatsapp', 'Zed Old', { lastMs: NOW - 90 * DAY })]);
-    const sorted = sortPeople([old, kai], NOW).map((p) => p.name);
-    expect(sorted).toEqual(['Kai Berg', 'Zed Old']);
+    expect(sortPeople([kai, old]).map((p) => p.name)).toEqual(['Zed Old', 'Kai Berg']);
+  });
+
+  it('a name that is a number or says nobody knows them never floats above the named', () => {
+    const number = person('n1', '+49 170 000 000 1', [app('whatsapp', '+49 170 000 000 1')]);
+    const nobody = person('n2', 'Unknown WhatsApp contact', [app('whatsapp', 'Unknown WhatsApp contact')]);
+    expect(sortPeople([number, nobody, kai, lena]).map((p) => p.name)).toEqual([
+      'Kai Berg',
+      'Lena Park',
+      '+49 170 000 000 1',
+      'Unknown WhatsApp contact',
+    ]);
   });
 
   it('searching it finds who is asked for, and the number only from three digits', () => {
@@ -172,4 +180,10 @@ describe('a long list', () => {
 
 test('every reason a suggestion is made has words', () => {
   expect(Object.keys(REASON_WORDS).toSorted()).toEqual(['answered-on', 'differs', 'partial', 'sent-on']);
+});
+
+test('a number or an unknown contact has no initial to draw, a named person has', () => {
+  expect(markName('Rami Haddad')).toBe('Rami Haddad');
+  expect(markName('+49 170 000 000 1')).toBe('');
+  expect(markName('Unknown WhatsApp contact')).toBe('');
 });

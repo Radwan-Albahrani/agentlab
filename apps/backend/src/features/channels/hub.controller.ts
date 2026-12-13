@@ -15,7 +15,9 @@ export class ChannelsHubController extends Context.Service<
       // a channel is its owner's alone: the screens refuse anyone else, admins included
       route('POST', '/api/channels', 'page.channels', (v, _m, b) => channelAdd(v, b)),
       // the viewer's people across their apps: theirs alone, an admin's included
-      route('GET', '/api/people', 'page.channels', (v) => peoplePage(v)),
+      route('GET', '/api/people', 'page.channels', (v, _m, q) =>
+        peoplePage(v, typeof q.find === 'string' ? q.find : ''),
+      ),
       route('POST', '/api/people', 'page.channels', (v, _m, b) => peopleAct(v, b)),
       route(
         'POST',

@@ -51,8 +51,13 @@ export const PeopleView = PeoplePage.omit({ person: true, reachable: true });
 export type PeopleView = z.infer<typeof PeopleView>;
 
 export const people = {
-  // the control key's: the whole list
-  list: call({ method: 'GET', path: '/api/people', input: z.object({}), output: PeopleView }),
+  // the control key's: the list of people that matter, and with `find` the others it matches (a GET's input is flat)
+  list: call({
+    method: 'GET',
+    path: '/api/people',
+    input: z.object({ find: z.string().max(100).optional() }),
+    output: PeopleView,
+  }),
   // the control key's: what the owner does to it (merge, dismiss, unlink, split)
   act: call({ method: 'POST', path: '/api/people/act', input: PeopleAct, output: Done }),
   // a companion's key: whom a name means, and where to write to them

@@ -399,6 +399,35 @@ test('contacts are found by name, number or JID; an unsaved number and an email 
   expect((await chat.userByEmail('alex@acme.test'))[1]).toContain('does not look people up by email');
 });
 
+test('the address book names a contact by its saved name when its push name is only marks, and by no name when it has none', async () => {
+  agent();
+  gowa.contacts.push(
+    { jid: '491700000006@s.whatsapp.net', name: '.' },
+    { jid: '491700000007@s.whatsapp.net', name: 'Dana Cole' },
+  );
+  await wa.refreshContacts();
+  wa.meta.names['491700000007@s.whatsapp.net'] = '…'; // what WhatsApp showed with a message: no name
+  const book = new Map(wa.addressBook().map((e) => [e.id, e]));
+  expect(book.get('491700000006@s.whatsapp.net')).toMatchObject({ name: '', phone: '+491700000006' });
+  expect(book.get('491700000007@s.whatsapp.net')?.name).toBe('Dana Cole');
+  expect(book.get(LINA)).toMatchObject({ name: 'Lina Park', phone: '' });
+});
+
+test('a hidden id seen with its number in a chat is that number’s twin, one entry that answers to both', async () => {
+  agent();
+  await wa.refreshContacts();
+  const lid = '523456789012345@lid';
+  const number = '491700000004@s.whatsapp.net'; // Sara Khan in the contacts
+  gowa.contacts.push({ jid: lid, name: 'S. Khan' });
+  await wa.refreshContacts();
+  expect(wa.addressBook().map((e) => e.id)).toContain(lid); // a hidden id on its own, for now
+  await hear(payload('hi', { chat: number, fromMe: false, sender: number, chat_lid: lid }));
+  expect(wa.meta.lids).toEqual({ [lid]: number });
+  const book = wa.addressBook();
+  expect(book.map((e) => e.id)).not.toContain(lid);
+  expect(book.find((e) => e.id === number)).toMatchObject({ name: 'Sara Khan', aliases: [lid] });
+});
+
 test('a task in a group that tells Alex something waits for the owner, then goes out in his own chat', async () => {
   agent();
   await wa.refreshContacts();

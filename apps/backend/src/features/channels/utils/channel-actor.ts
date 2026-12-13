@@ -629,6 +629,7 @@ export class ChannelActor {
     const unsaid = QUIET.has(send.op) || send.op === 'upload' || send.op === 'slackApi';
     if (!sent.ts && !sent.refused && !unsaid) return refused(t.lastError() || 'not sent');
     if (sent.ts && WRITES_THREAD.has(send.op)) {
+      this.talked(send.conversation); // a chat that is a person's (WhatsApp, Telegram) is one a companion wrote to
       const thread = sent.thread ?? threadOf(send) ?? sent.ts;
       this.deps.conversations.own(this.channel.id, send.conversation, thread, companion);
       if (thread !== sent.ts) this.deps.conversations.own(this.channel.id, send.conversation, sent.ts, companion);

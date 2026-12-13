@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { PersonApp, PersonRow } from '@agentlab/core/hub-people';
 import { chatApp } from '@/shared/utils/companion';
-import { appNames, commonLink, LINK_SENTENCES, LINK_WORDS } from '@/features/channels/utils/people';
+import { appNames, commonLink, LINK_SENTENCES, LINK_WORDS, markName } from '@/features/channels/utils/people';
 import { IdentityRow } from '@/features/channels/components/IdentityRow';
 import { Danger, Group, GlyphTile, PageSheet, PersonMark, PickerSheet, Row, RowMenu, Text, press } from '@agentlab/ui';
 import { useAct } from '@/shared/hooks/act';
@@ -126,7 +126,7 @@ export function PersonSheet({
           value: o.id,
           label: o.name,
           hint: appNames(o).join(' · '),
-          icon: <PersonMark name={o.name} size="tiny" />,
+          icon: <PersonMark name={markName(o.name)} size="tiny" />,
         }))}
         onPick={(id) => {
           if (!person) return;

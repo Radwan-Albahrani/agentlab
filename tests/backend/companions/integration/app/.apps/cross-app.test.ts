@@ -413,7 +413,7 @@ test('two people of one name are told apart by a person ref, never by a raw iden
   expect(note).toContain('Sara Ahmed (person:');
   expect(note).toContain('on WhatsApp');
   expect(gowa.sends()).toEqual([]);
-  const ahmed = mine.list.page().people.find((p) => p.name === 'Sara Ahmed')?.id ?? '';
+  const ahmed = mine.list.everyone().find((p) => p.name === 'Sara Ahmed')?.id ?? '';
   await agentSends(t, [{ type: 'message', to: `person:${ahmed}`, text: 'Hello' }]);
   expect(last(t)?.state).toBe('sent');
   expect(waSends(SARA_AHMED_WA)).toHaveLength(1);
@@ -443,14 +443,14 @@ test('writing "Dana" on WhatsApp in a task about Slack Dana tells the list it ma
   gowa.contacts.push({ jid: '491700000009@s.whatsapp.net', name: 'Dana' });
   await wa.refreshContacts();
   mine.refresh();
-  expect(mine.list.page().suggestions.map((s) => s.reason)).toEqual(['partial']);
+  expect(mine.list.page().suggestions).toEqual([]); // two names of people who matter to no one yet: not shown
   const t = slackTask();
   bot.thread(t.channel, t.thread_ts).push({ ts: '701.5', user: 'U0DANA001', text: 'can you check it?' });
   await agentSends(t, [{ type: 'message', to: 'Dana', on: 'whatsapp', text: 'Hello' }]);
   expect(last(t)?.state).toBe('sent');
   expect(mine.told.map((x) => x.reason)).toEqual(['sent-on']);
   expect(mine.list.page().suggestions.map((s) => s.reason)).toEqual(['sent-on']);
-  expect(mine.list.page().people.some((p) => p.apps.length > 1 && p.name.startsWith('Dana'))).toBe(false); // never linked
+  expect(mine.list.everyone().some((p) => p.apps.length > 1 && p.name.startsWith('Dana'))).toBe(false); // never linked
 });
 
 test('the same person answering on WhatsApp in a task about their Slack self is told to the list the same way', async () => {

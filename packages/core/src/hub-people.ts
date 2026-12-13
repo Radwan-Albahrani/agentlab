@@ -35,11 +35,14 @@ export const Suggestion = z.object({
 });
 export type Suggestion = z.infer<typeof Suggestion>;
 
-// GET /api/people: the viewer's own people list; an admin gets their own and nothing of anyone else's.
+// GET /api/people: the viewer's own people list; an admin gets their own and nothing of anyone else's. `people` are the
+// ones that matter to their companions (talked with, allowed, or something the owner decided); `?find=` also looks
+// through everyone else the apps list and answers them in `found`.
 export const PeoplePage = z.object({
   person: z.string(),
   reachable: z.boolean(), // their channels service answered
   people: z.array(PersonRow),
+  found: z.array(PersonRow), // not on the list, but match `find` (empty without one)
   suggestions: z.array(Suggestion),
   ambiguous: z.number(), // names two people of one app share: never linked, told apart by the owner
 });

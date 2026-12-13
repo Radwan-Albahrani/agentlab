@@ -869,7 +869,7 @@ export class Upstream {
     });
     serve(app, peopleCalls.list, (input, req) => {
       asked(peopleCalls.list.path, input, req.headers.authorization);
-      return Promise.resolve(this.peopleLists[person] ?? { people: [], suggestions: [], ambiguous: 0 });
+      return Promise.resolve(this.peopleLists[person] ?? { people: [], found: [], suggestions: [], ambiguous: 0 });
     });
     serve(app, peopleCalls.act, (input, req) => {
       asked(peopleCalls.act.path, input, req.headers.authorization);

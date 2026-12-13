@@ -171,7 +171,7 @@ export const api = {
   pair: (name: string, kind: 'browser' | 'app', label = '') =>
     postFor<PairLink>(`/api/agents/${name}/pair`, { kind, label }),
   channels: () => get<ChannelsPage>('/api/channels'),
-  people: () => get<PeoplePage>('/api/people'),
+  people: (find: string) => get<PeoplePage>(`/api/people${find ? `?find=${encodeURIComponent(find)}` : ''}`),
   companion: (name: string) => get<Companion>(`/api/companions/${name}`),
   companionSecrets: (name: string) => get<CompanionSecrets>(`/api/companions/${name}/secrets`),
   companionCases: (name: string, show: string, limit: number) =>
