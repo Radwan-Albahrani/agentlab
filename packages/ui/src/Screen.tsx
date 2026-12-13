@@ -14,7 +14,6 @@ import {
   type RefObject,
 } from 'react';
 import { embedOn } from './embed';
-import { useT3Wide } from './hooks/useMedia';
 import type { RowAction } from './RowMenu';
 
 /** One of a screen's own items in the bar's one ••• menu: its other actions, and its primary one for phones too. */
@@ -131,7 +130,18 @@ const styles = stylex.create({
   },
   embedHead: { display: 'flex', alignItems: 'center', gap: space.md, minWidth: 0 },
   embedStatus: { marginTop: 0 },
-  barStatus: { flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 },
+  // in the bar the status line is one line that fades out where the actions begin
+  barStatus: {
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: 0,
+    minWidth: 0,
+    whiteSpace: 'nowrap',
+    maskImage: 'linear-gradient(to right, black calc(100% - 24px), transparent)',
+  },
+  barLine: { flexWrap: 'nowrap' },
+  // a part keeps its width: the line is cut at its end, parts never overlap
+  keep: { flexShrink: 0 },
 });
 
 /** A later part of a screen's status line, after a dot: Live · Slack. The screen draws the dot (statusParts), and a
@@ -145,9 +155,16 @@ function flatParts(node: ReactNode): ReactNode[] {
   return node === null || node === undefined || typeof node === 'boolean' ? [] : [node];
 }
 
-function statusParts(status: ReactNode): ReactNode[] {
+function statusParts(status: ReactNode, oneLine = false): ReactNode[] {
   return flatParts(status).map((part, i) => (
-    <span key={i} {...stylex.props(styles.cell, isValidElement(part) && part.type === StatusPart && styles.dot)}>
+    <span
+      key={i}
+      {...stylex.props(
+        styles.cell,
+        oneLine && styles.keep,
+        isValidElement(part) && part.type === StatusPart && styles.dot,
+      )}
+    >
       {part}
     </span>
   ));
@@ -173,14 +190,13 @@ export function Screen({
   const own = useRef<HTMLHeadingElement>(null);
   const set = slot?.set;
   const hasActions = actions !== undefined && actions !== null && actions !== false;
-  // T3's frame has a bar when the screen has a back, actions or items of its own; from T3's `sm` width up the status
-  // line moves into it (below that it stays under the bar, where it wraps)
-  const roomy = useT3Wide();
-  const inBar = embedOn() && roomy && (!!back || hasActions || menu.length > 0);
+  // T3's frame has a bar when the screen has a back, actions or items of its own; the status line sits in it, on the
+  // actions' row, so there is never a row of actions alone
+  const inBar = embedOn() && (!!back || hasActions || menu.length > 0);
   const statusLine =
     embedOn() && status && !inline ? (
       <div {...stylex.props(styles.statusClip, styles.embedStatus, inBar && styles.barStatus)}>
-        <div {...stylex.props(styles.status)}>{statusParts(status)}</div>
+        <div {...stylex.props(styles.status, inBar && styles.barLine)}>{statusParts(status, inBar)}</div>
       </div>
     ) : null;
   const barStatus = inBar ? statusLine : null;

@@ -17,6 +17,3 @@ export function useMedia(query: string): boolean {
 
 /** The sidebar layout (the kit's desktop: 900px and up). */
 export const useWide = () => useMedia('(min-width: 900px)');
-
-/** T3's step between a phone and a desktop (Tailwind's `sm`, 640px), which the embedded hub follows. */
-export const useT3Wide = () => useMedia('(min-width: 640px)');
