@@ -10,6 +10,7 @@ import { CompanionsRequestsService, type QueueRequest } from '@/features/compani
 import { SecretsApplierService, type SecretsState } from '@/features/secrets/index.ts';
 import { StacksApplierService } from '@/features/stacks/index.ts';
 import { StorageApplierService, type StorageState } from '@/features/storage/index.ts';
+import { T3FrontendBuildService } from '@/features/t3-frontend/index.ts';
 import { HostContext } from '@/core/host-context.ts';
 import { failing } from '@/core/errors.ts';
 import { ALERTS_EVERY_MS, CHECK_EVERY_MS, REQUEST_POLL_MS } from '@/core/utils/host-settings.ts';
@@ -31,6 +32,7 @@ export class JobsLoopService extends Context.Service<
       const stacks = yield* StacksApplierService;
       const alerts = yield* AlertsApplierService;
       const requests = yield* CompanionsRequestsService;
+      const frontend = yield* T3FrontendBuildService;
       const jobs = yield* JobsApplierService;
 
       // Job logs whose job the queue no longer has, a week after they were last written.
@@ -63,6 +65,7 @@ export class JobsLoopService extends Context.Service<
         yield* guarded(host, 'storage', storage.check(state));
         yield* guarded(host, 'secrets', secrets.check(state));
         yield* guarded(host, 'containers', stacks.check);
+        yield* guarded(host, 't3 frontend', frontend.check);
         yield* Effect.sync(() => {
           host.store.dump('state.json', state);
           host.events.trim();

@@ -3,11 +3,12 @@
 // ask here. Each answer is agentlab's shape, never one of T3's.
 import { snapshotToWire, type ChatRecord, type Routing, type Snapshot } from '@agentlab/core/bridge';
 import { activityToWire, worktreeUseToWire } from '@agentlab/core/runtime';
-import type { Activity, Project, WatchAsk, Watched, WorktreeUse } from '@agentlab/core/runtime';
+import type { Activity, Project, ThreadIssue, WatchAsk, Watched, WorktreeUse } from '@agentlab/core/runtime';
 import type { ProjectChat, T3Refused, T3Unreachable } from '@agentlab/t3';
 import { asScalarString as str } from '@agentlab/platform/utils/json';
 import { Context, Effect, Layer } from 'effect';
 import { AgentCtx } from '@/core/agent-ctx.ts';
+import { ChatsRepository } from './repository.ts';
 import { ChatsRuntimeHost } from './utils/hosts.ts';
 import { pauseClosed } from './utils/pause.ts';
 
@@ -32,6 +33,8 @@ export interface RuntimeApi {
   // whether the chats read differently within waitMs (looked at each CHANGED_EVERY_MS)
   changed(chats: readonly [string, string][], waitMs: number): Effect.Effect<boolean, T3Unreachable>;
   record(thread: string): Effect.Effect<ChatRecord, T3Unreachable>;
+  // the Docket issue the chat's run works on, or null
+  issue(thread: string): Effect.Effect<ThreadIssue | null>;
   settled(thread: string, waitMs: number): Effect.Effect<boolean>;
   routing: Effect.Effect<Routing, T3Unreachable>;
   model: Effect.Effect<string>; // T3's default model, '' with none
@@ -43,6 +46,7 @@ export class ChatsRuntimeService extends Context.Service<ChatsRuntimeService, Ru
     make: Effect.gen(function* chatsRuntime() {
       const ctx = yield* AgentCtx;
       const { cancelled } = yield* ChatsRuntimeHost;
+      const repo = yield* ChatsRepository;
       const t3 = () => ctx.t3.client(); // per call: a test that moves T3 is followed
       const service: RuntimeApi = {
         activity: Effect.map(
@@ -87,6 +91,7 @@ export class ChatsRuntimeService extends Context.Service<ChatsRuntimeService, Ru
               (closed) => ({ ...rest, pause_closed: closed }),
             ),
           ),
+        issue: (thread) => Effect.map(repo.issueOf(thread), (found) => found ?? null),
         settled: (thread, waitMs) =>
           t3()
             .settled(thread, waitMs)
@@ -101,5 +106,5 @@ export class ChatsRuntimeService extends Context.Service<ChatsRuntimeService, Ru
     }),
   },
 ) {
-  static readonly layer = Layer.effect(this, this.make);
+  static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(ChatsRepository.layer));
 }

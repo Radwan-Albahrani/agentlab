@@ -90,6 +90,10 @@ export const ClusterJson = z.object({
   publish_address: z.string(),
   hub: z.object({
     publish: z.number().int(),
+    // the host port the T3 desktop's custom frontend is served on (beside the hub's); 0: not served
+    t3_frontend_port: z.number().int().default(0),
+    // the T3 version it is built for when the owner's desktop app is not on the agents' ('' follows the agents)
+    t3_frontend_version: z.string().default(''),
     extra_stacks: z.array(z.string()),
     extra_secrets: z.object({ folder: z.string(), map: z.string(), label: z.string() }),
   }),
@@ -160,6 +164,17 @@ export function hubAddress(c: Addressed): string {
 export function hubUrls(c: Addressed): { url: string; full: string } {
   if (!c.hub.publish) return { url: `https://${hubAddress(c)}`, full: `https://${hubAddress(c)}` };
   return { url: `http://${c.short_host || c.domain}:${c.hub.publish}`, full: `http://${c.domain}:${c.hub.publish}` };
+}
+
+// The hub's HTTPS origin, published port or not: the T3 desktop's page is a secure context, which blocks an http hub.
+export function hubSecureUrl(c: Addressed): string {
+  return `https://${hubAddress(c)}`;
+}
+
+// Where the T3 desktop app is pointed to use agentlab's frontend: the machine's full name (the desktop is on the tailnet,
+// not this machine) on the frontend's port; '' when it is not served.
+export function t3FrontendUrl(c: Pick<ClusterJson, 'domain' | 'hub'>): string {
+  return c.hub.t3_frontend_port ? `http://${c.domain}:${c.hub.t3_frontend_port}` : '';
 }
 
 // The agent a companion belongs to, by the companion's name; undefined for no such companion.

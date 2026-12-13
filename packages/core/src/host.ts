@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { ChannelId, Triggers } from './channels.ts';
 import { call, Done } from './rpc.ts';
 import { SIZE_PATTERN } from './size-rules.ts';
+import { T3Frontend } from './t3-frontend.ts';
 
 // Values that end up on agentctl's command line: each fully matched, so none can be read as an option.
 export const RESERVE = new RegExp(`^(\\d{1,2}%|${SIZE_PATTERN})$`, 'i');
@@ -393,4 +394,7 @@ export const host = {
   cleanup: call({ method: 'GET', path: '/api/host/cleanup', input: z.object({}), output: CleanupLog }),
   // what a cleanup would do now, as a job of its own that changes nothing
   cleanupPreview: call({ method: 'POST', path: '/api/host/cleanup/preview', input: z.object({}), output: JobRef }),
+  // the T3 desktop's custom frontend: what is built and served, and a build now (for the T3 version the agents run)
+  t3Frontend: call({ method: 'GET', path: '/api/host/t3-frontend', input: z.object({}), output: T3Frontend }),
+  t3FrontendBuild: call({ method: 'POST', path: '/api/host/t3-frontend/build', input: z.object({}), output: JobRef }),
 } as const;

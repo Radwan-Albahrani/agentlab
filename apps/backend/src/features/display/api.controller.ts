@@ -80,6 +80,7 @@ export class DisplayApiController extends Context.Service<
             }),
           );
         };
+        app.options('/api/*', (req, reply) => http.preflight(shell, req, reply));
         app.get('/api/*', api);
         app.post('/api/*', api);
 

@@ -30,6 +30,7 @@ import {
 } from '@agentlab/ui';
 import { usePresentingSwitch } from '@/features/display';
 import { useScheme } from '@agentlab/ui/mode';
+import { useEmbedBridge } from './embed';
 import { FeedbackBridge } from './feedback';
 import { Bars, Edges, Page, Reconnecting, SideNav, Tabs, Toasts, type MoreItem } from '@agentlab/ui/chrome';
 import { BarContext } from '@agentlab/ui/Screen';
@@ -148,6 +149,7 @@ export function Shell() {
   const waiting = overview?.needs
     ? unreadCounts(awake(inboxRows(overview.needs, decisions.stateOf), overview.snoozed ?? {}, now)).priority
     : (nav?.attention ?? 0);
+  const embed = useEmbedBridge(bar.title, waiting);
   const openPalette = useCallback(() => {
     setPalette(true);
   }, []);
@@ -227,7 +229,7 @@ export function Shell() {
   const lost = navQuery.isError || (navQuery.dataUpdatedAt > 0 && now - navQuery.dataUpdatedAt > LOST_MS);
   const away = keyboard || issue.open || palette || ownSheet;
   // Needs you shows every live card itself; elsewhere the first is pinned
-  const pinned = pathname !== '/' ? live[0] : undefined;
+  const pinned = !embed && pathname !== '/' ? live[0] : undefined;
 
   return (
     <ShellContext.Provider value={shell}>
@@ -236,25 +238,29 @@ export function Shell() {
           <FeedbackBridge>
             <LogsProvider>
               <BarContext.Provider value={slot}>
-                <Bars
-                  title={bar.title}
-                  back={backLabel}
-                  onBack={() => {
-                    goBack(bar.back?.to ?? '/');
-                  }}
-                  actions={actions}
-                  more={more}
-                  largeTitle={largeTitle}
-                  width={bar.width}
-                />
-                <SideNav
-                  places={places}
-                  machine={MACHINE}
-                  value={placeOf(pathname)}
-                  onSearch={openPalette}
-                  onBrand={presenting}
-                />
-                <Page pageRef={page} pinned={!!pinned && foot === 'none'} width={bar.width}>
+                {!embed && (
+                  <Bars
+                    title={bar.title}
+                    back={backLabel}
+                    onBack={() => {
+                      goBack(bar.back?.to ?? '/');
+                    }}
+                    actions={actions}
+                    more={more}
+                    largeTitle={largeTitle}
+                    width={bar.width}
+                  />
+                )}
+                {!embed && (
+                  <SideNav
+                    places={places}
+                    machine={MACHINE}
+                    value={placeOf(pathname)}
+                    onSearch={openPalette}
+                    onBrand={presenting}
+                  />
+                )}
+                <Page pageRef={page} pinned={!!pinned && foot === 'none'} bare={embed} width={bar.width}>
                   <Suspense fallback={<SkeletonRows count={6} />}>
                     <Routes>
                       <Route path="/" element={<NeedsYou />} />
@@ -293,7 +299,7 @@ export function Shell() {
                     </Routes>
                   </Suspense>
                 </Page>
-                <Edges />
+                {!embed && <Edges />}
                 {pinned && (
                   <LivePin
                     live={{
@@ -305,16 +311,18 @@ export function Shell() {
                     away={away || foot !== 'none' || picking}
                   />
                 )}
-                <Tabs
-                  places={places}
-                  value={placeOf(pathname)}
-                  away={away || foot !== 'none'}
-                  onChange={(v) => {
-                    const to = PLACES.find((p) => p.value === v)?.to;
-                    if (to && to !== pathname) void navigate(to);
-                  }}
-                  onSearch={openPalette}
-                />
+                {!embed && (
+                  <Tabs
+                    places={places}
+                    value={placeOf(pathname)}
+                    away={away || foot !== 'none'}
+                    onChange={(v) => {
+                      const to = PLACES.find((p) => p.value === v)?.to;
+                      if (to && to !== pathname) void navigate(to);
+                    }}
+                    onSearch={openPalette}
+                  />
+                )}
                 <Suspense>
                   {used.palette && (
                     <Palette

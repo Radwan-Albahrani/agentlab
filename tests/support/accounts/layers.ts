@@ -247,8 +247,9 @@ export function mentionsOf(db: Db, host: MentionHostApi): MentionsShape {
 }
 
 // The agent's HTTP side into its chats: its T3 for the owner's and a companion's key, and the companion bridge.
-// `cancelled` says which runs of a chat the owner cancelled the restart of.
-export function chatsRoutesOf(ctx: Ctx, cancelled: Cancelled) {
+// `cancelled` says which runs of a chat the owner cancelled the restart of; `db` is runs.db for the routes that read it
+// (a test that calls none leaves it out).
+export function chatsRoutesOf(ctx: Ctx, cancelled: Cancelled, db: Db = {} as Db) {
   const routes = Effect.gen(function* routes() {
     return {
       bridge: yield* ChatsBridgeController,
@@ -265,6 +266,7 @@ export function chatsRoutesOf(ctx: Ctx, cancelled: Cancelled) {
       Layer.mergeAll(
         Layer.succeed(AgentCtx, ctx),
         Layer.succeed(ChatsRuntimeHost, { cancelled }),
+        Database.layer(db),
         Runner.layer(Effect),
       ),
     ),

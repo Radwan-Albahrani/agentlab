@@ -47,6 +47,13 @@ const styles = stylex.create({
     },
     paddingInlineEnd: { default: `max(${space.xl}, env(safe-area-inset-right))`, [media.desktop]: page.gutter },
   },
+  // framed by the T3 desktop: no bars or sidebar around the page, so the page sits in the frame with a plain margin
+  bare: {
+    paddingTop: { default: space.xl, [media.desktop]: space.xl },
+    paddingBottom: { default: space.xxxl, [media.desktop]: space.xxxl },
+    paddingInlineStart: { default: space.xl, [media.desktop]: space.xxxl },
+    paddingInlineEnd: { default: space.xl, [media.desktop]: space.xxxl },
+  },
   // room for the live pin over the tab bar
   pinned: { paddingBottom: { default: 'calc(env(safe-area-inset-bottom) + 172px)', [media.desktop]: 64 } },
   // the page's column, and the desktop bar's row over it: the same width, so the actions end where the content does
@@ -145,15 +152,18 @@ export function Page({
   children,
   pageRef,
   pinned,
+  bare,
   width,
 }: {
   children: ReactNode;
   pageRef?: RefObject<HTMLElement | null>;
   pinned?: boolean;
+  /** Without bars around it (framed by the T3 desktop). */
+  bare?: boolean;
   width?: ScreenWidth;
 }) {
   return (
-    <main ref={pageRef} {...backdrop} {...stylex.props(styles.main, pinned && styles.pinned)}>
+    <main ref={pageRef} {...backdrop} {...stylex.props(styles.main, pinned && styles.pinned, bare && styles.bare)}>
       <div {...stylex.props(styles.inner, width && styles[width])}>{children}</div>
     </main>
   );

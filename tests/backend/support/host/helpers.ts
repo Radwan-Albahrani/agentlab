@@ -92,6 +92,7 @@ export function fakeHost(opts: { data?: string; cluster?: Partial<ClusterJson> }
     manage: (job, by) => queued('manage')({ job, by }),
     convert: (disk, by) => queued('convert')({ disk, by }),
     janitor: (why) => queued('janitor')({ why }),
+    t3Frontend: (why) => queued('t3-frontend')({ why }),
     joinNetworks: (fix) => queued('join-networks')(fix),
   };
   const paths = pathsOf(data);

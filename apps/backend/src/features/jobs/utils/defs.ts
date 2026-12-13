@@ -126,6 +126,15 @@ export const depsJob = defineJob({
   options: { attempts: 2, backoff: { type: 'fixed', delay: 1_800_000 } },
 });
 
+// The T3 desktop's custom frontend, built for the T3 version the agents run. A failure is recorded with its key and waits
+// for a person (or a new key): it is not tried again by itself.
+export const t3FrontendJob = defineJob({
+  queue: CHORES,
+  name: 't3-frontend',
+  schema: z.object({ why: z.string() }),
+  title: (d) => `Build the T3 desktop frontend${d.why === 'scheduled' ? '' : ` (${d.why})`}`,
+});
+
 export const joinJob = defineJob({
   queue: NETWORK,
   name: 'join-networks',
@@ -148,5 +157,6 @@ export const DEFS = [
   janitorJob,
   janitorPreviewJob,
   depsJob,
+  t3FrontendJob,
   joinJob,
 ] as const;

@@ -7,6 +7,7 @@ import { ChannelState, FailReason, WhatsappLink } from './channels.ts';
 import { AlertKind, CleanupItem, CleanupRun, HeldUpdate, Image } from './host.ts';
 import { Convert, Event, Pool, EpochMs, Stack } from './hub-parts.ts';
 import { JobView, QueueView, ScheduleView } from './jobs.ts';
+import { T3Frontend } from './t3-frontend.ts';
 
 export const Services = z.object({
   domains: z.array(z.object({ profile: z.string(), stacks: z.array(Stack) })),
@@ -130,6 +131,12 @@ export const Cleanup = z.object({
   runs: z.array(CleanupShown),
 });
 export type Cleanup = z.infer<typeof Cleanup>;
+
+// --- T3 desktop ----------------------------------------------------------------------------------------------------
+
+// The "Use in T3 desktop" card: the host's facts about the frontend it serves, and whether the viewer may rebuild it.
+export const T3Desktop = T3Frontend.extend({ canRebuild: z.boolean() });
+export type T3Desktop = z.infer<typeof T3Desktop>;
 
 // --- secrets, notifications, display -------------------------------------------------------------------------------
 

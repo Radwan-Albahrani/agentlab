@@ -1,5 +1,5 @@
 // runs.db's chats rows: reads and writes only.
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { Context, Effect, Layer } from 'effect';
 import { Database } from '@/core/database.ts';
 import { chats, type Chat } from './schema.ts';
@@ -18,6 +18,9 @@ export class ChatsRepository extends Context.Service<
     readonly setCompanion: (threadId: string, companionId: string) => Effect.Effect<void>;
     readonly forgetRequest: (requestId: string) => Effect.Effect<void>;
     readonly archive: (threadId: string, atMs: number) => Effect.Effect<void>;
+    // the Docket issue of the run the chat is bound to (its dispatch's identifier, and its title while the dispatch holds
+    // it), or undefined for a chat no run holds
+    readonly issueOf: (threadId: string) => Effect.Effect<{ identifier: string; title: string } | undefined>;
   }
 >()('agentlab/chats/ChatsRepository', {
   make: Effect.gen(function* make() {
@@ -43,6 +46,17 @@ export class ChatsRepository extends Context.Service<
         Effect.sync(() => db.update(chats).set({ requestId: null }).where(eq(chats.requestId, requestId)).run()),
       archive: (threadId, atMs) =>
         Effect.sync(() => db.update(chats).set({ archivedMs: atMs }).where(eq(chats.threadId, threadId)).run()),
+      // the runs table is the runs feature's: read here by name, as the chats' bindings read its stage
+      issueOf: (threadId) =>
+        Effect.sync(() => {
+          const row = db.get<{ identifier: string | null; title: string | null }>(
+            sql`select json_extract(r.dispatch, '$.issue.identifier') as identifier,
+                       json_extract(r.dispatch, '$.issue.title') as title
+                from chats c join runs r on r.run_id = c.run_id
+                where c.thread_id = ${threadId} limit 1`,
+          );
+          return row?.identifier ? { identifier: row.identifier, title: row.title ?? '' } : undefined;
+        }),
     };
   }),
 }) {

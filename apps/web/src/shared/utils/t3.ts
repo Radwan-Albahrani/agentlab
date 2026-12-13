@@ -18,6 +18,16 @@ export type Opening =
 
 const THREAD = /^t3code:\/\/threads\/([^/?#]+)\/([^/?#]+)$/;
 
+/** The thread a chat link points at: the app's own link, or the hub's redirect to a thread's path. */
+export function threadOf(href: string): { threadId: string; environmentId: string } | null {
+  const own = THREAD.exec(href);
+  if (own) return { environmentId: decodeURIComponent(own[1] ?? ''), threadId: decodeURIComponent(own[2] ?? '') };
+  if (!/^\/api\/agents\/[\w-]+\/t3\?/.test(href)) return null;
+  const to = new URLSearchParams(href.slice(href.indexOf('?') + 1)).get('to') ?? '';
+  const m = /^\/threads\/([^/?#]+)\/([^/?#]+)$/.exec(to);
+  return m ? { environmentId: decodeURIComponent(m[1] ?? ''), threadId: decodeURIComponent(m[2] ?? '') } : null;
+}
+
 /** The hub's redirect to the agent's T3 on the web, at `path` (its home by default). */
 export function webRoute(agent: string, path = '/'): string {
   const at = `/api/agents/${encodeURIComponent(agent)}/t3`;

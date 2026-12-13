@@ -114,6 +114,7 @@ export const BACKEND_TARGETS = new Set([
   'gate',
   'host',
   'hub',
+  't3-frontend',
 ]);
 
 // The target a backend file belongs to, or undefined for code every target shares.

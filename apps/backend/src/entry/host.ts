@@ -1,6 +1,6 @@
 // The host program, one per unit: `watch` (the sensing loops, the host queue's workers and the host API for the hub),
 // `throttle` (the heavy-job broker), `scan` (the storage breakdown) and `budget` (the disk budget's measurement), each
-// run in a unit of its own by the watcher, `janitor` and `deps-upgrade` (each
+// run in a unit of its own by the watcher, `janitor`, `deps-upgrade` and `t3-frontend-build` (each
 // chore's work, in a process its job starts, ending with its result line) and `janitor --dry` (what a cleanup would remove, for a person at the terminal or the hub's preview).
 import { join } from 'node:path';
 import { CallError } from '@agentlab/core/rpc';
@@ -62,6 +62,7 @@ import {
 import { SecretsApplierService } from '@/features/secrets/index.ts';
 import { StacksApplierController, StacksApplierService } from '@/features/stacks/index.ts';
 import { StorageApplierController, StorageApplierService } from '@/features/storage/index.ts';
+import { T3FrontendApplierController, T3FrontendBuildService, T3FrontendLayer } from '@/features/t3-frontend/index.ts';
 import { ThrottleService } from '@/features/throttle/index.ts';
 
 export type HostServices =
@@ -80,6 +81,8 @@ export type HostServices =
   | StacksApplierController
   | StorageApplierService
   | StorageApplierController
+  | T3FrontendApplierController
+  | T3FrontendBuildService
   | ThrottleService;
 
 export type WatchServices = HostServices | JobsApplierService | JobsApplierController | JobsLoopService;
@@ -96,6 +99,7 @@ function hostLayer(host: Host): Layer.Layer<HostServices> {
     SecretsApplierService.layer,
     StacksApplierService.layer,
     StorageApplierService.layer,
+    T3FrontendLayer,
     ThrottleService.layer,
     EventsLayer(host.paths.watch),
   );
@@ -136,6 +140,7 @@ const hostRoutes = Effect.gen(function* routing() {
     JobsApplierController,
     StacksApplierController,
     StorageApplierController,
+    T3FrontendApplierController,
   ]);
   return controllers.flatMap((c): readonly HostRoute[] => c.routes);
 });
@@ -189,6 +194,7 @@ const NO_QUEUE: Enqueue = {
   manage: () => Promise.reject(new Error('no queue here')),
   convert: () => Promise.reject(new Error('no queue here')),
   janitor: () => Promise.reject(new Error('no queue here')),
+  t3Frontend: () => Promise.reject(new Error('no queue here')),
   joinNetworks: () => Promise.reject(new Error('no queue here')),
 };
 
@@ -283,7 +289,7 @@ const inUnit = <A, E>(
 
 const usage = Effect.sync(() => {
   process.stderr.write(
-    'usage: host watch | throttle | scan | budget | janitor [--dry] [--why <reason>] | deps-upgrade\n',
+    'usage: host watch | throttle | scan | budget | janitor [--dry] [--why <reason>] | deps-upgrade | t3-frontend-build\n',
   );
   return 2;
 });
@@ -361,6 +367,26 @@ function main(argv: string[]): Effect.Effect<number, unknown> {
             hostRuntime(host).runPromise(Effect.flatMap(Effect.service(DepsService), (d) => d.upgrade(env))),
           );
           stdoutLine(`${RESULT}${JSON.stringify(advanced)}`);
+        }),
+        true,
+      ).pipe(Effect.as(0));
+    }
+    case 't3-frontend-build': {
+      if (rest.length) return usage;
+      return inUnit(
+        'host-t3-frontend',
+        Effect.gen(function* building() {
+          const services = hostRuntime(yield* hostWithoutQueue);
+          const built = yield* Effect.promise(() =>
+            services.runPromise(
+              Effect.flatMap(Effect.service(T3FrontendBuildService), (b) =>
+                b.build((text) => {
+                  stdoutLine(`${STEP}${text}`);
+                }),
+              ),
+            ),
+          );
+          stdoutLine(`${RESULT}${JSON.stringify(built)}`);
         }),
         true,
       ).pipe(Effect.as(0));

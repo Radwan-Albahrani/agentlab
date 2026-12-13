@@ -108,6 +108,9 @@ owner = "sara@example.com"
 
 # [hub]
 # publish = 7190                   # one-person setups only, like [agents.publish]
+# t3_frontend_port = 7193          # with publish: where the T3 desktop's custom frontend is served (default 7193; 0 = off).
+#                                  # Give the app http://<this host's full name>:<port> in View > Use Custom Frontend...
+# t3_frontend_version = "0.1.16"   # build it for this T3 version (default: the newest one an agent runs)
 # extra_stacks = ["media"]         # other stacks on this host the hub should show (status, restart, logs): Compose
 #                                  # project names, or Coolify project names (all of that project's services)
 # bark_port = 7192                                # optional phone pushes: agentlab runs a Bark server on this port
