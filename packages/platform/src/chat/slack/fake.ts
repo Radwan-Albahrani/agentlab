@@ -190,6 +190,21 @@ export class FakeSlack {
 // The owner's user-token client: reads others' conversations.
 export class FakeUserClient extends FakeSlack {
   rootUser = 'U_ALEX';
+  searches: string[] = []; // the queries search.messages was asked
+  found: Json[] = []; // the matches it answers with
+
+  search = {
+    messages: answer((kw: Json) => {
+      this.searches.push(str(kw['query']));
+      return { ok: true, messages: { matches: this.found } };
+    }),
+  };
+
+  override reset(): void {
+    super.reset();
+    this.searches = [];
+    this.found = [];
+  }
 
   constructor() {
     super();

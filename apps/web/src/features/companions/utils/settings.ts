@@ -11,10 +11,13 @@ export const asText = (v: unknown) =>
   typeof v === 'string' ? v : typeof v === 'boolean' || typeof v === 'number' ? String(v) : '';
 
 /** The fields shown for these values: a field's `when` names the values other settings must have. The Reviews switch
- * has its own place on the companion's page, saved at once. */
+ * and vacation mode have their own places on the companion's page, saved at once. */
 export const visible = (d: Companion, values: Record<string, unknown>) =>
   (d.settings ?? []).filter(
-    (f) => f.key !== 'reviews' && Object.entries(f.when ?? {}).every(([k, ok]) => ok.includes(asText(values[k]))),
+    (f) =>
+      f.key !== 'reviews' &&
+      f.group !== 'vacation' &&
+      Object.entries(f.when ?? {}).every(([k, ok]) => ok.includes(asText(values[k]))),
   );
 
 export const inGroup = (fields: SettingField[], group: SettingGroup) =>

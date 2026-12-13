@@ -494,7 +494,24 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   and `POST /api/channels/setting`; `GET /api/channels`): the hub reads and asks, the companion asks at start and is
   told of each change, and neither keeps a copy. The hub's wording and Slack-only settings (errands, team mode, dry run:
   they need the owner's Slack user token) follow its channels' apps; the bot's `heartbeat.json` says `apps` too. One
-  agent can have two companions side by side: each has its own container, secrets folder, queue and state. If the
+  agent can have two companions side by side: each has its own container, secrets folder, queue and state.
+  **Vacation mode** (Slack only, off by default, the owner's own switch on the companion's page, with an optional end
+  date and note) answers for the owner while they are away. Only the places the owner picked count: direct and group
+  messages as one choice, and each channel, which the companion must be a member of (the setting refuses a channel it
+  cannot post in). A message is in scope when it is a direct message, a group message with the owner, or in a picked
+  channel names the owner or replies to them in a thread they started or wrote in; bots, the owner, edits, and a bare
+  @channel or @here are never in scope. The owner's user token (with `search:read`) is only ever used to read: to hear
+  those messages and to search the owner's own earlier words for tone, never to write. The companion answers in its own
+  name, in the thread for a channel and in its own direct message with the sender for a direct one, and every reply
+  starts with a fixed marker line saying it is written on the owner's behalf. Each message is an errand-like case
+  (`audit.via` = `vacation mode`) drafted by a turn that sees only that conversation, the owner's records and the
+  owner's own earlier words (never another conversation's name or content). The agent says whether a draft is safe;
+  the code checks again (no files, short, no link to another conversation, the sender is a team member, one reply per
+  message, one per conversation per half hour) before it goes without the owner's OK, through the outbox like any send
+  (recorded in the ledger with a note saying it was automatic). Anything else waits as a draft in Needs you. The owner is
+  told of each automatic reply in their direct message with the companion, a daily digest says what came in, and the
+  mode switches itself off at its end date. The hub lists what came in and what became of each (read from the
+  companion's events); an admin sees only that it is on. If the
   checkout's `bun.lock` differs from the image's, its dependencies
   are installed into the companion's data folder on start. A checkout that fails to start leaves the companion down and
   the error in its logs; it never affects other companions or agents. The hub reaches the companion's API (asks, its

@@ -47,6 +47,8 @@ const SLACK_ONLY = new Set([
   'features/channels/utils/remote-slack.ts',
   'features/cases/utils/requests.ts',
   'features/cases/utils/errands.ts',
+  'features/cases/utils/vacation.ts',
+  'features/cases/utils/vacation-reply.ts',
   'chat/adapters.ts',
   'features/channels/utils/chat.ts',
   'main.ts',

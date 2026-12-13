@@ -537,6 +537,65 @@ export function errand(
   );
 }
 
+export interface VacationAsk {
+  who: string; // the sender
+  owner: string; // the person who is away
+  where: string; // "a direct message", "a mention in #general"
+  until: string; // "until 20 Dec" or ''
+  note: string; // the person's note for the people who write ('' when none)
+  asked: string;
+  lines: readonly string[]; // the conversation around it
+  files: readonly string[];
+  folder: string;
+  toOwner: readonly string[]; // the person's own past replies to this sender
+  similar: readonly string[]; // the person's own past replies to similar questions, to nobody in particular
+}
+
+// Vacation mode: someone wrote to the owner while they are away; the agent drafts the reply, in the companion's own name,
+// and says whether it is safe to send without the owner's OK.
+export function vacation(a: VacationAsk): string {
+  const past = (lines: readonly string[]): string =>
+    lines.map((l) => `- ${l.replace(/\s+/g, ' ').slice(0, 300)}`).join('\n');
+  return (
+    `${a.who} wrote to ${a.owner} in Slack (${a.where}) while ${a.owner} is away${a.until ? ` ${a.until}` : ''}:\n\n` +
+    `${a.asked}\n\n---\nThe conversation around it:\n` +
+    (a.lines.slice(-40).join('\n') || '(nothing else)') +
+    (a.files.length ? `\n\nAttachments, downloaded for you:\n${a.files.map((f) => `- ${f}`).join('\n')}` : '') +
+    (a.note ? `\n\n${a.owner}'s note for people who write (use it, in your own words): ${a.note}` : '') +
+    (a.toOwner.length || a.similar.length
+      ? `\n\n${a.owner}'s own past replies, only so your tone and the usual answers match theirs:` +
+        (a.toOwner.length ? `\nTo ${a.who}:\n${past(a.toOwner)}` : '') +
+        (a.similar.length ? `\nTo similar questions, to other people:\n${past(a.similar)}` : '') +
+        `\nNever repeat names, numbers or details from these to ${a.who}: they were said to other people.`
+      : '') +
+    `\n\nYou answer for ${a.owner} while they are away, as ${config.NAME} (a message of yours is marked as written on` +
+    ` ${a.owner}'s behalf automatically: never sign as ${a.owner} and never write the marker yourself). Use ${a.owner}'s` +
+    ' own context: your memory of them, their issues and notes, their connected tools. Never invent a fact, a date, a' +
+    ` promise or a decision: say only what you can back from that context. Use nothing from any other conversation of` +
+    ` ${a.owner}'s: what ${a.who} reads must come from ${a.who}'s own message, ${a.owner}'s own records and general` +
+    ' knowledge. Write one short, plain reply in the language they wrote in.' +
+    `\n\nSay with "safe" whether ${a.owner} may leave it unseen. "safe": true only for an acknowledgement, an answer you` +
+    ` fully back from ${a.owner}'s own records, or "${a.owner} is away${a.until ? ` ${a.until}` : ''}, I have flagged this".` +
+    ' "safe": false (it waits for their OK) for anything that commits them (a promise, a date, a decision, an approval),' +
+    ' money, legal, HR or contracts, anything personal, anything that needs their judgement or opinion, and anything you' +
+    ' cannot back. When in doubt, false. With "safe": false you may also send a second, safe message that only says' +
+    ` ${a.owner} is away and that you have passed it on.` +
+    ` If nothing needs an answer (a thanks, a message not for ${a.owner}), send {"type": "no_action", "why": "..."}.` +
+    TOOL_CHOICE +
+    sending(
+      outbox(a.folder),
+      a.owner,
+      [
+        `"${a.who}": the one person you answer. {"type": "message", "to": "${a.who}", "text": "...", "safe": true or` +
+          ' false, "details": "<one line: why you called it safe or not>"}. Never message anyone else, never use' +
+          ` "thread" or "owner" for ${a.who}'s reply, and attach no files`,
+        `"thread": ${a.owner}, in this thread, for something they should see (a short note, no reply to ${a.who})`,
+      ],
+      '',
+    )
+  );
+}
+
 export const TOOL_CHOICE =
   '\n\nTools: check which connected (MCP) tools this chat has before opening the browser, and use a matching one' +
   ' for lookups and approved changes alike. Use the browser only when no tool covers it or the tool is down,' +

@@ -1,0 +1,417 @@
+// Vacation mode: while the owner is away, the messages in its scope (direct messages, group messages, and in the channels
+// they picked a mention of them or a reply to them in a thread they are in) get a reply from the companion, in its own
+// name and marked as written on the owner's behalf. Each one is an errand-like case in the owner's DM: the agent drafts
+// the reply from the owner's own context, says whether it is safe to send unseen (vacation-reply.ts checks it again), and
+// a safe one is sent while any other waits in Needs you. Reading uses the owner's Slack user token; nothing is written
+// with it.
+//
+// Slack-only (chat.actsAsOwner): routing.ts calls it for Slack messages only.
+import {
+  PLACE_DMS,
+  SCOPE_WORDS,
+  VACATION_EVENTS,
+  VACATION_NOTE,
+  VACATION_ON,
+  VACATION_PLACES,
+  VACATION_REPLY_GAP_MS,
+  VACATION_TOKEN_NOTE,
+  VACATION_UNTIL,
+  VACATION_VIA,
+  inPlaces,
+  scopeOf,
+  vacationOf,
+  type Scope,
+  type Vacation,
+} from '@agentlab/core/vacation-rules';
+import { DAY_MS } from '@agentlab/platform/utils/time';
+import { chat, slack } from '@/features/channels/index.ts';
+import { config, log, ownerIn } from '@/core/companion-config.ts';
+import * as errands from './errands.ts';
+import { notices } from '@/features/outbox/index.ts';
+import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
+import * as requests from './requests.ts';
+import { current, active, convKey, event, record, isVacation } from './vacation-reply.ts';
+import { key, later, prompts, save, tasking as tasks, type Json, type Request } from '@/features/tasks/index.ts';
+import { firstSentence, quote } from '@agentlab/platform/chat/text';
+import { asString as str } from '@agentlab/platform/utils/json';
+import { errorText } from '@agentlab/platform/utils/text';
+
+const isChannel = (type: string): boolean => type === 'channel' || type === 'group';
+
+// --- the owner's threads (a reply in a thread the owner started or wrote in is addressed to them) -------------------------
+
+const WITH_OWNER_MS = 30 * 60_000;
+const WITHOUT_OWNER_MS = 2 * 60_000;
+const threads = new Map<string, { at: number; has: boolean }>();
+
+// Whether the owner started or wrote in this channel thread (read with their token; a failed read says no, uncached).
+export async function ownerInThread(ch: string, thread: string): Promise<boolean> {
+  const k = `${ch} ${thread}`;
+  const seen = threads.get(k);
+  if (seen && Date.now() - seen.at < (seen.has ? WITH_OWNER_MS : WITHOUT_OWNER_MS)) return seen.has;
+  try {
+    const res = await slack().ownerClient().conversations.replies({ channel: ch, ts: thread, limit: 200 });
+    const owner = ownerIn('slack');
+    const has = ((res.messages ?? []) as Json[]).some((m) => str(m['user']) === owner);
+    threads.set(k, { at: Date.now(), has });
+    return has;
+  } catch (error) {
+    log.warn('vacation: thread read failed:', errorText(error));
+    return false;
+  }
+}
+
+// Forget what is cached about threads: a test's fresh start.
+export function forgetThreads(): void {
+  threads.clear();
+}
+
+// --- what comes in --------------------------------------------------------------------------------------------------
+
+function whereOf(scope: Scope, ch: string): string {
+  return scope === 'dm' || scope === 'group' ? `in ${SCOPE_WORDS[scope]}` : `in ${chat.channelRef(ch)}`;
+}
+
+// What the activity list shows of a message: who, where, what, and a link to it.
+function seenDetail(who: string, scope: Scope, p: { ch: string; ts: string }, asked: string, why = ''): string {
+  return JSON.stringify({
+    who,
+    scope,
+    where: whereOf(scope, p.ch),
+    asked: firstSentence(asked, 300),
+    link: slack().permalink(p.ch, p.ts),
+    ...(why ? { why } : {}),
+  });
+}
+
+// The owner wrote in a conversation: what waited there for a reply is answered.
+function ownerWrote(ev: Json): void {
+  const ch = str(ev['channel']);
+  const thr = str(ev['thread_ts']) || null;
+  const im = ch.startsWith('D') || ch.startsWith('G') || str(ev['channel_type']) === 'mpim';
+  const pending = record().pending;
+  const k = convKey(ch, thr, im);
+  if (pending[k]) {
+    delete pending[k];
+    save();
+  }
+}
+
+// A message that may be for the owner, while vacation mode is on: true when it is in scope (taken in, or noted as left
+// alone) so nothing else handles it too; false when it is not vacation mode's.
+export async function noticed(ev: Json): Promise<boolean> {
+  const v = current();
+  if (!active()) return false;
+  const owner = ownerIn('slack');
+  const ch = str(ev['channel']);
+  const user = str(ev['user']);
+  const text = str(ev['text']);
+  const type = str(ev['channel_type']);
+  if (!owner || !ch) return false;
+  if (user === owner) {
+    ownerWrote(ev);
+    return false;
+  }
+  const ts = str(ev['ts']);
+  const thr = str(ev['thread_ts']) || null;
+  const mentions = text.includes(`<@${owner}>`);
+  // a reply in a thread needs a read to know whether the owner is in it: only in a channel they picked
+  const lookup = isChannel(type) && !mentions && thr !== null && thr !== ts && v.places.includes(ch);
+  const base = {
+    channelType: type,
+    user,
+    owner,
+    text,
+    bot: Boolean(ev['bot_id']),
+    subtype: str(ev['subtype']),
+  };
+  const scope = scopeOf({ ...base, inThread: lookup && (await ownerInThread(ch, thr)) });
+  if (!scope) return false;
+  // the companion's own direct messages are its conversation with the owner, not a message to them
+  if (scope === 'dm' && (await requests.ownDm(ch))) return false;
+  const s = slack();
+  const who = s.name(user);
+  const asked = s.readable(text);
+  if (!inPlaces(v, scope, ch)) {
+    event(VACATION_EVENTS.skipped, `${who}: ${firstSentence(asked, 80)}`, {
+      to: who,
+      detail: seenDetail(who, scope, { ch, ts }, asked, 'outside the places you chose'),
+    });
+    return true;
+  }
+  collect(ev, scope, ch, user, thr, ts, asked);
+  return true;
+}
+
+function collect(
+  ev: Json,
+  scope: Scope,
+  ch: string,
+  user: string,
+  thr: string | null,
+  ts: string,
+  asked: string,
+): void {
+  const im = scope === 'dm' || scope === 'group';
+  const k = convKey(ch, thr ?? (im ? null : ts), im);
+  const pending = record().pending;
+  pending[k] ??= { ch, ts, thread_ts: thr, user, im, texts: [], files: [], scope };
+  const p = pending[k];
+  p.texts.push(asked);
+  if (Array.isArray(ev['files'])) p.files.push(...(ev['files'] as Json[]));
+  p.last = Date.now();
+  save();
+  log.info('vacation: message seen from', user, 'in', ch);
+}
+
+// --- what is done with it -------------------------------------------------------------------------------------------
+
+// The conversations that went quiet for REQ_SETTLE_MS are handled; the mode's start, end and daily digest. Every pass.
+export function tick(): void {
+  const rec = record();
+  const now = Date.now();
+  for (const [k, p] of Object.entries(rec.pending)) {
+    if (now - (p.last ?? 0) < config.REQ_SETTLE_MS) continue;
+    delete rec.pending[k];
+    save();
+    later('vacation reply', () => handle(p));
+  }
+  const v = current();
+  const on = active(now);
+  if (on && !rec.active) {
+    rec.active = true;
+    rec.since = now;
+    rec.digest = now;
+    rec.stats = {};
+    save();
+  } else if (!on && rec.active) {
+    rec.active = false;
+    save();
+    // an end date that passed turns the switch off itself
+    if (v.on) config.setSettings({ [VACATION_ON]: false });
+    later('vacation digest', () => digest('ended'));
+  } else if (on && now - rec.digest >= DAY_MS) {
+    later('vacation digest', () => digest('daily'));
+  }
+}
+
+// The owner told what came in and what was done since the last digest (nothing, nothing said).
+export async function digest(when: 'daily' | 'ended'): Promise<void> {
+  const rec = record();
+  const n = rec.stats;
+  const count = (kind: string): number => n[kind] ?? 0;
+  const left = count(VACATION_EVENTS.skipped);
+  const total = count(VACATION_EVENTS.seen) + left;
+  rec.stats = {};
+  rec.digest = Date.now();
+  save();
+  if (!total && !count(VACATION_EVENTS.sent) && !count(VACATION_EVENTS.waiting)) return;
+  const lines = [
+    `${count(VACATION_EVENTS.seen)} to answer`,
+    `${count(VACATION_EVENTS.sent)} answered for you`,
+    `${count(VACATION_EVENTS.waiting)} waiting for your OK`,
+    `${left} left alone (outside your places, or already answered)`,
+    ...(count(VACATION_EVENTS.failed) ? [`${count(VACATION_EVENTS.failed)} that could not be sent`] : []),
+  ];
+  const head = when === 'ended' ? 'While you were away' : 'Vacation mode, the last day';
+  try {
+    await chat.post(slack().dmOwner(), null, head, {
+      md: `:herb: **${head}**\n${lines.map((l) => `- ${l}`).join('\n')}\nThe full list is on ${config.NAME}'s page in the hub.`,
+    });
+    event(VACATION_EVENTS.digest, head, { detail: lines.join('; ') });
+  } catch (error) {
+    log.warn('vacation: the digest failed:', errorText(error));
+  }
+}
+
+// Has the owner answered after this message (in the conversation it was written in)?
+async function ownerAnswered(p: Request): Promise<boolean> {
+  const owner = ownerIn('slack');
+  const root = p.thread_ts ?? (p.im ? null : p.ts);
+  try {
+    const client = slack().ownerClient();
+    const res = root
+      ? await client.conversations.replies({ channel: p.ch, ts: root, oldest: p.ts, limit: 30 })
+      : await client.conversations.history({ channel: p.ch, oldest: p.ts, limit: 30 });
+    return ((res.messages ?? []) as Json[]).some((m) => str(m['user']) === owner && Number(m['ts']) > Number(p.ts));
+  } catch (error) {
+    log.warn('vacation: answered check failed:', errorText(error));
+    return false;
+  }
+}
+
+// One collected conversation, once it is quiet: skipped for a reason, or a turn that drafts its reply.
+export async function handle(p: Request): Promise<void> {
+  const s = slack();
+  const scope = p.scope ?? (p.im ? 'dm' : 'mention');
+  const who = s.name(p.user);
+  const asked = p.texts.join('\n').trim();
+  const skip = (why: string): void => {
+    event(VACATION_EVENTS.skipped, `${who}: ${firstSentence(asked, 80)}`, {
+      to: who,
+      detail: seenDetail(who, scope, p, asked, why),
+    });
+  };
+  if (!active()) {
+    skip('vacation mode was turned off');
+    return;
+  }
+  const conv = convKey(p.ch, p.thread_ts ?? (p.im ? null : p.ts), p.im);
+  if (Date.now() - (record().replied[conv] ?? 0) < VACATION_REPLY_GAP_MS) {
+    skip('answered a moment ago');
+    return;
+  }
+  if (await ownerAnswered(p)) {
+    skip('you already answered');
+    return;
+  }
+  await start(p, scope, current());
+}
+
+// --- the owner's past replies, for tone and the usual answers -------------------------------------------------------------
+
+const WORD = /[\p{L}\p{N}]{4,}/gu;
+const STOP = new Set([
+  'this',
+  'that',
+  'with',
+  'have',
+  'from',
+  'would',
+  'could',
+  'there',
+  'about',
+  'please',
+  'thanks',
+  'when',
+]);
+
+async function search(query: string): Promise<{ text: string; channel: string }[]> {
+  try {
+    const res = await slack().ownerClient().search.messages({ query, count: 8, sort: 'timestamp', sort_dir: 'desc' });
+    const matches = (((res.messages ?? {}) as Json)['matches'] ?? []) as Json[];
+    return matches.map((m) => ({ text: str(m['text']), channel: str(((m['channel'] ?? {}) as Json)['id']) }));
+  } catch (error) {
+    // without search:read the reply is drafted without them
+    log.info('vacation: no past replies:', errorText(error));
+    return [];
+  }
+}
+
+// The owner's own earlier words, read-only: to this sender, and to similar questions (to anyone else, so their
+// conversation is not named).
+export async function pastReplies(p: Request, asked: string): Promise<[string[], string[]]> {
+  const me = ownerIn('slack');
+  const words = [...new Set((asked.toLowerCase().match(WORD) ?? []).filter((w) => !STOP.has(w)))].slice(0, 6);
+  const toThem = await search(`from:<@${me}> in:<@${p.user}>`);
+  const alike = words.length ? await search(`from:<@${me}> ${words.join(' ')}`) : [];
+  const keep = (rows: { text: string }[]): string[] =>
+    rows
+      .map((r) => slack().readable(r.text).trim())
+      .filter((t) => t.length > 3)
+      .slice(0, 5);
+  const here = new Set(toThem.map((r) => r.text));
+  return [keep(toThem), keep(alike.filter((r) => r.channel !== p.ch && !here.has(r.text)))];
+}
+
+// --- the turn -------------------------------------------------------------------------------------------------------
+
+async function start(p: Request, scope: Scope, v: Vacation): Promise<void> {
+  const s = slack();
+  const who = s.name(p.user);
+  const owner = s.name(ownerIn('slack'));
+  const ch = p.ch;
+  const asked = p.texts.join('\n').trim();
+  const link = s.permalink(ch, p.ts);
+  const where = whereOf(scope, ch);
+  const dm = s.dmOwner();
+  const md =
+    `:herb: **${who}** wrote to you ${where} while you are away` +
+    (link ? ` · <${link}|open>` : '') +
+    '\n' +
+    quote(firstSentence(asked, 400));
+  const posted = await s.client.chat.postMessage({
+    channel: dm,
+    text: `${who} wrote to you while you are away: ${firstSentence(asked, 120)}`,
+    blocks: [
+      ...s.blocks(md, 'Working on a reply. Anything it is not sure of waits for your OK here.'),
+      s.buttonsBlock([['errand_stop', 'Stop', 'stop', 'danger']]),
+    ] as never,
+  });
+  const head = String(posted.ts ?? '');
+  const folder = `req-${ch}-${p.ts.replace('.', '')}`;
+  const [lines, files] = await errands.gather(p, folder);
+  const [toThem, similar] = await pastReplies(p, asked);
+  const title = `${who}: ${firstSentence(asked, 60)}`;
+  const whereTo = await projects.route('errand');
+  const until = v.until === null ? '' : `until ${new Date(v.until).toDateString()}`;
+  let prompt = prompts.vacation({
+    who,
+    owner,
+    where: where.replace(/^in /, ''),
+    until,
+    note: v.note,
+    asked,
+    lines,
+    files,
+    folder,
+    toOwner: toThem,
+    similar,
+  });
+  prompt += tasks.instructionsFor(dm, notices.about(ch, 'errand', p.user, whereTo.project, asked));
+  // the request names the chat, so a retried start gets the one the first opened
+  const [tid, err] = await t3.startThread(whereTo.project, title, prompt, `vacation-${folder}`);
+  if (!tid) {
+    event(VACATION_EVENTS.failed, `Could not start a reply to ${who}`, { to: who, detail: err, ok: false });
+    await s.post(dm, head, `:warning: I couldn't start on it: ${err}`);
+    return;
+  }
+  await errands.track(p, dm, head, tid, title, folder, link, whereTo, VACATION_VIA);
+  event(VACATION_EVENTS.seen, `${who}: ${firstSentence(asked, 80)}`, {
+    task: key(dm, head),
+    to: who,
+    detail: seenDetail(who, scope, p, asked),
+  });
+}
+
+// A task vacation mode started whose turn found nothing to say: noted as left alone.
+tasks.onTurnEnd((task, outcome) => {
+  if (!isVacation(task) || outcome !== 'nothing_to_do') return Promise.resolve();
+  const who = chat.name(task.party?.user ?? '');
+  event(VACATION_EVENTS.skipped, `${who}: nothing to say`, {
+    task: key(task.channel, task.thread_ts),
+    to: who,
+    detail: JSON.stringify({ who, why: 'nothing needed an answer' }),
+  });
+  return Promise.resolve();
+});
+
+// --- the switch -----------------------------------------------------------------------------------------------------
+
+// Why a change of the settings may not be made, in the words the hub shows ('' when it may). Turning it on needs the
+// owner's Slack user token; the places must be ones it can answer in (it has to be in each channel); an end date has to
+// lie ahead.
+export function refusal(values: Record<string, unknown>): string {
+  const now = Date.now();
+  const after = (k: string, fallback: unknown): unknown => (k in values ? values[k] : fallback);
+  const next = vacationOf(
+    after(VACATION_ON, config.setting(VACATION_ON)),
+    after(VACATION_UNTIL, config.setting(VACATION_UNTIL)),
+    after(VACATION_NOTE, config.setting(VACATION_NOTE)),
+    after(VACATION_PLACES, config.setting(VACATION_PLACES)),
+  );
+  if (!next.on) return '';
+  if (!chat.actsAsOwnerAnywhere())
+    return `Vacation mode reads your messages with your Slack user token. ${VACATION_TOKEN_NOTE}`;
+  if (next.until !== null && next.until <= now) return 'The end date has already passed.';
+  if (!next.places.length) return `Pick where ${config.NAME} answers: direct messages, or a channel.`;
+  for (const place of next.places) {
+    if (place === PLACE_DMS) continue;
+    const found = chat.channels().find((c) => c.id === place);
+    if (!found) return `${config.NAME} does not know that channel: pick one it can see.`;
+    if (!found.member) {
+      return `${config.NAME} is not in #${found.name}: invite it there first (/invite @${config.NAME}), then pick it.`;
+    }
+  }
+  return '';
+}

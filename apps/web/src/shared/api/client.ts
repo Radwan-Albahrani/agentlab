@@ -36,6 +36,7 @@ import type {
   Task,
   TaskPage,
   TaskQuery,
+  VacationPage,
 } from '@agentlab/core/hub-companions';
 import type { ActivityFilter } from '@agentlab/core/hub-parts';
 import type {
@@ -174,6 +175,7 @@ export const api = {
   people: (find: string) => get<PeoplePage>(`/api/people${find ? `?find=${encodeURIComponent(find)}` : ''}`),
   companion: (name: string) => get<Companion>(`/api/companions/${name}`),
   companionSecrets: (name: string) => get<CompanionSecrets>(`/api/companions/${name}/secrets`),
+  companionVacation: (name: string) => get<VacationPage>(`/api/companions/${name}/vacation`),
   companionCases: (name: string, show: string, limit: number) =>
     get<CasePage>(`/api/companions/${name}/cases?show=${show}&limit=${limit}`),
   companionTasks: (name: string, f: TaskQuery) =>

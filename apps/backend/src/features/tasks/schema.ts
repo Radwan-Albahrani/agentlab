@@ -221,6 +221,7 @@ export const ledgerItems = sqliteTable(
     change: text('change'),
     note: text('note'),
     history: text('history'),
+    safe: integer('safe'), // vacation mode: the agent called this reply safe to send without the owner's OK (before 0008: NULL)
   },
   (t) => [index('ledger_items_task').on(t.taskId, t.seq), index('ledger_items_state').on(t.state, t.taskId)],
 );

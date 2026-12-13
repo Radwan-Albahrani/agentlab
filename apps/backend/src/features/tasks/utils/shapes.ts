@@ -111,6 +111,7 @@ export const ItemData = z.strictObject({
   msgs: z.array(Spot).nullable().optional(),
   reply: z.string().optional(),
   details: z.string().optional(),
+  safe: z.boolean().optional(), // vacation mode's: the agent calls this reply safe to send without the owner's OK
   question: z.boolean().optional(),
   poll: Any.optional(),
   raw_to: z.union([Any, z.array(z.string()), z.string()]).optional(),
@@ -250,8 +251,21 @@ export const Request = z.strictObject({
   files: z.array(Any),
   tagged: z.boolean().optional(),
   last: z.number().optional(),
+  scope: z.enum(['dm', 'group', 'mention', 'thread']).optional(), // vacation mode's: what kind of message it is
 });
 export type Request = z.infer<typeof Request>;
+
+// Vacation mode's own record: what it is collecting, when it last answered each conversation, whether it was on at the
+// last look (so its end is noticed once) and when the owner was last told what it did.
+export const VacationRecord = z.strictObject({
+  pending: z.record(z.string(), Request),
+  replied: z.record(z.string(), z.number()),
+  active: z.boolean(),
+  since: z.number(),
+  digest: z.number(),
+  stats: z.record(z.string(), z.number()), // what happened since the last digest, by event kind
+});
+export type VacationRecord = z.infer<typeof VacationRecord>;
 
 export const Invite = z.strictObject({
   ch: z.string(),
@@ -283,6 +297,7 @@ export const State = z.strictObject({
   _invite_check: z.number().optional(),
   _drafts_retry: z.number().optional(),
   pending_requests: z.record(z.string(), Request).optional(),
+  vacation: VacationRecord.optional(),
 });
 export type State = z.infer<typeof State>;
 

@@ -6,7 +6,7 @@ import { MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { z } from 'zod';
 import { config, COMP, log } from '@/core/companion-config.ts';
 import { chat, remotes as channels } from '@/features/channels/index.ts';
-import { mirror, requests } from '@/features/cases/index.ts';
+import { mirror, requests, vacation } from '@/features/cases/index.ts';
 import { outbox } from '@/features/outbox/index.ts';
 import { drafts, polls } from '@/features/posts/index.ts';
 import { handing as handovers, reviewing as reviews } from '@/features/reviews/index.ts';
@@ -79,6 +79,7 @@ export async function pollOnce(): Promise<Pass> {
   await p.step('evidence', () => reviews.pruneTick());
   await p.step('polls', () => polls.tick());
   await p.step('requests', requests.pendingTick);
+  await p.step('vacation', vacation.tick);
   await p.step('invites', requests.inviteTick);
   await p.step('drafts', () => drafts.tickDue());
   await p.step('policies', () => channels.tellPolicies());

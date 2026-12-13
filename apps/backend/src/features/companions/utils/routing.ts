@@ -1,6 +1,6 @@
 // Routes each chat message (chat.onMessage: new words, deduplicated, edits and bots dropped by the transport); the
 // owner and people they gave access give work, anyone else gets one refusal.
-import { cases, inbox, requests } from '@/features/cases/index.ts';
+import { cases, inbox, requests, vacation } from '@/features/cases/index.ts';
 import { chat } from '@/features/channels/index.ts';
 import { config, dryRun, isOwner } from '@/core/companion-config.ts';
 import { drafts, posts } from '@/features/posts/index.ts';
@@ -90,6 +90,8 @@ export async function route(msg: Message): Promise<void> {
     return;
   }
   if (msg.reply) return; // a contact's answer no task is waiting for: dropped, never a call
+  // vacation mode (the owner's Slack token): a message to the owner while they are away, not one that calls the bot
+  if (!mentioned && chat.actsAsOwner(ch) && (await vacation.noticed(ev))) return;
   if (ch === config.requestsChannel() && inbox.route(msg)) return;
   const words = chat.ask(text, ch).trim();
   if (

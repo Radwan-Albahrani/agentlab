@@ -1,0 +1,109 @@
+// What the hub shows of vacation mode: the switch (an admin sees only that it is on) and the activity list.
+import { VACATION_EVENTS } from '@agentlab/core/vacation-rules';
+import { VacationInfo, VacationRow } from '@agentlab/core/hub-companions';
+import type { Field } from '@agentlab/platform/companion/tables';
+import { expect, test } from 'bun:test';
+import type { EventRow } from '#backend/src/features/companions/utils/companion-db.ts';
+import { vacationCounts, vacationInfo, vacationRows } from '#backend/src/features/companions/utils/vacation.ts';
+import type { AppLink, Setting } from '#backend/src/features/companions/utils/view.ts';
+
+const field = (key: string, type: Field['type']): Field => ({
+  key,
+  label: key,
+  help: '',
+  type,
+  default: null,
+  group: 'vacation',
+});
+const settings = (values: Record<string, unknown>): Setting[] =>
+  ['vacation', 'vacation_until', 'vacation_note', 'vacation_places'].map((k) => [
+    field(k, k === 'vacation' ? 'bool' : k === 'vacation_places' ? 'places' : 'text'),
+    values[k],
+  ]);
+const slack = (features: string[]): AppLink[] =>
+  [{ id: 'slack', name: 'Slack', features: features.map((key) => ({ key })) }] as unknown as AppLink[];
+
+const END = Date.now() + 86_400_000;
+
+test('a companion with no vacation setting shows none', () => {
+  expect(vacationInfo([], slack(['errands']), true)).toBeUndefined();
+});
+
+test('the owner sees the switch, the end, the note, the places and whether it can be turned on', () => {
+  const values = {
+    vacation: true,
+    vacation_until: new Date(END).toISOString(),
+    vacation_note: 'Back Monday',
+    vacation_places: ['dms', 'C1'],
+  };
+  const info = VacationInfo.parse(vacationInfo(settings(values), slack(['errands']), true));
+  expect(info).toEqual({ on: true, until: END, note: 'Back Monday', places: ['dms', 'C1'], can: true, why: '' });
+});
+
+test('without the Slack user token it cannot be turned on, and says what to add', () => {
+  const info = VacationInfo.parse(vacationInfo(settings({ vacation: false }), slack([]), true));
+  expect(info.can).toBe(false);
+  expect(info.why).toContain('user token');
+  expect(info.why).toContain('search:read');
+});
+
+test('an admin sees only that it is on, never the note or the places', () => {
+  const values = { vacation: true, vacation_note: 'Back Monday', vacation_places: ['dms'] };
+  const info = VacationInfo.parse(vacationInfo(settings(values), slack(['errands']), false));
+  expect(info).toEqual({ on: true, until: null });
+});
+
+test('an end date that passed is off', () => {
+  const values = { vacation: true, vacation_until: new Date(Date.now() - 1000).toISOString() };
+  expect(VacationInfo.parse(vacationInfo(settings(values), slack(['errands']), false)).on).toBe(false);
+});
+
+const ev = (at: number, kind: string, task: string | null, detail: unknown, to = 'Alex'): EventRow => ({
+  at,
+  kind,
+  title: kind,
+  task,
+  to,
+  detail: typeof detail === 'string' ? detail : JSON.stringify(detail),
+  ok: true,
+});
+const CAME = {
+  who: 'Alex',
+  scope: 'dm',
+  where: 'in a direct message',
+  asked: 'Are you around?',
+  link: 'https://x.slack.com/archives/D1/p1',
+};
+
+test('each message is one row, with the status its newest event gives, newest first', () => {
+  // newest first, as the board holds them
+  const rows = vacationRows([
+    ev(900, VACATION_EVENTS.skipped, null, { ...CAME, why: 'outside the places you chose' }, 'Jo'),
+    ev(500, VACATION_EVENTS.sent, 'k1', 'Back Monday.'),
+    ev(400, VACATION_EVENTS.waiting, 'k2', { text: 'Yes, approved.', why: 'a commitment' }),
+    ev(300, VACATION_EVENTS.seen, 'k2', CAME),
+    ev(200, VACATION_EVENTS.seen, 'k1', CAME),
+    ev(100, 'sent', 'k3', 'not vacation mode'),
+    ev(90, VACATION_EVENTS.digest, null, 'digest'),
+  ]).map((r) => VacationRow.parse(r));
+  expect(rows.map((r) => [r.task, r.status])).toEqual([
+    ['', 'left'],
+    ['k1', 'sent'],
+    ['k2', 'waiting'],
+  ]);
+  const [left, sent, waiting] = rows;
+  expect(left?.note).toBe('outside the places you chose');
+  expect([sent?.who, sent?.where, sent?.asked, sent?.said]).toEqual([
+    'Alex',
+    'in a direct message',
+    'Are you around?',
+    'Back Monday.',
+  ]);
+  expect([waiting?.said, waiting?.note]).toEqual(['Yes, approved.', 'a commitment']);
+  expect(vacationCounts(rows)).toEqual({ working: 0, sent: 1, waiting: 1, failed: 0, left: 1 });
+});
+
+test('a list with nothing in it is empty', () => {
+  expect(vacationRows([])).toEqual([]);
+  expect(vacationCounts([])).toEqual({ working: 0, sent: 0, waiting: 0, failed: 0, left: 0 });
+});
