@@ -28,6 +28,8 @@
   "publish_address": "127.0.0.1",
   "hub": {
     "publish": 0,
+    "t3_frontend_port": 0,
+    "t3_frontend_version": "",
     "extra_stacks": [],
     "extra_secrets": {
       "folder": "",

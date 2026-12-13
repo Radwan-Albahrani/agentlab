@@ -325,6 +325,28 @@ describe('chores', () => {
     expect(call?.opts.timeoutMs).toBeGreaterThan(3600_000);
   });
 
+  test('the T3 frontend build runs in a process of its own, with hours to finish, its result the job’s', async () => {
+    const fake = fakeHost();
+    const result = { t3: '0.1.16', release: 'r1' };
+    fake.answer = () => ({ code: 0, out: `step: Building\nresult: ${JSON.stringify(result)}\n` });
+    const build = handlers(fake.host, { main: '/release/apps/backend/src/entry/host.ts' }).find(
+      (h) => h.def.name === 't3-frontend',
+    );
+    expect(build?.def.queue).toBe('host-chores');
+    expect(await build?.run({ why: 'from the hub' }, fakeJob('t-1'), live)).toEqual(result);
+    expect(fake.calls[0]?.cmd.slice(-2)).toEqual(['/release/apps/backend/src/entry/host.ts', 't3-frontend-build']);
+    expect(fake.calls[0]?.opts.timeoutMs).toBeGreaterThan(3600_000);
+  });
+
+  test('a T3 frontend build that failed says why, as the overlay not being in the release', async () => {
+    const fake = fakeHost();
+    fake.answer = () => ({ code: 1, out: 'failed: the T3 frontend overlay is not in this release yet\n' });
+    const build = handlers(fake.host, { main: 'main.ts' }).find((h) => h.def.name === 't3-frontend');
+    expect((await rejection(build?.run({ why: 'scheduled' }, fakeJob('t-2'), live))).message).toContain(
+      'the T3 frontend overlay is not in this release yet',
+    );
+  });
+
   test('a cleanup preview runs the same cleanup dry', async () => {
     const fake = fakeHost();
     fake.answer = () => ({ code: 0, out: `result: ${JSON.stringify({ report: [], freed: 0, items: [] })}` });
@@ -381,6 +403,7 @@ describe('chores', () => {
       ['deps-upgrade', {}, 'The dependency upgrade'],
       ['backup', {}, 'The backup'],
       ['convert', { disk: 'pool', by: 'admin' }, 'Converting the pool disk'],
+      ['t3-frontend', { why: 'scheduled' }, 'The T3 frontend build'],
     ] as const) {
       const error = await rejection(all.find((h) => h.def.name === name)?.run(data, fakeJob(`${name}-1`), live));
       expect(error).toBeInstanceOf(UnrecoverableError);

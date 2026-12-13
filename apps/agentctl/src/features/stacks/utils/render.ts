@@ -86,6 +86,11 @@ export const HUB_PUBLISHED_SUBNET = '10.207.254.0/24'; // inside 10.207/16: agen
 export const HUB_PUBLISHED_IP = '10.207.254.2';
 export const HUB_PUBLISHED_PORT = 8082;
 
+// The T3 frontend's folders inside its container, and the port it serves on there.
+export const T3_FRONTEND_BUILDS = '/build';
+export const T3_FRONTEND_SECRETS = '/secrets';
+const T3_FRONTEND_PORT = 8080;
+
 export const AGENT_QUEUE_SOCKET = '/run/agent/queue.sock'; // inside the agent container (supervisord's `queue`)
 export const HUB_QUEUE_UID = 999; // the Valkey image's own user: the hub runs as root and reaches it either way
 
@@ -421,10 +426,38 @@ export function core(cfg: Cluster, reads: Reads): Doc & { services: Record<strin
     hub.environment['HUB_PUBLISHED_PORT'] = String(HUB_PUBLISHED_PORT);
     hub.environment['HUB_DOCKET_PUBLISHED_URL'] = `http://${DOCKET_PUBLISHED_IP}:${DOCKET_PUBLISHED_PORT}`;
   }
+  if (cfg.hub.t3_frontend_port) services['t3-frontend'] = t3FrontendService(cfg);
   if (cfg.auth.mode === 'tinyauth') services['tinyauth'] = tinyauthService(cfg, reads);
   if (privateNetwork(cfg)) services['cloudflared'] = cloudflaredService(cfg, reads);
   const networks = [EDGE_NETWORK, DOCKET_NETWORK, ...(cfg.hub.publish ? [HUB_PUBLISHED_NETWORK] : [])];
   return { services, networks: external(...networks) };
+}
+
+// The T3 desktop's custom frontend: the build the host made (read-only), served signed on its own published port. It
+// keeps its private key in its own secrets folder, and answers nothing that is private.
+function t3FrontendService(cfg: Cluster): Doc {
+  return {
+    ...image(cfg, 'hub'),
+    ...fromRelease('t3-frontend'),
+    restart: 'unless-stopped',
+    init: true,
+    environment: {
+      AGENTLAB_CLUSTER: '/etc/agentlab/cluster.json',
+      T3_FRONTEND_BUILDS,
+      T3_FRONTEND_KEY: `${T3_FRONTEND_SECRETS}/key.pem`,
+      T3_FRONTEND_PORT: String(T3_FRONTEND_PORT),
+      TZ: cfg.timezone,
+    },
+    volumes: [
+      RELEASES_MOUNT,
+      `${cfg.data}/rendered:/etc/agentlab:ro`,
+      `${cfg.data}/t3-frontend:${T3_FRONTEND_BUILDS}:ro`,
+      `${cfg.data}/secrets/t3-frontend:${T3_FRONTEND_SECRETS}`,
+    ],
+    ports: [`${cfg.publish_address}:${cfg.hub.t3_frontend_port}:${T3_FRONTEND_PORT}`],
+    networks: { [EDGE_NETWORK]: { aliases: ['t3-frontend'] } },
+    mem_limit: '128m',
+  };
 }
 
 // Docket: the cluster's issue tracker and its queue. It reaches people through the hub (their shared network) and

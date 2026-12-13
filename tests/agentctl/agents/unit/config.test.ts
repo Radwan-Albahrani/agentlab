@@ -1,6 +1,6 @@
 // Ported from cli/tests/test_cli.py: Config, and Migration's cases about what cluster.toml resolves to.
 import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
-import { PRIVATE, previousSubnets, publicCluster } from '@agentlab/platform/cluster';
+import { PRIVATE, previousSubnets, publicCluster, t3FrontendUrl } from '@agentlab/platform/cluster';
 import { Effect } from 'effect';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -373,6 +373,41 @@ describe('Migration (config)', () => {
     const cfg = resolve(BASE, { hub__extra_stacks: ['media-arr', 'media_jellyfin'] });
     expect(at(json(cfg), 'hub', 'extra_stacks')).toEqual(['media-arr', 'media_jellyfin']);
     expect(problems(BASE, { hub__extra_stacks: ['../etc'] })).toContain('extra_stacks');
+  });
+
+  test('the T3 desktop frontend is served on its own port wherever the hub is published', () => {
+    const published = resolve(ONE, { hub__publish: 7190 });
+    expect(at(json(published), 'hub', 't3_frontend_port')).toBe(7193);
+    expect(at(json(published), 'hub', 't3_frontend_version')).toBe('');
+    expect(at(json(resolve(ONE)), 'hub', 't3_frontend_port')).toBe(0);
+    const moved = resolve(ONE, { hub__publish: 7190, hub__t3_frontend_port: 7300, hub__t3_frontend_version: '0.1.16' });
+    expect(at(json(moved), 'hub', 't3_frontend_port')).toBe(7300);
+    expect(at(json(moved), 'hub', 't3_frontend_version')).toBe('0.1.16');
+    expect(t3FrontendUrl(moved)).toBe(`http://${moved.domain}:7300`);
+    expect(t3FrontendUrl(resolve(ONE))).toBe('');
+  });
+
+  test('its port may not be one already published', () => {
+    expect(problems(ONE, { hub__publish: 7190, hub__t3_frontend_port: 7190 })).toContain(
+      't3_frontend_port is already used',
+    );
+    expect(problems(ONE, { hub__publish: 7190, hub__bark_port: 7193 })).toContain('t3_frontend_port is already used');
+    expect(problems(ONE, { hub__publish: 7190, hub__t3_frontend_port: 80_000 })).toContain('t3_frontend_port');
+    expect(problems(ONE, { hub__publish: 7190, hub__t3_frontend_version: 'latest' })).toContain('t3_frontend_version');
+  });
+
+  test('the frontend runs from the release, with its builds read-only and its key kept apart', () => {
+    const cfg = resolve(ONE, { hub__publish: 7190 });
+    const frontend = render.core(cfg).services['t3-frontend'];
+    expect(at(frontend, 'command')).toEqual([
+      'bun',
+      '/opt/agentlab/releases/current/apps/backend/src/entry/t3-frontend.ts',
+    ]);
+    expect(at(frontend, 'ports')).toEqual([`${cfg.publish_address}:7193:8080`]);
+    expect(at(frontend, 'volumes')).toContain(`${cfg.data}/t3-frontend:/build:ro`);
+    expect(at(frontend, 'volumes')).toContain(`${cfg.data}/secrets/t3-frontend:/secrets`);
+    expect(at(frontend, 'environment', 'T3_FRONTEND_KEY')).toBe('/secrets/key.pem');
+    expect(render.core(resolve(ONE)).services).not.toHaveProperty('t3-frontend');
   });
 
   test('a new agent is published like the others', () => {

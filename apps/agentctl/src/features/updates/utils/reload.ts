@@ -36,6 +36,17 @@ export function units(cfg: Cluster): Unit[] {
       entry: release.entry('docket'),
       reads: [release.migrations('docket')],
     },
+    ...(cfg.hub.t3_frontend_port
+      ? [
+          {
+            id: 't3-frontend',
+            stack: 'agentlab-core',
+            service: 't3-frontend',
+            entry: release.entry('t3-frontend'),
+            reads: [],
+          },
+        ]
+      : []),
     ...channels.people(cfg).map((who) => ({
       id: `channels-${who}`,
       stack: channels.stackName(who),

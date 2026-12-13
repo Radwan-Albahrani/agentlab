@@ -66,6 +66,7 @@ export function items(c: ClusterJson): Item[] {
     ['cleanup', 'Cleanup'],
     ['secrets', 'Secrets'],
     ['notifications', 'Notifications'],
+    ['t3desktop', 'Use in T3 desktop'],
   ];
   out.push(...system.map(([k, label]) => item('System', `page.${k}`, label, INFRA)));
   return out;

@@ -1,0 +1,125 @@
+// The frontend server: the T3 desktop's custom frontend, served from the build `current` points at, signed with the one key
+// the desktop pinned (utils/protocol.ts says how). Builds are the host's work (build.service.ts); this only serves.
+import { ListenError } from '@agentlab/platform/io/errors';
+import { Context, Effect, Layer, type Scope } from 'effect';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { KeyUnreadable } from './errors.ts';
+import { fileIn } from './utils/assets.ts';
+import { HEARTBEAT_MS, identityOf, newKeyPem, watchHeaders, type Identity } from './utils/protocol.ts';
+import { challengeOf, configReply, fileReply, textReply, wantOf, type Reply, type Signing } from './utils/reply.ts';
+
+export interface FrontendOptions {
+  readonly root: string; // <root>/current is the build served
+  readonly keyFile: string; // the private key (PEM), made on first start
+  readonly hub: () => string; // the hub's origin as the owner reaches it
+  readonly version: () => string; // the agentlab release serving this build
+  readonly heartbeatMs?: number;
+}
+
+export interface Frontend {
+  readonly identity: Identity;
+  // one request's answer; a watch stays open until the desktop goes
+  readonly respond: (request: Request) => Response;
+  // listens until the scope closes; the port it listens on (the one asked for, or the one the system gave for 0)
+  readonly serve: (port: number, host?: string) => Effect.Effect<number, ListenError, Scope.Scope>;
+}
+
+const NOT_BUILT = 'The T3 frontend is not built yet.';
+const HEALTH_PATH = '/health';
+
+export class T3FrontendService extends Context.Service<T3FrontendService, Frontend>()(
+  'agentlab/t3-frontend/T3FrontendService',
+) {
+  static make(options: FrontendOptions): Effect.Effect<Frontend, KeyUnreadable> {
+    return Effect.gen(function* making() {
+      const identity = yield* Effect.try({
+        try: () => {
+          if (!existsSync(options.keyFile)) {
+            mkdirSync(dirname(options.keyFile), { recursive: true, mode: 0o700 });
+            try {
+              writeFileSync(options.keyFile, newKeyPem(), { flag: 'wx', mode: 0o600 });
+            } catch {
+              // another start made it first; if it is still not there, reading it says so
+            }
+          }
+          return identityOf(readFileSync(options.keyFile, 'utf8'));
+        },
+        catch: (error) => new KeyUnreadable({ path: options.keyFile, why: String(error) }),
+      });
+      const instance = crypto.randomUUID();
+
+      // the folder `current` names, looked at once per request so a switch never mixes two builds in one answer
+      const build = (): string | undefined => {
+        try {
+          return realpathSync(join(options.root, 'current'));
+        } catch {
+          return undefined;
+        }
+      };
+      const read = (path: string | undefined): Uint8Array | undefined => {
+        try {
+          return path ? readFileSync(path) : undefined;
+        } catch {
+          return undefined; // a folder or a file that is not there
+        }
+      };
+
+      const watch = (challenge: string): Response => {
+        let timer: ReturnType<typeof setInterval> | undefined;
+        const text = new TextEncoder();
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(text.encode(': connected\n\n'));
+            timer = setInterval(() => {
+              controller.enqueue(text.encode(': ping\n\n'));
+            }, options.heartbeatMs ?? HEARTBEAT_MS);
+          },
+          cancel() {
+            clearInterval(timer);
+          },
+        });
+        return new Response(stream, { status: 200, headers: watchHeaders(identity, instance, challenge) });
+      };
+
+      const answer = (answered: Reply): Response =>
+        new Response(answered.body, { status: answered.status, headers: answered.headers });
+
+      const respond = (request: Request): Response => {
+        const url = new URL(request.url);
+        if (url.pathname === HEALTH_PATH) return new Response('ok'); // the container's health check
+        const challenge = challengeOf(request.headers);
+        const want = wantOf(request.method, url, challenge);
+        if (want.kind === 'none') return new Response(null, { status: 404 });
+        if (want.kind === 'watch') return watch(want.challenge);
+        const signing: Signing = { identity, instance, challenge, url };
+        if (want.kind === 'config') {
+          return answer(configReply(signing, { hub: options.hub(), version: options.version() }));
+        }
+        const folder = build();
+        if (!folder) return answer(textReply(signing, 503, NOT_BUILT));
+        const file = fileIn(folder, want.pathname);
+        const page = read(join(folder, 'index.html'));
+        const found = file && file !== folder ? read(file) : undefined;
+        return answer(fileReply(signing, want.pathname, found, page));
+      };
+
+      return {
+        identity,
+        respond,
+        serve: (port, host = '0.0.0.0') =>
+          Effect.acquireRelease(
+            Effect.try({
+              try: () => Bun.serve({ port, hostname: host, fetch: respond }),
+              catch: (cause) => new ListenError({ port, cause }),
+            }),
+            (server) => Effect.promise(() => server.stop(true)),
+          ).pipe(Effect.map((server) => server.port ?? port)),
+      } satisfies Frontend;
+    });
+  }
+
+  static layer(options: FrontendOptions): Layer.Layer<T3FrontendService, KeyUnreadable> {
+    return Layer.effect(this, this.make(options));
+  }
+}

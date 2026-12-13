@@ -51,6 +51,7 @@ import type {
   Secrets,
   Services,
   Storage,
+  T3Desktop,
 } from '@agentlab/core/hub-system';
 import type { PeoplePage } from '@agentlab/core/hub-people';
 import type { JobView } from '@agentlab/core/jobs';
@@ -193,6 +194,7 @@ export const api = {
   config: (id: string) => get<ConfigFile>(`/api/config?${q({ id })}`),
   storage: () => get<Storage>('/api/storage'),
   cleanup: () => get<Cleanup>('/api/cleanup'),
+  t3Desktop: () => get<T3Desktop>('/api/t3-frontend'),
   jobs: () => get<JobsPage>('/api/jobs'),
   job: (source: string, queue: string, id: string) =>
     get<{ job: HubJob; log: string[] }>(`/api/jobs/one?${q({ source, queue, id })}`),

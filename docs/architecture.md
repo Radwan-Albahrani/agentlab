@@ -154,6 +154,23 @@ When the hub and every agent's T3 are published, agentlab doesn't use `tailscale
 never touches Tailscale's settings; links (pairing, Open T3, Files, the browser view) are built as
 `http://<the host the page was opened on>:<port>`.
 
+**The T3 desktop frontend.** With `[hub] publish` set, `[hub] t3_frontend_port` (default 7193; `0` turns it off)
+publishes a small Bun server, `t3-frontend` (`apps/backend/src/entry/t3-frontend.ts`, the hub image running from the
+release), at `http://<hub domain>:<port>/`. T3 desktop's _View → Use Custom Frontend…_ takes that address: the server
+speaks the desktop's frontend protocol (the watch at `/@t3code/desktop-frontend`, a signed answer for every request,
+the ML-DSA-44 key at `<data>/secrets/t3-frontend/key.pem`, mode 0600, made on first start and never rewritten) and
+serves the current build of `apps/t3-frontend` (T3's own web app plus agentlab's pages), 404 for `/api`, `/oauth`,
+`/.well-known`, `/ws` and `/mcp`, and `/agentlab.json` (`{hub, version}`). Builds live in `<data>/t3-frontend`
+(`builds/<id>/`, the `current` link, `state.json`, the build script's `cache/`). The `t3-frontend` job of the host's
+`host-chores` queue makes one when no build exists or the T3 version agents run (or `[hub] t3_frontend_version`) or
+the agentlab release changed: `bun apps/t3-frontend/build.ts --tag v<version> --out <partial> --cache <cache>` in the
+release, one build at a time, kept apart until whole, switched to with one rename, the last good build kept. The
+hub's _System → Use in T3 desktop_ card shows the address, the key's fingerprint to compare with the desktop's prompt,
+the build and a Rebuild button (admins). The hub page loads in the frame as `?embed=t3`: chrome hidden, framed by
+`t3code://app` alone (`frame-ancestors`; `X-Frame-Options: DENY` everywhere else), talking to it with `postMessage`
+(`packages/core/src/t3-frontend.ts`). The desktop reads `GET /api/nav`, `/api/overview` and `/api/t3/thread` from the
+hub across origins (CORS for `t3code://app`, GET only, no credentials, the same sign-in rules as any request).
+
 ## Host agent
 
 `[host_agent] enabled = true` (opt-in; auth.mode `tailscale` or `none`) adds one more agent for the admins that

@@ -32,6 +32,7 @@ import {
 import { ChannelsClient, ChannelsHubController, ChannelsSettingsClient } from '@/features/channels/index.ts';
 import { cancelledRuns, ChatsActivityHost, ChatsActivityService } from '@/features/chats/index.ts';
 import { CleanupHubController } from '@/features/cleanup/index.ts';
+import { T3FrontendHubController } from '@/features/t3-frontend/index.ts';
 import {
   CompanionsAsksClient,
   CompanionsHubController,
@@ -345,6 +346,7 @@ export const assemble = (env: Env, parts: Parts): Effect.Effect<Hub, unknown, Sc
       CompanionsHubController.layer,
       ChannelsHubController.layer,
       CleanupHubController.layer,
+      T3FrontendHubController.layer,
       CompanionsHubService.layer({
         root: env.companions,
         cluster,
@@ -389,6 +391,7 @@ export const assemble = (env: Env, parts: Parts): Effect.Effect<Hub, unknown, Sc
           (yield* CompanionsHubController).routes,
           (yield* ChannelsHubController).routes,
           (yield* CleanupHubController).routes,
+          (yield* T3FrontendHubController).routes,
         ],
       };
     }).pipe(Effect.provide(Layer.succeedContext(rest)));

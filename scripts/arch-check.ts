@@ -44,7 +44,7 @@ const FOLDERS: Record<string, string[]> = {
 const words = (list: string): string[] => list.split(' ');
 export const ENTRIES: Record<string, string[]> = {
   hub: words(
-    'people display secrets agents companions channels chats pairing routing-rules inbox push alerts overview jobs stacks storage cleanup deploys computers',
+    'people display secrets agents companions channels chats pairing routing-rules inbox push alerts overview jobs stacks storage cleanup deploys computers t3-frontend',
   ),
   docket: words('people boards issues comments files linear agent-link runs mentions companions inbox docket-mcp'),
   accounts: words(
@@ -53,7 +53,10 @@ export const ENTRIES: Record<string, string[]> = {
   companion: words('companions tasks cases posts outbox channels chats reviews github watches jobs'),
   channels: words('channels'),
   gate: words('sessions pairing'),
-  host: words('alerts channels cleanup companions deps deploys events jobs secrets stacks storage throttle'),
+  host: words(
+    'alerts channels cleanup companions deps deploys events jobs secrets stacks storage t3-frontend throttle',
+  ),
+  't3-frontend': words('t3-frontend'),
   'agent-tools': words('agent-settings cleanup throttle toolbox watches channels companions'),
 };
 

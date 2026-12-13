@@ -6,6 +6,7 @@ import { fetched } from '@agentlab/platform/io/http';
 import { Context, Effect, Layer } from 'effect';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { NoKeys } from './errors.ts';
+import { framing, readAccess } from './utils/embed.ts';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { extname, join, sep } from 'node:path';
@@ -56,12 +57,16 @@ function textual(type: string): boolean {
   return type.startsWith('text/') || ['json', 'javascript', 'svg'].some((t) => type.includes(t));
 }
 
+const stringOf = (value: string | string[] | undefined): string | undefined =>
+  Array.isArray(value) ? value[0] : value;
+
 function takesGzip(req: FastifyRequest): boolean {
   return String(req.headers['accept-encoding'] ?? '').includes('gzip');
 }
 
 // One reply with the hub's headers: gzip for a text body over 1 KB a client takes it for (or a body gzipped at build
-// time), never cached unless asked, never framed, and the app's build on every reply.
+// time), never cached unless asked, never framed (but by the T3 desktop's frontend, in embed mode: utils/embed.ts), and
+// the app's build on every reply.
 export function send(
   h: Shell,
   req: FastifyRequest,
@@ -77,15 +82,30 @@ export function send(
   const zipped = gzipped || (text && bytes.length > 1024 && takesGzip(req));
   if (zipped && !gzipped) bytes = gzipSync(bytes, { level: 6 });
   reply.code(code).header('Content-Type', type);
-  if (text) reply.header('Vary', 'Accept-Encoding');
+  const { Vary: varies, ...access } = readAccess({ method: req.method, url: req.url, origin: req.headers.origin });
+  const vary = [text ? 'Accept-Encoding' : '', varies ?? ''].filter(Boolean).join(', ');
+  if (vary) reply.header('Vary', vary);
   if (zipped) reply.header('Content-Encoding', 'gzip');
   return reply
+    .headers({ ...access, ...framing({ url: req.url, dest: stringOf(req.headers['sec-fetch-dest']) }) })
     .header('Content-Length', String(bytes.length))
     .header('Cache-Control', cache)
     .header('X-Content-Type-Options', 'nosniff')
-    .header('X-Frame-Options', 'DENY')
     .header('X-Hub-Build', h.build) // the polling page's way to see a newer app
     .send(bytes);
+}
+
+// A preflight from the T3 desktop's origin for a readable answer: allowed for a GET; any other gets the 404 a route
+// that is not there would.
+export function preflight(h: Shell, req: FastifyRequest, reply: FastifyReply): FastifyReply {
+  const { Vary: vary, ...access } = readAccess({ method: 'OPTIONS', url: req.url, origin: req.headers.origin });
+  if (!vary) return send(h, req, reply, 404, 'not found', 'text/plain');
+  const asked = stringOf(req.headers['access-control-request-headers']);
+  return reply
+    .code(204)
+    .headers({ ...access, Vary: vary, ...(asked ? { 'Access-Control-Allow-Headers': asked } : {}) })
+    .header('Cache-Control', 'no-store')
+    .send();
 }
 
 export function json(h: Shell, req: FastifyRequest, reply: FastifyReply, value: unknown, code = 200): FastifyReply {
@@ -198,6 +218,7 @@ const failedWith =
 export interface HttpApi {
   send: typeof send;
   json: typeof json;
+  preflight: typeof preflight;
   staticFile: typeof staticFile;
   isRefused: typeof isRefused;
   sameOrigin: typeof sameOrigin;
@@ -220,6 +241,7 @@ export class Http extends Context.Service<Http, HttpApi>()('agentlab/Http') {
     return {
       send,
       json,
+      preflight,
       staticFile,
       isRefused,
       sameOrigin,

@@ -66,6 +66,8 @@ export interface CompanionReads {
   hasThread(task: string): boolean;
   // which of these T3 chats are this companion's tasks'
   t3Chats(chats: readonly string[]): Set<string>;
+  // the task whose T3 chat this is, undefined when none
+  taskOfThread(chat: string): { id: string; title: string } | undefined;
 }
 
 export class CompanionsReaderRepository extends Context.Service<
@@ -377,6 +379,20 @@ export class CompanionsReaderRepository extends Context.Service<
               return (
                 db.select({ id: thread.id }).from(thread).where(eq(thread.task, task)).limit(1).get() !== undefined
               );
+            }),
+          ),
+        taskOfThread: (chat) =>
+          read(
+            path,
+            undefined,
+            Effect.gen(function* ofThread() {
+              const db = yield* Database;
+              return db
+                .select({ id: tasks.id, title: tasks.title })
+                .from(tasks)
+                .where(eq(tasks.threadId, chat))
+                .limit(1)
+                .get();
             }),
           ),
         t3Chats: (chats) => {

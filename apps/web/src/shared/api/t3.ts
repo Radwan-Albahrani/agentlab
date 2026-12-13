@@ -1,7 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { useCallback } from 'react';
-import { deviceOf, opening, type T3Agent } from '@/shared/utils/t3';
+import { deviceOf, opening, type T3Agent, threadOf } from '@/shared/utils/t3';
 import { api } from './client';
+import { embedded, tellParent } from './embed';
 
 /* Opens a T3 link from a click (lib/t3 says how). The app is tried by navigating to its link: if the page is still
  * visible and focused WAIT_MS later, the app didn't open (iPhone Safari says it can't open the page, a computer does
@@ -71,6 +72,12 @@ function tryApp(app: string, web: string): void {
 }
 
 export function openT3(href: string, agents: readonly T3Agent[] | undefined): void {
+  const thread = threadOf(href);
+  if (embedded() && thread) {
+    // in the T3 desktop's frame the chat opens there, not in another app or tab
+    tellParent({ source: 'agentlab', type: 'open-thread', ...thread });
+    return;
+  }
   const o = opening(href, agents, deviceOf(navigator.userAgent, navigator.maxTouchPoints), failedLately());
   if ('app' in o) tryApp(o.app, o.web);
   else if ('web' in o) toWeb(o.web);

@@ -7,7 +7,7 @@ import { parseStatus } from '#agentctl/src/features/updates/utils/agentreload.ts
 import { units } from '#agentctl/src/features/updates/utils/reload.ts';
 import { Failed, OUT, Plan, REPO, type UtilApi } from '#agentctl/src/core/util.ts';
 import { importedFiles } from '@agentlab/platform/imports';
-import { BASE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
+import { BASE, ONE, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
 import { stacksOver, updatesWith } from '#tests/agentctl/support/update-parts.ts';
 
@@ -173,6 +173,16 @@ describe('the key of a unit', () => {
     expect(units(cfg()).map((u) => u.id)).toEqual(['gate', 'hub', 'docket']);
     const c = resolve(`${BASE}\n[[companions]]\nname = "leafy"\nagent = "sara"\n`);
     expect(units(c).map((u) => u.id)).toEqual(['gate', 'hub', 'docket', 'channels-sara-example-com']);
+  });
+
+  test('the T3 frontend is one of them where the cluster serves it, restarted like the hub', () => {
+    const served = resolve(ONE, { hub__publish: 7190 });
+    const frontend = units(served).find((u) => u.id === 't3-frontend');
+    expect([frontend?.stack, frontend?.service, frontend?.entry]).toEqual([
+      'agentlab-core',
+      't3-frontend',
+      'apps/backend/src/entry/t3-frontend.ts',
+    ]);
   });
 });
 

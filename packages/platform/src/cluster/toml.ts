@@ -189,6 +189,8 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
   hub: {
     publish: 0,
     extra_stacks: [],
+    t3_frontend_port: 7193,
+    t3_frontend_version: '',
     bark_port: 0,
     bark_url: '',
     bark_public: '',
@@ -713,6 +715,11 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     problems.push('[hub] extra_secrets_map needs extra_secrets (the folder it describes)');
   }
   if (hub['bark_port']) hub['bark_port'] = port(hub['bark_port'], '[hub] bark_port', problems);
+  if (hub['t3_frontend_port'])
+    hub['t3_frontend_port'] = port(hub['t3_frontend_port'], '[hub] t3_frontend_port', problems);
+  if (hub['t3_frontend_version'] && !/^\d+\.\d+\.\d+(?:[-+][\w.]+)?$/.test(str(hub['t3_frontend_version']))) {
+    problems.push('[hub] t3_frontend_version must be a T3 version like "0.1.16" ("" follows the agents)');
+  }
   for (const key of ['bark_url', 'bark_public']) {
     if (hub[key] && !/^https?:\/\/[^\s/]+/.test(str(hub[key]))) {
       problems.push(`[hub] ${key} must be an http(s) address, e.g. "http://host.docker.internal:7192"`);
@@ -875,11 +882,17 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     }
     if (published.length !== new Set(published).size) problems.push('a published port is used twice');
   }
+  // the T3 frontend is published beside the hub (the desktop app needs a private host), so it exists only with hub.publish
+  const t3FrontendPort = hubPublish && isInt(hub['t3_frontend_port']) ? hub['t3_frontend_port'] : 0;
+  const barkTaken = isInt(hub['bark_port']) ? hub['bark_port'] : 0;
+  if (t3FrontendPort && [...published, barkTaken].includes(t3FrontendPort)) {
+    problems.push('[hub] t3_frontend_port is already used by a published port or bark_port');
+  }
   const slugs = new Map<string, string[]>();
   for (const o of new Set(agents.map((x) => x.owner).filter((o) => EMAIL.test(o)))) {
     slugs.set(person(o), [...(slugs.get(person(o)) ?? []), o]);
   }
-  const taken = [...published, ...(isInt(hub['bark_port']) && hub['bark_port'] ? [hub['bark_port']] : [])];
+  const taken = [...published, ...(barkTaken ? [barkTaken] : []), ...(t3FrontendPort ? [t3FrontendPort] : [])];
   const hostAgentCfg = hostAgent(raw['host_agent'] ?? {}, c, mode, taken, problems);
   if (hostAgentCfg.enabled && seen.includes(HOST_AGENT_ID)) {
     problems.push(`an agent is named ${repr(HOST_AGENT_ID)}, which the hub uses for the host agent: rename it`);
@@ -996,6 +1009,8 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     publish_address: str(c['publish_address']),
     hub: {
       publish: hubPublish,
+      t3_frontend_port: t3FrontendPort,
+      t3_frontend_version: str(hub['t3_frontend_version']),
       extra_stacks: hub['extra_stacks'] as string[],
       extra_secrets: {
         folder: str(hub['extra_secrets']).replace(/\/+$/, ''),

@@ -5,7 +5,18 @@ import type { Manage } from '@agentlab/core/host';
 import { add } from '@agentlab/platform/queue';
 import type { Job, Queue } from 'bullmq';
 import type { Enqueue, JobRef, NetworkFixData } from '@/core/host-context.ts';
-import { CHORES, convertJob, HOST, janitorJob, joinJob, manageJob, NETWORK, REQUESTS, requestJob } from './defs.ts';
+import {
+  CHORES,
+  convertJob,
+  HOST,
+  janitorJob,
+  joinJob,
+  manageJob,
+  NETWORK,
+  REQUESTS,
+  requestJob,
+  t3FrontendJob,
+} from './defs.ts';
 import type { Request } from '@agentlab/platform/requests';
 
 export type Queues = Record<typeof HOST | typeof REQUESTS | typeof CHORES | typeof NETWORK, Queue>;
@@ -28,6 +39,9 @@ export function enqueueOf(queues: Queues): Enqueue & {
       ref(await add(queues[HOST], convertJob, { disk, by }, { jobId: newId('convert') })),
     janitor: async (why: string) =>
       ref(await add(queues[CHORES], janitorJob, { why }, { deduplication: { id: 'janitor' } })),
+    // one build at a time: asked again while one waits or runs, it is the same job
+    t3Frontend: async (why: string) =>
+      ref(await add(queues[CHORES], t3FrontendJob, { why }, { deduplication: { id: 't3-frontend' } })),
     joinNetworks: async (fix: NetworkFixData) =>
       ref(await add(queues[NETWORK], joinJob, fix, { deduplication: { id: `join-${fix.container}` } })),
     request: async (agent: string, request: Request, legacy?: string) =>

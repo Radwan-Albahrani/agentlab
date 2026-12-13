@@ -163,8 +163,20 @@ export const worktreeUseToWire = (u: WorktreeUse): WorktreeUse => ({
 export const Project = z.object({ path: z.string(), deleted: z.boolean() });
 export type Project = z.infer<typeof Project>;
 
+// The Docket issue a chat works on (its run's), for the T3 fork's chip on the chat: its identifier and, when the agent
+// still holds Docket's copy, its title ('' once Docket has it back).
+export const ThreadIssue = z.object({ identifier: z.string(), title: z.string() });
+export type ThreadIssue = z.infer<typeof ThreadIssue>;
+
 export const runtime = {
   activity: call({ method: 'GET', path: '/api/t3/activity', input: z.object({}), output: Activity }),
+  // which Docket issue a chat belongs to; none for a chat no run works in
+  thread: call({
+    method: 'GET',
+    path: '/api/t3/thread',
+    input: z.object({ thread: z.string().min(1).max(200) }),
+    output: z.object({ issue: ThreadIssue.nullable() }),
+  }),
   watch: call({ method: 'POST', path: '/api/t3/watch', input: WatchAsk, output: Watched }),
   // whether a run is in progress (no T3 database yet: none)
   busy: call({ method: 'GET', path: '/api/t3/busy', input: z.object({}), output: z.object({ busy: z.boolean() }) }),

@@ -36,6 +36,7 @@ import { jobs, type JobView, type ScheduleView } from '@agentlab/core/jobs';
 import { hubCompanion } from '@agentlab/core/hub-companion';
 import { patchCompanionSettings } from './companion-settings.ts';
 import { watchOwner, type WatchView } from '@agentlab/core/watch';
+import type { T3Frontend } from '@agentlab/core/t3-frontend';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { HOUR_MS, SECOND_MS } from '@agentlab/platform/utils/time';
@@ -131,6 +132,7 @@ export class Upstream {
   settled = new Set<string>(); // nudges whose chat is settled, left alone by Nudge all
   cancelled = new Map<string, Nudge['state']>(); // a cancelled nudge's run -> its state before
   pairBodies: Record<string, unknown>[] = [];
+  threadIssues = new Map<string, { identifier: string; title: string }>(); // "<agent>:<thread>" -> the issue its run works on
   t3Credentials = new Set<string>(); // pairing credentials minted and not yet redeemed (single use)
   t3Sessions = new Set<string>(); // the session cookies each agent's T3 takes, as name=value
   t3Redeemed: { agent: string; credential: string; userAgent: string; ip: string }[] = [];
@@ -208,6 +210,17 @@ export class Upstream {
   hostSchedules: ScheduleView[] = [];
   hostHeld: HeldUpdate[] = [];
   hostRun: DepsRun | null = null; // the dependency job's last run
+  t3Frontend: T3Frontend = {
+    state: 'ready',
+    url: 'http://hub.example.com:7193',
+    fingerprint: 'a1b2 c3d4 e5f6 0718 293a 4b5c',
+    wanted: '0.1.16',
+    t3: '0.1.16',
+    release: 'r1',
+    builtAt: NOW_MS - HOUR_MS,
+    since: null,
+    error: '',
+  };
   jobActs: { stack: string; call: string; input: unknown }[] = []; // every Jobs-page control a stack was asked for
   cleanupLog: CleanupLog = {
     preview: null,
@@ -578,6 +591,9 @@ export class Upstream {
       if (!existsSync(t3.db)) throw refuse(502, 'no T3 here');
       return Promise.resolve(readSync(t3.db, (db) => watch(db, input, CHECKS)));
     });
+    serve(app, runtime.thread, (input) =>
+      Promise.resolve({ issue: this.threadIssues.get(`${agent}:${input.thread}`) ?? null }),
+    );
     // T3's browser sign-in as the agent's Accounts app makes it: none for a browser signed in already
     serve(app, accounts.browserSession, (input) => {
       if (this.down.has(`t3:${agent}`)) return Promise.resolve({ cookies: [] });
@@ -909,6 +925,11 @@ export class Upstream {
     );
     serve(app, host.runNow, (input) => {
       asked(host.runNow.path, input);
+      return Promise.resolve(ref());
+    });
+    serve(app, host.t3Frontend, () => Promise.resolve(this.t3Frontend));
+    serve(app, host.t3FrontendBuild, (input) => {
+      asked(host.t3FrontendBuild.path, input);
       return Promise.resolve(ref());
     });
     serve(app, host.cleanup, () => Promise.resolve(this.cleanupLog));

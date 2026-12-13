@@ -18,6 +18,7 @@ import {
   joinJob,
   manageJob,
   requestJob,
+  t3FrontendJob,
   updateJob,
 } from './defs.ts';
 import { requestJobRun } from './requests.ts';
@@ -30,6 +31,8 @@ const RESTART_SETTLE_MS = 250; // how long a process lost without a word is give
 const CONVERT_START_MS = 60_000; // agentctl itself waits 10 s for its unit to come up
 // a whole run: capped installs, typechecks and test runs, bounded by its deadline (deps/machine.ts RUN_MAX_MS, 8 h)
 const DEPS_MS = 9 * 3600_000;
+// a whole build: T3's install and its production build of the web app
+const T3_FRONTEND_MS = 2 * 3600_000;
 // as the Python timers' units ran them: below the agents' work
 const IDLE = ['Nice=10', 'IOSchedulingClass=idle'];
 // a stuck backup would hold agentctl's lock and stall every other change, the nightly update included
@@ -200,6 +203,11 @@ export function handlers(host: Host, env: WorkerEnv, run: RunApi): Handler[] {
         return { ok: true, message: `Joined the dependency run in flight (${got.joined})` };
       }
       return result;
+    }),
+    // the build's own process records its outcome (the key it was for, why it failed) where the hub's card reads it
+    handle(t3FrontendJob, async (_data, job) => {
+      unlessBudgetFull(host, 'The T3 frontend build');
+      return inChild(host, run, env, ['t3-frontend-build'], T3_FRONTEND_MS, job);
     }),
     handle(joinJob, async (data) => {
       await run.promise(StacksInventoryService.make().applyFix(host, data));

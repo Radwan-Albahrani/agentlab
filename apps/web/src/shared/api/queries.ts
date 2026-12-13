@@ -204,6 +204,13 @@ export const useCleanup = () =>
     queryFn: api.cleanup,
     refetchInterval: (q) => (q.state.data?.running ? 2000 : 30_000),
   });
+/** Quick while a build runs, so the card shows it; slow otherwise. */
+export const useT3Desktop = () =>
+  useQuery({
+    queryKey: ['t3-desktop'],
+    queryFn: api.t3Desktop,
+    refetchInterval: (q) => (q.state.data?.state === 'building' ? 3000 : 30_000),
+  });
 const going = (s: JobState) => s === 'active' || s === 'cancelling'; // a cancelling one shows cancelled soon
 const running = (d: JobsPage | undefined) => !!d?.jobs.some((j) => going(j.state));
 export const useJobs = (enabled = true) =>

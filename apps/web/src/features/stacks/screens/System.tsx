@@ -19,6 +19,7 @@ import {
 import { useScheme, useSolidSurfaces } from '@agentlab/ui/mode';
 import { useAct } from '@/shared/hooks/act';
 import { HostAgentCard } from '@/features/host-agent';
+import { T3Desktop } from '@/features/t3-frontend';
 
 // each page's glyph, so the list reads at a glance
 const ICONS: Readonly<Record<string, string>> = {
@@ -215,6 +216,7 @@ export default function System() {
             onCheckedChange={setSolid}
           />
         </Group>
+        <T3Desktop />
         <Group header="Advanced">
           {advanced}
           <Row icon={<GlyphTile icon="sparkle" />} title="Design system" chevron render={page('/design')} />

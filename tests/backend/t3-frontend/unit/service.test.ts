@@ -1,0 +1,263 @@
+// The frontend server as the T3 desktop uses it: a real listener, asked with the desktop's challenge header, and its
+// answers checked the way the desktop's FrontendServer.ts checks them (node:crypto, ML-DSA-44).
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { createHash, createPublicKey, randomBytes, verify, type KeyObject } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Effect, Exit, Scope } from 'effect';
+import { T3FrontendService, type Frontend } from '#backend/src/features/t3-frontend/index.ts';
+
+const HEADER = 'x-t3code-desktop-frontend';
+const KEY = 'x-t3code-frontend-key';
+const PROOF = 'x-t3code-frontend-proof';
+
+const root = mkdtempSync(join(tmpdir(), 't3-frontend-'));
+const scope = Effect.runSync(Scope.make());
+let frontend: Frontend;
+let origin = '';
+
+// the desktop's frontendProof (devProxy.ts): an undefined part is null in the JSON
+const proofOf = (parts: (string | number | undefined)[]): Uint8Array =>
+  new TextEncoder().encode(JSON.stringify(['t3code-frontend-v1', ...parts].map((p) => p ?? null)));
+
+const challenge = (): string => randomBytes(16).toString('hex');
+
+// the desktop's verifyServer: the key the watch names, and whether it signed the challenge and the instance
+function verifiedWatch(
+  headers: Headers,
+  asked: string,
+): { key: KeyObject; publicKey: string; instance: string } | null {
+  const instance = headers.get(HEADER);
+  const publicKey = headers.get(KEY);
+  const signature = headers.get(PROOF);
+  if (!instance || !publicKey || !signature || !/^[\w-]{1,4096}$/.test(publicKey)) return null;
+  const key = createPublicKey({ key: Buffer.from(publicKey, 'base64url'), format: 'der', type: 'spki' });
+  const ok =
+    key.asymmetricKeyType === 'ml-dsa-44' &&
+    verify(
+      null,
+      proofOf([asked, instance, undefined, undefined, undefined, undefined]),
+      key,
+      Buffer.from(signature, 'base64url'),
+    );
+  return ok ? { key, publicKey, instance } : null;
+}
+
+// the desktop's proxySigned: a file's proof over its path, status, type and the digest of the bytes it received
+async function signedFile(path: string): Promise<{ response: Response; bytes: Uint8Array; verified: boolean }> {
+  const asked = challenge();
+  const watch = await fetch(`${origin}/@t3code/desktop-frontend`, { headers: { [HEADER]: asked } });
+  const identity = verifiedWatch(watch.headers, asked);
+  await watch.body?.cancel();
+  if (!identity) throw new Error('the watch was not signed');
+  const next = challenge();
+  const response = await fetch(`${origin}${path}`, { headers: { [HEADER]: next }, redirect: 'manual' });
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  const digest = createHash('sha256').update(bytes).digest('hex');
+  const proof = proofOf([
+    next,
+    identity.instance,
+    path,
+    response.status,
+    response.headers.get('content-type') ?? '',
+    digest,
+  ]);
+  const signature = response.headers.get(PROOF);
+  const verified =
+    response.headers.get(HEADER) === identity.instance &&
+    signature !== null &&
+    signature !== '' &&
+    verify(null, proof, identity.key, Buffer.from(signature, 'base64url'));
+  return { response, bytes, verified };
+}
+
+beforeAll(async () => {
+  const build = join(root, 'builds', 'one');
+  mkdirSync(join(build, 'assets'), { recursive: true });
+  writeFileSync(join(build, 'index.html'), '<!doctype html><title>T3</title><script src="./assets/app.js"></script>');
+  writeFileSync(join(build, 'assets', 'app.js'), 'console.log("hi");');
+  writeFileSync(join(build, 'assets', 'logo.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+  symlinkSync(join('builds', 'one'), join(root, 'current'));
+  writeFileSync(join(root, 'secret.txt'), 'not for the desktop');
+  frontend = await Effect.runPromise(
+    T3FrontendService.make({
+      root,
+      keyFile: join(root, 'secrets', 'key.pem'),
+      hub: () => 'http://hub.example:7190',
+      version: () => '2026.1.1',
+      heartbeatMs: 20,
+    }),
+  );
+  const port = await Effect.runPromise(frontend.serve(0, '127.0.0.1').pipe(Scope.provide(scope)));
+  origin = `http://127.0.0.1:${port}`;
+});
+
+afterAll(async () => {
+  await Effect.runPromise(Scope.close(scope, Exit.void));
+  rmSync(root, { recursive: true, force: true });
+});
+
+describe('the watch', () => {
+  test('proves its key and instance for the desktop’s challenge, and keeps the stream alive', async () => {
+    const asked = challenge();
+    const response = await fetch(`${origin}/@t3code/desktop-frontend`, { headers: { [HEADER]: asked } });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('text/event-stream');
+    const identity = verifiedWatch(response.headers, asked);
+    expect(identity?.publicKey).toBe(frontend.identity.publicKey);
+    const body = response.body;
+    if (!body) throw new Error('the watch has no stream');
+    const decoder = new TextDecoder();
+    let seen = '';
+    for await (const chunk of body as AsyncIterable<Uint8Array>) {
+      seen += decoder.decode(chunk, { stream: true });
+      if (seen.split(': ping').length >= 3) break; // leaving the loop cancels the stream
+    }
+    expect(seen).toContain(': connected');
+    expect(seen.split(': ping').length).toBeGreaterThanOrEqual(3);
+  });
+
+  test('is not given without a valid challenge', async () => {
+    for (const headers of [{}, { [HEADER]: 'nothex' }, { [HEADER]: 'A'.repeat(32) }]) {
+      const response = await fetch(`${origin}/@t3code/desktop-frontend`, { headers });
+      expect(response.status).toBe(404);
+      expect(response.headers.get(PROOF)).toBeNull();
+    }
+  });
+
+  test('the fingerprint is the desktop’s: 24 hex digits of the key text’s SHA-256, in fours', () => {
+    const digest = createHash('sha256').update(frontend.identity.publicKey).digest('hex');
+    expect(frontend.identity.fingerprint).toBe(digest.slice(0, 24).replace(/.{4}(?=.)/g, '$& '));
+    expect(frontend.identity.fingerprint).toMatch(/^[0-9a-f]{4}( [0-9a-f]{4}){5}$/);
+  });
+});
+
+describe('a signed file', () => {
+  test('the page: its bytes, type and path are what the signature covers', async () => {
+    const { response, bytes, verified } = await signedFile('/');
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('text/html; charset=utf-8');
+    expect(new TextDecoder().decode(bytes)).toContain('<title>T3</title>');
+    expect(verified).toBe(true);
+  });
+
+  test('an asset, with its own type', async () => {
+    const js = await signedFile('/assets/app.js');
+    expect([js.response.status, js.response.headers.get('content-type'), js.verified]).toEqual([
+      200,
+      'text/javascript; charset=utf-8',
+      true,
+    ]);
+    const svg = await signedFile('/assets/logo.svg');
+    expect([svg.response.status, svg.response.headers.get('content-type'), svg.verified]).toEqual([
+      200,
+      'image/svg+xml',
+      true,
+    ]);
+  });
+
+  test('the query is part of what is signed', async () => {
+    const { response, verified } = await signedFile('/assets/app.js?v=3');
+    expect([response.status, verified]).toEqual([200, true]);
+  });
+
+  test('any other path is the page (the app routes by itself); a missing asset is a signed 404', async () => {
+    const page = await signedFile('/threads/abc');
+    expect([page.response.status, page.verified, new TextDecoder().decode(page.bytes)]).toEqual([
+      200,
+      true,
+      '<!doctype html><title>T3</title><script src="./assets/app.js"></script>',
+    ]);
+    const missing = await signedFile('/assets/nope.js');
+    expect([missing.response.status, missing.verified]).toEqual([404, true]);
+  });
+
+  test('a path that climbs out of the build is not served', async () => {
+    const { response, bytes } = await signedFile('/..%2f..%2fsecret.txt');
+    expect(new TextDecoder().decode(bytes)).not.toContain('not for the desktop');
+    expect(response.status).not.toBe(500);
+  });
+
+  test('a signature for one answer is no signature for another challenge', async () => {
+    const first = await fetch(`${origin}/assets/app.js`, { headers: { [HEADER]: challenge() } });
+    const proof = first.headers.get(PROOF) ?? '';
+    await first.arrayBuffer();
+    const watch = await fetch(`${origin}/@t3code/desktop-frontend`, { headers: { [HEADER]: challenge() } });
+    await watch.body?.cancel();
+    expect(proof.length).toBeGreaterThan(100);
+    const other = await fetch(`${origin}/assets/app.js`, { headers: { [HEADER]: challenge() } });
+    expect(other.headers.get(PROOF)).not.toBe(proof);
+    await other.arrayBuffer();
+  });
+});
+
+describe('what it does not serve', () => {
+  test('the T3 server’s paths are 404, unsigned', async () => {
+    for (const path of ['/api', '/api/orchestration', '/oauth/callback', '/.well-known/x', '/ws', '/mcp/tools']) {
+      const response = await fetch(`${origin}${path}`, { headers: { [HEADER]: challenge() } });
+      expect([path, response.status, response.headers.get(PROOF)]).toEqual([path, 404, null]);
+    }
+  });
+
+  test('only GET', async () => {
+    const response = await fetch(`${origin}/`, { method: 'POST', headers: { [HEADER]: challenge() } });
+    expect([response.status, response.headers.get(PROOF)]).toEqual([404, null]);
+  });
+
+  test('a build that is not there yet is a signed 503, never an empty page', async () => {
+    const empty = mkdtempSync(join(tmpdir(), 't3-frontend-empty-'));
+    try {
+      const bare = await Effect.runPromise(
+        T3FrontendService.make({ root: empty, keyFile: join(empty, 'key.pem'), hub: () => '', version: () => '' }),
+      );
+      const response = bare.respond(new Request('http://t3/', { headers: { [HEADER]: challenge() } }));
+      expect(response.status).toBe(503);
+      expect(await response.text()).toContain('not built yet');
+    } finally {
+      rmSync(empty, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('/agentlab.json', () => {
+  test('says where the hub is and which release serves the build, signed', async () => {
+    const { response, bytes, verified } = await signedFile('/agentlab.json');
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('application/json');
+    expect(JSON.parse(new TextDecoder().decode(bytes))).toEqual({
+      hub: 'http://hub.example:7190',
+      version: '2026.1.1',
+    });
+    expect(verified).toBe(true);
+  });
+
+  test('answers a plain request too (no challenge, no signature)', async () => {
+    const response = await fetch(`${origin}/agentlab.json`);
+    expect(response.status).toBe(200);
+    expect(response.headers.get(PROOF)).toBeNull();
+    expect(response.headers.get('cache-control')).toBe('no-cache');
+  });
+});
+
+describe('the key', () => {
+  test('is made once, readable by this server alone, and gives the same fingerprint on every start', async () => {
+    const file = join(root, 'secrets', 'key.pem');
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    const again = await Effect.runPromise(
+      T3FrontendService.make({ root, keyFile: file, hub: () => '', version: () => '' }),
+    );
+    expect(again.identity.fingerprint).toBe(frontend.identity.fingerprint);
+    expect(again.identity.publicKey).toBe(frontend.identity.publicKey);
+  });
+
+  test('a key file that is not one stops the start, naming the file', async () => {
+    const bad = join(root, 'bad.pem');
+    writeFileSync(bad, 'not a key');
+    const exit = await Effect.runPromiseExit(
+      T3FrontendService.make({ root, keyFile: bad, hub: () => '', version: () => '' }),
+    );
+    expect(Exit.isFailure(exit)).toBe(true);
+    expect(JSON.stringify(exit)).toContain('bad.pem');
+  });
+});

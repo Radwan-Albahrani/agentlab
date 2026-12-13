@@ -25,6 +25,7 @@ export interface Enqueue {
   manage: (job: Manage, by: string) => Promise<JobRef>;
   convert: (disk: string, by: string) => Promise<JobRef>;
   janitor: (why: string) => Promise<JobRef>;
+  t3Frontend: (why: string) => Promise<JobRef>;
   joinNetworks: (fix: NetworkFixData) => Promise<JobRef>;
 }
 

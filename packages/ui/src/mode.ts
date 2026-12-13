@@ -39,6 +39,11 @@ export function useScheme(): [Scheme, () => void] {
   return [shown, toggle];
 }
 
+// The look a frame around the page asks for, for as long as this page is open (never remembered over the person's own).
+export function showScheme(scheme: Scheme) {
+  setTheme(scheme);
+}
+
 export function useSolidSurfaces(): [boolean, (on: boolean) => void] {
   const solid = useSolid();
   const choose = (on: boolean) => {
