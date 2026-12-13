@@ -3,7 +3,7 @@
 // watch, so a step sent twice is one job.
 import type { ConnectionOptions, Job, Queue, Worker } from 'bullmq';
 import { DelayedError } from 'bullmq';
-import { add, defineJob, handle, workerOf, type JobDef } from '@agentlab/platform/queue';
+import { add, defineJob, handle, idle, workerOf, type JobDef } from '@agentlab/platform/queue';
 import { z } from 'zod';
 import type { Ctx } from '@/core/agent-ctx.ts';
 import * as engine from './engine.ts';
@@ -111,6 +111,15 @@ export const signin = defineJob({
   title: (d) => `Keep the ${d.server} sign-in fresh`,
   options: { ...opts, removeOnComplete: true },
 });
+// waits for a connector's sign-in to finish (its token file written after `since`, epoch ms), then registers it and looks
+// at its sign-in at once, so the watches held on it go on within seconds; one at a time per connector
+export const signinFollow = defineJob({
+  queue: WATCH,
+  name: 'watch-signin-follow',
+  schema: z.object({ server: z.string().min(1), since: z.number() }),
+  title: (d) => `Follow the ${d.server} sign-in to its end`,
+  options: { ...opts, attempts: 1, removeOnComplete: true },
+});
 
 export const WATCH_DEFS: JobDef[] = [
   explore,
@@ -124,6 +133,7 @@ export const WATCH_DEFS: JobDef[] = [
   end,
   investigate,
   signin,
+  signinFollow,
 ];
 const BY_NAME = new Map<string, JobDef>(WATCH_DEFS.map((def) => [def.name, def]));
 
@@ -254,6 +264,7 @@ function watchWorker(d: engine.WatchDeps, connection: ConnectionOptions): Worker
       handle(merge, (data) => engine.merge(d, data)),
       handle(end, (data) => engine.end(d, data)),
       handle(signin, (data) => engine.signin(d, data)),
+      handle(signinFollow, (data) => engine.signinFollow(d, data, (ms) => idle(ms, d.stopped))),
     ],
     connection,
     // steps of the watches' own chats run side by side; one check at a time (they share a chat) always finds a slot

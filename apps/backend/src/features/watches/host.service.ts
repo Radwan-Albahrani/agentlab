@@ -14,7 +14,7 @@ import { WatchesChatsClient } from './chats.client.ts';
 import { WatchesFolderService } from './folder.service.ts';
 import { WatchesMcpClient } from './mcp.client.ts';
 import { WatchesRepository } from './repository.ts';
-import type { WatchDeps } from './utils/engine.ts';
+import { followLogins, type WatchDeps } from './utils/engine.ts';
 import { specOf } from './utils/mcp-pool.ts';
 import { bullJobs, LOOK, WATCH } from './utils/watch-jobs.ts';
 
@@ -35,6 +35,8 @@ export class WatchesHostService extends Context.Service<WatchesHostService, Watc
       const pause = yield* Pause;
       const stopping = yield* Shutdown;
       const run = (yield* Runner).promise;
+      const jobs = bullJobs({ [WATCH]: watchQueue, [LOOK]: lookQueue });
+      followLogins(ctx, jobs);
       return {
         ctx,
         repo: repository.store,
@@ -43,7 +45,7 @@ export class WatchesHostService extends Context.Service<WatchesHostService, Watc
         t3,
         mcp: mcp.pool((server) => specOf(ctx, server)),
         gh: gh.promise,
-        jobs: bullJobs({ [WATCH]: watchQueue, [LOOK]: lookQueue }),
+        jobs,
         workspace: workspace.plain,
         hasBot: bots.has,
         pausedUntil: pause.promise,
