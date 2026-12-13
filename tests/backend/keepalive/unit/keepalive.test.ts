@@ -280,13 +280,19 @@ describe.skipIf(!socket)('the jobs, on a real queue', () => {
     w.providers = [claude, codex];
     const deps = { ...depsOf(w), now: () => Date.now() };
     const WEEK_MS = 7 * 24 * HOUR_MS;
-    await add(queue, usagePing, { instance: claude.instance }, { jobId: jobId(claude.instance), delay: 1000 * WEEK_MS });
+    await add(
+      queue,
+      usagePing,
+      { instance: claude.instance },
+      { jobId: jobId(claude.instance), delay: 1000 * WEEK_MS },
+    );
     await add(queue, usagePing, { instance: codex.instance }, { jobId: jobId(codex.instance), delay: 2 * HOUR_MS });
     const before = (await queue.getJob(jobId(codex.instance)))?.timestamp;
     await reconcile(queue, deps);
     const fixed = await queue.getJob(jobId(claude.instance));
     expect(await fixed?.getState()).toBe('waiting'); // pings now
-    expect((await view(queue, deps)).providers.map((p) => p.next)).toEqual([expect.any(Number), expect.any(Number)]);
+    const shown = await view(queue, deps);
+    expect(shown.providers[0]?.next).toBeLessThanOrEqual(Date.now()); // due now
     const kept = await queue.getJob(jobId(codex.instance));
     expect(await kept?.getState()).toBe('delayed');
     expect(kept?.timestamp).toBe(before);
