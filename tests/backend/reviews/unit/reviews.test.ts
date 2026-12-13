@@ -41,7 +41,7 @@ import {
   type Task,
 } from '#backend/src/features/tasks/index.ts';
 import { say } from '@agentlab/platform/chat/when';
-import { DAY_MS, HOUR_MS, SECOND_MS } from '@agentlab/platform/utils/time';
+import { DAY_MS, HOUR_MS, MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { FakeGitHub, PATCH, REPO } from '#tests/backend/support/companion/fakes/github.ts';
 import { claudeView } from '#tests/support/t3-models.ts';
 import { agentSends } from '#tests/backend/support/companion/helpers-decisions.ts';
@@ -1582,6 +1582,85 @@ describe('batches', () => {
     );
     expect(cardNow(cardTs() || told)).not.toContain('paused');
     expect(reviews.rows(publish.card).find((p) => p.number === 5922)?.review?.status).not.toBe('paused');
+  });
+
+  test('a limit whose reset is already past never ends the review: it is told to continue, and the next review waits', async () => {
+    setSettings({ review_slots: '1' });
+    const sent = t3QuietSends();
+    pullsListed(5922, 5923);
+    for (const n of [5922, 5923]) await reviews.request(REPO, n);
+    await poll();
+    expect(told).toHaveLength(1); // 5923 waits for the one slot
+    const a = review(5922);
+    const snap = spyOn(t3, 'snapshot').mockResolvedValue({
+      ...aSnapshot('failed'),
+      last_done: '2026-11-16T20:00:00.000Z',
+      limit: [true, Date.now() - HOUR_MS], // the notice's reset time is behind us
+    });
+    await tasks.tick(a); // hits the limit
+    await tasks.tick(a); // a stale reset used to end the turn here, as failed
+    await poll();
+    expect([machine.running(a), a.phase, told.length]).toEqual([true, 'paused', 1]);
+    expect(batchPrs().at(0)?.state).toBe('paused');
+    expect(sent).toEqual([]); // the resumer's grace after the reset has not run out
+
+    if (a.paused) Object.assign(a.paused, { at: Date.now() - 20 * MINUTE_MS, resumes_at: Date.now() - 19 * MINUTE_MS });
+    await tasks.tick(a); // T3 never resumed it: the companion tells it to go on
+    await tasks.tick(a);
+    expect(sent).toEqual([tasks.LIMIT_NUDGE]); // once, not on every pass
+    expect([machine.running(a), a.phase]).toEqual([true, 'paused']);
+    await poll();
+    expect(told).toHaveLength(1); // the slot is still the paused review's
+
+    snap.mockResolvedValue({ ...aSnapshot('completed'), running: true, started: true, last_done: null });
+    await tasks.tick(a); // the chat runs again
+    expect(a.paused).toBeUndefined();
+    await finish(a, CLEAN);
+    ended(a);
+    await poll();
+    expect(batchPrs().map((e) => e.state)).toEqual(['approved', 'reviewing']);
+    expect(told).toHaveLength(2); // now the next review starts
+  });
+
+  test('a review waiting for a usage limit is given up only a day after its reset, and then ends failed', async () => {
+    const sent = t3QuietSends();
+    const a = await started();
+    spyOn(t3, 'snapshot').mockResolvedValue({
+      ...aSnapshot('failed'),
+      last_done: '2026-11-16T20:00:00.000Z',
+      limit: [true, Date.now() + HOUR_MS],
+    });
+    await tasks.tick(a);
+    if (a.paused) Object.assign(a.paused, { at: Date.now() - 2 * DAY_MS, resumes_at: Date.now() - DAY_MS - HOUR_MS });
+    await tasks.tick(a);
+    expect([machine.running(a), machine.outcome(a)]).toEqual([false, 'failed']);
+    expect(sent).toEqual([]);
+  });
+
+  test('no review starts while the agent is on a usage limit', async () => {
+    spyOn(t3, 'pausedUntil').mockResolvedValue(Date.now() + HOUR_MS); // the agent's waits and account pool
+    pullsListed(5922);
+    expect(await reviews.request(REPO, 5922)).toBe('');
+    await poll();
+    expect(told).toEqual([]);
+    expect(batchPrs().at(0)?.state).toBe('queued');
+  });
+
+  test("no review starts while one of the companion's own chats waits out the limit, whatever the slots", async () => {
+    setSettings({ review_slots: '3' });
+    spyOn(t3, 'snapshot').mockResolvedValue({
+      ...aSnapshot('failed'),
+      last_done: '2026-11-16T20:00:00.000Z',
+      limit: [true, Date.now() + HOUR_MS],
+    });
+    pullsListed(5922, 5923);
+    await reviews.request(REPO, 5922);
+    await poll();
+    await tasks.tick(review(5922)); // hits the limit, before the agent's own wait is known
+    await reviews.request(REPO, 5923);
+    await poll();
+    expect(told).toHaveLength(1); // two slots are free, and 5923 still does not start
+    expect(batchPrs().map((e) => e.state)).toEqual(['paused', 'queued']);
   });
 
   test('a question goes to the batch thread and the answer to its own review', async () => {

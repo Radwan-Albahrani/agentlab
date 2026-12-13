@@ -42,7 +42,7 @@ function companionKeys(ctx: TestCtx, keys: Record<string, string>): void {
   for (const [name, key] of Object.entries(keys)) writeFileSync(join(ctx.paths.bridgeKeys, `${name}.key`), `${key}\n`);
 }
 
-async function bridged(ctx: TestCtx, mcp?: FakeMcp) {
+async function bridged(ctx: TestCtx, mcp?: FakeMcp, pausedUntil?: number) {
   companionKeys(ctx, { leafy: 's3cret', sage: 'sage-key' });
   if (mcp) ctx.env.t3Mcp = mcp.url;
   t3Sessions(ctx.sh);
@@ -59,7 +59,7 @@ async function bridged(ctx: TestCtx, mcp?: FakeMcp) {
   const features = featuresOf(db, agentQueue, ctx.t3.client(), ctx);
   const app: FastifyInstance = Fastify();
   useContracts(app);
-  chatsRoutesOf(ctx, () => Promise.resolve([])).bridge.routes(app, {
+  chatsRoutesOf(ctx, () => Promise.resolve([]), undefined, pausedUntil).bridge.routes(app, {
     features,
     releasing: async (thread) => {
       await add(agentQueue, release, { thread }, { jobId: `release-${thread.replaceAll(':', '_')}` });
@@ -244,6 +244,16 @@ describe('the bridge', () => {
     own('t1');
     expect(await post('/api/t3/settle', { thread: 't1' })).toEqual({ status: 200, body: { ok: true } });
     expect(mcp.calls.at(-1)).toMatchObject({ tool: 'thread.settle', arguments: { threadId: 't1' } });
+  });
+
+  test('paused says when a usage limit holds the agent until, in epoch seconds, and null when it does not', async () => {
+    const get = async (until?: number) => {
+      const { app } = await bridged(testCtx(), undefined, until);
+      const res = await app.inject({ method: 'GET', url: '/api/t3/paused', headers: KEY });
+      return [res.statusCode, res.json<Record<string, unknown>>()];
+    };
+    expect(await get()).toEqual([200, { until: null }]);
+    expect(await get(1_800_000_000_000)).toEqual([200, { until: 1_800_000_000 }]);
   });
 
   test('a question nobody asked is a 409', async () => {

@@ -151,6 +151,14 @@ export const bridge = {
     input: z.object({}),
     output: z.object({ changedAt: z.number() }),
   }),
+  // when a usage limit holds the agent until (epoch seconds on this wire), null when it is not held: a companion starts
+  // no review while it is
+  paused: call({
+    method: 'GET',
+    path: '/api/t3/paused',
+    input: z.object({}),
+    output: z.object({ until: z.number().nullable() }),
+  }),
   // the runs of this chat whose restart after a usage limit (the resumer's "continue") the owner cancelled: a companion
   // asks while a chat waits out the limit, and stops waiting once its run is among them
   restarts: call({

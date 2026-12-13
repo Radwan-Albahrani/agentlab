@@ -3,7 +3,7 @@ import { MINUTE_MS } from '@agentlab/platform/utils/time';
 import type { Queue } from 'bullmq';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import type { Task } from '@/features/tasks/index.ts';
-import { config, COMP, keyOf, log, machine, reviewOf, save, state } from './host.ts';
+import { config, COMP, keyOf, log, machine, reviewOf, save, state, tasks } from './host.ts';
 import { onQueue, reviewsQueue } from './queue.ts';
 import { SLOT_NUDGE } from './prompts.ts';
 
@@ -22,6 +22,19 @@ export async function useSlots(): Promise<void> {
 
 export function slotHeld(t: Task): boolean {
   return machine.paused(t)?.why === 'slot';
+}
+
+// When the usage limit the agent is on lets go (epoch ms), null when it is not on one: one of the companion's own chats
+// waits out a limit that has yet to reset (it knows at once, before the agent's own wait is written), or the agent
+// says it is paused (its waits and its account pool).
+export async function limitedUntil(at = Date.now()): Promise<number | null> {
+  const own = Object.values(state.tasks).flatMap((t) => {
+    const p = machine.running(t) ? machine.paused(t) : null;
+    return p?.why === 'limit' ? [tasks.limitDue(p)] : [];
+  });
+  const agent = await t3.pausedUntil();
+  const until = Math.max(0, agent ?? 0, ...own);
+  return until > at ? until : null;
 }
 
 function byAge(a: Task, b: Task): number {
