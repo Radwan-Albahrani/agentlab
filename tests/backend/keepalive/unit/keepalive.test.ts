@@ -7,18 +7,22 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ConnectionOptions, Queue } from 'bullmq';
-import { connection, delayUntil, handle, obliterateAll, queueOf, workerOf } from '@agentlab/platform/queue';
+import type { PoolAccount } from '@agentlab/core/accounts';
+import { add, connection, delayUntil, handle, obliterateAll, queueOf, workerOf } from '@agentlab/platform/queue';
 import { HOUR_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import {
   AFTER_RESET_MS,
+  AHEAD_MARGIN_MS,
   backoffMs,
   BACKOFF_MAX_MS,
   BACKOFF_MS,
+  farAheadMs,
   isOn,
   jobId,
   nextPing,
   PING_PROMPT,
   reconcile,
+  resetOf,
   rollingOf,
   SIGNED_OUT_LOOK_MS,
   step,
@@ -93,6 +97,39 @@ describe('the plan', () => {
     expect(nextPing(now, null, WINDOW_MS)).toBe(now + WINDOW_MS);
     expect(nextPing(now, now - 10 * SECOND_MS, WINDOW_MS)).toBe(now + WINDOW_MS); // a stale reset says nothing
     expect(nextPing(now, now + 1500, WINDOW_MS)).toBe(now + 1500 + AFTER_RESET_MS); // not floored to the second
+  });
+
+  test('a pool window resetting in 2 h gives a next ping 2 h and 90 s away (the pool holds epoch ms)', () => {
+    const account = (over: Partial<PoolAccount>): PoolAccount => ({
+      name: 'a',
+      provider: 'claude',
+      disabled: false,
+      current: false,
+      problem: '',
+      resting: '',
+      windows: [{ label: '5 hours', used: 10, resetsAt: NOW + 2 * HOUR_MS }],
+      ...over,
+    });
+    const reset = resetOf([account({})], 'claude', '5 hours', NOW);
+    expect(reset).toBe(NOW + 2 * HOUR_MS);
+    expect(nextPing(NOW, reset, WINDOW_MS) - NOW).toBe(2 * HOUR_MS + AFTER_RESET_MS);
+    // the account requests go to counts first; a disabled one, one that needs a sign-in, another provider and a stale reset don't
+    const windows = (resetsAt: number | null) => [{ label: '5 hours', used: 1, resetsAt }];
+    const accounts = [
+      account({ name: 'later', windows: windows(NOW + 4 * HOUR_MS) }),
+      account({ name: 'current', current: true, windows: windows(NOW + 3 * HOUR_MS) }),
+      account({ name: 'off', disabled: true, windows: windows(NOW + HOUR_MS) }),
+      account({ name: 'broken', problem: 'Needs a new sign-in.', windows: windows(NOW + HOUR_MS) }),
+      account({ name: 'codex', provider: 'codex', windows: windows(NOW + HOUR_MS) }),
+    ];
+    expect(resetOf(accounts, 'claude', '5 hours', NOW)).toBe(NOW + 3 * HOUR_MS);
+    expect(resetOf([account({ windows: windows(NOW - HOUR_MS) })], 'claude', '5 hours', NOW)).toBeNull();
+    expect(resetOf([account({ windows: windows(null) })], 'claude', '5 hours', NOW)).toBeNull();
+    expect(resetOf([account({})], 'claude', 'Week', NOW)).toBeNull();
+  });
+
+  test('a ping further ahead than the longest window plus a margin is out of reach', () => {
+    expect(farAheadMs()).toBe(WINDOW_MS + AHEAD_MARGIN_MS);
   });
 
   test('a failed ping backs off, doubling to a cap', () => {
@@ -236,6 +273,29 @@ describe.skipIf(!socket)('the jobs, on a real queue', () => {
     w.on = isOn(file);
     await reconcile(queue, depsOf(w));
     expect(await jobs()).toHaveLength(0);
+  });
+
+  test('a ping delayed absurdly far ahead (a reset read in the wrong unit) is put back to ping now; a sane one stays', async () => {
+    const w = world();
+    w.providers = [claude, codex];
+    const deps = { ...depsOf(w), now: () => Date.now() };
+    const WEEK_MS = 7 * 24 * HOUR_MS;
+    await add(
+      queue,
+      usagePing,
+      { instance: claude.instance },
+      { jobId: jobId(claude.instance), delay: 1000 * WEEK_MS },
+    );
+    await add(queue, usagePing, { instance: codex.instance }, { jobId: jobId(codex.instance), delay: 2 * HOUR_MS });
+    const before = (await queue.getJob(jobId(codex.instance)))?.timestamp;
+    await reconcile(queue, deps);
+    const fixed = await queue.getJob(jobId(claude.instance));
+    expect(await fixed?.getState()).toBe('waiting'); // pings now
+    const shown = await view(queue, deps);
+    expect(shown.providers[0]?.next).toBeLessThanOrEqual(Date.now()); // due now
+    const kept = await queue.getJob(jobId(codex.instance));
+    expect(await kept?.getState()).toBe('delayed');
+    expect(kept?.timestamp).toBe(before);
   });
 
   test('a job pings, then delays itself to just after the reset, keeping what it did', async () => {
