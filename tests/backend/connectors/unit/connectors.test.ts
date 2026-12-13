@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import * as codeservice from '#backend/src/features/connectors/utils/codeservice.ts';
 import * as connectors from '#backend/src/features/connectors/utils/connectors.ts';
@@ -34,6 +34,14 @@ function withServer(ctx: TestCtx, answer: (auth: string) => number) {
   return Object.assign(ctx, { calls, logged });
 }
 
+// mcp-remote's token file for a server's address: signed in.
+function signIn(ctx: TestCtx, url: string): string {
+  const folder = join(ctx.paths.mcpAuth, 'mcp-remote-0.1');
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, `${createHash('md5').update(url).digest('hex')}_tokens.json`), '{}');
+  return folder;
+}
+
 function codex(ctx: TestCtx): Record<string, unknown> {
   return Bun.TOML.parse(readFileSync(ctx.paths.codexConfig, 'utf8')) as Record<string, unknown>;
 }
@@ -52,6 +60,7 @@ describe('connectors', () => {
   test('shared and token servers render a Codex config Codex can read, keeping what else is there', async () => {
     const ctx = home();
     writeFileSync(ctx.paths.codexConfig, 'model = "gpt"\n\n[mcp_servers.playwright]\ncommand = "x"\n');
+    signIn(ctx, connectors.CATALOG['linear']?.url ?? '');
     await connectors.addShared(ctx, 'linear', connectors.CATALOG['linear']?.url ?? '');
     await connectors.registerToken(ctx, 'github', connectors.GITHUB_MCP, 'Bearer t0k', '@me');
     expect(codex(ctx)['model']).toBe('gpt');
@@ -65,6 +74,8 @@ describe('connectors', () => {
 
   test('the block is replaced, not repeated', async () => {
     const ctx = home();
+    signIn(ctx, connectors.CATALOG['sentry']?.url ?? '');
+    signIn(ctx, connectors.CATALOG['notion']?.url ?? '');
     await connectors.addShared(ctx, 'sentry', connectors.CATALOG['sentry']?.url ?? '');
     await connectors.addShared(ctx, 'notion', connectors.CATALOG['notion']?.url ?? '');
     await connectors.unregister(ctx, 'sentry');
@@ -151,8 +162,94 @@ describe('connectors', () => {
     expect((await connectors.loginState(ctx, 'axiom')).url).toBe('');
   });
 
+  describe('one sign-in attempt at a time', () => {
+    const url = connectors.CATALOG['axiom']?.url ?? '';
+    const key = createHash('md5').update(url).digest('hex');
+    // the files mcp-remote leaves in its folder: the attempts' verifiers and discovery, the client and the tokens
+    const leftOver = (ctx: TestCtx, ages: Record<string, number> = {}) => {
+      const folder = join(ctx.paths.mcpAuth, 'mcp-remote-0.1');
+      mkdirSync(folder, { recursive: true });
+      for (const name of ['code_verifier_a.txt', 'discovery_state_a.json', 'code_verifier_b.txt', 'client_info.json']) {
+        const file = join(folder, `${key}_${name}`);
+        writeFileSync(file, 'x');
+        const at = (Date.now() - (ages[name] ?? 0)) / 1000;
+        utimesSync(file, at, at);
+      }
+      return folder;
+    };
+
+    test('a connector is kept signed out, and Claude and Codex learn it only once it is signed in', async () => {
+      const ctx = home();
+      expect(await connectors.addShared(ctx, 'axiom', url)).toEqual({ ok: true, out: '' });
+      expect(connectors.load(ctx)['axiom']).toEqual({ url, shared: true });
+      expect(ctx.sh.ran).toEqual([]);
+      expect(readFileSync(ctx.paths.codexConfig, 'utf8')).not.toContain('axiom');
+      signIn(ctx, url);
+      await connectors.finishLogin(ctx, 'axiom');
+      expect(connectors.load(ctx)['axiom']?.command).toBe(ctx.paths.mcpRemote);
+      expect(servers(ctx)['axiom']?.['args']).toEqual([url]);
+      expect(ctx.sh.ran.filter((c) => c.includes('add-json axiom'))).toHaveLength(1);
+      await connectors.finishLogin(ctx, 'axiom'); // again: nothing more
+      expect(ctx.sh.ran.filter((c) => c.includes('add-json axiom'))).toHaveLength(1);
+    });
+
+    test('a sign-in still pending is reused: a second tap or a reload starts nothing', async () => {
+      const ctx = home();
+      await connectors.addShared(ctx, 'axiom', url);
+      const folder = leftOver(ctx);
+      expect(await connectors.startLogin(ctx, 'axiom')).toBe(true);
+      expect(readdirSync(folder)).toEqual([`${key}_client_info.json`]); // the attempt before it is cleared
+      ctx.sessions.screens.set(
+        'mcp-axiom',
+        'Please authorize this client by visiting:\nhttps://x/authorize?response_type=code',
+      );
+      writeFileSync(join(folder, `${key}_code_verifier_c.txt`), 'x'); // this attempt's own
+      expect(await connectors.startLogin(ctx, 'axiom')).toBe(false);
+      expect(await connectors.startLogin(ctx, 'axiom')).toBe(false);
+      expect(ctx.sessions.calls.filter((c) => c[0] === 'start')).toHaveLength(1);
+      expect(readdirSync(folder)).toContain(`${key}_code_verifier_c.txt`);
+      // it ended without success: the next tap is a new attempt
+      ctx.sessions.screens.set('mcp-axiom', 'Error\n[login finished]');
+      expect(await connectors.startLogin(ctx, 'axiom')).toBe(true);
+      expect(readdirSync(folder)).toEqual([`${key}_client_info.json`]);
+    });
+
+    test('a finished sign-in clears its attempts and keeps the tokens and the client', async () => {
+      const ctx = home();
+      await connectors.addShared(ctx, 'axiom', url);
+      const folder = leftOver(ctx);
+      signIn(ctx, url);
+      ctx.sessions.screens.set('mcp-axiom', 'Connected');
+      expect(await connectors.loginState(ctx, 'axiom')).toMatchObject({ ok: true, finished: true });
+      expect(readdirSync(folder).sort()).toEqual([`${key}_client_info.json`, `${key}_tokens.json`]);
+      expect(connectors.load(ctx)['axiom']?.command).toBe(ctx.paths.mcpRemote);
+    });
+
+    test('at start, the attempts left over for more than 10 minutes are cleared, newer ones kept', async () => {
+      const ctx = home();
+      connectors.save(ctx, { axiom: { url, shared: true } });
+      const folder = leftOver(ctx, {
+        'code_verifier_a.txt': 11 * 60_000,
+        'discovery_state_a.json': 11 * 60_000,
+        'client_info.json': 99 * 60_000,
+      });
+      await connectors.migrate(ctx);
+      expect(readdirSync(folder).sort()).toEqual([`${key}_client_info.json`, `${key}_code_verifier_b.txt`]);
+    });
+
+    test('a signed-out connector registered before is dropped from Claude and Codex, its sign-in left to the page', async () => {
+      const ctx = home();
+      connectors.save(ctx, { axiom: { url, shared: true, command: ctx.paths.mcpRemote } });
+      await connectors.migrate(ctx);
+      expect(ctx.sh.ran).toContain('claude mcp remove axiom -s user');
+      expect(connectors.load(ctx)['axiom']).toEqual({ url, shared: true });
+      expect(readFileSync(ctx.paths.codexConfig, 'utf8')).not.toContain('axiom');
+    });
+  });
+
   test("shared connectors made with npm's mcp-remote move to Bun's, once, keeping their sign-in", async () => {
     const ctx = home();
+    signIn(ctx, 'https://mcp.linear.app/mcp');
     connectors.save(ctx, {
       linear: { url: 'https://mcp.linear.app/mcp', shared: true },
       gh: { url: 'u', header: 'h' },
@@ -172,7 +269,7 @@ describe('connectors', () => {
     connectors.save(ctx, { sentry: { url: 'https://mcp.sentry.dev/mcp', oauth: true } });
     await connectors.migrate(ctx);
     expect(ctx.sh.ran).toContain('claude mcp logout sentry');
-    expect(connectors.load(ctx)['sentry']).toMatchObject({ shared: true, command: ctx.paths.mcpRemote });
+    expect(connectors.load(ctx)['sentry']).toEqual({ url: 'https://mcp.sentry.dev/mcp', shared: true }); // signed out: not registered
   });
 
   test.each([

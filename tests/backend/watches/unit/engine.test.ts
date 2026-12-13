@@ -2913,6 +2913,63 @@ describe('notices and the owner’s controls', () => {
     expect(await engine.checkSignin(rig.d, 'logs')).toBe('expired');
   });
 
+  describe('a connector sign-in followed to its end', () => {
+    const url = 'https://mcp.logs.example.com/mcp';
+    const auth = () => join(rig.ctx.paths.mcpAuth, 'mcp-remote-v1');
+    const key = createHash('md5').update(url).digest('hex');
+    const tokens = () => join(auth(), `${key}_tokens.json`);
+    // a login is under way and the watch is held on the connector
+    const held = async () => {
+      const id = await released();
+      writeFileSync(rig.ctx.paths.mcpStore, JSON.stringify({ logs: { url, shared: true } }));
+      mkdirSync(auth(), { recursive: true });
+      writeFileSync(join(auth(), `${key}_client_info.json`), '{}');
+      writeFileSync(join(auth(), `${key}_code_verifier_old.txt`), 'v');
+      store.moveIf(rig.d, id, { type: 'not_connected', server: 'logs', detail: '' });
+      expect(state(id)).toBe('needs_you');
+      await rig.ctx.logins.start('mcp-logs', 'login');
+      return id;
+    };
+    const writeToken = () => {
+      writeFileSync(tokens(), JSON.stringify({ access_token: 'a', expires_at: rig.ctx.clock + HOUR_MS }));
+    };
+
+    test('the token being written registers the connector and resumes the held watch at once', async () => {
+      const id = await held();
+      let waits = 0;
+      await engine.signinFollow(rig.d, { server: 'logs', since: Date.now() }, () => {
+        waits += 1;
+        if (waits === 2) writeToken();
+        return Promise.resolve();
+      });
+      expect([waits, state(id), store.signinOf(rig.d, 'logs').value]).toEqual([2, 'watching', 'ok']);
+      expect(rig.ctx.sh.ran.some((c) => c.startsWith('claude mcp add-json logs'))).toBe(true);
+      expect(readdirSync(auth()).sort()).toEqual([`${key}_client_info.json`, `${key}_tokens.json`]);
+    });
+
+    test('a connector login starting queues its follower, one per connector; other logins none', async () => {
+      engine.followLogins(rig.ctx, rig.d.jobs);
+      await rig.ctx.logins.start('claude', 'login');
+      await rig.ctx.logins.start('mcp-logs', 'login');
+      expect(rig.jobs.added.filter((j) => j.name === 'watch-signin-follow')).toMatchObject([
+        { id: 'signin-follow-logs', fresh: true, data: { server: 'logs' } },
+      ]);
+    });
+
+    test('a token from before the login is not its end, and a cancelled login stops the wait', async () => {
+      const id = await held();
+      writeToken();
+      let waits = 0;
+      await engine.signinFollow(rig.d, { server: 'logs', since: Date.now() + MINUTE_MS }, () => {
+        waits += 1;
+        if (waits === 3) rig.ctx.sessions.screens.delete('mcp-logs');
+        return Promise.resolve();
+      });
+      expect([waits, state(id)]).toEqual([3, 'needs_you']);
+      expect(rig.ctx.sh.ran.some((c) => c.includes('add-json logs'))).toBe(false);
+    });
+  });
+
   test('retry after an error goes back to the step that failed', async () => {
     const { id } = await engine.start(rig.d, { pr: 'acme/api#123', by: 'the owner' });
     store.move(rig.d, id, { type: 'failed', detail: 'T3 was restarting' });

@@ -94,7 +94,8 @@ export type JobName =
   | 'watch-merge'
   | 'watch-end'
   | 'watch-investigate'
-  | 'watch-signin';
+  | 'watch-signin'
+  | 'watch-signin-follow';
 
 // The queue as the steps use it (jobs.ts puts BullMQ behind it; job ids make a step sent twice one job).
 export interface WatchJobs {
@@ -2373,6 +2374,48 @@ export async function checkSignin(d: WatchDeps, server: string): Promise<SigninS
 
 export async function signin(d: WatchDeps, data: { server: string }): Promise<void> {
   await checkSignin(d, data.server);
+}
+
+// Each connector login that starts is followed to its end by a job of its own (a follower still running stays the one).
+export function followLogins(ctx: Ctx, jobs: WatchJobs): void {
+  ctx.logins.onStart((flow, at) => {
+    const server = flow.startsWith('mcp-') ? flow.slice(4) : '';
+    if (!server) return;
+    void jobs
+      .add('watch-signin-follow', { server, since: at }, { id: `signin-follow-${server}`, fresh: true })
+      .catch((error: unknown) => {
+        ctx.log.warn(`following the ${server} sign-in:`, error);
+      });
+  });
+}
+
+const FOLLOW_MS = 15 * MINUTE_MS; // as long as the login's session stays open after it
+const FOLLOW_EVERY_MS = 2000;
+const TOKEN_AFTER_MS = 1000; // the clock of a token file against the login's start
+
+// A connector's login followed to its end: when mcp-remote writes the new token, the connector is registered with Claude
+// and Codex and its sign-in checked right away (watches held on it resume), instead of at the next 5-minute check. It
+// stops when the login's session is gone (cancelled) or after FOLLOW_MS.
+export async function signinFollow(
+  d: WatchDeps,
+  data: { server: string; since: number },
+  wait: (ms: number) => Promise<void>,
+): Promise<void> {
+  const { ctx } = d;
+  const flow = connectors.flowOf(data.server);
+  const until = ctx.now() + FOLLOW_MS;
+  while (ctx.now() < until && !d.stopped.aborted) {
+    const stored = connectors.load(ctx)[data.server];
+    if (!stored?.shared) return;
+    const token = connectors.tokenFiles(ctx, stored.url).find((f) => f.endsWith('_tokens.json'));
+    if (token && d.files.mtimeMs(token) >= data.since - TOKEN_AFTER_MS) {
+      await connectors.finishLogin(ctx, data.server);
+      await checkSignin(d, data.server);
+      return;
+    }
+    if (!(await ctx.logins.sessions.active(flow))) return;
+    await wait(FOLLOW_EVERY_MS);
+  }
 }
 
 // --- what the owner does ---------------------------------------------------------------------------------------------
