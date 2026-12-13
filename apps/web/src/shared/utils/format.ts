@@ -73,6 +73,16 @@ export const toneFor = (p: number) => (p >= 90 ? 'bad' : p >= 75 ? 'warn' : 'ok'
 
 export { capitalize, plural } from '@agentlab/core/text-rules';
 
+/** A failure's first non-empty line; when it ends with ":", the next line's text follows it, so no colon dangles. */
+export function reasonLine(reason: string): string {
+  const lines = reason
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const first = lines[0] ?? '';
+  return first.endsWith(':') && lines[1] ? `${first} ${lines[1]}` : first;
+}
+
 /** "Migrate billing to th… +2": the first name, cut short, and how many more (a phone's line is short). */
 export function named(names: readonly string[], max = 26): string {
   const [first = '', ...rest] = names;

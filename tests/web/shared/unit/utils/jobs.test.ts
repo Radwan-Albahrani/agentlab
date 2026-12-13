@@ -119,6 +119,9 @@ describe('jobs', () => {
     expect(lastRun({ at: NOW - 7_200_000, ok: false, reason: 'GitHub said no\nstack' }, NOW)).toBe(
       'last run failed 2 h ago: GitHub said no',
     );
+    expect(lastRun({ at: NOW - 7_200_000, ok: false, reason: 'could not back up:\n  a\n  b' }, NOW)).toBe(
+      'last run failed 2 h ago: could not back up: a',
+    );
   });
 
   it('keeps a job’s address whole, its id with bars too', () => {

@@ -22,7 +22,7 @@ import {
   type BulkValues,
   type Me,
 } from './docket';
-import { ago, dayMonth, weekday } from '@/shared/utils/format';
+import { ago, dayMonth, reasonLine, weekday } from '@/shared/utils/format';
 import { DAY_MS } from '@/shared/utils/time-units';
 
 // The person's To do: their issues and their agents' as a few status sections (Needs you first), each row a ring that
@@ -62,7 +62,7 @@ const ASK_LINE: Record<NonNullable<DocketCard['ask']>['kind'], string> = {
 
 const join = (...parts: string[]) => parts.filter(Boolean).join(' · ');
 const firstLine = (s: string, max = 80) => {
-  const line = s.split('\n')[0]?.trim() ?? '';
+  const line = reasonLine(s);
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 };
 

@@ -94,3 +94,19 @@ export function overCap(sets: [string, number][], total: number, cap: number): C
 export function listLine(row: Backup): string {
   return `  ${row.date}  ${(row.bytes / 2 ** 20).toFixed(1).padStart(8)} MiB  ${row.agents.join(', ')}`;
 }
+
+// A database or queue that could not be copied: its name (below its data folder) and why.
+export interface Lost {
+  name: string;
+  why: string;
+}
+
+const LOST_SHOWN = 3;
+
+// The failure's text: a first line that says what failed on its own (the hub shows only that line), then each reason.
+export function lostText(lost: Lost[], total: number): string {
+  const shown = lost.slice(0, LOST_SHOWN).map((l) => l.name);
+  const more = lost.length - shown.length;
+  const first = `${lost.length} of ${total} could not be backed up: ${shown.join(', ')}${more > 0 ? ` (and ${more} more)` : ''}`;
+  return [first, ...lost.map((l) => `  ${l.name}: ${l.why}`)].join('\n');
+}
