@@ -47,7 +47,14 @@ export function agentctlEnv(env: Record<string, string | undefined> = process.en
 }
 
 // Every agentctl run sits in the agents' pool, capped: an update's install or a backup's archive never takes the host.
-export const AGENTCTL_LIMITS = ['Slice=agentlab.slice', 'MemoryHigh=3G', 'MemoryMax=4G', 'MemorySwapMax=0'];
+// a run that is stopped (or past its RuntimeMaxSec) is killed 60 s later, so a frozen one cannot hold the unit's name
+export const AGENTCTL_LIMITS = [
+  'Slice=agentlab.slice',
+  'MemoryHigh=3G',
+  'MemoryMax=4G',
+  'MemorySwapMax=0',
+  'TimeoutStopSec=60',
+];
 
 // The command that starts `agentctl <argv>` in its unit (with `props`, systemd properties), its output appended to `log`
 // and its exit code kept in `rc`.

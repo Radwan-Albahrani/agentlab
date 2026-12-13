@@ -13,6 +13,7 @@ export interface ContainerState {
   state: string; // Docker's State.Status (running, exited, ...), or 'absent'
   health: string; // Docker's State.Health.Status, or ''
   container: string;
+  why?: string; // while unhealthy: what its last health check printed
 }
 
 export interface OwnStatus {
@@ -50,6 +51,7 @@ export interface Status {
   budget?: Budget | null; // the disk budget as the watcher last measured it
   update?: UpdateRecord;
   companion_templates?: Json; // template's state file: companion name -> its template record
+  stall?: string; // while the server stalls under its VM (the watcher's last verdict)
   host_agent?: hostagent.HostAgentStatus;
   dependencies?: deps.Dependencies & { line: string };
   jobs?: JobView[] | null; // the host queue's failed, running and retrying jobs; null when it can't be reached
@@ -80,11 +82,21 @@ export const stateIn = (out: string): Json => {
 // A container's state and health from its inspected State.
 export const containerState = (info: Json, container: string): ContainerState => {
   const health = isObject(info['Health']) ? info['Health']['Status'] : '';
-  return {
+  const state: ContainerState = {
     state: typeof info['Status'] === 'string' ? info['Status'] : '',
     health: typeof health === 'string' ? health : '',
     container,
   };
+  const why = state.health === 'unhealthy' ? lastCheck(info) : '';
+  return why ? { ...state, why } : state;
+};
+
+// What the last health check of a container printed, on one line (the end of it).
+export const lastCheck = (info: Json): string => {
+  const log = isObject(info['Health']) ? info['Health']['Log'] : undefined;
+  const last: unknown = Array.isArray(log) ? log.at(-1) : undefined;
+  const out = isObject(last) && typeof last['Output'] === 'string' ? last['Output'] : '';
+  return out.replace(/\s+/g, ' ').trim().slice(-200);
 };
 
 // Container id -> memory in use, from `docker stats --format '{{.ID}}\t{{.MemUsage}}'`.
@@ -149,6 +161,9 @@ export const agentLine = (a: AgentStatus): string => {
   const state = `${a.state} ${a.health}`.trim();
   return (
     `  ${a.id.padEnd(14)} ${state.padEnd(18)} mem ${(a.memory || '-').padEnd(22)} disk ${disk.padEnd(16)} ` +
-    `${a.disk_fs.padEnd(6)} stores ${mine.padEnd(10)} ${a.owner}`
+    `${a.disk_fs.padEnd(6)} stores ${mine.padEnd(10)} ${a.owner}${whyLine(a)}`
   );
 };
+
+// The line under an unhealthy container, saying why.
+export const whyLine = (c: ContainerState): string => (c.why ? `\n    unhealthy: ${c.why}` : '');

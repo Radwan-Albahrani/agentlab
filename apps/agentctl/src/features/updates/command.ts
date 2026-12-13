@@ -65,6 +65,7 @@ import {
   STARTED_ENV,
   statePath,
   STEP,
+  stuckError,
   summaryLine,
   templatesLine,
   WORKSPACE_FILES,
@@ -620,10 +621,14 @@ export class UpdatesCommand extends Context.Service<UpdatesCommand, UpdatesComma
         // apply cleans after a deploy only
         if (built.length && !stackFiles.DEPLOYED.size) yield* storagegc.clean(cfg, plan);
         // the services whose code the new release changed restart where they are, side by side, each on its own health gate
-        const reloaded: Reloaded = yield* steps.run('reload', reload.reload(cfg, plan), (r) => {
-          const moved = [...r.restarted, ...r.host.map((u) => u.replace(/^agentlab-|\.service$/g, ''))];
-          return moved.length ? `${moved.join(', ')} restarted in place` : 'no service needed a restart';
-        });
+        const reloaded: Reloaded = yield* steps.run(
+          'reload',
+          reload.reload(cfg, plan, undefined, [], opts.resumeNow ?? false),
+          (r) => {
+            const moved = [...r.restarted, ...r.host.map((u) => u.replace(/^agentlab-|\.service$/g, ''))];
+            return moved.length ? `${moved.join(', ')} restarted in place` : 'no service needed a restart';
+          },
+        );
         // the companions come after the services they reach (the channels service, the hub), so none starts while one restarts
         const templates = yield* template.updateAll(cfg, plan);
         const line = templatesLine(templates);
@@ -643,7 +648,13 @@ export class UpdatesCommand extends Context.Service<UpdatesCommand, UpdatesComma
           ([, text]) => text,
         );
         // the agents recreated just now started on the current release: record it, so the next reload leaves them be
-        if (waited.updated.length) yield* reload.reload(cfg, plan);
+        if (waited.updated.length)
+          yield* reload.reload(
+            cfg,
+            plan,
+            undefined,
+            reloaded.stuck.map((s) => s.job),
+          );
         for (const id of waited.deferred)
           yield* steps.note(`${id} is busy (a T3 turn runs): its update waits for the next run`);
         yield* progress.send({ type: 'deployed' });
@@ -697,10 +708,12 @@ export class UpdatesCommand extends Context.Service<UpdatesCommand, UpdatesComma
           ),
         );
 
-        const result: Outcome = waited.deferred.length ? 'deferred' : 'ok';
+        const left = reloaded.stuck;
+        const result: Outcome = left.length ? 'failed' : waited.deferred.length ? 'deferred' : 'ok';
         const stuck = applied.conversions.filter((c) => !c.started);
-        const error = stuck.map((c) => `the ${c.disk} disk conversion did not start: ${c.why}`).join('; ');
-        if (error) yield* util.warn(error);
+        const conversionError = stuck.map((c) => `the ${c.disk} disk conversion did not start: ${c.why}`).join('; ');
+        if (conversionError) yield* util.warn(conversionError);
+        const error = left.length ? [conversionError, stuckError(left)].filter(Boolean).join('; ') : conversionError;
         const index = yield* codeIndex(cfg, steps);
         yield* depsAgain(cfg);
         const dependencies = yield* depsSvc.read(cfg);
@@ -720,11 +733,14 @@ export class UpdatesCommand extends Context.Service<UpdatesCommand, UpdatesComma
           commit: yield* safeHead,
           agents_updated: waited.updated,
           agents_deferred: waited.deferred,
+          ...(left.length ? { agents_stuck: left } : {}),
           chats_resumed: waited.resumed,
           companion_templates: templates,
           ...(index ? { code_index: index } : {}),
           ...(yield* ended(progress)),
         });
+        // everything else is done and recorded; the failure's panel names the agents and how to restart each
+        if (left.length) return yield* new Failed(stuckError(left));
         const tone: Tone = index?.tone === 'bad' ? 'warn' : 'ok';
         return yield* close(summaryLine((yield* util.now) - started, rolledOut, armed && rolledOut), out, tone);
       });

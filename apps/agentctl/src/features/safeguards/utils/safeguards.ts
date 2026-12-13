@@ -4,6 +4,8 @@
 // the agents' pool is squeezed, compressed RAM swap (zram) for the host, on WSL the cache trim that hands file cache
 // back to Windows, and for the disk budget the journal's size cap, BuildKit's GC and the daily trim that lets the disk
 // images shrink. What each one is made of is here; units.service.ts writes them. A failure only warns.
+import { AGENT_STACK } from '@agentlab/platform/cluster';
+import { stallFile } from '@agentlab/core/stall-rules';
 import type { Cluster } from '@/core/config.ts';
 
 export const files = {
@@ -42,7 +44,11 @@ export const files = {
 export const AUTOHEAL = 'agentlab-autoheal';
 export const CHECK_LABEL = 'agentlab.check'; // scripts/check.sh and apps/web/test.sh label their containers with it
 export const FAILED_CHECKS = 6; // health checks failed in a row before a restart (several minutes)
+export const AGENT_FAILED_CHECKS = 60; // an agent's restart ends its chats: an hour of failed checks, not minutes
 export const SYSTEM_RESERVE = '6G'; // system.slice's MemoryLow: the host's services keep this much
+// The units that run a short script stay under MemoryMax=128M; past MemoryHigh the kernel reclaims their page cache and
+// slows their writes, so a burst of cache is paid back before it reaches the limit and an OOM kill.
+export const SCRIPT_MEMORY_HIGH = '96M';
 
 // Where each restart is recorded, one JSON line, for the watcher (apps/backend/src/features/alerts).
 export function autohealLog(cfg: Pick<Cluster, 'data'>): string {
@@ -54,17 +60,32 @@ export function script(cfg: Pick<Cluster, 'data'>): string {
     '#!/bin/bash',
     `# agentlab: restarts a container whose health check failed ${FAILED_CHECKS} times in a row. Written by agentctl apply;`,
     `# run every minute by ${AUTOHEAL}.timer. Each restart goes to the journal and to ${autohealLog(cfg)}.`,
+    `# An agent is restarted only after ${AGENT_FAILED_CHECKS} failed checks: its restart ends every chat running in it.`,
+    `# While the server stalls (${stallFile(cfg)}, fresh) nothing is restarted: a restart clears no frozen process.`,
     `log=${autohealLog(cfg)}`,
+    `stall=${stallFile(cfg)}`,
+    'stalling() { grep -q \'"stalled": *true\' "$stall" 2>/dev/null && [ $(( $(date +%s) - $(stat -c %Y "$stall") )) -lt 600 ]; }',
     `# a check's throwaway containers (label ${CHECK_LABEL}) are no deployment: never restarted, never an alert`,
     `for id in $(docker ps --filter health=unhealthy --format '{{.ID}} {{.Label "${CHECK_LABEL}"}}' | awk '$2 == "" {print $1}'); do`,
     '  streak=$(docker inspect -f \'{{.State.Health.FailingStreak}}\' "$id" 2>/dev/null || echo 0)',
     '  name=$(docker inspect -f \'{{.Name}}\' "$id" | tr -d /)',
     `  [ "\${streak:-0}" -ge ${FAILED_CHECKS} ] || continue`,
-    '  echo "restarting $name: unhealthy, $streak failed checks in a row"',
+    '  reason=$(docker inspect -f \'{{range .State.Health.Log}}{{.Output}}{{"\\n"}}{{end}}\' "$id" | grep -v "^$" | tail -1 | tr -d \'"\\\\\' | cut -c1-200)',
+    '  if stalling; then',
+    '    echo "not restarting $name: unhealthy for $streak checks while the server stalls (last check: $reason)"',
+    '    continue',
+    '  fi',
+    '  project=$(docker inspect -f \'{{index .Config.Labels "com.docker.compose.project"}}\' "$id" 2>/dev/null)',
+    '  service=$(docker inspect -f \'{{index .Config.Labels "com.docker.compose.service"}}\' "$id" 2>/dev/null)',
+    `  if [[ "$project" == ${AGENT_STACK}* && "$service" == agent && "\${streak:-0}" -lt ${AGENT_FAILED_CHECKS} ]]; then`,
+    '    echo "not restarting $name yet: an agent, unhealthy for $streak checks (last check: $reason)"',
+    '    continue',
+    '  fi',
+    '  echo "restarting $name: unhealthy, $streak failed checks in a row (last check: $reason)"',
     '  ok=true',
     '  docker restart -t 30 "$id" >/dev/null || { ok=false; echo "restart of $name failed"; }',
     '  mkdir -p "$(dirname "$log")"',
-    '  printf \'{"at":%s,"container":"%s","streak":%s,"ok":%s}\\n\' "$(date +%s)" "$name" "$streak" "$ok" >>"$log"',
+    '  printf \'{"at":%s,"container":"%s","streak":%s,"ok":%s,"reason":"%s"}\\n\' "$(date +%s)" "$name" "$streak" "$ok" "$reason" >>"$log"',
     'done',
     '',
   ].join('\n');
@@ -79,8 +100,10 @@ export function service(): string {
     '[Service]',
     'Type=oneshot',
     `ExecStart=${files.script}`,
+    `MemoryHigh=${SCRIPT_MEMORY_HIGH}`,
     'MemoryMax=128M',
     'MemorySwapMax=0',
+    'RuntimeMaxSec=300', // a docker that hangs under a stalling server must not leave it running for good
     '',
   ].join('\n');
 }
@@ -150,6 +173,7 @@ export function zramService(): string {
     'Type=oneshot',
     'RemainAfterExit=yes',
     `ExecStart=${files.zramScript}`,
+    `MemoryHigh=${SCRIPT_MEMORY_HIGH}`,
     'MemoryMax=128M',
     'MemorySwapMax=0',
     '[Install]',
@@ -189,6 +213,7 @@ export function trimService(): string {
     '[Service]',
     'Type=oneshot',
     `ExecStart=${files.trimScript}`,
+    `MemoryHigh=${SCRIPT_MEMORY_HIGH}`,
     'MemoryMax=128M',
     'MemorySwapMax=0',
     '',
@@ -299,6 +324,7 @@ export function fstrimService(): string {
     'Type=oneshot',
     `ExecStart=${files.fstrimScript}`,
     'Slice=agentlab.slice',
+    `MemoryHigh=${SCRIPT_MEMORY_HIGH}`,
     'MemoryMax=128M',
     'MemorySwapMax=0',
     'IOSchedulingClass=idle',

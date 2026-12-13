@@ -45,6 +45,23 @@ test('every container the check scripts start joins the pool with a memory cap o
   }
 });
 
+const megabytes = (text: string, key: string): number => {
+  const m = new RegExp(`^${key}=(\\d+)([MG])$`, 'm').exec(text);
+  return m ? Number(m[1]) * (m[2] === 'G' ? 1024 : 1) : 0;
+};
+
+test('a host unit with a MemoryHigh reclaims below its MemoryMax, and the throttle has both', () => {
+  const dir = join(ROOT, 'host', 'systemd');
+  for (const f of readdirSync(dir).filter((n) => n.endsWith('.service'))) {
+    const text = readFileSync(join(dir, f), 'utf8');
+    if (megabytes(text, 'MemoryHigh')) expect(megabytes(text, 'MemoryHigh')).toBeLessThan(megabytes(text, 'MemoryMax'));
+  }
+  // bun's ~75 MB plus the page cache of its writes into the agents' folders are charged to the unit: 128M was OOM-killed
+  const throttle = readFileSync(join(dir, 'agentlab-throttle.service'), 'utf8');
+  expect(megabytes(throttle, 'MemoryHigh')).toBeGreaterThanOrEqual(256);
+  expect(megabytes(throttle, 'MemoryMax')).toBeGreaterThan(megabytes(throttle, 'MemoryHigh'));
+});
+
 test('every long-running host unit has a memory cap', () => {
   const dir = join(ROOT, 'host', 'systemd');
   const services = readdirSync(dir).filter((f) => f.endsWith('.service'));

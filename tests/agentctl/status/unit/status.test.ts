@@ -10,7 +10,7 @@ import type { Cluster } from '#agentctl/src/core/config.ts';
 import { deps, DepsService } from '#agentctl/src/features/deps/index.ts';
 import { UpdatesRecordsService } from '#agentctl/src/features/updates/index.ts';
 import { type Check, Checks, StacksPinsService } from '#agentctl/src/features/stacks/index.ts';
-import { budgetLine, headline } from '#agentctl/src/features/status/utils/status.ts';
+import { agentLine, budgetLine, containerState, headline } from '#agentctl/src/features/status/utils/status.ts';
 import * as util from '#agentctl/src/core/util.ts';
 import { OUT } from '#agentctl/src/core/util.ts';
 import { doctorWith } from '#tests/agentctl/support/doctor-with.ts';
@@ -64,6 +64,43 @@ function job(title: string, state: JobView['state'], failedReason: string | null
     finishedAt: null,
   };
 }
+
+describe('Unhealthy', () => {
+  const info = (status: string, outputs: string[]) => ({
+    Status: 'running',
+    Health: { Status: status, Log: outputs.map((Output) => ({ Output })) },
+  });
+
+  test('an unhealthy container says what its last health check printed, on one line', () => {
+    const got = containerState(info('unhealthy', ['old', 'curl: (28) Operation timed out\nafter 5001 ms']), 'c1');
+    expect(got).toMatchObject({
+      state: 'running',
+      health: 'unhealthy',
+      why: 'curl: (28) Operation timed out after 5001 ms',
+    });
+  });
+
+  test('a healthy or starting container has no reason', () => {
+    expect(containerState(info('healthy', ['ok']), 'c1')).not.toHaveProperty('why');
+    expect(containerState(info('unhealthy', []), 'c1')).not.toHaveProperty('why');
+  });
+
+  test('the status line of an unhealthy agent carries the reason under it', () => {
+    const agent = {
+      ...containerState(info('unhealthy', ['no answer']), 'c1'),
+      id: 'sara',
+      owner: 'sara@example.com',
+      memory_limit: '8g',
+      disk_used_gib: 1,
+      disk_size_gib: 10,
+      disk_fs: 'btrfs',
+      stored_gib: 1,
+    };
+    expect(agentLine(agent)).toContain('running unhealthy');
+    expect(agentLine(agent).split('\n')[1]).toBe('    unhealthy: no answer');
+    expect(agentLine({ ...agent, health: 'healthy', why: '' })).not.toContain('\n');
+  });
+});
 
 describe('Headline', () => {
   test('a published hub on the short tailnet name, the full one beside it; HTTPS stays on its own name', () => {
@@ -183,6 +220,53 @@ describe('OldDocket', () => {
     expect(said).toContain('dependencies: up to date');
     expect(said).toContain('job failed: Back up the databases: disk full');
     expect(said).toContain(`sara: old Docket files, safe to delete: ${tmp}/agents/sara/home/.config/agent/docket.json`);
+  });
+});
+
+describe('ServerStall', () => {
+  const stalled = (at: number) => {
+    mkdirSync(`${tmp}/hub/watch`, { recursive: true });
+    writeFileSync(
+      `${tmp}/hub/watch/stall.json`,
+      JSON.stringify({
+        at,
+        stalled: true,
+        numbers: ['1 agentlab process frozen in uninterruptible I/O for up to 4 min'],
+      }),
+    );
+  };
+
+  test('status says the server is stalling, with the numbers, while the watcher says so', async () => {
+    stalled(Date.now());
+    const { command } = statusWith({
+      util: { isRoot: Effect.succeed(true) },
+      collect: { collect: () => Effect.succeed({ core: {}, agents: [], companions: [] }) },
+      convert: { lines: () => Effect.succeed(new Map()) },
+      disks: disksWith(utilWith()),
+      records: UpdatesRecordsService.make(utilWith()),
+      deps: DepsService.make(utilWith(), StacksPinsService.make(utilWith())),
+      companionState: { summary: () => Effect.succeed([]) },
+      queues: { hostJobs: () => Effect.succeed([]) },
+    });
+    const s = await Effect.runPromise(command.show(cfg));
+    expect(s.stall).toStartWith('The server is stalling: ');
+    expect(s.stall).toContain('contact the provider');
+    expect(OUT.messages.join('\n')).toContain('frozen in uninterruptible I/O for up to 4 min');
+  });
+
+  test('doctor warns of it, and passes once the verdict is old', async () => {
+    const { host } = doctorWith({
+      util: { loadObject: () => Effect.succeed({ at: Date.now(), stalled: true, numbers: ['x'] }) },
+    });
+    const c = new Checks();
+    await Effect.runPromise(host.hostChecks(cfg, c)).catch(() => undefined);
+    const item = c.items.find((i) => i.id === 'server-stall');
+    expect(item).toMatchObject({ ok: false, severity: 'warning' });
+    expect(item?.fix).toContain('A reboot clears frozen processes');
+    const old = doctorWith({ util: { loadObject: () => Effect.succeed({ at: 1, stalled: true, numbers: [] }) } });
+    const d = new Checks();
+    await Effect.runPromise(old.host.hostChecks(cfg, d)).catch(() => undefined);
+    expect(d.items.find((i) => i.id === 'server-stall')?.ok).toBe(true);
   });
 });
 

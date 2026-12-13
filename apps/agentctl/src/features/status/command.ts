@@ -1,4 +1,5 @@
 // `agentctl status`: agents, health, memory and disk at a glance, plus the host's jobs and dependencies.
+import { stallFile, stallLine } from '@agentlab/core/stall-rules';
 import { Context, Effect, Layer } from 'effect';
 import type { Cluster } from '@/core/config.ts';
 import { Needs } from '@/core/errors.ts';
@@ -17,7 +18,7 @@ import {
 import { UpdatesRecordsService, type UpdatesRecords } from '@/features/updates/index.ts';
 import { StatusCollectService, type StatusCollect } from './collect.service.ts';
 import type { Fails } from '@/core/utils/calling.ts';
-import { agentLine, budgetLine, headline, jobLine, type Status } from './utils/status.ts';
+import { agentLine, budgetLine, headline, jobLine, whyLine, type Status } from './utils/status.ts';
 
 export interface StatusRun {
   // the cluster's state, said line by line and returned whole (for --json)
@@ -54,6 +55,11 @@ export class StatusCommand extends Context.Service<StatusCommand, StatusRun>()('
               .map(([k, v]) => `${k} ${v}`)
               .join('  ')}`,
           );
+          const stalled = stallLine(yield* util.loadObject(stallFile(cfg)), (yield* util.now) * 1000);
+          if (stalled) {
+            s.stall = stalled;
+            yield* util.say(`  ! ${stalled}`);
+          }
           for (const a of s.agents) yield* util.say(agentLine(a));
           s.conversions = Object.fromEntries([...(yield* convert.lines(cfg))].map(([disk, [, text]]) => [disk, text]));
           for (const [disk, text] of Object.entries(s.conversions)) yield* util.say(`  ${disk} disk: ${text}`);
@@ -61,7 +67,9 @@ export class StatusCommand extends Context.Service<StatusCommand, StatusRun>()('
           yield* util.say(`  disk budget: ${s.budget ? budgetLine(s.budget) : 'not measured yet'}`);
           for (const c of s.companions) {
             const mine = c.status ? `  ${c.status}` : '';
-            yield* util.say(`  companion ${c.name.padEnd(10)} ${c.state} ${c.health}${mine}  (agent ${c.agent})`);
+            yield* util.say(
+              `  companion ${c.name.padEnd(10)} ${c.state} ${c.health}${mine}  (agent ${c.agent})${whyLine(c)}`,
+            );
           }
           if (cfg.host_agent.enabled) {
             const h = yield* hostAgent.collect(cfg);

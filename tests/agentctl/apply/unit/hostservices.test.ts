@@ -115,7 +115,7 @@ describe('HostServices', () => {
         render: stacks.render,
         reload: {
           currentRelease: () => Effect.succeed(released ? { dir: d, name: 'abc-none' } : null),
-          reload: () => Effect.succeed({ host: [], restarted: [], recorded: [], containers: [] }),
+          reload: () => Effect.succeed({ host: [], restarted: [], recorded: [], containers: [], stuck: [] }),
         },
       });
       const { keys, files, host } = applyWith(fakeHost);

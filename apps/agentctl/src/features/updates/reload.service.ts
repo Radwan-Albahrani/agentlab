@@ -41,11 +41,11 @@ export interface UpdatesReload {
   // the release folder `current` names, by its real path and its name; null when there is none
   currentRelease(link?: string): Effect.Effect<{ dir: string; name: string } | null>;
   // the jobs of a release: the services of ours that run from it and, when it holds their commands, the agents
-  jobs(cfg: Cluster, dir: string): Effect.Effect<Job[], RunFailure>;
+  jobs(cfg: Cluster, dir: string, resume?: boolean): Effect.Effect<Job[], RunFailure>;
   // what each job needs: restart (a key moved), record (its container started on this release this run), current
   // (nothing), down (no running container: nothing to restart; a stopped one stays stopped), stale (its container does
   // not mount the releases yet: its own update brings it)
-  needs(cfg: Cluster, dir: string, known: Record<string, Started>): Effect.Effect<Need[], RunFailure>;
+  needs(cfg: Cluster, dir: string, known: Record<string, Started>, resume?: boolean): Effect.Effect<Need[], RunFailure>;
   // '' once every container of the unit is healthy and has stayed so for STEADY_S without restarting itself; else why not
   ready(cfg: Cluster, unit: Unit): Effect.Effect<string, RunFailure>;
   // restart the unit's container and wait for it: '' when it came up, else why not
@@ -54,8 +54,16 @@ export interface UpdatesReload {
   reloadHost(cfg: Cluster, plan: Plan, dir: string): Effect.Effect<string[], RunFailure>;
   // bring every unit to the code of `current`: restart those whose key moved, side by side; the first failure's reason
   // (after the others finished) fails, so the caller can go back to the release before; units that came up are
-  // recorded either way
-  reload(cfg: Cluster, plan: Plan, releases?: string): Effect.Effect<Reloaded, Failed | RunFailure>;
+  // recorded either way. A job that cannot be restarted and is left for a person (an agent whose programs would not stop)
+  // does not fail the reload: it is in `stuck`, and `skip` (job ids) leaves jobs out, so a second reload does not retry them;
+  // `resume`: an agent whose programs would not stop is restarted whole even while a T3 turn runs (T3 resumes it)
+  reload(
+    cfg: Cluster,
+    plan: Plan,
+    releases?: string,
+    skip?: string[],
+    resume?: boolean,
+  ): Effect.Effect<Reloaded, Failed | RunFailure>;
 }
 
 export class UpdatesReloadService extends Context.Service<UpdatesReloadService, UpdatesReload>()(
@@ -149,17 +157,22 @@ export class UpdatesReloadService extends Context.Service<UpdatesReloadService, 
         restart: () => restart(cfg, u),
       }));
 
-    const jobs = (cfg: Cluster, dir: string): Effect.Effect<Job[], RunFailure> =>
+    const jobs = (cfg: Cluster, dir: string, resume = false): Effect.Effect<Job[], RunFailure> =>
       Effect.gen(function* listing() {
         const services = yield* Effect.forEach(units(cfg), (u) => serviceJob(cfg, dir, u));
-        const agents = (yield* layout.agentsMounted(dir)) ? yield* agentreload.agentJobs(cfg, dir) : [];
+        const agents = (yield* layout.agentsMounted(dir)) ? yield* agentreload.agentJobs(cfg, dir, resume) : [];
         return [...services, ...agents];
       });
 
-    const needs = (cfg: Cluster, dir: string, known: Record<string, Started>): Effect.Effect<Need[], RunFailure> =>
+    const needs = (
+      cfg: Cluster,
+      dir: string,
+      known: Record<string, Started>,
+      resume = false,
+    ): Effect.Effect<Need[], RunFailure> =>
       Effect.gen(function* needing() {
         const out: Need[] = [];
-        for (const job of yield* jobs(cfg, dir)) {
+        for (const job of yield* jobs(cfg, dir, resume)) {
           if (!(yield* job.containers).length) out.push({ job, action: 'down', parts: [] });
           else if (!(yield* job.runsRelease)) out.push({ job, action: 'stale', parts: [] });
           else if (yield* deploy.deployedThisRun(job.stack)) out.push({ job, action: 'record', parts: job.parts });
@@ -197,6 +210,10 @@ export class UpdatesReloadService extends Context.Service<UpdatesReloadService, 
         const took = (yield* util.monotonic) - began;
         running.done++;
         yield* steps.progress({ done: running.done, total: running.total, item: running.names });
+        if (typeof why === 'object') {
+          running.out.stuck.push(why);
+          return;
+        }
         if (why) {
           running.failures.push(why);
           return;
@@ -211,9 +228,11 @@ export class UpdatesReloadService extends Context.Service<UpdatesReloadService, 
       cfg: Cluster,
       plan: Plan,
       releases: string = release.DIR,
+      skip: string[] = [],
+      resume = false,
     ): Effect.Effect<Reloaded, Failed | RunFailure> =>
       Effect.gen(function* reloading() {
-        const out: Reloaded = { host: [], restarted: [], recorded: [], containers: [] };
+        const out: Reloaded = { host: [], restarted: [], recorded: [], containers: [], stuck: [] };
         const current = yield* currentRelease(join(releases, 'current'));
         if (!current)
           return yield* new Failed(`${join(releases, 'current')} is not there: the launcher builds the release first`);
@@ -225,8 +244,8 @@ export class UpdatesReloadService extends Context.Service<UpdatesReloadService, 
         }
         out.host = yield* reloadHost(cfg, plan, current.dir); // before `known` is read: it rewrites code.json
         const known = yield* recorded(cfg);
-        const todo = yield* needs(cfg, current.dir, known);
-        const going = todo.filter((t) => t.action === 'restart');
+        const todo = yield* needs(cfg, current.dir, known, resume);
+        const going = todo.filter((t) => t.action === 'restart' && !skip.includes(t.job.id));
         if (plan.dry) {
           for (const t of going) yield* plan.change(`restart ${t.job.id} onto release ${current.name}`);
           return out;
@@ -248,6 +267,14 @@ export class UpdatesReloadService extends Context.Service<UpdatesReloadService, 
           going.map(({ job, parts }) => restartJob(job, parts, current.name, running)),
           { concurrency: 'unbounded', discard: true },
         );
+        // a part left as it was still runs what it ran: its record stays, so the next reload restarts it again
+        for (const { job, parts } of going) {
+          if (!out.stuck.some((s) => s.job === job.id)) continue;
+          for (const p of parts) {
+            const was = known[p.id];
+            if (was) now[p.id] = was;
+          }
+        }
         yield* util.writeJson(recordPath(cfg), now, 2);
         yield* keepReleases(cfg, current.name, releases);
         if (running.failures.length) return yield* new Failed(running.failures.join('; '));

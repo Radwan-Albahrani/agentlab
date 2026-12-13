@@ -3,7 +3,17 @@
 // reports what it observed.
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { Effect } from 'effect';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Cluster } from '#agentctl/src/core/config.ts';
 import { OUT, Plan } from '#agentctl/src/core/util.ts';
@@ -69,6 +79,7 @@ test('the script restarts a container unhealthy for 6 checks and records it for 
   expect(text).toContain('docker restart -t 30');
   expect(text).toContain('log=/srv/agentlab/hub/watch/autoheal.jsonl');
   expect(guards.service()).toContain('MemoryMax=128M');
+  expect(guards.service()).toContain('MemoryHigh=96M');
   expect(guards.timer()).toContain('OnUnitActiveSec=1min');
   expect(guards.reserve()).toContain('MemoryLow=6G');
 });
@@ -94,6 +105,73 @@ test('the script writes one JSON line per restart, and leaves the checks’ own 
   expect(typeof line['at']).toBe('number');
 });
 
+// Runs the autoheal script over a fake docker whose one unhealthy container is the agent sara's, with `streak` failed
+// checks; the restarts asked of docker, and what the script said.
+function heal(streak: number, stall: 'fresh' | 'old' | 'none'): { restarted: string[]; said: string } {
+  const root = mkdtempSync(join(tmpdir(), 'heal-'));
+  try {
+    const bin = join(root, 'bin');
+    mkdirSync(bin);
+    const calls = join(root, 'restarts');
+    writeFileSync(
+      join(bin, 'docker'),
+      [
+        '#!/bin/bash',
+        'case "$1" in',
+        '  ps) printf "abc \\n" ;;',
+        '  restart) echo "${@: -1}" >>' + calls + ' ;;',
+        '  inspect) case "$3" in',
+        `    *FailingStreak*) echo ${streak} ;;`,
+        '    *.Name*) echo /sara-agent ;;',
+        '    *compose.project*) echo agentlab-agent-sara ;;',
+        '    *compose.service*) echo agent ;;',
+        '    *Health.Log*) printf "curl: (28) timed out\\n\\n" ;;',
+        '  esac ;;',
+        'esac',
+        '',
+      ].join('\n'),
+    );
+    chmodSync(join(bin, 'docker'), 0o755);
+    const data = join(root, 'data');
+    mkdirSync(join(data, 'hub', 'watch'), { recursive: true });
+    if (stall !== 'none') {
+      const file = join(data, 'hub', 'watch', 'stall.json');
+      writeFileSync(file, JSON.stringify({ at: 1, stalled: true, numbers: [] }, null, 1));
+      if (stall === 'old') utimesSync(file, 1, 1);
+    }
+    writeFileSync(join(root, 'heal'), guards.script({ data }));
+    const p = Bun.spawnSync(['bash', join(root, 'heal')], {
+      env: { ...process.env, PATH: `${bin}:${process.env['PATH']}` },
+    });
+    let restarted: string[] = [];
+    try {
+      restarted = readFileSync(calls, 'utf8').trim().split('\n');
+    } catch {
+      restarted = [];
+    }
+    return { restarted, said: p.stdout.toString() };
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test('an agent is restarted only after an hour of failed checks, and never while the server stalls', () => {
+  const early = heal(10, 'none');
+  expect(early.restarted).toEqual([]);
+  expect(early.said).toContain('not restarting sara-agent yet: an agent, unhealthy for 10 checks');
+  expect(early.said).toContain('last check: curl: (28) timed out');
+  const stalled = heal(90, 'fresh');
+  expect(stalled.restarted).toEqual([]);
+  expect(stalled.said).toContain('not restarting sara-agent: unhealthy for 90 checks while the server stalls');
+  const late = heal(guards.AGENT_FAILED_CHECKS, 'none');
+  expect(late.restarted).toEqual(['abc']);
+  expect(late.said).toContain(
+    'restarting sara-agent: unhealthy, 60 failed checks in a row (last check: curl: (28) timed out)',
+  );
+  // a verdict that is no longer fresh no longer holds a restart back
+  expect(heal(90, 'old').restarted).toEqual(['abc']);
+});
+
 test('apply replaces the hand-made autoheal, writes its own and turns the timer on; again changes nothing', async () => {
   const { calls, files, plan, service } = hostWith({ timer: false });
   writeFileSync(files.handTimer, '[Timer]\n');
@@ -115,6 +193,14 @@ test('apply replaces the hand-made autoheal, writes its own and turns the timer 
   await Effect.runPromise(service.ensureAutoheal(cfg, plan(false)));
   expect(calls).toEqual([]);
   expect(OUT.changes).toEqual([]);
+});
+
+test('every script unit is capped at 128M and reclaims its page cache from 96M, before the limit kills it', () => {
+  for (const unit of [guards.service(), guards.zramService(), guards.trimService(), guards.fstrimService()]) {
+    expect(unit).toMatch(/^MemoryHigh=96M$/m);
+    expect(unit).toMatch(/^MemoryMax=128M$/m);
+    expect(unit.indexOf('MemoryHigh=')).toBeLessThan(unit.indexOf('MemoryMax='));
+  }
 });
 
 test('zram is a quarter of the RAM, at most 8 GiB, and leaves a zram swap already on alone', () => {

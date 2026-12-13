@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { AGENT_STACK, COMPANION_STACK, displayName, type ClusterJson } from '@agentlab/platform/cluster';
 import { gigabytes, GIB } from '@agentlab/core/size-rules';
+import { STALL_TITLE, stallText, type StallVerdict } from '@agentlab/core/stall-rules';
 import type { AlertKind, AlertNotice, Container, Containers, Usage } from '@agentlab/core/host';
 import * as disk from '@agentlab/core/storage';
 import { capitalize } from '@agentlab/core/text-rules';
@@ -172,16 +173,30 @@ const MB = 2 ** 20;
 const gb = (bytes: number): string => `${gigabytes(bytes, 1)} GB`;
 const size = (bytes: number): string => (bytes >= GIB ? gb(bytes) : `${Math.round(bytes / MB)} MB`);
 
+// The files that say whether the server itself stalls (stall-rules.ts).
+export interface StallFiles {
+  proc: string; // /proc: the processes, vmstat, the pressure files
+  hungCount: string; // the kernel's hung-task counter, when it keeps one
+  kernelLog?: () => string | null; // else the kernel log's text (dmesg when not given); null when it can't be read
+}
+
 export interface MemoryFiles {
   pressure: string;
   meminfo: string;
   cgroup: string; // the cgroup v2 tree, whose memory.pressure says who is stalling
+  stall?: StallFiles; // none: the server's stalls are not looked for
 }
+
+export const STALL_FILES: StallFiles = {
+  proc: '/proc',
+  hungCount: '/proc/sys/kernel/hung_task_detect_count',
+};
 
 export const MEMORY_FILES: MemoryFiles = {
   pressure: '/proc/pressure/memory',
   meminfo: '/proc/meminfo',
   cgroup: '/sys/fs/cgroup',
+  stall: STALL_FILES,
 };
 
 export const avg10 = (psi: string, line: 'some' | 'full'): number =>
@@ -272,6 +287,22 @@ export function memoryReading(s: MemorySample, stalling: Stalling = UNKNOWN): Re
         `for two minutes.${most} earlyoom stops the largest runaway if free memory falls to 6%.`,
     },
     recovered: { title: 'Memory back to normal', body: `${pct}% available (${gb(s.available)}).` },
+  };
+}
+
+// The server stalling under its VM is one incident of the memory kind, apart from the containers' own limits.
+export const STALL_KEY = 'memory:server-stall';
+
+export function stallReading(v: StallVerdict): Reading {
+  return {
+    key: STALL_KEY,
+    kind: 'memory',
+    event: v.stalled ? 'bad' : 'good',
+    alert: { title: STALL_TITLE, body: stallText(v) },
+    recovered: {
+      title: 'The server is no longer stalling',
+      body: 'Frozen processes and the memory squeeze have cleared.',
+    },
   };
 }
 

@@ -19,6 +19,14 @@ export interface Part {
   key: string;
 }
 
+// A job that could not be restarted and was left as it is for a person to restart: the update goes on without it.
+export interface Stuck {
+  job: string;
+  agent: string;
+  container: string;
+  why: string;
+}
+
 // What is restarted together: a service's container, or the programs of an agent's container.
 export interface Job {
   id: string;
@@ -26,5 +34,5 @@ export interface Job {
   parts: Part[];
   containers: Effect.Effect<string[], RunFailure>; // its running containers
   runsRelease: Effect.Effect<boolean, RunFailure>; // false: its container still carries its own code (an agent not recreated yet)
-  restart: (parts: Part[]) => Effect.Effect<string, RunFailure>; // '' once they are up, else why not
+  restart: (parts: Part[]) => Effect.Effect<string | Stuck, RunFailure>; // '' once they are up, else why not; Stuck: left
 }
