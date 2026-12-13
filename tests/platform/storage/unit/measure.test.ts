@@ -79,6 +79,16 @@ describe('the parts kept in the pool', () => {
     expect(measureParts(places, exec(sizes))['build-cache']).toBe(7e9);
   });
 
+  test("the agents' plain folders count what the scan found stored, du only without it", () => {
+    const agents = join(dir, 'agents');
+    mkdirSync(agents, { recursive: true });
+    const places: Places = { budget: 100e9, pools: [], folders: [agents], kept: [], root: '' };
+    const sizes = { [agents]: 498e9 }; // du on a compressed btrfs: every copy, uncompressed
+    expect(measureParts(places, exec(sizes)).pool).toBe(498e9);
+    expect(measureParts(places, exec(sizes), undefined, 142e9).pool).toBe(142e9);
+    expect(measureParts(places, exec(sizes), undefined, 0).pool).toBe(0);
+  });
+
   test('the WSL disk only where there is one', () => {
     expect(diskAt('')).toBeNull();
     const d = diskAt(dir);
