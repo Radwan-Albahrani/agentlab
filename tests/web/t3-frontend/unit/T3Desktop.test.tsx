@@ -193,11 +193,15 @@ describe('the row on Needs you', () => {
 
   it('is not there inside the desktop’s frame', async () => {
     window.history.replaceState(null, '', '/?embed=t3');
-    show(ready, T3DesktopLink);
-    await new Promise<void>((resolve) => {
-      setTimeout(resolve, 50);
-    });
-    expect(screen.queryByText('Use in T3 desktop')).toBeNull();
-    sessionStorage.clear();
+    try {
+      show(ready, T3DesktopLink);
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 50);
+      });
+      expect(screen.queryByText('Use in T3 desktop')).toBeNull();
+    } finally {
+      sessionStorage.clear();
+      window.history.replaceState(null, '', '/');
+    }
   });
 });

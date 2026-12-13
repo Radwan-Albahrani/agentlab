@@ -42,6 +42,7 @@ export function T3Desktop() {
   const look = buildLook(d, now);
   const building = d.state === 'building';
   const sha = d.fingerprint; // a hash, so an identifier
+  const identifier = d.url; // an address, so an identifier
   return (
     <div id={HERE} ref={card}>
       <Group
@@ -52,7 +53,7 @@ export function T3Desktop() {
           icon={<GlyphTile icon="link" />}
           title={
             <Wraps>
-              <Mono>{d.url}</Mono>
+              <Mono>{identifier}</Mono>
             </Wraps>
           }
           detail="Address"
