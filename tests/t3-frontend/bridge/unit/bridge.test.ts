@@ -6,6 +6,9 @@ import {
   frameWaitMs,
   goMessage,
   hubPathFromRoute,
+  missText,
+  NAV_URL,
+  THREAD_URL,
   needsCount,
   normalizeHubPath,
   parseConfig,
@@ -339,5 +342,20 @@ describe('is the hub reachable', () => {
   test('the frame gets longer when the hub answers the polls', () => {
     expect(frameWaitMs(true)).toBeGreaterThan(frameWaitMs(null));
     expect(frameWaitMs(false)).toBe(frameWaitMs(null));
+  });
+});
+
+describe('why the hub is not reachable', () => {
+  test('the overlay asks its own origin’s frontend server, never the hub across origins', () => {
+    expect([NAV_URL, THREAD_URL]).toEqual(['/agentlab/nav', '/agentlab/thread']);
+  });
+
+  test('a miss is said plainly, by its kind', () => {
+    expect(missText({ kind: 'timeout' })).toContain('Timed out');
+    expect(missText({ kind: 'network' })).toContain('Network error');
+    expect(missText({ kind: 'shape' })).toContain('unexpected');
+    expect(missText({ kind: 'status', status: 403 })).toBe('HTTP 403');
+    expect(missText({ kind: 'status', status: 502 })).toContain('could not reach the hub');
+    expect(missText({ kind: 'status', status: 504 })).toContain('did not answer');
   });
 });

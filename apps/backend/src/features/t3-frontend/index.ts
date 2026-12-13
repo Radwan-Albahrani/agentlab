@@ -15,6 +15,7 @@ export const T3FrontendHubLayer = T3FrontendHubController.layer;
 export { T3FrontendApplierController } from './applier.controller.ts';
 export { T3FrontendBuildService, type Build } from './build.service.ts';
 export { T3FrontendHubController } from './hub.controller.ts';
+export type { HubRead } from './utils/hub-read.ts';
 export { T3FrontendService, type Frontend, type FrontendOptions } from './service.ts';
 export { BuildFailed, KeyUnreadable, OverlayMissing } from './errors.ts';
 export { NOT_IN_RELEASE } from './utils/build.ts';

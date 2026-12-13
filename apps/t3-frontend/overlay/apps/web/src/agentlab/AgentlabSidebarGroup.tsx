@@ -9,6 +9,7 @@ import { PLACES, placeOfPath, routeFromHubPath, type AgentlabPlace } from './bri
 import { PLACE_ICONS } from './placeIcons';
 import { useAgentlabState } from './runtime';
 
+const NO_CONFIG = "The frontend server's /agentlab.json could not be read";
 const OPEN_KEY = 'agentlab.sidebar.open';
 
 function Count({ count, className }: { count: number | null; className?: string }) {
@@ -74,7 +75,7 @@ export const AgentlabSidebarGroup = memo(function AgentlabSidebarGroup() {
       </button>
       {open ? (
         state.config === null ? (
-          <p className="px-2 pb-1 text-xs text-muted-foreground" role="status">
+          <p className="px-2 pb-1 text-xs text-muted-foreground" role="status" title={state.error ?? NO_CONFIG}>
             Agentlab hub not reachable
           </p>
         ) : (
@@ -94,7 +95,7 @@ export const AgentlabSidebarGroup = memo(function AgentlabSidebarGroup() {
               })}
             </SidebarMenu>
             {state.reachable === false ? (
-              <p className="px-2 pb-1 text-xs text-muted-foreground" role="status">
+              <p className="px-2 pb-1 text-xs text-muted-foreground" role="status" title={state.error ?? undefined}>
                 Agentlab hub not reachable
               </p>
             ) : null}

@@ -85,6 +85,39 @@ describe('each access method', () => {
   });
 });
 
+describe('the overlay’s reads of the hub (/agentlab/nav, /agentlab/thread)', () => {
+  const envOf = (cfg: config.Cluster) => at(coreOf(cfg).services['t3-frontend'], 'environment');
+
+  test.each(MODES.filter(([, , route]) => route !== 'off'))(
+    '%s: asked on the footing the hub gives that caller',
+    (_name, text, route) => {
+      const cfg = resolve(text);
+      const service = coreOf(cfg).services['t3-frontend'];
+      const networks = Object.keys(at(service, 'networks') as object);
+      if (route === 'edge') {
+        // behind the gate: the hub, by its own name, with the gate's identity (whose proof the hub checks) passed on
+        expect(envOf(cfg)).toMatchObject({ T3_FRONTEND_HUB: 'http://hub:8080', T3_FRONTEND_HUB_IDENTITY: 'forward' });
+        expect(networks).toEqual(['agentlab-edge']);
+      } else {
+        // no gate: the caller is the port's one person, so the hub's published listener and no identity passed on
+        expect(envOf(cfg)).toMatchObject({
+          T3_FRONTEND_HUB: 'http://10.207.254.2:8082',
+          T3_FRONTEND_HUB_IDENTITY: 'none',
+        });
+        expect(networks).toEqual(['agentlab-edge', 'agentlab-hub-published']);
+        expect(at(service, 'networks', 'agentlab-edge', 'gw_priority')).toBe(1); // the host port keeps answering on the edge
+      }
+    },
+  );
+
+  test('the published listener is only ever named where the frontend is itself published', () => {
+    for (const [name, text, route] of MODES) {
+      const env = JSON.stringify(coreOf(resolve(text)).services['t3-frontend'] ?? {});
+      expect([name, env.includes('10.207.254.2')]).toEqual([name, route === 'published' || route === 'serve']);
+    }
+  });
+});
+
 describe('through the edge (Tailscale ingress)', () => {
   const cfg = resolve(ONE);
   const dynamic = render.edge(cfg);

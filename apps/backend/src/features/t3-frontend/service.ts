@@ -6,14 +6,25 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from
 import { dirname, join } from 'node:path';
 import { KeyUnreadable } from './errors.ts';
 import { fileIn } from './utils/assets.ts';
+import { readHub, type HubRead } from './utils/hub-read.ts';
 import { HEARTBEAT_MS, identityOf, newKeyPem, watchHeaders, type Identity } from './utils/protocol.ts';
-import { challengeOf, configReply, fileReply, textReply, wantOf, type Reply, type Signing } from './utils/reply.ts';
+import {
+  challengeOf,
+  configReply,
+  fileReply,
+  reply,
+  textReply,
+  wantOf,
+  type Reply,
+  type Signing,
+} from './utils/reply.ts';
 
 export interface FrontendOptions {
   readonly root: string; // <root>/current is the build served
   readonly keyFile: string; // the private key (PEM), made on first start
   readonly hub: () => string; // the hub's origin as the owner reaches it
   readonly version: () => string; // the agentlab release serving this build
+  readonly hubRead?: HubRead | undefined; // how the overlay's reads of the hub are answered from here (none: they are 404)
   readonly heartbeatMs?: number;
   readonly idleTimeoutS?: number; // seconds a plain request may take to move bytes; the watch is exempt
 }
@@ -26,13 +37,15 @@ export interface IdleTimers {
 export interface Frontend {
   readonly identity: Identity;
   // one request's answer; a watch stays open until the desktop goes
-  readonly respond: (request: Request) => Response;
+  readonly respond: (request: Request) => Response | Promise<Response>;
   // what the listener runs: respond, and the watch taken off the idle timer
-  readonly handle: (request: Request, server: IdleTimers) => Response;
+  readonly handle: (request: Request, server: IdleTimers) => Response | Promise<Response>;
   // listens until the scope closes; the port it listens on (the one asked for, or the one the system gave for 0)
   readonly serve: (port: number, host?: string) => Effect.Effect<number, ListenError, Scope.Scope>;
 }
 
+const TEXT = 'text/plain; charset=utf-8';
+const TEXTUAL = new TextEncoder();
 const NOT_BUILT = 'The T3 frontend is not built yet.';
 const HEALTH_PATH = '/health';
 const IDLE_TIMEOUT_S = 30; // for a plain request (Bun's default is 10)
@@ -94,7 +107,19 @@ export class T3FrontendService extends Context.Service<T3FrontendService, Fronte
       const answer = (answered: Reply): Response =>
         new Response(answered.body, { status: answered.status, headers: answered.headers });
 
-      const respond = (request: Request): Response => {
+      // the hub's answer to a read, signed as any file; what the hub could not give is a signed 502 or 504
+      const hubReply = async (signing: Signing, target: string | null, from: Headers): Promise<Response> => {
+        const read = options.hubRead;
+        const asked = read && target !== null ? await readHub(read, target, from) : null;
+        if (asked === null) return answer(reply(signing, 404, TEXT, TEXTUAL.encode('not found'), 'no-store'));
+        return answer(
+          asked.ok
+            ? reply(signing, asked.status, asked.type, asked.body, 'no-store')
+            : reply(signing, asked.status, TEXT, TEXTUAL.encode(asked.why), 'no-store'),
+        );
+      };
+
+      const respond = (request: Request): Response | Promise<Response> => {
         const url = new URL(request.url);
         if (url.pathname === HEALTH_PATH) return new Response('ok'); // the container's health check
         const challenge = challengeOf(request.headers);
@@ -105,6 +130,7 @@ export class T3FrontendService extends Context.Service<T3FrontendService, Fronte
         if (want.kind === 'config') {
           return answer(configReply(signing, { hub: options.hub(), version: options.version() }));
         }
+        if (want.kind === 'hub') return hubReply(signing, want.target, request.headers);
         const folder = build();
         if (!folder) return answer(textReply(signing, 503, NOT_BUILT));
         const file = fileIn(folder, want.pathname);
@@ -116,7 +142,7 @@ export class T3FrontendService extends Context.Service<T3FrontendService, Fronte
       const isWatch = (request: Request): boolean =>
         wantOf(request.method, new URL(request.url), challengeOf(request.headers)).kind === 'watch';
 
-      const handle = (request: Request, server: IdleTimers): Response => {
+      const handle = (request: Request, server: IdleTimers): Response | Promise<Response> => {
         if (isWatch(request)) server.timeout(request, 0); // it is silent between heartbeats: never idle-closed
         return respond(request);
       };

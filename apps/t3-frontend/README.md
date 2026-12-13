@@ -34,7 +34,7 @@ asset URLs; the path and a content hash are printed. A build is cached by the ta
 runs at a time (it uses up to 8 GB of memory in its container).
 
 The server that serves the folder adds `/agentlab.json` (`{ "hub": "<hub origin>", "version": "…" }`); the build holds no
-address. Without it, or with the hub down, the Agentlab group says "Agentlab hub not reachable" and nothing else changes. One missed poll does not say it: three in a row over 20 s do, polls then retry every 5 s (15 s once down), and window focus, coming back online or any answer clears it.
+address. Without it, or with the hub down, the Agentlab group says "Agentlab hub not reachable" (its tooltip says why: a timeout, an HTTP status, a network error) and nothing else changes. The page never fetches the hub across origins: the Needs-you count and a thread's chip are read from the frontend server's own `/agentlab/nav` and `/agentlab/thread`, which ask the hub (Chromium blocks a fetch from `t3code://app` to a private address); the frames are navigations and are not affected. One missed poll does not say it: three in a row over 20 s do, polls then retry every 5 s (15 s once down), and window focus, coming back online or any answer clears it.
 
 ## Update to a new T3 tag
 
