@@ -646,6 +646,11 @@ function again(base: string, body: Record<string, string>): Button[] {
   return [retry, dismiss];
 }
 
+// A review that failed only because its PR was closed first (older versions failed the job): nothing for anyone to do.
+export function reviewOfClosedPr(j: JobView): boolean {
+  return j.name === 'review' && /\bthe PR is closed$/.test(j.failedReason ?? '');
+}
+
 function* failedJobs(f: FailedJobs, comps: Companion[]): Generator<Need> {
   for (const [agent, list] of f.agents) {
     for (const j of list) {
@@ -683,6 +688,7 @@ function* failedJobs(f: FailedJobs, comps: Companion[]): Generator<Need> {
     });
   }
   for (const [name, j] of f.companions) {
+    if (reviewOfClosedPr(j)) continue;
     const c = comps.find((x) => x.name === name);
     const buttons = again(`/api/companions/${name}/jobs`, { queue: j.queue, id: j.id });
     const title = `${c?.display ?? name}: ${j.title} failed`;

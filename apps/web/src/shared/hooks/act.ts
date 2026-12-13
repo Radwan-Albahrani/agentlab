@@ -29,14 +29,19 @@ export function useAct() {
   );
 }
 
-/** Puts `text` on the clipboard and says so. */
-export async function copyText(text: string, what = 'Copied') {
+/** Puts `text` on the clipboard and says so; resolves whether it got there. */
+export async function copyText(text: string, what = 'Copied'): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);
     say(what);
+    return true;
   } catch {
-    if (copyBySelection(text)) say(what);
-    else say('Can’t copy here: select the text instead', { bad: true });
+    if (copyBySelection(text)) {
+      say(what);
+      return true;
+    }
+    say('Can’t copy here: select the text instead', { bad: true });
+    return false;
   }
 }
 

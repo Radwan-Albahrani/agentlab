@@ -27,6 +27,14 @@ export class StartFailedError extends Error {
   }
 }
 
+// The PR was closed or merged before its review could start: nothing to review, and nothing for anyone to fix.
+export class PrNotOpenError extends Error {
+  constructor(prState: string) {
+    super(`the PR is ${prState}`);
+    this.name = 'PrNotOpenError';
+  }
+}
+
 // The Reviews switch went off while the review was being sized: its chat is not started.
 export class ReviewsOffError extends Error {
   constructor() {
@@ -77,7 +85,7 @@ export async function openChat(item: Queued, e: ReviewEntry, requestId: string):
   const a = app();
   if (!a) throw new GitHubError({ status: 0, detail: 'the GitHub App is not set up' });
   const f = await pulls.facts(a, item.repo, item.number);
-  if (f.state !== 'open') throw new GitHubError({ status: 0, detail: `the PR is ${f.state}` });
+  if (f.state !== 'open') throw new PrNotOpenError(f.state);
   if (f.fork)
     throw new GitHubError({
       status: 0,

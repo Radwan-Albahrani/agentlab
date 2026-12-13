@@ -1,18 +1,29 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { needsCount, parseConfig, parseThreadLinks, type AgentlabConfig, type ThreadLink } from './bridge.logic';
+import {
+  needsCount,
+  parseConfig,
+  parseThreadLinks,
+  pollDelay,
+  REACH_START,
+  reachAfter,
+  type AgentlabConfig,
+  type Reach,
+  type ThreadLink,
+} from './bridge.logic';
 
 export interface AgentlabState {
   config: AgentlabConfig | null | undefined; // undefined while /agentlab.json loads, null when it is missing
-  reachable: boolean | null; // whether the hub answered the last time it was asked; null before the first answer
+  reachable: boolean | null; // false only after a run of polls without an answer; null before the first answer
   needs: number | null; // the hub's Needs-you count
 }
 
-const POLL_MS = 60_000;
-// a hub that does not answer (a tailnet that is down drops packets) is unreachable after this
+// a hub that does not answer (a tailnet that is down drops packets) has missed this poll after this
 const ASK_MS = 8_000;
 
 let state: AgentlabState = { config: undefined, reachable: null, needs: null };
+let reach: Reach = REACH_START;
 let loading: Promise<void> | null = null;
+let asking: Promise<void> | null = null;
 let users = 0;
 let stop: (() => void) | null = null;
 const listeners = new Set<() => void>();
@@ -32,30 +43,55 @@ function loadConfig(): Promise<void> {
   return loading;
 }
 
-async function refreshNeeds(): Promise<void> {
+async function askHub(): Promise<void> {
   if (state.config === null) {
     loading = null; // a config that was missing is asked for again
     await loadConfig();
   }
   const hub = state.config?.hub;
   if (!hub) return;
+  let count: number | null = null;
   try {
     const response = await fetch(`${hub}/api/nav`, { credentials: 'omit', signal: AbortSignal.timeout(ASK_MS) });
-    const count = response.ok ? needsCount(await response.json()) : null;
-    update(count === null ? { reachable: false } : { reachable: true, needs: count });
+    count = response.ok ? needsCount(await response.json()) : null;
   } catch {
-    update({ reachable: false });
+    count = null;
   }
+  reach = reachAfter(reach, count !== null, Date.now());
+  update(count === null ? { reachable: reach.reachable } : { reachable: true, needs: count });
+}
+
+// one ask at a time: focus and online arriving together are one ask
+function refreshNeeds(): Promise<void> {
+  asking ??= askHub().finally(() => {
+    asking = null;
+  });
+  return asking;
 }
 
 function start(): void {
-  void loadConfig().then(refreshNeeds);
-  const timer = setInterval(() => void refreshNeeds(), POLL_MS);
-  const onFocus = () => void refreshNeeds();
-  window.addEventListener('focus', onFocus);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let running = true;
+  // a hub that answered is asked again in a minute, one that is missing in seconds
+  const poll = () => {
+    clearTimeout(timer);
+    void refreshNeeds().then(() => {
+      clearTimeout(timer);
+      if (running) timer = setTimeout(poll, pollDelay(reach));
+    });
+  };
+  void loadConfig().then(poll);
+  // back at the window or back online: ask now
+  const onBack = () => {
+    if (state.config !== undefined) poll();
+  };
+  window.addEventListener('focus', onBack);
+  window.addEventListener('online', onBack);
   stop = () => {
-    clearInterval(timer);
-    window.removeEventListener('focus', onFocus);
+    running = false;
+    clearTimeout(timer);
+    window.removeEventListener('focus', onBack);
+    window.removeEventListener('online', onBack);
   };
 }
 
@@ -75,6 +111,7 @@ export function useAgentlabState(): AgentlabState {
 
 /** The hub says it is reachable (its frame answered) or that its count changed. */
 export function setHubSignal(signal: Partial<Pick<AgentlabState, 'needs' | 'reachable'>>): void {
+  if (signal.reachable) reach = reachAfter(reach, true, Date.now());
   update(signal);
 }
 

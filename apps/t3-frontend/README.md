@@ -2,7 +2,7 @@
 
 T3 Code's desktop app can load a custom frontend (View → Use Custom Frontend…). This is T3's own web app (`apps/web` at a
 release tag) with Agentlab added natively: an **Agentlab** group in the sidebar (Needs you with its count, Docket,
-Agents, Companions, People, System), the same pages as command palette entries, and a chip on a thread the hub knows
+Agents, Companions, System; People is reached from Companions), the same pages as command palette entries, and a chip on a thread the hub knows
 (its Docket issue or companion task). The pages themselves are the hub's, in a frame (`?embed=t3`), so every hub feature
 works at once and stays in step with the hub.
 
@@ -34,7 +34,7 @@ asset URLs; the path and a content hash are printed. A build is cached by the ta
 runs at a time (it uses up to 8 GB of memory in its container).
 
 The server that serves the folder adds `/agentlab.json` (`{ "hub": "<hub origin>", "version": "…" }`); the build holds no
-address. Without it, or with the hub down, the Agentlab group says "Agentlab hub not reachable" and nothing else changes.
+address. Without it, or with the hub down, the Agentlab group says "Agentlab hub not reachable" and nothing else changes. One missed poll does not say it: three in a row over 20 s do, polls then retry every 5 s (15 s once down), and window focus, coming back online or any answer clears it.
 
 ## Update to a new T3 tag
 
@@ -51,7 +51,7 @@ The tag is `v` and the installed desktop app's version (About T3 Code).
 | ---------------------------- | ---------------------------------------- | ------------------------------------------------ |
 | `0001-sidebar-group.patch`   | `components/sidebar/SidebarChrome.tsx`   | renders `<AgentlabSidebarGroup />` in the footer |
 |                              | `components/sidebar/mainAppLocation.ts`  | `/agentlab…` is a utility page (shows Back)      |
-| `0002-command-palette.patch` | `components/CommandPalette.tsx`          | adds the six "Agentlab: …" actions               |
+| `0002-command-palette.patch` | `components/CommandPalette.tsx`          | adds the five "Agentlab: …" actions              |
 | `0003-thread-chip.patch`     | `components/chat/ThreadDetailsPanel.tsx` | renders `<AgentlabThreadChip />` under issues    |
 
 The route `/_chat/agentlab/$` is a new file; the route tree is generated at build. Desktop keeps hash routing, so an
@@ -77,5 +77,5 @@ theme) and `go` (`path`, when the route changed without the frame: sidebar, pale
 
 Calls T3 makes to the hub itself (cross-origin, `credentials: 'omit'`; the hub knows the desktop by its network identity):
 
-- `GET <hub>/api/nav` → `{ attention }`: the Needs-you count, every 60 s and on window focus.
+- `GET <hub>/api/nav` → `{ attention }`: the Needs-you count, every 60 s, on window focus and when the network is back.
 - `GET <hub>/api/t3/thread?thread=<threadId>` → `{ docket?: { key, title, path }, task?: { title, path } }` or 404: the chip.

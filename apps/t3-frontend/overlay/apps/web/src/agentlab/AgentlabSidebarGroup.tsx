@@ -34,7 +34,7 @@ function readOpen(): boolean {
   }
 }
 
-/** The Agentlab pages in T3's sidebar: Needs you (with its count), Docket, Agents, Companions, People and System. */
+/** The Agentlab pages in T3's sidebar: Needs you (with its count), Docket, Agents, Companions and System. */
 export const AgentlabSidebarGroup = memo(function AgentlabSidebarGroup() {
   const state = useAgentlabState();
   const navigate = useNavigate();

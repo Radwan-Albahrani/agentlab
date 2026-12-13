@@ -60,6 +60,7 @@ import { InboxItem } from '@/features/inbox/components/InboxItem';
 import { useShell } from '@/shared/hooks/shell';
 import { inHub } from '@/shared/utils/places';
 import { useLive } from '@/features/overview';
+import { T3DesktopLink } from '@/features/t3-frontend';
 
 /** Where a row without a decision opens: a T3 chat in the app or on the web signed in, its page here, else a link out. */
 const opens = (to: string, openT3: (href: string) => () => void) => {
@@ -535,6 +536,7 @@ export default function NeedsYou() {
           </Group>
         </Disclosure>
       )}
+      <T3DesktopLink />
     </Screen>
   );
 }
