@@ -2,6 +2,7 @@
 import { basename, resolve } from 'node:path';
 import { portsOnly, privateNetwork, type Cluster } from '@/core/config.ts';
 import { CHECKOUT, REPO, sizeBytes } from '@/core/util.ts';
+import { render } from '@/features/stacks/index.ts';
 
 // Where the host runs agentctl and the host programs from (cli/agentctl, the launcher, keeps these current).
 export const BUN = '/opt/agentlab/bun/current/bun';
@@ -36,6 +37,10 @@ export const stepVars = (cfg: Cluster, configPath: string): Record<string, strin
     AGENTLAB_MEMORY_MAX: String(total),
     AGENTLAB_MEMORY_HIGH: String(Math.max(total - 2 * 2 ** 30, Math.floor(total * 0.9))),
     AGENTLAB_SERVE: portsOnly(cfg) ? '' : '1',
+    AGENTLAB_SERVE_EXTRA: render
+      .tailnetServes(cfg)
+      .map((s) => `${s.https}=${s.target}`)
+      .join(' '),
     AGENTLAB_COOLIFY_TOKEN: cfg.coolify.token_file,
     AGENTLAB_COOLIFY_URL: cfg.coolify.url,
     AGENTLAB_COOLIFY_DOMAIN: cfg.coolify_domain,

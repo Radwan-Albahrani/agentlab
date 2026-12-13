@@ -161,6 +161,8 @@ const PROJECT = /^[a-z0-9][a-z0-9_-]*$/; // what Docker Compose accepts as a pro
 const AGENT_KEYS = new Set(['id', 'owner', 'memory', 'cpus', 'publish', 'hostname', 'image', 'color']);
 const COMPANION_KEYS = new Set(['name', 'agent', 'display_name']);
 
+const T3_FRONTEND_HTTPS_PORT = 8444; // Tailscale ingress: beside the hub's 8443
+
 const MODES: Record<AuthMode, [Ingress, Ingress[]]> = {
   'cloudflare-access': ['cloudflared', ['cloudflared']],
   tailscale: ['tailscale', ['tailscale']],
@@ -190,6 +192,7 @@ export const SCHEMA: Record<string, Record<string, unknown>> = {
     publish: 0,
     extra_stacks: [],
     t3_frontend_port: 7193,
+    t3_frontend_https_port: 0,
     t3_frontend_version: '',
     bark_port: 0,
     bark_url: '',
@@ -717,6 +720,8 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   if (hub['bark_port']) hub['bark_port'] = port(hub['bark_port'], '[hub] bark_port', problems);
   if (hub['t3_frontend_port'])
     hub['t3_frontend_port'] = port(hub['t3_frontend_port'], '[hub] t3_frontend_port', problems);
+  if (hub['t3_frontend_https_port'])
+    hub['t3_frontend_https_port'] = port(hub['t3_frontend_https_port'], '[hub] t3_frontend_https_port', problems);
   if (hub['t3_frontend_version'] && !/^\d+\.\d+\.\d+(?:[-+][\w.]+)?$/.test(str(hub['t3_frontend_version']))) {
     problems.push('[hub] t3_frontend_version must be a T3 version like "0.1.16" ("" follows the agents)');
   }
@@ -882,11 +887,25 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     }
     if (published.length !== new Set(published).size) problems.push('a published port is used twice');
   }
-  // the T3 frontend is published beside the hub (the desktop app needs a private host), so it exists only with hub.publish
-  const t3FrontendPort = hubPublish && isInt(hub['t3_frontend_port']) ? hub['t3_frontend_port'] : 0;
+  // the T3 frontend: on (0 = off); it opens a host port only beside a published hub, and is given a tailnet HTTPS port
+  // (t3FrontendAccess says how each mode reaches it)
+  const t3FrontendOn = isInt(hub['t3_frontend_port']) ? hub['t3_frontend_port'] : 0;
+  const t3FrontendPort = hubPublish ? t3FrontendOn : 0;
   const barkTaken = isInt(hub['bark_port']) ? hub['bark_port'] : 0;
   if (t3FrontendPort && [...published, barkTaken].includes(t3FrontendPort)) {
     problems.push('[hub] t3_frontend_port is already used by a published port or bark_port');
+  }
+  const throughEdge =
+    a['ingress'] === 'tailscale' && !(hubPublish && agents.length > 0 && agents.every((x) => 't3' in x.publish));
+  const t3FrontendHttps =
+    (isInt(hub['t3_frontend_https_port']) ? hub['t3_frontend_https_port'] : 0) ||
+    (t3FrontendOn && throughEdge ? T3_FRONTEND_HTTPS_PORT : 0);
+  if (
+    t3FrontendOn &&
+    t3FrontendHttps &&
+    [443, a['hub_port'], ...published, barkTaken, t3FrontendPort].includes(t3FrontendHttps)
+  ) {
+    problems.push('[hub] t3_frontend_https_port is already used by 443, hub_port, a published port or bark_port');
   }
   const slugs = new Map<string, string[]>();
   for (const o of new Set(agents.map((x) => x.owner).filter((o) => EMAIL.test(o)))) {
@@ -1009,7 +1028,8 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
     publish_address: str(c['publish_address']),
     hub: {
       publish: hubPublish,
-      t3_frontend_port: t3FrontendPort,
+      t3_frontend_port: t3FrontendOn,
+      t3_frontend_https_port: t3FrontendOn ? t3FrontendHttps : 0,
       t3_frontend_version: str(hub['t3_frontend_version']),
       extra_stacks: hub['extra_stacks'] as string[],
       extra_secrets: {

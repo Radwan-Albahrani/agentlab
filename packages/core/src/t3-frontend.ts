@@ -23,7 +23,8 @@ export const NO_BUILDS: BuildState = { good: null, building: null, failed: null 
 // the wanted one) or failed (the wanted one failed; an earlier good build, if any, is still served).
 export const T3Frontend = z.object({
   state: z.enum(BUILD_STATES),
-  url: z.string(), // what the desktop app is given
+  url: z.string(), // what the desktop app is given ('' when this cluster's access method cannot serve it)
+  note: z.string(), // what a person should know about the address or why there is none ('' nothing)
   fingerprint: z.string(), // what its dialog shows, to compare ('' until the server has made its key)
   wanted: z.string(), // the T3 version it should be built for ('' until an agent reports one)
   t3: z.string(), // the T3 version of the build in use ('' none)

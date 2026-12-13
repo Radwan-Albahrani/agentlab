@@ -87,6 +87,7 @@ export function clusterOf(
     hub: {
       publish: 0,
       t3_frontend_port: 0,
+      t3_frontend_https_port: 0,
       t3_frontend_version: '',
       extra_stacks: [],
       extra_secrets: { folder: '', map: '', label: '' },

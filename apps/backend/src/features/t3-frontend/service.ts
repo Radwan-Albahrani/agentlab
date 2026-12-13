@@ -15,18 +15,27 @@ export interface FrontendOptions {
   readonly hub: () => string; // the hub's origin as the owner reaches it
   readonly version: () => string; // the agentlab release serving this build
   readonly heartbeatMs?: number;
+  readonly idleTimeoutS?: number; // seconds a plain request may take to move bytes; the watch is exempt
+}
+
+// the part of Bun's server the idle timer is set through
+export interface IdleTimers {
+  readonly timeout: (request: Request, seconds: number) => void;
 }
 
 export interface Frontend {
   readonly identity: Identity;
   // one request's answer; a watch stays open until the desktop goes
   readonly respond: (request: Request) => Response;
+  // what the listener runs: respond, and the watch taken off the idle timer
+  readonly handle: (request: Request, server: IdleTimers) => Response;
   // listens until the scope closes; the port it listens on (the one asked for, or the one the system gave for 0)
   readonly serve: (port: number, host?: string) => Effect.Effect<number, ListenError, Scope.Scope>;
 }
 
 const NOT_BUILT = 'The T3 frontend is not built yet.';
 const HEALTH_PATH = '/health';
+const IDLE_TIMEOUT_S = 30; // for a plain request (Bun's default is 10)
 
 export class T3FrontendService extends Context.Service<T3FrontendService, Frontend>()(
   'agentlab/t3-frontend/T3FrontendService',
@@ -104,13 +113,28 @@ export class T3FrontendService extends Context.Service<T3FrontendService, Fronte
         return answer(fileReply(signing, want.pathname, found, page));
       };
 
+      const isWatch = (request: Request): boolean =>
+        wantOf(request.method, new URL(request.url), challengeOf(request.headers)).kind === 'watch';
+
+      const handle = (request: Request, server: IdleTimers): Response => {
+        if (isWatch(request)) server.timeout(request, 0); // it is silent between heartbeats: never idle-closed
+        return respond(request);
+      };
+
       return {
         identity,
         respond,
+        handle,
         serve: (port, host = '0.0.0.0') =>
           Effect.acquireRelease(
             Effect.try({
-              try: () => Bun.serve({ port, hostname: host, fetch: respond }),
+              try: () =>
+                Bun.serve({
+                  port,
+                  hostname: host,
+                  idleTimeout: options.idleTimeoutS ?? IDLE_TIMEOUT_S,
+                  fetch: handle,
+                }),
               catch: (cause) => new ListenError({ port, cause }),
             }),
             (server) => Effect.promise(() => server.stop(true)),

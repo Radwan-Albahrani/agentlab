@@ -1,5 +1,5 @@
 // Everything agentctl generates from the config, as {path under <data>/rendered: text}; pure functions.
-import { hubAddress } from '@agentlab/platform/cluster';
+import { hubAddress, t3FrontendAccess } from '@agentlab/platform/cluster';
 import { KEYS_DIR as ACCOUNTS_KEYS } from '@agentlab/core/accounts';
 import { RELAY_PATH_PATTERN } from '@agentlab/core/local-rules';
 import { createHash } from 'node:crypto';
@@ -94,10 +94,31 @@ const T3_FRONTEND_PORT = 8080;
 export const AGENT_QUEUE_SOCKET = '/run/agent/queue.sock'; // inside the agent container (supervisord's `queue`)
 export const HUB_QUEUE_UID = 999; // the Valkey image's own user: the hub runs as root and reaches it either way
 
-// Pass-1 entrypoints: `ingress` (cloudflared / tailscale serve), `hubingress` (tailscale hub port), `websecure` (443).
+// Pass-1 entrypoints: `ingress` (cloudflared / tailscale serve), `hubingress` (tailscale hub port), `t3ingress` (tailscale,
+// the T3 frontend's port), `websecure` (443).
 export const INGRESS_PORT = 8088;
 export const HUB_INGRESS_PORT = 8090;
+export const T3_INGRESS_PORT = 8091; // `t3ingress`: the T3 desktop's frontend, behind the gate like the hub
 export const ROUTED = '127.0.0.1:8089';
+
+export interface TailnetServe {
+  https: number; // the tailnet HTTPS port
+  target: string; // what `tailscale serve` proxies it to, on this host
+}
+
+// What `tailscale serve` is asked for beyond 443 and the hub's port (those are the edge's): the T3 desktop's frontend,
+// and with published ports (no edge) the hub as well, whose HTTPS the desktop's page needs. Tailnet only, never Funnel.
+export function tailnetServes(cfg: Cluster): TailnetServe[] {
+  const access = t3FrontendAccess(cfg);
+  const host = cfg.publish_address === '0.0.0.0' || cfg.publish_address === '::' ? '127.0.0.1' : cfg.publish_address;
+  if (access.route === 'edge')
+    return [{ https: cfg.hub.t3_frontend_https_port, target: `http://127.0.0.1:${T3_INGRESS_PORT}` }];
+  if (access.route !== 'serve') return [];
+  return [
+    { https: cfg.auth.hub_port, target: `http://${host}:${cfg.hub.publish}` },
+    { https: cfg.hub.t3_frontend_https_port, target: `http://${host}:${cfg.hub.t3_frontend_port}` },
+  ];
+}
 // The edge's health check: Traefik's /ping on an entrypoint of its own, loopback only; `traefik healthcheck` needs the
 // same flags to find it.
 export const PING = '127.0.0.1:8082';
@@ -110,6 +131,7 @@ export const TINYAUTH_HEADERS = ['Remote-User', 'Remote-Email', 'Remote-Name', '
 
 // Pass-2 priorities: an agent's tools beat the gate's menu, which beats T3's catch-all path.
 export const PRIORITY = { tool: 500, menu: 400, t3: 200, gate: 100 } as const;
+const T3_FRONTEND_PRIORITY = 600; // above the hub's route, whose site it shares
 
 export function network(agentId: string): string {
   return `agentlab-${agentId}`;
@@ -216,6 +238,10 @@ export function edgeService(cfg: Cluster, reads: Reads): Doc {
   if (auth.ingress === 'tailscale') {
     command.push(`--entrypoints.hubingress.address=:${HUB_INGRESS_PORT}`);
     ports.push(`127.0.0.1:${HUB_INGRESS_PORT}:${HUB_INGRESS_PORT}`);
+    if (t3FrontendAccess(cfg).route === 'edge') {
+      command.push(`--entrypoints.t3ingress.address=:${T3_INGRESS_PORT}`);
+      ports.push(`127.0.0.1:${T3_INGRESS_PORT}:${T3_INGRESS_PORT}`);
+    }
   }
   if (auth.ingress === 'public') {
     command.push(
@@ -426,16 +452,18 @@ export function core(cfg: Cluster, reads: Reads): Doc & { services: Record<strin
     hub.environment['HUB_PUBLISHED_PORT'] = String(HUB_PUBLISHED_PORT);
     hub.environment['HUB_DOCKET_PUBLISHED_URL'] = `http://${DOCKET_PUBLISHED_IP}:${DOCKET_PUBLISHED_PORT}`;
   }
-  if (cfg.hub.t3_frontend_port) services['t3-frontend'] = t3FrontendService(cfg);
+  if (t3FrontendAccess(cfg).route !== 'off') services['t3-frontend'] = t3FrontendService(cfg);
   if (cfg.auth.mode === 'tinyauth') services['tinyauth'] = tinyauthService(cfg, reads);
   if (privateNetwork(cfg)) services['cloudflared'] = cloudflaredService(cfg, reads);
   const networks = [EDGE_NETWORK, DOCKET_NETWORK, ...(cfg.hub.publish ? [HUB_PUBLISHED_NETWORK] : [])];
   return { services, networks: external(...networks) };
 }
 
-// The T3 desktop's custom frontend: the build the host made (read-only), served signed on its own published port. It
-// keeps its private key in its own secrets folder, and answers nothing that is private.
+// The T3 desktop's custom frontend: the build the host made (read-only), served signed on its own published port (beside a
+// published hub) or through the edge (Tailscale ingress). It keeps its private key in its own secrets folder, and answers
+// nothing that is private.
 function t3FrontendService(cfg: Cluster): Doc {
+  const published = t3FrontendAccess(cfg).route !== 'edge'; // through the edge it opens no host port: nothing skips the gate
   return {
     ...image(cfg, 'hub'),
     ...fromRelease('t3-frontend'),
@@ -454,7 +482,7 @@ function t3FrontendService(cfg: Cluster): Doc {
       `${cfg.data}/t3-frontend:${T3_FRONTEND_BUILDS}:ro`,
       `${cfg.data}/secrets/t3-frontend:${T3_FRONTEND_SECRETS}`,
     ],
-    ports: [`${cfg.publish_address}:${cfg.hub.t3_frontend_port}:${T3_FRONTEND_PORT}`],
+    ...(published ? { ports: [`${cfg.publish_address}:${cfg.hub.t3_frontend_port}:${T3_FRONTEND_PORT}`] } : {}),
     networks: { [EDGE_NETWORK]: { aliases: ['t3-frontend'] } },
     mem_limit: '128m',
   };
@@ -900,6 +928,26 @@ export function edge(cfg: Cluster): Doc {
   }
   lb('hub', 'http://hub:8080');
   route('hub', site('hub'), 'hub', [], ['routed']);
+  if (t3FrontendAccess(cfg).route === 'edge') {
+    // The same sign-in as the hub (site `hub`); `Target` is stamped after the gate, so no client can ask for it.
+    lb('t3-frontend', 'http://t3-frontend:8080');
+    middlewares['to-t3-frontend'] = { headers: { customRequestHeaders: { 'X-Agentlab-Target': 't3-frontend' } } };
+    route(
+      'in-t3-frontend',
+      'PathPrefix(`/`)',
+      'pass2',
+      [strip('site-t3-frontend', 'hub'), ...checks, 'to-t3-frontend'],
+      ['t3ingress'],
+    );
+    route(
+      't3-frontend',
+      `${site('hub')} && Header(\`X-Agentlab-Target\`, \`t3-frontend\`)`,
+      't3-frontend',
+      [],
+      ['routed'],
+      T3_FRONTEND_PRIORITY,
+    );
+  }
   if (cfg.hooks_domain && ingress !== 'tailscale') {
     lb('docket-hooks', 'http://docket:8080');
     middlewares['hooks-path'] = { replacePathRegex: { regex: '^/(github|linear)$', replacement: '/hooks/$1' } };

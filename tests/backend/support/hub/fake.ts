@@ -213,6 +213,7 @@ export class Upstream {
   t3Frontend: T3Frontend = {
     state: 'ready',
     url: 'http://hub.example.com:7193',
+    note: '',
     fingerprint: 'a1b2 c3d4 e5f6 0718 293a 4b5c',
     wanted: '0.1.16',
     t3: '0.1.16',

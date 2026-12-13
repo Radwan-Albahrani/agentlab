@@ -2,7 +2,7 @@
 // release's overlay), the record of builds the hub's card reads, and the build itself: run by the host queue's job in a
 // process of its own, kept apart from the one being served until it is whole, then switched to atomically.
 import { BuildState, NO_BUILDS, type BuildKey, type T3Frontend } from '@agentlab/core/t3-frontend';
-import { t3FrontendUrl } from '@agentlab/platform/cluster';
+import { t3FrontendAccess } from '@agentlab/platform/cluster';
 import { replaceLinkEffect, writeJsonAtomicEffect } from '@agentlab/platform/files';
 import { mkdir, rename, rm } from '@agentlab/platform/files/fs';
 import { Context, Effect, Layer } from 'effect';
@@ -57,7 +57,7 @@ export class T3FrontendBuildService extends Context.Service<T3FrontendBuildServi
     const release = options.release ?? RELEASE;
     const data = host.paths.data;
     const statePath = join(folderOf(data), STATE_FILE);
-    const served = (): boolean => host.cluster().hub.t3_frontend_port > 0;
+    const served = (): boolean => t3FrontendAccess(host.cluster()).route !== 'off';
 
     const readState = Effect.sync((): BuildState => {
       try {
@@ -111,7 +111,7 @@ export class T3FrontendBuildService extends Context.Service<T3FrontendBuildServi
     });
 
     const status = Effect.gen(function* summarizing() {
-      return summary(yield* readState, yield* wanted, served(), t3FrontendUrl(host.cluster()), yield* fingerprint);
+      return summary(yield* readState, yield* wanted, served(), t3FrontendAccess(host.cluster()), yield* fingerprint);
     });
 
     const check = Effect.gen(function* checking() {

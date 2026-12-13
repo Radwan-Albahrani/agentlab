@@ -5,6 +5,7 @@ import type { View } from '@/features/display/index.ts';
 const OFF: T3Desktop = {
   state: 'off',
   url: '',
+  note: '',
   fingerprint: '',
   wanted: '',
   t3: '',

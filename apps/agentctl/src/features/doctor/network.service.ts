@@ -233,7 +233,9 @@ export class DoctorNetworkService extends Context.Service<DoctorNetworkService, 
           `Tailscale ${state || 'not running'}${cli === WINDOWS_TAILSCALE ? ' (Windows)' : ''}`,
           'install Tailscale and run: sudo tailscale up (on WSL: Tailscale for Windows, signed in)',
         );
-        if (config.portsOnly(cfg)) {
+        const extra = render.tailnetServes(cfg);
+        const portsOnly = config.portsOnly(cfg);
+        if (portsOnly && extra.length === 0) {
           c.add(
             'tailscale-ports',
             true,
@@ -258,19 +260,23 @@ export class DoctorNetworkService extends Context.Service<DoctorNetworkService, 
           );
         }
         const serve = cli ? (yield* util.run([cli, 'serve', 'status', '--json'], { check: false }))[1] : '';
-        const want = [`127.0.0.1:${render.INGRESS_PORT}`, `127.0.0.1:${render.HUB_INGRESS_PORT}`];
+        const edge = portsOnly ? [] : [`127.0.0.1:${render.INGRESS_PORT}`, `127.0.0.1:${render.HUB_INGRESS_PORT}`];
+        const want = [...edge, ...extra.map((x) => x.target.replace(/^http:\/\//, ''))];
         c.add(
           'tailscale-serve',
           want.every((w) => serve.includes(w)),
-          'tailscale serve maps 443 and the hub port to the edge',
+          portsOnly
+            ? 'tailscale serve gives the hub and the T3 frontend tailnet HTTPS'
+            : `tailscale serve maps 443, the hub port${extra.length ? ' and the T3 frontend' : ''} to the edge`,
           'agentctl install (step tailscale)',
         );
+        const ports = [...(portsOnly ? [] : [443, cfg.auth.hub_port]), ...extra.map((x) => x.https)];
         c.add(
           'tailscale-acl',
           false,
           'who may reach this machine is decided by your tailnet ACL',
           'manual: in the Tailscale admin console, allow exactly the agent owners and admins to reach this node on ' +
-            `443 and ${cfg.auth.hub_port}`,
+            (ports.length === 2 ? ports.join(' and ') : ports.join(', ')),
           'warning',
         );
       });

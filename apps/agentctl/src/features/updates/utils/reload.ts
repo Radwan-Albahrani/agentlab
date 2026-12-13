@@ -4,6 +4,7 @@
 // started with, and the reload restarts exactly the units whose key moved, side by side, each behind a health gate of its
 // own. A unit whose container this run recreated already started on the current release and is only recorded.
 // This file holds what needs no machine: the units, the record's shape and what a container's state says.
+import { t3FrontendAccess } from '@agentlab/platform/cluster';
 import { join } from 'node:path';
 import type { Cluster } from '@/core/config.ts';
 import { isObject, type Json } from '@/core/util.ts';
@@ -36,7 +37,7 @@ export function units(cfg: Cluster): Unit[] {
       entry: release.entry('docket'),
       reads: [release.migrations('docket')],
     },
-    ...(cfg.hub.t3_frontend_port
+    ...(t3FrontendAccess(cfg).route !== 'off'
       ? [
           {
             id: 't3-frontend',
