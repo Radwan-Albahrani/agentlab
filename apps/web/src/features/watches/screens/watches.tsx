@@ -889,8 +889,8 @@ function StartSheet({
     <FormSheet
       open={open}
       onOpenChange={onOpenChange}
-      title="Watch a PR"
-      submit={prs.length > 1 ? `Watch ${prs.length}` : 'Watch'}
+      title="Watch"
+      submit="Watch"
       busy={busy}
       canSubmit={prs.length > 0 && bad.length === 0}
       onSubmit={() => {

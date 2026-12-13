@@ -41,7 +41,8 @@ const styles = stylex.create({
   area: {
     padding: `${space.lg} ${space.xl}`,
     borderRadius: radius.md,
-    backgroundColor: colors.panel,
+    // the page's own grey: a sheet and a dialog are white in light, so the panel colour would not show as a well
+    backgroundColor: colors.bg,
     fontSize: { default: '17px', [media.desktop]: type.body },
     lineHeight: 1.45,
     resize: 'none',
@@ -50,7 +51,7 @@ const styles = stylex.create({
     maxHeight: `calc(11.6em + 2 * ${space.lg})`,
     overflowY: 'auto',
     boxShadow: {
-      default: 'none',
+      default: `inset 0 0 0 1px ${colors.line}`,
       ':focus-visible': {
         default: `inset 0 0 0 2px ${colors.focus}`,
         ':is([aria-invalid="true"])': `inset 0 0 0 2px ${colors.bad}`,
