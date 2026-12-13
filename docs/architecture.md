@@ -979,10 +979,11 @@ together could fill it before the pool fills.
 
 **Levels** (one rule, `WARN_AT`/`BLOCK_AT`, `levelOf`). At 80% of the pool, of the WSL disk (or under 8 GB free on it),
 or of an agent's share (the disk it lives on), the admins get a push and every affected agent gets a short notice in
-its active T3 chat (through `@agentlab/t3`), once per crossing. The janitor starts at that same crossing (80%), so the
-disk is cleaned before agents are asked to clean it: the push goes out at once, but an agent's notice for the WSL disk
-or its own share waits (kept in `alerts.json`, `held`) until that cleanup has finished and the disks were measured again,
-and goes only if the disk is still at its level then (or after 30 minutes, if the cleanup never finishes). At 95% (on the WSL disk, or under 4 GB free), new image
+its active T3 chat (through `@agentlab/t3`), once per crossing, at the same moment. The notice gives the agent the
+owner's permission to start deleting right away, without asking (its own scratch, build caches, finished worktrees,
+test temp folders, Docker build cache and unused images it made) and says what never to delete (unsaved work, other
+people's data, live databases, secrets, the agents pool). The janitor starts at that same crossing (80%) and cleans on
+its own. At 95% (on the WSL disk, or under 4 GB free), new image
 builds, deploys and heavy jobs are refused with the reason until space is freed; `agentctl update` and `images build`
 clean first and refuse only if that was not enough, and a WSL disk reaching it starts the janitor's Docker cleanup.
 
