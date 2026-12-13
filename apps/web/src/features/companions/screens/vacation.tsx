@@ -290,7 +290,7 @@ export function VacationPage({ d }: { d: Companion }) {
         footer={
           v.can === false
             ? v.why
-            : `While it is on, ${d.display} answers what reaches you in Slack, as itself and marked as for you. A quick check reads every reply before it goes; what only you can answer waits for you in Slack and in Needs you.`
+            : `While it is on, ${d.display} answers what reaches you in Slack, as itself and marked as for you. A quick check reads each reply first, and it goes straight out. Only a sensitive matter (money, a contract, HR, legal, security, something personal) comes to you to approve, in Slack and in Needs you, and the sender is told meanwhile that you are away.`
         }
       >
         <SwitchRow

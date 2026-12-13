@@ -48,7 +48,7 @@ function vacationFields(name: string): Field[] {
       label: 'Vacation mode',
       type: 'bool',
       default: false,
-      help: `While you are away, ${name} answers people who write to you in the places you choose, in its own name, and tells you what it said. A quick check reads every reply before it goes; what only you can answer (a commitment, money, a contract, something personal) waits for you in Slack and in Needs you, and the sender is told you are away.`,
+      help: `While you are away, ${name} answers people who write to you in the places you choose, in its own name, and tells you what it said. A quick check reads each reply first, and it goes straight out, with a summary to you in your direct messages. Only a sensitive matter (a commitment, money, a contract, HR, legal, security, something personal) comes to you to approve, in Slack and in Needs you, and the sender is told you are away meanwhile.`,
       group: 'vacation',
     },
     {
