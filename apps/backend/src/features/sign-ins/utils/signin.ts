@@ -205,7 +205,8 @@ export async function state(ctx: Ctx, signIns: SignIns, flow: string): Promise<F
     const wired = (await ctx.sh.run('git config --global --get-regexp credential')).out;
     if (!('github' in connectors.load(ctx)) || !wired) await afterGithubLogin(ctx, signIns);
   }
-  const url = urls.find((u) => u.startsWith(spec.link ?? 'https://')) ?? '';
+  const seen = urls.find((u) => u.startsWith(spec.link ?? 'https://')) ?? '';
+  const url = active ? ctx.logins.link(flow, seen) : '';
   return { signedIn, detail, active, url, code, done, screen: screen.slice(-4000) };
 }
 

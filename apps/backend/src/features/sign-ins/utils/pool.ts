@@ -231,6 +231,7 @@ async function flow(ctx: Ctx, key: string): Promise<Flow> {
   const screen = active ? await ctx.logins.sessions.screen(key) : '';
   const done = DONE.test(screen);
   if (done) ctx.logins.finished(key);
+  const seen = (URL_RE.exec(screen)?.[0] ?? '').replace(/[.,)]+$/, '');
   return {
     key,
     name: spec?.name ?? key,
@@ -239,7 +240,7 @@ async function flow(ctx: Ctx, key: string): Promise<Flow> {
     signedIn: false,
     detail: '',
     active,
-    url: (URL_RE.exec(screen)?.[0] ?? '').replace(/[.,)]+$/, ''),
+    url: active ? ctx.logins.link(key, seen) : '',
     code: '',
     done,
     screen: screen.slice(-4000),

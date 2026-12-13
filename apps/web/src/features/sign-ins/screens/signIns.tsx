@@ -30,6 +30,7 @@ import {
   Row,
   Spinner,
   Status,
+  Wraps,
 } from '@agentlab/ui';
 import { copyText, useAct } from '@/shared/hooks/act';
 
@@ -314,9 +315,13 @@ export function SignInSheet({
   const run = useAccountAct(agent);
   return (
     <PageSheet open={open} onOpenChange={onOpenChange} title={title}>
-      <OpenStep name={f.name} url={f.url} hint={f.hint} />
-      <SecondStep f={f} send={(text) => run({ action: 'send', p: f.key, text })} />
-      <Group header="3 · Done">
+      {!f.done && (
+        <>
+          <OpenStep name={f.name} url={f.url} hint={f.hint} />
+          <SecondStep f={f} send={(text) => run({ action: 'send', p: f.key, text })} />
+        </>
+      )}
+      <Group header={f.done ? undefined : '3 · Done'}>
         <Row
           icon={<GlyphTile icon={f.done ? 'check' : 'clock'} tone={f.done ? 'ok' : undefined} />}
           title={f.done ? 'Signed in' : `This updates by itself when ${f.name} confirms`}
@@ -463,26 +468,30 @@ export function ConnectorRow({ agent, c }: { agent: string; c: Connector }) {
       />
       {f?.active && (
         <PageSheet open={open} onOpenChange={setOpen} title={`Sign in to ${c.name}`}>
-          <OpenStep name={c.name} url={f.url} title="Open the sign-in page and approve" />
-          <Group
-            header="2 · Paste the address that fails to load"
-            footer="After approving you land on a localhost or 127.0.0.1 page that won’t open. Copy that whole address here."
-          >
-            <FieldRow
-              label="Address"
-              placeholder="localhost:…/oauth/callback?code=…"
-              button="Finish"
-              onSubmit={(text) => run({ action: 'mcp-send', p: c.key, text })}
-            />
-          </Group>
-          {f.finished && (
+          {f.finished ? (
             <Group>
               <Row
                 icon={<GlyphTile icon={f.ok ? 'check' : 'alert'} tone={f.ok ? 'ok' : 'bad'} />}
                 title={f.ok ? 'Signed in, for Claude and Codex' : 'The sign-in ended without success'}
-                detail={f.ok ? undefined : 'See the terminal, then try again'}
+                detail={f.ok ? undefined : <Wraps>See the terminal, then try again</Wraps>}
+                wrap
               />
             </Group>
+          ) : (
+            <>
+              <OpenStep name={c.name} url={f.url} title="Open the sign-in page and approve" />
+              <Group
+                header="2 · Paste the address that fails to load"
+                footer="After approving you land on a localhost or 127.0.0.1 page that won’t open. Copy that whole address here."
+              >
+                <FieldRow
+                  label="Address"
+                  placeholder="localhost:…/oauth/callback?code=…"
+                  button="Finish"
+                  onSubmit={(text) => run({ action: 'mcp-send', p: c.key, text })}
+                />
+              </Group>
+            </>
           )}
           <Terminal screen={f.screen} />
           <Group>

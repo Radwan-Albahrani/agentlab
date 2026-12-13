@@ -194,7 +194,7 @@ export async function loginState(ctx: Ctx, name: string): Promise<LoginState> {
   const ok = signedIn(ctx, name) && Boolean(screen);
   const finished = ok || screen.includes('[login finished]');
   if (finished) ctx.logins.finished(flow);
-  return { active, url: urls[0] ?? '', finished, ok, screen: screen.slice(-3000) };
+  return { active, url: active ? ctx.logins.link(flow, urls[0] ?? '') : '', finished, ok, screen: screen.slice(-3000) };
 }
 
 export async function remove(ctx: Ctx, name: string): Promise<void> {

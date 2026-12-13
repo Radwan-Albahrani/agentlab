@@ -8,6 +8,7 @@ import {
   menuItem,
   opened,
   settled,
+  sheetsSettled,
   shotName,
   shots,
   still,
@@ -126,6 +127,115 @@ test('sign-ins: AI accounts, the account pool, tools, connectors and the environ
   await expect(group(page, /^Environment/)).toContainText('EXAMPLE_TOKEN');
   // a value never shows whole
   await expect(group(page, /^Environment/)).not.toContainText('example-secret');
+});
+
+const SIGN_IN_LINK = 'https://mcp.sentry.dev/oauth/authorize?response_type=code&client_id=agentlab';
+const SIGN_IN_SCREEN =
+  'Please authorize this client by visiting:\nhttps://mcp.sentry.dev/oauth/authorize?…\nConnected.';
+// a connector sign-in's steps, as the hub answers them: the flow is under way without a link, with one, or finished
+const SIGN_IN_STEPS: [string, { url: string; finished: boolean; ok: boolean }][] = [
+  ['waiting', { url: '', finished: false, ok: false }],
+  ['link', { url: SIGN_IN_LINK, finished: false, ok: false }],
+  ['finished-ok', { url: '', finished: true, ok: true }],
+  ['finished-failed', { url: SIGN_IN_LINK, finished: true, ok: false }],
+];
+
+/** Sentry's row, whose sign-in is in the state `now.flow` holds; `show` opens its sheet, `close` ends it. */
+async function connectorSignIns(page: Page) {
+  const now = { flow: SIGN_IN_STEPS[0]?.[1] ?? { url: '', finished: false, ok: false } };
+  await page.route(/\/api\/agents\/admin\/accounts$/, async (route) => {
+    const res = await route.fetch();
+    const body = (await res.json()) as { connectors: unknown[] };
+    body.connectors.push({
+      key: 'sentry',
+      name: 'Sentry',
+      what: 'Errors',
+      added: true,
+      custom: false,
+      ready: now.flow.ok,
+      flow: { active: true, screen: SIGN_IN_SCREEN, ...now.flow },
+    });
+    await route.fulfill({ response: res, json: body });
+  });
+  await page.goto('/agents/admin/accounts');
+  await settled(page);
+  const row = group(page, /^Connectors/)
+    .getByRole('listitem')
+    .filter({ hasText: 'Sentry' });
+  return {
+    async show(flow: typeof now.flow) {
+      now.flow = flow;
+      await page.reload();
+      await settled(page);
+      await row.click();
+      return opened(page.getByRole('dialog', { name: 'Sign in to Sentry' }));
+    },
+    async close(sheet: Locator) {
+      await sheet
+        .getByRole('button', { name: /^(Close|Cancel sign-in)$/ })
+        .last()
+        .click();
+      await sheetsSettled(page);
+    },
+  };
+}
+
+async function expectSignInSteps(sheet: Locator, state: string) {
+  const outcome = {
+    link: sheet.getByRole('link', { name: /^Open Sentry sign-in/ }),
+    waiting: sheet.getByText('Waiting for the sign-in link…'),
+    paste: sheet.getByText(/^2 · Paste the address/),
+  };
+  if (state === 'waiting' || state === 'link') {
+    await expect(state === 'link' ? outcome.link : outcome.waiting).toBeVisible();
+    await expect(state === 'link' ? outcome.waiting : outcome.link).toHaveCount(0);
+    await expect(outcome.paste).toBeVisible();
+    return;
+  }
+  await expect(
+    sheet.getByText(state === 'finished-ok' ? 'Signed in, for Claude and Codex' : /ended without success/),
+  ).toBeVisible();
+  for (const hidden of Object.values(outcome)) await expect(hidden).toHaveCount(0);
+  await expect(sheet.getByRole('button', { name: 'Close' }).last()).toBeVisible();
+}
+
+test('a connector’s sign-in sheet: waiting, the link, then only the result once it finished (intercepted) @one-theme', async ({
+  page,
+}, info) => {
+  test.skip(isPhone(info));
+  await guard(page);
+  const signIns = await connectorSignIns(page);
+  for (const [state, flow] of SIGN_IN_STEPS) {
+    const sheet = await signIns.show(flow);
+    await expectSignInSteps(sheet, state);
+    if (shots) {
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      await still(sheet);
+      await page.screenshot({ path: shotName(info, `/agents/admin/accounts#connector-sign-in-${state}-1440`) });
+    }
+    await signIns.close(sheet);
+  }
+});
+
+test('a connector’s sign-in sheet on a phone at 390 and 320: every state fits @phone', async ({ page }, info) => {
+  test.skip(!isPhone(info));
+  const errors = await guard(page);
+  const signIns = await connectorSignIns(page);
+  for (const [state, flow] of SIGN_IN_STEPS) {
+    const sheet = await signIns.show(flow);
+    await expectSignInSteps(sheet, state);
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 700 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      if (shots) {
+        await still(sheet);
+        await page.screenshot({ path: shotName(info, `/agents/admin/accounts#connector-sign-in-${state}-${width}`) });
+      }
+    }
+    await page.setViewportSize({ width: 390, height: 700 });
+    await signIns.close(sheet);
+  }
+  expect(errors).toEqual([]);
 });
 
 // the sheet's pages, as the hub answers them (the throwaway hub has no relay address of its own)
