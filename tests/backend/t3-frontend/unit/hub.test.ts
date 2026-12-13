@@ -78,7 +78,11 @@ describe('reading the hub from the desktop’s origin', () => {
       t.app.inject({
         method: 'OPTIONS',
         url,
-        headers: { host: 'hub.example.com', origin, 'access-control-request-method': method },
+        headers: {
+          host: 'hub.example.com',
+          origin,
+          'access-control-request-method': method,
+        },
       });
     const ok = await preflight('/api/overview', APP);
     expect([
@@ -107,13 +111,45 @@ describe('reading the hub from the desktop’s origin', () => {
   });
 });
 
+describe('on a published port (plain http, no gate)', () => {
+  test('the desktop’s origin may frame in embed mode and read, as on the gate’s entry', async () => {
+    const hub = testHub({ HUB_PUBLISHED_OWNER: 'sara@example.com' });
+    const published = { ...hub, app: hub.hub.hub.server({ published: true }) };
+    const page = await get(published, '/docket?embed=t3');
+    expect(page.headers['content-security-policy']).toBe('frame-ancestors t3code://app');
+    const read = await get(published, '/api/overview', { origin: APP });
+    expect([read.status, read.headers['access-control-allow-origin']]).toEqual([200, APP]);
+    expect(read.headers['access-control-allow-credentials']).toBeUndefined();
+  });
+
+  test('nothing widens: another origin and a write get no allowance, and sign-in is still the port’s one owner', async () => {
+    const hub = testHub({ HUB_PUBLISHED_OWNER: 'sara@example.com' });
+    const published = { ...hub, app: hub.hub.hub.server({ published: true }) };
+    const other = await get(published, '/api/overview', {
+      origin: 'http://evil.example',
+    });
+    expect(other.headers['access-control-allow-origin']).toBeUndefined();
+    const write = await post(published, '/api/display/presenting', { on: true }, { origin: APP });
+    expect(write.headers['access-control-allow-origin']).toBeUndefined();
+    const nobody = testHub();
+    useMode(nobody, 'tailscale');
+    const refused = await get({ ...nobody, app: nobody.hub.hub.server({ published: true }) }, '/api/overview');
+    expect(refused.status).toBe(403);
+  });
+});
+
 describe('a chat’s issue', () => {
   test('names the Docket issue the chat’s run works on', async () => {
-    t.up.threadIssues.set('admin:t-1', { identifier: 'ENG-7', title: 'Make the card' });
+    t.up.threadIssues.set('admin:t-1', {
+      identifier: 'ENG-7',
+      title: 'Make the card',
+    });
     const answer = await get(t, '/api/t3/thread?thread=t-1');
     expect([answer.status, answer.json]).toEqual([
       200,
-      { docket: { key: 'ENG-7', title: 'Make the card', path: '/docket/ENG-7' } },
+      {
+        docket: { key: 'ENG-7', title: 'Make the card', path: '/docket/ENG-7' },
+      },
     ]);
   });
 
@@ -151,7 +187,10 @@ describe('a chat’s issue', () => {
   });
 
   test('is never named to someone whose agent it is not', async () => {
-    t.up.threadIssues.set('admin:t-1', { identifier: 'ENG-7', title: 'Make the card' });
+    t.up.threadIssues.set('admin:t-1', {
+      identifier: 'ENG-7',
+      title: 'Make the card',
+    });
     useMode(t, 'cloudflare-access');
     expect((await get(t, '/api/t3/thread?thread=t-1', SARA)).status).toBe(404);
     const owner = await get(t, '/api/t3/thread?thread=t-1', ADMIN);
