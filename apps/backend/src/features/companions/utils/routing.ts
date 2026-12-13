@@ -1,6 +1,6 @@
 // Routes each chat message (chat.onMessage: new words, deduplicated, edits and bots dropped by the transport); the
 // owner and people they gave access give work, anyone else gets one refusal.
-import { cases, inbox, requests } from '@/features/cases/index.ts';
+import { cases, errands, inbox, requests, vacation, vacationReply } from '@/features/cases/index.ts';
 import { chat } from '@/features/channels/index.ts';
 import { config, dryRun, isOwner } from '@/core/companion-config.ts';
 import { drafts, posts } from '@/features/posts/index.ts';
@@ -91,6 +91,11 @@ export async function route(msg: Message): Promise<void> {
   }
   if (msg.reply) return; // a contact's answer no task is waiting for: dropped, never a call
   if (ch === config.requestsChannel() && inbox.route(msg)) return;
+  // vacation mode (the owner's Slack token) comes after what the companion already does with a message: a message to the
+  // owner (not to the bot) is the first thing it takes; a message to the bot itself is taken below, only when its sender
+  // may not give the bot work and it is not a review request.
+  if (!(mentioned || (inDm && (await ownDm(ch)))) && chat.actsAsOwner(ch) && (await vacation.noticed(ev, false)))
+    return;
   const words = chat.ask(text, ch).trim();
   if (
     isOwner(user) &&
@@ -138,6 +143,8 @@ export async function route(msg: Message): Promise<void> {
     return;
   }
   if (!chat.hasAccessIn(ch, user)) {
+    // vacation mode: someone who may not give the bot work wrote to it, which is a message for the owner
+    if (chat.actsAsOwner(ch) && (await vacation.noticed(ev, true))) return;
     if (!inDm || (await ownDm(ch))) await refuse(ch, tts, user);
     return;
   }
@@ -156,6 +163,15 @@ export async function route(msg: Message): Promise<void> {
     else if (mentioned || !thr || topicDm(ch, inDm, thr)) {
       later('task', () => tasks.start(ch, tts, ts, text, null, user));
     }
+    return;
+  }
+  // the owner writing the reply of a vacation case that asked them (Edit on its card)
+  const writing = thr ? taskIn(ch, thr) : undefined;
+  const writes = writing ? vacationReply.editing(writing) : '';
+  if (writing && writes && files === null) {
+    later('vacation reply', async () => {
+      await errands.sendEdited(writing, writes, words);
+    });
     return;
   }
   const found = inDm && thr && !taskIn(ch, thr) ? cases.at(ch, thr) : null;

@@ -262,17 +262,28 @@ export async function escalate(thread: string): Promise<Reply> {
 }
 
 // One model call on the agent's own provider: on the owner's triage tier unless a tier is asked for (a larger prompt
-// for the standard and deep ones); '' when it failed, `away` when it failed only because the agent is restarting.
+// for the standard and deep ones); '' when it failed, `away` when it failed only because the agent is restarting, and
+// `limited` when it is out of usage: when its limit resets (epoch ms), null when nothing says.
 export async function triage(
   prompt: string,
   model?: Tier,
   effort?: Effort,
-): Promise<{ ok: boolean; text: string; error: string; away?: boolean }> {
+): Promise<{ ok: boolean; text: string; error: string; away?: boolean; limited?: { resetsAt: number | null } }> {
   try {
     const message = prompt.slice(0, !model || model === 'quick' ? 20_000 : MAX_TRIAGE);
     const { text } = await api().triage({ message, model, ...(effort ? { effort } : {}) });
     return { ok: true, text, error: '' };
   } catch (error) {
+    const limit =
+      error instanceof CallError && error.status === LIMITED ? LimitOffer.safeParse(error.offer) : undefined;
+    if (limit?.success) {
+      return {
+        ok: false,
+        text: '',
+        error: why(error),
+        limited: { resetsAt: fromWireSecondsOrNull(limit.data.resets_at) },
+      };
+    }
     return { ok: false, text: '', error: why(error), away: error instanceof AgentAway };
   }
 }

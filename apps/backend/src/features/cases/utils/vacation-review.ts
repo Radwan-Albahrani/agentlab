@@ -1,0 +1,316 @@
+// Vacation mode's check of a draft: the person wants to be off the loop, so every outgoing reply gets one quick check (the
+// quick tier, the way the agent triages a message elsewhere): does it reveal anything private or from another
+// conversation, make a commitment only the person can make, or touch a sensitive matter (money, a contract, HR, legal, a
+// security incident, something personal)? Clean: it goes at once, unseen. Flagged: a holding reply goes to the sender at
+// once (the person is away and it was passed to them, nothing of the matter), and the person is asked in Slack and in
+// Needs you, one decision: Send as is, Edit or Don't reply; the real reply follows in the same place. Only when the quick
+// check is unsure does the deep tier decide, once, as the tiebreaker. A check that meets the provider's usage limit waits
+// for its reset (the sender is told a reply is on its way, at once) and carries on, and one the agent could not make is
+// made again; neither fails. Each review is kept in the vacation record (so a restart carries on), the draft and what
+// each check said are kept in the case with the time it took, and the owner is told in their DM what went and why.
+//
+// Slack-only (the reply goes to a Slack sender).
+import {
+  VACATION_AFTER_RESET_MS,
+  VACATION_EVENTS,
+  VACATION_REVIEW_RETRY_MS,
+  VACATION_REVIEW_TRIES,
+  VACATION_UNKNOWN_RESET_MS,
+  awayText,
+  holdingText,
+  parseCheck,
+  textProblems,
+  waitingText,
+} from '@agentlab/core/vacation-rules';
+import { chat, slack } from '@/features/channels/index.ts';
+import { config, log, ownerIn } from '@/core/companion-config.ts';
+import { bridgeClient as t3 } from '@/features/chats/index.ts';
+import * as cases from './cases.ts';
+import * as errands from './errands.ts';
+import * as vacationReply from './vacation-reply.ts';
+import { AUTO_NOTE, asked, current, event, record, stopReason, untilWord, whereOf } from './vacation-reply.ts';
+import {
+  keyOf,
+  later,
+  ledger,
+  machine,
+  prompts,
+  save,
+  state,
+  type Item,
+  type Task,
+  type VacationReview,
+} from '@/features/tasks/index.ts';
+import { say } from '@agentlab/platform/chat/when';
+import { firstSentence, quote } from '@agentlab/platform/chat/text';
+import { errorText } from '@agentlab/platform/utils/text';
+
+// The reviews being looked at now, so a pass never starts a second look at one.
+const looking = new Set<string>();
+
+// A check starts the moment a draft is handed in; it is never one a second time at once.
+function begin(k: string): void {
+  if (looking.has(k)) return;
+  looking.add(k);
+  later('vacation review', async () => {
+    try {
+      await look(k);
+    } finally {
+      looking.delete(k);
+    }
+  });
+}
+vacationReply.whenBegun(begin);
+
+// Every pass: the reviews whose time has come (a retry, the reset of a usage limit, one a restart left) get their check.
+export function tick(): void {
+  const now = Date.now();
+  for (const [k, r] of Object.entries(record().reviews ?? {})) if (r.notBefore <= now) begin(k);
+}
+
+function theItem(r: VacationReview): [Task, Item] | null {
+  const task = state.tasks[r.task];
+  const it = task ? ledger.get(task, r.item) : undefined;
+  return task && it?.state === 'received' ? [task, it] : null;
+}
+
+// One check of a review: clean (it goes), flagged (the person is asked), unsure (the deep tier decides, at once), waiting
+// (a limit or the agent away) or stopped (a rule of the person's).
+export async function look(k: string): Promise<void> {
+  const r = record().reviews?.[k];
+  if (!r) return;
+  const found = theItem(r);
+  if (!found) {
+    delete record().reviews?.[k];
+    save();
+    return;
+  }
+  const [task, it] = found;
+  const stop = await stopReason(task, r.held);
+  if (stop) return stopped(k, task, it, stop);
+  const problems = textProblems(r.draft);
+  if (problems.length) {
+    r.notes.push(`Not checked by a model: ${problems.join(' and ')}.`);
+    return escalate(k, task, it, problems.join(' and '));
+  }
+  const tier = r.deep ? 'deep' : 'quick';
+  const res = await t3.triage(
+    prompts.vacationCheck({
+      who: cases.who(task),
+      owner: chat.name(ownerIn('slack')),
+      where: whereOf(task).replace(/^in /, ''),
+      until: untilWord() ? `until ${untilWord()}` : '',
+      note: current().note,
+      asked: asked(task),
+      lines: r.context,
+      draft: r.draft,
+      agentNotes: it.details ?? '',
+      agentUnsure: it.safe === false,
+      final: r.deep,
+    }),
+    tier,
+    r.deep ? 'highest' : 'lowest',
+  );
+  if (res.limited) return waitForLimit(k, task, r, res.limited.resetsAt);
+  r.limited = false;
+  if (!res.ok) {
+    r.tries += 1;
+    log.warn('vacation review: no check', res.error);
+    if (r.tries >= VACATION_REVIEW_TRIES) return escalate(k, task, it, `it could not be checked (${res.error})`);
+    r.notBefore = Date.now() + VACATION_REVIEW_RETRY_MS;
+    save();
+    return;
+  }
+  r.round += 1;
+  const check = parseCheck(res.text);
+  const named = r.deep ? 'tiebreak (deep tier)' : 'check (quick tier)';
+  if (check?.verdict === 'clean') {
+    r.notes.push(`${named}: clean. ${check.why}`);
+    return approve(k, task, it);
+  }
+  if (check?.verdict === 'flag') {
+    r.notes.push(`${named}: flagged. ${check.why}`);
+    return escalate(k, task, it, check.why || 'the check flagged it');
+  }
+  // unsure, or no usable answer: the deep tier decides once; when it cannot either, the person decides
+  r.notes.push(`${named}: ${check ? `unsure. ${check.why}` : 'no usable verdict.'}`);
+  if (r.deep) return escalate(k, task, it, check?.why || 'it could not be settled');
+  r.deep = true;
+  save();
+  return look(k); // the tiebreaker, at once
+}
+
+// A usage limit: the check waits for the reset and the sender is told at once that a reply is on its way.
+async function waitForLimit(k: string, task: Task, r: VacationReview, resetsAt: number | null): Promise<void> {
+  r.limited = true;
+  r.notBefore = (resetsAt ?? Date.now() + VACATION_UNKNOWN_RESET_MS) + VACATION_AFTER_RESET_MS;
+  const first = !r.held;
+  r.held = true;
+  save();
+  log.info('vacation review waits for the usage limit', k, r.notBefore);
+  if (!first) return;
+  const landed = await errands.postToRequester(
+    task,
+    vacationReply.frame(task, waitingText(chat.name(ownerIn('slack')), untilWord())),
+  );
+  r.notes.push(
+    landed ? 'Out of usage: the sender was told a reply is on its way.' : 'Out of usage: the sender could not be told.',
+  );
+  const when = resetsAt ? say(resetsAt, 'near') : 'the limit resets';
+  await chat.post(task.channel, task.thread_ts, 'Waiting for usage', {
+    md: `:double_vertical_bar: Out of usage until ${when}: the draft is checked then, and the reply goes after.`,
+  });
+}
+
+// What the case keeps of a review: the agent's draft, each check, what went and how long it took.
+function record_(task: Task, r: VacationReview, sentText: string, how: string): string {
+  const took = vacationReply.took(task, sentText ? 'the reply' : 'the first answer to them');
+  return (
+    `**Check of the reply** · ${how}\n**Draft:**\n${quote(r.draft)}\n` +
+    (r.notes.length ? `${r.notes.map((n) => `- ${n}`).join('\n')}\n` : '') +
+    `**Tiers:** ${[...r.tiers, `check: quick tier${r.deep ? ', tiebreak: deep tier' : ''}`].join(' · ')}\n` +
+    (took ? `**Took:** ${took}\n` : '') +
+    (sentText ? `**Sent:**\n${quote(sentText)}` : '')
+  );
+}
+
+// A note in the case, kept in its ledger and shown in its thread.
+async function caseNote(task: Task, md: string): Promise<void> {
+  ledger.add(task, 'final', 'silent', { to: 'thread', text: md.slice(0, 3000) });
+  try {
+    await chat.post(task.channel, task.thread_ts, 'Check of the reply', { md });
+  } catch (error) {
+    log.warn('vacation: the review note failed:', errorText(error));
+  }
+}
+
+const keep = (task: Task, r: VacationReview, sentText: string, how: string): Promise<void> =>
+  caseNote(task, record_(task, r, sentText, how));
+
+async function tellOwner(task: Task, md: string, title: string): Promise<void> {
+  try {
+    const link = chat.permalink(task.channel, task.thread_ts);
+    await chat.post(slack().dmOwner(), null, title, { md: `${md}${link ? `\n<${link}|Open the case>` : ''}` });
+  } catch (error) {
+    log.warn('vacation: telling the owner failed:', errorText(error));
+  }
+}
+
+// The check cleared the draft: it goes as it stands, and the owner is told.
+async function approve(k: string, task: Task, it: Item): Promise<void> {
+  const r = record().reviews?.[k];
+  if (!r) return;
+  const how = r.deep ? 'cleared by the deep tier after an unsure quick check' : 'cleared by the quick check';
+  delete record().reviews?.[k];
+  ledger.move(task, it, 'approved', `${AUTO_NOTE}: ${how}`, { text: r.draft });
+  save();
+  await errands.sendToRequester(task, it);
+  const who = cases.who(task);
+  await keep(task, r, r.draft, how);
+  vacationReply.answered(task);
+  if (it.state !== 'sent') return;
+  await tellOwner(
+    task,
+    `:herb: **Replied for you** to **${who}** ${whereOf(task)}\n**They asked:**\n${quote(firstSentence(asked(task), 300))}\n` +
+      `**${config.NAME} said:**\n${quote(firstSentence(r.draft, 500))}\n_Check: ${how}._`,
+    `Replied for you to ${who}`,
+  );
+}
+
+// Only the person can answer: the sender gets a holding reply at once, and the person is asked (one decision, in the case's
+// thread in their DM and in Needs you) with the draft and why. Nothing of the matter or the draft goes to the sender.
+async function escalate(k: string, task: Task, it: Item, why: string): Promise<void> {
+  const r = record().reviews?.[k];
+  if (!r) return;
+  delete record().reviews?.[k];
+  const who = cases.who(task);
+  const holding = holdingText(chat.name(ownerIn('slack')), untilWord());
+  const landed = await errands.postToRequester(task, vacationReply.frame(task, holding));
+  if (landed) vacationReply.holdingSent(task);
+  const md =
+    `:herb: **${who}** ${whereOf(task)} needs an answer only you can give.\n` +
+    `**They asked:**\n${quote(firstSentence(asked(task), 500))}\n` +
+    `**${config.NAME}'s draft:**\n${quote(firstSentence(r.draft, 1500))}\n**Why it is yours:** ${why}\n` +
+    (landed
+      ? `They were told you are away and it was passed to you.`
+      : `:warning: ${config.NAME} could not tell them you are away (it is not in the channel).`);
+  try {
+    await errands.askOwnerReply(task, it, md, r.draft);
+  } catch (error) {
+    log.warn('vacation: the question to the owner failed:', errorText(error));
+    ledger.move(task, it, 'failed', `could not ask you: ${errorText(error)}`.slice(0, 300));
+    save();
+    vacationReply.failed(task, 'the question to the person could not be posted');
+    return;
+  }
+  save();
+  event(VACATION_EVENTS.holding, `Asked you about ${who}`, {
+    task: keyOf(task),
+    to: who,
+    detail: JSON.stringify({ text: landed ? holding : '', why, draft: r.draft }),
+  });
+  await keep(task, r, '', `asked you: ${why}`);
+  vacationReply.answered(task);
+  await tellOwner(
+    task,
+    `:herb: **${who}** needs your answer (${why}). Send as is, Edit or Don't reply, here or in Needs you.`,
+    `Your answer is needed for ${who}`,
+  );
+}
+
+// A rule of the person's says no reply goes (vacation ended, one went a moment ago, a sender outside the team): nothing is
+// sent; the draft stays in the case.
+async function stopped(k: string, task: Task, it: Item, why: string): Promise<void> {
+  const r = record().reviews?.[k];
+  delete record().reviews?.[k];
+  ledger.move(task, it, 'refused', why);
+  save();
+  const who = cases.who(task);
+  event(VACATION_EVENTS.skipped, `Left alone: ${who}`, {
+    task: keyOf(task),
+    to: who,
+    detail: JSON.stringify({ why }),
+  });
+  if (r) await keep(task, r, '', `not sent: ${why}`);
+  vacationReply.answered(task);
+}
+
+// A message that asks nothing (a greeting, thanks, an FYI): the cheap first look settled it, so there is no draft turn and
+// nothing to check. The reply is a template (the person is away, their note); the case keeps what was done and the tiers used.
+export async function acknowledge(task: Task, tiers: readonly string[]): Promise<void> {
+  const who = cases.who(task);
+  const text = awayText(chat.name(ownerIn('slack')), untilWord(), current().note);
+  machine.endTurn(task, 'answered'); // no turn is running: the first look was the whole work
+  const it = ledger.add(task, 'message', 'received', { to: 'requester', text });
+  const stop = await stopReason(task);
+  if (stop) {
+    ledger.move(task, it, 'refused', stop);
+    save();
+    event(VACATION_EVENTS.skipped, `Left alone: ${who}`, {
+      task: keyOf(task),
+      to: who,
+      detail: JSON.stringify({ who, why: stop }),
+    });
+    vacationReply.answered(task);
+    return;
+  }
+  const how = 'a plain acknowledgement: no draft turn and no check';
+  ledger.move(task, it, 'approved', `${AUTO_NOTE}: ${how}`, { text });
+  save();
+  await errands.sendToRequester(task, it);
+  const took = vacationReply.took(task, 'the reply');
+  vacationReply.answered(task);
+  await caseNote(
+    task,
+    `**Plain acknowledgement** · ${how}\n**Tiers:** ${[...tiers, 'draft: none', 'check: none'].join(' · ')}\n` +
+      (took ? `**Took:** ${took}\n` : '') +
+      `**Sent:**\n${quote(text)}`,
+  );
+  if (it.state !== 'sent') return;
+  await tellOwner(
+    task,
+    `:herb: **Replied for you** to **${who}** ${whereOf(task)}\n**They said:**\n${quote(firstSentence(asked(task), 300))}\n` +
+      `**${config.NAME} said:**\n${quote(text)}\n_${how}._`,
+    `Replied for you to ${who}`,
+  );
+}

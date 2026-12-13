@@ -5,6 +5,7 @@
 // serve every task with a colleague, on any chat app, through chat.
 import { plural } from '@agentlab/core/text-rules';
 import * as cases from './cases.ts';
+import * as vacationReply from './vacation-reply.ts';
 import { chat, slack } from '@/features/channels/index.ts';
 import { COMP, config, dryRun, log, ownerIn } from '@/core/companion-config.ts';
 import { gate, notices } from '@/features/outbox/index.ts';
@@ -61,6 +62,27 @@ function serial(k: string, fn: () => Promise<void>): Promise<void> {
   return run;
 }
 
+// The conversation around a request (read with the owner's token) as lines, and its files downloaded into `folder`.
+export async function gather(p: Request, folder: string): Promise<[string[], string[]]> {
+  const s = slack();
+  let msgs: Json[] = [];
+  try {
+    if (p.thread_ts) {
+      const res = await s.ownerClient().conversations.replies({ channel: p.ch, ts: p.thread_ts, limit: 60 });
+      msgs = (res.messages ?? []) as Json[];
+    } else {
+      const res = await s
+        .ownerClient()
+        .conversations.history({ channel: p.ch, latest: p.ts, inclusive: true, limit: 15 });
+      msgs = ((res.messages ?? []) as Json[]).toReversed();
+    }
+  } catch (error) {
+    log.warn('request context failed:', errorText(error));
+  }
+  const [lines] = await s.transcript(msgs.map((m) => s.threadMessage(m)));
+  return [lines, await s.download(p.files, folder)];
+}
+
 // p: the request: ch, ts, thread_ts, user (who asked), im, texts, files, tagged.
 export async function start(p: Request, what = ''): Promise<void> {
   const s = slack();
@@ -86,22 +108,7 @@ export async function start(p: Request, what = ''): Promise<void> {
   });
   const head = String(posted.ts ?? '');
   const folder = `req-${ch}-${p.ts.replace('.', '')}`;
-  let msgs: Json[] = [];
-  try {
-    if (p.thread_ts) {
-      const res = await s.ownerClient().conversations.replies({ channel: ch, ts: p.thread_ts, limit: 60 });
-      msgs = (res.messages ?? []) as Json[];
-    } else {
-      const res = await s
-        .ownerClient()
-        .conversations.history({ channel: ch, latest: p.ts, inclusive: true, limit: 15 });
-      msgs = ((res.messages ?? []) as Json[]).toReversed();
-    }
-  } catch (error) {
-    log.warn('request context failed:', errorText(error));
-  }
-  const [lines] = await s.transcript(msgs.map((m) => s.threadMessage(m)));
-  const files = await s.download(p.files, folder);
+  const [lines, files] = await gather(p, folder);
   const owner = s.name(ownerIn('slack'));
   const title = `${who}: ${firstSentence(asked, 60)}`;
   const whereTo = await projects.route('errand');
@@ -127,6 +134,7 @@ export async function track(
   folder: string,
   link: string,
   whereTo: Route,
+  via = '',
 ): Promise<void> {
   const line = await tasks.postLine(dm, head, cases.THINKING);
   const task = newTask(dm, head, tid, title, folder, head, line, whereTo, {
@@ -134,7 +142,7 @@ export async function track(
     sending_rules: prompts.sendingFingerprint(),
     audit: tasks.audit(
       p.tagged ? ownerIn('slack') : p.user,
-      p.tagged ? 'by your tag on their message' : 'noticed in team mode',
+      via || (p.tagged ? 'by your tag on their message' : 'noticed in team mode'),
       null,
       p.user,
     ),
@@ -368,6 +376,12 @@ export async function offerReply(task: Task, it: Item): Promise<void> {
     await sendToRequester(task, it);
     return;
   }
+  // vacation mode: the draft is checked first; it goes unseen when clean, else the owner is asked
+  // (vacation-review.ts)
+  if (vacationReply.isVacation(task)) {
+    vacationReply.begin(task, it);
+    return;
+  }
   const held = attachments.held(it);
   const md =
     `:outbox_tray: **Send to ${who}?**\n${quote(text)}` +
@@ -381,16 +395,58 @@ export async function offerReply(task: Task, it: Item): Promise<void> {
   ledger.move(task, it, 'awaiting_owner', '', { card: { ch: task.channel, ts }, md });
 }
 
-// Send the reply in the requester's thread if possible, else by DM, then its ready files there; sent or failed.
+// Vacation mode's reply that only the owner may answer: the same reply decision as offerReply's card (the hub's Needs you
+// shows it too), with the check's reason in `md`, and Edit to write the reply instead.
+export async function askOwnerReply(task: Task, it: Item, md: string, text: string): Promise<void> {
+  const ts = await card(task.channel, task.thread_ts, 'Your answer is needed', md, 'Nothing more has been sent.', [
+    ['reply_send', 'Send as is', keyOf(task), 'primary'],
+    ['reply_edit', 'Edit', keyOf(task), null],
+    ['reply_skip', "Don't reply", keyOf(task), null],
+  ]);
+  ledger.move(task, it, 'awaiting_owner', '', { card: { ch: task.channel, ts }, md, text });
+}
+
+// Send the reply in the requester's thread if possible, else by DM, then its ready files there; sent or failed. Vacation
+// mode's reply is always marked as written on the owner's behalf, and goes to a channel's thread or nowhere (never to the
+// sender's DM in its place: they did not write there), and to a direct message's sender in the companion's own DM.
 export async function sendToRequester(task: Task, it: Item): Promise<void> {
-  const s = slack();
   const who = cases.who(task);
   const req = machine.party(task).user;
   const files = attachments.ready(it);
-  const text = it.text ?? '';
+  const vacation = vacationReply.isVacation(task);
+  const text = vacation ? vacationReply.frame(task, it.text ?? '') : (it.text ?? '');
+  const landed = await postToRequester(task, text);
+  if (!landed) {
+    const why = vacation && !task.source_im ? `${config.NAME} is not in the channel, so it can't answer there` : '';
+    ledger.move(task, it, 'failed', why || `couldn't reach ${who}`);
+    if (vacation) vacationReply.failed(task, why || `couldn't reach ${who}`);
+    return;
+  }
+  if (files.length) await attachments.upload(it, [landed]); // where the message went: a failed upload never sends it twice
+  await chat.post(task.channel, task.thread_ts, `Sent to ${who}`, {
+    md: `:outbox_tray: Sent to **${who}**:\n${quote(text)}`,
+  });
+  ledger.move(task, it, 'sent');
+  log.info('sent to requester', req, files.length, 'files');
+  COMP.event('sent', `Message to ${who}` + (files.length ? ` with ${plural(files.length, 'file')}` : ''), {
+    task: keyOf(task),
+    to: who,
+    detail: text,
+  });
+  if (vacation) vacationReply.sent(task, it);
+  await closeHead(task, `:white_check_mark: Done · sent to ${who} at ${say()}`, 'white_check_mark');
+}
+
+// `text` posted for the requester: in their thread when there is one, else (not vacation mode) by DM; where it landed, or
+// null when it could not go anywhere.
+export async function postToRequester(task: Task, text: string): Promise<[string, string | null] | null> {
+  const s = slack();
+  const req = machine.party(task).user;
+  const vacation = vacationReply.isVacation(task);
   const targets: [string, string | null][] = task.source_im ? [] : [[task.source_ch ?? '', task.source_thread ?? null]];
+  const places: [string, string | null][] = vacation && !task.source_im ? targets : [...targets, ['dm', null]];
   let landed: [string, string | null] | null = null;
-  for (const [target, tts] of [...targets, ['dm', null] as [string, null]]) {
+  for (const [target, tts] of places) {
     let ch = target;
     try {
       if (target === 'dm') {
@@ -409,22 +465,7 @@ export async function sendToRequester(task: Task, it: Item): Promise<void> {
       log.warn('send to requester failed in', ch, errorText(error));
     }
   }
-  if (!landed) {
-    ledger.move(task, it, 'failed', `couldn't reach ${who}`);
-    return;
-  }
-  if (files.length) await attachments.upload(it, [landed]); // where the message went: a failed upload never sends it twice
-  await chat.post(task.channel, task.thread_ts, `Sent to ${who}`, {
-    md: `:outbox_tray: Sent to **${who}**:\n${quote(text)}`,
-  });
-  ledger.move(task, it, 'sent');
-  log.info('sent to requester', req, files.length, 'files');
-  COMP.event('sent', `Message to ${who}` + (files.length ? ` with ${plural(files.length, 'file')}` : ''), {
-    task: keyOf(task),
-    to: who,
-    detail: text,
-  });
-  await closeHead(task, `:white_check_mark: Done · sent to ${who} at ${say()}`, 'white_check_mark');
+  return landed;
 }
 
 export function decideReply(task: Task, k: string, sendIt: boolean, card: string): Promise<void> {
@@ -432,6 +473,8 @@ export function decideReply(task: Task, k: string, sendIt: boolean, card: string
     const it = ledger.onCard(task, card);
     if (it?.state !== 'awaiting_owner') return;
     const who = cases.who(task);
+    const vacation = vacationReply.isVacation(task);
+    if (vacation) vacationReply.doneEditing(task);
     await buttons.updateCard(
       task,
       it,
@@ -446,8 +489,46 @@ export function decideReply(task: Task, k: string, sendIt: boolean, card: string
       ledger.move(task, it, 'rejected');
       await closeHead(task, `:black_square_for_stop: Closed · nothing sent to ${who}`, 'black_square_for_stop');
       COMP.event('skipped', `You chose not to send the reply to ${who}`, { task: k, to: who });
+      if (vacation) vacationReply.declined(task);
     }
   });
+}
+
+// Edit on a vacation reply's card: the owner's next message in the case's thread is the reply that goes.
+export function editReply(task: Task, k: string, card: string): Promise<void> {
+  return serial(k, async () => {
+    const it = ledger.onCard(task, card);
+    if (it?.state !== 'awaiting_owner') return;
+    vacationReply.startEditing(task, it.id);
+    await chat.post(task.channel, task.thread_ts, 'Write the reply', {
+      md:
+        `:pencil2: Reply here with what to send to **${cases.who(task)}**, as it should read: it goes as ` +
+        `${config.NAME}'s message, marked as written on your behalf. _Send as is_ or _Don't reply_ above still work.`,
+    });
+  });
+}
+
+// The reply the owner wrote instead (in the thread, or the hub's change): it goes in place of the draft. False when the
+// card was decided meanwhile.
+export async function sendEdited(task: Task, itemId: string, text: string): Promise<boolean> {
+  let took = false;
+  await serial(keyOf(task), async () => {
+    const it = ledger.get(task, itemId);
+    const said = text.trim();
+    if (it?.state !== 'awaiting_owner' || !it.card || !said) return;
+    took = true;
+    vacationReply.doneEditing(task);
+    await buttons.updateCard(
+      task,
+      it,
+      it.card.ts,
+      'sent',
+      `:pencil2: Sent your reply to ${cases.who(task)} at ${say()}`,
+    );
+    ledger.move(task, it, 'approved', 'written by the owner', { text: said });
+    await sendToRequester(task, it);
+  });
+  return took;
 }
 
 interface Login {
@@ -564,6 +645,7 @@ export function register(): void {
     'reply_skip',
     buttons.ownerAction((t, k, ts) => decideReply(t, k, false, ts)),
   );
+  chat.onAction('reply_edit', buttons.ownerAction(editReply));
   chat.onAction(
     'cred_send',
     buttons.ownerAction((t, k, ts) => decideCredential(t, k, true, ts)),

@@ -283,12 +283,12 @@ export interface Field {
   key: string;
   label: string;
   help: string;
-  type: 'choice' | 'bool' | 'text' | 'people' | 'links';
+  type: 'choice' | 'bool' | 'text' | 'people' | 'links' | 'places';
   default: unknown;
   options?: Choice[];
   when?: Record<string, string[]>;
   source?: 'channels' | 'github_people' | 'github_repos';
-  group?: 'who' | 'reviews' | 'posts' | 'advanced';
+  group?: 'who' | 'reviews' | 'posts' | 'vacation' | 'advanced';
 }
 
 export interface ConfigSnapshot {

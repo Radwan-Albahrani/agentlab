@@ -2,6 +2,7 @@
 import { isDownish } from '@agentlab/core/channel-rules';
 import { appOfId } from '@agentlab/core/chat-apps';
 import { PullOutcome } from '@agentlab/core/hub-companions';
+import { VACATION_EVENT_KINDS } from '@agentlab/core/vacation-rules';
 import type { Heartbeat } from '@agentlab/platform/companion';
 import { DAY_MS } from '@agentlab/platform/utils/time';
 import { companions } from '@agentlab/platform/cluster';
@@ -17,6 +18,7 @@ import {
 import { waiting } from '@/features/inbox/index.ts';
 import { now } from '@/core/utils/clock.ts';
 import { epochMs, text } from '@/core/utils/shapes.ts';
+import { vacationCounts, vacationInfo, vacationRows } from './vacation.ts';
 import type { AppLink, Companion } from './view.ts';
 import { listensOn } from '@/features/channels/index.ts';
 
@@ -216,6 +218,7 @@ export function companionPage(v: View, name: string): Json {
     : (hb.mode ?? '');
   const db = h.companions.db(name);
   const sent = c.events.filter((e) => e.kind === 'sent' || e.kind === 'files');
+  const mine = mineCompanion(v.ctx, name);
   const out: Json = {
     name,
     app: c.app,
@@ -232,9 +235,10 @@ export function companionPage(v: View, name: string): Json {
     tasks,
     caseCounts: db.cases('all', 0).counts, // counted, not loaded
     taskCount: db.tasks('all', 'any', undefined, 0, 0).total, // all of them, not `tasks`' window
-    events: c.events.slice(0, 200),
+    events: c.events.filter((e) => !VACATION_EVENT_KINDS.includes(e.kind ?? '')).slice(0, 200), // vacation mode has its own list
     sentThisWeek: sent.filter((e) => now() - e.at < 7 * DAY_MS),
-    mine: mineCompanion(v.ctx, name),
+    mine,
+    vacation: vacationInfo(settings, c.apps, mine),
   };
   if (!out['mine']) {
     // an admin checking on someone else's companion: its health and counts, not its work
@@ -271,6 +275,15 @@ export function companionPage(v: View, name: string): Json {
     }));
   }
   return out;
+}
+
+// Vacation mode's page: the switch and what came in while it was on, newest first (its owner's: the hub never shows
+// another person's).
+export function companionVacation(v: View, name: string): Json {
+  const c = v.services.companions.companion(name, true);
+  const info = vacationInfo(v.services.companions.settings(name), c.apps, true) ?? { on: false, until: null };
+  const rows = vacationRows(c.events);
+  return { vacation: info, rows, counts: vacationCounts(rows) };
 }
 
 // A page of the companion's cases (needs you, open or all, newest first) and every filter's count.

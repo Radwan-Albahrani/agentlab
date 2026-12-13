@@ -13,6 +13,7 @@ import {
   companionSecrets,
   companionTask,
   companionTasks,
+  companionVacation,
 } from './utils/screens.ts';
 
 const NAME = '/api/companions/([\\w-]+)';
@@ -50,6 +51,8 @@ export class CompanionsHubController extends Context.Service<
           if (!found) throw new HubNotFound({ message: 'not found' });
           return found;
         }),
+        // vacation mode: the switch, and what came in while it was on
+        route('GET', `${NAME}/vacation`, COMPANION_OWN(), (v, m) => companionVacation(v, m[0] ?? '')),
         route('GET', `${NAME}/secrets/value`, COMPANION_OWN(), (v, m, q) => {
           try {
             return { value: v.services.secrets.value(`companions/${m[0] ?? ''}/${str(q['file'])}`) };

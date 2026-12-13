@@ -6,6 +6,7 @@ import { useOpenT3 } from '@/shared/api/t3';
 import { isT3Link } from '@/shared/utils/t3';
 import type { NeedActor, NeedPost } from '@agentlab/core/inbox';
 import { Decide } from '@/features/tasks';
+import { VacationChips } from '@/features/companions';
 import { agoShort, timeOfDay } from '@/shared/utils/format';
 import {
   askedBy,
@@ -414,6 +415,7 @@ export default function NeedsYou() {
 
   return (
     <Screen title="Needs you" status={status} menu={menu}>
+      <VacationChips />
       {!overview.isPending && (
         <SegmentedControl
           stretch

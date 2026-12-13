@@ -1,5 +1,6 @@
 // What a companion's settings and features are, as data: the hub-editable settings (grouped by the question a person
 // comes to settings with), the choices of its modes, and the features each chat app's transport makes possible.
+import { PLACE_DMS, VACATION_NOTE, VACATION_ON, VACATION_PLACES, VACATION_UNTIL } from '@agentlab/core/vacation-rules';
 import type { Choice, Field } from '@agentlab/platform/companion';
 import { z } from 'zod';
 
@@ -38,6 +39,44 @@ const REVIEW_CHOICES: Choice[] = [
   { value: 'access', label: 'People who can give it work' },
   { value: 'off', label: 'Only you' },
 ];
+
+// Vacation mode: the companion answers for its person while they are away, in the places they choose, as itself.
+function vacationFields(name: string): Field[] {
+  return [
+    {
+      key: VACATION_ON,
+      label: 'Vacation mode',
+      type: 'bool',
+      default: false,
+      help: `While you are away, ${name} answers people who write to you in the places you choose, in its own name, and tells you what it said. A quick check reads each reply first, and it goes straight out, with a summary to you in your direct messages. Only a sensitive matter (a commitment, money, a contract, HR, legal, security, something personal) comes to you to approve, in Slack and in Needs you, and the sender is told you are away meanwhile.`,
+      group: 'vacation',
+    },
+    {
+      key: VACATION_UNTIL,
+      label: 'Back on',
+      type: 'text',
+      default: '',
+      help: 'It turns itself off at the end of this day. Empty: it stays on until you turn it off.',
+      group: 'vacation',
+    },
+    {
+      key: VACATION_NOTE,
+      label: 'Note for the people who write',
+      type: 'text',
+      default: '',
+      help: `${name} uses it in its replies: when you are back, who to ask for urgent things.`,
+      group: 'vacation',
+    },
+    {
+      key: VACATION_PLACES,
+      label: 'Where it answers',
+      type: 'places',
+      default: [PLACE_DMS],
+      help: `Direct messages, and the channels you pick (${name} has to be in each). Nothing outside them is answered.`,
+      group: 'vacation',
+    },
+  ];
+}
 
 // Grouped by the question a person comes to settings with (the hub shows one group at a time); help is one line.
 export function settingsSchema(name: string, ownerModes: boolean): Field[] {
@@ -133,6 +172,8 @@ export function settingsSchema(name: string, ownerModes: boolean): Field[] {
       help: 'Where approved product-update drafts are posted.',
       group: 'posts',
     },
+    // Vacation mode reads the owner's own conversations (Slack's user token), so only an app with a workspace has it.
+    ...(ownerModes ? vacationFields(name) : []),
     {
       key: 'org',
       label: 'Where you work',

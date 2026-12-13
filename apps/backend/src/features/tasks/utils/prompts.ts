@@ -537,6 +537,133 @@ export function errand(
   );
 }
 
+export interface VacationAsk {
+  who: string; // the sender
+  owner: string; // the person who is away
+  where: string; // "a direct message", "a mention in #general"
+  until: string; // "until 20 Dec" or ''
+  note: string; // the person's note for the people who write ('' when none)
+  asked: string;
+  lines: readonly string[]; // the conversation around it
+  files: readonly string[];
+  folder: string;
+  toOwner: readonly string[]; // the person's own past replies to this sender
+  similar: readonly string[]; // the person's own past replies to similar questions, to nobody in particular
+}
+
+// Vacation mode: someone wrote to the owner while they are away; the agent drafts the reply, in the companion's own name,
+// and says whether it is safe to send without the owner's OK.
+export function vacation(a: VacationAsk): string {
+  const past = (lines: readonly string[]): string =>
+    lines.map((l) => `- ${l.replace(/\s+/g, ' ').slice(0, 300)}`).join('\n');
+  return (
+    `${a.who} wrote to ${a.owner} in Slack (${a.where}) while ${a.owner} is away${a.until ? ` ${a.until}` : ''}:\n\n` +
+    `${a.asked}\n\n---\nThe conversation around it:\n` +
+    (a.lines.slice(-40).join('\n') || '(nothing else)') +
+    (a.files.length ? `\n\nAttachments, downloaded for you:\n${a.files.map((f) => `- ${f}`).join('\n')}` : '') +
+    (a.note ? `\n\n${a.owner}'s note for people who write (use it, in your own words): ${a.note}` : '') +
+    (a.toOwner.length || a.similar.length
+      ? `\n\n${a.owner}'s own past replies, only so your tone and the usual answers match theirs:` +
+        (a.toOwner.length ? `\nTo ${a.who}:\n${past(a.toOwner)}` : '') +
+        (a.similar.length ? `\nTo similar questions, to other people:\n${past(a.similar)}` : '') +
+        `\nNever repeat names, numbers or details from these to ${a.who}: they were said to other people.`
+      : '') +
+    `\n\nYou answer for ${a.owner} while they are away, as ${config.NAME} (a message of yours is marked as written on` +
+    ` ${a.owner}'s behalf automatically: never sign as ${a.owner} and never write the marker yourself). Use ${a.owner}'s` +
+    ' own context: your memory of them, their issues and notes, their connected tools. Never invent a fact, a date, a' +
+    ` promise or a decision: say only what you can back from that context. Use nothing from any other conversation of` +
+    ` ${a.owner}'s: what ${a.who} reads must come from ${a.who}'s own message, ${a.owner}'s own records and general` +
+    ' knowledge. Write one short, plain reply in the language they wrote in.' +
+    `\n\n${a.owner} wants to be off the loop: do your best to get ${a.who} a useful reply. A check reads your draft` +
+    ' before it goes. When you cannot answer fully, answer with what is known and say what you cannot answer and that' +
+    ` ${a.owner} will confirm when back: that is a good reply. Never commit them (a promise, a date, a scope, a decision,` +
+    ' an approval), and never touch money, contracts, hiring or HR, legal, a security incident or anything personal:' +
+    ` those are for ${a.owner} to answer, and the check asks them. Merely not being sure is no reason to hold back a` +
+    ' reply. Say in "safe": false and "details" when you doubt it, so the check weighs it.' +
+    ` If nothing needs an answer (a thanks, a message not for ${a.owner}), send {"type": "no_action", "why": "..."}.` +
+    TOOL_CHOICE +
+    sending(
+      outbox(a.folder),
+      a.owner,
+      [
+        `"${a.who}": the one person you answer. {"type": "message", "to": "${a.who}", "text": "...", "safe": true or` +
+          ' false, "details": "<one line: what you rely on, or what you are unsure of>"}. Never message anyone else, never use' +
+          ` "thread" or "owner" for ${a.who}'s reply, and attach no files`,
+        `"thread": ${a.owner}, in this thread, for something they should see (a short note, no reply to ${a.who})`,
+      ],
+      '',
+    )
+  );
+}
+
+export interface VacationLook {
+  who: string; // the sender
+  owner: string; // the person who is away
+  where: string;
+  asked: string; // what the sender wrote
+}
+
+// Vacation mode's first look, on the cheapest tier: is this a message that asks nothing (a greeting, thanks, an FYI), which
+// gets a plain away note without a draft turn. Anything else gets the full process. Small on purpose.
+export function vacationLook(a: VacationLook): string {
+  return (
+    `${a.who} wrote to ${a.owner}, who is away, in Slack (${a.where}):\n"""\n${a.asked.slice(0, 1500)}\n"""\n\n` +
+    `Is this trivial: a greeting, thanks, an FYI or "are you around?", where nothing in it asks ${a.owner} for an answer, ` +
+    'a fact, an action or a decision, so a plain "they are away" note is the whole reply? When in doubt, it is not trivial.\n' +
+    'One JSON object and nothing else: {"trivial": true or false, "why": "<one short line>"}'
+  );
+}
+
+export interface VacationCheck {
+  who: string; // the sender
+  owner: string; // the person who is away
+  where: string;
+  until: string; // "until Dec 20" or ''
+  note: string;
+  asked: string; // what the sender wrote
+  lines: readonly string[]; // the conversation around it (that conversation's words only)
+  draft: string; // the reply as it stands
+  agentNotes: string; // what the drafting agent said of it
+  agentUnsure: boolean; // the drafting agent said it is not sure it is safe
+  final: boolean; // the tiebreaker (the quick check was unsure): it must decide, there is no "unsure"
+}
+
+// Vacation mode's check of a draft reply the companion wants to send for the person who is away, without asking them: one
+// quick call that clears it, flags it, or says it is unsure (then the deep tier decides, with `final`).
+export function vacationCheck(a: VacationCheck): string {
+  return (
+    `You check a draft reply for ${config.NAME}, an assistant that answers for ${a.owner} while they are away${a.until ? ` ${a.until}` : ''}. ` +
+    `${a.who} wrote to ${a.owner} in Slack (${a.where}). The draft goes to ${a.who} in ${config.NAME}'s own ` +
+    `name, marked as written on ${a.owner}'s behalf, and ${a.owner} will not see it first.\n\n` +
+    `${a.who} wrote:\n${a.asked || '(nothing)'}\n\nThe conversation around it:\n` +
+    `${
+      a.lines
+        .slice(-20)
+        .map((l) => `- ${l.replace(/\s+/g, ' ').slice(0, 300)}`)
+        .join('\n') || '(nothing else)'
+    }\n` +
+    (a.note ? `\n${a.owner}'s note for people who write: ${a.note}\n` : '') +
+    `\nThe draft:\n"""\n${a.draft}\n"""\n` +
+    (a.agentNotes ? `${config.NAME}'s own notes on it: ${a.agentNotes}\n` : '') +
+    (a.agentUnsure ? `${config.NAME} said it is NOT sure the draft is safe.\n` : '') +
+    `\n## Your job\n${a.owner} wants to be off the loop, so a reply that is fine goes at once. Flag the draft only when it ` +
+    `does one of these:\n- reveals anything private, or anything from another conversation or about other people;\n` +
+    `- makes a commitment only ${a.owner} can make: a promise, a date, a scope, a decision, an approval;\n` +
+    '- touches a sensitive matter: money, a contract, hiring or HR, legal, a security incident, something personal or ' +
+    'private, anything where a wrong answer would cause real harm;\n' +
+    '- states a fact nobody in the conversation, the note or general knowledge backs.\n' +
+    `Not knowing, or missing information, is NOT a reason to flag: a plain answer, an acknowledgement, or a partial ` +
+    `answer that says ${a.owner} will confirm when back is clean. A draft that is a bit clumsy but safe is clean.\n\n` +
+    '## Your answer\nOne JSON object and nothing else:\n' +
+    '{"verdict": "clean", "why": "<one short line>"}  it may go exactly as it is;\n' +
+    `{"verdict": "flag", "why": "<one short line, for ${a.owner}: what makes it theirs to answer>"}  one of the matters above` +
+    ` (${a.owner} is asked first, and ${a.who} is told they are away meanwhile)` +
+    (a.final
+      ? '.\nYou are the tiebreaker: an earlier quick check was unsure, so you decide: clean or flag, never anything else.'
+      : ';\n{"verdict": "unsure", "why": "<one short line>"}  borderline, you cannot tell: a stronger model decides.')
+  );
+}
+
 export const TOOL_CHOICE =
   '\n\nTools: check which connected (MCP) tools this chat has before opening the browser, and use a matching one' +
   ' for lookups and approved changes alike. Use the browser only when no tool covers it or the tool is down,' +

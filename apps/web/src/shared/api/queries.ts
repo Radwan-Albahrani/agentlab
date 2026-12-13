@@ -117,6 +117,14 @@ export const useCompanion = (name: string) =>
     enabled: !!name,
     refetchInterval: every(5000),
   });
+/** What came in while vacation mode was on and what became of it (its owner's), every 5 s. */
+export const useVacation = (name: string, enabled = true) =>
+  useQuery({
+    queryKey: ['companion', name, 'vacation'],
+    queryFn: () => api.companionVacation(name),
+    enabled: !!name && enabled,
+    refetchInterval: every(5000),
+  });
 /** The viewer's channels: every 2 s while one is on its way somewhere or a WhatsApp code was `asked` for. */
 export function useChannels(asked = false) {
   const fast = every(2000);

@@ -125,7 +125,7 @@ export class ChatsBridgeController extends Context.Service<
             run(
               Effect.gen(function* triage() {
                 const r = yield* model.triage(input.message, input.model, input.effort);
-                if (!r.ok) return yield* Effect.fail(refuse(502, r.text || 'no answer'));
+                if (!r.ok) return yield* Effect.fail(bridgeError(ctx, r.text || 'no answer', 'the model call'));
                 return { text: r.text };
               }),
             ),

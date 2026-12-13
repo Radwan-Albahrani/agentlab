@@ -75,8 +75,9 @@ export function wantedScopes(kind: string, path = MANIFEST): string[] {
   return out;
 }
 
-// Scopes the manifest asks for that nothing breaks without: only an email lookup is refused, and says so.
-const OPTIONAL_SCOPES = new Set(['users:read.email']);
+// Scopes the manifest asks for that nothing breaks without: an email lookup is refused, and vacation mode drafts its
+// replies without the owner's past ones, and each says so.
+const OPTIONAL_SCOPES = new Set(['users:read.email', 'search:read']);
 
 // Scopes the manifest asks for that a token wasn't granted (its auth.test's x-oauth-scopes); [] when unknown.
 export function missingScopes(granted: string | null | undefined, kind: string): string[] {

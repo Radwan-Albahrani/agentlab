@@ -397,6 +397,7 @@ export const SLACK_READS = [
   'conversations.open',
   'conversations.replies',
   'files.info',
+  'search.messages',
   'team.info',
   'users.info',
   'users.list',

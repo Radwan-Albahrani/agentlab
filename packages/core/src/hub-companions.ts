@@ -137,14 +137,14 @@ export const Poll = z.object({
 });
 export type Poll = z.infer<typeof Poll>;
 
-export const SettingGroup = z.enum(['who', 'reviews', 'posts', 'advanced']);
+export const SettingGroup = z.enum(['who', 'reviews', 'posts', 'vacation', 'advanced']);
 export type SettingGroup = z.infer<typeof SettingGroup>;
 
 export const SettingField = z.object({
   key: z.string(),
   label: z.string(),
   help: z.string().optional(),
-  type: z.enum(['choice', 'bool', 'text', 'people', 'links']),
+  type: z.enum(['choice', 'bool', 'text', 'people', 'links', 'places']),
   source: z.enum(['channels', 'github_people', 'github_repos']).optional(), // a text's picker, instead of a box
   options: z
     .array(
@@ -420,6 +420,47 @@ export type Faces = z.infer<typeof Faces>;
 export const CaseCounts = z.object({ you: z.number(), open: z.number(), all: z.number() });
 export type CaseCounts = z.infer<typeof CaseCounts>;
 
+// Vacation mode as the page shows it. Everyone who may see the companion gets `on` and `until` (an admin sees only that
+// it is on); the rest is its owner's: `can` says whether it can be turned on (the Slack user token is there) and `why`
+// what is missing when it cannot.
+export const VacationInfo = z.object({
+  on: z.boolean(), // in force now: switched on and not past its end
+  until: EpochMs.nullable(),
+  note: z.string().optional(),
+  places: z.array(z.string()).optional(), // 'dms' and the ids of channels it answers in
+  can: z.boolean().optional(),
+  why: z.string().optional(),
+});
+export type VacationInfo = z.infer<typeof VacationInfo>;
+
+// Where one message that came in stands: being answered, answered, given a holding reply while the owner is asked (only
+// they can answer it), not sent for want of a way, or left alone (with why in `note`).
+export const VacationStatus = z.enum(['working', 'sent', 'holding', 'failed', 'left']);
+export type VacationStatus = z.infer<typeof VacationStatus>;
+
+// One message that came in while vacation mode was on, and what became of it.
+export const VacationRow = z.object({
+  id: z.string(),
+  at: EpochMs,
+  who: z.string(),
+  where: z.string(), // "in a direct message", "in #general"
+  asked: z.string(),
+  link: z.string(), // the message itself, '' when unknown
+  status: VacationStatus,
+  said: z.string(), // the reply that went ('' when none)
+  note: z.string(), // why it was left alone, could not go, or is the owner's to answer
+  task: z.string(), // its case ('' when none)
+});
+export type VacationRow = z.infer<typeof VacationRow>;
+
+// GET /api/companions/:name/vacation (its owner's): the switch, and what came in, newest first.
+export const VacationPage = z.object({
+  vacation: VacationInfo,
+  rows: z.array(VacationRow),
+  counts: z.record(VacationStatus, z.number()),
+});
+export type VacationPage = z.infer<typeof VacationPage>;
+
 export const Companion = z.object({
   name: z.string(),
   app: ChatAppId.optional(), // its home app
@@ -457,6 +498,7 @@ export const Companion = z.object({
   polls: z.array(Poll).optional(),
   pulls: Pulls.optional(), // only when the companion has a GitHub App slot
   listensOn: z.array(ListensOn).optional(),
+  vacation: VacationInfo.optional(), // only a companion on Slack (a workspace app)
 });
 export type Companion = z.infer<typeof Companion>;
 
