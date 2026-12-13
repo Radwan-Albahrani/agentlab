@@ -181,8 +181,17 @@ release, one build at a time, kept apart until whole, switched to with one renam
 hub's _System → Use in T3 desktop_ card (a row on Needs you opens it) shows the address and the key's fingerprint, each with Copy, with the three steps,
 the build and a Rebuild button (admins). The hub page loads in the frame as `?embed=t3`: chrome hidden, framed by
 `t3code://app` alone (`frame-ancestors`; `X-Frame-Options: DENY` everywhere else), talking to it with `postMessage`
-(`packages/core/src/t3-frontend.ts`). The desktop reads `GET /api/nav`, `/api/overview` and `/api/t3/thread` from the
-hub across origins (CORS for `t3code://app`, GET only, no credentials, the same sign-in rules as any request).
+(`packages/core/src/t3-frontend.ts`). The overlay's own reads of the hub (the Needs-you count, a chat's issue) never cross
+origins from `t3code://app` (Chromium's Private Network Access blocks that to a tailnet address): the frontend server
+answers `GET /agentlab/nav` and `GET /agentlab/thread?thread=…` itself, signed and `no-store`, by asking the hub
+(`/api/nav`, `/api/t3/thread`) and returning its status and body as they are (a hub that cannot answer is a signed 502 or
+504). It asks on the footing the caller has at the hub, never a wider one: behind the edge, on `http://hub:8080` with the
+gate's identity headers of the request passed on (the hub checks the gate's proof); on a published port, on the hub's
+published listener (`10.207.254.2:8082`, the one network the frontend joins for it) with no identity passed on, so the
+caller is the port's one person exactly as on the hub's own published port (`T3_FRONTEND_HUB`,
+`T3_FRONTEND_HUB_IDENTITY`, set by the render; without them the routes are 404). The hub still answers a CORS read of
+`/api/overview`, `/api/nav` and `/api/t3/thread` for `t3code://app` (GET only, no credentials, the same sign-in rules) and
+a preflight that asks for Private Network Access gets `Access-Control-Allow-Private-Network: true`.
 
 ## Host agent
 

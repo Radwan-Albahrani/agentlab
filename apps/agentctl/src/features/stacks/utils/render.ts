@@ -461,7 +461,9 @@ export function core(cfg: Cluster, reads: Reads): Doc & { services: Record<strin
 
 // The T3 desktop's custom frontend: the build the host made (read-only), served signed on its own published port (beside a
 // published hub) or through the edge (Tailscale ingress). It keeps its private key in its own secrets folder, and answers
-// nothing that is private.
+// nothing the hub would not give the same caller: the overlay's reads of the hub (/agentlab/nav, /agentlab/thread) are made
+// as the hub's own people are: through the edge the gate's identity on the request goes on to the hub (which checks the
+// gate's proof), on a published port the caller is the port's one person, so the hub's published listener is asked.
 function t3FrontendService(cfg: Cluster): Doc {
   const published = t3FrontendAccess(cfg).route !== 'edge'; // through the edge it opens no host port: nothing skips the gate
   return {
@@ -474,6 +476,8 @@ function t3FrontendService(cfg: Cluster): Doc {
       T3_FRONTEND_BUILDS,
       T3_FRONTEND_KEY: `${T3_FRONTEND_SECRETS}/key.pem`,
       T3_FRONTEND_PORT: String(T3_FRONTEND_PORT),
+      T3_FRONTEND_HUB: published ? `http://${HUB_PUBLISHED_IP}:${HUB_PUBLISHED_PORT}` : 'http://hub:8080',
+      T3_FRONTEND_HUB_IDENTITY: published ? 'none' : 'forward',
       TZ: cfg.timezone,
     },
     volumes: [
@@ -483,7 +487,12 @@ function t3FrontendService(cfg: Cluster): Doc {
       `${cfg.data}/secrets/t3-frontend:${T3_FRONTEND_SECRETS}`,
     ],
     ...(published ? { ports: [`${cfg.publish_address}:${cfg.hub.t3_frontend_port}:${T3_FRONTEND_PORT}`] } : {}),
-    networks: { [EDGE_NETWORK]: { aliases: ['t3-frontend'] } },
+    networks: {
+      // the edge stays the way out, so the published host port keeps answering on it
+      [EDGE_NETWORK]: { aliases: ['t3-frontend'], ...(published ? { gw_priority: 1 } : {}) },
+      // the hub's published listener is on its own network, which only this server (a published caller) joins
+      ...(published ? { [HUB_PUBLISHED_NETWORK]: {} } : {}),
+    },
     mem_limit: '128m',
   };
 }

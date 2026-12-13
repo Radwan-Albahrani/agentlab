@@ -1,76 +1,22 @@
 // The frontend server as the T3 desktop uses it: a real listener, asked with the desktop's challenge header, and its
 // answers checked the way the desktop's FrontendServer.ts checks them (node:crypto, ML-DSA-44).
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { createHash, createPublicKey, randomBytes, verify, type KeyObject } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect, Exit, Scope } from 'effect';
 import { T3FrontendService, type Frontend } from '#backend/src/features/t3-frontend/index.ts';
+import * as desktop from '#tests/backend/support/t3-frontend/desktop.ts';
 
-const HEADER = 'x-t3code-desktop-frontend';
-const KEY = 'x-t3code-frontend-key';
-const PROOF = 'x-t3code-frontend-proof';
+const { challenge, HEADER, PROOF, verifiedWatch } = desktop;
 
 const root = mkdtempSync(join(tmpdir(), 't3-frontend-'));
 const scope = Effect.runSync(Scope.make());
 let frontend: Frontend;
 let origin = '';
 
-// the desktop's frontendProof (devProxy.ts): an undefined part is null in the JSON
-const proofOf = (parts: (string | number | undefined)[]): Uint8Array =>
-  new TextEncoder().encode(JSON.stringify(['t3code-frontend-v1', ...parts].map((p) => p ?? null)));
-
-const challenge = (): string => randomBytes(16).toString('hex');
-
-// the desktop's verifyServer: the key the watch names, and whether it signed the challenge and the instance
-function verifiedWatch(
-  headers: Headers,
-  asked: string,
-): { key: KeyObject; publicKey: string; instance: string } | null {
-  const instance = headers.get(HEADER);
-  const publicKey = headers.get(KEY);
-  const signature = headers.get(PROOF);
-  if (!instance || !publicKey || !signature || !/^[\w-]{1,4096}$/.test(publicKey)) return null;
-  const key = createPublicKey({ key: Buffer.from(publicKey, 'base64url'), format: 'der', type: 'spki' });
-  const ok =
-    key.asymmetricKeyType === 'ml-dsa-44' &&
-    verify(
-      null,
-      proofOf([asked, instance, undefined, undefined, undefined, undefined]),
-      key,
-      Buffer.from(signature, 'base64url'),
-    );
-  return ok ? { key, publicKey, instance } : null;
-}
-
-// the desktop's proxySigned: a file's proof over its path, status, type and the digest of the bytes it received
-async function signedFile(path: string): Promise<{ response: Response; bytes: Uint8Array; verified: boolean }> {
-  const asked = challenge();
-  const watch = await fetch(`${origin}/@t3code/desktop-frontend`, { headers: { [HEADER]: asked } });
-  const identity = verifiedWatch(watch.headers, asked);
-  await watch.body?.cancel();
-  if (!identity) throw new Error('the watch was not signed');
-  const next = challenge();
-  const response = await fetch(`${origin}${path}`, { headers: { [HEADER]: next }, redirect: 'manual' });
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  const digest = createHash('sha256').update(bytes).digest('hex');
-  const proof = proofOf([
-    next,
-    identity.instance,
-    path,
-    response.status,
-    response.headers.get('content-type') ?? '',
-    digest,
-  ]);
-  const signature = response.headers.get(PROOF);
-  const verified =
-    response.headers.get(HEADER) === identity.instance &&
-    signature !== null &&
-    signature !== '' &&
-    verify(null, proof, identity.key, Buffer.from(signature, 'base64url'));
-  return { response, bytes, verified };
-}
+const signedFile = (path: string) => desktop.signedFile(origin, path);
 
 beforeAll(async () => {
   const build = join(root, 'builds', 'one');
@@ -123,9 +69,12 @@ describe('the watch', () => {
     const server = {
       timeout: (request: Request, seconds: number) => calls.push([new URL(request.url).pathname, seconds]),
     };
-    frontend.handle(new Request('http://t3/@t3code/desktop-frontend', { headers: { [HEADER]: challenge() } }), server);
-    frontend.handle(new Request('http://t3/assets/app.js', { headers: { [HEADER]: challenge() } }), server);
-    frontend.handle(new Request('http://t3/@t3code/desktop-frontend'), server); // no challenge: not a watch
+    void frontend.handle(
+      new Request('http://t3/@t3code/desktop-frontend', { headers: { [HEADER]: challenge() } }),
+      server,
+    );
+    void frontend.handle(new Request('http://t3/assets/app.js', { headers: { [HEADER]: challenge() } }), server);
+    void frontend.handle(new Request('http://t3/@t3code/desktop-frontend'), server); // no challenge: not a watch
     expect(calls).toEqual([['/@t3code/desktop-frontend', 0]]);
   });
 
@@ -267,7 +216,7 @@ describe('what it does not serve', () => {
       const bare = await Effect.runPromise(
         T3FrontendService.make({ root: empty, keyFile: join(empty, 'key.pem'), hub: () => '', version: () => '' }),
       );
-      const response = bare.respond(new Request('http://t3/', { headers: { [HEADER]: challenge() } }));
+      const response = await bare.respond(new Request('http://t3/', { headers: { [HEADER]: challenge() } }));
       expect(response.status).toBe(503);
       expect(await response.text()).toContain('not built yet');
     } finally {

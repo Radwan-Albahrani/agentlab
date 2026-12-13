@@ -102,6 +102,34 @@ describe('reading the hub from the desktop’s origin', () => {
     ]);
   });
 
+  test('a preflight that asks to reach a private network is told it may, only where the read is allowed', async () => {
+    const preflight = (url: string, origin: string, privateNetwork: string | null) =>
+      t.app.inject({
+        method: 'OPTIONS',
+        url,
+        headers: {
+          host: 'hub.example.com',
+          origin,
+          'access-control-request-method': 'GET',
+          ...(privateNetwork === null ? {} : { 'access-control-request-private-network': privateNetwork }),
+        },
+      });
+    const allowed = await preflight('/api/nav', APP, 'true');
+    expect([allowed.statusCode, allowed.headers['access-control-allow-private-network']]).toEqual([204, 'true']);
+    expect((await preflight('/api/nav', APP, null)).headers['access-control-allow-private-network']).toBeUndefined();
+    for (const [path, origin] of [
+      ['/api/agents', APP],
+      ['/api/nav', 'https://evil.example'],
+    ] as const) {
+      const refused = await preflight(path, origin, 'true');
+      expect([path, refused.statusCode, refused.headers['access-control-allow-private-network']]).toEqual([
+        path,
+        404,
+        undefined,
+      ]);
+    }
+  });
+
   test('sign-in is never widened: a signed-out request is refused with the allowance missing', async () => {
     useMode(t, 'cloudflare-access');
     const refused = await get(t, '/api/overview', { origin: APP });

@@ -183,6 +183,30 @@ export function pickEnvironment(
   return (primary ?? environments[0])?.environmentId ?? null;
 }
 
+/** Where the overlay asks the hub: its own origin's frontend server, which asks the hub (never a cross-origin fetch). */
+export const NAV_URL = '/agentlab/nav';
+export const THREAD_URL = '/agentlab/thread';
+
+/** Why a read of the hub gave nothing. */
+export type HubMiss =
+  { kind: 'timeout' } | { kind: 'network' } | { kind: 'status'; status: number } | { kind: 'shape' };
+
+/** The sentence the sidebar's tooltip gives for a miss. */
+export function missText(miss: HubMiss): string {
+  switch (miss.kind) {
+    case 'timeout':
+      return 'Timed out waiting for the frontend server';
+    case 'network':
+      return 'Network error: the frontend server did not answer';
+    case 'shape':
+      return 'The hub answered with something unexpected';
+    case 'status':
+      if (miss.status === 502) return 'HTTP 502: the frontend server could not reach the hub';
+      if (miss.status === 504) return 'HTTP 504: the hub did not answer the frontend server in time';
+      return `HTTP ${miss.status}`;
+  }
+}
+
 /** The Needs-you count the hub's /api/nav reports, or null for anything else. */
 export function needsCount(nav: unknown): number | null {
   if (typeof nav !== 'object' || nav === null) return null;

@@ -101,9 +101,16 @@ export function preflight(h: Shell, req: FastifyRequest, reply: FastifyReply): F
   const { Vary: vary, ...access } = readAccess({ method: 'OPTIONS', url: req.url, origin: req.headers.origin });
   if (!vary) return send(h, req, reply, 404, 'not found', 'text/plain');
   const asked = stringOf(req.headers['access-control-request-headers']);
+  // Chromium's Private Network Access: a page asking to reach a private address is told it may
+  const privateNetwork = stringOf(req.headers['access-control-request-private-network']) === 'true';
   return reply
     .code(204)
-    .headers({ ...access, Vary: vary, ...(asked ? { 'Access-Control-Allow-Headers': asked } : {}) })
+    .headers({
+      ...access,
+      Vary: vary,
+      ...(asked ? { 'Access-Control-Allow-Headers': asked } : {}),
+      ...(privateNetwork ? { 'Access-Control-Allow-Private-Network': 'true' } : {}),
+    })
     .header('Cache-Control', 'no-store')
     .send();
 }
