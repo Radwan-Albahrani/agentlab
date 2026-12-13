@@ -84,7 +84,7 @@ beforeAll(async () => {
     T3FrontendService.make({
       root,
       keyFile: join(root, 'secrets', 'key.pem'),
-      hub: () => 'http://hub.example:7190',
+      hub: () => 'https://hub.example:8443',
       version: () => '2026.1.1',
       heartbeatMs: 20,
     }),
@@ -226,7 +226,7 @@ describe('/agentlab.json', () => {
     expect(response.status).toBe(200);
     expect(response.headers.get('content-type')).toBe('application/json');
     expect(JSON.parse(new TextDecoder().decode(bytes))).toEqual({
-      hub: 'http://hub.example:7190',
+      hub: 'https://hub.example:8443',
       version: '2026.1.1',
     });
     expect(verified).toBe(true);

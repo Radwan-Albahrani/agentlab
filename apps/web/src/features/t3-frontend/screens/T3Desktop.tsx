@@ -3,10 +3,11 @@ import { useT3Desktop } from '@/shared/api/queries';
 import { copyText, useAct } from '@/shared/hooks/act';
 import { buildLook } from '@/features/t3-frontend/utils/look';
 
-const STEPS: readonly [string, string][] = [
-  ['1. Open the setting', 'T3 desktop: View → Use Custom Frontend…'],
-  ['2. Paste the address', 'T3 shows a fingerprint: check it matches'],
-  ['3. Choose Trust and Use', 'View → Restore Bundled Frontend undoes it'],
+// plain lines, not rows to tap: each wraps whole
+const STEPS: readonly string[] = [
+  '1. In T3 desktop, open View → Use Custom Frontend…',
+  '2. Paste the address and compare the fingerprint T3 shows',
+  '3. Choose Trust and Use. View → Restore Bundled Frontend undoes it',
 ];
 
 /** "Use in T3 desktop" on System: the address to paste into T3's custom frontend setting, the fingerprint to compare and
@@ -54,8 +55,8 @@ export function T3Desktop() {
         }
       />
       {d.error && <Row icon={<GlyphTile icon="info" tone="warn" />} title={d.error} wrap />}
-      {STEPS.map(([title, detail]) => (
-        <Row key={title} icon={<GlyphTile icon="forward" />} title={title} detail={detail} />
+      {STEPS.map((step) => (
+        <Row key={step} title={step} wrap />
       ))}
     </Group>
   );

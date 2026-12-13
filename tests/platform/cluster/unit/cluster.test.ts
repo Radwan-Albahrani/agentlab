@@ -6,6 +6,7 @@ import {
   ClusterFile,
   ClusterJson,
   companionAgent,
+  hubSecureUrl,
   hubUrls,
   readCluster,
   shortened,
@@ -52,6 +53,20 @@ describe('addresses', () => {
       full: 'http://box.tail1234.ts.net:7190',
     });
     expect(hubUrls(c)).toEqual({ url: 'https://agents-hub.example.com', full: 'https://agents-hub.example.com' });
+  });
+
+  test('the T3 frontend names the hub by its HTTPS origin, never an http one, published port or not', () => {
+    const c = { ...exampleCluster(), domain: 'box.tail1234.ts.net', short_host: 'box' };
+    const published = { ...c, hub: { ...c.hub, publish: 7190 } };
+    expect(hubSecureUrl(c)).toBe('https://agents-hub.example.com');
+    expect(hubSecureUrl(published)).toBe('https://agents-hub.example.com');
+    const tailnet = {
+      ...published,
+      hub_domain: c.domain,
+      auth: { ...c.auth, ingress: 'tailscale' as const, hub_port: 8443 },
+    };
+    expect(hubSecureUrl(tailnet)).toBe('https://box.tail1234.ts.net:8443');
+    expect(hubUrls(tailnet).full.startsWith('http://')).toBe(true); // the plain published one is not what it hands out
   });
 });
 

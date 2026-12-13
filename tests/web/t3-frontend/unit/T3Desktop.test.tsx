@@ -56,7 +56,7 @@ describe('Use in T3 desktop', () => {
     expect(screen.getByText('a1b2 c3d4 e5f6 0718 293a 4b5c')).toBeTruthy();
     expect(screen.getByText('Built for T3 0.1.16')).toBeTruthy();
     expect(screen.getByText(/View → Use Custom Frontend…/)).toBeTruthy();
-    expect(screen.getByText('3. Choose Trust and Use')).toBeTruthy();
+    expect(screen.getByText(/^3\. Choose Trust and Use/)).toBeTruthy();
     expect(screen.getByText(/Restore Bundled Frontend/)).toBeTruthy();
   });
 

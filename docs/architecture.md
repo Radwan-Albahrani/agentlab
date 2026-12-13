@@ -160,7 +160,8 @@ release), at `http://<hub domain>:<port>/`. T3 desktop's _View → Use Custom Fr
 speaks the desktop's frontend protocol (the watch at `/@t3code/desktop-frontend`, a signed answer for every request,
 the ML-DSA-44 key at `<data>/secrets/t3-frontend/key.pem`, mode 0600, made on first start and never rewritten) and
 serves the current build of `apps/t3-frontend` (T3's own web app plus agentlab's pages), 404 for `/api`, `/oauth`,
-`/.well-known`, `/ws` and `/mcp`, and `/agentlab.json` (`{hub, version}`). Builds live in `<data>/t3-frontend`
+`/.well-known`, `/ws` and `/mcp`, and `/agentlab.json` (`{hub, version}`; `hub` is always the hub's HTTPS origin, the desktop's page being a secure
+context that blocks an http hub). Builds live in `<data>/t3-frontend`
 (`builds/<id>/`, the `current` link, `state.json`, the build script's `cache/`). The `t3-frontend` job of the host's
 `host-chores` queue makes one when no build exists or the T3 version agents run (or `[hub] t3_frontend_version`) or
 the agentlab release changed: `bun apps/t3-frontend/build.ts --tag v<version> --out <partial> --cache <cache>` in the

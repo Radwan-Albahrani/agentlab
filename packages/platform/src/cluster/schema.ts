@@ -166,6 +166,11 @@ export function hubUrls(c: Addressed): { url: string; full: string } {
   return { url: `http://${c.short_host || c.domain}:${c.hub.publish}`, full: `http://${c.domain}:${c.hub.publish}` };
 }
 
+// The hub's HTTPS origin, published port or not: the T3 desktop's page is a secure context, which blocks an http hub.
+export function hubSecureUrl(c: Addressed): string {
+  return `https://${hubAddress(c)}`;
+}
+
 // Where the T3 desktop app is pointed to use agentlab's frontend: the machine's full name (the desktop is on the tailnet,
 // not this machine) on the frontend's port; '' when it is not served.
 export function t3FrontendUrl(c: Pick<ClusterJson, 'domain' | 'hub'>): string {

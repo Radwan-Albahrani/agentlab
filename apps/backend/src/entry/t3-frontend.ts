@@ -1,6 +1,6 @@
 // Start the T3 frontend server: the build the host made, served to the T3 desktop signed. T3_FRONTEND_BUILDS is the folder
 // whose `current` names the build, T3_FRONTEND_KEY the private key (made on first start), T3_FRONTEND_PORT the port.
-import { hubUrls } from '@agentlab/platform/cluster';
+import { hubSecureUrl } from '@agentlab/platform/cluster';
 import { runMain } from '@agentlab/platform/io/main';
 import { Effect, Layer } from 'effect';
 import { realpathSync } from 'node:fs';
@@ -28,7 +28,7 @@ export const main = Effect.gen(function* frontendProgram() {
   const frontend = yield* T3FrontendService.make({
     root: process.env['T3_FRONTEND_BUILDS'] || '/build',
     keyFile: process.env['T3_FRONTEND_KEY'] || '/secrets/key.pem',
-    hub: () => hubUrls(config.cluster()).full,
+    hub: () => hubSecureUrl(config.cluster()),
     version: () => releaseName(process.env['T3_FRONTEND_RELEASE'] || DEFAULT_RELEASE),
   });
   yield* frontend.serve(port);
