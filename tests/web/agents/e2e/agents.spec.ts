@@ -836,14 +836,22 @@ test('PR watches: several pull requests, one a line, start together (intercepted
   await page.getByRole('main').getByRole('button', { name: 'Watch a PR…' }).click();
   const sheet = await opened(page.getByRole('dialog', { name: 'Watch a PR' }));
   await expect(sheet.getByRole('button', { name: 'Watch', exact: true })).toBeDisabled();
-  await sheet
-    .getByRole('textbox', { name: 'Pull requests' })
-    .fill('https://github.com/acme/shop/pull/440\nacme/shop#441');
+  const field = sheet.getByRole('textbox', { name: 'Pull requests' });
+  // a line that is no PR link is named, and holds Watch back
+  await field.fill('acme/shop#440\nnot a link');
+  await expect(sheet.getByText('Line 2 isn’t a PR link.')).toBeVisible();
+  await expect(sheet.getByRole('button', { name: 'Watch', exact: true })).toBeDisabled();
+  // a repository with its own window starts on it
+  await field.fill('acme/api#5');
+  await expect(sheet.getByRole('radio', { name: /^12/ })).toBeChecked();
+  await field.fill('https://github.com/acme/shop/pull/440\nacme/shop#441');
+  await expect(sheet.getByRole('radio', { name: /^4/ })).toBeChecked();
+  await sheet.getByRole('radio', { name: /^24/ }).click({ force: true });
   if (shots) await page.screenshot({ path: shotName(info, '/agents/admin#watches-start-several') });
   await sheet.getByRole('button', { name: 'Watch 2', exact: true }).click();
   await expect
     .poll(() => started)
-    .toEqual([{ prs: ['https://github.com/acme/shop/pull/440', 'acme/shop#441'], hours: expect.any(Number) }]);
+    .toEqual([{ prs: ['https://github.com/acme/shop/pull/440', 'acme/shop#441'], hours: 24 }]);
   await expect(toast(page, 'Watching 2 pull requests')).toBeVisible();
   expect(errors).toEqual([]);
 });
@@ -973,7 +981,7 @@ test('PR watches: a tap opens the full words behind a claim, an issue, a line of
 test('PR watches: none yet says what a watch is and how to start one @one-theme', async ({ page }, info) => {
   const errors = await guard(page);
   await page.route(/\/api\/agents\/admin\/watches$/, (route) =>
-    route.fulfill({ json: { watches: [], connectors: [], waiting: 0 } }),
+    route.fulfill({ json: { watches: [], connectors: [], repoHours: {}, waiting: 0 } }),
   );
   await page.goto('/agents/admin#watches');
   await settled(page);

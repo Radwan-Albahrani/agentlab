@@ -20,8 +20,13 @@ export class WatchesService extends Context.Service<
   WatchesService,
   {
     // every watch the hub shows (one whose view fails is left out), the connectors a plan may read and the one check
-    // the running watches share
-    readonly list: Effect.Effect<{ watches: WatchView[]; connectors: string[]; group: GroupView }>;
+    // the running watches share, and each repository's own watch window in hours
+    readonly list: Effect.Effect<{
+      watches: WatchView[];
+      connectors: string[];
+      group: GroupView;
+      repoHours: Record<string, number>;
+    }>;
     // how many asks wait on the owner
     readonly needs: Effect.Effect<{ asks: number }>;
     readonly start: (input: StartIn) => Effect.Effect<Started, Error>;
@@ -48,6 +53,7 @@ export class WatchesService extends Context.Service<
           watches: views.filter((v) => v !== null),
           connectors: connectorList(d.ctx).map((c) => c.name),
           group,
+          repoHours: yield* repo.repoHours(),
         };
       }),
       needs: Effect.sync(() => ({ asks: asksOf(d) })),

@@ -9,17 +9,22 @@ import { useFeedback } from '@/shared/hooks/feedback';
 import { capitalize, exact, ago, plural, timeOfDay } from '@/shared/utils/format';
 import {
   activityOf,
+  badLinesLine,
+  canExtend,
   checksLine,
   claimChip,
   claimLine,
+  defaultHours,
   FIX_STATE,
   groupLine,
   headLine,
+  hourChoices,
   isOpenIssue,
   issueChip,
   modelName,
+  NBSP,
   NEED,
-  pullsOf,
+  readPulls,
   sharedSheet,
   stagesOf,
   summaryOf,
@@ -36,8 +41,12 @@ import {
   Row,
   SkeletonRows,
   Status,
+  AreaField,
   BodyField,
-  ChipMenu,
+  FieldNote,
+  GroupHeader,
+  SegmentedControl,
+  SegmentedControlItem,
   CodeText,
   FormSheet,
   GlyphTile,
@@ -58,12 +67,6 @@ import { useAct } from '@/shared/hooks/act';
 // one line on how it is going and what needs the owner, each claim and each new issue as a row with its status, then
 // the watch's activity, newest first). The full text of any row (a check's reasoning and method, evidence, the fix)
 // is behind a tap. Everything shown is the watch's machines and jobs as the agent serves them.
-
-const HOURS = [
-  { value: '2', label: '2 hours' },
-  { value: '4', label: '4 hours' },
-  { value: '6', label: '6 hours' },
-];
 
 const undoBy = () => Date.now() + 6000; // the agent holds a merge this long
 
@@ -90,7 +93,7 @@ export function Watches({ agent }: { agent: string }) {
   );
   const sheets = (
     <>
-      <StartSheet agent={agent} open={adding} onOpenChange={setAdding} />
+      <StartSheet agent={agent} repoHours={read.data?.repoHours ?? {}} open={adding} onOpenChange={setAdding} />
       <AnswerSheet
         agent={agent}
         answering={answering}
@@ -510,7 +513,7 @@ function CardMenu({ w, together, run }: { w: Watch; together?: boolean; run: Run
         ...(w.state === 'watching' || w.state === 'waiting_release' || w.state === 'armed'
           ? [{ label: 'Check now', icon: 'restart', onSelect: () => void run({ action: 'check' }) }]
           : []),
-        ...(w.state === 'watching'
+        ...(canExtend(w)
           ? [{ label: 'Check 1 hour longer', icon: 'clock', onSelect: () => void run({ action: 'extend', hours: 1 }) }]
           : []),
         {
@@ -866,18 +869,22 @@ function ChecksDetail({ w }: { w: Watch }) {
 
 function StartSheet({
   agent,
+  repoHours,
   open,
   onOpenChange,
 }: {
   agent: string;
+  repoHours: Record<string, number>;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
   const act = useAct();
   const [text, setText] = useState('');
-  const [hours, setHours] = useState('4');
+  const [picked, setPicked] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
-  const prs = pullsOf(text);
+  const { prs, bad, filled } = readPulls(text);
+  const hours = picked ?? defaultHours(prs, repoHours);
+  const wrong = badLinesLine({ bad, filled });
   return (
     <FormSheet
       open={open}
@@ -885,13 +892,14 @@ function StartSheet({
       title="Watch a PR"
       submit={prs.length > 1 ? `Watch ${prs.length}` : 'Watch'}
       busy={busy}
-      canSubmit={prs.length > 0}
+      canSubmit={prs.length > 0 && bad.length === 0}
       onSubmit={() => {
         setBusy(true);
-        void act(`/api/agents/${agent}/watches/start`, { prs, hours: Number(hours) })
+        void act(`/api/agents/${agent}/watches/start`, { prs, hours })
           .then((ok) => {
             if (ok) {
               setText('');
+              setPicked(null);
               onOpenChange(false);
             }
           })
@@ -900,16 +908,11 @@ function StartSheet({
           });
       }}
     >
-      <Group
-        footer={
-          prs.length > 1
-            ? `${prs.length} pull requests: one Allow for them, and their checks share one chat.`
-            : 'Followed to production, then checked there: does it do what it says, and is anything new broken. Several, one per line, are watched together.'
-        }
-      >
-        <BodyField
+      <Stack gap="tight">
+        <AreaField
           aria-label="Pull requests"
-          placeholder={'Link or owner/repo#123\nOne per line to watch several together'}
+          aria-invalid={wrong ? true : undefined}
+          placeholder="Paste PR links, one per line"
           inputMode="url"
           autoCapitalize="off"
           autoCorrect="off"
@@ -919,13 +922,30 @@ function StartSheet({
             setText(e.target.value);
           }}
         />
-      </Group>
-      <Group>
-        <Row
-          title="Check for"
-          trailing={<ChipMenu label="Check for" value={hours} options={HOURS} onChange={setHours} />}
-        />
-      </Group>
+        <FieldNote bad={!!wrong}>
+          {wrong ||
+            (prs.length > 1
+              ? `One Allow for all ${prs.length}; their checks share one chat.`
+              : 'Followed to production, then checked there.')}
+        </FieldNote>
+      </Stack>
+      <Stack gap="tight">
+        <GroupHeader>Check production for</GroupHeader>
+        <SegmentedControl
+          aria-label="Check production for"
+          stretch
+          value={String(hours)}
+          onValueChange={(v) => {
+            setPicked(Number(v));
+          }}
+        >
+          {hourChoices(hours).map((h) => (
+            <SegmentedControlItem key={h} value={String(h)}>
+              {`${h}${NBSP}h`}
+            </SegmentedControlItem>
+          ))}
+        </SegmentedControl>
+      </Stack>
     </FormSheet>
   );
 }

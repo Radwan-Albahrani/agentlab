@@ -8,9 +8,9 @@
 import { z } from 'zod';
 import { EpochMs } from './hub-parts.ts';
 import { call, Done } from './rpc.ts';
-import { WATCH_STATES } from './watch-rules.ts';
+import { MAX_HOURS, MIN_HOURS, WATCH_STATES } from './watch-rules.ts';
 
-export { WATCH_OVER, WATCH_STATES, watchOver, type WatchState } from './watch-rules.ts';
+export { MAX_HOURS, MIN_HOURS, WATCH_OVER, WATCH_STATES, watchOver, type WatchState } from './watch-rules.ts';
 
 // confirm: the watch asks the owner before its checks read a connector they didn't allow for this repository before,
 // or before code calls a release tool not marked read-only (it could change data)
@@ -64,9 +64,6 @@ export const FIX_STATES = [
   'failed',
 ] as const;
 export type FixState = (typeof FIX_STATES)[number];
-
-export const MIN_HOURS = 1;
-export const MAX_HOURS = 24;
 
 const Repo = z.string().regex(/^[\w.-]+\/[\w.-]+$/);
 
@@ -351,7 +348,12 @@ export const watchOwner = {
     method: 'GET',
     path: '/api/watches',
     input: z.object({}),
-    output: z.object({ watches: z.array(WatchView), connectors: z.array(z.string()), group: GroupView }),
+    output: z.object({
+      watches: z.array(WatchView),
+      connectors: z.array(z.string()),
+      group: GroupView,
+      repoHours: z.record(z.string(), z.number()), // each repository's own watch window, "owner/repo" to hours
+    }),
   }),
   // how many asks the owner has waiting (a watch's need, a fix to merge), the hub's Needs you number: counts only
   needs: call({

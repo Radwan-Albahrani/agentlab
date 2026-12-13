@@ -10,7 +10,7 @@ import type {
   SigninState,
   Verdict,
 } from '@agentlab/core/watch';
-import { watchOver as stateOver, type WatchState } from '@agentlab/core/watch-rules';
+import { MAX_HOURS, watchOver as stateOver, type WatchState } from '@agentlab/core/watch-rules';
 import { ago, agoShort, capitalize, named, plural, timeOfDay, upcoming } from './format';
 
 // A PR watch's words: every card state, need, stage, claim, check verdict, fix and sign-in state has its copy here,
@@ -553,18 +553,54 @@ export function toolsLine(reads: string[], tools: Record<string, string[]>): str
   return reads.map((server) => `${server}: ${tools[server]?.join(', ') || 'no read tools'}`).join(' · ');
 }
 
-/** Every pull request a text names, once each in the order given: links and owner/repo#N, split by spaces, commas and
- * lines. A word that is none is left out. */
-export function pullsOf(text: string): string[] {
+/** The pull requests a text names, once each in the order given (links and owner/repo#N, split by spaces, commas and
+ * lines), the numbers of the lines (from 1) that hold something else, and how many lines hold anything. */
+export function readPulls(text: string): { prs: string[]; bad: number[]; filled: number } {
   const seen = new Set<string>();
-  return text.split(/[\s,]+/).filter((word) => {
-    const ref = prRef(word);
-    const key = ref ? `${ref.repo.toLowerCase()}#${ref.number}` : '';
-    if (!key || seen.has(key)) return false;
-    seen.add(key);
-    return true;
+  const prs: string[] = [];
+  const bad: number[] = [];
+  let filled = 0;
+  text.split('\n').forEach((line, i) => {
+    const words = line.split(/[\s,]+/).filter(Boolean);
+    if (words.length) filled += 1;
+    if (words.some((word) => !prRef(word))) bad.push(i + 1);
+    for (const word of words) {
+      const ref = prRef(word);
+      const key = ref ? `${ref.repo.toLowerCase()}#${ref.number}` : '';
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      prs.push(word);
+    }
   });
+  return { prs, bad, filled };
 }
+
+/** Which lines are not PR links, for under the field: "Line 2 isn’t a PR link." */
+export function badLinesLine({ bad, filled }: Pick<ReturnType<typeof readPulls>, 'bad' | 'filled'>): string {
+  if (!bad.length) return '';
+  if (filled === 1) return 'That isn’t a PR link. Use its link or owner/repo#123.';
+  const nums = bad.length > 1 ? `${bad.slice(0, -1).join(', ')} and ${bad.at(-1)}` : String(bad[0]);
+  return bad.length > 1 ? `Lines ${nums} aren’t PR links.` : `Line ${nums} isn’t a PR link.`;
+}
+
+/** The windows the start sheet offers, in hours after release (the agent allows 1 to 24). */
+export const WATCH_HOURS = [2, 4, 6, 12, 24];
+const WATCH_HOURS_DEFAULT = 4;
+
+/** How long a watch of these PRs checks unless asked otherwise: the first one's repository's own window, else 4 h. */
+export function defaultHours(prs: string[], repoHours: Record<string, number>): number {
+  const repo = prs[0] ? prRef(prs[0])?.repo.toLowerCase() : undefined;
+  const own = repo ? Object.entries(repoHours).find(([name]) => name.toLowerCase() === repo)?.[1] : undefined;
+  return own ?? WATCH_HOURS_DEFAULT;
+}
+
+/** The sheet's choices: the standard windows, with `picked` among them when it is another (a repository's own 3 h). */
+export const hourChoices = (picked: number): number[] =>
+  WATCH_HOURS.includes(picked) ? WATCH_HOURS : [...WATCH_HOURS, picked].toSorted((a, b) => a - b);
+
+/** Whether the menu may offer one more hour: the window stays within 24 h after release. */
+export const canExtend = (w: Watch): boolean =>
+  w.state === 'watching' && (w.releasedAt === 0 || w.endsAt + 3_600_000 <= w.releasedAt + MAX_HOURS * 3_600_000);
 
 /** The check chat the running watches share, in one line: "Haiku 4.5 · 4 turns · checked 2 min ago · next 4:15 PM". */
 export function groupLine(g: WatchesPage['group'], now = Date.now()): string {

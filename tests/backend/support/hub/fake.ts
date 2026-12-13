@@ -698,6 +698,7 @@ export class Upstream {
         watches: this.watches[agent] ?? [],
         connectors: ['errors', 'logs'],
         group: fakeGroup(this.watches[agent] ?? [], NOW_MS),
+        repoHours: { 'acme/api': 12 },
       }),
     );
     serve(app, watchOwner.needs, () => {
