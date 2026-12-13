@@ -430,8 +430,43 @@ export const VacationInfo = z.object({
   places: z.array(z.string()).optional(), // 'dms' and the ids of channels it answers in
   can: z.boolean().optional(),
   why: z.string().optional(),
+  // the team it keeps moving: each person's Slack id, their linked GitHub logins and what is missing for it to see their work
+  team: z
+    .array(z.object({ id: z.string(), github: z.array(z.string()), missing: z.array(z.enum(['github'])) }))
+    .optional(),
+  matters: z.string().optional(), // what matters while the person is away
+  schedule: z
+    .object({
+      perDay: z.number(),
+      from: z.number(),
+      to: z.number(),
+      tz: z.string(), // '' when the companion's own is used
+      weekends: z.boolean(),
+      repeatDays: z.number(),
+    })
+    .optional(),
 });
 export type VacationInfo = z.infer<typeof VacationInfo>;
+
+// What the team watch did: a reminder sent to a teammate, one its rules held back (`why`), a teammate's ask for quiet, or a
+// run's account of the team's progress (`text`, a line each).
+export const TeamRow = z.object({
+  id: z.string(),
+  at: EpochMs,
+  kind: z.enum(['nudged', 'held', 'snoozed', 'report']),
+  who: z.string(),
+  text: z.string(),
+  why: z.string(),
+  keys: z.array(z.string()),
+  matters: z.string(),
+  urgent: z.string(),
+  task: z.string(),
+});
+export type TeamRow = z.infer<typeof TeamRow>;
+
+// What the next daily digest says of the team, from the last day.
+export const TeamDigest = z.object({ lines: z.array(z.string()), nudged: z.number(), held: z.number() });
+export type TeamDigest = z.infer<typeof TeamDigest>;
 
 // Where one message that came in stands: being answered, answered, given a holding reply while the owner is asked (only
 // they can answer it), not sent for want of a way, or left alone (with why in `note`).
@@ -458,6 +493,8 @@ export const VacationPage = z.object({
   vacation: VacationInfo,
   rows: z.array(VacationRow),
   counts: z.record(VacationStatus, z.number()),
+  team: z.array(TeamRow),
+  digest: TeamDigest,
 });
 export type VacationPage = z.infer<typeof VacationPage>;
 

@@ -137,5 +137,14 @@ export const Phases = z.array(z.tuple([z.enum(PHASES), z.number()]));
 // Who a ledger item went to, as an older companion wrote it.
 export const RawTo = z.union([Any, z.array(z.string()), z.string()]);
 
+// Vacation mode's team watch: what a nudge to a teammate is about (the person's instruction it serves, what makes it urgent).
+export const Nudge = z.strictObject({
+  to: z.string(), // the teammate's chat id
+  keys: z.array(z.string()),
+  matters: z.string(),
+  urgent: z.string(),
+});
+export type Nudge = z.infer<typeof Nudge>;
+
 // The files of a thread line's message.
 export const LineFiles = z.array(z.string());

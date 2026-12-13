@@ -2,13 +2,23 @@
 // what came in while it was on and what became of each message, folded from the companion's events.
 import {
   VACATION_EVENTS,
+  TEAM_EVENTS,
   VACATION_EVENT_KINDS,
+  VACATION_HOURS_FROM,
+  VACATION_HOURS_TO,
+  VACATION_MATTERS,
   VACATION_NOTE,
   VACATION_ON,
+  VACATION_PER_DAY,
   VACATION_PLACES,
+  VACATION_REPEAT_DAYS,
+  VACATION_TEAM,
   VACATION_TOKEN_NOTE,
+  VACATION_TZ,
   VACATION_UNTIL,
+  VACATION_WEEKENDS,
   vacationActive,
+  scheduleOf,
   vacationOf,
 } from '@agentlab/core/vacation-rules';
 import { now } from '@/core/utils/clock.ts';
@@ -30,12 +40,87 @@ export function vacationInfo(settings: readonly Setting[], apps: readonly AppLin
   const brief = { on: vacationActive(v, now()), until: v.until };
   if (!mine) return brief;
   const can = apps.some((a) => a.id === 'slack' && a.features.some((f) => f.key === 'errands'));
+  const pairs = (Array.isArray(value('github_people')) ? value('github_people') : []) as {
+    github: string;
+    slack: string;
+  }[];
+  const picked = value(VACATION_TEAM);
+  const team = (Array.isArray(picked) ? (picked as string[]) : []).map((id) => {
+    const github = pairs.filter((p) => p.slack === id).map((p) => p.github);
+    return { id, github, missing: github.length ? [] : ['github'] };
+  });
+  const matters = value(VACATION_MATTERS);
   return {
     ...brief,
     note: v.note,
     places: v.places,
     can,
     why: can ? '' : `Vacation mode needs your Slack user token. ${VACATION_TOKEN_NOTE}`,
+    team,
+    matters: typeof matters === 'string' ? matters : '',
+    schedule: {
+      ...scheduleOf({
+        perDay: value(VACATION_PER_DAY),
+        from: value(VACATION_HOURS_FROM),
+        to: value(VACATION_HOURS_TO),
+        tz: value(VACATION_TZ),
+        weekends: value(VACATION_WEEKENDS),
+        repeatDays: value(VACATION_REPEAT_DAYS),
+      }),
+      tz: typeof value(VACATION_TZ) === 'string' ? value(VACATION_TZ) : '', // '': the companion's own
+    },
+  };
+}
+
+// What the team watch did, newest first: reminders sent, reminders its rules held back, people who asked for quiet and the
+// runs' accounts of the team's progress.
+export function teamRows(events: readonly EventRow[]): Json[] {
+  const rows: Json[] = [];
+  for (const [i, e] of events.entries()) {
+    const detail = parsed(e.detail);
+    const base = { id: `${e.at}:${i}`, at: e.at, who: text(e.to ?? ''), task: e.task ?? '' };
+    const keys = Array.isArray(detail['keys']) ? (detail['keys'] as unknown[]).map(text) : [];
+    if (e.kind === TEAM_EVENTS.nudged) {
+      rows.push({
+        ...base,
+        kind: 'nudged',
+        text: text(detail['text']),
+        why: '',
+        keys,
+        matters: text(detail['matters']),
+        urgent: text(detail['urgent']),
+      });
+    } else if (e.kind === TEAM_EVENTS.held) {
+      rows.push({
+        ...base,
+        kind: 'held',
+        text: text(detail['text']),
+        why: text(detail['why'] ?? e.detail),
+        keys: [],
+        matters: '',
+        urgent: '',
+      });
+    } else if (e.kind === TEAM_EVENTS.snoozed) {
+      rows.push({ ...base, kind: 'snoozed', text: '', why: '', keys: [], matters: '', urgent: '' });
+    } else if (e.kind === TEAM_EVENTS.report) {
+      const lines = Array.isArray(detail['lines']) ? (detail['lines'] as unknown[]).map(text) : [];
+      rows.push({ ...base, kind: 'report', text: lines.join('\n'), why: '', keys: [], matters: '', urgent: '' });
+    }
+  }
+  return rows.sort((a, b) => Number(b['at']) - Number(a['at']));
+}
+
+// What the next daily digest will say of the team, from the last day's events: the progress lines and the counts.
+export function digestPreview(rows: readonly Json[], at: number): { lines: string[]; nudged: number; held: number } {
+  const day = rows.filter((r) => at - Number(r['at']) < 24 * 3_600_000);
+  const lines = day
+    .filter((r) => r['kind'] === 'report')
+    .flatMap((r) => text(r['text']).split('\n'))
+    .filter(Boolean);
+  return {
+    lines,
+    nudged: day.filter((r) => r['kind'] === 'nudged').length,
+    held: day.filter((r) => r['kind'] === 'held').length,
   };
 }
 

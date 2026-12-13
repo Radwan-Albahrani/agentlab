@@ -12,6 +12,7 @@ import {
   ItemHistory,
   Line,
   Mirror,
+  Nudge,
   Phases,
   Post,
   Queued,
@@ -112,6 +113,7 @@ export const ItemData = z.strictObject({
   reply: z.string().optional(),
   details: z.string().optional(),
   safe: z.boolean().optional(), // vacation mode's: the agent calls this reply safe to send without the owner's OK
+  nudge: Nudge.optional(), // the team watch's: what a message to a teammate is about
   question: z.boolean().optional(),
   poll: Any.optional(),
   raw_to: z.union([Any, z.array(z.string()), z.string()]).optional(),
@@ -287,6 +289,17 @@ export const VacationRecord = z.strictObject({
   since: z.number(),
   digest: z.number(),
   stats: z.record(z.string(), z.number()), // what happened since the last digest, by event kind
+  team: z
+    .strictObject({
+      sent: z.record(z.string(), z.number()), // "<teammate> <reminder key>" -> when it was sent
+      days: z.record(z.string(), z.record(z.string(), z.number())), // teammate -> day -> nudges sent
+      snoozed: z.record(z.string(), z.number()), // teammate -> asked for quiet until
+      lastRun: z.number(), // when the team was last looked at
+      running: z.string(), // the task key of a run in progress ('' when none)
+      seen: z.array(z.string()), // the open pull requests the last run saw (to know which are gone)
+      report: z.array(z.string()), // the lines of progress since the last digest
+    })
+    .optional(),
 });
 export type VacationRecord = z.infer<typeof VacationRecord>;
 

@@ -37,7 +37,17 @@ test('the owner sees the switch, the end, the note, the places and whether it ca
     vacation_places: ['dms', 'C1'],
   };
   const info = VacationInfo.parse(vacationInfo(settings(values), slack(['errands']), true));
-  expect(info).toEqual({ on: true, until: END, note: 'Back Monday', places: ['dms', 'C1'], can: true, why: '' });
+  expect(info).toEqual({
+    on: true,
+    until: END,
+    note: 'Back Monday',
+    places: ['dms', 'C1'],
+    can: true,
+    why: '',
+    team: [],
+    matters: '',
+    schedule: { from: 9, to: 18, tz: '', weekends: false, perDay: 1, repeatDays: 3 },
+  });
 });
 
 test('without the Slack user token it cannot be turned on, and says what to add', () => {

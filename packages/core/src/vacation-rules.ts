@@ -243,3 +243,211 @@ export function awayText(person: string, until: string, note: string): string {
   const name = firstName(person) || person;
   return `${name} is away${until ? ` until ${until}` : ''} and will see this when back.${note ? ` ${note.trim()}` : ''}`;
 }
+
+// --- the team: what the companion watches and nudges while the person is away -------------------------------------------
+
+export const VACATION_TEAM = 'vacation_team';
+export const VACATION_MATTERS = 'vacation_matters';
+export const VACATION_PER_DAY = 'vacation_team_per_day';
+export const VACATION_HOURS_FROM = 'vacation_hours_from';
+export const VACATION_HOURS_TO = 'vacation_hours_to';
+export const VACATION_TZ = 'vacation_tz';
+export const VACATION_WEEKENDS = 'vacation_weekends';
+export const VACATION_REPEAT_DAYS = 'vacation_repeat_days';
+export const VACATION_TEAM_KEYS: readonly string[] = [
+  VACATION_TEAM,
+  VACATION_MATTERS,
+  VACATION_PER_DAY,
+  VACATION_HOURS_FROM,
+  VACATION_HOURS_TO,
+  VACATION_TZ,
+  VACATION_WEEKENDS,
+  VACATION_REPEAT_DAYS,
+];
+
+// The longest "what matters" text, in characters.
+export const VACATION_MATTERS_MAX = 2000;
+// How long a teammate's snooze lasts when they reply "snooze".
+export const SNOOZE_DAYS = 3;
+export const NUDGE_MAX_CHARS = 1200;
+// The one thing a nudge may be about without the person's instructions covering it: it is never held for lacking them.
+export const NUDGE_URGENT = ['ci_main', 'blocker'] as const;
+export type Urgent = (typeof NUDGE_URGENT)[number];
+
+// What the team's activity is called in the companion's events.
+export const TEAM_EVENTS = {
+  nudged: 'vacation_team_nudged', // a teammate was reminded of something
+  held: 'vacation_team_held', // a nudge the rules held back (why in its detail)
+  report: 'vacation_team_report', // a run's account of the team's progress, for the digest
+  run: 'vacation_team_run', // the team was looked at
+  snoozed: 'vacation_team_snoozed', // a teammate asked for quiet
+} as const;
+export const TEAM_EVENT_KINDS: readonly string[] = Object.values(TEAM_EVENTS);
+
+// A task started by the team watch says so in its audit's `via`.
+export const VACATION_TEAM_VIA = 'vacation team';
+
+export const TEAM_RUN_GAP_MS = 4 * 3_600_000;
+export const TEAM_KEEP_DAYS = 30;
+
+export interface Schedule {
+  perDay: number; // nudges to one teammate in a day (a batch counts as one)
+  from: number; // the hour the teammate's working day starts (0 to 23)
+  to: number; // the hour it ends (1 to 24)
+  tz: string; // an IANA timezone
+  weekends: boolean;
+  repeatDays: number; // the same reminder is not sent again within this many days
+}
+
+export const DEFAULT_SCHEDULE: Schedule = { perDay: 1, from: 9, to: 18, tz: 'UTC', weekends: false, repeatDays: 3 };
+
+const int = (v: unknown, lo: number, hi: number, fallback: number): number => {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : Number.NaN;
+  return Number.isInteger(n) && n >= lo && n <= hi ? n : fallback;
+};
+
+export function validZone(tz: unknown): tz is string {
+  if (typeof tz !== 'string' || !tz.trim()) return false;
+  try {
+    return Boolean(new Intl.DateTimeFormat('en-US', { timeZone: tz }));
+  } catch {
+    return false;
+  }
+}
+
+export function scheduleOf(values: {
+  perDay?: unknown;
+  from?: unknown;
+  to?: unknown;
+  tz?: unknown;
+  weekends?: unknown;
+  repeatDays?: unknown;
+}): Schedule {
+  const from = int(values.from, 0, 23, DEFAULT_SCHEDULE.from);
+  const to = int(values.to, 1, 24, DEFAULT_SCHEDULE.to);
+  return {
+    perDay: int(values.perDay, 1, 5, DEFAULT_SCHEDULE.perDay),
+    // a day that ends before it starts is the default one
+    from: to > from ? from : DEFAULT_SCHEDULE.from,
+    to: to > from ? to : DEFAULT_SCHEDULE.to,
+    tz: validZone(values.tz) ? values.tz : DEFAULT_SCHEDULE.tz,
+    weekends: values.weekends === true,
+    repeatDays: int(values.repeatDays, 1, 30, DEFAULT_SCHEDULE.repeatDays),
+  };
+}
+
+export interface Local {
+  day: string; // 2026-12-14, the date in the zone
+  hour: number;
+  weekday: number; // 0 Sunday to 6 Saturday
+}
+
+// The date, hour and weekday at `at` in the zone.
+export function localOf(at: number, tz: string): Local {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: validZone(tz) ? tz : 'UTC',
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    weekday: 'short',
+  }).formatToParts(new Date(at));
+  const get = (type: string): string => parts.find((p) => p.type === type)?.value ?? '';
+  const weekday = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(get('weekday'));
+  return { day: `${get('year')}-${get('month')}-${get('day')}`, hour: Number(get('hour')) % 24, weekday };
+}
+
+// Whether `at` is inside the working hours (and on a working day).
+export function working(s: Schedule, at: number): boolean {
+  const l = localOf(at, s.tz);
+  if (!s.weekends && (l.weekday === 0 || l.weekday === 6)) return false;
+  return l.hour >= s.from && l.hour < s.to;
+}
+
+// What a teammate was told, for the rules that keep it from being too much: when each reminder went, the nudges of each
+// day and when they asked for quiet until.
+export interface TeamLedger {
+  sent: Record<string, number>; // reminder key -> epoch ms it was sent
+  days: Record<string, Record<string, number>>; // teammate -> local day -> nudges sent
+  snoozed: Record<string, number>; // teammate -> epoch ms they asked for quiet until
+}
+
+export const emptyLedger = (): TeamLedger => ({ sent: {}, days: {}, snoozed: {} });
+
+export interface NudgeAsk {
+  to: string; // the teammate's id
+  keys: readonly string[]; // what it reminds of, one stable key each (e.g. "pr:acme/app#12:review")
+  matters: string; // which of the person's instructions it is about ('' if none)
+  urgent: string; // '', or one of NUDGE_URGENT
+}
+
+// Why a nudge may not go now ('' when it may). The agent's own reasons are never enough: these are the person's rules.
+export function nudgeRefusal(
+  s: Schedule,
+  l: TeamLedger,
+  ask: NudgeAsk,
+  members: readonly string[],
+  instructions: string,
+  now: number,
+): string {
+  if (!members.includes(ask.to)) return 'that person is not on the team';
+  if (!ask.keys.length) return 'it names nothing to remind of';
+  if (ask.urgent !== '' && !(NUDGE_URGENT as readonly string[]).includes(ask.urgent)) return 'unknown urgency';
+  const urgent = ask.urgent !== '';
+  if (!instructions.trim() && !urgent) return 'you have not said what matters, and it is not urgent';
+  if (!urgent && !ask.matters.trim()) return 'it is not about anything you said matters';
+  const until = l.snoozed[ask.to] ?? 0;
+  if (until > now) return 'they asked for quiet';
+  if (!working(s, now)) return 'outside their working hours';
+  const day = localOf(now, s.tz).day;
+  if ((l.days[ask.to]?.[day] ?? 0) >= s.perDay) return 'already nudged today';
+  const gap = s.repeatDays * 86_400_000;
+  const again = ask.keys.find((k) => now - (l.sent[`${ask.to} ${k}`] ?? 0) < gap);
+  if (again) return `${again} was sent lately`;
+  return '';
+}
+
+// A nudge went: counted for its day and its reminders.
+export function nudgeSent(s: Schedule, l: TeamLedger, ask: NudgeAsk, now: number): void {
+  const day = localOf(now, s.tz).day;
+  l.days[ask.to] ??= {};
+  const mine = l.days[ask.to] ?? {};
+  mine[day] = (mine[day] ?? 0) + 1;
+  for (const k of ask.keys) l.sent[`${ask.to} ${k}`] = now;
+}
+
+// What is not worth keeping any more (older than TEAM_KEEP_DAYS, or a snooze that is over).
+export function trimLedger(l: TeamLedger, now: number): void {
+  const old = now - TEAM_KEEP_DAYS * 86_400_000;
+  for (const [k, at] of Object.entries(l.sent)) if (at < old) delete l.sent[k];
+  for (const [who, days] of Object.entries(l.days)) {
+    for (const d of Object.keys(days)) if (Date.parse(d) < old) delete days[d];
+    if (!Object.keys(days).length) delete l.days[who];
+  }
+  for (const [who, until] of Object.entries(l.snoozed)) if (until < now) delete l.snoozed[who];
+}
+
+// A teammate's reply that asks for quiet: "snooze", "snooze 5 days", "stop", "pause" → how many days, else null.
+export function snoozeDays(text: string): number | null {
+  const t = text
+    .trim()
+    .toLowerCase()
+    .replace(/[.!]+$/, '');
+  const m = /^(?:please\s+)?(snooze|pause|stop|mute|quiet)(?:\s+(?:for\s+)?(\d{1,2})\s*(?:d|days?)?)?$/.exec(t);
+  if (!m) return null;
+  return m[2] ? int(m[2], 1, 30, SNOOZE_DAYS) : SNOOZE_DAYS;
+}
+
+// The last line of a nudge: how to make it stop.
+export function nudgeFooter(): string {
+  return `_Reply "snooze" to pause these for ${SNOOZE_DAYS} days._`;
+}
+
+// A nudge as it is posted: who it is on behalf of, what it says, how to stop it.
+export function nudgeText(person: string, text: string): string {
+  return `${VACATION_MARKER} On ${firstName(person) || person}'s behalf while they're away:\n${text.trim()}\n\n${nudgeFooter()}`;
+}
+
+// What a person's team member is missing for the watch to see their work (the hub shows each as a chip).
+export type Missing = 'github' | 'linear';

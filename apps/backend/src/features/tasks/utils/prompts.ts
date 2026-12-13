@@ -664,6 +664,68 @@ export function vacationCheck(a: VacationCheck): string {
   );
 }
 
+export interface VacationTeamAsk {
+  owner: string; // the person who is away
+  until: string; // "Sun Dec 20 2026" or ''
+  matters: string; // what the person said matters while they are away ('' when nothing)
+  team: readonly { id: string; name: string; github: readonly string[] }[];
+  open: readonly string[]; // the team's open pull requests, a line each
+  gone: readonly string[]; // pull requests the last look saw that are not open now
+  recent: readonly string[]; // what was sent lately (not to be sent again)
+  perDay: number;
+  folder: string;
+}
+
+// Vacation mode's team watch: the agent looks at the team's Linear issues and GitHub pull requests and says what is worth a
+// reminder, in the person's terms.
+export function vacationTeam(a: VacationTeamAsk): string {
+  const who = a.team
+    .map(
+      (m) =>
+        `- ${m.name} (id ${m.id}); GitHub: ${m.github.length ? m.github.join(', ') : 'not linked (look them up by name)'}`,
+    )
+    .join('\n');
+  return (
+    `${a.owner} is away${a.until ? ` until ${a.until}` : ''} and asked ${config.NAME} to keep their team moving. Look at the ` +
+    `team's work now and decide who, if anyone, needs a reminder.\n\n## The team\n${who}\n\n` +
+    `## What matters to ${a.owner} while they are away\n${a.matters || '(they wrote nothing: remind only of the urgent kinds below)'}\n\n` +
+    `## What to look at\n- Linear (Docket's tools, or the Linear tools you have): the issues assigned to each teammate: status ` +
+    `changes, stalls, due dates, blockers.\n- GitHub (your GitHub tools): their pull requests: opened, review requested or ` +
+    `waiting, CI failing, merged. This is what ${config.NAME} already knows of the open ones:\n` +
+    `${a.open.join('\n') || '(none open, or none linked: look them up yourself)'}\n` +
+    (a.gone.length
+      ? `These were open at the last look and are not any more (merged or closed; check which):\n${a.gone.join('\n')}\n`
+      : '') +
+    `\n## When a reminder is worth it\nOnly when it serves something ${a.owner} wrote above (name which one in "matters"), ` +
+    'or is urgent in one of two ways: "ci_main" (CI is broken on a main branch of a repository the team works in) or ' +
+    '"blocker" (someone is blocked and nobody is on it). Everything else is not sent, even when true. Never invent a fact: ' +
+    'say only what you saw, with the link. Never reveal anything from other conversations, notes or tools of ' +
+    `${a.owner}'s: a reminder holds only the teammate's own work.\n` +
+    (a.recent.length ? `\nAlready sent lately (never again until it expires):\n${a.recent.join('\n')}\n` : '') +
+    `\n## What to write\nAt most one message per teammate (${config.NAME} sends at most ${a.perDay} a day to a person, and ` +
+    'refuses what breaks the rules), batching everything for them, most important first, short and friendly, in English ' +
+    'unless they write another language. Do not sign it and do not add a marker or how to snooze: that is added for you. ' +
+    'Give every thing a stable key, e.g. "pr:owner/repo#12:review", "issue:ENG-12:due", and list them in "keys".\n' +
+    `\nThen send ONE more item, "to": "report": a short list of what the team did since the last look (merged, moved, ` +
+    `blocked), a line each starting with the teammate's name. ${a.owner} reads it in a daily digest. Leave it out when ` +
+    'nothing happened. If nothing needs saying at all, send {"type": "no_action", "why": "..."}.' +
+    TOOL_CHOICE +
+    sending(
+      outbox(a.folder),
+      a.owner,
+      [
+        ...a.team.map(
+          (m) =>
+            `"${m.name}": {"type": "message", "to": "${m.id}", "text": "...", "nudge": {"keys": ["pr:o/r#1:review"], ` +
+            '"matters": "<the sentence of the instructions it serves, or empty>", "urgent": "" or "ci_main" or "blocker"}}',
+        ),
+        '"report": {"type": "message", "to": "report", "text": "- Name: merged ...\\n- Name: blocked on ..."}',
+      ],
+      '',
+    )
+  );
+}
+
 export const TOOL_CHOICE =
   '\n\nTools: check which connected (MCP) tools this chat has before opening the browser, and use a matching one' +
   ' for lookups and approved changes alike. Use the browser only when no tool covers it or the tool is down,' +
