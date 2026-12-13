@@ -1,7 +1,7 @@
 // Vacation mode: while the owner is away, the messages in its scope (direct messages, group messages, and in the channels
 // they picked a mention of them or a reply to them in a thread they are in) get a reply from the companion, in its own
 // name and marked as written on the owner's behalf. Each one is an errand-like case in the owner's DM: the agent drafts
-// the reply from the owner's own context, and an advisor reads the draft before it goes (vacation-review.ts): an approved
+// the reply from the owner's own context, and a quick check reads the draft before it goes (vacation-review.ts): a clean
 // reply goes without the owner's OK, and what only the owner may answer is asked in Slack and Needs you. Reading uses the owner's Slack user token; nothing is written with it.
 //
 // Slack-only (chat.actsAsOwner): routing.ts calls it for Slack messages only.
@@ -14,12 +14,16 @@ import {
   VACATION_PLACES,
   TRIAGE_UNKNOWN,
   VACATION_AFTER_RESET_MS,
-  VACATION_BATCH_MS,
   VACATION_REPLY_GAP_MS,
+  VACATION_SEARCH_MS,
+  VACATION_SETTLE_MS,
   VACATION_TOKEN_NOTE,
   VACATION_UNKNOWN_RESET_MS,
   VACATION_UNTIL,
   VACATION_VIA,
+  batchReady,
+  markerLine,
+  waitingText,
   inPlaces,
   parseTriage,
   scopeOf,
@@ -36,7 +40,7 @@ import { notices } from '@/features/outbox/index.ts';
 import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
 import * as requests from './requests.ts';
 import * as review from './vacation-review.ts';
-import { current, active, convKey, event, record, isVacation } from './vacation-reply.ts';
+import { current, active, convKey, event, record, isVacation, untilWord } from './vacation-reply.ts';
 import { key, later, prompts, save, state, tasking as tasks, type Json, type Request } from '@/features/tasks/index.ts';
 import { firstSentence, quote } from '@agentlab/platform/chat/text';
 import { asString as str } from '@agentlab/platform/utils/json';
@@ -183,23 +187,41 @@ function collect(
   p.texts.push(asked);
   if (Array.isArray(ev['files'])) p.files.push(...(ev['files'] as Json[]));
   p.last = Date.now();
+  p.first ??= p.last;
   save();
   log.info('vacation: message seen from', user, 'in', ch);
+  settleSoon();
+}
+
+// A conversation is handled as soon as no more of it is arriving, not at some later pass: a timer for the moment it settles.
+let epoch = 0;
+function settleSoon(sleep: (ms: number) => Promise<unknown> = Bun.sleep): void {
+  const mine = epoch;
+  void sleep(VACATION_SETTLE_MS + 50).then(() => {
+    if (mine === epoch) tick();
+  });
+}
+
+// What waits for a conversation to settle no longer acts (a stopped companion, a test's end).
+export function stopSettling(): void {
+  epoch += 1;
 }
 
 // --- what is done with it -------------------------------------------------------------------------------------------
 
-// The conversations that went quiet for VACATION_BATCH_MS are handled; the mode's start, end and daily digest. Every pass.
+// The conversations that settled (batchReady) are handled; the mode's start, end and daily digest. Every pass, and when a
+// conversation settles.
 export function tick(): void {
   const rec = record();
   const now = Date.now();
   for (const [k, p] of Object.entries(rec.pending)) {
-    if (now - (p.last ?? 0) < VACATION_BATCH_MS) continue;
+    const last = p.last ?? 0;
+    if (!batchReady(p.first ?? last, last, now)) continue;
     delete rec.pending[k];
     save();
     later('vacation reply', () => handle(p));
   }
-  review.tick(later);
+  review.tick();
   const v = current();
   const on = active(now);
   if (on && !rec.active) {
@@ -310,9 +332,27 @@ const STOP = new Set([
   'when',
 ]);
 
+// One quick search: a few results, and no longer than VACATION_SEARCH_MS (the reply goes ahead without what is not in by then).
 async function search(query: string): Promise<{ text: string; channel: string }[]> {
+  const limit = AbortSignal.timeout(VACATION_SEARCH_MS);
+  const late = new Promise<null>((resolve) => {
+    limit.addEventListener(
+      'abort',
+      () => {
+        resolve(null);
+      },
+      { once: true },
+    );
+  });
   try {
-    const res = await slack().ownerClient().search.messages({ query, count: 8, sort: 'timestamp', sort_dir: 'desc' });
+    const res = await Promise.race([
+      slack().ownerClient().search.messages({ query, count: 5, sort: 'timestamp', sort_dir: 'desc' }),
+      late,
+    ]);
+    if (!res) {
+      log.info('vacation: the search took too long, the reply goes without it');
+      return [];
+    }
     const matches = (((res.messages ?? {}) as Json)['matches'] ?? []) as Json[];
     return matches.map((m) => ({ text: str(m['text']), channel: str(((m['channel'] ?? {}) as Json)['id']) }));
   } catch (error) {
@@ -327,8 +367,10 @@ async function search(query: string): Promise<{ text: string; channel: string }[
 export async function pastReplies(p: Request, asked: string): Promise<[string[], string[]]> {
   const me = ownerIn('slack');
   const words = [...new Set((asked.toLowerCase().match(WORD) ?? []).filter((w) => !STOP.has(w)))].slice(0, 6);
-  const toThem = await search(`from:<@${me}> in:<@${p.user}>`);
-  const alike = words.length ? await search(`from:<@${me}> ${words.join(' ')}`) : [];
+  const [toThem, alike] = await Promise.all([
+    search(`from:<@${me}> in:<@${p.user}>`),
+    words.length ? search(`from:<@${me}> ${words.join(' ')}`) : Promise.resolve([]),
+  ]);
   const keep = (rows: { text: string }[]): string[] =>
     rows
       .map((r) => slack().readable(r.text).trim())
@@ -349,18 +391,43 @@ async function firstLook(p: Request, who: string, owner: string, where: string, 
     'lowest',
   );
   if (res.limited) {
-    waitForLimit(p, res.limited.resetsAt);
+    await waitForLimit(p, res.limited.resetsAt);
     return null;
   }
   return (res.ok ? parseTriage(res.text) : null) ?? TRIAGE_UNKNOWN;
 }
 
-// Out of usage: the message waits for the reset and is taken up again then (it never fails).
-function waitForLimit(p: Request, resetsAt: number | null): void {
-  p.last = (resetsAt ?? Date.now() + VACATION_UNKNOWN_RESET_MS) + VACATION_AFTER_RESET_MS - VACATION_BATCH_MS;
+// Out of usage: the message waits for the reset and is taken up again then (it never fails). The sender is told at once
+// (once) that a reply is on its way.
+async function waitForLimit(p: Request, resetsAt: number | null): Promise<void> {
+  p.last = (resetsAt ?? Date.now() + VACATION_UNKNOWN_RESET_MS) + VACATION_AFTER_RESET_MS - VACATION_SETTLE_MS;
+  p.first = p.last;
+  const told = p.held;
+  p.held = true;
   record().pending[batchKey(p)] = p;
   save();
   log.info('vacation: out of usage, the reply waits for the reset', p.last);
+  if (!told) await tellSender(p, waitingText(slack().name(ownerIn('slack')), untilWord()));
+}
+
+// What goes to a sender before there is a case for them: in their thread for a channel, in a direct message for a direct one.
+async function tellSender(p: Request, text: string): Promise<void> {
+  const s = slack();
+  try {
+    const owner = s.name(ownerIn('slack'));
+    const ch = p.im
+      ? str(((await s.client.conversations.open({ users: p.user })).channel as Json | undefined)?.['id'])
+      : p.ch;
+    const body = `${markerLine(owner)}\n${text}`;
+    await s.client.chat.postMessage({
+      channel: ch,
+      ...(p.im ? {} : { thread_ts: p.thread_ts ?? p.ts }),
+      text: firstSentence(body, 200),
+      blocks: s.blocks(body, `From ${owner}'s assistant`) as never,
+    });
+  } catch (error) {
+    log.warn('vacation: the holding reply failed:', errorText(error));
+  }
 }
 
 async function start(p: Request, scope: Scope, v: Vacation): Promise<void> {
@@ -405,15 +472,16 @@ async function start(p: Request, scope: Scope, v: Vacation): Promise<void> {
     });
   };
   if (look.trivial) {
-    // no draft turn and no advisor: the case is the record, and the away note is the whole reply
+    // no draft turn and no check: the case is the record, and the away note is the whole reply
     await errands.track(p, dm, head, '', title, folder, link, whereTo, VACATION_VIA);
+    (record().arrived ??= {})[key(dm, head)] = p.first ?? Date.now();
     seen();
     const task = state.tasks[key(dm, head)];
     if (task) await review.acknowledge(task, tiers);
     return;
   }
-  const [lines, files] = await errands.gather(p, folder);
-  const [toThem, similar] = await pastReplies(p, asked);
+  // the conversation's history and the owner's past replies are looked for together, each bounded
+  const [[lines, files], [toThem, similar]] = await Promise.all([errands.gather(p, folder), pastReplies(p, asked)]);
   const until = v.until === null ? '' : `until ${new Date(v.until).toDateString()}`;
   let prompt = prompts.vacation({
     who,
@@ -433,7 +501,7 @@ async function start(p: Request, scope: Scope, v: Vacation): Promise<void> {
   const [tid, err, limit] = await t3.startThread(whereTo.project, title, prompt, `vacation-${folder}`, 'standard');
   if (!tid && limit !== undefined) {
     await chat.del(dm, head);
-    waitForLimit(p, limit);
+    await waitForLimit(p, limit);
     return;
   }
   if (!tid) {
@@ -442,7 +510,8 @@ async function start(p: Request, scope: Scope, v: Vacation): Promise<void> {
     return;
   }
   await errands.track(p, dm, head, tid, title, folder, link, whereTo, VACATION_VIA);
-  (record().context ??= {})[key(dm, head)] = lines.slice(-15).map((l) => l.slice(0, 300)); // for the advisor, later
+  (record().arrived ??= {})[key(dm, head)] = p.first ?? Date.now();
+  (record().context ??= {})[key(dm, head)] = lines.slice(-15).map((l) => l.slice(0, 300)); // for the check, later
   (record().tiers ??= {})[key(dm, head)] = tiers;
   save();
   seen();

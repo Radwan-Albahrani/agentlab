@@ -290,7 +290,7 @@ export function VacationPage({ d }: { d: Companion }) {
         footer={
           v.can === false
             ? v.why
-            : `While it is on, ${d.display} answers what reaches you in Slack, as itself and marked as for you. An advisor reads every reply before it goes; what only you can answer waits for you in Slack and in Needs you.`
+            : `While it is on, ${d.display} answers what reaches you in Slack, as itself and marked as for you. A quick check reads every reply before it goes; what only you can answer waits for you in Slack and in Needs you.`
         }
       >
         <SwitchRow

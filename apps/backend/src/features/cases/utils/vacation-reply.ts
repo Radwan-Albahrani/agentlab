@@ -1,4 +1,4 @@
-// Vacation mode's reply to the person who wrote: the state it keeps (review.ts looks at each draft with the advisor), what
+// Vacation mode's reply to the person who wrote: the state it keeps (review.ts checks each draft), what
 // stops a reply outright, and what it says (always marked as written on the owner's behalf, in the companion's own
 // name). The reply itself goes through errands.sendToRequester like any errand's, so it is the outbox's send, recorded in
 // the ledger.
@@ -16,7 +16,7 @@ import {
   type Vacation,
 } from '@agentlab/core/vacation-rules';
 import { chat, slack } from '@/features/channels/index.ts';
-import { COMP, config, ownerIn } from '@/core/companion-config.ts';
+import { COMP, config, log, ownerIn } from '@/core/companion-config.ts';
 import * as cases from './cases.ts';
 import {
   attachments,
@@ -47,6 +47,12 @@ export function current(): Vacation {
 }
 
 export const active = (now = Date.now()): boolean => vacationActive(current(), now);
+
+// The day the person is back, in words ('' when no end date).
+export function untilWord(): string {
+  const until = current().until;
+  return until === null ? '' : new Date(until).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
 
 export function record(): VacationRecord {
   state.vacation ??= { pending: {}, replied: {}, active: false, since: 0, digest: 0, stats: {} };
@@ -83,11 +89,12 @@ export function whereOf(task: Task): string {
 }
 
 // Why no reply may go to this sender at all, whatever it says ('' when one may): the person's own rules, which the
-// advisor cannot change. The draft's own words are checked apart (textProblems).
-export async function stopReason(task: Task): Promise<string> {
+// check cannot change. The draft's own words are checked apart (textProblems). `held`: a holding reply already went to this
+// message, which is no reason to hold the real one back.
+export async function stopReason(task: Task, held = false): Promise<string> {
   if (!active()) return 'vacation mode ended before it could go';
   const last = record().replied[taskConv(task)] ?? 0;
-  if (Date.now() - last < VACATION_REPLY_GAP_MS) return 'it answered this conversation a moment ago';
+  if (!held && Date.now() - last < VACATION_REPLY_GAP_MS) return 'it answered this conversation a moment ago';
   if (ledger.items(task).some((i) => i.kind === 'message' && i.to === 'requester' && i.state === 'sent')) {
     return 'one reply to this message already went';
   }
@@ -95,16 +102,22 @@ export async function stopReason(task: Task): Promise<string> {
   return '';
 }
 
-// The agent's draft goes to the advisor: the item stays received while review.ts makes its looks, and is approved only
-// when they are done. A second draft for a message that has one under review, or one sent, is refused; the same draft
-// again (a restart takes the item up once more) is the same review.
+// review.ts starts a check the moment a draft is handed in (set by it), so nothing waits for the next pass.
+let onBegun: (k: string) => void = () => undefined;
+export function whenBegun(fn: (k: string) => void): void {
+  onBegun = fn;
+}
+
+// The agent's draft goes to its check: the item stays received while review.ts makes it, and is approved only when it is
+// done. A second draft for a message that has one under review, or one sent, is refused; the same draft again (a restart
+// takes the item up once more) is the same review.
 export function begin(task: Task, it: Item): void {
   const rec = record();
   const k = `${keyOf(task)}|${it.id}`;
   if (rec.reviews?.[k]) return;
   const taken = Object.values(rec.reviews ?? {}).some((r) => r.task === keyOf(task));
   const answered = (i: Item): boolean =>
-    i.id !== it.id && i.to === 'requester' && ['sent', 'awaiting_owner'].includes(i.state);
+    i.id !== it.id && i.to === 'requester' && ['approved', 'sent', 'awaiting_owner'].includes(i.state);
   if (taken || ledger.items(task).some(answered)) {
     ledger.move(task, it, 'refused', 'one reply to this message is already under review, sent or waiting for you');
     return;
@@ -117,9 +130,10 @@ export function begin(task: Task, it: Item): void {
   (rec.reviews ??= {})[k] = {
     task: keyOf(task),
     item: it.id,
-    first: it.text ?? '',
     draft: it.text ?? '',
     round: 0,
+    deep: false,
+    held: false,
     tries: 0,
     notBefore: 0,
     notes: [],
@@ -127,6 +141,22 @@ export function begin(task: Task, it: Item): void {
     context: lines,
     tiers: [...tiers, 'draft: standard tier'],
   };
+  save();
+  onBegun(k);
+}
+
+// How long a case took from its message to now, written for the case and logged ('' when its arrival is not known).
+export function took(task: Task, what: string): string {
+  const at = record().arrived?.[keyOf(task)];
+  if (at === undefined) return '';
+  const ms = Date.now() - at;
+  log.info('vacation latency', keyOf(task), what, `${Math.round(ms / 1000)} s`);
+  return `${Math.round(ms / 1000)} s from their message to ${what}`;
+}
+
+// The case is answered (or left alone): its arrival need not be kept.
+export function answered(task: Task): void {
+  if (record().arrived) delete record().arrived?.[keyOf(task)];
   save();
 }
 

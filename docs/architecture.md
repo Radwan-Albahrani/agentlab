@@ -502,32 +502,40 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   channel names the owner or replies to them in a thread they started or wrote in; bots, the owner, edits, and a bare
   @channel or @here are never in scope. A message to the companion itself (a tag of it in any channel it can see, or a
   direct message to it) counts too, in every place whatever the owner picked, unless its sender may give the companion
-  work (the access list; the owner always may): theirs is an ordinary task. Messages of one person within two minutes
-  are one conversation, answered once. A first look on the cheapest tier of the agent's provider (the message and
+  work (the access list; the owner always may): theirs is an ordinary task. Vacation mode never takes what the
+  companion already does with a message: the requests channel, the owner's and allowed people's tasks, job commands, PR
+  watches and PR review requests all route as with the mode off; only a message to the owner, or to the companion by
+  someone who may not give it work and is not asking for a review, is vacation's. Messages of one person in one
+  conversation are one conversation, answered once: a message waits only while more are arriving (three seconds after
+  the last, twenty at most after the first). A first look on the cheapest tier of the agent's provider (the message and
   nothing else) tells whether the message asks nothing (a greeting, thanks, an FYI); that one gets a plain template
-  note that the owner is away, with no draft turn and no advisor. Everything else gets the full process below, and the
-  case records which tier did each step. The owner's user token (with `search:read`) is only ever used to read: to hear
+  note that the owner is away, with no draft turn and no check, in about half a minute. Everything else gets the full
+  process below, in about two minutes, and the case records which tier did each step and how long it took. The owner's user token (with `search:read`) is only ever used to read: to hear
   those messages and to search the owner's own earlier words for tone, never to write. The companion answers in its own
   name, in the thread for a channel and in its own direct message with the sender for a direct one, and every reply
   starts with a fixed marker line saying it is written on the owner's behalf. Each message is an errand-like case
   (`audit.via` = `vacation mode`) drafted by a turn that sees only that conversation, the owner's records and the
-  owner's own earlier words (never another conversation's name or content), on the standard tier. The owner wants to be off the loop: every
-  draft is read by an advisor, one model call on the strongest tier of the agent's provider, which approves it (it goes
-  without the owner's OK) or writes a better one for a second look (one revision at most). Missing information or
-  uncertainty is no reason to ask the owner: the reply says what is known and that they will confirm when back. Only a
-  matter the owner alone may answer (a commitment or decision on money, a contract, hiring or HR, legal, a security
-  incident or a date or scope; something personal; anything where a wrong answer would cause real harm), or a draft not
-  approved at the second look, is escalated: the sender gets a short holding reply at once (the owner is away and it was
-  passed to them, nothing of the matter or the draft), and the owner is asked in two places that are one decision, the
-  reply decision of the outbox: a card in the case's thread in their direct message and an item in Needs you, each
-  with who, where, what was asked, the draft and the advisor's reason, and Send as is, Edit and Don't reply (Edit: the
+  owner's own earlier words (never another conversation's name or content), on the standard tier; the history search
+  runs beside the conversation's own history, is one quick search with a few results and a time limit, and the draft goes
+  ahead without what is not in by then. The owner wants to be off the loop and replies to come quickly: every
+  outgoing draft gets one quick check, a single call on the quick tier (the same kind of call as the companion's other
+  triage: a JSON verdict) asking whether the draft reveals anything private or from another conversation, makes a
+  commitment only the owner can make, or touches a sensitive matter (money, a contract, hiring or HR, legal, a security
+  incident, something personal, anything where a wrong answer would cause real harm). Clean: it goes at once without the
+  owner's OK. Missing information or uncertainty is no reason to ask the owner: the reply says what is known and that
+  they will confirm when back. Flagged: it is escalated: the sender gets a short holding reply at once (the owner is
+  away and it was passed to them, nothing of the matter or the draft), and the owner is asked in two places that are one
+  decision, the reply decision of the outbox: a card in the case's thread in their direct message and an item in Needs
+  you, each with who, where, what was asked, the draft and the reason, and Send as is, Edit and Don't reply (Edit: the
   owner's next message in the thread, or the text typed in Needs you, is sent instead of the draft). Acting in either
-  place settles both, and the real reply follows in the sender's thread or direct message. The code keeps its own rules
-  whatever the advisor says (no files, short, no link to another conversation, the sender is a team member, one
-  reply per message, one per conversation per half hour). The reply goes through the outbox like any send (recorded
-  in the ledger with a note saying it was automatic); the draft and what the advisor said are kept in the case. A look
-  that meets the provider's usage limit waits for its reset and carries on, as does a message whose chat could not
-  start for the same reason; neither fails. The owner is told of each reply in their direct message with the
+  place settles both, and the real reply follows in the sender's thread or direct message. Only when the quick check is
+  unsure (borderline) does the deep tier decide, once, as the tiebreaker; it is never asked by default. The code keeps
+  its own rules whatever the check says (no files, short, no link to another conversation, the sender is a team member,
+  one reply per message, one per conversation per half hour). The reply goes through the outbox like any send (recorded
+  in the ledger with a note saying it was automatic); the draft, what each check said and the time from the message to
+  the reply are kept in the case, and the time is logged. A check that meets the provider's usage limit waits for its
+  reset, and the sender is told at once that a reply is on its way; so does a message whose chat could not start for
+  the same reason; neither fails. The owner is told of each reply in their direct message with the
   companion, a daily digest says what came in, and the mode switches itself off at its end date. The hub lists what came in and what became of each (read from the
   companion's events); an admin sees only that it is on. If the
   checkout's `bun.lock` differs from the image's, its dependencies

@@ -376,7 +376,7 @@ export async function offerReply(task: Task, it: Item): Promise<void> {
     await sendToRequester(task, it);
     return;
   }
-  // vacation mode: the draft goes to the advisor first; it goes unseen when approved, else the owner is asked
+  // vacation mode: the draft is checked first; it goes unseen when clean, else the owner is asked
   // (vacation-review.ts)
   if (vacationReply.isVacation(task)) {
     vacationReply.begin(task, it);
@@ -396,7 +396,7 @@ export async function offerReply(task: Task, it: Item): Promise<void> {
 }
 
 // Vacation mode's reply that only the owner may answer: the same reply decision as offerReply's card (the hub's Needs you
-// shows it too), with the advisor's reason in `md`, and Edit to write the reply instead.
+// shows it too), with the check's reason in `md`, and Edit to write the reply instead.
 export async function askOwnerReply(task: Task, it: Item, md: string, text: string): Promise<void> {
   const ts = await card(task.channel, task.thread_ts, 'Your answer is needed', md, 'Nothing more has been sent.', [
     ['reply_send', 'Send as is', keyOf(task), 'primary'],

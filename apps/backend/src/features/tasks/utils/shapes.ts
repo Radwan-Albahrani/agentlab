@@ -250,6 +250,8 @@ export const Request = z.strictObject({
   texts: z.array(z.string()),
   files: z.array(Any),
   tagged: z.boolean().optional(),
+  first: z.number().optional(), // vacation mode's: when its first message was seen (epoch ms)
+  held: z.boolean().optional(), // vacation mode's: the sender was told a reply is on its way
   last: z.number().optional(),
   scope: z.enum(['dm', 'group', 'mention', 'thread', 'bot']).optional(), // vacation mode's: what kind of message it is
 });
@@ -260,20 +262,22 @@ export type Request = z.infer<typeof Request>;
 export const VacationReview = z.strictObject({
   task: z.string(),
   item: z.string(), // the ledger item holding the agent's draft
-  first: z.string(), // the agent's own draft
-  draft: z.string(), // the draft as the last look left it
-  round: z.number().int(), // looks made so far
-  tries: z.number().int(), // looks that could not be made (the agent was away), not counting a usage limit
-  notBefore: z.number(), // the next look is not before this (epoch ms)
-  notes: z.array(z.string()), // what the advisor said of each look
-  limited: z.boolean(), // the next look waits for a usage limit's reset
+  draft: z.string(), // the agent's own draft
+  round: z.number().int(), // checks made so far
+  deep: z.boolean(), // the quick check was unsure: the deep tier decides
+  held: z.boolean(), // the sender was told a reply is on its way (a usage limit made it wait)
+  tries: z.number().int(), // checks that could not be made (the agent was away), not counting a usage limit
+  notBefore: z.number(), // the next check is not before this (epoch ms)
+  notes: z.array(z.string()), // what each check said
+  limited: z.boolean(), // the next check waits for a usage limit's reset
   context: z.array(z.string()), // the conversation around the message (this conversation's words only)
   tiers: z.array(z.string()), // which tier did each step, for the case's cost record
 });
 export type VacationReview = z.infer<typeof VacationReview>;
 
 export const VacationRecord = z.strictObject({
-  reviews: z.record(z.string(), VacationReview).optional(), // drafts waiting for the advisor, by task and item
+  reviews: z.record(z.string(), VacationReview).optional(), // drafts waiting for their check, by task and item
+  arrived: z.record(z.string(), z.number()).optional(), // when a case's message was first seen (epoch ms), until it is answered
   context: z.record(z.string(), z.array(z.string())).optional(), // a started case's conversation, until its draft is reviewed
   tiers: z.record(z.string(), z.array(z.string())).optional(), // the tiers a started case has used so far, until its draft is handed in
   editing: z.record(z.string(), z.string()).optional(), // a case's reply the person is writing instead, task key -> item id

@@ -1,14 +1,29 @@
 import { OWNER, bot, click, fresh, receive, setSettings, user } from '#tests/backend/support/companion/harness.ts';
-import { beforeEach, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
-import { VACATION_BATCH_MS, VACATION_MARKER, VACATION_REPLY_GAP_MS } from '@agentlab/core/vacation-rules';
-import { COMP, config } from '#tests/backend/support/companion/env.ts';
+import { afterEach, beforeEach, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
+import {
+  VACATION_BATCH_MAX_MS,
+  VACATION_MARKER,
+  VACATION_REPLY_GAP_MS,
+  VACATION_SETTLE_MS,
+} from '@agentlab/core/vacation-rules';
+import { COMP, config, log } from '#tests/backend/support/companion/env.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { chat, slack } from '#backend/src/features/channels/index.ts';
 import { routing } from '#backend/src/features/companions/index.ts';
 import * as requests from '#backend/src/features/cases/utils/requests.ts';
 import * as vacation from '#backend/src/features/cases/utils/vacation.ts';
 import * as reply from '#backend/src/features/cases/utils/vacation-reply.ts';
-import { decisions, keyOf, ledger, settled, state, type Json, type Task } from '#backend/src/features/tasks/index.ts';
+import {
+  decisions,
+  keyOf,
+  ledger,
+  settled,
+  state,
+  tasking as tasks,
+  type Json,
+  type Task,
+} from '#backend/src/features/tasks/index.ts';
+import { reviewing as reviews } from '#backend/src/features/reviews/index.ts';
 import { agentSends, knowName } from '#tests/backend/support/companion/helpers-decisions.ts';
 import { events as eventsTable } from '@agentlab/platform/companion/tables';
 
@@ -46,9 +61,9 @@ beforeEach(async () => {
   firstLooks = [];
   firstLimits = [];
   // the first look (the quick tier) says "not trivial" unless the test queued another answer or a usage limit
-  // the advisor (the deep tier): approves unless the test queued another answer, a usage limit or a failure
+  // the check of a draft: clean unless the test queued another answer, a usage limit or a failure
   spyOn(t3, 'triage').mockImplementation((prompt, model, effort) => {
-    if (model === 'quick') {
+    if (prompt.includes('Is this trivial')) {
       looked.push([prompt, effort]);
       const limited = firstLimits.shift();
       if (limited) return Promise.resolve({ ok: false, text: '', error: 'usage limit', limited });
@@ -60,15 +75,19 @@ beforeEach(async () => {
     if (limited) return Promise.resolve({ ok: false, text: '', error: 'usage limit', limited });
     const failure = failures.shift();
     if (failure) return Promise.resolve({ ok: false, text: '', error: failure, away: true });
-    return Promise.resolve({ ok: true, text: answers.shift() ?? verdict('approve'), error: '' });
+    return Promise.resolve({ ok: true, text: answers.shift() ?? verdict('clean'), error: '' });
   });
+});
+
+afterEach(() => {
+  vacation.stopSettling();
 });
 
 let startedOn: string[] = []; // the tier each draft turn ran on
 let looked: (string | undefined)[][] = []; // each first look: its prompt and effort
 let firstLooks: string[] = [];
 let firstLimits: { resetsAt: number | null }[] = [];
-let advised: string[] = []; // each prompt the advisor was asked
+let advised: string[] = []; // each prompt the check was asked
 let advice: (string | undefined)[][] = []; // its tier and effort
 let answers: string[] = [];
 let limits: { resetsAt: number | null }[] = [];
@@ -239,7 +258,7 @@ test('turned off before the turn starts: left alone', async () => {
 
 const say = (text: string, over: Json = {}): Json => ({ type: 'message', to: 'Alex', text, ...over });
 
-// The agent hands in a draft; the advisor looks at it on the next pass(es).
+// The agent hands in a draft; its check starts at once (a pass only picks up what waits: a retry, a reset).
 async function draft(task: Task, text: string, over: Json = {}): Promise<void> {
   await agentSends(task, [say(text, over)]);
   await review();
@@ -252,14 +271,13 @@ async function review(): Promise<void> {
 
 const verdict = (v: string, extra: Json = {}): string => JSON.stringify({ verdict: v, why: 'because', ...extra });
 
-test('a draft is read by the advisor on the deep tier before anything goes; approved, it goes marked, and the person is told', async () => {
+test('a draft gets one quick check before anything goes; clean, it goes marked, and the person is told', async () => {
   on();
   const task = await aMessageFromAlex('can you confirm Monday?');
   await agentSends(task, [say('Back on Monday, I will answer then.', { details: 'only says they are away' })]);
-  expect(sentTo('D_U_ALEX')).toEqual([]); // nothing goes before the advisor has looked
   await review();
   expect(advised).toHaveLength(1);
-  expect(advice[0]).toEqual(['deep', 'highest']);
+  expect(advice[0]).toEqual(['quick', 'lowest']);
   expect(advised[0]).toContain('Back on Monday, I will answer then.');
   expect(advised[0]).toContain('can you confirm Monday?');
   expect(advised[0]).toContain('only says they are away');
@@ -273,25 +291,44 @@ test('a draft is read by the advisor on the deep tier before anything goes; appr
   expect(events('vacation_sent')).toHaveLength(1);
   const told = JSON.stringify(sentTo('D_OWNER'));
   expect(told).toContain('Replied for you');
-  expect(told).toContain('Advisor: approved at the first look');
-  // the draft and what the advisor said stay in the case
-  expect(JSON.stringify(sentTo('D_OWNER'))).toContain('Advisor review');
-  expect(ledger.items(task).some((i) => i.kind === 'final' && (i.text ?? '').includes('Advisor review'))).toBe(true);
+  expect(told).toContain('Check: cleared by the quick check');
+  // the draft and what the check said stay in the case, with the tiers and the time it took
+  expect(JSON.stringify(sentTo('D_OWNER'))).toContain('Check of the reply');
+  const note = ledger.items(task).find((i) => i.kind === 'final')?.text ?? '';
+  expect(note).toContain('Check of the reply');
+  expect(note).toContain('check (quick tier): clean');
+  expect(note).toContain('check: quick tier');
+  expect(note).not.toContain('deep');
+  expect(note).toMatch(/\*\*Took:\*\* \d+ s from their message to the reply/);
   expect(bot.actions()).not.toContainEqual(['reply_send', 'reply_skip']);
 });
 
-test('a draft the advisor rewrites is looked at again, and the rewrite is what goes', async () => {
+test('the check is unsure: the deep tier decides once, as the tiebreaker, and the draft goes unchanged when it clears it', async () => {
   on();
   const task = await aMessageFromAlex();
-  answers.push(verdict('revise', { text: 'Sam is away, I will pass this on.' }), verdict('approve'));
-  await draft(task, 'Yes, I approve the budget.', { safe: false });
-  expect(advised).toHaveLength(2);
+  answers.push(verdict('unsure'), verdict('clean'));
+  await draft(task, 'Yes, the standup is at ten.', { safe: false });
+  expect(advice).toEqual([
+    ['quick', 'lowest'],
+    ['deep', 'highest'],
+  ]);
   expect(advised[0]).toContain('NOT sure');
-  expect(advised[1]).toContain('Sam is away, I will pass this on.');
-  expect(advised[1]).toContain('look 2 of 2');
-  expect(JSON.stringify(sentTo('D_U_ALEX'))).toContain('Sam is away, I will pass this on.');
-  expect(JSON.stringify(sentTo('D_U_ALEX'))).not.toContain('approve the budget');
-  expect(JSON.stringify(sentTo('D_OWNER'))).toContain('approved at look 2, after 1 revision');
+  expect(advised[0]).toContain('borderline');
+  expect(advised[1]).toContain('You are the tiebreaker');
+  expect(advised[1]).not.toContain('"verdict": "unsure"');
+  expect(JSON.stringify(sentTo('D_U_ALEX'))).toContain('Yes, the standup is at ten.');
+  expect(JSON.stringify(sentTo('D_OWNER'))).toContain('cleared by the deep tier after an unsure quick check');
+  const note = ledger.items(task).find((i) => i.kind === 'final')?.text ?? '';
+  expect(note).toContain('check: quick tier, tiebreak: deep tier');
+});
+
+test('the deep tier is never asked when the quick check is sure, flagged either', async () => {
+  on();
+  const task = await aMessageFromAlex('can you pay the invoice?');
+  answers.push(verdict('flag', { why: 'money' }));
+  await draft(task, 'Yes, I will pay it.');
+  expect(advice).toEqual([['quick', 'lowest']]);
+  expect(waitingRow(task)).toBeDefined();
 });
 
 // --- what only the person may answer ----------------------------------------------------------------------------------
@@ -300,11 +337,11 @@ const HOLDING = "Sam is away until Dec 20. I've passed this to them and they'll 
 const DRAFT = 'Yes, go ahead and sign it.';
 const waitingRow = (task: Task) => decisions.rows().find((r) => r.task === keyOf(task) && r.state === 'waiting');
 
-// A contract question the advisor escalates: the sender got the holding reply, and the person is asked.
+// A contract question the check flags: the sender got the holding reply, and the person is asked.
 async function aContractQuestion(): Promise<Task> {
   on({ vacation_until: new Date(Date.UTC(2030, 11, 20, 12)).toISOString() });
   const task = await aMessageFromAlex('can you sign the contract?');
-  answers.push(verdict('escalate', { why: 'a contract only they can sign' }));
+  answers.push(verdict('flag', { why: 'a contract only they can sign' }));
   await draft(task, DRAFT);
   return task;
 }
@@ -337,7 +374,7 @@ test('a matter only the person can answer: the sender gets a holding reply, the 
   expect(row).toMatchObject({ kind: 'reply', yes: 'Send as is', no: "Don't reply", change: true });
   expect(row?.body).toContain('go ahead and sign it.');
   expect(ledger.items(task).find((i) => i.kind === 'message')?.state).toBe('awaiting_owner');
-  // the case keeps the draft and what the advisor said; the person is pointed to it
+  // the case keeps the draft and what the check said; the person is pointed to it
   expect(ledger.items(task).some((i) => i.kind === 'final' && (i.text ?? '').includes('go ahead and sign it.'))).toBe(
     true,
   );
@@ -428,39 +465,44 @@ test('Edit in Needs you: the text is the reply that goes, instead of the draft',
   expect(ledger.items(task).find((i) => i.kind === 'message')?.state).toBe('sent');
 });
 
-test('after one revision the advisor must approve: otherwise the person is asked, with the advisors latest draft', async () => {
+test('a tiebreaker that cannot settle it either: the person is asked, with the holding reply sent', async () => {
   on({ vacation_until: new Date(Date.UTC(2030, 11, 20, 12)).toISOString() });
   const task = await aMessageFromAlex();
-  answers.push(verdict('revise', { text: 'one' }), verdict('revise', { text: 'two' }));
+  answers.push(verdict('unsure'), verdict('unsure', { why: 'cannot tell' }));
   await draft(task, 'Maybe.');
-  expect(advised).toHaveLength(2);
+  expect(advice).toEqual([
+    ['quick', 'lowest'],
+    ['deep', 'highest'],
+  ]);
   expect(JSON.stringify(sentTo('D_U_ALEX'))).toContain(HOLDING);
-  expect(JSON.stringify(sentTo('D_U_ALEX'))).not.toContain('two');
-  expect(waitingRow(task)?.body).toContain('two');
+  expect(waitingRow(task)?.body).toContain('Maybe.');
   expect(events('vacation_holding')).toHaveLength(1);
 });
 
-test('an approval of words the code refuses is not an approval: the person is asked', async () => {
+test('words the code refuses are never cleared by a model: the person is asked, with no call made', async () => {
   on();
   const task = await aMessageFromAlex();
   await draft(task, 'See <#C0123ABC|secret-room> for details.');
-  expect(advised[0]).toContain('points at another conversation');
+  expect(advised).toEqual([]);
   expect(JSON.stringify(sentTo('D_U_ALEX'))).not.toContain('secret-room');
   expect(JSON.stringify(sentTo('D_U_ALEX'))).toContain("I've passed this to them");
   expect(waitingRow(task)).toBeDefined();
 });
 
-test('an answer with no verdict in it counts as a look; two of them ask the person', async () => {
+test('an answer with no verdict in it goes to the deep tier; no verdict there either asks the person', async () => {
   on();
   const task = await aMessageFromAlex();
   answers.push('Looks fine to me!', 'still no JSON');
   await draft(task, 'Fine.');
-  expect(advised).toHaveLength(2);
+  expect(advice).toEqual([
+    ['quick', 'lowest'],
+    ['deep', 'highest'],
+  ]);
   expect(JSON.stringify(sentTo('D_U_ALEX'))).toContain("I've passed this to them");
   expect(waitingRow(task)).toBeDefined();
 });
 
-test('merely not being sure is no reason to ask: an uncertain but harmless draft is sent after approval', async () => {
+test('merely not being sure is no reason to ask: an uncertain but harmless draft is sent once cleared', async () => {
   on();
   const task = await aMessageFromAlex('which room is the standup in?');
   await draft(task, 'I think it is the usual room; Sam will confirm when back.', {
@@ -473,42 +515,48 @@ test('merely not being sure is no reason to ask: an uncertain but harmless draft
   expect(events('vacation_holding')).toEqual([]);
 });
 
-test('the advisor is told to get a reply out, and to escalate only what the person alone can answer', async () => {
+test('the check is told to flag only what the person alone can answer, and what reveals or commits', async () => {
   on();
   const task = await aMessageFromAlex('which room is the standup in?');
   await draft(task, 'Back Monday.');
   const p = advised[0] ?? '';
   expect(p).toContain('wants to be off the loop');
-  expect(p).toContain('Not knowing, or missing information, is NOT a reason');
-  expect(p).toContain('money, contracts, hiring or HR');
-  expect(p).toContain('a security incident');
-  expect(p).toContain('a personal or private matter');
-  expect(p).toContain('"verdict": "escalate"');
+  expect(p).toContain('reveals anything private, or anything from another conversation');
+  expect(p).toContain('makes a commitment only Sam can make');
+  expect(p).toContain('money, a contract, hiring or HR, legal, a security incident, something personal');
+  expect(p).toContain('Not knowing, or missing information, is NOT a reason to flag');
+  expect(p).toContain('"verdict": "flag"');
   expect(prompts[0]).toContain('do your best to get Alex a useful reply');
   expect(prompts[0]).toContain('Merely not being sure is no reason to hold back a reply');
 });
 
-test('out of usage: the look waits for the reset and the reply goes after it, never failing', async () => {
+test('out of usage: the sender is told a reply is on its way at once, the check waits for the reset, and the reply goes after', async () => {
   on();
   const task = await aMessageFromAlex();
   const reset = Date.now() + 3 * 3_600_000;
   limits.push({ resetsAt: reset });
   await draft(task, 'Back on Monday.');
   expect(advised).toHaveLength(1);
-  expect(sentTo('D_U_ALEX')).toEqual([]);
+  const told = sentTo('D_U_ALEX');
+  expect(told).toHaveLength(1);
+  expect(JSON.stringify(told[0])).toContain('A reply is on its way');
+  expect(JSON.stringify(told[0])).not.toContain('Back on Monday.');
   expect(events('vacation_failed')).toEqual([]);
   expect(Object.values(reply.record().reviews ?? {})[0]?.notBefore).toBe(reset + 60_000);
   expect(JSON.stringify(sentTo('D_OWNER'))).toContain('Out of usage');
-  await review(); // not yet: no second call
+  await review(); // not yet: no second call, no second note to the sender
   expect(advised).toHaveLength(1);
+  expect(sentTo('D_U_ALEX')).toHaveLength(1);
   setSystemTime(new Date(reset + 61_000));
   await review();
   expect(advised).toHaveLength(2);
-  expect(sentTo('D_U_ALEX')).toHaveLength(1);
+  const out = sentTo('D_U_ALEX');
+  expect(out).toHaveLength(2);
+  expect(JSON.stringify(out[1])).toContain('Back on Monday.'); // the holding note never blocks the real reply
   expect(ledger.items(task).find((i) => i.kind === 'message')?.state).toBe('sent');
 });
 
-test('a limit that names no reset is tried again later; a look the agent could not make is tried again, then the person is asked', async () => {
+test('a limit that names no reset is tried again later; a check the agent could not make is tried again, then the person is asked', async () => {
   on();
   const task = await aMessageFromAlex();
   limits.push({ resetsAt: null });
@@ -517,12 +565,35 @@ test('a limit that names no reset is tried again later; a look the agent could n
   setSystemTime(new Date(Date.now() + 20 * 60_000));
   failures.push(...Array.from({ length: 8 }, () => 'the agent is away'));
   for (let i = 0; i < 8; i++) {
-    setSystemTime(new Date(Date.now() + 3 * 60_000));
+    setSystemTime(new Date(Date.now() + 60_000));
     await review();
   }
   expect(JSON.stringify(sentTo('D_U_ALEX'))).toContain("I've passed this to them and they'll get back to you.");
   expect(events('vacation_holding')).toHaveLength(1);
   expect(waitingRow(task)).toBeDefined();
+});
+
+test('nothing waits between steps: the check starts when the draft is handed in, with no pass in between', async () => {
+  on();
+  const task = await aMessageFromAlex('where is the runbook?');
+  await agentSends(task, [say('The runbook is in the wiki.')]);
+  await settled(); // no tick, no pass: the draft's own hand-in is all that ran
+  expect(advised).toHaveLength(1);
+  expect(sentTo('D_U_ALEX')).toHaveLength(1);
+  expect(ledger.items(task).find((i) => i.kind === 'message')?.state).toBe('sent');
+  expect(Object.keys(reply.record().reviews ?? {})).toEqual([]);
+  expect(Object.keys(reply.record().arrived ?? {})).toEqual([]); // answered: its arrival is no longer kept
+});
+
+test('the time from the message to the reply is logged and written in the case', async () => {
+  on();
+  const info = spyOn(log, 'info');
+  const task = await aMessageFromAlex('where is the runbook?');
+  setSystemTime(new Date(Date.now() + 42_000));
+  await draft(task, 'The runbook is in the wiki.');
+  const note = ledger.items(task).find((i) => i.kind === 'final')?.text ?? '';
+  expect(note).toContain('**Took:** 42 s from their message to the reply');
+  expect(info.mock.calls.some((c) => c[0] === 'vacation latency' && String(c[3]) === '42 s')).toBe(true);
 });
 
 test('a review survives a restart: the record carries it, and the same draft is not a second review', async () => {
@@ -549,11 +620,13 @@ test('a message whose chat cannot start for the usage limit waits for the reset 
   expect(Object.values(state.tasks).filter(reply.isVacation)).toEqual([]);
   expect(pending()).toHaveLength(1);
   expect(sentTo('D_OWNER').some((m) => JSON.stringify(m).includes('wrote to you'))).toBe(true); // the head posted, then deleted
+  expect(sentTo('D_U_ALEX')).toHaveLength(1); // the sender was told a reply is on its way
+  expect(JSON.stringify(sentTo('D_U_ALEX')[0])).toContain('A reply is on its way');
   started.mockResolvedValue(['T_VAC', '']);
   vacation.tick(); // the reset is hours away: nothing is taken up
   await settled();
   expect(Object.values(state.tasks).filter(reply.isVacation)).toEqual([]);
-  setSystemTime(new Date(reset + 60_000 + VACATION_BATCH_MS + 1000));
+  setSystemTime(new Date(reset + 60_000 + VACATION_SETTLE_MS + 1000));
   vacation.tick();
   await settled();
   expect(Object.values(state.tasks).filter(reply.isVacation)).toHaveLength(1);
@@ -572,7 +645,7 @@ test('a second draft for one message is refused, and none goes after the first',
   expect(states).toEqual(['sent', 'refused']);
 });
 
-test('the persons rules stop a reply whatever the advisor says: a sender outside the team gets nothing', async () => {
+test('the persons rules stop a reply whatever the check says: a sender outside the team gets nothing', async () => {
   on();
   const task = await aMessageFromAlex();
   spyOn(bot.users, 'info').mockResolvedValue({ ok: true, user: { id: 'U_ALEX', is_restricted: true } });
@@ -583,13 +656,16 @@ test('the persons rules stop a reply whatever the advisor says: a sender outside
   expect(events('vacation_skipped').some((e) => e.detail?.includes('outside the team'))).toBe(true);
 });
 
-test('vacation mode turned off before the advisor looked: nothing goes', async () => {
+test('vacation mode turned off while the check waits for a reset: the reply never goes', async () => {
   on();
   const task = await aMessageFromAlex();
-  await agentSends(task, [say('Back Monday.')]);
+  const reset = Date.now() + 3_600_000;
+  limits.push({ resetsAt: reset });
+  await draft(task, 'Back Monday.');
   setSettings({ vacation: false });
+  setSystemTime(new Date(reset + 61_000));
   await review();
-  expect(sentTo('D_U_ALEX')).toEqual([]);
+  expect(JSON.stringify(sentTo('D_U_ALEX'))).not.toContain('Back Monday.');
   expect(ledger.items(task).find((i) => i.kind === 'message')?.state).toBe('refused');
 });
 
@@ -612,19 +688,19 @@ test('every message first gets a cheap look on the quick tier: small, and nothin
   expect(String(looked[0]?.[0]).length).toBeLessThan(1500);
 });
 
-test('a substantive message gets the full process: the persons history, a standard-tier draft, the deep-tier advisor', async () => {
+test('a substantive message gets the full process: the persons history, a standard-tier draft, the quick check', async () => {
   on();
   const task = await aMessageFromAlex('where is the runbook for deploys?');
   expect(user.searches.length).toBeGreaterThan(1);
   expect(startedOn).toEqual(['standard']);
   await draft(task, 'The runbook is in the wiki.');
-  expect(advice[0]).toEqual(['deep', 'highest']);
+  expect(advice[0]).toEqual(['quick', 'lowest']);
   expect(sentTo('D_U_ALEX')).toHaveLength(1);
   // the case shows which tier did what
   const note = ledger.items(task).find((i) => i.kind === 'final')?.text ?? '';
   expect(note).toContain('first look: quick tier (not trivial)');
   expect(note).toContain('draft: standard tier');
-  expect(note).toContain('advisor: deep tier, 1 look');
+  expect(note).toContain('check: quick tier');
 });
 
 test('a message with no usable first look gets the full process', async () => {
@@ -634,7 +710,7 @@ test('a message with no usable first look gets the full process', async () => {
   expect(startedOn).toEqual(['standard']);
 });
 
-test('a trivial message is answered with the away note: no draft turn, no history search, no advisor', async () => {
+test('a trivial message is answered with the away note: no draft turn, no history search, no check', async () => {
   on({ vacation_until: new Date(Date.UTC(2030, 11, 20, 12)).toISOString(), vacation_note: 'Urgent things go to Jo.' });
   firstLooks.push('{"trivial": true, "why": "a greeting"}');
   await hear(dm('hi, are you around?'));
@@ -655,7 +731,7 @@ test('a trivial message is answered with the away note: no draft turn, no histor
   const note = ledger.items(task).find((i) => i.kind === 'final')?.text ?? '';
   expect(note).toContain('first look: quick tier (trivial)');
   expect(note).toContain('draft: none');
-  expect(note).toContain('advisor: none');
+  expect(note).toContain('check: none');
   expect(JSON.stringify(sentTo('D_OWNER'))).toContain('Replied for you');
   expect(waitingRow(task)).toBeUndefined();
 });
@@ -679,6 +755,9 @@ test('out of usage at the first look: the message waits for the reset and is loo
   expect(events('vacation_failed')).toEqual([]);
   expect(pending()).toHaveLength(1);
   expect(prompts).toEqual([]);
+  // the sender is told at once that a reply is on its way, once
+  expect(sentTo('D_U_ALEX')).toHaveLength(1);
+  expect(JSON.stringify(sentTo('D_U_ALEX')[0])).toContain('A reply is on its way');
   vacation.tick(); // the reset is hours away
   await settled();
   expect(prompts).toEqual([]);
@@ -697,7 +776,7 @@ test('messages from one person in a burst are one conversation, answered once', 
   vacation.tick(); // not quiet yet: nothing starts
   await settled();
   expect(prompts).toEqual([]);
-  setSystemTime(new Date(Date.now() + VACATION_BATCH_MS + 1000));
+  setSystemTime(new Date(Date.now() + VACATION_SETTLE_MS + 1000));
   vacation.tick();
   await settled();
   expect(prompts).toHaveLength(2);
@@ -705,6 +784,44 @@ test('messages from one person in a burst are one conversation, answered once', 
   expect(both).toContain('also the config change');
   expect(both).not.toContain('and the docs');
   expect(looked).toHaveLength(2); // one first look each, not one per message
+});
+
+test('a lone message does not wait for a burst: it starts the moment it settles, three seconds after it came', async () => {
+  on();
+  await hear(dm('are you around on Monday?'));
+  setSystemTime(new Date(Date.now() + VACATION_SETTLE_MS - 500));
+  vacation.tick();
+  await settled();
+  expect(prompts).toEqual([]);
+  setSystemTime(new Date(Date.now() + 600));
+  vacation.tick();
+  await settled();
+  expect(prompts).toHaveLength(1);
+});
+
+test('messages that keep arriving are waited for, but never longer than twenty seconds from the first', async () => {
+  on();
+  const t0 = Date.now();
+  await hear(dm('one', { ts: '910.0001' }));
+  for (let i = 0; i < 4; i++) {
+    setSystemTime(new Date(Date.now() + 2000));
+    await hear(dm(`more ${i}`, { ts: `91${i + 1}.0001` }));
+    vacation.tick();
+    await settled();
+  }
+  expect(prompts).toEqual([]); // eight seconds in, still arriving
+  for (let i = 0; i < 9; i++) {
+    setSystemTime(new Date(Date.now() + 2000));
+    await hear(dm(`and ${i}`, { ts: `92${i}.0001` }));
+    vacation.tick();
+    await settled();
+    if (prompts.length) break;
+  }
+  expect(prompts).toHaveLength(1);
+  expect(prompts[0]).toContain('one');
+  expect(prompts[0]).toContain('more 3');
+  expect(Date.now() - t0).toBeGreaterThanOrEqual(VACATION_BATCH_MAX_MS);
+  expect(Date.now() - t0).toBeLessThanOrEqual(VACATION_BATCH_MAX_MS + 2000);
 });
 
 // --- a message to the companion itself ---------------------------------------------------------------------------------------
@@ -764,6 +881,46 @@ test("a direct message to the companion from a person who may not give work is a
   await hear(dm('and me?', { channel: 'D_LEAFY_ALI', user: 'U_ALI' }));
   expect(pending()).toEqual([]);
   expect(Object.values(state.tasks).filter(reply.isVacation)).toHaveLength(1); // still only the first
+});
+
+// --- what the companion already does comes first ------------------------------------------------------------------------
+
+// Routes the same messages with vacation mode on and then off; what the companion did with each, as calls.
+async function routedWith(vacationOn: boolean, messages: Json[]): Promise<{ calls: string[]; pending: number }> {
+  const calls: string[] = [];
+  spyOn(reviews, 'fromSlack').mockImplementation((_ch, _tts, ts, text, opts) => {
+    if (!text.includes('github.com')) return Promise.resolve(false);
+    calls.push(`review ${ts} by ${opts?.by ?? ''}`);
+    return Promise.resolve(true);
+  });
+  spyOn(tasks, 'start').mockImplementation((_ch, _tts, ts, text, _elsewhere, guest) => {
+    calls.push(`task ${ts} ${text} for ${guest ?? ''}`);
+    return Promise.resolve();
+  });
+  setSettings({ vacation: vacationOn, vacation_places: ['dms', PICKED], review_requests: 'team', access: ['U_ALI'] });
+  for (const m of messages) await receive(routing.route, m, true);
+  await settled();
+  return { calls, pending: pending().length };
+}
+
+test('a review request routes exactly as with vacation mode off, and an allowed persons task too', async () => {
+  const messages = (): Json[] => [
+    tagged('please review https://github.com/acme/app/pull/12', { ts: '860.0002', user: 'U_ALEX' }), // may ask for reviews
+    tagged('fix the login bug', { ts: '861.0002', user: 'U_ALI' }), // allowed: a task
+    tagged('and the footer', { ts: '862.0002', user: OWNER }), // the person: a task
+  ];
+  const off = await routedWith(false, messages());
+  expect(off.calls).toHaveLength(3);
+  expect(off.calls[0]).toContain('review 860.0002 by U_ALEX');
+  mock.restore();
+  await fresh();
+  delete state.vacation;
+  await knowName(OWNER);
+  await knowName('U_ALI');
+  const on = await routedWith(true, messages());
+  expect(on.calls).toEqual(off.calls);
+  expect(on.pending).toBe(0); // none of them is vacation's
+  expect(Object.values(state.tasks).filter(reply.isVacation)).toEqual([]);
 });
 
 test('with vacation mode off, a tag of the companion is not the vacation process', async () => {

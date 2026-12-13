@@ -2,44 +2,35 @@ import { expect, test } from 'bun:test';
 import {
   TRIAGE_UNKNOWN,
   VACATION_AUTO_MAX_CHARS,
+  VACATION_BATCH_MAX_MS,
+  VACATION_SETTLE_MS,
   awayText,
+  batchReady,
   holdingText,
   inPlaces,
+  parseCheck,
   parseTriage,
-  parseVerdict,
   scopeOf,
   textProblems,
   vacationOf,
+  waitingText,
 } from '#packages/core/src/vacation-rules.ts';
 
-test('the advisors verdict is read from the JSON in its words', () => {
-  expect(parseVerdict('{"verdict": "approve", "why": "plain"}')).toEqual({
-    verdict: 'approve',
-    text: '',
-    why: 'plain',
+test('the check is clean, flagged or unsure, read from the JSON in its words', () => {
+  expect(parseCheck('{"verdict": "clean", "why": "plain"}')).toEqual({ verdict: 'clean', why: 'plain' });
+  expect(parseCheck('Sure thing:\n```json\n{"verdict":"flag","why":"a contract"}\n```')).toEqual({
+    verdict: 'flag',
+    why: 'a contract',
   });
-  expect(parseVerdict('Sure thing:\n```json\n{"verdict":"escalate","why":"needs a decision"}\n```')).toEqual({
-    verdict: 'escalate',
-    text: '',
-    why: 'needs a decision',
-  });
-  expect(parseVerdict('{"verdict":"revise","text":"  Better. ","why":"x"}')).toEqual({
-    verdict: 'revise',
-    text: 'Better.',
-    why: 'x',
-  });
+  expect(parseCheck('{"verdict":"unsure"}')).toEqual({ verdict: 'unsure', why: '' });
 });
 
-test('no usable verdict: words only, broken JSON, an unknown verdict, a revision with no text', () => {
-  expect(parseVerdict('Looks fine to me')).toBeNull();
-  expect(parseVerdict('{"verdict": "approve"')).toBeNull();
-  expect(parseVerdict('{"verdict": "send it"}')).toBeNull();
-  expect(parseVerdict('{"verdict": "revise", "text": "  "}')).toBeNull();
-  expect(parseVerdict('[1]')).toBeNull();
-});
-
-test('an approval or an escalation carries no replacement text', () => {
-  expect(parseVerdict('{"verdict":"approve","text":"sneaky"}')?.text).toBe('');
+test('no usable check: words only, broken JSON, an unknown verdict, the old verdict words', () => {
+  expect(parseCheck('Looks fine to me')).toBeNull();
+  expect(parseCheck('{"verdict": "clean"')).toBeNull();
+  expect(parseCheck('{"verdict": "send it"}')).toBeNull();
+  expect(parseCheck('{"verdict": "approve"}')).toBeNull();
+  expect(parseCheck('[1]')).toBeNull();
 });
 
 test('the holding reply says the person is away and that it was passed to them', () => {
@@ -49,7 +40,23 @@ test('the holding reply says the person is away and that it was passed to them',
   expect(holdingText('Sam Rivers', '')).toBe("Sam is away. I've passed this to them and they'll get back to you.");
 });
 
-test('the code refuses a long reply and a pointer to another conversation, whatever the advisor said', () => {
+test('the waiting reply says a reply is on its way and nothing of the matter', () => {
+  expect(waitingText('Sam Rivers', 'Dec 20')).toBe(
+    'Sam is away until Dec 20. A reply is on its way and may take a little longer than usual.',
+  );
+});
+
+test('a conversation is ready three seconds after its last message, and never later than twenty after its first', () => {
+  const t0 = 1_000_000;
+  expect(batchReady(t0, t0, t0 + VACATION_SETTLE_MS - 1)).toBe(false);
+  expect(batchReady(t0, t0, t0 + VACATION_SETTLE_MS)).toBe(true);
+  // messages keep arriving every two seconds: it waits, until the most it may
+  expect(batchReady(t0, t0 + 10_000, t0 + 11_000)).toBe(false);
+  expect(batchReady(t0, t0 + 19_000, t0 + VACATION_BATCH_MAX_MS)).toBe(true);
+  expect(VACATION_BATCH_MAX_MS).toBeLessThanOrEqual(20_000);
+});
+
+test('the code refuses a long reply and a pointer to another conversation, whatever the check said', () => {
   expect(textProblems('Back Monday.')).toEqual([]);
   expect(textProblems('x'.repeat(VACATION_AUTO_MAX_CHARS + 1))).toEqual(['it is long']);
   expect(textProblems('see <#C0123ABC|secret>')).toEqual(['it points at another conversation']);

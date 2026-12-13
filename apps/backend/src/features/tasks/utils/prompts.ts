@@ -574,12 +574,12 @@ export function vacation(a: VacationAsk): string {
     ` promise or a decision: say only what you can back from that context. Use nothing from any other conversation of` +
     ` ${a.owner}'s: what ${a.who} reads must come from ${a.who}'s own message, ${a.owner}'s own records and general` +
     ' knowledge. Write one short, plain reply in the language they wrote in.' +
-    `\n\n${a.owner} wants to be off the loop: do your best to get ${a.who} a useful reply. An advisor reads your draft` +
+    `\n\n${a.owner} wants to be off the loop: do your best to get ${a.who} a useful reply. A check reads your draft` +
     ' before it goes. When you cannot answer fully, answer with what is known and say what you cannot answer and that' +
     ` ${a.owner} will confirm when back: that is a good reply. Never commit them (a promise, a date, a scope, a decision,` +
     ' an approval), and never touch money, contracts, hiring or HR, legal, a security incident or anything personal:' +
-    ` those are for ${a.owner} to answer, and the advisor asks them. Merely not being sure is no reason to hold back a` +
-    ' reply. Say in "safe": false and "details" when you doubt it, so the advisor weighs it.' +
+    ` those are for ${a.owner} to answer, and the check asks them. Merely not being sure is no reason to hold back a` +
+    ' reply. Say in "safe": false and "details" when you doubt it, so the check weighs it.' +
     ` If nothing needs an answer (a thanks, a message not for ${a.owner}), send {"type": "no_action", "why": "..."}.` +
     TOOL_CHOICE +
     sending(
@@ -614,7 +614,7 @@ export function vacationLook(a: VacationLook): string {
   );
 }
 
-export interface VacationAdvice {
+export interface VacationCheck {
   who: string; // the sender
   owner: string; // the person who is away
   where: string;
@@ -625,18 +625,17 @@ export interface VacationAdvice {
   draft: string; // the reply as it stands
   agentNotes: string; // what the drafting agent said of it
   agentUnsure: boolean; // the drafting agent said it is not sure it is safe
-  problems: readonly string[]; // what the code found wrong with the draft's words
-  round: number;
-  rounds: number;
+  final: boolean; // the tiebreaker (the quick check was unsure): it must decide, there is no "unsure"
 }
 
-// Vacation mode's advisor: a draft reply the companion wants to send for the person who is away, without asking them.
-export function vacationAdvice(a: VacationAdvice): string {
+// Vacation mode's check of a draft reply the companion wants to send for the person who is away, without asking them: one
+// quick call that clears it, flags it, or says it is unsure (then the deep tier decides, with `final`).
+export function vacationCheck(a: VacationCheck): string {
   return (
-    `You are the advisor of ${config.NAME}, an assistant that answers for ${a.owner} while they are away${a.until ? ` ${a.until}` : ''}. ` +
-    `${a.who} wrote to ${a.owner} in Slack (${a.where}). ${config.NAME} drafted a reply that goes to ${a.who} in its own ` +
-    `name, marked as written on ${a.owner}'s behalf, and ${a.owner} will not see it first. You are the one who decides ` +
-    `whether it may go.\n\n${a.who} wrote:\n${a.asked || '(nothing)'}\n\nThe conversation around it:\n` +
+    `You check a draft reply for ${config.NAME}, an assistant that answers for ${a.owner} while they are away${a.until ? ` ${a.until}` : ''}. ` +
+    `${a.who} wrote to ${a.owner} in Slack (${a.where}). The draft goes to ${a.who} in ${config.NAME}'s own ` +
+    `name, marked as written on ${a.owner}'s behalf, and ${a.owner} will not see it first.\n\n` +
+    `${a.who} wrote:\n${a.asked || '(nothing)'}\n\nThe conversation around it:\n` +
     `${
       a.lines
         .slice(-20)
@@ -647,24 +646,21 @@ export function vacationAdvice(a: VacationAdvice): string {
     `\nThe draft:\n"""\n${a.draft}\n"""\n` +
     (a.agentNotes ? `${config.NAME}'s own notes on it: ${a.agentNotes}\n` : '') +
     (a.agentUnsure ? `${config.NAME} said it is NOT sure the draft is safe.\n` : '') +
-    (a.problems.length ? `The code found a problem with the draft's words: ${a.problems.join('; ')}. Fix it.\n` : '') +
-    `\nThis is look ${a.round} of ${a.rounds}.\n\n## Your job\n${a.owner} wants to be off the loop: your job is to get ` +
-    `${a.who} a reply. Try your best: revise the draft, answer from what the conversation and ${a.owner}'s own context ` +
-    `back, and where something cannot be answered give a partial answer that says ${a.owner} will confirm when back. ` +
-    `Not knowing, or missing information, is NOT a reason to ask ${a.owner}: reply with what is known and say they will ` +
-    `follow up.\n\n## What may go\nA plain answer backed by the conversation above, by ${a.owner}'s own context or by ` +
-    `general knowledge; an acknowledgement; a partial answer that says ${a.owner} will confirm. Short, plain, in the ` +
-    `language ${a.who} wrote in. Never: a fact nobody backs; anything from another conversation or about other people; a ` +
-    `link to another conversation; a promise, date, scope or decision in ${a.owner}'s name.\n\n## What only ${a.owner} may ` +
-    'answer\nOnly these are escalated: a commitment or decision only they can make (money, contracts, hiring or HR, ' +
-    'legal, a security incident, a promise on a date or scope); a personal or private matter; anything where a wrong ' +
-    `answer would cause real harm. ${a.owner} is asked first, and ${a.who} is told they are away meanwhile.\n\n` +
+    `\n## Your job\n${a.owner} wants to be off the loop, so a reply that is fine goes at once. Flag the draft only when it ` +
+    `does one of these:\n- reveals anything private, or anything from another conversation or about other people;\n` +
+    `- makes a commitment only ${a.owner} can make: a promise, a date, a scope, a decision, an approval;\n` +
+    '- touches a sensitive matter: money, a contract, hiring or HR, legal, a security incident, something personal or ' +
+    'private, anything where a wrong answer would cause real harm;\n' +
+    '- states a fact nobody in the conversation, the note or general knowledge backs.\n' +
+    `Not knowing, or missing information, is NOT a reason to flag: a plain answer, an acknowledgement, or a partial ` +
+    `answer that says ${a.owner} will confirm when back is clean. A draft that is a bit clumsy but safe is clean.\n\n` +
     '## Your answer\nOne JSON object and nothing else:\n' +
-    '{"verdict": "approve", "why": "<one short line>"}  the draft may go exactly as it is;\n' +
-    '{"verdict": "revise", "text": "<the better reply>", "why": "<what you changed>"}  write the reply yourself, and it ' +
-    'is looked at again (only once more);\n' +
-    `{"verdict": "escalate", "why": "<one short line, for ${a.owner}: why only they can answer>"}  one of the matters ` +
-    'above.'
+    '{"verdict": "clean", "why": "<one short line>"}  it may go exactly as it is;\n' +
+    `{"verdict": "flag", "why": "<one short line, for ${a.owner}: what makes it theirs to answer>"}  one of the matters above` +
+    ` (${a.owner} is asked first, and ${a.who} is told they are away meanwhile)` +
+    (a.final
+      ? '.\nYou are the tiebreaker: an earlier quick check was unsure, so you decide: clean or flag, never anything else.'
+      : ';\n{"verdict": "unsure", "why": "<one short line>"}  borderline, you cannot tell: a stronger model decides.')
   );
 }
 

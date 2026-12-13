@@ -35,17 +35,21 @@ export const VACATION_REPLY_GAP_MS = 30 * 60_000;
 // The longest reply that goes out for the person.
 export const VACATION_AUTO_MAX_CHARS = 1500;
 
-// Every draft is read by an advisor (the strongest tier of the agent's provider) before it goes: it approves it, or writes
-// a better one for a second look (one revision at most). A draft not approved at the second look is the person's to answer.
-export const VACATION_REVIEW_ROUNDS = 2;
-// A look the advisor could not make (the agent is away, a failed call) is made again after this long, this many times;
-// then the person is asked. A usage limit is not counted: it waits for the reset and carries on.
-export const VACATION_REVIEW_RETRY_MS = 2 * 60_000;
+// Every draft gets one quick check (the quick tier) before it goes. Clean: it goes. Flagged: the person is asked. Only when
+// the check is unsure does the deep tier decide, once, as the tiebreaker.
+// A check the agent could not make (it is away, a failed call) is made again after this long, this many times; then the
+// person is asked. A usage limit is not counted: it waits for the reset and carries on.
+export const VACATION_REVIEW_RETRY_MS = 15_000;
 export const VACATION_REVIEW_TRIES = 8;
-// How long after a limit's reset the advisor is asked again.
+// How long after a limit's reset the check is made again.
 export const VACATION_AFTER_RESET_MS = 60_000;
-// When a limit names no reset, the advisor is asked again after this long.
+// When a limit names no reset, the check is made again after this long.
 export const VACATION_UNKNOWN_RESET_MS = 15 * 60_000;
+// Timely: a trivial message is answered in about this long, any other reply in about the second.
+export const VACATION_TRIVIAL_TARGET_MS = 30_000;
+export const VACATION_REPLY_TARGET_MS = 2 * 60_000;
+// The most one history search may take: the draft goes ahead without what it did not find in time.
+export const VACATION_SEARCH_MS = 8_000;
 
 // The marker every reply sent for the person starts with. It is posted by the companion (its name is the poster's), the
 // person's first name comes from data; the emoji is the one fixed part.
@@ -149,16 +153,15 @@ export const SCOPE_WORDS: Record<Scope, string> = {
   bot: 'a message to the companion',
 };
 
-// --- the advisor's review of a draft ------------------------------------------------------------------------------------
+// --- the check of a draft -------------------------------------------------------------------------------------------------
 
-export interface Verdict {
-  verdict: 'approve' | 'revise' | 'escalate';
-  text: string; // the better draft ('' unless revise)
+export interface Check {
+  verdict: 'clean' | 'flag' | 'unsure';
   why: string;
 }
 
-// The advisor's answer: one JSON object somewhere in its words. null when there is none or it says nothing usable.
-export function parseVerdict(answer: string): Verdict | null {
+// A check's answer: one JSON object somewhere in its words. null when there is none or it says nothing usable.
+export function parseCheck(answer: string): Check | null {
   const open = answer.indexOf('{');
   const close = answer.lastIndexOf('}');
   if (open < 0 || close <= open) return null;
@@ -171,14 +174,8 @@ export function parseVerdict(answer: string): Verdict | null {
   if (typeof value !== 'object' || value === null) return null;
   const v = value as Record<string, unknown>;
   const verdict = v['verdict'];
-  if (verdict !== 'approve' && verdict !== 'revise' && verdict !== 'escalate') return null;
-  const text = typeof v['text'] === 'string' ? v['text'].trim() : '';
-  if (verdict === 'revise' && !text) return null;
-  return {
-    verdict,
-    text: verdict === 'revise' ? text : '',
-    why: typeof v['why'] === 'string' ? v['why'].trim().slice(0, 500) : '',
-  };
+  if (verdict !== 'clean' && verdict !== 'flag' && verdict !== 'unsure') return null;
+  return { verdict, why: typeof v['why'] === 'string' ? v['why'].trim().slice(0, 500) : '' };
 }
 
 // What goes at once when the matter is the person's to answer: it says they are away and that it was passed to them, and
@@ -188,7 +185,13 @@ export function holdingText(person: string, until: string): string {
   return `${name} is away${until ? ` until ${until}` : ''}. I've passed this to them and they'll get back to you.`;
 }
 
-// What the code finds wrong with a reply's text whatever the advisor said ([] when nothing): it is long, or it points at
+// What goes at once when the reply itself will take longer (the agent is out of usage until a reset): the reply follows.
+export function waitingText(person: string, until: string): string {
+  const name = firstName(person) || person;
+  return `${name} is away${until ? ` until ${until}` : ''}. A reply is on its way and may take a little longer than usual.`;
+}
+
+// What the code finds wrong with a reply's text whatever the check said ([] when nothing): it is long, or it points at
 // another conversation (a reference to one could carry its content over).
 export function textProblems(text: string): string[] {
   const found: string[] = [];
@@ -199,8 +202,15 @@ export function textProblems(text: string): string[] {
 
 // --- the cheap first look: only a message that asks nothing is answered without the full process -------------------------
 
-// Messages from one person that arrive within this long of each other are one conversation, answered once.
-export const VACATION_BATCH_MS = 2 * 60_000;
+// Messages from one person in one conversation are answered once. A message waits only while more are arriving: the
+// conversation is handled VACATION_SETTLE_MS after its last message, and never later than VACATION_BATCH_MAX_MS after its first.
+export const VACATION_SETTLE_MS = 3000;
+export const VACATION_BATCH_MAX_MS = 20_000;
+
+// Whether a conversation collected from `first` to `last` (epoch ms) is ready to be handled at `now`.
+export function batchReady(first: number, last: number, now: number): boolean {
+  return now - last >= VACATION_SETTLE_MS || now - first >= VACATION_BATCH_MAX_MS;
+}
 
 export interface Triage {
   trivial: boolean; // a greeting, thanks, an FYI or "are you around?": nothing in it asks the person for anything
