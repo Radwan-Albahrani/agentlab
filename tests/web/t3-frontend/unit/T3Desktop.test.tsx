@@ -9,6 +9,7 @@ import { buildLook } from '@/features/t3-frontend/utils/look';
 const ready: Card = {
   state: 'ready',
   url: 'http://box.example.com:7193',
+  note: '',
   fingerprint: 'a1b2 c3d4 e5f6 0718 293a 4b5c',
   wanted: '0.1.16',
   t3: '0.1.16',
@@ -110,6 +111,22 @@ describe('Use in T3 desktop', () => {
     await waitFor(() => {
       expect(screen.queryByText('Use in T3 desktop')).toBeNull();
     });
+  });
+});
+
+describe('where the address cannot be used as it is', () => {
+  it('says plainly why an access method cannot serve it, with no address or steps', async () => {
+    const why = "The T3 desktop app loads only private addresses, so a public name behind a sign-in can't serve it.";
+    show({ ...ready, state: 'off', url: '', note: why });
+    await expect(screen.findByText(why)).resolves.toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Copy address/ })).toBeNull();
+    expect(screen.queryByText(/View → Use Custom Frontend…/)).toBeNull();
+  });
+
+  it('keeps the address and adds the note when plain http is all there is', async () => {
+    show({ ...ready, note: 'Plain http: the hub’s pages inside T3 need HTTPS.' });
+    await expect(screen.findByText('Plain http: the hub’s pages inside T3 need HTTPS.')).resolves.toBeTruthy();
+    expect(screen.getByTitle('http://box.example.com:7193')).toBeTruthy();
   });
 });
 

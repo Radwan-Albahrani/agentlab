@@ -1,5 +1,10 @@
 // What a resolved cluster says about itself and where its state files are: no reading, no writing.
-import { publicCluster, type Agent, type ClusterConfig } from '@agentlab/platform/cluster';
+import {
+  portsOnly as portsOnlyCluster,
+  publicCluster,
+  type Agent,
+  type ClusterConfig,
+} from '@agentlab/platform/cluster';
 import { isRecord } from '@agentlab/platform/utils/json';
 import { join } from 'node:path';
 import { Failed } from '@/core/errors.ts';
@@ -51,7 +56,7 @@ export function privateHttps(cfg: Cluster): boolean {
 
 // One-person setup reached on published ports, not through tailscale serve or the edge's ingress
 export function portsOnly(cfg: Cluster): boolean {
-  return Boolean(cfg.hub.publish) && cfg.agents.length > 0 && cfg.agents.every((a) => 't3' in a.publish);
+  return portsOnlyCluster(cfg);
 }
 
 export function agent(cfg: Cluster, agentId: string): AgentCfg {

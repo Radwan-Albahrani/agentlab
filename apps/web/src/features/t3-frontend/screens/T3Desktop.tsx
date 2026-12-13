@@ -16,7 +16,15 @@ export function T3Desktop() {
   const d = useT3Desktop().data;
   const act = useAct();
   const now = useNow(1000);
-  if (!d || d.state === 'off') return null;
+  if (!d || (d.state === 'off' && !d.note)) return null;
+  // this access method cannot serve it: only why
+  if (d.state === 'off') {
+    return (
+      <Group header="Use in T3 desktop">
+        <Row icon={<GlyphTile icon="info" tone="warn" />} title={d.note} wrap />
+      </Group>
+    );
+  }
   const look = buildLook(d, now);
   const building = d.state === 'building';
   const sha = d.fingerprint; // a hash, so an identifier
@@ -54,6 +62,7 @@ export function T3Desktop() {
           ) : undefined
         }
       />
+      {d.note && <Row icon={<GlyphTile icon="info" tone="warn" />} title={d.note} wrap />}
       {d.error && <Row icon={<GlyphTile icon="info" tone="warn" />} title={d.error} wrap />}
       {STEPS.map((step) => (
         <Row key={step} title={step} wrap />

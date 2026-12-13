@@ -72,9 +72,10 @@ describe('the card’s state', () => {
 
   test('says what is served, what is wanted and why the last build failed', () => {
     const state: BuildState = { ...good({ ...KEY, t3: '0.1.9' }), failed: { ...KEY, at: NOW, why: 'no space' } };
-    expect(summary(state, KEY, true, 'http://h:1', 'abcd')).toEqual({
+    expect(summary(state, KEY, true, { url: 'http://h:1', note: 'plain http' }, 'abcd')).toEqual({
       state: 'failed',
       url: 'http://h:1',
+      note: 'plain http',
       fingerprint: 'abcd',
       wanted: '0.1.16',
       t3: '0.1.9',
@@ -106,8 +107,15 @@ function world(options: { overlay?: boolean; pin?: string; versions?: string[]; 
   mkdirSync(release);
   folders.push(data, releases);
   const base = fakeHost({ data });
-  const hub = { ...base.cfg.hub, t3_frontend_port: options.port ?? 7193, t3_frontend_version: options.pin ?? '' };
-  const fake = fakeHost({ data, cluster: { hub } });
+  const hub = {
+    ...base.cfg.hub,
+    t3_frontend_port: options.port ?? 7193,
+    t3_frontend_https_port: 8444,
+    t3_frontend_version: options.pin ?? '',
+  };
+  // Tailscale ingress: the frontend goes through the edge
+  const auth = { ...base.cfg.auth, mode: 'tailscale' as const, ingress: 'tailscale' as const };
+  const fake = fakeHost({ data, cluster: { hub, auth } });
   (options.versions ?? ['0.1.9', '0.1.16']).forEach((version, i) => {
     const agent = fake.cfg.agents[i];
     if (!agent) return;
@@ -135,7 +143,10 @@ function building(w: World, outcome: 'ok' | 'fails' | 'no page'): void {
 
 // The same host and data folder with the cluster pinning another T3 version: a newer one is wanted.
 function pinned(w: World, version: string, outcome: 'ok' | 'fails'): World {
-  const fake = fakeHost({ data: w.data, cluster: { hub: { ...w.fake.cfg.hub, t3_frontend_version: version } } });
+  const fake = fakeHost({
+    data: w.data,
+    cluster: { hub: { ...w.fake.cfg.hub, t3_frontend_version: version }, auth: w.fake.cfg.auth },
+  });
   const frontend = T3FrontendBuildService.make(fake.host, { release: w.release, currentLink: join(w.release, 'nope') });
   const next = { ...w, fake, frontend };
   building(next, outcome);

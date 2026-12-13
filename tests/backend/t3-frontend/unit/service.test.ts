@@ -118,6 +118,62 @@ describe('the watch', () => {
     expect(seen.split(': ping').length).toBeGreaterThanOrEqual(3);
   });
 
+  test('is taken off the idle timer; a plain request is not', () => {
+    const calls: [string, number][] = [];
+    const server = {
+      timeout: (request: Request, seconds: number) => calls.push([new URL(request.url).pathname, seconds]),
+    };
+    frontend.handle(new Request('http://t3/@t3code/desktop-frontend', { headers: { [HEADER]: challenge() } }), server);
+    frontend.handle(new Request('http://t3/assets/app.js', { headers: { [HEADER]: challenge() } }), server);
+    frontend.handle(new Request('http://t3/@t3code/desktop-frontend'), server); // no challenge: not a watch
+    expect(calls).toEqual([['/@t3code/desktop-frontend', 0]]);
+  });
+
+  // Bun checks idle connections about every 4 s whatever idleTimeout is, and bytes sent do not reset it: 4.5 s is the least
+  // that shows a watch closed, so this test needs more than the default 5 s.
+  test('stays open on a real listener past the idle timeout, heartbeats or not', async () => {
+    const own = Effect.runSync(Scope.make());
+    try {
+      const slow = await Effect.runPromise(
+        T3FrontendService.make({
+          root,
+          keyFile: join(root, 'secrets', 'key.pem'),
+          hub: () => 'https://hub.example:8443',
+          version: () => '2026.1.1',
+          heartbeatMs: 300,
+          idleTimeoutS: 1,
+        }),
+      );
+      const port = await Effect.runPromise(slow.serve(0, '127.0.0.1').pipe(Scope.provide(own)));
+      const response = await fetch(`http://127.0.0.1:${port}/@t3code/desktop-frontend`, {
+        headers: { [HEADER]: challenge() },
+      });
+      const reader = response.body?.getReader();
+      if (!reader) throw new Error('the watch has no stream');
+      const decoder = new TextDecoder();
+      let seen = '';
+      let closed = false;
+      const reading = (async () => {
+        for (;;) {
+          const result = (await reader.read()) as { done: boolean; value?: Uint8Array };
+          if (result.done || !result.value) break;
+          seen += decoder.decode(result.value, { stream: true });
+        }
+      })()
+        .catch(() => undefined)
+        .finally(() => {
+          closed = true;
+        });
+      await Bun.sleep(4500);
+      expect(closed).toBe(false);
+      expect(seen.split(': ping').length - 1).toBeGreaterThanOrEqual(10);
+      await reader.cancel();
+      await reading;
+    } finally {
+      await Effect.runPromise(Scope.close(own, Exit.void));
+    }
+  }, 10_000);
+
   test('is not given without a valid challenge', async () => {
     for (const headers of [{}, { [HEADER]: 'nothex' }, { [HEADER]: 'A'.repeat(32) }]) {
       const response = await fetch(`${origin}/@t3code/desktop-frontend`, { headers });

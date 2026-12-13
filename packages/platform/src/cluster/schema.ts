@@ -92,6 +92,8 @@ export const ClusterJson = z.object({
     publish: z.number().int(),
     // the host port the T3 desktop's custom frontend is served on (beside the hub's); 0: not served
     t3_frontend_port: z.number().int().default(0),
+    // the tailnet HTTPS port the frontend is given (and, with published ports, the one agentctl serves it on); 0: none
+    t3_frontend_https_port: z.number().int().default(0),
     // the T3 version it is built for when the owner's desktop app is not on the agents' ('' follows the agents)
     t3_frontend_version: z.string().default(''),
     extra_stacks: z.array(z.string()),
@@ -171,11 +173,54 @@ export function hubSecureUrl(c: Addressed): string {
   return `https://${hubAddress(c)}`;
 }
 
-// Where the T3 desktop app is pointed to use agentlab's frontend: the machine's full name (the desktop is on the tailnet,
-// not this machine) on the frontend's port; '' when it is not served.
-export function t3FrontendUrl(c: Pick<ClusterJson, 'domain' | 'hub'>): string {
-  return c.hub.t3_frontend_port ? `http://${c.domain}:${c.hub.t3_frontend_port}` : '';
+// One person's setup reached on published ports, not through tailscale serve or the edge's ingress.
+export function portsOnly(c: Pick<ClusterJson, 'hub' | 'agents'>): boolean {
+  return Boolean(c.hub.publish) && c.agents.length > 0 && c.agents.every((a) => 't3' in a.publish);
 }
+
+// How the T3 desktop reaches its frontend, from the same settings that decide how the hub is reached: never a route the
+// hub lacks, never one with less in front of it. `published`: the hub's own published-port exposure (tailnet or LAN, no
+// gate); `serve`: that port again, given tailnet HTTPS by `tailscale serve` (private to the tailnet, never Funnel);
+// `edge`: Tailscale ingress, through the edge and the gate exactly as the hub (the desktop's requests carry the
+// tailnet identity `tailscale serve` adds); `off`: not served. Cloudflare and tinyauth names are public hosts behind a
+// sign-in that needs cookies: the desktop loads only private addresses and sends none, so those modes get no route.
+export type T3FrontendRoute = 'off' | 'published' | 'serve' | 'edge';
+
+export interface T3FrontendAccess {
+  route: T3FrontendRoute;
+  url: string; // what the desktop is given ('' none)
+  note: string; // what a person should know about it ('' nothing)
+}
+
+type FrontendSettings = Pick<ClusterJson, 'domain' | 'hub' | 'auth' | 'agents'>;
+
+export function t3FrontendAccess(c: FrontendSettings): T3FrontendAccess {
+  const { t3_frontend_port: port, t3_frontend_https_port: https, publish } = c.hub;
+  if (!port) return { route: 'off', url: '', note: '' };
+  if (c.auth.ingress === 'tailscale' && !portsOnly(c)) {
+    return https
+      ? { route: 'edge', url: `https://${c.domain}:${https}`, note: '' }
+      : { route: 'off', url: '', note: 'Set [hub] t3_frontend_https_port: the tailnet HTTPS port it is served on.' };
+  }
+  if (!publish) {
+    const note =
+      c.auth.mode === 'none'
+        ? 'Publish the hub ([hub] publish) to serve it: the T3 desktop app loads only private addresses.'
+        : 'The T3 desktop app loads only private addresses (tailnet, LAN) and sends no cookies, so a public name behind ' +
+          "a sign-in (Cloudflare Access, tinyauth) can't serve it. Use Tailscale ingress or published ports.";
+    return { route: 'off', url: '', note };
+  }
+  if (https) return { route: 'serve', url: `https://${c.domain}:${https}`, note: '' };
+  return {
+    route: 'published',
+    url: `http://${c.domain}:${port}`,
+    note: "Plain http: the app loads it, but the hub's pages inside T3 need HTTPS. Set [hub] t3_frontend_https_port to serve both over your tailnet.",
+  };
+}
+
+// Where the T3 desktop app is pointed to use agentlab's frontend: the machine's full name (the desktop is on the tailnet,
+// not this machine); '' when it is not served.
+export const t3FrontendUrl = (c: FrontendSettings): string => t3FrontendAccess(c).url;
 
 // The agent a companion belongs to, by the companion's name; undefined for no such companion.
 export function companionAgent(cluster: ClusterJson, name: string): string | undefined {

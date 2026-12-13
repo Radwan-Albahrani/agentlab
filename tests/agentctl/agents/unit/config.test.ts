@@ -53,6 +53,11 @@ function json(cfg: config.Cluster): Record<string, unknown> {
   return JSON.parse(config.toJson(cfg)) as Record<string, unknown>;
 }
 
+// the hub and the agent's T3 on published ports (one person)
+const PORTS = ONE.replace(/\[\[agents\]\]\nid = "omar"\nowner = "sara@example.com"\n/, '').concat(
+  '\n[agents.publish]\nt3 = 7111\n\n[hub]\npublish = 7190\n',
+);
+
 describe('Config', () => {
   test('the example resolves', () => {
     const cfg = example();
@@ -375,16 +380,15 @@ describe('Migration (config)', () => {
     expect(problems(BASE, { hub__extra_stacks: ['../etc'] })).toContain('extra_stacks');
   });
 
-  test('the T3 desktop frontend is served on its own port wherever the hub is published', () => {
-    const published = resolve(ONE, { hub__publish: 7190 });
+  test('the T3 desktop frontend is served on its own port beside a hub published on ports', () => {
+    const published = resolve(PORTS);
     expect(at(json(published), 'hub', 't3_frontend_port')).toBe(7193);
     expect(at(json(published), 'hub', 't3_frontend_version')).toBe('');
-    expect(at(json(resolve(ONE)), 'hub', 't3_frontend_port')).toBe(0);
-    const moved = resolve(ONE, { hub__publish: 7190, hub__t3_frontend_port: 7300, hub__t3_frontend_version: '0.1.16' });
+    expect(at(json(resolve(ONE)), 'hub', 't3_frontend_port')).toBe(7193); // on, but how it is reached is the mode's
+    const moved = resolve(PORTS, { hub__t3_frontend_port: 7300, hub__t3_frontend_version: '0.1.16' });
     expect(at(json(moved), 'hub', 't3_frontend_port')).toBe(7300);
     expect(at(json(moved), 'hub', 't3_frontend_version')).toBe('0.1.16');
     expect(t3FrontendUrl(moved)).toBe(`http://${moved.domain}:7300`);
-    expect(t3FrontendUrl(resolve(ONE))).toBe('');
   });
 
   test('its port may not be one already published', () => {
@@ -397,7 +401,7 @@ describe('Migration (config)', () => {
   });
 
   test('the frontend runs from the release, with its builds read-only and its key kept apart', () => {
-    const cfg = resolve(ONE, { hub__publish: 7190 });
+    const cfg = resolve(PORTS);
     const frontend = render.core(cfg).services['t3-frontend'];
     expect(at(frontend, 'command')).toEqual([
       'bun',
@@ -407,7 +411,8 @@ describe('Migration (config)', () => {
     expect(at(frontend, 'volumes')).toContain(`${cfg.data}/t3-frontend:/build:ro`);
     expect(at(frontend, 'volumes')).toContain(`${cfg.data}/secrets/t3-frontend:/secrets`);
     expect(at(frontend, 'environment', 'T3_FRONTEND_KEY')).toBe('/secrets/key.pem');
-    expect(render.core(resolve(ONE)).services).not.toHaveProperty('t3-frontend');
+    expect(render.core(resolve(PUBLIC)).services).not.toHaveProperty('t3-frontend');
+    expect(at(render.core(resolve(ONE)).services['t3-frontend'], 'ports')).toBeUndefined(); // through the edge: no host port
   });
 
   test('a new agent is published like the others', () => {

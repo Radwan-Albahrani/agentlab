@@ -151,13 +151,26 @@ themselves go Bark → Apple → phone and arrive without it. `doctor` warns whe
 **Published ports (one person).** With `auth.mode` `tailscale` or `none` and a single owner, `[agents.publish]` and
 `[hub] publish` put the tools on host ports, reached over the person's own network (tailnet or LAN).
 When the hub and every agent's T3 are published, agentlab doesn't use `tailscale serve` or tailnet HTTPS at all and
-never touches Tailscale's settings; links (pairing, Open T3, Files, the browser view) are built as
+never touches Tailscale's settings (unless `[hub] t3_frontend_https_port` is set, below); links (pairing, Open T3, Files, the browser view) are built as
 `http://<the host the page was opened on>:<port>`.
 
-**The T3 desktop frontend.** With `[hub] publish` set, `[hub] t3_frontend_port` (default 7193; `0` turns it off)
-publishes a small Bun server, `t3-frontend` (`apps/backend/src/entry/t3-frontend.ts`, the hub image running from the
-release), at `http://<hub domain>:<port>/`. T3 desktop's _View → Use Custom Frontend…_ takes that address: the server
-speaks the desktop's frontend protocol (the watch at `/@t3code/desktop-frontend`, a signed answer for every request,
+**The T3 desktop frontend.** `[hub] t3_frontend_port` (default 7193; `0` turns it off) runs a small Bun server,
+`t3-frontend` (`apps/backend/src/entry/t3-frontend.ts`, the hub image running from the release), reached the way the
+hub is and never less protected than it (`t3FrontendAccess`, `packages/platform/src/cluster/schema.ts`, the one place that
+decides; the card, the edge, the install step and doctor all ask it). The T3 desktop app loads only private addresses
+(`*.ts.net`, private IPs, `.lan`) and fetches from its main process with no cookies and no custom headers, so:
+
+| Access method                                 | Frontend                                                                                                                                                   |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tailscale ingress (`tailscale serve`, edge)   | `https://<domain>:<t3_frontend_https_port>` (default 8444): `tailscale serve` → edge entrypoint `t3ingress` (`127.0.0.1:8091`) → the gate, site `hub`, as the hub → `t3-frontend`. The desktop's fetches carry the tailnet identity `tailscale serve` adds. |
+| Published ports (`[hub] publish`)             | `http://<domain>:<t3_frontend_port>`, the hub's own exposure (tailnet or LAN, no gate). With `t3_frontend_https_port` set, agentctl's install step also runs `tailscale serve` (tailnet only) for it and for the hub on `hub_port`: `https://<domain>:<t3_frontend_https_port>`. The hub's pages inside T3 need an HTTPS hub, so without it the card says so. |
+| Cloudflare Access, tinyauth (public names)    | Not served: those names are public hosts behind a cookie sign-in. The card says why and to use Tailscale or published ports. No route is made.            |
+| `none` without published ports                | Not served; the card says to publish the hub.                                                                                                              |
+
+Nothing is ever exposed with Funnel or a tunnel, and no mode opens a route with less in front of it than the hub's
+(tests/platform: every mode). The server speaks the desktop's frontend protocol (the watch at `/@t3code/desktop-frontend`,
+which is exempt from Bun's idle timer because it is silent between heartbeats; plain requests time out after 30 s of
+silence; a signed answer for every request,
 the ML-DSA-44 key at `<data>/secrets/t3-frontend/key.pem`, mode 0600, made on first start and never rewritten) and
 serves the current build of `apps/t3-frontend` (T3's own web app plus agentlab's pages), 404 for `/api`, `/oauth`,
 `/.well-known`, `/ws` and `/mcp`, and `/agentlab.json` (`{hub, version}`; `hub` is always the hub's HTTPS origin, the desktop's page being a secure
@@ -234,6 +247,8 @@ The edge (Traefik) routes in two passes so identity-based routing works in every
    `X-Agentlab-*` header (and `Remote-*` in tinyauth mode) and stamps `X-Agentlab-Site: agent|hub|coolify` → tinyauth forwardAuth (tinyauth mode only) → **gate
    forwardAuth** `/verify` with `authResponseHeaders: [X-Agentlab-User, X-Agentlab-Admin, X-Agentlab-Agent, X-Agentlab-Proof]` →
    service `http://127.0.0.1:8089` (the edge itself, pass 2), Host header kept.
+   With Tailscale ingress the T3 desktop's frontend has an entrypoint of its own, `t3ingress` (`127.0.0.1:8091`), whose router
+   stamps site `hub` (the hub's sign-in decides) and, after the gate, `X-Agentlab-Target: t3-frontend`.
 2. **Pass 2, entrypoint `routed`** bound to `127.0.0.1:8089` inside the edge container, so only pass 1 can reach it.
    Routers match `Header(X-Agentlab-Site, agent) && Header(X-Agentlab-Agent, <id>)` plus the paths below (the site
    header, not `Host()`, is what lets tailscale mode serve agents and the hub on one name); `X-Agentlab-Agent: gate`

@@ -1,5 +1,6 @@
 // What the frontend's builds are: where they live, which one is wanted, and what the host's record of them says now.
 import type { BuildKey, BuildState, T3Frontend } from '@agentlab/core/t3-frontend';
+import type { T3FrontendAccess } from '@agentlab/platform/cluster';
 import { join } from 'node:path';
 
 export const FOLDER = 't3-frontend'; // <data>/t3-frontend: builds/<id>/, the `current` link and state.json
@@ -67,12 +68,13 @@ export function summary(
   state: BuildState,
   wanted: BuildKey,
   served: boolean,
-  url: string,
+  access: Pick<T3FrontendAccess, 'url' | 'note'>,
   fingerprint: string,
 ): T3Frontend {
   return {
     state: stateOf(state, wanted, served),
-    url,
+    url: access.url,
+    note: access.note,
     fingerprint,
     wanted: wanted.t3,
     t3: state.good?.t3 ?? '',

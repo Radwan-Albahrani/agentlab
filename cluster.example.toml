@@ -108,8 +108,15 @@ owner = "sara@example.com"
 
 # [hub]
 # publish = 7190                   # one-person setups only, like [agents.publish]
-# t3_frontend_port = 7193          # with publish: where the T3 desktop's custom frontend is served (default 7193; 0 = off).
-#                                  # Give the app http://<this host's full name>:<port> in View > Use Custom Frontend...
+# t3_frontend_port = 7193          # the T3 desktop's custom frontend (default 7193; 0 = off): the host port it is published on
+#                                  # beside a published hub (plain http, tailnet or LAN only, like the hub's). With
+#                                  # Tailscale ingress it opens no host port and is served on the HTTPS port below.
+#                                  # Cloudflare and tinyauth names can't serve it (the desktop loads private addresses only).
+# t3_frontend_https_port = 8444    # its tailnet HTTPS port (default 8444 with Tailscale ingress, 0 = none otherwise). With
+#                                  # Tailscale ingress it goes through the edge and the gate like the hub. With published
+#                                  # ports, setting it has agentctl run `tailscale serve` (tailnet only) for it and for the
+#                                  # hub's hub_port, which the desktop's page needs. Give the app the address the hub's
+#                                  # System page shows (View > Use Custom Frontend...)
 # t3_frontend_version = "0.1.16"   # build it for this T3 version (default: the newest one an agent runs)
 # extra_stacks = ["media"]         # other stacks on this host the hub should show (status, restart, logs): Compose
 #                                  # project names, or Coolify project names (all of that project's services)
