@@ -67,6 +67,7 @@ export function snapshot(status: string | null, answer: string | null = null, ex
 export function aSnapshot(status: string | null, answer: string | null = null): t3.Snapshot {
   return {
     running: false,
+    started: false,
     last_status: status,
     last_done: stamp(),
     last_cut: null,

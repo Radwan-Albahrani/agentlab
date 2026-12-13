@@ -3,6 +3,7 @@ import {
   OWNER,
   ROUTE,
   bot,
+  chatsSettled,
   ended,
   fresh,
   got,
@@ -20,7 +21,7 @@ import { bridgeClient as t3, projects } from '#backend/src/features/chats/index.
 import { publish, routing } from '#backend/src/features/companions/index.ts';
 import * as requests from '#backend/src/features/cases/utils/requests.ts';
 import { reviewing as reviews, type Origin, type ReviewEntry } from '#backend/src/features/reviews/index.ts';
-import { NUDGE } from '#backend/src/features/reviews/utils/prompts.ts';
+import { NUDGE, SLOT_NUDGE } from '#backend/src/features/reviews/utils/prompts.ts';
 import { GitHubError } from '#backend/src/features/github/index.ts';
 import * as pulls from '#backend/src/features/reviews/utils/pulls.ts';
 import * as report from '#backend/src/features/reviews/utils/report.ts';
@@ -2189,5 +2190,84 @@ describe("the Python companion's queue", () => {
     await poll();
     expect(underReview()).toEqual([5922, 5923, 5924]);
     expect(batchPrs().at(2)?.for?.at(0)?.user).toBe('U_ALEX');
+  });
+});
+
+describe("a finished review leaves the owner's list in T3", () => {
+  test('approved, failed and stopped reviews are settled, one still working is not', async () => {
+    setSettings({ review_slots: '4' });
+    pullsListed(5922, 5923, 5924, 5925);
+    for (const n of [5922, 5923, 5924, 5925]) expect(await reviews.request(REPO, n)).toBe('');
+    await poll();
+    const [done, failed, stopped, working] = [review(5922), review(5923), review(5924), review(5925)];
+    await finish(done, CLEAN);
+    expect(chatsSettled).toEqual([done.thread]);
+    ended(failed, 'failed');
+    ended(stopped, 'stopped');
+    await poll();
+    expect(chatsSettled.toSorted()).toEqual([done.thread, failed.thread, stopped.thread].toSorted());
+    expect(chatsSettled).not.toContain(working.thread);
+  });
+
+  test('a review that asked the owner a question is not settled', async () => {
+    const task = await started();
+    ended(task, 'asked');
+    await poll();
+    expect(machine.outcome(task)).toBe('asked');
+    expect(chatsSettled).toEqual([]);
+  });
+});
+
+describe('a review held over reviews at a time', () => {
+  async function overTheCap(): Promise<{ stopped: string[]; sent: [string, string][] }> {
+    setSettings({ review_slots: '2' });
+    pullsListed(5922, 5923);
+    for (const n of [5922, 5923]) expect(await reviews.request(REPO, n)).toBe('');
+    await poll();
+    const stopped: string[] = [];
+    const sent: [string, string][] = [];
+    spyOn(t3, 'stop').mockImplementation((thread) => {
+      stopped.push(thread);
+      return Promise.resolve({ ok: true });
+    });
+    spyOn(t3, 'send').mockImplementation((thread, message) => {
+      sent.push([thread, message]);
+      return Promise.resolve({ ok: true });
+    });
+    setSettings({ review_slots: '1' }); // two chats work, one may
+    return { stopped, sent };
+  }
+
+  test('a chat whose run T3 has not started is not stopped: its continue would wait behind a queue T3 holds', async () => {
+    const { stopped } = await overTheCap();
+    const run = { ...aSnapshot(null), running: true, started: false };
+    spyOn(t3, 'snapshot').mockResolvedValue(run);
+    await reviews.tick();
+    expect(stopped).toEqual([]);
+    expect(machine.paused(review(5923))).toBeNull();
+    spyOn(t3, 'snapshot').mockResolvedValue({ ...run, started: true });
+    await reviews.tick();
+    expect(stopped).toEqual([review(5923).thread]);
+    expect(machine.paused(review(5923))?.why).toBe('slot');
+  });
+
+  test('it goes on when a slot frees, across a restart, and is told once', async () => {
+    const { sent } = await overTheCap();
+    spyOn(t3, 'snapshot').mockResolvedValue({ ...aSnapshot(null), running: true, started: true });
+    await reviews.tick();
+    const thread = review(5923).thread;
+    expect(machine.paused(review(5923))?.why).toBe('slot');
+    await reviews.tick();
+    expect(sent).toEqual([]); // no slot is free yet
+    save();
+    reload(); // a restart of the companion
+    expect(machine.paused(review(5923))?.why).toBe('slot');
+    await reviews.tick();
+    expect(sent).toEqual([]);
+    ended(review(5922), 'failed');
+    await poll();
+    expect(sent).toEqual([[thread, SLOT_NUDGE]]);
+    await reviews.tick();
+    expect(sent).toHaveLength(1);
   });
 });

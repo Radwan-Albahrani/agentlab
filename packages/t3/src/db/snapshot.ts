@@ -125,7 +125,7 @@ function snapshotIn(
   return Effect.gen(function* snapshotIn() {
     const openRun = yield* query(() =>
       db
-        .select({ id: Run.runId })
+        .select({ id: Run.runId, startedAt: field(Run.payload, 'startedAt') })
         .from(Run)
         .where(and(eq(Run.threadId, tid), isOpen()))
         .limit(1)
@@ -220,6 +220,7 @@ function snapshotIn(
     }
     return {
       running: Boolean(openRun),
+      started: Boolean(openRun?.startedAt),
       last_status: lastRun?.[0] ?? null,
       last_done: lastRun?.[1] ?? null,
       requested,

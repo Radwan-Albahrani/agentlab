@@ -49,7 +49,10 @@ export function held(at = Date.now()): Task[] {
 async function holdOver(t: Task, at: number): Promise<void> {
   let helpers: string[] = [];
   try {
-    helpers = (await t3.snapshot(t.thread, t.seen)).workers.filter(([, , busy]) => busy).map(([id]) => id);
+    const s = await t3.snapshot(t.thread, t.seen);
+    // stopped before its run started, T3 holds the chat's queue and the message that continues it would never run
+    if (s.running && !s.started) return;
+    helpers = s.workers.filter(([, , busy]) => busy).map(([id]) => id);
   } catch {
     return; // T3 can't be read now: held on a later pass, never stopped half
   }

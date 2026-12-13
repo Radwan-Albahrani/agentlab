@@ -61,6 +61,7 @@ export const Cut = z.enum(['restart', 'owner', 'unsure']);
 // A chat's state at a glance: its runs, new answers since the asked time, open questions, workers and pull requests.
 export const Snapshot = z.object({
   running: z.boolean(),
+  started: z.boolean(), // its open run has started: T3 handed the turn to the agent (not while queued or preparing its worktree)
   last_status: z.string().nullable(),
   last_done: z.string().nullable(),
   last_cut: Cut.nullable(), // its last run's, when it was cancelled
@@ -124,6 +125,8 @@ export const bridge = {
     input: Thread,
     output: z.object({ releasing: z.string() }),
   }),
+  // a finished chat leaves the owner's active list in T3 (settled, still there to read; T3 unsettles it for a next turn)
+  settle: call({ method: 'POST', path: '/api/t3/settle', input: Thread, output: Done }),
   // the chat's next turns run on the agent's default model, with the whole conversation
   escalate: call({ method: 'POST', path: '/api/t3/escalate', input: Thread, output: Done }),
   // what each tier runs on, on the agent's own provider (from T3's settings, manifest and live listing)

@@ -22,7 +22,7 @@ create table projection_projects (project_id text primary key, title text, works
 create table orchestration_v2_projection_threads (thread_id text primary key, project_id text, title text,
   runtime_mode text, created_at text, updated_at text, deleted_at text, payload_json text not null);
 create table orchestration_v2_projection_runs (run_id text primary key, thread_id text not null, status text,
-  requested_at text, completed_at text);
+  requested_at text, completed_at text, payload_json text);
 create table orchestration_v2_projection_messages (message_id text primary key, thread_id text not null, run_id text,
   role text, streaming integer, created_at text, payload_json text not null);
 create table orchestration_v2_projection_runtime_requests (runtime_request_id text primary key, thread_id text not null,
@@ -59,13 +59,15 @@ function run(
   status: string | null,
   requested: string | null,
   completed: string | null,
+  startedAt: string | null = null,
 ): void {
-  db.run('insert into orchestration_v2_projection_runs values (?, ?, ?, ?, ?)', [
+  db.run('insert into orchestration_v2_projection_runs values (?, ?, ?, ?, ?, ?)', [
     `r${n}`,
     tid,
     status,
     requested,
     completed,
+    JSON.stringify({ startedAt }),
   ]);
 }
 
@@ -141,6 +143,18 @@ test('a snapshot tells when the newest run was asked for', () => {
   run(1, 'c', 'completed', '2026-11-15T20:00:00.000Z', '2026-11-15T20:10:00.000Z');
   run(2, 'c', 'running', '2026-11-15T22:00:00.000Z', null);
   expect(snap('c').requested).toBe('2026-11-15T22:00:00.000Z');
+});
+
+test('a snapshot tells whether the open run has started: a queued or preparing run has not', () => {
+  thread('c', 'Chat', null, {});
+  expect(snap('c')).toMatchObject({ running: false, started: false });
+  run(1, 'c', 'interrupted', '2026-11-15T22:00:00.000Z', '2026-11-15T22:00:02.000Z');
+  run(2, 'c', 'queued', '2026-11-15T22:01:00.000Z', null);
+  expect(snap('c')).toMatchObject({ running: true, started: false });
+  db.run("update orchestration_v2_projection_runs set status = 'running', payload_json = ? where run_id = 'r2'", [
+    JSON.stringify({ startedAt: '2026-11-15T22:01:05.000Z' }),
+  ]);
+  expect(snap('c')).toMatchObject({ running: true, started: true });
 });
 
 test('a record tells the quick model what the chat is doing', () => {
