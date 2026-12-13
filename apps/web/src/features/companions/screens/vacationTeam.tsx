@@ -242,8 +242,7 @@ export function TeamSettings({ d }: { d: Companion }) {
         <Row
           icon={<GlyphTile icon="edit" />}
           title="Instructions"
-          detail={v.matters ? undefined : 'None: only urgent things'}
-          value={v.matters || undefined}
+          detail={v.matters || 'None: only urgent things'}
           chevron
           wrap
           render={press(() => {
@@ -377,11 +376,12 @@ export function TeamActivity({ d, rows, digest }: { d: Companion; rows: TeamRow[
                   detail={
                     <Stack gap="tight">
                       <Inline gap="sm">
-                        <Status tone={k.tone}>{k.word}</Status>
+                        <Status tone={r.urgent ? 'bad' : k.tone}>
+                          {r.urgent ? `Urgent ${k.word.toLowerCase()}` : k.word}
+                        </Status>
                         <Text variant="footnote" tone="muted">
                           {timeOfDay(r.at)}
                         </Text>
-                        {r.urgent && <Status tone="bad">Urgent</Status>}
                       </Inline>
                       {r.text && (
                         <Text variant="footnote" tone="muted">
