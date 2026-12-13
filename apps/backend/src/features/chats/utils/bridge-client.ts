@@ -257,6 +257,11 @@ export async function release(thread: string): Promise<Reply> {
   return done(() => api().release({ thread }));
 }
 
+// A finished chat: out of the owner's way in T3, still there to read.
+export async function settle(thread: string): Promise<Reply> {
+  return done(() => api().settle({ thread }));
+}
+
 export async function escalate(thread: string): Promise<Reply> {
   return done(() => api().escalate({ thread }));
 }

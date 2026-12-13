@@ -33,13 +33,15 @@ import { short as clip } from '@/core/utils/text.ts';
 import { short } from './read.ts';
 
 // Close a review's entry: edit the card, and reply in the batch thread unless the batch's done message will say it (a
-// batch of one); thread: [channel, ts] of a review whose batch already ended.
+// batch of one); thread: [channel, ts] of a review whose batch already ended; running: its chat still runs in T3 (a stop
+// that did not take), so it stays in the owner's list.
 export async function finish(
   e: ReviewEntry,
   verdict: ReviewState,
   detail = '',
   link = '',
   thread: [string, string | null] | null = null,
+  running = false,
 ): Promise<void> {
   if (!e.state) e.state = 'reviewing'; // a re-run from the thread after its batch ended: its own entry
   e.state = moveReview(e.state, verdict);
@@ -51,6 +53,11 @@ export async function finish(
     // its checkouts go now (a question keeps them)
     const res = await t3.release(t.thread);
     if (!res.ok) log.warn('worktree release failed:', e.id, t3.replyText(res));
+    // out of the owner's way in T3, as a finished watch's chat is
+    if (!running) {
+      const settled = await t3.settle(t.thread);
+      if (!settled.ok) log.warn('settling the finished review chat failed:', e.id, t3.replyText(settled));
+    }
   }
   const asked = e.asked;
   delete e.asked;

@@ -146,6 +146,7 @@ describe('the bridge', () => {
       ['/api/t3/stop', {}],
       ['/api/t3/archive', {}],
       ['/api/t3/release', {}],
+      ['/api/t3/settle', {}],
       ['/api/t3/escalate', {}],
     ] as const) {
       // leafy's chat and the owner's own chat (no record): never sage's
@@ -234,6 +235,15 @@ describe('the bridge', () => {
     const revoked = ctx.sh.execs.filter((e) => e.argv[1] === 'auth' && e.argv[3] === 'revoke');
     expect(revoked).toHaveLength(4);
     expect(revoked.every((e) => e.opts.cwd === ctx.env.workspace)).toBe(true);
+  });
+
+  test("settle goes as T3's own thread.settle, for a chat the companion started", async () => {
+    const mcp = fakeT3Mcp({});
+    stops.push(mcp.stop);
+    const { post, own } = await bridged(testCtx(), mcp);
+    own('t1');
+    expect(await post('/api/t3/settle', { thread: 't1' })).toEqual({ status: 200, body: { ok: true } });
+    expect(mcp.calls.at(-1)).toMatchObject({ tool: 'thread.settle', arguments: { threadId: 't1' } });
   });
 
   test('a question nobody asked is a 409', async () => {

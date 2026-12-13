@@ -35,6 +35,7 @@ export const OWNER = OWNERS.slack;
 const publish = config.SCHEMA.find((f) => f.key === 'publish_channel');
 if (publish) publish.default = 'C_UPDATES';
 
+export const chatsSettled: string[] = []; // the T3 chats the companion settled, in order
 export const bot = new FakeSlack();
 export const user = new FakeUserClient();
 export const slack: SlackTransport | null = config.KEYS.includes('slack')
@@ -79,6 +80,11 @@ export async function fresh(): Promise<FakeSlack> {
   spyOn(t3, 'models').mockResolvedValue(claudeView());
   spyOn(t3, 'release').mockImplementation((tid: string) => {
     bot.released.push(tid);
+    return Promise.resolve({ ok: true });
+  });
+  chatsSettled.length = 0;
+  spyOn(t3, 'settle').mockImplementation((tid: string) => {
+    chatsSettled.push(tid);
     return Promise.resolve({ ok: true });
   });
   setSettings({});
