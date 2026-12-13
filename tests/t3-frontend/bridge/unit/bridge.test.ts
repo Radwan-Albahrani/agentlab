@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
+import { T3_TOKENS } from '@agentlab/core/embed-rules';
 import {
   embedUrl,
+  externalUrl,
   frameWaitMs,
   goMessage,
   hubPathFromRoute,
@@ -16,7 +18,10 @@ import {
   pickEnvironment,
   placeOfPath,
   routeFromHubPath,
+  THEME_SOURCES,
   themeMessage,
+  themeTokens,
+  type ThemeSource,
 } from '#t3-frontend/overlay/apps/web/src/agentlab/bridge.logic.ts';
 
 const HUB = 'https://hub.example.test';
@@ -139,8 +144,94 @@ describe('messages from the hub', () => {
 
 describe('messages to the hub', () => {
   test('theme and go', () => {
-    expect(themeMessage('dark')).toEqual({ source: 't3', type: 'theme', scheme: 'dark' });
+    expect(themeMessage('dark')).toEqual({ source: 't3', type: 'theme', scheme: 'dark', tokens: {} });
+    expect(themeMessage('light', { background: 'rgb(255, 255, 255)' })).toEqual({
+      source: 't3',
+      type: 'theme',
+      scheme: 'light',
+      tokens: { background: 'rgb(255, 255, 255)' },
+    });
     expect(goMessage('/docket')).toEqual({ source: 't3', type: 'go', path: '/docket' });
+  });
+});
+
+describe('T3’s look as the hub is told it', () => {
+  const read = (values: Record<string, string>) => (source: ThemeSource) => values[source.from] ?? '';
+  const FONTS = { sans: '"Inter Variable", sans-serif', mono: 'Menlo, monospace' };
+
+  test('every token the hub knows has a source in T3, but the fonts and the scale', () => {
+    expect(THEME_SOURCES.map((s) => s.token).sort()).toEqual(
+      [...T3_TOKENS].filter((t) => t !== 'fontSans' && t !== 'fontMono' && t !== 'scale').sort(),
+    );
+    expect(new Set(THEME_SOURCES.map((s) => s.from)).size).toBe(THEME_SOURCES.length);
+  });
+
+  test('the values come as the browser resolved them, by the hub’s names', () => {
+    const tokens = themeTokens(
+      read({
+        '--background': ' rgb(252, 252, 252) ',
+        '--contrast-border': 'color(srgb 0.89 0.89 0.9)',
+        '--radius': '8px',
+        '--workspace-topbar-height': '52px',
+      }),
+      FONTS,
+      16,
+    );
+    expect(tokens).toMatchObject({
+      background: 'rgb(252, 252, 252)',
+      border: 'color(srgb 0.89 0.89 0.9)',
+      radius: '8px',
+      topbar: '52px',
+      fontSans: FONTS.sans,
+      fontMono: FONTS.mono,
+      scale: '1',
+    });
+  });
+
+  test('a value T3 did not resolve is left out, so the hub keeps its own', () => {
+    const tokens = themeTokens(read({ '--radius': '0.5rem', '--workspace-gutter': 'calc(1px + 2px)' }), FONTS, 16);
+    expect(tokens.radius).toBeUndefined();
+    expect(tokens.gutter).toBeUndefined();
+    expect(tokens.background).toBeUndefined();
+    expect(themeTokens(read({}), { sans: ' ', mono: '' }, Number.NaN)).toEqual({});
+  });
+
+  test('the interface font size is the scale', () => {
+    expect(themeTokens(read({}), FONTS, 18).scale).toBe('1.125');
+    expect(themeTokens(read({}), FONTS, 13).scale).toBe('0.813');
+  });
+});
+
+describe('an address the hub asks T3 to open', () => {
+  test('is http or https and nothing else', () => {
+    expect(externalUrl('https://github.com/o/r/pull/1')).toBe('https://github.com/o/r/pull/1');
+    expect(externalUrl('http://127.0.0.1:7181/')).toBe('http://127.0.0.1:7181/');
+    for (const bad of [
+      // oxlint-disable-next-line eslint/no-script-url -- the url the check must refuse
+      'javascript:alert(1)',
+      'file:///etc/passwd',
+      't3code://app',
+      'data:text/html,x',
+      '/docket',
+      '',
+      4,
+    ]) {
+      expect([bad, externalUrl(bad)]).toEqual([bad, null]);
+    }
+    expect(externalUrl(`https://x.test/${'a'.repeat(2100)}`)).toBeNull();
+  });
+
+  test('open-url and shown come through the hub’s origin only', () => {
+    const from = (data: unknown, origin = HUB) => parseHubMessage(data, origin, HUB);
+    expect(from({ source: 'agentlab', type: 'open-url', url: 'https://github.com/o/r' })).toEqual({
+      type: 'open-url',
+      url: 'https://github.com/o/r',
+    });
+    expect(from({ source: 'agentlab', type: 'open-url', url: 'file:///etc/passwd' })).toBeNull();
+    expect(
+      from({ source: 'agentlab', type: 'open-url', url: 'https://github.com/o/r' }, 'https://evil.test'),
+    ).toBeNull();
+    expect(from({ source: 'agentlab', type: 'shown' })).toEqual({ type: 'shown' });
   });
 });
 

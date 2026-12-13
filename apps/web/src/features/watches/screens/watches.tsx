@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { usePost } from '@/shared/api/actions';
+import { openOutside } from '@/shared/api/embed';
 import { useWatches } from '@/shared/api/queries';
 import { useOpenT3 } from '@/shared/api/t3';
 import type { AgentWatch as Watch, WatchesPage } from '@agentlab/core/hub-agents';
@@ -497,7 +498,13 @@ function CardMenu({ w, together, run }: { w: Watch; together?: boolean; run: Run
     <RowMenu
       label={`#${w.number}: actions`}
       actions={[
-        { label: 'Open the PR', icon: 'external', onSelect: () => window.open(w.url, '_blank', 'noopener') },
+        {
+          label: 'Open the PR',
+          icon: 'external',
+          onSelect: () => {
+            openOutside(w.url);
+          },
+        },
         ...(w.link ? [{ label: 'Open its chat', icon: 'chat', onSelect: openT3(w.link) }] : []),
         ...(w.checks.link ? [{ label: 'Open its check chat', icon: 'eye', onSelect: openT3(w.checks.link) }] : []),
         ...(w.state === 'watching' || w.state === 'waiting_release' || w.state === 'armed'

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useParams } from 'react-router';
+import { openOutside } from '@/shared/api/embed';
 import { useAccounts, useEnvValue, useNav } from '@/shared/api/queries';
 import type { AccountsPage } from '@agentlab/core/hub-agents';
 import { agentName } from '@/shared/utils/hostAgent';
@@ -60,7 +61,7 @@ export default function Accounts() {
             icon="globe"
             label="Live browser"
             onClick={() => {
-              if (d.browserUrl) window.open(d.browserUrl, '_blank', 'noopener');
+              if (d.browserUrl) openOutside(d.browserUrl);
             }}
           />
         ) : undefined

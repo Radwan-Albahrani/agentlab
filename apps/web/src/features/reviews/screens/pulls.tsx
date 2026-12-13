@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
+import { openOutside } from '@/shared/api/embed';
 import { useCompanionPoll, usePullsRefresh, useWatches } from '@/shared/api/queries';
 import type { AgentWatch as Watch } from '@agentlab/core/hub-agents';
 import type { Companion, Pull, ReviewDetail } from '@agentlab/core/hub-companions';
@@ -137,7 +138,13 @@ function PullItem({ p, name, agent, watch, wide, now, first, picked, onOpen }: R
       : []),
     ...(canWatch ? [{ label: 'Watch to production', icon: 'eye', onSelect: () => void watchIt() }] : []),
     ...(watch ? [{ label: 'Show the watch', icon: 'eye', onSelect: () => void navigate(watchTo) }] : []),
-    { label: 'Open on GitHub', icon: 'globe', onSelect: () => window.open(p.url, '_blank', 'noopener') },
+    {
+      label: 'Open on GitHub',
+      icon: 'globe',
+      onSelect: () => {
+        openOutside(p.url);
+      },
+    },
   ];
   return (
     <PullRow

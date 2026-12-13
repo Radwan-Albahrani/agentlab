@@ -6,6 +6,7 @@
     ".": "./src/index.ts",
     "./hub.css": "./src/hub.css",
     "./chrome": "./src/chrome.tsx",
+    "./embed": "./src/embed.ts",
     "./gallery": "./src/gallery.tsx",
     "./mode": "./src/mode.ts",
     "./motion": "./src/motion.tsx",

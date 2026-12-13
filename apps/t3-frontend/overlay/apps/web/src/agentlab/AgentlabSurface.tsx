@@ -7,6 +7,7 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { Button } from '~/components/ui/button';
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '~/components/ui/empty';
 import { SidebarInset } from '~/components/ui/sidebar';
+import { Skeleton } from '~/components/ui/skeleton';
 import {
   WorkspaceBreadcrumb,
   WorkspaceBreadcrumbItem,
@@ -16,8 +17,10 @@ import {
 import { WorkspacePageHeader } from '~/components/WorkspacePageHeader';
 import { isElectron } from '~/env';
 import { useRenderedAppearance } from '~/hooks/useTheme';
+import { readLocalApi } from '~/localApi';
 import { workspaceAreaProps } from '~/lib/workspaceFocus';
 import { useEnvironments, usePrimaryEnvironmentId } from '~/state/environments';
+import { subscribeThemeCss } from '~/themeCss';
 import { buildThreadRouteParams } from '~/threadRoutes';
 
 import {
@@ -33,7 +36,41 @@ import {
   themeMessage,
   type ParentMessage,
 } from './bridge.logic';
+import { readThemeTokens, watchThemeTokens } from './readTheme';
 import { setHubSignal, useAgentlabState } from './runtime';
+
+// How long after "ready" the frame is shown without the hub's word that it painted T3's look (an older hub says none).
+const SHOWN_WAIT_MS = 800;
+
+/** T3's loading look while the hub starts: the page's title row and a grouped list, in T3's own skeleton. */
+function FrameSkeleton() {
+  return (
+    <div
+      className="absolute inset-0 z-10 overflow-hidden bg-background px-5 pt-6 sm:px-6"
+      role="status"
+      aria-label="Loading"
+    >
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-8">
+        {[4, 3].map((rows) => (
+          <div key={rows} className="space-y-2.5">
+            <Skeleton className="ms-3 h-5 w-32 sm:ms-4" />
+            <div className="divide-y divide-border/50 overflow-hidden rounded-xl border border-border/60">
+              {Array.from({ length: rows }, (_, row) => (
+                <div key={row} className="flex items-center gap-3 px-3 py-3 sm:px-4">
+                  <Skeleton shape="card" className="size-6 shrink-0" />
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <Skeleton className="h-3.5 w-2/5" />
+                    <Skeleton className="h-3 w-3/5" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 function Unreachable({ children, retry }: { children: string; retry: (() => void) | null }) {
   return (
@@ -74,13 +111,25 @@ export function AgentlabSurface({ splat, q }: { splat: string | undefined; q: st
   const firstPath = useRef(hubPath);
   const [ready, setReady] = useState(false);
   const [slow, setSlow] = useState(false);
+  // the frame stays hidden (T3's skeleton over T3's background) until the hub has painted T3's look
+  const [revealed, setRevealed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const sentTheme = useRef('');
   // the hub's name for the page it showed when it said it: a name never outlives its page
   const [title, setTitle] = useState<{ path: string; text: string } | null>(null);
 
   const send = (message: ParentMessage) => {
     if (hub) frame.current?.contentWindow?.postMessage(message, hub);
   };
+
+  // T3's look as drawn now, sent when it differs from what the hub was last told (or when the hub asks again)
+  const sendTheme = useEffectEvent((force: boolean) => {
+    const message = themeMessage(appearance, readThemeTokens());
+    const key = JSON.stringify(message);
+    if (!force && key === sentTheme.current) return;
+    sentTheme.current = key;
+    send(message);
+  });
 
   const onMessage = useEffectEvent((event: MessageEvent) => {
     if (!hub || event.source !== frame.current?.contentWindow) return;
@@ -91,11 +140,17 @@ export function AgentlabSurface({ splat, q }: { splat: string | undefined; q: st
         setReady(true);
         setSlow(false);
         setHubSignal({ reachable: true });
-        send(themeMessage(appearance));
+        sendTheme(true);
         if (shown.current !== hubPath) {
           shown.current = hubPath;
           send(goMessage(hubPath));
         }
+        break;
+      case 'shown':
+        setRevealed(true);
+        break;
+      case 'open-url':
+        void readLocalApi()?.shell.openExternal(message.url);
         break;
       case 'navigate': {
         shown.current = message.path;
@@ -141,17 +196,40 @@ export function AgentlabSurface({ splat, q }: { splat: string | undefined; q: st
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows T3's theme into the frame
   useEffect(() => {
-    if (ready) send(themeMessage(appearance));
+    if (ready) sendTheme(false);
   }, [appearance, ready]);
+
+  // a theme change that is not a change of light and dark (a palette, the interface font size, contrast): it shows on
+  // <html> or in T3's theme sheet a moment after it is made
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows T3's look into the frame
+  useEffect(() => {
+    if (!ready) return;
+    const stopAttributes = watchThemeTokens(() => sendTheme(false));
+    const stopSheet = subscribeThemeCss(() => sendTheme(false));
+    return () => {
+      stopAttributes();
+      stopSheet();
+    };
+  }, [ready]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- waits for the frame's first word
   useEffect(() => {
     if (!hub) return;
     setReady(false);
     setSlow(false);
+    setRevealed(false);
+    sentTheme.current = '';
     const timer = setTimeout(() => setSlow(true), frameWaitMs(hubAnswers.current));
     return () => clearTimeout(timer);
   }, [hub, attempt]);
+
+  // a hub that does not say it painted (an older one) is shown a moment after it said it is ready
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- waits for the hub's word that it painted
+  useEffect(() => {
+    if (!ready) return;
+    const timer = setTimeout(() => setRevealed(true), SHOWN_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [ready]);
 
   const place = PLACES.find((p) => p.key === placeOfPath(hubPath));
   const heading = (title?.path === hubPath ? title.text : undefined) ?? place?.label ?? 'Agentlab';
@@ -188,10 +266,11 @@ export function AgentlabSurface({ splat, q }: { splat: string | undefined; q: st
               ref={frame}
               title="Agentlab"
               src={embedUrl(hub, firstPath.current)}
-              className="size-full border-0 bg-background"
+              className={`size-full border-0 bg-background transition-opacity duration-150 ${revealed ? 'opacity-100' : 'opacity-0'}`}
               allow="clipboard-read; clipboard-write"
             />
           ) : null}
+          {hub && !revealed ? <FrameSkeleton /> : null}
           {missing ? (
             <Unreachable retry={null}>
               This T3 frontend was not given an Agentlab hub (/agentlab.json is missing).

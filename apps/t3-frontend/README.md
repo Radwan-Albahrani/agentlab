@@ -71,9 +71,20 @@ Hub → T3 (`{ source: 'agentlab', type, … }`):
 | `open-thread` | `threadId`, `environmentId?`, `t3Url?` | opens the thread natively; environment: `environmentId`, else the one whose URL matches `t3Url`, else the primary, else the first |
 | `title`       | `title`                                | the page header and the window title                                                                                              |
 | `badge`       | `count`                                | the Needs-you count in the sidebar                                                                                                |
+| `shown`       | —                                      | the hub has drawn the page in T3's look: the frame fades in over T3's skeleton (a timer reveals it if this never comes)           |
+| `open-url`    | `url` (http/https)                     | opens the link in the system browser (a framed page can't open a window)                                                          |
 
-T3 → hub (`{ source: 't3', type, … }`): `theme` (`scheme: 'light' | 'dark'`, on `ready` and on every change of T3's
-theme) and `go` (`path`, when the route changed without the frame: sidebar, palette, Back, Forward).
+T3 → hub (`{ source: 't3', type, … }`): `theme` (`scheme: 'light' | 'dark'` and `tokens`, on `ready` and on every
+change of T3's theme, colours, radius or font size) and `go` (`path`, when the route changed without the frame: sidebar,
+palette, Back, Forward).
+
+`tokens` are T3's resolved values (`THEME_SOURCES` in `bridge.logic.ts` names the T3 variable each is read from; the
+names and their checks are `T3_TOKENS` in `@agentlab/core/embed-rules`): colours, `radius`, `controlRadius`, `topbar`,
+`gutter`, the two font stacks and `scale` (T3's interface font size over 16 px). The hub sets them as `--t3-<name>` on
+`<html>` and draws every part from them, in embed mode only (`packages/ui/src/theme.ts`, "embed theme").
+
+Until the hub says `shown`, the frame is transparent over a skeleton in T3's own `Skeleton`, so the page area never
+flashes white.
 
 Calls T3 makes to the hub itself (cross-origin, `credentials: 'omit'`; the hub knows the desktop by its network identity):
 

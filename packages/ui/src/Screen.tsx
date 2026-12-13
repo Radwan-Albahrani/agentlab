@@ -13,6 +13,8 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
+import { embedOn } from './embed';
+import { useT3Wide } from './hooks/useMedia';
 import type { RowAction } from './RowMenu';
 
 /** One of a screen's own items in the bar's one ••• menu: its other actions, and its primary one for phones too. */
@@ -42,6 +44,8 @@ export const BarContext = createContext<BarSlot | null>(null);
 // the screen's actions and menu items as it last drew them, and the bars that show them
 let shownActions: ReactNode = null;
 let shownMenu: readonly ScreenMenuItem[] = [];
+// in T3's frame, a screen with a bar of its own shows its status line there
+let shownStatus: ReactNode = null;
 const listeners = new Set<() => void>();
 const subscribe = (l: () => void) => {
   listeners.add(l);
@@ -51,7 +55,13 @@ const subscribe = (l: () => void) => {
 };
 const readActions = () => shownActions;
 const readMenu = () => shownMenu;
+const readStatus = () => shownStatus;
 const NO_MENU: ScreenMenuItem[] = [];
+
+/** The current screen's status line, for T3's frame bar. */
+export function useScreenStatus() {
+  return useSyncExternalStore(subscribe, readStatus);
+}
 
 /** The current screen's actions, in the bar. */
 function ScreenActions() {
@@ -108,6 +118,20 @@ const styles = stylex.create({
     whiteSpace: 'nowrap',
   },
   inlineScreen: { gap: { default: space.xxxl, [media.desktop]: space.xxl } },
+  // in T3's frame the page's title is T3's header (the title the screen tells the bars): only a name for the page's
+  // landmark stays, hidden, and the status line sits first
+  embedScreen: { gap: space.xxxl },
+  hidden: {
+    position: 'absolute',
+    width: 1,
+    height: 1,
+    overflow: 'hidden',
+    clipPath: 'inset(50%)',
+    whiteSpace: 'nowrap',
+  },
+  embedHead: { display: 'flex', alignItems: 'center', gap: space.md, minWidth: 0 },
+  embedStatus: { marginTop: 0 },
+  barStatus: { flexGrow: 1, flexShrink: 1, flexBasis: 0, minWidth: 0 },
 });
 
 /** A later part of a screen's status line, after a dot: Live · Slack. The screen draws the dot (statusParts), and a
@@ -149,11 +173,23 @@ export function Screen({
   const own = useRef<HTMLHeadingElement>(null);
   const set = slot?.set;
   const hasActions = actions !== undefined && actions !== null && actions !== false;
+  // T3's frame has a bar when the screen has a back, actions or items of its own; from T3's `sm` width up the status
+  // line moves into it (below that it stays under the bar, where it wraps)
+  const roomy = useT3Wide();
+  const inBar = embedOn() && roomy && (!!back || hasActions || menu.length > 0);
+  const statusLine =
+    embedOn() && status && !inline ? (
+      <div {...stylex.props(styles.statusClip, styles.embedStatus, inBar && styles.barStatus)}>
+        <div {...stylex.props(styles.status)}>{statusParts(status)}</div>
+      </div>
+    ) : null;
+  const barStatus = inBar ? statusLine : null;
   // the bar reads these from the store, so a screen drawing new ones never redraws the shell (and so itself)
   useLayoutEffect(() => {
-    if (shownActions === actions && shownMenu === menu) return;
+    if (shownActions === actions && shownMenu === menu && shownStatus === barStatus) return;
     shownActions = actions;
     shownMenu = menu;
+    shownStatus = barStatus;
     for (const l of listeners) l();
   });
   // a screen gone takes its items with it
@@ -161,6 +197,7 @@ export function Screen({
     () => () => {
       shownActions = null;
       shownMenu = NO_MENU;
+      shownStatus = null;
       for (const l of listeners) l();
     },
     [],
@@ -171,6 +208,16 @@ export function Screen({
   useEffect(() => {
     document.title = `${title} · Agents`;
   }, [title]);
+  if (embedOn())
+    return (
+      <article aria-labelledby="screen-title" {...stylex.props(styles.screen, styles.embedScreen)}>
+        <h1 id="screen-title" {...stylex.props(styles.hidden)}>
+          {title}
+        </h1>
+        {statusLine && !inBar && <header {...stylex.props(styles.embedHead)}>{statusLine}</header>}
+        {children}
+      </article>
+    );
   // with no large title in the page, the bar shows its own from the start
   if (inline)
     return (

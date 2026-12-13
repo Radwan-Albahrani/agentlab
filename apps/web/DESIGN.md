@@ -46,6 +46,20 @@ variant`. Phone sizes are iOS's; desktop is denser. Mono (`<Mono>`) is for ident
   closes. The iOS sheet with its grabber is a phone's only.
 - **Touch**: every target is at least 44 pt on a phone (`size.touch`), 32 px on a desktop.
 
+## Inside T3 (embed mode)
+
+The hub framed by the T3 desktop (`?embed=t3`) is T3's, not ours: one theme layer, in `packages/ui/src/theme.ts`
+(`createTheme` over the kit's own roles, built from T3's `--t3-*` tokens, each with T3's default as fallback), put on
+`<html>` by `startEmbed` (`packages/ui/src/embed.ts`). Nothing else overrides a colour or a size for T3.
+
+- No shell chrome of its own: T3 has the sidebar and its header, so there is no tab bar, nav or large title; a
+  `Screen` keeps a visually hidden `h1` and shows only its actions, in a row as high as T3's thread header
+  (`EmbedBar`). The status line sits in that row on a wide window, under it on a phone.
+- `Group` draws T3's section: a 16 px semibold title over a bordered, rounded group with hairlines between rows.
+- The page uses T3's own margins and widths (896 / 1152) and its type ramp (14 px body) following T3's interface font
+  size (`--t3-scale`); the kit's glass is switched off (popovers are solid, as T3's).
+- A link that leaves the hub goes through the bridge (`openOutside`): T3 opens it, never a window of the frame.
+
 ## Patterns
 
 - **Card or row.** A row is a thing you open (an agent, an issue). A card is a thing you act on where it is (a decision
