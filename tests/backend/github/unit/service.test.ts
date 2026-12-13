@@ -116,3 +116,10 @@ test('a read cut short is asked again but a write never twice', async () => {
   expect(Exit.isFailure(write)).toBe(true);
   expect(answers).toEqual(['{"ok": true}']);
 });
+
+test('an error that is not an HTTP answer (status 0) is only its detail', () => {
+  expect(new GitHubError({ status: 0, detail: 'the GitHub App is not set up' }).message).toBe(
+    'the GitHub App is not set up',
+  );
+  expect(new GitHubError({ status: 502, detail: 'Bad Gateway' }).message).toBe('GitHub 502: Bad Gateway');
+});

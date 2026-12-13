@@ -5,7 +5,7 @@ import type { CommandPaletteActionItem } from '~/components/CommandPalette.logic
 import { PLACES, routeFromHubPath } from './bridge.logic';
 import { PLACE_ICONS } from './placeIcons';
 
-/** "Agentlab: Needs you / Docket / Agents / Companions / People / System", one command each. */
+/** "Agentlab: Needs you / Docket / Agents / Companions / System", one command each. */
 export function agentlabPaletteActions(
   navigate: ReturnType<typeof useNavigate>,
   iconClassName: string,

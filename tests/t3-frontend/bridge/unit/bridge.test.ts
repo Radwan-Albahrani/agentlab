@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   embedUrl,
+  frameWaitMs,
   goMessage,
   hubPathFromRoute,
   needsCount,
@@ -8,6 +9,10 @@ import {
   parseConfig,
   parseHubMessage,
   parseThreadLinks,
+  pollDelay,
+  PLACES,
+  REACH_START,
+  reachAfter,
   pickEnvironment,
   placeOfPath,
   routeFromHubPath,
@@ -75,7 +80,7 @@ describe('hub paths', () => {
     expect(placeOfPath('/agents/netzero/accounts')).toBe('agents');
     expect(placeOfPath('/companions/leafy')).toBe('companions');
     expect(placeOfPath('/channels/1')).toBe('companions');
-    expect(placeOfPath('/people')).toBe('people');
+    expect(placeOfPath('/people')).toBe('companions');
     expect(placeOfPath('/storage')).toBe('system');
     expect(placeOfPath('/unknown')).toBeNull();
   });
@@ -184,5 +189,64 @@ describe('the hub’s answers', () => {
     expect(parseThreadLinks({ task: { title: 'x', path: 'https://evil.test' } })).toEqual([]);
     expect(parseThreadLinks({})).toEqual([]);
     expect(parseThreadLinks(null)).toEqual([]);
+  });
+});
+
+describe('the sidebar places', () => {
+  test('People is not one: the hub reaches it from Companions', () => {
+    expect(PLACES.map((p) => p.key)).toEqual(['needs', 'docket', 'agents', 'companions', 'system']);
+  });
+});
+
+describe('is the hub reachable', () => {
+  const miss = (reach: typeof REACH_START, at: number) => reachAfter(reach, false, at);
+
+  test('one miss does not flip it, before or after an answer', () => {
+    expect(miss(REACH_START, 0).reachable).toBeNull();
+    const up = reachAfter(REACH_START, true, 0);
+    expect(miss(up, 60_000)).toEqual({ reachable: true, misses: 1, since: 60_000 });
+  });
+
+  test('three misses are not enough inside the window', () => {
+    let reach = reachAfter(REACH_START, true, 0);
+    for (const at of [1_000, 6_000, 11_000]) reach = miss(reach, at);
+    expect(reach.misses).toBe(3);
+    expect(reach.reachable).toBe(true);
+  });
+
+  test('a run of misses over the window flips it', () => {
+    let reach = reachAfter(REACH_START, true, 0);
+    for (const at of [1_000, 11_000, 21_000]) reach = miss(reach, at);
+    expect(reach.reachable).toBe(false);
+  });
+
+  test('an answer clears it and the count', () => {
+    let reach = reachAfter(REACH_START, true, 0);
+    for (const at of [1_000, 11_000, 21_000, 36_000]) reach = miss(reach, at);
+    expect(reach.reachable).toBe(false);
+    reach = reachAfter(reach, true, 40_000);
+    expect(reach).toEqual({ reachable: true, misses: 0, since: null });
+    expect(miss(reach, 50_000).reachable).toBe(true);
+  });
+
+  test('a hub that never answered stays unknown until a run of misses', () => {
+    let reach = miss(REACH_START, 0);
+    expect(reach.reachable).toBeNull();
+    reach = miss(miss(reach, 10_000), 25_000);
+    expect(reach.reachable).toBe(false);
+  });
+
+  test('a missing hub is asked again soon, an answering one in a minute', () => {
+    const up = reachAfter(REACH_START, true, 0);
+    expect(pollDelay(up)).toBe(60_000);
+    expect(pollDelay(miss(up, 1))).toBe(5_000);
+    let down = up;
+    for (const at of [1_000, 11_000, 21_000]) down = miss(down, at);
+    expect(pollDelay(down)).toBe(15_000);
+  });
+
+  test('the frame gets longer when the hub answers the polls', () => {
+    expect(frameWaitMs(true)).toBeGreaterThan(frameWaitMs(null));
+    expect(frameWaitMs(false)).toBe(frameWaitMs(null));
   });
 });

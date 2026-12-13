@@ -1,9 +1,10 @@
+import type { ReactElement } from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import type { T3Desktop as Card } from '@agentlab/core/hub-system';
 import { AskProvider } from '@agentlab/ui';
 import { ApiProvider } from '@/shared/api/provider';
-import { T3Desktop } from '@/features/t3-frontend';
+import { T3Desktop, T3DesktopLink } from '@/features/t3-frontend';
 import { buildLook } from '@/features/t3-frontend/utils/look';
 
 const ready: Card = {
@@ -22,7 +23,7 @@ const ready: Card = {
 
 const posts: string[] = [];
 
-function show(card: Card) {
+function show(card: Card, Part: () => ReactElement | null = T3Desktop) {
   vi.stubGlobal(
     'fetch',
     vi.fn((url: string, init?: RequestInit) => {
@@ -38,7 +39,7 @@ function show(card: Card) {
     <ApiProvider>
       <AskProvider>
         <MemoryRouter>
-          <T3Desktop />
+          <Part />
         </MemoryRouter>
       </AskProvider>
     </ApiProvider>,
@@ -53,22 +54,41 @@ describe('Use in T3 desktop', () => {
   it('gives the address and the fingerprint to compare, and the three steps', async () => {
     show(ready);
     await expect(screen.findByText('Use in T3 desktop')).resolves.toBeTruthy();
-    expect(screen.getByTitle('http://box.example.com:7193')).toBeTruthy();
+    expect(screen.getByText('http://box.example.com:7193')).toBeTruthy();
     expect(screen.getByText('a1b2 c3d4 e5f6 0718 293a 4b5c')).toBeTruthy();
     expect(screen.getByText('Built for T3 0.1.16')).toBeTruthy();
     expect(screen.getByText(/View → Use Custom Frontend…/)).toBeTruthy();
-    expect(screen.getByText(/^3\. Choose Trust and Use/)).toBeTruthy();
+    expect(screen.getByText(/^2\. Paste the address/)).toBeTruthy();
+    expect(screen.getByText(/^3\. Check that the fingerprint T3 shows/)).toBeTruthy();
+    expect(screen.getByText(/Trust and Use/)).toBeTruthy();
     expect(screen.getByText(/Restore Bundled Frontend/)).toBeTruthy();
   });
 
-  it('copies the address', async () => {
+  it('copies the address and says it is copied', async () => {
     const writeText = vi.fn<(text: string) => Promise<void>>(() => Promise.resolve());
     vi.stubGlobal('navigator', Object.assign(Object.create(navigator) as Navigator, { clipboard: { writeText } }));
     show(ready);
-    fireEvent.click(await screen.findByRole('button', { name: /^Copy address/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy address' }));
     await waitFor(() => {
       expect(writeText).toHaveBeenCalledWith('http://box.example.com:7193');
     });
+    await expect(screen.findByRole('button', { name: 'Copy address: copied' })).resolves.toBeTruthy();
+  });
+
+  it('copies the fingerprint on its own', async () => {
+    const writeText = vi.fn<(text: string) => Promise<void>>(() => Promise.resolve());
+    vi.stubGlobal('navigator', Object.assign(Object.create(navigator) as Navigator, { clipboard: { writeText } }));
+    show(ready);
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy fingerprint' }));
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith('a1b2 c3d4 e5f6 0718 293a 4b5c');
+    });
+  });
+
+  it('has no fingerprint to copy before the first build made one', async () => {
+    show({ ...ready, state: 'none', fingerprint: '' });
+    await screen.findByText('Made with the first build');
+    expect(screen.queryByRole('button', { name: 'Copy fingerprint' })).toBeNull();
   });
 
   it('Rebuild asks the hub for a build, for an admin', async () => {
@@ -119,14 +139,14 @@ describe('where the address cannot be used as it is', () => {
     const why = "The T3 desktop app loads only private addresses, so a public name behind a sign-in can't serve it.";
     show({ ...ready, state: 'off', url: '', note: why });
     await expect(screen.findByText(why)).resolves.toBeTruthy();
-    expect(screen.queryByRole('button', { name: /^Copy address/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Copy address' })).toBeNull();
     expect(screen.queryByText(/View → Use Custom Frontend…/)).toBeNull();
   });
 
   it('keeps the address and adds the note when plain http is all there is', async () => {
     show({ ...ready, note: 'Plain http: the hub’s pages inside T3 need HTTPS.' });
     await expect(screen.findByText('Plain http: the hub’s pages inside T3 need HTTPS.')).resolves.toBeTruthy();
-    expect(screen.getByTitle('http://box.example.com:7193')).toBeTruthy();
+    expect(screen.getByText('http://box.example.com:7193')).toBeTruthy();
   });
 });
 
@@ -154,5 +174,34 @@ describe('the build’s row', () => {
     expect(buildLook({ ...ready, state: 'none', t3: '', wanted: '' }, NOW).detail).toBe(
       'Waiting for an agent to report its T3 version',
     );
+  });
+});
+
+describe('the row on Needs you', () => {
+  it('opens the card on System', async () => {
+    show(ready, T3DesktopLink);
+    const row = await screen.findByRole('link', { name: /Use in T3 desktop/ });
+    expect(row.getAttribute('href')).toBe('/system#t3-desktop');
+  });
+
+  it('is not there where this hub does not serve it, nor inside the desktop’s frame', async () => {
+    show({ ...ready, state: 'off', url: '' }, T3DesktopLink);
+    await waitFor(() => {
+      expect(screen.queryByText('Use in T3 desktop')).toBeNull();
+    });
+  });
+
+  it('is not there inside the desktop’s frame', async () => {
+    window.history.replaceState(null, '', '/?embed=t3');
+    try {
+      show(ready, T3DesktopLink);
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 50);
+      });
+      expect(screen.queryByText('Use in T3 desktop')).toBeNull();
+    } finally {
+      sessionStorage.clear();
+      window.history.replaceState(null, '', '/');
+    }
   });
 });

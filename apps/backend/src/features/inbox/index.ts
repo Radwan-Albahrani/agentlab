@@ -79,6 +79,7 @@ export {
   count,
   needs,
   retryWords,
+  reviewOfClosedPr,
   secretNeeds,
   T3_WAIT_WARN_H,
   waiting,

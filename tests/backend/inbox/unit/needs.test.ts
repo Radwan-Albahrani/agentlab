@@ -1,7 +1,8 @@
 // What needs the person on Home: updates held back, failed asks and jobs, the owner's decisions, a stuck T3 update, the
 // disk filling, and the rows each person sees of their own agents alone.
-import { beforeEach, describe, expect, test } from 'bun:test';
-import { secretNeeds } from '#backend/src/features/inbox/index.ts';
+import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { reviewOfClosedPr, secretNeeds } from '#backend/src/features/inbox/index.ts';
+import type { JobView } from '@agentlab/core/jobs';
 import { nav, overview } from '#backend/src/features/overview/index.ts';
 import { companionPage, health, outcome } from '#backend/src/features/companions/utils/screens.ts';
 import type { AppLink } from '#backend/src/features/companions/utils/view.ts';
@@ -70,6 +71,35 @@ describe('needs', () => {
     ]);
     expect((await post(t, '/api/companions/scout/asks/dismiss', { id: 'ask-1' })).status).toBe(200);
     expect(await alert()).toBeUndefined();
+  });
+
+  test('a review that failed because its PR was closed first is no alert, any other failed review is', async () => {
+    const review = (id: string, failedReason: string): JobView => ({
+      queue: 'reviews',
+      id,
+      name: 'review',
+      title: `Review netzerosa/platform#${id}`,
+      state: 'failed',
+      attempt: 1,
+      attempts: 1,
+      nextTryAt: null,
+      failedReason,
+      progress: null,
+      createdAt: Date.now() - 60_000,
+      finishedAt: Date.now() - 30_000,
+    });
+    spyOn(t.hub.companionApi, 'jobs').mockResolvedValue([
+      review('6905', 'GitHub 0: the PR is closed'),
+      review('6906', 'the PR is closed'),
+      review('6907', 'GitHub 404: Not Found'),
+    ]);
+    const titles = ((await overview(local())) as { needs: Json[] }).needs.map((n) => String(n['title']));
+    expect(titles.filter((n) => n.includes('Review netzerosa/platform#'))).toEqual([
+      'Scout: Review netzerosa/platform#6907 failed',
+      'Helper: Review netzerosa/platform#6907 failed',
+    ]);
+    expect(reviewOfClosedPr(review('1', 'GitHub 0: the PR is closed'))).toBe(true);
+    expect(reviewOfClosedPr({ ...review('1', 'the PR is closed'), name: 'turn' })).toBe(false);
   });
 
   test('the dependency job’s holds and its last run’s flakes share one calm card; a rolled-back update keeps its own', async () => {

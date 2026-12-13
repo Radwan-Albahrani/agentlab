@@ -7,7 +7,7 @@ export interface AgentlabConfig {
 }
 
 export interface AgentlabPlace {
-  key: 'needs' | 'docket' | 'agents' | 'companions' | 'people' | 'system';
+  key: 'needs' | 'docket' | 'agents' | 'companions' | 'system';
   label: string;
   path: string; // the hub path it opens
 }
@@ -17,7 +17,6 @@ export const PLACES: readonly AgentlabPlace[] = [
   { key: 'docket', label: 'Docket', path: '/docket' },
   { key: 'agents', label: 'Agents', path: '/agents' },
   { key: 'companions', label: 'Companions', path: '/companions' },
-  { key: 'people', label: 'People', path: '/people' },
   { key: 'system', label: 'System', path: '/system' },
 ];
 
@@ -93,8 +92,9 @@ export function hubPathFromRoute(splat: string | undefined, q: string | undefine
 export function placeOfPath(path: string): AgentlabPlace['key'] | null {
   const first = (normalizeHubPath(path) ?? '/').split('?')[0]?.split('/')[1] ?? '';
   if (first === '') return 'needs';
-  if (first === 'docket' || first === 'agents' || first === 'companions' || first === 'people') return first;
-  if (first === 'channels') return 'companions';
+  if (first === 'docket' || first === 'agents' || first === 'companions') return first;
+  // People has no place of its own: the hub reaches it from Companions
+  if (first === 'channels' || first === 'people') return 'companions';
   return SYSTEM_SEGMENTS.has(first) ? 'system' : null;
 }
 
@@ -220,4 +220,44 @@ export function parseThreadLinks(value: unknown): ThreadLink[] {
   const job = read(task);
   if (job) out.push({ kind: 'task', label: 'Companion task', title: job.title, path: job.path });
   return out;
+}
+
+/** What the polls so far say about the hub: a miss is counted, and only a run of them is "unreachable". */
+export interface Reach {
+  reachable: boolean | null; // null before the first answer
+  misses: number; // consecutive polls without an answer
+  since: number | null; // when the first of those missed
+}
+
+export const REACH_START: Reach = { reachable: null, misses: 0, since: null };
+
+// a timeout, a laptop waking or a network blip is one or two misses; a hub that is down keeps missing
+const MISSES_TO_DOWN = 3;
+const DOWN_AFTER_MS = 20_000;
+const POLL_MS = 60_000;
+const RETRY_MS = 5_000;
+const DOWN_RETRY_MS = 15_000;
+
+/** The reach after a poll: an answer clears everything, a miss counts, and enough of them over a window flip it. */
+export function reachAfter(reach: Reach, answered: boolean, now: number): Reach {
+  if (answered) return { reachable: true, misses: 0, since: null };
+  const since = reach.since ?? now;
+  const misses = reach.misses + 1;
+  const down = misses >= MISSES_TO_DOWN && now - since >= DOWN_AFTER_MS;
+  return { reachable: down ? false : reach.reachable, misses, since };
+}
+
+/** How long until the next poll: a normal wait when the hub answered, a quick retry while it is missing. */
+export function pollDelay(reach: Reach): number {
+  if (reach.misses === 0) return POLL_MS;
+  return reach.reachable === false ? DOWN_RETRY_MS : RETRY_MS;
+}
+
+const FRAME_WAIT_MS = 20_000;
+const FRAME_WAIT_LIVE_MS = 45_000;
+
+/** How long the hub's frame may take to say it is ready: longer when the polls say the hub answers (a slow first
+ * load of its page is not a hub that is down). */
+export function frameWaitMs(hubAnswers: boolean | null): number {
+  return hubAnswers === true ? FRAME_WAIT_LIVE_MS : FRAME_WAIT_MS;
 }

@@ -23,6 +23,7 @@ import { buildThreadRouteParams } from '~/threadRoutes';
 import {
   PLACES,
   embedUrl,
+  frameWaitMs,
   goMessage,
   hubPathFromRoute,
   parseHubMessage,
@@ -33,9 +34,6 @@ import {
   type ParentMessage,
 } from './bridge.logic';
 import { setHubSignal, useAgentlabState } from './runtime';
-
-// How long the hub may take to say it is ready before the page says it is not reachable.
-const READY_WAIT_MS = 10_000;
 
 function Unreachable({ children, retry }: { children: string; retry: (() => void) | null }) {
   return (
@@ -62,6 +60,9 @@ function Unreachable({ children, retry }: { children: string; retry: (() => void
 export function AgentlabSurface({ splat, q }: { splat: string | undefined; q: string | undefined }) {
   const state = useAgentlabState();
   const hub = state.config?.hub;
+  // read when a wait starts: a hub the polls reach gets longer to show its page
+  const hubAnswers = useRef(state.reachable);
+  hubAnswers.current = state.reachable;
   const appearance = useRenderedAppearance();
   const navigate = useNavigate();
   const { environments } = useEnvironments();
@@ -118,7 +119,7 @@ export function AgentlabSurface({ splat, q }: { splat: string | undefined; q: st
         setTitle({ path: shown.current, text: message.title });
         break;
       case 'badge':
-        setHubSignal({ needs: message.count });
+        setHubSignal({ needs: message.count, reachable: true });
         break;
     }
   });
@@ -148,7 +149,7 @@ export function AgentlabSurface({ splat, q }: { splat: string | undefined; q: st
     if (!hub) return;
     setReady(false);
     setSlow(false);
-    const timer = setTimeout(() => setSlow(true), READY_WAIT_MS);
+    const timer = setTimeout(() => setSlow(true), frameWaitMs(hubAnswers.current));
     return () => clearTimeout(timer);
   }, [hub, attempt]);
 

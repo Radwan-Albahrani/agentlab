@@ -16,7 +16,7 @@ import { finish, wrapUp } from './finish.ts';
 import { config, COMP, log, machine, save, state } from './host.ts';
 import { joinBatch } from './join.ts';
 import { OFF } from './lookup.ts';
-import { openChat, ReviewsOffError, StartFailedError } from './open.ts';
+import { openChat, PrNotOpenError, ReviewsOffError, StartFailedError } from './open.ts';
 import { publishing } from './posted.ts';
 import { batchIdOf, dataOf, enqueue, jobIdFor, jobState, onQueue, reviewsQueue } from './queue.ts';
 import type { Queued } from './read.ts';
@@ -54,6 +54,13 @@ async function declined(e: ReviewEntry): Promise<string> {
   return 'stopped';
 }
 
+// The PR closed before its review started: the review ends stopped (whoever asked for it hears why), not failed, and its
+// job completes, so nothing lands in Needs you.
+async function notOpen(e: ReviewEntry, error: PrNotOpenError): Promise<string> {
+  await finish(e, 'stopped', `${error.message}: nothing to review.`);
+  return 'stopped';
+}
+
 // The Reviews switch went off with reviews still queued: each one not started ends at once, its job gone, rather than
 // when its turn in the queue comes. One whose job is starting now ends itself in `runReview`.
 export async function declineQueued(): Promise<void> {
@@ -88,6 +95,7 @@ export async function runReview(data: z.output<typeof ReviewData>, job: Job, can
       await job.updateData({ ...data, task: k });
     } catch (error) {
       if (error instanceof ReviewsOffError) return declined(e);
+      if (error instanceof PrNotOpenError) return notOpen(e, error);
       const why = errorText(error);
       const last = !passing(error) || job.attemptsMade + 1 >= (job.opts.attempts ?? 1);
       if (!last) {

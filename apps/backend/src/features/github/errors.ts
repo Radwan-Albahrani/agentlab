@@ -9,7 +9,8 @@ export class GitHubError extends Schema.TaggedError<GitHubError>()('GitHubError'
   detail: Schema.String,
 }) {
   override get message(): string {
-    return `GitHub ${this.status}: ${this.detail}`;
+    // status 0 is not an HTTP answer (the App is not set up, a fork): only what is wrong
+    return this.status === 0 ? this.detail : `GitHub ${this.status}: ${this.detail}`;
   }
 }
 

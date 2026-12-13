@@ -317,6 +317,19 @@ describe('starting a review', () => {
     expect(told).toEqual([]);
   });
 
+  test('a PR closed before its review started ends stopped, with no GitHub status in the reason', async () => {
+    gh.onPull = (pr) => {
+      pr['state'] = 'closed';
+    };
+    await reviews.request(REPO, 5922);
+    await poll();
+    const done = messages().at(1);
+    expect(done?.['text']).toBe(`Review of ${REPO}#5922: stopped`);
+    expect(blockText(done)).toContain('the PR is closed: nothing to review.');
+    expect(blockText(done)).not.toContain('GitHub 0');
+    expect(told).toEqual([]);
+  });
+
   test('a review that cannot start says so once', async () => {
     spyOn(pulls, 'facts').mockRejectedValue(new GitHubError({ status: 404, detail: 'Not Found' }));
     await reviews.request(REPO, 5922);

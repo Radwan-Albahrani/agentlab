@@ -24,6 +24,39 @@ test('system: the card gives the address, the fingerprint and the build, and Reb
   await expect.poll(() => asked.length).toBe(1);
 });
 
+// the widths the owner's screenshots are looked at in: desktop, an iPhone and the narrowest phone
+const WIDTHS = [
+  [1440, 900],
+  [390, 844],
+  [320, 640],
+] as const;
+
+test('needs you: a row opens the card on System, where the address and the fingerprint copy', async ({
+  page,
+}, info) => {
+  await guard(page);
+  await page.goto('/');
+  await settled(page);
+  const row = page.getByRole('main').getByRole('link', { name: /Use in T3 desktop/ });
+  await expect(row).toBeVisible();
+  const card = page.locator('#t3-desktop');
+  for (const [width, height] of WIDTHS) {
+    await page.setViewportSize({ width, height });
+    if (shots) await page.screenshot({ path: shotName(info, `/needs_t3row-${width}`), fullPage: true });
+  }
+  await row.click();
+  await expect(page).toHaveURL(/\/system#t3-desktop$/);
+  await expect(card.getByRole('button', { name: 'Copy address' })).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Copy fingerprint' })).toBeVisible();
+  await expect(card).toBeInViewport();
+  for (const [width, height] of WIDTHS) {
+    await page.setViewportSize({ width, height });
+    await card.scrollIntoViewIfNeeded();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    if (shots) await page.screenshot({ path: shotName(info, `/system_t3card-${width}`), fullPage: false });
+  }
+});
+
 test('embed: no chrome in the frame, and it stays that way on the next page @one-theme', async ({ page }) => {
   await guard(page);
   await page.goto('/?embed=t3');
