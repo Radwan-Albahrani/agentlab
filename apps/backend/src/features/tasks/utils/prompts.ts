@@ -667,12 +667,11 @@ export function vacationCheck(a: VacationCheck): string {
 export interface VacationTeamAsk {
   owner: string; // the person who is away
   until: string; // "Sun Dec 20 2026" or ''
-  matters: string; // what the person said matters while they are away ('' when nothing)
+  matters: string; // the person's goals and criteria while they are away ('' when nothing)
   team: readonly { id: string; name: string; github: readonly string[] }[];
   open: readonly string[]; // the team's open pull requests, a line each
   gone: readonly string[]; // pull requests the last look saw that are not open now
   recent: readonly string[]; // what was sent lately (not to be sent again)
-  perDay: number;
   folder: string;
 }
 
@@ -688,23 +687,26 @@ export function vacationTeam(a: VacationTeamAsk): string {
   return (
     `${a.owner} is away${a.until ? ` until ${a.until}` : ''} and asked ${config.NAME} to keep their team moving. Look at the ` +
     `team's work now and decide who, if anyone, needs a reminder.\n\n## The team\n${who}\n\n` +
-    `## What matters to ${a.owner} while they are away\n${a.matters || '(they wrote nothing: remind only of the urgent kinds below)'}\n\n` +
-    `## What to look at\n- Linear (Docket's tools, or the Linear tools you have): the issues assigned to each teammate: status ` +
-    `changes, stalls, due dates, blockers.\n- GitHub (your GitHub tools): their pull requests: opened, review requested or ` +
-    `waiting, CI failing, merged. This is what ${config.NAME} already knows of the open ones:\n` +
-    `${a.open.join('\n') || '(none open, or none linked: look them up yourself)'}\n` +
+    `## ${a.owner}'s goals and criteria while they are away\n${a.matters || '(they wrote nothing: remind only of the urgent kinds below)'}\n\n` +
+    `## What to look at\nJudge from what you can see whether each teammate is moving: their Linear activity (Docket's tools, or ` +
+    'the Linear tools you have: status changes, comments, updates, due dates, blockers), their pull requests, commits pushed ' +
+    `to their branches, reviews they did, CI (your GitHub tools). This is what ${config.NAME} already knows of the open ` +
+    `pull requests:\n${a.open.join('\n') || '(none open, or none linked: look them up yourself)'}\n` +
     (a.gone.length
       ? `These were open at the last look and are not any more (merged or closed; check which):\n${a.gone.join('\n')}\n`
       : '') +
-    `\n## When a reminder is worth it\nOnly when it serves something ${a.owner} wrote above (name which one in "matters"), ` +
-    'or is urgent in one of two ways: "ci_main" (CI is broken on a main branch of a repository the team works in) or ' +
-    '"blocker" (someone is blocked and nobody is on it). Everything else is not sent, even when true. Never invent a fact: ' +
-    'say only what you saw, with the link. Never reveal anything from other conversations, notes or tools of ' +
-    `${a.owner}'s: a reminder holds only the teammate's own work.\n` +
+    `\n## When a reminder is worth it\nSomeone who is clearly moving toward ${a.owner}'s goals is left alone: no reminder, no ` +
+    'praise, no check-in. Remind only when it is necessary against the goals and criteria above: something that matters to ' +
+    'them has stalled, a deadline is at risk, a blocker nobody has picked up, or a review is waiting on that person. Name ' +
+    'the goal it serves in "matters". Two kinds are urgent without a goal: "ci_main" (CI is broken on a main branch of a ' +
+    'repository the team works in) and "blocker" (someone is blocked and nobody is on it). Everything else is not sent, ' +
+    'even when true. Never invent a fact: say only what you saw, with the link. Never reveal anything from other ' +
+    `conversations, notes or tools of ${a.owner}'s: a reminder holds only the teammate's own work.\n` +
     (a.recent.length ? `\nAlready sent lately (never again until it expires):\n${a.recent.join('\n')}\n` : '') +
-    `\n## What to write\nAt most one message per teammate (${config.NAME} sends at most ${a.perDay} a day to a person, and ` +
-    'refuses what breaks the rules), batching everything for them, most important first, short and friendly, in English ' +
-    'unless they write another language. Do not sign it and do not add a marker or how to snooze: that is added for you. ' +
+    `\n## What to write\nOne message per teammate at most: ${config.NAME} sends a person one a day, in their working hours, ` +
+    'and refuses anything beyond that, so put everything for them in one message, most important first, short and ' +
+    'friendly, in English unless they write another language. Do not sign it and do not add a marker or how to snooze: ' +
+    'that is added for you. ' +
     'Give every thing a stable key, e.g. "pr:owner/repo#12:review", "issue:ENG-12:due", and list them in "keys".\n' +
     `\nThen send ONE more item, "to": "report": a short list of what the team did since the last look (merged, moved, ` +
     `blocked), a line each starting with the teammate's name. ${a.owner} reads it in a daily digest. Leave it out when ` +
@@ -717,7 +719,7 @@ export function vacationTeam(a: VacationTeamAsk): string {
         ...a.team.map(
           (m) =>
             `"${m.name}": {"type": "message", "to": "${m.id}", "text": "...", "nudge": {"keys": ["pr:o/r#1:review"], ` +
-            '"matters": "<the sentence of the instructions it serves, or empty>", "urgent": "" or "ci_main" or "blocker"}}',
+            '"matters": "<the goal it serves, in a few words, or empty>", "urgent": "" or "ci_main" or "blocker"}}',
         ),
         '"report": {"type": "message", "to": "report", "text": "- Name: merged ...\\n- Name: blocked on ..."}',
       ],

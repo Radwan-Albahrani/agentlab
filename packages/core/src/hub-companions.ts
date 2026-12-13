@@ -434,17 +434,7 @@ export const VacationInfo = z.object({
   team: z
     .array(z.object({ id: z.string(), github: z.array(z.string()), missing: z.array(z.enum(['github'])) }))
     .optional(),
-  matters: z.string().optional(), // what matters while the person is away
-  schedule: z
-    .object({
-      perDay: z.number(),
-      from: z.number(),
-      to: z.number(),
-      tz: z.string(), // '' when the companion's own is used
-      weekends: z.boolean(),
-      repeatDays: z.number(),
-    })
-    .optional(),
+  matters: z.string().optional(), // the goals and criteria the team's work is judged against
 });
 export type VacationInfo = z.infer<typeof VacationInfo>;
 

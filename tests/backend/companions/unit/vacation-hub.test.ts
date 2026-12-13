@@ -46,7 +46,6 @@ test('the owner sees the switch, the end, the note, the places and whether it ca
     why: '',
     team: [],
     matters: '',
-    schedule: { from: 9, to: 18, tz: '', weekends: false, perDay: 1, repeatDays: 3 },
   });
 });
 

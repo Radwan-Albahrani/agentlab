@@ -1,32 +1,29 @@
 // Vacation mode's team watch: while the owner is away, the companion looks at the work of the people they named (their
 // Linear issues, through the agent's Docket tools, and their GitHub pull requests) and reminds a teammate, as itself, of what
 // the owner said matters. A look is a quiet chat of the agent's (no progress in Slack); what it wants said goes through the
-// outbox like anything else, and here the rules of the owner's schedule are checked again in code whatever the agent wrote:
-// working hours, no weekends, one batched message a day, no repeats, nothing they snoozed. What it did is told to the owner
-// in the daily digest.
+// outbox like anything else, and here the built-in limits are checked again in code whatever the agent wrote: only in the
+// teammate's working hours (their zone, their weekend, the hours their activity shows), one message a day (what is for one
+// teammate in a look is joined into that one), no repeats, nothing they snoozed. The agent judges from what it sees
+// whether someone is moving; the code only caps. What it did is told to the owner in the daily digest.
 //
 // Slack-only (the people are the owner's Slack team): routing.ts and vacation.tick call it for Slack alone.
 import {
   NUDGE_MAX_CHARS,
   TEAM_EVENTS,
+  NUDGE_REPEAT_DAYS,
   TEAM_RUN_GAP_MS,
-  VACATION_HOURS_FROM,
-  VACATION_HOURS_TO,
   VACATION_MATTERS,
-  VACATION_PER_DAY,
-  VACATION_REPEAT_DAYS,
   VACATION_TEAM,
   VACATION_TEAM_VIA,
-  VACATION_TZ,
-  VACATION_WEEKENDS,
   nudgeRefusal,
   nudgeSent,
   nudgeText,
-  scheduleOf,
+  seenActive,
   snoozeDays,
   trimLedger,
+  validZone,
   working,
-  type Schedule,
+  zoneOf,
 } from '@agentlab/core/vacation-rules';
 import { DAY_MS } from '@agentlab/platform/utils/time';
 import { chat, slack } from '@/features/channels/index.ts';
@@ -59,7 +56,17 @@ type TeamRecord = NonNullable<VacationRecord['team']>;
 // What the watch remembers (a TeamLedger and the run's own bookkeeping).
 export function team(): TeamRecord {
   const rec = record();
-  rec.team ??= { sent: {}, days: {}, snoozed: {}, lastRun: 0, running: '', seen: [], report: [] };
+  rec.team ??= {
+    sent: {},
+    days: {},
+    snoozed: {},
+    zones: {},
+    activity: {},
+    lastRun: 0,
+    running: '',
+    seen: [],
+    report: [],
+  };
   return rec.team;
 }
 
@@ -76,18 +83,24 @@ export const matters = (): string => {
   return typeof v === 'string' ? v.trim() : '';
 };
 
-// The owner's schedule; the timezone defaults to the companion's own.
-export function schedule(): Schedule {
-  const tz = config.setting(VACATION_TZ);
-  return scheduleOf({
-    perDay: config.setting(VACATION_PER_DAY),
-    from: config.setting(VACATION_HOURS_FROM),
-    to: config.setting(VACATION_HOURS_TO),
-    tz: typeof tz === 'string' && tz.trim() ? tz.trim() : Intl.DateTimeFormat().resolvedOptions().timeZone,
-    weekends: config.setting(VACATION_WEEKENDS),
-    repeatDays: config.setting(VACATION_REPEAT_DAYS),
-  });
+// The zone of a teammate whose own is not known: the owner's (from their Slack profile), else the host's.
+export function fallbackZone(): string {
+  const own = team().zones[ownerIn('slack')];
+  return validZone(own) ? own : Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
+
+// The zones of the owner and the team, as their Slack profiles say (read at each look and before each nudge).
+export function learnZones(): void {
+  const t = team();
+  for (const id of [...members(), ownerIn('slack')]) {
+    const tz = slack().member(id)['tz'];
+    if (validZone(tz)) t.zones[id] = tz;
+  }
+}
+
+// Whether it is a working day and hour for the teammate (their zone, their weekend, the hours their activity shows).
+export const atWork = (who: string, now: number): boolean =>
+  working(zoneOf(team(), who, fallbackZone()), team().activity[who] ?? [], now);
 
 // --- who the team are, as the sources know them ------------------------------------------------------------------------
 
@@ -131,12 +144,14 @@ const ago = (iso: string, now: number): string => {
 // The open pull requests of the team the companion already knows (it lists them every two minutes), per person, and those
 // the last look saw that are not open any more.
 export function pullLines(list: readonly Member[], now: number): { open: string[]; gone: string[] } {
-  const mine = new Map(list.flatMap((m) => m.github.map((g) => [g.toLowerCase(), m.name] as const)));
+  const mine = new Map(list.flatMap((m) => m.github.map((g) => [g.toLowerCase(), m] as const)));
   const open: string[] = [];
   const seen = new Map<string, string>();
   for (const p of state.pulls ?? []) {
-    const who = mine.get(p.author.toLowerCase());
-    if (!who) continue;
+    const member = mine.get(p.author.toLowerCase());
+    if (!member) continue;
+    const who = member.name;
+    seenActive(team(), member.id, [Date.parse(p.created), Date.parse(p.updated)]);
     seen.set(p.id, `${p.repo}#${p.number}`);
     open.push(
       `- ${who}: ${p.repo}#${p.number} "${firstSentence(p.title, 80)}"${p.draft ? ' (draft)' : ''}, opened ${ago(p.created, now)}, ` +
@@ -153,6 +168,7 @@ export function pullLines(list: readonly Member[], now: number): { open: string[
 // look is some hours old.
 export function due(now = Date.now()): boolean {
   if (!active(now) || !members().length) return false;
+  learnZones();
   const t = team();
   if (t.running) {
     const task = state.tasks[t.running];
@@ -160,7 +176,7 @@ export function due(now = Date.now()): boolean {
     t.running = '';
     save();
   }
-  return now - t.lastRun >= TEAM_RUN_GAP_MS && working(schedule(), now);
+  return now - t.lastRun >= TEAM_RUN_GAP_MS && members().some((id) => atWork(id, now));
 }
 
 // One look: a quiet chat of the agent's with the team, the snapshot of their pull requests and the owner's instructions.
@@ -174,7 +190,7 @@ export async function start(now = Date.now()): Promise<void> {
   const dm = s.dmOwner();
   const { open, gone } = pullLines(list, now);
   const recent = Object.entries(t.sent)
-    .filter(([, at]) => now - at < schedule().repeatDays * DAY_MS)
+    .filter(([, at]) => now - at < NUDGE_REPEAT_DAYS * DAY_MS)
     .map(
       ([k, at]) =>
         `- ${k.replace(/^(\S+) /, (_, id: string) => `${chat.name(id)}: `)} (${ago(new Date(at).toISOString(), now)})`,
@@ -195,7 +211,6 @@ export async function start(now = Date.now()): Promise<void> {
     open,
     gone,
     recent,
-    perDay: schedule().perDay,
     folder,
   });
   prompt += tasks.instructionsFor(dm, notices.about(dm, 'errand', null, whereTo.project, ''));
@@ -263,6 +278,51 @@ export function nudgeOf(raw: Record<string, unknown>, to: string): NonNullable<I
   };
 }
 
+// What the agent wrote in one pass with its messages to one teammate joined into one (a teammate gets one a day, so what
+// is for them goes together): texts in order, the reminder keys of all, the goals they serve, any urgency. What would make
+// it longer than a nudge may be stays a message of its own (and is held by the one-a-day limit, in the record).
+export function batch(raw: readonly unknown[], isMessage: (one: Record<string, unknown>) => boolean): unknown[] {
+  const merged = new Map<string, Record<string, unknown>>();
+  const out: unknown[] = [];
+  for (const one of raw) {
+    const item =
+      typeof one === 'object' && one !== null && !Array.isArray(one) ? (one as Record<string, unknown>) : null;
+    const to = item && isMessage(item) ? resolve(item['to'])[0] : '';
+    if (!item || !to || to === 'report') {
+      out.push(one);
+      continue;
+    }
+    const into = merged.get(to);
+    if (!into) {
+      const first = nudgeOf(item, to);
+      const joined: Record<string, unknown> = {
+        ...item,
+        keys: first.keys,
+        matters: first.matters,
+        urgent: first.urgent,
+      };
+      delete joined['nudge'];
+      merged.set(to, joined);
+      out.push(joined);
+      continue;
+    }
+    const add = nudgeOf(item, to);
+    const text = typeof item['text'] === 'string' ? item['text'].trim() : '';
+    const have = typeof into['text'] === 'string' ? into['text'].trim() : '';
+    if (!text || `${have}\n\n${text}`.length > NUDGE_MAX_CHARS) {
+      out.push(one);
+      continue;
+    }
+    const keys = [...new Set([...(into['keys'] as string[]), ...add.keys])].slice(0, 20);
+    const goals = [...new Set([into['matters'] as string, add.matters].filter(Boolean))];
+    into['text'] = `${have}\n\n${text}`;
+    into['keys'] = keys;
+    into['matters'] = goals.join(' · ').slice(0, 300);
+    into['urgent'] ||= add.urgent;
+  }
+  return out;
+}
+
 // A message to a teammate: sent when the owner's rules allow it now, else refused with why. The agent's own opinion of it
 // counts for nothing here.
 export async function deliver(task: Task, it: Item): Promise<void> {
@@ -283,6 +343,7 @@ export async function deliver(task: Task, it: Item): Promise<void> {
   const text = it.text ?? '';
   const files = attachments.ready(it).length + (it.files ?? []).length;
   const now = Date.now();
+  learnZones();
   const why = !active(now)
     ? 'vacation mode is off'
     : files
@@ -291,7 +352,7 @@ export async function deliver(task: Task, it: Item): Promise<void> {
         ? 'it has no text'
         : text.length > NUDGE_MAX_CHARS
           ? 'it is long'
-          : nudgeRefusal(schedule(), team(), ask, members(), matters(), now);
+          : nudgeRefusal(team(), ask, members(), matters(), now, fallbackZone());
   if (why) {
     hold(why);
     return;
@@ -312,7 +373,7 @@ export async function deliver(task: Task, it: Item): Promise<void> {
     });
     return;
   }
-  nudgeSent(schedule(), team(), ask, now);
+  nudgeSent(team(), ask, now, fallbackZone());
   trimLedger(team(), now);
   ledger.move(task, it, 'sent', '', { where: `to ${name}`, msgs: [[dm, ts]] });
   event(TEAM_EVENTS.nudged, `Reminded ${name}`, {

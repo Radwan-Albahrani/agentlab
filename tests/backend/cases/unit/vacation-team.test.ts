@@ -26,11 +26,33 @@ function on(over: Json = {}): void {
     vacation_places: ['dms'],
     vacation_team: TEAMMATES,
     vacation_matters: 'The release on the 20th must not slip. Payments first. Do not nag about docs.',
-    vacation_tz: 'UTC',
     github_people: [{ github: 'ali-dev', slack: 'U_ALI' }],
     ...over,
   });
+  // the zones the Slack profiles would give: the owner's is the fallback for the team
+  team.team().zones[OWNER] = 'UTC';
 }
+
+// An open pull request of Ali's, opened and last updated at the given times.
+const pull = (n: number, created: string, updated: string, over: Json = {}): never =>
+  ({
+    id: `o/r#${n}`,
+    repo: 'o/r',
+    number: n,
+    title: `Change ${n}`,
+    url: `https://github.com/o/r/pull/${n}`,
+    draft: false,
+    author: 'Ali-Dev',
+    avatar: '',
+    labels: [],
+    additions: 1,
+    deletions: 1,
+    created,
+    updated,
+    head: 'abc',
+    ci: '',
+    ...over,
+  }) as never;
 
 beforeEach(async () => {
   mock.restore();
@@ -110,7 +132,7 @@ test('a look starts while it is on, with a team, in working hours; its prompt ho
 });
 
 test('it does not start when off, without a team, outside hours, on a weekend, or inside the gap', async () => {
-  setSettings({ vacation: false, vacation_team: TEAMMATES, vacation_tz: 'UTC' });
+  setSettings({ vacation: false, vacation_team: TEAMMATES });
   expect(team.due(MON_10)).toBe(false);
   on({ vacation_team: [] });
   expect(team.due(MON_10)).toBe(false);
@@ -127,9 +149,37 @@ test('it does not start when off, without a team, outside hours, on a weekend, o
   expect(team.due(MON_10 + TEAM_RUN_GAP_MS + 1000)).toBe(true);
 });
 
-test('weekends count when the person allows them', () => {
-  on({ vacation_weekends: true });
-  expect(team.due(SAT_10)).toBe(true);
+test('the week is the teammates own: Sunday to Thursday in the Gulf, Monday to Friday elsewhere', () => {
+  on();
+  for (const id of TEAMMATES) team.team().zones[id] = 'Asia/Riyadh';
+  const fri = Date.parse('2026-12-18T10:00:00+03:00');
+  const sun = Date.parse('2026-12-20T10:00:00+03:00');
+  expect(team.due(fri)).toBe(false);
+  expect(team.due(sun)).toBe(true);
+  for (const id of TEAMMATES) team.team().zones[id] = 'Europe/Berlin';
+  expect(team.due(Date.parse('2026-12-18T10:00:00+01:00'))).toBe(true);
+  expect(team.due(Date.parse('2026-12-20T10:00:00+01:00'))).toBe(false);
+});
+
+test('the prompt tells the agent to judge momentum from what it sees and to leave the moving alone, one message each', async () => {
+  on();
+  await look();
+  const p = prompts[0] ?? '';
+  expect(p).toContain('goals and criteria while they are away\nThe release on the 20th');
+  expect(p).toContain('commits pushed');
+  expect(p).toContain('status changes');
+  expect(p).toContain('left alone');
+  expect(p).toContain('One message per teammate at most');
+  expect(p).toContain('one a day, in their working hours');
+});
+
+test('a look that finds everyone moving sends nothing', async () => {
+  on();
+  const task = await look();
+  await agentSends(task, [{ type: 'no_action', why: 'everyone is moving toward the release' }]);
+  expect(sentTo('D_U_ALI')).toEqual([]);
+  expect(sentTo('D_U_BO')).toEqual([]);
+  expect(events('vacation_team_nudged')).toHaveLength(0);
 });
 
 // --- what it may send ----------------------------------------------------------------------------------------------
@@ -169,19 +219,90 @@ test('the agent may name a teammate by name or @mention; a stranger, the person 
   expect(sentTo('D_OWNER').some((m) => JSON.stringify(m).includes('PR waits'))).toBe(false);
 });
 
-test('at most the daily limit to one person: the second batch the same day is held, never sent', async () => {
+test('several things for one teammate in a pass go as one message; another teammate gets their own', async () => {
   on();
   const task = await look();
-  await agentSends(task, [nudge('U_ALI', ['a']), nudge('U_ALI', ['b'])]);
+  await agentSends(task, [
+    nudge('U_ALI', ['pr:o/r#7:review']),
+    nudge('U_BO', ['issue:ENG-4:due']),
+    nudge('<@U_ALI>', ['issue:ENG-9:blocked'], {
+      text: 'ENG-9 is blocked on the API key',
+      nudge: { keys: ['issue:ENG-9:blocked'], matters: 'Payments first', urgent: 'blocker' },
+    }),
+  ]);
+  const toAli = sentTo('D_U_ALI');
+  expect(toAli).toHaveLength(1);
+  const body = JSON.stringify(toAli[0]);
+  expect(body).toContain('PR waits for review');
+  expect(body).toContain('ENG-9 is blocked on the API key');
+  expect(sentTo('D_U_BO')).toHaveLength(1);
+  const items = ledger.items(task).filter((i) => i.kind === 'message');
+  expect(items).toHaveLength(2);
+  const ali = items.find((i) => i.nudge?.to === 'U_ALI');
+  expect(ali?.nudge?.keys).toEqual(['pr:o/r#7:review', 'issue:ENG-9:blocked']);
+  expect(ali?.nudge?.matters).toBe('The release must not slip · Payments first');
+  expect(ali?.nudge?.urgent).toBe('blocker');
+  expect(events('vacation_team_nudged')).toHaveLength(2);
+});
+
+test('what is too long to join stays apart and is held by the daily limit', async () => {
+  on();
+  const task = await look();
+  await agentSends(task, [
+    nudge('U_ALI', ['a'], { text: 'a'.repeat(900) }),
+    nudge('U_ALI', ['b'], { text: 'b'.repeat(900) }),
+  ]);
+  expect(sentTo('D_U_ALI')).toHaveLength(1);
+  const items = ledger.items(task).filter((i) => i.kind === 'message');
+  expect(items.map((i) => i.state).sort()).toEqual(['refused', 'sent']);
+  expect(items.find((i) => i.state === 'refused')?.history.at(-1)?.[2]).toBe('already nudged today');
+});
+
+test('the hard limit: one nudge a person a day across passes, urgent or not, and the next day it may again', async () => {
+  on();
+  const task = await look();
+  await agentSends(task, [nudge('U_ALI', ['a'])]);
+  setSystemTime(new Date(MON_10 + HOUR));
+  await agentSends(task, [nudge('U_ALI', ['b'])]);
+  await agentSends(task, [nudge('U_ALI', ['main'], { nudge: { keys: ['main'], matters: '', urgent: 'ci_main' } })]);
   expect(sentTo('D_U_ALI')).toHaveLength(1);
   const held = ledger.items(task).filter((i) => i.state === 'refused');
-  expect(held).toHaveLength(1);
-  expect(held[0]?.history.at(-1)?.[2]).toBe('already nudged today');
-  expect(events('vacation_team_held')).toHaveLength(1);
+  expect(held).toHaveLength(2);
+  expect(held.every((i) => i.history.at(-1)?.[2] === 'already nudged today')).toBe(true);
+  expect(events('vacation_team_held')).toHaveLength(2);
   // the next day (and not past the repeat gap for another key) it may
   setSystemTime(new Date(MON_10 + DAY));
   await agentSends(task, [nudge('U_ALI', ['b'])]);
   expect(sentTo('D_U_ALI')).toHaveLength(2);
+});
+
+test('working hours are inferred from when the teammate is seen active, not set', async () => {
+  on();
+  const day = (d: number, h: number): string => new Date(Date.UTC(2026, 11, d, h)).toISOString();
+  // Ali opens things at 12 to 13 and updates them at 19 to 20 (UTC): a 12 to 21 day
+  state.pulls = [8, 9, 10, 11, 12, 13].map((d, i) => pull(i + 1, day(d, 12 + (i % 2)), day(d, 19 + (i % 2))));
+  const task = await look();
+  expect(team.team().activity['U_ALI']).toHaveLength(12);
+  await agentSends(task, [nudge('U_ALI', ['a'])]); // 10:00 UTC: before Ali's day
+  expect(sentTo('D_U_ALI')).toEqual([]);
+  expect(ledger.items(task).at(-1)?.history.at(-1)?.[2]).toBe('outside their working hours');
+  setSystemTime(new Date('2026-12-14T13:00:00Z'));
+  await agentSends(task, [nudge('U_ALI', ['a'])]);
+  expect(sentTo('D_U_ALI')).toHaveLength(1);
+  // Bo has not been seen: the default 9 to 18 holds
+  await agentSends(task, [nudge('U_BO', ['x'])]);
+  expect(sentTo('D_U_BO')).toHaveLength(1);
+});
+
+test("a teammate's own zone decides their day: 10:00 UTC is evening in Tokyo", async () => {
+  on();
+  const task = await look();
+  team.team().zones['U_ALI'] = 'Asia/Tokyo';
+  await agentSends(task, [nudge('U_ALI', ['a'])]);
+  expect(sentTo('D_U_ALI')).toEqual([]);
+  team.team().zones['U_ALI'] = 'Europe/Berlin';
+  await agentSends(task, [nudge('U_ALI', ['a'])]);
+  expect(sentTo('D_U_ALI')).toHaveLength(1);
 });
 
 test('the same reminder is not repeated inside the days set', async () => {
@@ -288,7 +409,7 @@ test('the progress report is kept for the digest, and the digest carries it with
 
 // --- who sees what --------------------------------------------------------------------------------------------------
 
-test('the person sees the team, what is missing for each, and the schedule; an admin only that it is on', () => {
+test('the person sees the team, what is missing for each, and the goals; an admin only that it is on', () => {
   on();
   const settings = [
     [{ key: 'vacation' }, true],
@@ -302,7 +423,7 @@ test('the person sees the team, what is missing for each, and the schedule; an a
     { id: 'U_BO', github: [], missing: ['github'] },
   ]);
   expect(mine['matters']).toBe('Release first');
-  expect((mine['schedule'] as Json)['perDay']).toBe(1);
+  expect(mine['schedule']).toBeUndefined();
   const admin = vacationInfo(settings, [], false) as Json;
   expect(Object.keys(admin).sort()).toEqual(['on', 'until']);
 });

@@ -1,16 +1,6 @@
 import { useState } from 'react';
 import type { Companion, TeamDigest, TeamRow } from '@agentlab/core/hub-companions';
-import {
-  VACATION_HOURS_FROM,
-  VACATION_HOURS_TO,
-  VACATION_MATTERS,
-  VACATION_MATTERS_MAX,
-  VACATION_PER_DAY,
-  VACATION_REPEAT_DAYS,
-  VACATION_TEAM,
-  VACATION_TZ,
-  VACATION_WEEKENDS,
-} from '@agentlab/core/vacation-rules';
+import { VACATION_MATTERS, VACATION_MATTERS_MAX, VACATION_TEAM } from '@agentlab/core/vacation-rules';
 import {
   BodyField,
   EmptyState,
@@ -27,7 +17,6 @@ import {
   RowMenu,
   Stack,
   Status,
-  SwitchRow,
   Text,
   type Tone,
 } from '@agentlab/ui';
@@ -35,19 +24,10 @@ import { useAct } from '@/shared/hooks/act';
 import { dayLabel, timeOfDay } from '@/shared/utils/format';
 import { chatApp } from '@/shared/utils/companion';
 
-// Vacation mode's team on a companion's page: who it keeps moving, what matters to the person, how often it may nudge, and
-// what it did (reminders sent and held, the team's progress, the digest the person gets).
+// Vacation mode's team on a companion's page: who it keeps moving, the goals it judges their work against, and what it did
+// (reminders sent and held, the team's progress, the digest the person gets). How often and when it nudges is built in.
 
 const url = (d: Companion) => `/api/companions/${d.name}/settings`;
-
-/** The hours of a day as a choice's items ("09:00"), `from` to `to` included. */
-const hours = (from: number, to: number) =>
-  Array.from({ length: to - from + 1 }, (_, i) => ({
-    value: String(from + i),
-    label: `${String(from + i).padStart(2, '0')}:00`,
-  }));
-
-const browserZone = () => new Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 /** A text saved in a sheet that sits above the keyboard: the instructions for what matters. */
 export function TextSheet({
@@ -107,50 +87,6 @@ export function TextSheet({
   );
 }
 
-/** One choice of the schedule: its row shows the value, and a sheet lists the others. */
-function Choose({
-  d,
-  field,
-  title,
-  items,
-  value,
-  shown,
-}: {
-  d: Companion;
-  field: string;
-  title: string;
-  items: { value: string; label: string }[];
-  value: string;
-  shown?: string;
-}) {
-  const act = useAct();
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <Row
-        title={title}
-        value={shown ?? items.find((i) => i.value === value)?.label ?? value}
-        chevron
-        render={press(() => {
-          setOpen(true);
-        })}
-      />
-      <PickerSheet
-        open={open}
-        onOpenChange={setOpen}
-        title={title}
-        items={items}
-        value={value}
-        onPick={(v) => {
-          void act(url(d), { key: field, value: v });
-          setOpen(false);
-        }}
-        placeholder={`Search ${title.toLowerCase()}`}
-      />
-    </>
-  );
-}
-
 /** The people the companion keeps moving: each with what is missing for it to see their work, and Add from the People list. */
 function Team({ d }: { d: Companion }) {
   const act = useAct();
@@ -164,7 +100,7 @@ function Team({ d }: { d: Companion }) {
   return (
     <Group
       header="Your team"
-      footer={`${d.display} watches their Linear issues and GitHub pull requests while you are away, and reminds them of what matters. Link a person's GitHub name under Reviews so it can see their pull requests.`}
+      footer={`${d.display} watches their Linear and GitHub work while you are away and leaves alone whoever is moving. Link a person's GitHub name under Reviews so it can see their pull requests.`}
     >
       {team.map((m) => {
         const label = byId[m.id]?.label ?? m.id;
@@ -225,23 +161,21 @@ function Team({ d }: { d: Companion }) {
   );
 }
 
-/** What matters while away, and when and how often the team is nudged. */
+/** The team and the goals its work is judged against; how often and when it nudges is built in, not set here. */
 export function TeamSettings({ d }: { d: Companion }) {
-  const act = useAct();
   const v = d.vacation;
   const [writing, setWriting] = useState(false);
-  const s = v?.schedule;
-  if (!v || !s) return null;
+  if (!v) return null;
   return (
     <>
       <Team d={d} />
       <Group
-        header="What matters"
-        footer={`${d.display} reminds the team only of what this covers, and of anything clearly urgent (CI broken on main, a blocker). Nothing else gets a nudge.`}
+        header="Goals and criteria"
+        footer={`${d.display} leaves alone whoever is clearly moving toward these. It reminds someone only when their work has stalled against them, or of a broken main or a blocker: at most one message a person a day, in their working hours, never the same reminder twice, and a teammate can reply snooze to pause them for 3 days.`}
       >
         <Row
           icon={<GlyphTile icon="edit" />}
-          title="Instructions"
+          title="Goals"
           detail={v.matters || 'None: only urgent things'}
           chevron
           wrap
@@ -254,55 +188,15 @@ export function TeamSettings({ d }: { d: Companion }) {
         <TextSheet
           d={d}
           field={VACATION_MATTERS}
-          title="What matters"
-          label="What matters while you are away"
-          placeholder={`The release on the 20th must not slip. Payments work comes first. Don't nag about docs. (${d.display} uses this to decide what is worth a reminder.)`}
+          title="Goals and criteria"
+          label="Goals and criteria while you are away"
+          placeholder={`The release on the 20th must not slip. Payments work comes first. Reviews should not wait more than two days. (${d.display} judges the team's work against this.)`}
           value={v.matters ?? ''}
           onClose={() => {
             setWriting(false);
           }}
         />
       )}
-      <Group
-        header="Not annoying"
-        footer="Reminders a day is per person, and weekends are skipped unless you switch them on. Each reminder says how to pause them: a teammate replies snooze and they stop for 3 days. The same reminder is never sent twice inside the days you set."
-      >
-        <Choose
-          d={d}
-          field={VACATION_PER_DAY}
-          title="Reminders a day"
-          items={[1, 2, 3].map((n) => ({ value: String(n), label: String(n) }))}
-          value={String(s.perDay)}
-        />
-        <Choose
-          d={d}
-          field={VACATION_HOURS_FROM}
-          title="Working day starts"
-          items={hours(0, 23)}
-          value={String(s.from)}
-        />
-        <Choose d={d} field={VACATION_HOURS_TO} title="Working day ends" items={hours(1, 24)} value={String(s.to)} />
-        <Choose
-          d={d}
-          field={VACATION_TZ}
-          title="Timezone"
-          items={Intl.supportedValuesOf('timeZone').map((z) => ({ value: z, label: z.replaceAll('_', ' ') }))}
-          value={s.tz || browserZone()}
-          shown={(s.tz || browserZone()).replaceAll('_', ' ')}
-        />
-        <SwitchRow
-          title="Weekends"
-          checked={s.weekends}
-          onCheckedChange={(on) => void act(url(d), { key: VACATION_WEEKENDS, value: on })}
-        />
-        <Choose
-          d={d}
-          field={VACATION_REPEAT_DAYS}
-          title="Don't repeat for"
-          items={[1, 2, 3, 5, 7].map((n) => ({ value: String(n), label: n === 1 ? '1 day' : `${n} days` }))}
-          value={String(s.repeatDays)}
-        />
-      </Group>
     </>
   );
 }

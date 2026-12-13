@@ -64,7 +64,11 @@ const DELIVERED: ReadonlySet<string> = new Set(['message', 'edit', 'approval', '
 export async function tick(task: Task): Promise<void> {
   if (!task.outbox) return;
   const box = join(outboxFolder(), task.outbox);
-  const raw = useService(OutboxService, (s) => s.items(box));
+  const written = useService(OutboxService, (s) => s.items(box));
+  // the team look's messages to one teammate go as one: a teammate gets one a day
+  const raw = vacationTeam.isTeam(task)
+    ? vacationTeam.batch(written, (one) => gate.itemType(one)[0] === 'message')
+    : written;
   for (const [i, one] of raw.entries()) {
     try {
       await take(task, box, one);

@@ -294,6 +294,8 @@ export const VacationRecord = z.strictObject({
       sent: z.record(z.string(), z.number()), // "<teammate> <reminder key>" -> when it was sent
       days: z.record(z.string(), z.record(z.string(), z.number())), // teammate -> day -> nudges sent
       snoozed: z.record(z.string(), z.number()), // teammate -> asked for quiet until
+      zones: z.record(z.string(), z.string()).default({}), // teammate -> their timezone (from their Slack profile)
+      activity: z.record(z.string(), z.array(z.number())).default({}), // teammate -> when they were seen active
       lastRun: z.number(), // when the team was last looked at
       running: z.string(), // the task key of a run in progress ('' when none)
       seen: z.array(z.string()), // the open pull requests the last run saw (to know which are gone)

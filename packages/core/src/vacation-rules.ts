@@ -248,27 +248,16 @@ export function awayText(person: string, until: string, note: string): string {
 
 export const VACATION_TEAM = 'vacation_team';
 export const VACATION_MATTERS = 'vacation_matters';
-export const VACATION_PER_DAY = 'vacation_team_per_day';
-export const VACATION_HOURS_FROM = 'vacation_hours_from';
-export const VACATION_HOURS_TO = 'vacation_hours_to';
-export const VACATION_TZ = 'vacation_tz';
-export const VACATION_WEEKENDS = 'vacation_weekends';
-export const VACATION_REPEAT_DAYS = 'vacation_repeat_days';
-export const VACATION_TEAM_KEYS: readonly string[] = [
-  VACATION_TEAM,
-  VACATION_MATTERS,
-  VACATION_PER_DAY,
-  VACATION_HOURS_FROM,
-  VACATION_HOURS_TO,
-  VACATION_TZ,
-  VACATION_WEEKENDS,
-  VACATION_REPEAT_DAYS,
-];
+export const VACATION_TEAM_KEYS: readonly string[] = [VACATION_TEAM, VACATION_MATTERS];
 
-// The longest "what matters" text, in characters.
+// The longest goals text, in characters.
 export const VACATION_MATTERS_MAX = 2000;
 // How long a teammate's snooze lasts when they reply "snooze".
 export const SNOOZE_DAYS = 3;
+// The hard limits on nudging (built in, not settings): one message to a teammate in their local day, and the same
+// reminder not again for these days.
+export const NUDGES_PER_DAY = 1;
+export const NUDGE_REPEAT_DAYS = 3;
 export const NUDGE_MAX_CHARS = 1200;
 // The one thing a nudge may be about without the person's instructions covering it: it is never held for lacking them.
 export const NUDGE_URGENT = ['ci_main', 'blocker'] as const;
@@ -290,17 +279,6 @@ export const VACATION_TEAM_VIA = 'vacation team';
 export const TEAM_RUN_GAP_MS = 4 * 3_600_000;
 export const TEAM_KEEP_DAYS = 30;
 
-export interface Schedule {
-  perDay: number; // nudges to one teammate in a day (a batch counts as one)
-  from: number; // the hour the teammate's working day starts (0 to 23)
-  to: number; // the hour it ends (1 to 24)
-  tz: string; // an IANA timezone
-  weekends: boolean;
-  repeatDays: number; // the same reminder is not sent again within this many days
-}
-
-export const DEFAULT_SCHEDULE: Schedule = { perDay: 1, from: 9, to: 18, tz: 'UTC', weekends: false, repeatDays: 3 };
-
 const int = (v: unknown, lo: number, hi: number, fallback: number): number => {
   const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : Number.NaN;
   return Number.isInteger(n) && n >= lo && n <= hi ? n : fallback;
@@ -313,27 +291,6 @@ export function validZone(tz: unknown): tz is string {
   } catch {
     return false;
   }
-}
-
-export function scheduleOf(values: {
-  perDay?: unknown;
-  from?: unknown;
-  to?: unknown;
-  tz?: unknown;
-  weekends?: unknown;
-  repeatDays?: unknown;
-}): Schedule {
-  const from = int(values.from, 0, 23, DEFAULT_SCHEDULE.from);
-  const to = int(values.to, 1, 24, DEFAULT_SCHEDULE.to);
-  return {
-    perDay: int(values.perDay, 1, 5, DEFAULT_SCHEDULE.perDay),
-    // a day that ends before it starts is the default one
-    from: to > from ? from : DEFAULT_SCHEDULE.from,
-    to: to > from ? to : DEFAULT_SCHEDULE.to,
-    tz: validZone(values.tz) ? values.tz : DEFAULT_SCHEDULE.tz,
-    weekends: values.weekends === true,
-    repeatDays: int(values.repeatDays, 1, 30, DEFAULT_SCHEDULE.repeatDays),
-  };
 }
 
 export interface Local {
@@ -358,22 +315,86 @@ export function localOf(at: number, tz: string): Local {
   return { day: `${get('year')}-${get('month')}-${get('day')}`, hour: Number(get('hour')) % 24, weekday };
 }
 
-// Whether `at` is inside the working hours (and on a working day).
-export function working(s: Schedule, at: number): boolean {
-  const l = localOf(at, s.tz);
-  if (!s.weekends && (l.weekday === 0 || l.weekday === 6)) return false;
-  return l.hour >= s.from && l.hour < s.to;
+// Zones whose week is Sunday to Thursday (Friday and Saturday are the weekend); everywhere else it is Monday to Friday.
+const SUN_THU_ZONES: ReadonlySet<string> = new Set([
+  'Asia/Riyadh',
+  'Asia/Kuwait',
+  'Asia/Qatar',
+  'Asia/Bahrain',
+  'Asia/Muscat',
+  'Asia/Baghdad',
+  'Asia/Aden',
+  'Asia/Amman',
+  'Asia/Jerusalem',
+  'Asia/Tel_Aviv',
+  'Asia/Gaza',
+  'Asia/Hebron',
+  'Asia/Damascus',
+  'Asia/Dhaka',
+  'Africa/Cairo',
+  'Africa/Algiers',
+  'Africa/Tripoli',
+  'Africa/Khartoum',
+]);
+
+// The days of the week (0 Sunday to 6 Saturday) that are a weekend in the zone.
+export const weekendOf = (tz: string): readonly number[] => (SUN_THU_ZONES.has(tz) ? [5, 6] : [0, 6]);
+
+export const DEFAULT_FROM = 9;
+export const DEFAULT_TO = 18;
+// The activity times the watch keeps per teammate, and how many it needs before it trusts them over the default hours.
+export const ACTIVITY_KEEP = 200;
+export const ACTIVITY_MIN = 8;
+
+export interface Hours {
+  from: number; // the hour the teammate's working day starts
+  to: number; // the hour it ends
+}
+
+// A teammate's working hours in their zone, from when they were seen active (a push, an update, a review): the span of
+// the middle 80% of those hours, kept within 5 to 12 for the start and 15 to 22 for the end. Without enough sightings, or
+// when they are not a day's span, 9 to 18.
+export function hoursOf(activity: readonly number[], tz: string): Hours {
+  if (activity.length < ACTIVITY_MIN) return { from: DEFAULT_FROM, to: DEFAULT_TO };
+  const hours = activity.map((at) => localOf(at, tz).hour).sort((a, b) => a - b);
+  const first = hours[Math.floor(hours.length * 0.1)] ?? DEFAULT_FROM;
+  const last = hours[Math.ceil(hours.length * 0.9) - 1] ?? DEFAULT_TO - 1;
+  const from = Math.min(12, Math.max(5, first));
+  const to = Math.min(22, Math.max(15, last + 1));
+  return to - from >= 6 ? { from, to } : { from: DEFAULT_FROM, to: DEFAULT_TO };
+}
+
+// Whether `at` is a working day and hour for a teammate in their zone with the hours their activity shows.
+export function working(tz: string, activity: readonly number[], at: number): boolean {
+  const l = localOf(at, tz);
+  if (weekendOf(tz).includes(l.weekday)) return false;
+  const h = hoursOf(activity, tz);
+  return l.hour >= h.from && l.hour < h.to;
 }
 
 // What a teammate was told, for the rules that keep it from being too much: when each reminder went, the nudges of each
-// day and when they asked for quiet until.
+// day, when they asked for quiet until, and what is known of them (their zone and when they were seen active).
 export interface TeamLedger {
   sent: Record<string, number>; // reminder key -> epoch ms it was sent
   days: Record<string, Record<string, number>>; // teammate -> local day -> nudges sent
   snoozed: Record<string, number>; // teammate -> epoch ms they asked for quiet until
+  zones: Record<string, string>; // teammate -> their IANA timezone
+  activity: Record<string, number[]>; // teammate -> epoch ms they were seen active, oldest first
 }
 
-export const emptyLedger = (): TeamLedger => ({ sent: {}, days: {}, snoozed: {} });
+export const emptyLedger = (): TeamLedger => ({ sent: {}, days: {}, snoozed: {}, zones: {}, activity: {} });
+
+// A teammate seen active at these times (kept: the newest ACTIVITY_KEEP, each once).
+export function seenActive(l: TeamLedger, who: string, times: readonly number[]): void {
+  const all = new Set([...(l.activity[who] ?? []), ...times.filter((t) => Number.isFinite(t) && t > 0)]);
+  l.activity[who] = [...all].sort((a, b) => a - b).slice(-ACTIVITY_KEEP);
+}
+
+// The zone to judge a teammate's day by: their own when known, else the fallback (the companion's).
+export const zoneOf = (l: TeamLedger, who: string, fallback: string): string => {
+  const own = l.zones[who];
+  return validZone(own) ? own : validZone(fallback) ? fallback : 'UTC';
+};
 
 export interface NudgeAsk {
   to: string; // the teammate's id
@@ -382,14 +403,16 @@ export interface NudgeAsk {
   urgent: string; // '', or one of NUDGE_URGENT
 }
 
-// Why a nudge may not go now ('' when it may). The agent's own reasons are never enough: these are the person's rules.
+// Why a nudge may not go now ('' when it may). The agent's own reasons are never enough: these are built-in limits, the
+// same for everyone: one message to a teammate in their local day, only in their working hours, the same reminder not
+// again for NUDGE_REPEAT_DAYS, nothing while they asked for quiet.
 export function nudgeRefusal(
-  s: Schedule,
   l: TeamLedger,
   ask: NudgeAsk,
   members: readonly string[],
   instructions: string,
   now: number,
+  fallbackZone: string,
 ): string {
   if (!members.includes(ask.to)) return 'that person is not on the team';
   if (!ask.keys.length) return 'it names nothing to remind of';
@@ -399,18 +422,19 @@ export function nudgeRefusal(
   if (!urgent && !ask.matters.trim()) return 'it is not about anything you said matters';
   const until = l.snoozed[ask.to] ?? 0;
   if (until > now) return 'they asked for quiet';
-  if (!working(s, now)) return 'outside their working hours';
-  const day = localOf(now, s.tz).day;
-  if ((l.days[ask.to]?.[day] ?? 0) >= s.perDay) return 'already nudged today';
-  const gap = s.repeatDays * 86_400_000;
+  const tz = zoneOf(l, ask.to, fallbackZone);
+  if (!working(tz, l.activity[ask.to] ?? [], now)) return 'outside their working hours';
+  const day = localOf(now, tz).day;
+  if ((l.days[ask.to]?.[day] ?? 0) >= NUDGES_PER_DAY) return 'already nudged today';
+  const gap = NUDGE_REPEAT_DAYS * 86_400_000;
   const again = ask.keys.find((k) => now - (l.sent[`${ask.to} ${k}`] ?? 0) < gap);
   if (again) return `${again} was sent lately`;
   return '';
 }
 
 // A nudge went: counted for its day and its reminders.
-export function nudgeSent(s: Schedule, l: TeamLedger, ask: NudgeAsk, now: number): void {
-  const day = localOf(now, s.tz).day;
+export function nudgeSent(l: TeamLedger, ask: NudgeAsk, now: number, fallbackZone: string): void {
+  const day = localOf(now, zoneOf(l, ask.to, fallbackZone)).day;
   l.days[ask.to] ??= {};
   const mine = l.days[ask.to] ?? {};
   mine[day] = (mine[day] ?? 0) + 1;
@@ -426,6 +450,11 @@ export function trimLedger(l: TeamLedger, now: number): void {
     if (!Object.keys(days).length) delete l.days[who];
   }
   for (const [who, until] of Object.entries(l.snoozed)) if (until < now) delete l.snoozed[who];
+  for (const [who, times] of Object.entries(l.activity)) {
+    const recent = times.filter((t) => t >= old);
+    if (recent.length) l.activity[who] = recent;
+    else delete l.activity[who];
+  }
 }
 
 // A teammate's reply that asks for quiet: "snooze", "snooze 5 days", "stop", "pause" → how many days, else null.

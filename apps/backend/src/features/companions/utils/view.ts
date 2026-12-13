@@ -1,7 +1,7 @@
 // What the hub shows of one companion, and the rules for the settings it writes: the shapes of its view, how a
 // heartbeat reads, which choices a companion without a workspace app cannot have, and the limits on a value written.
 import { ADAPTERS } from '@agentlab/core/chat-apps';
-import { VACATION_MATTERS, VACATION_MATTERS_MAX, VACATION_TZ, validZone } from '@agentlab/core/vacation-rules';
+import { VACATION_MATTERS, VACATION_MATTERS_MAX } from '@agentlab/core/vacation-rules';
 import { normalise, type DecisionRow, type Field, type Heartbeat } from '@agentlab/platform/companion';
 import { isDownish, type ChannelState, type ChannelStatus } from '@agentlab/core/channels';
 import { SECOND_MS } from '@agentlab/platform/utils/time';
@@ -93,9 +93,6 @@ export function checked(field: Field, value: unknown, appName = 'Slack'): unknow
   const [kept, refused] = normalise(field, value, appName);
   if (refused.length) throw new Refusal(refused[0]);
   if (field.type === 'text') {
-    if (field.key === VACATION_TZ && text(kept).trim() && !validZone(text(kept).trim())) {
-      throw new Refusal('Not a timezone: write it as Area/City, for example Europe/Berlin.');
-    }
     const cap = field.key === VACATION_MATTERS ? VACATION_MATTERS_MAX : 500;
     return (kept === undefined || kept === null ? 'None' : text(kept)).slice(0, cap);
   }

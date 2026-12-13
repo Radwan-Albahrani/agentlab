@@ -2,18 +2,12 @@
 // comes to settings with), the choices of its modes, and the features each chat app's transport makes possible.
 import {
   PLACE_DMS,
-  VACATION_HOURS_FROM,
-  VACATION_HOURS_TO,
   VACATION_MATTERS,
   VACATION_NOTE,
   VACATION_ON,
-  VACATION_PER_DAY,
   VACATION_PLACES,
-  VACATION_REPEAT_DAYS,
   VACATION_TEAM,
-  VACATION_TZ,
   VACATION_UNTIL,
-  VACATION_WEEKENDS,
 } from '@agentlab/core/vacation-rules';
 import type { Choice, Field } from '@agentlab/platform/companion';
 import { z } from 'zod';
@@ -93,13 +87,7 @@ function vacationFields(name: string): Field[] {
   ];
 }
 
-const hours = (from: number, to: number): Choice[] =>
-  Array.from({ length: to - from + 1 }, (_, i) => ({
-    value: String(from + i),
-    label: `${String(from + i).padStart(2, '0')}:00`,
-  }));
-
-// The team the companion keeps moving while the person is away: who, what matters, and how often it may nudge them.
+// The team the companion keeps moving while the person is away: who, and the goals it judges their work against.
 function vacationTeamFields(name: string): Field[] {
   return [
     {
@@ -107,67 +95,15 @@ function vacationTeamFields(name: string): Field[] {
       label: 'Your team',
       type: 'people',
       default: [],
-      help: `${name} watches their Linear issues and GitHub pull requests while you are away, and reminds them of what matters.`,
+      help: `${name} watches their Linear and GitHub work while you are away and leaves alone whoever is moving.`,
       group: 'vacation',
     },
     {
       key: VACATION_MATTERS,
-      label: 'What matters while you are away',
+      label: 'Goals and criteria',
       type: 'text',
       default: '',
-      help: `${name} reminds the team only of what this covers (and of anything clearly urgent: a broken main, a blocker).`,
-      group: 'vacation',
-    },
-    {
-      key: VACATION_PER_DAY,
-      label: 'Nudges a day, per person',
-      type: 'choice',
-      options: [1, 2, 3].map((n) => ({ value: String(n), label: String(n) })),
-      default: '1',
-      help: 'Everything for one person is sent as one batched message.',
-      group: 'vacation',
-    },
-    {
-      key: VACATION_HOURS_FROM,
-      label: 'Working day starts',
-      type: 'choice',
-      options: hours(0, 23),
-      default: '9',
-      help: 'Nudges go only inside these hours.',
-      group: 'vacation',
-    },
-    {
-      key: VACATION_HOURS_TO,
-      label: 'Working day ends',
-      type: 'choice',
-      options: hours(1, 24),
-      default: '18',
-      help: '',
-      group: 'vacation',
-    },
-    {
-      key: VACATION_TZ,
-      label: 'Timezone',
-      type: 'text',
-      default: '',
-      help: 'The working hours are in this timezone (for example Europe/Berlin).',
-      group: 'vacation',
-    },
-    {
-      key: VACATION_WEEKENDS,
-      label: 'Nudge on weekends',
-      type: 'bool',
-      default: false,
-      help: 'Off: Saturday and Sunday stay quiet.',
-      group: 'vacation',
-    },
-    {
-      key: VACATION_REPEAT_DAYS,
-      label: 'Do not repeat a reminder for',
-      type: 'choice',
-      options: [1, 2, 3, 5, 7].map((n) => ({ value: String(n), label: n === 1 ? '1 day' : `${n} days` })),
-      default: '3',
-      help: 'The same reminder to the same person waits this long before it is sent again.',
+      help: `${name} reminds someone only when the work has stalled against this (and of a broken main or a blocker), at most once a day, in their working hours.`,
       group: 'vacation',
     },
   ];

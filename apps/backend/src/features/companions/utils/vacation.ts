@@ -4,21 +4,14 @@ import {
   VACATION_EVENTS,
   TEAM_EVENTS,
   VACATION_EVENT_KINDS,
-  VACATION_HOURS_FROM,
-  VACATION_HOURS_TO,
   VACATION_MATTERS,
   VACATION_NOTE,
   VACATION_ON,
-  VACATION_PER_DAY,
   VACATION_PLACES,
-  VACATION_REPEAT_DAYS,
   VACATION_TEAM,
   VACATION_TOKEN_NOTE,
-  VACATION_TZ,
   VACATION_UNTIL,
-  VACATION_WEEKENDS,
   vacationActive,
-  scheduleOf,
   vacationOf,
 } from '@agentlab/core/vacation-rules';
 import { now } from '@/core/utils/clock.ts';
@@ -58,17 +51,6 @@ export function vacationInfo(settings: readonly Setting[], apps: readonly AppLin
     why: can ? '' : `Vacation mode needs your Slack user token. ${VACATION_TOKEN_NOTE}`,
     team,
     matters: typeof matters === 'string' ? matters : '',
-    schedule: {
-      ...scheduleOf({
-        perDay: value(VACATION_PER_DAY),
-        from: value(VACATION_HOURS_FROM),
-        to: value(VACATION_HOURS_TO),
-        tz: value(VACATION_TZ),
-        weekends: value(VACATION_WEEKENDS),
-        repeatDays: value(VACATION_REPEAT_DAYS),
-      }),
-      tz: typeof value(VACATION_TZ) === 'string' ? value(VACATION_TZ) : '', // '': the companion's own
-    },
   };
 }
 
