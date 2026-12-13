@@ -1,6 +1,6 @@
 // Ported from cli/tests/test_health.py: agent readiness, doctor's health and core checks, and companion stacks: the
 // stacks' services over a fake Docker.
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { Effect } from 'effect';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import * as config from '#agentctl/src/core/config.ts';
@@ -10,6 +10,11 @@ import { MISSING_GRACE_S } from '#agentctl/src/features/stacks/utils/health.ts';
 import { at, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
 import { fakeRun, utilWith } from '#tests/agentctl/support/layers.ts';
 import { stacksOver } from '#tests/agentctl/support/stacks.ts';
+
+// the output that is collected, not printed, from the first test on (a file run first leaves it as it found it)
+beforeEach(() => {
+  quiet();
+});
 
 afterEach(() => {
   quiet();
