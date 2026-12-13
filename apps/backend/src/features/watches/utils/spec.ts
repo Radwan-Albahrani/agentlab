@@ -120,6 +120,8 @@ export const CheckOut = z.object({
         id: z.string().max(40),
         verdict: z.enum(CHECK_VERDICTS),
         why: z.string().max(500),
+        // with unclear only: one line why no data source can ever show it (the claim is then set aside)
+        unconfirmable: z.string().max(300).default(''),
         evidence: z.array(Evidence).max(5).default([]),
         ...Where,
       }),

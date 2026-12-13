@@ -2,7 +2,10 @@ import { describe, expect, test } from 'bun:test';
 import type { CheckVerdict } from '@agentlab/core/watch';
 import {
   CLAIM_STATES,
+  claimChecked,
   claimMachine,
+  claimSettled,
+  claimWaiting,
   freshClaim,
   moveClaim,
   restoreClaim,
@@ -23,18 +26,26 @@ const checked = (verdict: CheckVerdict, why = 'payment_failed is flat', at = 1):
 const EVENTS: ClaimEvent[] = [
   { type: 'arm' },
   { type: 'unobservable', why: 'it changes an email template' },
+  { type: 'unconfirmable', why: 'the old tables are gone' },
+  { type: 'set_aside' },
+  { type: 'restore' },
   checked('unclear'),
   { type: 'unconfirmed', detail: 'no check saw it working' },
   { type: 'report', text: 'the flag is off' },
 ];
 
 const MATRIX: [ClaimState, Partial<Record<ClaimEvent['type'], ClaimState>>][] = [
-  ['proposed', { arm: 'watching', unobservable: 'not_observable' }],
-  ['watching', { checked: 'watching', unconfirmed: 'not_confirmed', unobservable: 'not_observable' }],
+  ['proposed', { arm: 'watching', unobservable: 'set_aside' }],
+  [
+    'watching',
+    { checked: 'watching', unconfirmed: 'not_confirmed', unobservable: 'set_aside', unconfirmable: 'set_aside' },
+  ],
   ['confirmed', { checked: 'confirmed' }],
   ['not_confirmed', { report: 'not_confirmed' }],
   ['failing', { checked: 'failing', report: 'failing' }],
+  // a claim waiting for traffic is checked again and can be set aside; one never seen from a check is neither
   ['not_observable', {}],
+  ['set_aside', { restore: 'not_observable' }],
 ];
 
 const at = (state: ClaimState, ctx: Partial<ClaimContext> = {}) =>
@@ -98,6 +109,90 @@ describe('a claim’s checks', () => {
   });
 });
 
+describe('a claim waiting for traffic', () => {
+  const waiting = () => through('unclear', 'unclear', 'unclear');
+
+  test('it is checked again, and stays while nothing uses it', () => {
+    const s = waiting();
+    expect(claimWaiting(s.value, s.context)).toBe(true);
+    expect(claimChecked(s.value, s.context)).toBe(true);
+    expect(claimSettled(s.value, s.context)).toBe(false);
+    const still = moveClaim(s, checked('unclear', 'no requests yet', 4));
+    expect([still.value, still.context.detail, claimWaiting(still.value, still.context)]).toEqual([
+      'not_observable',
+      'no requests yet',
+      true,
+    ]);
+  });
+
+  test('traffic moves it on: one working check starts its confirming, two confirm it, a bad one fails it', () => {
+    const one = moveClaim(waiting(), checked('working', 'first requests', 4));
+    expect([one.value, one.context.working]).toEqual(['watching', 1]);
+    expect(moveClaim(one, checked('working', 'again', 5)).value).toBe('confirmed');
+    expect(moveClaim(waiting(), checked('not_working', 'errors', 4)).value).toBe('failing');
+  });
+
+  test('one nothing connected could ever show is not waiting, and is never checked again', () => {
+    const never = at('not_observable', { unclear: 0 });
+    expect([claimWaiting(never.value, never.context), claimChecked(never.value, never.context)]).toEqual([
+      false,
+      false,
+    ]);
+    expect(() => moveClaim(never, checked('working'))).toThrow();
+  });
+});
+
+describe('a claim set aside', () => {
+  test('the planner or a check that says no data source can ever show it sets it aside by itself, with why', () => {
+    const planned = moveClaim(freshClaim(), { type: 'unobservable', why: 'the old tables are dropped' });
+    expect([planned.value, planned.context.aside, planned.context.detail]).toEqual([
+      'set_aside',
+      'unconfirmable',
+      'the old tables are dropped',
+    ]);
+    const seen = moveClaim(through('unclear'), { type: 'unconfirmable', why: 'the evidence is gone' });
+    expect([seen.value, seen.context.aside, seen.context.detail]).toEqual([
+      'set_aside',
+      'unconfirmable',
+      'the evidence is gone',
+    ]);
+    const late = moveClaim(through('unclear', 'unclear', 'unclear'), { type: 'unconfirmable', why: 'only in code' });
+    expect([late.value, late.context.aside]).toEqual(['set_aside', 'unconfirmable']);
+    expect(claimChecked(seen.value, seen.context)).toBe(false);
+    expect(claimSettled(seen.value, seen.context)).toBe(true);
+  });
+
+  test('a confirmed or failing claim can’t be set aside: traffic already showed it', () => {
+    expect(() => moveClaim(through('working', 'working'), { type: 'unconfirmable', why: 'x' })).toThrow();
+    expect(() => moveClaim(through('not_working'), { type: 'unconfirmable', why: 'x' })).toThrow();
+  });
+
+  test('the owner sets one waiting for traffic aside, and puts it back waiting', () => {
+    const waiting = through('unclear', 'unclear', 'unclear');
+    const aside = moveClaim(waiting, { type: 'set_aside' });
+    expect([aside.value, aside.context.aside]).toEqual(['set_aside', 'owner']);
+    const back = moveClaim(aside, { type: 'restore' });
+    expect([back.value, back.context.aside, claimWaiting(back.value, back.context)]).toEqual([
+      'not_observable',
+      '',
+      true,
+    ]);
+    // one still being judged isn't waiting for traffic: nothing to set aside yet
+    expect(() => moveClaim(through('unclear'), { type: 'set_aside' })).toThrow();
+  });
+
+  test('an unconfirmable claim the owner brings back waits for traffic like any other', () => {
+    const planned = moveClaim(freshClaim(), { type: 'unobservable', why: 'only in code' });
+    const back = moveClaim(planned, { type: 'restore' });
+    expect([back.value, back.context.aside, claimWaiting(back.value, back.context)]).toEqual([
+      'not_observable',
+      '',
+      true,
+    ]);
+    expect(moveClaim(back, checked('working', 'used')).value).toBe('watching');
+  });
+});
+
 describe('the verdict', () => {
   test('verified, partly or didn’t work, from the claims and what broke', () => {
     expect(verdictOf(['confirmed', 'confirmed'], false)).toBe('verified');
@@ -105,6 +200,8 @@ describe('the verdict', () => {
     expect(verdictOf(['confirmed', 'not_confirmed'], false)).toBe('partly');
     expect(verdictOf(['confirmed', 'not_observable'], false)).toBe('partly');
     expect(verdictOf(['confirmed', 'failing'], false)).toBe('failed');
+    expect(verdictOf(['confirmed', 'set_aside'], false)).toBe('verified'); // a claim set aside is left out
+    expect(verdictOf(['set_aside'], false)).toBe('partly'); // nothing left was confirmed
     expect(verdictOf(['confirmed'], true)).toBe('failed');
   });
 

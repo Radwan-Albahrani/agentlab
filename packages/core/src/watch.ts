@@ -8,9 +8,17 @@
 import { z } from 'zod';
 import { EpochMs } from './hub-parts.ts';
 import { call, Done } from './rpc.ts';
-import { MAX_HOURS, MIN_HOURS, WATCH_STATES } from './watch-rules.ts';
+import { MAX_EXTEND_HOURS, MAX_HOURS, MIN_HOURS, WATCH_STATES } from './watch-rules.ts';
 
-export { MAX_HOURS, MIN_HOURS, WATCH_OVER, WATCH_STATES, watchOver, type WatchState } from './watch-rules.ts';
+export {
+  MAX_EXTEND_HOURS,
+  MAX_HOURS,
+  MIN_HOURS,
+  WATCH_OVER,
+  WATCH_STATES,
+  watchOver,
+  type WatchState,
+} from './watch-rules.ts';
 
 // confirm: the watch asks the owner before its checks read a connector they didn't allow for this repository before,
 // or before code calls a release tool not marked read-only (it could change data)
@@ -28,6 +36,7 @@ export const CLAIM_STATES = [
   'not_confirmed',
   'failing',
   'not_observable',
+  'set_aside',
 ] as const;
 export type ClaimState = (typeof CLAIM_STATES)[number];
 
@@ -145,7 +154,15 @@ export const ActInput = z.discriminatedUnion('action', [
   z.object({
     id: z.string(),
     action: z.literal('extend'),
-    hours: z.number().min(0.5).max(MAX_HOURS),
+    hours: z.number().min(0.5).max(MAX_EXTEND_HOURS),
+    by: z.string().default(''),
+  }),
+  // a claim that can never be seen from production, left out of what the watch waits for (`undo`: put back)
+  z.object({
+    id: z.string(),
+    action: z.literal('aside'),
+    claim: z.string(),
+    undo: z.boolean().optional(),
     by: z.string().default(''),
   }),
   z.object({ id: z.string(), action: z.literal('check'), by: z.string().default('') }),
@@ -182,6 +199,8 @@ export const ClaimView = z.object({
   text: z.string(), // the claim in words: "speeds up the board query"
   how: z.string(), // how a check sees it in production: the connector, the query or dashboard
   state: z.enum(CLAIM_STATES),
+  waiting: z.boolean(), // not observable yet: no traffic has shown it, and a check keeps looking until it does
+  setAside: z.enum(['', 'owner', 'unconfirmable']), // who set it aside: the owner, or the watch (no data source can show it)
   verdict: z.enum(CHECK_VERDICTS).or(z.literal('')), // the last check's judgment, '' before the first
   checkedAt: EpochMs, // epoch ms of that check, 0 before the first
   detail: z.string(), // why, in the check's words: "DrizzleQueryError on gift_cards.balance since 14:05"
@@ -265,6 +284,7 @@ export const WatchView = z.object({
   }),
   releasedAt: EpochMs,
   endsAt: EpochMs,
+  limitUntil: EpochMs, // the reset of the last usage limit that held it, 0 if none (its window was moved out by the wait)
   rollbackAt: EpochMs,
   why: z.string(), // why it is done, stopped or expired
   thread: z.string(), // its T3 chat: the exploration, triage and the fix

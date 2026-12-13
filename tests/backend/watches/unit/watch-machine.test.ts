@@ -41,6 +41,7 @@ const EVENTS: WatchEvent[] = [
   { type: 'redeployed' },
   { type: 'window_over', at: ENDS },
   { type: 'extend', endsAt: ENDS + HOUR_MS },
+  { type: 'close_window', at: T0 + HOUR_MS },
   { type: 'stop', by: 'the owner' },
 ];
 
@@ -81,7 +82,14 @@ const MATRIX: [WatchState, Partial<WatchContext>, Partial<Record<WatchEvent['typ
   [
     'watching',
     RELEASED,
-    { hit: 'hit', rolled_back: 'paused_rollback', window_over: 'done', extend: 'watching', ...HOLDS },
+    {
+      hit: 'hit',
+      rolled_back: 'paused_rollback',
+      window_over: 'done',
+      extend: 'watching',
+      close_window: 'watching',
+      ...HOLDS,
+    },
   ],
   [
     'hit',
@@ -90,6 +98,7 @@ const MATRIX: [WatchState, Partial<WatchContext>, Partial<Record<WatchEvent['typ
       triaged: 'watching',
       window_over: 'hit',
       extend: 'hit',
+      close_window: 'hit',
       rolled_back: 'hit',
       redeployed: 'hit',
       ...HOLDS,
@@ -103,12 +112,23 @@ const MATRIX: [WatchState, Partial<WatchContext>, Partial<Record<WatchEvent['typ
       hit: 'hit',
       window_over: 'fixing',
       extend: 'fixing',
+      close_window: 'fixing',
       rolled_back: 'fixing',
       redeployed: 'fixing',
       ...HOLDS,
     },
   ],
-  ['paused_rollback', RELEASED, { redeployed: 'watching', window_over: 'done', extend: 'paused_rollback', ...HOLDS }],
+  [
+    'paused_rollback',
+    RELEASED,
+    {
+      redeployed: 'watching',
+      window_over: 'done',
+      extend: 'paused_rollback',
+      close_window: 'paused_rollback',
+      ...HOLDS,
+    },
+  ],
   [
     'needs_you',
     { ...RELEASED, need: { kind: 'error', server: '', detail: 'x' }, resumeTo: 'watching' },
@@ -119,6 +139,7 @@ const MATRIX: [WatchState, Partial<WatchContext>, Partial<Record<WatchEvent['typ
       rolled_back: 'needs_you',
       redeployed: 'needs_you',
       extend: 'needs_you',
+      close_window: 'needs_you',
       window_over: 'done', // held on the owner when the window ends: it ends
       signin_lost: 'needs_you',
       not_connected: 'needs_you',
@@ -304,12 +325,14 @@ describe('the watch machine', () => {
     expect(() => moveWatch(repaired, { type: 'repair' })).toThrow();
   });
 
-  test('the window: extended up to 24 h after release, and a window that ended during a fix ends the watch after it', () => {
+  test('the window: extended with no limit after release, and a window that ended during a fix ends the watch after it', () => {
     const watching = at('watching', RELEASED);
-    expect(moveWatch(watching, { type: 'extend', endsAt: T0 + MAX_HOURS * HOUR_MS }).context.endsAt).toBe(
-      T0 + 24 * HOUR_MS,
-    );
-    expect(() => moveWatch(watching, { type: 'extend', endsAt: T0 + MAX_HOURS * HOUR_MS + 1 })).toThrow();
+    // past 24 h, past a week: no cap on an extension
+    for (const hours of [MAX_HOURS, MAX_HOURS + 1, 24 * 30]) {
+      expect(moveWatch(watching, { type: 'extend', endsAt: T0 + hours * HOUR_MS }).context.endsAt).toBe(
+        T0 + hours * HOUR_MS,
+      );
+    }
     expect(() => moveWatch(watching, { type: 'extend', endsAt: ENDS - MINUTE_MS })).toThrow(); // shorter is not an extension
     const fixing = run([{ type: 'hit' }, { type: 'triaged', open: true }, { type: 'window_over', at: ENDS }], watching);
     expect([watchState(fixing), fixing.context.windowOver]).toEqual(['fixing', true]);
@@ -322,6 +345,18 @@ describe('the watch machine', () => {
       fixing,
     );
     expect(watchState(extended)).toBe('watching');
+  });
+
+  test('a usage limit’s wait moves the window out and is kept, and closing the window early needs it still ahead', () => {
+    const watching = at('watching', RELEASED);
+    const held = moveWatch(watching, { type: 'extend', endsAt: ENDS + 2 * HOUR_MS, limitUntil: T0 + HOUR_MS });
+    expect([held.context.endsAt, held.context.limitUntil]).toEqual([ENDS + 2 * HOUR_MS, T0 + HOUR_MS]);
+    // an owner's extension leaves the last limit as it was
+    expect(moveWatch(held, { type: 'extend', endsAt: ENDS + 3 * HOUR_MS }).context.limitUntil).toBe(T0 + HOUR_MS);
+    const closed = moveWatch(watching, { type: 'close_window', at: T0 + MINUTE_MS });
+    expect(closed.context.endsAt).toBe(T0 + MINUTE_MS);
+    expect(() => moveWatch(watching, { type: 'close_window', at: ENDS + MINUTE_MS })).toThrow(); // not earlier: refused
+    expect(() => moveWatch(at('watching', { ...RELEASED, releasedAt: 0 }), { type: 'close_window', at: T0 })).toThrow();
   });
 
   test('a fix nobody answers holds the watch a day past the window at most: then it is done', () => {

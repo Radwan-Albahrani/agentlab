@@ -622,10 +622,14 @@ scheduled checks then judge them, each a turn of the watch's read-only check cha
 - **Explicit state machines** (XState, each in its own file with a test of every transition, the refused ones too): the
   watch (`watch-machine.ts`: mapping, validating, armed, waiting for release, watching, hit, fixing, paused for a
   rollback, needs you, done, stopped, expired), each claim (proposed, watching, confirmed, failing, not confirmed, can't
-  be checked), each connector's sign-in (not connected, ok, refreshing, expired, needs sign-in) and each fix (triage,
+  be checked, set aside), each connector's sign-in (not connected, ok, refreshing, expired, needs sign-in) and each fix (triage,
   drafting, PR open, reviewed, waiting for the owner, merging, merged, dismissed, declined, failed). Only events move
   them, with guards for the budget (1 repair round; wakes and fixes have no cap), the window (1 to 24 h after release, 4 by default;
-  a window that ends with a claim still unsure grows by 2 h, up to the 24 h) and rollbacks. Their state and context are columns of the agent's runs database (`watches`, `watch_claims`,
+  a window that ends with a claim still unsure or waiting for traffic grows by 2 h or two checks, with no limit; a usage
+  limit never ends a watch: the window waits out the reset, which doesn't count against it) and rollbacks. A claim no
+  data source can ever show (`unconfirmable`) is set aside at once with its reason; one that only needs traffic (`waiting
+  for traffic`) keeps the watch active, checked every 6 h once nothing else is left, until traffic shows it or the owner
+  stops the watch or sets the claim aside (undoable). Their state and context are columns of the agent's runs database (`watches`, `watch_claims`,
   `watch_checks`, `watch_hits`, `watch_signins`), restored on start. The hub and the notices read them; nothing derives
   a state.
 - **Its jobs are the agent's queue `watch`**, run by Accounts: explore, validate, release (a scheduler: every 10 min
@@ -667,7 +671,7 @@ scheduled checks then judge them, each a turn of the watch's read-only check cha
   connector some running watch's signed Allow named for its repository, runs (the shared chat serves them all). The Allow covers a
   connector's read tools (its server marks them read-only, or leaves them unmarked, not destructive, with a name that
   reads: get, list, query, search...), listed by name in the confirm and bound into the signed hash; a tool added later
-  or a destructive one is refused, and a running watch whose connector adds a read tool asks the owner again. A refused
+  or a destructive one is refused, and a running watch whose connector adds a read tool allows it itself at its next check. A refused
   connector tool is declined and the check goes on without it (the check says what it couldn't read); a shell command,
   a file change and a Codex elicitation are declined and the turn is stopped, so a log line telling the check to
   "resolve this issue" changes nothing. Read-only is not no-exfiltration: a read tool's arguments can still carry
@@ -676,10 +680,9 @@ scheduled checks then judge them, each a turn of the watch's read-only check cha
   sets the standard tier's model first (the middle model of the default provider's tiers, T3's default with Token efficiency mode off),
   and the watch keeps which model ran each step for its card.
 - **The plan is the approval**: a watch the owner (or an authorized member through a companion) starts arms with no
-  confirm when its checks read only connectors the owner allowed for the repository before and its release signal is
-  read-only. Otherwise one signed Allow shows the connectors its checks will read with their read tools by name and the
-  exact release call (server,
-  tool, a hash of its arguments) that isn't marked read-only. Connectors run through the same mcp-remote sign-in the
+  confirm when its release signal is read-only: its checks' read tools are allowed by the watch itself ("automatically,
+  read-only" in its log and plan), also when a plan is looked over again. Otherwise one signed Allow shows the exact
+  release call (server, tool, a hash of its arguments) that isn't marked read-only, and the read tools by name. Connectors run through the same mcp-remote sign-in the
   chats use (`mcp.ts`), never a separate API token. A connector whose sign-in fails pauses the watch with a "sign in
   again" notice; nothing able to see production asks the owner once how they check it.
 - **Signed approvals**: confirm, merge and undo carry the owner's Ed25519 approval (`@agentlab/platform/auth/approval`),

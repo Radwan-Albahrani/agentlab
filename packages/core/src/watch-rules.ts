@@ -19,6 +19,7 @@ export type WatchState = (typeof WATCH_STATES)[number];
 export const WATCH_OVER: readonly WatchState[] = ['done', 'stopped', 'expired'];
 export const watchOver = (state: WatchState): boolean => WATCH_OVER.includes(state);
 
-// How long a watch may check production after its release, in hours.
+// How long a watch is asked to check production after its release, in hours (extending it has no limit).
 export const MIN_HOURS = 1;
 export const MAX_HOURS = 24;
+export const MAX_EXTEND_HOURS = 24 * 365; // one extension's size, not a total
