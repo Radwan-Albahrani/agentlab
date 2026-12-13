@@ -106,6 +106,22 @@ test('the manifests and lock come along only when packages moved', () => {
   expect(readFileSync(join(release, 'bun.lock'), 'utf8')).toContain('"zod": "4.7.0"');
 });
 
+test('an upgrade changes only the versions: what else the commit changed in a manifest stays', () => {
+  write(over, 'apps/host/package.json', '{"dependencies": {"zod": "4.7.0"}}\n');
+  write(over, 'bun.lock', '{"lockfileVersion": 1, "zod": "4.7.0"}\n');
+  write(
+    release,
+    'apps/host/package.json',
+    '{"exports": {"./map.json": "./map.json"}, "dependencies": {"zod": "4.6.7", "other": "1.0.0"}}\n',
+  );
+  accepted({ npm: { zod: '4.7.0' } });
+  apply(release, over);
+  expect(JSON.parse(readFileSync(join(release, 'apps/host/package.json'), 'utf8'))).toEqual({
+    exports: { './map.json': './map.json' },
+    dependencies: { zod: '4.7.0', other: '1.0.0' },
+  });
+});
+
 test('made against another bun.lock: the pins and Bun still apply, the packages are left out and named', async () => {
   write(over, 'apps/host/package.json', '{"dependencies": {"zod": "4.7.0"}}\n');
   write(over, 'bun.lock', '{"lockfileVersion": 1, "zod": "4.7.0"}\n');

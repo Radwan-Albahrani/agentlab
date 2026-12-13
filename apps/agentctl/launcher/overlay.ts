@@ -55,6 +55,7 @@ export function apply(release: string, dir: string, opts: ApplyOptions = {}): st
     saved,
     before: opts.before && existsSync(opts.before) ? reader(opts.before) : null,
     names: () => manifests(folder),
+    overlayFile: reader(dir),
     said: textOf(stalePath(dir)),
     record: opts.record ?? false,
   });

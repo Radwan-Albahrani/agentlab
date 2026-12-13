@@ -143,6 +143,21 @@ export function changes(
   return lines;
 }
 
+const DEPENDENCY_KINDS = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'] as const;
+
+// The release's manifest with the overlay's version of each upgraded package, and nothing else of the overlay's (its
+// snapshot is older than the commit: its exports, scripts and members must not replace the commit's).
+export function withUpgrades(release: string, snapshot: string | undefined, npm: Record<string, string>): string {
+  const own = JSON.parse(release) as Record<string, Record<string, string> | undefined>;
+  const upgraded = snapshot === undefined ? {} : (JSON.parse(snapshot) as typeof own);
+  for (const kind of DEPENDENCY_KINDS) {
+    const deps = own[kind];
+    if (!deps) continue;
+    for (const name of Object.keys(deps)) if (name in npm) deps[name] = upgraded[kind]?.[name] ?? npm[name] ?? '';
+  }
+  return `${JSON.stringify(own, null, 2)}\n`;
+}
+
 export interface Settled {
   pins: Pins | null; // null: the commit has no versions.json
   take: Overlay | null; // what of the overlay goes in
@@ -225,6 +240,7 @@ export interface ApplyInput {
   saved: Pins | null;
   before: Reader | null;
   names: () => string[]; // the manifests of the overlay folder
+  overlayFile: Reader; // a file of the overlay folder
   said: string | undefined; // stale.json
   record: boolean;
 }
@@ -269,8 +285,14 @@ export function applying(release: string, dir: string, input: ApplyInput): Apply
     ops.push({ write: [join(release, 'versions.json'), text] });
   }
   if (bunChanged) ops.push({ write: [join(release, '.bun-version'), `${pins.bun}\n`] });
-  if (npmChanged)
-    for (const rel of [...input.names(), 'bun.lock']) ops.push({ copy: [join(dir, rel), join(release, rel)] });
+  if (npmChanged) {
+    const npm = take?.npm ?? {};
+    for (const rel of manifests(input.release)) {
+      const own = file(rel);
+      if (own !== undefined) ops.push({ write: [join(release, rel), withUpgrades(own, input.overlayFile(rel), npm)] });
+    }
+    ops.push({ copy: [join(dir, 'bun.lock'), join(release, 'bun.lock')] });
+  }
   if (input.record) {
     ops.push({ write: [pinsPath(dir), `${JSON.stringify(pins, null, 2)}\n`] }); // under the launcher's release lock
     if (stale && saidAbout(input.said, stale).reported) {

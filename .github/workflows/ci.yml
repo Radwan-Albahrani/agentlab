@@ -423,6 +423,8 @@ jobs:
           docker buildx build --load -t agentlab/channels:ci -f apps/backend/docker/channels.Dockerfile .
           # the image holds only the runtime: the code is a release folder of this checkout, mounted into it
           scripts/ci/release.sh "$RUNNER_TEMP/release"
+          # every program's entry file loads from that release (a missing module crashes a service at start)
+          scripts/ci/budget.sh 30 'entries load' -- bun scripts/ci/entries.ts "$RUNNER_TEMP/release"
           # bunfig.toml leaves the e2e folders out of a plain run; this run names its own ignore list instead
           AGENTLAB_CHANNELS_IMAGE=agentlab/channels:ci AGENTLAB_CHANNELS_RELEASE="$RUNNER_TEMP/release" \
             scripts/ci/budget.sh 60 'channels live' -- \

@@ -15,7 +15,6 @@
     "./chat/whatsapp": "./src/chat/whatsapp/index.ts",
     "./chat/*": "./src/chat/*.ts",
     "./cluster": "./src/cluster/index.ts",
-    "./cluster/secrets-map.json": "./src/cluster/secrets-map.json",
     "./cluster/testing": "./src/cluster/testing.ts",
     "./db": "./src/db/index.ts",
     "./companion": "./src/companion/index.ts",
