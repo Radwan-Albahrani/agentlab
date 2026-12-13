@@ -284,6 +284,7 @@ export function check(root: string): Violation[] {
     : [];
   const aliases = aliasesOf(root);
   for (const { name: app } of apps) {
+    if (app === 't3-frontend') continue; // T3's web app with an overlay and patches, in T3's own layout (its README)
     const src = `apps/${app}/src`;
     if (!TARGET_APPS.includes(app))
       out.push({

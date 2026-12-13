@@ -14,7 +14,7 @@
     "es2024": true,
     "node": true
   },
-  "ignorePatterns": ["node_modules", "dist", "apps/web", "packages/ui", "tests/web", "tests/ui", "**/drizzle/meta"],
+  "ignorePatterns": ["node_modules", "dist", "apps/web", "apps/t3-frontend/overlay","packages/ui", "tests/web", "tests/ui", "**/drizzle/meta"],
   "rules": {
     "agentlab/zones": "error",
     "agentlab/file-roles": "error",
