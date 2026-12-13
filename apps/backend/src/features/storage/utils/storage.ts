@@ -82,17 +82,14 @@ export async function wslCleanup(host: Host, state: StorageState, d: Disk): Prom
   host.events.record('cleanup', `Cleanup started: WSL disk at ${Math.round(d.pct)}% (${gb(d.free)} free)`);
 }
 
-// When the newest cleanup finished after `at` (the janitor's closing event), 0 when none has.
-export function cleanedAfter(host: Host, at: number): number {
+// Whether a cleanup finished after `at` (the janitor's closing event), so the breakdown is out of date.
+export function cleanedSince(host: Host, at: number): boolean {
   for (const e of host.events.list(undefined, 200)) {
-    if (e.at <= at) return 0;
-    if (e.kind === 'cleanup' && (e.title.startsWith('Cleanup freed') || e.title.startsWith('Cleanup: '))) return e.at;
+    if (e.at <= at) return false;
+    if (e.kind === 'cleanup' && (e.title.startsWith('Cleanup freed') || e.title.startsWith('Cleanup: '))) return true;
   }
-  return 0;
+  return false;
 }
-
-// Whether a cleanup finished after `at`, so the breakdown is out of date.
-export const cleanedSince = (host: Host, at: number): boolean => cleanedAfter(host, at) > 0;
 
 export function startScan(host: Host): Promise<void> {
   return inUnit(host, SCAN_UNIT, 'scan', SCAN_MAX_S);
