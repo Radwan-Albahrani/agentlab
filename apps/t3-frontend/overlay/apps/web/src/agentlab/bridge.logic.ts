@@ -58,7 +58,7 @@ export function parseConfig(value: unknown): AgentlabConfig | null {
 export function normalizeHubPath(path: unknown): string | null {
   if (typeof path !== 'string' || path.length > 2048) return null;
   if (!path.startsWith('/') || path.startsWith('//') || path.includes('\\') || path.includes('#')) return null;
-  if (/[\u0000-\u001f]/.test(path)) return null;
+  if ([...path].some((char) => char.charCodeAt(0) < 32)) return null;
   const [pathname = '/', ...rest] = path.split('?');
   const query = new URLSearchParams(rest.join('?'));
   query.delete('embed');
@@ -139,7 +139,8 @@ export function parseHubMessage(data: unknown, origin: string, hubOrigin: string
     }
     case 'title': {
       const title = text(typeof m['title'] === 'string' ? m['title'].trim() : m['title'], 200);
-      return title === undefined ? null : { type: 'title', title };
+      // a path is not a name: the sidebar's name for the section stands in
+      return title === undefined || title.startsWith('/') ? null : { type: 'title', title };
     }
     case 'badge': {
       const count = m['count'];

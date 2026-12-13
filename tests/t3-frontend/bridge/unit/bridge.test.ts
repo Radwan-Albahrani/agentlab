@@ -123,6 +123,7 @@ describe('messages from the hub', () => {
       title: 'Docket',
     });
     expect(from({ source: 'agentlab', type: 'title', title: '' })).toBeNull();
+    expect(from({ source: 'agentlab', type: 'title', title: '/docket' })).toBeNull();
     expect(from({ source: 'agentlab', type: 'title', title: 'x'.repeat(201) })).toBeNull();
     expect(from({ source: 'agentlab', type: 'badge', count: 3 })).toEqual({ type: 'badge', count: 3 });
     expect(from({ source: 'agentlab', type: 'badge', count: -1 })).toBeNull();

@@ -74,7 +74,8 @@ export function AgentlabSurface({ splat, q }: { splat: string | undefined; q: st
   const [ready, setReady] = useState(false);
   const [slow, setSlow] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const [title, setTitle] = useState<string | null>(null);
+  // the hub's name for the page it showed when it said it: a name never outlives its page
+  const [title, setTitle] = useState<{ path: string; text: string } | null>(null);
 
   const send = (message: ParentMessage) => {
     if (hub) frame.current?.contentWindow?.postMessage(message, hub);
@@ -114,7 +115,7 @@ export function AgentlabSurface({ splat, q }: { splat: string | undefined; q: st
         break;
       }
       case 'title':
-        setTitle(message.title);
+        setTitle({ path: shown.current, text: message.title });
         break;
       case 'badge':
         setHubSignal({ needs: message.count });
@@ -152,7 +153,7 @@ export function AgentlabSurface({ splat, q }: { splat: string | undefined; q: st
   }, [hub, attempt]);
 
   const place = PLACES.find((p) => p.key === placeOfPath(hubPath));
-  const heading = title ?? place?.label ?? 'Agentlab';
+  const heading = (title?.path === hubPath ? title.text : undefined) ?? place?.label ?? 'Agentlab';
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the window title follows the page
   useEffect(() => {
     const before = document.title;
