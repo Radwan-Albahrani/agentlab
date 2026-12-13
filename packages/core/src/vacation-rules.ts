@@ -5,11 +5,22 @@
 export const VACATION_ON = 'vacation';
 export const VACATION_UNTIL = 'vacation_until';
 export const VACATION_NOTE = 'vacation_note';
+// The places the owner turned off (it answers in every other: direct messages, and each channel the companion is in, now
+// or later).
+export const VACATION_OFF = 'vacation_off';
+// The allow-list an earlier release kept instead; read once by the upgrade into VACATION_OFF, then removed.
 export const VACATION_PLACES = 'vacation_places';
-export const VACATION_KEYS: readonly string[] = [VACATION_ON, VACATION_UNTIL, VACATION_NOTE, VACATION_PLACES];
+export const VACATION_KEYS: readonly string[] = [VACATION_ON, VACATION_UNTIL, VACATION_NOTE, VACATION_OFF];
 
-// The places it answers in: this one stands for direct messages and group messages, any other is a channel's id.
+// A place in the list: this one stands for direct messages and group messages, any other is a channel's id.
 export const PLACE_DMS = 'dms';
+
+// The exclusions an earlier allow-list comes to: direct messages unless it had them, and each channel the companion is in
+// that it did not have.
+export function exclusionsFrom(allowed: readonly string[], memberChannels: readonly string[]): string[] {
+  const off = allowed.includes(PLACE_DMS) ? [] : [PLACE_DMS];
+  return [...off, ...memberChannels.filter((id) => !allowed.includes(id))];
+}
 
 // What to add when the owner's Slack user token is missing (the switch says it, so does the refusal).
 export const VACATION_TOKEN_NOTE =
@@ -77,7 +88,7 @@ export interface Vacation {
   on: boolean;
   until: number | null; // epoch ms the mode ends at; null: until turned off
   note: string;
-  places: string[]; // PLACE_DMS and channel ids it answers in
+  off: string[]; // PLACE_DMS and channel ids the owner turned off
 }
 
 // A saved end ("2026-12-20T23:59:59+03:00" or epoch ms as text) as epoch ms; null when none or unreadable.
@@ -89,12 +100,12 @@ export function untilOf(value: unknown): number | null {
   return Number.isFinite(at) ? at : null;
 }
 
-export function vacationOf(on: unknown, until: unknown, note: unknown, places: unknown = [PLACE_DMS]): Vacation {
+export function vacationOf(on: unknown, until: unknown, note: unknown, off: unknown = []): Vacation {
   return {
     on: on === true,
     until: untilOf(until),
     note: typeof note === 'string' ? note.trim() : '',
-    places: Array.isArray(places) ? places.filter((p): p is string => typeof p === 'string' && p !== '') : [],
+    off: Array.isArray(off) ? off.filter((p): p is string => typeof p === 'string' && p !== '') : [],
   };
 }
 
@@ -136,12 +147,13 @@ export function scopeOf(m: Seen): Scope | null {
   return m.inThread && !NAMES_SOMEONE.test(m.text) ? 'thread' : null;
 }
 
-// Whether the person's chosen places include where this message came from: direct and group messages are one choice, a
-// channel's messages need that channel picked. A message to the companion itself is in every place it can see: the places
-// limit only what is addressed to the person.
+// Whether the place this message came from is one the person left on: everything is, but what they turned off. Direct and
+// group messages are one choice, each channel is its own; a channel the companion joins later is on until they turn it
+// off. A message to the companion itself is in every place it can see: the choice limits only what is addressed to the
+// person.
 export function inPlaces(v: Vacation, scope: Scope, channel: string): boolean {
   if (scope === 'bot') return true;
-  return scope === 'mention' || scope === 'thread' ? v.places.includes(channel) : v.places.includes(PLACE_DMS);
+  return !v.off.includes(scope === 'mention' || scope === 'thread' ? channel : PLACE_DMS);
 }
 
 // What each scope is called in a line of the activity list.

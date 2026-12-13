@@ -77,7 +77,7 @@ test('the page gets a heartbeat, the settings schema and task cards', async () =
     ['vacation', 'vacation'],
     ['vacation', 'vacation_until'],
     ['vacation', 'vacation_note'],
-    ['vacation', 'vacation_places'],
+    ['vacation', 'vacation_off'],
     ['vacation', 'vacation_team'],
     ['vacation', 'vacation_matters'],
     ['advanced', 'org'],

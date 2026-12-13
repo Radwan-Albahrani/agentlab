@@ -10,6 +10,8 @@ import { COMP, config, log } from '#tests/backend/support/companion/env.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { chat, slack } from '#backend/src/features/channels/index.ts';
 import { routing } from '#backend/src/features/companions/index.ts';
+import { CompanionsSettingsService } from '#backend/src/features/companions/settings.service.ts';
+import { useService } from '#backend/src/core/companion-runtime.ts';
 import * as requests from '#backend/src/features/cases/utils/requests.ts';
 import * as vacation from '#backend/src/features/cases/utils/vacation.ts';
 import * as reply from '#backend/src/features/cases/utils/vacation-reply.ts';
@@ -32,7 +34,7 @@ const IN_AN_HOUR = () => new Date(Date.now() + 3_600_000).toISOString();
 let prompts: string[] = [];
 
 function on(over: Json = {}): void {
-  setSettings({ vacation: true, vacation_places: ['dms', PICKED], ...over });
+  setSettings({ vacation: true, ...over });
 }
 
 beforeEach(async () => {
@@ -172,16 +174,68 @@ test('nothing is taken in while vacation mode is off', async () => {
   expect(pending()).toEqual([]);
 });
 
-test('a message outside the chosen places is noted as left alone and never answered', async () => {
-  on({ vacation_places: ['dms'] });
+test('a message in a place the person turned off is noted as left alone and never answered', async () => {
+  on({ vacation_off: [PICKED] });
   await hear(inChannel(`<@${OWNER}> can you review?`, { user: 'U_ALI' }));
   expect(pending()).toEqual([]);
   expect(events('vacation_skipped')).toHaveLength(1);
-  expect(events('vacation_skipped')[0]?.detail).toContain('outside the places you chose');
-  on({ vacation_places: [PICKED] });
+  expect(events('vacation_skipped')[0]?.detail).toContain('a place you turned off');
+  on({ vacation_off: ['dms'] });
   await hear(dm('are you around?'));
   expect(pending()).toEqual([]);
   expect(events('vacation_skipped')).toHaveLength(2);
+});
+
+test('every place is on by default, a channel the companion joins later included, and turning one off leaves the rest', async () => {
+  on();
+  await hear(dm('are you around?'));
+  await hear(inChannel(`<@${OWNER}> can you review?`, { user: 'U_ALI', channel: 'C_JOINED_LATER', ts: '5.0002' }));
+  expect(pending()).toHaveLength(2);
+  on({ vacation_off: [PICKED] });
+  await hear(inChannel(`<@${OWNER}> and this?`, { user: 'U_ALI', channel: 'C_ANOTHER_NEW', ts: '6.0002' }));
+  expect(pending()).toHaveLength(3);
+  await hear(inChannel(`<@${OWNER}> and here?`, { user: 'U_ALI', ts: '7.0002' })); // PICKED is off
+  expect(pending()).toHaveLength(3);
+});
+
+// the allow-list an earlier release saved becomes the places turned off, once, when the companion's channels are known
+const lists = (...ids: [string, boolean][]) =>
+  spyOn(chat, 'channels').mockReturnValue(
+    ids.map(([id, member]) => ({ id, name: id.toLowerCase(), member, app: 'slack' })),
+  );
+
+test('an earlier allow-list becomes exclusions: the channels the companion is in that it lacked, saved once and the old list removed', () => {
+  lists([PICKED, true], ['C_LEFT_OUT', true], ['C_NOT_IN', false]);
+  config.setSettings({ vacation: true });
+  // as an earlier release saved it (a key no setting names any more)
+  useService(CompanionsSettingsService, (s) => s.set({ vacation_places: ['dms', PICKED] }, 'test'));
+  // until the upgrade runs, the same conversion is what answers
+  expect(reply.current().off).toEqual(['C_LEFT_OUT']);
+  vacation.upgradePlaces();
+  expect(config.setting('vacation_off')).toEqual(['C_LEFT_OUT']);
+  expect(config.stored('vacation_places')).toBeUndefined();
+  // a channel it joins afterwards is on, and the upgrade does not run again
+  lists([PICKED, true], ['C_LEFT_OUT', true], ['C_JOINED_LATER', true]);
+  vacation.upgradePlaces();
+  expect(reply.current().off).toEqual(['C_LEFT_OUT']);
+});
+
+test('an earlier allow-list without direct messages turns them off; one that was never saved leaves everything on', () => {
+  lists([PICKED, true]);
+  useService(CompanionsSettingsService, (s) => s.set({ vacation_places: [PICKED] }, 'test'));
+  vacation.upgradePlaces();
+  expect(config.setting('vacation_off')).toEqual(['dms']);
+  config.setSettings({ vacation_off: [] });
+  vacation.upgradePlaces();
+  expect(config.setting('vacation_off')).toEqual([]);
+});
+
+test('the upgrade waits for the channels to be known, and nothing is lost meanwhile', () => {
+  lists();
+  useService(CompanionsSettingsService, (s) => s.set({ vacation_places: ['dms'] }, 'test'));
+  vacation.upgradePlaces();
+  expect(config.stored('vacation_places')).toEqual(['dms']);
+  expect(reply.current().off).toEqual([]);
 });
 
 test('the person writing in a conversation clears what waited there', async () => {
@@ -831,7 +885,7 @@ const tagged = (text: string, over: Json = {}): Json =>
   inChannel(`${TAG()} ${text}`, { channel: 'C_ELSEWHERE', ...over });
 
 test('a person who may not give work tags the companion in any channel: a message for the person, places or not', async () => {
-  on({ vacation_places: ['dms'] }); // C_ELSEWHERE is not picked
+  on({ vacation_off: ['dms', 'C_ELSEWHERE'] }); // both turned off
   await receive(routing.route, tagged('can you check the deploy?', { ts: '820.0002' }), true);
   expect(pending()).toHaveLength(1);
   expect(events('vacation_skipped')).toEqual([]);
@@ -897,7 +951,7 @@ async function routedWith(vacationOn: boolean, messages: Json[]): Promise<{ call
     calls.push(`task ${ts} ${text} for ${guest ?? ''}`);
     return Promise.resolve();
   });
-  setSettings({ vacation: vacationOn, vacation_places: ['dms', PICKED], review_requests: 'team', access: ['U_ALI'] });
+  setSettings({ vacation: vacationOn, review_requests: 'team', access: ['U_ALI'] });
   for (const m of messages) await receive(routing.route, m, true);
   await settled();
   return { calls, pending: pending().length };
@@ -1006,7 +1060,7 @@ test('it switches itself off at the end date and tells the person what came in',
   await hear(dm('are you around?'));
   await settle();
   expect(reply.record().active).toBe(true);
-  setSettings({ vacation: true, vacation_places: ['dms'], vacation_until: new Date(Date.now() - 1000).toISOString() });
+  setSettings({ vacation: true, vacation_until: new Date(Date.now() - 1000).toISOString() });
   vacation.tick();
   await settled();
   expect(config.setting('vacation')).toBe(false);
@@ -1022,22 +1076,11 @@ test('turning it on needs the Slack user token', () => {
   expect(vacation.refusal({ vacation: false })).toBe('');
 });
 
-test('turning it on needs an end date ahead, somewhere to answer, and a channel the companion is in', () => {
+test('turning it on needs an end date ahead; the places turned off never stop it, even all of them', () => {
   spyOn(chat, 'actsAsOwnerAnywhere').mockReturnValue(true);
   expect(vacation.refusal({ vacation: true })).toBe('');
   expect(vacation.refusal({ vacation: true, vacation_until: new Date(Date.now() - 1000).toISOString() })).toContain(
     'already passed',
   );
-  expect(vacation.refusal({ vacation: true, vacation_places: [] })).toContain('Pick where');
-  expect(vacation.refusal({ vacation: true, vacation_places: ['dms', 'C_ELSEWHERE'] })).toContain(
-    'invite it there first',
-  );
-  expect(vacation.refusal({ vacation: true, vacation_places: ['C_GHOST'] })).toContain('does not know that channel');
-  expect(vacation.refusal({ vacation: true, vacation_places: ['dms', PICKED] })).toBe('');
-});
-
-test('while it is on, a place cannot be changed to one the companion is not in', () => {
-  spyOn(chat, 'actsAsOwnerAnywhere').mockReturnValue(true);
-  on();
-  expect(vacation.refusal({ vacation_places: ['C_ELSEWHERE'] })).toContain('invite it there first');
+  expect(vacation.refusal({ vacation: true, vacation_off: ['dms', PICKED, 'C_ELSEWHERE'] })).toBe('');
 });

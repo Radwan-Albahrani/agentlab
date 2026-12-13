@@ -19,6 +19,10 @@ export const settingsAccess: CompanionConfigOptions['settings'] = {
   set: (values) => {
     useService(CompanionsSettingsService, (s) => s.set(values, 'companion'));
   },
+  stored: (key) => useService(CompanionsSettingsService, (s) => s.stored(key)),
+  retire: (keys) => {
+    useService(CompanionsSettingsService, (s) => s.retire(keys, 'companion'));
+  },
   patch: (change) => {
     const done = useService(CompanionsSettingsService, (s) =>
       s.patch(change).pipe(

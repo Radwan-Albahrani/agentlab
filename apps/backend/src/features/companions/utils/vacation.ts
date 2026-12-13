@@ -7,7 +7,7 @@ import {
   VACATION_MATTERS,
   VACATION_NOTE,
   VACATION_ON,
-  VACATION_PLACES,
+  VACATION_OFF,
   VACATION_TEAM,
   VACATION_TOKEN_NOTE,
   VACATION_UNTIL,
@@ -29,7 +29,7 @@ type Status = (typeof STATUSES)[number];
 export function vacationInfo(settings: readonly Setting[], apps: readonly AppLink[], mine: boolean): Json | undefined {
   const value = (key: string): unknown => settings.find(([f]) => f.key === key)?.[1];
   if (!settings.some(([f]) => f.key === VACATION_ON)) return undefined;
-  const v = vacationOf(value(VACATION_ON), value(VACATION_UNTIL), value(VACATION_NOTE), value(VACATION_PLACES));
+  const v = vacationOf(value(VACATION_ON), value(VACATION_UNTIL), value(VACATION_NOTE), value(VACATION_OFF));
   const brief = { on: vacationActive(v, now()), until: v.until };
   if (!mine) return brief;
   const can = apps.some((a) => a.id === 'slack' && a.features.some((f) => f.key === 'errands'));
@@ -46,7 +46,7 @@ export function vacationInfo(settings: readonly Setting[], apps: readonly AppLin
   return {
     ...brief,
     note: v.note,
-    places: v.places,
+    off: v.off,
     can,
     why: can ? '' : `Vacation mode needs your Slack user token. ${VACATION_TOKEN_NOTE}`,
     team,

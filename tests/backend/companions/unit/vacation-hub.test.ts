@@ -16,8 +16,8 @@ const field = (key: string, type: Field['type']): Field => ({
   group: 'vacation',
 });
 const settings = (values: Record<string, unknown>): Setting[] =>
-  ['vacation', 'vacation_until', 'vacation_note', 'vacation_places'].map((k) => [
-    field(k, k === 'vacation' ? 'bool' : k === 'vacation_places' ? 'places' : 'text'),
+  ['vacation', 'vacation_until', 'vacation_note', 'vacation_off'].map((k) => [
+    field(k, k === 'vacation' ? 'bool' : k === 'vacation_off' ? 'places' : 'text'),
     values[k],
   ]);
 const slack = (features: string[]): AppLink[] =>
@@ -29,19 +29,19 @@ test('a companion with no vacation setting shows none', () => {
   expect(vacationInfo([], slack(['errands']), true)).toBeUndefined();
 });
 
-test('the owner sees the switch, the end, the note, the places and whether it can be turned on', () => {
+test('the owner sees the switch, the end, the note, the places turned off and whether it can be turned on', () => {
   const values = {
     vacation: true,
     vacation_until: new Date(END).toISOString(),
     vacation_note: 'Back Monday',
-    vacation_places: ['dms', 'C1'],
+    vacation_off: ['dms', 'C1'],
   };
   const info = VacationInfo.parse(vacationInfo(settings(values), slack(['errands']), true));
   expect(info).toEqual({
     on: true,
     until: END,
     note: 'Back Monday',
-    places: ['dms', 'C1'],
+    off: ['dms', 'C1'],
     can: true,
     why: '',
     team: [],
@@ -57,7 +57,7 @@ test('without the Slack user token it cannot be turned on, and says what to add'
 });
 
 test('an admin sees only that it is on, never the note or the places', () => {
-  const values = { vacation: true, vacation_note: 'Back Monday', vacation_places: ['dms'] };
+  const values = { vacation: true, vacation_note: 'Back Monday', vacation_off: ['dms'] };
   const info = VacationInfo.parse(vacationInfo(settings(values), slack(['errands']), false));
   expect(info).toEqual({ on: true, until: null });
 });

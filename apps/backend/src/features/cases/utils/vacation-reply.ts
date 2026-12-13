@@ -5,11 +5,13 @@
 import {
   VACATION_EVENTS,
   VACATION_NOTE,
+  VACATION_OFF,
   VACATION_ON,
   VACATION_PLACES,
   VACATION_REPLY_GAP_MS,
   VACATION_UNTIL,
   VACATION_VIA,
+  exclusionsFrom,
   markerLine,
   vacationActive,
   vacationOf,
@@ -36,13 +38,32 @@ export const AUTO_NOTE = 'vacation mode: sent without your OK';
 // A task vacation mode started says so in how it came (a stored fact, so a restart keeps it).
 export const isVacation = (task: Task): boolean => task.audit?.via === VACATION_VIA;
 
+// The ids of the channels the companion is in.
+export const memberChannels = (): string[] =>
+  chat
+    .channels()
+    .filter((c) => c.member)
+    .map((c) => c.id);
+
+// The allow-list an earlier release saved, when it is still saved (the upgrade has not run yet).
+export function oldPlaces(): string[] | null {
+  const saved = config.stored(VACATION_PLACES);
+  return Array.isArray(saved) ? saved.filter((p): p is string => typeof p === 'string') : null;
+}
+
+// The places turned off: the saved exclusions, or until the upgrade runs what an earlier allow-list comes to.
+function placesOff(): unknown {
+  const old = oldPlaces();
+  return old ? exclusionsFrom(old, memberChannels()) : config.setting(VACATION_OFF);
+}
+
 // The owner's settings as they are now.
 export function current(): Vacation {
   return vacationOf(
     config.setting(VACATION_ON),
     config.setting(VACATION_UNTIL),
     config.setting(VACATION_NOTE),
-    config.setting(VACATION_PLACES),
+    placesOff(),
   );
 }
 

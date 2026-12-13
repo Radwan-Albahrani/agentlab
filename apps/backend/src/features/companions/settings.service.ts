@@ -34,6 +34,10 @@ export class CompanionsSettingsService extends Context.Service<
     readonly value: (key: string) => Effect.Effect<unknown, UnknownCompanionSetting>;
     // the companion's own change of settings it knows; -> void
     readonly set: (values: Readonly<Record<string, unknown>>, by: string) => Effect.Effect<void>;
+    // what is saved under a key as it was saved (undefined when nothing is), whether or not a setting names it any more
+    readonly stored: (key: string) => Effect.Effect<unknown>;
+    // takes a retired key out of the saved settings (an upgrade read it first); -> void
+    readonly retire: (keys: readonly string[], by: string) => Effect.Effect<void>;
     // the hub's or the host's change: every key one of its settings and every value checked first; -> the new version
     readonly patch: (
       change: SettingsChange,
@@ -46,9 +50,9 @@ export class CompanionsSettingsService extends Context.Service<
       const path = join(opts.dir, LEFTOVER_FILE);
       let values = (yield* repo.all).values;
 
-      const write = (changes: Readonly<Record<string, unknown>>, by: string) =>
+      const write = (changes: Readonly<Record<string, unknown>>, by: string, removed: readonly string[] = []) =>
         Effect.gen(function* written() {
-          const version = yield* repo.patch(changes, by);
+          const version = yield* repo.patch(changes, by, removed);
           values = (yield* repo.all).values;
           return version;
         });
@@ -94,6 +98,16 @@ export class CompanionsSettingsService extends Context.Service<
             }).pipe(wide('companion.settings.set', { settings: { keys: Object.keys(changes).sort(), by } }))
           : Effect.void;
 
+      const stored = (key: string) => Effect.sync(() => values[key]);
+
+      const retire = (keys: readonly string[], by: string) =>
+        keys.some((k) => k in values)
+          ? Effect.gen(function* retired() {
+              const version = yield* write({}, by, keys);
+              yield* set({ settings: { version } });
+            }).pipe(wide('companion.settings.retire', { settings: { keys: [...keys].sort(), by } }))
+          : Effect.void;
+
       const patch = ({ values: changes, by, ifVersion }: SettingsChange) =>
         Effect.gen(function* patched() {
           const taken: Record<string, unknown> = {};
@@ -115,7 +129,7 @@ export class CompanionsSettingsService extends Context.Service<
         }).pipe(wide('companion.settings.patch', { settings: { keys: Object.keys(changes).sort(), by } }));
 
       yield* takeInLeftover;
-      return { value, set: setOwn, patch };
+      return { value, set: setOwn, stored, retire, patch };
     });
   }
 

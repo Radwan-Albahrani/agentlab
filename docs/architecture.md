@@ -496,12 +496,16 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   they need the owner's Slack user token) follow its channels' apps; the bot's `heartbeat.json` says `apps` too. One
   agent can have two companions side by side: each has its own container, secrets folder, queue and state.
   **Vacation mode** (Slack only, off by default, the owner's own switch on the companion's page, with an optional end
-  date and note) answers for the owner while they are away. Only the places the owner picked count: direct and group
-  messages as one choice, and each channel, which the companion must be a member of (the setting refuses a channel it
-  cannot post in). A message is in scope when it is a direct message, a group message with the owner, or in a picked
-  channel names the owner or replies to them in a thread they started or wrote in; bots, the owner, edits, and a bare
-  @channel or @here are never in scope. A message to the companion itself (a tag of it in any channel it can see, or a
-  direct message to it) counts too, in every place whatever the owner picked, unless its sender may give the companion
+  date and note) answers for the owner while they are away. Every place is on unless the owner turned it off: direct
+  and group messages as one choice, and each channel the companion is a member of, now or later. The setting
+  (`vacation_off`) stores the exclusions, so a channel the companion joins is on at once; an earlier release's
+  allow-list (`vacation_places`) is converted once, when the companion's channels are known, into the places it left
+  out (direct messages unless it had them, and each member channel it lacked), and then removed. The page lists direct
+  messages, then the channels the companion is in by name, each with its switch, and the channels it is not in
+  collapsed below without switches. A message is in scope when it is a direct message, a group message with the
+  owner, or in a channel names the owner or replies to them in a thread they started or wrote in; bots, the owner,
+  edits, and a bare @channel or @here are never in scope. A message to the companion itself (a tag of it in any
+  channel it can see, or a direct message to it) counts too, in every place whatever the owner turned off, unless its sender may give the companion
   work (the access list; the owner always may): theirs is an ordinary task. Vacation mode never takes what the
   companion already does with a message: the requests channel, the owner's and allowed people's tasks, job commands, PR
   watches and PR review requests all route as with the mode off; only a message to the owner, or to the companion by
@@ -538,7 +542,8 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   the same reason; neither fails. The owner is told of each reply in their direct message with the
   companion, a daily digest says what came in, and the mode switches itself off at its end date. The hub lists what came in and what became of each (read from the
   companion's events); an admin sees only that it is on. Vacation mode can also keep the team moving: the owner picks
-  teammates from the People list (the page says what is missing for each, for example no GitHub link) and writes the
+  teammates from the People list (the page says what is missing for each; a teammate with no GitHub link is tapped to
+  link one there, into the same `github_people` pairs the Reviews link keeps) and writes the
   goals and criteria they are judged against; those two are the only settings. Every few hours a quiet chat of the
   agent (`audit.via` = `vacation team`, no progress in Slack) judges from what it sees (Linear activity through the
   Docket tools, pull requests, commits pushed, reviews, CI) whether each teammate is moving; whoever is clearly moving

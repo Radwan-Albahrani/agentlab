@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useCompanion, useNav, useVacation } from '@/shared/api/queries';
 import type { Companion, VacationRow, VacationStatus } from '@agentlab/core/hub-companions';
-import { PLACE_DMS, VACATION_NOTE, VACATION_ON, VACATION_PLACES, VACATION_UNTIL } from '@agentlab/core/vacation-rules';
+import { PLACE_DMS, VACATION_NOTE, VACATION_OFF, VACATION_ON, VACATION_UNTIL } from '@agentlab/core/vacation-rules';
+import { SEARCH_FROM, placeOn, placesOf, withPlace } from '@/features/companions/utils/places';
 import { dayLabel, dayMonth, dateLabel, timeOfDay } from '@/shared/utils/format';
 import {
   EmptyState,
@@ -13,6 +14,7 @@ import {
   page,
   press,
   Row,
+  SearchField,
   SkeletonRows,
   Stack,
   Status,
@@ -180,50 +182,89 @@ function Activity({ d, rows }: { d: Companion; rows: VacationRow[] }) {
   );
 }
 
-/** Where it answers: direct messages as one choice, and each channel it is in. One it is not in is told to be invited. */
+/** Where it answers: on everywhere, direct messages first and then each channel it is in by name, each with its switch to
+ * turn it off; the channels it is not in sit collapsed below, without switches. */
 function Places({ d }: { d: Companion }) {
   const act = useAct();
-  const places = d.vacation?.places ?? [PLACE_DMS];
-  const channels = (d.channels ?? []).filter((c) => chatApp(c.app ?? d.app).workspace);
-  const set = (next: string[]) => void act(url(d), { key: VACATION_PLACES, value: next });
-  const toggle = (id: string, on: boolean) => {
-    set(on ? [...places, id] : places.filter((p) => p !== id));
-  };
+  const off = d.vacation?.off ?? [];
+  const all = (d.channels ?? []).filter((c) => chatApp(c.app ?? d.app).workspace);
+  const [q, setQ] = useState('');
+  const [open, setOpen] = useState(false);
+  const { inIt, notIn } = placesOf(all, q);
+  const toggle = (id: string, on: boolean) => void act(url(d), { key: VACATION_OFF, value: withPlace(off, id, on) });
+  const quiet = q.trim() !== '' && !inIt.length && !notIn.length;
   return (
-    <Group
-      header="Where it answers"
-      footer={`${d.display} answers only in the places you pick, and only when a message is for you: a direct message, a group chat with you, or a channel message that names you or replies to you in a thread. It answers a channel in its thread, as itself. It has to be in a channel to answer there: /invite @${d.display}.`}
-    >
-      <SwitchRow
-        title="Direct messages"
-        detail="And group chats with you"
-        checked={places.includes(PLACE_DMS)}
-        onCheckedChange={(on) => {
-          toggle(PLACE_DMS, on);
-        }}
-      />
-      {channels.map((c) => {
-        const on = places.includes(c.id);
-        return (
+    <>
+      <Group
+        header="Where it answers"
+        footer={`${d.display} answers in direct messages and in every channel it is in, now or later, unless you turn the place off. It answers only what is for you: a direct message, a group chat with you, or a channel message that names you or replies to you in a thread. In a channel it answers in that thread, as itself.`}
+      >
+        {all.length > SEARCH_FROM && (
+          <Row
+            title={
+              <SearchField
+                aria-label="Search channels"
+                placeholder="Search channels"
+                value={q}
+                onChange={(e) => {
+                  setQ(e.target.value);
+                }}
+              />
+            }
+          />
+        )}
+        {q.trim() === '' && (
+          <SwitchRow
+            title="Direct messages"
+            detail="And group chats with you"
+            checked={placeOn(off, PLACE_DMS)}
+            onCheckedChange={(on) => {
+              toggle(PLACE_DMS, on);
+            }}
+          />
+        )}
+        {inIt.map((c) => (
           <SwitchRow
             key={c.id}
             title={`#${c.name}`}
-            detail={
-              c.member || on
-                ? c.member
-                  ? undefined
-                  : `${d.display} left: invite it again`
-                : `Invite ${d.display} there first`
-            }
-            checked={on}
-            disabled={!c.member && !on}
-            onCheckedChange={(next) => {
-              toggle(c.id, next);
+            checked={placeOn(off, c.id)}
+            onCheckedChange={(on) => {
+              toggle(c.id, on);
             }}
           />
-        );
-      })}
-    </Group>
+        ))}
+        {!all.some((c) => c.member) && (
+          <Row
+            icon={<GlyphTile icon="info" />}
+            title="Not in any channel yet"
+            detail={`/invite @${d.display} in one`}
+          />
+        )}
+        {quiet && <Row title="No channel matches" detail={`Nothing is called “${q.trim()}”`} wrap />}
+      </Group>
+      {notIn.length > 0 && (
+        <Group
+          footer={
+            open
+              ? `${d.display} can only answer where it is a member: /invite @${d.display} in a channel and it shows up above, on.`
+              : undefined
+          }
+        >
+          <Row
+            title={`Not in ${notIn.length} ${notIn.length === 1 ? 'channel' : 'channels'}`}
+            value={open ? 'Hide' : 'Show'}
+            chevron
+            render={press(() => {
+              setOpen(!open);
+            })}
+          />
+          {open &&
+            notIn.map((c) => (
+              <Row key={c.id} icon={<GlyphTile icon="eye" />} title={`#${c.name}`} detail="Not a member" />
+            ))}
+        </Group>
+      )}
+    </>
   );
 }
 

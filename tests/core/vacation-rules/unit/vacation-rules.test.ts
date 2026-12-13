@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   PLACE_DMS,
   VACATION_MARKER,
+  exclusionsFrom,
   firstName,
   hasMarker,
   inPlaces,
@@ -64,20 +65,41 @@ describe('which messages are in scope', () => {
   });
 });
 
-describe('the places the person chose', () => {
-  const v = vacationOf(true, null, '', [PLACE_DMS, 'C_PICKED']);
-
-  test('direct and group messages are one choice', () => {
+describe('the places the person turned off', () => {
+  test('everything is on until turned off, a channel it joins later included', () => {
+    const v = vacationOf(true, null, '');
+    expect(v.off).toEqual([]);
     expect(inPlaces(v, 'dm', 'D1')).toBe(true);
     expect(inPlaces(v, 'group', 'G1')).toBe(true);
-    expect(inPlaces(vacationOf(true, null, '', ['C_PICKED']), 'dm', 'D1')).toBe(false);
+    expect(inPlaces(v, 'mention', 'C_JOINED_LATER')).toBe(true);
+    expect(inPlaces(v, 'thread', 'C_JOINED_LATER')).toBe(true);
   });
 
-  test('a channel answers only when picked', () => {
-    expect(inPlaces(v, 'mention', 'C_PICKED')).toBe(true);
-    expect(inPlaces(v, 'thread', 'C_PICKED')).toBe(true);
-    expect(inPlaces(v, 'mention', 'C_OTHER')).toBe(false);
-    expect(inPlaces(vacationOf(true, null, '', [PLACE_DMS]), 'mention', 'C_PICKED')).toBe(false);
+  test('direct and group messages are one choice', () => {
+    const v = vacationOf(true, null, '', [PLACE_DMS]);
+    expect(inPlaces(v, 'dm', 'D1')).toBe(false);
+    expect(inPlaces(v, 'group', 'G1')).toBe(false);
+    expect(inPlaces(v, 'mention', 'C1')).toBe(true);
+  });
+
+  test('a channel turned off is quiet, the others are not', () => {
+    const v = vacationOf(true, null, '', ['C_OFF']);
+    expect(inPlaces(v, 'mention', 'C_OFF')).toBe(false);
+    expect(inPlaces(v, 'thread', 'C_OFF')).toBe(false);
+    expect(inPlaces(v, 'mention', 'C_OTHER')).toBe(true);
+    expect(inPlaces(v, 'dm', 'D1')).toBe(true);
+  });
+
+  test('an earlier allow-list comes to the places it left out: direct messages unless it had them, the channels the companion is in that it lacked', () => {
+    expect(exclusionsFrom([PLACE_DMS, 'C_A'], ['C_A', 'C_B', 'C_C'])).toEqual(['C_B', 'C_C']);
+    expect(exclusionsFrom(['C_A'], ['C_A', 'C_B'])).toEqual([PLACE_DMS, 'C_B']);
+    expect(exclusionsFrom([PLACE_DMS], [])).toEqual([]);
+    // a channel it was allowed in that the companion has left is not an exclusion, and one joined later is not either
+    expect(exclusionsFrom([PLACE_DMS, 'C_GONE'], ['C_A'])).toEqual(['C_A']);
+    const upgraded = vacationOf(true, null, '', exclusionsFrom([PLACE_DMS, 'C_A'], ['C_A', 'C_B']));
+    expect(inPlaces(upgraded, 'mention', 'C_A')).toBe(true);
+    expect(inPlaces(upgraded, 'mention', 'C_B')).toBe(false);
+    expect(inPlaces(upgraded, 'mention', 'C_NEW')).toBe(true);
   });
 });
 
@@ -115,9 +137,9 @@ describe('when it is on', () => {
     expect(untilOf(null)).toBeNull();
   });
 
-  test('the note is trimmed and the places keep only text', () => {
+  test('the note is trimmed and the places turned off keep only text', () => {
     const v = vacationOf(true, null, '  Back Monday ', [PLACE_DMS, 3, '', 'C1']);
     expect(v.note).toBe('Back Monday');
-    expect(v.places).toEqual([PLACE_DMS, 'C1']);
+    expect(v.off).toEqual([PLACE_DMS, 'C1']);
   });
 });

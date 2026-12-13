@@ -1,15 +1,15 @@
 // Vacation mode: while the owner is away, the messages in its scope (direct messages, group messages, and in the channels
-// they picked a mention of them or a reply to them in a thread they are in) get a reply from the companion, in its own
+// the companion is in a mention of them or a reply to them in a thread they are in; the places they turned off aside) get a reply from the companion, in its own
 // name and marked as written on the owner's behalf. Each one is an errand-like case in the owner's DM: the agent drafts
 // the reply from the owner's own context, and a quick check reads the draft before it goes (vacation-review.ts): a clean
 // reply goes without the owner's OK, and what only the owner may answer is asked in Slack and Needs you. Reading uses the owner's Slack user token; nothing is written with it.
 //
 // Slack-only (chat.actsAsOwner): routing.ts calls it for Slack messages only.
 import {
-  PLACE_DMS,
   SCOPE_WORDS,
   VACATION_EVENTS,
   VACATION_NOTE,
+  VACATION_OFF,
   VACATION_ON,
   VACATION_PLACES,
   TRIAGE_UNKNOWN,
@@ -23,6 +23,7 @@ import {
   VACATION_UNTIL,
   VACATION_VIA,
   batchReady,
+  exclusionsFrom,
   markerLine,
   waitingText,
   inPlaces,
@@ -41,7 +42,17 @@ import { notices } from '@/features/outbox/index.ts';
 import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
 import * as requests from './requests.ts';
 import * as review from './vacation-review.ts';
-import { current, active, convKey, event, record, isVacation, untilWord } from './vacation-reply.ts';
+import {
+  current,
+  active,
+  convKey,
+  event,
+  memberChannels,
+  oldPlaces,
+  record,
+  isVacation,
+  untilWord,
+} from './vacation-reply.ts';
 import * as vacationTeam from './vacation-team.ts';
 import { key, later, prompts, save, state, tasking as tasks, type Json, type Request } from '@/features/tasks/index.ts';
 import { firstSentence, quote } from '@agentlab/platform/chat/text';
@@ -143,8 +154,8 @@ export async function noticed(ev: Json, toBot = false): Promise<boolean> {
   const ts = str(ev['ts']);
   const thr = str(ev['thread_ts']) || null;
   const mentions = text.includes(`<@${owner}>`);
-  // a reply in a thread needs a read to know whether the owner is in it: only in a channel they picked
-  const lookup = isChannel(type) && !mentions && thr !== null && thr !== ts && v.places.includes(ch);
+  // a reply in a thread needs a read to know whether the owner is in it: not in a channel they turned off
+  const lookup = isChannel(type) && !mentions && thr !== null && thr !== ts && !v.off.includes(ch);
   const base = {
     channelType: type,
     user,
@@ -164,7 +175,7 @@ export async function noticed(ev: Json, toBot = false): Promise<boolean> {
   if (!inPlaces(v, scope, ch)) {
     event(VACATION_EVENTS.skipped, `${who}: ${firstSentence(asked, 80)}`, {
       to: who,
-      detail: seenDetail(who, scope, { ch, ts, im }, asked, 'outside the places you chose'),
+      detail: seenDetail(who, scope, { ch, ts, im }, asked, 'a place you turned off'),
     });
     return true;
   }
@@ -211,9 +222,24 @@ export function stopSettling(): void {
 
 // --- what is done with it -------------------------------------------------------------------------------------------
 
+// An earlier release kept the places it answers in as an allow-list: it becomes the places turned off (direct messages if
+// they were not in it, and each channel the companion is in that were not), saved once, and the old list is removed. It
+// waits for the companion's channels to be known; until it has run, `current()` reads the same conversion.
+export function upgradePlaces(): void {
+  const old = oldPlaces();
+  if (!old) {
+    if (config.stored(VACATION_PLACES) !== undefined) config.retire([VACATION_PLACES]); // not a list: nothing to keep
+    return;
+  }
+  if (!chat.channels().length) return;
+  config.setSettings({ [VACATION_OFF]: exclusionsFrom(old, memberChannels()) });
+  config.retire([VACATION_PLACES]);
+}
+
 // The conversations that settled (batchReady) are handled; the mode's start, end and daily digest. Every pass, and when a
 // conversation settles.
 export function tick(): void {
+  upgradePlaces();
   const rec = record();
   const now = Date.now();
   for (const [k, p] of Object.entries(rec.pending)) {
@@ -263,7 +289,7 @@ export async function digest(when: 'daily' | 'ended'): Promise<void> {
           `${count(VACATION_EVENTS.seen)} to answer`,
           `${count(VACATION_EVENTS.sent)} answered for you`,
           `${holding} given a holding reply and waiting for your answer (only you could answer them)`,
-          `${left} left alone (outside your places, or already answered)`,
+          `${left} left alone (in a place you turned off, or already answered)`,
           ...(count(VACATION_EVENTS.failed) ? [`${count(VACATION_EVENTS.failed)} that could not be sent`] : []),
         ]
       : []),
@@ -542,8 +568,7 @@ tasks.onTurnEnd((task, outcome) => {
 // --- the switch -----------------------------------------------------------------------------------------------------
 
 // Why a change of the settings may not be made, in the words the hub shows ('' when it may). Turning it on needs the
-// owner's Slack user token; the places must be ones it can answer in (it has to be in each channel); an end date has to
-// lie ahead.
+// owner's Slack user token; an end date has to lie ahead.
 export function refusal(values: Record<string, unknown>): string {
   const now = Date.now();
   const after = (k: string, fallback: unknown): unknown => (k in values ? values[k] : fallback);
@@ -551,7 +576,7 @@ export function refusal(values: Record<string, unknown>): string {
     after(VACATION_ON, config.setting(VACATION_ON)),
     after(VACATION_UNTIL, config.setting(VACATION_UNTIL)),
     after(VACATION_NOTE, config.setting(VACATION_NOTE)),
-    after(VACATION_PLACES, config.setting(VACATION_PLACES)),
+    after(VACATION_OFF, config.setting(VACATION_OFF)),
   );
   if (VACATION_TEAM in values) {
     const picked = values[VACATION_TEAM];
@@ -565,14 +590,5 @@ export function refusal(values: Record<string, unknown>): string {
   if (!chat.actsAsOwnerAnywhere())
     return `Vacation mode reads your messages with your Slack user token. ${VACATION_TOKEN_NOTE}`;
   if (next.until !== null && next.until <= now) return 'The end date has already passed.';
-  if (!next.places.length) return `Pick where ${config.NAME} answers: direct messages, or a channel.`;
-  for (const place of next.places) {
-    if (place === PLACE_DMS) continue;
-    const found = chat.channels().find((c) => c.id === place);
-    if (!found) return `${config.NAME} does not know that channel: pick one it can see.`;
-    if (!found.member) {
-      return `${config.NAME} is not in #${found.name}: invite it there first (/invite @${config.NAME}), then pick it.`;
-    }
-  }
   return '';
 }
