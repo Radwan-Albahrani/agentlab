@@ -237,7 +237,7 @@ function GithubSheet({
     <FormSheet
       open={open}
       onOpenChange={shut}
-      title={`GitHub for ${who.label}`}
+      title="GitHub"
       submit="Save"
       busy={busy}
       canSubmit={valid && !taken && login !== (current[0] ?? '')}
@@ -247,6 +247,7 @@ function GithubSheet({
     >
       <Stack gap="section">
         <Group
+          header={who.label}
           footer={
             taken
               ? `${login} is already linked to ${field?.options?.find((o) => o.value === holder)?.label ?? 'someone else'}.`
@@ -256,7 +257,7 @@ function GithubSheet({
           <Row
             title={
               <TextField
-                aria-label="GitHub username"
+                aria-label={`GitHub username for ${who.label}`}
                 placeholder="GitHub username"
                 value={typed}
                 autoCapitalize="off"

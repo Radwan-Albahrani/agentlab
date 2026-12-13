@@ -195,20 +195,24 @@ function Places({ d }: { d: Companion }) {
   const quiet = q.trim() !== '' && !inIt.length && !notIn.length;
   return (
     <>
-      {all.length > SEARCH_FROM && (
-        <SearchField
-          aria-label="Search channels"
-          placeholder="Search channels"
-          value={q}
-          onChange={(e) => {
-            setQ(e.target.value);
-          }}
-        />
-      )}
       <Group
         header="Where it answers"
         footer={`${d.display} answers in direct messages and in every channel it is in, now or later, unless you turn the place off. It answers only what is for you: a direct message, a group chat with you, or a channel message that names you or replies to you in a thread. In a channel it answers in that thread, as itself.`}
       >
+        {all.length > SEARCH_FROM && (
+          <Row
+            title={
+              <SearchField
+                aria-label="Search channels"
+                placeholder="Search channels"
+                value={q}
+                onChange={(e) => {
+                  setQ(e.target.value);
+                }}
+              />
+            }
+          />
+        )}
         {q.trim() === '' && (
           <SwitchRow
             title="Direct messages"
