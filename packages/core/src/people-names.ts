@@ -367,3 +367,25 @@ export function sameName(a: Name, b: Name): boolean {
 export function nameKey(name: Name): string {
   return name.words.map((w) => w.canon || w.fold).join(' ');
 }
+
+// --- how a person is shown --------------------------------------------------------------------------------------------
+
+// A name made of marks only ("." "-" "…" or blank) is no name.
+export const hasName = (name: string): boolean => /[\p{L}\p{N}]/u.test(name);
+
+// A number as it reads: "+971501234567" as "+971 501 234 567" (the calling code, then groups of three).
+export function formatPhone(phone: string): string {
+  const digits = phone.replace(/\D/g, '');
+  if (!digits) return '';
+  const code = callingCode(digits);
+  const rest = digits.slice(code.length).replace(/(\d{3})(?=\d)/g, '$1 ');
+  return `+${[code, rest].filter(Boolean).join(' ')}`;
+}
+
+// What an identity is called where it is shown: the name its app gave, else its @handle, else its number, else that
+// nobody knows it ("Unknown WhatsApp contact"); an id is never a name.
+export function shownName(who: { name: string; handle: string; phone: string }, app: string): string {
+  const name = who.name.trim();
+  if (hasName(name)) return name;
+  return who.handle || formatPhone(who.phone) || `Unknown ${app} contact`;
+}

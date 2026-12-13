@@ -442,6 +442,7 @@ describe('The People page', () => {
   beforeEach(() => {
     t.up.peopleLists[SARA_P] = {
       people: [rami, lena],
+      found: [],
       suggestions: [{ key: `${rami.id}:${lena.id}`, a: rami, b: lena, reason: 'partial' }],
       ambiguous: 1,
     };

@@ -24,7 +24,7 @@ export interface ChannelsClientApi {
   control(person: string, channel: string, event: 'PAUSE' | 'RESUME' | 'RESTART'): Promise<ChannelStatus>;
   link(person: string, channel: string, phone: string): Promise<void>;
   // the person's own people list (who is who across their chat apps), or null while their service doesn't answer
-  people(person: string): Promise<PeopleView | null>;
+  people(person: string, find?: string): Promise<PeopleView | null>;
   // what the person does to their people list; the service's refusal is theirs to read
   peopleAct(person: string, act: PeopleAct): Promise<void>;
 }
@@ -87,9 +87,9 @@ export class ChannelsClient extends Context.Service<ChannelsClient, ChannelsClie
       link: async (person, channel, phone) => {
         await call(() => api(person, 30_000).link({ channel, phone }));
       },
-      people: async (person) => {
+      people: async (person, find) => {
         try {
-          return await peopleApi(person, 4_000).list({});
+          return await peopleApi(person, 4_000).list(find ? { find } : {});
         } catch {
           return null;
         }

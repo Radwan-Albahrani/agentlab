@@ -365,6 +365,22 @@ describe('the lifecycle', () => {
   });
 });
 
+test('a companion writing into a person’s chat makes them someone who matters', async () => {
+  const [open] = scripted();
+  const w = world(open);
+  secrets(w, 'home-slack', SLACK_SECRETS);
+  const actor = run(SLACK, w);
+  await actor.start();
+  w.deps.people.sync('home-slack', [
+    { id: 'U_RAMI', name: 'Rami Haddad', phone: '', email: '', handle: 'rami', aliases: [] },
+    { id: 'U_LENA', name: 'Lena Park', phone: '', email: '', handle: 'lena', aliases: [] },
+  ]);
+  expect(w.deps.people.page().people).toEqual([]);
+  await actor.send('leafy', { op: 'post', conversation: 'U_RAMI', thread: null, text: 'hi' });
+  expect(w.deps.people.page().people.map((p) => p.name)).toEqual(['Rami Haddad']);
+  expect(w.deps.people.page().people[0]?.apps[0]?.lastMs).toBeGreaterThan(0);
+});
+
 test("on a shared channel whose transport doesn't sign, each send is signed once with its companion; a sole one not", async () => {
   const [open, s] = scripted(); // a transport that doesn't sign (SIGNS false)
   const w = world(open);

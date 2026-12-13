@@ -75,6 +75,7 @@ import type { Logger } from '../../log/index.ts';
 import { errorText, escapeRegExp } from '../../utils/text.ts';
 import { DAY_MS, fromIso, HOUR_MS, MINUTE_MS, SECOND_MS } from '../../utils/time.ts';
 import { adapter } from '@agentlab/core/chat-apps';
+import { hasName } from '@agentlab/core/people-names';
 
 export const PORT = 8791; // the webhook GOWA posts to (http://companion:8791/whatsapp)
 export const CALL_WINDOW_MS = DAY_MS; // a call opens its chat for a day; each new call there renews it
@@ -138,7 +139,7 @@ export interface Hold {
 // called it; last: the newest ts minted (a ts, in seconds: see mint()); hold: what WhatsApp did to the account;
 // timelock: {until}; names: {JID: the name WhatsApp showed}; heard: the newest message time GOWA told it of (a replay
 // starts there); commands: {1:1 chat: when the owner last sent /allow or /deny}; opened: {1:1 chat: when openDm last
-// opened it for a message the owner asked for}
+// opened it for a message the owner asked for}; lids: {hidden id: the number WhatsApp showed it with}
 export interface Meta {
   owner: string;
   owner_lid: string;
@@ -151,6 +152,7 @@ export interface Meta {
   heard: number;
   commands: Record<string, number>;
   opened: Record<string, number>;
+  lids: Record<string, string>;
 }
 
 // One logged message (wa:log:<chat>): a call it took, or a message it sent (me).
@@ -250,6 +252,7 @@ function fresh(): { meta: Meta; status: WhatsappTransport['status'] } {
       heard: 0,
       commands: {},
       opened: {},
+      lids: {},
     },
     status: { okAt: 0, upSince: 0, connected: false, loggedIn: false, error: '' },
   };
@@ -843,7 +846,15 @@ export class WhatsappTransport implements WebhookTransport {
       }
       return this.meta.owner;
     }
+    this.learnLid(chat, lid);
     return CHATS.some((s) => chat.endsWith(s)) ? chat : '';
+  }
+
+  // A 1:1 chat that came by number and by hidden id says which number a hidden id is.
+  private learnLid(chat: string, lid: string): void {
+    if (!chat.endsWith(PERSON_JID) || !lid.endsWith('@lid') || this.meta.lids[lid] === chat) return;
+    this.meta.lids[lid] = chat;
+    this.dirty.add('meta');
   }
 
   // Descriptors of a call's media, for fetchFile(): GOWA downloads one only when asked.
@@ -937,6 +948,8 @@ export class WhatsappTransport implements WebhookTransport {
   // hasAccess). Never in a group. at: when they called (a replay's; else now), the start of their CALL_WINDOW_MS.
   private guestCall(p: Json, at: number | null = null): (() => Promise<void>) | null {
     const chat = str(p['chat_id']);
+    this.learnLid(chat, str(p['chat_lid']));
+    this.learnLid(this.bare(str(p['from'])), str(p['from_lid']));
     const wid = str(p['id']);
     const self = this.selfChats();
     if (!this.meta.owner || !wid || !this.personChat(chat) || self.has(str(p['chat_lid']))) return null;
@@ -1270,14 +1283,26 @@ export class WhatsappTransport implements WebhookTransport {
       background.later(this.log, 'whatsapp contacts', () => this.refreshContacts());
     }
     const self = this.selfChats();
+    // a name made of marks only (WhatsApp's "." push name) is no name: the saved contact's, else none
+    const named = (jid: string): string =>
+      [this.meta.names[jid], this.contacts.names[jid]].find((n) => n && hasName(n)) ?? '';
     const out = new Map<string, string>();
-    for (const [jid, name] of [...Object.entries(this.contacts.names), ...Object.entries(this.meta.names)]) {
-      if (isPersonJid(jid) && !self.has(jid)) out.set(jid, this.meta.names[jid] || name);
+    for (const jid of new Set([...Object.keys(this.contacts.names), ...Object.keys(this.meta.names)])) {
+      if (isPersonJid(jid) && !self.has(jid)) out.set(jid, named(jid));
+    }
+    // a hidden id whose number WhatsApp showed with a message is that number's twin
+    const twins = new Map<string, string>();
+    for (const [lid, number] of Object.entries(this.meta.lids)) {
+      if (self.has(number) || (!out.has(lid) && !out.has(number))) continue;
+      out.set(number, out.get(number) || out.get(lid) || '');
+      out.delete(lid);
+      twins.set(number, lid);
     }
     // of exactly one of each under a name, the number is the one
-    const twins = new Map<string, string>();
     const byName = new Map<string, string[]>();
-    for (const [jid, name] of out) byName.set(name.toLowerCase(), [...(byName.get(name.toLowerCase()) ?? []), jid]);
+    for (const [jid, name] of out) {
+      if (name) byName.set(name.toLowerCase(), [...(byName.get(name.toLowerCase()) ?? []), jid]);
+    }
     for (const jids of byName.values()) {
       const lid = jids.filter((j) => j.endsWith('@lid'));
       const number = jids.find((j) => !j.endsWith('@lid'));

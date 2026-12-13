@@ -84,22 +84,19 @@ export function identityLine(a: PersonApp): string {
 /** What a link that opens the person in their own app is called to a screen reader: "Open Rami Haddad in Slack". */
 export const openLabel = (a: PersonApp): string => `Open ${a.name} in ${chatApp(a.app).name}`;
 
-const RECENT_MS = 30 * 86_400_000;
-
 /** The last time the owner or a companion talked with the person on any app, 0 for never. */
 const lastTalk = (p: PersonRow): number => p.apps.reduce((last, a) => Math.max(last, a.lastMs), 0);
 
-/** The default order: people on more than one app and people talked with lately first (the latest first), then the
- * rest by name. */
-export function sortPeople(people: readonly PersonRow[], now = Date.now()): PersonRow[] {
-  const keyed = people.map((p) => {
-    const last = lastTalk(p);
-    const recent = last > 0 && now - last < RECENT_MS;
-    return { p, last, first: p.apps.length > 1 || recent, name: p.name.toLowerCase() };
-  });
-  keyed.sort(
-    (a, b) => Number(b.first) - Number(a.first) || (a.first ? b.last - a.last : 0) || a.name.localeCompare(b.name),
-  );
+/** A name that is a number or says nobody knows them ("Unknown WhatsApp contact"), not one they are called by. */
+const unnamed = (name: string): boolean => !/^\p{L}/u.test(name) || /^Unknown .+ contact$/.test(name);
+
+/** What a person's mark takes its initial from: their name, nothing for a number or an unknown contact. */
+export const markName = (name: string): string => (unnamed(name) ? '' : name);
+
+/** The default order: the latest talk first, then the ones with a name by name, the unnamed (numbers) last. */
+export function sortPeople(people: readonly PersonRow[]): PersonRow[] {
+  const keyed = people.map((p) => ({ p, last: lastTalk(p), unnamed: unnamed(p.name), name: p.name.toLowerCase() }));
+  keyed.sort((a, b) => b.last - a.last || Number(a.unnamed) - Number(b.unnamed) || a.name.localeCompare(b.name));
   return keyed.map((k) => k.p);
 }
 

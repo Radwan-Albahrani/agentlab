@@ -8,6 +8,7 @@ import {
   filterPeople,
   filterSuggestions,
   howLine,
+  markName,
   PAGE_SIZE,
   REASON_WORDS,
   sortPeople,
@@ -87,7 +88,7 @@ function PersonLine({ p, onOpen }: { p: PersonRow; onOpen: () => void }) {
   const apps = [...new Set(p.apps.map((a) => a.app))];
   return (
     <Row
-      icon={<PersonMark name={p.name} />}
+      icon={<PersonMark name={markName(p.name)} />}
       title={
         <>
           {p.name}
@@ -110,20 +111,23 @@ function PersonLine({ p, onOpen }: { p: PersonRow; onOpen: () => void }) {
   );
 }
 
-/** Who your companions can reach, across your chat apps: the list fills itself from what each app lists; it joins the
- * same person on two apps by number, email or name, suggests the doubtful ones, and keeps what you decide. */
+/** Who matters to your companions across your chat apps: those they talked with or you gave access, and anyone you
+ * joined or told apart. The rest of your apps' contacts are not listed; searching finds them, and the same person on two
+ * apps is joined by number, email or name. */
 export default function People() {
-  const query = usePeople();
   const [q, setQ] = useState('');
+  const wanted = useDeferredValue(q);
+  const query = usePeople(wanted.trim());
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [openId, setOpenId] = useState<string | null>(null);
   const data = query.data;
-  const wanted = useDeferredValue(q);
   const sorted = useMemo(() => sortPeople(data?.people ?? []), [data?.people]);
   const found = useMemo(() => filterPeople(sorted, wanted), [sorted, wanted]);
+  const others = useMemo(() => sortPeople(filterPeople(data?.found ?? [], wanted)), [data?.found, wanted]);
   const shown = found.slice(0, limit);
   const suggested = data ? filterSuggestions(data.suggestions, wanted) : [];
-  const open = data?.people.find((p) => p.id === openId);
+  const open = [...(data?.people ?? []), ...(data?.found ?? [])].find((p) => p.id === openId);
+  const searching = wanted.trim() !== '';
   return (
     <Screen title="People">
       <CompanionsOrChannels value="people" />
@@ -145,70 +149,82 @@ export default function People() {
               />
             </Group>
           )}
-          {data.people.length === 0 ? (
+          <SearchField
+            aria-label="Search people"
+            placeholder="Search people and contacts"
+            value={q}
+            onChange={(e) => {
+              setQ(e.target.value);
+              setLimit(PAGE_SIZE);
+            }}
+          />
+          {suggested.length > 0 && (
+            <Group
+              header={`Might be the same person · ${suggested.length}`}
+              footer="Merge joins them as one person; you can split them again any time."
+            >
+              {suggested.map((s) => (
+                <SuggestionRow key={s.key} s={s} />
+              ))}
+            </Group>
+          )}
+          {shown.length > 0 && (
+            <Group header={plural(found.length, 'person', 'people')}>
+              {shown.map((p) => (
+                <PersonLine
+                  key={p.id}
+                  p={p}
+                  onOpen={() => {
+                    setOpenId(p.id);
+                  }}
+                />
+              ))}
+              {found.length > shown.length && (
+                <Row
+                  title={`Show ${Math.min(PAGE_SIZE, found.length - shown.length)} more`}
+                  detail={`${found.length - shown.length} not shown`}
+                  variant="action"
+                  render={press(() => {
+                    setLimit(limit + PAGE_SIZE);
+                  })}
+                />
+              )}
+            </Group>
+          )}
+          {others.length > 0 && (
+            <Group
+              header={`Other contacts · ${others.length}`}
+              footer="Not on your list: your companions haven’t talked with them. Open one to see their apps or merge them with someone."
+            >
+              {others.map((p) => (
+                <PersonLine
+                  key={p.id}
+                  p={p}
+                  onOpen={() => {
+                    setOpenId(p.id);
+                  }}
+                />
+              ))}
+            </Group>
+          )}
+          {shown.length === 0 && others.length === 0 && suggested.length === 0 && (
             <EmptyState
-              icon={<Icon name="people" />}
-              title="No people yet"
+              icon={<Icon name={searching ? 'search' : 'people'} />}
+              title={searching ? 'No one matches' : 'No people yet'}
               action={
-                <Button variant="filled" render={pageLink('/channels')}>
-                  Open channels
-                </Button>
+                searching ? undefined : (
+                  <Button variant="filled" render={pageLink('/channels')}>
+                    Open channels
+                  </Button>
+                )
               }
             >
-              This list fills itself from the chat apps you connect. The same person on two apps is joined by their
-              number, email or name.
+              {searching
+                ? 'Try a name, a number or an app.'
+                : 'People show here once your companions talk with them or you give them access. Search to find anyone else in your chat apps.'}
             </EmptyState>
-          ) : (
-            <>
-              <SearchField
-                aria-label="Search people"
-                placeholder="Search people"
-                value={q}
-                onChange={(e) => {
-                  setQ(e.target.value);
-                  setLimit(PAGE_SIZE);
-                }}
-              />
-              {suggested.length > 0 && (
-                <Group
-                  header={`Might be the same person · ${suggested.length}`}
-                  footer="Merge joins them as one person; you can split them again any time."
-                >
-                  {suggested.map((s) => (
-                    <SuggestionRow key={s.key} s={s} />
-                  ))}
-                </Group>
-              )}
-              {shown.length > 0 ? (
-                <Group header={plural(found.length, 'person', 'people')}>
-                  {shown.map((p) => (
-                    <PersonLine
-                      key={p.id}
-                      p={p}
-                      onOpen={() => {
-                        setOpenId(p.id);
-                      }}
-                    />
-                  ))}
-                  {found.length > shown.length && (
-                    <Row
-                      title={`Show ${Math.min(PAGE_SIZE, found.length - shown.length)} more`}
-                      detail={`${found.length - shown.length} not shown`}
-                      variant="action"
-                      render={press(() => {
-                        setLimit(limit + PAGE_SIZE);
-                      })}
-                    />
-                  )}
-                </Group>
-              ) : (
-                <EmptyState icon={<Icon name="search" />} title="No one matches">
-                  Try a name, a number or an app.
-                </EmptyState>
-              )}
-              {data.ambiguous > 0 && <Footnote>{ambiguousNote(data.ambiguous)}</Footnote>}
-            </>
           )}
+          {data.ambiguous > 0 && <Footnote>{ambiguousNote(data.ambiguous)}</Footnote>}
           <PersonSheet
             person={open}
             others={data.people.filter((p) => p.id !== openId)}

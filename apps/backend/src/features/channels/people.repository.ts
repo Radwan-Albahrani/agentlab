@@ -5,8 +5,10 @@ import { Context, Effect, Layer } from 'effect';
 import type { Reason } from '@agentlab/core/people-match';
 import { Database } from '@/core/database.ts';
 import {
+  attachmentAccess,
   channels,
   identities,
+  policyAccess,
   personApart,
   persons,
   personLinks,
@@ -44,6 +46,8 @@ export class ChannelsPeopleRepository extends Context.Service<
     readonly peopleIds: () => { id: string; createdMs: number }[];
     readonly links: () => PersonLinkRow[];
     readonly apart: () => PairRow[];
+    // everyone given access on a channel, by the owner's list or a companion's own (their ids as the app hands them out)
+    readonly allowed: () => { channel: string; user: string }[];
     // every channel's app and the owner's id on it (the owner's own number gives the default country code)
     readonly apps: () => { id: string; app: string; appOwner: string | null }[];
     // the channel's identities as its app lists them: each new one is its own person (`personId`: made for it), the old
@@ -80,6 +84,13 @@ export class ChannelsPeopleRepository extends Context.Service<
       peopleIds: () => db.select().from(persons).all(),
       links: () => db.select().from(personLinks).all(),
       apart: () => db.select().from(personApart).all(),
+      allowed: () => [
+        ...db
+          .select({ channel: attachmentAccess.channelId, user: attachmentAccess.userId })
+          .from(attachmentAccess)
+          .all(),
+        ...db.select({ channel: policyAccess.channelId, user: policyAccess.userId }).from(policyAccess).all(),
+      ],
       apps: () => db.select({ id: channels.id, app: channels.app, appOwner: channels.appOwner }).from(channels).all(),
       list: (channel, listed, newPerson, nowMs) => {
         let changed = false;

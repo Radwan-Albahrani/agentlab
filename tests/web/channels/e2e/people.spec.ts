@@ -64,16 +64,33 @@ const FULL = {
   person: 'admin@example.com',
   reachable: true,
   people: [KAI, KAI_SLACK, LENA, NOOR, RAMI],
+  found: [],
   suggestions: [{ key: `${KAI.id}:${KAI_SLACK.id}`, a: KAI, b: KAI_SLACK, reason: 'partial' }],
   ambiguous: 1,
 };
-const EMPTY = { person: 'admin@example.com', reachable: true, people: [], suggestions: [], ambiguous: 0 };
+const EMPTY = { person: 'admin@example.com', reachable: true, people: [], found: [], suggestions: [], ambiguous: 0 };
 
-/** The channels service's people, answering from `list`; what the page asks it to do lands in the returned list. */
-async function people(page: Page, list: object = FULL) {
+// people the apps list that no companion has talked with: listed only when a search finds them
+const OTHERS = [
+  person('p0000000000b1', 'Dana Cole', [
+    identity('whatsapp', '491700000011@s.whatsapp.net', 'Dana Cole', { phone: '+49 170 0000011' }),
+  ]),
+  person('p0000000000b2', '+49 170 000 000 2', [
+    identity('whatsapp', '491700000012@s.whatsapp.net', '+49 170 000 000 2', { phone: '+49 170 0000012' }),
+  ]),
+  person('p0000000000b3', 'Unknown WhatsApp contact', [identity('whatsapp', '987654@lid', 'Unknown WhatsApp contact')]),
+];
+
+/** The channels service's people, answering from `list` (and, to a search, `others` besides); what the page asks it to
+ * do lands in the returned list. */
+async function people(page: Page, list: object = FULL, others: object[] = OTHERS) {
   const asked: Record<string, unknown>[] = [];
-  await page.route(/\/api\/people$/, (route) => {
-    if (route.request().method() === 'GET') return route.fulfill({ json: list });
+  await page.route(/\/api\/people(\?.*)?$/, (route) => {
+    if (route.request().method() === 'GET') {
+      const find = (new URL(route.request().url()).searchParams.get('find') ?? '').toLowerCase();
+      const found = find ? others.filter((o) => JSON.stringify(o).toLowerCase().includes(find)) : [];
+      return route.fulfill({ json: { ...list, found } });
+    }
     asked.push(route.request().postDataJSON() as Record<string, unknown>);
     return route.fulfill({ json: { ok: true, message: '(test) not sent' } });
   });
@@ -94,8 +111,8 @@ test('people: each person with their apps, how they were joined, and a search @o
   await expect(list.getByRole('button', { name: /^محمد الخليل/ })).toContainText('Linked by you');
   await expect(list.getByRole('button', { name: /^Kai Berg/ })).not.toContainText('Same');
   await expect(main.getByText('1 name is shared by more than one person on one app.')).toBeVisible();
-  // the default order: people on more than one app or talked with lately first (Rami, most recent), then by name
-  await expect(list.getByRole('button')).toHaveText([/Rami Haddad/, /Lena Park/, /محمد الخليل/, /Kai B\./, /Kai Berg/]);
+  // the default order: the latest talk first (Rami), then by name
+  await expect(list.getByRole('button')).toHaveText([/Rami Haddad/, /Kai B\./, /Kai Berg/, /Lena Park/, /محمد الخليل/]);
   if (shots) await page.screenshot({ path: shotName(info, '/people'), fullPage: true });
   const search = main.getByRole('searchbox', { name: 'Search people' });
   await search.fill('telegram');
@@ -204,14 +221,15 @@ test('people: an identity the app gives no way to open is no link @one-theme', a
   expect(errors).toEqual([]);
 });
 
-test('people: none yet says the list fills itself from the connected apps @one-theme', async ({ page }, info) => {
+test('people: none yet says who shows here, and the search still finds contacts @one-theme', async ({ page }, info) => {
   const errors = await guard(page);
   await people(page, EMPTY);
   await page.goto('/people');
   await settled(page);
   const main = page.getByRole('main');
   await expect(main.getByText('No people yet')).toBeVisible();
-  await expect(main.getByText('fills itself from the chat apps you connect')).toBeVisible();
+  await expect(main.getByText('once your companions talk with them or you give them access')).toBeVisible();
+  await expect(main.getByRole('searchbox', { name: 'Search people' })).toBeVisible(); // contacts are found by search
   await expect(main.getByRole('link', { name: 'Open channels' })).toHaveAttribute('href', '/channels');
   if (shots) await page.screenshot({ path: shotName(info, '/people#empty'), fullPage: true });
   expect(errors).toEqual([]);
@@ -340,6 +358,54 @@ for (const width of [320, 390]) {
     await search.fill('0000');
     await expect(group(page, /^\d+ people$/).getByRole('button')).toHaveCount(101);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    expect(errors).toEqual([]);
+  });
+}
+
+test('people: a search also finds contacts that are not on the list @one-theme', async ({ page }, info) => {
+  const errors = await guard(page);
+  const asked = await people(page);
+  await page.goto('/people');
+  await settled(page);
+  const main = page.getByRole('main');
+  await expect(main.getByText('Other contacts')).toHaveCount(0); // not listed without a search
+  const search = main.getByRole('searchbox', { name: 'Search people' });
+  await search.fill('0000');
+  const others = group(page, /^Other contacts · /);
+  await expect(others.getByRole('button')).toHaveText([/Dana Cole/, /\+49 170 000 000 2/]);
+  await expect(main.getByText('Not on your list: your companions haven’t talked with them')).toBeVisible();
+  if (shots) await page.screenshot({ path: shotName(info, '/people#search-others'), fullPage: true });
+  await search.fill('unknown'); // a contact nobody has a name or number for is still found, and called what it is
+  await expect(others.getByRole('button')).toHaveText([/Unknown WhatsApp contact/]);
+  await search.fill('0000');
+  // one opens like anyone, and merges with a person on the list
+  await others.getByRole('button', { name: /^Dana Cole/ }).click();
+  const sheet = page.getByRole('dialog', { name: 'Dana Cole', exact: true });
+  await expect(sheet).toContainText('WhatsApp · +49 ••• 011');
+  await sheet.getByRole('button', { name: /^Merge with/ }).click();
+  await page
+    .getByRole('dialog', { name: 'Merge Dana Cole with' })
+    .getByRole('button', { name: /^Lena Park/ })
+    .click();
+  await expect.poll(() => asked.at(-1)).toEqual({ do: 'merge', a: 'p0000000000b1', b: LENA.id });
+  expect(errors).toEqual([]);
+});
+
+for (const width of [320, 390]) {
+  test(`people on a phone at ${width}: contacts found by a search fit, with a mark for a number @phone`, async ({
+    page,
+  }, info) => {
+    test.skip(!isPhone(info));
+    const errors = await guard(page);
+    await people(page);
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto('/people');
+    await settled(page);
+    await page.getByRole('main').getByRole('searchbox', { name: 'Search people' }).fill('0000');
+    const others = group(page, /^Other contacts · /);
+    await expect(others.getByRole('button')).toHaveCount(2);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    if (shots) await page.screenshot({ path: shotName(info, `/people#others-${width}`), fullPage: true });
     expect(errors).toEqual([]);
   });
 }

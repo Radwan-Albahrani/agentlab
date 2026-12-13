@@ -10,8 +10,17 @@ import { openMemory, reposOf, type Memory } from '#tests/backend/support/channel
 const SLACK = 'home-slack';
 const WHATSAPP = 'home-whatsapp';
 const TELEGRAM = 'home-telegram';
+const leafy = {
+  companion: 'leafy',
+  name: 'Leafy',
+  default: true,
+  triggers: [],
+  access: [],
+  hooks: null,
+  bare_ids: false,
+};
 const CHANNELS: Channel[] = [
-  { id: SLACK, app: 'slack', owner: 'sam', label: 'Work', attach: [] },
+  { id: SLACK, app: 'slack', owner: 'sam', label: 'Work', attach: [leafy] },
   { id: WHATSAPP, app: 'whatsapp', owner: 'sam', label: 'Phone', attach: [] },
   { id: TELEGRAM, app: 'telegram', owner: 'sam', label: 'Bot', attach: [] },
 ];
@@ -24,11 +33,12 @@ const wa = (digits: string, name: string, more: Partial<AddressEntry> = {}) =>
 
 let memory: Memory;
 let list: PeopleList;
+let repos: ReturnType<typeof reposOf>;
 let clock = 1_000;
 
 beforeEach(() => {
   memory = openMemory();
-  const repos = reposOf(memory.db);
+  repos = reposOf(memory.db);
   repos.channels.sync(CHANNELS, Date.now()); // what applying the cluster's channels writes: all of them, as a list
   list = repos.people;
   clock = 1_000;
@@ -39,7 +49,8 @@ afterEach(() => {
 
 const at = () => (clock += 10);
 const sync = (channel: string, book: AddressEntry[]) => list.sync(channel, book, at());
-const page = () => list.page();
+// everyone the apps list, whether they matter to the companions or not
+const page = () => ({ ...list.page(), people: list.everyone() });
 const personOf = (name: string) => {
   const found = page().people.find((p) => p.apps.some((a) => a.name === name));
   if (!found) throw new Error(`no ${name}`);
@@ -111,7 +122,8 @@ describe('reading the apps', () => {
       ['slack', 'name'],
       ['whatsapp', 'name'],
     ]);
-    // Lena and Lena Park are a suggestion, not a link
+    // Lena and Lena Park are a suggestion, not a link (of people who matter)
+    list.heard(SLACK, 'U2', 5_000);
     expect(page().suggestions.map((s) => [[s.a.name, s.b.name].toSorted(), s.reason])).toEqual([
       [['Lena', 'Lena Park'], 'partial'],
     ]);
@@ -121,6 +133,8 @@ describe('reading the apps', () => {
     sync(SLACK, [entry('U1', 'Omar Haddad'), entry('U2', 'Omar Haddad')]);
     sync(WHATSAPP, [wa('491700000003', 'Omar Haddad')]);
     expect(page().people).toHaveLength(3);
+    expect(page().ambiguous).toBe(0); // no one of them matters yet
+    list.heard(SLACK, 'U1', 5_000);
     expect(page().ambiguous).toBe(1);
   });
 
@@ -232,6 +246,7 @@ describe('suggestions', () => {
   beforeEach(() => {
     sync(SLACK, [entry('U1', 'Omar Hejazi')]);
     sync(WHATSAPP, [wa('491700000007', 'Omar')]);
+    list.heard(SLACK, 'U1', 5_000); // a suggestion is for people who matter
   });
 
   test('a partial name is a suggestion, confirmed in one tap into one person', () => {
@@ -413,5 +428,143 @@ describe('a long list', () => {
     const linked = people.filter((p) => p.apps.length > 1);
     expect(linked).toHaveLength(40);
     expect(linked.every((p) => p.apps.every((a) => a.link === 'phone'))).toBe(true);
+  });
+});
+
+describe('who is listed', () => {
+  const RAMI = '491700000001@s.whatsapp.net';
+  beforeEach(() => {
+    sync(WHATSAPP, [
+      wa('491700000001', 'Rami Haddad'),
+      wa('491700000002', 'Lena Park'),
+      wa('491700000003', 'Kai Berg'),
+    ]);
+    sync(SLACK, [entry('U1', 'Sara Khan'), entry('U2', 'Dana Cole')]);
+  });
+  const listed = () =>
+    list
+      .page()
+      .people.map((p) => p.name)
+      .toSorted();
+
+  test('an address book alone lists no one: it is kept to match and to name people, not shown', () => {
+    expect(list.page().people).toEqual([]);
+    expect(list.everyone()).toHaveLength(5);
+    expect(ask('Kai Berg', { own: WHATSAPP }).matches).toHaveLength(1);
+  });
+
+  test('someone who talked with a companion, or was written to, is listed, by either of their ids', () => {
+    list.heard(WHATSAPP, RAMI, 5_000);
+    sync(WHATSAPP, [wa('491700000002', 'Lena Park', { aliases: ['222@lid'] })]);
+    list.heard(WHATSAPP, '222@lid', 6_000);
+    expect(listed()).toEqual(['Lena Park', 'Rami Haddad']);
+  });
+
+  test('someone given access is listed: by the attachment’s list or by what the companion pushed', () => {
+    const access = { ...leafy, access: ['U1'] };
+    repos.channels.sync(
+      CHANNELS.map((c) => (c.id === SLACK ? { ...c, attach: [access] } : c)),
+      at(),
+    );
+    expect(listed()).toEqual(['Sara Khan']);
+    repos.policies.set(SLACK, 'leafy', { access: ['U2'], dryRun: false }, at());
+    expect(listed()).toEqual(['Dana Cole', 'Sara Khan']);
+  });
+
+  test('what the owner decided keeps people listed: a merge, a split, a turned-down suggestion, an unlink', () => {
+    const ids = new Map(list.everyone().map((p) => [p.name, p.id]));
+    list.act({ do: 'merge', a: ids.get('Rami Haddad') as string, b: ids.get('Sara Khan') as string });
+    expect(listed()).toEqual(['Rami Haddad']);
+    expect(list.page().people[0]?.apps).toHaveLength(2);
+    list.act({ do: 'dismiss', a: ids.get('Lena Park') as string, b: ids.get('Dana Cole') as string });
+    expect(listed()).toEqual(['Dana Cole', 'Lena Park', 'Rami Haddad']);
+  });
+
+  test('something seen in use lists both; a suggestion needs one side who matters', () => {
+    sync(TELEGRAM, [entry('7', 'Kai'), entry('8', 'Dana')]);
+    expect(list.page().suggestions).toEqual([]);
+    list.heard(WHATSAPP, '491700000003@s.whatsapp.net', 5_000);
+    expect(list.page().suggestions.map((s) => [s.a.name, s.b.name].toSorted())).toEqual([['Kai', 'Kai Berg']]);
+    list.seen({ channel: SLACK, id: 'U2' }, { channel: TELEGRAM, id: '8' }, 'sent-on', at());
+    expect(listed()).toEqual(['Dana', 'Dana Cole', 'Kai Berg']);
+  });
+
+  test('names shared on one app are counted only when one of the people matters', () => {
+    sync(SLACK, [
+      entry('U1', 'Sara Khan'),
+      entry('U2', 'Dana Cole'),
+      entry('U3', 'Omar Haddad'),
+      entry('U4', 'Omar Haddad'),
+    ]);
+    sync(WHATSAPP, [wa('491700000005', 'Omar Haddad')]);
+    expect(list.page().ambiguous).toBe(0);
+    list.heard(SLACK, 'U3', 5_000);
+    expect(list.page().ambiguous).toBe(1);
+  });
+
+  test('a search finds the others on demand: by name, @handle or number, never the listed again', () => {
+    list.heard(WHATSAPP, RAMI, 5_000);
+    sync(TELEGRAM, [entry('7', 'Sam Rowe', { handle: 'sam_r' })]);
+    const found = (find: string) => list.page(find).found.map((p) => p.name);
+    expect(list.page().found).toEqual([]);
+    expect(found('khan')).toEqual(['Sara Khan']);
+    expect(found('SAM_R')).toEqual(['Sam Rowe']);
+    expect(found('+49 170 0000002')).toEqual(['Lena Park']);
+    expect(found('rami')).toEqual([]);
+    expect(list.page('rami').people.map((p) => p.name)).toEqual(['Rami Haddad']);
+  });
+
+  test('a search answers at most 25', () => {
+    sync(
+      TELEGRAM,
+      Array.from({ length: 40 }, (_, i) => entry(`t${i}`, `Guest ${i}`)),
+    );
+    expect(list.page('guest').found).toHaveLength(25);
+  });
+});
+
+describe('names', () => {
+  test('a name of marks only is no name: the handle or number shows, else that nobody knows them', () => {
+    sync(WHATSAPP, [wa('491700000001', '.'), entry('333@lid', '…'), wa('491700000002', ' - ')]);
+    sync(SLACK, [entry('U1', '.', { handle: 'rami' }), entry('U2', 'Dana Cole')]);
+    expect(
+      list
+        .everyone()
+        .map((p) => p.name)
+        .toSorted(),
+    ).toEqual(['+49 170 000 000 1', '+49 170 000 000 2', 'Dana Cole', 'Unknown WhatsApp contact', 'rami']);
+  });
+
+  test('a stored mark-only name is cleaned on the next sync and never takes part in matching', () => {
+    sync(WHATSAPP, [entry('111@lid', 'Rami Haddad')]);
+    memory.db.$client.run(`update identities set name = '.' where app_id = '111@lid'`);
+    expect(list.everyone()[0]?.name).toBe('Unknown WhatsApp contact');
+    sync(WHATSAPP, [entry('111@lid', '.')]);
+    expect(memory.db.$client.query(`select name from identities where app_id = '111@lid'`).get()).toEqual({ name: '' });
+  });
+
+  test('a person is called by the fullest real name any app has, never by a fallback', () => {
+    sync(SLACK, [entry('U1', 'Rami Haddad', { phone: '+49 170 0000001' })]);
+    sync(WHATSAPP, [wa('491700000001', '.')]);
+    expect(list.everyone().map((p) => p.name)).toEqual(['Rami Haddad']);
+  });
+});
+
+describe('the order', () => {
+  test('the latest talk first, then named people by name, numbers and unknowns last', () => {
+    sync(WHATSAPP, [wa('491700000001', 'Rami Haddad'), wa('491700000002', 'Lena Park'), entry('9@lid', '.')]);
+    sync(SLACK, [entry('U1', 'Sara Khan'), entry('U2', 'Dana Cole'), entry('U3', '.', { phone: '+971 50 000 0001' })]);
+    list.heard(WHATSAPP, '491700000001@s.whatsapp.net', 5_000);
+    list.heard(WHATSAPP, '491700000002@s.whatsapp.net', 9_000);
+    list.heard(WHATSAPP, '9@lid', 1_000);
+    repos.policies.set(SLACK, 'leafy', { access: ['U1', 'U2', 'U3'], dryRun: false }, at());
+    expect(list.page().people.map((p) => p.name)).toEqual([
+      'Lena Park',
+      'Rami Haddad',
+      'Unknown WhatsApp contact',
+      'Dana Cole',
+      'Sara Khan',
+      '+971 500 000 001',
+    ]);
   });
 });
