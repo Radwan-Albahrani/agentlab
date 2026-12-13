@@ -168,11 +168,6 @@ export function hubUrls(c: Addressed): { url: string; full: string } {
   return { url: `http://${c.short_host || c.domain}:${c.hub.publish}`, full: `http://${c.domain}:${c.hub.publish}` };
 }
 
-// The hub's HTTPS origin, published port or not: the T3 desktop's page is a secure context, which blocks an http hub.
-export function hubSecureUrl(c: Addressed): string {
-  return `https://${hubAddress(c)}`;
-}
-
 // One person's setup reached on published ports, not through tailscale serve or the edge's ingress.
 export function portsOnly(c: Pick<ClusterJson, 'hub' | 'agents'>): boolean {
   return Boolean(c.hub.publish) && c.agents.length > 0 && c.agents.every((a) => 't3' in a.publish);
@@ -211,11 +206,7 @@ export function t3FrontendAccess(c: FrontendSettings): T3FrontendAccess {
     return { route: 'off', url: '', note };
   }
   if (https) return { route: 'serve', url: `https://${c.domain}:${https}`, note: '' };
-  return {
-    route: 'published',
-    url: `http://${c.domain}:${port}`,
-    note: "Plain http: the app loads it, but the hub's pages inside T3 need HTTPS. Set [hub] t3_frontend_https_port to serve both over your tailnet.",
-  };
+  return { route: 'published', url: `http://${c.domain}:${port}`, note: '' };
 }
 
 // Where the T3 desktop app is pointed to use agentlab's frontend: the machine's full name (the desktop is on the tailnet,

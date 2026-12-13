@@ -137,7 +137,7 @@ describe('with published ports (no edge)', () => {
     expect(t3FrontendAccess(cfg).route).toBe('published');
     expect(render.tailnetServes(cfg)).toEqual([]);
     expect(stepVars(cfg, '/etc/agentlab/cluster.toml')).toMatchObject({ AGENTLAB_SERVE: '', AGENTLAB_SERVE_EXTRA: '' });
-    expect(t3FrontendAccess(cfg).note).toContain('t3_frontend_https_port');
+    expect(t3FrontendAccess(cfg).note).toBe('');
   });
 
   test('with an HTTPS port, tailscale serve (tailnet only) gives it and the hub HTTPS, both on published ports', () => {

@@ -163,7 +163,7 @@ decides; the card, the edge, the install step and doctor all ask it). The T3 des
 | Access method                                 | Frontend                                                                                                                                                   |
 | --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Tailscale ingress (`tailscale serve`, edge)   | `https://<domain>:<t3_frontend_https_port>` (default 8444): `tailscale serve` → edge entrypoint `t3ingress` (`127.0.0.1:8091`) → the gate, site `hub`, as the hub → `t3-frontend`. The desktop's fetches carry the tailnet identity `tailscale serve` adds. |
-| Published ports (`[hub] publish`)             | `http://<domain>:<t3_frontend_port>`, the hub's own exposure (tailnet or LAN, no gate). With `t3_frontend_https_port` set, agentctl's install step also runs `tailscale serve` (tailnet only) for it and for the hub on `hub_port`: `https://<domain>:<t3_frontend_https_port>`. The hub's pages inside T3 need an HTTPS hub, so without it the card says so. |
+| Published ports (`[hub] publish`)             | `http://<domain>:<t3_frontend_port>`, the hub's own exposure (tailnet or LAN, no gate). With `t3_frontend_https_port` set, agentctl's install step also runs `tailscale serve` (tailnet only) for it and for the hub on `hub_port`: `https://<domain>:<t3_frontend_https_port>`. Without it the desktop reaches the hub over plain http too (its page is `t3code://app`, not an `https:` origin, so the renderer may load http on the tailnet). |
 | Cloudflare Access, tinyauth (public names)    | Not served: those names are public hosts behind a cookie sign-in. The card says why and to use Tailscale or published ports. No route is made.            |
 | `none` without published ports                | Not served; the card says to publish the hub.                                                                                                              |
 
@@ -173,8 +173,7 @@ which is exempt from Bun's idle timer because it is silent between heartbeats; p
 silence; a signed answer for every request,
 the ML-DSA-44 key at `<data>/secrets/t3-frontend/key.pem`, mode 0600, made on first start and never rewritten) and
 serves the current build of `apps/t3-frontend` (T3's own web app plus agentlab's pages), 404 for `/api`, `/oauth`,
-`/.well-known`, `/ws` and `/mcp`, and `/agentlab.json` (`{hub, version}`; `hub` is always the hub's HTTPS origin, the desktop's page being a secure
-context that blocks an http hub). Builds live in `<data>/t3-frontend`
+`/.well-known`, `/ws` and `/mcp`, and `/agentlab.json` (`{hub, version}`; `hub` is the full address people reach the hub on, `hubUrls(c).full`: `http://<domain>:<publish>` on a published port, `https://…` otherwise). Builds live in `<data>/t3-frontend`
 (`builds/<id>/`, the `current` link, `state.json`, the build script's `cache/`). The `t3-frontend` job of the host's
 `host-chores` queue makes one when no build exists or the T3 version agents run (or `[hub] t3_frontend_version`) or
 the agentlab release changed: `bun apps/t3-frontend/build.ts --tag v<version> --out <partial> --cache <cache>` in the
