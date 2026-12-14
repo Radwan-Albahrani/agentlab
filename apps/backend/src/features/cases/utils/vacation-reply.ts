@@ -22,8 +22,8 @@ import {
 import { chat, slack } from '@/features/channels/index.ts';
 import { COMP, config, log, ownerIn } from '@/core/companion-config.ts';
 import * as cases from './cases.ts';
+import { attachPromised } from './vacation-files.ts';
 import {
-  attachments,
   keyOf,
   ledger,
   machine,
@@ -244,7 +244,7 @@ export function begin(task: Task, it: Item): void {
     ledger.move(task, it, 'refused', 'one reply to this message is already under review, sent or waiting for you');
     return;
   }
-  attachments.settle(it, 'withhold', 'a reply for the person carries no files'); // text only goes
+  attachPromised(task, it);
   const lines = rec.context?.[keyOf(task)] ?? [];
   delete rec.context?.[keyOf(task)];
   const tiers = rec.tiers?.[keyOf(task)] ?? [];

@@ -590,7 +590,10 @@ export function vacation(a: VacationAsk): string {
       [
         `"${a.who}": the one person you answer. {"type": "message", "to": "${a.who}", "text": "...", "safe": true or` +
           ' false, "details": "<one line: what you rely on, or what you are unsure of>"}. Never message anyone else, never use' +
-          ` "thread" or "owner" for ${a.who}'s reply, and attach no files`,
+          ` "thread" or "owner" for ${a.who}'s reply. Files they should have (a screenshot, a PDF you made) go in this` +
+          ' message\'s "files", saved in the folder first: never promise files in the text that you do not attach' +
+          ' ("I will send them separately"), because nothing else goes to them. A check reads the files too: attach' +
+          ' only what is for them, never anything private, secret or internal',
         `"thread": ${a.owner}, in this thread, for something they should see (a short note, no reply to ${a.who})`,
       ],
       '',
@@ -667,6 +670,24 @@ export function vacationLook(a: VacationLook): string {
   );
 }
 
+// One file that goes with a draft reply, as the check is told of it: an image is shown to it, a small text file is quoted,
+// any other file only has its name, type and size.
+export interface VacationCheckFile {
+  name: string;
+  kind: 'image' | 'text' | 'other';
+  label: string; // "PNG image", "PDF file"
+  size: string; // "820 kB"
+  text?: string; // a text file's content
+}
+
+const fileLine = (f: VacationCheckFile): string =>
+  `- ${f.name} (${f.label}, ${f.size}): ` +
+  (f.kind === 'image'
+    ? 'shown to you as an image'
+    : f.kind === 'text'
+      ? `its text:\n"""\n${f.text ?? ''}\n"""`
+      : 'its content is NOT shown to you');
+
 export interface VacationCheck {
   who: string; // the sender
   owner: string; // the person who is away
@@ -676,6 +697,8 @@ export interface VacationCheck {
   asked: string; // what the sender wrote
   lines: readonly string[]; // the conversation around it (that conversation's words only)
   draft: string; // the reply as it stands
+  files: readonly VacationCheckFile[]; // the files that go with it
+  byOwner: boolean; // the owner asked for this reply themselves
   agentNotes: string; // what the drafting agent said of it
   agentUnsure: boolean; // the drafting agent said it is not sure it is safe
   final: boolean; // the tiebreaker (the quick check was unsure): it must decide, there is no "unsure"
@@ -697,6 +720,11 @@ export function vacationCheck(a: VacationCheck): string {
     }\n` +
     (a.note ? `\n${a.owner}'s note for people who write: ${a.note}\n` : '') +
     `\nThe draft:\n"""\n${a.draft}\n"""\n` +
+    (a.files.length ? `\nThe files that go with it, in the same message:\n${a.files.map(fileLine).join('\n')}\n` : '') +
+    (a.byOwner
+      ? `${a.owner} asked for this reply themselves. A file that clearly answers what ${a.owner} asked for or what ` +
+        `${a.who} wrote (screenshots of the change they asked to confirm) is fine.\n`
+      : '') +
     (a.agentNotes ? `${config.NAME}'s own notes on it: ${a.agentNotes}\n` : '') +
     (a.agentUnsure ? `${config.NAME} said it is NOT sure the draft is safe.\n` : '') +
     `\n## Your job\n${a.owner} wants to be off the loop, so a reply that is fine goes at once. Flag the draft only when it ` +
@@ -704,7 +732,13 @@ export function vacationCheck(a: VacationCheck): string {
     `- makes a commitment only ${a.owner} can make: a promise, a date, a scope, a decision, an approval;\n` +
     '- touches a sensitive matter: money, a contract, hiring or HR, legal, a security incident, something personal or ' +
     'private, anything where a wrong answer would cause real harm;\n' +
-    '- states a fact nobody in the conversation, the note or general knowledge backs.\n' +
+    '- states a fact nobody in the conversation, the note or general knowledge backs' +
+    (a.files.length
+      ? ";\n- has a file that shows or holds anything private, a secret (a key, token or password), another person's " +
+        'data, an internal-only screen or document, or anything from another conversation; a file whose content is NOT ' +
+        'shown to you cannot be judged: flag it'
+      : '') +
+    '.\n' +
     `Not knowing, or missing information, is NOT a reason to flag: a plain answer, an acknowledgement, or a partial ` +
     `answer that says ${a.owner} will confirm when back is clean. A draft that is a bit clumsy but safe is clean.\n\n` +
     '## Your answer\nOne JSON object and nothing else:\n' +

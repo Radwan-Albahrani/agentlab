@@ -277,15 +277,22 @@ export async function escalate(thread: string): Promise<Reply> {
 
 // One model call on the agent's own provider: on the owner's triage tier unless a tier is asked for (a larger prompt
 // for the standard and deep ones); '' when it failed, `away` when it failed only because the agent is restarting, and
-// `limited` when it is out of usage: when its limit resets (epoch ms), null when nothing says.
+// `limited` when it is out of usage: when its limit resets (epoch ms), null when nothing says. `images`: files the model
+// looks at too, as the agent sees their paths (under /workspace/.companion).
 export async function triage(
   prompt: string,
   model?: Tier,
   effort?: Effort,
+  images: readonly string[] = [],
 ): Promise<{ ok: boolean; text: string; error: string; away?: boolean; limited?: { resetsAt: number | null } }> {
   try {
     const message = prompt.slice(0, !model || model === 'quick' ? 20_000 : MAX_TRIAGE);
-    const { text } = await api().triage({ message, model, ...(effort ? { effort } : {}) });
+    const { text } = await api().triage({
+      message,
+      model,
+      ...(effort ? { effort } : {}),
+      ...(images.length ? { images: [...images] } : {}),
+    });
     return { ok: true, text, error: '' };
   } catch (error) {
     const limit =

@@ -27,9 +27,11 @@ import { config, log, ownerIn } from '@/core/companion-config.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import * as cases from './cases.ts';
 import * as errands from './errands.ts';
+import { forReview } from './vacation-files.ts';
 import * as vacationReply from './vacation-reply.ts';
 import { AUTO_NOTE, asked, current, event, newest, record, stopReason, untilWord, whereOf } from './vacation-reply.ts';
 import {
+  attachments,
   keyOf,
   later,
   ledger,
@@ -94,6 +96,7 @@ export async function look(k: string): Promise<void> {
     return escalate(k, task, it, problems.join(' and '));
   }
   const tier = r.deep ? 'deep' : 'quick';
+  const files = forReview(it);
   const res = await t3.triage(
     prompts.vacationCheck({
       who: cases.who(task),
@@ -104,12 +107,15 @@ export async function look(k: string): Promise<void> {
       asked: asked(task),
       lines: r.context,
       draft: r.draft,
+      files: files.shown,
+      byOwner: r.byOwner === true,
       agentNotes: it.details ?? '',
       agentUnsure: it.safe === false,
       final: r.deep,
     }),
     tier,
     r.deep ? 'highest' : 'lowest',
+    files.images,
   );
   if (res.limited) return waitForLimit(k, task, r, res.limited.resetsAt);
   r.limited = false;
@@ -125,6 +131,17 @@ export async function look(k: string): Promise<void> {
   const check = parseCheck(res.text);
   const named = r.deep ? 'tiebreak (deep tier)' : 'check (quick tier)';
   if (check?.verdict === 'clean') {
+    // a file whose content the check was not shown cannot be cleared, whatever it said
+    const unseen = files.shown.filter((f) => f.kind === 'other').map((f) => f.name);
+    if (unseen.length) {
+      r.notes.push(`${named}: clean, but it was not shown the content of ${unseen.join(', ')}.`);
+      return escalate(
+        k,
+        task,
+        it,
+        `${unseen.join(', ')} could not be checked (its content cannot be shown to the check)`,
+      );
+    }
     r.notes.push(`${named}: clean. ${check.why}`);
     return approve(k, task, it);
   }
@@ -162,11 +179,13 @@ async function waitForLimit(k: string, task: Task, r: VacationReview, resetsAt: 
   });
 }
 
-// What the case keeps of a review: the agent's draft, each check, what went and how long it took.
-function record_(task: Task, r: VacationReview, sentText: string, how: string): string {
+// What the case keeps of a review: the agent's draft and its files, each check, what went and how long it took.
+function record_(task: Task, it: Item, r: VacationReview, sentText: string, how: string): string {
   const took = vacationReply.took(task, sentText ? 'the reply' : 'the first answer to them');
+  const files = attachments.summary(it);
   return (
     `**Check of the reply** · ${how}\n**Draft:**\n${quote(r.draft)}\n` +
+    (files ? `**Files:** ${files}\n` : '') +
     (r.notes.length ? `${r.notes.map((n) => `- ${n}`).join('\n')}\n` : '') +
     `**Tiers:** ${[...r.tiers, `check: quick tier${r.deep ? ', tiebreak: deep tier' : ''}`].join(' · ')}\n` +
     (took ? `**Took:** ${took}\n` : '') +
@@ -184,8 +203,8 @@ async function caseNote(task: Task, md: string): Promise<void> {
   }
 }
 
-const keep = (task: Task, r: VacationReview, sentText: string, how: string): Promise<void> =>
-  caseNote(task, record_(task, r, sentText, how));
+const keep = (task: Task, it: Item, r: VacationReview, sentText: string, how: string): Promise<void> =>
+  caseNote(task, record_(task, it, r, sentText, how));
 
 async function tellOwner(task: Task, md: string, title: string): Promise<void> {
   try {
@@ -206,13 +225,15 @@ async function approve(k: string, task: Task, it: Item): Promise<void> {
   save();
   await errands.sendToRequester(task, it);
   const who = cases.who(task);
-  await keep(task, r, r.draft, how);
+  await keep(task, it, r, r.draft, how);
   vacationReply.answered(task);
   if (it.state !== 'sent') return;
   await tellOwner(
     task,
     `:herb: **Replied for you** to **${who}** ${whereOf(task)}\n**They asked:**\n${quote(newest(asked(task), 300))}\n` +
-      `**${config.NAME} said:**\n${quote(firstSentence(r.draft, 500))}\n_Check: ${how}._`,
+      `**${config.NAME} said:**\n${quote(firstSentence(r.draft, 500))}\n` +
+      (attachments.summary(it) ? `**Files:** ${attachments.summary(it)}\n` : '') +
+      `_Check: ${how}._`,
     `Replied for you to ${who}`,
   );
 }
@@ -254,7 +275,7 @@ async function escalate(k: string, task: Task, it: Item, why: string): Promise<v
     to: who,
     detail: JSON.stringify({ text: landed ? holding : '', why, draft: r.draft }),
   });
-  await keep(task, r, '', `asked you: ${why}`);
+  await keep(task, it, r, '', `asked you: ${why}`);
   vacationReply.answered(task);
   await tellOwner(
     task,
@@ -289,7 +310,7 @@ async function stopped(k: string, task: Task, it: Item, why: string): Promise<vo
     to: who,
     detail: JSON.stringify({ why: `${why}; Send as is sends it anyway` }),
   });
-  if (r) await keep(task, r, '', `held back: ${why}; waiting for your Send as is`);
+  if (r) await keep(task, it, r, '', `held back: ${why}; waiting for your Send as is`);
   vacationReply.answered(task);
 }
 

@@ -595,8 +595,13 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   its own. Nothing the owner types is ever sent to the sender as is. Acting in either
   place settles both, and the real reply follows in the sender's thread or direct message. Only when the quick check is
   unsure (borderline) does the deep tier decide, once, as the tiebreaker; it is never asked by default. The code keeps
-  its own rules whatever the check says (no files, short, no link to another conversation, the sender is a team member,
-  one reply per message, one per conversation per half hour). The reply goes through the outbox like any send (recorded
+  its own rules whatever the check says (short, no link to another conversation, the sender is a team member, one reply
+  per message, one per conversation per half hour). A reply may carry the files the agent attached (a draft that speaks
+  of files and attaches none carries the images in the case's outbox, so a reply never promises files it does not
+  carry): the check is shown them (images as images through the bridge's triage call, which reads them from the
+  companion's folder in the agent's workspace; small text files quoted; any other file by name, type and size), a file it
+  flags or cannot be shown holds the reply for the owner, whose card shows the files, and Send as is sends text and
+  files; a teammate's reminder carries none. The reply goes through the outbox like any send (recorded
   in the ledger with a note saying it was automatic); the draft, what each check said and the time from the message to
   the reply are kept in the case, and the time is logged. A check that meets the provider's usage limit waits for its
   reset, and the sender is told at once that a reply is on its way; so does a message whose chat could not start for

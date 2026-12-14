@@ -10,6 +10,8 @@ import {
   user,
 } from '#tests/backend/support/companion/harness.ts';
 import { afterEach, beforeEach, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import {
   VACATION_BATCH_MAX_MS,
   VACATION_FOLLOW_UP_MS,
@@ -21,6 +23,7 @@ import {
 import { COMP, config, log } from '#tests/backend/support/companion/env.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { chat, slack } from '#backend/src/features/channels/index.ts';
+import { outbox } from '#backend/src/features/outbox/index.ts';
 import { routing } from '#backend/src/features/companions/index.ts';
 import { CompanionsSettingsService } from '#backend/src/features/companions/settings.service.ts';
 import { useService } from '#backend/src/core/companion-runtime.ts';
@@ -71,6 +74,7 @@ beforeEach(async () => {
   startedOn = [];
   advised = [];
   advice = [];
+  shownImages = [];
   answers = [];
   limits = [];
   failures = [];
@@ -79,7 +83,7 @@ beforeEach(async () => {
   firstLimits = [];
   // the first look (the quick tier) says "not trivial" unless the test queued another answer or a usage limit
   // the check of a draft: clean unless the test queued another answer, a usage limit or a failure
-  spyOn(t3, 'triage').mockImplementation((prompt, model, effort) => {
+  spyOn(t3, 'triage').mockImplementation((prompt, model, effort, images) => {
     if (prompt.includes('Is this trivial')) {
       looked.push([prompt, effort]);
       const limited = firstLimits.shift();
@@ -88,6 +92,7 @@ beforeEach(async () => {
     }
     advised.push(prompt);
     advice.push([model, effort]);
+    shownImages.push([...(images ?? [])]);
     const limited = limits.shift();
     if (limited) return Promise.resolve({ ok: false, text: '', error: 'usage limit', limited });
     const failure = failures.shift();
@@ -107,6 +112,7 @@ let firstLooks: string[] = [];
 let firstLimits: { resetsAt: number | null }[] = [];
 let advised: string[] = []; // each prompt the check was asked
 let advice: (string | undefined)[][] = []; // its tier and effort
+let shownImages: string[][] = []; // the image paths each check was given
 let answers: string[] = [];
 let limits: { resetsAt: number | null }[] = [];
 let failures: string[] = [];
@@ -1007,11 +1013,110 @@ test('vacation mode turned off while the check waits for a reset: the reply neve
   expect(ledger.items(task).find((i) => i.kind === 'message')?.state).toBe('awaiting_owner'); // waits for Send as is
 });
 
-test('files on a draft never go: the text does', async () => {
+// --- files on a reply -----------------------------------------------------------------------------------------------
+
+// The agent saved these files in the case's outbox folder.
+function saved(task: Task, ...names: string[]): void {
+  const box = join(outbox.outboxFolder(), task.outbox);
+  mkdirSync(box, { recursive: true });
+  for (const name of names) writeFileSync(join(box, name), 'x');
+}
+
+const uploadedTo = (channel: string): Json[] => bot.uploads.filter((u) => u['channel_id'] === channel);
+
+test('a reply with an image passes the check, which is shown the image, and goes with the file', async () => {
+  on();
+  const task = await aMessageFromAlex('can you confirm the fix?');
+  saved(task, 'shot.png');
+  await draft(task, 'Fixed, here is the screenshot.', { files: ['shot.png'] });
+  expect(advised[0]).toContain('shot.png (PNG image');
+  expect(advised[0]).toContain('shown to you as an image');
+  expect(shownImages[0]).toHaveLength(1);
+  expect(shownImages[0]?.[0]?.startsWith(config.AGENT_FILES)).toBe(true);
+  expect(shownImages[0]?.[0]?.endsWith('shot.png')).toBe(true);
+  expect(sentTo('D_U_ALEX')).toHaveLength(1);
+  expect(uploadedTo('D_U_ALEX')).toHaveLength(1);
+  const item = ledger.items(task).find((i) => i.kind === 'message');
+  expect([item?.state, item?.attachments?.map((a) => [a.name, a.state])]).toEqual(['sent', [['shot.png', 'sent']]]);
+  expect(JSON.stringify(sentTo('D_OWNER'))).toContain('shot.png sent');
+});
+
+test('a draft that promises the screenshots separately carries the images of the case', async () => {
+  on();
+  const task = await aMessageFromAlex('can you confirm the fix?');
+  saved(task, 'after.png', 'before.png', 'notes.pdf');
+  await draft(task, 'Fixed. I will share the screenshots separately.');
+  expect(shownImages[0]?.map((p) => basename(p))).toEqual(['after.png', 'before.png']);
+  expect(uploadedTo('D_U_ALEX')).toHaveLength(1);
+  const item = ledger.items(task).find((i) => i.kind === 'message');
+  expect(item?.attachments?.map((a) => [a.name, a.state])).toEqual([
+    ['after.png', 'sent'],
+    ['before.png', 'sent'],
+  ]);
+});
+
+test('a draft that speaks of no file carries none, whatever the outbox holds', async () => {
   on();
   const task = await aMessageFromAlex();
-  await draft(task, 'Back Monday.', { files: ['inv.pdf'] });
+  saved(task, 'shot.png');
+  await draft(task, 'Back Monday.');
+  expect(shownImages[0]).toEqual([]);
   expect(sentTo('D_U_ALEX')).toHaveLength(1);
+  expect(bot.uploads).toEqual([]);
+});
+
+test('a file the check flags holds the reply for the person with the files on the card, and Send as is sends both', async () => {
+  on({ vacation_until: new Date(Date.UTC(2030, 11, 20, 12)).toISOString() });
+  const task = await aMessageFromAlex('can you confirm the fix?');
+  saved(task, 'shot.png');
+  answers.push(verdict('flag', { why: 'the screenshot shows an internal screen' }));
+  await draft(task, 'Fixed, here is the screenshot.', { files: ['shot.png'] });
+  expect(sentTo('D_U_ALEX')).toHaveLength(1); // only the holding reply
+  expect(uploadedTo('D_U_ALEX')).toEqual([]);
+  expect(uploadedTo('D_OWNER')).toHaveLength(1); // the owner sees the file above the card
+  const card = JSON.stringify(sentTo('D_OWNER').filter((m) => JSON.stringify(m).includes('only you can give')));
+  expect(card).toContain('With 1 file: shot.png');
+  expect(waitingRow(task)?.body).toContain('shot.png');
+  expect(ledger.items(task).find((i) => i.kind === 'message')?.state).toBe('awaiting_owner');
+  await click('reply_send');
+  expect(sentTo('D_U_ALEX')).toHaveLength(2);
+  expect(JSON.stringify(sentTo('D_U_ALEX')[1])).toContain('Fixed, here is the screenshot.');
+  expect(uploadedTo('D_U_ALEX')).toHaveLength(1);
+  expect(ledger.items(task).find((i) => i.kind === 'message')?.state).toBe('sent');
+});
+
+test('a file whose content the check is not shown is held for the person, even when the check says clean', async () => {
+  on({ vacation_until: new Date(Date.UTC(2030, 11, 20, 12)).toISOString() });
+  const task = await aMessageFromAlex('can you send the report?');
+  saved(task, 'report.pdf');
+  await draft(task, 'Here is the report.', { files: ['report.pdf'] });
+  expect(advised[0]).toContain('report.pdf (PDF file');
+  expect(advised[0]).toContain('NOT shown to you');
+  expect(shownImages[0]).toEqual([]);
+  expect(ledger.items(task).find((i) => i.kind === 'message')?.state).toBe('awaiting_owner');
+  expect(uploadedTo('D_U_ALEX')).toEqual([]);
+  expect(ledger.items(task).find((i) => i.kind === 'final')?.text).toContain('report.pdf could not be checked');
+});
+
+test('a small text file is quoted to the check and goes with the reply', async () => {
+  on({ vacation_until: new Date(Date.UTC(2030, 11, 20, 12)).toISOString() });
+  const task = await aMessageFromAlex('can you send the log?');
+  saved(task, 'log.txt');
+  writeFileSync(join(outbox.outboxFolder(), task.outbox, 'log.txt'), 'all green');
+  await draft(task, 'The log.', { files: ['log.txt'] });
+  expect(advised[0]).toContain('all green');
+  expect(sentTo('D_U_ALEX')).toHaveLength(1);
+  expect(uploadedTo('D_U_ALEX')).toHaveLength(1);
+});
+
+test('a reply the owner asked for still goes through the check for its files, told the owner asked', async () => {
+  const task = await afterDeclined();
+  saved(task, 'shot.png');
+  await draft(task, 'Fixed, here is the screenshot.', { files: ['shot.png'] });
+  expect(advised.at(-1)).toContain('asked for this reply themselves');
+  expect(shownImages.at(-1)).toHaveLength(1);
+  expect(sentTo('D_U_ALEX')).toHaveLength(2);
+  expect(uploadedTo('D_U_ALEX')).toHaveLength(1);
 });
 
 // --- the cheap first look and the full process -----------------------------------------------------------------------------

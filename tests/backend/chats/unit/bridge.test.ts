@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { Queue } from 'bullmq';
 import Fastify, { type FastifyInstance } from 'fastify';
@@ -421,6 +422,50 @@ describe('the bridge', () => {
     expect(call?.argv.slice(0, 6)).toEqual(['claude', '-p', '--model', QUICK, '--effort', 'low']);
     expect([call?.opts.input, call?.opts.cwd]).toEqual(['is this urgent?', '/tmp']);
     expect((await post('/api/t3/triage', { message: 'x'.repeat(80_001) })).status).toBe(400);
+  });
+
+  test("triage with images gives Claude one stream-json message with them, read only from the companions' folder", async () => {
+    const workspace = mkdtempSync(join(tmpdir(), 'agent-workspace-'));
+    stops.push(() => {
+      rmSync(workspace, { recursive: true, force: true });
+    });
+    const ctx = testCtx({ workspace });
+    const mcp = claudeT3(ctx);
+    const result = { type: 'result', is_error: false, result: ' {"verdict":"clean"} ' };
+    ctx.sh.answer = (argv) =>
+      argv[0] === 'claude'
+        ? { code: 0, stdout: `{"type":"system"}\n${JSON.stringify(result)}\n`, stderr: '' }
+        : undefined;
+    const folder = join(workspace, '.companion', 'leafy');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, 'shot.png'), 'png');
+    writeFileSync(join(workspace, 'secret.png'), 'png');
+    writeFileSync(join(folder, 'notes.txt'), 'text');
+    const { post } = await bridged(ctx, mcp);
+    const images = [join(folder, 'shot.png')];
+    expect(await post('/api/t3/triage', { message: 'check this', images })).toEqual({
+      status: 200,
+      body: { text: '{"verdict":"clean"}' },
+    });
+    const call = ctx.sh.execs.findLast((e) => e.argv[0] === 'claude');
+    expect(call?.argv).toContain('--input-format');
+    expect(call?.argv).toContain('stream-json');
+    const sent = JSON.parse(String(call?.opts.input)) as { message: { content: Record<string, unknown>[] } };
+    expect(sent.message.content[0]).toEqual({ type: 'text', text: 'check this' });
+    expect(sent.message.content[1]).toMatchObject({
+      type: 'image',
+      source: { type: 'base64', media_type: 'image/png' },
+    });
+    // a file outside the folder, one that is no image, a missing one, and too many are refused, with no call made
+    const calls = () => ctx.sh.execs.filter((e) => e.argv[0] === 'claude').length;
+    const before = calls();
+    for (const refused of [join(workspace, 'secret.png'), join(folder, 'notes.txt'), join(folder, 'none.png')]) {
+      expect((await post('/api/t3/triage', { message: 'x', images: [refused] })).status).toBe(502);
+    }
+    expect(
+      (await post('/api/t3/triage', { message: 'x', images: Array.from({ length: 7 }, () => images[0]) })).status,
+    ).toBe(400);
+    expect(calls()).toBe(before);
   });
 
   test('triage can run on another tier at a relative effort, for the sizing ladder', async () => {

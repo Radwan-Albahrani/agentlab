@@ -7,6 +7,7 @@ import { fromWireSecondsOrNull, wireSecondsOrNull } from './wire-time.ts';
 
 export const KEY_HEADER = 'x-agent-key';
 export const MAX_TRIAGE = 80_000; // characters of a triage prompt (the quick tier gets 20 000, the others a diff too)
+export const MAX_TRIAGE_IMAGES = 6; // images that may go with a triage prompt
 
 // An effort relative to the model's own levels; a companion of an older release may still send low, medium or high.
 const Effort = z.preprocess(effortOfStored, z.enum(EFFORTS));
@@ -139,6 +140,7 @@ export const bridge = {
       message: z.string().max(MAX_TRIAGE),
       model: z.preprocess(tierOfStored, z.enum(TIERS)).optional(), // the owner's triage tier when left out
       effort: Effort.optional(), // the model's own default when left out
+      images: z.array(z.string().min(1)).max(MAX_TRIAGE_IMAGES).optional(), // paths in the agent's /workspace/.companion
     }),
     output: z.object({ text: z.string() }),
   }),
