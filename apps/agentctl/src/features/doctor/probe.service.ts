@@ -1,6 +1,7 @@
 // What doctor reads from the host (units, files, sockets, the disk budget); a test replaces what it needs.
 import type { Budget } from '@agentlab/core/storage';
 import { publicCluster } from '@agentlab/platform/cluster';
+import { readDirectory, readExposure, type Directory, type ExposedBy } from '@agentlab/platform/netbird';
 import { measure, placesOf } from '@agentlab/platform/storage/measure';
 import { Context, Effect, Layer } from 'effect';
 import { accessSync, readFileSync, statSync, constants } from 'node:fs';
@@ -11,7 +12,7 @@ import type { Cluster } from '@/core/config.ts';
 import { Util, type UtilApi } from '@/core/util.ts';
 import { SafeguardsWslhostService, type SafeguardsWslhost } from '@/features/safeguards/index.ts';
 import { StorageDisksService, type StorageDisks } from '@/features/storage/index.ts';
-import { SYSBOX_DROPIN, WINDOWS_TAILSCALE } from './utils/constants.ts';
+import { SYSBOX_DROPIN, WINDOWS_NETBIRD, WINDOWS_TAILSCALE } from './utils/constants.ts';
 import type { Fails } from '@/core/utils/calling.ts';
 import { measuring } from '@/core/utils/measuring.ts';
 
@@ -42,6 +43,12 @@ export interface DoctorProbe {
   readonly privateFile: (path: string) => Effect.Effect<boolean | null>;
   // the tailscale command: Linux's own, or on WSL the Windows one; null when there is none
   readonly tailscaleCli: Effect.Effect<string | null>;
+  // the netbird command: Linux's own, or on WSL the Windows one; null when there is none
+  readonly netbirdCli: Effect.Effect<string | null>;
+  // every NetBird peer and user, read with the token; the failure is why it could not be read
+  readonly netbirdDirectory: (url: string, token: string) => Effect.Effect<Directory, string>;
+  // the access policies that expose a peer in these groups widely
+  readonly netbirdExposure: (url: string, token: string, groups: string[]) => Effect.Effect<ExposedBy[], string>;
 }
 
 export class DoctorProbeService extends Context.Service<DoctorProbeService, DoctorProbe>()(
@@ -127,6 +134,21 @@ export class DoctorProbeService extends Context.Service<DoctorProbeService, Doct
         if ((yield* wslhost.isWsl) && (yield* can(WINDOWS_TAILSCALE, constants.X_OK))) return WINDOWS_TAILSCALE;
         return null;
       }),
+      netbirdCli: Effect.gen(function* finding() {
+        if (yield* util.which('netbird')) return 'netbird';
+        if ((yield* wslhost.isWsl) && (yield* can(WINDOWS_NETBIRD, constants.X_OK))) return WINDOWS_NETBIRD;
+        return null;
+      }),
+      netbirdDirectory: (url, token) =>
+        Effect.tryPromise({
+          try: () => readDirectory(url, token),
+          catch: (error) => (error instanceof Error ? error.message : 'the NetBird API could not be read'),
+        }),
+      netbirdExposure: (url, token, groups) =>
+        Effect.tryPromise({
+          try: () => readExposure(url, token, groups),
+          catch: (error) => (error instanceof Error ? error.message : 'the NetBird policies could not be read'),
+        }),
     };
   }
 

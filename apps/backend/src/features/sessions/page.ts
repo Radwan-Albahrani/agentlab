@@ -135,6 +135,23 @@ export function denied(): string {
   );
 }
 
+// A NetBird user who is not set up here: said plainly, so they know to ask their admin.
+export function notSetUp(): string {
+  return doc(
+    'Not set up yet',
+    '<h1>Not set up yet</h1><p class="who">You are signed in to NetBird, but you are not set up on this agentlab. ' +
+      'Ask your admin to add you.</p>',
+  );
+}
+
+export function unavailable(): string {
+  return doc(
+    'Cannot check who you are',
+    '<h1>Cannot check who you are</h1><p class="who">NetBird could not be reached right now. ' +
+      'Try again in a minute.</p>',
+  );
+}
+
 export function signinFailed(): string {
   return doc(
     'Sign-in did not finish',

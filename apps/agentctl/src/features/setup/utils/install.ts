@@ -32,6 +32,7 @@ export const stepVars = (cfg: Cluster, configPath: string): Record<string, strin
     AGENTLAB_INGRESS: cfg.auth.ingress,
     AGENTLAB_CF_NETWORK: privateNetwork(cfg) ? 'private' : '',
     AGENTLAB_HUB_PORT: String(cfg.auth.hub_port),
+    AGENTLAB_NETBIRD_URL: cfg.auth.netbird.management_url,
     AGENTLAB_ANDROID: cfg.android.enabled ? '1' : '',
     AGENTLAB_SYSTEM_IMAGE: cfg.android.system_image,
     AGENTLAB_MEMORY_MAX: String(total),

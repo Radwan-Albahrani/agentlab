@@ -7,6 +7,7 @@ import { SessionsService } from './service.ts';
 export { REQUEST_TIMEOUT_MS, MAX_HEADER_BYTES, SessionsController } from './controller.ts';
 export { SessionsConfigService, type SessionsConfig } from './config.service.ts';
 export { SignInError, TokenError } from './errors.ts';
+export { SessionsNetbirdService, type SessionsNetbird } from './netbird.service.ts';
 export { SessionsOidcService, type SessionsOidc } from './oidc.service.ts';
 export type { Post } from '@/core/http.ts';
 export { SessionsOnboardingClient, type SessionsOnboarding } from './onboarding.client.ts';

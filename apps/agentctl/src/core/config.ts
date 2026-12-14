@@ -21,6 +21,7 @@ export {
   DEFAULT_PATH,
   gateway,
   hostSocket,
+  netbirdEdge,
   parseToml,
   portsOnly,
   privateHttps,

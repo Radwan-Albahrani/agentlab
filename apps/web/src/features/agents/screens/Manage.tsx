@@ -2,7 +2,14 @@ import { useState, type ReactNode } from 'react';
 import { useJobLog, useManage } from '@/shared/api/queries';
 import { agentIdFromEmail, LABEL } from '@agentlab/core/name-rules';
 import { emailKey } from '@agentlab/core/person-rules';
-import type { Addresses, Manage as Data, ManagedAgent, ManageJob as Job, PersonDisk } from '@agentlab/core/hub-system';
+import type {
+  Addresses,
+  Manage as Data,
+  ManagedAgent,
+  ManageJob as Job,
+  NetbirdLinks,
+  PersonDisk,
+} from '@agentlab/core/hub-system';
 import { ago, dockerSize, duration, gb, pct, plural, toneFor } from '@/shared/utils/format';
 import {
   useNow,
@@ -216,6 +223,7 @@ export default function Manage() {
           }}
         />
       )}
+      {d.netbird && <NetbirdPeople n={d.netbird} />}
       {done.length > 0 && (
         <Group header="Recent changes">
           {done.map((j) => (
@@ -379,6 +387,31 @@ function Address({ a, disabled, onEdit }: { a: Addresses; disabled: boolean; onE
         render={press(() => void copyText(a.hubFull))}
       />
       <Row title="Change short name…" variant="action" disabled={disabled} render={press(onEdit)} />
+    </Group>
+  );
+}
+
+/** Each listed person and the NetBird user they are: any device of that user is them. Status only. */
+function NetbirdPeople({ n }: { n: NetbirdLinks }) {
+  const groups = [
+    n.usersGroup && `Peers in “${n.usersGroup}” may sign in`,
+    n.adminsGroup && `peers in “${n.adminsGroup}” are admins`,
+  ].filter(Boolean);
+  return (
+    <Group
+      header="NetBird"
+      footer={`A person is the NetBird user behind a device, so every device they add is them. ${
+        groups.length ? `${groups.join('; ')}. ` : ''
+      }agentctl doctor prints the line that pins each person to their NetBird user.`}
+    >
+      {n.people.map((p) => (
+        <Row
+          key={p.email}
+          icon={<GlyphTile icon="link" tone={p.userId ? undefined : 'warn'} />}
+          title={p.email}
+          detail={p.userId ? `Linked to NetBird user ${p.userId}` : 'Matched by email, not pinned yet'}
+        />
+      ))}
     </Group>
   );
 }

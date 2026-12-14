@@ -107,11 +107,12 @@ export class HostAgentChecksService extends Context.Service<HostAgentChecksServi
           'agentctl host-agent setup --dry-run, then without it',
           'warning',
         );
-        if (cfg.auth.mode === 'tailscale') {
+        if (cfg.auth.mode === 'tailscale' || cfg.auth.mode === 'netbird') {
+          const network = cfg.auth.mode === 'netbird' ? 'NetBird access' : 'tailnet';
           c.add(
             'host-agent-reach',
             true,
-            `host agent: who reaches port ${ha.port} is the tailnet policy's call; T3 answers paired devices only`,
+            `host agent: who reaches port ${ha.port} is the ${network} policy's call; T3 answers paired devices only`,
           );
         }
       });

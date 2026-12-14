@@ -4,7 +4,7 @@ import type { ClusterJson } from '../cluster/index.ts';
 import { check } from './proof.ts';
 import { LOCAL, viewerOf, type Viewer } from './viewer.ts';
 
-export const SIGNED_IN_MODES: ReadonlySet<string> = new Set(['cloudflare-access', 'tailscale', 'tinyauth']);
+export const SIGNED_IN_MODES: ReadonlySet<string> = new Set(['cloudflare-access', 'tailscale', 'netbird', 'tinyauth']);
 
 export interface Trust {
   key: Uint8Array | undefined; // the gate's session.key; none proves nothing
@@ -44,7 +44,8 @@ export function identify(
   if (!trust.key || !check(trust.key, proof, user, admin, agent, now)) {
     return { ok: false, why: 'the sign-in does not match' };
   }
-  const viewer = viewerOf(cluster, user);
+  // the proof covers the admin flag: it is the gate's word (NetBird's admins group makes admins the config doesn't list)
+  const viewer = viewerOf(cluster, user, admin === '1' ? true : undefined);
   if (!viewer.admin && viewer.agents.size === 0) return { ok: false, why: `${user} has no agent here` };
   return { ok: true, viewer };
 }

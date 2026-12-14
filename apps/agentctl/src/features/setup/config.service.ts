@@ -8,7 +8,7 @@ import type { Fails } from '@/core/utils/calling.ts';
 import { DoctorProbeService, type DoctorProbe } from '@/features/doctor/index.ts';
 import { neededPermissions, PERMISSIONS } from '@/features/network/index.ts';
 import { known, SecretsService, type Secrets } from '@/features/secrets/index.ts';
-import { tailnetOf, type Asker, type Facts } from './utils/setup.ts';
+import { netbirdOf, tailnetOf, type Asker, type Facts } from './utils/setup.ts';
 
 export interface SetupConfig {
   // the machine's name, its tailnet name, whether it has KVM and whether it is WSL
@@ -33,6 +33,14 @@ export class SetupConfigService extends Context.Service<SetupConfigService, Setu
         return tailnetOf(out);
       });
 
+    const netbirdFacts = (): Effect.Effect<Facts['netbird'], Fails> =>
+      Effect.gen(function* naming() {
+        const cli = yield* probe.netbirdCli;
+        if (!cli) return { fqdn: '', address: '' };
+        const [rc, out] = yield* util.run([cli, 'status', '--json'], { check: false });
+        return rc ? { fqdn: '', address: '' } : netbirdOf(out);
+      });
+
     const neededSecrets = (cfg: Cluster): Effect.Effect<[string, string][]> =>
       Effect.gen(function* needing() {
         const out: [string, string][] = [];
@@ -43,6 +51,12 @@ export class SetupConfigService extends Context.Service<SetupConfigService, Setu
               neededPermissions(cfg)
                 .map((key) => PERMISSIONS[key])
                 .join('; '),
+          ]);
+        }
+        if (cfg.auth.mode === 'netbird') {
+          out.push([
+            'netbird-token',
+            "a NetBird API token: a service user's with the Auditor role (the gate reads peers and users with it)",
           ]);
         }
         if (cfg.auth.mode === 'tinyauth') {
@@ -61,6 +75,7 @@ export class SetupConfigService extends Context.Service<SetupConfigService, Setu
           return {
             name: (hostname().split('.')[0] ?? '').toLowerCase(),
             tailnet: yield* tailnetName(),
+            netbird: yield* netbirdFacts(),
             kvm: yield* util.exists('/dev/kvm'),
             wsl: yield* probe.isWsl,
           };

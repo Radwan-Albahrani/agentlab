@@ -13,6 +13,7 @@ import type { FastifyInstance } from 'fastify';
 import { buildGate, type Parts } from '#backend/src/entry/gate.ts';
 import {
   SessionsConfigService,
+  SessionsNetbirdService,
   SessionsOidcService,
   SessionsOnboardingClient,
   SessionsSecretsService,
@@ -85,6 +86,7 @@ export interface ClusterOptions {
   audience?: string;
   domain?: string;
   hub?: string;
+  netbird?: Partial<ClusterJson['auth']['netbird']>; // NetBird's settings (mode netbird)
 }
 
 export function cluster(o: ClusterOptions = {}): ClusterJson {
@@ -108,6 +110,7 @@ export function cluster(o: ClusterOptions = {}): ClusterJson {
       mode: o.mode ?? 'cloudflare-access',
       admins: ['Admin@Example.com', 'boss@example.com'],
       cloudflare: { ...base.auth.cloudflare, team: TEAM, audience: o.audience ?? AUD, https: false },
+      netbird: { ...base.auth.netbird, ...o.netbird },
       hub_port: 8443,
     },
     agents: [
@@ -178,6 +181,7 @@ export class Harness {
         return Effect.runPromise(signIn(base, browser, mint, { fetch: this.fakeT3 }));
       },
       oidc: SessionsOidcService.make(undefined, quiet),
+      netbird: SessionsNetbirdService.make(undefined, quiet),
       log: quiet,
     };
     this.app = buildGate(this.gate);
@@ -268,6 +272,7 @@ export class Harness {
         Cookie: cookie,
         'Tailscale-User-Login': o.login,
         'Remote-Email': o.remote,
+        'X-Forwarded-For': o.forwardedFor,
         Accept: o.accept,
       },
       o.method,
@@ -311,6 +316,7 @@ export interface VerifyOptions {
   cookie?: string;
   login?: string;
   remote?: string;
+  forwardedFor?: string; // X-Forwarded-For as the edge sends it (NetBird: the peer's address, last)
   accept?: string;
 }
 

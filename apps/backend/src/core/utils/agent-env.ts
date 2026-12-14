@@ -8,6 +8,8 @@ export interface AgentEnv {
   home: string;
   domain: string; // AGENTLAB_DOMAIN: the agent's own address, when it has one
   hubDomain: string;
+  scheme: string; // AGENTLAB_SCHEME: 'https', or 'http' where the tunnel is the encryption (NetBird)
+  agentsPort: string; // AGENTLAB_AGENTS_PORT: the port of `domain` when it is not the scheme's own
   pairHost: string; // the T3 app's own address for this agent (pair_domain)
   authMode: string;
   published: string; // "t3=7101,accounts=7102,..." when the tools are published on host ports
@@ -36,6 +38,8 @@ export function agentEnv(env: NodeJS.ProcessEnv = process.env): AgentEnv {
     home,
     domain: env['AGENTLAB_DOMAIN'] ?? '',
     hubDomain: env['AGENTLAB_HUB_DOMAIN'] ?? '',
+    scheme: env['AGENTLAB_SCHEME'] === 'http' ? 'http' : 'https',
+    agentsPort: env['AGENTLAB_AGENTS_PORT'] ?? '',
     pairHost: env['AGENTLAB_PAIR_HOST'] ?? '',
     authMode: env['AGENTLAB_AUTH_MODE'] ?? '',
     published: env['AGENTLAB_PUBLISHED'] ?? '',

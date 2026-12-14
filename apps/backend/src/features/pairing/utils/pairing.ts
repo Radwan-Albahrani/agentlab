@@ -33,7 +33,9 @@ function publishedBase(ctx: Ctx, host: string): string {
 }
 
 function hostFor(ctx: Ctx, kind: keyof typeof TTL): { host: string; reason: string } {
-  if (kind === 'browser' || ctx.env.authMode === 'tailscale') {
+  // on a tailnet or NetBird network the connection itself carries who you are, so every device reaches the agent
+  // at the one name: no pair_domain, and no per-device approval beyond T3's own pairing token
+  if (kind === 'browser' || ctx.env.authMode === 'tailscale' || ctx.env.authMode === 'netbird') {
     return { host: ctx.env.domain, reason: ctx.env.domain ? '' : 'AGENTLAB_DOMAIN is not set' };
   }
   const host = ctx.env.pairHost;
@@ -51,7 +53,8 @@ export function pair(ctx: Ctx, kind: keyof typeof TTL, label: string, host = '')
     if (!base) {
       const found = hostFor(ctx, kind);
       if (!found.host) return Effect.succeed<Paired>({ available: false, reason: found.reason });
-      base = `https://${found.host}`;
+      const port = found.host === ctx.env.domain && ctx.env.agentsPort ? `:${ctx.env.agentsPort}` : '';
+      base = `${ctx.env.scheme}://${found.host}${port}`;
     }
     const name = label.replace(/[^\w .@-]/g, '').slice(0, 40) || kind;
     const ask = { ttl: TTL[kind], label: name, baseUrl: base };

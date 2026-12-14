@@ -123,7 +123,7 @@ describe('Config', () => {
 
   test('problems', () => {
     const port = { host_agent__enabled: true, host_agent__port: 7181 };
-    expect(problems(BASE, port)).toContain('needs auth.mode "tailscale" or "none"');
+    expect(problems(BASE, port)).toContain('needs auth.mode "tailscale", "netbird" or "none"');
     expect(problems(ONE, { host_agent__enabled: true })).toContain('[host_agent] port');
     expect(problems(`${ONE}\n[hub]\npublish = 7181\n`, port)).toContain('already a published port');
     expect(problems(ONE, { ...port, host_agent__address: 'pc' })).toContain('must be an IP address');
