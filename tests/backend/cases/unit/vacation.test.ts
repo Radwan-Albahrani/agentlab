@@ -94,6 +94,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   vacation.stopSettling();
+  config.retire(['vacation_places']); // an upgrade test's earlier allow-list must not turn channels off in the next test
 });
 
 let startedOn: string[] = []; // the tier each draft turn ran on
