@@ -80,6 +80,13 @@ export function held(it: Item): string {
     .join(', ');
 }
 
+// The names of the files that went with the message, for the record of it.
+export function sentNames(it: Item): string[] {
+  return all(it)
+    .filter((a) => a.state === 'sent')
+    .map((a) => a.name);
+}
+
 // 'a.xlsx sent · run.sh held (file type not allowed)': every file of the message and its state, for people.
 export function summary(it: Item): string {
   return all(it)

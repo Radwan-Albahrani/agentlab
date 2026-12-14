@@ -140,10 +140,15 @@ export async function decide(k: string, approve: boolean): Promise<void> {
   await chat.react(ch, ts, 'hourglass_flowing_sand', true);
   const owner = chat.name(chat.owner(ch));
   if (!approve) {
-    await chat.post(ch, ts, 'Declined', { md: `:no_entry_sign: ${owner} declined this request.` });
-    COMP.event('sent', `Declined the request of ${a.name ?? ''}`, {
+    const said = `${owner} declined this request.`;
+    const posted = await chat.post(ch, ts, 'Declined', { md: `:no_entry_sign: ${said}` });
+    COMP.sent({
+      source: 'message',
       to: a.name ?? '',
-      detail: firstSentence(text, 120),
+      title: `Declined the request of ${a.name ?? ''}`,
+      text: said,
+      link: chat.messageLink(ch, posted),
+      ok: posted !== null,
     });
     return;
   }

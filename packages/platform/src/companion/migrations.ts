@@ -653,6 +653,49 @@ const V12 = `
 ALTER TABLE ledger_items ADD COLUMN "asker" TEXT;
 `;
 
+// v13: the messages table, one row for every message that went to a person or channel, and the rows the older events
+// already hold: sent and files events (a vacation reply is told by its own vacation_sent event beside it), the team
+// watch's reminders and the digests. The migration runs once, so the backfill does too; the events stay as they are.
+const V13 = `
+CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY, at_ms INTEGER NOT NULL, source TEXT NOT NULL, task TEXT,
+  "to" TEXT NOT NULL DEFAULT '', title TEXT NOT NULL DEFAULT '', text TEXT NOT NULL DEFAULT '',
+  files TEXT NOT NULL DEFAULT '[]', link TEXT NOT NULL DEFAULT '', ok BOOLEAN NOT NULL DEFAULT 1);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS messages_at ON messages (at_ms);
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS messages_source ON messages (source, at_ms);
+--> statement-breakpoint
+INSERT INTO messages (at_ms, source, task, "to", title, text, ok)
+SELECT e.at_ms,
+  CASE
+    WHEN e.title LIKE 'Review%' OR e.title LIKE '% reviewed your pull request%' THEN 'review'
+    WHEN e.title LIKE 'Product update%' OR e.title LIKE 'Poll%' OR e.title LIKE 'Message edited%'
+      OR e.title LIKE 'Message sent to%' OR e.title LIKE 'Message posted in%' THEN 'post'
+    WHEN e.title LIKE 'Test message%' THEN 'notice'
+    WHEN e.title LIKE '% login to %' THEN 'login'
+    WHEN EXISTS (SELECT 1 FROM events v WHERE v.kind = 'vacation_sent' AND v.task = e.task
+      AND abs(v.at_ms - e.at_ms) < 60000) THEN 'vacation'
+    ELSE 'message'
+  END,
+  e.task, COALESCE(e."to", ''), COALESCE(e.title, ''), COALESCE(e.detail, ''), e.ok
+FROM events e WHERE e.kind IN ('sent', 'files') ORDER BY e.at_ms, e.id;
+--> statement-breakpoint
+INSERT INTO messages (at_ms, source, task, "to", title, text, ok)
+SELECT e.at_ms, 'vacation', e.task, COALESCE(e."to", ''), COALESCE(e.title, ''), COALESCE(e.detail, ''), e.ok
+FROM events e WHERE e.kind = 'vacation_sent' AND NOT EXISTS (SELECT 1 FROM events s WHERE s.kind IN ('sent', 'files')
+  AND s.task = e.task AND abs(s.at_ms - e.at_ms) < 60000)
+ORDER BY e.at_ms, e.id;
+--> statement-breakpoint
+INSERT INTO messages (at_ms, source, task, "to", title, text, ok)
+SELECT e.at_ms, 'reminder', e.task, COALESCE(e."to", ''), COALESCE(e.title, ''),
+  CASE WHEN json_valid(e.detail) THEN COALESCE(json_extract(e.detail, '$.text'), '') ELSE COALESCE(e.detail, '') END, e.ok
+FROM events e WHERE e.kind = 'vacation_team_nudged' ORDER BY e.at_ms, e.id;
+--> statement-breakpoint
+INSERT INTO messages (at_ms, source, task, "to", title, text, ok)
+SELECT e.at_ms, 'digest', e.task, 'you', COALESCE(e.title, ''), COALESCE(e.detail, ''), e.ok
+FROM events e WHERE e.kind = 'vacation_digest' ORDER BY e.at_ms, e.id;
+`;
+
 // 0000 to 0004 are what the one-time steps of columns.ts and fold.ts were written for: they run between them and 0005.
 export const LEGACY_COMPANION_MIGRATIONS: MigrationsJournal = [
   { name: '0000_baseline', timestamp: Date.UTC(2026, 11, 3), sql: BASELINE },
@@ -671,6 +714,7 @@ export const COMPANION_MIGRATIONS: MigrationsJournal = [
   { name: '0009_vacation_nudge', timestamp: Date.UTC(2026, 11, 16), sql: V10 },
   { name: '0010_vacation_approve', timestamp: Date.UTC(2026, 11, 17), sql: V11 },
   { name: '0011_vacation_asker', timestamp: Date.UTC(2026, 11, 18), sql: V12 },
+  { name: '0012_messages', timestamp: Date.UTC(2026, 11, 19), sql: V13 },
 ];
 
 // config.db as the hub makes it (the hub runs these; the companion only reads). Home, paused and the features' values are

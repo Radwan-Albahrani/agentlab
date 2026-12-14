@@ -2,6 +2,7 @@
 // hub writes, the companion reads), with the shapes of their JSON columns. Folder <data>/companions/<name>/.
 import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import type { DecisionKind, DecisionState } from '@agentlab/core/companion-model';
+import type { SentSource } from '@agentlab/core/sent-rules';
 import { z } from 'zod';
 import { jsonColumn, jsonValue } from '../utils/json-column.ts';
 
@@ -28,6 +29,25 @@ export const events = sqliteTable(
     ok: integer('ok', { mode: 'boolean' }).notNull().default(true),
   },
   (t) => [index('events_at').on(t.at), index('events_kind').on(t.kind, t.at)],
+);
+
+// Every message that went to a person or channel, once, whatever produced it (CompanionStore.sent): the hub's Sent list
+// reads it. `task` is the key of the task or case it belongs to; `link` the chat app's link to the message.
+export const messages = sqliteTable(
+  'messages',
+  {
+    id: integer('id').primaryKey(),
+    at: integer('at_ms').notNull(),
+    source: text('source').$type<SentSource>().notNull(),
+    task: text('task'),
+    to: text('to').notNull().default(''),
+    title: text('title').notNull().default(''),
+    text: text('text').notNull().default(''),
+    files: jsonColumn('files', z.array(z.string())).notNull(),
+    link: text('link').notNull().default(''),
+    ok: integer('ok', { mode: 'boolean' }).notNull().default(true),
+  },
+  (t) => [index('messages_at').on(t.at), index('messages_source').on(t.source, t.at)],
 );
 
 // The companion's own state, one JSON document per key; the hub ignores it.

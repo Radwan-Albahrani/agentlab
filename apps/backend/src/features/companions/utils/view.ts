@@ -8,7 +8,7 @@ import { SECOND_MS } from '@agentlab/platform/utils/time';
 import { Refusal } from '@/core/answer.ts';
 import { now } from '@/core/utils/clock.ts';
 import { text } from '@/core/utils/shapes.ts';
-import type { EventRow, Json, Task } from './companion-db.ts';
+import type { EventRow, Json, SentRow, Task } from './companion-db.ts';
 
 export const LOG_TAIL = 200_000; // bytes
 export const LIVE_WITHIN_MS = 45 * SECOND_MS;
@@ -65,6 +65,7 @@ export interface Companion {
   asks: number; // requests and drafts waiting on the owner's OK with no task of their own
   decisions: DecisionRow[]; // on the owner now, oldest first: for their eyes only (screens decide)
   events: EventRow[];
+  sent: SentRow[]; // what went to people and channels, newest first
   polls: Json[];
   pulls: Json[];
   template_update: TemplateUpdate;

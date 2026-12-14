@@ -125,7 +125,15 @@ export async function publishReview(task: Task, box: string, data: Json): Promis
     const own = rerun ?? { id: r.id ?? '', url: r.url ?? '', title: r.title ?? '', task: k };
     await finish(own, verdict, said, link, [ch, tts]);
   }
-  COMP.event('sent', `Review of ${r.id}: ${summary}`, { task: k, to: r.id ?? '', ok: !problems.length });
+  COMP.sent({
+    source: 'review',
+    task: k,
+    to: r.id ?? '',
+    title: `Review of ${r.id}: ${summary}`,
+    text: said,
+    link,
+    ok: !problems.length,
+  });
   await tellAuthor(r, verdict, link, asked);
   save();
 }

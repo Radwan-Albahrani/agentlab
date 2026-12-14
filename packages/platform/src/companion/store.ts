@@ -15,12 +15,14 @@ import { migrate } from 'drizzle-orm/bun-sqlite/migrator';
 import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { movePollsPulls, moveToColumns } from './columns.ts';
 import { fold } from './fold.ts';
+import type { SentSource } from '@agentlab/core/sent-rules';
 import { COMPANION_MIGRATIONS, LEGACY_COMPANION_MIGRATIONS } from './migrations.ts';
 import { moveTimesToMs } from './times.ts';
 import {
   WHATSAPP_LINK,
   events,
   instructions,
+  messages,
   meta,
   noticePrefs,
   routingRules,
@@ -151,6 +153,21 @@ function upsert(db: Writer, table: SQLiteTable, key: string[], rows: Json[]): vo
   );
 }
 
+// A message that went out, as CompanionStore.sent takes it: who and where (`to`), what it said, the files, the chat app's
+// link to it, and what produced it (`source`; `task` the key of its task or case).
+export interface SentMessage {
+  source: SentSource;
+  task?: string | undefined;
+  to: string;
+  title: string;
+  text?: string | undefined;
+  files?: readonly string[] | undefined;
+  link?: string | undefined;
+  ok?: boolean | undefined;
+}
+
+export const MESSAGE_TEXT_MAX = 20_000; // a message is kept whole up to here (the activity feed's detail keeps 4,000)
+
 export interface StoreOptions {
   name: string;
   agent: string;
@@ -238,6 +255,37 @@ export class CompanionStore {
         catch: failure('event', this.dir),
       }),
     );
+  }
+
+  // A message that went to a person or channel (or tried to: ok false): its row in the messages table, which the hub's Sent
+  // list reads, and its line in the activity feed. The one record of a message, whatever produced it.
+  sent(msg: SentMessage): void {
+    const at = now();
+    const row = {
+      at,
+      source: msg.source,
+      task: msg.task ?? null,
+      to: msg.to,
+      title: msg.title.slice(0, 200),
+      text: (msg.text ?? '').slice(0, MESSAGE_TEXT_MAX),
+      files: [...(msg.files ?? [])],
+      link: msg.link ?? '',
+      ok: msg.ok ?? true,
+    };
+    edge.sync(
+      Effect.try({
+        try: () => {
+          this.db.insert(messages).values(row).run();
+        },
+        catch: failure('message', this.dir),
+      }),
+    );
+    this.event('sent', msg.title, {
+      ...(msg.task ? { task: msg.task } : {}),
+      to: msg.to,
+      detail: row.text,
+      ok: row.ok,
+    });
   }
 
   // Every stored record, as the JSON it was saved as.
