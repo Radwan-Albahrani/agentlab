@@ -8,6 +8,7 @@
 import {
   SCOPE_WORDS,
   VACATION_EVENTS,
+  VACATION_DIGEST_TIME,
   VACATION_NOTE,
   VACATION_OFF,
   VACATION_ON,
@@ -23,21 +24,30 @@ import {
   VACATION_UNKNOWN_RESET_MS,
   VACATION_UNTIL,
   VACATION_VIA,
+  backOnFrom,
   batchReady,
+  dayWord,
+  digestDue,
+  digestTimeOf,
+  digestTimePassed,
   exclusionsFrom,
   firstName,
   greetingOnly,
+  isDay,
+  isTime,
+  localOf,
   markerLine,
   waitingText,
   inPlaces,
   parseTriage,
   scopeOf,
+  untilOf,
   vacationOf,
+  validZone,
   type Scope,
   type Triage,
   type Vacation,
 } from '@agentlab/core/vacation-rules';
-import { DAY_MS } from '@agentlab/platform/utils/time';
 import { handle as jobHandler } from '@agentlab/platform/queue';
 import { chat, slack } from '@/features/channels/index.ts';
 import { config, log, ownerIn } from '@/core/companion-config.ts';
@@ -73,9 +83,11 @@ import {
   spot,
   startRound,
   isVacation,
+  untilDay,
   untilWord,
   wasReplied,
   withdrawDraft,
+  zone,
 } from './vacation-reply.ts';
 import * as vacationDigest from './vacation-digest.ts';
 import * as vacationTeam from './vacation-team.ts';
@@ -298,10 +310,23 @@ export function upgradePlaces(): void {
   config.retire([VACATION_PLACES]);
 }
 
-// The conversations that settled (batchReady) are handled; the mode's start, end and daily digest. Every pass, and when a
-// conversation settles.
+// An end an earlier release saved as the last second of the day (in the owner's zone) comes to the day they are back, the
+// next one: saved once, when their zone is known. Any other saved moment stays what it was.
+export function upgradeUntil(): void {
+  const saved = config.stored(VACATION_UNTIL);
+  const own = state.vacation?.team?.zones[ownerIn('slack')];
+  if (typeof saved !== 'string' || isDay(saved.trim()) || !validZone(own)) return;
+  const at = untilOf(saved);
+  const day = at === null ? null : backOnFrom(at, own);
+  if (day) config.setSettings({ [VACATION_UNTIL]: day });
+}
+
+// The conversations that settled (batchReady) are handled; the mode's start, end and daily digest (once a local day, at the
+// owner's digest time). Every pass, and when a conversation settles.
 export function tick(): void {
   upgradePlaces();
+  if (config.setting(VACATION_ON) === true) vacationTeam.learnZones(); // the owner's zone: their day ends the mode
+  upgradeUntil();
   const rec = record();
   const now = Date.now();
   for (const [k, p] of Object.entries(rec.pending)) {
@@ -314,10 +339,14 @@ export function tick(): void {
   review.tick();
   const v = current();
   const on = active(now);
+  const tz = zone();
+  const time = digestTimeOf(config.setting(VACATION_DIGEST_TIME));
   if (on && !rec.active) {
     rec.active = true;
     rec.since = now;
     rec.digest = now;
+    // a mode that begins after today's digest time has its first digest tomorrow, one that begins before it, today
+    rec.digestDay = digestTimePassed(now, tz, time) ? localOf(now, tz).day : '';
     vacationDigest.clearNotes(); // a new stay starts with none of the last one's notes
     rec.stats = {};
     rec.chats = {};
@@ -328,7 +357,7 @@ export function tick(): void {
     // an end date that passed turns the switch off itself
     if (v.on) config.setSettings({ [VACATION_ON]: false });
     later('vacation digest', () => vacationDigest.write('ended'));
-  } else if (on && now - rec.digest >= DAY_MS) {
+  } else if (on && digestDue(rec.digestDay ?? localOf(rec.digest, tz).day, now, tz, time)) {
     later('vacation digest', () => vacationDigest.write('daily'));
   }
   vacationDigest.tick(later);
@@ -711,7 +740,8 @@ async function start(p: Request, scope: Scope, v: Vacation, again: boolean, card
   }
   // the conversation's history and the owner's past replies are looked for together, each bounded
   const [[lines, files], [toThem, similar]] = await Promise.all([errands.gather(p, folder), pastReplies(p, asked)]);
-  const until = v.until === null ? '' : `until ${new Date(v.until).toDateString()}`;
+  const day = untilDay();
+  const until = day ? `until ${dayWord(day, true)}` : '';
   let prompt = prompts.vacation({
     who,
     owner,
@@ -788,7 +818,12 @@ export function refusal(values: Record<string, unknown>): string {
     after(VACATION_UNTIL, config.setting(VACATION_UNTIL)),
     after(VACATION_NOTE, config.setting(VACATION_NOTE)),
     after(VACATION_OFF, config.setting(VACATION_OFF)),
+    zone(),
   );
+  const end = values[VACATION_UNTIL];
+  if (typeof end === 'string' && end.trim() && untilOf(end, zone()) === null) return 'The end date is not a day.';
+  const at = values[VACATION_DIGEST_TIME];
+  if (typeof at === 'string' && at.trim() && !isTime(at.trim())) return 'The digest time is not a time (HH:MM).';
   if (VACATION_TEAM in values) {
     const picked = values[VACATION_TEAM];
     const list = Array.isArray(picked) ? picked : [];

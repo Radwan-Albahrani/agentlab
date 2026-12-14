@@ -8,9 +8,18 @@ export const VACATION_NOTE = 'vacation_note';
 // The places the owner turned off (it answers in every other: direct messages, and each channel the companion is in, now
 // or later).
 export const VACATION_OFF = 'vacation_off';
+// The time of day (HH:MM, the owner's zone) the daily digest goes out.
+export const VACATION_DIGEST_TIME = 'vacation_digest_time';
+export const DEFAULT_DIGEST_TIME = '20:00';
 // The allow-list an earlier release kept instead; read once by the upgrade into VACATION_OFF, then removed.
 export const VACATION_PLACES = 'vacation_places';
-export const VACATION_KEYS: readonly string[] = [VACATION_ON, VACATION_UNTIL, VACATION_NOTE, VACATION_OFF];
+export const VACATION_KEYS: readonly string[] = [
+  VACATION_ON,
+  VACATION_UNTIL,
+  VACATION_NOTE,
+  VACATION_OFF,
+  VACATION_DIGEST_TIME,
+];
 
 // A place in the list: this one stands for direct messages and group messages, any other is a channel's id.
 export const PLACE_DMS = 'dms';
@@ -90,23 +99,39 @@ export function hasMarker(text: string): boolean {
 export interface Vacation {
   on: boolean;
   until: number | null; // epoch ms the mode ends at; null: until turned off
+  day: string; // the day the owner is back (2026-12-20) when the end is saved as one: the mode ends as it starts; '' otherwise
   note: string;
   off: string[]; // PLACE_DMS and channel ids the owner turned off
 }
 
-// A saved end ("2026-12-20T23:59:59+03:00" or epoch ms as text) as epoch ms; null when none or unreadable.
-export function untilOf(value: unknown): number | null {
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+// Whether the text is a real calendar day (2026-12-20).
+export function isDay(text: string): boolean {
+  if (!DAY.test(text)) return false;
+  const [y = 0, m = 1, d = 1] = text.split('-').map(Number);
+  const at = new Date(Date.UTC(y, m - 1, d));
+  return at.getUTCFullYear() === y && at.getUTCMonth() === m - 1 && at.getUTCDate() === d;
+}
+
+// A saved end as epoch ms; null when none or unreadable. A day ("2026-12-20", what the hub saves) is the day the owner is
+// back: the mode ends when it starts in `zone`, the owner's. An exact time ("2026-12-20T23:59:59+03:00", or epoch ms as
+// text, what an earlier release saved) is that moment.
+export function untilOf(value: unknown, zone = 'UTC'): number | null {
   if (typeof value === 'number') return Number.isFinite(value) && value > 0 ? value : null;
   if (typeof value !== 'string' || !value.trim()) return null;
   const text = value.trim();
+  if (DAY.test(text)) return isDay(text) ? startOfDay(text, zone) : null;
   const at = /^\d{10,}$/.test(text) ? Number(text) : Date.parse(text);
   return Number.isFinite(at) ? at : null;
 }
 
-export function vacationOf(on: unknown, until: unknown, note: unknown, off: unknown = []): Vacation {
+export function vacationOf(on: unknown, until: unknown, note: unknown, off: unknown = [], zone = 'UTC'): Vacation {
+  const saved = typeof until === 'string' ? until.trim() : '';
   return {
     on: on === true,
-    until: untilOf(until),
+    until: untilOf(until, zone),
+    day: isDay(saved) ? saved : '',
     note: typeof note === 'string' ? note.trim() : '',
     off: Array.isArray(off) ? off.filter((p): p is string => typeof p === 'string' && p !== '') : [],
   };
@@ -389,10 +414,11 @@ export function validZone(tz: unknown): tz is string {
 export interface Local {
   day: string; // 2026-12-14, the date in the zone
   hour: number;
+  minute: number;
   weekday: number; // 0 Sunday to 6 Saturday
 }
 
-// The date, hour and weekday at `at` in the zone.
+// The date, hour, minute and weekday at `at` in the zone.
 export function localOf(at: number, tz: string): Local {
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: validZone(tz) ? tz : 'UTC',
@@ -401,11 +427,96 @@ export function localOf(at: number, tz: string): Local {
     month: '2-digit',
     day: '2-digit',
     hour: '2-digit',
+    minute: '2-digit',
     weekday: 'short',
   }).formatToParts(new Date(at));
   const get = (type: string): string => parts.find((p) => p.type === type)?.value ?? '';
   const weekday = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(get('weekday'));
-  return { day: `${get('year')}-${get('month')}-${get('day')}`, hour: Number(get('hour')) % 24, weekday };
+  return {
+    day: `${get('year')}-${get('month')}-${get('day')}`,
+    hour: Number(get('hour')) % 24,
+    minute: Number(get('minute')),
+    weekday,
+  };
+}
+
+const HOUR_MS = 3_600_000;
+const offsets = new Map<string, Intl.DateTimeFormat>();
+
+// The zone's offset from UTC at `at`, in ms.
+function offsetAt(at: number, tz: string): number {
+  let format = offsets.get(tz);
+  if (!format) {
+    format = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      hourCycle: 'h23',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+    offsets.set(tz, format);
+  }
+  const parts = format.formatToParts(new Date(at));
+  const get = (type: string): number => Number(parts.find((p) => p.type === type)?.value);
+  const shown = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour') % 24, get('minute'), get('second'));
+  return shown - Math.floor(at / 1000) * 1000;
+}
+
+// The first moment of a day ("2026-12-20") in the zone, as epoch ms. A day whose midnight a clock change skips starts at
+// the change.
+export function startOfDay(day: string, tz: string): number {
+  const zone = validZone(tz) ? tz : 'UTC';
+  const [y = 0, m = 1, d = 1] = day.split('-').map(Number);
+  const utc = Date.UTC(y, m - 1, d);
+  // the zone's offset just before and just after the day's start: one of them is the one that holds at it
+  const candidates = [utc - offsetAt(utc - 14 * HOUR_MS, zone), utc - offsetAt(utc + 12 * HOUR_MS, zone)];
+  const first = candidates.find((c) => localOf(c, zone).day === day && localOf(c - 1000, zone).day < day);
+  return first ?? utc - offsetAt(utc, zone);
+}
+
+// What a day is called in a line of text, "Dec 20" or with its weekday and year, "Sun, Dec 20, 2026" (the day itself, in no
+// zone).
+export function dayWord(day: string, full = false): string {
+  const [y = 0, m = 1, d = 1] = day.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-US', {
+    timeZone: 'UTC',
+    month: 'short',
+    day: 'numeric',
+    ...(full ? { weekday: 'short', year: 'numeric' } : {}),
+  });
+}
+
+// The day an earlier release's saved end ("the last second of the day" in the zone) comes to as the day the owner is back:
+// the next one. null for any other moment, which stays what it was saved as.
+export function backOnFrom(until: number, zone: string): string | null {
+  const next = localOf(until + 1000, zone).day;
+  return startOfDay(next, zone) === until + 1000 ? next : null;
+}
+
+const TIME = /^([01]\d|2[0-3]):([0-5]\d)$/;
+
+export const isTime = (text: string): boolean => TIME.test(text);
+
+// The time of day a digest goes out: the saved HH:MM, else the default.
+export function digestTimeOf(value: unknown): string {
+  const text = typeof value === 'string' ? value.trim() : '';
+  return isTime(text) ? text : DEFAULT_DIGEST_TIME;
+}
+
+// Whether it is at or past the digest time on the zone's clock.
+export function digestTimePassed(now: number, tz: string, time: string): boolean {
+  const [h = 0, m = 0] = digestTimeOf(time).split(':').map(Number);
+  const l = localOf(now, tz);
+  return l.hour * 60 + l.minute >= h * 60 + m;
+}
+
+// Whether today's digest is due: the digest time has come and no digest was counted for today (`lastDay`, the day of the
+// last one, or '').
+export function digestDue(lastDay: string, now: number, tz: string, time: string): boolean {
+  return localOf(now, tz).day > lastDay && digestTimePassed(now, tz, time);
 }
 
 // Zones whose week is Sunday to Thursday (Friday and Saturday are the weekend); everywhere else it is Monday to Friday.

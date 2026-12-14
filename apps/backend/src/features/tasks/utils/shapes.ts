@@ -348,6 +348,7 @@ export const VacationRecord = z.strictObject({
   active: z.boolean(),
   since: z.number(),
   digest: z.number(),
+  digestDay: z.string().optional(), // the owner's day (2026-12-14) the last digest was counted for; none: the day of `digest`
   stats: z.record(z.string(), z.number()), // what happened since the last digest, by event kind (the replies are counted from `chats`)
   team: z
     .strictObject({

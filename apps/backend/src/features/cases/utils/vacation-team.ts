@@ -16,6 +16,7 @@ import {
   VACATION_MATTERS,
   VACATION_TEAM,
   VACATION_TEAM_VIA,
+  dayWord,
   nudgeRefusal,
   nudgeSent,
   nudgeText,
@@ -31,7 +32,7 @@ import { chat, slack } from '@/features/channels/index.ts';
 import { COMP, config, log, ownerIn } from '@/core/companion-config.ts';
 import { notices } from '@/features/outbox/index.ts';
 import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
-import { current, active, event, record } from './vacation-reply.ts';
+import { active, event, record, untilDay } from './vacation-reply.ts';
 import {
   attachments,
   key,
@@ -212,7 +213,7 @@ export async function start(now = Date.now()): Promise<void> {
     (outboxFolder) =>
       prompts.vacationTeam({
         owner,
-        until: current().until === null ? '' : new Date(current().until ?? 0).toDateString(),
+        until: untilDay() ? dayWord(untilDay(), true) : '',
         matters: matters(),
         notes: notes(),
         team: list.map((m) => ({ id: m.id, name: m.name, github: m.github })),

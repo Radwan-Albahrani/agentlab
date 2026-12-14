@@ -23,7 +23,7 @@ import {
   type Shown,
   type Task,
 } from '@/features/tasks/index.ts';
-import { mirror } from '@/features/cases/index.ts';
+import { mirror, vacationReply } from '@/features/cases/index.ts';
 import { PostsService, polls } from '@/features/posts/index.ts';
 import { ReviewsPullsService, reviewing as reviews } from '@/features/reviews/index.ts';
 import { useService } from '@/core/companion-runtime.ts';
@@ -168,6 +168,7 @@ async function heartbeat(): Promise<void> {
     workspace: chat.workspace(),
     channels: chat.channels(),
     people: chat.colleagues(),
+    zone: vacationReply.zone(),
     github: reviews.heartbeat(),
     agent_up: agentUp,
   });

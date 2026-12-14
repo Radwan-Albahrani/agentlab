@@ -2,7 +2,8 @@
 // digest on an empty day, and the owner's reply in its thread kept as a note.
 import { OWNER, bot, fresh, receive, setSettings } from '#tests/backend/support/companion/harness.ts';
 import { beforeEach, expect, mock, setSystemTime, spyOn, test, type Mock } from 'bun:test';
-import { COMP } from '#tests/backend/support/companion/env.ts';
+import { digestTimeOf } from '@agentlab/core/vacation-rules';
+import { COMP, config } from '#tests/backend/support/companion/env.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { routing } from '#backend/src/features/companions/index.ts';
 import * as vacation from '#backend/src/features/cases/utils/vacation.ts';
@@ -383,16 +384,163 @@ test('a day with nothing in it sends no digest and starts no turn', async () => 
   expect(toOwner()).toEqual([]);
 });
 
-test('a digest comes a day after the mode began, from the pass that sees it due', async () => {
-  on({ vacation_team: [] });
+// --- when the digest goes: the owner's digest time, in their zone, once a local day -------------------------------------------
+
+const RIYADH = 'Asia/Riyadh'; // UTC+3: 20:00 there is 17:00Z
+const dailies = (): number => prompts.filter((p) => p.includes('daily digest of the last day')).length;
+
+// The mode turns on as it does when the owner flips the switch: the pass starts it, nothing is counted yet.
+function turnOn(zone: string, over: Json = {}): void {
+  setSettings({ vacation: true, vacation_team: [], github_people: [], ...over });
+  team.team().zones[OWNER] = zone;
+}
+
+// One pass at a moment, with a line of the team's progress for a digest to tell.
+async function passAt(iso: string, report = true): Promise<void> {
+  setSystemTime(new Date(iso));
+  if (report) team.team().report = ['Sam: merged the retry PR'];
   vacation.tick();
   await settled();
+}
+
+test('the digest goes at 20:00 in the owner’s zone, once that local day, and again the next day', async () => {
+  turnOn(RIYADH);
+  await passAt('2026-12-14T10:00:00Z'); // 13:00 there: the mode begins before the time
+  expect(reply.record().active).toBe(true);
+  expect(dailies()).toBe(0);
+  await passAt('2026-12-14T16:59:00Z'); // 19:59
+  expect(dailies()).toBe(0);
+  await passAt('2026-12-14T17:00:00Z'); // 20:00
+  expect(dailies()).toBe(1);
+  await passAt('2026-12-14T17:05:00Z');
+  await passAt('2026-12-14T20:59:00Z'); // 23:59, a report waiting all the same
+  expect(dailies()).toBe(1); // not twice in a day
+  await passAt('2026-12-15T16:59:00Z'); // the next day, 19:59
+  expect(dailies()).toBe(1);
+  await passAt('2026-12-15T17:00:00Z');
+  expect(dailies()).toBe(2);
+});
+
+test('a mode that begins after the digest time has its first digest tomorrow at that time', async () => {
+  turnOn(RIYADH);
+  await passAt('2026-12-14T18:00:00Z'); // 21:00 there, after 20:00
+  expect(reply.record().active).toBe(true);
+  await passAt('2026-12-14T20:00:00Z');
+  await passAt('2026-12-15T16:59:00Z');
+  expect(dailies()).toBe(0);
+  await passAt('2026-12-15T17:00:00Z');
+  expect(dailies()).toBe(1);
+});
+
+test('a digest time the owner picked replaces 20:00, to the minute', async () => {
+  turnOn(RIYADH, { vacation_digest_time: '07:30' });
+  await passAt('2026-12-14T04:00:00Z'); // 07:00, the mode begins
+  await passAt('2026-12-14T04:29:00Z'); // 07:29
+  expect(dailies()).toBe(0);
+  await passAt('2026-12-14T04:30:00Z'); // 07:30
+  expect(dailies()).toBe(1);
+});
+
+test('the digest time is 20:00 until the owner picks one', () => {
+  expect(digestTimeOf(config.setting('vacation_digest_time'))).toBe('20:00');
+  setSettings({ vacation_digest_time: '06:45' });
+  expect(digestTimeOf(config.setting('vacation_digest_time'))).toBe('06:45');
+  expect(vacation.refusal({ vacation_digest_time: '8pm' })).toContain('not a time');
+  expect(vacation.refusal({ vacation_digest_time: '21:15' })).toBe('');
+});
+
+test('changing the time takes effect from the next day that has had no digest', async () => {
+  turnOn(RIYADH);
+  await passAt('2026-12-14T10:00:00Z');
+  await passAt('2026-12-14T17:00:00Z'); // today's digest went at 20:00
+  expect(dailies()).toBe(1);
+  config.setSettings({ vacation_digest_time: '22:00' }); // later today: no second digest today
+  await passAt('2026-12-14T19:30:00Z'); // 22:30
+  expect(dailies()).toBe(1);
+  config.setSettings({ vacation_digest_time: '09:00' });
+  await passAt('2026-12-15T05:59:00Z'); // tomorrow 08:59
+  expect(dailies()).toBe(1);
+  await passAt('2026-12-15T06:00:00Z'); // tomorrow 09:00
+  expect(dailies()).toBe(2);
+  // a day with no digest yet, whose new time has already passed: it goes at the next pass
+  await passAt('2026-12-16T05:00:00Z'); // 08:00, before 09:00
+  expect(dailies()).toBe(2);
+  config.setSettings({ vacation_digest_time: '07:30' });
+  await passAt('2026-12-16T05:01:00Z');
+  expect(dailies()).toBe(3);
+});
+
+test('a day with nothing to tell sends no digest and still counts for its day', async () => {
+  turnOn(RIYADH);
+  await passAt('2026-12-14T10:00:00Z', false);
+  await passAt('2026-12-14T17:00:00Z', false);
   expect(startThread).not.toHaveBeenCalled();
-  setSystemTime(new Date(MON_10 + DAY + HOUR));
-  team.team().report = ['Sam: merged the retry PR'];
-  vacation.tick();
-  await settled();
-  expect(prompts.some((p) => p.includes('daily digest of the last day'))).toBe(true);
+  expect(reply.record().digestDay).toBe('2026-12-14');
+  await passAt('2026-12-14T17:05:00Z'); // the day is over for the digest: what came now waits for tomorrow
+  expect(dailies()).toBe(0);
+  await passAt('2026-12-15T17:00:00Z');
+  expect(dailies()).toBe(1);
+});
+
+test('a mode begun before the digest day was kept counts from the day of its last digest', async () => {
+  turnOn(RIYADH);
+  reply.record().active = true;
+  reply.record().digest = Date.parse('2026-12-13T17:00:00Z'); // an earlier release: no digestDay
+  await passAt('2026-12-14T16:59:00Z');
+  expect(dailies()).toBe(0);
+  await passAt('2026-12-14T17:00:00Z');
+  expect(dailies()).toBe(1);
+});
+
+// --- the end: the day they are back, at 00:00 in the owner's zone -------------------------------------------------------------
+
+const ENDS: [string, string, string][] = [
+  [RIYADH, '2026-12-15T21:00:00Z', '2026-12-15T20:59:59Z'], // 00:00 on the 16th, UTC+3
+  ['America/Los_Angeles', '2026-12-16T08:00:00Z', '2026-12-16T07:59:59Z'], // UTC-8
+];
+for (const [zone, start, before] of ENDS) {
+  test(`it ends at 00:00 on the day they are back in ${zone}, and the closing digest goes`, async () => {
+    turnOn(zone, { vacation_until: '2026-12-16' });
+    await passAt('2026-12-14T10:00:00Z');
+    expect(reply.record().active).toBe(true);
+    await passAt(before);
+    expect(reply.record().active).toBe(true); // a second before 00:00 there
+    expect(config.setting('vacation')).toBe(true);
+    expect(prompts.some((p) => p.includes('closing summary'))).toBe(false);
+    await passAt(start);
+    expect(reply.record().active).toBe(false); // 00:00 there
+    expect(config.setting('vacation')).toBe(false);
+    expect(prompts.some((p) => p.includes('closing summary'))).toBe(true);
+  });
+}
+
+test('a day that is today ends the mode at once: it cannot be turned on for it', () => {
+  turnOn(RIYADH);
+  setSystemTime(new Date('2026-12-14T10:00:00Z'));
+  expect(vacation.refusal({ vacation: true, vacation_until: '2026-12-14' })).toContain('already passed');
+  expect(vacation.refusal({ vacation: true, vacation_until: '2026-12-15' })).toBe('');
+  expect(vacation.refusal({ vacation_until: '2026-02-31' })).toContain('not a day');
+});
+
+test('the people who write are told the day, in the owner’s zone, whatever the zone of the server', () => {
+  turnOn('Pacific/Kiritimati', { vacation_until: '2026-12-20' }); // UTC+14: the 20th starts on the 19th in UTC
+  expect(reply.untilWord()).toBe('Dec 20');
+  expect(reply.untilDay()).toBe('2026-12-20');
+});
+
+test('an end an earlier release saved as the last second of the day comes to the next day, once the zone is known', () => {
+  setSettings({ vacation: true, vacation_until: '2026-12-20T23:59:59+03:00' });
+  team.team().zones = {};
+  vacation.upgradeUntil();
+  expect(config.setting('vacation_until')).toBe('2026-12-20T23:59:59+03:00'); // no zone yet: left as it was
+  team.team().zones[OWNER] = RIYADH;
+  vacation.upgradeUntil();
+  expect(config.setting('vacation_until')).toBe('2026-12-21');
+  expect(reply.current().until).toBe(Date.parse('2026-12-20T23:59:59+03:00') + 1000); // the same moment
+  // any other saved moment stays what it is
+  setSettings({ vacation_until: '2026-12-20T12:00:00+03:00' });
+  vacation.upgradeUntil();
+  expect(config.setting('vacation_until')).toBe('2026-12-20T12:00:00+03:00');
 });
 
 test('the digest when the mode ends tells the whole time away and keeps no thread for notes', async () => {

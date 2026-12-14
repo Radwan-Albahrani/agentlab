@@ -656,6 +656,7 @@ test('the heartbeat has every key the hub reads', async () => {
       'workspace',
       'channels',
       'people',
+      'zone',
       'github',
       'agent_up',
     ]),

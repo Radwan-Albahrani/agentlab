@@ -35,9 +35,14 @@ const refusal = (a: NudgeAsk, over: { at?: number; matters?: string; members?: s
 const pushes = (hoursUtc: number[], days = 5, from = Date.parse('2026-12-07T00:00:00Z')): number[] =>
   Array.from({ length: days }, (_, d) => hoursUtc.map((h) => from + d * DAY + h * HOUR)).flat();
 
-test('the local day, hour and weekday follow the timezone', () => {
-  expect(localOf(MON_10, 'UTC')).toEqual({ day: '2026-12-14', hour: 10, weekday: 1 });
-  expect(localOf(Date.parse('2026-12-14T23:30:00Z'), 'Asia/Tokyo')).toEqual({ day: '2026-12-15', hour: 8, weekday: 2 });
+test('the local day, hour, minute and weekday follow the timezone', () => {
+  expect(localOf(MON_10, 'UTC')).toEqual({ day: '2026-12-14', hour: 10, minute: 0, weekday: 1 });
+  expect(localOf(Date.parse('2026-12-14T23:30:00Z'), 'Asia/Tokyo')).toEqual({
+    day: '2026-12-15',
+    hour: 8,
+    minute: 30,
+    weekday: 2,
+  });
   expect(localOf(Date.parse('2026-12-14T00:00:00Z'), 'nope').hour).toBe(0);
 });
 
