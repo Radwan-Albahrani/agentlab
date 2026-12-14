@@ -223,6 +223,7 @@ export const ledgerItems = sqliteTable(
     history: text('history'),
     safe: integer('safe'), // vacation mode: the agent called this reply safe to send without the owner's OK (before 0008: NULL)
     nudge: text('nudge'), // vacation mode's team watch: what a message to a teammate is about, as JSON (before 0009: NULL)
+    approve: integer('approve'), // vacation mode: the owner asked to approve this reply first (before 0010: NULL)
   },
   (t) => [index('ledger_items_task').on(t.taskId, t.seq), index('ledger_items_state').on(t.state, t.taskId)],
 );

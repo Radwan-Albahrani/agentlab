@@ -377,8 +377,15 @@ export async function offerReply(task: Task, it: Item): Promise<void> {
     return;
   }
   // vacation mode: the draft is checked first; it goes unseen when clean, else the owner is asked
-  // (vacation-review.ts)
+  // (vacation-review.ts); a reply the owner asked to approve first waits for them, unchecked
   if (vacationReply.isVacation(task)) {
+    if (it.approve) {
+      const ask =
+        `:herb: You asked to approve this reply to **${who}** ${vacationReply.whereOf(task)} first.\n` +
+        `**The reply:**\n${quote(text)}\nSend as is sends exactly this.`;
+      await askOwnerReply(task, it, ask, text);
+      return;
+    }
     vacationReply.begin(task, it);
     return;
   }

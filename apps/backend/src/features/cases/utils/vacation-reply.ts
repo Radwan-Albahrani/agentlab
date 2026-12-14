@@ -24,6 +24,7 @@ import {
   attachments,
   keyOf,
   ledger,
+  machine,
   save,
   state,
   type Item,
@@ -129,17 +130,22 @@ export function whenBegun(fn: (k: string) => void): void {
   onBegun = fn;
 }
 
+// The reply is one the owner asked for: they told the agent in T3, or wrote in the case's thread. Their own rules (the
+// gap, the team, the end of vacation mode) are for what goes without them, so they never stop it.
+export const askedByOwner = (task: Task): boolean => ['t3', 'owner'].includes(machine.turn(task).by ?? '');
+
 // The agent's draft goes to its check: the item stays received while review.ts makes it, and is approved only when it is
-// done. A second draft for a message that has one under review, or one sent, is refused; the same draft again (a restart
-// takes the item up once more) is the same review.
+// done. A second draft for a message that has one under review, or one sent, is refused (unless the owner asked for it);
+// the same draft again (a restart takes the item up once more) is the same review.
 export function begin(task: Task, it: Item): void {
   const rec = record();
   const k = `${keyOf(task)}|${it.id}`;
   if (rec.reviews?.[k]) return;
+  const byOwner = askedByOwner(task);
   const taken = Object.values(rec.reviews ?? {}).some((r) => r.task === keyOf(task));
   const answered = (i: Item): boolean =>
     i.id !== it.id && i.to === 'requester' && ['approved', 'sent', 'awaiting_owner'].includes(i.state);
-  if (taken || ledger.items(task).some(answered)) {
+  if (!byOwner && (taken || ledger.items(task).some(answered))) {
     ledger.move(task, it, 'refused', 'one reply to this message is already under review, sent or waiting for you');
     return;
   }
@@ -155,6 +161,7 @@ export function begin(task: Task, it: Item): void {
     round: 0,
     deep: false,
     held: false,
+    byOwner,
     tries: 0,
     notBefore: 0,
     notes: [],

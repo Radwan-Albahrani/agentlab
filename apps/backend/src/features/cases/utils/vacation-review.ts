@@ -86,7 +86,7 @@ export async function look(k: string): Promise<void> {
     return;
   }
   const [task, it] = found;
-  const stop = await stopReason(task, r.held);
+  const stop = r.byOwner ? '' : await stopReason(task, r.held);
   if (stop) return stopped(k, task, it, stop);
   const problems = textProblems(r.draft);
   if (problems.length) {
@@ -144,7 +144,7 @@ export async function look(k: string): Promise<void> {
 async function waitForLimit(k: string, task: Task, r: VacationReview, resetsAt: number | null): Promise<void> {
   r.limited = true;
   r.notBefore = (resetsAt ?? Date.now() + VACATION_UNKNOWN_RESET_MS) + VACATION_AFTER_RESET_MS;
-  const first = !r.held;
+  const first = !r.held && !r.byOwner; // a reply the owner asked for tells the sender nothing more
   r.held = true;
   save();
   log.info('vacation review waits for the usage limit', k, r.notBefore);
@@ -225,15 +225,18 @@ async function escalate(k: string, task: Task, it: Item, why: string): Promise<v
   delete record().reviews?.[k];
   const who = cases.who(task);
   const holding = holdingText(chat.name(ownerIn('slack')), untilWord());
-  const landed = await errands.postToRequester(task, vacationReply.frame(task, holding));
+  // a reply the owner asked for is not told to the sender as a holding reply: they have been told, or answered, already
+  const landed = r.byOwner ? null : await errands.postToRequester(task, vacationReply.frame(task, holding));
   if (landed) vacationReply.holdingSent(task);
-  const md =
-    `:herb: **${who}** ${whereOf(task)} needs an answer only you can give.\n` +
-    `**They asked:**\n${quote(firstSentence(asked(task), 500))}\n` +
-    `**${config.NAME}'s draft:**\n${quote(firstSentence(r.draft, 1500))}\n**Why it is yours:** ${why}\n` +
-    (landed
-      ? `They were told you are away and it was passed to you.`
-      : `:warning: ${config.NAME} could not tell them you are away (it is not in the channel).`);
+  const md = r.byOwner
+    ? `:herb: You asked ${config.NAME} to reply to **${who}** ${whereOf(task)}, and the check flagged the text (${why}).\n` +
+      `**The reply:**\n${quote(firstSentence(r.draft, 1500))}\nSend as is sends exactly this, anyway.`
+    : `:herb: **${who}** ${whereOf(task)} needs an answer only you can give.\n` +
+      `**They asked:**\n${quote(firstSentence(asked(task), 500))}\n` +
+      `**${config.NAME}'s draft:**\n${quote(firstSentence(r.draft, 1500))}\n**Why it is yours:** ${why}\n` +
+      (landed
+        ? `They were told you are away and it was passed to you.`
+        : `:warning: ${config.NAME} could not tell them you are away (it is not in the channel).`);
   try {
     await errands.askOwnerReply(task, it, md, r.draft);
   } catch (error) {
@@ -258,20 +261,33 @@ async function escalate(k: string, task: Task, it: Item, why: string): Promise<v
   );
 }
 
-// A rule of the person's says no reply goes (vacation ended, one went a moment ago, a sender outside the team): nothing is
-// sent; the draft stays in the case.
+// A rule of the person's says this reply does not go by itself (vacation ended, one went a moment ago, a sender outside the
+// team): it waits for the person as a card, so one tap on Send as is sends it anyway, Edit changes it, Don't reply drops it.
 async function stopped(k: string, task: Task, it: Item, why: string): Promise<void> {
   const r = record().reviews?.[k];
   delete record().reviews?.[k];
-  ledger.move(task, it, 'refused', why);
-  save();
   const who = cases.who(task);
-  event(VACATION_EVENTS.skipped, `Left alone: ${who}`, {
+  const md =
+    `:herb: A reply to **${who}** ${whereOf(task)} was held back: ${why}.\n` +
+    `**They asked:**\n${quote(firstSentence(asked(task), 500))}\n` +
+    `**${config.NAME}'s draft:**\n${quote(firstSentence(it.text ?? '', 1500))}\n` +
+    `Send as is sends exactly this anyway, here or in Needs you.`;
+  try {
+    await errands.askOwnerReply(task, it, md, it.text ?? '');
+  } catch (error) {
+    log.warn('vacation: the question to the owner failed:', errorText(error));
+    ledger.move(task, it, 'failed', `held back (${why}), and could not ask you: ${errorText(error)}`.slice(0, 300));
+    save();
+    vacationReply.failed(task, 'the question to the person could not be posted');
+    return;
+  }
+  save();
+  event(VACATION_EVENTS.skipped, `Held back, waiting for you: ${who}`, {
     task: keyOf(task),
     to: who,
-    detail: JSON.stringify({ why }),
+    detail: JSON.stringify({ why: `${why}; Send as is sends it anyway` }),
   });
-  if (r) await keep(task, r, '', `not sent: ${why}`);
+  if (r) await keep(task, r, '', `held back: ${why}; waiting for your Send as is`);
   vacationReply.answered(task);
 }
 

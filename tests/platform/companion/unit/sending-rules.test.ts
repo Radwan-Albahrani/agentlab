@@ -32,7 +32,13 @@ test('open tasks gain a NULL sending_rules with every row kept, a copy is kept, 
   const path = join(dir, 'companion.db');
   const client = new Database(path, { create: true });
   client.run('pragma foreign_keys = on');
-  migrate(drizzle({ client }), COMPANION_MIGRATIONS.slice(0, -3));
+  migrate(
+    drizzle({ client }),
+    COMPANION_MIGRATIONS.slice(
+      0,
+      COMPANION_MIGRATIONS.findIndex((m) => m.name === '0007_sending_rules'),
+    ),
+  );
   const meta = client.query('insert into meta (key, value, at_ms) values (?, ?, ?)');
   for (const step of [FOLD_STEP, COLUMNS_STEP, POLLS_PULLS_STEP]) meta.run(step, '{}', 1000);
   client.run("insert into tasks (id, created_ms, updated_ms) values ('a', 1, 2), ('b', 3, 4)");
