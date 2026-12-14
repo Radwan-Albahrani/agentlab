@@ -818,8 +818,8 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
   if (updates['on_busy'] !== 'defer' && updates['on_busy'] !== 'resume') {
     problems.push('[updates] on_busy must be "defer" or "resume"');
   }
-  if (updates['git_auth'] !== 'none' && updates['git_auth'] !== 'admin') {
-    problems.push('[updates] git_auth must be "none" or "admin"');
+  if (updates['git_auth'] !== 'none' && updates['git_auth'] !== 'host-agent') {
+    problems.push('[updates] git_auth must be "none" or "host-agent"');
   }
   for (const key of ['agent_tools_hours', 'wait_hours']) {
     const v = updates[key];
@@ -1184,7 +1184,7 @@ export function resolveCluster(raw: Table, opts: ResolveOptions = {}): ClusterCo
       agent_tools_hours: updates['agent_tools_hours'] as number,
       wait_hours: updates['wait_hours'] as number,
       on_busy: updates['on_busy'] as 'defer' | 'resume',
-      git_auth: updates['git_auth'] as 'none' | 'admin',
+      git_auth: updates['git_auth'] as 'none' | 'host-agent',
     },
     // Below: agentctl-only keys (file paths, never secrets), left out of cluster.json.
     cloudflare: {

@@ -1,26 +1,13 @@
-// [updates] git_auth = "admin": a private GitHub checkout is fetched with an admin's GitHub sign-in.
+// [updates] git_auth = "host-agent": a private GitHub checkout is fetched with the host agent's own GitHub sign-in.
 import { describe, expect, test } from 'bun:test';
 import { Effect } from 'effect';
 import type { RunOptions } from '#agentctl/src/core/util.ts';
-import type { AgentsFolder, FolderHandle } from '#agentctl/src/features/agents/index.ts';
-import {
-  adminAgents,
-  fetchArgs,
-  ghToken,
-  githubRepo,
-  TOKEN_ENV,
-} from '#agentctl/src/features/updates/utils/gitauth.ts';
-import { quiet } from '#tests/agentctl/support/helpers.ts';
+import type { HostAgentState } from '#agentctl/src/features/host-agent/index.ts';
+import { fetchArgs, ghToken, githubRepo, TOKEN_ENV } from '#agentctl/src/features/updates/utils/gitauth.ts';
+import { ONE, problems, quiet } from '#tests/agentctl/support/helpers.ts';
 import { fakeRun, type Answer } from '#tests/agentctl/support/layers.ts';
 import { cluster, failureOf } from '#tests/agentctl/support/update-stack.ts';
 import { updatesWith } from '#tests/agentctl/support/update-parts.ts';
-
-// an agent's home on the test cluster
-function homeOf(id: string): string {
-  const a = cluster().agents.find((x) => x.id === id);
-  if (!a) throw new Error(`no agent ${id}`);
-  return `${a.path}/home`;
-}
 
 const HOSTS = `github.com:
     users:
@@ -32,8 +19,8 @@ const HOSTS = `github.com:
 
 describe('githubRepo', () => {
   test('reads owner/repo from https and ssh remotes', () => {
-    expect(githubRepo('git@github.com:Melon-Digital/agentlab.git')).toBe('Melon-Digital/agentlab');
-    expect(githubRepo('https://github.com/Radwan-Albahrani/agentlab.git')).toBe('Radwan-Albahrani/agentlab');
+    expect(githubRepo('git@github.com:example-org/agentlab.git')).toBe('example-org/agentlab');
+    expect(githubRepo('https://github.com/example-org/agentlab.git')).toBe('example-org/agentlab');
     expect(githubRepo('https://x-access-token@github.com/o/r')).toBe('o/r');
     expect(githubRepo('ssh://git@github.com/o/r.git\n')).toBe('o/r');
   });
@@ -69,74 +56,122 @@ describe('fetchArgs', () => {
   });
 });
 
-describe('adminAgents', () => {
-  test("only admins' agents", () => {
-    expect(adminAgents(cluster()).map((a) => a.id)).toEqual(['sara']);
+describe('the setting', () => {
+  test('"host-agent" and "none" load, an older file without it loads, and "admin" is gone', () => {
+    expect(problems(ONE, { updates__git_auth: 'host-agent' })).toBe('');
+    expect(problems(ONE, { updates__git_auth: 'none' })).toBe('');
+    expect(problems(ONE)).toBe('');
+    expect(problems(ONE, { updates__git_auth: 'admin' })).toContain(
+      '[updates] git_auth must be "none" or "host-agent"',
+    );
   });
 });
 
-describe('Pull with git_auth = "admin"', () => {
-  // agent homes by agent home path: the hosts.yml in it, or null for no folder
-  function folders(homes: Record<string, string | null>): AgentsFolder {
-    return {
-      within: (home: string, _rel: string, _create: boolean, use: (f: FolderHandle) => Effect.Effect<unknown>) => {
-        const text = homes[home];
-        if (text === undefined || text === null) return Effect.fail(new Error('no such folder'));
-        return use({ read: () => Effect.succeed(text) } as unknown as FolderHandle);
+describe('Pull with git_auth = "host-agent"', () => {
+  const ON = '\n[host_agent]\nenabled = true\nport = 7181\n\n[updates]\ngit_auth = "host-agent"\n';
+  const OFF = '\n[updates]\ngit_auth = "host-agent"\n';
+
+  // the host agent's state: its sign-ins by name, and the text of its gh sign-in (null: no such file)
+  function hostAgent(signedIn: Record<string, boolean>, gh: string | null) {
+    const asked: string[] = [];
+    const state = {
+      signedIn: (home: string) => {
+        asked.push(`signedIn ${home}`);
+        return Effect.succeed(signedIn);
       },
-    } as unknown as AgentsFolder;
+      readSignIn: (home: string, name: string) => {
+        asked.push(`readSignIn ${home} ${name}`);
+        return Effect.succeed(gh ?? undefined);
+      },
+    } as unknown as Partial<HostAgentState>;
+    return { asked, state };
   }
 
-  function pullWith(homes: Record<string, string | null>, fetchRc = 0, origin = 'git@github.com:o/r.git') {
+  function pullWith(opts: { extra?: string; gh?: string | null; fetchRc?: number; origin?: string }) {
+    const { extra = ON, gh = HOSTS, fetchRc = 0, origin = 'git@github.com:o/r.git' } = opts;
     const calls: { cmd: string[]; opts: RunOptions }[] = [];
-    const run = fakeRun((cmd, opts): Answer => {
-      calls.push({ cmd, opts });
+    const run = fakeRun((cmd, runOpts): Answer => {
+      calls.push({ cmd, opts: runOpts });
       const sub = cmd[3] === '-c' ? 'auth-fetch' : (cmd[3] ?? '');
       if (sub === 'remote') return [0, `${origin}\n`];
       if (sub === 'rev-parse' && cmd[4] === '--short') return [0, 'aaa'];
       if (sub === 'auth-fetch') return [fetchRc, fetchRc ? 'fatal: Authentication failed' : ''];
       return [0, ''];
     });
-    const { command } = updatesWith({ util: { run }, agentFolders: folders(homes) });
-    const cfg = cluster('/srv/agentlab', '\n[updates]\ngit_auth = "admin"\n');
-    return { calls, pull: command.pull('main', cfg) };
+    const cfg = cluster('/srv/agentlab', extra);
+    const host = hostAgent({ claude: true, codex: true, gh: gh !== null }, gh);
+    const { command } = updatesWith({ util: { run }, hostAgent: host.state });
+    return { calls, asked: host.asked, cfg, pull: command.pull('main', cfg) };
   }
 
-  test("fetches with the admin's token, passed in the environment only", async () => {
-    const { calls, pull } = pullWith({ [homeOf('sara')]: HOSTS });
+  const plainFetch = (calls: { cmd: string[] }[]) =>
+    calls.some((c) => c.cmd.join(' ').includes('fetch --quiet origin main'));
+
+  test("fetches with the host agent's own sign-in, read from its home", async () => {
+    const { asked, calls, cfg, pull } = pullWith({});
     await Effect.runPromise(pull);
-    const fetch = calls.find((c) => c.cmd.includes('fetch'));
-    expect(fetch?.cmd).toContain('https://github.com/o/r.git');
-    expect(fetch?.cmd.join(' ')).not.toContain('gho_sara');
-    expect(fetch?.opts.env?.[TOKEN_ENV]).toBe('gho_sara');
-    expect(fetch?.opts.env?.['GIT_TERMINAL_PROMPT']).toBe('0');
-    expect(calls.some((c) => c.cmd.join(' ').includes('fetch --quiet origin'))).toBe(false);
+    const home = cfg.host_agent.home;
+    expect(asked).toEqual([`signedIn ${home}`, `readSignIn ${home} gh`]);
+    expect(calls.find((c) => c.cmd.includes('fetch'))?.cmd).toContain('https://github.com/o/r.git');
+    expect(plainFetch(calls)).toBe(false);
   });
 
-  test('no admin signed in: the plain fetch, with a warning', async () => {
-    quiet();
+  test('the token reaches git only in the environment of that one fetch', async () => {
     const { calls, pull } = pullWith({});
     await Effect.runPromise(pull);
-    expect(calls.some((c) => c.cmd.join(' ').includes('fetch --quiet origin main'))).toBe(true);
+    const fetch = calls.find((c) => c.cmd.includes('fetch'));
+    expect(fetch?.cmd.join(' ')).not.toContain('gho_sara');
+    expect(fetch?.cmd.slice(3, 5)).toEqual(['-c', 'credential.helper=']);
+    expect(fetch?.opts.env?.[TOKEN_ENV]).toBe('gho_sara');
+    expect(fetch?.opts.env?.['GIT_TERMINAL_PROMPT']).toBe('0');
+    for (const c of calls) if (c !== fetch) expect(c.opts.env?.[TOKEN_ENV]).toBeUndefined();
+    expect(calls.map((c) => c.cmd.join(' ')).filter((c) => c.includes('gho_sara'))).toEqual([]);
   });
 
-  test("a non-admin's sign-in is never used", async () => {
-    quiet();
-    const { calls, pull } = pullWith({ [homeOf('omar')]: HOSTS });
-    await Effect.runPromise(pull);
-    expect(calls.some((c) => c.opts.env?.[TOKEN_ENV])).toBe(false);
-  });
-
-  test('a refused token fails the pull, naming whose sign-in it was', async () => {
-    const { pull } = pullWith({ [homeOf('sara')]: HOSTS }, 128);
+  test('the host agent off fails the update, saying what to do, and nothing is fetched', async () => {
+    const { calls, pull } = pullWith({ extra: OFF });
     const message = await failureOf(pull);
-    expect(message).toContain("with sara's GitHub sign-in failed");
-    expect(message).not.toContain('gho_sara');
+    expect(message).toContain('the host agent is off');
+    expect(message).toContain('[host_agent] enabled = true');
+    expect(message).toContain('Agents → host → Sign-ins');
+    expect(calls.some((c) => c.cmd.includes('fetch'))).toBe(false);
   });
 
-  test('without git_auth the plain fetch runs, and no agent is read', async () => {
-    const run = fakeRun((cmd): Answer => (cmd[3] === 'rev-parse' && cmd[4] === '--short' ? [0, 'aaa'] : [0, '']));
-    const { command } = updatesWith({ util: { run }, agentFolders: {} });
-    await Effect.runPromise(command.pull('main', cluster()));
+  test('a host agent not signed in to GitHub fails the update, saying what to do, with no plain fetch', async () => {
+    const { calls, pull } = pullWith({ gh: null });
+    const message = await failureOf(pull);
+    expect(message).toContain('the host agent is not signed in to GitHub');
+    expect(message).toContain('Agents → host → Sign-ins');
+    expect(calls.some((c) => c.cmd.includes('fetch'))).toBe(false);
+  });
+
+  test('a gh file without a github.com token is not signed in either', async () => {
+    const { calls, pull } = pullWith({ gh: 'gitlab.com:\n    oauth_token: other\n' });
+    expect(await failureOf(pull)).toContain('not signed in to GitHub');
+    expect(calls.some((c) => c.cmd.includes('fetch'))).toBe(false);
+  });
+
+  test('an origin that is not on github.com gets the plain fetch, with a warning, and the host agent is not read', async () => {
+    quiet();
+    const { asked, calls, pull } = pullWith({ origin: 'https://gitlab.example.com/o/r.git' });
+    await Effect.runPromise(pull);
+    expect(plainFetch(calls)).toBe(true);
+    expect(asked).toEqual([]);
+  });
+
+  test('without git_auth the plain fetch runs and the host agent is not read', async () => {
+    const { asked, calls, pull } = pullWith({ extra: '' });
+    await Effect.runPromise(pull);
+    expect(plainFetch(calls)).toBe(true);
+    expect(calls.some((c) => c.opts.env?.[TOKEN_ENV])).toBe(false);
+    expect(asked).toEqual([]);
+  });
+
+  test('a refused token fails the pull without printing it', async () => {
+    const { pull } = pullWith({ fetchRc: 128 });
+    const message = await failureOf(pull);
+    expect(message).toContain("with the host agent's GitHub sign-in failed");
+    expect(message).toContain('Authentication failed');
+    expect(message).not.toContain('gho_sara');
   });
 });

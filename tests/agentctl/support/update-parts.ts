@@ -5,7 +5,6 @@ import { Steps, type StepsApi } from '#agentctl/src/core/steps.ts';
 import { Treehash, type TreehashApi } from '#agentctl/src/core/treehash.ts';
 import type { UtilApi } from '#agentctl/src/core/util.ts';
 import { Verified, type VerifiedApi } from '#agentctl/src/core/verified.ts';
-import type { AgentsFolder } from '#agentctl/src/features/agents/index.ts';
 import type { ApplyCommand } from '#agentctl/src/features/apply/command.ts';
 import type { CodeIndexService } from '#agentctl/src/features/code-index/index.ts';
 import type { CompanionsTemplateService } from '#agentctl/src/features/companions/index.ts';
@@ -61,7 +60,6 @@ export interface UpdatesParts {
   storagegc?: Partial<typeof SafeguardsStoragegcService.Service>;
   template?: Partial<typeof CompanionsTemplateService.Service>;
   privileges?: Partial<typeof PrivilegesService.Service>;
-  agentFolders?: Partial<AgentsFolder>;
 }
 
 // The stacks' own services over one util: for a test that lets them answer from the fake host.
@@ -135,7 +133,6 @@ export function updatesWith(parts: UpdatesParts = {}) {
       exec: () => Effect.die(new Error('exec: a test names what a re-run does')),
       ...parts.privileges,
     } as typeof PrivilegesService.Service,
-    agentFolders: (parts.agentFolders ?? {}) as AgentsFolder,
     makeSteps: () => steps,
     shown: new WeakSet<object>(),
   });

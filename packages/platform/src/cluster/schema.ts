@@ -159,8 +159,8 @@ export const ClusterJson = z.object({
     agent_tools_hours: z.number(),
     wait_hours: z.number(),
     on_busy: z.enum(['defer', 'resume']),
-    // "admin": fetch a private GitHub checkout with an admin's GitHub sign-in (their agent's gh)
-    git_auth: z.enum(['none', 'admin']).default('none'),
+    // "host-agent": fetch a private GitHub checkout with the host agent's own GitHub sign-in
+    git_auth: z.enum(['none', 'host-agent']).default('none'),
   }),
   // the host agent, when it is on (HostAgentJson); its folder holds its home
   host_agent: z.looseObject({ id: z.string(), folder: z.string().optional() }).optional(),

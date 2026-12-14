@@ -1528,7 +1528,10 @@ status` and `doctor` say the last run was tested on this machine. A machine with
     nothing here needs one.
 - Holds show in `agentctl status` / `doctor` (`dependencies`) and on the hub (Overview: one "Dependencies" card, see above).
 - **The cluster**: `agentctl update` (by hand, or the watcher's `update` schedule) fast-forwards the repo (never
-  merges or discards local changes), builds the release for the new commit (`cli/agentctl`: `git archive`, the
+  merges or discards local changes; with `updates.git_auth = "host-agent"` a private GitHub `origin` is fetched with
+  the host agent's own GitHub sign-in, read from its root-only home and passed to that one `git fetch` through its
+  environment, never an agent's: the host agent must be on and signed in with read access to the fork, else the update
+  fails and `doctor` says so), builds the release for the new commit (`cli/agentctl`: `git archive`, the
   accepted dependency upgrades, `bun install --frozen-lockfile --production`, the companion template), rebuilds or
   pulls the images, and runs `apply`. `apply` redeploys a stack when its file
   changed or when a running container's image is older than its local tag; an agent is only redeployed while idle

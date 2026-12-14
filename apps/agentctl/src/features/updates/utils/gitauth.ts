@@ -1,10 +1,6 @@
-// `[updates] git_auth = "admin"`: the update fetches a private GitHub checkout with an admin's GitHub sign-in, the one
-// their agent keeps (gh's hosts.yml in its home), so the machine needs no deploy key or token of its own.
-import type { AgentCfg, Cluster } from '@/core/config.ts';
+// `[updates] git_auth = "host-agent"`: the update fetches a private GitHub checkout with the host agent's own GitHub
+// sign-in (gh's hosts.yml in its root-only home), so the machine needs no deploy key or token of its own.
 
-// Where an agent's gh keeps its sign-in, inside its home (gh auth login --insecure-storage).
-export const GH_DIR = '.config/gh';
-export const GH_HOSTS = 'hosts.yml';
 // The environment variable the one-off credential helper reads the token from: never argv, never a file.
 export const TOKEN_ENV = 'AGENTLAB_GIT_TOKEN';
 
@@ -39,9 +35,11 @@ export function ghToken(hostsYml: string | null): string | null {
   return null;
 }
 
-// The agents whose GitHub sign-in may be used: those owned by an admin, admins in [auth] admins order.
-export function adminAgents(cfg: Cluster): AgentCfg[] {
-  return cfg.auth.admins.flatMap((admin) => cfg.agents.filter((a) => a.owner === admin));
+// Why the update stops when the host agent can't give the token, and what to do.
+export function hostAgentNotSignedIn(repo: string, enabled: boolean): string {
+  return enabled
+    ? `git_auth = "host-agent": the host agent is not signed in to GitHub, so ${repo} can't be fetched; an admin signs it in on the hub (Agents → host → Sign-ins), with read access to ${repo}`
+    : `git_auth = "host-agent": the host agent is off, so ${repo} can't be fetched; set [host_agent] enabled = true, run agentctl apply, then an admin signs it in to GitHub on the hub (Agents → host → Sign-ins)`;
 }
 
 // git's arguments for fetching `branch` of `repo` into origin/<branch> with the token in TOKEN_ENV: the one-off helper
