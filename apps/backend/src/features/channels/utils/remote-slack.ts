@@ -5,7 +5,7 @@
 import { basename, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { SlackTransport } from '@agentlab/platform/chat/slack/transport';
-import type { ChannelContext, Json } from '@agentlab/platform/chat';
+import type { ChannelContext, Json, Transport } from '@agentlab/platform/chat';
 import { SLACK_READS, SLACK_WRITES, type Send } from '@agentlab/core/channels';
 import { App, type Receiver } from '@slack/bolt';
 import { WebClient, type FilesUploadV2Arguments } from '@slack/web-api';
@@ -62,6 +62,7 @@ export interface RemoteSlackOptions {
 export interface RemoteSlackIds {
   botUser: () => string; // the bot's Slack user id, as Slack has it
   dmOwner: () => string; // the owner's DM with the bot, as the companion holds ids
+  files: Pick<Transport, 'fetchFile' | 'fetchRef' | 'download'>; // the channel's, which holds the bot token
 }
 
 // One call through the channel: a read as a query, a write as a send; a refusal reads as Slack's own `ok: false`.
@@ -141,6 +142,19 @@ class RemoteSlackTransport extends SlackTransport {
 
   override dmOwner(): string {
     return this.ids.dmOwner();
+  }
+
+  // Files are downloaded by the channels service (the bot token is its secret, not the companion's).
+  override fetchFile(f: Json, folder: string): Promise<[string, string]> {
+    return this.ids.files.fetchFile(f, folder);
+  }
+
+  override fetchRef(ref: string, folder: string): Promise<[string, string]> {
+    return this.ids.files.fetchRef(ref, folder);
+  }
+
+  override download(files: readonly Json[], folder: string): Promise<string[]> {
+    return this.ids.files.download(files, folder);
   }
 }
 

@@ -3,6 +3,7 @@ import {
   bot,
   click,
   fresh,
+  press,
   receive,
   setSettings,
   t3Quiet,
@@ -28,6 +29,7 @@ import * as vacation from '#backend/src/features/cases/utils/vacation.ts';
 import * as reply from '#backend/src/features/cases/utils/vacation-reply.ts';
 import {
   decisions,
+  jobs,
   keyOf,
   ledger,
   machine,
@@ -775,6 +777,66 @@ test('a message whose chat cannot start for the usage limit waits for the reset 
   expect(Object.values(state.tasks).filter(reply.isVacation)).toHaveLength(1);
 });
 
+test('a message with a file downloads it through the channels service, never the companions own Slack transport', async () => {
+  on();
+  const file = { id: 'F_NOTES', name: 'notes.pdf', url_private: 'https://files.invalid/notes.pdf' };
+  const routed = spyOn(chat, 'download').mockResolvedValue(['/agent/files/req-notes/notes.pdf']);
+  await hear(dm('can you read the attached notes?', { files: [file] }));
+  await settle();
+  expect(routed).toHaveBeenCalledWith([file], expect.stringMatching(/^req-D_ALEX-/));
+  expect(prompts[0]).toContain('/agent/files/req-notes/notes.pdf');
+});
+
+test('a start that throws leaves a failed card with Retry and a failed job, and Retry starts the case', async () => {
+  on();
+  const started = spyOn(t3, 'startThread');
+  started.mockResolvedValueOnce([null, 'the agent is not answering']);
+  await hear(dm('can you read the attached notes?'));
+  await settle();
+  const run = jobs.inlineRuns().find((r) => r.name === 'vacation-reply' && r.error);
+  expect(run?.error).toContain('the agent is not answering');
+  expect(JSON.stringify(run?.data)).toContain('can you read the attached notes?');
+  expect(events('vacation_failed')).toHaveLength(1);
+  const card = JSON.stringify(bot.updates.at(-1));
+  expect(card).toContain("I couldn't start on this: the agent is not answering");
+  expect(card).toContain('case_retry');
+  expect(card).not.toContain('errand_stop');
+  expect(Object.values(state.tasks).filter(reply.isVacation)).toEqual([]);
+  started.mockResolvedValue(['T_VAC', '']);
+  await press({
+    user: { id: OWNER },
+    actions: [{ action_id: 'case_retry', value: run?.id ?? '' }],
+    channel: { id: 'D_OWNER' },
+    message: { ts: '1.0' },
+  });
+  expect(Object.values(state.tasks).filter(reply.isVacation)).toHaveLength(1);
+  expect(started.mock.calls.at(-1)?.[2]).toContain('can you read the attached notes?');
+  expect(JSON.stringify(bot.updates.at(-1))).toContain('errand_stop');
+});
+
+test('an attempt that fails after the chat started is retried without a second chat, case or join', async () => {
+  on();
+  const started = spyOn(t3, 'startThread');
+  spyOn(tasks, 'postLine').mockRejectedValueOnce(new Error('slack is down'));
+  await hear(dm('can you read the attached notes?'));
+  await settle();
+  const run = jobs.inlineRuns().find((r) => r.name === 'vacation-reply' && r.error);
+  expect(run?.error).toContain('slack is down');
+  expect(started).toHaveBeenCalledTimes(1);
+  expect(Object.values(state.tasks)).toEqual([]);
+  await press({
+    user: { id: OWNER },
+    actions: [{ action_id: 'case_retry', value: run?.id ?? '' }],
+    channel: { id: 'D_OWNER' },
+    message: { ts: '1.0' },
+  });
+  expect(started).toHaveBeenCalledTimes(1);
+  const cases = Object.values(state.tasks).filter(reply.isVacation);
+  expect(cases).toHaveLength(1);
+  expect(cases[0]?.thread).toBe('T_VAC');
+  expect(ledger.items(theTask()).filter((i) => i.kind === 'in')).toHaveLength(1);
+});
+
 test('a second draft for one message is refused, and none goes after the first', async () => {
   on();
   const task = await aMessageFromAlex();
@@ -1172,6 +1234,35 @@ test('a follow-up question after the reply went reaches the agent in the same ca
   // a second draft for the same follow-up is still refused
   await draft(task, 'Also the room is free.');
   expect(sentTo('D_U_ALEX')).toHaveLength(2);
+});
+
+test('a follow-up whose hand-over to the agent failed is retried without recording or sending it twice', async () => {
+  on();
+  const task = await aMessageFromAlex('can you confirm Monday?');
+  const sends = chatOf();
+  await draft(task, 'Monday works.');
+  const before = ledger.items(task).length;
+  spyOn(tasks, 'passOn').mockRejectedValueOnce(new Error('the agent is away'));
+  await hear(dm('Thanks. Could you also confirm Tuesday?'));
+  await settle();
+  const run = jobs.inlineRuns().find((r) => r.name === 'vacation-reply' && r.error);
+  expect(run?.error).toContain('the agent is away');
+  expect(sends).toEqual([]);
+  expect(ledger.items(task).filter((i) => i.kind === 'in')).toHaveLength(2); // the follow-up is in the case
+  const round = reply.record().followed?.[keyOf(task)];
+  await press({
+    user: { id: OWNER },
+    actions: [{ action_id: 'case_retry', value: run?.id ?? '' }],
+    channel: { id: 'D_OWNER' },
+    message: { ts: '1.0' },
+  });
+  expect(Object.values(state.tasks).filter(reply.isVacation)).toHaveLength(1);
+  expect(prompts).toHaveLength(1); // no second chat
+  expect(ledger.items(task).filter((i) => i.kind === 'in')).toHaveLength(2);
+  expect(ledger.items(task).length).toBe(before + 1);
+  expect(reply.record().followed?.[keyOf(task)]).toBe(round);
+  expect(sends).toHaveLength(1);
+  expect(sends[0]).toContain('after your reply went');
 });
 
 test('a follow-up whose reply is flagged is held and asked of the person like any other', async () => {
