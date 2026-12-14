@@ -18,6 +18,7 @@ import {
   prompts,
   save,
   state,
+  tasking as tasks,
   type DmThread,
   type Item,
   type ItemData,
@@ -51,6 +52,7 @@ function hasOwnerThread(task: Task): boolean {
 // thread in the owner's private chat, opened here on the first note; else the task's own thread.
 export async function ownerPlace(task: Task): Promise<[string, string | null]> {
   if (hasOwnerThread(task)) return ownerDm(task);
+  await tasks.ensureThread(task);
   return of(task) ?? [task.channel, task.thread_ts];
 }
 
