@@ -1,7 +1,7 @@
 // T3's database read-only, with what its rows mean (which run is open, which chat is a worker) and T3's time format.
 // The one reader: the agent, the companion and the hub import it instead of keeping copies.
 import { Database } from 'bun:sqlite';
-import { and, desc, eq, inArray, isNull, notInArray, or, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, not, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import { drizzle, type SQLiteBunDatabase } from 'drizzle-orm/bun-sqlite';
 import type { AnySQLiteColumn } from 'drizzle-orm/sqlite-core';
 import { Data, Effect } from 'effect';
@@ -83,6 +83,21 @@ export function checksRoot(state: string): string {
 // check chats itself, so the owner is never pinged or asked about them.
 export function outsideChecks(checks: string): SQL {
   return sql`(${Thread.projectId} is null or ${Thread.projectId} not in (select ${Project.projectId} from ${Project} where ${Project.workspaceRoot} = ${checks}))`;
+}
+
+// A pending request that waits on the owner: its chat is live (not deleted, archived, marked settled or a subagent's)
+// and outside the checks project. Over Request joined to Thread; the "needs you" count and the chat list share it.
+export function waitsOnOwner(checks: string): SQL {
+  return (
+    and(
+      eq(Request.status, 'pending'),
+      isNull(Thread.deletedAt),
+      isNull(field(Thread.payload, 'archivedAt')),
+      sql`coalesce(${field(Thread.payload, 'settledOverride')}, '') <> 'settled'`,
+      not(isSubagent()),
+      outsideChecks(checks),
+    ) ?? sql`0`
+  );
 }
 
 // A message the owner typed in T3 itself (its app or web page).
