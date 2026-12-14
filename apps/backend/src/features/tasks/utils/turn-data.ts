@@ -1,7 +1,7 @@
 // The tasks' jobs on the turns queue: a message to T3 for a task (its start, a follow-up, an answer to its open
 // question), and a message that waited for the turn under way. One sent while T3 or the agent is down retries instead of
 // being lost. What runs them is utils/turns.ts and utils/waiting.ts.
-import { defineJob } from '@agentlab/platform/queue';
+import { defineJob, type Resume } from '@agentlab/platform/queue';
 import { z } from 'zod';
 import { PLACES, Queued, type Json, type ThreadMessage } from './shapes.ts';
 import { taskChat, taskName } from './state.ts';
@@ -62,6 +62,10 @@ export const turnJob = defineJob({
       : `Pass a message on to ${taskName(d.task)}`,
   link: (d) => (d.kind === 'start' && d.thread ? { label: 'T3 chat', thread: d.thread } : taskChat(d.task)),
 });
+
+// A turn job whose worker went away: once T3 has the turn (its checkpoint) only the companion's bookkeeping is left, so a
+// restart is no failure of it; before that it starts over, counted.
+export const resumeTurn = (d: TurnData): Resume => ((d.kind === 'start' ? d.thread : d.sent) ? 'continues' : 'again');
 
 // A job id holds no ':' (a task key does).
 const safe = (s: string): string => s.replace(/[^\w.-]/g, '-');

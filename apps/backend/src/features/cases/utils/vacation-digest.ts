@@ -20,6 +20,7 @@ import {
 } from '@agentlab/core/vacation-rules';
 import { chat, slack } from '@/features/channels/index.ts';
 import { COMP, config, log, ownerIn } from '@/core/companion-config.ts';
+import { send } from '@/features/outbox/index.ts';
 import { active, event, record, zone } from './vacation-reply.ts';
 import * as vacationTeam from './vacation-team.ts';
 import {
@@ -32,7 +33,9 @@ import {
   tasking as tasks,
   type DigestFacts,
   type Item,
+  type ReplyCounts,
   type Task,
+  type VacationChat,
 } from '@/features/tasks/index.ts';
 import { firstSentence } from '@agentlab/platform/chat/text';
 import { errorText } from '@agentlab/platform/utils/text';
@@ -44,25 +47,54 @@ const DIGEST_MAX_CHARS = 2000;
 // How many of the latest digests take notes in their thread.
 const DIGESTS_KEPT = 7;
 
+// The most lines Needs you carries.
+const NEEDS_MAX = 30;
+
 const count = (stats: Readonly<Record<string, number>>, kind: string): number => stats[kind] ?? 0;
 
 // --- the day's facts --------------------------------------------------------------------------------------------------
+
+// Where one conversation stands: what is still open on the person comes first, then whether a reply went out at any point.
+function standing(c: VacationChat): keyof ReplyCounts {
+  if (c.open) return c.open.kind === 'held' ? 'waiting' : 'failed';
+  if (c.replied) return 'answered';
+  return c.quiet ? 'quiet' : 'working';
+}
+
+// Each conversation of the period counted once, in the one place it stands.
+function tally(chats: readonly VacationChat[]): ReplyCounts {
+  const counts: ReplyCounts = { answered: 0, waiting: 0, quiet: 0, failed: 0, working: 0 };
+  for (const c of chats) counts[standing(c)] += 1;
+  return counts;
+}
+
+const conversations = (r: ReplyCounts): number => r.answered + r.waiting + r.quiet + r.failed + r.working;
+
+// A hold still waiting on the person stays in the next period (Needs you keeps listing it until it is answered, replaced or
+// the mode ends); every other conversation is resolved for the digest and starts over.
+function carriedOver(chats: Readonly<Record<string, VacationChat>>): Record<string, VacationChat> {
+  const held = Object.entries(chats).filter(([, c]) => c.open?.kind === 'held');
+  return Object.fromEntries(held.map(([k, c]) => [k, { replied: false, quiet: false, open: c.open }]));
+}
 
 // Everything the digest is written from, taken now: what the day holds is emptied, so what happens while the digest is
 // written counts toward the next one. The notes go with an ending mode's digest.
 function take(when: DigestFacts['when']): DigestFacts {
   const rec = record();
   const t = vacationTeam.team();
+  const chats = Object.values(rec.chats ?? {});
   const facts: DigestFacts = {
     when,
     stats: rec.stats,
+    replies: tally(chats),
     report: t.report,
     reminded: t.reminded,
-    needs: rec.needs ?? [],
+    // only what is still open on the person now: a hold they answered since is no longer one
+    needs: uniqueLines(chats.flatMap((c) => (c.open ? [c.open.line] : []))).slice(0, NEEDS_MAX),
     notes: vacationTeam.notes(),
   };
   rec.stats = {};
-  rec.needs = [];
+  rec.chats = when === 'ended' ? {} : carriedOver(rec.chats ?? {});
   t.report = [];
   t.reminded = [];
   save();
@@ -72,30 +104,29 @@ function take(when: DigestFacts['when']): DigestFacts {
 
 // Whether anything at all happened that a digest would tell.
 export function empty(f: DigestFacts): boolean {
-  const kinds = [
-    VACATION_EVENTS.seen,
-    VACATION_EVENTS.skipped,
-    VACATION_EVENTS.sent,
-    VACATION_EVENTS.holding,
-    VACATION_EVENTS.failed,
-    VACATION_EVENTS.reviews,
-    TEAM_EVENTS.nudged,
-    TEAM_EVENTS.held,
-  ];
-  return !kinds.some((k) => count(f.stats, k)) && !f.report.length && !f.reminded.length && !f.needs.length;
+  const kinds = [VACATION_EVENTS.reviews, TEAM_EVENTS.nudged, TEAM_EVENTS.held];
+  return (
+    !conversations(f.replies) &&
+    !kinds.some((k) => count(f.stats, k)) &&
+    !f.report.length &&
+    !f.reminded.length &&
+    !f.needs.length
+  );
 }
 
-// The replies sent for the person, as one line of counts ('' when there were none to tell).
-export function repliesLine(stats: Readonly<Record<string, number>>): string {
-  const n = (kind: string): number => count(stats, kind);
-  const came = n(VACATION_EVENTS.seen) + n(VACATION_EVENTS.skipped);
-  const reviews = n(VACATION_EVENTS.reviews);
+// The replies sent for the person, as one line that adds up: the conversations of the period, each counted once where it
+// stands now, and the review stops (done by the reviews, not conversations of their own). '' when there were none to tell.
+export function repliesLine(f: Pick<DigestFacts, 'replies' | 'stats'>): string {
+  const r = f.replies;
+  const total = conversations(r);
+  const reviews = count(f.stats, VACATION_EVENTS.reviews);
   const parts = [
-    came && `${came} came in`,
-    n(VACATION_EVENTS.sent) && `${n(VACATION_EVENTS.sent)} answered for you`,
-    n(VACATION_EVENTS.holding) && `${n(VACATION_EVENTS.holding)} held for your answer`,
-    n(VACATION_EVENTS.skipped) && `${n(VACATION_EVENTS.skipped)} left alone`,
-    n(VACATION_EVENTS.failed) && `${n(VACATION_EVENTS.failed)} could not be sent`,
+    total && `${total} ${total === 1 ? 'conversation' : 'conversations'}`,
+    r.answered && `${r.answered} answered for you`,
+    r.waiting && `${r.waiting} waiting on you`,
+    r.quiet && `${r.quiet} needed no reply`,
+    r.failed && `${r.failed} could not be sent`,
+    r.working && `${r.working} still being answered`,
     reviews && `${reviews} asked to stop or pause my reviews (done, not for you)`,
   ].filter(Boolean);
   return parts.length ? `**Replies:** ${parts.join(' · ')}` : '';
@@ -145,7 +176,7 @@ export async function write(when: DigestFacts['when']): Promise<void> {
         reminded: facts.reminded,
         heldBack: count(facts.stats, TEAM_EVENTS.held),
         needs: facts.needs,
-        replies: repliesLine(facts.stats).replaceAll('**', ''),
+        replies: repliesLine(facts).replaceAll('**', ''),
         folder: outboxFolder,
       }),
     folder,
@@ -168,14 +199,23 @@ async function post(facts: DigestFacts, body: string): Promise<boolean> {
   delete rec.composing;
   save();
   const head = facts.when === 'ended' ? 'While you were away' : 'Vacation mode, the last day';
-  const text = [body.trim(), repliesLine(facts.stats)].filter(Boolean).join('\n\n');
+  const text = [body.trim(), repliesLine(facts)].filter(Boolean).join('\n\n');
   const hub = `The full list is on ${config.NAME}'s page in the hub.`;
   const dm = slack().dmOwner();
   try {
+    const md = `:herb: **${head}**\n${text}`;
     const ts = chat.must(
-      await chat.post(dm, null, head, {
-        md: `:herb: **${head}**\n${text}`,
-        note: facts.when === 'daily' ? `Reply here to leave a note: it is kept with your goals. ${hub}` : hub,
+      await send({
+        source: 'digest',
+        to: 'you',
+        title: head,
+        text,
+        channel: dm,
+        thread: null,
+        post: {
+          md,
+          note: facts.when === 'daily' ? `Reply here to leave a note: it is kept with your goals. ${hub}` : hub,
+        },
       }),
       'the digest',
     );

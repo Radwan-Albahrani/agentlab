@@ -6,7 +6,7 @@ import type { Phase } from '@agentlab/core/companion-model';
 import type { JobLink } from '@agentlab/core/jobs';
 import { clip } from '@agentlab/core/text-rules';
 import { itemFromRow, ledgerRow, type LineRow } from '@agentlab/platform/companion';
-import { isRecord, stableJson } from '@agentlab/platform/utils/json';
+import { fingerprint, isRecord } from '@agentlab/platform/utils/json';
 import { stamp } from '@agentlab/platform/utils/time';
 import { useService } from '@/core/companion-runtime.ts';
 import { reviewFromRow, reviewRow, type Review, type ReviewInsert } from '@/features/reviews/index.ts';
@@ -22,10 +22,12 @@ const RETIRED_ENTRY_FIELDS = new Set(['tries', 'retry_at']);
 const TRANSPORT_ROWS = ['tg:', 'wa:'];
 // rows the first start's migration reads and removes (migrate.ts), not state
 const MIGRATED_ROWS = new Set(['review_queue']);
-const written = new Map<string, string>(); // store key -> JSON last written
+// What was last written is kept as fingerprints of its JSON, not the text: every task's parts would otherwise live in
+// memory twice, and the tasks only grow.
+const written = new Map<string, bigint>(); // store key -> fingerprint last written
 // each followed task's parts as last written: record:<key>, card:<key>, review:<key>, and its items' row ids
-const writtenTasks = new Map<string, string>();
-const writtenItems = new Map<string, Map<string, string>>(); // task key -> {item row id: JSON last written}
+const writtenTasks = new Map<string, bigint>();
+const writtenItems = new Map<string, Map<string, bigint>>(); // task key -> {item row id: fingerprint last written}
 
 // A task saved before a field was always set reads with newTask's defaults for it.
 function filled(raw: unknown): unknown {
@@ -62,10 +64,12 @@ function withoutRetiredEntryFields(batch: unknown): unknown {
   return { ...batch, prs };
 }
 
-// Vacation mode's `editing` (a reply the owner was writing, sent verbatim) is gone: a saved one is dropped.
+// Vacation mode's `editing` (a reply the owner was writing, sent verbatim) and `needs` (the lines for Needs you, now read from
+// each conversation's own state) are gone: a saved one is dropped.
+const RETIRED_VACATION_FIELDS = new Set(['editing', 'needs']);
 function withoutRetiredVacationFields(vacation: unknown): unknown {
   if (!isRecord(vacation)) return vacation;
-  return Object.fromEntries(Object.entries(vacation).filter(([f]) => f !== 'editing'));
+  return Object.fromEntries(Object.entries(vacation).filter(([f]) => !RETIRED_VACATION_FIELDS.has(f)));
 }
 
 // The store's rows: everything but the tasks.
@@ -100,19 +104,19 @@ export function showWith(card: (k: string, t: Task) => Shown): void {
 // `card` to make, its card's too.
 function changes(k: string, t: Record<string, unknown>, card: (() => Shown) | null, batch: TasksBatch): void {
   const [record, ledger, review] = parts(k, t);
-  const recordText = stableJson(record);
-  const before = writtenItems.get(k) ?? new Map<string, string>();
-  const now = new Map(ledger.map((i) => [i.row.id, stableJson(i)]));
+  const recordPrint = fingerprint(record);
+  const before = writtenItems.get(k) ?? new Map<string, bigint>();
+  const now = new Map(ledger.map((i) => [i.row.id, fingerprint(i)]));
   const items = ledger.filter((i) => before.get(i.row.id) !== now.get(i.row.id));
   const goneItems = [...before.keys()].filter((id) => !now.has(id));
-  const reviewText = review ? stableJson(review) : undefined;
-  const reviewChanged = writtenTasks.get(`review:${k}`) !== reviewText;
-  const recordChanged = writtenTasks.get(`record:${k}`) !== recordText;
+  const reviewPrint = review ? fingerprint(review) : undefined;
+  const reviewChanged = writtenTasks.get(`review:${k}`) !== reviewPrint;
+  const recordChanged = writtenTasks.get(`record:${k}`) !== recordPrint;
   if (!recordChanged && !items.length && !goneItems.length && !reviewChanged) return;
   const { phase, ...shown } = card ? card() : { phase: undefined };
   const row = 'id' in shown ? shown : null;
-  const cardText = row ? stableJson(row) : undefined;
-  if (recordChanged || (cardText !== undefined && writtenTasks.get(`card:${k}`) !== cardText)) {
+  const cardPrint = row ? fingerprint(row) : undefined;
+  if (recordChanged || (cardPrint !== undefined && writtenTasks.get(`card:${k}`) !== cardPrint)) {
     batch.tasks.push({
       id: k,
       record,
@@ -120,8 +124,8 @@ function changes(k: string, t: Record<string, unknown>, card: (() => Shown) | nu
       card: row,
       ...(phase ? { phase } : {}),
     });
-    writtenTasks.set(`record:${k}`, recordText);
-    if (cardText !== undefined) writtenTasks.set(`card:${k}`, cardText);
+    writtenTasks.set(`record:${k}`, recordPrint);
+    if (cardPrint !== undefined) writtenTasks.set(`card:${k}`, cardPrint);
   }
   batch.items.push(...items);
   batch.goneItems.push(...goneItems);
@@ -129,8 +133,8 @@ function changes(k: string, t: Record<string, unknown>, card: (() => Shown) | nu
   if (!reviewChanged) return;
   if (review) batch.reviews.push(review);
   else batch.goneReviews.push(k);
-  if (reviewText === undefined) writtenTasks.delete(`review:${k}`);
-  else writtenTasks.set(`review:${k}`, reviewText);
+  if (reviewPrint === undefined) writtenTasks.delete(`review:${k}`);
+  else writtenTasks.set(`review:${k}`, reviewPrint);
 }
 
 function forget(k: string): void {
@@ -144,23 +148,23 @@ const noChanges = (): TasksBatch => ({ tasks: [], gone: [], items: [], goneItems
 // with more than its task, a poll or a person's name).
 export function writeCards(cards: readonly CardRow[]): void {
   const changed = cards.filter(
-    (c) => writtenTasks.has(`record:${c.id}`) && writtenTasks.get(`card:${c.id}`) !== stableJson(c),
+    (c) => writtenTasks.has(`record:${c.id}`) && writtenTasks.get(`card:${c.id}`) !== fingerprint(c),
   );
   if (!changed.length) return;
   useService(TasksService, (r) => r.cards(changed));
-  for (const c of changed) writtenTasks.set(`card:${c.id}`, stableJson(c));
+  for (const c of changed) writtenTasks.set(`card:${c.id}`, fingerprint(c));
 }
 
-const writtenLines = new Map<string, string>(); // thread line row id -> JSON last written
+const writtenLines = new Map<string, bigint>(); // thread line row id -> fingerprint last written
 
 // The thread lines of the cases, those that changed written. `whole`: these are that task's whole conversation, so its
 // other stored lines are gone and removed.
 export function writeLines(rows: readonly LineRow[], whole?: string): void {
-  const changed = rows.filter((r) => writtenLines.get(r.id) !== stableJson(r));
+  const changed = rows.filter((r) => writtenLines.get(r.id) !== fingerprint(r));
   const keep = whole === undefined ? undefined : { task: whole, keep: rows.map((r) => r.id) };
   if (!changed.length && !keep) return;
   const stale = useService(TasksService, (r) => r.lines(changed, keep));
-  for (const r of changed) writtenLines.set(r.id, stableJson(r));
+  for (const r of changed) writtenLines.set(r.id, fingerprint(r));
   for (const id of stale) writtenLines.delete(id);
 }
 
@@ -187,7 +191,7 @@ export function load(): State {
   writtenTasks.clear();
   writtenItems.clear();
   writtenLines.clear();
-  for (const [k, v] of mine) written.set(k, stableJson(v));
+  for (const [k, v] of mine) written.set(k, fingerprint(v));
   for (const [k, t] of Object.entries(stored)) changes(k, t, null, noChanges());
   return s;
 }
@@ -237,10 +241,10 @@ export function save(): void {
   const all = rows(state);
   const changed: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(all)) {
-    const text = stableJson(v);
-    if (written.get(k) !== text) {
+    const print = fingerprint(v);
+    if (written.get(k) !== print) {
       changed[k] = v;
-      written.set(k, text);
+      written.set(k, print);
     }
   }
   const gone = [...written.keys()].filter((k) => !(k in all));

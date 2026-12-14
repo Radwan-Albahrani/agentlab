@@ -18,6 +18,11 @@ export function stableJson(value: unknown): string {
   );
 }
 
+// A 64-bit fingerprint of stableJson(value): what "has it changed since it was written" keeps instead of the text.
+export function fingerprint(value: unknown): bigint {
+  return BigInt(Bun.hash(stableJson(value)));
+}
+
 // an object as it is, anything else an empty one
 export function asRecord(value: unknown): Record<string, unknown> {
   return isRecord(value) ? value : {};

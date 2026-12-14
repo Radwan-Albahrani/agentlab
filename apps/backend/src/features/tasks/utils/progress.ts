@@ -195,10 +195,14 @@ export async function moveToPrivate(task: Task, it: Item): Promise<void> {
   save();
   ledger.move(task, it, 'sent', '', { where: 'in a new private thread', msgs: [[dm, ts]] });
   log.info('moved', oldKey, '->', key(dm, thread));
-  COMP.event('sent', `Moved to a private thread with ${chat.name(who)}`, {
+  COMP.sent({
+    source: 'message',
     task: keyOf(task),
     to: chat.name(who),
-    detail: text,
+    title: `Moved to a private thread with ${chat.name(who)}`,
+    text,
+    files: attachments.sentNames(it),
+    link: chat.messageLink(dm, ts),
   });
 }
 

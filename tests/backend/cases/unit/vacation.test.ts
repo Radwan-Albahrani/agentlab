@@ -52,7 +52,7 @@ import {
 import { reviewing as reviews } from '#backend/src/features/reviews/index.ts';
 import { agentSends, knowName } from '#tests/backend/support/companion/helpers-decisions.ts';
 import { aSnapshot, aTask, snapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
-import { events as eventsTable } from '@agentlab/platform/companion/tables';
+import { events as eventsTable, messages as messagesTable } from '@agentlab/platform/companion/tables';
 import { epochMs, stamp } from '@agentlab/platform/utils/time';
 
 const PICKED = 'C_TECH'; // a channel the companion is in
@@ -69,6 +69,7 @@ beforeEach(async () => {
   delete state.vacation;
   decisions.reset();
   COMP.db.delete(eventsTable).run();
+  COMP.db.delete(messagesTable).run();
   await knowName(OWNER);
   await knowName('U_ALI');
   vacation.forgetThreads();
@@ -419,6 +420,13 @@ test('a draft gets one quick check before anything goes; clean, it goes marked, 
   expect(item?.state).toBe('sent');
   expect(item?.history.some(([, , note]) => note.startsWith(reply.AUTO_NOTE))).toBe(true);
   expect(events('vacation_sent')).toHaveLength(1);
+  // the reply is in Sent once, as it was posted (marker line and all), and belongs to its case
+  const [record, ...others] = COMP.db.select().from(messagesTable).all();
+  expect(others).toEqual([]);
+  expect(record).toMatchObject({ source: 'vacation', task: keyOf(task), to: chat.name('U_ALEX') });
+  expect(record?.link).toContain('/archives/D_U_ALEX/p'); // the owner opens the exact reply from Sent
+  expect(record?.text).toContain('Back on Monday, I will answer then.');
+  expect(record?.text.startsWith(`${VACATION_MARKER} On Sam's behalf while they're away:`)).toBe(true);
   const told = JSON.stringify(sentTo('D_OWNER'));
   expect(told).toContain('Replied for you');
   expect(told).toContain('Check: cleared by the quick check');
@@ -466,6 +474,8 @@ test('the deep tier is never asked when the quick check is sure, flagged either'
 const HOLDING = "Sam is away until Dec 20. I've passed this to them and they'll get back to you.";
 const DRAFT = 'Yes, go ahead and sign it.';
 const waitingRow = (task: Task) => decisions.rows().find((r) => r.task === keyOf(task) && r.state === 'waiting');
+// Where each conversation of the digest's period stands.
+const standings = () => Object.values(reply.record().chats ?? {});
 
 // A contract question the check flags: the sender got the holding reply, and the person is asked.
 async function aContractQuestion(): Promise<Task> {
@@ -488,6 +498,10 @@ test('a matter only the person can answer: the sender gets a holding reply, the 
   expect(String(out[0]?.text).startsWith(VACATION_MARKER)).toBe(true);
   expect(events('vacation_holding')).toHaveLength(1);
   expect(events('vacation_sent')).toEqual([]);
+  // the digest counts the conversation once, waiting on the person, with the line Needs you shows
+  expect(standings()).toEqual([
+    { replied: false, quiet: false, open: { kind: 'held', line: 'Alex: a contract only they can sign' } },
+  ]);
   // Slack: who, where, what was asked, the draft, why, and the three buttons
   const card = JSON.stringify(sentTo('D_OWNER').filter((m) => JSON.stringify(m).includes('only you can give')));
   expect(card).toContain('Alex');
@@ -527,6 +541,7 @@ test('Send as is in Slack sends the real reply in the same place, marked, and re
   expect(ledger.items(task).find((i) => i.kind === 'message')?.state).toBe('sent');
   expect(events('vacation_sent')).toHaveLength(1);
   expect(waitingRow(task)).toBeUndefined();
+  expect(standings()).toEqual([{ replied: true, quiet: false }]); // held, then answered: answered, no longer waiting
 });
 
 test('Send as is in Needs you sends the same reply and the Slack card is settled', async () => {
@@ -534,6 +549,7 @@ test('Send as is in Needs you sends the same reply and the Slack card is settled
   const row = waitingRow(task);
   await decisions.answer(row?.id ?? '', true);
   await settled();
+  expect(standings()).toEqual([{ replied: true, quiet: false }]);
   expect(JSON.stringify(sentTo('D_U_ALEX')[1])).toContain(DRAFT);
   expect(ledger.items(task).find((i) => i.kind === 'message')?.state).toBe('sent');
   expect(JSON.stringify(bot.updates)).toContain('Sent to Alex');
@@ -546,6 +562,7 @@ test("Don't reply in Slack sends nothing more, notes it, and clears Needs you", 
   expect(ledger.items(task).find((i) => i.kind === 'message')?.state).toBe('rejected');
   expect(events('vacation_skipped').some((e) => e.detail?.includes('you chose not to reply'))).toBe(true);
   expect(waitingRow(task)).toBeUndefined();
+  expect(standings()).toEqual([{ replied: false, quiet: true }]); // declined: nothing waits on the person any more
 });
 
 test("Don't reply in Needs you does the same", async () => {
@@ -636,6 +653,7 @@ test('the owner typing in T3 while a reply is held replaces it, and the card los
   expect(JSON.stringify(bot.updates.at(-1))).not.toContain('reply_send');
   expect(waitingRow(task)).toBeUndefined();
   expect(sentTo('D_U_ALEX')).toHaveLength(1);
+  expect(standings()).toEqual([{ replied: false, quiet: false }]); // the held draft is gone: a new one is being made
 });
 
 test('Change it in Needs you: the change goes to the agent as an instruction and nothing is sent', async () => {
@@ -886,6 +904,12 @@ test('out of usage: the sender is told a reply is on its way at once, the check 
   expect(told).toHaveLength(1);
   expect(JSON.stringify(told[0])).toContain('A reply is on its way');
   expect(JSON.stringify(told[0])).not.toContain('Back on Monday.');
+  // what was told to the sender is in Sent too, with its link
+  const [notice, ...others] = COMP.db.select().from(messagesTable).all();
+  expect(others).toEqual([]);
+  expect(notice).toMatchObject({ source: 'vacation', task: keyOf(task), to: chat.name('U_ALEX') });
+  expect(notice?.text).toContain('A reply is on its way');
+  expect(notice?.link).toContain('/archives/D_U_ALEX/p');
   expect(events('vacation_failed')).toEqual([]);
   expect(Object.values(reply.record().reviews ?? {})[0]?.notBefore).toBe(reset + 60_000);
   expect(JSON.stringify(sentTo('D_OWNER'))).toContain('Out of usage');
@@ -1849,6 +1873,7 @@ test('a redraft flagged again does not tell the sender a second time', async () 
   expect(sentTo('D_U_ALEX')).toHaveLength(1);
   expect(waitingRow(task)?.body).toContain('Yes, signing it today.');
   expect(waitingRow(task)?.body).toContain('They were told you are away');
+  expect(COMP.db.select().from(messagesTable).all()).toHaveLength(1); // the holding reply, once, in Sent
 });
 
 test('a held case the owner declines leaves no holding entry', async () => {
@@ -2324,7 +2349,7 @@ test('it switches itself off at the end date and tells the person what came in',
   if (!digestTask) throw new Error('no digest turn was started');
   expect(startedOn.at(-1)).toBe('standard');
   expect(prompts.at(-1)).toContain('closing summary of the whole time away');
-  expect(prompts.at(-1)).toContain('1 came in');
+  expect(prompts.at(-1)).toContain('1 conversation · 1 still being answered'); // its reply was not made yet
   await agentSends(digestTask, [{ type: 'message', to: 'digest', text: '**Needs you**\n- nothing' }]);
   expect(sentTo('D_OWNER').some((m) => JSON.stringify(m).includes('While you were away'))).toBe(true);
 });

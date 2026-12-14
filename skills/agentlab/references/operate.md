@@ -30,7 +30,9 @@ so); that takes seconds.
 If it's memory, the dashboard's agent page shows usage. Heavy jobs wait their turn in the throttle (`journalctl -u
 agentlab-throttle`) rather than all running at once; raise an agent's `memory` only when the machine has room under
 `limits.total_memory`. `total_memory = "auto"` is the RAM minus `[limits] host_reserve` (15 % by default) and follows the
-machine's RAM; an agent's `memory = "auto"` lets it use all of that; `agentctl apply` puts a new cap in place. Restarting an agent (dashboard → agent → Restart, or `docker restart`) keeps its chats and
+machine's RAM; an agent's `memory = "auto"` lets it use all of that; `agentctl apply` puts a new cap in place. The services
+(hub, gate, edge, Docket, companions, queues) each have a ceiling of `[limits] service_memory` (2g by default), only a
+guard against a runaway: a service that reaches it has a leak, so read its log before raising it. Restarting an agent (dashboard → agent → Restart, or `docker restart`) keeps its chats and
 files.
 
 ## Disk space

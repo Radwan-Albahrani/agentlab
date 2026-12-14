@@ -75,18 +75,27 @@ mid-job leaves it active until stalled-job recovery hands it to the next worker 
 once). After a crash nothing is to be done by hand: start the stack and its jobs carry on. A job stuck anyway is
 cancelled or retried from the Jobs page; a queue's whole state is its `<data>/queues/<stack>/` folder.
 
+A restart is never a failure of a job whose work runs elsewhere. BullMQ fails a job that stalled more than twice (about a
+minute after the restart that left it so), and a handler that declares `resume` (`handle(def, run, resume)`) says from
+the job's data what is left of it: `continues` (a T3 chat is started and the agent runs it; the job only waits for it, as
+a review's does until the review ends) goes back in line the moment BullMQ fails it, however often its worker went away,
+and its next run follows the same chat (one that already ended completes without posting again); `again` starts over from
+its checkpoints, as many times as it has attempts; `lost` (its chat is no longer known) stays failed. The same decision
+runs on start for the jobs failed before it (`recoverStalled`, within two days). The reviews' jobs, the cases' errand and
+vacation-reply starts and the turn jobs declare it.
+
 ## Access modes
 
 How people reach the cluster and prove who they are is pluggable (`[auth]` in `cluster.toml`). Everything behind
 the edge is the same in every mode.
 
-| `auth.mode`         | Sign-in                                                                               | Ingress (`auth.ingress`, default)                                               | Identity the gate trusts                                                                                                     |
-| ------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `cloudflare-access` | Cloudflare Access (any Zero Trust login method; one-time PIN by email needs no setup) | `cloudflared` tunnel → `127.0.0.1:8088`                                         | `Cf-Access-Jwt-Assertion`, verified (RS256, `aud`, `iss`, expiry); private HTTPS: the gate's own OIDC sign-in through Access |
-| `tailscale`         | being on the tailnet                                                                  | `tailscale serve` → `127.0.0.1:8088`                                            | `Tailscale-User-Login`, set by `tailscale serve`                                                                             |
+| `auth.mode`         | Sign-in                                                                               | Ingress (`auth.ingress`, default)                                                  | Identity the gate trusts                                                                                                     |
+| ------------------- | ------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `cloudflare-access` | Cloudflare Access (any Zero Trust login method; one-time PIN by email needs no setup) | `cloudflared` tunnel → `127.0.0.1:8088`                                            | `Cf-Access-Jwt-Assertion`, verified (RS256, `aud`, `iss`, expiry); private HTTPS: the gate's own OIDC sign-in through Access |
+| `tailscale`         | being on the tailnet                                                                  | `tailscale serve` → `127.0.0.1:8088`                                               | `Tailscale-User-Login`, set by `tailscale serve`                                                                             |
 | `netbird`           | being a peer on the NetBird network (the peer's user is the person)                   | the edge's own ports on this machine's NetBird address (plain http over WireGuard) | the connection's source address, mapped peer → NetBird user → person by the management API (below)                           |
-| `tinyauth`          | tinyauth (Google OAuth etc.), runs in the core stack                                  | `public` (edge on :80/:443, Let's Encrypt) or `cloudflared` (tunnel, no Access) | `Remote-Email`, set by tinyauth's forwardAuth response                                                                       |
-| `none`              | nobody: local testing only (gate needs `GATE_ALLOW_NONE=1`)                           | loopback                                                                        | everyone is admin                                                                                                            |
+| `tinyauth`          | tinyauth (Google OAuth etc.), runs in the core stack                                  | `public` (edge on :80/:443, Let's Encrypt) or `cloudflared` (tunnel, no Access)    | `Remote-Email`, set by tinyauth's forwardAuth response                                                                       |
+| `none`              | nobody: local testing only (gate needs `GATE_ALLOW_NONE=1`)                           | loopback                                                                           | everyone is admin                                                                                                            |
 
 Allowed people are always the agent owners plus `auth.admins`, plus (cloudflare-access, tinyauth) everyone in `auth.allow_domains` (they sign in but get an agent only if they own one); `agentctl apply` pushes that list to the sign-in
 system where it can (Cloudflare Access policy, tinyauth whitelist; for Tailscale the tailnet ACL is the admin's job
@@ -97,7 +106,7 @@ self-hosted). NetBird puts no identity in a request (its reverse proxy's `X-NetB
 services behind NetBird's own proxy), so the gate finds the person the way `tailscale whois` does: the connection's
 source address is a peer's NetBird address, the peer has an owner, and the owner is a NetBird user with an email.
 
-- *Ingress.* The edge's entrypoints are published on this machine's NetBird address itself (`[auth.netbird] address`):
+- _Ingress._ The edge's entrypoints are published on this machine's NetBird address itself (`[auth.netbird] address`):
   `domain` on `[auth.netbird] port` (default 80), the hub on `[auth] hub_port`, the T3 desktop frontend on
   `t3_frontend_https_port`. It is plain http: there are no certificates on a NetBird name, and WireGuard encrypts and
   authenticates the tunnel end to end (cookies are not `Secure` in this mode). An nftables rule in the `agentlab`
@@ -105,34 +114,34 @@ source address is a peer's NetBird address, the peer has an owner, and the owner
   default `wt0`; `""` on WSL, where NetBird for Windows has none here) or from the cluster's own networks, and the
   edge's forwardAuth does not trust a client's `X-Forwarded-*` (`trustForwardHeader: false`), so the last
   `X-Forwarded-For` entry, written by the edge, is the peer's address. Nothing is published on a public address.
-- *Lookup.* The gate reads `GET /api/peers` and `GET /api/users` of the management API (`[auth.netbird]
-  management_url`, default `https://api.netbird.io`; self-hosted: `https://<management-domain>`, a trailing `/api` is
-  dropped when the config loads) with
+- _Lookup._ The gate reads `GET /api/peers` and `GET /api/users` of the management API (`[auth.netbird]
+management_url`, default `https://api.netbird.io`; self-hosted: `https://<management-domain>`, a trailing `/api` is
+dropped when the config loads) with
   `Authorization: Token <token>`. The directory is cached for **30 s** (so a removed user or device loses access
   within that); an address it doesn't know is looked up again at most every **5 s**, so a device just added works
   within seconds; after a failed read the next waits 2 s. When the API can't be read and nothing fresh is cached,
   the request is **refused** (503 page), never allowed.
-- *One person per user, not per device.* A user with several devices is one person: every peer of a user resolves to
+- _One person per user, not per device._ A user with several devices is one person: every peer of a user resolves to
   the same person with no per-device pairing or approval, so T3 apps pair at the one name like on a tailnet.
   Mapping: the user id pinned in `[auth.netbird.users]` (`"email" = "<NetBird user id>"`) wins, otherwise the
   user's email (case-insensitive) must be an owner or admin. A pin survives an email change; an email pinned to
   another user is refused (`email-pinned`) so nobody can take a pinned person's place by registering their email.
   Hub → Manage shows which NetBird user each listed person is pinned to; `agentctl doctor` prints the exact line to
   pin the rest.
-- *Who may use it.* The people in the config (owners and `auth.admins`). Optionally `[auth.netbird] users_group`:
+- _Who may use it._ The people in the config (owners and `auth.admins`). Optionally `[auth.netbird] users_group`:
   peers in that NetBird group may sign in as themselves without an agent (picker only, no hub unless admin).
   `admins_group`: peers in that group are admins, beside `auth.admins` (admins see status only, as always). A NetBird
   user with no place here gets a "not set up on this agentlab, ask your admin" page (403). NetBird groups hold
   peers, not users, so both are checked on the requesting peer. The group-admin flag is covered by the gate's proof
   (`X-Agentlab-Admin`), which `identify()` honours.
-- *Refused outright.* An address that is no peer, a peer with no user (a setup-key peer), a service user, a blocked,
+- _Refused outright._ An address that is no peer, a peer with no user (a setup-key peer), a service user, a blocked,
   not-approved or only-invited user, a peer whose login expired, a user with no email, a user gone from the account.
-- *Token.* `agentctl secret set netbird-token` writes `<data>/secrets/netbird-token`; `agentctl apply` gives the gate
+- _Token._ `agentctl secret set netbird-token` writes `<data>/secrets/netbird-token`; `agentctl apply` gives the gate
   its own copy (`<data>/secrets/gate/netbird-token`, readable by the gate's uid, read through `GATE_SECRETS`). It is
   never in `cluster.toml` or logged. Use a **service user with the Auditor role** (read-only, broadest read, and
   not tied to a person who may leave); personal access tokens work but carry their creator's permissions and expire
   after 1–365 days.
-- *Policy.* Peers are reached only as far as NetBird's access policies allow. `agentctl doctor` warns about an
+- _Policy._ Peers are reached only as far as NetBird's access policies allow. `agentctl doctor` warns about an
   enabled policy that reaches this machine from the group `All` or on every port (NetBird's default policy does),
   and says to allow only the users group to this machine's group on TCP `[auth.netbird] port` and `hub_port`.
 
@@ -206,13 +215,13 @@ hub is and never less protected than it (`t3FrontendAccess`, `packages/platform/
 decides; the card, the edge, the install step and doctor all ask it). The T3 desktop app loads only private addresses
 (`*.ts.net`, private IPs, `.lan`) and fetches from its main process with no cookies and no custom headers, so:
 
-| Access method                               | Frontend                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Tailscale ingress (`tailscale serve`, edge) | `https://<domain>:<t3_frontend_https_port>` (default 8444): `tailscale serve` → edge entrypoint `t3ingress` (`127.0.0.1:8091`) → the gate, site `hub`, as the hub → `t3-frontend`. The desktop's fetches carry the tailnet identity `tailscale serve` adds.                                                                                                                                                                                     |
+| Access method                               | Frontend                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tailscale ingress (`tailscale serve`, edge) | `https://<domain>:<t3_frontend_https_port>` (default 8444): `tailscale serve` → edge entrypoint `t3ingress` (`127.0.0.1:8091`) → the gate, site `hub`, as the hub → `t3-frontend`. The desktop's fetches carry the tailnet identity `tailscale serve` adds.                                                                                                                                                                                                                       |
 | NetBird ingress (edge)                      | `http://<domain>:<t3_frontend_https_port>` (default 8444): the edge's `t3ingress` entrypoint (`127.0.0.1:8091` inside, published on the machine's NetBird address) → the gate, site `hub`, as the hub → `t3-frontend`. Plain http: the tunnel encrypts it. Not verified against a real T3 desktop: it loads only `*.ts.net`, private IPs and `.lan`, so it may refuse a `*.netbird.cloud` name or NetBird's `100.64.0.0/10` address; if so, use published ports on a LAN address. |
-| Published ports (`[hub] publish`)           | `http://<domain>:<t3_frontend_port>`, the hub's own exposure (tailnet or LAN, no gate). With `t3_frontend_https_port` set, agentctl's install step also runs `tailscale serve` (tailnet only) for it and for the hub on `hub_port`: `https://<domain>:<t3_frontend_https_port>`. Without it the desktop reaches the hub over plain http too (its page is `t3code://app`, not an `https:` origin, so the renderer may load http on the tailnet). |
-| Cloudflare Access, tinyauth (public names)  | Not served: those names are public hosts behind a cookie sign-in. The card says why and to use Tailscale or published ports. No route is made.                                                                                                                                                                                                                                                                                                  |
-| `none` without published ports              | Not served; the card says to publish the hub.                                                                                                                                                                                                                                                                                                                                                                                                   |
+| Published ports (`[hub] publish`)           | `http://<domain>:<t3_frontend_port>`, the hub's own exposure (tailnet or LAN, no gate). With `t3_frontend_https_port` set, agentctl's install step also runs `tailscale serve` (tailnet only) for it and for the hub on `hub_port`: `https://<domain>:<t3_frontend_https_port>`. Without it the desktop reaches the hub over plain http too (its page is `t3code://app`, not an `https:` origin, so the renderer may load http on the tailnet).                                   |
+| Cloudflare Access, tinyauth (public names)  | Not served: those names are public hosts behind a cookie sign-in. The card says why and to use Tailscale or published ports. No route is made.                                                                                                                                                                                                                                                                                                                                    |
+| `none` without published ports              | Not served; the card says to publish the hub.                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
 Nothing is ever exposed with Funnel or a tunnel, and no mode opens a route with less in front of it than the hub's
 (tests/platform: every mode). The server speaks the desktop's frontend protocol (the watch at `/@t3code/desktop-frontend`,
@@ -623,11 +632,20 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   ends) tells the owner the day in as few words as possible. The daily one goes at the owner's digest time
   (`vacation_digest_time`, HH:MM in their zone, 20:00 until they pick one), at the first pass at or after it, once per
   local day (the record's `digestDay`): a mode that begins after that day's time has its first digest tomorrow, and a
-  new time counts from the next day that has had no digest. A digest is one short message in their DM with the parts **Done** (what the team got done), **Reminded**
-  (who, of what), **Toward your goals** (on track or at risk, a line per goal), **Needs you** (held replies, replies
-  that could not go), each only when it has something, and one line of counts for the replies sent for them. A day with
-  nothing in it sends none (and still counts as that day's digest). Writing it is a quiet agent turn of its own (`audit.via` = `vacation digest`, the standard
-  tier), started like a team look: it is given the day's facts (every team look's report lines, the reminders actually
+  new time counts from the next day that has had no digest. A digest is one short message in their DM with the parts
+  **Done** (what the team got done), **Reminded** (who, of what), **Toward your goals** (on track or at risk, a line per
+  goal), **Needs you** (only what nobody but the owner can do and is still open at the digest: held replies not
+  answered yet, replies that could not go; a teammate waiting on a teammate is never listed there, at most a risk under
+  the goals), each only when it has something, and one line of counts for the replies sent for them. The counts are of
+  conversations (one sender's, in a thread or a direct message), not events: each conversation of the period is counted
+  once, in the one place it stands at the digest (answered for the owner, waiting on the owner, needed no reply, could
+  not be sent, still being answered), so the line adds up; a person who wrote three times and got two replies is one
+  answered conversation, and a hold the owner answered is answered, not waiting. A hold still waiting on the owner at a
+  digest carries into the next period, so every digest lists it under Needs you and counts it as waiting until it is
+  answered, replaced or the mode ends; resolved conversations start over. A review stop (a PR's author asking to stop or
+  pause the reviews) is its own count. A day with nothing in it sends none (and still counts as that day's digest).
+  Writing it is a quiet agent turn of its own (`audit.via` = `vacation digest`, the standard tier), started like a team
+  look: it is given the day's facts (every team look's report lines, the reminders actually
   sent, the counts, the held replies, the goals and notes), may look things up, and sends one message `"to": "digest"`
   that the outbox posts; the code adds the counts line and refuses one over 2000 characters. A turn that fails or sends
   nothing is replaced by a plain digest built from the same facts, so the owner always hears. The owner's reply in the
@@ -649,7 +667,17 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   to a teammate who answered `snooze` (paused 3 days; every reminder says so). Each reminder is a case and goes through
   the outbox as the companion, to that teammate only. Each look also reports, as raw material for the digest, only what
   is new since the earlier looks of the day (it is shown their lines) in a few words a line; what was sent or held back
-  is part of the daily digest and the hub's activity. If the
+  is part of the daily digest and the hub's activity. **Every message that reaches anyone is recorded once, as it was
+  sent**, in the companion's `messages` table (`COMP.sent`, which also writes the activity event; `outbox.send` posts
+  one message and records it, and the paths that send in several parts record after delivery): its source (`message`,
+  `post`, `vacation`, `reminder`, `digest`, `review`, `login`, `notice`; `SENT_SOURCES` in `sent-rules.ts`), the task
+  it belongs to, who got it, the exact text, the file names and the link to the message (`chat.messageLink`, from the
+  timestamp the app returned, for a channel, a thread or a DM; none where the app has no links: WhatsApp, a Telegram
+  private chat with no topic, a Discord chat outside a guild, or a Slack workspace whose address is not known). A message the chat app did not take is not recorded. The hub's **Sent** list reads this
+  table (not the events), filters by source (Everything sent hides `notice`, the notices to the owner, which are
+  "To you"), and links each row to its case, the team page or the source. Migration `0012_messages` backfills it once
+  from the events already kept (the events stay), and a `companion.db` not yet migrated reads as an empty Sent. The
+  teammate-reminder head says how many reminders went and that their exact messages are under Sent. If the
   checkout's `bun.lock` differs from the image's, its dependencies
   are installed into the companion's data folder on start. A checkout that fails to start leaves the companion down and
   the error in its logs; it never affects other companions or agents. The hub reaches the companion's API (asks, its
@@ -722,7 +750,7 @@ scheduled checks then judge them, each a turn of the watch's read-only check cha
   a window that ends with a claim still unsure or waiting for traffic grows by 2 h or two checks, with no limit; a usage
   limit never ends a watch: the window waits out the reset, which doesn't count against it) and rollbacks. A claim no
   data source can ever show (`unconfirmable`) is set aside at once with its reason; one that only needs traffic (`waiting
-  for traffic`) keeps the watch active, checked every 6 h once nothing else is left, until traffic shows it or the owner
+for traffic`) keeps the watch active, checked every 6 h once nothing else is left, until traffic shows it or the owner
   stops the watch or sets the claim aside (undoable). Their state and context are columns of the agent's runs database (`watches`, `watch_claims`,
   `watch_checks`, `watch_hits`, `watch_signins`), restored on start. The hub and the notices read them; nothing derives
   a state.
@@ -942,7 +970,7 @@ gate, hub, edge and host services read (mounted read-only). Shape of `cluster.js
     }
   ],
   "storage": { "mode": "shared", "pool_size": "", "pool_image": "/srv/agentlab/disks/pool.img", "person_size": "80g" },
-  "limits": { "total_memory": "96g", "throttle": { "agent_gb": 12.0, "pool_gb": 96.0, "io_psi_max": 25 } },
+  "limits": { "total_memory": "96g", "service_memory": "2g", "throttle": { "agent_gb": 12.0, "pool_gb": 96.0, "io_psi_max": 25 } },
   "android": { "enabled": true, "system_image": "system-images;android-35;google_apis;x86_64" },
   "backups": { "enabled": true, "keep_days": 14, "time": "03:30" },
   "companions": [{ "name": "helper", "display_name": "Helper", "agent": "sara", "app": "slack" }],
@@ -1207,6 +1235,10 @@ an update) can take the host's other services down with it. Every safeguard belo
 
 - `agentlab.slice` caps the agents together (`limits.total_memory`; `"auto"` keeps `limits.host_reserve`, 15% and at
   least 8 GiB, for the host).
+- Every service container agentlab runs (hub, gate, edge, Docket, channels, t3-frontend, a companion and its queue, File
+  Browser, the bridges) has `mem_limit: limits.service_memory` (2 GiB by default). It is a guard that stops a runaway
+  service taking the host down, never a size for normal use, so it sits far above what a service uses: a service that
+  hits its ceiling has a leak to fix, and a service cut short by a low cap would fail the people who depend on it.
 - `system.slice` keeps `MemoryLow=6G` (`/etc/systemd/system/system.slice.d/50-agentlab-memory-low.conf`), so Docker
   and the host's own services (a media server, Coolify) stay in memory while the agents are squeezed. `apply` replaces
   a `systemctl set-property` drop-in from before, which would outrank it.
@@ -1265,7 +1297,7 @@ quiet.
 The host-wide PSI also counts tasks a cgroup's own limit holds back, so when it crosses, the watcher reads every leaf
 cgroup's `memory.pressure` under `/sys/fs/cgroup`. A cgroup that stalls while it (or a parent) sits at its own limit
 (`memory.current` ≥ 95% of `memory.max`, or above `memory.high`) gets its own quiet `memory:<container>` notice ("sara's
-File Browser is at its 256 MB memory limit"), pushed without time-sensitive and with no recovery note. When those
+File Browser is at its 2 GB memory limit"), pushed without time-sensitive and with no recovery note. When those
 cgroups hold at least 75% of the stall, it is not host pressure and "Memory pressure high" stays silent; otherwise, or
 under 10% available, the host alert goes out time-sensitive, naming the top three stalling cgroups and saying earlyoom
 stops the largest runaway if free memory falls to 6%.

@@ -4,7 +4,7 @@
 // sendToRequester use the Slack transport, slack-ref.ts). The owner's cards here (approvals, replies, credentials)
 // serve every task with a colleague, on any chat app, through chat.
 import { plural } from '@agentlab/core/text-rules';
-import { defineJob, handle } from '@agentlab/platform/queue';
+import { defineJob, handle, type Resume } from '@agentlab/platform/queue';
 import type { Job } from 'bullmq';
 import { z } from 'zod';
 import * as cases from './cases.ts';
@@ -123,6 +123,10 @@ export const vacationJob = defineJob({
   title: (d) => `Reply to ${whoOf(d)} while you are away: ${askedOf(d)}`,
 });
 
+// A start whose worker went away: once the agent's chat is started it only follows up from its checkpoints (a retry never
+// starts another chat), so no restart counts against it; before that it starts over, counted.
+export const resumeStart = (d: CaseStart): Resume => (d.thread ? 'continues' : 'again');
+
 // What a case's start has done so far (the head card's ts, the agent's chat); `keep` saves it in the job for a retry.
 export interface Head {
   ts: string;
@@ -198,15 +202,18 @@ async function retryStart(a: { value: string; channel: string; ts: string }): Pr
 }
 
 jobs.register(
-  handle(errandJob, (d, job) =>
-    running(
-      d,
-      job,
-      (head) => begin(d.request, d.what, head),
-      (why) => {
-        COMP.event('failed', `Could not start errand for ${whoOf(d)}`, { detail: why, ok: false });
-      },
-    ),
+  handle(
+    errandJob,
+    (d, job) =>
+      running(
+        d,
+        job,
+        (head) => begin(d.request, d.what, head),
+        (why) => {
+          COMP.event('failed', `Could not start errand for ${whoOf(d)}`, { detail: why, ok: false });
+        },
+      ),
+    resumeStart,
   ),
 );
 
@@ -417,6 +424,7 @@ export function replaceWaiting(task: Task, user: string, why: string): Promise<v
       if (it.state !== 'awaiting_owner' || !(toSender || (own && it.kind === 'approval'))) continue;
       await closeCard(task, it, `:arrows_counterclockwise: Replaced: ${why}`);
       ledger.move(task, it, 'replaced', why);
+      if (toSender && vacationReply.applies(task, it)) vacationReply.unheld(task, user);
     }
   });
 }
@@ -608,20 +616,31 @@ export async function sendToRequester(task: Task, it: Item): Promise<void> {
     if (vacation) vacationReply.failed(task, req, why || `couldn't reach ${who}`);
     return;
   }
-  if (files.length) await attachments.upload(it, [landed]); // where the message went: a failed upload never sends it twice
+  if (files.length) await attachments.upload(it, [[landed.channel, landed.thread]]); // where the message went: a failed upload never sends it twice
   const [ch, tts] = await homeOf(task, it);
   await chat.post(ch, tts, `Sent to ${who}`, {
     md: `:outbox_tray: Sent to **${who}**:\n${quote(text)}`,
   });
   ledger.move(task, it, 'sent');
   log.info('sent to requester', req, files.length, 'files');
-  COMP.event('sent', `Message to ${who}` + (files.length ? ` with ${plural(files.length, 'file')}` : ''), {
+  COMP.sent({
+    source: vacation ? 'vacation' : 'message',
     task: keyOf(task),
     to: who,
-    detail: text,
+    title: `Message to ${who}` + (files.length ? ` with ${plural(files.length, 'file')}` : ''),
+    text,
+    files: attachments.sentNames(it),
+    link: chat.messageLink(landed.channel, landed.ts),
   });
   if (vacation) vacationReply.sent(task, it);
   await closeHead(task, `:white_check_mark: Done · sent to ${who} at ${say()}`, 'white_check_mark');
+}
+
+// Where a message to a requester landed: its chat, thread and own timestamp (the link to it comes from the timestamp).
+export interface Landed {
+  channel: string;
+  thread: string | null;
+  ts: string;
 }
 
 // `text` posted for `req`: in the thread they wrote in when there is one, else (not vacation mode) by DM; where it landed, or
@@ -631,7 +650,7 @@ export async function postToRequester(
   text: string,
   req: string = machine.party(task).user,
   vacation: boolean = vacationReply.isVacation(task),
-): Promise<[string, string | null] | null> {
+): Promise<Landed | null> {
   const s = slack();
   const where = vacation ? vacationReply.whereIs(task, req) : null;
   if (vacation && !where) return null; // vacation mode answers only where the sender wrote
@@ -640,7 +659,7 @@ export async function postToRequester(
     ? []
     : [where ? [where.ch, where.thread || null] : [task.source_ch ?? '', task.source_thread ?? null]];
   const places: [string, string | null][] = vacation && !im ? targets : [...targets, ['dm', null]];
-  let landed: [string, string | null] | null = null;
+  let landed: Landed | null = null;
   for (const [target, tts] of places) {
     let ch = target;
     try {
@@ -655,7 +674,7 @@ export async function postToRequester(
         blocks: s.blocks(text, `From ${s.name(ownerIn('slack'))}'s assistant`) as never,
       });
       if (vacation) vacationReply.own(str(res.ts));
-      landed = [ch, tts];
+      landed = { channel: ch, thread: tts, ts: str(res.ts) };
       break;
     } catch (error) {
       log.warn('send to requester failed in', ch, errorText(error));
@@ -715,6 +734,7 @@ export function replaceHeldReply(task: Task, why: string): Promise<void> {
       if (!vacationReply.applies(task, it)) continue;
       await closeCard(task, it, `:arrows_counterclockwise: Replaced: ${why}`);
       ledger.move(task, it, 'replaced', why);
+      vacationReply.unheld(task, vacationReply.askerOf(task, it));
     }
   });
 }
@@ -797,14 +817,17 @@ export function decideCredential(task: Task, k: string, sendIt: boolean, card: s
           note: `From ${chat.name(ownerIn('slack'))}'s assistant`,
           previews: true,
         });
-        chat.must(sent, 'it');
+        const ts = chat.must(sent, 'it');
         line = `:white_check_mark: Sent to ${who} in a private DM at ${when}`;
         ledger.move(task, it, 'sent');
         log.info('credential sent to', p.user);
-        COMP.event('sent', `${c.service || 'New'} login to ${who} (private DM)`, {
+        COMP.sent({
+          source: 'login',
           task: k,
           to: who,
-          detail: `username ${c.username}; password not logged`,
+          title: `${c.service || 'New'} login to ${who} (private DM)`,
+          text: `username ${c.username}; password not logged`,
+          link: chat.messageLink(dm, ts),
         });
       } catch (error) {
         line = `:warning: Couldn't DM ${who}: ${errorText(error)}`.slice(0, 200);

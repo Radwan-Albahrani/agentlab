@@ -414,7 +414,8 @@ export function nextInLine(task: Task): Queued | null {
 export async function deliver(task: Task, it: Item): Promise<void> {
   const text = it.text ?? '';
   const title = firstSentence(noEmoji(text), 200);
-  if (text && !(await chat.post(task.channel, task.thread_ts, title, { md: text }))) {
+  const ts = text ? await chat.post(task.channel, task.thread_ts, title, { md: text }) : null;
+  if (text && !ts) {
     const why = chat.lastError() || `${chat.APP()} did not take the message`;
     const [ch, tts] = await ownerPlace(task);
     if (ch !== task.channel || tts !== task.thread_ts) {
@@ -433,7 +434,15 @@ export async function deliver(task: Task, it: Item): Promise<void> {
     text ? { apart: true } : {}, // the text went as messages, the files after: a failed upload lost only the files
   );
   if (cut) await warnPartly(task, cut);
-  COMP.event('sent', `Message to ${who(task)}`, { task: keyOf(task), to: who(task), detail: text });
+  COMP.sent({
+    source: 'message',
+    task: keyOf(task),
+    to: who(task),
+    title: `Message to ${who(task)}`,
+    text,
+    files: attachments.sentNames(it),
+    link: chat.messageLink(task.channel, ts),
+  });
 }
 
 // A long text that stopped partway: the first part is in the chat and is never sent again; the owner is told how far it got.

@@ -106,13 +106,22 @@ async function tellAsker(e: ReviewEntry, asker: Asker): Promise<void> {
     md = `${VERDICTS[verdict][0]} The review of [${name}](${e.url}) ${verdict}; ${chat.name(config.owner())} has the details.`;
     plain = VERDICTS[verdict][1];
   }
-  const ok = Boolean(
-    await chat.post(asker.channel, asker.thread, `Review of ${name}: ${VERDICTS[verdict][1].toLowerCase()}`, { md }),
+  const posted = await chat.post(
+    asker.channel,
+    asker.thread,
+    `Review of ${name}: ${VERDICTS[verdict][1].toLowerCase()}`,
+    {
+      md,
+    },
   );
-  COMP.event('sent', `Review result for ${name}`, {
+  COMP.sent({
+    source: 'review',
+    task: e.task,
     to: askerName(asker),
-    detail: ok ? plain : `${chat.APP()} refused it`,
-    ok,
+    title: `Review result for ${name}${posted ? '' : `: ${chat.APP()} refused it`}`,
+    text: plain,
+    link: chat.messageLink(asker.channel, posted),
+    ok: posted !== null,
   });
 }
 

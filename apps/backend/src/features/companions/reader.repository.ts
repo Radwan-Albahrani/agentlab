@@ -2,7 +2,7 @@
 // @agentlab/platform/companion's): each read opens it, reads, and closes it. A database that is missing or can't be read
 // right now reads as empty: the screens show the companion without its work rather than fail.
 import { Database as Sqlite } from 'bun:sqlite';
-import { events, type Label } from '@agentlab/platform/companion';
+import { events, messages, type Label } from '@agentlab/platform/companion';
 import { and, asc, count, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/bun-sqlite';
 import { Context, Effect, Layer } from 'effect';
@@ -24,10 +24,12 @@ import {
   escapeLike,
   eventRow,
   EVENTS_SHOWN,
+  MESSAGES_SHOWN,
   OUTCOME,
   POLLS_SHOWN,
   pollRecord,
   pullRecord,
+  sentRow,
   TASKS_SHOWN,
   type Board,
   type CasePage,
@@ -99,6 +101,20 @@ export class CompanionsReaderRepository extends Context.Service<
     const readEvents = Effect.gen(function* readingEvents() {
       const db = yield* Database;
       return db.select().from(events).orderBy(desc(events.at), desc(events.id)).limit(EVENTS_SHOWN).all().map(eventRow);
+    });
+
+    // The newest messages that went out; none from a database the companion has not migrated to the messages table yet.
+    const readSent = Effect.gen(function* readingSent() {
+      const db = yield* Database;
+      const made = db.all(sql`select 1 from sqlite_master where type = 'table' and name = 'messages'`);
+      if (!made.length) return [];
+      return db
+        .select()
+        .from(messages)
+        .orderBy(desc(messages.at), desc(messages.id))
+        .limit(MESSAGES_SHOWN)
+        .all()
+        .map(sentRow);
     });
 
     // Open polls first, then the latest closed ones, each with its options and their voters.
@@ -207,6 +223,7 @@ export class CompanionsReaderRepository extends Context.Service<
               return {
                 tasks: yield* readTasks(detail, undefined, TASKS_SHOWN, 0),
                 events: yield* readEvents,
+                sent: yield* readSent,
                 polls: yield* readPolls,
                 pulls: yield* readPulls,
                 decisions: db

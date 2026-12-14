@@ -79,6 +79,7 @@ person_size = "80G" # per-person: each owner's disk (all their agents share it);
 [limits]
 total_memory = "96g" # all agents together (agentlab.slice); "auto" = RAM minus host_reserve
 # host_reserve = "auto"            # with total_memory "auto": RAM kept for the host (a size, a share; "auto": 15%, 8g+)
+service_memory = "2g" # each agentlab service container's own ceiling (hub, gate, edge, Docket, companions, queues...): a guard against a runaway, never a reservation
 throttle_io_psi_max = 25 # heavy jobs wait while disk pressure is above this (%)
 
 [[agents]]

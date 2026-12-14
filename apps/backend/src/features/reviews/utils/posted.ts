@@ -39,17 +39,28 @@ export async function tellAuthor(
   md += ` · ${r.summary}${link !== url ? ` — [see the review](${link})` : ''}`;
   const name = chat.name(who);
   const title = `Review result for ${short(r.id ?? '')}`;
+  const plain = `${VERDICTS[verdict as Verdict][1]} · ${r.summary}`;
   let dm: string;
   try {
     dm = await chat.openDm(who);
   } catch (error) {
     log.warn('author DM failed:', who, errorText(error));
-    COMP.event('sent', title, { to: name, detail: `${chat.APP()} refused the DM: ${errorText(error)}`, ok: false });
+    COMP.sent({
+      source: 'review',
+      to: name,
+      title: `${title}: ${chat.APP()} refused the DM: ${errorText(error)}`,
+      text: plain,
+      ok: false,
+    });
     return;
   }
-  const ok = Boolean(
-    await chat.post(dm, null, `${config.NAME} reviewed your pull request ${short(r.id ?? '')}`, { md }),
-  );
-  const plain = `${VERDICTS[verdict as Verdict][1]} · ${r.summary}`;
-  COMP.event('sent', title, { to: name, detail: ok ? plain : `${chat.APP()} did not take the message`, ok });
+  const posted = await chat.post(dm, null, `${config.NAME} reviewed your pull request ${short(r.id ?? '')}`, { md });
+  COMP.sent({
+    source: 'review',
+    to: name,
+    title: posted ? title : `${title}: ${chat.APP()} did not take the message`,
+    text: plain,
+    link: chat.messageLink(dm, posted),
+    ok: posted !== null,
+  });
 }
