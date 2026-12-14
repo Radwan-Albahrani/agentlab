@@ -62,10 +62,12 @@ function withoutRetiredEntryFields(batch: unknown): unknown {
   return { ...batch, prs };
 }
 
-// Vacation mode's `editing` (a reply the owner was writing, sent verbatim) is gone: a saved one is dropped.
+// Vacation mode's `editing` (a reply the owner was writing, sent verbatim) and `needs` (the lines for Needs you, now read from
+// each conversation's own state) are gone: a saved one is dropped.
+const RETIRED_VACATION_FIELDS = new Set(['editing', 'needs']);
 function withoutRetiredVacationFields(vacation: unknown): unknown {
   if (!isRecord(vacation)) return vacation;
-  return Object.fromEntries(Object.entries(vacation).filter(([f]) => f !== 'editing'));
+  return Object.fromEntries(Object.entries(vacation).filter(([f]) => !RETIRED_VACATION_FIELDS.has(f)));
 }
 
 // The store's rows: everything but the tasks.

@@ -417,6 +417,7 @@ export function replaceWaiting(task: Task, user: string, why: string): Promise<v
       if (it.state !== 'awaiting_owner' || !(toSender || (own && it.kind === 'approval'))) continue;
       await closeCard(task, it, `:arrows_counterclockwise: Replaced: ${why}`);
       ledger.move(task, it, 'replaced', why);
+      if (toSender && vacationReply.applies(task, it)) vacationReply.unheld(task, user);
     }
   });
 }
@@ -715,6 +716,7 @@ export function replaceHeldReply(task: Task, why: string): Promise<void> {
       if (!vacationReply.applies(task, it)) continue;
       await closeCard(task, it, `:arrows_counterclockwise: Replaced: ${why}`);
       ledger.move(task, it, 'replaced', why);
+      vacationReply.unheld(task, vacationReply.askerOf(task, it));
     }
   });
 }

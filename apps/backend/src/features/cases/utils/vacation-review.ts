@@ -363,12 +363,12 @@ async function escalate(k: string, task: Task, it: Item, why: string): Promise<v
     return;
   }
   save();
-  vacationReply.needsYou(`${who}: ${why}`);
-  event(VACATION_EVENTS.holding, `Asked you about ${who}`, {
-    task: keyOf(task),
-    to: who,
-    detail: JSON.stringify({ text: landed ? holding : '', why, draft: r.draft }),
-  });
+  event(
+    VACATION_EVENTS.holding,
+    `Asked you about ${who}`,
+    { task: keyOf(task), to: who, detail: JSON.stringify({ text: landed ? holding : '', why, draft: r.draft }) },
+    vacationReply.aboutSender(task, user, 'held', `${who}: ${why}`),
+  );
   await keep(task, it, user, r, '', `asked you: ${why}`);
   vacationReply.answered(task, user);
   await tellOwner(
@@ -400,12 +400,12 @@ async function stopped(k: string, task: Task, it: Item, why: string): Promise<vo
     return;
   }
   save();
-  vacationReply.needsYou(`${who}: a reply is held back (${why})`);
-  event(VACATION_EVENTS.skipped, `Held back, waiting for you: ${who}`, {
-    task: keyOf(task),
-    to: who,
-    detail: JSON.stringify({ why: `${why}; Send as is sends it anyway` }),
-  });
+  event(
+    VACATION_EVENTS.skipped,
+    `Held back, waiting for you: ${who}`,
+    { task: keyOf(task), to: who, detail: JSON.stringify({ why: `${why}; Send as is sends it anyway` }) },
+    vacationReply.aboutSender(task, user, 'held', `${who}: a reply is held back (${why})`),
+  );
   if (r) await keep(task, it, user, r, '', `held back: ${why}; waiting for your Send as is`);
   vacationReply.answered(task, user);
 }
@@ -430,11 +430,12 @@ async function awayNote(task: Task, user: string, title: string, how: string, ti
   if (stop) {
     ledger.move(task, it, 'refused', stop);
     save();
-    event(VACATION_EVENTS.skipped, `Left alone: ${who}`, {
-      task: keyOf(task),
-      to: who,
-      detail: JSON.stringify({ who, asked: newest(asked(task, user), 400), why: stop }),
-    });
+    event(
+      VACATION_EVENTS.skipped,
+      `Left alone: ${who}`,
+      { task: keyOf(task), to: who, detail: JSON.stringify({ who, asked: newest(asked(task, user), 400), why: stop }) },
+      vacationReply.aboutSender(task, user, 'quiet'),
+    );
     vacationReply.answered(task, user);
     return;
   }
