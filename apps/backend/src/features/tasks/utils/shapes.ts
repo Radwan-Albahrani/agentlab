@@ -289,7 +289,30 @@ export const VacationAsk = z.strictObject({
 });
 export type VacationAsk = z.infer<typeof VacationAsk>;
 
+// A reminder the team watch sent, kept for the day's digest.
+export const Reminded = z.strictObject({
+  to: z.string(), // the teammate's name
+  text: z.string(),
+  matters: z.string(), // the goal it served
+});
+export type Reminded = z.infer<typeof Reminded>;
+
+// Everything one digest is written from: taken when its turn starts, so what happens during the turn counts toward the next.
+export const DigestFacts = z.strictObject({
+  when: z.enum(['daily', 'ended']),
+  stats: z.record(z.string(), z.number()), // the day's counts by event kind
+  report: z.array(z.string()), // the team looks' progress lines, as they wrote them
+  reminded: z.array(Reminded),
+  needs: z.array(z.string()), // what only the person can do: held replies, replies that could not go
+  notes: z.array(z.string()), // the person's notes, with their goals
+});
+export type DigestFacts = z.infer<typeof DigestFacts>;
+
 export const VacationRecord = z.strictObject({
+  notes: z.array(z.strictObject({ at: z.number(), text: z.string() })).optional(), // what the person replied to a digest, until the mode ends or starts anew
+  digests: z.array(z.string()).optional(), // "<channel> <ts>" of the latest digests posted: a reply in their thread is a note
+  needs: z.array(z.string()).optional(), // what only the person can do, since the last digest
+  composing: z.strictObject({ task: z.string(), facts: DigestFacts }).optional(), // the digest being written, and what it is written from
   hosted: z.record(z.string(), z.record(z.string(), VacationAsk)).optional(), // by case, then sender: the senders a case answers
   reviews: z.record(z.string(), VacationReview).optional(), // drafts waiting for their check, by task and item
   arrived: z.record(z.string(), z.number()).optional(), // when a case's message was first seen (epoch ms), until it is answered
@@ -316,7 +339,8 @@ export const VacationRecord = z.strictObject({
       lastRun: z.number(), // when the team was last looked at
       running: z.string(), // the task key of a run in progress ('' when none)
       seen: z.array(z.string()), // the open pull requests the last run saw (to know which are gone)
-      report: z.array(z.string()), // the lines of progress since the last digest
+      report: z.array(z.string()), // the look's lines of progress since the last digest
+      reminded: z.array(Reminded).default([]), // the reminders sent since the last digest
     })
     .optional(),
 });

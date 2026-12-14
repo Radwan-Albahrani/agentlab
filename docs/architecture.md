@@ -615,7 +615,18 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   the reply are kept in the case, and the time is logged. A check that meets the provider's usage limit waits for its
   reset, and the sender is told at once that a reply is on its way; so does a message whose chat could not start for
   the same reason; neither fails. The owner is told of each reply in their direct message with the
-  companion, a daily digest says what came in, and the mode switches itself off at its end date. The hub lists what came in and what became of each (read from the
+  companion, the mode switches itself off at its end date, and a daily digest (also one when it ends) tells the owner
+  the day in as few words as possible: one short message in their DM with the parts **Done** (what the team got done), **Reminded**
+  (who, of what), **Toward your goals** (on track or at risk, a line per goal), **Needs you** (held replies, replies
+  that could not go), each only when it has something, and one line of counts for the replies sent for them. A day with
+  nothing in it sends none. Writing it is a quiet agent turn of its own (`audit.via` = `vacation digest`, the standard
+  tier), started like a team look: it is given the day's facts (every team look's report lines, the reminders actually
+  sent, the counts, the held replies, the goals and notes), may look things up, and sends one message `"to": "digest"`
+  that the outbox posts; the code adds the counts line and refuses one over 2000 characters. A turn that fails or sends
+  nothing is replaced by a plain digest built from the same facts, so the owner always hears. The owner's reply in the
+  digest's Slack thread is kept as a note (a reaction answers it, and routing never takes it as an ask): the team looks
+  and the next digest read the notes next to the goals, until the mode ends or starts anew, and the hub's vacation page
+  lists them. The hub lists what came in and what became of each (read from the
   companion's events); an admin sees only that it is on. Vacation mode can also keep the team moving: the owner picks
   teammates from the People list (the page says what is missing for each; a teammate with no GitHub link is tapped to
   link one there, into the same `github_people` pairs the Reviews link keeps) and writes the
@@ -629,8 +640,9 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   Sunday to Thursday in the zones whose weekend is Friday and Saturday, else Monday to Friday; the hours their
   activity shows, 9 to 18 while too little is known), the same reminder is not sent again for 3 days, and nothing goes
   to a teammate who answered `snooze` (paused 3 days; every reminder says so). Each reminder is a case and goes through
-  the outbox as the companion, to that teammate only; the team's progress and what was sent or held back is part of the
-  daily digest and the hub's activity. If the
+  the outbox as the companion, to that teammate only. Each look also reports, as raw material for the digest, only what
+  is new since the earlier looks of the day (it is shown their lines) in a few words a line; what was sent or held back
+  is part of the daily digest and the hub's activity. If the
   checkout's `bun.lock` differs from the image's, its dependencies
   are installed into the companion's data folder on start. A checkout that fails to start leaves the companion down and
   the error in its logs; it never affects other companions or agents. The hub reaches the companion's API (asks, its

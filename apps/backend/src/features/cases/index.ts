@@ -17,6 +17,7 @@ export * as requests from './utils/requests.ts';
 export * as summary from './utils/summary.ts';
 export { threadCase } from './utils/thread.ts';
 export * as vacation from './utils/vacation.ts';
+export * as vacationDigest from './utils/vacation-digest.ts';
 export * as vacationReply from './utils/vacation-reply.ts';
 export * as vacationTeam from './utils/vacation-team.ts';
 

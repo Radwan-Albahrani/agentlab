@@ -12,6 +12,7 @@ import {
   TEAM_EVENTS,
   NUDGE_REPEAT_DAYS,
   TEAM_RUN_GAP_MS,
+  VACATION_DIGEST_VIA,
   VACATION_MATTERS,
   VACATION_TEAM,
   VACATION_TEAM_VIA,
@@ -52,6 +53,12 @@ import { errorText } from '@agentlab/platform/utils/text';
 
 export const isTeam = (task: Task): boolean => task.audit?.via === VACATION_TEAM_VIA;
 
+// The lines of what earlier looks reported that a look is shown, so it tells only what is new.
+const REPORTED_SHOWN = 30;
+// The most a day keeps of what the digest is written from.
+const REPORT_KEPT = 60;
+const REMINDED_KEPT = 40;
+
 type TeamRecord = NonNullable<VacationRecord['team']>;
 
 // What the watch remembers (a TeamLedger and the run's own bookkeeping).
@@ -67,6 +74,7 @@ export function team(): TeamRecord {
     running: '',
     seen: [],
     report: [],
+    reminded: [],
   };
   return rec.team;
 }
@@ -83,6 +91,9 @@ export const matters = (): string => {
   const v = config.setting(VACATION_MATTERS);
   return typeof v === 'string' ? v.trim() : '';
 };
+
+// What the person added in reply to a digest, oldest first: guidance kept next to the goals until the mode ends.
+export const notes = (): string[] => (record().notes ?? []).map((n) => n.text);
 
 // The zone of a teammate whose own is not known: the owner's (from their Slack profile), else the host's.
 export function fallbackZone(): string {
@@ -188,7 +199,6 @@ export async function start(now = Date.now()): Promise<void> {
   save();
   const list = memberList();
   const owner = s.name(ownerIn('slack'));
-  const dm = s.dmOwner();
   const { open, gone } = pullLines(list, now);
   const recent = Object.entries(t.sent)
     .filter(([, at]) => now - at < NUDGE_REPEAT_DAYS * DAY_MS)
@@ -197,57 +207,90 @@ export async function start(now = Date.now()): Promise<void> {
         `- ${k.replace(/^(\S+) /, (_, id: string) => `${chat.name(id)}: `)} (${ago(new Date(at).toISOString(), now)})`,
     );
   const folder = `team-${now}`;
-  const whereTo = await projects.route('errand');
-  const title = 'Team watch';
-  let prompt = prompts.vacationTeam({
-    owner,
-    until: current().until === null ? '' : new Date(current().until ?? 0).toDateString(),
-    matters: matters(),
-    team: list.map((m) => ({ id: m.id, name: m.name, github: m.github })),
-    open,
-    gone,
-    recent,
+  const [task, err] = await quietChat(
+    'Team watch',
+    (outboxFolder) =>
+      prompts.vacationTeam({
+        owner,
+        until: current().until === null ? '' : new Date(current().until ?? 0).toDateString(),
+        matters: matters(),
+        notes: notes(),
+        team: list.map((m) => ({ id: m.id, name: m.name, github: m.github })),
+        open,
+        gone,
+        recent,
+        reported: t.report.slice(-REPORTED_SHOWN),
+        folder: outboxFolder,
+      }),
     folder,
-  });
-  prompt += tasks.instructionsFor(dm, notices.about(dm, 'errand', null, whereTo.project, ''));
-  const [tid, err] = await t3.startThread(whereTo.project, title, prompt, `vacation-team-${folder}`);
-  if (!tid) {
+    VACATION_TEAM_VIA,
+    'default',
+  );
+  if (!task) {
     event(TEAM_EVENTS.run, 'Could not look at the team', { detail: err, ok: false });
     return;
   }
-  // no thread in the owner's DM yet: it opens when something has to reach them (openThread); until then the task is
-  // known by its own key
+  t.running = keyOf(task);
+  save();
+}
+
+// A quiet chat of the agent's for vacation mode (no progress in Slack): its prompt (written for the outbox folder `folder`),
+// the owner's instructions after it, and the task that tracks the turn. Null with why when the chat did not start. The task
+// has no thread in the owner's DM yet: it opens when something has to reach them (openThread); until then the task is known
+// by its own key.
+export async function quietChat(
+  title: string,
+  prompt: (folder: string) => string,
+  folder: string,
+  via: string,
+  tier: 'default' | 'standard',
+): Promise<[Task | null, string]> {
+  const dm = slack().dmOwner();
+  const whereTo = await projects.route('errand');
+  const text = prompt(folder) + tasks.instructionsFor(dm, notices.about(dm, 'errand', null, whereTo.project, ''));
+  const [tid, err] = await t3.startThread(whereTo.project, title, text, `${via.replace(' ', '-')}-${folder}`, tier);
+  if (!tid) return [null, err];
   const task = newTask(dm, '', tid, title, folder, '', null, whereTo, {
     key: key(dm, folder),
-    audit: tasks.audit(ownerIn('slack'), VACATION_TEAM_VIA),
+    audit: tasks.audit(ownerIn('slack'), via),
     party: machine.partyOf(null, null, ownerIn('slack')),
     sending_rules: prompts.sendingFingerprint(),
   });
   machine.beginTurn(task, 'system', 'thread');
-  t.running = keyOf(task);
   save();
-  COMP.event('started', title, { task: keyOf(task), detail: 'the team, while you are away' });
-  log.info('vacation team look started', tid);
+  COMP.event('started', title, { task: keyOf(task), detail: `${via}, while you are away` });
+  log.info(`${via} chat started`, tid);
+  return [task, ''];
 }
 
-const HEAD = {
-  text: 'Looking at the team',
-  md: ":mag: **Looking at the team's work** while you are away",
+// What the thread of a quiet chat says it is (a look at the team, or the writing of the digest), and its note.
+const HEADS = {
+  [VACATION_TEAM_VIA]: {
+    text: 'Looking at the team',
+    md: ":mag: **Looking at the team's work** while you are away",
+    note: 'Reminders go only to the people you named, and only about what you said matters.',
+  },
+  [VACATION_DIGEST_VIA]: {
+    text: 'Writing your digest',
+    md: ':herb: **Writing your digest** while you are away',
+    note: 'The digest comes as its own message; this thread is only where something about it reaches you.',
+  },
 };
-const opening = new Map<string, Promise<void>>(); // a look's thread being opened, by task key
+const opening = new Map<string, Promise<void>>(); // a chat's thread being opened, by task key
 
-// The look's thread in the owner's DM, opened the first time something has to reach them (a look with nothing to tell
+// The quiet chat's thread in the owner's DM, opened the first time something has to reach them (a look with nothing to tell
 // leaves none). `own` is what its head says when that is not the usual. The task keeps its key and is found by the new
 // thread (taskIn), as a conversation moved to a private thread is.
-export function openThread(task: Task, own: { text: string; md: string } = HEAD): Promise<void> {
+export function openThread(task: Task, own?: { text: string; md: string }): Promise<void> {
   const k = keyOf(task);
   const running = opening.get(k);
   if (running) return running;
+  const kind = HEADS[task.audit?.via === VACATION_DIGEST_VIA ? VACATION_DIGEST_VIA : VACATION_TEAM_VIA];
   const started = (async (): Promise<void> => {
     if (task.thread_ts) return;
-    const [head] = await chat.startThread(task.channel, 'Team watch', own.text, {
-      md: own.md,
-      note: 'Reminders go only to the people you named, and only about what you said matters.',
+    const [head] = await chat.startThread(task.channel, 'Team watch', own?.text ?? kind.text, {
+      md: own?.md ?? kind.md,
+      note: kind.note,
     });
     if (!head) {
       log.warn('vacation team: the thread in the DM did not open:', chat.lastError());
@@ -270,7 +313,7 @@ async function tell(task: Task, text: string, md: string): Promise<void> {
 // A look that is over and waits on nobody is out of the owner's way in T3, as a finished review's chat is; one that asked
 // the owner something (a question, an approval) stays as it is until that is answered, and so does one that failed or
 // was stopped.
-async function settleChat(task: Task, outcome: string): Promise<void> {
+export async function settleChat(task: Task, outcome: string): Promise<void> {
   if (outcome === 'asked' || outcome === 'failed' || outcome === 'stopped' || ledger.pending(task).length) return;
   const res = await t3.settle(task.thread);
   if (!res.ok) log.warn('vacation team: settling the finished look failed:', t3.replyText(res));
@@ -419,6 +462,8 @@ export async function deliver(task: Task, it: Item): Promise<void> {
   }
   nudgeSent(team(), ask, now, fallbackZone());
   trimLedger(team(), now);
+  const t = team();
+  t.reminded = [...t.reminded, { to: name, text: text.trim(), matters: ask.matters }].slice(-REMINDED_KEPT);
   ledger.move(task, it, 'sent', '', { where: `to ${name}`, msgs: [[dm, ts]] });
   event(TEAM_EVENTS.nudged, `Reminded ${name}`, {
     task: keyOf(task),
@@ -427,7 +472,7 @@ export async function deliver(task: Task, it: Item): Promise<void> {
   });
 }
 
-// The run's account of what the team did: kept for the owner's digest, one line each.
+// The run's account of what is new in the team's work: raw material for the digest, one line each.
 export function reported(task: Task, it: Item): void {
   const lines = (it.text ?? '')
     .split('\n')
@@ -436,7 +481,7 @@ export function reported(task: Task, it: Item): void {
     .slice(0, 30);
   const t = team();
   t.report.push(...lines.map((l) => firstSentence(l, 240)));
-  t.report = t.report.slice(-60);
+  t.report = t.report.slice(-REPORT_KEPT);
   ledger.move(task, it, 'sent', 'kept for the digest');
   event(TEAM_EVENTS.report, `Team progress: ${lines.length} line${lines.length === 1 ? '' : 's'}`, {
     task: keyOf(task),
@@ -471,17 +516,4 @@ export async function snoozed(msg: Message): Promise<boolean> {
 
 export function tick(later: (what: string, fn: () => Promise<void>) => void): void {
   if (due()) later('vacation team look', () => start());
-}
-
-// What the owner's digest says of the team since the last one, as lines ([] when nothing happened), and the lines forgotten.
-export function digestLines(stats: Readonly<Record<string, number>>): string[] {
-  const t = team();
-  const nudged = stats[TEAM_EVENTS.nudged] ?? 0;
-  const held = stats[TEAM_EVENTS.held] ?? 0;
-  const lines: string[] = t.report.map((l) => `Team: ${l}`);
-  if (nudged) lines.push(`${nudged} reminder${nudged === 1 ? '' : 's'} sent to the team`);
-  if (held) lines.push(`${held} reminder${held === 1 ? '' : 's'} held back by your rules`);
-  t.report = [];
-  save();
-  return lines;
 }

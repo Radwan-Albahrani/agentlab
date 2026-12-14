@@ -358,7 +358,7 @@ export function VacationPage({ d }: { d: Companion }) {
       )}
       <TeamSettings d={d} />
       {read.data ? <Activity d={d} rows={read.data.rows} /> : <SkeletonRows count={3} />}
-      {read.data && <TeamActivity d={d} rows={read.data.team} digest={read.data.digest} />}
+      {read.data && <TeamActivity d={d} rows={read.data.team} digest={read.data.digest} notes={read.data.notes} />}
     </>
   );
 }

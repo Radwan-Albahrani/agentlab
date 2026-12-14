@@ -363,6 +363,7 @@ async function escalate(k: string, task: Task, it: Item, why: string): Promise<v
     return;
   }
   save();
+  vacationReply.needsYou(`${who}: ${why}`);
   event(VACATION_EVENTS.holding, `Asked you about ${who}`, {
     task: keyOf(task),
     to: who,
@@ -399,6 +400,7 @@ async function stopped(k: string, task: Task, it: Item, why: string): Promise<vo
     return;
   }
   save();
+  vacationReply.needsYou(`${who}: a reply is held back (${why})`);
   event(VACATION_EVENTS.skipped, `Held back, waiting for you: ${who}`, {
     task: keyOf(task),
     to: who,

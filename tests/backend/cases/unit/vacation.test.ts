@@ -32,6 +32,7 @@ import { useService } from '#backend/src/core/companion-runtime.ts';
 import * as requests from '#backend/src/features/cases/utils/requests.ts';
 import * as errands from '#backend/src/features/cases/utils/errands.ts';
 import * as vacation from '#backend/src/features/cases/utils/vacation.ts';
+import * as digest from '#backend/src/features/cases/utils/vacation-digest.ts';
 import * as reply from '#backend/src/features/cases/utils/vacation-reply.ts';
 import { withFileMarkers } from '#backend/src/features/cases/utils/vacation-files.ts';
 import {
@@ -2318,6 +2319,13 @@ test('it switches itself off at the end date and tells the person what came in',
   await settled();
   expect(config.setting('vacation')).toBe(false);
   expect(reply.record().active).toBe(false);
+  // the closing digest is written by a turn of its own, on the standard tier, from what came in
+  const digestTask = Object.values(state.tasks).find(digest.isDigest);
+  if (!digestTask) throw new Error('no digest turn was started');
+  expect(startedOn.at(-1)).toBe('standard');
+  expect(prompts.at(-1)).toContain('closing summary of the whole time away');
+  expect(prompts.at(-1)).toContain('1 came in');
+  await agentSends(digestTask, [{ type: 'message', to: 'digest', text: '**Needs you**\n- nothing' }]);
   expect(sentTo('D_OWNER').some((m) => JSON.stringify(m).includes('While you were away'))).toBe(true);
 });
 

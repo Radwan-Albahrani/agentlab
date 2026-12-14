@@ -18,7 +18,7 @@ import {
 import { waiting } from '@/features/inbox/index.ts';
 import { now } from '@/core/utils/clock.ts';
 import { epochMs, text } from '@/core/utils/shapes.ts';
-import { digestPreview, teamRows, vacationCounts, vacationInfo, vacationRows } from './vacation.ts';
+import { digestPreview, keptNotes, teamRows, vacationCounts, vacationInfo, vacationRows } from './vacation.ts';
 import type { AppLink, Companion } from './view.ts';
 import { listensOn } from '@/features/channels/index.ts';
 
@@ -286,7 +286,14 @@ export function companionVacation(v: View, name: string): Json {
   const info = vacationInfo(v.services.companions.settings(name), c.apps, true) ?? { on: false, until: null };
   const rows = vacationRows(c.events);
   const team = teamRows(c.events);
-  return { vacation: info, rows, counts: vacationCounts(rows), team, digest: digestPreview(team, now()) };
+  return {
+    vacation: info,
+    rows,
+    counts: vacationCounts(rows),
+    team,
+    digest: digestPreview(team, now()),
+    notes: keptNotes(c.events),
+  };
 }
 
 // A page of the companion's cases (needs you, open or all, newest first) and every filter's count.

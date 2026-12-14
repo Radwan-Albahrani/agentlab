@@ -2,7 +2,16 @@
 // harness once per process): a handler registered before chat.use() would reach no app.
 import { Effect } from 'effect';
 import { chat, slackOrNull } from '@/features/channels/index.ts';
-import { cases, errands, inbox, loadSlackMirror, mirror, vacationReply, vacationTeam } from '@/features/cases/index.ts';
+import {
+  cases,
+  errands,
+  inbox,
+  loadSlackMirror,
+  mirror,
+  vacationDigest,
+  vacationReply,
+  vacationTeam,
+} from '@/features/cases/index.ts';
 import { GithubService } from '@/features/github/index.ts';
 import { gate, notices, outbox, useOutboxHost } from '@/features/outbox/index.ts';
 import { drafts, polls, posts } from '@/features/posts/index.ts';
@@ -47,7 +56,7 @@ export function useReviews(box: BoxPlain): void {
 // The tasks and the outbox get what they need of the companion; before anything asks for either.
 export function useHosts(): void {
   useTasksHost({ cases, drafts, errands, gate, inbox, notices, polls, posts, vacationTeam });
-  useOutboxHost({ cases, errands, polls, posts, vacationReply, vacationTeam });
+  useOutboxHost({ cases, errands, polls, posts, vacationDigest, vacationReply, vacationTeam });
 }
 
 let done = false;

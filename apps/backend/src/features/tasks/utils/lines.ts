@@ -1,5 +1,5 @@
 // A task's thinking line in its chat thread, and the tasks whose thread stays quiet.
-import { VACATION_TEAM_VIA } from '@agentlab/core/vacation-rules';
+import { VACATION_DIGEST_VIA, VACATION_TEAM_VIA } from '@agentlab/core/vacation-rules';
 import { chat } from '@/features/channels/index.ts';
 import { now } from '@/core/utils/clock.ts';
 import * as machine from './lifecycle.ts';
@@ -37,7 +37,8 @@ export function readByOwnerAlone(task: Task, place: Place = machine.place(task))
 
 // No progress or final message in the chat app: a PR review (its progress shows on the batch card, features/reviews, so its
 // thread gets only questions), a turn the owner started in T3 (machine.inT3: not even questions), or vacation mode's look at
-// the team (what it sends goes to the teammates, and the owner reads it in the digest).
+// the team (what it sends goes to the teammates, and the owner reads it in the digest) or the one that writes the digest.
 export function quiet(task: Task): boolean {
-  return isReview(task) || machine.inT3(task) || task.audit?.via === VACATION_TEAM_VIA;
+  const via = task.audit?.via;
+  return isReview(task) || machine.inT3(task) || via === VACATION_TEAM_VIA || via === VACATION_DIGEST_VIA;
 }

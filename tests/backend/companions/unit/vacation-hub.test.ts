@@ -1,10 +1,16 @@
 // What the hub shows of vacation mode: the switch (an admin sees only that it is on) and the activity list.
-import { VACATION_EVENTS } from '@agentlab/core/vacation-rules';
-import { VacationInfo, VacationRow } from '@agentlab/core/hub-companions';
+import { TEAM_EVENTS, VACATION_EVENTS } from '@agentlab/core/vacation-rules';
+import { TeamRow, VacationInfo, VacationRow } from '@agentlab/core/hub-companions';
 import type { Field } from '@agentlab/platform/companion/tables';
 import { expect, test } from 'bun:test';
 import type { EventRow } from '#backend/src/features/companions/utils/companion-db.ts';
-import { vacationCounts, vacationInfo, vacationRows } from '#backend/src/features/companions/utils/vacation.ts';
+import {
+  keptNotes,
+  teamRows,
+  vacationCounts,
+  vacationInfo,
+  vacationRows,
+} from '#backend/src/features/companions/utils/vacation.ts';
 import type { AppLink, Setting } from '#backend/src/features/companions/utils/view.ts';
 
 const field = (key: string, type: Field['type']): Field => ({
@@ -115,4 +121,21 @@ test('each message is one row, with the status its newest event gives, newest fi
 test('a list with nothing in it is empty', () => {
   expect(vacationRows([])).toEqual([]);
   expect(vacationCounts([])).toEqual({ working: 0, sent: 0, holding: 0, failed: 0, left: 0 });
+});
+
+test("the owner's notes are listed as rows, and the kept ones are those since the notes were last cleared", () => {
+  const events = [
+    ev(500, TEAM_EVENTS.note, null, { text: 'Payments first' }, ''),
+    ev(400, TEAM_EVENTS.cleared, null, '', ''),
+    ev(300, TEAM_EVENTS.note, null, { text: 'from the earlier stay' }, ''),
+    ev(600, TEAM_EVENTS.note, null, { text: 'Skip the docs' }, ''),
+  ];
+  expect(keptNotes(events)).toEqual(['Payments first', 'Skip the docs']);
+  const rows = teamRows(events).map((r) => TeamRow.parse(r));
+  expect(rows.map((r) => [r.kind, r.text])).toEqual([
+    ['note', 'Skip the docs'],
+    ['note', 'Payments first'],
+    ['note', 'from the earlier stay'],
+  ]);
+  expect(keptNotes([])).toEqual([]);
 });

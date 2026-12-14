@@ -1,6 +1,15 @@
 // Routes each chat message (chat.onMessage: new words, deduplicated, edits and bots dropped by the transport); the
 // owner and people they gave access give work, anyone else gets one refusal.
-import { cases, inbox, requests, threadCase, vacation, vacationReply, vacationTeam } from '@/features/cases/index.ts';
+import {
+  cases,
+  inbox,
+  requests,
+  threadCase,
+  vacation,
+  vacationDigest,
+  vacationReply,
+  vacationTeam,
+} from '@/features/cases/index.ts';
 import { chat } from '@/features/channels/index.ts';
 import { config, dryRun, isOwner } from '@/core/companion-config.ts';
 import { drafts, posts } from '@/features/posts/index.ts';
@@ -109,6 +118,8 @@ export async function route(msg: Message): Promise<void> {
   if (msg.reply) return; // a contact's answer no task is waiting for: dropped, never a call
   // vacation mode's team watch: a teammate's "snooze" to the bot's own direct messages
   if (inDm && !isOwner(user) && chat.actsAsOwner(ch) && (await ownDm(ch)) && (await vacationTeam.snoozed(msg))) return;
+  // the owner's reply in a vacation digest's thread is a note for the team looks, never an ask of its own
+  if (inDm && thr && isOwner(user) && (await ownDm(ch)) && (await vacationDigest.noted(ch, thr, text, ts))) return;
   if (ch === config.requestsChannel() && inbox.route(msg)) return;
   // vacation mode (the owner's Slack token) comes after what the companion already does with a message: a message to the
   // owner (not to the bot) is the first thing it takes; a message to the bot itself is taken below, only when its sender

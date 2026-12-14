@@ -439,11 +439,11 @@ export const VacationInfo = z.object({
 export type VacationInfo = z.infer<typeof VacationInfo>;
 
 // What the team watch did: a reminder sent to a teammate, one its rules held back (`why`), a teammate's ask for quiet, or a
-// run's account of the team's progress (`text`, a line each).
+// run's account of the team's progress (`text`, a line each), or a note the person left in reply to a digest.
 export const TeamRow = z.object({
   id: z.string(),
   at: EpochMs,
-  kind: z.enum(['nudged', 'held', 'snoozed', 'report']),
+  kind: z.enum(['nudged', 'held', 'snoozed', 'report', 'note']),
   who: z.string(),
   text: z.string(),
   why: z.string(),
@@ -454,7 +454,7 @@ export const TeamRow = z.object({
 });
 export type TeamRow = z.infer<typeof TeamRow>;
 
-// What the next daily digest says of the team, from the last day.
+// What the next daily digest is written from, out of the last day (the digest itself is a few short lines made of it).
 export const TeamDigest = z.object({ lines: z.array(z.string()), nudged: z.number(), held: z.number() });
 export type TeamDigest = z.infer<typeof TeamDigest>;
 
@@ -485,6 +485,7 @@ export const VacationPage = z.object({
   counts: z.record(VacationStatus, z.number()),
   team: z.array(TeamRow),
   digest: TeamDigest,
+  notes: z.array(z.string()), // what the person left in reply to a digest, kept next to their goals until the mode ends
 });
 export type VacationPage = z.infer<typeof VacationPage>;
 

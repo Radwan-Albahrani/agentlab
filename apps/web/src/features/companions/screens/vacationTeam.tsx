@@ -345,10 +345,21 @@ const KIND: Record<TeamRow['kind'], { word: string; tone: Tone; icon: string }> 
   held: { word: 'Held back', tone: 'idle', icon: 'eye' },
   snoozed: { word: 'Asked for quiet', tone: 'info', icon: 'clock' },
   report: { word: 'Progress', tone: 'info', icon: 'branch' },
+  note: { word: 'Your note', tone: 'info', icon: 'edit' },
 };
 
-/** What the team watch did, newest first, by day, and the digest the next summary will carry. */
-export function TeamActivity({ d, rows, digest }: { d: Companion; rows: TeamRow[]; digest: TeamDigest }) {
+/** What the team watch did, newest first, by day, the notes you left, and what the next digest is written from. */
+export function TeamActivity({
+  d,
+  rows,
+  digest,
+  notes,
+}: {
+  d: Companion;
+  rows: TeamRow[];
+  digest: TeamDigest;
+  notes: string[];
+}) {
   const empty = !rows.length;
   const days: [string, TeamRow[]][] = [];
   for (const r of rows) {
@@ -359,9 +370,19 @@ export function TeamActivity({ d, rows, digest }: { d: Companion; rows: TeamRow[
   }
   return (
     <>
+      {notes.length > 0 && (
+        <Group
+          header="Your notes"
+          footer={`What you replied to the digest. ${d.display} reads them next to your goals, in the team looks and the next digest, until vacation mode ends.`}
+        >
+          {notes.map((n, i) => (
+            <Row key={`${i}:${n}`} icon={<GlyphTile icon="edit" />} title={n} wrap />
+          ))}
+        </Group>
+      )}
       <Group
         header="Daily digest"
-        footer={`${d.display} sends this to you once a day, with the answers it gave. This is what it holds for the last day.`}
+        footer={`${d.display} sends you one short digest a day: what got done, who was reminded, how your goals stand and what needs you. Reply to it to leave a note. This is what it is written from, for the last day.`}
       >
         {digest.lines.length || digest.nudged || digest.held ? (
           <Row
@@ -405,7 +426,7 @@ export function TeamActivity({ d, rows, digest }: { d: Companion; rows: TeamRow[
                 <Row
                   key={r.id}
                   icon={<GlyphTile icon={k.icon} tone={k.tone === 'idle' ? undefined : k.tone} />}
-                  title={r.who || 'Team'}
+                  title={r.kind === 'note' ? 'You' : r.who || 'Team'}
                   detail={
                     <Stack gap="tight">
                       <Inline gap="sm">
