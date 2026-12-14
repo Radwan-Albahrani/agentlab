@@ -83,7 +83,7 @@ export function activity(db: T3, checks: string, at = Date.now()): Effect.Effect
     const failed = yield* failedRuns(db, cutoff);
     const since = yield* sinceFailing(db, failed);
     return {
-      newest: yield* newestOwnerChat(db),
+      newest: yield* newestOwnerChat(db, checks),
       chats: yield* activeChats(db, checks),
       running,
       background,

@@ -115,23 +115,70 @@ describe('a chat in a project made for it', () => {
   });
 });
 
-describe("a notice into the owner's chat", () => {
-  test('it goes to the chat it is given, text on stdin', async () => {
-    const { cli, ran } = agent(() => ({ stdout: JSON.stringify({ delivery: 'queued' }) }));
-    expect(await Effect.runPromise(notice(cli, Effect.succeed('newest'), 'The disk is 95% full.'))).toBe('newest');
-    expect(ran).toEqual([{ argv: ['t3', 'thread', 'send', '--json', 'newest', '-'], input: 'The disk is 95% full.' }]);
+describe('a notice that asks the agent to act', () => {
+  const TEXT = 'The disk is 95% full.';
+  const TITLE = 'Disk 95% full: free space';
+
+  // The chats T3 holds: `open` are the ones still open, `newest` the owner's newest open one ('' none).
+  const chats = (newest: string, open: string[] = []) => ({
+    newest: Effect.succeed(newest),
+    open: (chat: string) => Effect.succeed(open.includes(chat)),
+  });
+  const send = (cli: ReturnType<typeof agent>['cli'], held: ReturnType<typeof chats>, chat = '') =>
+    Effect.runPromise(notice(cli, { userdata, project: WORKSPACE, chats: held }, { text: TEXT, title: TITLE, chat }));
+
+  beforeAll(() => {
+    writeFileSync(
+      join(userdata, 'settings.json'),
+      JSON.stringify({ defaultModelSelection: { instanceId: 'claudeAgent', model: 'claude-opus-5-5' } }),
+    );
   });
 
-  test('an agent with no chat yet is not told, and nothing runs', async () => {
-    const { cli, ran } = agent(() => ({}));
-    expect(await Effect.runPromise(notice(cli, Effect.succeed(''), 'hi'))).toBe('');
-    expect(ran).toEqual([]);
+  test("it goes into the owner's newest open chat, text on stdin, and keeps nothing", async () => {
+    const { cli, ran } = agent(() => ({ stdout: JSON.stringify({ delivery: 'queued' }) }));
+    expect(await send(cli, chats('newest'))).toEqual({ chat: 'newest', own: false });
+    expect(ran).toEqual([{ argv: ['t3', 'thread', 'send', '--json', 'newest', '-'], input: TEXT }]);
+  });
+
+  test('with no open chat it starts one of its own, titled by what it is, with the notice as its prompt', async () => {
+    const { cli, ran } = agent(() => ({ stdout: JSON.stringify({ threadId: 'fresh' }) }));
+    expect(await send(cli, chats(''))).toEqual({ chat: 'fresh', own: true });
+    expect(ran.map((r) => r.argv.slice(0, 3))).toEqual([
+      ['t3', 'project', 'add'],
+      ['t3', 'thread', 'start'],
+    ]);
+    expect(ran[0]?.argv.at(-1)).toBe(WORKSPACE);
+    expect(ran[1]?.argv).toContain(TITLE);
+    expect(ran[1]?.argv).toContain(WORKSPACE);
+    expect(ran[1]?.input).toBe(TEXT);
+  });
+
+  test('a repeat goes into the chat the first one started while it is open, before any chat of the owner', async () => {
+    const { cli, ran } = agent(() => ({ stdout: JSON.stringify({ delivery: 'queued' }) }));
+    expect(await send(cli, chats('newest', ['fresh']), 'fresh')).toEqual({ chat: 'fresh', own: true });
+    expect(ran.map((r) => r.argv.slice(0, 5))).toEqual([['t3', 'thread', 'send', '--json', 'fresh']]);
+  });
+
+  test('once that chat is settled, archived or gone the next notice starts a new one', async () => {
+    const { cli, ran } = agent(() => ({ stdout: JSON.stringify({ threadId: 'second' }) }));
+    expect(await send(cli, chats('', []), 'fresh')).toEqual({ chat: 'second', own: true });
+    expect(ran.some((r) => r.argv.includes('send'))).toBe(false);
+  });
+
+  test("a settled notice chat sends the next one to the owner's open chat when there is one", async () => {
+    const { cli, ran } = agent(() => ({ stdout: JSON.stringify({ delivery: 'queued' }) }));
+    expect(await send(cli, chats('newest', []), 'fresh')).toEqual({ chat: 'newest', own: false });
+    expect(ran.map((r) => r.argv[4])).toEqual(['newest']);
   });
 
   test("T3's refusal is the failure", async () => {
     const { cli } = agent(() => ({ code: 1, stdout: JSON.stringify({ error: 'thread not found' }) }));
-    expect(await Effect.runPromise(asText(notice(cli, Effect.succeed('newest'), 'hi')))).toBe(
-      'T3Refused: send a notice: thread not found',
-    );
+    expect(
+      await Effect.runPromise(
+        asText(
+          notice(cli, { userdata, project: WORKSPACE, chats: chats('newest') }, { text: 'hi', title: 't', chat: '' }),
+        ),
+      ),
+    ).toBe('T3Refused: send a notice: thread not found');
   });
 });

@@ -52,6 +52,7 @@ export interface AlertsFile {
   autoheal: { offset: number };
   watchdog: { seen: number | null }; // the newest firing already reported (epoch ms)
   names: Record<string, Who>; // by container, worked out when its incident started, kept while it is open
+  chats: Record<string, string>; // the T3 chat a notice started, by `<agent>:<alert kind>`: later notices of its kind go there while it is open
 }
 
 // The file as alerts.json has it (missing parts filled in).
@@ -63,6 +64,7 @@ export function loadFile(raw: unknown): AlertsFile {
     autoheal: file?.autoheal ?? { offset: 0 },
     watchdog: file?.watchdog ?? { seen: null },
     names: file?.names ?? {},
+    chats: file?.chats ?? {},
   };
 }
 
@@ -546,6 +548,7 @@ export function wslReadings(d: disk.Disk, file: AlertsFile, agents: string[]): R
       recovered: { title: `WSL disk back to ${pct}%`, body: left },
       tell: {
         agents,
+        title: `Disk ${pct}% full: free space`,
         text:
           `Notice from agentlab: the machine's disk is ${pct}% full. ${CLEAN_NOW} Past ${disk.BLOCK_AT}% new builds, ` +
           'installs and test runs are refused until space is freed.',
@@ -558,6 +561,7 @@ export function wslReadings(d: disk.Disk, file: AlertsFile, agents: string[]): R
       },
       tell: {
         agents,
+        title: `Disk ${pct}% full: free space`,
         text:
           `Notice from agentlab: the machine's disk is ${pct}% full, so new builds, installs and test runs are ` +
           `refused until space is freed. ${CLEAN_NOW}`,
@@ -582,6 +586,7 @@ export function budgetReadings(b: disk.Budget, file: AlertsFile, agents: string[
       recovered: { title: `Disk budget back to ${pct}%`, body: used },
       tell: {
         agents,
+        title: `Disk budget ${pct}% used: free space`,
         text:
           `Notice from agentlab: the machine's disk budget is ${b.pct}% used. ${CLEAN_NOW} At ${disk.BLOCK_AT}% ` +
           'new builds, installs and test runs are refused until space is freed.',
@@ -594,6 +599,7 @@ export function budgetReadings(b: disk.Budget, file: AlertsFile, agents: string[
       },
       tell: {
         agents,
+        title: `Disk budget ${pct}% used: free space`,
         text:
           `Notice from agentlab: the machine's disk budget is ${b.pct}% used, so new builds, installs and test runs ` +
           `are refused until space is freed. ${CLEAN_NOW}`,
@@ -630,6 +636,7 @@ export function shareReadings(s: Share, scan: Usage['scan'], file: AlertsFile): 
       recovered: { title: `${s.label} back to ${pct}%`, body: `${left} free.` },
       tell: {
         agents: s.agents,
+        title: `${s.label} is ${pct}% full: free space`,
         text: `Notice from agentlab: this agent's storage is ${pct}% full (${left} left). ${CLEAN_NOW}`,
       },
     },
@@ -640,6 +647,7 @@ export function shareReadings(s: Share, scan: Usage['scan'], file: AlertsFile): 
       },
       tell: {
         agents: s.agents,
+        title: `${s.label} is ${pct}% full: free space`,
         text:
           `Notice from agentlab: this agent's storage is ${pct}% full (${left} left), so new builds, installs and ` +
           `test runs are refused until space is freed. ${CLEAN_NOW}`,
