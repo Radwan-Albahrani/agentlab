@@ -43,6 +43,8 @@ export const VACATION_EVENT_KINDS: readonly string[] = Object.values(VACATION_EV
 
 // At most one automatic reply per conversation in this long.
 export const VACATION_REPLY_GAP_MS = 30 * 60_000;
+// A sender's later message joins the case whose reply went within this long; after it, it is a new topic and a new case.
+export const VACATION_FOLLOW_UP_MS = 24 * 60 * 60_000;
 // The longest reply that goes out for the person.
 export const VACATION_AUTO_MAX_CHARS = 1500;
 

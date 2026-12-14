@@ -55,8 +55,13 @@ import {
   memberChannels,
   newest,
   oldPlaces,
+  isOwn,
   openCase,
+  own,
   record,
+  repliedCase,
+  replySent,
+  startRound,
   isVacation,
   untilWord,
   withdrawDraft,
@@ -122,6 +127,12 @@ function batchKey(p: { ch: string; thread_ts?: string | null; ts: string; im: bo
   return `${p.ch} u:${p.user}`;
 }
 
+// The messages as the card and the activity list show them: all of it, or the newest part when long.
+const shown = (asked: string): string => newest(asked, 400);
+
+// An event's title (the store keeps 200 characters of it): who, and the newest part of what they wrote.
+const heading = (who: string, asked: string): string => `${who}: ${newest(asked, 150)}`;
+
 // What the activity list shows of a message: who, where, what, and a link to it.
 function seenDetail(
   who: string,
@@ -134,7 +145,7 @@ function seenDetail(
     who,
     scope,
     where: whereOf(scope, p.ch, p.im),
-    asked: firstSentence(asked, 300),
+    asked: shown(asked),
     link: slack().permalink(p.ch, p.ts),
     ...(why ? { why } : {}),
   });
@@ -192,7 +203,7 @@ export async function noticed(ev: Json, toBot = false): Promise<boolean> {
   const asked = s.readable(scope === 'bot' ? chat.ask(text, ch) : text);
   const im = type === 'im' || type === 'mpim';
   if (!inPlaces(v, scope, ch)) {
-    event(VACATION_EVENTS.skipped, `${who}: ${firstSentence(asked, 80)}`, {
+    event(VACATION_EVENTS.skipped, heading(who, asked), {
       to: who,
       detail: seenDetail(who, scope, { ch, ts, im }, asked, 'a place you turned off'),
     });
@@ -349,7 +360,13 @@ async function ownerAnswered(p: Request): Promise<boolean> {
     const res = root
       ? await client.conversations.replies({ channel: p.ch, ts: root, oldest: p.ts, limit: 30 })
       : await client.conversations.history({ channel: p.ch, oldest: p.ts, limit: 30 });
-    return ((res.messages ?? []) as Json[]).some((m) => str(m['user']) === owner && Number(m['ts']) > Number(p.ts));
+    // what the companion posted goes out as the person: it is not their answer
+    return ((res.messages ?? []) as Json[]).some(
+      (m) =>
+        str(m['user']) === owner &&
+        Number(m['ts']) > Number(p.ts) &&
+        !isOwn({ ts: str(m['ts']), text: str(m['text']) }),
+    );
   } catch (error) {
     log.warn('vacation: answered check failed:', errorText(error));
     return false;
@@ -363,7 +380,7 @@ export async function handle(p: Request): Promise<void> {
   const who = s.name(p.user);
   const asked = p.texts.join('\n').trim();
   const skip = (why: string): void => {
-    event(VACATION_EVENTS.skipped, `${who}: ${firstSentence(asked, 80)}`, {
+    event(VACATION_EVENTS.skipped, heading(who, asked), {
       to: who,
       detail: seenDetail(who, scope, p, asked, why),
     });
@@ -372,9 +389,10 @@ export async function handle(p: Request): Promise<void> {
     skip('vacation mode was turned off');
     return;
   }
-  // a case of this conversation that has not answered yet takes the message in
+  // a case of this conversation that has not answered yet takes the message in; so does the sender's case that did
   const open = openCase(convOf(p));
-  if (!open && Date.now() - (record().replied[convOf(p)] ?? 0) < VACATION_REPLY_GAP_MS) {
+  const answered = open ? null : repliedCase(convOf(p), p.user);
+  if (!open && !answered && Date.now() - (record().replied[convOf(p)] ?? 0) < VACATION_REPLY_GAP_MS) {
     skip('answered a moment ago');
     return;
   }
@@ -382,8 +400,9 @@ export async function handle(p: Request): Promise<void> {
     skip('you already answered');
     return;
   }
-  if (open) await join(open, p, scope);
-  else await start(p, scope, current());
+  if (open) await join(open, p, scope, null);
+  else if (answered?.thread) await join(answered, p, scope, replySent(answered));
+  else await start(p, scope, current(), answered !== null);
 }
 
 // The conversation a collected request belongs to, as replies are counted.
@@ -396,7 +415,7 @@ function cardBlocks(who: string, scope: Scope, p: Request, link: string, asked: 
     `:herb: **${who}** wrote to you ${whereOf(scope, p.ch, p.im)} while you are away` +
     (link ? ` · <${link}|open>` : '') +
     '\n' +
-    quote(newest(asked, 400));
+    quote(shown(asked));
   return [
     ...s.blocks(
       md,
@@ -408,9 +427,10 @@ function cardBlocks(who: string, scope: Scope, p: Request, link: string, asked: 
   ];
 }
 
-// More from the sender before the reply went: it joins their case. The case's card shows all of it, the earlier draft is
-// withdrawn, and the agent drafts again with everything: still one card and one reply.
-async function join(task: Task, p: Request, scope: Scope): Promise<void> {
+// More from the sender joins their case. Before the reply went (`sent` null): the case's card shows all of it, the earlier
+// draft is withdrawn, and the agent drafts again with everything: still one card and one reply. After it went (`sent` is
+// that reply): the card shows the new message and the agent decides, in the same chat, whether it needs a reply of its own.
+async function join(task: Task, p: Request, scope: Scope, sent: string | null): Promise<void> {
   const s = slack();
   const who = s.name(p.user);
   const said = p.texts.join('\n').trim();
@@ -418,11 +438,17 @@ async function join(task: Task, p: Request, scope: Scope): Promise<void> {
   cases.heard(task, p.user, said, p.files);
   await errands.replaceWaiting(task, `${who} wrote again; a new draft follows`);
   withdrawDraft(task);
+  if (sent !== null) {
+    startRound(task);
+    delete task.closed; // its card is working again
+  }
   (record().arrived ??= {})[k] ??= p.first ?? Date.now();
   const [lines, files] = await errands.gather(p, task.outbox);
   const all = askedOf(task);
   (record().context ??= {})[k] = lines.slice(-15).map((l) => l.slice(0, 300));
-  (record().tiers ??= {})[k] = ['a later message joined the case: draft redone'];
+  (record().tiers ??= {})[k] = [
+    sent === null ? 'a later message joined the case: draft redone' : 'a follow-up after the reply: the agent decides',
+  ];
   save();
   try {
     await s.client.chat.update({
@@ -434,13 +460,13 @@ async function join(task: Task, p: Request, scope: Scope): Promise<void> {
   } catch (error) {
     log.warn('vacation: the card could not be updated:', errorText(error));
   }
-  log.info('vacation: a message joined the case', k);
-  await tasks.passOn(
-    task,
-    prompts.vacationMore({ who, owner: s.name(ownerIn('slack')), more: said, all, lines, files }),
-    p.ts,
-    p.user,
-  );
+  log.info('vacation: a message joined the case', k, shown(said));
+  const owner = s.name(ownerIn('slack'));
+  const prompt =
+    sent === null
+      ? prompts.vacationMore({ who, owner, more: said, all, lines, files })
+      : prompts.vacationFollowUp({ who, owner, more: said, all, sent, lines, files });
+  await tasks.passOn(task, prompt, p.ts, p.user);
 }
 
 // --- the owner's past replies, for tone and the usual answers -------------------------------------------------------------
@@ -548,18 +574,20 @@ async function tellSender(p: Request, text: string): Promise<void> {
       ? str(((await s.client.conversations.open({ users: p.user })).channel as Json | undefined)?.['id'])
       : p.ch;
     const body = `${markerLine(owner)}\n${text}`;
-    await s.client.chat.postMessage({
+    const res = await s.client.chat.postMessage({
       channel: ch,
       ...(p.im ? {} : { thread_ts: p.thread_ts ?? p.ts }),
       text: firstSentence(body, 200),
       blocks: s.blocks(body, `From ${owner}'s assistant`) as never,
     });
+    own(str(res.ts));
   } catch (error) {
     log.warn('vacation: the holding reply failed:', errorText(error));
   }
 }
 
-async function start(p: Request, scope: Scope, v: Vacation): Promise<void> {
+// `again`: the sender already got an away note in this conversation, so the gap does not hold back this case's reply.
+async function start(p: Request, scope: Scope, v: Vacation, again: boolean): Promise<void> {
   const s = slack();
   const who = s.name(p.user);
   const owner = s.name(ownerIn('slack'));
@@ -581,7 +609,7 @@ async function start(p: Request, scope: Scope, v: Vacation): Promise<void> {
   const title = `${who}: ${firstSentence(asked, 60)}`;
   const whereTo = await projects.route('errand');
   const seen = (): void => {
-    event(VACATION_EVENTS.seen, `${who}: ${firstSentence(asked, 80)}`, {
+    event(VACATION_EVENTS.seen, heading(who, asked), {
       task: key(dm, head),
       to: who,
       detail: seenDetail(who, scope, p, asked),
@@ -626,6 +654,8 @@ async function start(p: Request, scope: Scope, v: Vacation): Promise<void> {
     return;
   }
   await errands.track(p, dm, head, tid, title, folder, link, whereTo, VACATION_VIA);
+  const made = state.tasks[key(dm, head)];
+  if (again && made) startRound(made); // the sender's earlier away note must not hold back this real reply
   (record().arrived ??= {})[key(dm, head)] = p.first ?? Date.now();
   (record().context ??= {})[key(dm, head)] = lines.slice(-15).map((l) => l.slice(0, 300)); // for the check, later
   (record().tiers ??= {})[key(dm, head)] = tiers;

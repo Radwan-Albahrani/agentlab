@@ -307,7 +307,7 @@ export async function acknowledge(task: Task, tiers: readonly string[]): Promise
     event(VACATION_EVENTS.skipped, `Left alone: ${who}`, {
       task: keyOf(task),
       to: who,
-      detail: JSON.stringify({ who, why: stop }),
+      detail: JSON.stringify({ who, asked: newest(asked(task), 400), why: stop }),
     });
     vacationReply.answered(task);
     return;

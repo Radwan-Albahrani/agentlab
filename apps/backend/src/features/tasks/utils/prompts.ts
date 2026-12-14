@@ -622,6 +622,33 @@ export function vacationMore(a: VacationMore): string {
   );
 }
 
+export interface VacationFollowUp {
+  who: string; // the sender
+  owner: string; // the person who is away
+  more: string; // what they wrote since the reply went
+  all: string; // everything they wrote, oldest first
+  sent: string; // the reply that went to them
+  lines: readonly string[]; // the conversation around it
+  files: readonly string[]; // files of the new messages, downloaded for the agent
+}
+
+// Vacation mode: the sender wrote again after the reply went. The agent decides whether it needs a reply of its own.
+export function vacationFollowUp(a: VacationFollowUp): string {
+  return (
+    `${a.who} wrote more to ${a.owner} in the same conversation, after your reply went:\n\n${a.more}\n\n---\n` +
+    `Everything ${a.who} wrote so far, oldest first:\n${a.all}\n\nYour reply that went:\n${a.sent || '(none)'}\n\n` +
+    'The conversation around it:\n' +
+    (a.lines.slice(-40).join('\n') || '(nothing else)') +
+    (a.files.length
+      ? `\n\nAttachments of the new messages, downloaded for you:\n${a.files.map((f) => `- ${f}`).join('\n')}`
+      : '') +
+    `\n\nIf this asks for something, needs something or changes what ${a.who} wanted, write one new reply to ${a.who}` +
+    ' under the same rules as before (one message to them, "safe" and "details", nothing committed, nothing invented).' +
+    ' If it is only thanks or an acknowledgement and nothing needs an answer, send {"type": "no_action", "why": "..."}:' +
+    ' nothing goes to them.'
+  );
+}
+
 export interface VacationLook {
   who: string; // the sender
   owner: string; // the person who is away

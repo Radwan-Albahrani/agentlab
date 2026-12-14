@@ -4,6 +4,7 @@
 // the ledger.
 import {
   VACATION_EVENTS,
+  VACATION_FOLLOW_UP_MS,
   VACATION_NOTE,
   VACATION_OFF,
   VACATION_ON,
@@ -12,6 +13,7 @@ import {
   VACATION_UNTIL,
   VACATION_VIA,
   exclusionsFrom,
+  hasMarker,
   markerLine,
   vacationActive,
   vacationOf,
@@ -135,6 +137,53 @@ export function openCase(conv: string): Task | null {
   return null;
 }
 
+// The case of this conversation whose reply to this sender went within the last day: their next message is its follow-up
+// (an older reply is a new topic). A plain away note's case has no agent chat (`task.thread` is empty): its follow-up
+// is a new case that drafts a real reply.
+export function repliedCase(conv: string, user: string): Task | null {
+  const since = Date.now() - VACATION_FOLLOW_UP_MS;
+  const found = Object.values(state.tasks).filter(
+    (task) =>
+      isVacation(task) &&
+      taskConv(task) === conv &&
+      task.party?.user === user &&
+      ledger
+        .items(task)
+        .some((i) => i.kind === 'message' && i.to === 'requester' && i.state === 'sent' && i.updated >= since),
+  );
+  return found.at(-1) ?? null;
+}
+
+// A message the companion posted to a sender (the reply, the holding or waiting note) goes out as the person, so it
+// would look like their own word: its ts (unique to the message) is kept to tell it apart.
+export function own(ts: string): void {
+  if (!ts) return;
+  const rec = record();
+  rec.own = [...(rec.own ?? []), ts].slice(-200);
+  save();
+}
+
+// Whether a message of the person's user is one the companion posted: by the ts it recorded, else by the marker line
+// every such message starts with.
+export function isOwn(m: { ts: string; text: string }): boolean {
+  return record().own?.includes(m.ts) === true || hasMarker(m.text);
+}
+
+// The text of the latest reply that went to the sender ('' when none).
+export function replySent(task: Task): string {
+  const sent = ledger.items(task).filter((i) => i.kind === 'message' && i.to === 'requester' && i.state === 'sent');
+  return sent.at(-1)?.text ?? '';
+}
+
+// The sender wrote again after the reply went: what is drafted now is a new round of the case, with its own one reply.
+export function startRound(task: Task): void {
+  (record().followed ??= {})[keyOf(task)] = ledger.items(task).length;
+  save();
+}
+
+// The ledger items of the case's current round: all of them, or those after its latest follow-up came in.
+const inRound = (task: Task): Item[] => ledger.items(task).slice(record().followed?.[keyOf(task)] ?? 0);
+
 // The draft under review, or one the agent has handed in and not yet checked, is withdrawn: a newer message makes it stale.
 // (A draft waiting on the person is replaced by errands.replaceWaiting.)
 export function withdrawDraft(task: Task): void {
@@ -159,8 +208,11 @@ export function whereOf(task: Task): string {
 export async function stopReason(task: Task, held = false): Promise<string> {
   if (!active()) return 'vacation mode ended before it could go';
   const last = record().replied[taskConv(task)] ?? 0;
-  if (!held && Date.now() - last < VACATION_REPLY_GAP_MS) return 'it answered this conversation a moment ago';
-  if (ledger.items(task).some((i) => i.kind === 'message' && i.to === 'requester' && i.state === 'sent')) {
+  // the gap keeps a second case out of a conversation just answered: a case's own follow-up is not one
+  const followUp = record().followed?.[keyOf(task)] !== undefined;
+  if (!held && !followUp && Date.now() - last < VACATION_REPLY_GAP_MS)
+    return 'it answered this conversation a moment ago';
+  if (inRound(task).some((i) => i.kind === 'message' && i.to === 'requester' && i.state === 'sent')) {
     return 'one reply to this message already went';
   }
   if (!(await teamMember(task))) return 'the sender is outside the team';
@@ -188,7 +240,7 @@ export function begin(task: Task, it: Item): void {
   const taken = Object.values(rec.reviews ?? {}).some((r) => r.task === keyOf(task));
   const answered = (i: Item): boolean =>
     i.id !== it.id && i.to === 'requester' && ['approved', 'sent', 'awaiting_owner'].includes(i.state);
-  if (!byOwner && (taken || ledger.items(task).some(answered))) {
+  if (!byOwner && (taken || inRound(task).some(answered))) {
     ledger.move(task, it, 'refused', 'one reply to this message is already under review, sent or waiting for you');
     return;
   }

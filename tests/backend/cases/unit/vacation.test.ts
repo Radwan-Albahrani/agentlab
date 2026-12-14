@@ -11,6 +11,7 @@ import {
 import { afterEach, beforeEach, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
 import {
   VACATION_BATCH_MAX_MS,
+  VACATION_FOLLOW_UP_MS,
   VACATION_GREETING_WAIT_MS,
   VACATION_MARKER,
   VACATION_REPLY_GAP_MS,
@@ -1130,16 +1131,226 @@ test('a held case whose real reply is sent leaves no holding entry', async () =>
   expect(reply.record().holding?.[keyOf(task)]).toBeUndefined();
 });
 
-test('a message after the reply went is its own follow-up, left alone for the gap as before', async () => {
+// The agent's chat of a case: what it is told is collected.
+function chatOf(): string[] {
+  t3Quiet();
+  const sends: string[] = [];
+  spyOn(t3, 'send').mockImplementation((_tid, msg) => {
+    sends.push(msg);
+    return Promise.resolve({ ok: true });
+  });
+  return sends;
+}
+
+test('a follow-up question after the reply went reaches the agent in the same case and gets one reply', async () => {
   on();
   const task = await aMessageFromAlex('can you confirm Monday?');
+  const sends = chatOf();
   await draft(task, 'Monday works.');
   expect(sentTo('D_U_ALEX')).toHaveLength(1);
-  await hear(dm('and Tuesday?'));
+  bot.updates.length = 0;
+  // inside the gap: it is the case's follow-up, not a second case
+  await hear(dm('Thanks. Could you also confirm Tuesday and book the room?'));
   await settle();
   expect(prompts).toHaveLength(1);
-  expect(events('vacation_skipped')[0]?.detail).toContain('answered a moment ago');
+  expect(Object.values(state.tasks).filter(reply.isVacation)).toHaveLength(1);
+  expect(events('vacation_skipped')).toEqual([]);
+  expect(sends).toHaveLength(1);
+  expect(sends[0]).toContain('after your reply went');
+  expect(sends[0]).toContain('Could you also confirm Tuesday and book the room?');
+  expect(sends[0]).toContain('Monday works.');
+  expect(sends[0]).toContain('"no_action"');
+  expect(cardsFor()).toBe(1);
+  expect(JSON.stringify(bot.updates.at(-1))).toContain('Could you also confirm Tuesday and book the room?');
+  // the new draft goes through the same check and goes once
+  advised.length = 0;
+  await draft(task, 'Tuesday works; the room needs Sam.');
+  expect(advised).toHaveLength(1);
+  expect(sentTo('D_U_ALEX')).toHaveLength(2);
+  expect(JSON.stringify(sentTo('D_U_ALEX')[1])).toContain('Tuesday works; the room needs Sam.');
+  expect(events('vacation_sent')).toHaveLength(2);
+  // a second draft for the same follow-up is still refused
+  await draft(task, 'Also the room is free.');
+  expect(sentTo('D_U_ALEX')).toHaveLength(2);
+});
+
+test('a follow-up whose reply is flagged is held and asked of the person like any other', async () => {
+  on({ vacation_until: new Date(Date.UTC(2030, 11, 20, 12)).toISOString() });
+  const task = await aMessageFromAlex('can you confirm Monday?');
+  chatOf();
+  await draft(task, 'Monday works.');
+  await hear(dm('Great. Can you sign the contract for it?'));
+  await settle();
+  answers.push(verdict('flag', { why: 'a contract only they can sign' }));
+  await draft(task, 'Yes, I will sign it.');
+  expect(waitingRow(task)).toBeDefined();
+  expect(sentTo('D_U_ALEX').filter((m) => JSON.stringify(m).includes('I will sign it'))).toEqual([]);
+});
+
+test('a thanks after the reply went reaches the agent, which sends nothing', async () => {
+  on();
+  const task = await aMessageFromAlex('can you confirm Monday?');
+  const sends = chatOf();
+  await draft(task, 'Monday works.');
+  await hear(dm('Thanks, that is perfect.'));
+  await settle();
+  expect(sends).toHaveLength(1);
+  expect(sends[0]).toContain('Thanks, that is perfect.');
+  await agentSends(task, [{ type: 'no_action', why: 'only thanks' }]);
+  await review();
   expect(sentTo('D_U_ALEX')).toHaveLength(1);
+  expect(events('vacation_sent')).toHaveLength(1);
+});
+
+test('a follow-up in a channel thread long after the gap goes back into the same case', async () => {
+  on();
+  user.rootUser = OWNER;
+  await hear(inChannel(`<@${OWNER}> can you check the banner?`, { ts: '5.0002' }));
+  await settle();
+  const task = theTask();
+  const sends = chatOf();
+  await draft(task, 'The banner is on the list.');
+  const conv = Object.keys(reply.record().replied)[0] ?? '';
+  reply.record().replied[conv] = Date.now() - VACATION_REPLY_GAP_MS - 1;
+  await hear(inChannel('It shows now. Could you make the two logos the same size?', { thread_ts: '5.0002' }));
+  await settle();
+  expect(prompts).toHaveLength(1);
+  expect(sends).toHaveLength(1);
+  expect(sends[0]).toContain('Could you make the two logos the same size?');
+  await draft(task, 'The logos are the same size now.');
+  expect(sentTo(PICKED).filter((m) => JSON.stringify(m).includes('The logos are the same size now.'))).toHaveLength(1);
+});
+
+test('a different person in the thread inside the gap is handled as before, and a new case after it', async () => {
+  on();
+  user.rootUser = OWNER;
+  await hear(inChannel(`<@${OWNER}> can you check the banner?`, { ts: '6.0002' }));
+  await settle();
+  const task = theTask();
+  const sends = chatOf();
+  await draft(task, 'The banner is on the list.');
+  await hear(inChannel('And the footer too?', { thread_ts: '6.0002', user: 'U_ALI' }));
+  await settle();
+  expect(prompts).toHaveLength(1);
+  expect(sends).toEqual([]);
+  expect(events('vacation_skipped')[0]?.detail).toContain('answered a moment ago');
+  // the gap over, that person's message opens a case of their own
+  const conv = Object.keys(reply.record().replied)[0] ?? '';
+  reply.record().replied[conv] = Date.now() - VACATION_REPLY_GAP_MS - 1;
+  await hear(inChannel('And the footer too?', { thread_ts: '6.0002', user: 'U_ALI' }));
+  await settle();
+  expect(Object.values(state.tasks).filter(reply.isVacation)).toHaveLength(2);
+  expect(sends).toEqual([]);
+});
+
+const vacationTasks = (): Task[] => Object.values(state.tasks).filter(reply.isVacation);
+
+test('a question after an away note is a new case with a real reply, whatever the gap says', async () => {
+  on();
+  firstLooks.push('{"trivial": true}');
+  await hear(dm('are you around?'));
+  await settle();
+  expect(sentTo('D_U_ALEX')).toHaveLength(1);
+  await hear(dm('and could you confirm Tuesday?'));
+  await settle();
+  expect(events('vacation_skipped')).toEqual([]);
+  expect(prompts).toHaveLength(1);
+  expect(prompts[0]).toContain('and could you confirm Tuesday?');
+  const tasks = vacationTasks();
+  expect(tasks).toHaveLength(2);
+  await draft(tasks[1] as Task, 'Tuesday works.');
+  expect(sentTo('D_U_ALEX')).toHaveLength(2);
+  expect(JSON.stringify(sentTo('D_U_ALEX')[1])).toContain('Tuesday works.');
+});
+
+test('a plain thanks after an away note gets a look, and is left alone with its whole text noted', async () => {
+  on();
+  firstLooks.push('{"trivial": true}', '{"trivial": true}');
+  await hear(dm('are you around?'));
+  await settle();
+  await hear(dm('ok, thanks for letting me know'));
+  await settle();
+  expect(looked).toHaveLength(2);
+  expect(sentTo('D_U_ALEX')).toHaveLength(1);
+  expect(events('vacation_skipped').at(-1)?.detail).toContain('ok, thanks for letting me know');
+});
+
+test('a reply more than a day old is a new topic: a new case, not a follow-up', async () => {
+  on();
+  const task = await aMessageFromAlex('can you confirm Monday?');
+  const sends = chatOf();
+  await draft(task, 'Monday works.');
+  const old = Date.now() - VACATION_FOLLOW_UP_MS - 1;
+  for (const it of ledger.items(task)) it.updated = old;
+  reply.record().replied[Object.keys(reply.record().replied)[0] ?? ''] = old;
+  await hear(dm('can you confirm the budget?'));
+  await settle();
+  expect(sends).toEqual([]);
+  expect(vacationTasks()).toHaveLength(2);
+});
+
+// The person's own user posts what the companion sends in a direct message: a follow-up after it is not "you answered".
+async function withOwnReplyInHistory(recorded: boolean): Promise<void> {
+  on();
+  const task = await aMessageFromAlex('can you confirm Monday?');
+  const sends = chatOf();
+  const original = bot.chat.postMessage;
+  bot.chat.postMessage = async (kw) => ({ ...(await original(kw)), ts: '9999.0001' });
+  try {
+    await draft(task, 'Monday works.');
+  } finally {
+    bot.chat.postMessage = original;
+  }
+  if (!recorded) delete reply.record().own;
+  const marked = recorded ? 'Monday works.' : `${VACATION_MARKER} On Sam's behalf while they're away:\nMonday works.`;
+  spyOn(user.conversations, 'history').mockResolvedValue({
+    ok: true,
+    messages: [{ user: OWNER, ts: '9999.0001', text: marked }],
+  });
+  await hear(dm('Thanks. Could you also confirm Tuesday?'));
+  await settle();
+  expect(events('vacation_skipped')).toEqual([]);
+  expect(sends).toHaveLength(1);
+  expect(sends[0]).toContain('Could you also confirm Tuesday?');
+}
+
+test("a follow-up after the companion's own direct reply is not you already answered: its recorded ts", () =>
+  withOwnReplyInHistory(true));
+
+test('without a recorded ts the marker line tells the same', () => withOwnReplyInHistory(false));
+
+test('a message the person really typed after the request is still you already answered', async () => {
+  on();
+  const task = await aMessageFromAlex('can you confirm Monday?');
+  chatOf();
+  await draft(task, 'Monday works.');
+  spyOn(user.conversations, 'history').mockResolvedValue({
+    ok: true,
+    messages: [{ user: OWNER, ts: '9999.0001', text: 'I will take it from here' }],
+  });
+  await hear(dm('Thanks. Could you also confirm Tuesday?'));
+  await settle();
+  expect(events('vacation_skipped')[0]?.detail).toContain('you already answered');
+});
+
+test('the events keep the whole message, not its first sentence, and the newest part when it is long', async () => {
+  on();
+  const ask = 'Could you adjust the logo sizes so they look balanced?';
+  await hear(dm(`Thanks, the logo is showing now. ${ask}`));
+  await settle();
+  expect(events('vacation_seen')[0]?.title).toContain(ask);
+  expect(events('vacation_seen')[0]?.detail).toContain(ask);
+  // left alone: in a place turned off
+  on({ vacation_off: [PICKED] });
+  await hear(inChannel(`<@${OWNER}> Thanks, that works. ${ask}`, { user: 'U_ALI' }));
+  expect(events('vacation_skipped')[0]?.title).toContain(ask);
+  expect(events('vacation_skipped')[0]?.detail).toContain(ask);
+  const tail = `${'filler words. '.repeat(60)}The real question is here?`;
+  await hear(inChannel(`<@${OWNER}> ${tail}`, { user: 'U_ALI' }));
+  const long = events('vacation_skipped')[1];
+  expect(long?.title).toContain('The real question is here?');
+  expect(String(long?.title).startsWith('Ali: …')).toBe(true);
+  expect(String(long?.title).length).toBeLessThan(500);
 });
 
 // --- a message to the companion itself ---------------------------------------------------------------------------------------
@@ -1249,20 +1460,20 @@ test('with vacation mode off, a tag of the companion is not the vacation process
 
 // --- rate limit -----------------------------------------------------------------------------------------------------
 
-test('one reply per conversation per half hour', async () => {
+test("the gap keeps another person's message from opening a second case in a conversation just answered", async () => {
   on();
-  const task = await aMessageFromAlex();
-  await draft(task, 'Back Monday.');
-  expect(sentTo('D_U_ALEX')).toHaveLength(1);
+  await hear(inChannel(`<@${OWNER}> can you review the deploy?`, { ts: '740.0002' }));
+  await settle();
+  await draft(theTask(), 'Back Monday.');
   prompts = [];
-  await hear(dm('and Tuesday?'));
+  await hear(inChannel(`<@${OWNER}> and the config?`, { user: 'U_ALI', ts: '741.0002', thread_ts: '740.0002' }));
   await settle();
   expect(prompts).toEqual([]);
   expect(events('vacation_skipped').some((e) => e.detail?.includes('answered a moment ago'))).toBe(true);
   // the gap over, the next message is answered again
   const conv = Object.keys(reply.record().replied)[0] ?? '';
   reply.record().replied[conv] = Date.now() - VACATION_REPLY_GAP_MS - 1;
-  await hear(dm('and Wednesday?'));
+  await hear(inChannel(`<@${OWNER}> and the docs?`, { user: 'U_ALI', ts: '742.0002', thread_ts: '740.0002' }));
   await settle();
   expect(prompts).toHaveLength(1);
 });
