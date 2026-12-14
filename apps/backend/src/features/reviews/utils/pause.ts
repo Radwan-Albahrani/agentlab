@@ -1,29 +1,24 @@
-// Pull requests whose author asked for no more re-reviews when they push (control.ts): paused until someone asks for the
-// review again (a chat message, the hub's Review button or a hand-over, through ask.request/askOne).
+// Pull requests whose author paused the companion's reviews of them (control.ts). A review of one that a colleague asks
+// for in chat is declined until the author says to resume; the owner's own ask (the hub's Review button, a hand-over, their
+// own message) lifts the pause (ask.request).
 import { save, state } from './host.ts';
 
 export function isPaused(prId: string): boolean {
   return (state.review_paused ?? []).includes(prId);
 }
 
+// What a colleague who asks for a paused PR's review hears.
+export const pausedWhy = (prId: string): string =>
+  `${prId} is paused at its author's request: they can say "resume reviews" to turn it back on`;
+
 export function pause(prIds: readonly string[]): void {
-  const held = new Set(state.review_paused);
-  for (const id of prIds) {
-    held.add(id);
-    delete state.review_pushes?.[id]; // what a push was waiting on no longer matters
-  }
-  state.review_paused = [...held];
+  state.review_paused = [...new Set([...(state.review_paused ?? []), ...prIds])];
   save();
 }
 
-// Asked for again: re-reviews follow its pushes once more, and the wait on an earlier push is over (this review sees the newest).
-export function resume(prId: string): void {
-  if (isPaused(prId)) {
-    state.review_paused = (state.review_paused ?? []).filter((id) => id !== prId);
-    save();
-  }
-  if (state.review_pushes && prId in state.review_pushes) {
-    delete state.review_pushes[prId];
-    save();
-  }
+export function resume(prIds: readonly string[]): void {
+  const left = (state.review_paused ?? []).filter((id) => !prIds.includes(id));
+  if (left.length === (state.review_paused ?? []).length) return;
+  state.review_paused = left;
+  save();
 }

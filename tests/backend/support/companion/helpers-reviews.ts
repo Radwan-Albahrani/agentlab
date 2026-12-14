@@ -34,8 +34,11 @@ export function holdReviews(): ReviewQueue {
     return Promise.resolve(o.jobId ?? '');
   });
   const release = async (): Promise<void> => {
-    for (let next = held.at(0); next && busy() < config.reviewSlots(); next = held.at(0)) {
-      held.shift();
+    // a job of a PR whose earlier review still runs waits, as runReview makes it wait on the real queue
+    const ready = (h: Held): boolean =>
+      !Object.values(state.tasks).some((t) => reviewOf(t).id === (h.data as { id: string }).id && machine.running(t));
+    for (let next = held.find(ready); next && busy() < config.reviewSlots(); next = held.find(ready)) {
+      held.splice(held.indexOf(next), 1);
       await real(next.def, next.data as never, next.opts);
       await settled();
     }

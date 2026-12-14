@@ -13,7 +13,7 @@ import { batchJob, reviewJob, ReviewData, type BatchData } from '@/features/revi
 import { barredEntry, batch, keepEnded, run, verdictOf } from './batch.ts';
 import { finished } from './card.ts';
 import { finish, wrapUp } from './finish.ts';
-import { config, COMP, log, machine, save, state } from './host.ts';
+import { config, COMP, log, machine, reviewOf, save, state } from './host.ts';
 import { joinBatch } from './join.ts';
 import { OFF } from './lookup.ts';
 import { openChat, PrNotOpenError, ReviewsOffError, StartFailedError } from './open.ts';
@@ -88,6 +88,9 @@ export async function runReview(data: z.output<typeof ReviewData>, job: Job, can
     if (!e || verdictOf(e)) e = await joinBatch(item, id); // retried after it failed, or its batch ended
     if (barredEntry(e)) return declined(e);
     if (!(await t3.agentUp())) await later_(job, AGENT_WAIT_MS, 'the agent is restarting');
+    // asked again while an earlier review of the PR runs: this one waits for it to end, then reads the PR's newest head
+    if (Object.values(state.tasks).some((t) => reviewOf(t).id === data.id && machine.running(t)))
+      await later_(job, SLOT_LOOK_MS, 'the earlier review of it');
     // a review started now would hit the limit too: the job sleeps until it resets, looking again every LIMIT_LOOK_MS
     const limited = await limitedUntil();
     if (limited)

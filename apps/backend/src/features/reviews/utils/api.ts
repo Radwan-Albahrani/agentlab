@@ -4,7 +4,6 @@ export { queued, VERDICTS } from './batch.ts';
 export { unqueue } from './join.ts';
 export { control, ownsPulls, type Controlled } from './control.ts';
 export { isPaused } from './pause.ts';
-export { REREVIEW_QUIET_MS } from './rereview.ts';
 export { cardOf, line } from './card.ts';
 export { tellAuthor } from './posted.ts';
 export { handOver, publishReview, trim } from './publish.ts';

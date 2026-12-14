@@ -1,21 +1,22 @@
-// A pull request's author stopping or pausing the companion's reviews of their own pull requests: "cancel the last 2
-// reviews", "stop reviewing every push". Whatever route their message took (a direct message, a tag, a thread, or the one
-// vacation mode takes), one quick-tier call tells such a request from anything else, and code does the rest: only PRs
-// whose GitHub author is paired with the sender (the hub's GitHub people) are touched, a running review stops as the
-// owner's Stop does (tasks.stopByOwner), a queued one leaves its queue (join.dropQueued), and a pause holds the PR's
-// re-reviews (pause.ts, rereview.ts) until someone asks for its review again.
+// A pull request's author stopping, pausing or resuming the companion's reviews of their own pull requests: "cancel the
+// last 2 reviews", "pause your reviews of my PRs". Whatever route their message took (a direct message, a tag, a thread, or
+// the one vacation mode takes), one quick-tier call tells such a request from anything else, and code does the rest: only
+// PRs whose GitHub author is paired with the sender (the hub's GitHub people) are touched, a running review stops as the
+// owner's Stop does (tasks.stopByOwner), a queued one leaves its queue (join.dropQueued), and a pause (pause.ts) turns
+// down colleagues' asks for the PR's review until the author resumes it.
 import type { OpenPull } from '@agentlab/platform/companion';
+import { chat } from '@/features/channels/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { z } from 'zod';
 import { run } from './batch.ts';
 import { COMP, config, log, machine, state, tasks } from './host.ts';
 import { dropQueued } from './join.ts';
-import { pause } from './pause.ts';
+import { isPaused, pause, resume } from './pause.ts';
 import { short } from './read.ts';
 import type { ReviewEntry } from './shapes.ts';
 
 const Said = z.object({
-  action: z.enum(['none', 'stop', 'pause']),
+  action: z.enum(['none', 'stop', 'pause', 'resume']),
   which: z.enum(['recent', 'all', 'named', 'unclear']).default('recent'),
   count: z.number().int().min(1).max(50).optional(),
   numbers: z.array(z.number().int()).default([]),
@@ -54,9 +55,9 @@ function ask(name: string, own: readonly OpenPull[], going: ReadonlySet<string>,
   return (
     `${name} wrote to a pull request review assistant. Their open pull requests, the only ones they own:\n${list}\n\n` +
     `Their message:\n"""\n${text.slice(0, 1500)}\n"""\n\n` +
-    'Does it ask the assistant to stop, cancel or pause its reviews of pull requests? Answer with one JSON object, nothing else:\n' +
-    '{"action": "none" | "stop" | "pause", "which": "recent" | "all" | "named" | "unclear", "count": <a number, when it says how many of the latest>, "numbers": [<the PR numbers it names>], "others": <true when it names a pull request that is not in the list above, or asks about someone else\'s reviews>}\n' +
-    '"stop" cancels reviews running or waiting now ("cancel the last 2 reviews", "stop reviewing #12"). "pause" also asks for no more reviews of their pull requests when they push, until they ask again ("stop reviewing every push", "pause your reviews"). ' +
+    'Does it ask the assistant to stop, cancel, pause or resume its reviews of pull requests? Answer with one JSON object, nothing else:\n' +
+    '{"action": "none" | "stop" | "pause" | "resume", "which": "recent" | "all" | "named" | "unclear", "count": <a number, when it says how many of the latest>, "numbers": [<the PR numbers it names>], "others": <true when it names a pull request that is not in the list above, or asks about someone else\'s reviews>}\n' +
+    '"stop" cancels reviews running or waiting now ("cancel the last 2 reviews", "stop reviewing #12"). "pause" also asks for no more reviews of their pull requests until they say to resume ("stop reviewing my PRs for now", "pause your reviews"). "resume" turns paused reviews back on ("resume reviews"). ' +
     '"none" is anything else: asking for a review, a question about reviews, a complaint that asks for nothing, any other work.\n' +
     '"which": "recent" is the latest ones (say "count"), "all", "named" (say "numbers"), "unclear" when it is a stop but not which.'
   );
@@ -78,8 +79,8 @@ function parse(answer: string): Said | null {
 // Stop one review through the path the owner's Stop uses; '' when it stopped, else why not.
 async function stop(e: ReviewEntry, by: string): Promise<string> {
   const task = state.tasks[e.task ?? ''];
-  if (task && machine.running(task)) return tasks.stopByOwner(task);
-  if (e.state === 'queued' && (await dropQueued(e, `Stopped at the request of its author, ${by}`))) return '';
+  if (task && machine.running(task)) return tasks.stopByOwner(task, by);
+  if (e.state === 'queued' && (await dropQueued(e, `${by} stopped it`))) return '';
   return 'it is starting just now, ask again in a minute';
 }
 
@@ -105,6 +106,18 @@ export async function control(user: string, text: string): Promise<Controlled | 
   const res = await t3.triage(ask(name, own, new Set(now.map((e) => e.id ?? '')), words), 'quick', 'lowest');
   const said = res.ok ? parse(res.text) : null;
   if (!said || said.action === 'none') return null;
+  const by = chat.name(user) === user ? name : chat.name(user); // how a stop is told: their name in the chat, else their GitHub login
+  if (said.action === 'resume') {
+    const lifted = own.filter((p) => isPaused(p.id)).map((p) => p.id);
+    resume(lifted);
+    log.info(`review control by ${user}: resume`, lifted);
+    if (lifted.length) COMP.event('settings', `${by} turned reviews of their pull requests back on`, {});
+    return reply(
+      lifted.length
+        ? 'Reviews of your pull requests are on again. Send me a link when you want one.'
+        : 'None of your pull requests has its reviews paused.',
+    );
+  }
   const mine = new Set(own.map((p) => p.number));
   const foreign = said.others || said.numbers.some((n) => !mine.has(n));
   const named = said.numbers.filter((n) => mine.has(n));
@@ -123,7 +136,7 @@ export async function control(user: string, text: string): Promise<Controlled | 
   const stopped: string[] = [];
   const failed: string[] = [];
   for (const e of targets) {
-    const why = await stop(e, name);
+    const why = await stop(e, by);
     if (why) failed.push(`${link(e)} (${why})`);
     else stopped.push(e.id ?? '');
   }
@@ -141,14 +154,14 @@ export async function control(user: string, text: string): Promise<Controlled | 
   if (held.length) {
     pause(held);
     lines.push(
-      `I won't review ${held.length > 1 ? 'those' : 'it'} again when you push until you ask me to: send me the pull request link, or press Review on the hub.`,
+      `Paused: I won't review ${held.length > 1 ? 'those' : 'it'} for anyone who asks until you say "resume reviews".`,
     );
   }
   if (foreign) lines.push("I only stop reviews of your own pull requests; for someone else's, ask its author.");
   const out = reply(lines.join(' '), stopped, held);
   log.info(`review control by ${user}: ${said.action} ${said.which}`, stopped, held);
   if (stopped.length || held.length) {
-    COMP.event('stopped', `${name} asked to ${said.action} reviews of their pull requests`, {
+    COMP.event('stopped', `${by} asked to ${said.action} reviews of their pull requests`, {
       detail: out.plain.slice(0, 300),
     });
   }
