@@ -239,6 +239,18 @@ describe('a paused pull request', () => {
     expect(await reviews.request(REPO, 5922, askedBy('U_ALI'))).toBe('');
   });
 
+  test("is reviewed when its author asks for it, which lifts the pause, and a colleague's ask is still turned down", async () => {
+    pulled({ 5922: LOGIN });
+    answers.push('{"action": "pause", "which": "all"}');
+    await receive(route, dm('91.4', 'pause please'), false);
+    const why = await reviews.request(REPO, 5922, askedBy('U_ALI'));
+    expect(why).toContain('its author paused it');
+    expect(reviews.isPaused(`${REPO}#5922`)).toBe(true);
+    expect(await reviews.request(REPO, 5922, askedBy(AUTHOR))).toBe('');
+    expect(reviews.isPaused(`${REPO}#5922`)).toBe(false);
+    expect(batch().map((e) => e.state)).toEqual(['queued']);
+  });
+
   test("is reviewed when the owner asks (the hub's Review button, a hand-over), which lifts the pause", async () => {
     pulled({ 5922: LOGIN });
     answers.push('{"action": "pause", "which": "all"}');

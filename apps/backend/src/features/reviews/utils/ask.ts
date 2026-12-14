@@ -13,7 +13,7 @@ import { show } from './card.ts';
 import { keyOf, log, machine, reviewOf, save, state } from './host.ts';
 import { follow, joinBatch } from './join.ts';
 import { app, headOf, latest, noApp, OFF } from './lookup.ts';
-import { isPaused, pausedWhy, resume } from './pause.ts';
+import { isAuthor, isPaused, pausedWhy, resume } from './pause.ts';
 import { enqueue } from './queue.ts';
 import * as pulls from './pulls.ts';
 import { links, read, rest, short, stackLinks, type Pr } from './read.ts';
@@ -30,11 +30,11 @@ async function newerThanRunning(prId: string, repo: string, number: number): Pro
 // Queue a review of repo#number (origin: the chat message that asked); returns a problem or ''. A PR already queued is not
 // queued twice: its one review reads the head when it starts. One running, with the PR since pushed to, gets one more
 // queued behind it (job waits for the running one, runReview), and further asks meet that queued one. A PR whose author
-// paused its reviews turns a colleague's ask down; the owner's own ask (no `by`) lifts the pause.
+// paused its reviews turns a colleague's ask down; the owner's ask (no `by`) and the author's own lift the pause.
 export async function request(repo: string, number: number, origin: Origin | null = null): Promise<string> {
   if (barred(origin?.by, origin?.approved_by)) return OFF;
   const id = `${repo}#${Math.trunc(number)}`;
-  if (origin?.by) {
+  if (origin?.by && !isAuthor(id, origin.by)) {
     if (isPaused(id)) return pausedWhy(id);
   } else resume([id]);
   const a = app();
@@ -174,7 +174,10 @@ async function askAll(prs: Pr[], stacks: Pr[], origin: Origin, by: string | null
 // Queue (or follow) one asked-for review; returns a problem or ''.
 export async function askOne(repo: string, number: number, origin: Origin, by: string | null): Promise<string> {
   const id = `${repo}#${number}`;
-  if (by && isPaused(id)) return pausedWhy(id);
+  if (by && isPaused(id)) {
+    if (!isAuthor(id, by)) return pausedWhy(id);
+    resume([id]); // the author asking for it means resume
+  }
   const on = by ? going(id) : null;
   if (on && by && !(await newerThanRunning(id, repo, number))) {
     // already queued or running at the PR's head: follow that review

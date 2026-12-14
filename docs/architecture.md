@@ -865,7 +865,8 @@ The hub at `hub_domain` serves everyone with an agent, scoped to them:
   stop, pause or resume its reviews of their own pull requests: one quick-tier call tells that request from anything
   else, code resolves which of their running or queued reviews it means (it asks back only when it cannot tell), a
   running one stops as the owner's Stop does (named for the author), a queued one leaves its queue, and a paused PR turns
-  down a colleague's ask until its author resumes it (the owner's own ask lifts the pause). Someone else's pull request
+  down a colleague's ask until its author resumes it (the author's own ask for it, or the owner's, lifts the pause).
+  Someone else's pull request
   is declined. It works with vacation mode on: the vacation path hands it to the reviews instead of drafting a reply for
   the owner, and records it in the digest and the hub's vacation list.
 - **Storage** shows each disk's real filesystem and size, live btrfs conversion progress, and disk images no agent
