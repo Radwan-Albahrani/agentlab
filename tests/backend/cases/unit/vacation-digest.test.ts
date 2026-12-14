@@ -314,7 +314,7 @@ test('a hold still open at a digest carries into the next ones, until it is answ
   happen('U_KIM', 'D4 dm', SEEN, NOTHING);
   const digestNow = async (): Promise<string> => {
     await digest.write('daily');
-    await end(Object.values(state.tasks).filter(digest.isDigest).at(-1) ?? theDigestTask());
+    await end(Object.values(state.tasks).findLast(digest.isDigest) ?? theDigestTask());
     return prompts.at(-1) ?? '';
   };
   const first = await digestNow();
