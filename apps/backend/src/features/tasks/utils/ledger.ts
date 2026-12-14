@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import type { ItemKind, ItemState } from '@agentlab/core/companion-model';
 import { writeFileAtomic } from '@agentlab/platform/files';
 import { makeFolder } from '@/core/files.ts';
+import { OPEN_ITEMS } from './follow.ts';
 import { config, log } from './host.ts';
 import { IllegalStateError, known } from '@agentlab/platform/utils/machine';
 import { ITEM, itemEvent, moveItem, STATES } from '@/features/tasks/machine.ts';
@@ -24,7 +25,7 @@ import { save } from './state.ts';
 
 export { ITEM, STATES } from '@/features/tasks/machine.ts';
 
-export const OPEN: readonly ItemState[] = ['received', 'awaiting_owner', 'approved'];
+export const OPEN: readonly ItemState[] = OPEN_ITEMS;
 export const NEVER_WENT: readonly ItemState[] = [
   'refused',
   'rejected',

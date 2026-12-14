@@ -19,7 +19,9 @@ export {
   TasksRepository,
   type ItemWrite,
   type LinesWhole,
+  type ReviewOfPr,
   type StoredTask,
+  type TaskListing,
   type TaskWrite,
   type TasksBatch,
 } from './repository.ts';
@@ -33,8 +35,10 @@ export { isoMinutes } from './utils/prompts.ts';
 export {
   key,
   keyOf,
+  newestReviews,
   newTask,
   reload,
+  restoreWith,
   reviewOf,
   save,
   showWith,
@@ -43,6 +47,10 @@ export {
   taskChat,
   taskIn,
   taskName,
+  taskOf,
+  tasksIn,
+  tasksSince,
+  tasksWithMessage,
   writeCards,
   writeLines,
 } from './utils/state.ts';

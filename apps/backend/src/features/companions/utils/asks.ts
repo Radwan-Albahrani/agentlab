@@ -20,9 +20,9 @@ import {
   machine,
   newTask,
   prompts,
-  state,
   taskChat,
   taskName,
+  taskOf,
   tasking as tasks,
 } from '@/features/tasks/index.ts';
 import { firstSentence, quote } from '@agentlab/platform/chat/text';
@@ -136,14 +136,14 @@ export function register(): void {
 
 // Copy a case's thread again under a new head; its old copy thread is deleted as it goes.
 export async function remirror(k: string): Promise<void> {
-  const task = state.tasks[k];
+  const task = taskOf(k);
   const done = task ? await cases.rebuildCopy(task) : false;
   COMP.event('settings', done ? 'Case copied again' : 'Case not copied again', { detail: k, ok: done });
 }
 
 // The owner's Stop from the hub, shown at once; a stop T3 does not show settled is logged as failed and the task goes on.
 export async function stop(k: string): Promise<void> {
-  const task = state.tasks[k];
+  const task = taskOf(k);
   if (!task) return;
   const why = await tasks.stopByOwner(task);
   if (why) COMP.event('failed', `Could not stop: ${task.title || ''}`, { task: k, detail: why, ok: false });
@@ -215,7 +215,7 @@ export async function start(ask: TaskAsk, data: AskData, job: Job): Promise<void
     }
     await job.updateData({ ...data, head } satisfies AskData);
   }
-  if (key(dm, head) in state.tasks) return; // taken on an earlier try
+  if (taskOf(key(dm, head))) return; // taken on an earlier try
   const title = firstSentence(text, 70).replace(/\.+$/, '');
   const folder = `ask-${head.replaceAll('.', '')}`;
   const member = chat.channels().filter((c) => c.member);

@@ -2,7 +2,7 @@
 // pull request and its head commit now.
 import { GitHubError, type GitHub } from '@/features/github/index.ts';
 import type { Task } from '@/features/tasks/index.ts';
-import { github, reviewOf, state } from './host.ts';
+import { github, newestReviews } from './host.ts';
 import * as pulls from './pulls.ts';
 
 export function now(): number {
@@ -23,12 +23,7 @@ export const OFF = 'Reviews are turned off right now.';
 
 // [key, task] of the newest review of this PR, or [null, null].
 export function latest(prId: string): [string, Task] | [null, null] {
-  let best: [string, Task] | [null, null] = [null, null];
-  for (const [k, t] of Object.entries(state.tasks)) {
-    if (reviewOf(t).id !== prId) continue;
-    if (best[1] === null || t.start > best[1].start) best = [k, t];
-  }
-  return best;
+  return newestReviews([prId]).get(prId) ?? [null, null];
 }
 
 // The PR's head commit now, as the App sees it; '' when it cannot tell.

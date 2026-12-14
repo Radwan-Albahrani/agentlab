@@ -43,6 +43,7 @@ import {
   prompts,
   save,
   state,
+  taskOf,
   tasking as tasks,
   type Item,
   type Message,
@@ -184,7 +185,7 @@ export function due(now = Date.now()): boolean {
   learnZones();
   const t = team();
   if (t.running) {
-    const task = state.tasks[t.running];
+    const task = taskOf(t.running);
     if (task && machine.running(task)) return false;
     t.running = '';
     save();

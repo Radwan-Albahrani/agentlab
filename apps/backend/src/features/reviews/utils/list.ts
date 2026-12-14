@@ -7,7 +7,7 @@ import { DAY_MS, HOUR_MS, MINUTE_MS } from '@agentlab/platform/utils/time';
 import { GitHubError, type GitHub } from '@/features/github/index.ts';
 import type { CardRow, Task } from '@/features/tasks/index.ts';
 import { run, verdictOf } from './batch.ts';
-import { config, COMP, github, log, machine, reviewOf, save, state } from './host.ts';
+import { config, COMP, github, log, machine, newestReviews, reviewOf, save, state } from './host.ts';
 import { app, now } from './lookup.ts';
 import * as pulls from './pulls.ts';
 
@@ -78,12 +78,7 @@ export function rows(card: (k: string, t: Task) => CardRow): PullRow[] {
   const runPos = new Map<string, RunPos>(
     entries.map((e, i) => [e.id ?? '', { n: i + 1, of: entries.length, done: Boolean(verdictOf(e)) }]),
   );
-  const newest = new Map<string, [string, Task]>();
-  for (const [tk, task] of Object.entries(state.tasks)) {
-    const pr = reviewOf(task).id;
-    const had = pr ? newest.get(pr) : undefined;
-    if (pr && (!had || task.start > had[1].start)) newest.set(pr, [tk, task]);
-  }
+  const newest = newestReviews((state.pulls ?? []).map((p) => p.id));
   const out: PullRow[] = [];
   for (const p of state.pulls ?? []) {
     const found = newest.get(p.id);
