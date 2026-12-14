@@ -77,7 +77,8 @@ describe('Config', () => {
     expect(resolve(BASE, { limits__service_memory: '3G' }).limits.service_memory).toBe('3g');
     expect(resolve(BASE, { limits__service_memory: '1536m' }).limits.service_memory).toBe('1536m');
     expect(problems(BASE, { limits__service_memory: 'plenty' })).toContain('[limits] service_memory');
-    expect(JSON.parse(config.toJson(example()))['limits']['service_memory']).toBe('2g');
+    const json = JSON.parse(config.toJson(example())) as { limits: { service_memory: string } };
+    expect(json.limits.service_memory).toBe('2g');
   });
 
   test('auto memory is the RAM left after the reserve, and agents may use all of it', () => {

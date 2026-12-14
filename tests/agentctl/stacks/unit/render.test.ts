@@ -373,34 +373,32 @@ google_client_secret_file = "/s/secret"
 
   test('every service has [limits] service_memory as its ceiling: tiny fixed caps killed the companion, and only an agent has its own', () => {
     const base = `${BASE}\n[[companions]]\nname = "both"\nagent = "sara"\n`;
-    const ceilings = (c: config.Cluster): [string, unknown][] =>
-      [
-        ['core', coreOf(c)],
-        ['docket', docketOf(c)],
-        ['bark', barkOf(c)],
-        ...c.agents.map((a, i): [string, Rec] => [`agent ${a.id}`, agentDoc(c, i)]),
-        ['companion', companionDoc(c, 0)],
-      ].flatMap(([stack, doc]) =>
-        Object.entries(rec(rec(doc)['services'])).map(([name, svc]): [string, unknown] => [
-          `${String(stack)}/${name}`,
-          rec(svc)['mem_limit'],
-        ]),
+    const ceilings = (c: config.Cluster): { name: string; limit: unknown }[] => {
+      const stacks: { stack: string; doc: Rec }[] = [
+        { stack: 'core', doc: coreOf(c) },
+        { stack: 'docket', doc: docketOf(c) },
+        { stack: 'bark', doc: barkOf(c) },
+        ...c.agents.map((a, i) => ({ stack: `agent ${a.id}`, doc: agentDoc(c, i) })),
+        { stack: 'companion', doc: companionDoc(c, 0) },
+      ];
+      return stacks.flatMap(({ stack, doc }) =>
+        Object.entries(rec(rec(doc)['services'])).map(([name, svc]) => ({
+          name: `${stack}/${name}`,
+          limit: rec(svc)['mem_limit'],
+        })),
       );
+    };
+    const isAgentOwn = (name: string): boolean => /^agent \w+\/agent$/.test(name);
     // 2 GiB each by default, whatever the service (the companion's 256m held less than its steady state)
     const all = ceilings(resolve(base));
-    const agentsOwn = all.filter(([name]) => /^agent \w+\/agent$/.test(name));
-    expect(agentsOwn.length).toBeGreaterThan(0);
-    expect(all.filter(([name]) => !agentsOwn.some(([own]) => own === name)).map(([, limit]) => limit)).toEqual(
-      all.filter(([name]) => !agentsOwn.some(([own]) => own === name)).map(() => '2g'),
-    );
-    expect(all.map(([name]) => name)).toEqual(expect.arrayContaining(['companion/companion', 'core/hub', 'core/gate']));
+    expect(all.filter(({ name }) => isAgentOwn(name)).length).toBeGreaterThan(0);
+    const services = all.filter(({ name }) => !isAgentOwn(name));
+    expect(services.map(({ limit }) => limit)).toEqual(services.map(() => '2g'));
+    const names = all.map(({ name }) => name);
+    for (const name of ['companion/companion', 'core/hub', 'core/gate']) expect(names).toContain(name);
     // the cluster sets it
-    const set = resolve(base, { limits__service_memory: '3g' });
-    expect(
-      ceilings(set)
-        .filter(([name]) => !/^agent \w+\/agent$/.test(name))
-        .every(([, limit]) => limit === '3g'),
-    ).toBe(true);
+    const set = ceilings(resolve(base, { limits__service_memory: '3g' })).filter(({ name }) => !isAgentOwn(name));
+    expect(set.every(({ limit }) => limit === '3g')).toBe(true);
   });
 
   test("a companion runs the agent's checkout read-only", () => {
