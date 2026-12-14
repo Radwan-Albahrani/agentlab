@@ -27,6 +27,7 @@ import * as polls from '#backend/src/features/posts/utils/polls.ts';
 import * as posts from '#backend/src/features/posts/utils/posts.ts';
 import { bridgeClient as t3, projects } from '#backend/src/features/chats/index.ts';
 import {
+  decisions,
   jobs,
   keyOf,
   ledger,
@@ -69,6 +70,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   mock.restore();
+  decisions.reset(); // the hub's answers (a decision that is gone) outlive the file otherwise
   projects.useProfiles(null);
 });
 
