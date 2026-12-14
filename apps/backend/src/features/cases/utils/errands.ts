@@ -476,12 +476,13 @@ export async function postToRequester(task: Task, text: string): Promise<[string
         const opened = await s.client.conversations.open({ users: req });
         ch = str((opened.channel as Json | undefined)?.['id']);
       }
-      await s.client.chat.postMessage({
+      const res = await s.client.chat.postMessage({
         channel: ch,
         ...(tts ? { thread_ts: tts } : {}),
         text: firstSentence(text, 200),
         blocks: s.blocks(text, `From ${s.name(ownerIn('slack'))}'s assistant`) as never,
       });
+      if (vacation) vacationReply.own(str(res.ts));
       landed = [ch, tts];
       break;
     } catch (error) {

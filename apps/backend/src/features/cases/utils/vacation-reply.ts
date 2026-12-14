@@ -4,6 +4,7 @@
 // the ledger.
 import {
   VACATION_EVENTS,
+  VACATION_FOLLOW_UP_MS,
   VACATION_NOTE,
   VACATION_OFF,
   VACATION_ON,
@@ -12,6 +13,7 @@ import {
   VACATION_UNTIL,
   VACATION_VIA,
   exclusionsFrom,
+  hasMarker,
   markerLine,
   vacationActive,
   vacationOf,
@@ -135,18 +137,36 @@ export function openCase(conv: string): Task | null {
   return null;
 }
 
-// The case of this conversation whose reply to this sender already went and which has an agent chat to take their next
-// message (a plain away note has none): that message is its follow-up, not a new case.
+// The case of this conversation whose reply to this sender went within the last day: their next message is its follow-up
+// (an older reply is a new topic). A plain away note's case has no agent chat (`task.thread` is empty): its follow-up
+// is a new case that drafts a real reply.
 export function repliedCase(conv: string, user: string): Task | null {
+  const since = Date.now() - VACATION_FOLLOW_UP_MS;
   const found = Object.values(state.tasks).filter(
     (task) =>
       isVacation(task) &&
       taskConv(task) === conv &&
       task.party?.user === user &&
-      task.thread &&
-      ledger.items(task).some((i) => i.kind === 'message' && i.to === 'requester' && i.state === 'sent'),
+      ledger
+        .items(task)
+        .some((i) => i.kind === 'message' && i.to === 'requester' && i.state === 'sent' && i.updated >= since),
   );
   return found.at(-1) ?? null;
+}
+
+// A message the companion posted to a sender (the reply, the holding or waiting note) goes out as the person, so it
+// would look like their own word: its ts (unique to the message) is kept to tell it apart.
+export function own(ts: string): void {
+  if (!ts) return;
+  const rec = record();
+  rec.own = [...(rec.own ?? []), ts].slice(-200);
+  save();
+}
+
+// Whether a message of the person's user is one the companion posted: by the ts it recorded, else by the marker line
+// every such message starts with.
+export function isOwn(m: { ts: string; text: string }): boolean {
+  return record().own?.includes(m.ts) === true || hasMarker(m.text);
 }
 
 // The text of the latest reply that went to the sender ('' when none).

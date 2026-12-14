@@ -55,7 +55,9 @@ import {
   memberChannels,
   newest,
   oldPlaces,
+  isOwn,
   openCase,
+  own,
   record,
   repliedCase,
   replySent,
@@ -358,7 +360,13 @@ async function ownerAnswered(p: Request): Promise<boolean> {
     const res = root
       ? await client.conversations.replies({ channel: p.ch, ts: root, oldest: p.ts, limit: 30 })
       : await client.conversations.history({ channel: p.ch, oldest: p.ts, limit: 30 });
-    return ((res.messages ?? []) as Json[]).some((m) => str(m['user']) === owner && Number(m['ts']) > Number(p.ts));
+    // what the companion posted goes out as the person: it is not their answer
+    return ((res.messages ?? []) as Json[]).some(
+      (m) =>
+        str(m['user']) === owner &&
+        Number(m['ts']) > Number(p.ts) &&
+        !isOwn({ ts: str(m['ts']), text: str(m['text']) }),
+    );
   } catch (error) {
     log.warn('vacation: answered check failed:', errorText(error));
     return false;
@@ -393,8 +401,8 @@ export async function handle(p: Request): Promise<void> {
     return;
   }
   if (open) await join(open, p, scope, null);
-  else if (answered) await join(answered, p, scope, replySent(answered));
-  else await start(p, scope, current());
+  else if (answered?.thread) await join(answered, p, scope, replySent(answered));
+  else await start(p, scope, current(), answered !== null);
 }
 
 // The conversation a collected request belongs to, as replies are counted.
@@ -566,18 +574,20 @@ async function tellSender(p: Request, text: string): Promise<void> {
       ? str(((await s.client.conversations.open({ users: p.user })).channel as Json | undefined)?.['id'])
       : p.ch;
     const body = `${markerLine(owner)}\n${text}`;
-    await s.client.chat.postMessage({
+    const res = await s.client.chat.postMessage({
       channel: ch,
       ...(p.im ? {} : { thread_ts: p.thread_ts ?? p.ts }),
       text: firstSentence(body, 200),
       blocks: s.blocks(body, `From ${owner}'s assistant`) as never,
     });
+    own(str(res.ts));
   } catch (error) {
     log.warn('vacation: the holding reply failed:', errorText(error));
   }
 }
 
-async function start(p: Request, scope: Scope, v: Vacation): Promise<void> {
+// `again`: the sender already got an away note in this conversation, so the gap does not hold back this case's reply.
+async function start(p: Request, scope: Scope, v: Vacation, again: boolean): Promise<void> {
   const s = slack();
   const who = s.name(p.user);
   const owner = s.name(ownerIn('slack'));
@@ -644,6 +654,8 @@ async function start(p: Request, scope: Scope, v: Vacation): Promise<void> {
     return;
   }
   await errands.track(p, dm, head, tid, title, folder, link, whereTo, VACATION_VIA);
+  const made = state.tasks[key(dm, head)];
+  if (again && made) startRound(made); // the sender's earlier away note must not hold back this real reply
   (record().arrived ??= {})[key(dm, head)] = p.first ?? Date.now();
   (record().context ??= {})[key(dm, head)] = lines.slice(-15).map((l) => l.slice(0, 300)); // for the check, later
   (record().tiers ??= {})[key(dm, head)] = tiers;
