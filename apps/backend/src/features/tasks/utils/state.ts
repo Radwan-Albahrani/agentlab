@@ -62,6 +62,12 @@ function withoutRetiredEntryFields(batch: unknown): unknown {
   return { ...batch, prs };
 }
 
+// Vacation mode's `editing` (a reply the owner was writing, sent verbatim) is gone: a saved one is dropped.
+function withoutRetiredVacationFields(vacation: unknown): unknown {
+  if (!isRecord(vacation)) return vacation;
+  return Object.fromEntries(Object.entries(vacation).filter(([f]) => f !== 'editing'));
+}
+
 // The store's rows: everything but the tasks.
 function rows(s: State): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -164,7 +170,10 @@ export function load(): State {
     ([k]) => !TRANSPORT_ROWS.some((p) => k.startsWith(p)) && !MIGRATED_ROWS.has(k),
   );
   const raw: Record<string, unknown> = { refused: [], drafts: {}, polls: {} };
-  for (const [k, v] of mine) raw[k] = k === 'review_batch' ? withoutRetiredEntryFields(v) : v;
+  for (const [k, v] of mine) {
+    raw[k] =
+      k === 'review_batch' ? withoutRetiredEntryFields(v) : k === 'vacation' ? withoutRetiredVacationFields(v) : v;
+  }
   const stored: Record<string, Record<string, unknown>> = {};
   for (const s of useService(TasksService, (r) => r.followed)) {
     const t: Record<string, unknown> = { ...s.record };

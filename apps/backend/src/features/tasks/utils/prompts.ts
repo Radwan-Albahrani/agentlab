@@ -359,7 +359,7 @@ export function sending(
     ' back (zip other file types). receipts.json gives each file of a message its state: sent, held (and why),' +
     ' failed (the upload) or withheld (the message never went).' +
     ` When ${owner} asks to approve a reply to someone first, send it with "approve": true: it waits for ${owner}'s` +
-    " Send as is, Edit or Don't reply, in the thread and in Needs you, and nothing goes until they choose." +
+    " Send as is, Change it or Don't reply, in the thread and in Needs you, and nothing goes until they choose." +
     '\nWrite messages the way people talk there:' +
     ` short, clear, friendly. ${RULE} It is ${today}` +
     ' now.' +

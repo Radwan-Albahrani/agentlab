@@ -3,7 +3,7 @@
 // conversation, make a commitment only the person can make, or touch a sensitive matter (money, a contract, HR, legal, a
 // security incident, something personal)? Clean: it goes at once, unseen. Flagged: a holding reply goes to the sender at
 // once (the person is away and it was passed to them, nothing of the matter), and the person is asked in Slack and in
-// Needs you, one decision: Send as is, Edit or Don't reply; the real reply follows in the same place. Only when the quick
+// Needs you, one decision: Send as is, Change it or Don't reply; the real reply follows in the same place. Only when the quick
 // check is unsure does the deep tier decide, once, as the tiebreaker. A check that meets the provider's usage limit waits
 // for its reset (the sender is told a reply is on its way, at once) and carries on, and one the agent could not make is
 // made again; neither fails. Each review is kept in the vacation record (so a restart carries on), the draft and what
@@ -258,13 +258,13 @@ async function escalate(k: string, task: Task, it: Item, why: string): Promise<v
   vacationReply.answered(task);
   await tellOwner(
     task,
-    `:herb: **${who}** needs your answer (${why}). Send as is, Edit or Don't reply, here or in Needs you.`,
+    `:herb: **${who}** needs your answer (${why}). Send as is, Change it or Don't reply, here or in Needs you.`,
     `Your answer is needed for ${who}`,
   );
 }
 
 // A rule of the person's says this reply does not go by itself (vacation ended, one went a moment ago, a sender outside the
-// team): it waits for the person as a card, so one tap on Send as is sends it anyway, Edit changes it, Don't reply drops it.
+// team): it waits for the person as a card, so one tap on Send as is sends it anyway, Change it tells the agent what to change, Don't reply drops it.
 async function stopped(k: string, task: Task, it: Item, why: string): Promise<void> {
   const r = record().reviews?.[k];
   delete record().reviews?.[k];

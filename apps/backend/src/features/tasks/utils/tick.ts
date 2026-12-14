@@ -8,7 +8,7 @@ import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { now } from '@/core/utils/clock.ts';
 import { where } from './follow-up.ts';
 import { finishTurn, held } from './finish.ts';
-import { config, log } from './host.ts';
+import { config, errands, log } from './host.ts';
 import * as machine from './lifecycle.ts';
 import * as nudge from './nudge.ts';
 import { isReview, postLine, quiet, setLine, THINKING } from './lines.ts';
@@ -69,6 +69,7 @@ async function resumeIfRunning(task: Task): Promise<boolean> {
     ended: '',
   });
   log.info(`following a turn started outside ${chat.APP()}`, task.thread);
+  await errands.replaceHeldReply(task, 'you told the agent something new in T3');
   return true;
 }
 
@@ -141,6 +142,7 @@ async function takenToT3(task: Task, s: t3.Snapshot): Promise<void> {
   machine.retakeTurn(task, 't3', 't3');
   await closeLine(task, 'continued in T3');
   log.info('the owner took the turn over in T3', task.thread);
+  await errands.replaceHeldReply(task, 'you told the agent something new in T3');
 }
 
 export const ESCALATE_GRACE_MS = 90 * SECOND_MS; // how long an escalated chat's next run gets to start before its turn ends as it stands
