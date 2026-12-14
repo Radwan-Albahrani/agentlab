@@ -140,6 +140,15 @@ test('a model call the agent refuses for its usage limit says when the limit res
   expect([other.ok, other.limited]).toEqual([false, undefined]);
 });
 
+test('a model call sends the images the model looks at, and none when there are none', async () => {
+  agent({ '/api/t3/triage': () => ({ text: 'ok' }) });
+  const path = '/workspace/.companion/c1/shot.png';
+  expect((await t3.triage('look', 'quick', 'lowest', [path])).ok).toBe(true);
+  expect(calls.at(-1)?.body).toMatchObject({ message: 'look', images: [path] });
+  await t3.triage('look', 'quick', 'lowest');
+  expect(calls.at(-1)?.body).not.toHaveProperty('images');
+});
+
 test("the agent's default model tells whether the review tiers are Claude's", async () => {
   let model = 'claude-opus-4-5';
   agent({ '/api/t3/model': () => ({ model }) });

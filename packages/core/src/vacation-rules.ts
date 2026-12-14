@@ -170,7 +170,9 @@ export const SCOPE_WORDS: Record<Scope, string> = {
 // --- the check of a draft -------------------------------------------------------------------------------------------------
 
 export interface Check {
-  verdict: 'clean' | 'flag' | 'unsure';
+  // clean: it goes; fix: the agent can repair it alone and gets it back; owner: only the person can decide it; unsure: the
+  // deep tier decides among the three
+  verdict: 'clean' | 'fix' | 'owner' | 'unsure';
   why: string;
 }
 
@@ -188,7 +190,7 @@ export function parseCheck(answer: string): Check | null {
   if (typeof value !== 'object' || value === null) return null;
   const v = value as Record<string, unknown>;
   const verdict = v['verdict'];
-  if (verdict !== 'clean' && verdict !== 'flag' && verdict !== 'unsure') return null;
+  if (verdict !== 'clean' && verdict !== 'fix' && verdict !== 'owner' && verdict !== 'unsure') return null;
   return { verdict, why: typeof v['why'] === 'string' ? v['why'].trim().slice(0, 500) : '' };
 }
 

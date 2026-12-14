@@ -1,6 +1,9 @@
 import { OWNER, bot, chatsSettled, fresh, receive, setSettings } from '#tests/backend/support/companion/harness.ts';
 import { beforeEach, expect, mock, setSystemTime, spyOn, test } from 'bun:test';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { TEAM_RUN_GAP_MS } from '@agentlab/core/vacation-rules';
+import { outbox } from '#backend/src/features/outbox/index.ts';
 import { COMP } from '#tests/backend/support/companion/env.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { chat } from '#backend/src/features/channels/index.ts';
@@ -463,6 +466,17 @@ test('nothing goes once vacation mode is off, nor with files', async () => {
   setSettings({ vacation: false });
   await agentSends(task, [nudge('U_BO', ['a'])]);
   expect(sentTo('D_U_BO')).toEqual([]);
+});
+
+test('a reminder carries no files: one with a real image in the outbox is refused and uploads nothing', async () => {
+  on();
+  const task = await look();
+  const box = join(outbox.outboxFolder(), task.outbox);
+  mkdirSync(box, { recursive: true });
+  writeFileSync(join(box, 'shot.png'), 'png');
+  await agentSends(task, [nudge('U_ALI', ['a'], { files: ['shot.png'] })]);
+  expect(sentTo('D_U_ALI')).toEqual([]);
+  expect(bot.uploads).toEqual([]);
 });
 
 // --- snooze ---------------------------------------------------------------------------------------------------------
