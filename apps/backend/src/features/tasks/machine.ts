@@ -177,7 +177,7 @@ export function itemEvent(state: ItemState): ItemEvent {
 
 // What each state takes, over every kind: a kind keeps only the moves between its own STATES.
 const ITEM_ON: Readonly<Partial<Record<ItemState, readonly ItemState[]>>> = {
-  received: ['awaiting_owner', 'approved', 'sent', 'applied', 'refused', 'failed', 'dry_run'],
+  received: ['awaiting_owner', 'approved', 'sent', 'applied', 'refused', 'replaced', 'failed', 'dry_run'],
   awaiting_owner: ['approved', 'sent', 'rejected', 'replaced', 'withdrawn', 'failed', 'lost'],
   approved: ['sent', 'failed'],
 };

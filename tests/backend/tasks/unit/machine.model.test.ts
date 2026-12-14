@@ -51,7 +51,7 @@ const OLD_ITEM: Record<ItemKind, Record<string, string[]>> = {
   in: { received: [] },
   final: { sent: [], silent: [] },
   message: {
-    received: ['awaiting_owner', 'approved', 'sent', 'refused', 'failed', 'dry_run'],
+    received: ['awaiting_owner', 'approved', 'sent', 'refused', 'replaced', 'failed', 'dry_run'],
     awaiting_owner: ['approved', 'sent', 'rejected', 'replaced', 'failed'],
     approved: ['sent', 'failed'],
     sent: [],
@@ -62,7 +62,7 @@ const OLD_ITEM: Record<ItemKind, Record<string, string[]>> = {
     dry_run: [],
   },
   edit: {
-    received: ['awaiting_owner', 'approved', 'sent', 'refused', 'failed'],
+    received: ['awaiting_owner', 'approved', 'sent', 'refused', 'replaced', 'failed'],
     awaiting_owner: ['approved', 'sent', 'rejected', 'replaced', 'failed'],
     approved: ['sent', 'failed'],
     sent: [],
@@ -72,7 +72,7 @@ const OLD_ITEM: Record<ItemKind, Record<string, string[]>> = {
     failed: [],
   },
   approval: {
-    received: ['awaiting_owner', 'approved', 'refused'],
+    received: ['awaiting_owner', 'approved', 'refused', 'replaced'],
     awaiting_owner: ['approved', 'rejected', 'replaced', 'withdrawn'],
     approved: [],
     rejected: [],
@@ -171,6 +171,12 @@ describe.each(Object.keys(OLD_ITEM) as ItemKind[])('the %s item machine', (kind)
     }
     expectRefusals(machine, moves);
   });
+});
+
+test('a received message can be replaced by a newer one, and a sent one cannot', () => {
+  const moves = targets(walk(ITEM.message));
+  expect(moves['received']).toContain('replaced');
+  expect(moves['sent']).toEqual([]);
 });
 
 test('nothing moves an item to received or silent', () => {

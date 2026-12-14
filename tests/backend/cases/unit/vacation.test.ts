@@ -1022,7 +1022,8 @@ test('a message that arrives while the case is being drafted joins it: one card,
   // the agent is told, and the withdrawn draft is not checked or sent
   expect(sends).toHaveLength(1);
   expect(sends[0]).toContain('can you confirm Monday?\nand Tuesday too?');
-  expect(ledger.items(task).find((i) => i.kind === 'message')?.state).toBe('refused');
+  expect(ledger.items(task).find((i) => i.kind === 'message')?.state).toBe('replaced');
+  expect(sentTo('D_OWNER').some((m) => JSON.stringify(m).includes('item it can fix'))).toBe(false);
   await review();
   expect(advised).toEqual([]);
   expect(sentTo('D_U_ALEX')).toEqual([]);

@@ -144,8 +144,7 @@ export function withdrawDraft(task: Task): void {
   for (const [k, r] of Object.entries(rec.reviews ?? {})) if (r.task === keyOf(task)) delete rec.reviews?.[k];
   for (const it of ledger.items(task)) {
     if (it.kind === 'message' && it.to === 'requester' && it.state === 'received') {
-      // refused, and not shown to the owner as the agent's mistake: the agent reads why in its receipts
-      ledger.muted(() => ledger.move(task, it, 'refused', 'a newer message from the sender joined the case'));
+      ledger.move(task, it, 'replaced', 'a newer message from the sender joined the case');
     }
   }
   save();
