@@ -616,10 +616,13 @@ export async function sendToRequester(task: Task, it: Item): Promise<void> {
   });
   ledger.move(task, it, 'sent');
   log.info('sent to requester', req, files.length, 'files');
-  COMP.event('sent', `Message to ${who}` + (files.length ? ` with ${plural(files.length, 'file')}` : ''), {
+  COMP.sent({
+    source: vacation ? 'vacation' : 'message',
     task: keyOf(task),
     to: who,
-    detail: text,
+    title: `Message to ${who}` + (files.length ? ` with ${plural(files.length, 'file')}` : ''),
+    text,
+    files: attachments.sentNames(it),
   });
   if (vacation) vacationReply.sent(task, it);
   await closeHead(task, `:white_check_mark: Done · sent to ${who} at ${say()}`, 'white_check_mark');
@@ -803,10 +806,12 @@ export function decideCredential(task: Task, k: string, sendIt: boolean, card: s
         line = `:white_check_mark: Sent to ${who} in a private DM at ${when}`;
         ledger.move(task, it, 'sent');
         log.info('credential sent to', p.user);
-        COMP.event('sent', `${c.service || 'New'} login to ${who} (private DM)`, {
+        COMP.sent({
+          source: 'login',
           task: k,
           to: who,
-          detail: `username ${c.username}; password not logged`,
+          title: `${c.service || 'New'} login to ${who} (private DM)`,
+          text: `username ${c.username}; password not logged`,
         });
       } catch (error) {
         line = `:warning: Couldn't DM ${who}: ${errorText(error)}`.slice(0, 200);

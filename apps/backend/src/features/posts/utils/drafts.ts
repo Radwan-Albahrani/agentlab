@@ -367,11 +367,13 @@ export function finish(key: string, posting: boolean): Promise<void> {
       await chat.post(dm, thread, ':warning: No product updates channel yet: set one on the hub, then tap again.');
       return;
     }
+    let said = { text: '', files: [] as string[] };
     if (posting) {
       const d = join(draftsFolder(), key);
       const [textMd, images] = files(d, readMeta(d));
       try {
         st.posted = await send(channel, textMd, images);
+        said = { text: textMd, files: images.map((i) => basename(i)) };
       } catch (error) {
         await chat.post(
           dm,
@@ -392,10 +394,18 @@ export function finish(key: string, posting: boolean): Promise<void> {
     }
     log.info('draft', key, st.status);
     const where = `#${chat.channelName(channel) || channel}`;
-    COMP.event(posting ? 'sent' : 'skipped', `Product update ${posting ? `posted to ${where}` : 'discarded'}`, {
-      ...(posting ? { to: where } : {}),
-      detail: `revision ${st.revision ?? 0}`,
-    });
+    if (posting) {
+      COMP.sent({
+        source: 'post',
+        to: where,
+        title: `Product update posted to ${where}`,
+        text: said.text,
+        files: said.files,
+        link: chat.messageLink(channel, st.posted?.ts ?? null),
+      });
+    } else {
+      COMP.event('skipped', 'Product update discarded', { detail: `revision ${st.revision ?? 0}` });
+    }
     save();
   });
 }
@@ -427,7 +437,7 @@ async function finishEdit(st: Draft, key: string, btn: string, updating: boolean
   });
   log.info('draft', key, 'edited');
   const where = `#${chat.channelName(channel) || channel}`;
-  COMP.event('sent', `Product update edited in ${where}`, { to: where, detail: `revision ${st.revision ?? 0}` });
+  COMP.sent({ source: 'post', to: where, title: `Product update edited in ${where}`, text: textMd });
   save();
 }
 

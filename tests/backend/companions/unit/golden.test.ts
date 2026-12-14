@@ -40,6 +40,10 @@ export const EXPECTED: [RegExp, string][] = [
   [/\.companion\.[a-z]+\.settings: /, "a companion's Reviews switch, which the Python hub didn't have"],
   [/\.nav\.channels: true != "<missing>"/, "the Channels page, which the Python hub didn't have"],
   [
+    /\.companion\.[a-z]+\.(delivered|sentThisWeek)(\[\d+\])?[.:]/,
+    'Sent is the messages table, which also holds what no activity event did (reminders, the digest, notices): each message has what produced it, its exact text, files and link, where the Python hub had an activity event (kind, detail)',
+  ],
+  [
     /\.(companion\.[a-z]+\.tasks|cases\.[a-z]+\.(all|open|you)\.cases)\[\d+\]\.app: "\w+" != "<missing>"/,
     "the chat app a task started on, which the Python hub didn't send (messages to people on other apps show it)",
   ],

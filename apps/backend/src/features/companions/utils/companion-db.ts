@@ -9,11 +9,13 @@ import {
   fromColumns,
   type DecisionRow,
   type Label,
+  type messages,
   type PollOption,
   type TaskStatus,
 } from '@agentlab/platform/companion';
 import { appOfId } from '@agentlab/core/chat-apps';
 import type { Phase } from '@agentlab/core/companion-model';
+import type { SentSource } from '@agentlab/core/sent-rules';
 import { TaskKindFilter, TaskOutcome as TaskOutcomes } from '@agentlab/core/hub-companions';
 import { and, inArray, or, sql, type SQL } from 'drizzle-orm';
 import type { pollsTable as polls } from '@/features/posts/index.ts';
@@ -23,6 +25,7 @@ import { LINES_SHOWN, schema } from '@/features/tasks/index.ts';
 export { LINES_SHOWN };
 export const TASKS_SHOWN = 300;
 export const EVENTS_SHOWN = 600;
+export const MESSAGES_SHOWN = 500;
 export const POLLS_SHOWN = 20;
 
 const { decisions, ledgerItems, tasks } = schema;
@@ -72,10 +75,24 @@ export interface EventRow {
   ok: boolean;
 }
 
+// A message that went to a person or channel (the messages table), as Sent lists it.
+export interface SentRow {
+  at: number;
+  source: SentSource;
+  task: string | null;
+  to: string;
+  title: string;
+  text: string;
+  files: string[];
+  link: string;
+  ok: boolean;
+}
+
 // What the companion's database holds, newest first.
 export interface Board {
   tasks: Task[];
   events: EventRow[];
+  sent: SentRow[];
   polls: Json[];
   pulls: Json[];
   decisions: DecisionRow[]; // on the owner now (one being acted on still counts), oldest first
@@ -85,6 +102,7 @@ export interface Board {
 export const EMPTY: Board = {
   tasks: [],
   events: [],
+  sent: [],
   polls: [],
   pulls: [],
   decisions: [],
@@ -238,6 +256,20 @@ export function eventRow(e: {
     to: e.to,
     detail: e.detail,
     ok: Boolean(e.ok),
+  };
+}
+
+export function sentRow(m: typeof messages.$inferSelect): SentRow {
+  return {
+    at: m.at,
+    source: m.source,
+    task: m.task,
+    to: m.to,
+    title: m.title,
+    text: m.text,
+    files: m.files,
+    link: m.link,
+    ok: m.ok,
   };
 }
 

@@ -592,7 +592,15 @@ export async function send(task: Task, it: Item): Promise<void> {
     apart: post.text ? true : undefined, // the text went as its own message, the files after
   });
   if (cut) await cases.warnPartly(task, cut);
-  COMP.event('sent', `${what} ${sent}`, { task: k, to: dest, detail: post.poll ? post.poll.question : post.text });
+  COMP.sent({
+    source: 'post',
+    task: k,
+    to: dest,
+    title: `${what} ${sent}`,
+    text: post.poll ? post.poll.question : post.text,
+    files: attachments.sentNames(it),
+    link,
+  });
 }
 
 // Change a message this task sent, everywhere it went.
@@ -629,7 +637,14 @@ async function applyEdit(task: Task, it: Item, post: Post): Promise<void> {
     `:pencil2: Edited the message ${post.where ?? ''}${link ? ` · [open](${link})` : ''}`,
   );
   ledger.move(task, it, 'sent', '', { where: post.where ?? '' });
-  COMP.event('sent', `Message edited ${post.where ?? ''}`, { task: keyOf(task), to: post.where ?? '', detail: text });
+  COMP.sent({
+    source: 'post',
+    task: keyOf(task),
+    to: post.where ?? '',
+    title: `Message edited ${post.where ?? ''}`,
+    text,
+    link,
+  });
 }
 
 export function register(): void {

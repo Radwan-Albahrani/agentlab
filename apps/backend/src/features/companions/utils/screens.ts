@@ -217,7 +217,7 @@ export function companionPage(v: View, name: string): Json {
     ? (modeSetting[0].options?.find((o) => o.value === modeSetting[1])?.label ?? modeSetting[1])
     : (hb.mode ?? '');
   const db = h.companions.db(name);
-  const sent = c.events.filter((e) => e.kind === 'sent' || e.kind === 'files');
+  const sent = c.sent;
   const mine = mineCompanion(v.ctx, name);
   const out: Json = {
     name,
@@ -247,7 +247,7 @@ export function companionPage(v: View, name: string): Json {
     return { ...out, tasks: [], events: [], sentThisWeek: [], health: health(hb, c.apps) };
   }
   out['listensOn'] = listensOn(v, name);
-  if (shown(v.ctx, 'companion.delivered')) out['delivered'] = sent.slice(0, 100);
+  if (shown(v.ctx, 'companion.delivered')) out['delivered'] = sent;
   if (shown(v.ctx, 'companion.polls')) out['polls'] = c.polls;
   if (shown(v.ctx, 'companion.pulls') && hb.github) {
     const byId = new Map(tasks.map((t) => [String(t['id']), t]));

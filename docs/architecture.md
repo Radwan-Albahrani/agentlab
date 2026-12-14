@@ -657,7 +657,16 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   to a teammate who answered `snooze` (paused 3 days; every reminder says so). Each reminder is a case and goes through
   the outbox as the companion, to that teammate only. Each look also reports, as raw material for the digest, only what
   is new since the earlier looks of the day (it is shown their lines) in a few words a line; what was sent or held back
-  is part of the daily digest and the hub's activity. If the
+  is part of the daily digest and the hub's activity. **Every message that reaches anyone is recorded once, as it was
+  sent**, in the companion's `messages` table (`COMP.sent`, which also writes the activity event; `outbox.send` posts
+  one message and records it, and the paths that send in several parts record after delivery): its source (`message`,
+  `post`, `vacation`, `reminder`, `digest`, `review`, `login`, `notice`; `SENT_SOURCES` in `sent-rules.ts`), the task
+  it belongs to, who got it, the exact text, the file names and a link when the chat has one (channel messages only; a
+  direct message has none). A message the chat app did not take is not recorded. The hub's **Sent** list reads this
+  table (not the events), filters by source (Everything sent hides `notice`, the notices to the owner, which are
+  "To you"), and links each row to its case, the team page or the source. Migration `0012_messages` backfills it once
+  from the events already kept (the events stay), and a `companion.db` not yet migrated reads as an empty Sent. The
+  teammate-reminder head says how many reminders went and that their exact messages are under Sent. If the
   checkout's `bun.lock` differs from the image's, its dependencies
   are installed into the companion's data folder on start. A checkout that fails to start leaves the companion down and
   the error in its logs; it never affects other companions or agents. The hub reaches the companion's API (asks, its

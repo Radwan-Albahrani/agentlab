@@ -1,25 +1,37 @@
 import { useState } from 'react';
+import { useNavigate } from 'react-router';
 import { openOutside } from '@/shared/api/embed';
 import { useCompanionTasks } from '@/shared/api/queries';
 import { useOpenT3 } from '@/shared/api/t3';
-import type { Channel, Companion, Poll, Task, TaskKindFilter, TaskOutcome } from '@agentlab/core/hub-companions';
-import type { Event } from '@agentlab/core/hub-parts';
+import type {
+  Channel,
+  Companion,
+  Poll,
+  SentMessage,
+  Task,
+  TaskKindFilter,
+  TaskOutcome,
+} from '@agentlab/core/hub-companions';
 import { lastMove, taskStep } from '@/shared/utils/agentState';
 import {
   askers,
   chatApp,
   delivery,
+  fromOptions,
   pausedLabel,
   pollSummary,
   SENT_FILTERS,
+  sentFrom,
   sentTo,
   slackPlain,
+  sourceWord,
   TASK_KINDS,
   TASK_OUTCOMES,
   TASK_PILL,
   taskAge,
   taskWho,
   WAITING,
+  type SentFrom,
   type SentTo,
 } from '@/shared/utils/companion';
 import { ago, capitalize, dayLabel, fromLocalInput, pct, plural, timeOfDay, toLocalInput } from '@/shared/utils/format';
@@ -458,14 +470,52 @@ export function TaskHistory({ d }: { d: Companion }) {
 
 const SENT_ICON = { person: 'person', github: 'branch', channel: 'hash' } as const;
 
-/** Everything the companion delivered, by day: who or where, what it was, and its full text a tap away. */
+/** Where a sent message leads: the case or task that produced it, the team page for a reminder, its chat link. */
+function sentActions(m: SentMessage, d: Companion, app: string, go: (to: string) => void) {
+  const x = delivery(m);
+  const base = `/companions/${d.name}`;
+  const open = (url: string) => () => {
+    openOutside(url);
+  };
+  return [
+    ...(m.task
+      ? [
+          {
+            label: m.source === 'reminder' ? 'Open the team look' : 'Open the case',
+            icon: 'chat',
+            onSelect: () => {
+              go(`${base}/cases/${encodeURIComponent(m.task ?? '')}`);
+            },
+          },
+        ]
+      : []),
+    ...(m.source === 'reminder' || m.source === 'digest'
+      ? [
+          {
+            label: m.source === 'reminder' ? 'Open the team page' : 'Open vacation mode',
+            icon: 'clock',
+            onSelect: () => {
+              go(`${base}/vacation`);
+            },
+          },
+        ]
+      : []),
+    ...(m.link ? [{ label: `Open in ${app}`, icon: 'external', onSelect: open(m.link) }] : []),
+    ...(x.link ? [{ label: 'Open on GitHub', icon: 'branch', onSelect: open(x.link) }] : []),
+  ];
+}
+
+/** Everything the companion sent to people and channels, by day: who or where, what produced it, and the exact text a tap away. */
 export function Sent({ d }: { d: Companion }) {
   const all = d.delivered ?? [];
   const app = chatApp(d.app);
+  const navigate = useNavigate();
+  const [from, setFrom] = useState<SentFrom>('all');
   const [to, setTo] = useState<SentTo>('all');
   const [count, setCount] = useState(30);
-  const events = to === 'all' ? all : all.filter((e) => sentTo(e) === to);
-  const days: [string, Event[]][] = [];
+  const scope = sentFrom(all, from);
+  const events = to === 'all' ? scope : scope.filter((e) => sentTo(e) === to);
+  const days: [string, SentMessage[]][] = [];
   for (const e of events.slice(0, count)) {
     const label = dayLabel(e.at);
     const last = days.at(-1);
@@ -474,45 +524,72 @@ export function Sent({ d }: { d: Companion }) {
   }
   return (
     <Stack gap="section">
-      <ChipMenu
-        label="Sent to"
-        value={to}
-        options={SENT_FILTERS.map((f) => ({
-          value: f.value,
-          label: `${f.value === 'channel' ? `In ${app.name} channels` : f.label} · ${f.value === 'all' ? all.length : all.filter((e) => sentTo(e) === f.value).length}`,
-        }))}
-        onChange={(v) => {
-          setTo(v);
-          setCount(30);
-        }}
-      />
+      <Inline gap="sm" wrap>
+        <ChipMenu
+          label="From"
+          value={from}
+          options={fromOptions(all)}
+          onChange={(v) => {
+            setFrom(v);
+            setCount(30);
+          }}
+        />
+        <ChipMenu
+          label="Sent to"
+          value={to}
+          options={SENT_FILTERS.map((f) => ({
+            value: f.value,
+            label: `${f.value === 'channel' ? `In ${app.name} channels` : f.label} · ${f.value === 'all' ? scope.length : scope.filter((e) => sentTo(e) === f.value).length}`,
+          }))}
+          onChange={(v) => {
+            setTo(v);
+            setCount(30);
+          }}
+        />
+      </Inline>
       {events.length ? (
         <>
           {days.map(([label, list]) => (
             <Group key={label} header={label}>
               {list.map((e, i) => {
                 const x = delivery(e);
-                const failed = e.ok === false;
-                const full = slackPlain(e.detail ?? '').trim();
+                const failed = !e.ok;
+                const full = slackPlain(e.text).trim();
+                const actions = sentActions(e, d, app.name, (path) => void navigate(path));
+                const line = [sourceWord(e.source), x.to, x.note].filter(Boolean).join(' · ');
                 return (
                   <Row
                     key={`${e.at}-${i}`}
                     icon={<GlyphTile icon={failed ? 'alert' : SENT_ICON[x.where]} tone={failed ? 'bad' : undefined} />}
                     title={failed ? `Not sent: ${x.what}` : x.what}
                     detail={
-                      full && full !== x.note.trim() ? (
-                        <Disclosure summary={`${x.to} · ${x.note}`}>
+                      (full && full !== x.note.trim()) || e.files.length ? (
+                        <Stack gap="tight">
                           <Text variant="footnote" tone="muted">
-                            {full}
+                            {line}
                           </Text>
-                        </Disclosure>
+                          <Disclosure summary="Full text">
+                            <Stack gap="tight">
+                              {full.split('\n').map((l, n) => (
+                                <Text key={`${n}:${l}`} variant="footnote" tone="muted">
+                                  {l || ' '}
+                                </Text>
+                              ))}
+                              {e.files.length > 0 && (
+                                <Text variant="footnote" tone="muted">
+                                  {`${plural(e.files.length, 'file')}: ${e.files.join(', ')}`}
+                                </Text>
+                              )}
+                            </Stack>
+                          </Disclosure>
+                        </Stack>
                       ) : (
-                        [x.to, x.note].filter(Boolean).join(' · ')
+                        line
                       )
                     }
                     value={timeOfDay(e.at)}
                     wrap
-                    render={x.link ? link(x.link) : undefined}
+                    trailing={actions.length > 0 ? <RowMenu label={`${x.what}: open`} actions={actions} /> : undefined}
                   />
                 );
               })}
@@ -534,7 +611,7 @@ export function Sent({ d }: { d: Companion }) {
         <EmptyState icon={<Icon name="send" />} title={all.length ? 'Nothing here' : 'Nothing sent yet'}>
           {all.length
             ? 'Nothing it sent matches this filter.'
-            : 'Messages, files and logins sent for you show up here.'}
+            : 'Every message, reminder, reply and file it sends for you shows up here, with its exact text.'}
         </EmptyState>
       )}
     </Stack>
@@ -660,7 +737,7 @@ export function historyKinds(d: Companion) {
   return [
     { value: 'history', label: 'Tasks', count: d.taskCount },
     ...(d.caseCounts.all ? [{ value: 'cases', label: 'Cases', count: d.caseCounts.you || d.caseCounts.all }] : []),
-    ...(d.delivered ? [{ value: 'sent', label: 'Sent', count: d.delivered.length }] : []),
+    ...(d.delivered ? [{ value: 'sent', label: 'Sent', count: sentFrom(d.delivered, 'all').length }] : []),
     ...(d.polls?.length ? [{ value: 'polls', label: 'Polls', count: d.polls.filter((p) => p.open).length }] : []),
   ];
 }

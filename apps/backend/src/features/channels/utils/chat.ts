@@ -451,6 +451,11 @@ export function permalink(channel: string, ts: string): string {
   return on(channel).permalink(channel, ts);
 }
 
+// The link to a message that the owner can open: one in a channel; a DM is someone else's, so it has none ('').
+export function messageLink(channel: string, ts: string | null): string {
+  return ts && !on(channel).isDm(channel) ? on(channel).permalink(channel, ts) : '';
+}
+
 export async function threadFor(channel: string, ts: string, title: string): Promise<string> {
   return on(channel).threadFor(channel, ts, title);
 }

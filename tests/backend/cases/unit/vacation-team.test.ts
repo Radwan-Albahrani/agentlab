@@ -25,7 +25,7 @@ import {
 } from '#backend/src/features/tasks/index.ts';
 import { agentSends, knowName } from '#tests/backend/support/companion/helpers-decisions.ts';
 import { aSnapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
-import { events as eventsTable } from '@agentlab/platform/companion/tables';
+import { events as eventsTable, messages as messagesTable } from '@agentlab/platform/companion/tables';
 
 const MON_10 = Date.parse('2026-12-14T10:00:00Z');
 const SAT_10 = Date.parse('2026-12-19T10:00:00Z');
@@ -75,6 +75,7 @@ beforeEach(async () => {
   delete state.vacation;
   state.pulls = [];
   COMP.db.delete(eventsTable).run();
+  COMP.db.delete(messagesTable).run();
   for (const id of [OWNER, ...TEAMMATES]) await knowName(id);
   prompts = [];
   spyOn(t3, 'startThread').mockImplementation((_project, _title, prompt) => {
@@ -293,6 +294,7 @@ test('when a thread is open already the summary changes its head instead of post
   expect(task.thread_ts).toBe(head);
   expect(sentTo(OWNER_DM).filter((m) => JSON.stringify(m).includes('Looking at the team'))).toHaveLength(heads);
   expect(bot.updates.some((m) => JSON.stringify(m).includes('Looked at the team: 1 reminder sent'))).toBe(true);
+  expect(bot.updates.some((m) => JSON.stringify(m).includes('exact messages are under Sent'))).toBe(true);
   expect(bot.deleted).toEqual([]);
 });
 
@@ -313,6 +315,19 @@ test('a reminder that serves the instructions goes by the companions own DM, mar
   expect(item?.to).toBe('teammate');
   expect(item?.nudge?.keys).toEqual(['pr:o/r#7:review']);
   expect(events('vacation_team_nudged')).toHaveLength(1);
+  // the one record of what went: who, the exact text as posted, and what produced it
+  const [record, ...others] = COMP.db.select().from(messagesTable).all();
+  expect(others).toEqual([]);
+  expect(record).toMatchObject({ source: 'reminder', task: keyOf(task), to: chat.name('U_ALI'), files: [], link: '' });
+  expect(record?.text).toContain('behalf while they');
+  expect(record?.text).toContain('PR waits for review (pr:o/r#7:review)');
+});
+
+test('a reminder that is held, or fails to go, leaves no record of a message', async () => {
+  on();
+  const task = await look();
+  await agentSends(task, [nudge(OWNER, ['d'])]); // the person themself is no teammate: refused
+  expect(COMP.db.select().from(messagesTable).all()).toEqual([]);
 });
 
 test('the agent may name a teammate by name or @mention; a stranger, the person and "owner" are refused', async () => {

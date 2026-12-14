@@ -52,7 +52,7 @@ import {
 import { reviewing as reviews } from '#backend/src/features/reviews/index.ts';
 import { agentSends, knowName } from '#tests/backend/support/companion/helpers-decisions.ts';
 import { aSnapshot, aTask, snapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
-import { events as eventsTable } from '@agentlab/platform/companion/tables';
+import { events as eventsTable, messages as messagesTable } from '@agentlab/platform/companion/tables';
 import { epochMs, stamp } from '@agentlab/platform/utils/time';
 
 const PICKED = 'C_TECH'; // a channel the companion is in
@@ -69,6 +69,7 @@ beforeEach(async () => {
   delete state.vacation;
   decisions.reset();
   COMP.db.delete(eventsTable).run();
+  COMP.db.delete(messagesTable).run();
   await knowName(OWNER);
   await knowName('U_ALI');
   vacation.forgetThreads();
@@ -419,6 +420,12 @@ test('a draft gets one quick check before anything goes; clean, it goes marked, 
   expect(item?.state).toBe('sent');
   expect(item?.history.some(([, , note]) => note.startsWith(reply.AUTO_NOTE))).toBe(true);
   expect(events('vacation_sent')).toHaveLength(1);
+  // the reply is in Sent once, as it was posted (marker line and all), and belongs to its case
+  const [record, ...others] = COMP.db.select().from(messagesTable).all();
+  expect(others).toEqual([]);
+  expect(record).toMatchObject({ source: 'vacation', task: keyOf(task), to: chat.name('U_ALEX') });
+  expect(record?.text).toContain('Back on Monday, I will answer then.');
+  expect(record?.text.startsWith(`${VACATION_MARKER} On Sam's behalf while they're away:`)).toBe(true);
   const told = JSON.stringify(sentTo('D_OWNER'));
   expect(told).toContain('Replied for you');
   expect(told).toContain('Check: cleared by the quick check');

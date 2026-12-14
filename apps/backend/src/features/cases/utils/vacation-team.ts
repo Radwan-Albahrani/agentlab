@@ -30,7 +30,7 @@ import {
 import { DAY_MS } from '@agentlab/platform/utils/time';
 import { chat, slack } from '@/features/channels/index.ts';
 import { COMP, config, log, ownerIn } from '@/core/companion-config.ts';
-import { notices } from '@/features/outbox/index.ts';
+import { notices, send } from '@/features/outbox/index.ts';
 import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
 import { active, event, record, untilDay } from './vacation-reply.ts';
 import {
@@ -340,7 +340,8 @@ tasks.onTurnEnd(async (task, outcome) => {
       await tell(
         task,
         'Looked at the team',
-        `:white_check_mark: Looked at the team: ${sent.length} reminder${sent.length === 1 ? '' : 's'} sent. They are in the digest.`,
+        `:white_check_mark: Looked at the team: ${sent.length} reminder${sent.length === 1 ? '' : 's'} sent. ` +
+          `The exact messages are under Sent on ${config.NAME}'s page in the hub, and who was reminded is in the digest.`,
       );
     }
   } catch (error) {
@@ -450,7 +451,21 @@ export async function deliver(task: Task, it: Item): Promise<void> {
   let ts = '';
   try {
     dm = await chat.openDm(ask.to);
-    ts = chat.must(await chat.post(dm, null, firstSentence(text, 200), { md: nudgeText(owner, text) }), 'the reminder');
+    const said = nudgeText(owner, text);
+    ts = chat.must(
+      await send({
+        source: 'reminder',
+        task: keyOf(task),
+        to: name,
+        title: `Reminded ${name}`,
+        notify: firstSentence(text, 200),
+        text: said,
+        channel: dm,
+        thread: null,
+        post: { md: said },
+      }),
+      'the reminder',
+    );
   } catch (error) {
     ledger.move(task, it, 'failed', `couldn't reach ${name}: ${errorText(error)}`.slice(0, 300));
     event(TEAM_EVENTS.held, `Could not remind ${name}`, {

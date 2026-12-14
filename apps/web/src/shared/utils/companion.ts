@@ -1,5 +1,6 @@
 import type { ChannelState } from '@agentlab/core/channel-rules';
 import { ADAPTERS } from '@agentlab/core/chat-apps';
+import { SENT_SOURCES, type SentSource } from '@agentlab/core/sent-rules';
 import { prUrl, shortPr } from '@agentlab/core/pull-rules';
 import { escapeRegExp } from '@agentlab/core/text-rules';
 import type {
@@ -10,12 +11,13 @@ import type {
   Poll,
   Route,
   RouteBy,
+  SentMessage,
   Task,
   TaskKindFilter,
   TaskOutcome,
   TaskPage,
 } from '@agentlab/core/hub-companions';
-import type { ChatAppId, Event, Tone } from '@agentlab/core/hub-parts';
+import type { ChatAppId, Tone } from '@agentlab/core/hub-parts';
 import { clock, duration, plural, timeOfDay } from './format';
 import { SLACK_LINK } from './markdown';
 
@@ -185,9 +187,39 @@ export const SENT_FILTERS: { value: SentTo; label: string }[] = [
   { value: 'github', label: 'On GitHub' },
 ];
 
+/** What produced a message, as a filter: everything sent to others (the default), one source, or what it told you. */
+export type SentFrom = 'all' | SentSource;
+const FROM_WORDS: Record<SentSource, [one: string, many: string]> = {
+  message: ['Message', 'Messages'],
+  post: ['Post', 'Posts'],
+  vacation: ['Vacation reply', 'Vacation replies'],
+  reminder: ['Reminder', 'Reminders'],
+  digest: ['Digest', 'Digests'],
+  review: ['Review', 'Reviews'],
+  login: ['Login', 'Logins'],
+  notice: ['To you', 'To you'],
+};
+
+/** A source as a row says it. */
+export const sourceWord = (s: SentSource): string => FROM_WORDS[s][0];
+
+/** What the list shows for a source filter: all of them but the notices to you, or just the one. */
+export function sentFrom(all: readonly SentMessage[], from: SentFrom): SentMessage[] {
+  return all.filter((m) => (from === 'all' ? m.source !== 'notice' : m.source === from));
+}
+
+/** The source filter's choices with their counts: everything sent first, then each source that has any, notices last. */
+export function fromOptions(all: readonly SentMessage[]): { value: SentFrom; label: string }[] {
+  const some = SENT_SOURCES.filter((s) => all.some((m) => m.source === s));
+  return [
+    { value: 'all', label: `Everything sent · ${sentFrom(all, 'all').length}` },
+    ...some.map((s) => ({ value: s, label: `${FROM_WORDS[s][1]} · ${sentFrom(all, s).length}` })),
+  ];
+}
+
 /** Where a delivery went: a #channel, a pull request (owner/repo#12 or repo#12), or else a person's DM. */
-export function sentTo(e: Event): Exclude<SentTo, 'all'> {
-  const to = e.to ?? '';
+export function sentTo(e: Pick<SentMessage, 'to'>): Exclude<SentTo, 'all'> {
+  const to = e.to;
   if (/^[\w.-]+(\/[\w.-]+)?#\d+$/.test(to)) return 'github';
   if (!to || to.startsWith('#')) return 'channel';
   return 'person';
@@ -202,9 +234,9 @@ export interface Delivery {
 }
 
 /** A delivery read at a glance: where it went, what it was, and a line about it, without the destination said twice. */
-export function delivery(e: Event): Delivery {
+export function delivery(e: Pick<SentMessage, 'to' | 'title' | 'text'>): Delivery {
   const where = sentTo(e);
-  const raw = e.to ?? '';
+  const raw = e.to;
   const pr = shortPr(raw, { bare: true });
   const to =
     where === 'github' && pr ? `${pr.repo.split('/').pop()}#${pr.number}` : raw.replace(/ by DM$/, '') || 'a channel';
@@ -212,7 +244,7 @@ export function delivery(e: Event): Delivery {
   const title = raw ? e.title.replace(new RegExp(`\\s+(?:to|in|of|for)\\s+${escapeRegExp(raw)}`), '') : e.title;
   const [what = title, summary = ''] = title.split(/:\s+(.*)/s);
   const detail =
-    slackPlain(e.detail ?? '')
+    slackPlain(e.text)
       .split('\n')
       .find((l) => l.trim()) ?? '';
   return { where, to, link, what, note: detail.trim() || summary };
