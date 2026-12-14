@@ -20,6 +20,7 @@ import {
   VACATION_REPLY_GAP_MS,
   VACATION_SETTLE_MS,
 } from '@agentlab/core/vacation-rules';
+import { COMPANION_APP } from '@agentlab/platform/chat/slack/fake';
 import { COMP, config, log } from '#tests/backend/support/companion/env.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
 import { chat, slack } from '#backend/src/features/channels/index.ts';
@@ -190,6 +191,52 @@ test('a plain channel message, a bot, the person themselves and an @here are not
   await hear(dm('I wrote this', { user: OWNER }));
   expect(pending()).toEqual([]);
   expect(events('vacation_skipped')).toEqual([]);
+});
+
+// What an app that posts as a person looks like: the person's user, and an app that isn't the companion's.
+const viaApp = (over: Json = {}): Json => ({
+  bot_id: 'B_APP',
+  app_id: 'A_THIRD_PARTY',
+  bot_profile: { name: 'Some Assistant' },
+  ...over,
+});
+
+test("a person's message sent through an app acting as them is taken in like their own", async () => {
+  on();
+  await hear(dm('are you around?', viaApp()));
+  await hear(inChannel(`<@${OWNER}> can you review?`, viaApp({ user: 'U_ALI' })));
+  expect(pending()).toHaveLength(2);
+});
+
+test("an app's message without a person, a bot user's and the companion's own are not taken in", async () => {
+  on();
+  await hear(dm('synced comment', viaApp({ user: 'U_INTEGRATION_BOT', app_id: 'A_INTEGRATION' })));
+  await hear(dm('no user', viaApp({ user: undefined })));
+  await hear(dm('its own reply', viaApp({ user: 'U_ALEX', bot_id: 'B_COMPANION', app_id: COMPANION_APP })));
+  expect(pending()).toEqual([]);
+  expect(events('vacation_skipped')).toEqual([]);
+});
+
+test("the owner's own message through an app answers what waited, and the companion's own owner-token post does not", async () => {
+  on();
+  await hear(dm('are you around?'));
+  expect(pending()).toHaveLength(1);
+  await hear(dm('its reply', viaApp({ user: OWNER, bot_id: 'B_COMPANION', app_id: COMPANION_APP })));
+  expect(pending()).toHaveLength(1);
+  await hear(dm('I am here', viaApp({ user: OWNER })));
+  expect(pending()).toEqual([]);
+});
+
+test('what the companion recorded as its own owner-token post is never routed as the owner, whatever its app', async () => {
+  on();
+  reply.own('301.0001');
+  const calls: string[] = [];
+  spyOn(tasks, 'start').mockImplementation((...args) => {
+    calls.push(String(args[3]));
+    return Promise.resolve();
+  });
+  await receive(routing.route, dm('start the build', viaApp({ user: OWNER, ts: '301.0001' })), true);
+  expect(calls).toEqual([]);
 });
 
 test('nothing is taken in while vacation mode is off', async () => {

@@ -17,6 +17,7 @@ import { join } from 'node:path';
 import { asks, publish, routing } from '#backend/src/features/companions/index.ts';
 import { chat, useSlack } from '#backend/src/features/channels/index.ts';
 import { channelContext } from '#backend/src/features/channels/utils/companion-context.ts';
+import { COMPANION_APP } from '@agentlab/platform/chat/slack/fake';
 import { App } from '@slack/bolt';
 import { WebClient } from '@slack/web-api';
 import * as time from '@agentlab/platform/io/time';
@@ -224,6 +225,67 @@ test('duplicates, bots and edits are dropped before the handler', async () => {
   await incoming(add, event({ ts: '13.1', subtype: 'message_changed' }), false);
   await incoming(add, { channel: 'C1', subtype: 'message_deleted', deleted_ts: '10.1' }, false);
   expect(got).toHaveLength(1);
+});
+
+// A message an app posts as a person (a user-token app): the person's user, an app that isn't the companion's.
+const viaApp = (more: Json = {}): Json =>
+  event({ ts: '16.1', bot_id: 'B_APP', app_id: 'A_THIRD_PARTY', bot_profile: { name: 'Some Assistant' }, ...more });
+
+test("a person's message sent through an app acting as them is delivered as theirs", async () => {
+  const got: Message[] = [];
+  await incoming((m) => got.push(m), viaApp(), false);
+  await incoming((m) => got.push(m), viaApp({ ts: '16.2', user: OWNER }), false);
+  expect(got.map((m) => [m.user, m.bot])).toEqual([
+    ['U_ALEX', false],
+    [OWNER, false],
+  ]);
+});
+
+test("the companion's own app posting with the owner's token is dropped", async () => {
+  const got: Message[] = [];
+  await incoming((m) => got.push(m), viaApp({ user: OWNER, bot_id: 'B_COMPANION', app_id: COMPANION_APP }), false);
+  expect(got).toEqual([]);
+});
+
+test("a bot user's message and an app's without a person are dropped", async () => {
+  const got: Message[] = [];
+  const add = (m: Message) => got.push(m);
+  await incoming(add, viaApp({ ts: '17.1', user: 'U_INTEGRATION_BOT', app_id: 'A_INTEGRATION' }), false); // a synced comment
+  await incoming(add, viaApp({ ts: '17.2', user: 'BCOMPANION' }), false);
+  await incoming(add, viaApp({ ts: '17.3', user: undefined }), false);
+  await incoming(add, viaApp({ ts: '17.4', app_id: undefined }), false);
+  expect(got).toEqual([]);
+});
+
+test('a user Slack cannot describe is taken for a bot, and each user is read once', async () => {
+  const got: Message[] = [];
+  await incoming((m) => got.push(m), viaApp({ ts: '18.0' }), false); // the app's own id is known now
+  got.length = 0;
+  const info = spyOn(bot.users, 'info');
+  info.mockRejectedValueOnce(new Error('ratelimited'));
+  await incoming((m) => got.push(m), viaApp({ ts: '18.1', user: 'U_NEW' }), false);
+  expect(got).toEqual([]);
+  info.mockClear();
+  await incoming((m) => got.push(m), viaApp({ ts: '18.2', user: 'U_NEW' }), false);
+  await incoming((m) => got.push(m), viaApp({ ts: '18.3', user: 'U_NEW' }), false);
+  expect(got.map((m) => m.ts)).toEqual(['18.2', '18.3']);
+  expect(info.mock.calls.map(([a]) => a.user).filter((u) => u === 'U_NEW')).toHaveLength(1);
+});
+
+test("a thread read back names the person who wrote through an app, and the app's own posts stay bots", async () => {
+  bot
+    .thread('C1', '1.0')
+    .push(
+      viaApp({ ts: '1.1', thread_ts: '1.0' }),
+      { ts: '1.2', thread_ts: '1.0', user: OWNER, bot_id: 'B_COMPANION', app_id: COMPANION_APP, text: 'a reply' },
+      { ts: '1.3', thread_ts: '1.0', bot_id: 'B9', app_id: 'A9', bot_profile: { name: 'Sentry' }, text: 'Error' },
+    );
+  const read = (await s().replies('C1', '1.0')) ?? [];
+  expect(read.map((m) => [m.ts, m.name, m.bot])).toEqual([
+    ['1.1', 'Alex', false],
+    ['1.2', 'Sam', true],
+    ['1.3', 'Sentry', true],
+  ]);
 });
 
 test('an edit that adds the tag arrives once as a new tagged message', async () => {

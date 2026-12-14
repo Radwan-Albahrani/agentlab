@@ -125,6 +125,7 @@ export class SlackTransport implements ApiTransport {
   readonly user: WebClient | null; // the owner's read-only token: errands, team mode, tags on others' messages
   private workspaceUrl = '';
   private me = '';
+  private appId = ''; // this app's own id, read from its bot user's profile on the first app-posted message
   private scopes: Record<string, string | null> = {};
   private people: { at: number; list: Json[]; byId: Map<string, Json> } = { at: 0, list: [], byId: new Map() };
   private readonly others = new Map<string, Json>();
@@ -162,6 +163,7 @@ export class SlackTransport implements ApiTransport {
     this.names.clear();
     this.seen = [];
     this.me = '';
+    this.appId = '';
     this.ownerDm = '';
     this.failedWhy = '';
     this.tags = { from: null, ids: new Map(), pattern: null };
@@ -270,6 +272,43 @@ export class SlackTransport implements ApiTransport {
       if (res.user) this.others.set(uid, rec(res.user));
     });
     return { id: uid };
+  }
+
+  // One user, read (once, then cached) before answering; null when Slack can't say.
+  private async lookup(uid: string): Promise<Json | null> {
+    this.peopleList();
+    const known = this.people.byId.get(uid) ?? this.others.get(uid);
+    if (known) return known;
+    try {
+      const res = await this.client.users.info({ user: uid });
+      if (!res.user) return null;
+      this.others.set(uid, rec(res.user));
+      return rec(res.user);
+    } catch (error) {
+      this.log.warn('user unreadable:', uid, errorOf(error).slice(0, 80));
+      return null;
+    }
+  }
+
+  // Whether a Slack message is a bot's. A message with a bot id is one unless an app posted it as a person (a user-token
+  // app): its user is a person and its app isn't this one. This app's own posts with the owner's token (the vacation
+  // replies) carry the owner as user and this app's id, so they stay bots. Reads the caches only (`warm` fills them);
+  // what it can't tell counts as a bot.
+  botMessage(m: Json): boolean {
+    if (!m['bot_id']) return false;
+    const user = str(m['user']);
+    const app = str(m['app_id']);
+    if (!user || !app || !this.appId || app === this.appId || user === this.botUser()) return true;
+    const who = this.people.byId.get(user) ?? this.others.get(user);
+    return !who || Boolean(who['is_bot']);
+  }
+
+  // Reads what `botMessage` needs for these messages: this app's id and the users of the ones an app posted.
+  async warm(msgs: readonly Json[]): Promise<void> {
+    const posted = msgs.filter((m) => m['bot_id'] && m['user'] && m['app_id']);
+    if (!posted.length) return;
+    if (!this.appId) this.appId = str(rec((await this.lookup(this.botUser()))?.['profile'])['api_app_id']);
+    for (const uid of new Set(posted.map((m) => str(m['user'])))) await this.lookup(uid);
   }
 
   name(uid: string): string {
@@ -831,7 +870,9 @@ export class SlackTransport implements ApiTransport {
     const user = str(m['user']);
     const raw = str(m['text']);
     const me = Boolean(user) && user === this.botUser();
-    const who = str(rec(m['bot_profile'])['name']) || (user ? this.name(user) : '') || str(m['username']) || 'An app';
+    const bot = this.botMessage(m) || me;
+    const app = str(rec(m['bot_profile'])['name']);
+    const who = (bot ? app : '') || (user ? this.name(user) : '') || app || str(m['username']) || 'An app';
     const subtype = typeof m['subtype'] === 'string' ? m['subtype'] : undefined;
     return {
       ts: str(m['ts']),
@@ -840,7 +881,7 @@ export class SlackTransport implements ApiTransport {
       text: this.ask(raw).trim(),
       raw_text: raw,
       files: arr(m['files']),
-      bot: Boolean(m['bot_id']) || me,
+      bot,
       me,
       mentioned: raw.includes(`<@${this.botUser()}>`),
       edited: Boolean(m['edited']),
@@ -861,7 +902,9 @@ export class SlackTransport implements ApiTransport {
           const r = await client.conversations.replies({ channel, ts, limit: 200, ...(cursor ? { cursor } : {}) });
           out.push(...arr(r.messages));
           cursor = r.response_metadata?.next_cursor || undefined;
-          if (!r.has_more || !cursor) return out.map((m) => this.threadMessage(m));
+          if (r.has_more && cursor) continue;
+          await this.warm(out);
+          return out.map((m) => this.threadMessage(m));
         }
       } catch (error) {
         this.log.warn('thread unreadable:', channel, ts, errorOf(error).slice(0, 120));
@@ -998,8 +1041,8 @@ export class SlackTransport implements ApiTransport {
     for (const t of msgs) {
       const m = this.raw(t);
       if (m['user'] === me) continue;
-      let who = str(rec(m['bot_profile'])['name']) || this.name(str(m['user']) || '?');
-      if (m['bot_id']) who += ' (app)';
+      let who = (t.bot ? str(rec(m['bot_profile'])['name']) : '') || this.name(str(m['user']) || '?');
+      if (t.bot && m['bot_id']) who += ' (app)';
       let text = str(m['text']);
       for (const a of arr(m['attachments'])) text += `\n${str(a['text']) || str(a['fallback'])}`;
       lines.push(`[${say(this.sentAt(t), 'stamp')}] ${who}: ${this.readable(text.trim(), true)}`);
@@ -1031,6 +1074,7 @@ export class SlackTransport implements ApiTransport {
           limit: 200,
           ...(since ? { oldest: since } : {}),
         });
+        await this.warm(arr(r.messages));
         return arr(r.messages).map((m) => this.threadMessage(m));
       }
       const dm = channel.startsWith('D');
@@ -1042,6 +1086,7 @@ export class SlackTransport implements ApiTransport {
         inclusive: true,
         limit: dm ? DM_LINES : 12,
       });
+      await this.warm(arr(r.messages));
       return arr(r.messages)
         .toReversed()
         .map((m) => this.threadMessage(m));
@@ -1144,7 +1189,7 @@ export class SlackTransport implements ApiTransport {
     const now = rec(ev['message']);
     const old = rec(ev['previous_message']);
     const tag = `<@${this.botUser()}>`;
-    if (now['bot_id'] || !str(now['text']).includes(tag) || str(old['text']).includes(tag)) return null;
+    if (this.botMessage(now) || !str(now['text']).includes(tag) || str(old['text']).includes(tag)) return null;
     return { ...now, channel: ev['channel'], channel_type: ev['channel_type'] };
   }
 
@@ -1161,7 +1206,7 @@ export class SlackTransport implements ApiTransport {
       files: arr(ev['files']),
       mentioned,
       dm: this.isDm(ch),
-      bot: Boolean(ev['bot_id']),
+      bot: this.botMessage(ev),
       native: ev,
     };
   }
@@ -1170,6 +1215,7 @@ export class SlackTransport implements ApiTransport {
   // counts as a new tagged message.
   async incoming(handler: OnMessage, event: Json, mentioned: boolean): Promise<void> {
     this.noticed(event);
+    await this.warm([event, rec(event['message'])]);
     const edited = this.taggedByEdit(event);
     let ev = event;
     let tagged = mentioned;
@@ -1180,7 +1226,7 @@ export class SlackTransport implements ApiTransport {
       tagged = true;
       once = `${str(edited['ts'])}:tagged`;
     }
-    if (ev['bot_id'] || IGNORED.includes(str(ev['subtype']))) return;
+    if (this.botMessage(ev) || IGNORED.includes(str(ev['subtype']))) return;
     if (this.once(once)) await handler(this.message(ev, tagged));
   }
 
@@ -1200,8 +1246,10 @@ export class SlackTransport implements ApiTransport {
   // Hand on a DM's messages since the companion's last reply, oldest first: ones it missed.
   async replay(channel: string): Promise<void> {
     const missed: Json[] = [];
-    for (const m of arr((await this.client.conversations.history({ channel, limit: 20 })).messages)) {
-      if (m['bot_id'] || m['user'] === this.botUser()) break;
+    const recent = arr((await this.client.conversations.history({ channel, limit: 20 })).messages);
+    await this.warm(recent);
+    for (const m of recent) {
+      if (this.botMessage(m) || m['user'] === this.botUser()) break;
       missed.push(m);
     }
     for (const m of missed.toReversed()) {

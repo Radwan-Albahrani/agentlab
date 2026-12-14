@@ -85,6 +85,7 @@ import {
   state,
   tasking as tasks,
   type Json,
+  type Message,
   type Request,
   type Task,
 } from '@/features/tasks/index.ts';
@@ -177,9 +178,10 @@ function ownerWrote(ev: Json): void {
 // alone) so nothing else handles it too; false when it is not vacation mode's. `toBot`: it tags the companion or is in its
 // own direct message, from someone who may not give it work (routing.ts decides that): it counts as a message for the
 // owner in every place the companion can see, whatever places the owner picked.
-export async function noticed(ev: Json, toBot = false): Promise<boolean> {
+export async function noticed(msg: Message, toBot = false): Promise<boolean> {
   const v = current();
   if (!active()) return false;
+  const ev = msg.native ?? {};
   const owner = ownerIn('slack');
   const ch = str(ev['channel']);
   const user = str(ev['user']);
@@ -200,7 +202,7 @@ export async function noticed(ev: Json, toBot = false): Promise<boolean> {
     user,
     owner,
     text,
-    bot: Boolean(ev['bot_id']),
+    bot: msg.bot,
     subtype: str(ev['subtype']),
   };
   const scope = scopeOf({ ...base, toBot, inThread: lookup && (await ownerInThread(ch, thr)) });

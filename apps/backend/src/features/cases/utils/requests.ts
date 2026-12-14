@@ -104,7 +104,8 @@ export async function threadRootUser(ch: string, tts: string): Promise<string | 
     const res = await slack().ownerClient().conversations.replies({ channel: ch, ts: tts, limit: 1 });
     const m = (res.messages as Json[] | undefined)?.[0];
     if (!m) return null;
-    return m['bot_id'] ? null : str(m['user']) || null;
+    await slack().warm([m]);
+    return slack().botMessage(m) ? null : str(m['user']) || null;
   } catch {
     return null;
   }
@@ -242,12 +243,13 @@ export async function ownerTagged(ev: Json): Promise<void> {
   }
   const owner = ownerIn('slack');
   const theirs: Json[] = [];
+  await s.warm(msgs);
   for (const m of msgs) {
     if (m['user'] === owner) {
       if (theirs.length) break;
       continue;
     }
-    if (m['user'] && !m['bot_id']) theirs.push(m);
+    if (m['user'] && !s.botMessage(m)) theirs.push(m);
   }
   const own = s.ask(str(ev['text'])).trim();
   const texts = theirs.length

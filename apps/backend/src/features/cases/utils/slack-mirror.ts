@@ -45,7 +45,7 @@ export function who(msg: Json): [string, string] {
   const icon = str(rec(profile['icons'])['image_48']);
   const s = slack();
   if (user && user === s.botUser()) return [config.NAME, icon];
-  if (user && !msg['bot_id']) return [s.name(user), s.avatar(user)];
+  if (user && !s.botMessage(msg)) return [s.name(user), s.avatar(user)];
   return [str(profile['name']) || str(msg['username']) || 'An app', icon];
 }
 
