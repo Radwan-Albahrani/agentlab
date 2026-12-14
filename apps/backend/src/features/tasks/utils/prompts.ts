@@ -570,31 +570,79 @@ export function vacation(a: VacationAsk): string {
         (a.similar.length ? `\nTo similar questions, to other people:\n${past(a.similar)}` : '') +
         `\nNever repeat names, numbers or details from these to ${a.who}: they were said to other people.`
       : '') +
-    `\n\nYou answer for ${a.owner} while they are away, as ${config.NAME} (a message of yours is marked as written on` +
-    ` ${a.owner}'s behalf automatically: never sign as ${a.owner} and never write the marker yourself). Use ${a.owner}'s` +
+    vacationRules(a.who, a.owner) +
+    vacationSending(a.folder, a.who, a.owner)
+  );
+}
+
+// How the agent answers for the person who is away: the same for the sender who started a case and one who joined it.
+function vacationRules(who: string, owner: string): string {
+  return (
+    `\n\nYou answer for ${owner} while they are away, as ${config.NAME} (a message of yours is marked as written on` +
+    ` ${owner}'s behalf automatically: never sign as ${owner} and never write the marker yourself). Use ${owner}'s` +
     ' own context: your memory of them, their issues and notes, their connected tools. Never invent a fact, a date, a' +
     ` promise or a decision: say only what you can back from that context. Use nothing from any other conversation of` +
-    ` ${a.owner}'s: what ${a.who} reads must come from ${a.who}'s own message, ${a.owner}'s own records and general` +
+    ` ${owner}'s: what ${who} reads must come from ${who}'s own message, ${owner}'s own records and general` +
     ' knowledge. Write one short, plain reply in the language they wrote in.' +
-    `\n\n${a.owner} wants to be off the loop: do your best to get ${a.who} a useful reply. A check reads your draft` +
+    `\n\n${owner} wants to be off the loop: do your best to get ${who} a useful reply. A check reads your draft` +
     ' before it goes. When you cannot answer fully, answer with what is known and say what you cannot answer and that' +
-    ` ${a.owner} will confirm when back: that is a good reply. Never commit them (a promise, a date, a scope, a decision,` +
+    ` ${owner} will confirm when back: that is a good reply. Never commit them (a promise, a date, a scope, a decision,` +
     ' an approval), and never touch money, contracts, hiring or HR, legal, a security incident or anything personal:' +
-    ` those are for ${a.owner} to answer, and the check asks them. Merely not being sure is no reason to hold back a` +
+    ` those are for ${owner} to answer, and the check asks them. Merely not being sure is no reason to hold back a` +
     ' reply. Say in "safe": false and "details" when you doubt it, so the check weighs it.' +
-    ` If nothing needs an answer (a thanks, a message not for ${a.owner}), send {"type": "no_action", "why": "..."}.` +
+    ` If nothing needs an answer (a thanks, a message not for ${owner}), send {"type": "no_action", "why": "..."}.`
+  );
+}
+
+// `noteToOwner`: the agent may also leave the owner a note in the case's thread (not for a case others read).
+function vacationSending(folder: string, who: string, owner: string, noteToOwner = true): string {
+  return (
     TOOL_CHOICE +
     sending(
-      outbox(a.folder),
-      a.owner,
+      outbox(folder),
+      owner,
       [
-        `"${a.who}": the one person you answer. {"type": "message", "to": "${a.who}", "text": "...", "safe": true or` +
+        `"${who}": the one person you answer. {"type": "message", "to": "${who}", "text": "...", "safe": true or` +
           ' false, "details": "<one line: what you rely on, or what you are unsure of>"}. Never message anyone else, never use' +
-          ` "thread" or "owner" for ${a.who}'s reply, and attach no files`,
-        `"thread": ${a.owner}, in this thread, for something they should see (a short note, no reply to ${a.who})`,
+          ` "thread" or "owner" for ${who}'s reply, and attach no files`,
+        ...(noteToOwner
+          ? [`"thread": ${owner}, in this thread, for something they should see (a short note, no reply to ${who})`]
+          : []),
       ],
       '',
     )
+  );
+}
+
+export interface VacationJoin {
+  who: string; // the sender, who did not start this case
+  owner: string; // the person who is away
+  where: string; // "a mention in #general"
+  more: string; // what they wrote now
+  all: string; // everything they wrote in this case, oldest first
+  sent: string | null; // the reply that went to them earlier; null when none went yet
+  lines: readonly string[]; // the conversation around it
+  files: readonly string[]; // files of the new messages, downloaded for the agent
+  folder: string; // the case's outbox
+}
+
+// Vacation mode: someone wrote in the thread of a case that is already running (the owner's own work, a colleague's ask, or
+// another person's reply). That message is part of this case and this chat: the agent answers that person, and only them,
+// under vacation mode's rules, and the case's own work goes on as it was.
+export function vacationJoin(a: VacationJoin): string {
+  return (
+    `${a.who} wrote in this case's thread (${a.where}) while ${a.owner} is away:\n\n${a.more}\n\n---\n` +
+    (a.all === a.more ? '' : `Everything ${a.who} wrote in this case, oldest first:\n${a.all}\n\n`) +
+    (a.sent !== null ? `Your earlier reply to ${a.who}:\n${a.sent || '(none)'}\n\n` : '') +
+    'The conversation around it:\n' +
+    (a.lines.slice(-40).join('\n') || '(nothing else)') +
+    (a.files.length
+      ? `\n\nAttachments of the new messages, downloaded for you:\n${a.files.map((f) => `- ${f}`).join('\n')}`
+      : '') +
+    `\n\nThis is part of the case you are already working on, and your work on it goes on as it was. But ${a.who} did not` +
+    ' take part in the rest of it: nothing from the rest of the case may reach them.' +
+    vacationRules(a.who, a.owner) +
+    vacationSending(a.folder, a.who, a.owner, false)
   );
 }
 

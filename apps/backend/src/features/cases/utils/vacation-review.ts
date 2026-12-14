@@ -25,10 +25,21 @@ import {
 import { chat, slack } from '@/features/channels/index.ts';
 import { config, log, ownerIn } from '@/core/companion-config.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
-import * as cases from './cases.ts';
 import * as errands from './errands.ts';
 import * as vacationReply from './vacation-reply.ts';
-import { AUTO_NOTE, asked, current, event, newest, record, stopReason, untilWord, whereOf } from './vacation-reply.ts';
+import {
+  AUTO_NOTE,
+  askerOf,
+  asked,
+  current,
+  event,
+  newest,
+  record,
+  spot,
+  stopReason,
+  untilWord,
+  whereOf,
+} from './vacation-reply.ts';
 import {
   keyOf,
   later,
@@ -86,7 +97,8 @@ export async function look(k: string): Promise<void> {
     return;
   }
   const [task, it] = found;
-  const stop = r.byOwner ? '' : await stopReason(task, r.held);
+  const user = askerOf(task, it);
+  const stop = r.byOwner ? '' : await stopReason(task, user, r.held);
   if (stop) return stopped(k, task, it, stop);
   const problems = textProblems(r.draft);
   if (problems.length) {
@@ -96,12 +108,12 @@ export async function look(k: string): Promise<void> {
   const tier = r.deep ? 'deep' : 'quick';
   const res = await t3.triage(
     prompts.vacationCheck({
-      who: cases.who(task),
+      who: chat.name(user),
       owner: chat.name(ownerIn('slack')),
-      where: whereOf(task).replace(/^in /, ''),
+      where: whereOf(task, user).replace(/^in /, ''),
       until: untilWord() ? `until ${untilWord()}` : '',
       note: current().note,
-      asked: asked(task),
+      asked: asked(task, user),
       lines: r.context,
       draft: r.draft,
       agentNotes: it.details ?? '',
@@ -111,7 +123,7 @@ export async function look(k: string): Promise<void> {
     tier,
     r.deep ? 'highest' : 'lowest',
   );
-  if (res.limited) return waitForLimit(k, task, r, res.limited.resetsAt);
+  if (res.limited) return waitForLimit(k, task, user, r, res.limited.resetsAt);
   r.limited = false;
   if (!res.ok) {
     r.tries += 1;
@@ -141,7 +153,13 @@ export async function look(k: string): Promise<void> {
 }
 
 // A usage limit: the check waits for the reset and the sender is told at once that a reply is on its way.
-async function waitForLimit(k: string, task: Task, r: VacationReview, resetsAt: number | null): Promise<void> {
+async function waitForLimit(
+  k: string,
+  task: Task,
+  user: string,
+  r: VacationReview,
+  resetsAt: number | null,
+): Promise<void> {
   r.limited = true;
   r.notBefore = (resetsAt ?? Date.now() + VACATION_UNKNOWN_RESET_MS) + VACATION_AFTER_RESET_MS;
   const first = !r.held && !r.byOwner; // a reply the owner asked for tells the sender nothing more
@@ -151,20 +169,22 @@ async function waitForLimit(k: string, task: Task, r: VacationReview, resetsAt: 
   if (!first) return;
   const landed = await errands.postToRequester(
     task,
-    vacationReply.frame(task, waitingText(chat.name(ownerIn('slack')), untilWord())),
+    vacationReply.frame(task, user, waitingText(chat.name(ownerIn('slack')), untilWord())),
+    user,
   );
   r.notes.push(
     landed ? 'Out of usage: the sender was told a reply is on its way.' : 'Out of usage: the sender could not be told.',
   );
   const when = resetsAt ? say(resetsAt, 'near') : 'the limit resets';
-  await chat.post(task.channel, task.thread_ts, 'Waiting for usage', {
+  const [ch, thread] = await spot(task);
+  await chat.post(ch, thread, 'Waiting for usage', {
     md: `:double_vertical_bar: Out of usage until ${when}: the draft is checked then, and the reply goes after.`,
   });
 }
 
 // What the case keeps of a review: the agent's draft, each check, what went and how long it took.
-function record_(task: Task, r: VacationReview, sentText: string, how: string): string {
-  const took = vacationReply.took(task, sentText ? 'the reply' : 'the first answer to them');
+function record_(task: Task, user: string, r: VacationReview, sentText: string, how: string): string {
+  const took = vacationReply.took(task, user, sentText ? 'the reply' : 'the first answer to them');
   return (
     `**Check of the reply** · ${how}\n**Draft:**\n${quote(r.draft)}\n` +
     (r.notes.length ? `${r.notes.map((n) => `- ${n}`).join('\n')}\n` : '') +
@@ -176,16 +196,20 @@ function record_(task: Task, r: VacationReview, sentText: string, how: string): 
 
 // A note in the case, kept in its ledger and shown in its thread.
 async function caseNote(task: Task, md: string): Promise<void> {
-  ledger.add(task, 'final', 'silent', { to: 'thread', text: md.slice(0, 3000) });
+  ledger.add(task, 'final', 'silent', {
+    to: vacationReply.isVacation(task) ? 'thread' : 'owner',
+    text: md.slice(0, 3000),
+  });
   try {
-    await chat.post(task.channel, task.thread_ts, 'Check of the reply', { md });
+    const [ch, thread] = await spot(task);
+    await chat.post(ch, thread, 'Check of the reply', { md });
   } catch (error) {
     log.warn('vacation: the review note failed:', errorText(error));
   }
 }
 
-const keep = (task: Task, r: VacationReview, sentText: string, how: string): Promise<void> =>
-  caseNote(task, record_(task, r, sentText, how));
+const keep = (task: Task, user: string, r: VacationReview, sentText: string, how: string): Promise<void> =>
+  caseNote(task, record_(task, user, r, sentText, how));
 
 async function tellOwner(task: Task, md: string, title: string): Promise<void> {
   try {
@@ -205,13 +229,14 @@ async function approve(k: string, task: Task, it: Item): Promise<void> {
   ledger.move(task, it, 'approved', `${AUTO_NOTE}: ${how}`, { text: r.draft });
   save();
   await errands.sendToRequester(task, it);
-  const who = cases.who(task);
-  await keep(task, r, r.draft, how);
-  vacationReply.answered(task);
+  const user = askerOf(task, it);
+  const who = chat.name(user);
+  await keep(task, user, r, r.draft, how);
+  vacationReply.answered(task, user);
   if (it.state !== 'sent') return;
   await tellOwner(
     task,
-    `:herb: **Replied for you** to **${who}** ${whereOf(task)}\n**They asked:**\n${quote(newest(asked(task), 300))}\n` +
+    `:herb: **Replied for you** to **${who}** ${whereOf(task, user)}\n**They asked:**\n${quote(newest(asked(task, user), 300))}\n` +
       `**${config.NAME} said:**\n${quote(firstSentence(r.draft, 500))}\n_Check: ${how}._`,
     `Replied for you to ${who}`,
   );
@@ -223,18 +248,20 @@ async function escalate(k: string, task: Task, it: Item, why: string): Promise<v
   const r = record().reviews?.[k];
   if (!r) return;
   delete record().reviews?.[k];
-  const who = cases.who(task);
+  const user = askerOf(task, it);
+  const who = chat.name(user);
   const holding = holdingText(chat.name(ownerIn('slack')), untilWord());
   // a reply the owner asked for is not told to the sender as a holding reply: they have been told, or answered, already;
   // nor a second time for a case whose sender was told when its first draft was held
-  const told = vacationReply.wasHeld(task);
-  const landed = r.byOwner || told ? null : await errands.postToRequester(task, vacationReply.frame(task, holding));
-  if (landed) vacationReply.holdingSent(task);
+  const told = vacationReply.wasHeld(task, user);
+  const landed =
+    r.byOwner || told ? null : await errands.postToRequester(task, vacationReply.frame(task, user, holding), user);
+  if (landed) vacationReply.holdingSent(task, user);
   const md = r.byOwner
-    ? `:herb: You asked ${config.NAME} to reply to **${who}** ${whereOf(task)}, and the check flagged the text (${why}).\n` +
+    ? `:herb: You asked ${config.NAME} to reply to **${who}** ${whereOf(task, user)}, and the check flagged the text (${why}).\n` +
       `**The reply:**\n${quote(firstSentence(r.draft, 1500))}\nSend as is sends exactly this, anyway.`
-    : `:herb: **${who}** ${whereOf(task)} needs an answer only you can give.\n` +
-      `**They asked:**\n${quote(newest(asked(task), 500))}\n` +
+    : `:herb: **${who}** ${whereOf(task, user)} needs an answer only you can give.\n` +
+      `**They asked:**\n${quote(newest(asked(task, user), 500))}\n` +
       `**${config.NAME}'s draft:**\n${quote(firstSentence(r.draft, 1500))}\n**Why it is yours:** ${why}\n` +
       (landed || told
         ? `They were told you are away and it was passed to you.`
@@ -245,7 +272,7 @@ async function escalate(k: string, task: Task, it: Item, why: string): Promise<v
     log.warn('vacation: the question to the owner failed:', errorText(error));
     ledger.move(task, it, 'failed', `could not ask you: ${errorText(error)}`.slice(0, 300));
     save();
-    vacationReply.failed(task, 'the question to the person could not be posted');
+    vacationReply.failed(task, user, 'the question to the person could not be posted');
     return;
   }
   save();
@@ -254,8 +281,8 @@ async function escalate(k: string, task: Task, it: Item, why: string): Promise<v
     to: who,
     detail: JSON.stringify({ text: landed ? holding : '', why, draft: r.draft }),
   });
-  await keep(task, r, '', `asked you: ${why}`);
-  vacationReply.answered(task);
+  await keep(task, user, r, '', `asked you: ${why}`);
+  vacationReply.answered(task, user);
   await tellOwner(
     task,
     `:herb: **${who}** needs your answer (${why}). Send as is, Change it or Don't reply, here or in Needs you.`,
@@ -268,10 +295,11 @@ async function escalate(k: string, task: Task, it: Item, why: string): Promise<v
 async function stopped(k: string, task: Task, it: Item, why: string): Promise<void> {
   const r = record().reviews?.[k];
   delete record().reviews?.[k];
-  const who = cases.who(task);
+  const user = askerOf(task, it);
+  const who = chat.name(user);
   const md =
-    `:herb: A reply to **${who}** ${whereOf(task)} was held back: ${why}.\n` +
-    `**They asked:**\n${quote(newest(asked(task), 500))}\n` +
+    `:herb: A reply to **${who}** ${whereOf(task, user)} was held back: ${why}.\n` +
+    `**They asked:**\n${quote(newest(asked(task, user), 500))}\n` +
     `**${config.NAME}'s draft:**\n${quote(firstSentence(it.text ?? '', 1500))}\n` +
     `Send as is sends exactly this anyway, here or in Needs you.`;
   try {
@@ -280,7 +308,7 @@ async function stopped(k: string, task: Task, it: Item, why: string): Promise<vo
     log.warn('vacation: the question to the owner failed:', errorText(error));
     ledger.move(task, it, 'failed', `held back (${why}), and could not ask you: ${errorText(error)}`.slice(0, 300));
     save();
-    vacationReply.failed(task, 'the question to the person could not be posted');
+    vacationReply.failed(task, user, 'the question to the person could not be posted');
     return;
   }
   save();
@@ -289,35 +317,36 @@ async function stopped(k: string, task: Task, it: Item, why: string): Promise<vo
     to: who,
     detail: JSON.stringify({ why: `${why}; Send as is sends it anyway` }),
   });
-  if (r) await keep(task, r, '', `held back: ${why}; waiting for your Send as is`);
-  vacationReply.answered(task);
+  if (r) await keep(task, user, r, '', `held back: ${why}; waiting for your Send as is`);
+  vacationReply.answered(task, user);
 }
 
 // A message that asks nothing (a greeting, thanks, an FYI): the cheap first look settled it, so there is no draft turn and
 // nothing to check. The reply is a template (the person is away, their note); the case keeps what was done and the tiers used.
 export async function acknowledge(task: Task, tiers: readonly string[]): Promise<void> {
-  const who = cases.who(task);
+  const user = askerOf(task);
+  const who = chat.name(user);
   const text = awayText(chat.name(ownerIn('slack')), untilWord(), current().note);
   machine.endTurn(task, 'answered'); // no turn is running: the first look was the whole work
-  const it = ledger.add(task, 'message', 'received', { to: 'requester', text });
-  const stop = await stopReason(task);
+  const it = ledger.add(task, 'message', 'received', { to: 'requester', text, asker: user });
+  const stop = await stopReason(task, user);
   if (stop) {
     ledger.move(task, it, 'refused', stop);
     save();
     event(VACATION_EVENTS.skipped, `Left alone: ${who}`, {
       task: keyOf(task),
       to: who,
-      detail: JSON.stringify({ who, asked: newest(asked(task), 400), why: stop }),
+      detail: JSON.stringify({ who, asked: newest(asked(task, user), 400), why: stop }),
     });
-    vacationReply.answered(task);
+    vacationReply.answered(task, user);
     return;
   }
   const how = 'a plain acknowledgement: no draft turn and no check';
   ledger.move(task, it, 'approved', `${AUTO_NOTE}: ${how}`, { text });
   save();
   await errands.sendToRequester(task, it);
-  const took = vacationReply.took(task, 'the reply');
-  vacationReply.answered(task);
+  const took = vacationReply.took(task, user, 'the reply');
+  vacationReply.answered(task, user);
   await caseNote(
     task,
     `**Plain acknowledgement** · ${how}\n**Tiers:** ${[...tiers, 'draft: none', 'check: none'].join(' · ')}\n` +
@@ -327,7 +356,7 @@ export async function acknowledge(task: Task, tiers: readonly string[]): Promise
   if (it.state !== 'sent') return;
   await tellOwner(
     task,
-    `:herb: **Replied for you** to **${who}** ${whereOf(task)}\n**They said:**\n${quote(newest(asked(task), 300))}\n` +
+    `:herb: **Replied for you** to **${who}** ${whereOf(task, user)}\n**They said:**\n${quote(newest(asked(task, user), 300))}\n` +
       `**${config.NAME} said:**\n${quote(text)}\n_${how}._`,
     `Replied for you to ${who}`,
   );

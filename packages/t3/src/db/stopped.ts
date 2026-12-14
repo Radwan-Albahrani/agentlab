@@ -133,6 +133,17 @@ export const SETTLED_BY = {
   started: 'started again since',
 } as const;
 
+// Why a chat is closed in T3 ('' while it is open): gone, archived, or marked settled (a child chat's settle is T3's own).
+// `thread` is null when T3 has no such chat.
+export function closedBy(
+  thread: { deleted: string | null; payload: Record<string, unknown> | null; parent: string | null } | null,
+): string {
+  const p = thread?.payload;
+  if (!thread || !p || thread.deleted || p['deletedAt']) return SETTLED_BY.deleted;
+  if (p['archivedAt']) return SETTLED_BY.archived;
+  return p['settledOverride'] === 'settled' && !thread.parent ? SETTLED_BY.marked : '';
+}
+
 // {run: why its chat is settled} for those of these stopped runs whose chat is; a run T3 no longer has counts as
 // deleted. Three queries: the runs and their chats, the later runs, the owner's messages.
 export function settled(db: T3, runs: readonly string[]): Effect.Effect<Record<string, string>, T3DbError> {
@@ -158,11 +169,9 @@ export function settled(db: T3, runs: readonly string[]): Effect.Effect<Record<s
     const open: { run: string; thread: string; stopped: number }[] = [];
     for (const run of runs) {
       const r = found.get(run);
-      const p = r?.payload;
-      if (!r || !p || r.deleted || p['deletedAt']) out[run] = SETTLED_BY.deleted;
-      else if (p['archivedAt']) out[run] = SETTLED_BY.archived;
-      else if (p['settledOverride'] === 'settled' && !r.parent) out[run] = SETTLED_BY.marked;
-      else open.push({ run, thread: r.thread, stopped: epochMs(r.done) });
+      const closed = closedBy(r ?? null);
+      if (closed) out[run] = closed;
+      else if (r) open.push({ run, thread: r.thread, stopped: epochMs(r.done) });
     }
     if (!open.length) return out;
     const threads = [...new Set(open.map((o) => o.thread))];

@@ -114,6 +114,7 @@ export const ItemData = z.strictObject({
   details: z.string().optional(),
   safe: z.boolean().optional(), // vacation mode's: the agent calls this reply safe to send without the owner's OK
   approve: z.boolean().optional(), // vacation mode's: the owner asked to approve this reply first, so it waits for their yes
+  asker: z.string().optional(), // vacation mode's: the sender this reply answers (a case holds replies to several)
   nudge: Nudge.optional(), // the team watch's: what a message to a teammate is about
   question: z.boolean().optional(),
   poll: Any.optional(),
@@ -279,7 +280,16 @@ export const VacationReview = z.strictObject({
 });
 export type VacationReview = z.infer<typeof VacationReview>;
 
+// A sender vacation mode answers in a case that is not their own errand: where they wrote.
+export const VacationAsk = z.strictObject({
+  ch: z.string(),
+  thread: z.string(), // the thread root their message is in
+  link: z.string(), // their message
+});
+export type VacationAsk = z.infer<typeof VacationAsk>;
+
 export const VacationRecord = z.strictObject({
+  hosted: z.record(z.string(), z.record(z.string(), VacationAsk)).optional(), // by case, then sender: the senders a case answers
   reviews: z.record(z.string(), VacationReview).optional(), // drafts waiting for their check, by task and item
   arrived: z.record(z.string(), z.number()).optional(), // when a case's message was first seen (epoch ms), until it is answered
   context: z.record(z.string(), z.array(z.string())).optional(), // a started case's conversation, until its draft is reviewed

@@ -6,7 +6,17 @@ import { config, dryRun, isOwner } from '@/core/companion-config.ts';
 import { drafts, posts } from '@/features/posts/index.ts';
 import * as jobCommands from './job-commands.ts';
 import { reviewing as reviews } from '@/features/reviews/index.ts';
-import { key, later, machine, save, state, taskIn, tasking as tasks, type Message } from '@/features/tasks/index.ts';
+import {
+  key,
+  later,
+  machine,
+  save,
+  state,
+  taskIn,
+  tasking as tasks,
+  type Message,
+  type Task,
+} from '@/features/tasks/index.ts';
 import { watchChat as watches } from '@/features/watches/index.ts';
 
 async function refuse(channel: string, threadTs: string, user: string | null): Promise<void> {
@@ -74,6 +84,11 @@ async function botReads(msg: Message): Promise<boolean> {
   if (type === 'im' || type === 'mpim' || msg.dm) return ownDm(msg.channel);
   return chat.botIn(msg.channel);
 }
+
+// Where a message in a thread is answered: in that thread. An errand's own thread is the owner's DM, so a message in the
+// channel thread it came from ('source') is answered there, not in the DM.
+const placeIn = (task: Task, ch: string): 'thread' | 'source' =>
+  task.case?.head === 'errand' && task.channel !== ch ? 'source' : 'thread';
 
 export async function route(msg: Message): Promise<void> {
   const { channel: ch, ts, user, thread: thr, dm: inDm, mentioned, raw_text: text } = msg;
@@ -161,10 +176,16 @@ export async function route(msg: Message): Promise<void> {
       later('a guest tagged it', () => requests.guestTagged(ev));
       return;
     }
-    if (task) later('follow-up', () => tasks.followUp(task, text, files, ts, 'thread', user));
+    if (task) later('follow-up', () => tasks.followUp(task, text, files, ts, placeIn(task, ch), user));
     else if (mentioned || !thr || topicDm(ch, inDm, thr)) {
       later('task', () => tasks.start(ch, tts, ts, text, null, user));
     }
+    return;
+  }
+  // the owner writes in a task's own thread in their private chat (where its replies for others wait): it is told to the task
+  const own = inDm && thr && !taskIn(ch, thr) ? cases.ownedDm(ch, thr) : undefined;
+  if (own) {
+    later('follow-up', () => tasks.followUp(own, text, files, ts, 'owner_dm'));
     return;
   }
   const found = inDm && thr && !taskIn(ch, thr) ? cases.at(ch, thr) : null;
@@ -205,7 +226,7 @@ export async function route(msg: Message): Promise<void> {
   } else if (review) {
     later('review answer', () => reviews.answer(review, text, files, ts));
   } else if (task && (mentioned || inDm)) {
-    later('follow-up', () => tasks.followUp(task, text, files, ts, 'thread'));
+    later('follow-up', () => tasks.followUp(task, text, files, ts, placeIn(task, ch)));
   } else if (mentioned && !inDm && !(await chat.botIn(ch))) {
     requests.awaitInvite({ channel: ch, ts, thread_ts: thr, text });
   } else if ((mentioned || (inDm && !thr) || topicDm(ch, inDm, thr)) && !(await reviews.fromSlack(ch, tts, ts, text))) {

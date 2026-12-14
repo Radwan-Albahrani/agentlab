@@ -103,16 +103,6 @@ export async function finishTurn(task: Task, s: t3.Snapshot): Promise<void> {
   nextInLine(task);
 }
 
-// A newer case took this task's chat over: its turn ends without a word (nothing goes to its thread) and its line closes.
-export async function handOver(task: Task): Promise<void> {
-  if (!machine.running(task)) return;
-  resetRetry(task);
-  await closeLine(task, 'continued in a newer case');
-  Object.assign(task, { quiet_since: 0, last_status: '', last_status_at: 0, ended: stamp() });
-  machine.endTurn(task, 'stopped');
-  save();
-}
-
 // The owner's Stop from the hub: the chat and its running helpers are stopped, and only once T3 shows them settled does
 // the turn end as stopped (nothing nudges or retries it then); -> '' or why it is still running.
 export async function stopByOwner(task: Task): Promise<string> {

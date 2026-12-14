@@ -30,7 +30,6 @@ import {
   newTask,
   prompts,
   settled,
-  state,
   tasking as tasks,
   type Json,
   type Message,
@@ -349,14 +348,26 @@ test.each(['colleague', 'own'])('a turn the owner starts in T3 stays in T3: %s',
   for (const u of bot.updates.slice(before[1])) expect([u.channel, u['ts']]).toEqual(head ?? []); // only its status card moves
 });
 
-test('a case a newer case took the chat over from never follows the chat again', async () => {
+test('a turn whose chat was closed in T3 with a question still open ends stopped, and a new message reopens it', async () => {
   const t = await aCase();
-  await ended(t);
-  state.tasks['D_OWNER:newer'] = { ...t, start: '2999-01-01T00:00:00Z', turn: { state: 'ended' } } as unknown as Task;
-  spyOn(t3, 'hasOpenRun').mockResolvedValue(true);
-  await tasks.tick(t);
-  await settled();
+  const before = bot.messages.length;
+  const asked: t3.Snapshot['requests'] = [['R1', 'user_input', { questions: [{ question: 'Update them?' }] }]];
+  await finish(t, '', 'stopped', { closed: 'marked settled in T3', requests: asked });
   expect(machine.running(t)).toBe(false);
+  expect(t.turn?.outcome).toBe('stopped');
+  expect(posted(t.channel, t.thread_ts).slice(before)).toEqual([]);
+  // a new message reopens the same chat and begins a new turn
+  spyOn(t3, 'snapshot').mockResolvedValue(snapshot('completed', ''));
+  spyOn(t3, 'send').mockResolvedValue({ ok: true });
+  await tasks.followUp(t, 'are you still there?', null, '991.0001', 'thread', 'U_ALEX');
+  await settled();
+  expect(machine.running(t)).toBe(true);
+});
+
+test('a chat closed in T3 with nothing open still ends through its normal finish, not as stopped', async () => {
+  const t = await aCase();
+  await finish(t, 'All done.', 'completed', { closed: 'marked settled in T3' });
+  expect(t.turn?.outcome).not.toBe('stopped');
 });
 
 test('approvals go in the case and a newer one replaces the old', async () => {

@@ -114,6 +114,7 @@ export function place(task: Task): Place {
 // Where what the agent sends "to": "thread" or "owner" goes: 'case' (the owner, privately), 'thread' or 't3' (nowhere in the chat app).
 export function finalGoesTo(task: Task): Place {
   if (inT3(task)) return 't3';
+  if (place(task) === 'source' || place(task) === 'owner_dm') return place(task);
   const c = task.case;
   if (!c || c.head === 'errand') return 'thread';
   const by = turn(task).by;

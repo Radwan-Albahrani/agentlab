@@ -137,6 +137,15 @@ test('a cancelled run, or an interrupt, says whether a restart or its owner cut 
   expect(snap('d').last_cut).toBeNull();
 });
 
+test('a snapshot says why its chat is closed in T3, and says nothing while it is open', () => {
+  thread('open', 'Open', null, { settledOverride: 'active' });
+  thread('marked', 'Marked', null, { settledOverride: 'settled' });
+  thread('archived', 'Archived', null, { archivedAt: '2026-11-15T23:00:00Z' });
+  expect(snap('open').closed).toBe('');
+  expect(snap('marked').closed).toBe('marked settled in T3');
+  expect(snap('archived').closed).toContain('archived');
+});
+
 test('a snapshot tells when the newest run was asked for', () => {
   thread('c', 'Chat', null, {});
   expect(snap('c').requested).toBeNull();

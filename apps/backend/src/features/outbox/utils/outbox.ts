@@ -49,7 +49,7 @@ import { OutboxService } from '@/features/outbox/service.ts';
 import { fetchFor } from './fetch.ts';
 import type { DeliverData } from './deliver.ts';
 import * as gate from './gate.ts';
-import { cases, config, errands, log, owner, polls, posts, vacationTeam } from './host.ts';
+import { cases, config, errands, log, owner, polls, posts, vacationReply, vacationTeam } from './host.ts';
 
 const deliver = () => useService(OutboxJobs, (j) => Effect.succeed(j));
 
@@ -104,6 +104,9 @@ export function resolve(task: Task, to: unknown): [string, string, string] {
   if (p.kind === 'errand' && (low === 'requester' || low === chat.name(p.user).toLowerCase())) {
     return ['requester', chat.name(p.user), ''];
   }
+  // a case that answers a vacation-mode sender: that sender's name (or "requester" when there is one) is theirs
+  const asker = vacationReply.askerNamed(task, t);
+  if (asker) return ['requester', chat.name(asker), ''];
   if (low === 'private' || low === 'dm') {
     if (!chat.isGuest(task.channel))
       return ['', '', '"private" only moves a guest mention into a DM; this conversation is not one'];
@@ -190,6 +193,10 @@ function record(task: Task, box: string, kind: string, raw: Record<string, unkno
     const [app, onProblem] = target === 'people' ? appOn(raw['on']) : ['', onOnly(raw['on'])];
     const problem = toProblem || onProblem;
     const fields: ItemData = { to: target, label, text, files };
+    if (target === 'requester') {
+      const asker = vacationReply.askerNamed(task, str(raw['to']));
+      if (asker) fields.asker = asker;
+    }
     if (isRecord(raw['poll'])) fields.poll = raw['poll'];
     // vacation mode's call on a reply to the sender, and why (a task that is not vacation mode's never reads them)
     if (raw['safe'] === true || raw['safe'] === false) fields.safe = raw['safe'];
@@ -318,6 +325,10 @@ async function message(task: Task, it: Item): Promise<void> {
     if (to === 'owner') {
       // the owner's own ask in a group: its thread in their private chat, not the group
       [ch, tts] = !task.case && !chat.isDm(task.channel) ? await cases.ownerDm(task) : await cases.ownerPlace(task);
+    } else if (machine.place(task) === 'source' && task.source_ch && task.source_thread) {
+      [ch, tts] = [task.source_ch, task.source_thread]; // a tag in the thread a case came from is answered there
+    } else if (machine.place(task) === 'owner_dm' && task.owner_dm) {
+      [ch, tts] = [chat.dmOwner(task.channel), task.owner_dm]; // the owner wrote in the task's own thread in their DM
     }
     const held = attachments.held(it);
     const text = it.text ?? '';

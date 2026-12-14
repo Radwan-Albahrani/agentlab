@@ -19,6 +19,7 @@ import {
   vacationOf,
   type Vacation,
 } from '@agentlab/core/vacation-rules';
+import { handleOf } from '@agentlab/core/docket-rules';
 import { chat, slack } from '@/features/channels/index.ts';
 import { COMP, config, log, ownerIn } from '@/core/companion-config.ts';
 import * as cases from './cases.ts';
@@ -99,14 +100,74 @@ export function event(
 export const convKey = (ch: string, thread: string | null, im: boolean): string =>
   `${ch} ${thread ?? (im ? 'dm' : '')}`;
 
-const taskConv = (task: Task): string =>
-  convKey(task.source_ch ?? '', task.source_thread ?? null, task.source_im ?? false);
+// --- the senders a case answers --------------------------------------------------------------------------------------------
+// Vacation mode answers a sender inside the thread's one case, whatever kind it is: the sender's own errand (the case vacation
+// mode opened for them) or a case that was there already, which then also answers them (`record().hosted`). A reply is
+// the ledger item that names its sender (`asker`), so each person's reply is checked, held and sent on its own.
+
+// The sender a reply item answers: the item's asker, else the case's own requester (a reply of an older release).
+export const askerOf = (task: Task, it?: Item | null): string => it?.asker ?? task.party?.user ?? '';
+
+// Do vacation mode's rules hold for this reply to a sender (its check, holding, approvals and gap)?
+export const applies = (task: Task, it: Item): boolean => Boolean(it.asker) || isVacation(task);
+
+// The sender a message's "to" names among those this case answers for vacation mode ('' when it names none); "requester" names
+// the only one.
+export function askerNamed(task: Task, to: string): string {
+  const users = Object.keys(record().hosted?.[keyOf(task)] ?? {});
+  const low = handleOf(to);
+  const named = users.find((u) => chat.name(u).toLowerCase() === low);
+  return named ?? (low === 'requester' && users.length === 1 ? (users[0] ?? '') : '');
+}
+
+// Where a sender of this case wrote, null when vacation mode does not answer them in it.
+export interface Where {
+  ch: string;
+  thread: string | null;
+  im: boolean;
+  link: string;
+}
+
+export function whereIs(task: Task, user: string): Where | null {
+  const hosted = record().hosted?.[keyOf(task)]?.[user];
+  if (hosted) return { ch: hosted.ch, thread: hosted.thread, im: false, link: hosted.link };
+  if (!isVacation(task) || task.party?.user !== user) return null;
+  return {
+    ch: task.source_ch ?? '',
+    thread: task.source_thread ?? null,
+    im: task.source_im ?? false,
+    link: task.source ?? '',
+  };
+}
+
+// The case begins to answer this sender: where they wrote is kept.
+export function host(task: Task, user: string, where: Omit<Where, 'im'>): void {
+  if (isVacation(task) && task.party?.user === user) return; // their own errand
+  const rec = record();
+  const all = rec.hosted ?? {};
+  const hosted = all[keyOf(task)] ?? {};
+  all[keyOf(task)] = hosted;
+  rec.hosted = all;
+  hosted[user] = { ch: where.ch, thread: where.thread ?? '', link: hosted[user]?.link || where.link };
+  save();
+}
+
+// The key a sender's exchange is kept under (arrived, context, tiers, holding, followed): the errand's own sender keeps the
+// case's key, as before; anyone else the case answers gets one of their own.
+export const exchangeKey = (task: Task, user: string): string =>
+  isVacation(task) && task.party?.user === user ? keyOf(task) : `${keyOf(task)}~${user}`;
+
+// The conversation a sender wrote in, as replies are counted.
+function convOf(task: Task, user: string): string {
+  const w = whereIs(task, user);
+  return convKey(w?.ch ?? '', w?.thread ?? null, w?.im ?? false);
+}
 
 // What the sender wrote, as the case holds it: every message of theirs, oldest first ('' when not found).
-export function asked(task: Task): string {
+export function asked(task: Task, user: string): string {
   return ledger
     .items(task)
-    .filter((i) => i.kind === 'in' && !i.private && i.by === task.party?.user)
+    .filter((i) => i.kind === 'in' && !i.private && i.by === user)
     .map((i) => i.text ?? '')
     .filter(Boolean)
     .join('\n');
@@ -124,34 +185,54 @@ export function newest(text: string, limit: number): string {
         .trimStart()}`;
 }
 
-// The case a new message in this conversation joins: one vacation mode opened whose real reply has not gone yet. It is being
-// drafted or checked, or its draft waits for the person (a holding reply may have gone). Once the real reply went (or was
-// approved, or the person chose not to reply), a later message is its own follow-up.
-export function openCase(conv: string): Task | null {
-  for (const task of Object.values(state.tasks)) {
-    if (!isVacation(task) || taskConv(task) !== conv || task.closed) continue;
-    const replies = ledger.items(task).filter((i) => i.kind === 'message' && i.to === 'requester');
-    if (replies.some((i) => ['approved', 'sent', 'rejected'].includes(i.state))) continue;
-    if (machine.running(task) || replies.some((i) => ['received', 'awaiting_owner'].includes(i.state))) return task;
-  }
-  return null;
-}
+// The replies to a sender in a case.
+const repliesTo = (task: Task, user: string): Item[] =>
+  ledger.items(task).filter((i) => i.kind === 'message' && i.to === 'requester' && askerOf(task, i) === user);
 
-// The case of this conversation whose reply to this sender went within the last day: their next message is its follow-up
-// (an older reply is a new topic). A plain away note's case has no agent chat (`task.thread` is empty): its follow-up
-// is a new case that drafts a real reply.
-export function repliedCase(conv: string, user: string): Task | null {
-  const since = Date.now() - VACATION_FOLLOW_UP_MS;
+const taskConv = (task: Task): string =>
+  convKey(task.source_ch ?? '', task.source_thread ?? null, task.source_im ?? false);
+
+// The vacation errand with a chat that a direct message's conversation has for this sender: the newest one still answering
+// them or that answered them within the day (a direct message has no thread to hold a case of its own, so it keeps one case
+// per conversation and topic).
+export function errandIn(conv: string, user: string): Task | null {
   const found = Object.values(state.tasks).filter(
     (task) =>
       isVacation(task) &&
+      task.thread &&
+      task.source_im &&
       taskConv(task) === conv &&
-      task.party?.user === user &&
-      ledger
-        .items(task)
-        .some((i) => i.kind === 'message' && i.to === 'requester' && i.state === 'sent' && i.updated >= since),
+      (isOpen(task, user) || wasReplied(task, user)),
   );
   return found.at(-1) ?? null;
+}
+
+// Did vacation mode send this sender a plain away note in this conversation within the last day (a case without a chat)?
+export function awayNoted(conv: string, user: string): boolean {
+  return Object.values(state.tasks).some(
+    (task) =>
+      isVacation(task) &&
+      !task.thread &&
+      task.party?.user === user &&
+      taskConv(task) === conv &&
+      wasReplied(task, user),
+  );
+}
+
+// Is a message of this sender in this case one it is still answering: its real reply has not gone yet. It is being drafted or
+// checked, or its draft waits for the person (a holding reply may have gone). Once the real reply went (or was approved, or
+// the person chose not to reply), a later message is its own follow-up.
+export function isOpen(task: Task, user: string): boolean {
+  if (task.closed || !whereIs(task, user)) return false;
+  const replies = repliesTo(task, user);
+  if (replies.some((i) => ['approved', 'sent', 'rejected'].includes(i.state))) return false;
+  return machine.running(task) || replies.some((i) => ['received', 'awaiting_owner'].includes(i.state));
+}
+
+// Did a reply to this sender go within the last day: their next message is its follow-up (an older reply is a new topic).
+export function wasReplied(task: Task, user: string): boolean {
+  const since = Date.now() - VACATION_FOLLOW_UP_MS;
+  return repliesTo(task, user).some((i) => i.state === 'sent' && i.updated >= since);
 }
 
 // A message the companion posted to a sender (the reply, the holding or waiting note) goes out as the person, so it
@@ -169,53 +250,60 @@ export function isOwn(m: { ts: string; text: string }): boolean {
   return record().own?.includes(m.ts) === true || hasMarker(m.text);
 }
 
-// The text of the latest reply that went to the sender ('' when none).
-export function replySent(task: Task): string {
-  const sent = ledger.items(task).filter((i) => i.kind === 'message' && i.to === 'requester' && i.state === 'sent');
-  return sent.at(-1)?.text ?? '';
+// What an earlier reply to this sender in the case came to, for their new message: null when they are still being answered or
+// this is their first message in the case, else the text of the reply that went ('' when none did).
+export function earlierReply(task: Task, user: string): string | null {
+  const replies = repliesTo(task, user);
+  if (isOpen(task, user) || !replies.length) return null;
+  return replies.findLast((i) => i.state === 'sent')?.text ?? '';
 }
 
 // The sender wrote again after the reply went: what is drafted now is a new round of the case, with its own one reply.
-export function startRound(task: Task): void {
-  (record().followed ??= {})[keyOf(task)] = ledger.items(task).length;
+export function startRound(task: Task, user: string): void {
+  (record().followed ??= {})[exchangeKey(task, user)] = ledger.items(task).length;
   save();
 }
 
-// The ledger items of the case's current round: all of them, or those after its latest follow-up came in.
-const inRound = (task: Task): Item[] => ledger.items(task).slice(record().followed?.[keyOf(task)] ?? 0);
+// This sender's reply items of the case's current round: all of them, or those after their latest follow-up came in.
+const inRound = (task: Task, user: string): Item[] =>
+  repliesTo(task, user).filter(
+    (i) => ledger.items(task).indexOf(i) >= (record().followed?.[exchangeKey(task, user)] ?? 0),
+  );
 
-// The draft under review, or one the agent has handed in and not yet checked, is withdrawn: a newer message makes it stale.
-// (A draft waiting on the person is replaced by errands.replaceWaiting.)
-export function withdrawDraft(task: Task): void {
+// The sender's draft under review, or one the agent has handed in and not yet checked, is withdrawn: a newer message makes
+// it stale. (A draft waiting on the person is replaced by errands.replaceWaiting.)
+export function withdrawDraft(task: Task, user: string): void {
   const rec = record();
-  for (const [k, r] of Object.entries(rec.reviews ?? {})) if (r.task === keyOf(task)) delete rec.reviews?.[k];
-  for (const it of ledger.items(task)) {
-    if (it.kind === 'message' && it.to === 'requester' && it.state === 'received') {
-      ledger.move(task, it, 'replaced', 'a newer message from the sender joined the case');
-    }
+  for (const [k, r] of Object.entries(rec.reviews ?? {})) {
+    const it = r.task === keyOf(task) ? ledger.get(task, r.item) : undefined;
+    if (it && askerOf(task, it) === user) delete rec.reviews?.[k];
+  }
+  for (const it of repliesTo(task, user)) {
+    if (it.state === 'received') ledger.move(task, it, 'replaced', 'a newer message from the sender joined the case');
   }
   save();
 }
 
-// Where it came from, in words.
-export function whereOf(task: Task): string {
-  return task.source_im ? 'in a direct message' : `in ${chat.channelRef(task.source_ch ?? '')}`;
+// Where the sender wrote, in words.
+export function whereOf(task: Task, user: string): string {
+  const w = whereIs(task, user);
+  return w?.im ? 'in a direct message' : `in ${chat.channelRef(w?.ch ?? '')}`;
 }
 
 // Why no reply may go to this sender at all, whatever it says ('' when one may): the person's own rules, which the
 // check cannot change. The draft's own words are checked apart (textProblems). `held`: a holding reply already went to this
 // message, which is no reason to hold the real one back.
-export async function stopReason(task: Task, held = false): Promise<string> {
+export async function stopReason(task: Task, user: string, held = false): Promise<string> {
   if (!active()) return 'vacation mode ended before it could go';
-  const last = record().replied[taskConv(task)] ?? 0;
+  const last = record().replied[convOf(task, user)] ?? 0;
   // the gap keeps a second case out of a conversation just answered: a case's own follow-up is not one
-  const followUp = record().followed?.[keyOf(task)] !== undefined;
+  const followUp = record().followed?.[exchangeKey(task, user)] !== undefined;
   if (!held && !followUp && Date.now() - last < VACATION_REPLY_GAP_MS)
     return 'it answered this conversation a moment ago';
-  if (inRound(task).some((i) => i.kind === 'message' && i.to === 'requester' && i.state === 'sent')) {
+  if (inRound(task, user).some((i) => i.state === 'sent')) {
     return 'one reply to this message already went';
   }
-  if (!(await teamMember(task))) return 'the sender is outside the team';
+  if (!(await teamMember(user))) return 'the sender is outside the team';
   return '';
 }
 
@@ -236,26 +324,30 @@ export function begin(task: Task, it: Item): void {
   const rec = record();
   const k = `${keyOf(task)}|${it.id}`;
   if (rec.reviews?.[k]) return;
+  const user = askerOf(task, it);
+  const x = exchangeKey(task, user);
   const byOwner = askedByOwner(task);
-  const taken = Object.values(rec.reviews ?? {}).some((r) => r.task === keyOf(task));
-  const answered = (i: Item): boolean =>
-    i.id !== it.id && i.to === 'requester' && ['approved', 'sent', 'awaiting_owner'].includes(i.state);
-  if (!byOwner && (taken || inRound(task).some(answered))) {
+  const taken = Object.values(rec.reviews ?? {}).some((r) => {
+    const other = r.task === keyOf(task) ? ledger.get(task, r.item) : undefined;
+    return other !== undefined && askerOf(task, other) === user;
+  });
+  const answered = (i: Item): boolean => i.id !== it.id && ['approved', 'sent', 'awaiting_owner'].includes(i.state);
+  if (!byOwner && (taken || inRound(task, user).some(answered))) {
     ledger.move(task, it, 'refused', 'one reply to this message is already under review, sent or waiting for you');
     return;
   }
   attachments.settle(it, 'withhold', 'a reply for the person carries no files'); // text only goes
-  const lines = rec.context?.[keyOf(task)] ?? [];
-  delete rec.context?.[keyOf(task)];
-  const tiers = rec.tiers?.[keyOf(task)] ?? [];
-  delete rec.tiers?.[keyOf(task)];
+  const lines = rec.context?.[x] ?? [];
+  delete rec.context?.[x];
+  const tiers = rec.tiers?.[x] ?? [];
+  delete rec.tiers?.[x];
   (rec.reviews ??= {})[k] = {
     task: keyOf(task),
     item: it.id,
     draft: it.text ?? '',
     round: 0,
     deep: false,
-    held: wasHeld(task),
+    held: wasHeld(task, user),
     byOwner,
     tries: 0,
     notBefore: 0,
@@ -269,23 +361,23 @@ export function begin(task: Task, it: Item): void {
 }
 
 // How long a case took from its message to now, written for the case and logged ('' when its arrival is not known).
-export function took(task: Task, what: string): string {
-  const at = record().arrived?.[keyOf(task)];
+export function took(task: Task, user: string, what: string): string {
+  const x = exchangeKey(task, user);
+  const at = record().arrived?.[x];
   if (at === undefined) return '';
   const ms = Date.now() - at;
-  log.info('vacation latency', keyOf(task), what, `${Math.round(ms / 1000)} s`);
+  log.info('vacation latency', x, what, `${Math.round(ms / 1000)} s`);
   return `${Math.round(ms / 1000)} s from their message to ${what}`;
 }
 
-// The case is answered (or left alone): its arrival need not be kept.
-export function answered(task: Task): void {
-  if (record().arrived) delete record().arrived?.[keyOf(task)];
+// The sender's message is answered (or left alone): its arrival need not be kept.
+export function answered(task: Task, user: string): void {
+  if (record().arrived) delete record().arrived?.[exchangeKey(task, user)];
   save();
 }
 
 // Not a bot, deactivated, guest or Slack Connect user (the sender of a reply that goes unseen is one of the team).
-async function teamMember(task: Task): Promise<boolean> {
-  const uid = task.party?.user ?? '';
+async function teamMember(uid: string): Promise<boolean> {
   try {
     const res = await slack().client.users.info({ user: uid });
     const u = (res.user ?? {}) as Record<string, unknown>;
@@ -296,45 +388,56 @@ async function teamMember(task: Task): Promise<boolean> {
 }
 
 // What goes to the sender: the marker, what they asked (so the reply is understood where it lands) and the reply.
-export function frame(task: Task, text: string): string {
+export function frame(task: Task, user: string, text: string): string {
   const owner = chat.name(ownerIn('slack'));
-  const said = asked(task);
-  const link = task.source ?? '';
+  const said = asked(task, user);
+  const link = whereIs(task, user)?.link ?? '';
   const context = said ? `${quote(newest(said, 200))}${link ? `\n<${link}|your message>` : ''}\n\n` : '';
   return `${markerLine(owner)}\n${context}${text.trim()}`;
 }
 
 // A reply went: it counts against this conversation's gap, and is one of the day's sent replies.
 export function sent(task: Task, it: Item): void {
-  record().replied[taskConv(task)] = Date.now();
-  forgetHolding(task);
+  const user = askerOf(task, it);
+  record().replied[convOf(task, user)] = Date.now();
+  forgetHolding(task, user);
   save();
-  const who = cases.who(task);
+  const who = chat.name(user);
   event(VACATION_EVENTS.sent, `Replied to ${who}`, { task: keyOf(task), to: who, detail: it.text ?? '' });
 }
 
 // The holding reply went: it counts against this conversation's gap too, and the case remembers the sender was told, so
 // a later draft of it is not held by the gap and the sender is not told twice.
-export function holdingSent(task: Task): void {
-  record().replied[taskConv(task)] = Date.now();
-  (record().holding ??= {})[keyOf(task)] = true;
+export function holdingSent(task: Task, user: string): void {
+  record().replied[convOf(task, user)] = Date.now();
+  (record().holding ??= {})[exchangeKey(task, user)] = true;
   save();
 }
 
-// The sender of this case was already told it was passed on.
-export const wasHeld = (task: Task): boolean => record().holding?.[keyOf(task)] === true;
+// The sender was already told it was passed on.
+export const wasHeld = (task: Task, user: string): boolean => record().holding?.[exchangeKey(task, user)] === true;
 
-// The case ended (its reply went, the person chose not to reply, it failed or was stopped): nothing more is drafted for it.
-// Not `answered`: that runs while the case still waits for the person, right after its holding reply.
-export function forgetHolding(task: Task): void {
-  if (record().holding) delete record().holding?.[keyOf(task)];
+// The sender's exchange ended (its reply went, the person chose not to reply, it failed or was stopped): nothing more is
+// drafted for it. Not `answered`: that runs while the case still waits for the person, right after its holding reply.
+export function forgetHolding(task: Task, user: string): void {
+  if (record().holding) delete record().holding?.[exchangeKey(task, user)];
+  save();
+}
+
+// The case was stopped: none of its senders' exchanges goes on.
+export function forgetHoldings(task: Task): void {
+  const holding = record().holding;
+  if (!holding) return;
+  for (const k of Object.keys(holding)) {
+    if (k === keyOf(task) || k.startsWith(`${keyOf(task)}~`)) delete holding[k];
+  }
   save();
 }
 
 // The person chose not to reply.
-export function declined(task: Task): void {
-  forgetHolding(task);
-  const who = cases.who(task);
+export function declined(task: Task, user: string): void {
+  forgetHolding(task, user);
+  const who = chat.name(user);
   event(VACATION_EVENTS.skipped, `Left alone: ${who}`, {
     task: keyOf(task),
     to: who,
@@ -343,12 +446,18 @@ export function declined(task: Task): void {
 }
 
 // A reply that could not be sent.
-export function failed(task: Task, why: string): void {
-  forgetHolding(task);
-  event(VACATION_EVENTS.failed, `Could not reply to ${cases.who(task)}`, {
+export function failed(task: Task, user: string, why: string): void {
+  forgetHolding(task, user);
+  event(VACATION_EVENTS.failed, `Could not reply to ${chat.name(user)}`, {
     task: keyOf(task),
-    to: cases.who(task),
+    to: chat.name(user),
     detail: why,
     ok: false,
   });
+}
+
+// Where the owner reads and decides about a reply to a sender: an errand's own thread, a case's private thread, else (a
+// task in a thread others read) its own thread in the owner's DM: the held reply and why it is held are for the owner alone.
+export async function spot(task: Task): Promise<[string, string | null]> {
+  return !task.case && !chat.isDm(task.channel) ? cases.ownerDm(task) : cases.ownerPlace(task);
 }

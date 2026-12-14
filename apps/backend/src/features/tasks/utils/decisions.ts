@@ -100,7 +100,7 @@ export function kindOf(it: Item): ItemDecision | null {
 }
 
 function itemRow(k: string, task: Task, it: Item): DecisionRow | null {
-  const who = cases.who(task);
+  const who = it.asker ? chat.name(it.asker) : cases.who(task);
   const at = Number(it.updated || it.at);
   const id = `item|${k}|${it.id}`;
   const md = it.md || it.text || '';
@@ -119,7 +119,7 @@ function itemRow(k: string, task: Task, it: Item): DecisionRow | null {
       return row(id, 'post', at, title, md, who, k, yes, no);
     }
     case 'reply':
-      if (task.audit?.via === VACATION_VIA) {
+      if (it.asker || task.audit?.via === VACATION_VIA) {
         return row(id, 'reply', at, `Reply to ${who} for you?`, md, who, k, 'Send as is', "Don't reply");
       }
       return row(id, 'reply', at, `Send to ${who}?`, md, who, k, `Send to ${who}`, "Don't send");
@@ -301,10 +301,15 @@ async function redo(id: string, text: string): Promise<boolean> {
   save();
   await buttons.updateCard(task, it, card, 'Changed', `:pencil2: Changed by you at ${say()}: ${text}`);
   const owner = chat.name(chat.owner(task.channel));
-  const about = kind === 'reply' ? cases.who(task) : firstSentence(String(it.action || it.text || ''), 80);
+  const about =
+    kind === 'reply'
+      ? it.asker
+        ? chat.name(it.asker)
+        : cases.who(task)
+      : firstSentence(String(it.action || it.text || ''), 80);
   // a vacation reply's change is an instruction like any the owner gives: the agent's new reply is checked again
   const again =
-    kind === 'reply' && task.audit?.via === VACATION_VIA
+    kind === 'reply' && (it.asker || task.audit?.via === VACATION_VIA)
       ? `Do what ${owner} says; if a reply to ${about} follows from it, send it through the outbox as usual.`
       : `Redo it with this change and ask again the same way, so ${owner} sees the new one.`;
   const msg =

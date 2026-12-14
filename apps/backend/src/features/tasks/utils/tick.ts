@@ -14,8 +14,7 @@ import * as nudge from './nudge.ts';
 import { isReview, postLine, quiet, setLine, THINKING } from './lines.ts';
 import { closeLine, howToAnswer, questionText, reply, workingLine } from './progress.ts';
 import type { Json, Task } from './shapes.ts';
-import { state } from './state.ts';
-import { heldLine, holdForLimit, holdForSignIn, retryTransient, sayLine, unpause } from './waits.ts';
+import { endClosed, heldLine, holdForLimit, holdForSignIn, retryTransient, sayLine, unpause } from './waits.ts';
 
 export const LINE_STALE_MS = 5 * MINUTE_MS; // how long a turn's line may stand unchanged before the watchdog says what is going on
 
@@ -55,15 +54,9 @@ export function followed(task: Task, at: number): boolean {
   return machine.running(task) || at - epochMs(last) < FOLLOW_FOR_MS;
 }
 
-// A chat belongs to its newest case: an older case of the same chat (one a newer case took over) never follows it again.
-function takenOver(task: Task): boolean {
-  return Object.values(state.tasks).some((t) => t !== task && t.thread === task.thread && t.start > task.start);
-}
-
 // Reactivate a finished task (under 3 days old) whose chat is running again.
 async function resumeIfRunning(task: Task): Promise<boolean> {
-  if (!task.thread || now() - epochMs(task.start) > FOLLOW_FOR_MS || takenOver(task)) return false;
-  if (!(await t3.hasOpenRun(task.thread))) return false;
+  if (!task.thread || now() - epochMs(task.start) > FOLLOW_FOR_MS || !(await t3.hasOpenRun(task.thread))) return false;
   const stamped = stamp();
   machine.beginTurn(task, 't3', 't3'); // answered in T3 only (machine.inT3)
   Object.assign(task, {
@@ -85,6 +78,11 @@ export async function tick(task: Task): Promise<void> {
   if (!machine.running(task) && !(await resumeIfRunning(task))) return;
   const s = await t3.snapshot(task.thread, task.seen);
   const at = now();
+  // closed in T3 with nothing running and a request nobody can answer: the turn ends here (a new message reopens the chat)
+  if (s.closed && !s.running && !s.workers.some(([, , running]) => running) && s.requests.length) {
+    await endClosed(task, s.closed, 'Stopped, its chat was closed in T3');
+    return;
+  }
   await syncTitle(task, s);
   await takenToT3(task, s);
   escalationBegun(task, s, at);

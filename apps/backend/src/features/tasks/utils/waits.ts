@@ -198,19 +198,16 @@ export async function holdForSignIn(task: Task, s: t3.Snapshot, at: number): Pro
 
 export const CLOSED_EVERY_MS = MINUTE_MS; // between two looks at whether a usage-limit wait was cancelled or settled
 
-// A usage-limit wait nobody will end: the owner cancelled the chat's restart or settled it. The turn ends as stopped
-// and its line says cancelled, never paused with a resume time.
-async function endClosedPause(task: Task, why: string): Promise<void> {
+// A turn nobody will carry on: the owner cancelled the chat's restart or settled it. It ends as stopped, and its line says
+// cancelled (never paused with a resume time, never working). `what` is the activity's title; a new message reopens the chat.
+export async function endClosed(task: Task, why: string, what: string): Promise<void> {
   resetRetry(task);
   machine.cancelPause(task, why);
   await closeLine(task, `cancelled: ${why}`);
   await ended(task, 'stopped', false);
   await chat.turnEnded(task.channel, task.trigger_ts, '', 'stopped');
-  COMP.event('stopped', `Cancelled while paused for the usage limit: ${(task.title || '').slice(0, 80)}`, {
-    task: keyOf(task),
-    detail: why,
-  });
-  log.info('usage-limit wait cancelled', task.thread, why);
+  COMP.event('stopped', `${what}: ${(task.title || '').slice(0, 80)}`, { task: keyOf(task), detail: why });
+  log.info(what.toLowerCase(), task.thread, why);
   Object.assign(task, { quiet_since: 0, last_status: '', last_status_at: 0, ended: stamp() });
   machine.endTurn(task, 'stopped');
   nextInLine(task);
@@ -241,7 +238,7 @@ export async function holdForLimit(task: Task, s: t3.Snapshot, at: number): Prom
       machine.pauseChecked(task, at);
       const closed = await t3.pauseClosed(task.thread);
       if (closed) {
-        await endClosedPause(task, closed);
+        await endClosed(task, closed, 'Cancelled while paused for the usage limit');
         return true;
       }
     }

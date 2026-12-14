@@ -71,6 +71,11 @@ export async function ownerDm(task: Task): Promise<[string, string | null]> {
   return [dm, thread];
 }
 
+// The task whose own thread in the owner's private chat this is (ownerDm).
+export function ownedDm(ch: string, thread: string): Task | undefined {
+  return Object.values(state.tasks).find((t) => t.owner_dm === thread && chat.dmOwner(t.channel) === ch);
+}
+
 export function who(task: Task): string {
   return chat.name(machine.party(task).user);
 }

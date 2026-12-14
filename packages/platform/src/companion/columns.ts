@@ -238,7 +238,7 @@ export const ITEM_FIELDS: ColumnField[] = inMs(
     raw_to: RawTo,
     change: Any,
     history: ItemHistory,
-  }).concat([f('safe', 'bool'), { ...f('nudge', 'json'), schema: Nudge }, f('approve', 'bool')]),
+  }).concat([f('safe', 'bool'), { ...f('nudge', 'json'), schema: Nudge }, f('approve', 'bool'), f('asker', 'text')]),
 );
 
 // A poll's fields that are one column each (its options and voters are rows of poll_options and poll_voters).

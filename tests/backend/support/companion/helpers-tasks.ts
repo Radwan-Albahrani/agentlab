@@ -83,5 +83,6 @@ export function aSnapshot(status: string | null, answer: string | null = null): 
     title: null,
     error: '',
     limit: [false, null],
+    closed: '',
   };
 }
