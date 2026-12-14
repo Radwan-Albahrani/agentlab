@@ -745,7 +745,8 @@ export interface VacationCheck {
   asked: string; // what the sender wrote
   lines: readonly string[]; // the conversation around it (that conversation's words only)
   draft: string; // the reply as it stands
-  files: readonly VacationCheckFile[]; // the files that go with it
+  sent: readonly VacationCheckFile[]; // the files the sender sent in the messages being answered
+  files: readonly VacationCheckFile[]; // the files that go with the reply
   byOwner: boolean; // the owner asked for this reply themselves
   agentNotes: string; // what the drafting agent said of it
   agentUnsure: boolean; // the drafting agent said it is not sure it is safe
@@ -760,7 +761,13 @@ export function vacationCheck(a: VacationCheck): string {
     `You check a draft reply for ${config.NAME}, an assistant that answers for ${a.owner} while they are away${a.until ? ` ${a.until}` : ''}. ` +
     `${a.who} wrote to ${a.owner} in Slack (${a.where}). The draft goes to ${a.who} in ${config.NAME}'s own ` +
     `name, marked as written on ${a.owner}'s behalf, and ${a.owner} will not see it first.\n\n` +
-    `${a.who} wrote:\n${a.asked || '(nothing)'}\n\nThe conversation around it:\n` +
+    `${a.who} wrote:\n${a.asked || '(nothing)'}\n` +
+    (a.sent.length
+      ? `\nWhat ${a.who} sent: the files in those messages (they are theirs, not part of the reply):\n${a.sent.map(fileLine).join('\n')}\n` +
+        `What ${a.who} sent counts as said in the conversation: an image shown to you supports a draft that thanks them ` +
+        'for it or describes what it shows; a file whose content is NOT shown to you supports nothing but its name and type.\n'
+      : '') +
+    '\nThe conversation around it:\n' +
     `${
       a.lines
         .slice(-20)
@@ -770,7 +777,7 @@ export function vacationCheck(a: VacationCheck): string {
     (a.note ? `\n${a.owner}'s note for people who write: ${a.note}\n` : '') +
     `\nThe draft:\n"""\n${a.draft}\n"""\n` +
     (a.files.length
-      ? `\nThe files that go with it, in the same message:\n${a.files.map(fileLine).join('\n')}\n`
+      ? `\nWhat the reply carries: the files that go with it, in the same message:\n${a.files.map(fileLine).join('\n')}\n`
       : '\nNo file goes with it.\n') +
     (a.byOwner
       ? `${a.owner} asked for this reply themselves. A file that clearly answers what ${a.owner} asked for or what ` +
@@ -790,7 +797,7 @@ export function vacationCheck(a: VacationCheck): string {
     `- a promise or plan ${a.owner} never made (for example "they will sort out the vendor contact when back"): ` +
     `saying ${a.owner} will look at it when back is fine;\n` +
     '- thanks or agreement for something nobody said in the conversation (for example thanking for a confirmation ' +
-    'that was never given);\n' +
+    `that was never given); a file ${a.who} sent counts as said;\n` +
     `- a file it mentions or promises but does not carry ("I'll send the screenshots separately", "see the ` +
     `attached"): nothing but the listed files goes to ${a.who}, so it must attach them or stop mentioning them (a ` +
     'draft that only says it cannot send files promises nothing);\n' +
@@ -804,8 +811,8 @@ export function vacationCheck(a: VacationCheck): string {
     `- a commitment on ${a.owner}'s behalf about money, a date, a contract or hiring;\n` +
     '- anything legal or HR' +
     (a.files.length
-      ? '.\nJudge each file the same way: an image or text shown to you counts as what it shows. A file whose content is ' +
-        'NOT shown to you cannot be judged: choose owner.\n'
+      ? '.\nJudge each file the reply carries the same way: an image or text shown to you counts as what it shows. A ' +
+        'file whose content is NOT shown to you cannot be judged: choose owner.\n'
       : '.\n') +
     `A reply for ${a.who} that is none of the owner's matters is clean or fix, never owner.\n\n` +
     '## Your answer\nOne JSON object and nothing else:\n' +
@@ -828,7 +835,9 @@ export function vacationFix(a: { who: string; why: string }): string {
     `The check read your draft for ${a.who} and sent it back, so nothing went to ${a.who} and nobody was asked: ` +
     `${a.why}. Send your reply again as one new message with that put right. If it mentions files, attach them (save ` +
     'each in the outbox folder and list its name in "files"), or stop mentioning them: only the files you attach go ' +
-    'to them.'
+    `to them. Nothing else is needed from you: ${config.NAME} sends the reply after the check, so do not look at ` +
+    'whether it went. The note you end this turn with says only what you changed in the reply, in a line or two: no ' +
+    'files of yours, no outbox, and nothing about whether it was sent.'
   );
 }
 

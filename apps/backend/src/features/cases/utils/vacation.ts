@@ -65,6 +65,7 @@ import {
   exchangeKey,
   host,
   isOpen,
+  keepReceived,
   own,
   record,
   spot,
@@ -495,6 +496,7 @@ async function join(task: Task, p: Request, scope: Scope, sent: string | null, h
   const [lines, files] = await errands.gather(p, task.outbox);
   const all = askedOf(task, p.user);
   (record().context ??= {})[x] = lines.slice(-15).map((l) => l.slice(0, 300));
+  keepReceived(x, files);
   (record().tiers ??= {})[x] = [
     sent === null ? 'a later message joined the case: draft redone' : 'a follow-up after the reply: the agent decides',
   ];
@@ -751,6 +753,7 @@ async function start(p: Request, scope: Scope, v: Vacation, again: boolean, card
   if (again && made) startRound(made, p.user); // the sender's earlier away note must not hold back this real reply
   (record().arrived ??= {})[key(dm, head)] = p.first ?? Date.now();
   (record().context ??= {})[key(dm, head)] = lines.slice(-15).map((l) => l.slice(0, 300)); // for the check, later
+  keepReceived(key(dm, head), files);
   (record().tiers ??= {})[key(dm, head)] = tiers;
   save();
   seen(head);

@@ -23,6 +23,7 @@ import { handleOf } from '@agentlab/core/docket-rules';
 import { chat, slack } from '@/features/channels/index.ts';
 import { COMP, config, log, ownerIn } from '@/core/companion-config.ts';
 import * as cases from './cases.ts';
+import { sentMarker } from './vacation-files.ts';
 import {
   keyOf,
   ledger,
@@ -168,6 +169,26 @@ export function asked(task: Task, user: string): string {
     .items(task)
     .filter((i) => i.kind === 'in' && !i.private && i.by === user)
     .map((i) => i.text ?? '')
+    .filter(Boolean)
+    .join('\n');
+}
+
+// The files a sender sent, as the agent sees their paths: kept for the check of the reply until their exchange ends.
+export function keepReceived(x: string, paths: readonly string[]): void {
+  if (!paths.length) return;
+  const rec = record();
+  rec.received ??= {};
+  rec.received[x] = [...new Set([...(rec.received[x] ?? []), ...paths])];
+  save();
+}
+
+// What the sender wrote as the check reads it: their words, each file they sent marked "[sent an image: shot.png]", so a
+// message of files alone is never empty.
+export function askedWithFiles(task: Task, user: string): string {
+  return ledger
+    .items(task)
+    .filter((i) => i.kind === 'in' && !i.private && i.by === user)
+    .map((i) => [i.text ?? '', ...(i.files ?? []).map(sentMarker)].filter(Boolean).join(' '))
     .filter(Boolean)
     .join('\n');
 }
@@ -343,8 +364,7 @@ export function begin(task: Task, it: Item): void {
     ledger.move(task, it, 'refused', 'one reply to this message is already under review, sent or waiting for you');
     return;
   }
-  const lines = rec.context?.[x] ?? [];
-  delete rec.context?.[x];
+  const lines = rec.context?.[x] ?? []; // kept: a repaired draft's check reads the same conversation
   const tiers = rec.tiers?.[x] ?? [];
   delete rec.tiers?.[x];
   (rec.reviews ??= {})[k] = {
@@ -425,9 +445,12 @@ export function holdingSent(task: Task, user: string): void {
 export const wasHeld = (task: Task, user: string): boolean => record().holding?.[exchangeKey(task, user)] === true;
 
 // The sender's exchange ended (its reply went, the person chose not to reply, it failed or was stopped): nothing more is
-// drafted for it. Not `answered`: that runs while the case still waits for the person, right after its holding reply.
+// drafted for it, so the files they sent are not kept for a check any more. Not `answered`: that runs while the case still
+// waits for the person, right after its holding reply.
 export function forgetHolding(task: Task, user: string): void {
   if (record().holding) delete record().holding?.[exchangeKey(task, user)];
+  if (record().received) delete record().received?.[exchangeKey(task, user)];
+  if (record().context) delete record().context?.[exchangeKey(task, user)];
   forgetCorrected(task, user);
   save();
 }
@@ -435,7 +458,7 @@ export function forgetHolding(task: Task, user: string): void {
 // The case was stopped: none of its senders' exchanges goes on.
 export function forgetHoldings(task: Task): void {
   const rec = record();
-  for (const marks of [rec.holding, rec.corrected]) {
+  for (const marks of [rec.holding, rec.corrected, rec.received, rec.context]) {
     for (const k of Object.keys(marks ?? {})) {
       if (k === keyOf(task) || k.startsWith(`${keyOf(task)}~`)) delete marks?.[k];
     }

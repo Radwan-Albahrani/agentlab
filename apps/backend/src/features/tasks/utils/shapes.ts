@@ -293,7 +293,8 @@ export const VacationRecord = z.strictObject({
   hosted: z.record(z.string(), z.record(z.string(), VacationAsk)).optional(), // by case, then sender: the senders a case answers
   reviews: z.record(z.string(), VacationReview).optional(), // drafts waiting for their check, by task and item
   arrived: z.record(z.string(), z.number()).optional(), // when a case's message was first seen (epoch ms), until it is answered
-  context: z.record(z.string(), z.array(z.string())).optional(), // a started case's conversation, until its draft is reviewed
+  context: z.record(z.string(), z.array(z.string())).optional(), // a started case's conversation, until its exchange ends (every check of its drafts reads it)
+  received: z.record(z.string(), z.array(z.string())).optional(), // the files a sender sent, as the agent sees their paths, until their message is answered (the check is shown them)
   tiers: z.record(z.string(), z.array(z.string())).optional(), // the tiers a started case has used so far, until its draft is handed in
   holding: z.record(z.string(), z.boolean()).optional(), // a case whose sender was already told it was passed on, until its reply is sent
   corrected: z.record(z.string(), z.boolean()).optional(), // a case whose draft went back to the agent for files it did not carry, until its reply ends
