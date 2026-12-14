@@ -9,6 +9,10 @@ import { SlackTransport } from './transport.ts';
 export const OWNER = 'U_OWNER';
 export const NAMES: Record<string, string> = { [OWNER]: 'Sam', U_ALEX: 'Alex', U_ALI: 'Ali Example' };
 
+// Bot users and the app each belongs to: the companion's own, and an integration's.
+export const COMPANION_APP = 'A_COMPANION';
+export const BOT_USERS: Record<string, string> = { BCOMPANION: COMPANION_APP, U_INTEGRATION_BOT: 'A_INTEGRATION' };
+
 type Call = Json & { channel: string };
 
 const CHANNELS = [
@@ -89,6 +93,7 @@ export class FakeSlack {
         thread_ts: root,
         user: 'BCOMPANION',
         bot_id: 'B_COMPANION',
+        app_id: COMPANION_APP,
         text: kw['text'] ?? '',
         blocks: kw['blocks'] ?? [],
       });
@@ -157,7 +162,12 @@ export class FakeSlack {
   users = {
     info: answer(({ user }: { user: string }) => ({
       ok: true,
-      user: { id: user, real_name: NAMES[user] ?? user, profile: { image_48: `https://img/${user}.png` } },
+      user: {
+        id: user,
+        real_name: NAMES[user] ?? user,
+        is_bot: user in BOT_USERS,
+        profile: { image_48: `https://img/${user}.png`, ...(BOT_USERS[user] ? { api_app_id: BOT_USERS[user] } : {}) },
+      },
     })),
     lookupByEmail: answer(({ email }: { email: string }) => {
       if (email === 'ali@example.test') return { ok: true, user: { id: 'U_ALI', real_name: 'Ali Example' } };

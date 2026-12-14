@@ -1,6 +1,6 @@
 // Routes each chat message (chat.onMessage: new words, deduplicated, edits and bots dropped by the transport); the
 // owner and people they gave access give work, anyone else gets one refusal.
-import { cases, inbox, requests, threadCase, vacation, vacationTeam } from '@/features/cases/index.ts';
+import { cases, inbox, requests, threadCase, vacation, vacationReply, vacationTeam } from '@/features/cases/index.ts';
 import { chat } from '@/features/channels/index.ts';
 import { config, dryRun, isOwner } from '@/core/companion-config.ts';
 import { drafts, posts } from '@/features/posts/index.ts';
@@ -95,6 +95,8 @@ export async function route(msg: Message): Promise<void> {
   const files = msg.files.length ? msg.files : null;
   const ev = msg.native ?? {}; // the transport's own event: only the owner-acting (Slack) features read it
   const tts = thr ?? ts;
+  // what the companion posted as the owner (a vacation reply) is never the owner's word, whatever the app says it is
+  if (isOwner(user) && ev['app_id'] && vacationReply.isOwn({ ts, text })) return;
   const followed = thr ? taskIn(ch, thr) : undefined;
   if (followed) cases.inThread(followed, msg); // a case follows its whole thread, whoever writes, tagged or not
   // a person's answer to a message a task sent them, on any app, goes back to that task (never as work of their own)
@@ -111,7 +113,7 @@ export async function route(msg: Message): Promise<void> {
   // vacation mode (the owner's Slack token) comes after what the companion already does with a message: a message to the
   // owner (not to the bot) is the first thing it takes; a message to the bot itself is taken below, only when its sender
   // may not give the bot work and it is not a review request.
-  if (!(mentioned || (inDm && (await ownDm(ch)))) && chat.actsAsOwner(ch) && (await vacation.noticed(ev, false)))
+  if (!(mentioned || (inDm && (await ownDm(ch)))) && chat.actsAsOwner(ch) && (await vacation.noticed(msg, false)))
     return;
   const words = chat.ask(text, ch).trim();
   if (
@@ -161,7 +163,7 @@ export async function route(msg: Message): Promise<void> {
   }
   if (!chat.hasAccessIn(ch, user)) {
     // vacation mode: someone who may not give the bot work wrote to it, which is a message for the owner
-    if (chat.actsAsOwner(ch) && (await vacation.noticed(ev, true))) return;
+    if (chat.actsAsOwner(ch) && (await vacation.noticed(msg, true))) return;
     if (!inDm || (await ownDm(ch))) await refuse(ch, tts, user);
     return;
   }

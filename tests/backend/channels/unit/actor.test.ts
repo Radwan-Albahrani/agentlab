@@ -610,6 +610,20 @@ describe("a channel's access list reaches the companion that decides", () => {
     expect(calls.map((c) => answers.get(lookupKey(c)))).toEqual([true, true, false]);
   });
 
+  test("a person's message sent through an app reaches the companion, a bot's does not", async () => {
+    const [open] = scripted();
+    const w = world(open);
+    secrets(w, 'home-slack', SLACK_SECRETS);
+    const actor = run(BOT, w);
+    await actor.start();
+    const viaApp = { bot_id: 'B_APP', app_id: 'A_APP', bot_profile: { name: 'Some Assistant' } };
+    const said = (ts: string, bot: boolean) =>
+      actor.heard(slackMessage('hi', { channel: 'C_TEAM', user: FRIEND, ts, mentioned: true, bot, native: viaApp }));
+    expect(await said('2.1', false)).toBe('leafy');
+    expect(await said('2.2', true)).toBeNull();
+    expect(w.sink.messages('leafy').map((m) => m.text)).toEqual(['hi']);
+  });
+
   test("one companion's list never admits anyone to another", async () => {
     const [open] = scripted();
     const w = world(open);
