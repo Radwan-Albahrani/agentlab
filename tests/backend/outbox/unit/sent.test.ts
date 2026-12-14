@@ -5,9 +5,9 @@ import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { messages } from '@agentlab/platform/companion/tables';
-import { chat, useSlack } from '#backend/src/features/channels/index.ts';
+import { chat, send, useSlack } from '#backend/src/features/channels/index.ts';
 import { COMP } from '#tests/backend/support/companion/env.ts';
-import { notices, outbox, send } from '#backend/src/features/outbox/index.ts';
+import { notices, outbox } from '#backend/src/features/outbox/index.ts';
 import { keyOf, machine, newTask, type Task } from '#backend/src/features/tasks/index.ts';
 import { agentSends } from '#tests/backend/support/companion/helpers-tasks.ts';
 
@@ -20,7 +20,9 @@ afterEach(() => {
   mock.restore();
 });
 
-const recorded = () => COMP.db.select().from(messages).all();
+const everything = () => COMP.db.select().from(messages).all();
+// what went to people and channels: a notice to the owner is recorded too, and read apart
+const recorded = () => everything().filter((m) => m.source !== 'notice');
 
 function taskIn(channel = 'C_TECH', thread = '300.1', guest: string | null = null): Task {
   const t = newTask(channel, thread, 'T1', 'logo', `${channel}-${thread}`, thread, null, ROUTE, {
@@ -69,7 +71,7 @@ test('a message the owner has not approved, or that was refused, is not recorded
   expect(recorded()).toEqual([]);
 });
 
-test('send records a message only when the chat app took it, with the link to a DM too', async () => {
+test('send records every message, with where it is, and a refused one with why, so the owner sees what did not go', async () => {
   const sent = await send({
     source: 'reminder',
     to: 'Ali',
@@ -80,9 +82,12 @@ test('send records a message only when the chat app took it, with the link to a 
     post: { md: 'The release waits' },
   });
   expect(sent).toBeTruthy();
-  expect(recorded()).toMatchObject([{ source: 'reminder', to: 'Ali', text: 'The release waits', ok: true }]);
+  expect(recorded()).toMatchObject([
+    { source: 'reminder', to: 'Ali', text: 'The release waits', ok: true, channel: 'D_U_ALI', ts: sent, why: '' },
+  ]);
   expect(recorded()[0]?.link).toContain('/archives/D_U_ALI/p');
   spyOn(chat, 'post').mockResolvedValue(null);
+  spyOn(chat, 'lastError').mockReturnValue('channel_not_found');
   COMP.db.delete(messages).run();
   const refused = await send({
     source: 'reminder',
@@ -92,10 +97,46 @@ test('send records a message only when the chat app took it, with the link to a 
     thread: null,
   });
   expect(refused).toBeNull();
-  expect(recorded()).toEqual([]);
+  expect(recorded()).toMatchObject([
+    { source: 'reminder', to: 'Ali', ok: false, channel: 'D_U_ALI', ts: null, why: 'channel_not_found' },
+  ]);
 });
 
-test('no path writes a sent activity event by hand: COMP.sent is the one record, and it writes the event', () => {
+test('a message of files alone is recorded once its files are up, and a failed upload records it as not sent', async () => {
+  const names = await send({
+    source: 'post',
+    to: 'Ali',
+    title: 'Files for Ali',
+    channel: 'D_U_ALI',
+    thread: null,
+    filesOnly: true,
+    upload: () => Promise.resolve(['sheet.xlsx']),
+  });
+  expect(names).toBe('');
+  expect(recorded()).toMatchObject([{ files: ['sheet.xlsx'], ok: true, ts: null }]);
+  COMP.db.delete(messages).run();
+  const failed = await send({
+    source: 'post',
+    to: 'Ali',
+    title: 'Files for Ali',
+    channel: 'D_U_ALI',
+    thread: null,
+    filesOnly: true,
+    upload: () => Promise.reject(new Error('file too big')),
+  }).catch((error: unknown) => error);
+  expect(failed).toEqual(new Error('file too big'));
+  expect(recorded()).toMatchObject([{ ok: false, why: 'file too big' }]);
+});
+
+test('a message the companion posts to the owner is recorded as a notice, whichever feature posted it', async () => {
+  const t = taskIn('C_TECH', '300.1', 'U_ALEX');
+  await agentSends(t, [{ type: 'message', to: '#random', text: 'Needs the owner first' }]); // a preview card only
+  const card = everything().filter((m) => m.source === 'notice');
+  expect(card).toMatchObject([{ to: 'you', ok: true, task: keyOf(t) }]);
+  expect(card[0]?.ts).toBeTruthy();
+});
+
+test('no path writes a sent activity event by hand: the messages table is the one record, the feed reads it', () => {
   const root = join(import.meta.dir, '../../../../apps/backend/src');
   const by = /\.event\(\s*['"](sent|files)['"]/;
   const found = [...new Bun.Glob('**/*.ts').scanSync(root)].filter((f) => by.test(readFileSync(join(root, f), 'utf8')));
@@ -104,7 +145,7 @@ test('no path writes a sent activity event by hand: COMP.sent is the one record,
 
 test("the hub's test message is recorded as a notice to the owner", async () => {
   await notices.test('slack');
-  const [one, ...others] = recorded();
+  const [one, ...others] = everything();
   expect(others).toEqual([]);
   expect(one).toMatchObject({ source: 'notice', to: 'you' });
   expect(one?.title).toStartWith('Test message on');

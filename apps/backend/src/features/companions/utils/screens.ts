@@ -2,7 +2,6 @@
 import { isDownish } from '@agentlab/core/channel-rules';
 import { appOfId } from '@agentlab/core/chat-apps';
 import { PullOutcome } from '@agentlab/core/hub-companions';
-import { TEAM_EVENT_KINDS, VACATION_EVENT_KINDS } from '@agentlab/core/vacation-rules';
 import type { Heartbeat } from '@agentlab/platform/companion';
 import { DAY_MS } from '@agentlab/platform/utils/time';
 import { companions } from '@agentlab/platform/cluster';
@@ -119,6 +118,16 @@ function channelNames(h: ViewServices, name: string): Map<string, string> {
   return new Map((h.companions.channels(name) ?? []).map((c) => [c.id, c.name]));
 }
 
+// What a team look or a digest did, a line each: the messages it sent, to whom ([] for any other conversation).
+export function didLines(task: Pick<Task, 'view' | 'items'>): string[] {
+  if (task.view.kind !== 'team_look' && task.view.kind !== 'digest') return [];
+  return task.items.flatMap((it) => {
+    if (it['kind'] !== 'message' || it['state'] !== 'sent') return [];
+    const said = text(it['text']).replace(/\s+/g, ' ').trim();
+    return [`${text(it['label']) || text(it['to'])}: ${said.length > 140 ? `${said.slice(0, 139)}…` : said}`];
+  });
+}
+
 // A task card as the page shows it: times as epoch ms, its T3 link, who and where, its ledger and route.
 function taskView(
   h: ViewServices,
@@ -161,6 +170,7 @@ function taskView(
     via,
     approvedBy: approved_by,
     poll: pollOf.get(task.id) ?? null,
+    did: didLines(task),
   };
 }
 
@@ -235,9 +245,7 @@ export function companionPage(v: View, name: string): Json {
     tasks,
     caseCounts: db.cases('all', 0).counts, // counted, not loaded
     taskCount: db.tasks('all', 'any', undefined, 0, 0).total, // all of them, not `tasks`' window
-    events: c.events
-      .filter((e) => !VACATION_EVENT_KINDS.includes(e.kind ?? '') && !TEAM_EVENT_KINDS.includes(e.kind ?? ''))
-      .slice(0, 200), // vacation mode has its own list
+    events: c.events.slice(0, 200),
     sentThisWeek: sent.filter((e) => now() - e.at < 7 * DAY_MS),
     mine,
     vacation: vacationInfo(settings, c.apps, mine, hb.zone ?? 'UTC'),
@@ -288,15 +296,15 @@ export function companionVacation(v: View, name: string): Json {
     until: null,
     day: '',
   };
-  const rows = vacationRows(c.events);
-  const team = teamRows(c.events);
+  const rows = vacationRows(c.vacation);
+  const team = teamRows(c.vacation);
   return {
     vacation: info,
     rows,
     counts: vacationCounts(rows),
     team,
     digest: digestPreview(team, now()),
-    notes: keptNotes(c.events),
+    notes: keptNotes(c.vacation),
   };
 }
 
@@ -307,8 +315,8 @@ export function companionCases(v: View, name: string, show: string, limit: numbe
   const profile = companions(v.ctx.cluster).get(name) ?? '';
   const names = channelNames(v.services, name);
   const cases = page.cases.map((c) => {
-    const { open, needs_you, ...task } = c;
-    return { ...taskView(v.services, task, profile, new Map(), names), open, needsYou: needs_you };
+    const { open, ...task } = c;
+    return { ...taskView(v.services, task, profile, new Map(), names), open, needsYou: c.needs_you };
   });
   return { counts: page.counts, total: page.total, cases };
 }

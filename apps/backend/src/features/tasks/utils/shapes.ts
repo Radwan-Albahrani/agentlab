@@ -333,7 +333,6 @@ export type DigestFacts = z.infer<typeof DigestFacts>;
 
 export const VacationRecord = z.strictObject({
   notes: z.array(z.strictObject({ at: z.number(), text: z.string() })).optional(), // what the person replied to a digest, until the mode ends or starts anew
-  digests: z.array(z.string()).optional(), // "<channel> <ts>" of the latest digests posted: a reply in their thread is a note
   chats: z.record(z.string(), VacationChat).optional(), // "<sender> <conversation>" -> where it stands, since the last digest
   composing: z.strictObject({ task: z.string(), facts: DigestFacts }).optional(), // the digest being written, and what it is written from
   hosted: z.record(z.string(), z.record(z.string(), VacationAsk)).optional(), // by case, then sender: the senders a case answers

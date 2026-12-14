@@ -64,7 +64,8 @@ export interface Companion {
   task_count: number;
   asks: number; // requests and drafts waiting on the owner's OK with no task of their own
   decisions: DecisionRow[]; // on the owner now, oldest first: for their eyes only (screens decide)
-  events: EventRow[];
+  events: EventRow[]; // the activity feed (none of vacation mode's or the team watch's)
+  vacation: EventRow[]; // vacation mode's and the team watch's events
   sent: SentRow[]; // what went to people and channels, newest first
   polls: Json[];
   pulls: Json[];

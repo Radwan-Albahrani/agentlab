@@ -27,10 +27,10 @@ import {
   zoneOf,
 } from '@agentlab/core/vacation-rules';
 import { DAY_MS } from '@agentlab/platform/utils/time';
-import { chat, slack } from '@/features/channels/index.ts';
+import { chat, send, slack } from '@/features/channels/index.ts';
 import { conversations } from '@/features/conversations/index.ts';
 import { COMP, config, log, ownerIn } from '@/core/companion-config.ts';
-import { notices, send } from '@/features/outbox/index.ts';
+import { notices } from '@/features/outbox/index.ts';
 import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
 import { active, event, record, untilDay } from './vacation-reply.ts';
 import {

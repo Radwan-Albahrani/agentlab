@@ -62,7 +62,7 @@ export async function follow(e: ReviewEntry, origin: Origin, by: string, isNew =
     shown: line,
   };
   e.for = [...askers(e), asker]; // before the post: a second ask meanwhile hears "Still on it"
-  asker.msg = await chat.post(ch, thr, `Reviewing ${name}`, { md, note: line });
+  asker.msg = await tell(ch, thr, by, `Reviewing ${name}`, md, line);
   const t = taskOf(e.task ?? '');
   if (t) {
     t.review ??= {};

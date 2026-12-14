@@ -24,7 +24,22 @@ import {
   type Verdict,
 } from './batch.ts';
 import { doneMd, finished, NO_COUNTS, resetOf, show, statusLine } from './card.ts';
-import { config, COMP, jobs, keyOf, log, machine, prompts, reviewOf, save, state, taskOf, tasksIn } from './host.ts';
+import {
+  config,
+  COMP,
+  jobs,
+  keyOf,
+  log,
+  machine,
+  prompts,
+  reviewOf,
+  save,
+  send,
+  state,
+  taskOf,
+  tasksIn,
+} from './host.ts';
+import { tell } from './tell.ts';
 import { now, OFF } from './lookup.ts';
 import { publishing, tellAuthor, verdictFrom } from './posted.ts';
 import { batchIdOf } from './queue.ts';
@@ -82,10 +97,14 @@ export async function finish(
     // a question is its own message
     const prs = b?.prs ?? [];
     const done = prs.filter((x) => verdictOf(x)).length;
-    await chat.post(where[0], where[1], `${e.id}: ${VERDICTS[verdict as Verdict][1].toLowerCase()}`, {
-      md: doneMd(e),
-      note: prs.length > 1 ? `${done} of ${prs.length} reviews done` : null,
-    });
+    await tell(
+      where[0],
+      where[1],
+      null,
+      `${e.id}: ${VERDICTS[verdict as Verdict][1].toLowerCase()}`,
+      doneMd(e),
+      prs.length > 1 ? `${done} of ${prs.length} reviews done` : null,
+    );
   }
   save();
 }
@@ -106,22 +125,16 @@ async function tellAsker(e: ReviewEntry, asker: Asker): Promise<void> {
     md = `${VERDICTS[verdict][0]} The review of [${name}](${e.url}) ${verdict}; ${chat.name(config.owner())} has the details.`;
     plain = VERDICTS[verdict][1];
   }
-  const posted = await chat.post(
-    asker.channel,
-    asker.thread,
-    `Review of ${name}: ${VERDICTS[verdict][1].toLowerCase()}`,
-    {
-      md,
-    },
-  );
-  COMP.sent({
+  await send({
     source: 'review',
     task: e.task,
     to: askerName(asker),
-    title: `Review result for ${name}${posted ? '' : `: ${chat.APP()} refused it`}`,
+    title: `Review result for ${name}`,
     text: plain,
-    link: chat.messageLink(asker.channel, posted),
-    ok: posted !== null,
+    channel: asker.channel,
+    thread: asker.thread,
+    notify: `Review of ${name}: ${VERDICTS[verdict][1].toLowerCase()}`,
+    post: { md },
   });
 }
 
@@ -218,9 +231,13 @@ async function tellPaused(b: ReviewBatch): Promise<void> {
   const prs = b.prs ?? [];
   if (prs.some((e) => e.state === 'paused' && e.signin) && !b.signin_told) {
     b.signin_told = true;
-    await chat.post(b.channel ?? '', threadOf(b), 'Waiting for you to sign in again', {
-      md: ":double_vertical_bar: The agent's sign-in expired, so the reviews wait for you to sign in again; each carries on by itself once you do.",
-    });
+    await tell(
+      b.channel ?? '',
+      threadOf(b),
+      null,
+      'Waiting for you to sign in again',
+      ":double_vertical_bar: The agent's sign-in expired, so the reviews wait for you to sign in again; each carries on by itself once you do.",
+    );
     save();
   }
   const limited = prs.some((e) => e.state === 'paused' && !e.signin);
@@ -228,9 +245,13 @@ async function tellPaused(b: ReviewBatch): Promise<void> {
     b.limit_told = true;
     const reset = resetOf(prs);
     const when = reset ? `at ${say(reset, 'near')}` : 'when the limit resets';
-    const ts = await chat.post(b.channel ?? '', threadOf(b), 'Paused for the usage limit', {
-      md: `:double_vertical_bar: Paused for the usage limit; reviews resume ${when}.`,
-    });
+    const ts = await tell(
+      b.channel ?? '',
+      threadOf(b),
+      null,
+      'Paused for the usage limit',
+      `:double_vertical_bar: Paused for the usage limit; reviews resume ${when}.`,
+    );
     if (ts) b.limit_msg = ts;
     save();
   }
@@ -260,9 +281,13 @@ export async function reopen(b: ReviewBatch, e: ReviewEntry): Promise<void> {
   if (was === 'asked') return; // the owner answered its question: the run goes on as before
   const [repo = '', number = ''] = (e.id ?? '').split('#');
   const pr = `[${e.id}](${e.url || prUrl({ repo, number: Number(number) })})`;
-  await chat.post(b.channel ?? '', threadOf(b), `Back on it: ${e.id}`, {
-    md: `:mag: **Back on it:** ${pr}${e.title ? ` ${clip(e.title, 60)}` : ''} runs again`,
-  });
+  await tell(
+    b.channel ?? '',
+    threadOf(b),
+    null,
+    `Back on it: ${e.id}`,
+    `:mag: **Back on it:** ${pr}${e.title ? ` ${clip(e.title, 60)}` : ''} runs again`,
+  );
   for (const a of askers(e)) await statusLine(e, a);
   log.info('review runs again:', e.id);
   COMP.event('started', `Back on the review of ${e.id}`, { task: e.task ?? '', detail: 'it runs again in T3' });
@@ -356,7 +381,7 @@ export async function wrapUp(b: ReviewBatch): Promise<void> {
   const [only] = prs;
   if (only && prs.length === 1) {
     const label = VERDICTS[only.state as Verdict][1].toLowerCase();
-    await chat.post(b.channel ?? '', b.thread ?? null, `Review of ${only.id}: ${label}`, { md: doneMd(only) });
+    await tell(b.channel ?? '', b.thread ?? null, null, `Review of ${only.id}: ${label}`, doneMd(only));
     return;
   }
   const lines = prs.map((e) => {
@@ -364,5 +389,5 @@ export async function wrapUp(b: ReviewBatch): Promise<void> {
     return `${icon} [${e.id}](${e.link}) · ${label.toLowerCase()}${e.detail ? ` · ${e.detail}` : ''}`;
   });
   const md = `:checkered_flag: **All ${prs.length} reviews done**\n${lines.join('\n')}`;
-  await chat.post(b.channel ?? '', b.thread ?? null, `All ${prs.length} reviews done`, { md });
+  await tell(b.channel ?? '', b.thread ?? null, null, `All ${prs.length} reviews done`, md);
 }

@@ -63,30 +63,9 @@ export const ENTRIES: Record<string, string[]> = {
 
 const CONSOLE = /\bconsole\.\w+/;
 const RAW_POST = /\bchat\.(?:post|startThread|postMessage)\(/g;
-// a message to a person goes through outbox.send; these files still hold this many raw chat.post calls, a ceiling to lower
-const RAW_POST_FEATURES = new Set(['outbox', 'channels', 'conversations']);
-const RAW_POST_LEFT: Record<string, number> = {
-  'cases/utils/mirror.ts': 2,
-  'cases/utils/slack-mirror.ts': 2,
-  'cases/utils/vacation.ts': 1,
-  'cases/utils/vacation-review.ts': 3,
-  'cases/utils/inbox.ts': 3,
-  'cases/utils/errands.ts': 9,
-  'cases/utils/cases.ts': 8,
-  'companions/utils/job-commands.ts': 1,
-  'companions/utils/asks.ts': 2,
-  'posts/utils/polls.ts': 5,
-  'posts/utils/posts.ts': 3,
-  'posts/utils/drafts.ts': 11,
-  'reviews/utils/posted.ts': 1,
-  'reviews/utils/publish.ts': 1,
-  'reviews/utils/card.ts': 1,
-  'reviews/utils/finish.ts': 7,
-  'reviews/utils/join.ts': 1,
-  'tasks/utils/turns.ts': 2,
-  'tasks/utils/progress.ts': 4,
-  'tasks/utils/follow-up.ts': 2,
-};
+const RAW_POST_HEAD = /\bchat\.startThread\(/g;
+// a message to a person goes through channels' send, which records it; only the chat apps' own feature posts raw, and the
+// conversations feature opens a thread (a conversation's head) itself
 // an Effect is run only by an entry (or a CLI's main.ts); a feature or core file runs none (the entry's Runner does)
 const RUN_EFFECT =
   /\b(?:Effect|Runtime)\s*\.\s*run(?:Promise|Sync|Fork|SyncExit|PromiseExit|Callback)\b|\.\s*run(?:Promise|Sync|Fork|SyncExit|PromiseExit)\s*\(/;
@@ -193,20 +172,20 @@ function consoleCalls(root: string, place: string, file: string): Violation[] {
 
 function rawPosts(file: string, root: string): Violation[] {
   const f = featureOf(file);
-  if (!f || RAW_POST_FEATURES.has(f.feature)) return [];
+  if (!f || f.feature === 'channels') return [];
   const text = readFileSync(join(root, file), 'utf8');
   if (!/chat\.(?:post|startThread|postMessage)\(/.test(text)) return [];
   const code = transpilerFor(file).transformSync(text);
-  const count = code.match(RAW_POST)?.length ?? 0;
-  const allowed = RAW_POST_LEFT[`${f.feature}/${f.inner}`] ?? 0;
-  if (count <= allowed) return [];
+  const opens = f.feature === 'conversations' ? (code.match(RAW_POST_HEAD)?.length ?? 0) : 0;
+  const count = (code.match(RAW_POST)?.length ?? 0) - opens;
+  if (count <= 0) return [];
   return [
     {
       place: 'apps/backend',
       feature: f.feature,
       rule: 'raw-post',
       file,
-      why: `${count} chat.post calls (${allowed} allowed); a message to a person goes through outbox.send`,
+      why: `${count} raw chat.post calls; a message goes through channels' send, so it is recorded`,
     },
   ];
 }

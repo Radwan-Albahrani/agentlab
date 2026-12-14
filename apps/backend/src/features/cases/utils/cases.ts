@@ -7,7 +7,7 @@
 // colleague's thread is public and answered there. An errand has no copy: its thread is the owner's.
 import { basename } from 'node:path';
 import { stamp } from '@agentlab/platform/utils/time';
-import { chat } from '@/features/channels/index.ts';
+import { chat, send, sentError } from '@/features/channels/index.ts';
 import { COMP, config, log } from '@/core/companion-config.ts';
 import * as mirror from './mirror.ts';
 import {
@@ -18,7 +18,6 @@ import {
   prompts,
   save,
   state,
-  tasking as tasks,
   type Item,
   type ItemData,
   type Json,
@@ -41,15 +40,6 @@ export function of(task: Task): [string, string] | null {
   return c ? [c.private.ch, c.private.ts] : null;
 }
 
-// Where the owner reads about this task: its case's private thread; a group task without a case: its own thread in the
-// owner's private chat, opened here on the first note; else the task's own thread (conversations' placement table).
-// toOwner: what is placed is for the owner alone, so even an owner's own task in a group has its thread in their chat.
-export async function ownerPlace(task: Task, toOwner = false): Promise<[string, string | null]> {
-  if (conversations.ownerReadsApart(task, toOwner)) return conversations.ownerThread(task);
-  await tasks.ensureThread(task);
-  return of(task) ?? [task.channel, task.thread_ts];
-}
-
 export const who = conversations.who;
 
 // A new copy thread for the case, under a fresh head, with the whole thread copied in again; the old copy thread is
@@ -60,8 +50,7 @@ export async function rebuildCopy(task: Task): Promise<boolean> {
   const md = c.copy.md;
   const old: [string, string] = [c.copy.ch, c.copy.ts];
   const one = !machine.split(task);
-  const h = conversations.headOf(task, 'case');
-  const [ts] = await chat.startThread(c.copy.ch, h.title, h.text, { md });
+  const ts = await conversations.newCopy(task, md);
   if (!ts) {
     log.warn('case copy head not posted again', keyOf(task));
     return false;
@@ -131,21 +120,29 @@ machine.onPhase(conversations.update);
 
 // Post `md` where the owner follows the task.
 export async function note(task: Task, md: string, text: string | null = null): Promise<void> {
-  const [ch, ts] = await ownerPlace(task);
-  await chat.post(ch, ts, text || firstSentence(noEmoji(md), 150) || 'Update', { md });
+  const [ch, ts] = await conversations.spot(task);
+  await send({
+    source: 'notice',
+    to: 'you',
+    task: keyOf(task),
+    title: text || firstSentence(noEmoji(md), 150) || 'Update',
+    channel: ch,
+    thread: ts,
+    post: { md },
+  });
 }
 
-// `md` for the owner only: the case's private thread, the task's thread when it is the owner's DM, else the owner's
-// DM with a link to the thread (never a thread others read).
+// `md` for the owner only, where the placement table puts what is for them alone (never a thread others read).
 async function tellOwner(task: Task, md: string): Promise<void> {
-  const dm = chat.dmOwner(task.channel);
-  if (of(task) || task.channel === dm) {
-    await note(task, md);
-    return;
-  }
-  const link = chat.permalink(task.channel, task.thread_ts);
-  await chat.post(dm, null, firstSentence(noEmoji(md), 150) || 'Update', {
-    md: md + (link ? ` · [the thread](${link})` : ''),
+  const [ch, ts] = await conversations.spot(task, true);
+  await send({
+    source: 'notice',
+    to: 'you',
+    task: keyOf(task),
+    title: firstSentence(noEmoji(md), 150) || 'Update',
+    channel: ch,
+    thread: ts,
+    post: { md },
   });
 }
 
@@ -168,7 +165,15 @@ export async function moved(task: Task, text: string, ts: string): Promise<void>
   if (!c?.copy) throw new Error('only a case with a copy has one to write in');
   const { copy, private: priv } = c;
   const shown = quote(chat.readable(text).trim().slice(0, 2900)) || '_(files only)_';
-  await chat.post(priv.ch, priv.ts, 'You wrote in the copy', { md: `**You** (written in the copy):\n${shown}` });
+  await send({
+    source: 'notice',
+    to: 'you',
+    task: keyOf(task),
+    title: 'You wrote in the copy',
+    channel: priv.ch,
+    thread: priv.ts,
+    post: { md: `**You** (written in the copy):\n${shown}` },
+  });
   const link = chat.permalink(priv.ch, priv.ts);
   await chat.noteOnly(
     copy.ch,
@@ -236,8 +241,14 @@ export async function ask(task: Task, text: string, files: Json[] | null, ts: st
   if (!c) return;
   if (machine.running(task)) {
     queue(task, { by: chat.owner(task.channel), text, files, ts });
-    await chat.post(c[0], c[1], 'Queued', {
-      md: `:hourglass_flowing_sand: ${config.NAME} is still answering ${who(task)}; it reads this next.`,
+    await send({
+      source: 'notice',
+      to: 'you',
+      task: keyOf(task),
+      title: 'Queued',
+      channel: c[0],
+      thread: c[1],
+      post: { md: `:hourglass_flowing_sand: ${config.NAME} is still answering ${who(task)}; it reads this next.` },
     });
     return;
   }
@@ -256,7 +267,15 @@ export async function ask(task: Task, text: string, files: Json[] | null, ts: st
   msg += rules;
   const res = await t3.send(task.thread, msg);
   if (!res.ok) {
-    await chat.post(c[0], c[1], 'Could not ask', { md: `:warning: I couldn't pass that on: ${t3.replyText(res)}` });
+    await send({
+      source: 'notice',
+      to: 'you',
+      task: keyOf(task),
+      title: 'Could not ask',
+      channel: c[0],
+      thread: c[1],
+      post: { md: `:warning: I couldn't pass that on: ${t3.replyText(res)}` },
+    });
     return;
   }
   await chat.react(c[0], ts, 'eyes');
@@ -297,18 +316,41 @@ export function nextInLine(task: Task): Queued | null {
 export async function deliver(task: Task, it: Item): Promise<void> {
   const text = it.text ?? '';
   const title = firstSentence(noEmoji(text), 200);
-  const ts = text ? await chat.post(task.channel, task.thread_ts, title, { md: text }) : null;
-  if (text && !ts) {
-    const why = chat.lastError() || `${chat.APP()} did not take the message`;
-    const [ch, tts] = await ownerPlace(task);
+  let cut = '';
+  const ts = await send({
+    source: 'message',
+    task: keyOf(task),
+    to: who(task),
+    title: `Message to ${who(task)}`,
+    notify: title,
+    text,
+    channel: task.channel,
+    thread: task.thread_ts,
+    filesOnly: !text,
+    post: { md: text },
+    upload: async () => {
+      cut = text ? chat.partial() : ''; // read before the files change what the app last said
+      if (attachments.ready(it).length) await attachments.upload(it, [[task.channel, task.thread_ts]]);
+      return attachments.sentNames(it);
+    },
+  });
+  if (text && ts === null) {
+    const why = sentError() || `${chat.APP()} did not take the message`;
+    const [ch, tts] = await conversations.spot(task);
     if (ch !== task.channel || tts !== task.thread_ts) {
-      await chat.post(ch, tts, title, { md: text, note: `:no_entry: Not sent to ${who(task)}: ${why}` });
+      await send({
+        source: 'notice',
+        to: 'you',
+        task: keyOf(task),
+        title,
+        channel: ch,
+        thread: tts,
+        post: { md: text, note: `:no_entry: Not sent to ${who(task)}: ${why}` },
+      });
     }
     ledger.move(task, it, 'failed', why);
     return;
   }
-  const cut = text ? chat.partial() : '';
-  if (attachments.ready(it).length) await attachments.upload(it, [[task.channel, task.thread_ts]]);
   ledger.move(
     task,
     it,
@@ -317,20 +359,11 @@ export async function deliver(task: Task, it: Item): Promise<void> {
     text ? { apart: true } : {}, // the text went as messages, the files after: a failed upload lost only the files
   );
   if (cut) await warnPartly(task, cut);
-  COMP.sent({
-    source: 'message',
-    task: keyOf(task),
-    to: who(task),
-    title: `Message to ${who(task)}`,
-    text,
-    files: attachments.sentNames(it),
-    link: chat.messageLink(task.channel, ts),
-  });
 }
 
 // A long text that stopped partway: the first part is in the chat and is never sent again; the owner is told how far it got.
 export async function warnPartly(task: Task, how: string): Promise<void> {
   log.warn('a message went only partly:', task.thread, how);
-  const [ch, thread] = await ownerPlace(task);
+  const [ch, thread] = await conversations.spot(task);
   await chat.noteOnly(ch, thread, `:warning: ${how}. What is out stays; the rest was not sent again.`);
 }

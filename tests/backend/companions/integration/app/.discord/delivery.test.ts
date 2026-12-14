@@ -381,7 +381,8 @@ test('a draft is previewed in the owner DM, posted, and then revised in place', 
   expect(st().posted?.channel).toBe(UPDATES);
   const postedTs = String(st().posted?.ts);
   expect(postedTs).toBe(String(api.in(OTHER)[0]?.['id']));
-  expect(body(api.of('PATCH').at(-1)?.[2])).toContain(`Posted to <#${OTHER}>`);
+  expect(api.of('PATCH').some(([, , b]) => body(b).includes(`Posted to <#${OTHER}>`))).toBe(true);
+  expect(body(api.of('PATCH').at(-1)?.[2])).toContain(`Sent to <#${OTHER}>`); // the head says it too
   // the owner replies to the draft: a revision starts, then the words of the posted message are edited
   api.calls.length = 0;
   await say('shorter please', { reply: lastId });
@@ -398,7 +399,7 @@ test('a draft is previewed in the owner DM, posted, and then revised in place', 
   expect(body(edit?.[2])).not.toContain('Seeds history');
   expect(uploads().filter(([c]) => c === OTHER)).toEqual([]); // nothing re-posted
   expect(st().status).toBe('posted');
-  expect(body(api.of('PATCH').at(-1)?.[2])).toContain(`Updated the post in <#${OTHER}>`);
+  expect(api.of('PATCH').some(([, , b]) => body(b).includes(`Updated the post in <#${OTHER}>`))).toBe(true);
 });
 
 test('a lost posted message id is looked up with findUpload', async () => {
@@ -430,7 +431,8 @@ test('a discarded draft posts nothing', async () => {
   api.calls.length = 0;
   await press(`draft_discard|${KEY}`, raw(ownerDm()), lastId);
   expect(sent(OTHER)).toEqual([]);
-  expect(body(api.of('PATCH').at(-1)?.[2])).toContain('Discarded');
+  expect(api.of('PATCH').some(([, , b]) => body(b).includes('Discarded'))).toBe(true);
+  expect(body(api.of('PATCH').at(-1)?.[2])).toContain('Declined'); // the head says it too
 });
 
 test('a draft with a video goes out as an attachment', async () => {

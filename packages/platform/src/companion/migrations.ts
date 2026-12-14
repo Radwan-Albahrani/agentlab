@@ -701,6 +701,28 @@ const V14 = `
 ALTER TABLE tasks ADD COLUMN "what" TEXT;
 `;
 
+// v15: where a message is (its channel, ts and thread) and why one did not go, so the digest's thread, a failed send and
+// the activity feed read the messages table alone. The latest digests' "<channel> <ts>" kept in the vacation record are
+// put on their rows (a digest is Slack's, whose link ends in the ts without its dot).
+const V15 = `
+ALTER TABLE messages ADD COLUMN "channel" TEXT;
+--> statement-breakpoint
+ALTER TABLE messages ADD COLUMN "ts" TEXT;
+--> statement-breakpoint
+ALTER TABLE messages ADD COLUMN "thread" TEXT;
+--> statement-breakpoint
+ALTER TABLE messages ADD COLUMN "why" TEXT NOT NULL DEFAULT '';
+--> statement-breakpoint
+CREATE INDEX IF NOT EXISTS messages_ts ON messages (channel, ts);
+--> statement-breakpoint
+UPDATE messages SET
+  channel = (SELECT substr(d.value, 1, instr(d.value, ' ') - 1) FROM store s, json_each(s.value, '$.digests') d
+    WHERE s.key = 'vacation' AND messages.link LIKE '%' || replace(substr(d.value, instr(d.value, ' ') + 1), '.', '')),
+  ts = (SELECT substr(d.value, instr(d.value, ' ') + 1) FROM store s, json_each(s.value, '$.digests') d
+    WHERE s.key = 'vacation' AND messages.link LIKE '%' || replace(substr(d.value, instr(d.value, ' ') + 1), '.', ''))
+WHERE source = 'digest' AND link != '' AND json_valid((SELECT value FROM store WHERE key = 'vacation'));
+`;
+
 // 0000 to 0004 are what the one-time steps of columns.ts and fold.ts were written for: they run between them and 0005.
 export const LEGACY_COMPANION_MIGRATIONS: MigrationsJournal = [
   { name: '0000_baseline', timestamp: Date.UTC(2026, 11, 3), sql: BASELINE },
@@ -721,6 +743,7 @@ export const COMPANION_MIGRATIONS: MigrationsJournal = [
   { name: '0011_vacation_asker', timestamp: Date.UTC(2026, 11, 18), sql: V12 },
   { name: '0012_messages', timestamp: Date.UTC(2026, 11, 19), sql: V13 },
   { name: '0013_task_what', timestamp: Date.UTC(2026, 11, 20), sql: V14 },
+  { name: '0014_messages_where', timestamp: Date.UTC(2026, 11, 21), sql: V15 },
 ];
 
 // config.db as the hub makes it (the hub runs these; the companion only reads). Home, paused and the features' values are

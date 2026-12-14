@@ -226,14 +226,11 @@ test('the app refuses the new thread: failed with its reason, and the conversati
 });
 
 test('the move is recorded for the owner', async () => {
-  const events: Json[] = [];
-  spyOn(COMP, 'event').mockImplementation((kind, title, more) => {
-    events.push({ kind, title, ...more });
-  });
+  const recorded = spyOn(COMP, 'sent');
   const task = guestTask();
   await agentSends(task, [{ type: 'message', to: 'private', text: 'In private.' }]);
-  const moved = events.find((e) => e['title'] === 'Moved to a private thread with Huda');
-  expect([moved?.['kind'], moved?.['detail']]).toEqual(['sent', 'In private.']);
+  const moved = recorded.mock.calls.map(([m]) => m).find((m) => m.title === 'Moved to a private thread with Huda');
+  expect([moved?.source, moved?.text]).toEqual(['message', 'In private.']);
 });
 
 test("a guest conversation's agent is told it may move to a private thread", () => {

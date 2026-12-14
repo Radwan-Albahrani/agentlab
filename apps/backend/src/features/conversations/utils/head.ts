@@ -5,21 +5,25 @@ import { firstSentence, quote } from '@agentlab/platform/chat/text';
 import { line, type Line, type Phase } from './phases.ts';
 import type { Kind } from './kinds.ts';
 
-// A case has two threads in the owner's DM, each with a head of its own: the copy ('case') and their private one.
-export type HeadKind = Kind | 'private';
+// A case has two threads in the owner's DM, each with a head of its own: the copy ('case') and their private one. A
+// mirror head is the first line of one copied message in the copy.
+export type HeadKind = Kind | 'private' | 'mirror';
 
 export interface HeadFacts {
   kind: HeadKind;
   me: string; // the companion's name
   who?: string; // the person the conversation is with
   verb?: string; // what they did, in words: 'asked you', 'DMed you', 'wrote to you while you are away'
-  where?: string; // where they did it: 'in #general'
+  where?: string; // where they did it: 'in #general'; a mirror's: the message's place as a link
   topic?: string; // what it is about, short: what triage called it, a draft's title, a pull request (as a link)
   name?: string; // its plain name, for the thread's title: a pull request's short id
   ask?: string; // their words
   summary?: string; // what has come of it so far, or how it ended
-  phase: Phase;
-  status?: Partial<Omit<Line, 'me'>>; // what the status line needs beyond the phase
+  icon?: string; // the icon of a one-off message that is not a conversation's head (the digest, the hub's test)
+  when?: string; // a mirror's: when the copied message was written
+  mark?: string; // a mirror's: an edit or deletion mark
+  phase?: Phase; // none: a message with no status line of its own (a notice, the digest, a mirror's first line)
+  status?: Partial<Omit<Line, 'me'>>; // what the phase's line says: when, what waits, why, how it ended
   hint?: string; // after the status line: what to do with the thread
   links?: { source?: string; owner?: string; copy?: string };
 }
@@ -32,7 +36,7 @@ export interface Head {
 }
 
 interface Row {
-  icon: string;
+  icon: string | ((f: HeadFacts) => string); // '' for none
   title: (f: HeadFacts) => string;
   text: (f: HeadFacts) => string;
   subject: (f: HeadFacts) => string; // the bold words
@@ -98,12 +102,13 @@ const ROWS: Readonly<Record<HeadKind, Row>> = {
     tail: () => ' while you are away',
     hint: 'The digest itself arrives as its own message.',
   },
+  // one pull request's (a verb says what the companion is doing) or a batch's (the topic is its whole subject)
   review: {
-    icon: ':mag:',
+    icon: (f) => (f.phase === 'done' && !f.verb ? ':checkered_flag:' : ':mag:'),
     title: (f) => `Reviewing ${f.name ?? ''}`.trim(),
-    text: (f) => `Reviewing ${f.name ?? ''}`.trim(),
-    subject: (f) => `${f.verb ?? 'On it'}: reviewing ${f.topic ?? ''}`.trim(),
-    tail: () => ". I'll keep this updated and reply here when it's done.",
+    text: (f) => (f.verb ? `Reviewing ${f.name ?? ''}`.trim() : (f.topic ?? 'Reviewing')),
+    subject: (f) => (f.verb ? `${f.verb}: reviewing ${f.topic ?? ''}`.trim() : (f.topic ?? 'Reviewing')),
+    tail: (f) => (f.verb ? ". I'll keep this updated and reply here when it's done." : ''),
   },
   draft: {
     icon: ':newspaper:',
@@ -122,36 +127,50 @@ const ROWS: Readonly<Record<HeadKind, Row>> = {
     whole: true,
   },
   notice: {
-    icon: ':bell:',
-    title: (f) => f.topic ?? 'Update',
-    text: (f) => f.topic ?? 'Update',
+    icon: (f) => f.icon ?? ':bell:',
+    title: (f) => f.name ?? f.topic ?? 'Update',
+    text: (f) => f.name ?? f.topic ?? 'Update',
     subject: (f) => f.topic ?? 'Update',
+    tail: (f) => (f.where ? ` · ${f.where}` : ''),
+    quoted: 400,
+    whole: true,
+  },
+  mirror: {
+    icon: '',
+    title: who,
+    text: (f) => `${who(f)}: ${firstSentence(f.ask, 150)}`,
+    subject: who,
+    tail: (f) => `  ·  ${f.where ?? ''}  ·  ${f.when ?? ''}${f.mark ? `  ·  _${f.mark}_` : ''}`,
+    quoted: 20_000,
+    whole: true,
   },
   task: {
     icon: ':seedling:',
     title: (f) => f.topic ?? 'Task',
     text: (f) => f.topic ?? 'Task',
     subject: (f) => f.topic ?? 'Task',
+    tail: (f) => (f.where ? ` · ${f.where}` : ''),
   },
 };
 
 export function head(f: HeadFacts): Head {
   const row = ROWS[f.kind];
   const links = f.links ?? {};
-  let md = `${row.icon} **${row.subject(f)}**${row.tail?.(f) ?? ''}`;
+  const icon = typeof row.icon === 'function' ? row.icon(f) : row.icon;
+  let md = `${icon ? `${icon} ` : ''}**${row.subject(f)}**${row.tail?.(f) ?? ''}`;
   if (links.copy) md += ` · [the copy](${links.copy})`;
   if (links.source) md += ` · [${f.kind === 'case' ? 'open the original' : 'open'}](${links.source})`;
   if (row.quoted && f.ask) md += `\n${quote(row.whole ? clip(f.ask, row.quoted) : firstSentence(f.ask, row.quoted))}`;
   if (f.summary) md += `\n\n${f.summary}`;
   const talk = links.owner ? `[🔒 You ↔ ${f.me}](${links.owner})` : '';
   const status = { me: f.me, at: '', ...f.status, ...(talk ? { talk } : {}) };
-  const words = line(f.phase, status);
+  const words = f.phase ? line(f.phase, status) : '';
   const asksTalk = f.phase === 'held' && talk;
   const hint = [row.hint, f.hint, talk && !asksTalk ? `talk to ${f.me} in ${talk}` : ''].filter(Boolean).join(' · ');
   return {
     title: row.title(f),
     text: row.text(f),
     md,
-    note: hint ? `${words} · ${hint}` : words,
+    note: words && hint ? `${words} · ${hint}` : words || hint,
   };
 }

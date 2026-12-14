@@ -17,4 +17,3 @@ export { OutboxJobs } from './jobs.ts';
 export { OutboxService } from './service.ts';
 export * as notices from './utils/notices.ts';
 export * as outbox from './utils/outbox.ts';
-export { send, type Outgoing } from './utils/send.ts';

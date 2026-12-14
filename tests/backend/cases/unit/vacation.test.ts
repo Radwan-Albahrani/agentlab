@@ -167,6 +167,13 @@ function theTask(): Task {
 }
 
 const sentTo = (channel: string): Json[] => bot.messages.filter((m) => m.channel === channel);
+// what went to people (the record of Sent): the notices to the owner are recorded too, and read apart
+const toPeople = () =>
+  COMP.db
+    .select()
+    .from(messagesTable)
+    .all()
+    .filter((m) => m.source !== 'notice');
 
 // --- scope ----------------------------------------------------------------------------------------------------------
 
@@ -421,7 +428,7 @@ test('a draft gets one quick check before anything goes; clean, it goes marked, 
   expect(item?.history.some(([, , note]) => note.startsWith(reply.AUTO_NOTE))).toBe(true);
   expect(events('vacation_sent')).toHaveLength(1);
   // the reply is in Sent once, as it was posted (marker line and all), and belongs to its case
-  const [record, ...others] = COMP.db.select().from(messagesTable).all();
+  const [record, ...others] = toPeople();
   expect(others).toEqual([]);
   expect(record).toMatchObject({ source: 'vacation', task: keyOf(task), to: chat.name('U_ALEX') });
   expect(record?.link).toContain('/archives/D_U_ALEX/p'); // the owner opens the exact reply from Sent
@@ -485,6 +492,23 @@ async function aContractQuestion(): Promise<Task> {
   await draft(task, DRAFT);
   return task;
 }
+
+test.each([
+  ['a direct message', dm('can you sign the contract?')],
+  ['a group message', dm('can you sign the contract?', { channel: 'G_GROUP', channel_type: 'mpim' })],
+])('the card that asks the person says where the sender wrote as the first card did: in %s', async (words, ev) => {
+  on({ vacation_until: new Date(Date.UTC(2030, 11, 20, 12)).toISOString() });
+  await hear(ev);
+  await settle();
+  const task = theTask();
+  answers.push(verdict('owner', { why: 'a contract only they can sign' }));
+  await draft(task, DRAFT);
+  const toOwner = sentTo('D_OWNER').map((m) => JSON.stringify(m));
+  const first = toOwner.find((m) => m.includes('wrote'));
+  const asks = toOwner.find((m) => m.includes('only you can give'));
+  expect(first).toContain(`in ${words}`);
+  expect(asks).toContain(`in ${words}`);
+});
 
 test('a matter only the person can answer: the sender gets a holding reply, the person is asked in Slack and Needs you', async () => {
   const task = await aContractQuestion();
@@ -905,7 +929,7 @@ test('out of usage: the sender is told a reply is on its way at once, the check 
   expect(JSON.stringify(told[0])).toContain('A reply is on its way');
   expect(JSON.stringify(told[0])).not.toContain('Back on Monday.');
   // what was told to the sender is in Sent too, with its link
-  const [notice, ...others] = COMP.db.select().from(messagesTable).all();
+  const [notice, ...others] = toPeople();
   expect(others).toEqual([]);
   expect(notice).toMatchObject({ source: 'vacation', task: keyOf(task), to: chat.name('U_ALEX') });
   expect(notice?.text).toContain('A reply is on its way');
@@ -1877,7 +1901,7 @@ test('a redraft flagged again does not tell the sender a second time', async () 
   expect(sentTo('D_U_ALEX')).toHaveLength(1);
   expect(waitingRow(task)?.body).toContain('Yes, signing it today.');
   expect(waitingRow(task)?.body).toContain('They were told you are away');
-  expect(COMP.db.select().from(messagesTable).all()).toHaveLength(1); // the holding reply, once, in Sent
+  expect(toPeople()).toHaveLength(1); // the holding reply, once, in Sent
 });
 
 test('a held case the owner declines leaves no holding entry', async () => {

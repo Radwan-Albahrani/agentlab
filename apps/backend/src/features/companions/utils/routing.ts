@@ -10,9 +10,8 @@ import {
   vacationReply,
   vacationTeam,
 } from '@/features/cases/index.ts';
-import { chat } from '@/features/channels/index.ts';
+import { chat, send } from '@/features/channels/index.ts';
 import { REMINDER_REPLY_VIA } from '@agentlab/core/vacation-rules';
-import { send } from '@/features/outbox/index.ts';
 import { conversations } from '@/features/conversations/index.ts';
 import { config, dryRun, isOwner } from '@/core/companion-config.ts';
 import { drafts, posts } from '@/features/posts/index.ts';

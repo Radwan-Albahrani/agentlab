@@ -3,10 +3,10 @@
 // An approved ask runs as the colleague's task in its thread (a pull request link: a review they follow); a declined
 // one is told so. The card is the ask's case (see cases.ts): while it is pending the owner's replies under it go to the
 // colleague; once taken on they are the owner talking to the companion, privately.
-import { chat } from '@/features/channels/index.ts';
+import { chat, send } from '@/features/channels/index.ts';
 import { COMP, config, dryRun, isOwner, log } from '@/core/companion-config.ts';
-import { head, type HeadFacts } from '@/features/conversations/index.ts';
-import { notices, send } from '@/features/outbox/index.ts';
+import { conversations, head, type HeadFacts } from '@/features/conversations/index.ts';
+import { notices } from '@/features/outbox/index.ts';
 import * as requests from './requests.ts';
 import { reviewing as reviews } from '@/features/reviews/index.ts';
 import {
@@ -72,12 +72,25 @@ export async function ask(msg: Message): Promise<void> {
   const owner = chat.name(chat.owner(ch));
   const link = chat.permalink(ch, ts);
   const [dm] = await notices.place('approval', null, ch, notices.about(ch, 'task', user, '', text));
-  const h = head(requestFacts({ ch, ts, user, name: who, text, dm, status: 'pending' }, link));
-  const [card] = await chat.startThread(dm, h.title, h.text, { md: h.md });
-  if (!card) {
-    await chat.post(ch, ts, 'Not sent', { md: `:warning: I couldn't pass this on to ${owner}. Try again later.` });
+  const opening: conversations.Opening = { dm, ts: '' };
+  const facts = requestFacts({ ch, ts, user, name: who, text, dm, status: 'pending' }, link);
+  const opened = await conversations.update(opening, facts).then(
+    () => true,
+    () => false,
+  );
+  if (!opened) {
+    await send({
+      source: 'notice',
+      to: who,
+      title: 'Not sent',
+      text: `I couldn't pass this on to ${owner}. Try again later.`,
+      channel: ch,
+      thread: ts,
+      post: { md: `:warning: I couldn't pass this on to ${owner}. Try again later.` },
+    });
     return;
   }
+  const card = opening.ts;
   const a: Ask = { ch, ts, user, name: who, text, card, dm, status: 'pending' };
   asks()[key(ch, ts)] = a;
   await show(a);
@@ -136,8 +149,15 @@ async function added(a: Ask, text: string): Promise<void> {
   a.text = `${a.text ?? ''}\n${more}`;
   save();
   await show(a);
-  await chat.post(dmOf(a), a.card ?? null, `${a.name ?? ''} added: ${more.slice(0, 100)}`, {
-    md: `**${a.name ?? ''}** added:\n${quote(more)}`,
+  await send({
+    source: 'notice',
+    to: 'you',
+    title: `${a.name ?? ''} added to a request`,
+    text: more,
+    channel: dmOf(a),
+    thread: a.card ?? null,
+    notify: `${a.name ?? ''} added: ${more.slice(0, 100)}`,
+    post: { md: `**${a.name ?? ''}** added:\n${quote(more)}` },
   });
 }
 

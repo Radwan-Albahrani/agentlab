@@ -7,7 +7,7 @@ import { compareNames, nameOf } from '@agentlab/core/people-names';
 import { emailOf } from '@agentlab/core/person-rules';
 import { REMINDER_REPLY_VIA } from '@agentlab/core/vacation-rules';
 import { cases } from '@/features/cases/index.ts';
-import { chat } from '@/features/channels/index.ts';
+import { chat, send as sendOut, type Outgoing } from '@/features/channels/index.ts';
 import { conversations } from '@/features/conversations/index.ts';
 import { COMP, config, log } from '@/core/companion-config.ts';
 import { gate, notices } from '@/features/outbox/index.ts';
@@ -507,14 +507,23 @@ export async function offer(task: Task, it: Item): Promise<void> {
   const [at, atThread] = await notices.place('approval', task);
   const isEdit = Boolean(post.edit);
   const k = keyOf(task);
-  const card = await chat.post(at, atThread, isEdit ? 'Edit this?' : 'Post this?', {
-    md,
-    note: isEdit ? 'Nothing has been changed yet.' : 'Nothing has been posted yet.',
-    buttons: [
-      ['post_send', isEdit ? 'Edit it' : post.to?.length ? 'Send it' : 'Post it', k, 'primary'],
-      ['post_skip', isEdit ? "Don't edit" : post.to?.length ? "Don't send" : "Don't post", k, null],
-    ],
-    previews: true,
+  const card = await sendOut({
+    source: 'notice',
+    task: k,
+    to: 'you',
+    title: isEdit ? 'Edit this?' : 'Post this?',
+    text: md,
+    channel: at,
+    thread: atThread,
+    post: {
+      md,
+      note: isEdit ? 'Nothing has been changed yet.' : 'Nothing has been posted yet.',
+      buttons: [
+        ['post_send', isEdit ? 'Edit it' : post.to?.length ? 'Send it' : 'Post it', k, 'primary'],
+        ['post_skip', isEdit ? "Don't edit" : post.to?.length ? "Don't send" : "Don't post", k, null],
+      ],
+      previews: true,
+    },
   });
   const ts = chat.must(card, 'the preview');
   ledger.move(task, it, 'awaiting_owner', '', { card: { ch: at, ts }, md });
@@ -560,22 +569,45 @@ export async function send(task: Task, it: Item): Promise<void> {
   let ts = '';
   let cut = '';
   const files = attachments.ready(it);
+  const what = post.poll ? 'Poll' : 'Message';
+  const sentTo = post.to?.length ? `sent to ${dest}${fromOwn(post)}` : `posted in ${dest}`;
+  const row = (channel: string, text: string, upload: (() => Promise<readonly string[]>) | null): Outgoing => ({
+    source: 'post',
+    task: k,
+    to: dest,
+    title: `${what} ${sentTo}`,
+    text,
+    channel,
+    thread: null,
+    filesOnly: !post.text,
+    notify: firstSentence(text, 200),
+    post: { md: text, previews: true },
+    ...(upload ? { upload } : {}),
+  });
   try {
     if (post.poll) {
       const poll = await polls.start(post, k);
       task.poll = poll.id;
       ts = poll.ts;
     } else {
-      for (const to of post.to?.length ? post.to : [post.channel ?? '']) {
+      const recipients = post.to?.length ? post.to : [post.channel ?? ''];
+      for (const [i, to] of recipients.entries()) {
         const destId = post.to?.length ? await chat.openDm(to) : to;
         places.push([destId, null]);
+        // the files go to every place once the last message is out, and are recorded with it
+        const withFiles =
+          files.length && i === recipients.length - 1
+            ? async () => {
+                await attachments.upload(it, places);
+                return attachments.sentNames(it);
+              }
+            : null;
         if (post.text) {
-          ts = chat.must(
-            await chat.post(destId, null, firstSentence(post.text, 200), { md: post.text, previews: true }),
-            'the message',
-          );
+          ts = chat.must(await sendOut(row(destId, post.text, withFiles)), 'the message');
           cut ||= chat.partial(); // the first part is out: never sent again
           at.push([destId, ts]);
+        } else if (withFiles) {
+          await sendOut(row(destId, '', withFiles));
         }
       }
     }
@@ -589,10 +621,8 @@ export async function send(task: Task, it: Item): Promise<void> {
     );
     return;
   }
-  if (files.length) await attachments.upload(it, places);
   const link = ts && !post.to?.length ? chat.permalink(post.channel ?? '', ts) : '';
-  const what = post.poll ? 'Poll' : 'Message';
-  let sent = post.to?.length ? `sent to ${dest}${fromOwn(post)}` : `posted in ${dest}`;
+  let sent = sentTo;
   if (it.attachments?.length) sent += ` · files: ${attachments.summary(it)}`;
   let line = `:white_check_mark: ${what} ${sent}${link ? ` · [open](${link})` : ''}`;
   if (post.poll) {
@@ -600,16 +630,23 @@ export async function send(task: Task, it: Item): Promise<void> {
     let [dm, dmThread] = inChannel(task)
       ? await notices.place('finished', null, task.channel)
       : await notices.place('finished', task);
-    if (inChannel(task) && dm === chat.dmOwner(task.channel) && conversations.ownerReadsApart(task, true)) {
-      [dm, dmThread] = await conversations.ownerThread(task);
-    }
-    await chat.post(dm, dmThread, `Poll in ${dest}`, {
-      note: `:bar_chart: ${post.poll.question} · in ${dest}${link ? ` · [open](${link})` : ''}`,
-      buttons: [['poll_close', 'Close the poll now', task.poll ?? '', null]],
-      previews: true,
+    if (inChannel(task) && dm === chat.dmOwner(task.channel)) [dm, dmThread] = await conversations.spot(task, true);
+    await sendOut({
+      source: 'notice',
+      task: k,
+      to: 'you',
+      title: `Poll in ${dest}`,
+      text: `${post.poll.question} · in ${dest}`,
+      channel: dm,
+      thread: dmThread,
+      post: {
+        note: `:bar_chart: ${post.poll.question} · in ${dest}${link ? ` · [open](${link})` : ''}`,
+        buttons: [['poll_close', 'Close the poll now', task.poll ?? '', null]],
+        previews: true,
+      },
     });
   }
-  const [ch, thread] = await cases.ownerPlace(task);
+  const [ch, thread] = await conversations.spot(task);
   await chat.noteOnly(ch, thread, line);
   ledger.move(task, it, 'sent', `${what} ${sent}${cut ? ` · ${cut} (not sent again)` : ''}`.slice(0, 400), {
     where: post.to?.length ? `to ${dest}` : `in ${dest}`,
@@ -617,15 +654,6 @@ export async function send(task: Task, it: Item): Promise<void> {
     apart: post.text ? true : undefined, // the text went as its own message, the files after
   });
   if (cut) await cases.warnPartly(task, cut);
-  COMP.sent({
-    source: 'post',
-    task: k,
-    to: dest,
-    title: `${what} ${sent}`,
-    text: post.poll ? post.poll.question : post.text,
-    files: attachments.sentNames(it),
-    link: chat.messageLink(at[0]?.[0] ?? post.channel ?? '', at[0]?.[1] ?? ts), // a DM post links its first message
-  });
 }
 
 // Change a message this task sent, everywhere it went.
@@ -655,7 +683,7 @@ async function applyEdit(task: Task, it: Item, post: Post): Promise<void> {
   if (edited) edited.text = text;
   const [at, ts] = msgs[0] ?? ['', ''];
   const link = at && !chat.isDm(at) ? chat.permalink(at, ts) : '';
-  const [ch, thread] = await cases.ownerPlace(task);
+  const [ch, thread] = await conversations.spot(task);
   await chat.noteOnly(
     ch,
     thread,
@@ -669,6 +697,9 @@ async function applyEdit(task: Task, it: Item, post: Post): Promise<void> {
     title: `Message edited ${post.where ?? ''}`,
     text,
     link: chat.messageLink(at, ts),
+    channel: at,
+    ts,
+    thread: null,
   });
 }
 

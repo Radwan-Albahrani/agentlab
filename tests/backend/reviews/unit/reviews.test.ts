@@ -1382,15 +1382,15 @@ describe('batches', () => {
     const card = messages().at(0);
     const ts = cardTs();
     expect([card?.['channel'], threadOf(card), ts]).toEqual(['D_OWNER', null, '1.0']);
-    expect(cardNow(ts)).toStartWith(':mag: **Reviewing 3 pull requests** · 3 queued\n');
+    expect(cardNow(ts)).toStartWith(':mag: **Reviewing 3 pull requests · 3 queued**\n\n');
     expect(cardNow(ts)).toContain(`[#5924](https://github.com/${REPO}/pull/5924) PR 5924 · queued`);
 
     await poll();
     expect(messages()).toHaveLength(1);
     let lines = cardNow(ts).split('\n');
-    expect(lines[1]).toEndWith('· reviewing');
     expect(lines[2]).toEndWith('· reviewing');
-    expect(lines[3]).toEndWith('· queued');
+    expect(lines[3]).toEndWith('· reviewing');
+    expect(lines[4]).toEndWith('· queued');
     const first = review(5922);
     const second = review(5923);
     expect([first.thread_ts, second.thread_ts]).toEqual([ts, ts]);
@@ -1403,8 +1403,8 @@ describe('batches', () => {
     const done = after.at(0);
     expect([threadOf(done), done?.['text']]).toEqual([ts, `${REPO}#5922: changes requested`]);
     expect(noteText(blocksOf(done).at(1))).toBe('1 of 3 reviews done');
-    expect(cardNow(ts).split('\n')[3]).toEndWith('· changes requested · 2 blocking'); // its new one and the open one
-    expect(cardNow(ts)).toStartWith(':mag: **Reviewing 3 pull requests** · 1 done');
+    expect(cardNow(ts).split('\n')[4]).toEndWith('· changes requested · 2 blocking'); // its new one and the open one
+    expect(cardNow(ts)).toStartWith(':mag: **Reviewing 3 pull requests · 1 done');
     const runs = reviews.rows(() => ({ status: 'done', outcome: '' }) as CardRow).map((p) => p.review?.run);
     expect(runs).toEqual([
       { n: 1, of: 3, done: true },
@@ -1432,7 +1432,7 @@ describe('batches', () => {
     expect(lines.map((l) => l.split(' · ')[1])).toEqual(['changes requested', 'approved', 'failed']);
     expect(lines[2]).toContain('The agent run failed.');
     expect(lines[2]).not.toContain('The build broke on install.'); // the agent's words are never quoted
-    expect(cardNow(ts)).toStartWith(':checkered_flag: **Reviewed 3 pull requests** · 2 done · 1 failed\n');
+    expect(cardNow(ts)).toStartWith(':checkered_flag: **Reviewed 3 pull requests · 2 done · 1 failed**\n\n');
     expect(state.review_batch).toBeUndefined();
   });
 
@@ -1474,7 +1474,7 @@ describe('batches', () => {
     const [card, done] = [messages().at(0), messages().at(1)];
     expect([threadOf(card), threadOf(done)]).toEqual([null, null]);
     expect(done?.['text']).toBe(`Review of ${REPO}#5922: approved`);
-    expect(cardNow('1.0')).toStartWith(':checkered_flag: **Reviewed 1 pull request**');
+    expect(cardNow('1.0')).toStartWith(':checkered_flag: **Reviewed 1 pull request');
   });
 
   test('the hub gets a short review once it is done', async () => {
@@ -1537,9 +1537,9 @@ describe('batches', () => {
     expect(state.review_batch).toBeTruthy();
     expect(a.phase).toBe('paused');
     const md = cardNow(ts);
-    const [head, ...lines] = md.split('\n');
+    const [head, , ...lines] = md.split('\n');
     const resumes = say(a.paused?.resumes_at, 'near');
-    expect(head).toBe(`:mag: **Reviewing 3 pull requests** · 1 done · 2 paused until ${resumes}`);
+    expect(head).toBe(`:mag: **Reviewing 3 pull requests · 1 done · 2 paused until ${resumes}**`);
     expect(lines.map((l) => l.split(' · ').slice(1)[0])).toEqual(['paused', 'paused', 'approved']);
     expect(lines[0]).toStartWith(':double_vertical_bar: [#5922](');
     expect(md).not.toContain('resets');
@@ -1706,8 +1706,8 @@ describe('batches', () => {
     expect(question?.['reply_broadcast']).toBeFalsy();
     expect(blockText(question)).toStartWith(`:mag: **[${REPO}#5922](https://github.com/${REPO}/pull/5922)**\n`);
     expect(blockText(question)).toContain('Which base branch?');
-    expect(cardNow(ts).split('\n')[1]).toEndWith('· waiting for you');
-    expect(cardNow(ts).split('\n')[2]).toEndWith('· reviewing');
+    expect(cardNow(ts).split('\n')[2]).toEndWith('· waiting for you');
+    expect(cardNow(ts).split('\n')[3]).toEndWith('· reviewing');
 
     const reply = async (at: string, text: string): Promise<void> => {
       const dm = { channel: 'D_OWNER', channel_type: 'im', thread_ts: ts, ts: at, user: OWNER, text };
@@ -1763,16 +1763,16 @@ describe('colleagues', () => {
     if (!ack) throw new Error('no ack');
     expect([ack['channel'], threadOf(ack)]).toEqual(['D_ALEXBOT', '70.1']);
     expect(blockText(ack)).toContain('On it: reviewing');
-    expect(statusLine(ack)).toBe(':hourglass_flowing_sand: Queued · next up');
+    expect(statusLine(ack)).toBe(':seedling: Leafy is working on it · Queued · next up');
     await poll();
     const task = review(5922);
     expect(task.channel).toBe('D_OWNER'); // the batch, and the review's questions, stay with the owner
     expect(cardNow(cardTs())).toContain('· for Alex');
-    expect(statusLine(ack)).toStartWith(':arrows_counterclockwise: Reviewing · started ');
+    expect(statusLine(ack)).toStartWith(':seedling: Leafy is working on it · Reviewing · started ');
     task.workers_said = 3;
     task.question = true;
     await poll();
-    expect(statusLine(ack)).toBe(':raised_hand: Waiting for Sam to answer a question from the review');
+    expect(statusLine(ack)).toBe(':double_vertical_bar: Waiting for Sam to answer a question from the review');
     task.question = false;
     await poll();
     expect(statusLine(ack)).toEndWith(' · 3 reviewers on it');
@@ -1780,7 +1780,7 @@ describe('colleagues', () => {
     await poll();
     expect(bot.updates).toHaveLength(edits); // edited only when it changes
     await finish(task, { head: A40, findings: FINDINGS });
-    expect(statusLine(ack)).toStartWith(':octagonal_sign: Changes requested · ');
+    expect(statusLine(ack)).toStartWith(':octagonal_sign: Done at ');
     const theirs = messages().filter((m) => m['channel'] === 'D_ALEXBOT');
     expect(theirs.map((m) => m['text'])).toEqual(['Reviewing app#5922', 'Review of app#5922: changes requested']);
     expect(blockText(theirs.at(-1))).toContain('2 new findings (1 blocking) · 1 earlier blocking finding still open');
@@ -1884,7 +1884,7 @@ describe('colleagues', () => {
     if (!ack) throw new Error('no ack');
     expect(blockText(ack)).toContain('Already on it');
     expect(q.held).toEqual([]);
-    expect(statusLine(ack)).toStartWith(':arrows_counterclockwise: Reviewing');
+    expect(statusLine(ack)).toStartWith(':seedling: Leafy is working on it · Reviewing');
     expect(cardNow(cardTs())).toContain('· for Alex');
     await receive(route, colleagueDm('76.2', `https://github.com/${REPO}/pull/5922`, 'U_ALI'), false);
     await receive(route, colleagueDm('76.3', `https://github.com/${REPO}/pull/5922`), false);
@@ -1904,12 +1904,12 @@ describe('colleagues', () => {
     await receive(route, colleagueDm('77.1', `https://github.com/${REPO}/pull/5924`), false);
     const ack = messages().at(-1);
     if (!ack) throw new Error('no ack');
-    expect(statusLine(ack)).toBe(':hourglass_flowing_sand: Queued · 1 ahead');
+    expect(statusLine(ack)).toBe(':seedling: Leafy is working on it · Queued · 1 ahead');
     await finish(review(5922), CLEAN);
     ended(review(5922)); // its chat ended: the slot is free
     await poll();
     expect(machine.running(review(5923))).toBe(true);
-    expect(statusLine(ack)).toBe(':hourglass_flowing_sand: Queued · next up');
+    expect(statusLine(ack)).toBe(':seedling: Leafy is working on it · Queued · next up');
   });
 
   test('a dm missed while it could not see it is replayed once', async () => {
@@ -1945,14 +1945,20 @@ describe('colleagues', () => {
   ] as const) {
     test(`a linked author hears the result once: ${linked} ${mode}`, async () => {
       setSettings({ mode, github_people: [{ github: linked, slack: 'U_ALI' }, { github: 'x' }] });
-      const events = spyOn(config.COMP, 'event');
+      const before = config.COMP.db.select().from(sentTable).all().length;
       const task = await started();
       await finish(task, { head: A40, findings: FINDINGS });
       await finish(task, { head: A40, findings: FINDINGS }); // published again for the same commit
       const sent = messages().filter((m) => m['channel'] === 'D_U_ALI');
       expect(sent).toHaveLength(dms);
-      const logged = events.mock.calls.filter(([, title]) => title.startsWith('Review result for'));
-      expect(logged.map(([, title, o]) => [title, o?.ok])).toEqual(
+      // each result that went to the author is in Sent once
+      const logged = config.COMP.db
+        .select()
+        .from(sentTable)
+        .all()
+        .slice(before)
+        .filter((m) => m.title.startsWith('Review result for') && m.channel === 'D_U_ALI');
+      expect(logged.map((m) => [m.title, m.ok])).toEqual(
         Array.from({ length: dms }, () => ['Review result for app#5922', true]),
       );
       if (dms) {

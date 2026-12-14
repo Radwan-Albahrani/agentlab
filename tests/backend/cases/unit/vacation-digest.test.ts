@@ -1,6 +1,6 @@
 // Vacation mode's daily digest: one short message the agent writes from the day's facts, the plain one when it cannot, no
 // digest on an empty day, and the owner's reply in its thread kept as a note.
-import { OWNER, bot, fresh, receive, setSettings } from '#tests/backend/support/companion/harness.ts';
+import { OWNER, ROUTE, bot, fresh, receive, setSettings } from '#tests/backend/support/companion/harness.ts';
 import { beforeEach, expect, mock, setSystemTime, spyOn, test, type Mock } from 'bun:test';
 import { VACATION_EVENTS, digestTimeOf } from '@agentlab/core/vacation-rules';
 import { COMP, config } from '#tests/backend/support/companion/env.ts';
@@ -11,7 +11,17 @@ import * as digest from '#backend/src/features/cases/utils/vacation-digest.ts';
 import * as reply from '#backend/src/features/cases/utils/vacation-reply.ts';
 import * as team from '#backend/src/features/cases/utils/vacation-team.ts';
 import { digestPreview, keptNotes } from '#backend/src/features/companions/utils/vacation.ts';
-import { ledger, settled, state, tasking, type Json, type Task } from '#backend/src/features/tasks/index.ts';
+import {
+  keyOf,
+  ledger,
+  settled,
+  state,
+  store,
+  tasking,
+  type Json,
+  type Task,
+} from '#backend/src/features/tasks/index.ts';
+import { stamp } from '@agentlab/platform/utils/time';
 import { agentSends, knowName } from '#tests/backend/support/companion/helpers-decisions.ts';
 import { aSnapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
 import { events as eventsTable, messages as messagesTable } from '@agentlab/platform/companion/tables';
@@ -162,7 +172,9 @@ test("the digest turn is given the day's reports, reminders, held replies, count
   expect(sent).toHaveLength(1);
   expect(sent[0]).toMatchObject({ source: 'digest', to: 'you', title: 'Vacation mode, the last day' });
   expect(sent[0]?.text).toContain('Sam: merged #12');
-  expect(reply.record().digests).toHaveLength(1);
+  expect(sent[0]).toMatchObject({ channel: OWNER_DM, thread: null }); // where it is: a reply in its thread is a note
+  expect(sent[0]?.ts).toBeTruthy();
+  expect(COMP.latestSent('digest', 0, 7)).toEqual([{ channel: OWNER_DM, ts: sent[0]?.ts ?? '' }]);
   await end(task);
   expect(toOwner()).toHaveLength(1); // a digest that went is not followed by a plain one
 });
@@ -311,6 +323,30 @@ test('Needs you lists each open line once, and the plain digest follows the same
   const plain = facts ? digest.plain(facts) : '';
   expect(plain).toContain('**Needs you**\n- Pat: a contract question only you can answer');
   expect(plain).not.toContain('a pay question');
+});
+
+test('Needs you also lists a conversation that stalled or failed lately and a message that did not go, as the hub does', async () => {
+  on({ vacation_team: [] });
+  const stalled = store.newTask('C1', '1.1', 'T1', 'The usage limit', 'f1', '1.1', null, ROUTE, { phase: 'paused' });
+  store.newTask('C1', '2.1', 'T2', 'The failed run', 'f2', '2.1', null, ROUTE, {
+    phase: 'failed',
+    ended: stamp(Date.now() - HOUR),
+  });
+  store.newTask('C1', '3.1', 'T3', 'Failed long ago', 'f3', '3.1', null, ROUTE, {
+    phase: 'failed',
+    ended: stamp(Date.now() - 4 * DAY),
+  });
+  store.newTask('C1', '4.1', 'T4', 'Still working', 'f4', '4.1', null, ROUTE, { phase: 'working' });
+  COMP.sent({ source: 'review', to: 'Omar', title: 'Review result for app#12', ok: false, why: 'not_in_channel' });
+  COMP.sent({ source: 'message', to: 'Sara', title: 'Message to Sara', task: keyOf(stalled), ok: false });
+  COMP.sent({ source: 'message', to: 'Sara', title: 'Message to Sara', task: keyOf(stalled), text: 'again' }); // made up for
+  await digest.write('daily');
+  const facts = reply.record().composing?.facts;
+  expect(facts?.needs).toEqual([
+    'Stuck: The usage limit',
+    'Failed: The failed run',
+    'Not sent to Omar: Review result for app#12 (not_in_channel)',
+  ]);
 });
 
 test('a hold still open at a digest carries into the next ones, until it is answered; resolved conversations do not', async () => {
@@ -555,7 +591,11 @@ test('the digest when the mode ends tells the whole time away and keeps no threa
   await agentSends(theDigestTask(), [{ type: 'message', to: 'digest', text: '**Done**\n- Sam: merged #12' }]);
   expect(toOwner()[0]).toContain('While you were away');
   expect(toOwner()[0]).not.toContain('Reply here to leave a note');
-  expect(reply.record().digests ?? []).toEqual([]);
+  const closing = COMP.latestSent('digest', 0, 7)[0];
+  expect(closing).toBeDefined();
+  // its thread takes no notes: the mode is over
+  expect(await digest.noted(closing?.channel ?? '', closing?.ts ?? '', 'too late', '900.0005')).toBe(false);
+  expect(team.notes()).toEqual([]);
 });
 
 // --- the owner's notes ---------------------------------------------------------------------------------------------------
@@ -566,7 +606,7 @@ async function aPostedDigest(): Promise<{ thread: string; task: Task }> {
   await digest.write('daily');
   const task = theDigestTask();
   await agentSends(task, [{ type: 'message', to: 'digest', text: '**Done**\n- Sam: merged #12' }]);
-  const thread = (reply.record().digests?.[0] ?? '').split(' ')[1] ?? '';
+  const thread = COMP.latestSent('digest', 0, 7)[0]?.ts ?? '';
   expect(thread).not.toBe('');
   return { thread, task };
 }
@@ -623,7 +663,6 @@ test('the notes go when the mode ends, and a new stay starts without them', asyn
   expect(team.notes()).toHaveLength(1);
   await digest.write('ended');
   expect(team.notes()).toEqual([]);
-  expect(reply.record().digests).toEqual([]);
   expect(events('vacation_team_notes_cleared')).toHaveLength(1);
   // the hub's list stops showing them at the clearing
   expect(keptNotes(COMP.db.select().from(eventsTable).all() as never)).toEqual([]);

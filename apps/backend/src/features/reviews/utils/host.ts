@@ -7,7 +7,8 @@ import { lazy, registry } from '@/core/utils/lazy.ts';
 import type { BoxPlain } from '../box.service.ts';
 import type { GitHub } from '@/features/github/index.ts';
 import type { head as Head } from '@/features/conversations/index.ts';
-import type { notices as Notices, send as Send } from '@/features/outbox/index.ts';
+import type { send as Send } from '@/features/channels/index.ts';
+import type { notices as Notices } from '@/features/outbox/index.ts';
 import type {
   jobs as Jobs,
   laters as Later,

@@ -4,10 +4,11 @@ import { send } from './host.ts';
 
 export function tell(
   channel: string,
-  thread: string,
+  thread: string | null,
   by: string | null,
   title: string,
   md?: string,
+  note: string | null = null,
 ): Promise<string | null> {
   // with nobody to name it is a notice in that thread, never a message to a made-up person
   return send({
@@ -17,6 +18,6 @@ export function tell(
     text: md ?? title,
     channel,
     thread,
-    ...(md ? { post: { md } } : {}),
+    ...(md ? { post: { md, note } } : {}),
   });
 }

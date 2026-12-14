@@ -304,15 +304,6 @@ export const WAITING: Record<string, { label: string; icon: string }> = {
   answer: { label: 'Answer a question', icon: 'chat' },
 };
 
-export const TASK_PILL: Record<string, Pill> = {
-  working: ['Working', 'info'],
-  waiting: ['Needs you', 'warn'],
-  paused: ['Paused', 'warn'],
-  done: ['Done', 'ok'],
-  failed: ['Failed', 'bad'],
-  stopped: ['Stopped', 'idle'],
-};
-
 /** "resumes 1:50 AM" (with the day when it's further off) for work paused by a usage limit. */
 export function resumesLabel(at: number | null | undefined, now = Date.now()): string {
   if (!at) return 'resumes when the limit resets';

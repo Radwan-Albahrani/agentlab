@@ -6,37 +6,53 @@ import { chat } from '@/features/channels/index.ts';
 import type { Asker, ReviewBatch, ReviewEntry } from './shapes.ts';
 import { reviewState } from '@/features/reviews/review.machine.ts';
 import { askerName, askers, batch, run, stackLine, stacksNow, VERDICTS, verdictOf, type Verdict } from './batch.ts';
-import { config, save, taskOf } from './host.ts';
+import type { HeadFacts } from '@/features/conversations/index.ts';
+import { config, head, save, taskOf } from './host.ts';
+import { tell } from './tell.ts';
 import { jobState } from './queue.ts';
 import { slotHeld } from './slots.ts';
 import { short as clip } from '@/core/utils/text.ts';
 import { short } from './read.ts';
 
-// A colleague's live status line for a review.
-export async function progress(e: ReviewEntry): Promise<string> {
+type Standing = Pick<HeadFacts, 'phase' | 'status'>;
+
+// Where one review stands in the phase model: queued and reviewing are the companion at work, a wait on someone is a stall
+// (a colleague reads it, so it names who), a verdict is how it ended.
+async function standing(e: ReviewEntry): Promise<Standing> {
   const st = look(e);
+  const owner = chat.name(config.owner());
   if (st === 'queued') {
     const job = await jobState(e);
-    if (job.state === 'retrying' && job.nextTryAt) {
-      return `:hourglass_flowing_sand: Queued · trying again at ${say(job.nextTryAt, 'near')}`;
-    }
-    return `:hourglass_flowing_sand: Queued · ${job.ahead ? `${job.ahead} ahead` : 'next up'}`;
+    const detail =
+      job.state === 'retrying' && job.nextTryAt
+        ? `Queued · trying again at ${say(job.nextTryAt, 'near')}`
+        : `Queued · ${job.ahead ? `${job.ahead} ahead` : 'next up'}`;
+    return { phase: 'drafting', status: { detail } };
   }
   if (st === 'reviewing') {
     const bits = ['Reviewing', ...(e.began ? [`started ${say(e.began, 'near')}`] : [])];
     const n = taskOf(e.task ?? '')?.workers_said ?? 0;
     if (n) bits.push(`${plural(n, 'reviewer')} on it`);
-    return `:arrows_counterclockwise: ${bits.join(' · ')}`;
+    return { phase: 'drafting', status: { detail: bits.join(' · ') } };
   }
-  if (st === 'waiting')
-    return `:raised_hand: Waiting for ${chat.name(config.owner())} to answer a question from the review`;
-  if (st === 'signin') return `:double_vertical_bar: Waiting for ${chat.name(config.owner())} to sign in again`;
+  if (st === 'waiting') {
+    return { phase: 'stalled', status: { why: `Waiting for ${owner} to answer a question from the review` } };
+  }
+  if (st === 'signin') return { phase: 'stalled', status: { why: `Waiting for ${owner} to sign in again` } };
   if (st === 'paused') {
     const when = e.paused ? `resumes at ${say(e.paused, 'near')}` : 'resumes when it resets';
-    return `:double_vertical_bar: Paused for the usage limit · ${when}`;
+    return { phase: 'stalled', status: { why: `Paused for the usage limit · ${when}` } };
   }
-  const [icon, label] = VERDICTS[st as Verdict];
-  return `${icon} ${label}${e.ended ? ` · ${say(e.ended, 'near')}` : ''}`;
+  const at = say(e.ended ?? null, 'near');
+  if (st === 'failed') return { phase: 'failed', status: { at } };
+  if (st === 'stopped') return { phase: 'done', status: { at, ended: 'stopped' } };
+  const [mark, label] = VERDICTS[st as Verdict];
+  return { phase: 'done', status: { at, detail: label, mark } };
+}
+
+// A colleague's live status line for a review.
+export async function progress(e: ReviewEntry): Promise<string> {
+  return head({ kind: 'review', me: config.NAME, ...(await standing(e)) }).note;
 }
 
 // Edit a colleague's status line when it changed; true if it did.
@@ -126,7 +142,7 @@ export function cardOf(b: ReviewBatch): [string, string, string] {
   const prs = b.prs ?? [];
   const stacks = b === batch() ? stacksNow() : []; // the stacks under review belong to the live batch
   const done = prs.every((e) => verdictOf(e)) && !stacks.length;
-  const head = `${done ? 'Reviewed' : 'Reviewing'} ${plural(prs.length, 'pull request')}`;
+  const title = `${done ? 'Reviewed' : 'Reviewing'} ${plural(prs.length, 'pull request')}`;
   const n = new Map<Look, number>();
   for (const e of prs) n.set(look(e), (n.get(look(e)) ?? 0) + 1);
   const count = (l: Look): number => n.get(l) ?? 0;
@@ -142,19 +158,28 @@ export function cardOf(b: ReviewBatch): [string, string, string] {
     ['stopped', count('stopped')],
   ];
   const bits = parts.filter(([, c]) => c).map(([label, c]) => `${c} ${label}`);
-  let md = `${done ? ':checkered_flag:' : ':mag:'} **${head}**${bits.map((x) => ` · ${x}`).join('')}`;
   const ordered = [...prs].sort((x, y) => LOOK_ORDER.indexOf(look(x)) - LOOK_ORDER.indexOf(look(y)));
-  md += `\n${ordered.map(line).join('\n')}`;
-  md += stacks.map((s) => `\n${stackLine(s)}`).join('');
-  let note: string;
-  if (done) note = `Finished ${say(null, 'day')}`;
-  else if (count('signin'))
-    note = "The agent's sign-in expired · each review carries on by itself once you sign in again";
-  else if (count('paused'))
-    note = 'Paused for the usage limit · the agent says "continue" to each a minute after it resets';
-  else if (b !== batch()) note = 'Continued in T3 · results follow in the thread';
-  else note = `Up to ${config.reviewSlots()} run at a time · questions and results follow in the thread`;
-  return [[head, ...bits].join(' · '), md, note];
+  const summary = [...ordered.map(line), ...stacks.map(stackLine)].join('\n');
+  let phase: Standing['phase'] = 'drafting';
+  let status: Standing['status'] = {};
+  let hint = '';
+  if (done) {
+    phase = 'done';
+    status = { at: say(null, 'day') };
+  } else if (count('signin')) {
+    phase = 'stalled';
+    status = { why: "The agent's sign-in expired · each review carries on by itself once you sign in again" };
+  } else if (count('paused')) {
+    phase = 'stalled';
+    status = { why: 'Paused for the usage limit · the agent says "continue" to each a minute after it resets' };
+  } else if (b !== batch()) {
+    hint = 'Continued in T3 · results follow in the thread';
+  } else {
+    hint = `Up to ${config.reviewSlots()} run at a time · questions and results follow in the thread`;
+  }
+  const subject = `${title}${bits.map((x) => ` · ${x}`).join('')}`;
+  const h = head({ kind: 'review', me: config.NAME, topic: subject, summary, phase, status, hint });
+  return [[title, ...bits].join(' · '), h.md, h.note];
 }
 
 let showing: Promise<void> = Promise.resolve();
@@ -166,7 +191,7 @@ export async function show(of: ReviewBatch | null = batch()): Promise<void> {
     if (!b?.prs?.length) return;
     const [text, md, note] = cardOf(b);
     if (b.card) await chat.update(b.channel ?? '', b.card, text, { md, note });
-    else b.card = await chat.post(b.channel ?? '', b.thread ?? null, text, { md, note });
+    else b.card = await tell(b.channel ?? '', b.thread ?? null, null, text, md, note);
   });
   showing = next.catch(() => {});
   await next;

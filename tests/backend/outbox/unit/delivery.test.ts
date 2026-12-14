@@ -444,9 +444,13 @@ test('refusals reach the owner alone and once per task', async () => {
   expect(ledger.items(t).map((i) => i.state)).toEqual(['refused', 'refused', 'refused']);
   expect(inThread(t)).toEqual([]); // colleagues read that thread
   const told = bot.messages.filter((m) => m['channel'] === 'D_OWNER');
-  expect(told).toHaveLength(1);
-  expect(JSON.stringify(told[0])).toContain('it was told how');
-  expect(JSON.stringify(told[0])).not.toContain(':warning:');
+  // the owner reads it in the conversation's own thread in their DM: its head, then the one refusal in it
+  const refusals = told.filter((m) => JSON.stringify(m).includes('it was told how'));
+  expect(refusals).toHaveLength(1);
+  expect(told).toHaveLength(2);
+  expect(told[0]?.['thread_ts']).toBeUndefined();
+  expect(refusals[0]?.['thread_ts']).toBeDefined();
+  expect(JSON.stringify(refusals[0])).not.toContain(':warning:');
 });
 
 function taskPrompt(openPolls: string, guest: string | null = null, extra: Partial<prompts.TaskPrompt> = {}): string {

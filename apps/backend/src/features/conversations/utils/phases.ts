@@ -35,16 +35,19 @@ export interface Line {
   why?: string; // stalled or failed: the reason
   ended?: 'nothing' | 'stopped' | 'rejected' | 'declined' | 'closed'; // done: how
   to?: string; // sent or closed: who it went to, or was not sent to
+  detail?: string; // asked, drafting, done: what more there is to say of it ('Queued · next up', 'Approved')
+  mark?: string; // done: the emoji for how it came out, in place of the check (a review's verdict)
 }
 
 export function line(phase: Phase, f: Line): string {
   const why = f.why ? `: ${f.why}` : '';
   const talk = f.talk ?? 'the thread';
+  const more = f.detail ? ` · ${f.detail}` : '';
   switch (phase) {
     case 'asked':
-      return `:inbox_tray: ${f.me} has it · asked at ${f.at}`;
+      return `:inbox_tray: ${f.me} has it · asked at ${f.at}${more}`;
     case 'drafting':
-      return `:seedling: ${f.me} is working on it`;
+      return `:seedling: ${f.me} is working on it${more}`;
     case 'held': {
       const n = f.held?.n ?? 1;
       return f.held?.question
@@ -58,11 +61,11 @@ export function line(phase: Phase, f: Line): string {
     case 'stalled':
       return `:double_vertical_bar: ${f.why || 'Paused'}`;
     case 'done':
-      if (f.ended === 'stopped') return `:black_square_for_stop: Stopped at ${f.at}`;
+      if (f.ended === 'stopped') return `:black_square_for_stop: Stopped at ${f.at}${more}`;
       if (f.ended === 'rejected') return ':x: Rejected · nothing changed';
       if (f.ended === 'declined') return ':no_entry_sign: Declined';
       if (f.ended === 'closed') return `:black_square_for_stop: Closed · nothing sent to ${f.to ?? 'them'}`;
       if (f.ended === 'nothing') return `:white_check_mark: Nothing to do · ${f.at}`;
-      return `:white_check_mark: Done at ${f.at}`;
+      return `${f.mark ?? ':white_check_mark:'} Done at ${f.at}${more}`;
   }
 }

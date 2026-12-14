@@ -1,6 +1,8 @@
 // A conversation's kind, phase, placement and head are each decided in one place: a row per kind and phase is pinned here.
 import { expect, test } from 'bun:test';
 import {
+  FAILED_FOR_MS,
+  NEEDS_TASK_PHASES,
   head,
   kindOf,
   line,
@@ -10,8 +12,11 @@ import {
   view,
   type HeadKind,
   type Kind,
+  type NeedFacts,
   type PlaceFacts,
+  type Placement,
 } from '#backend/src/features/conversations/index.ts';
+import { DAY_MS } from '@agentlab/platform/utils/time';
 import { VACATION_DIGEST_VIA, VACATION_TEAM_VIA, VACATION_VIA } from '#packages/core/src/vacation-rules.ts';
 
 const base = { kind: 'task', via: null, case: null, party: 'owner' };
@@ -39,10 +44,22 @@ test('a task phase maps to one of the seven conversation phases', () => {
   expect(phaseOf('')).toBe('drafting');
 });
 
-test('what needs the owner is a held, failed or stalled conversation', () => {
-  const need = (phase: Parameters<typeof phaseOf>[0]) => needsYou(view({ ...base, phase }));
-  expect([need('waiting_owner'), need('failed'), need('paused')]).toEqual([true, true, true]);
+test('what needs the owner is a held or stalled conversation, or one that failed lately', () => {
+  const at = Date.UTC(2026, 11, 14, 12);
+  const need = (phase: Parameters<typeof phaseOf>[0], facts: NeedFacts = {}) =>
+    needsYou(view({ ...base, phase }), facts, at);
+  const ended = (daysAgo: number) => ({ ended: at - daysAgo * DAY_MS });
+  expect([need('waiting_owner'), need('waiting_answer'), need('paused')]).toEqual([true, true, true]);
   expect([need('answered'), need('stopped'), need('')]).toEqual([false, false, false]);
+  // a failure is news for 3 days, then it is history
+  expect([need('failed', ended(2)), need('failed', ended(4)), need('failed')]).toEqual([true, false, false]);
+  expect(FAILED_FOR_MS).toBe(3 * DAY_MS);
+  // an item waiting on them, or a message that did not go, needs them whatever the phase says
+  expect([need('answered', { waiting: true }), need('stopped', { unsent: true })]).toEqual([true, true]);
+});
+
+test('the task phases Needs you reads from the table are the ones that ask or stall', () => {
+  expect([...NEEDS_TASK_PHASES]).toEqual(['waiting_owner', 'waiting_answer', 'paused']);
 });
 
 test('every phase has its one status line', () => {
@@ -68,30 +85,76 @@ test('every phase has its one status line', () => {
 });
 
 const place = (kind: Kind, over: Partial<PlaceFacts> = {}) =>
-  placement({ kind, group: false, opened: false, toOwner: false, byOwner: false, ...over });
+  placement({ kind, group: false, guest: false, opened: false, toOwner: false, byOwner: false, ...over });
+
+// Every row of the table, by kind: the facts that differ from "a private chat, nobody's guest, nothing opened, for
+// everyone, asked by someone else", and where it goes. A new kind or a changed rule shows up here as a changed row.
+const ROWS: Record<Kind, [Partial<PlaceFacts>, Placement][]> = {
+  case: [
+    [{}, 'dm'], // a colleague's DM before it opens: the owner reads in their own DM, never the colleague's chat
+    [{ group: true }, 'private'],
+    [{ opened: true }, 'copy'],
+    [{ group: true, opened: true }, 'copy'],
+    [{ guest: true }, 'asker'], // a guest's conversation is read in the guest's own private chat
+    [{ guest: true, opened: true }, 'asker'], // also once its approval opened a case
+    [{ guest: true, toOwner: true }, 'dm'], // what is for the owner alone never goes to a guest
+    [{ guest: true, group: true, toOwner: true }, 'private'],
+  ],
+  errand: [
+    [{}, 'private'],
+    [{ group: true, toOwner: true }, 'private'],
+    [{ guest: true }, 'asker'],
+    [{ guest: true, toOwner: true }, 'private'],
+  ],
+  reply: [[{}, 'private']],
+  team_look: [
+    [{}, 'nothing'],
+    [{ opened: true }, 'source'],
+  ],
+  digest: [
+    [{}, 'nothing'],
+    [{ opened: true }, 'source'],
+  ],
+  review: [
+    [{}, 'source'],
+    [{ group: true }, 'private'],
+    [{ group: true, opened: true }, 'source'],
+    [{ byOwner: true }, 'dm'],
+    [{ byOwner: true, group: true }, 'dm'],
+    [{ byOwner: true, group: true, toOwner: true }, 'private'], // the owner's own held draft stays out of a group
+  ],
+  draft: [[{}, 'private']],
+  request: [[{}, 'dm']],
+  notice: [[{}, 'dm']],
+  task: [
+    [{}, 'source'],
+    [{ group: true }, 'source'],
+    [{ group: true, toOwner: true }, 'private'],
+    [{ guest: true }, 'asker'],
+    [{ guest: true, toOwner: true }, 'source'],
+  ],
+};
 
 test('every placement row', () => {
-  expect([place('case'), place('case', { group: true }), place('case', { group: true, opened: true })]).toEqual([
-    'source',
-    'private',
-    'copy',
-  ]);
-  expect([place('errand'), place('reply'), place('draft')]).toEqual(['private', 'private', 'private']);
-  expect([place('team_look'), place('team_look', { opened: true })]).toEqual(['nothing', 'source']);
-  expect([place('digest'), place('digest', { opened: true })]).toEqual(['nothing', 'source']);
-  expect([
-    place('review'),
-    place('review', { group: true }),
-    place('review', { group: true, opened: true }),
-    place('review', { byOwner: true }),
-    place('review', { byOwner: true, group: true, toOwner: true }), // the owner's own held draft stays out of a group
-  ]).toEqual(['source', 'private', 'source', 'dm', 'private']);
-  expect([place('request'), place('notice')]).toEqual(['dm', 'dm']);
-  expect([place('task'), place('task', { group: true }), place('task', { group: true, toOwner: true })]).toEqual([
-    'source',
-    'source',
-    'private',
-  ]);
+  for (const [kind, rows] of Object.entries(ROWS)) {
+    for (const [facts, where] of rows) expect([kind, facts, place(kind as Kind, facts)]).toEqual([kind, facts, where]);
+  }
+});
+
+test('the table has a row for every kind', () => {
+  const kinds: Kind[] = [
+    'case',
+    'errand',
+    'reply',
+    'team_look',
+    'digest',
+    'review',
+    'draft',
+    'request',
+    'notice',
+    'task',
+  ];
+  expect(Object.keys(ROWS).sort()).toEqual([...kinds].sort());
 });
 
 const facts = { me: 'Leafy', who: 'Sara', ask: 'Can you review the plan?' };
@@ -108,6 +171,7 @@ test('a head is built the same way for every kind', () => {
     'draft',
     'request',
     'notice',
+    'mirror',
     'task',
   ];
   for (const kind of kinds) {

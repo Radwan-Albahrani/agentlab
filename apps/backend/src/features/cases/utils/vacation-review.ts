@@ -28,8 +28,9 @@ import {
   textProblems,
   waitingText,
 } from '@agentlab/core/vacation-rules';
-import { chat, slack } from '@/features/channels/index.ts';
-import { COMP, config, log, ownerIn } from '@/core/companion-config.ts';
+import { chat, send, slack } from '@/features/channels/index.ts';
+import { conversations } from '@/features/conversations/index.ts';
+import { config, log, ownerIn } from '@/core/companion-config.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import * as errands from './errands.ts';
 import { forReview, withFileMarkers } from './vacation-files.ts';
@@ -43,7 +44,6 @@ import {
   event,
   newest,
   record,
-  spot,
   exchangeKey,
   stopReason,
   untilWord,
@@ -203,28 +203,25 @@ async function waitForLimit(
   log.info('vacation review waits for the usage limit', k, r.notBefore);
   if (!first) return;
   const waiting = vacationReply.frame(task, user, waitingText(chat.name(ownerIn('slack')), untilWord()));
-  const landed = await errands.postToRequester(task, waiting, user);
-  recordNotice(task, user, landed, waiting, 'Told the sender a reply is on its way');
+  const landed = await errands.postToRequester(task, waiting, user, vacationReply.isVacation(task), {
+    source: 'vacation',
+    title: 'Told the sender a reply is on its way',
+  });
   r.notes.push(
     landed ? 'Out of usage: the sender was told a reply is on its way.' : 'Out of usage: the sender could not be told.',
   );
   const when = resetsAt ? say(resetsAt, 'near') : 'the limit resets';
-  const [ch, thread] = await spot(task);
-  await chat.post(ch, thread, 'Waiting for usage', {
-    md: `:double_vertical_bar: Out of usage until ${when}: the draft is checked then, and the reply goes after.`,
-  });
-}
-
-// A message told to the sender (usage limit, passed to the owner) is a message that went out: it is in Sent too.
-function recordNotice(task: Task, user: string, landed: errands.Landed | null, text: string, title: string): void {
-  if (!landed) return;
-  COMP.sent({
-    source: 'vacation',
+  const [ch, thread] = await conversations.spot(task, true);
+  await send({
+    source: 'notice',
+    to: 'you',
     task: keyOf(task),
-    to: chat.name(user),
-    title,
-    text,
-    link: chat.messageLink(landed.channel, landed.ts),
+    title: 'Waiting for usage',
+    channel: ch,
+    thread,
+    post: {
+      md: `:double_vertical_bar: Out of usage until ${when}: the draft is checked then, and the reply goes after.`,
+    },
   });
 }
 
@@ -250,8 +247,18 @@ async function caseNote(task: Task, md: string): Promise<string> {
     text: md.slice(0, 3000),
   });
   try {
-    const [ch, thread] = await spot(task);
-    return (await chat.post(ch, thread, 'Check of the reply', { md })) ?? '';
+    const [ch, thread] = await conversations.spot(task, true);
+    return (
+      (await send({
+        source: 'notice',
+        to: 'you',
+        task: keyOf(task),
+        title: 'Check of the reply',
+        channel: ch,
+        thread,
+        post: { md },
+      })) ?? ''
+    );
   } catch (error) {
     log.warn('vacation: the review note failed:', errorText(error));
     return '';
@@ -264,7 +271,15 @@ const keep = (task: Task, it: Item, user: string, r: VacationReview, sentText: s
 async function tellOwner(task: Task, md: string, title: string): Promise<void> {
   try {
     const link = chat.permalink(task.channel, task.thread_ts);
-    await chat.post(slack().dmOwner(), null, title, { md: `${md}${link ? `\n<${link}|Open the case>` : ''}` });
+    await send({
+      source: 'notice',
+      to: 'you',
+      task: keyOf(task),
+      title,
+      channel: slack().dmOwner(),
+      thread: null,
+      post: { md: `${md}${link ? `\n<${link}|Open the case>` : ''}` },
+    });
   } catch (error) {
     log.warn('vacation: telling the owner failed:', errorText(error));
   }
@@ -353,8 +368,13 @@ async function escalate(k: string, task: Task, it: Item, why: string): Promise<v
   // nor a second time for a case whose sender was told when its first draft was held
   const told = vacationReply.wasHeld(task, user);
   const holdingReply = vacationReply.frame(task, user, holding);
-  const landed = r.byOwner || told ? null : await errands.postToRequester(task, holdingReply, user);
-  recordNotice(task, user, landed, holdingReply, 'Told the sender the reply is passed to the owner');
+  const landed =
+    r.byOwner || told
+      ? null
+      : await errands.postToRequester(task, holdingReply, user, vacationReply.isVacation(task), {
+          source: 'vacation',
+          title: 'Told the sender the reply is passed to the owner',
+        });
   if (landed) vacationReply.holdingSent(task, user);
   const md = r.byOwner
     ? `:herb: You asked ${config.NAME} to reply to **${who}** ${whereOf(task, user)}, and the check says only you can decide it (${why}).\n` +

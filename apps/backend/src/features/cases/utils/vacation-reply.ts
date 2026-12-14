@@ -17,6 +17,7 @@ import {
   hasMarker,
   localOf,
   markerLine,
+  privateChatWords,
   vacationActive,
   vacationOf,
   validZone,
@@ -25,7 +26,6 @@ import {
 import { handleOf } from '@agentlab/core/docket-rules';
 import { chat, slack } from '@/features/channels/index.ts';
 import { COMP, config, log, ownerIn } from '@/core/companion-config.ts';
-import * as cases from './cases.ts';
 import { sentMarker } from './vacation-files.ts';
 import {
   keyOf,
@@ -380,7 +380,7 @@ export function withdrawDraft(task: Task, user: string): void {
 // Where the sender wrote, in words.
 export function whereOf(task: Task, user: string): string {
   const w = whereIs(task, user);
-  return w?.im ? 'in a direct message' : `in ${chat.channelRef(w?.ch ?? '')}`;
+  return w?.im ? `in ${privateChatWords(w.ch)}` : `in ${chat.channelRef(w?.ch ?? '')}`;
 }
 
 // Why no reply may go to this sender at all, whatever it says ('' when one may): the person's own rules, which the
@@ -564,10 +564,4 @@ export function failed(task: Task, user: string, why: string): void {
 export function unheld(task: Task, user: string): void {
   settle(aboutSender(task, user, 'unheld'));
   save();
-}
-
-// Where the owner reads and decides about a reply to a sender: an errand's own thread, a case's private thread, else (a
-// task in a thread others read) its own thread in the owner's DM: the held reply and why it is held are for the owner alone.
-export async function spot(task: Task): Promise<[string, string | null]> {
-  return cases.ownerPlace(task, true);
 }

@@ -3,7 +3,7 @@ import { basename } from 'node:path';
 import { firstSentence, mins, noEmoji, quote } from '@agentlab/platform/chat/text';
 import { pyStr as str } from '@agentlab/platform/utils/json';
 import { epochMs } from '@agentlab/platform/utils/time';
-import { chat } from '@/features/channels/index.ts';
+import { chat, send } from '@/features/channels/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import * as attachments from './attachments.ts';
 import { now } from '@/core/utils/clock.ts';
@@ -11,7 +11,7 @@ import { queued } from './queued.ts';
 import { cases, config, conversations, errands, isOwner, polls, posts } from './host.ts';
 import * as ledger from './ledger.ts';
 import * as machine from './lifecycle.ts';
-import { quiet, readByOwnerAlone } from './lines.ts';
+import { quiet, readByOwnerAlone, toOf } from './lines.ts';
 import * as prompts from './prompts.ts';
 import * as jobs from './runner.ts';
 import type { Json, Message, Place, Task } from './shapes.ts';
@@ -60,9 +60,14 @@ export async function sideReply(task: Task, question: string, ts: string, place:
     return;
   }
   text = lead && text ? `${lead} Right now: ${text}` : lead || text;
-  await chat.post(ch, tts, firstSentence(noEmoji(text), 150), {
-    md: text,
-    note: "Side answer · the agent wasn't interrupted",
+  await send({
+    source: 'message',
+    task: keyOf(task),
+    to: toOf(task),
+    title: firstSentence(noEmoji(text), 150),
+    channel: ch,
+    thread: tts,
+    post: { md: text, note: "Side answer · the agent wasn't interrupted" },
   });
   if (task.case) {
     // recorded for the case; it went where it was asked, not through the outbox
@@ -217,7 +222,7 @@ export async function passOn(task: Task, text: string, ts: string, by: string): 
 // handed to the agent as theirs (never as the owner's word).
 export async function answered(task: Task, msg: Message): Promise<void> {
   const app = chat.appLabel(chat.appOf(msg.channel));
-  const [ch, thread] = await cases.ownerPlace(task);
+  const [ch, thread] = await conversations.spot(task);
   const said = msg.text.trim() || (msg.files.length ? '(files only)' : '');
   await chat.noteOnly(
     ch,
@@ -266,9 +271,14 @@ export async function statusReply(task: Task, ts: string, place: Place): Promise
   }
   if (s.requests.length) out.push(":question: It's waiting on your answer to a question above.");
   const [ch, tts] = at(task, place);
-  await chat.post(ch, tts, `Still working${since}`, {
-    md: out.join('\n\n'),
-    note: "Status from T3 · the agent wasn't interrupted",
+  await send({
+    source: 'message',
+    task: keyOf(task),
+    to: toOf(task),
+    title: `Still working${since}`,
+    channel: ch,
+    thread: tts,
+    post: { md: out.join('\n\n'), note: "Status from T3 · the agent wasn't interrupted" },
   });
   task.seen_ts = ts; // keeps the "status?" out of sinceLast
   save();

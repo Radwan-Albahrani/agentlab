@@ -193,6 +193,10 @@ export const SCOPE_WORDS: Record<Scope, string> = {
   bot: 'a message to the companion',
 };
 
+// Where a message in a private chat was written, in the words of its scope: a direct message (Slack's D ids), else a group
+// message. The first card and every later card about the sender say it the same way.
+export const privateChatWords = (channel: string): string => SCOPE_WORDS[channel.startsWith('D') ? 'dm' : 'group'];
+
 // --- the check of a draft -------------------------------------------------------------------------------------------------
 
 export interface Check {

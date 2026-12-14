@@ -508,6 +508,8 @@ export function CaseView({ d, id }: { d: Companion; id: string }) {
   const saved = t.conversation.some((l) => l.link !== '' || l.where !== '');
   const where = (saved && t.conversation[0]?.where) || t.where || `${d.display}'s records`;
   const out = caseLink(t);
+  const quiet = t.view.kind === 'team_look' || t.view.kind === 'digest';
+  const from = quiet && t.source && t.source !== out ? t.source : '';
   const [label, tone] = PHASE_PILL[t.view.phase];
   return (
     <Screen
@@ -522,10 +524,25 @@ export function CaseView({ d, id }: { d: Companion; id: string }) {
         </>
       }
     >
-      {(out || t.t3) && (
+      {(out || from || t.t3) && (
         <Group>
           {out && <Row icon={<GlyphTile icon="chat" />} title={`Open in ${app.name}`} chevron render={link(out)} />}
+          {from && (
+            <Row
+              icon={<GlyphTile icon="chat" />}
+              title={`Where it started in ${app.name}`}
+              chevron
+              render={link(from)}
+            />
+          )}
           {t.t3 && <Row icon={<GlyphTile icon="terminal" />} title="Open in T3" chevron render={press(openT3(t.t3))} />}
+        </Group>
+      )}
+      {quiet && t.did && t.did.length > 0 && (
+        <Group header="What I did">
+          {t.did.map((line) => (
+            <Row key={line} icon={<GlyphTile icon="send" />} title={line} wrap />
+          ))}
         </Group>
       )}
       {waiting.length > 0 && (

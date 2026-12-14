@@ -3,13 +3,13 @@ import { handle } from '@agentlab/platform/queue';
 import { stamp } from '@agentlab/platform/utils/time';
 import { errorText } from '@agentlab/core/text-rules';
 import { UnrecoverableError, type Job } from 'bullmq';
-import { COMP, cases, config, log } from './host.ts';
-import { chat } from '@/features/channels/index.ts';
+import { COMP, cases, config, conversations, log } from './host.ts';
+import { chat, send } from '@/features/channels/index.ts';
 import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import { at, sideReply, where } from './follow-up.ts';
 import { later } from './later.ts';
 import * as machine from './lifecycle.ts';
-import { postLine, quiet, setLine, THINKING } from './lines.ts';
+import { postLine, quiet, setLine, THINKING, toOf } from './lines.ts';
 import * as jobs from './runner.ts';
 import { resumeTurn, turnId, turnJob, type SendData, type StartData } from './turn-data.ts';
 import type { Place, Task, TurnBy } from './shapes.ts';
@@ -76,7 +76,15 @@ async function runStart(d: StartData, job: Job): Promise<void> {
 
 // The chat never started: said in the thread, and no task is left behind (nothing to follow).
 async function startFailed(task: Task, d: StartData, err: string): Promise<void> {
-  await chat.post(task.channel, task.thread_ts, `:warning: I couldn't start the chat in ${config.AGENT}: ${err}`);
+  await send({
+    source: 'notice',
+    to: toOf(task),
+    task: d.task,
+    title: `I couldn't start the chat in ${config.AGENT}`,
+    channel: task.channel,
+    thread: task.thread_ts,
+    post: { md: `:warning: I couldn't start the chat in ${config.AGENT}: ${err}` },
+  });
   await chat.react(task.channel, task.trigger_ts, 'eyes', true);
   if (task.line) await chat.del(task.line.ch, task.line.ts);
   COMP.event('failed', `Could not start: ${d.title}`, { task: d.task, detail: err, ok: false });
@@ -106,13 +114,19 @@ async function runSend(d: SendData, job: Job): Promise<void> {
       const refused = !res.ok && res.refused === true;
       if (refused || lastTry(job)) {
         await chat.react(task.channel, d.ts, 'eyes', true);
-        await chat.post(
-          task.channel,
-          task.thread_ts,
-          refused
-            ? `:warning: I can't reach this conversation's chat in ${config.AGENT} any more (${why}). Start a new conversation with me and I'll open a fresh chat.`
-            : `:warning: I couldn't pass that on: ${why}`,
-        );
+        await send({
+          source: 'notice',
+          to: toOf(task),
+          task: keyOf(task),
+          title: refused ? 'The chat is gone' : "I couldn't pass that on",
+          channel: task.channel,
+          thread: task.thread_ts,
+          post: {
+            md: refused
+              ? `:warning: I can't reach this conversation's chat in ${config.AGENT} any more (${why}). Start a new conversation with me and I'll open a fresh chat.`
+              : `:warning: I couldn't pass that on: ${why}`,
+          },
+        });
       }
       throw refused ? new UnrecoverableError(why) : error;
     }
@@ -150,7 +164,7 @@ async function afterSend(task: Task, d: SendData): Promise<void> {
         ` Answer it in the T3 app (chat "${(task.title || '').slice(0, 60)}"); the agent reads your message right after.`,
     );
   } else if (queued && d.decision) {
-    const [ch, tts] = await cases.ownerPlace(task);
+    const [ch, tts] = await conversations.spot(task);
     await chat.noteOnly(ch, tts, ':inbox_tray: The agent gets your decision when its current step ends');
   } else if (queued && d.private) {
     // a plain receipt: what the agent is doing stays with the owner

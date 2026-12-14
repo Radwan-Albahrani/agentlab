@@ -2,10 +2,10 @@
 // end, a review batch), by asking the policy with what the owner set on the hub. Answers never come here: they go
 // back where they were asked. Also the owner's DM when no conversation says, and the hub's test message.
 import * as policy from '@agentlab/core/policy';
-import { chat } from '@/features/channels/index.ts';
+import { chat, send, sentError } from '@/features/channels/index.ts';
 import { machine, store, type Task } from '@/features/tasks/index.ts';
-import { COMP, cases, config, hasAccess, isOwner, log } from './host.ts';
-import { send } from './send.ts';
+import { conversations, head } from '@/features/conversations/index.ts';
+import { COMP, config, hasAccess, isOwner, log } from './host.ts';
 
 // Work as the rules read it: the app it came in on (no conversation: from the hub), its kind, who asked (null: the
 // owner), the folder its chat works in and what was asked.
@@ -73,8 +73,8 @@ function appFor(kind: policy.NoticeKind, ev: policy.WorkEvent): string {
   return to === policy.ORIGIN ? '' : to;
 }
 
-// [channel, thread] for a notice that moves whole (a card with its buttons): where its work started (the task's case
-// or thread, else the owner's DM in the app of `where`), or the owner's DM in the app the policy names.
+// [channel, thread] for a notice that moves whole (a card with its buttons): the owner's DM in the app the policy names,
+// else where its conversation's placement puts what the owner reads (no task: the owner's DM in the app of `where`).
 export async function place(
   kind: policy.NoticeKind,
   task: Task | null = null,
@@ -83,7 +83,7 @@ export async function place(
 ): Promise<[string, string | null]> {
   const app = appFor(kind, ev ?? (task ? event(task) : about(where, 'task')));
   if (app) return [chat.dmOwner(null, app), null];
-  return task ? await cases.ownerPlace(task) : [dm(where), null];
+  return conversations.spot(task, false, where);
 }
 
 // A notice that stays in its conversation (`at`: where the owner replies to it) gets a one-line pointer in the owner's
@@ -97,7 +97,16 @@ export async function point(
   const app = appFor(kind, event(task));
   if (!app || app === chat.keyOf(at[0])) return;
   const link = at[1] ? chat.link(at[0], at[1]) : '';
-  await chat.post(chat.dmOwner(null, app), null, what, { md: `:bell: ${what}${link ? ` · [open](${link})` : ''}` });
+  const h = head({ kind: 'notice', me: config.NAME, topic: what, links: link ? { source: link } : {} });
+  await send({
+    source: 'notice',
+    to: 'you',
+    task: store.keyOf(task),
+    title: what,
+    channel: chat.dmOwner(null, app),
+    thread: null,
+    post: { md: h.md },
+  });
 }
 
 // The owner's DM in the app of `where` (a conversation), else in the home app.
@@ -115,6 +124,7 @@ export async function test(app: string): Promise<string> {
   const where = chat.dmOwner(null, app);
   const name = chat.appName(where);
   const text = `A test from the hub: ${config.NAME} reaches you here on ${name}.`;
+  const h = head({ kind: 'notice', me: config.NAME, icon: ':wave:', topic: text });
   const sent = await send({
     source: 'notice',
     to: 'you',
@@ -123,10 +133,10 @@ export async function test(app: string): Promise<string> {
     text,
     channel: where,
     thread: null,
-    post: { md: `:wave: ${text}` },
+    post: { md: h.md },
   });
   if (sent) return '';
-  const why = chat.lastError() || `${name} did not take the message`;
+  const why = sentError() || `${name} did not take the message`;
   COMP.event('failed', `Test message on ${name} not sent`, { detail: why, ok: false });
   return why;
 }

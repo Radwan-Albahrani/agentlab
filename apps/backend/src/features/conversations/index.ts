@@ -14,4 +14,13 @@ export { AskRefused, done, refused, settle, type Outcome } from './utils/outcome
 export { line, phaseOf, type Phase } from './utils/phases.ts';
 export { placement, type PlaceFacts, type Placement } from './utils/placement.ts';
 export * as conversations from './utils/threads.ts';
-export { needsYou, view, type View, type ViewFacts } from './utils/view.ts';
+export {
+  FAILED_FOR_MS,
+  NEEDS_TASK_PHASES,
+  needsYou,
+  troubleWord,
+  view,
+  type NeedFacts,
+  type View,
+  type ViewFacts,
+} from './utils/view.ts';

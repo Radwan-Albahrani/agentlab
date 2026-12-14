@@ -18,9 +18,14 @@ import {
   localOf,
   uniqueLines,
 } from '@agentlab/core/vacation-rules';
-import { chat, slack } from '@/features/channels/index.ts';
+import { chat, send, slack } from '@/features/channels/index.ts';
 import { COMP, config, log, ownerIn } from '@/core/companion-config.ts';
-import { send } from '@/features/outbox/index.ts';
+import {
+  FAILED_FOR_MS,
+  conversations as threads,
+  head as headOf,
+  troubleWord,
+} from '@/features/conversations/index.ts';
 import { active, event, record, zone } from './vacation-reply.ts';
 import * as vacationTeam from './vacation-team.ts';
 import {
@@ -45,8 +50,9 @@ export const isDigest = (task: Task): boolean => task.audit?.via === VACATION_DI
 
 // A digest longer than this is sent back to the agent to shorten (the plain one replaces it when it does not).
 const DIGEST_MAX_CHARS = 2000;
-// How many of the latest digests take notes in their thread.
+// How many of the latest daily digests take notes in their thread (the closing one, when the mode ends, takes none).
 const DIGESTS_KEPT = 7;
+const DAILY_TITLE = 'Vacation mode, the last day';
 
 // The most lines Needs you carries.
 const NEEDS_MAX = 30;
@@ -78,6 +84,19 @@ function carriedOver(chats: Readonly<Record<string, VacationChat>>): Record<stri
   return Object.fromEntries(held.map(([k, c]) => [k, { replied: false, quiet: false, open: c.open }]));
 }
 
+// What else needs the person's eyes, said as Needs you says it: a conversation that stalled or failed lately, and a message
+// that did not go and nothing made up for since.
+function troubleLines(): string[] {
+  const refused = COMP.failedSent(Date.now() - FAILED_FOR_MS);
+  const unsent = new Set(refused.flatMap((m) => (m.task ? [m.task] : [])));
+  const stuck = Object.values(state.tasks).flatMap((t) => {
+    const word = troubleWord(threads.viewOfTask(t).phase);
+    return word && threads.needs(t, unsent) ? [`${word}: ${t.title}`] : [];
+  });
+  const lost = refused.map((m) => `Not sent to ${m.to}: ${m.title}${m.why ? ` (${m.why})` : ''}`);
+  return [...stuck, ...lost];
+}
+
 // Everything the digest is written from, taken now: what the day holds is emptied, so what happens while the digest is
 // written counts toward the next one. The notes go with an ending mode's digest.
 function take(when: DigestFacts['when']): DigestFacts {
@@ -91,7 +110,7 @@ function take(when: DigestFacts['when']): DigestFacts {
     report: t.report,
     reminded: t.reminded,
     // only what is still open on the person now: a hold they answered since is no longer one
-    needs: uniqueLines(chats.flatMap((c) => (c.open ? [c.open.line] : []))).slice(0, NEEDS_MAX),
+    needs: uniqueLines([...chats.flatMap((c) => (c.open ? [c.open.line] : [])), ...troubleLines()]).slice(0, NEEDS_MAX),
     notes: vacationTeam.notes(),
   };
   rec.stats = {};
@@ -199,13 +218,20 @@ async function post(facts: DigestFacts, body: string): Promise<boolean> {
   const rec = record();
   delete rec.composing;
   save();
-  const head = facts.when === 'ended' ? 'While you were away' : 'Vacation mode, the last day';
+  const head = facts.when === 'ended' ? 'While you were away' : DAILY_TITLE;
   const text = [body.trim(), repliesLine(facts)].filter(Boolean).join('\n\n');
   const hub = `The full list is on ${config.NAME}'s page in the hub.`;
   const dm = slack().dmOwner();
   try {
-    const md = `:herb: **${head}**\n${text}`;
-    const ts = chat.must(
+    const h = headOf({
+      kind: 'notice',
+      me: config.NAME,
+      icon: ':herb:',
+      topic: head,
+      summary: text,
+      hint: facts.when === 'daily' ? `Reply here to leave a note: it is kept with your goals. ${hub}` : hub,
+    });
+    chat.must(
       await send({
         source: 'digest',
         to: 'you',
@@ -213,15 +239,10 @@ async function post(facts: DigestFacts, body: string): Promise<boolean> {
         text,
         channel: dm,
         thread: null,
-        post: {
-          md,
-          note: facts.when === 'daily' ? `Reply here to leave a note: it is kept with your goals. ${hub}` : hub,
-        },
+        post: { md: h.md, note: h.note },
       }),
       'the digest',
     );
-    if (facts.when === 'daily') rec.digests = [...(rec.digests ?? []), `${dm} ${ts}`].slice(-DIGESTS_KEPT);
-    save();
     event(VACATION_EVENTS.digest, head, { detail: text });
     return true;
   } catch (error) {
@@ -279,9 +300,11 @@ export function tick(later: (what: string, fn: () => Promise<void>) => void): vo
 // The owner wrote in a thread of their DM with the companion: if it is a digest's, the text is a note, acknowledged with a
 // reaction. True when it was a note, so nothing else handles it.
 export async function noted(ch: string, thread: string, text: string, ts: string): Promise<boolean> {
-  // read without making the record: a thread that is no digest's costs nothing
-  if (!state.vacation?.digests?.includes(`${ch} ${thread}`) || !active()) return false;
+  // the latest digests of this stay, read from the messages table (their record): a thread that is none costs a read
+  if (!active()) return false;
   const rec = record();
+  const daily = COMP.latestSent('digest', rec.since, DIGESTS_KEPT, DAILY_TITLE);
+  if (!daily.some((d) => d.channel === ch && d.ts === thread)) return false;
   const note = slack().readable(text).trim().slice(0, NOTE_MAX_CHARS);
   if (!note) return true; // nothing to keep (a file alone): still no ask of its own
   rec.notes = [...(rec.notes ?? []), { at: Date.now(), text: note }].slice(-NOTES_MAX);
@@ -291,12 +314,12 @@ export async function noted(ch: string, thread: string, text: string, ts: string
   return true;
 }
 
-// The notes are dropped (the mode ended, or starts anew), and the digests stop taking them.
+// The notes are dropped (the mode ended, or starts anew); the digests of a stay that is over stop taking them by themselves
+// (only those since the stay began do).
 export function clearNotes(): void {
   const rec = record();
   const had = (rec.notes ?? []).length;
   rec.notes = [];
-  rec.digests = [];
   save();
   if (had) COMP.event(TEAM_EVENTS.cleared, 'Notes cleared', {});
 }

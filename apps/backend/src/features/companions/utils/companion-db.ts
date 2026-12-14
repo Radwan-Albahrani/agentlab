@@ -17,9 +17,15 @@ import { appOfId } from '@agentlab/core/chat-apps';
 import type { Phase } from '@agentlab/core/companion-model';
 import type { SentSource } from '@agentlab/core/sent-rules';
 import { TaskKindFilter, TaskOutcome as TaskOutcomes, type Capabilities } from '@agentlab/core/hub-companions';
-import { capabilities, view, type Subject, type View } from '@/features/conversations/index.ts';
+import {
+  capabilities,
+  FAILED_FOR_MS,
+  NEEDS_TASK_PHASES,
+  view,
+  type Subject,
+  type View,
+} from '@/features/conversations/index.ts';
 import { and, eq, gte, inArray, or, sql, type SQL } from 'drizzle-orm';
-import { DAY_MS } from '@agentlab/platform/utils/time';
 import { VACATION_DIGEST_VIA, VACATION_TEAM_VIA } from '@agentlab/core/vacation-rules';
 import type { pollsTable as polls } from '@/features/posts/index.ts';
 import type { pulls } from '@/features/reviews/index.ts';
@@ -68,6 +74,7 @@ export interface Task {
   conversation: Json[]; // a case's thread as it stands in the chat app, oldest first
   capabilities: Capabilities; // what it can be asked to do
   view: View; // what kind of conversation it is and where it stands
+  needs_you: boolean; // it waits on the owner or went wrong lately (conversations' needsYou, read by needsWhere)
 }
 
 export interface EventRow {
@@ -96,7 +103,8 @@ export interface SentRow {
 // What the companion's database holds, newest first.
 export interface Board {
   tasks: Task[];
-  events: EventRow[];
+  events: EventRow[]; // the activity feed: what happened, and the messages that went (a notice only when it did not)
+  vacation: EventRow[]; // vacation mode's and the team watch's events, for their page (the feed carries none of them)
   sent: SentRow[];
   polls: Json[];
   pulls: Json[];
@@ -107,6 +115,7 @@ export interface Board {
 export const EMPTY: Board = {
   tasks: [],
   events: [],
+  vacation: [],
   sent: [],
   polls: [],
   pulls: [],
@@ -188,19 +197,29 @@ export const CARD = {
 const CASES =
   or(inArray(tasks.party, ['colleague', 'errand']), inArray(tasks.via, [VACATION_TEAM_VIA, VACATION_DIGEST_VIA])) ??
   inArray(tasks.party, ['colleague', 'errand']);
-// what needs the owner: asking them or stalled; a failed one for FAILED_FOR_MS after it ended (an old failure is history)
-const ASKING: Phase[] = ['waiting_owner', 'waiting_answer', 'paused'];
-const FAILED_FOR_MS = 3 * DAY_MS;
 const OPEN: Phase[] = ['working', 'waiting_owner', 'waiting_answer', 'paused'];
+
+// What needs the owner, as SQL over the tasks table: conversations' needsYou says it for a task record and reads the same
+// phases (NEEDS_TASK_PHASES) and window (FAILED_FOR_MS). A task whose phase asks them or stalled; a failed one for
+// FAILED_FOR_MS after it ended (an old failure is history); an item waiting on them; a failed item or message that no
+// later message to the same person made up for.
+export function needsWhere(): SQL {
+  const cutoff = Date.now() - FAILED_FOR_MS;
+  const items = (state: string, ...more: SQL[]): SQL =>
+    sql`${tasks.id} in (select ${ledgerItems.taskId} from ${ledgerItems} where ${ledgerItems.state} = ${state} ${sql.join(more, sql` `)})`;
+  const waiting = items('awaiting_owner');
+  const failedItem = items('failed', sql`and ${ledgerItems.updatedMs} >= ${cutoff}`);
+  const unsent = sql`${tasks.id} in (select m.task from messages m where m.ok = 0 and m.at_ms >= ${cutoff}
+    and not exists (select 1 from messages n where n.task = m.task and n."to" = m."to" and n.ok = 1 and n.id > m.id))`;
+  const failed = and(eq(tasks.phase, 'failed'), gte(tasks.endedMs, cutoff));
+  return or(inArray(tasks.phase, [...NEEDS_TASK_PHASES]), failed, waiting, failedItem, unsent) ?? waiting;
+}
 
 // The cases a filter shows: needs you (asking you, or an item waiting on you), open (also working, or its DM copy
 // still being made or cleared), or all.
 export function caseWhere(show: CaseShow): SQL {
   const waiting = sql`${tasks.id} in (select ${ledgerItems.taskId} from ${ledgerItems} where ${ledgerItems.state} = 'awaiting_owner')`;
-  if (show === 'you') {
-    const failed = and(eq(tasks.phase, 'failed'), gte(tasks.endedMs, Date.now() - FAILED_FOR_MS));
-    return and(CASES, or(inArray(tasks.phase, ASKING), failed, waiting)) ?? CASES;
-  }
+  if (show === 'you') return and(CASES, needsWhere()) ?? CASES;
   if (show === 'open') {
     const filling = sql`${tasks.copiedN} != ${tasks.copiedTotal}`;
     const busy = or(sql`${tasks.clearingN} is not null`, filling);
@@ -240,7 +259,11 @@ function caseHeadOf(column: string | null): { head: string } | null {
   return { head: typeof head === 'string' ? head : '' };
 }
 
-export function cardOf(r: Pick<typeof tasks.$inferSelect, keyof typeof CARD>): Omit<Task, 'items' | 'conversation'> {
+// A task row as its card; `needs`: the row's needsWhere, read in the same select.
+export function cardOf(
+  r: Pick<typeof tasks.$inferSelect, keyof typeof CARD>,
+  needs = false,
+): Omit<Task, 'items' | 'conversation'> {
   const resumes = cardResumesAt(r);
   return {
     id: r.id,
@@ -277,6 +300,7 @@ export function cardOf(r: Pick<typeof tasks.$inferSelect, keyof typeof CARD>): O
       party: r.party,
       phase: r.phase,
     }),
+    needs_you: needs,
   };
 }
 
@@ -297,6 +321,19 @@ export function eventRow(e: {
     to: e.to,
     detail: e.detail,
     ok: Boolean(e.ok),
+  };
+}
+
+// A message as a line of the activity feed: its title, who it went to and what it said; a failed one says why.
+export function sentEvent(m: typeof messages.$inferSelect): EventRow {
+  return {
+    at: m.at,
+    kind: 'sent',
+    title: m.title,
+    task: m.task,
+    to: m.to,
+    detail: (m.ok || !m.why ? m.text : `${m.why}\n${m.text}`).slice(0, 4000),
+    ok: m.ok,
   };
 }
 

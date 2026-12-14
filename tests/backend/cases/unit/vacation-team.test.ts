@@ -329,7 +329,14 @@ test('a reminder that is held, or fails to go, leaves no record of a message', a
   on();
   const task = await look();
   await agentSends(task, [nudge(OWNER, ['d'])]); // the person themself is no teammate: refused
-  expect(COMP.db.select().from(messagesTable).all()).toEqual([]);
+  // the refusal told to the owner is a notice, the only record
+  expect(
+    COMP.db
+      .select()
+      .from(messagesTable)
+      .all()
+      .map((m) => m.source),
+  ).toEqual(['notice']);
 });
 
 test('the agent may name a teammate by name or @mention; a stranger, the person and "owner" are refused', async () => {

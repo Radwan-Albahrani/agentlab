@@ -2,6 +2,8 @@
 // head() and the one placement table, so a head is built and placed the same way whatever the conversation is.
 import { say } from '@agentlab/platform/chat/when';
 import { firstSentence, noEmoji } from '@agentlab/platform/chat/text';
+import { errorText } from '@agentlab/platform/utils/text';
+import { epochMs } from '@agentlab/platform/utils/time';
 import { chat } from '@/features/channels/index.ts';
 import { config, log } from '@/core/companion-config.ts';
 import {
@@ -11,6 +13,7 @@ import {
   reviewOf,
   save,
   state,
+  tasking,
   type Button,
   type DmThread,
   type Task,
@@ -19,6 +22,7 @@ import { head, type Head, type HeadFacts, type HeadKind } from './head.ts';
 import { kindOf, type Kind } from './kinds.ts';
 import { phaseOf } from './phases.ts';
 import { placement, type Placement } from './placement.ts';
+import { needsYou, type View } from './view.ts';
 
 // The phase a task's own phase stands for, and how a finished one ended.
 function phaseFacts(task: Task): Pick<HeadFacts, 'phase' | 'status'> {
@@ -46,6 +50,22 @@ export function kindOfTask(task: Task): Kind {
     case: task.case ?? null,
     party,
   });
+}
+
+// What a task record is and where it stands, as the views read it.
+export function viewOfTask(task: Task): View {
+  return { kind: kindOfTask(task), phase: phaseOf(task.phase ?? '') };
+}
+
+// Does a task record need the owner (conversations' needsYou, the same rule companion-db's SQL applies to the rows):
+// its phase, an item waiting on them, a failure lately, or `unsent`, the keys of the tasks with a message that did not go.
+export function needs(task: Task, unsent: ReadonlySet<string>): boolean {
+  const facts = {
+    ended: task.ended ? epochMs(task.ended) : null,
+    waiting: ledger.pending(task).length > 0,
+    unsent: unsent.has(keyOf(task)),
+  };
+  return needsYou(viewOfTask(task), facts);
 }
 
 export function who(task: Task): string {
@@ -113,10 +133,55 @@ export function placeOf(task: Task, toOwner = false): Placement {
   return placement({
     kind: kindOfTask(task),
     group: !chat.isDm(task.channel),
+    guest: chat.isGuest(task.channel),
     opened: Boolean(task.case) || Boolean(task.thread_ts && task.moved),
     toOwner,
     byOwner: party.kind === 'owner',
   });
+}
+
+// [channel, thread] where what the owner reads about a task goes, resolved from the placement table's row for it: the
+// case's private thread, the conversation's own thread in the owner's private chat (opened on the first note), the task's
+// thread, or one message in the owner's DM (no task: where the owner is). toOwner: what is placed is for the owner alone,
+// so even an owner's own task in a group has its thread in their chat.
+export async function spot(
+  task: Task | null,
+  toOwner = false,
+  where: string | null = null,
+): Promise<[string, string | null]> {
+  if (!task) return [chat.dmOwner(where || null), null];
+  const c = task.case;
+  if (c) return [c.private.ch, c.private.ts]; // a case's own thread is where the owner reads, whatever the table says
+  const at = placeOf(task, toOwner);
+  if (at === 'private' && !chat.isDm(task.channel)) return ownerThread(task);
+  if (at === 'dm') return [chat.dmOwner(task.channel), null];
+  await tasking.ensureThread(task);
+  return [task.channel, task.thread_ts];
+}
+
+// A guest mention's conversation moves to a thread of the asker's own private chat (the 'asker' placement): the message
+// opens it. -> where it opened, or why it did not (`state`: the item is refused when it can't go at all, failed when the
+// chat app did not take it).
+export async function openAsker(
+  task: Task,
+  text: string,
+): Promise<{ dm: string; thread: string; ts: string } | { why: string; state: 'refused' | 'failed' }> {
+  if (placeOf(task) !== 'asker') {
+    return { why: '"private" only moves a guest mention into a DM; this conversation is not one', state: 'refused' };
+  }
+  let dm: string;
+  try {
+    dm = await chat.openDm(machine.party(task).user);
+  } catch (error) {
+    return { why: errorText(error).slice(0, 300), state: 'refused' };
+  }
+  const [thread, ts] = await chat.startThread(dm, task.title, firstSentence(noEmoji(text), 200) || 'Continued', {
+    md: text || null,
+  });
+  if (!thread || !ts) {
+    return { why: chat.lastError() || `${chat.APP()} didn't open the thread`, state: 'failed' };
+  }
+  return { dm, thread, ts };
 }
 
 // The head of a case's private thread: its status, where to steer the companion and the link to the copy.
@@ -124,11 +189,6 @@ function privateHead(task: Task, dm: string, copy: DmThread, over: Partial<HeadF
   const hint = `${chat.replyHere(dm, 'Reply here')} to steer ${config.NAME}; ${who(task)} sees nothing of it`;
   const link = chat.permalink(copy.ch, copy.ts);
   return headOf(task, 'private', { hint, links: link ? { copy: link } : {}, ...over });
-}
-
-// Does what the owner reads about this task go to a thread of its own in their private chat, not to a case or its thread?
-export function ownerReadsApart(task: Task, toOwner = false): boolean {
-  return !task.case && !chat.isDm(task.channel) && placeOf(task, toOwner) === 'private';
 }
 
 // [copy, private] heads in the owner's DM for a colleague's case; null when the app refused either head (the case does
@@ -161,17 +221,32 @@ export async function openCase(
   return [copy, { ch: dm, ts, md: priv.md }];
 }
 
+// A new copy thread for a case, under a fresh head (`md`: what the head says): its ts, null when the app refused it.
+export async function newCopy(task: Task, md: string): Promise<string | null> {
+  const c = task.case;
+  if (!c?.copy) return null;
+  const h = headOf(task, 'case');
+  const [ts] = await chat.startThread(c.copy.ch, h.title, h.text, { md });
+  return ts;
+}
+
 // A group conversation's own thread in the owner's private chat (Telegram: a new topic named after the conversation, not
 // the group), opened on its first note there and reused for that conversation only; the chat itself when the app
 // refuses a thread.
 export async function ownerThread(task: Task): Promise<[string, string | null]> {
   const dm = chat.dmOwner(task.channel);
   if (task.owner_dm) return [dm, task.owner_dm];
-  const title = firstSentence(noEmoji(task.title || ''), 120) || `${who(task)}'s conversation`;
+  const topic = firstSentence(noEmoji(task.title || ''), 120) || `${who(task)}'s conversation`;
   const where = chat.channelName(task.channel);
   const link = chat.permalink(task.channel, task.thread_ts);
-  const md = `**${title}**${where ? ` · in ${where}` : ''}${link ? ` · [open](${link})` : ''}`;
-  const [thread] = await chat.startThread(dm, title, title, { md });
+  const h = head({
+    kind: 'task',
+    me: config.NAME,
+    topic,
+    ...(where ? { where: `in ${where}` } : {}),
+    links: link ? { source: link } : {},
+  });
+  const [thread] = await chat.startThread(dm, h.title, h.title, { md: h.md });
   if (!thread) return [dm, null];
   task.owner_dm = thread;
   save();
@@ -244,7 +319,7 @@ const STOP: readonly Button[] = [['errand_stop', 'Stop', 'stop', 'danger']];
 
 // A head card in the owner's DM: posted the first time (`ts` empty), else changed to say where the conversation is. The
 // Stop button is on it while the errand works.
-export async function postHead(
+async function postHead(
   dm: string,
   ts: string,
   facts: HeadFacts,
@@ -265,7 +340,7 @@ export async function postHead(
 export async function closeErrand(
   task: Task,
   status: HeadFacts['status'],
-  phase: HeadFacts['phase'],
+  phase: NonNullable<HeadFacts['phase']>,
 ): Promise<boolean> {
   const c = task.case;
   if (c?.head !== 'errand') return false;
@@ -287,9 +362,24 @@ function quietHead(task: Task): Head {
   return headOf(task, undefined, { ...was, ...(was?.phase === 'failed' ? {} : { phase: phaseFacts(task).phase }) });
 }
 
+// The head card of a conversation whose task does not exist yet (a case's start): `ts` is '' until the card is posted.
+export interface Opening {
+  dm: string;
+  ts: string;
+}
+
 // The head of a conversation shows where it is: its copy's and its private thread's status line, an errand's whole card.
-// An errand closed on purpose (its head says how) is left as it was closed.
-export function update(task: Task): Promise<void> {
+// An errand closed on purpose (its head says how) is left as it was closed. An opening's card, which has no task yet, is
+// posted by its first update and changed by the next ones, with the facts it is given.
+export function update(task: Task): Promise<void>;
+export function update(opening: Opening, facts: HeadFacts, buttons?: readonly Button[]): Promise<void>;
+export async function update(of: Task | Opening, facts?: HeadFacts, buttons?: readonly Button[]): Promise<void> {
+  if ('dm' in of) {
+    if (!facts) throw new Error('an opening is updated with the facts of its head');
+    of.ts = await postHead(of.dm, of.ts, facts, buttons);
+    return;
+  }
+  const task = of;
   return serial(task, async () => {
     const c = task.case;
     if (!c) {

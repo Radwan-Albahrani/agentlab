@@ -7,6 +7,7 @@
 // Slack-only (chat.actsAsOwner): routing.ts calls it for Slack messages only.
 import {
   SCOPE_WORDS,
+  privateChatWords,
   VACATION_EVENTS,
   VACATION_DIGEST_TIME,
   VACATION_NOTE,
@@ -49,12 +50,12 @@ import {
   type Vacation,
 } from '@agentlab/core/vacation-rules';
 import { handle as jobHandler } from '@agentlab/platform/queue';
-import { chat, slack } from '@/features/channels/index.ts';
+import { chat, send, slack } from '@/features/channels/index.ts';
 import { config, log, ownerIn } from '@/core/companion-config.ts';
 import * as cases from './cases.ts';
 import * as errands from './errands.ts';
 import { conversations, type HeadFacts, type Phase } from '@/features/conversations/index.ts';
-import { notices, send } from '@/features/outbox/index.ts';
+import { notices } from '@/features/outbox/index.ts';
 import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
 import { reviewing as reviews } from '@/features/reviews/index.ts';
 import * as requests from './requests.ts';
@@ -81,7 +82,6 @@ import {
   keepReceived,
   own,
   record,
-  spot,
   startRound,
   isVacation,
   untilDay,
@@ -147,7 +147,7 @@ export function forgetThreads(): void {
 
 function whereOf(scope: Scope, ch: string, im: boolean): string {
   if (scope === 'dm' || scope === 'group') return `in ${SCOPE_WORDS[scope]}`;
-  return im ? 'in a direct message' : `in ${chat.channelRef(ch)}`;
+  return im ? `in ${privateChatWords(ch)}` : `in ${chat.channelRef(ch)}`;
 }
 
 // The key messages are collected under, so a burst from one person is one conversation answered once: a direct message
@@ -551,9 +551,8 @@ async function join(task: Task, p: Request, scope: Scope, sent: string | null, h
   save();
   if (own) {
     try {
-      await conversations.postHead(
-        task.channel,
-        task.thread_ts,
+      await conversations.update(
+        { dm: task.channel, ts: task.thread_ts },
         awayFacts(scope, p, task.source ?? '', all, 'drafting'),
       );
     } catch (error) {
@@ -577,13 +576,21 @@ async function join(task: Task, p: Request, scope: Scope, sent: string | null, h
 // A person's message joined a case that is not theirs: the owner reads it in the case's own thread, with the way to the message.
 async function tellOwner(task: Task, p: Request, scope: Scope, who: string, said: string): Promise<void> {
   try {
-    const [ch, tts] = await spot(task);
+    const [ch, tts] = await conversations.spot(task, true);
     const link = slack().permalink(p.ch, p.ts);
-    await chat.post(ch, tts, `${who} wrote while you are away`, {
-      md:
-        `:herb: **${who}** wrote ${whereOf(scope, p.ch, p.im)} while you are away${link ? ` · [open](${link})` : ''}\n` +
-        quote(shown(said)),
-      note: `It joins this case: ${config.NAME} answers ${who} here, for you.`,
+    await send({
+      source: 'notice',
+      to: 'you',
+      task: keyOf(task),
+      title: `${who} wrote while you are away`,
+      channel: ch,
+      thread: tts,
+      post: {
+        md:
+          `:herb: **${who}** wrote ${whereOf(scope, p.ch, p.im)} while you are away${link ? ` · [open](${link})` : ''}\n` +
+          quote(shown(said)),
+        note: `It joins this case: ${config.NAME} answers ${who} here, for you.`,
+      },
     });
   } catch (error) {
     log.warn('vacation: the owner could not be told of the joined message:', errorText(error));

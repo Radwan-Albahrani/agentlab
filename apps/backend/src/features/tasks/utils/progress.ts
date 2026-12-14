@@ -3,17 +3,16 @@
 import * as policy from '@agentlab/core/policy';
 import { firstSentence, MESSAGE_MAX, mins, noEmoji } from '@agentlab/platform/chat/text';
 import { pyStr as str } from '@agentlab/platform/utils/json';
-import { errorText } from '@agentlab/platform/utils/text';
 import { MINUTE_MS, epochMs } from '@agentlab/platform/utils/time';
-import { chat } from '@/features/channels/index.ts';
+import { chat, send } from '@/features/channels/index.ts';
 import type { bridgeClient as t3 } from '@/features/chats/index.ts';
 import * as attachments from './attachments.ts';
 import { now } from '@/core/utils/clock.ts';
 import { answerPlace } from './follow-up.ts';
-import { COMP, cases, config, log, notices, posts } from './host.ts';
+import { COMP, cases, config, conversations, log, notices, posts } from './host.ts';
 import * as ledger from './ledger.ts';
 import * as machine from './lifecycle.ts';
-import { isReview, postLine, readByOwnerAlone, THINKING } from './lines.ts';
+import { isReview, postLine, readByOwnerAlone, THINKING, toOf } from './lines.ts';
 import type { Item, Json, Task } from './shapes.ts';
 import { key, keyOf, reviewOf, save } from './state.ts';
 
@@ -90,12 +89,18 @@ export async function reply(
     // a colleague's turn: they have what the agent sent them
     const told = sentToColleague(task);
     if (!told && outcome === 'failed') {
-      await chat.post(task.channel, task.thread_ts, "That didn't work", {
-        md: `:x: That didn't work. ${chat.name(chat.owner(task.channel))} has the details.`,
+      await send({
+        source: 'message',
+        task: keyOf(task),
+        to: toOf(task),
+        title: "That didn't work",
+        channel: task.channel,
+        thread: task.thread_ts,
+        post: { md: `:x: That didn't work. ${chat.name(chat.owner(task.channel))} has the details.` },
       });
     }
     await closeLine(task, told ? 'replied ↓' : (ENDS[outcome] ?? 'done'));
-    spot = await cases.ownerPlace(task);
+    spot = await conversations.spot(task);
     const nothing = told
       ? ''
       : `\n_Nothing was sent to ${cases.who(task)} this turn. ` +
@@ -109,7 +114,15 @@ export async function reply(
     const r = reviewOf(task);
     if (isReview(task)) md = `:mag: **[${r.id ?? ''}](${r.url ?? ''})**\n${md}`; // reviews of a batch share its thread
     spot = await answerPlace(task);
-    await chat.post(spot[0], spot[1], firstSentence(noEmoji(md), 300) || 'Reply', { md, note });
+    await send({
+      source: 'message',
+      task: keyOf(task),
+      to: toOf(task),
+      title: firstSentence(noEmoji(md), 300) || 'Reply',
+      channel: spot[0],
+      thread: spot[1],
+      post: { md, note },
+    });
     await closeLine(task, `${outcome} ↓`);
   }
   const asked = outcome === 'asked you' || outcome === 'needs approval';
@@ -128,7 +141,17 @@ export async function reply(
 export async function silentNote(task: Task): Promise<void> {
   const md = ':speech_balloon: Finished without a reply. Open the chat in T3 to see why.';
   if (machine.finalGoesTo(task) === 'case') await cases.note(task, md);
-  else if (readByOwnerAlone(task)) await chat.post(task.channel, task.thread_ts, 'Finished without a reply', { md });
+  else if (readByOwnerAlone(task)) {
+    await send({
+      source: 'notice',
+      to: 'you',
+      task: keyOf(task),
+      title: 'Finished without a reply',
+      channel: task.channel,
+      thread: task.thread_ts,
+      post: { md },
+    });
+  }
 }
 
 // The turn ended on a question box answered by a plain message: its question goes to the chat with its numbered options
@@ -153,7 +176,7 @@ export async function closeAnswered(task: Task): Promise<void> {
     return;
   }
   await closeLine(task, here.some((i) => i.to === 'colleague') ? 'replied ↓' : 'answered ↓');
-  const spot = machine.finalGoesTo(task) === 'case' ? await cases.ownerPlace(task) : await answerPlace(task);
+  const spot = machine.finalGoesTo(task) === 'case' ? await conversations.spot(task) : await answerPlace(task);
   await notices.point(
     'finished',
     task,
@@ -171,20 +194,12 @@ export async function moveToPrivate(task: Task, it: Item): Promise<void> {
   const oldKey = keyOf(task);
   const who = machine.party(task).user;
   const text = it.text ?? '';
-  let dm: string;
-  try {
-    dm = await chat.openDm(who);
-  } catch (error) {
-    ledger.move(task, it, 'refused', errorText(error).slice(0, 300));
+  const opened = await conversations.openAsker(task, text);
+  if ('why' in opened) {
+    ledger.move(task, it, opened.state, opened.why);
     return;
   }
-  const [thread, ts] = await chat.startThread(dm, task.title, firstSentence(noEmoji(text), 200) || 'Continued', {
-    md: text || null,
-  });
-  if (!thread || !ts) {
-    ledger.move(task, it, 'failed', chat.lastError() || `${chat.APP()} didn't open the thread`);
-    return;
-  }
+  const { dm, thread, ts } = opened;
   if (attachments.ready(it).length) await attachments.upload(it, [[dm, thread]]);
   await closeLine(task, 'continued in private');
   await chat.turnEnded(oldChannel, task.trigger_ts, `↪️ ${chat.name(who)}: continued in private.`, 'answered');
@@ -203,6 +218,9 @@ export async function moveToPrivate(task: Task, it: Item): Promise<void> {
     text,
     files: attachments.sentNames(it),
     link: chat.messageLink(dm, ts),
+    channel: dm,
+    ts,
+    thread,
   });
 }
 

@@ -4,7 +4,6 @@ import {
   chatApp,
   ITEM_PILL,
   PHASE_PILL,
-  TASK_PILL,
   lineOf,
   ledgerEvents,
   ledgerLines,
@@ -53,6 +52,7 @@ const task = (over: Partial<Task>): Task => ({
   conversation: [],
   capabilities: { copyAgain: { ok: false, reason: 'No copy.' }, stop: { ok: false, reason: 'Not running.' } },
   view: { kind: 'case', phase: 'drafting' },
+  needs_you: false,
   ...over,
 });
 
@@ -348,14 +348,6 @@ describe('pill tones', () => {
       failed: 'bad',
       dry_run: 'idle',
       lost: 'bad',
-    });
-    expect(tones(TASK_PILL)).toEqual({
-      working: 'info',
-      waiting: 'warn',
-      paused: 'warn',
-      done: 'ok',
-      failed: 'bad',
-      stopped: 'idle',
     });
   });
 });

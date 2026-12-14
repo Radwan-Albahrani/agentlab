@@ -1,7 +1,7 @@
 // Every chat app listener and button handler, registered once the transports are in (the companion at start; the tests'
 // harness once per process): a handler registered before chat.use() would reach no app.
 import { Effect } from 'effect';
-import { chat, slackOrNull } from '@/features/channels/index.ts';
+import { chat, send, slackOrNull } from '@/features/channels/index.ts';
 import {
   cases,
   errands,
@@ -14,7 +14,7 @@ import {
 } from '@/features/cases/index.ts';
 import { conversations, head } from '@/features/conversations/index.ts';
 import { GithubService } from '@/features/github/index.ts';
-import { gate, notices, outbox, send, useOutboxHost } from '@/features/outbox/index.ts';
+import { gate, notices, outbox, useOutboxHost } from '@/features/outbox/index.ts';
 import { drafts, polls, posts } from '@/features/posts/index.ts';
 import { startReviews, type BoxPlain } from '@/features/reviews/index.ts';
 import { watchChat as watches } from '@/features/watches/index.ts';

@@ -9,7 +9,7 @@ import type { Job } from 'bullmq';
 import { z } from 'zod';
 import * as cases from './cases.ts';
 import * as vacationReply from './vacation-reply.ts';
-import { chat, slack } from '@/features/channels/index.ts';
+import { chat, send, slack } from '@/features/channels/index.ts';
 import { conversations, type HeadFacts, type Phase } from '@/features/conversations/index.ts';
 import { COMP, config, dryRun, log, ownerIn } from '@/core/companion-config.ts';
 import { gate, notices } from '@/features/outbox/index.ts';
@@ -44,6 +44,7 @@ import { SECOND_MS } from '@agentlab/platform/utils/time';
 
 // Post a card for the owner; its ts. Throws when the app refuses it.
 async function card(
+  task: Task,
   ch: string,
   thread: string | null,
   text: string,
@@ -51,7 +52,16 @@ async function card(
   note: string,
   items: readonly Button[],
 ): Promise<string> {
-  return chat.must(await chat.post(ch, thread, text, { md, note, buttons: items, previews: true }), 'the card');
+  const sent = await send({
+    source: 'notice',
+    to: 'you',
+    task: keyOf(task),
+    title: text,
+    channel: ch,
+    thread,
+    post: { md, note, buttons: items, previews: true },
+  });
+  return chat.must(sent, 'the card');
 }
 
 // One decision on a task at a time (Python held the state lock): a double tap waits for the first, then finds the
@@ -141,7 +151,9 @@ export const noHead = (): Head => ({ ts: '', thread: '', joined: null, keep: () 
 // The head card in the owner's DM: posted the first time, and set back to working when a retry takes it up again.
 export async function postHead(head: Head, facts: HeadFacts): Promise<string> {
   const fresh = !head.ts;
-  head.ts = await conversations.postHead(slack().dmOwner(), head.ts, facts);
+  const opening = { dm: slack().dmOwner(), ts: head.ts };
+  await conversations.update(opening, facts);
+  head.ts = opening.ts;
   if (fresh) await head.keep();
   return head.ts;
 }
@@ -183,7 +195,7 @@ export async function running(
         : `I couldn't start on this yet (${why}). Trying again.`;
       const retry: Button[] = last ? [['case_retry', 'Retry', job.id ?? '', 'primary']] : [];
       const facts = shown(last ? 'failed' : 'stalled', { at: say(), why: line.slice(0, 600) });
-      await conversations.postHead(slack().dmOwner(), head.ts, facts, retry);
+      await conversations.update({ dm: slack().dmOwner(), ts: head.ts }, facts, retry);
     }
     throw error;
   }
@@ -345,6 +357,7 @@ export async function askApproval(task: Task, it: Item, box: string | null = nul
     (link ? `\n\n[Open ${who}'s thread](${link})` : '');
   const [ch, tts] = await notices.place('approval', task);
   const ts = await card(
+    task,
     ch,
     tts,
     `Approve? ${firstSentence(action, 150)}`,
@@ -468,18 +481,29 @@ export async function stop(task: Task, k: string): Promise<void> {
   if (settled) {
     vacationReply.forgetHoldings(task);
     await closeHead(task, 'done', { ended: 'stopped' });
-    await chat.post(task.channel, task.thread_ts, 'Stopped', {
-      md: ':black_square_for_stop: Stopped. Nothing more will be done or sent.',
-    });
+    await tell(task, 'Stopped', ':black_square_for_stop: Stopped. Nothing more will be done or sent.');
   } else if (res.ok) {
-    await chat.post(task.channel, task.thread_ts, 'Still running', {
-      md: `:warning: T3 took the stop, but still shows it running after ${t3.SETTLE_WAIT_MS / SECOND_MS} s: stop it in T3.`,
-    });
+    await tell(
+      task,
+      'Still running',
+      `:warning: T3 took the stop, but still shows it running after ${t3.SETTLE_WAIT_MS / SECOND_MS} s: stop it in T3.`,
+    );
   } else {
-    await chat.post(task.channel, task.thread_ts, 'Not stopped', {
-      md: `:warning: Couldn't stop it: ${t3.replyText(res).slice(0, 200)}`,
-    });
+    await tell(task, 'Not stopped', `:warning: Couldn't stop it: ${t3.replyText(res).slice(0, 200)}`);
   }
+}
+
+// A line for the owner in the task's own thread (an errand's is the owner's).
+async function tell(task: Task, title: string, md: string): Promise<void> {
+  await send({
+    source: 'notice',
+    to: 'you',
+    task: keyOf(task),
+    title,
+    channel: task.channel,
+    thread: task.thread_ts,
+    post: { md },
+  });
 }
 
 // A ledger message for an errand's requester: Send / Don't send for the owner (sent at once when it answers a
@@ -492,9 +516,17 @@ export async function offerReply(task: Task, it: Item): Promise<void> {
   const vacation = vacationReply.applies(task, it);
   const [ch, tts] = await homeOf(task, it);
   if (dryRun()) {
-    await chat.post(ch, tts, `Would send to ${who}`, {
-      md: `:outbox_tray: Would send to **${who}**:\n${quote(text)}`,
-      note: 'Dry run: nothing was sent to them.',
+    await send({
+      source: 'notice',
+      to: 'you',
+      task: keyOf(task),
+      title: `Would send to ${who}`,
+      channel: ch,
+      thread: tts,
+      post: {
+        md: `:outbox_tray: Would send to **${who}**:\n${quote(text)}`,
+        note: 'Dry run: nothing was sent to them.',
+      },
     });
     ledger.move(task, it, 'dry_run');
     return;
@@ -525,16 +557,17 @@ export async function offerReply(task: Task, it: Item): Promise<void> {
     (ok.length ? `\n\nWith ${attachments.described(ok)}, shown above.` : '') +
     (held ? `\n:no_entry: Held back: ${held}` : '');
   if (ok.length) await chat.upload(ch, tts, ok, `:mag: The file(s) that would go to ${who}`);
-  const ts = await card(ch, tts, `Send to ${who}?`, md, 'Nothing has been sent yet.', [
+  const ts = await card(task, ch, tts, `Send to ${who}?`, md, 'Nothing has been sent yet.', [
     ['reply_send', `Send to ${who}`, keyOf(task), 'primary'],
     ['reply_skip', "Don't send", keyOf(task), null],
   ]);
   ledger.move(task, it, 'awaiting_owner', '', { card: { ch, ts }, md });
 }
 
-// Where the owner reads and decides about a reply: a vacation reply's place (vacationReply.spot), else the case's thread.
-async function homeOf(task: Task, it: Item): Promise<[string, string | null]> {
-  return vacationReply.applies(task, it) ? vacationReply.spot(task) : [task.channel, task.thread_ts];
+// Where the owner reads and decides about a reply: where the placement table puts it (a vacation reply, and why it is held,
+// are for the owner alone).
+function homeOf(task: Task, it: Item): Promise<[string, string | null]> {
+  return conversations.spot(task, vacationReply.applies(task, it));
 }
 
 // Vacation mode's reply that only the owner may answer: the same reply decision as offerReply's card (the hub's Needs you
@@ -562,7 +595,7 @@ export async function askOwnerReply(task: Task, it: Item, reason: string, text: 
     reason +
     (ok.length ? `\nWith ${attachments.described(ok)}${shown}.` : '') +
     (held ? `\n:no_entry: Held back: ${held}` : '');
-  const ts = await card(ch, tts, 'Your answer is needed', md, 'Nothing more has been sent.', [
+  const ts = await card(task, ch, tts, 'Your answer is needed', md, 'Nothing more has been sent.', [
     ['reply_send', 'Send as is', keyOf(task), 'primary'],
     ['reply_change', 'Change it', keyOf(task), null],
     ['reply_skip', "Don't reply", keyOf(task), null],
@@ -579,7 +612,15 @@ export async function sendToRequester(task: Task, it: Item): Promise<void> {
   const files = attachments.ready(it);
   const vacation = vacationReply.applies(task, it);
   const text = vacation ? vacationReply.frame(task, req, it.text ?? '') : (it.text ?? '');
-  const landed = await postToRequester(task, text, req, vacation);
+  const landed = await postToRequester(task, text, req, vacation, {
+    source: vacation ? 'vacation' : 'message',
+    title: `Message to ${who}` + (files.length ? ` with ${plural(files.length, 'file')}` : ''),
+    // where the message went: a failed upload never sends it twice
+    upload: async ([channel, thread]) => {
+      if (files.length) await attachments.upload(it, [[channel, thread]]);
+      return attachments.sentNames(it);
+    },
+  });
   if (!landed) {
     const where = vacationReply.whereIs(task, req);
     const why = vacation && !where?.im ? `${config.NAME} is not in the channel, so it can't answer there` : '';
@@ -587,22 +628,18 @@ export async function sendToRequester(task: Task, it: Item): Promise<void> {
     if (vacation) vacationReply.failed(task, req, why || `couldn't reach ${who}`);
     return;
   }
-  if (files.length) await attachments.upload(it, [[landed.channel, landed.thread]]); // where the message went: a failed upload never sends it twice
   const [ch, tts] = await homeOf(task, it);
-  await chat.post(ch, tts, `Sent to ${who}`, {
-    md: `:outbox_tray: Sent to **${who}**:\n${quote(text)}`,
+  await send({
+    source: 'notice',
+    to: 'you',
+    task: keyOf(task),
+    title: `Sent to ${who}`,
+    channel: ch,
+    thread: tts,
+    post: { md: `:outbox_tray: Sent to **${who}**:\n${quote(text)}` },
   });
   ledger.move(task, it, 'sent');
   log.info('sent to requester', req, files.length, 'files');
-  COMP.sent({
-    source: vacation ? 'vacation' : 'message',
-    task: keyOf(task),
-    to: who,
-    title: `Message to ${who}` + (files.length ? ` with ${plural(files.length, 'file')}` : ''),
-    text,
-    files: attachments.sentNames(it),
-    link: chat.messageLink(landed.channel, landed.ts),
-  });
   if (vacation) vacationReply.sent(task, it);
   await closeHead(task, 'sent', { to: who });
 }
@@ -614,13 +651,21 @@ export interface Landed {
   ts: string;
 }
 
+// What the message to a requester is in the record, and the files that go after it (where it landed: the names that went).
+export interface ToRequester {
+  source: 'message' | 'vacation';
+  title: string;
+  upload?: (at: readonly [string, string | null]) => Promise<readonly string[]>;
+}
+
 // `text` posted for `req`: in the thread they wrote in when there is one, else (not vacation mode) by DM; where it landed, or
-// null when it could not go anywhere.
+// null when it could not go anywhere. A failed upload is raised once the message is out (it is never sent twice).
 export async function postToRequester(
   task: Task,
   text: string,
-  req: string = machine.party(task).user,
-  vacation: boolean = vacationReply.isVacation(task),
+  req: string,
+  vacation: boolean,
+  as: ToRequester,
 ): Promise<Landed | null> {
   const s = slack();
   const where = vacation ? vacationReply.whereIs(task, req) : null;
@@ -631,14 +676,31 @@ export async function postToRequester(
     : [where ? [where.ch, where.thread || null] : [task.source_ch ?? '', task.source_thread ?? null]];
   const places: [string, string | null][] = vacation && !im ? targets : [...targets, ['dm', null]];
   let landed: Landed | null = null;
+  const late: { failure: Error | null } = { failure: null }; // the files' upload failing, after the text went
   for (const [target, tts] of places) {
     let ch = target;
     try {
       if (target === 'dm') ch = await chat.openDm(req);
+      const at = ch;
       const ts = chat.must(
-        await chat.post(ch, tts, firstSentence(text, 200), {
-          md: text,
-          note: `From ${s.name(ownerIn('slack'))}'s assistant`,
+        await send({
+          source: as.source,
+          task: keyOf(task),
+          to: chat.name(req),
+          title: as.title,
+          notify: firstSentence(text, 200),
+          text,
+          channel: ch,
+          thread: tts,
+          post: { md: text, note: `From ${s.name(ownerIn('slack'))}'s assistant` },
+          upload: async () => {
+            try {
+              return as.upload ? await as.upload([at, tts]) : [];
+            } catch (error) {
+              late.failure = error instanceof Error ? error : new Error(errorText(error));
+              return [];
+            }
+          },
         }),
         'the reply',
       );
@@ -649,6 +711,7 @@ export async function postToRequester(
       log.warn('send to requester failed in', ch, errorText(error));
     }
   }
+  if (late.failure) throw late.failure;
   return landed;
 }
 
@@ -685,10 +748,18 @@ export function changeReply(task: Task, k: string, card: string): Promise<void> 
     const it = ledger.onCard(task, card);
     if (it?.state !== 'awaiting_owner') return;
     const [ch, tts] = await homeOf(task, it);
-    await chat.post(ch, tts, `Tell ${config.NAME} what to change or do`, {
-      md:
-        `:pencil2: Tell ${config.NAME} what to change or do: your next message here goes to ${config.NAME}, not to ` +
-        `**${chat.name(vacationReply.askerOf(task, it))}**. _Send as is_ or _Don't reply_ above still work.`,
+    await send({
+      source: 'notice',
+      to: 'you',
+      task: k,
+      title: `Tell ${config.NAME} what to change or do`,
+      channel: ch,
+      thread: tts,
+      post: {
+        md:
+          `:pencil2: Tell ${config.NAME} what to change or do: your next message here goes to ${config.NAME}, not to ` +
+          `**${chat.name(vacationReply.askerOf(task, it))}**. _Send as is_ or _Don't reply_ above still work.`,
+      },
     });
   });
 }
@@ -748,7 +819,7 @@ export async function askCredential(task: Task, raw: Json): Promise<void> {
     `Username: \`${c.username}\`\nPassword: hidden` +
     (c.note ? `\n_${c.note}_` : '');
   const [ch, tts] = await notices.place('approval', task);
-  const ts = await card(ch, tts, `Send ${who} their login?`, md, `Goes to ${who} in a private DM.`, [
+  const ts = await card(task, ch, tts, `Send ${who} their login?`, md, `Goes to ${who} in a private DM.`, [
     ['cred_send', `Send login to ${who}`, k, 'primary'],
     ['cred_skip', "Don't send", k, null],
   ]);
@@ -781,23 +852,21 @@ export function decideCredential(task: Task, k: string, sendIt: boolean, card: s
           ':\n' +
           `Username: \`${c.username}\`\nTemporary password: \`${c.password}\`` +
           (c.note ? `\n${c.note}` : '');
-        const sent = await chat.post(dm, null, `Your ${c.service || 'new'} login`, {
-          md: text,
-          note: `From ${chat.name(ownerIn('slack'))}'s assistant`,
-          previews: true,
-        });
-        const ts = chat.must(sent, 'it');
-        line = `:white_check_mark: Sent to ${who} in a private DM at ${when}`;
-        ledger.move(task, it, 'sent');
-        log.info('credential sent to', p.user);
-        COMP.sent({
+        const sent = await send({
           source: 'login',
           task: k,
           to: who,
           title: `${c.service || 'New'} login to ${who} (private DM)`,
-          text: `username ${c.username}; password not logged`,
-          link: chat.messageLink(dm, ts),
+          notify: `Your ${c.service || 'new'} login`,
+          text: `username ${c.username}; password not logged`, // the record never holds the password
+          channel: dm,
+          thread: null,
+          post: { md: text, note: `From ${chat.name(ownerIn('slack'))}'s assistant`, previews: true },
         });
+        chat.must(sent, 'it');
+        line = `:white_check_mark: Sent to ${who} in a private DM at ${when}`;
+        ledger.move(task, it, 'sent');
+        log.info('credential sent to', p.user);
       } catch (error) {
         line = `:warning: Couldn't DM ${who}: ${errorText(error)}`.slice(0, 200);
         ledger.move(task, it, 'failed', errorText(error).slice(0, 200));

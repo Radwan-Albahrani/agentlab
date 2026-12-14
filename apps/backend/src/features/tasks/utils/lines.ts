@@ -21,6 +21,12 @@ export async function setLine(task: Task, text: string, note: string): Promise<v
   await chat.update(line.ch, line.ts, text, { note });
 }
 
+// Who a message of this task is for, as the messages table says it: 'you' for the owner's own task, else the person.
+export function toOf(task: Task): string {
+  const p = machine.party(task);
+  return p.kind === 'owner' ? 'you' : chat.name(p.user);
+}
+
 export function isReview(task: Task): boolean {
   return Object.keys(reviewOf(task)).length > 0;
 }

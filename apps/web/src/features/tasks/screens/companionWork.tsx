@@ -26,8 +26,8 @@ import {
   slackPlain,
   sourceWord,
   TASK_KINDS,
+  PHASE_PILL,
   TASK_OUTCOMES,
-  TASK_PILL,
   taskAge,
   taskWho,
   WAITING,
@@ -149,8 +149,8 @@ export function WorkingRows({ d, pinned }: { d: Companion; pinned?: boolean }) {
                 .join(' · ')}
               trailing={
                 pinned ? (
-                  <Status tone={t.status === 'working' ? 'info' : 'warn'} live={t.status === 'working'}>
-                    {TASK_PILL[t.status]?.[0] ?? t.status}
+                  <Status tone={PHASE_PILL[t.view.phase][1]} live={t.view.phase === 'drafting'}>
+                    {PHASE_PILL[t.view.phase][0]}
                   </Status>
                 ) : (
                   actions.length > 0 && <RowMenu label={`${t.title}: open`} actions={actions} />
@@ -408,7 +408,7 @@ export function TaskHistory({ d }: { d: Companion }) {
       {got.tasks.length ? (
         <Group footer="Everything it took on, with who asked and how it went.">
           {got.tasks.map((t) => {
-            const [label, tone] = TASK_PILL[t.status] ?? [t.status, 'idle'];
+            const [label, tone] = PHASE_PILL[t.view.phase];
             return (
               <Row
                 key={t.id}
@@ -432,7 +432,7 @@ export function TaskHistory({ d }: { d: Companion }) {
                 }
                 trailing={
                   <Inline gap="sm">
-                    <Status tone={tone} live={t.status === 'working'}>
+                    <Status tone={tone} live={t.view.phase === 'drafting'}>
                       {label}
                     </Status>
                     {taskActions(t, app, openT3).length > 0 && (
