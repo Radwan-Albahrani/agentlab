@@ -84,6 +84,17 @@ export const ConversationLine = z.object({
 });
 export type ConversationLine = z.infer<typeof ConversationLine>;
 
+// Whether a conversation can be asked to do something: yes, or no with why (shown when the action is refused anyway).
+export const Verdict = z.discriminatedUnion('ok', [
+  z.object({ ok: z.literal(true) }),
+  z.object({ ok: z.literal(false), reason: z.string() }),
+]);
+export type Verdict = z.infer<typeof Verdict>;
+
+// What the hub may offer for a conversation: it shows an action only when its verdict is yes.
+export const Capabilities = z.object({ copyAgain: Verdict, stop: Verdict });
+export type Capabilities = z.infer<typeof Capabilities>;
+
 export const Task = z.object({
   id: z.string(),
   title: z.string(),
@@ -114,6 +125,7 @@ export const Task = z.object({
   clearing: z.string(), // '700/8685': an old copy thread being deleted after the case was copied again; '' when none
   summary: z.string(), // a long case, summarized by the agent's quick model ('' until the thread is long enough)
   conversation: z.array(ConversationLine), // the case's thread as it stands in its chat app ([] outside cases)
+  capabilities: Capabilities, // what it can be asked to do (conversations feature)
   brief: z.boolean().optional(), // an older closed task: only its last item, no conversation
 });
 export type Task = z.infer<typeof Task>;

@@ -28,6 +28,7 @@ import * as posts from '#backend/src/features/posts/utils/posts.ts';
 import { bridgeClient as t3, projects } from '#backend/src/features/chats/index.ts';
 import {
   jobs,
+  keyOf,
   ledger,
   machine,
   settled,
@@ -606,4 +607,59 @@ test('moving the closing time updates the whole message', async () => {
   expect(shown).toContain('**Where?** · closes Thu 2:30 PM');
   expect(shown).toContain('Team lunch on Thursday!');
   expect(shown.split('closes').length - 1).toBe(1);
+});
+
+// An ask that comes to nothing says why, to the hub (which shows it): never a silent no-op.
+const outcomeOf = (ask: HubAsk) => asks.take(`hub:ask:${++n}`, ask);
+
+test('an ask for a case that is not there, or has no copy, is refused with the reason', async () => {
+  expect(await outcomeOf({ type: 'remirror', task: 'nope' })).toEqual({
+    ok: false,
+    reason: 'That case is not there any more.',
+  });
+  const [task] = await started('Announce it', '', true); // the owner’s own task: not a case
+  expect(await outcomeOf({ type: 'remirror', task: keyOf(task) })).toEqual({
+    ok: false,
+    reason: 'Only a case has a copy in your DM.',
+  });
+});
+
+test('an errand has no copy to copy again: refused with why, and nothing is posted', async () => {
+  const [task] = await started('Announce it', '', true);
+  machine.setParty(task, 'errand', 'U_ALEX');
+  machine.openCase(task, 'errand', { ch: 'D_OWNER', ts: '9.1' });
+  const before = bot.messages.length;
+  const notes = () => COMP.db.select().from(events).where(eq(events.title, 'Case not copied again')).all().length;
+  const noted = notes();
+  const outcome = await outcomeOf({ type: 'remirror', task: keyOf(task) });
+  expect(outcome.ok).toBe(false);
+  expect(JSON.stringify(outcome)).toContain('answered in the sender');
+  expect(bot.messages).toHaveLength(before);
+  expect(notes()).toBe(noted + 1); // and the activity says it too
+});
+
+test('stop says when it did nothing, and a decision that is gone says so', async () => {
+  expect(await outcomeOf({ type: 'stop', task: 'nope' })).toEqual({
+    ok: false,
+    reason: 'That task is not there any more.',
+  });
+  const [task] = await started('Announce it', '', true);
+  ended(task);
+  expect(await outcomeOf({ type: 'stop', task: keyOf(task) })).toEqual({
+    ok: false,
+    reason: 'That task is not running.',
+  });
+  const decision = await outcomeOf({ type: 'decide', decision: 'item|nope|1', approve: true });
+  expect(decision.ok).toBe(false);
+  expect(JSON.stringify(decision)).toContain('no longer waiting');
+  expect(await outcomeOf({ type: 'change', decision: 'item|nope|1', text: 'shorter' })).toMatchObject({ ok: false });
+});
+
+test('a poll the companion does not know, and a test on an app it does not run, are refused with the reason', async () => {
+  const poll = await outcomeOf({ type: 'poll', poll: 'p404', close: true });
+  expect(poll.ok).toBe(false);
+  expect(JSON.stringify(poll)).toContain('there is no poll');
+  const test = await outcomeOf({ type: 'test', app: 'signal' });
+  expect(test.ok).toBe(false);
+  expect(JSON.stringify(test)).toContain('does not run signal');
 });

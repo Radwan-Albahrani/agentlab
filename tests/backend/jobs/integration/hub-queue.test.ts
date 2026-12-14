@@ -1,6 +1,7 @@
 // The hub's own queue on a real Valkey (scripts/check.sh ts starts one and sets AGENTLAB_TEST_QUEUE): held approvals
 // and their Undo, asks that run out of tries and are tried again or dismissed from the hub, a gone device's push.
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
+import { CallError } from '@agentlab/core';
 import { add, connection } from '@agentlab/platform/queue';
 import type { ConnectionOptions, Job, Worker } from 'bullmq';
 import { Effect } from 'effect';
@@ -19,6 +20,7 @@ let queues: Queues | undefined;
 let running: Worker[] = [];
 const given: [string, string, HubAsk][] = [];
 let refuse = false; // the companion can't take an ask
+let refusal = ''; // the companion takes it and refuses it, saying why (422)
 
 beforeAll(() => {
   if (conn) queues = new Queues(conn);
@@ -36,6 +38,7 @@ beforeEach(async () => {
   t = testHub();
   given.length = 0;
   refuse = false;
+  refusal = '';
   if (!conn || !queues) return;
   for (const w of running) await w.close();
   for (const q of queues.all) await q.obliterate({ force: true });
@@ -56,6 +59,7 @@ function hubQueues(): Queues {
 function senders(fetcher: typeof fetch): Senders {
   const askBox = {
     give: (companion: string, id: string, ask: HubAsk): Promise<void> => {
+      if (refusal) return Promise.reject(new CallError(422, refusal, '/api/hub/ask'));
       if (refuse) return Promise.reject(new Error('scout is not reachable'));
       given.push([companion, id, ask]);
       return Promise.resolve();
@@ -159,6 +163,21 @@ describe.skipIf(!conn)('the hub queue', () => {
     );
     expect(given.map(([c, , a]) => [c, a])).toEqual([['scout', { type: 'stop', task: 'busy' }]]);
     expect(await queues.stop('scout', 'busy2')).toBe(true); // taken at once: the tap hears so
+  }, 30_000);
+
+  test('an ask the companion refuses reaches the tap as its reason and is not tried again; one it cannot take is queued', async () => {
+    const queues = hubQueues();
+    refusal = 'That case has no copy in your DM.';
+    const taken = await queues.ask('scout', { type: 'remirror', task: 'errand' }).catch((e: unknown) => e);
+    expect(String(taken)).toContain('That case has no copy in your DM.');
+    expect(await queues.asks.getJobs(['failed'])).toEqual([]); // the tap has the reason: no failed job is left to dismiss
+    expect(given).toEqual([]);
+    const stopped = await queues.stop('scout', 'busy').catch((e: unknown) => e);
+    expect(String(stopped)).toContain('That case has no copy in your DM.');
+    refusal = '';
+    refuse = true; // not reachable is no refusal: the ask stays queued and the tap returns
+    await queues.ask('scout', { type: 'pulls' });
+    expect((await queues.asks.getJobs(['delayed', 'waiting', 'active'])).length).toBe(1);
   }, 30_000);
 
   test('a push to a device the service calls gone fails at once, without retries, and forgets the device', async () => {

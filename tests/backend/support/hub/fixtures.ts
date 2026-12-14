@@ -270,6 +270,10 @@ export function threadLines(): (typeof thread.$inferInsert)[] {
 
 export function taskCards(slack: string): (typeof tasks.$inferInsert)[] {
   const caseLink = 'https://example.slack.com/archives/D0OWNER/p2';
+  // a colleague's case has a copy in the owner's DM; an errand answers in the sender's own thread, so it has none
+  const dmHead = { ch: 'D0OWNER', ts: '2.1', md: '📋 Sara' };
+  const ownCase = JSON.stringify({ head: 'own', mode: 'private', copy: dmHead, private: { ch: 'D0OWNER', ts: '2.2' } });
+  const errandCase = JSON.stringify({ head: 'errand', mode: 'private', copy: null, private: dmHead });
   // where each chat started and why; t3 is from a companion too old to say
   const route = { project: '/workspace/app/apps/api', routeBy: 'named', routeWhy: 'the ask names "api"' } as const;
   const common = { requester: 'Sara', chatLink: slack, source: 'slack', updatedMs: inMs(NOW) };
@@ -291,6 +295,7 @@ export function taskCards(slack: string): (typeof tasks.$inferInsert)[] {
       party: 'colleague',
       phase: 'waiting_owner',
       caseLink,
+      case: ownCase,
     },
     {
       ...common,
@@ -307,6 +312,7 @@ export function taskCards(slack: string): (typeof tasks.$inferInsert)[] {
       party: 'colleague',
       phase: 'waiting_owner',
       caseLink,
+      case: ownCase,
     },
     {
       ...common,
@@ -321,6 +327,7 @@ export function taskCards(slack: string): (typeof tasks.$inferInsert)[] {
       party: 'errand',
       phase: 'answered',
       caseLink,
+      case: errandCase,
     },
     {
       ...common,

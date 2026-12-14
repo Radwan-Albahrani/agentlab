@@ -18,10 +18,12 @@ import {
   type JobDef,
   type JobsApi,
 } from '@agentlab/platform/queue';
-import type { ConnectionOptions, Queue, Worker } from 'bullmq';
+import { UnrecoverableError, type ConnectionOptions, type Job, type Queue, type Worker } from 'bullmq';
+import { CallError } from '@agentlab/core';
 import { sha256Hex } from '@agentlab/platform/utils/hash';
 import { z } from 'zod';
 import { HubAsk, type AskBox } from '@/features/companions/index.ts';
+import { Refusal } from '@/core/answer.ts';
 import { ASKS } from '@/core/queue.ts';
 import type { RunApi } from '@/core/runner.ts';
 import {
@@ -39,6 +41,9 @@ import {
 // a stop that waits an hour is no stop: a companion restarts in a minute or two, so it is tried every 5 s for 4 min
 const STOP_TRIES = { attempts: 48, backoff: { type: 'fixed', delay: 5000 } };
 const STOP_WAIT_MS = 4000; // how long the owner's tap waits to hear the companion took the stop
+// How long a tap waits to hear whether the companion refused its ask: more than the companion waits for the ask to end
+// (its own ASK_WAIT_MS), so a refusal's reason reaches the tap; a longer ask is answered as taken.
+const ASK_WAIT_MS = 8000;
 export const HOLD_MS = 6000; // an approval waits this long in the hub before it reaches the companion
 
 export const askJob = defineJob({
@@ -135,18 +140,32 @@ export class Queues implements Background {
   }
 
   async ask(companion: string, ask: HubAsk): Promise<void> {
-    await add(this.asks, askJob, { companion, ask });
+    const job = await add(this.asks, askJob, { companion, ask });
+    await this.given(job, ASK_WAIT_MS);
+  }
+
+  // Waits for the companion to take `job`: true when it did, false when it is still trying (the companion is down or
+  // slow: it keeps trying); a refusal is thrown with its reason, and its job is removed (the person has the reason).
+  private async given(job: Job | null, waitMs: number): Promise<boolean> {
+    const end = Date.now() + waitMs;
+    do {
+      const state = job ? await job.getState() : 'unknown';
+      if (state === 'completed') return true;
+      if (state === 'delayed') return false; // a try failed (the companion is down): it waits for the next
+      if (state === 'failed') {
+        const reason = job?.failedReason ?? '';
+        await job?.remove();
+        throw new Refusal(reason || 'The companion refused it.');
+      }
+      await idle(200);
+    } while (Date.now() < end);
+    return false;
   }
 
   async stop(companion: string, task: string): Promise<boolean> {
     const ask: HubAsk = { type: 'stop', task };
     const job = await add(this.asks, askJob, { companion, ask }, STOP_TRIES);
-    const end = Date.now() + STOP_WAIT_MS;
-    do {
-      if (job && (await job.getState()) === 'completed') return true;
-      await idle(200);
-    } while (Date.now() < end);
-    return false;
+    return this.given(job, STOP_WAIT_MS);
   }
 
   async hold(companion: string, decision: string): Promise<number> {
@@ -202,7 +221,13 @@ export function workers(connection: ConnectionOptions, s: Senders, run: Pick<Run
       ASKS,
       [
         handle(askJob, async (d, job) => {
-          await s.askBox.give(d.companion, job.id ?? '', d.ask);
+          try {
+            await s.askBox.give(d.companion, job.id ?? '', d.ask);
+          } catch (error) {
+            // the companion understood and refused (422): never tried again, its reason is the job's
+            if (error instanceof CallError && error.status === 422) throw new UnrecoverableError(error.message);
+            throw error;
+          }
           return 'given';
         }),
       ],

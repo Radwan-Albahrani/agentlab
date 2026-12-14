@@ -677,7 +677,14 @@ customize its companions: add a feature, change the persona, remove a behaviour.
   table (not the events), filters by source (Everything sent hides `notice`, the notices to the owner, which are
   "To you"), and links each row to its case, the team page or the source. Migration `0012_messages` backfills it once
   from the events already kept (the events stay), and a `companion.db` not yet migrated reads as an empty Sent. The
-  teammate-reminder head says how many reminders went and that their exact messages are under Sent. If the
+  teammate-reminder head says how many reminders went and that their exact messages are under Sent.
+  **What a conversation can be asked to do** is decided once, in `features/conversations` (`capabilities`, a pure function
+  over a task's status and its `case` column: `copyAgain` and `stop`, each ok or a reason). The hub reads it into every
+  task card and offers only what is ok (Copy again is not offered on an errand or vacation case, which has no copy in the
+  owner's DM). Every companion ask ends ok or with a reason: the companion's `POST /api/hub/ask` waits up to 5 s for the
+  job and answers 422 `{error: reason}` when it refused, the hub's queue turns that into a failed-for-good job and waits
+  up to 8 s for it, and the tap shows the reason in a toast. An ask still running or not yet reached (the companion is
+  down) answers as taken. If the
   checkout's `bun.lock` differs from the image's, its dependencies
   are installed into the companion's data folder on start. A checkout that fails to start leaves the companion down and
   the error in its logs; it never affects other companions or agents. The hub reaches the companion's API (asks, its

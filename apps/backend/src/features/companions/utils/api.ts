@@ -52,7 +52,8 @@ export function build(): FastifyInstance {
     return Promise.resolve({ version: config.patchSettings(change) });
   });
   serve(app, hubCompanion.ask, async ({ id, ask }) => {
-    await asks.take(id, ask);
+    const outcome = await asks.take(id, ask);
+    if (!outcome.ok) throw refuse(422, outcome.reason); // the hub shows the reason
     return { ok: true as const };
   });
   serveJobs(app, jobs.queues(), jobs.defs());

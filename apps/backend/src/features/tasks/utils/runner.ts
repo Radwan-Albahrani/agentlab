@@ -3,6 +3,7 @@
 // inline (useInline) unless they test the queue itself on a real Valkey (useQueues with AGENTLAB_TEST_QUEUE).
 import {
   add,
+  idle,
   queueOf,
   Refused,
   resumeOf,
@@ -144,6 +145,30 @@ export async function enqueue<S extends z.ZodType>(
     if (!(await away(error))) log.warn(`${def.name} ${id} failed:`, run.error);
   }
   return id;
+}
+
+// How job `id` of `def` ended, waiting up to `waitMs` for it; null while it is still going (running, or waiting for
+// another try).
+export async function ended(
+  def: JobDef,
+  id: string,
+  waitMs: number,
+): Promise<{ ok: true } | { ok: false; reason: string } | null> {
+  if (mode.kind === 'inline') {
+    const run = mode.runs.find((r) => r.id === id);
+    if (!run) return null;
+    return run.error ? { ok: false, reason: run.error } : { ok: true };
+  }
+  const q = queue(def.queue);
+  const until = Date.now() + waitMs;
+  for (;;) {
+    const job = await q.getJob(id);
+    const state = await job?.getState();
+    if (state === 'completed') return { ok: true };
+    if (state === 'failed') return { ok: false, reason: job?.failedReason ?? '' };
+    if (Date.now() >= until) return null;
+    await idle(100);
+  }
 }
 
 // A failed job back in line (the owner's Retry); inline (tests) it runs again with the data it had kept.

@@ -244,38 +244,58 @@ function itemOf(rest: string): [string, string] {
   return at < 0 ? ['', rest] : [rest.slice(0, at), rest.slice(at + 1)];
 }
 
-// The hub's yes or no on decision `id`: the chat app's own handler runs it, and the outcome is kept for the hub.
-export async function answer(id: string, approve: boolean): Promise<void> {
+// Why `begin` acted on nothing: '' for a double tap (it is being acted on), else what it kept saying.
+function notActed(id: string): string {
+  const r = answers.get(id);
+  return r?.state === 'deciding' ? '' : (r?.result ?? '');
+}
+
+// The hub's yes or no on decision `id`: the chat app's own handler runs it, and the outcome is kept for the hub. -> why it
+// came to nothing, '' when it was done.
+export async function answer(id: string, approve: boolean): Promise<string> {
   const r = begin(id, approve ? 'Yes' : 'No');
-  if (!r) return;
+  if (!r) return notActed(id);
   let took: boolean;
   try {
     took = await run(id, approve);
   } catch (error) {
     log.warn('hub decision failed:', id, errorText(error));
-    move(r, 'fail', `It could not be done: ${errorText(error).slice(0, 200)}. It still waits in the chat app.`);
-    return;
+    const why = `It could not be done: ${errorText(error).slice(0, 200)}. It still waits in the chat app.`;
+    move(r, 'fail', why);
+    return why;
   }
-  if (took) move(r, approve ? 'approve' : 'decline', `${approve ? r.yes : r.no}: done.`);
-  else move(r, 'stale', 'It was decided in the chat app first: nothing more was done.');
+  if (took) {
+    move(r, approve ? 'approve' : 'decline', `${approve ? r.yes : r.no}: done.`);
+    return '';
+  }
+  const why = 'It was decided in the chat app first: nothing more was done.';
+  move(r, 'stale', why);
+  return why;
 }
 
 // The hub's one-line change to decision `id` instead of a yes or no: the draft or the item is redone with it, which
-// raises a new decision; this one ends declined, saying what was asked.
-export async function change(id: string, text: string): Promise<void> {
+// raises a new decision; this one ends declined, saying what was asked. -> why it came to nothing, '' when it was done.
+export async function change(id: string, text: string): Promise<string> {
   const said = String(text).split(/\s+/).filter(Boolean).join(' ').slice(0, 500);
-  const r = said ? begin(id, `Change: ${said}`, true) : null;
-  if (!r) return;
+  if (!said) return 'Say what to change first.';
+  const r = begin(id, `Change: ${said}`, true);
+  if (!r) return notActed(id);
   let took: boolean;
   try {
     took = await redo(id, said);
   } catch (error) {
     log.warn('hub change failed:', id, errorText(error));
-    move(r, 'fail', `It could not be changed: ${errorText(error).slice(0, 200)}. It still waits in the chat app.`);
-    return;
+    const why = `It could not be changed: ${errorText(error).slice(0, 200)}. It still waits in the chat app.`;
+    move(r, 'fail', why);
+    return why;
   }
-  if (took) move(r, 'decline', `Changed: ${said}`);
-  else move(r, 'stale', 'It was decided in the chat app first: nothing was changed.');
+  if (took) {
+    move(r, 'decline', `Changed: ${said}`);
+    return '';
+  }
+  const why = 'It was decided in the chat app first: nothing was changed.';
+  move(r, 'stale', why);
+  return why;
 }
 
 // what the agent is told it is redoing, by the item's decision
