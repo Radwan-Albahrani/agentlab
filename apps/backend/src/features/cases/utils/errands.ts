@@ -4,6 +4,9 @@
 // sendToRequester use the Slack transport, slack-ref.ts). The owner's cards here (approvals, replies, credentials)
 // serve every task with a colleague, on any chat app, through chat.
 import { plural } from '@agentlab/core/text-rules';
+import { defineJob, handle } from '@agentlab/platform/queue';
+import type { Job } from 'bullmq';
+import { z } from 'zod';
 import * as cases from './cases.ts';
 import * as vacationReply from './vacation-reply.ts';
 import { chat, slack } from '@/features/channels/index.ts';
@@ -16,6 +19,7 @@ import {
   key,
   keyOf,
   later,
+  jobs,
   ledger,
   machine,
   newTask,
@@ -26,7 +30,7 @@ import {
   type Item,
   type Json,
   type Outcome,
-  type Request,
+  Request,
   type Route,
   type Task,
 } from '@/features/tasks/index.ts';
@@ -80,11 +84,120 @@ export async function gather(p: Request, folder: string): Promise<[string[], str
     log.warn('request context failed:', errorText(error));
   }
   const [lines] = await s.transcript(msgs.map((m) => s.threadMessage(m)));
-  return [lines, await s.download(p.files, folder)];
+  return [lines, await chat.download(p.files, folder)]; // the channels service holds the app's tokens
 }
+
+// --- starting a case --------------------------------------------------------------------------------------------------
+
+// A case's start (errand or vacation reply) is a job: a failed one shows on its head card with Retry and in Needs you.
+export const CASES_QUEUE = 'cases';
+
+export const CaseStart = z.object({
+  request: Request,
+  what: z.string().default(''), // an errand: what triage said it is
+  head: z.string().default(''), // the head card in the owner's DM, once posted (the checkpoint a retry takes up)
+});
+export type CaseStart = z.output<typeof CaseStart>;
+
+const whoOf = (d: CaseStart): string => chat.name(d.request.user);
+const askedOf = (d: CaseStart): string => firstSentence(d.request.texts.join('\n').trim(), 60);
+
+export const errandJob = defineJob({
+  queue: CASES_QUEUE,
+  name: 'errand',
+  schema: CaseStart,
+  title: (d) => `Start on ${whoOf(d)}'s request: ${askedOf(d)}`,
+});
+
+export const vacationJob = defineJob({
+  queue: CASES_QUEUE,
+  name: 'vacation-reply',
+  schema: CaseStart,
+  title: (d) => `Reply to ${whoOf(d)} while you are away: ${askedOf(d)}`,
+});
+
+// The head card of a case being started: its ts once posted, and a way to keep it in the job so a retry finds it.
+export interface Head {
+  ts: string;
+  keep: (ts: string) => Promise<void>;
+}
+
+export const noHead = (): Head => ({ ts: '', keep: () => Promise.resolve() });
+
+// The head card in the owner's DM: posted the first time, and set back to working when a retry takes it up again.
+export async function postHead(head: Head, dm: string, text: string, blocks: unknown[]): Promise<string> {
+  const s = slack();
+  if (head.ts) {
+    await s.client.chat.update({ channel: dm, ts: head.ts, text, blocks: blocks as never });
+    return head.ts;
+  }
+  const posted = await s.client.chat.postMessage({ channel: dm, text, blocks: blocks as never });
+  head.ts = String(posted.ts ?? '');
+  await head.keep(head.ts);
+  return head.ts;
+}
+
+const lastTry = (job: Job): boolean => job.attemptsMade + 1 >= (job.opts.attempts ?? 1);
+
+// Run a case's start; a throw is said on the head card (Retry once out of tries) and fails the job; `failed` logs the last.
+export async function running(
+  d: CaseStart,
+  job: Job,
+  begin: (head: Head) => Promise<void>,
+  failed: (why: string) => void,
+): Promise<void> {
+  const head: Head = {
+    ts: d.head,
+    keep: async (ts) => {
+      await job.updateData({ ...d, head: ts });
+    },
+  };
+  try {
+    await begin(head);
+  } catch (error) {
+    const why = errorText(error);
+    const last = lastTry(job);
+    if (last) failed(why);
+    if (head.ts) {
+      const line = last
+        ? `:warning: I couldn't start on this: ${why}. Nothing was sent to ${whoOf(d)}. Retry runs it again with the same messages.`
+        : `:hourglass_flowing_sand: I couldn't start on this yet (${why}). Trying again.`;
+      const retry = last ? [slack().buttonsBlock([['case_retry', 'Retry', job.id ?? '', 'primary']])] : [];
+      await markHead(slack().dmOwner(), head.ts, line.slice(0, 600), 'warning', retry);
+    }
+    throw error;
+  }
+}
+
+// The Retry on a failed start's card: the same job the owner's Needs you Retry runs again.
+async function retryStart(a: { value: string; channel: string; ts: string }): Promise<void> {
+  try {
+    await jobs.retry(CASES_QUEUE, a.value, 'owner');
+  } catch (error) {
+    log.warn('retry of a case start failed:', errorText(error));
+    await chat.noteOnly(a.channel, a.ts, `:warning: Couldn't retry it: ${errorText(error)}`);
+  }
+}
+
+jobs.register(
+  handle(errandJob, (d, job) =>
+    running(
+      d,
+      job,
+      (head) => begin(d.request, d.what, head),
+      (why) => {
+        COMP.event('failed', `Could not start errand for ${whoOf(d)}`, { detail: why, ok: false });
+      },
+    ),
+  ),
+);
 
 // p: the request: ch, ts, thread_ts, user (who asked), im, texts, files, tagged.
 export async function start(p: Request, what = ''): Promise<void> {
+  await jobs.enqueue(errandJob, { request: p, what });
+}
+
+async function begin(p: Request, what: string, head: Head): Promise<void> {
   const s = slack();
   const who = s.name(p.user);
   const ch = p.ch;
@@ -98,15 +211,10 @@ export async function start(p: Request, what = ''): Promise<void> {
     (link ? ` · <${link}|open>` : '') +
     '\n' +
     quote(firstSentence(asked, 400));
-  const posted = await s.client.chat.postMessage({
-    channel: dm,
-    text: `${who} ${how}: ${firstSentence(asked, 120)}`,
-    blocks: [
-      ...s.blocks(md, 'Working on it. Sensitive changes wait for your approval here.'),
-      s.buttonsBlock([['errand_stop', 'Stop', 'stop', 'danger']]),
-    ] as never,
-  });
-  const head = String(posted.ts ?? '');
+  const card = await postHead(head, dm, `${who} ${how}: ${firstSentence(asked, 120)}`, [
+    ...s.blocks(md, 'Working on it. Sensitive changes wait for your approval here.'),
+    s.buttonsBlock([['errand_stop', 'Stop', 'stop', 'danger']]),
+  ]);
   const folder = `req-${ch}-${p.ts.replace('.', '')}`;
   const [lines, files] = await gather(p, folder);
   const owner = s.name(ownerIn('slack'));
@@ -116,12 +224,8 @@ export async function start(p: Request, what = ''): Promise<void> {
   prompt += tasks.instructionsFor(dm, notices.about(ch, 'errand', p.user, whereTo.project, asked));
   // the request names the chat, so a retried start gets the one the first opened
   const [tid, err] = await t3.startThread(whereTo.project, title, prompt, `errand-${folder}`);
-  if (!tid) {
-    COMP.event('failed', `Could not start errand for ${who}`, { detail: err, ok: false });
-    await s.post(dm, head, `:warning: I couldn't start on it: ${err}`);
-    return;
-  }
-  await track(p, dm, head, tid, title, folder, link, whereTo);
+  if (!tid) throw new Error(err);
+  await track(p, dm, card, tid, title, folder, link, whereTo);
 }
 
 // Register an errand's chat as a task in the owner's DM thread.
@@ -172,12 +276,9 @@ function swap(x: unknown, emoji: string): void {
   }
 }
 
-// Mark the errand's head message ended: no Stop button, :eyes: -> `emoji`, footer -> `line`.
-export async function closeHead(task: Task, line: string, emoji: string): Promise<void> {
-  if (machine.party(task).kind !== 'errand') return;
+// Rewrite a head message: no Stop, :eyes: -> `emoji`, footer -> `line`, then `more` blocks; false when it can't be.
+async function markHead(ch: string, ts: string, line: string, emoji: string, more: Json[] = []): Promise<boolean> {
   const s = slack();
-  const ch = task.channel;
-  const ts = task.thread_ts;
   let m: Json;
   try {
     const res = await s.client.conversations.history({
@@ -192,19 +293,26 @@ export async function closeHead(task: Task, line: string, emoji: string): Promis
     m = first;
   } catch (error) {
     log.warn('close head: message not found', errorText(error));
-    return;
+    return false;
   }
   const blocks = ((m['blocks'] as Json[] | undefined) ?? []).filter(
     (x) => x['type'] !== 'actions' && x['type'] !== 'context',
   );
   swap(blocks, emoji);
-  blocks.push({ type: 'context', elements: [{ type: 'mrkdwn', text: line }] });
+  blocks.push({ type: 'context', elements: [{ type: 'mrkdwn', text: line }] }, ...more);
   try {
     await s.client.chat.update({ channel: ch, ts, text: str(m['text']), blocks: blocks as never });
-    task.closed = line;
+    return true;
   } catch (error) {
     log.warn('close head failed:', errorText(error));
+    return false;
   }
+}
+
+// Mark the errand's head message ended.
+export async function closeHead(task: Task, line: string, emoji: string): Promise<void> {
+  if (machine.party(task).kind !== 'errand') return;
+  if (await markHead(task.channel, task.thread_ts, line, emoji)) task.closed = line;
 }
 
 function approvalButtons(taskKey: string): Button[] {
@@ -661,6 +769,7 @@ export function register(): void {
     buttons.ownerAction((t, k, ts) => decide(t, k, false, ts)),
   );
   chat.onAction('errand_stop', buttons.ownerAction(stop));
+  chat.onAction('case_retry', buttons.ownerOnly(retryStart));
   chat.onAction(
     'reply_send',
     buttons.ownerAction((t, k, ts) => decideReply(t, k, true, ts)),

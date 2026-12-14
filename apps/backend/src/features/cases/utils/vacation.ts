@@ -38,6 +38,7 @@ import {
   type Vacation,
 } from '@agentlab/core/vacation-rules';
 import { DAY_MS } from '@agentlab/platform/utils/time';
+import { handle as jobHandler } from '@agentlab/platform/queue';
 import { chat, slack } from '@/features/channels/index.ts';
 import { config, log, ownerIn } from '@/core/companion-config.ts';
 import * as cases from './cases.ts';
@@ -69,6 +70,7 @@ import {
 import * as vacationTeam from './vacation-team.ts';
 import {
   key,
+  jobs,
   keyOf,
   later,
   prompts,
@@ -292,7 +294,7 @@ export function tick(): void {
     if (!batchReady(p.first ?? last, last, now, greeting(p))) continue;
     delete rec.pending[k];
     save();
-    later('vacation reply', () => inOrder(convOf(p), () => handle(p)));
+    later('vacation reply', () => jobs.enqueue(errands.vacationJob, { request: p }));
   }
   review.tick();
   const v = current();
@@ -374,7 +376,7 @@ async function ownerAnswered(p: Request): Promise<boolean> {
 }
 
 // One collected conversation, once it is quiet: skipped for a reason, or a turn that drafts its reply.
-export async function handle(p: Request): Promise<void> {
+export async function handle(p: Request, head: errands.Head = errands.noHead()): Promise<void> {
   const s = slack();
   const scope = p.scope ?? (p.im ? 'dm' : 'mention');
   const who = s.name(p.user);
@@ -402,8 +404,25 @@ export async function handle(p: Request): Promise<void> {
   }
   if (open) await join(open, p, scope, null);
   else if (answered?.thread) await join(answered, p, scope, replySent(answered));
-  else await start(p, scope, current(), answered !== null);
+  else await start(p, scope, current(), answered !== null, head);
 }
+
+// One collected conversation is a job on the cases queue: a start that fails is tried again, then shown to the owner.
+jobs.register(
+  jobHandler(errands.vacationJob, (d, job) =>
+    inOrder(convOf(d.request), () =>
+      errands.running(
+        d,
+        job,
+        (head) => handle(d.request, head),
+        (why) => {
+          const who = slack().name(d.request.user);
+          event(VACATION_EVENTS.failed, `Could not start a reply to ${who}`, { to: who, detail: why, ok: false });
+        },
+      ),
+    ),
+  ),
+);
 
 // The conversation a collected request belongs to, as replies are counted.
 const convOf = (p: Request): string => convKey(p.ch, p.thread_ts ?? (p.im ? null : p.ts), p.im);
@@ -587,7 +606,7 @@ async function tellSender(p: Request, text: string): Promise<void> {
 }
 
 // `again`: the sender already got an away note in this conversation, so the gap does not hold back this case's reply.
-async function start(p: Request, scope: Scope, v: Vacation, again: boolean): Promise<void> {
+async function start(p: Request, scope: Scope, v: Vacation, again: boolean, card: errands.Head): Promise<void> {
   const s = slack();
   const who = s.name(p.user);
   const owner = s.name(ownerIn('slack'));
@@ -599,12 +618,12 @@ async function start(p: Request, scope: Scope, v: Vacation, again: boolean): Pro
   const look = await firstLook(p, who, owner, where, asked);
   if (!look) return;
   const tiers = [`first look: quick tier (${look.trivial ? 'trivial' : 'not trivial'})`];
-  const posted = await s.client.chat.postMessage({
-    channel: dm,
-    text: `${who} wrote to you while you are away: ${firstSentence(asked, 120)}`,
-    blocks: cardBlocks(who, scope, p, link, asked, look.trivial) as never,
-  });
-  const head = String(posted.ts ?? '');
+  const head = await errands.postHead(
+    card,
+    dm,
+    `${who} wrote to you while you are away: ${firstSentence(asked, 120)}`,
+    cardBlocks(who, scope, p, link, asked, look.trivial),
+  );
   const folder = `req-${ch}-${p.ts.replace('.', '')}`;
   const title = `${who}: ${firstSentence(asked, 60)}`;
   const whereTo = await projects.route('errand');
@@ -648,11 +667,7 @@ async function start(p: Request, scope: Scope, v: Vacation, again: boolean): Pro
     await waitForLimit(p, limit);
     return;
   }
-  if (!tid) {
-    event(VACATION_EVENTS.failed, `Could not start a reply to ${who}`, { to: who, detail: err, ok: false });
-    await s.post(dm, head, `:warning: I couldn't start on it: ${err}`);
-    return;
-  }
+  if (!tid) throw new Error(err);
   await errands.track(p, dm, head, tid, title, folder, link, whereTo, VACATION_VIA);
   const made = state.tasks[key(dm, head)];
   if (again && made) startRound(made); // the sender's earlier away note must not hold back this real reply
