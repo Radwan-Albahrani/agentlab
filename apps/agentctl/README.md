@@ -2,7 +2,9 @@
 
 Makes one Linux server match `/etc/agentlab/cluster.toml` (or `--config`, or `$AGENTLAB_CONFIG`). `cli/agentctl
 setup` is the usual start: it asks a few questions (or takes them as flags), writes the config, puts agentctl on PATH
-with an `agentlab` group whose members run the read-only commands without sudo, then installs and starts everything.
+with an `agentlab` group whose members run the read-only commands without sudo, then installs and starts everything. It checks the host first (DNS, outbound HTTPS, Docker with Sysbox, the sign-in
+backend, `daemon.json`), names every problem it cannot fix at once and fixes the rest itself in the same run; see
+"What setup checks first" in `skills/agentlab/references/operate.md`.
 Commands that change the host re-run themselves through sudo, so nobody types `sudo agentctl` (`src/features/privileges/service.ts`).
 
 ```

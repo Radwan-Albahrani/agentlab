@@ -256,6 +256,25 @@ google_client_secret_file = "/s/secret"
     expect(named({ users_group: 'a\nb' })).toContain('users_group must be a NetBird group name');
   });
 
+  test('netbird: the management URL is one base with or without a trailing /api, for the gate and doctor alike', () => {
+    const base = (management_url: string) =>
+      resolve(NETBIRD, { auth__netbird: { address: '100.64.1.5', management_url } });
+    for (const written of [
+      'https://nb.example.com',
+      'https://nb.example.com/',
+      'https://nb.example.com/api',
+      'https://nb.example.com/api/',
+      ' https://nb.example.com/API ',
+    ]) {
+      const cfg = base(written);
+      expect(cfg.auth.netbird.management_url).toBe('https://nb.example.com');
+      expect(at(json(cfg), 'auth', 'netbird', 'management_url')).toBe('https://nb.example.com');
+    }
+    // a base that lives under a path keeps it; only the closing /api goes
+    expect(base('https://example.com/netbird/api').auth.netbird.management_url).toBe('https://example.com/netbird');
+    expect(base('https://api.netbird.io').auth.netbird.management_url).toBe('https://api.netbird.io');
+  });
+
   test('netbird: pinned users are owners or admins, one NetBird user each, ids as written', () => {
     const pin = (users: Record<string, unknown>) =>
       problems(NETBIRD, { auth__netbird: { address: '100.64.1.5', users } });

@@ -45,7 +45,7 @@ https = false # private only: a Let's Encrypt certificate and the gate's own sig
 # Access (nothing on devices); `agentctl setup` writes true for new installs
 
 [auth.netbird] # mode = "netbird": the people are the NetBird network's users; plain http over the tunnel
-management_url = "https://api.netbird.io" # NetBird cloud; self-hosted: "https://<management-domain>/api"
+management_url = "https://api.netbird.io" # NetBird cloud; self-hosted: "https://<management-domain>" (a trailing /api is fine)
 address = "" # this machine's NetBird address (`agentctl setup` finds it): the edge's ports bind to it, so
 # only the tunnel reaches them; required with mode = "netbird"
 port = 80 # the edge's port for `domain` (the hub is on hub_port)

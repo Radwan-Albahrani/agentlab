@@ -4,10 +4,13 @@ import { beforeAll, describe, expect, test } from 'bun:test';
 import { Effect } from 'effect';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import type * as config from '#agentctl/src/core/config.ts';
+import { SetupReadinessService } from '#agentctl/src/features/setup/readiness.service.ts';
+import { StacksPinsService } from '#agentctl/src/features/stacks/index.ts';
 import { Checks, type Check } from '#agentctl/src/features/stacks/utils/health.ts';
 import { fakeRun } from '#tests/agentctl/support/layers.ts';
 import { doctorWith } from '#tests/agentctl/support/doctor-with.ts';
-import { BASE, byId, companion, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
+import { BASE, byId, companion, NETBIRD, quiet, resolve, tempDir } from '#tests/agentctl/support/helpers.ts';
+import { healthy, machine, reported, type Machine } from '#tests/agentctl/support/machine.ts';
 
 beforeAll(() => {
   quiet();
@@ -181,5 +184,61 @@ describe('DoctorStacks', () => {
     );
     expect(digest?.fix).toBe(`${sara.owner} adds them on the hub (Companions → Digest), then restarts it`);
     expect([sherlock?.severity, sherlock?.fix]).toEqual(['error', 'agentctl apply']); // really down
+  });
+});
+
+describe('DoctorHost: what setup checks first', () => {
+  const cfg = resolve(NETBIRD, {
+    cluster__isolation: 'sysbox',
+    auth__netbird: { address: '100.64.1.5', management_url: 'https://nb.example.com/api' },
+  });
+
+  async function checksOf(m: Machine): Promise<Record<string, Check>> {
+    m.answers = { 'https://nb.example.com/api/peers': { status: 401 } };
+    const its = machine(m);
+    const readiness = SetupReadinessService.make(
+      its.util,
+      {
+        candidate: () => Effect.succeed(true),
+        missingBase: () => Effect.succeed([]),
+        jre: () => Effect.succeed(''),
+        problems: () => Effect.succeed([]),
+      },
+      StacksPinsService.make(its.util),
+      its.host,
+    );
+    const c = new Checks();
+    await Effect.runPromise(doctorWith({ readiness }).host.network(cfg, c));
+    return byId(c.items);
+  }
+
+  test("the report's machine: each problem is a failed check with its fix, and nothing is pulled or changed", async () => {
+    const m = reported();
+    const got = await checksOf(m);
+    expect(got['container-dns']).toMatchObject({ ok: false, severity: 'error' });
+    expect(got['container-dns']?.fix).toContain('daemon.json');
+    expect(got['sysbox-version']).toMatchObject({ ok: false, severity: 'error' });
+    expect(got['sysbox-version']?.fix).toContain('agentctl install --only sysbox');
+    expect(got['sysbox-fuse3']).toMatchObject({ ok: false });
+    expect(got['sysbox-fuse3']?.fix).toContain('fuse3');
+    expect(got['auth-netbird']).toMatchObject({ ok: true });
+    expect(got['daemon-json']).toMatchObject({ ok: true });
+    expect(JSON.parse(m.daemon ?? '')).not.toHaveProperty('dns'); // doctor never edits daemon.json
+  });
+
+  test('a healthy machine has every one of them green', async () => {
+    const got = await checksOf(healthy());
+    expect(Object.values(got).filter((c) => !c.ok)).toEqual([]);
+    expect(Object.keys(got)).toContain('container-dns');
+  });
+
+  test('a conflicting daemon.json and a blocked 443 are named', async () => {
+    const got = await checksOf({
+      ...healthy(),
+      daemon: JSON.stringify({ 'userns-remap': 'default' }),
+      https: false,
+    });
+    expect(got['daemon-userns']?.ok).toBe(false);
+    expect(got['container-https']?.ok).toBe(false);
   });
 });

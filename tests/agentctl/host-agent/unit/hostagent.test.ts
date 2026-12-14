@@ -611,6 +611,96 @@ describe('Setup', () => {
     }
   });
 
+  // a first install: the unit's files and systemd as a host without the host agent would have them
+  function firstInstall(d: string, events: string[], slept: number[]): config.Cluster {
+    mkdirSync(`${d}/lab`);
+    const cfg = fresh(d, { host_agent__projects: [{ name: 'Lab', path: `${d}/lab` }] });
+    paths.unit = `${d}/unit`;
+    ha = make({
+      run: fakeRun((cmd) => {
+        events.push(cmd.join(' '));
+        return undefined;
+      }),
+      sleep: (seconds) =>
+        Effect.sync(() => {
+          slept.push(seconds);
+        }),
+    });
+    mocks();
+    host.addProject = (_cfg, p) =>
+      Effect.sync(() => {
+        events.push(`add ${p.name}`);
+      });
+    return cfg;
+  }
+
+  test('a first install writes and starts the unit, then waits for its Accounts app, before any project goes in', async () => {
+    const [d, done] = tempDir();
+    try {
+      const events: string[] = [];
+      const slept: number[] = [];
+      const cfg = firstInstall(d, events, slept);
+      let polls = 0;
+      host.answers = () => Effect.sync(() => events.includes(`systemctl restart ${hostagent.UNIT}`) && ++polls > 2);
+      await run(ha.ensure.ensure(cfg, plan(false)));
+      const at = (event: string): number => events.indexOf(event);
+      expect(existsSync(paths.unit)).toBe(true);
+      expect(at(`systemctl enable -q ${hostagent.UNIT}`)).toBeGreaterThan(-1);
+      expect(at('add Lab')).toBeGreaterThan(at(`systemctl restart ${hostagent.UNIT}`));
+      expect(slept).toEqual([hostagent.ACCOUNTS_POLL_S, hostagent.ACCOUNTS_POLL_S]);
+      expect(OUT.warnings).toEqual([]);
+      const applied = JSON.parse(readFileSync(hostagent.appliedPath(cfg), 'utf8')) as { projects?: string[] };
+      expect(applied.projects).toEqual([`${d}/lab`]);
+    } finally {
+      done();
+    }
+  });
+
+  test('an Accounts app that never answers is a warning, no project is noted as added, and the run goes on', async () => {
+    const [d, done] = tempDir();
+    try {
+      const events: string[] = [];
+      const slept: number[] = [];
+      const cfg = firstInstall(d, events, slept);
+      host.answers = () => Effect.succeed(false);
+      await run(ha.ensure.ensure(cfg, plan(false)));
+      expect(events).not.toContain('add Lab');
+      expect(slept).toHaveLength(hostagent.ACCOUNTS_POLLS);
+      expect(OUT.warnings.some((w) => w.includes('T3 projects are not added'))).toBe(true);
+      expect(existsSync(hostagent.appliedPath(cfg))).toBe(false); // the next apply still adds Lab
+    } finally {
+      done();
+    }
+  });
+
+  test('with no project there is no waiting for Accounts at all', async () => {
+    const [d, done] = tempDir();
+    try {
+      const cfg = fresh(d);
+      paths.unit = `${d}/unit`;
+      const slept: number[] = [];
+      ha = make({
+        run: fakeRun(() => undefined),
+        sleep: (seconds) =>
+          Effect.sync(() => {
+            slept.push(seconds);
+          }),
+      });
+      mocks();
+      let asked = 0;
+      host.answers = () =>
+        Effect.sync(() => {
+          asked++;
+          return false;
+        });
+      await run(ha.ensure.ensure(cfg, plan(false)));
+      expect([asked, slept]).toEqual([0, []]);
+      expect(existsSync(hostagent.appliedPath(cfg))).toBe(true);
+    } finally {
+      done();
+    }
+  });
+
   test('setup needs the host agent on', async () => {
     const error = await failure(ha.ensure.setup(resolve(ONE), { dry: true, root: '' }));
     expect(error.message).toContain('the host agent is off');
@@ -713,8 +803,8 @@ describe('Apply', () => {
     const [d, done] = tempDir();
     try {
       const changes = await changesOf(on({ cluster__data: d }), `${d}/unit`, true, true);
-      expect(changes.at(-1)).toEndWith('once this agentctl exits');
-      expect(OUT.changes.at(-1)?.command).toEqual(hostagent.restartAfterExit(process.pid));
+      expect(changes.at(-2)).toEndWith('once this agentctl exits'); // the note of what it set comes after the unit
+      expect(OUT.changes.at(-2)?.command).toEqual(hostagent.restartAfterExit(process.pid));
       expect(hostagent.restartAfterExit(42)).toContain('Slice=agentlab.slice');
       expect(hostagent.restartAfterExit(42)).toContain('MemoryMax=64M');
       expect(hostagent.restartAfterExit(42).at(-1)).toBe(
@@ -728,11 +818,11 @@ describe('Apply', () => {
         true,
         `/system.slice/${hostagent.UNIT}`,
       );
-      expect(moving.at(-1)).toBe(
+      expect(moving.at(-2)).toBe(
         `move the host agent (T3 on ${on().host_agent.address}:7181) into agentlab.slice: stop it, then start it ` +
           'once this agentctl exits',
       );
-      expect(OUT.changes.at(-1)?.command).toEqual(hostagent.restartAfterExit(process.pid, true));
+      expect(OUT.changes.at(-2)?.command).toEqual(hostagent.restartAfterExit(process.pid, true));
       expect(hostagent.restartAfterExit(42, true).at(-1)).toBe(
         `while kill -0 42 2>/dev/null; do sleep 1; done; systemctl stop ${hostagent.UNIT}; ` +
           `exec systemctl start ${hostagent.UNIT}`,
@@ -750,7 +840,8 @@ describe('Apply', () => {
       expect(changes.some((c) => c.startsWith("install the host agent's claude"))).toBe(true);
       expect(changes).toContain("set the host agent's Claude Code to auto mode");
       expect(changes).toContain(`write ${d}/unit`);
-      expect(changes.at(-1)).toStartWith('start the host agent');
+      expect(changes.at(-2)).toStartWith('start the host agent');
+      expect(changes.at(-1)).toBe('note what agentctl set in the host agent'); // after the unit: projects need it up
     } finally {
       done();
     }

@@ -48,6 +48,8 @@ export interface HostAgentHost {
   readonly accountsStale: (cfg: Cluster) => Effect.Effect<boolean, Failure>;
   // the projects in its T3, [] while its Accounts app can't say
   readonly projects: (cfg: Cluster) => Effect.Effect<LiveProject[]>;
+  // whether its Accounts app answers: false until the unit has started it and T3 has a database
+  readonly answers: (cfg: Cluster) => Effect.Effect<boolean>;
   // host/hostagent/codebase-memory.sh into `dir`; '' or why it failed
   readonly installCodeIndex: (cfg: Cluster, dir: string) => Effect.Effect<string, Failure>;
   // what `bin --version` prints, or null when it is missing or does not run
@@ -96,6 +98,7 @@ const liveHost = (util: UtilApi, accounts: HostAgentAccounts, pins: StacksPins):
       });
     }),
   projects: (cfg) => accounts.projects(cfg),
+  answers: (cfg) => accounts.answers(cfg),
   installCodeIndex: (cfg, dir) =>
     Effect.gen(function* installing() {
       const { CBM_VERSION, CBM_SHA256 } = pinned.buildArgs(yield* pins.builds(cfg));

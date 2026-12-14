@@ -104,7 +104,8 @@ What is yours in NetBird (the dashboard, Team and Access Control):
   (never setup-key peers: those have no user and are refused).
 - **A token for the gate.** Create a **service user with the Auditor role** (Team → Service Users), make a token for
   it, and run `agentctl secret set netbird-token`. It is never written to `cluster.toml`. A personal access token also
-  works but expires and belongs to a person. Self-hosted: set `management_url = "https://<management-domain>/api"`.
+  works but expires and belongs to a person. Self-hosted: set `management_url = "https://<management-domain>"` (a
+  trailing `/api` is accepted and dropped when the config loads).
 - **A policy that lets only your people in.** Put the server in a group (say `agentlab-server`) and the people's peers
   in another (`agentlab-users`), allow `agentlab-users` → `agentlab-server` on TCP `[auth.netbird] port` (80) and
   `hub_port` (8443, plus 8444 for the T3 desktop frontend), and turn the default **All** policy off. `agentctl doctor`

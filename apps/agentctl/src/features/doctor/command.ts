@@ -152,6 +152,7 @@ export class DoctorCommand extends Context.Service<DoctorCommand, DoctorRun>()('
         yield* storage.budget(cfg, c);
         yield* storage.room(cfg, c);
         const up = yield* host.docker(cfg, c);
+        yield* host.network(cfg, c);
         if (up) {
           yield* cluster(cfg, c);
           yield* health.coreChecks(cfg, c);

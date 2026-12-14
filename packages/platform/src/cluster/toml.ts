@@ -629,9 +629,18 @@ function subnets(ids: string[], previous: Record<string, number>): Record<string
 const NETBIRD_INTERFACE = /^[A-Za-z0-9_.-]{1,15}$/; // what Linux accepts as an interface name
 const NETBIRD_GROUP = /^[^\p{Cc}]{1,128}$/u;
 
+// The management API's base, as the readers use it (they add `/api/peers`): NetBird's docs name a self-hosted API as
+// `https://<domain>/api`, so a trailing `/api` is accepted and dropped here, once, for every reader.
+const netbirdBase = (url: string): string =>
+  url
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\/api$/i, '')
+    .replace(/\/+$/, '');
+
 // [auth.netbird]: the management API's address, the group names, the pinned users; every value checked once here.
 function netbird(nb: Table, problems: string[]): void {
-  const url = str(nb['management_url']).trim().replace(/\/+$/, '');
+  const url = netbirdBase(str(nb['management_url']));
   if (!/^https?:\/\/[^\s/@?#]+(\/[^\s?#]*)?$/.test(url)) {
     problems.push(
       '[auth.netbird] management_url must be an http(s) address with no login, e.g. "https://api.netbird.io"',
