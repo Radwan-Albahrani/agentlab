@@ -814,6 +814,29 @@ test('a start that throws leaves a failed card with Retry and a failed job, and 
   expect(JSON.stringify(bot.updates.at(-1))).toContain('errand_stop');
 });
 
+test('an attempt that fails after the chat started is retried without a second chat, case or join', async () => {
+  on();
+  const started = spyOn(t3, 'startThread');
+  spyOn(tasks, 'postLine').mockRejectedValueOnce(new Error('slack is down'));
+  await hear(dm('can you read the attached notes?'));
+  await settle();
+  const run = jobs.inlineRuns().find((r) => r.name === 'vacation-reply' && r.error);
+  expect(run?.error).toContain('slack is down');
+  expect(started).toHaveBeenCalledTimes(1);
+  expect(Object.values(state.tasks)).toEqual([]);
+  await press({
+    user: { id: OWNER },
+    actions: [{ action_id: 'case_retry', value: run?.id ?? '' }],
+    channel: { id: 'D_OWNER' },
+    message: { ts: '1.0' },
+  });
+  expect(started).toHaveBeenCalledTimes(1);
+  const cases = Object.values(state.tasks).filter(reply.isVacation);
+  expect(cases).toHaveLength(1);
+  expect(cases[0]?.thread).toBe('T_VAC');
+  expect(ledger.items(theTask()).filter((i) => i.kind === 'in')).toHaveLength(1);
+});
+
 test('a second draft for one message is refused, and none goes after the first', async () => {
   on();
   const task = await aMessageFromAlex();

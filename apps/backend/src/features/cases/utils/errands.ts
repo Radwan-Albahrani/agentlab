@@ -25,6 +25,7 @@ import {
   newTask,
   prompts,
   save,
+  state,
   tasking as tasks,
   type Button,
   type Item,
@@ -96,6 +97,7 @@ export const CaseStart = z.object({
   request: Request,
   what: z.string().default(''), // an errand: what triage said it is
   head: z.string().default(''), // the head card in the owner's DM, once posted (the checkpoint a retry takes up)
+  thread: z.string().default(''), // the agent's chat, once started (a retry never starts another)
 });
 export type CaseStart = z.output<typeof CaseStart>;
 
@@ -116,13 +118,14 @@ export const vacationJob = defineJob({
   title: (d) => `Reply to ${whoOf(d)} while you are away: ${askedOf(d)}`,
 });
 
-// The head card of a case being started: its ts once posted, and a way to keep it in the job so a retry finds it.
+// What a case's start has done so far (the head card's ts, the agent's chat); `keep` saves it in the job for a retry.
 export interface Head {
   ts: string;
-  keep: (ts: string) => Promise<void>;
+  thread: string;
+  keep: () => Promise<void>;
 }
 
-export const noHead = (): Head => ({ ts: '', keep: () => Promise.resolve() });
+export const noHead = (): Head => ({ ts: '', thread: '', keep: () => Promise.resolve() });
 
 // The head card in the owner's DM: posted the first time, and set back to working when a retry takes it up again.
 export async function postHead(head: Head, dm: string, text: string, blocks: unknown[]): Promise<string> {
@@ -133,7 +136,7 @@ export async function postHead(head: Head, dm: string, text: string, blocks: unk
   }
   const posted = await s.client.chat.postMessage({ channel: dm, text, blocks: blocks as never });
   head.ts = String(posted.ts ?? '');
-  await head.keep(head.ts);
+  await head.keep();
   return head.ts;
 }
 
@@ -148,14 +151,22 @@ export async function running(
 ): Promise<void> {
   const head: Head = {
     ts: d.head,
-    keep: async (ts) => {
-      await job.updateData({ ...d, head: ts });
+    thread: d.thread,
+    keep: async () => {
+      await job.updateData({ ...d, head: head.ts, thread: head.thread });
     },
   };
+  // once the case is tracked the start is done: what fails after that is the case's own, never a second start
+  const tracked = (): boolean => head.ts !== '' && key(slack().dmOwner(), head.ts) in state.tasks;
+  if (tracked()) return;
   try {
     await begin(head);
   } catch (error) {
     const why = errorText(error);
+    if (tracked()) {
+      log.warn('a case was started, but its start failed after:', why);
+      return;
+    }
     const last = lastTry(job);
     if (last) failed(why);
     if (head.ts) {
@@ -222,9 +233,14 @@ async function begin(p: Request, what: string, head: Head): Promise<void> {
   const whereTo = await projects.route('errand');
   let prompt = prompts.errand(who, how.replace('you', owner), owner, asked, lines, files, folder);
   prompt += tasks.instructionsFor(dm, notices.about(ch, 'errand', p.user, whereTo.project, asked));
-  // the request names the chat, so a retried start gets the one the first opened
-  const [tid, err] = await t3.startThread(whereTo.project, title, prompt, `errand-${folder}`);
-  if (!tid) throw new Error(err);
+  if (!head.thread) {
+    // the request names the chat, so a start repeated after a lost answer gets the one the first opened
+    const [started, err] = await t3.startThread(whereTo.project, title, prompt, `errand-${folder}`);
+    if (!started) throw new Error(err);
+    head.thread = started;
+    await head.keep(); // a retry goes on from here, never starting another chat
+  }
+  const tid = head.thread;
   await track(p, dm, card, tid, title, folder, link, whereTo);
 }
 

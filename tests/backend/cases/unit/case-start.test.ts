@@ -3,7 +3,17 @@ import { beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { chat } from '#backend/src/features/channels/index.ts';
 import * as errands from '#backend/src/features/cases/utils/errands.ts';
 import { bridgeClient as t3 } from '#backend/src/features/chats/index.ts';
-import { jobs, settled, state, type Json, type Request } from '#backend/src/features/tasks/index.ts';
+import * as cases from '#backend/src/features/cases/utils/cases.ts';
+import {
+  jobs,
+  ledger,
+  settled,
+  state,
+  tasking as tasks,
+  type Json,
+  type Request,
+  type Task,
+} from '#backend/src/features/tasks/index.ts';
 import { knowName } from '#tests/backend/support/companion/helpers-decisions.ts';
 
 let prompts: string[] = [];
@@ -105,4 +115,38 @@ test('only the owner can press Retry', async () => {
     message: { ts: '1.0' },
   });
   expect(failedRuns()).toHaveLength(1);
+});
+
+test('an attempt that fails after the chat started is retried without a second chat, task or join', async () => {
+  const started = spyOn(t3, 'startThread');
+  spyOn(tasks, 'postLine').mockRejectedValueOnce(new Error('slack is down'));
+  await errands.start(request());
+  await settled();
+  expect(failedRuns().at(0)?.error).toContain('slack is down');
+  expect(started).toHaveBeenCalledTimes(1);
+  expect(Object.keys(state.tasks)).toEqual([]);
+  await press({
+    user: { id: OWNER },
+    actions: [{ action_id: 'case_retry', value: failedRuns().at(0)?.id ?? '' }],
+    channel: { id: 'D_OWNER' },
+    message: { ts: '1.0' },
+  });
+  expect(failedRuns()).toEqual([]);
+  expect(started).toHaveBeenCalledTimes(1); // the kept chat is taken up, not started again
+  const [task, ...more] = Object.values(state.tasks);
+  expect([task?.thread, more]).toEqual(['T_ERRAND', []]);
+  expect(ledger.items(task as Task).filter((i) => i.kind === 'in')).toHaveLength(1);
+});
+
+test('a failure after the case is tracked belongs to the case: the job is done and nothing starts again', async () => {
+  const started = spyOn(t3, 'startThread');
+  spyOn(cases, 'heard').mockImplementationOnce(() => {
+    throw new Error('the ledger refused it');
+  });
+  await errands.start(request());
+  await settled();
+  expect(failedRuns()).toEqual([]);
+  expect(started).toHaveBeenCalledTimes(1);
+  expect(Object.keys(state.tasks)).toHaveLength(1);
+  expect(JSON.stringify(bot.updates)).not.toContain('case_retry');
 });

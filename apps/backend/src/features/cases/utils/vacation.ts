@@ -53,6 +53,7 @@ import {
   active,
   convKey,
   event,
+  failed as replyFailed,
   memberChannels,
   newest,
   oldPlaces,
@@ -454,7 +455,7 @@ async function join(task: Task, p: Request, scope: Scope, sent: string | null): 
   const who = s.name(p.user);
   const said = p.texts.join('\n').trim();
   const k = keyOf(task);
-  cases.heard(task, p.user, said, p.files);
+  cases.heard(task, p.user, said, p.files, { ts: p.ts }); // recorded once, however often a failed join is retried
   await errands.replaceWaiting(task, `${who} wrote again; a new draft follows`);
   withdrawDraft(task);
   if (sent !== null) {
@@ -640,7 +641,15 @@ async function start(p: Request, scope: Scope, v: Vacation, again: boolean, card
     (record().arrived ??= {})[key(dm, head)] = p.first ?? Date.now();
     seen();
     const task = state.tasks[key(dm, head)];
-    if (task) await review.acknowledge(task, tiers);
+    if (task) {
+      // the case exists now: its own failure handling, never a second start
+      try {
+        await review.acknowledge(task, tiers);
+      } catch (error) {
+        log.warn('vacation: the away note failed:', errorText(error));
+        replyFailed(task, 'the away note could not be sent');
+      }
+    }
     return;
   }
   // the conversation's history and the owner's past replies are looked for together, each bounded
@@ -660,15 +669,25 @@ async function start(p: Request, scope: Scope, v: Vacation, again: boolean, card
     similar,
   });
   prompt += tasks.instructionsFor(dm, notices.about(ch, 'errand', p.user, whereTo.project, asked));
-  // the request names the chat, so a retried start gets the one the first opened
-  const [tid, err, limit] = await t3.startThread(whereTo.project, title, prompt, `vacation-${folder}`, 'standard');
-  if (!tid && limit !== undefined) {
-    await chat.del(dm, head);
-    await waitForLimit(p, limit);
-    return;
+  if (!card.thread) {
+    // the request names the chat, so a start repeated after a lost answer gets the one the first opened
+    const [started, err, limit] = await t3.startThread(
+      whereTo.project,
+      title,
+      prompt,
+      `vacation-${folder}`,
+      'standard',
+    );
+    if (!started && limit !== undefined) {
+      await chat.del(dm, head);
+      await waitForLimit(p, limit);
+      return;
+    }
+    if (!started) throw new Error(err);
+    card.thread = started;
+    await card.keep(); // a retry goes on from here, never starting another chat
   }
-  if (!tid) throw new Error(err);
-  await errands.track(p, dm, head, tid, title, folder, link, whereTo, VACATION_VIA);
+  await errands.track(p, dm, head, card.thread, title, folder, link, whereTo, VACATION_VIA);
   const made = state.tasks[key(dm, head)];
   if (again && made) startRound(made); // the sender's earlier away note must not hold back this real reply
   (record().arrived ??= {})[key(dm, head)] = p.first ?? Date.now();
