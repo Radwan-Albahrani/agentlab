@@ -22,7 +22,7 @@ const ROWS: Readonly<Record<Kind, (f: PlaceFacts) => Placement>> = {
   reply: () => 'private',
   team_look: (f) => (f.opened ? 'source' : 'nothing'),
   digest: (f) => (f.opened ? 'source' : 'nothing'),
-  review: (f) => (f.byOwner ? 'dm' : f.group && !f.opened ? 'private' : 'source'),
+  review: (f) => (f.byOwner ? (f.group && f.toOwner ? 'private' : 'dm') : f.group && !f.opened ? 'private' : 'source'),
   draft: () => 'private',
   request: () => 'dm',
   notice: () => 'dm',

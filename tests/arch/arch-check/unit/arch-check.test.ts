@@ -102,10 +102,15 @@ test('a raw chat.post outside outbox, channels and conversations is a violation 
     'apps/backend/src/features/reviews/utils/new.ts': 'export const f = (chat) => chat.post(1);\n',
     'apps/backend/src/features/reviews/utils/join.ts': '// chat.post(x)\nexport const f = (chat) => chat.post(1);\n',
     'apps/backend/src/features/reviews/utils/card.ts': 'export const f = (chat) => [chat.post(1), chat.post(2)];\n',
+    // a thread opened or a message posted straight through the client is a raw post too
+    'apps/backend/src/features/reviews/utils/opens.ts': 'export const f = (chat) => chat.startThread(1);\n',
+    'apps/backend/src/features/reviews/utils/direct.ts': 'export const f = (s) => s.client.chat.postMessage(1);\n',
   });
   expect(rules(check(r), 'raw-post')).toEqual([
     'raw-post apps/backend/src/features/reviews/utils/card.ts',
+    'raw-post apps/backend/src/features/reviews/utils/direct.ts',
     'raw-post apps/backend/src/features/reviews/utils/new.ts',
+    'raw-post apps/backend/src/features/reviews/utils/opens.ts',
   ]);
 });
 

@@ -47,7 +47,7 @@ test('what needs the owner is a held, failed or stalled conversation', () => {
 
 test('every phase has its one status line', () => {
   const f = { me: 'Leafy', at: '2:30 PM' };
-  expect(line('asked', f)).toBe(':inbox_tray: Asked at 2:30 PM');
+  expect(line('asked', f)).toBe(':inbox_tray: Leafy has it · asked at 2:30 PM');
   expect(line('drafting', f)).toBe(':seedling: Leafy is working on it');
   expect(line('held', { ...f, held: { n: 2, question: false }, talk: 'talk' })).toBe(
     ':hourglass_flowing_sand: Waiting for you: 2 items in talk',
@@ -58,7 +58,10 @@ test('every phase has its one status line', () => {
   expect(line('sent', { ...f, to: 'Sara' })).toBe(':white_check_mark: Sent to Sara at 2:30 PM');
   expect(line('sent', f)).toBe(':white_check_mark: Answered at 2:30 PM');
   expect(line('failed', { ...f, why: 'no key' })).toBe(':x: Failed at 2:30 PM: no key');
-  expect(line('stalled', f)).toBe(':double_vertical_bar: Paused for the usage limit');
+  expect(line('stalled', f)).toBe(':double_vertical_bar: Paused'); // no reason known: never the usage limit
+  expect(line('stalled', { ...f, why: 'Paused for the usage limit' })).toBe(
+    ':double_vertical_bar: Paused for the usage limit',
+  );
   expect(line('done', { ...f, ended: 'stopped' })).toBe(':black_square_for_stop: Stopped at 2:30 PM');
   expect(line('done', { ...f, ended: 'nothing' })).toBe(':white_check_mark: Nothing to do · 2:30 PM');
   expect(line('done', f)).toBe(':white_check_mark: Done at 2:30 PM');
@@ -81,7 +84,8 @@ test('every placement row', () => {
     place('review', { group: true }),
     place('review', { group: true, opened: true }),
     place('review', { byOwner: true }),
-  ]).toEqual(['source', 'private', 'source', 'dm']);
+    place('review', { byOwner: true, group: true, toOwner: true }), // the owner's own held draft stays out of a group
+  ]).toEqual(['source', 'private', 'source', 'dm', 'private']);
   expect([place('request'), place('notice')]).toEqual(['dm', 'dm']);
   expect([place('task'), place('task', { group: true }), place('task', { group: true, toOwner: true })]).toEqual([
     'source',
@@ -130,10 +134,18 @@ test('a case head names who, quotes the ask, links the copy and says where it st
   expect(h.title).toBe('📋 Sara');
 });
 
-test('the private head says only what to do, the status is on the copy', () => {
-  const h = head({ ...facts, kind: 'private', phase: 'drafting' });
-  expect(h.note).toBe('');
+test('the private head says the status too, so the thread the owner reads shows where it is', () => {
+  const h = head({ ...facts, kind: 'private', phase: 'drafting', hint: 'Reply here to steer Leafy' });
+  expect(h.note).toBe(':seedling: Leafy is working on it · Reply here to steer Leafy');
   expect(h.md).toContain('**You ↔ Leafy**');
+});
+
+test('a long quote is cut with a mark, and a team look and a digest have titles of their own', () => {
+  const long = head({ ...facts, kind: 'request', ask: 'x'.repeat(2000), phase: 'held' });
+  expect(long.md.length).toBeLessThan(900);
+  expect(long.md).toContain('…');
+  expect(head({ ...facts, kind: 'team_look', phase: 'done' }).title).toBe('Team look');
+  expect(head({ ...facts, kind: 'digest', phase: 'done' }).title).toBe('Digest');
 });
 
 test('a review head names the pull request and a draft head the draft', () => {

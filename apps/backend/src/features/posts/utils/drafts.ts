@@ -6,7 +6,8 @@ import { errorText } from '@agentlab/platform/utils/text';
 import { MINUTE_MS, SECOND_MS } from '@agentlab/platform/utils/time';
 import { fileText, folderNames, mtimeNsOf, pathExists, statOf } from '@/core/files.ts';
 import { chat } from '@/features/channels/index.ts';
-import { head as headOf } from '@/features/conversations/index.ts';
+import { head as headOf, type HeadFacts } from '@/features/conversations/index.ts';
+import { say } from '@agentlab/platform/chat/when';
 import { COMP, config, log, owner, publishChannel } from '@/core/companion-config.ts';
 import { notices } from '@/features/outbox/index.ts';
 import { bridgeClient as t3, projects } from '@/features/chats/index.ts';
@@ -239,7 +240,7 @@ async function preview(key: string): Promise<void> {
       status: { held: { n: 1, question: false }, talk: 'this thread' },
     });
     const [thread] = await chat.startThread(dm, h.title, h.text, { md: h.md, note: h.note });
-    st = { revision: 0, dm, thread, buttons: null, status: 'pending' };
+    st = { revision: 0, dm, thread, buttons: null, status: 'pending', topic: title };
     state.drafts[key] = st;
   } else if (st.buttons) {
     // a preview that never finished is tried again quietly, never as a new revision
@@ -391,11 +392,13 @@ export function finish(key: string, posting: boolean): Promise<void> {
       await chat.update(dm, btn, 'Posted', {
         note: `:white_check_mark: Posted to ${chat.channelRef(channel)} (revision ${st.revision ?? 0}).`,
       });
+      await settleHead(st, key, 'sent', { to: chat.channelRef(channel) });
     } else {
       st.status = moveDraft(st.status, { type: 'discard' });
       await chat.update(dm, btn, 'Discarded', {
         note: `:wastebasket: Discarded (revision ${st.revision ?? 0}). Nothing was posted.`,
       });
+      await settleHead(st, key, 'done', { ended: 'declined' });
     }
     log.info('draft', key, st.status);
     const where = `#${chat.channelName(channel) || channel}`;
@@ -415,6 +418,18 @@ export function finish(key: string, posting: boolean): Promise<void> {
   });
 }
 
+// The draft's head, said again as the draft ends: posted, discarded or kept, never "waiting for you" after the owner decided.
+async function settleHead(
+  st: Draft,
+  key: string,
+  phase: HeadFacts['phase'],
+  status: HeadFacts['status'],
+): Promise<void> {
+  if (!st.dm || !st.thread) return;
+  const h = headOf({ kind: 'draft', me: config.NAME, topic: st.topic ?? key, phase, status: { at: say(), ...status } });
+  await chat.update(st.dm, st.thread, h.text, { md: h.md, note: h.note });
+}
+
 async function finishEdit(st: Draft, key: string, btn: string, updating: boolean): Promise<void> {
   const dm = st.dm ?? '';
   if (!updating) {
@@ -422,6 +437,7 @@ async function finishEdit(st: Draft, key: string, btn: string, updating: boolean
     await chat.update(dm, btn, 'Kept', {
       note: `:no_entry_sign: Kept the post as it was (revision ${st.revision ?? 0}).`,
     });
+    await settleHead(st, key, 'done', {});
     save();
     return;
   }
@@ -440,6 +456,7 @@ async function finishEdit(st: Draft, key: string, btn: string, updating: boolean
   await chat.update(dm, btn, 'Updated', {
     note: `:pencil2: Updated the post in ${chat.channelRef(channel)} (revision ${st.revision ?? 0}).`,
   });
+  await settleHead(st, key, 'sent', { to: chat.channelRef(channel) });
   log.info('draft', key, 'edited');
   const where = `#${chat.channelName(channel) || channel}`;
   COMP.sent({

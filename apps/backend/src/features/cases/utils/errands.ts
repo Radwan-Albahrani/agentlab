@@ -263,7 +263,7 @@ async function begin(p: Request, what: string, head: Head): Promise<void> {
     await head.keep(); // a retry goes on from here, never starting another chat
   }
   const tid = head.thread;
-  await track(p, dm, card, tid, title, folder, link, whereTo);
+  await track(p, dm, card, tid, title, folder, link, whereTo, '', what);
 }
 
 // Register an errand's chat as a task in the owner's DM thread.
@@ -277,6 +277,7 @@ export async function track(
   link: string,
   whereTo: Route,
   via = '',
+  what = '',
 ): Promise<void> {
   const line = await tasks.postLine(dm, head, cases.THINKING);
   const task = newTask(dm, head, tid, title, folder, head, line, whereTo, {
@@ -292,10 +293,15 @@ export async function track(
     source_ch: p.ch,
     source_im: p.im,
     source_thread: p.thread_ts || (p.im ? null : p.ts),
+    ...(what ? { what } : {}),
   });
   machine.openCase(task, 'errand', { ch: dm, ts: head }); // the errand's thread is the owner's: no copy
   machine.beginTurn(task, 'colleague', 'thread', p.user);
-  cases.heard(task, p.user, p.texts.join('\n'), p.files, { first: true });
+  // a reply to a team reminder: the reminder is the case's first message
+  if (p.reminder) {
+    ledger.add(task, 'message', 'sent', { to: 'colleague', label: chat.name(p.user), text: p.reminder, first: true });
+  }
+  cases.heard(task, p.user, p.texts.join('\n'), p.files, { first: !p.reminder });
   log.info('errand started for', p.user, tid);
   COMP.event('started', title, { task: key(dm, head), detail: `errand for ${chat.name(p.user)}` });
 }

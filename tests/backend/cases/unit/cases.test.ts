@@ -355,8 +355,10 @@ test.each(['colleague', 'own'])('a turn the owner starts in T3 stays in T3: %s',
   await finish(t, 'Neem, Poinciana, Glaucous Cassia, ...');
   expect(machine.outcome(t)).toBe('answered');
   expect(bot.messages).toHaveLength(before[0]); // nothing posted in Slack, anywhere
-  const head = t.case?.copy ? [t.case.copy.ch, t.case.copy.ts] : null;
-  for (const u of bot.updates.slice(before[1])) expect([u.channel, u['ts']]).toEqual(head ?? []); // only its status card moves
+  // only the status of its two heads moves: the copy's and the private thread's
+  const heads = [t.case?.copy, t.case?.private].filter((h) => h !== undefined && h !== null);
+  const places = heads.map((h) => `${h.ch}:${h.ts}`);
+  for (const u of bot.updates.slice(before[1])) expect(places).toContain(`${u.channel}:${String(u['ts'])}`);
 });
 
 test('a turn whose chat was closed in T3 with a question still open ends stopped, and a new message reopens it', async () => {

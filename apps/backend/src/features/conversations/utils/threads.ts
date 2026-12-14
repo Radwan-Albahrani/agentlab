@@ -26,8 +26,16 @@ function phaseFacts(task: Task): Pick<HeadFacts, 'phase' | 'status'> {
   const phase = phaseOf(own);
   const held = { n: ledger.pending(task).length, question: own === 'waiting_answer' };
   const ended = own === 'nothing_to_do' ? ('nothing' as const) : own === 'stopped' ? ('stopped' as const) : undefined;
-  return { phase, status: { at: say(), held, ...(ended ? { ended } : {}) } };
+  const why = own === 'paused' ? PAUSED[task.paused?.why ?? 'limit'] : '';
+  return { phase, status: { at: say(), held, ...(ended ? { ended } : {}), ...(why ? { why } : {}) } };
 }
+
+// Why a task is paused, as the status line says it.
+const PAUSED = {
+  limit: 'Paused for the usage limit',
+  signin: 'Paused until the agent is signed in',
+  slot: 'Paused until a slot is free',
+} as const;
 
 // The kind of conversation a task is.
 export function kindOfTask(task: Task): Kind {
@@ -68,18 +76,26 @@ function errandVerb(task: Task): string {
   return task.source_im ? 'DMed you' : 'mentioned you';
 }
 
+// Where the sender wrote to the owner: the chat the request came from, as its first card said it.
+function whereAsked(task: Task): string {
+  if (task.source_im) return 'in a direct message';
+  return task.source_ch ? `in ${chat.channelRef(task.source_ch)}` : chat.via(task.channel);
+}
+
 // The facts of a task's head, `over` being what the caller knows better (the ask as it was written, where it was said).
 function factsOf(task: Task, kind: HeadKind, over: Partial<HeadFacts> = {}): HeadFacts {
   const c = task.case;
   const owner = c && machine.split(task) ? chat.permalink(c.private.ch, c.private.ts) : '';
   const source = kind === 'case' ? chat.permalink(task.channel, task.thread_ts) : task.source || '';
+  const asked = kind === 'errand' || kind === 'reply';
   return {
     kind,
     me: config.NAME,
     who: who(task),
     ask: kind === 'reply' ? writtenOf(task) : askOf(task),
-    where: chat.via(task.channel),
+    where: asked ? whereAsked(task) : chat.via(task.channel),
     ...(kind === 'errand' ? { verb: errandVerb(task) } : {}),
+    ...(kind === 'errand' && task.what ? { topic: task.what } : {}),
     ...phaseFacts(task),
     links: { ...(source ? { source } : {}), ...(owner ? { owner } : {}) },
     ...over,
@@ -193,11 +209,32 @@ export function openQuiet(task: Task, over: Partial<HeadFacts> = {}): Promise<vo
 
 // `over` for the owner in a quiet chat's thread: the head opens saying it, or an open head is changed to say it.
 export async function tellQuiet(task: Task, over: Partial<HeadFacts>): Promise<void> {
+  told.set(keyOf(task), over);
   if (!task.thread_ts && !opening.has(keyOf(task))) return openQuiet(task, over);
   await opening.get(keyOf(task));
   if (!task.thread_ts) return;
-  const h = headOf(task, undefined, over);
-  await chat.update(task.channel, task.thread_ts, h.text, { md: h.md, note: h.note });
+  await serial(task, async () => {
+    const h = headOf(task, undefined, over);
+    await chat.update(task.channel, task.thread_ts, h.text, { md: h.md, note: h.note });
+  });
+}
+
+// What the owner was told in a quiet chat's head (its topic and summary), kept for the phase changes that follow.
+const told = new Map<string, Partial<HeadFacts>>();
+
+// One write to a task's head at a time, in the order they were asked: a phase change on its way never lands after the
+// ending that follows it.
+const writes = new Map<string, Promise<void>>();
+
+function serial(task: Task, write: () => Promise<void>): Promise<void> {
+  const k = keyOf(task);
+  const next = (writes.get(k) ?? Promise.resolve()).catch(() => undefined).then(write);
+  writes.set(k, next);
+  const clear = (): void => {
+    if (writes.get(k) === next) writes.delete(k);
+  };
+  next.then(clear, clear);
+  return next;
 }
 
 // Is a quiet chat's thread opening now?
@@ -233,25 +270,50 @@ export async function closeErrand(
   const c = task.case;
   if (c?.head !== 'errand') return false;
   const facts = factsOf(task, kindOfTask(task), { phase, status: { ...phaseFacts(task).status, ...status } });
-  await postHead(c.private.ch, c.private.ts, facts);
+  // closed before the write waits its turn: a phase change that comes after it leaves the card as it is
   task.closed = head(facts).note;
+  try {
+    await serial(task, () => postHead(c.private.ch, c.private.ts, facts).then(() => undefined));
+  } catch (error) {
+    delete task.closed;
+    throw error;
+  }
   return true;
+}
+
+// A quiet chat's head, rebuilt with what the owner was told in it and the phase the task is in now.
+function quietHead(task: Task): Head {
+  const was = told.get(keyOf(task));
+  return headOf(task, undefined, { ...was, ...(was?.phase === 'failed' ? {} : { phase: phaseFacts(task).phase }) });
 }
 
 // The head of a conversation shows where it is: its copy's and its private thread's status line, an errand's whole card.
 // An errand closed on purpose (its head says how) is left as it was closed.
-export async function update(task: Task): Promise<void> {
-  const c = task.case;
-  if (!c) return;
-  if (c.head === 'errand') {
-    if (task.closed) return;
-    await postHead(c.private.ch, c.private.ts, factsOf(task, kindOfTask(task)));
-    return;
-  }
-  if (c.head !== 'own' || !c.copy) return;
-  const h = headOf(task, 'case');
-  let md = c.copy.md;
-  const s = task.summary;
-  if (md && s) md += `\n\n**So far** _(summarized at ${s.count} messages)_\n${s.text}`;
-  await chat.update(c.copy.ch, c.copy.ts, 'case', { md: md ?? null, note: h.note });
+export function update(task: Task): Promise<void> {
+  return serial(task, async () => {
+    const c = task.case;
+    if (!c) {
+      // a quiet chat (a team look, a digest) whose head has opened follows its phase as well
+      const quiet = kindOfTask(task) === 'team_look' || kindOfTask(task) === 'digest';
+      if (!quiet || !task.thread_ts || !task.moved || opensQuiet(task)) return;
+      const h = quietHead(task);
+      await chat.update(task.channel, task.thread_ts, h.text, { md: h.md, note: h.note });
+      return;
+    }
+    if (c.head === 'errand') {
+      if (task.closed) return;
+      // no Stop button where no turn runs (an away note is sent and nothing more happens)
+      await postHead(c.private.ch, c.private.ts, factsOf(task, kindOfTask(task)), task.thread ? undefined : []);
+      return;
+    }
+    if (c.head !== 'own' || !c.copy) return;
+    const h = headOf(task, 'case');
+    let md = c.copy.md;
+    const s = task.summary;
+    if (md && s) md += `\n\n**So far** _(summarized at ${s.count} messages)_\n${s.text}`;
+    await chat.update(c.copy.ch, c.copy.ts, 'case', { md: md ?? null, note: h.note });
+    // the private thread's head says the same status
+    const p = privateHead(task, c.private.ch, c.copy);
+    await chat.update(c.private.ch, c.private.ts, 'case', { md: c.private.md ?? p.md, note: p.note });
+  });
 }

@@ -538,6 +538,18 @@ test('a teammate answering a reminder opens a case in the owners DM whose first 
   expect(opened()).toHaveLength(1);
 });
 
+test('with vacation mode on, a reply to a reminder carries the reminder into the errand it becomes', async () => {
+  on();
+  const task = await look();
+  await agentSends(task, [nudge('U_ALI', ['pr:o/r#7:review'])]);
+  const [row] = COMP.db.select().from(messagesTable).all();
+  await say('U_ALI', 'Thanks, I will look today');
+  await settled();
+  const [waiting] = Object.values(reply.record().pending);
+  expect(waiting?.user).toBe('U_ALI');
+  expect(waiting?.reminder).toBe(row?.text);
+});
+
 test('"snooze 5 days" is five; anyone outside the team, and other words, are not a snooze', async () => {
   on();
   await say('U_ALI', 'snooze for 5 days');

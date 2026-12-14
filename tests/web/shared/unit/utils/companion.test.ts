@@ -326,14 +326,13 @@ describe('pill tones', () => {
 
   it('map each state to the shared tones', () => {
     expect(tones(PHASE_PILL)).toEqual({
-      working: 'info',
-      waiting_owner: 'warn',
-      waiting_answer: 'warn',
-      paused: 'warn',
-      answered: 'ok',
-      nothing_to_do: 'ok',
-      stopped: 'idle',
+      asked: 'info',
+      drafting: 'info',
+      held: 'warn',
+      sent: 'ok',
       failed: 'bad',
+      stalled: 'warn',
+      done: 'ok',
     });
     expect(tones(ITEM_PILL)).toEqual({
       received: 'idle',

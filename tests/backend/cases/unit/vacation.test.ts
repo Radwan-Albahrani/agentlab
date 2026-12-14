@@ -1636,6 +1636,10 @@ test('a trivial message is answered with the away note: no draft turn, no histor
   expect(note).toContain('check: none');
   expect(JSON.stringify(sentTo('D_OWNER'))).toContain('Replied for you');
   expect(waitingRow(task)).toBeUndefined();
+  // the card ends saying the note went and to whom, with no Stop button
+  const card = JSON.stringify(bot.updates.findLast((u) => u['ts'] === task.case?.private.ts));
+  expect(card).toContain('Sent to Alex');
+  expect(card).not.toContain('errand_stop');
 });
 
 test("a trivial message is still held to the person's rules: a sender outside the team gets nothing", async () => {

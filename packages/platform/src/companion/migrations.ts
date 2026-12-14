@@ -696,6 +696,11 @@ SELECT e.at_ms, 'digest', e.task, 'you', COALESCE(e.title, ''), COALESCE(e.detai
 FROM events e WHERE e.kind = 'vacation_digest' ORDER BY e.at_ms, e.id;
 `;
 
+// v14: an errand's topic, kept so its head card reads the same at every phase.
+const V14 = `
+ALTER TABLE tasks ADD COLUMN "what" TEXT;
+`;
+
 // 0000 to 0004 are what the one-time steps of columns.ts and fold.ts were written for: they run between them and 0005.
 export const LEGACY_COMPANION_MIGRATIONS: MigrationsJournal = [
   { name: '0000_baseline', timestamp: Date.UTC(2026, 11, 3), sql: BASELINE },
@@ -715,6 +720,7 @@ export const COMPANION_MIGRATIONS: MigrationsJournal = [
   { name: '0010_vacation_approve', timestamp: Date.UTC(2026, 11, 17), sql: V11 },
   { name: '0011_vacation_asker', timestamp: Date.UTC(2026, 11, 18), sql: V12 },
   { name: '0012_messages', timestamp: Date.UTC(2026, 11, 19), sql: V13 },
+  { name: '0013_task_what', timestamp: Date.UTC(2026, 11, 20), sql: V14 },
 ];
 
 // config.db as the hub makes it (the hub runs these; the companion only reads). Home, paused and the features' values are

@@ -38,9 +38,12 @@ interface Row {
   subject: (f: HeadFacts) => string; // the bold words
   tail?: (f: HeadFacts) => string; // after them, before the links
   quoted?: number; // how much of the ask is quoted (none: no quote)
+  whole?: boolean; // the quote is the ask itself, cut with a mark past `quoted`, not its first sentences
   hint?: string; // after the status line
-  still?: boolean; // the head says no status: the status is on the copy's head, one place for it
 }
+
+const QUOTE = 600; // a Slack section holds 3000 characters and a phone shows little of a long quote
+const clip = (t: string, n: number): string => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
 
 const who = (f: HeadFacts): string => f.who ?? 'Someone';
 const topic = (f: HeadFacts): string => (f.topic ? `: ${f.topic}` : '');
@@ -61,7 +64,6 @@ const ROWS: Readonly<Record<HeadKind, Row>> = {
     text: (f) => `You and ${f.me} about ${who(f)}'s request`,
     subject: (f) => `You ↔ ${f.me}`,
     tail: (f) => ` · about ${who(f)}'s request: "${firstSentence(f.ask, 140)}"`,
-    still: true,
   },
   errand: {
     icon: ':eyes:',
@@ -77,23 +79,24 @@ const ROWS: Readonly<Record<HeadKind, Row>> = {
     text: (f) => `${away(f)}: ${firstSentence(f.ask, 120)}`,
     subject: who,
     tail: (f) => ` wrote to you${f.where ? ` ${f.where}` : ''} while you are away`,
-    quoted: Infinity,
+    quoted: QUOTE,
+    whole: true,
   },
   team_look: {
     icon: ':mag:',
-    title: () => 'Team watch',
+    title: () => 'Team look',
     text: (f) => f.topic ?? 'Looking at the team',
     subject: () => "Looking at the team's work",
     tail: () => ' while you are away',
-    hint: 'Reminders go only to the people you named, and only about what you said matters.',
+    hint: 'Reminders go only to the people you named.',
   },
   digest: {
     icon: ':herb:',
-    title: () => 'Team watch',
+    title: () => 'Digest',
     text: (f) => f.topic ?? 'Writing your digest',
     subject: () => 'Writing your digest',
     tail: () => ' while you are away',
-    hint: 'The digest comes as its own message; this thread is only where something about it reaches you.',
+    hint: 'The digest itself arrives as its own message.',
   },
   review: {
     icon: ':mag:',
@@ -115,7 +118,8 @@ const ROWS: Readonly<Record<HeadKind, Row>> = {
     text: (f) => `${who(f)} asked: ${firstSentence(f.ask, 120)}`,
     subject: who,
     tail: (f) => ` asked${f.where ? ` ${f.where}` : ''}`,
-    quoted: Infinity,
+    quoted: QUOTE,
+    whole: true,
   },
   notice: {
     icon: ':bell:',
@@ -137,7 +141,7 @@ export function head(f: HeadFacts): Head {
   let md = `${row.icon} **${row.subject(f)}**${row.tail?.(f) ?? ''}`;
   if (links.copy) md += ` · [the copy](${links.copy})`;
   if (links.source) md += ` · [${f.kind === 'case' ? 'open the original' : 'open'}](${links.source})`;
-  if (row.quoted && f.ask) md += `\n${quote(row.quoted === Infinity ? f.ask : firstSentence(f.ask, row.quoted))}`;
+  if (row.quoted && f.ask) md += `\n${quote(row.whole ? clip(f.ask, row.quoted) : firstSentence(f.ask, row.quoted))}`;
   if (f.summary) md += `\n\n${f.summary}`;
   const talk = links.owner ? `[🔒 You ↔ ${f.me}](${links.owner})` : '';
   const status = { me: f.me, at: '', ...f.status, ...(talk ? { talk } : {}) };
@@ -148,6 +152,6 @@ export function head(f: HeadFacts): Head {
     title: row.title(f),
     text: row.text(f),
     md,
-    note: row.still ? hint : hint ? `${words} · ${hint}` : words,
+    note: hint ? `${words} · ${hint}` : words,
   };
 }

@@ -1,5 +1,6 @@
 import type { ChannelState } from '@agentlab/core/channel-rules';
 import { ADAPTERS } from '@agentlab/core/chat-apps';
+import { CONVERSATION_PHASES, PHASE_LABELS, type ConversationPhase } from '@agentlab/core/conversation-rules';
 import { SENT_SOURCES, type SentSource } from '@agentlab/core/sent-rules';
 import { prUrl, shortPr } from '@agentlab/core/pull-rules';
 import { escapeRegExp } from '@agentlab/core/text-rules';
@@ -7,7 +8,6 @@ import type {
   CaseItem,
   ConversationLine,
   ItemState,
-  Phase,
   Poll,
   Route,
   RouteBy,
@@ -39,17 +39,19 @@ export const ROUTE_BY: Record<RouteBy, string> = {
 /** "acme-app/apps/node-api · named in the ask" */
 export const routeLine = (r: Route) => `${r.project.replace(/^\/workspace\//, '')} · ${ROUTE_BY[r.by]}`;
 
-/** Where a task stands (companion/bot/machine.py), as a pill. */
-export const PHASE_PILL: Record<Phase, Pill> = {
-  working: ['Working', 'info'],
-  waiting_owner: ['Needs you', 'warn'],
-  waiting_answer: ['Asked a question', 'warn'],
-  paused: ['Paused', 'warn'],
-  answered: ['Answered', 'ok'],
-  nothing_to_do: ['Nothing to do', 'ok'],
-  stopped: ['Stopped', 'idle'],
-  failed: ['Failed', 'bad'],
+/** Where a conversation stands, the one phase model Slack's head, the digest and Needs you say too, as a pill. */
+const PHASE_TONE: Record<ConversationPhase, Pill[1]> = {
+  asked: 'info',
+  drafting: 'info',
+  held: 'warn',
+  sent: 'ok',
+  failed: 'bad',
+  stalled: 'warn',
+  done: 'ok',
 };
+export const PHASE_PILL: Record<ConversationPhase, Pill> = Object.fromEntries(
+  CONVERSATION_PHASES.map((p) => [p, [PHASE_LABELS[p], PHASE_TONE[p]]]),
+) as Record<ConversationPhase, Pill>;
 
 /** What became of an item (companion/bot/ledger.py), as a pill. */
 export const ITEM_PILL: Record<ItemState, Pill> = {

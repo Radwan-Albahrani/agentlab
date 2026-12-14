@@ -16,7 +16,8 @@ import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { chat } from '#backend/src/features/channels/index.ts';
-import { FILES, config } from '#tests/backend/support/companion/env.ts';
+import { messages as sentTable } from '@agentlab/platform/companion/tables';
+import { COMP, FILES, config } from '#tests/backend/support/companion/env.ts';
 import { bridgeClient as t3, projects } from '#backend/src/features/chats/index.ts';
 import { publish, routing } from '#backend/src/features/companions/index.ts';
 import * as requests from '#backend/src/features/cases/utils/requests.ts';
@@ -1723,6 +1724,14 @@ describe('batches', () => {
     for (const t of [a, b]) await tasks.tick(t);
     await reply('90.2', '1');
     expect(blockText(messages().at(-1))).toContain('Several reviews are going here (#5922, #5923)');
+    // recorded as sent to the person who wrote, never to a made-up "you"
+    const which = COMP.db
+      .select()
+      .from(sentTable)
+      .all()
+      .findLast((m) => m.title === 'Which review is that for?');
+    expect(which?.source).toBe('review');
+    expect(which?.to).toBe(chat.name(OWNER));
     expect(answered).toHaveLength(1);
     await reply('90.3', '#5923 1');
     expect(answered.at(-1)).toEqual(['T2', 'main']);

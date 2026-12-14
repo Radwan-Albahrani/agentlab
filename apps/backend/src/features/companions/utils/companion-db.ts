@@ -18,7 +18,8 @@ import type { Phase } from '@agentlab/core/companion-model';
 import type { SentSource } from '@agentlab/core/sent-rules';
 import { TaskKindFilter, TaskOutcome as TaskOutcomes, type Capabilities } from '@agentlab/core/hub-companions';
 import { capabilities, view, type Subject, type View } from '@/features/conversations/index.ts';
-import { and, inArray, or, sql, type SQL } from 'drizzle-orm';
+import { and, eq, gte, inArray, or, sql, type SQL } from 'drizzle-orm';
+import { DAY_MS } from '@agentlab/platform/utils/time';
 import { VACATION_DIGEST_VIA, VACATION_TEAM_VIA } from '@agentlab/core/vacation-rules';
 import type { pollsTable as polls } from '@/features/posts/index.ts';
 import type { pulls } from '@/features/reviews/index.ts';
@@ -187,15 +188,19 @@ export const CARD = {
 const CASES =
   or(inArray(tasks.party, ['colleague', 'errand']), inArray(tasks.via, [VACATION_TEAM_VIA, VACATION_DIGEST_VIA])) ??
   inArray(tasks.party, ['colleague', 'errand']);
-// what needs the owner: asking them, failed, or stalled
-const ASKING: Phase[] = ['waiting_owner', 'waiting_answer', 'failed', 'paused'];
+// what needs the owner: asking them or stalled; a failed one for FAILED_FOR_MS after it ended (an old failure is history)
+const ASKING: Phase[] = ['waiting_owner', 'waiting_answer', 'paused'];
+const FAILED_FOR_MS = 3 * DAY_MS;
 const OPEN: Phase[] = ['working', 'waiting_owner', 'waiting_answer', 'paused'];
 
 // The cases a filter shows: needs you (asking you, or an item waiting on you), open (also working, or its DM copy
 // still being made or cleared), or all.
 export function caseWhere(show: CaseShow): SQL {
   const waiting = sql`${tasks.id} in (select ${ledgerItems.taskId} from ${ledgerItems} where ${ledgerItems.state} = 'awaiting_owner')`;
-  if (show === 'you') return and(CASES, or(inArray(tasks.phase, ASKING), waiting)) ?? CASES;
+  if (show === 'you') {
+    const failed = and(eq(tasks.phase, 'failed'), gte(tasks.endedMs, Date.now() - FAILED_FOR_MS));
+    return and(CASES, or(inArray(tasks.phase, ASKING), failed, waiting)) ?? CASES;
+  }
   if (show === 'open') {
     const filling = sql`${tasks.copiedN} != ${tasks.copiedTotal}`;
     const busy = or(sql`${tasks.clearingN} is not null`, filling);

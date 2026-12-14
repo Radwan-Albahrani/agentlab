@@ -34,8 +34,8 @@ import { watchChat as watches } from '@/features/watches/index.ts';
 // What the companion says to a person who wrote to it, posted and recorded as sent to them.
 async function tell(channel: string, thread: string, user: string | null, text: string, md?: string): Promise<void> {
   await send({
-    source: 'message',
-    to: user ? chat.name(user) : 'someone',
+    source: user ? 'message' : 'notice',
+    to: user ? chat.name(user) : chat.channelName(channel) || 'a thread',
     title: text.slice(0, 200),
     text,
     channel,
@@ -140,7 +140,11 @@ export async function route(msg: Message): Promise<void> {
   // vacation mode (the owner's Slack token) comes after what the companion already does with a message: a message to the
   // owner (not to the bot) is the first thing it takes; a message to the bot itself is taken below, only when its sender
   // may not give the bot work and it is not a review request.
-  if (!(mentioned || (inDm && (await ownDm(ch)))) && chat.actsAsOwner(ch) && (await vacation.noticed(msg, false)))
+  if (
+    !(mentioned || (inDm && (await ownDm(ch)))) &&
+    chat.actsAsOwner(ch) &&
+    (await vacation.noticed(msg, false, reminder))
+  )
     return;
   const words = chat.ask(text, ch).trim();
   if (
@@ -198,7 +202,7 @@ export async function route(msg: Message): Promise<void> {
   }
   if (!chat.hasAccessIn(ch, user)) {
     // vacation mode: someone who may not give the bot work wrote to it, which is a message for the owner
-    if (chat.actsAsOwner(ch) && (await vacation.noticed(msg, true))) return;
+    if (chat.actsAsOwner(ch) && (await vacation.noticed(msg, true, reminder))) return;
     if (!inDm || (await ownDm(ch))) await refuse(ch, tts, user);
     return;
   }
@@ -260,7 +264,7 @@ export async function route(msg: Message): Promise<void> {
   const task = threadCase(ch, tts);
   const review = thr && (mentioned || inDm) ? reviews.forReply(ch, thr, text, { others: Boolean(task) }) : null;
   if (review === 'which') {
-    later('which review', () => reviews.which(ch, tts)); // tts is thr here: a review only answers in a thread
+    later('which review', () => reviews.which(ch, tts, user)); // tts is thr here: a review only answers in a thread
   } else if (review) {
     later('review answer', () => reviews.answer(review, text, files, ts));
   } else if (task && (mentioned || inDm)) {

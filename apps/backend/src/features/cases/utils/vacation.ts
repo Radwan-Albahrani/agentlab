@@ -97,6 +97,7 @@ import {
   jobs,
   keyOf,
   later,
+  ledger,
   prompts,
   save,
   state,
@@ -197,7 +198,7 @@ function ownerWrote(ev: Json): void {
 // alone) so nothing else handles it too; false when it is not vacation mode's. `toBot`: it tags the companion or is in its
 // own direct message, from someone who may not give it work (routing.ts decides that): it counts as a message for the
 // owner in every place the companion can see, whatever places the owner picked.
-export async function noticed(msg: Message, toBot = false): Promise<boolean> {
+export async function noticed(msg: Message, toBot = false, reminder = ''): Promise<boolean> {
   const v = current();
   if (!active()) return false;
   const ev = msg.native ?? {};
@@ -241,7 +242,7 @@ export async function noticed(msg: Message, toBot = false): Promise<boolean> {
     );
     return true;
   }
-  collect(ev, scope, ch, user, thr, ts, asked, im);
+  collect(ev, scope, ch, user, thr, ts, asked, im, reminder);
   return true;
 }
 
@@ -254,11 +255,13 @@ function collect(
   ts: string,
   asked: string,
   im: boolean,
+  reminder: string,
 ): void {
   const k = batchKey({ ch, thread_ts: thr, ts, im, user });
   const pending = record().pending;
   pending[k] ??= { ch, ts, thread_ts: thr, user, im, texts: [], files: [], scope };
   const p = pending[k];
+  if (reminder) p.reminder ??= reminder;
   p.texts.push(asked);
   if (Array.isArray(ev['files'])) p.files.push(...(ev['files'] as Json[]));
   p.last = Date.now();
@@ -745,6 +748,9 @@ async function start(p: Request, scope: Scope, v: Vacation, again: boolean, card
       // the case exists now: its own failure handling, never a second start
       try {
         await review.acknowledge(task, tiers);
+        // the note is the whole reply: its card ends saying it went, and to whom
+        const note = ledger.items(task).findLast((i) => i.kind === 'message' && i.to === 'requester');
+        if (note?.state === 'sent') await errands.closeHead(task, 'sent', { to: who });
       } catch (error) {
         log.warn('vacation: the away note failed:', errorText(error));
         replyFailed(task, p.user, 'the away note could not be sent');

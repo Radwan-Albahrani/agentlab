@@ -53,7 +53,7 @@ export async function answer(task: Task, text: string, files: Json[] | null, ts:
 }
 
 // Several reviews here could take that reply: say how to pick one.
-export async function which(channel: string, threadTs: string): Promise<void> {
+export async function which(channel: string, threadTs: string, by: string | null): Promise<void> {
   const going = [...here(channel, threadTs).values()].filter((t) => machine.running(t) || machine.asking(t));
   const [first] = going;
   if (!first) return;
@@ -61,7 +61,7 @@ export async function which(channel: string, threadTs: string): Promise<void> {
   await tell(
     channel,
     threadTs,
-    null,
+    by,
     'Which review is that for?',
     `:point_up: Several reviews are going here (${names}). Start your reply with the PR, like ` +
       `\`#${reviewOf(first).number} …\`, so it reaches the right one.`,

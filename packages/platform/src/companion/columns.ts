@@ -211,7 +211,7 @@ export const TASK_FIELDS: ColumnField[] = inMs(
       'prs',
       'title',
       'key',
-    ]).concat([f('title', 'text'), f('key', 'text'), f('sending_rules', 'text')]),
+    ]).concat([f('title', 'text'), f('key', 'text'), f('sending_rules', 'text'), f('what', 'text')]),
     {
       line: Line.nullable(),
       asked: z.array(z.string()),

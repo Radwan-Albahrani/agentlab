@@ -181,6 +181,7 @@ export const Task = z.strictObject({
   source_ch: z.string().optional(),
   source_im: z.boolean().optional(),
   source_thread: z.string().nullable().optional(),
+  what: z.string().optional(), // an errand's topic as triage named it, for its head card
   mirror: Mirror.optional(),
   owner_dm: z.string().optional(), // a group task's own thread in the owner's private chat (cases.ownerDm)
   summary: CaseSummary.optional(),
@@ -225,6 +226,7 @@ export const Draft = z.strictObject({
   dm: z.string().optional(),
   thread: z.string().nullable().optional(),
   buttons: z.string().nullable().optional(),
+  topic: z.string().optional(), // the draft's title, for its head as it ends
   mtime: z.number().optional(),
   posted: Posted.optional(),
 });
@@ -256,6 +258,7 @@ export const Request = z.strictObject({
   tagged: z.boolean().optional(),
   first: z.number().optional(), // vacation mode's: when its first message was seen (epoch ms)
   held: z.boolean().optional(), // vacation mode's: the sender was told a reply is on its way
+  reminder: z.string().optional(), // the team reminder this message replies to: the case's first message
   last: z.number().optional(),
   scope: z.enum(['dm', 'group', 'mention', 'thread', 'bot']).optional(), // vacation mode's: what kind of message it is
 });

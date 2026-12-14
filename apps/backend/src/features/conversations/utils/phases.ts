@@ -42,7 +42,7 @@ export function line(phase: Phase, f: Line): string {
   const talk = f.talk ?? 'the thread';
   switch (phase) {
     case 'asked':
-      return `:inbox_tray: Asked at ${f.at}`;
+      return `:inbox_tray: ${f.me} has it · asked at ${f.at}`;
     case 'drafting':
       return `:seedling: ${f.me} is working on it`;
     case 'held': {
@@ -56,7 +56,7 @@ export function line(phase: Phase, f: Line): string {
     case 'failed':
       return `:x: Failed at ${f.at}${why}`;
     case 'stalled':
-      return `:double_vertical_bar: ${f.why || 'Paused for the usage limit'}`;
+      return `:double_vertical_bar: ${f.why || 'Paused'}`;
     case 'done':
       if (f.ended === 'stopped') return `:black_square_for_stop: Stopped at ${f.at}`;
       if (f.ended === 'rejected') return ':x: Rejected · nothing changed';
