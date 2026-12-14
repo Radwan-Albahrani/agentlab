@@ -19,6 +19,7 @@ import {
   decisions,
   keyOf,
   ledger,
+  machine,
   settled,
   state,
   tasking as tasks,
@@ -519,6 +520,82 @@ test('Edit in Needs you: the text is the reply that goes, instead of the draft',
   expect(ledger.items(task).find((i) => i.kind === 'message')?.state).toBe('sent');
 });
 
+// --- a reply the owner asked for is never held back by the rules that stop what goes without them ----------------------
+
+const conversationOf = (task: Task): string =>
+  reply.convKey(task.source_ch ?? '', task.source_thread ?? null, task.source_im ?? false);
+
+// The owner told the agent in T3 to send something else, after the holding reply (counted against the gap) and a Don't reply.
+async function afterDeclined(): Promise<Task> {
+  const task = await aContractQuestion();
+  await click('reply_skip');
+  setSystemTime(new Date(Date.now() + 14 * 60_000));
+  machine.retakeTurn(task, 't3', 't3');
+  return task;
+}
+
+test("a reply the owner asked for in T3 goes, though the holding reply went 14 minutes ago and they said Don't reply", async () => {
+  const task = await afterDeclined();
+  expect(reply.record().replied[conversationOf(task)]).toBeGreaterThan(0);
+  await draft(task, 'I will sign on Friday.');
+  const out = sentTo('D_U_ALEX');
+  expect(out).toHaveLength(2);
+  expect(JSON.stringify(out[1])).toContain('I will sign on Friday.');
+  expect(String(out[1]?.text).startsWith(VACATION_MARKER)).toBe(true);
+  expect(
+    ledger
+      .items(task)
+      .filter((i) => i.kind === 'message')
+      .map((i) => i.state),
+  ).toEqual(['rejected', 'sent']);
+  expect(ledger.items(task).some((i) => i.state === 'refused')).toBe(false);
+});
+
+test('a reply the owner asked for goes even after vacation mode ended and from a sender who left the team', async () => {
+  const task = await afterDeclined();
+  setSettings({ vacation: false });
+  spyOn(slack().client.users, 'info').mockResolvedValue({ ok: true, user: { deleted: true } });
+  await draft(task, 'Friday works.');
+  expect(sentTo('D_U_ALEX')).toHaveLength(2);
+});
+
+test('a reply the owner asked for still has its words checked: flagged, it waits for Send as is, with no second holding reply', async () => {
+  const task = await afterDeclined();
+  answers.push(verdict('flag', { why: 'it commits them' }));
+  await draft(task, 'I will pay the invoice.');
+  expect(sentTo('D_U_ALEX')).toHaveLength(1);
+  const card = JSON.stringify(sentTo('D_OWNER').filter((m) => JSON.stringify(m).includes('You asked')));
+  expect(card).toContain('I will pay the invoice.');
+  expect(card).toContain('Send as is');
+  await click('reply_send');
+  expect(JSON.stringify(sentTo('D_U_ALEX')[1])).toContain('I will pay the invoice.');
+});
+
+test('the owner asks to approve a reply first: it goes up as a card in the thread and in Needs you, unchecked and unsent', async () => {
+  const task = await afterDeclined();
+  await draft(task, 'Friday works for me.', { approve: true });
+  expect(advised).toHaveLength(1); // only the first draft was checked
+  expect(sentTo('D_U_ALEX')).toHaveLength(1);
+  expect(bot.actions().at(-1)).toEqual(['reply_send', 'reply_edit', 'reply_skip']);
+  expect(waitingRow(task)).toMatchObject({ kind: 'reply', yes: 'Send as is', no: "Don't reply" });
+  expect(waitingRow(task)?.body).toContain('Friday works for me.');
+  await click('reply_send');
+  expect(JSON.stringify(sentTo('D_U_ALEX')[1])).toContain('Friday works for me.');
+});
+
+test('a reply that goes by itself is still held by the gap, and waits for Send as is instead of a dead end', async () => {
+  on();
+  const task = await aMessageFromAlex();
+  reply.record().replied[conversationOf(task)] = Date.now() - 60_000;
+  await draft(task, 'Yes, the standup is at ten.');
+  expect(sentTo('D_U_ALEX')).toEqual([]);
+  expect(ledger.items(task).find((i) => i.kind === 'message')?.state).toBe('awaiting_owner');
+  expect(waitingRow(task)).toMatchObject({ yes: 'Send as is' });
+  expect(JSON.stringify(sentTo('D_OWNER'))).toContain('it answered this conversation a moment ago');
+  await click('reply_send');
+  expect(JSON.stringify(sentTo('D_U_ALEX'))).toContain('the standup is at ten.');
+});
+
 test('a tiebreaker that cannot settle it either: the person is asked, with the holding reply sent', async () => {
   on({ vacation_until: new Date(Date.UTC(2030, 11, 20, 12)).toISOString() });
   const task = await aMessageFromAlex();
@@ -706,7 +783,7 @@ test('the persons rules stop a reply whatever the check says: a sender outside t
   await draft(task, 'Fine.');
   expect(advised).toEqual([]);
   expect(sentTo('D_U_ALEX')).toEqual([]);
-  expect(ledger.items(task).find((i) => i.kind === 'message')?.state).toBe('refused');
+  expect(ledger.items(task).find((i) => i.kind === 'message')?.state).toBe('awaiting_owner'); // waits for Send as is
   expect(events('vacation_skipped').some((e) => e.detail?.includes('outside the team'))).toBe(true);
 });
 
@@ -720,7 +797,7 @@ test('vacation mode turned off while the check waits for a reset: the reply neve
   setSystemTime(new Date(reset + 61_000));
   await review();
   expect(JSON.stringify(sentTo('D_U_ALEX'))).not.toContain('Back Monday.');
-  expect(ledger.items(task).find((i) => i.kind === 'message')?.state).toBe('refused');
+  expect(ledger.items(task).find((i) => i.kind === 'message')?.state).toBe('awaiting_owner'); // waits for Send as is
 });
 
 test('files on a draft never go: the text does', async () => {

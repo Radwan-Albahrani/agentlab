@@ -193,6 +193,7 @@ function record(task: Task, box: string, kind: string, raw: Record<string, unkno
     if (isRecord(raw['poll'])) fields.poll = raw['poll'];
     // vacation mode's call on a reply to the sender, and why (a task that is not vacation mode's never reads them)
     if (raw['safe'] === true || raw['safe'] === false) fields.safe = raw['safe'];
+    if (raw['approve'] === true) fields.approve = true;
     if (typeof raw['details'] === 'string' && raw['details'].trim())
       fields.details = raw['details'].trim().slice(0, 300);
     if (target === 'teammate') fields.nudge = vacationTeam.nudgeOf(raw, vacationTeam.resolve(raw['to'])[0]);

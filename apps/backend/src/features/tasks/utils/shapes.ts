@@ -113,6 +113,7 @@ export const ItemData = z.strictObject({
   reply: z.string().optional(),
   details: z.string().optional(),
   safe: z.boolean().optional(), // vacation mode's: the agent calls this reply safe to send without the owner's OK
+  approve: z.boolean().optional(), // vacation mode's: the owner asked to approve this reply first, so it waits for their yes
   nudge: Nudge.optional(), // the team watch's: what a message to a teammate is about
   question: z.boolean().optional(),
   poll: Any.optional(),
@@ -268,6 +269,7 @@ export const VacationReview = z.strictObject({
   round: z.number().int(), // checks made so far
   deep: z.boolean(), // the quick check was unsure: the deep tier decides
   held: z.boolean(), // the sender was told a reply is on its way (a usage limit made it wait)
+  byOwner: z.boolean().optional(), // the owner asked for this reply (in T3 or the case's thread): their rules do not stop it
   tries: z.number().int(), // checks that could not be made (the agent was away), not counting a usage limit
   notBefore: z.number(), // the next check is not before this (epoch ms)
   notes: z.array(z.string()), // what each check said

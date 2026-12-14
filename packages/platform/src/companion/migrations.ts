@@ -643,6 +643,11 @@ const V10 = `
 ALTER TABLE ledger_items ADD COLUMN "nudge" TEXT;
 `;
 
+// v11: the owner asked to approve a vacation reply first; NULL on every item already there.
+const V11 = `
+ALTER TABLE ledger_items ADD COLUMN "approve" INTEGER;
+`;
+
 // 0000 to 0004 are what the one-time steps of columns.ts and fold.ts were written for: they run between them and 0005.
 export const LEGACY_COMPANION_MIGRATIONS: MigrationsJournal = [
   { name: '0000_baseline', timestamp: Date.UTC(2026, 11, 3), sql: BASELINE },
@@ -659,6 +664,7 @@ export const COMPANION_MIGRATIONS: MigrationsJournal = [
   { name: '0007_sending_rules', timestamp: Date.UTC(2026, 11, 14), sql: V8 },
   { name: '0008_vacation_safe', timestamp: Date.UTC(2026, 11, 15), sql: V9 },
   { name: '0009_vacation_nudge', timestamp: Date.UTC(2026, 11, 16), sql: V10 },
+  { name: '0010_vacation_approve', timestamp: Date.UTC(2026, 11, 17), sql: V11 },
 ];
 
 // config.db as the hub makes it (the hub runs these; the companion only reads). Home, paused and the features' values are
