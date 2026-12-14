@@ -39,6 +39,7 @@ import {
 } from '#backend/src/features/tasks/index.ts';
 import { reviewing as reviews } from '#backend/src/features/reviews/index.ts';
 import { agentSends, knowName } from '#tests/backend/support/companion/helpers-decisions.ts';
+import { snapshot } from '#tests/backend/support/companion/helpers-tasks.ts';
 import { events as eventsTable } from '@agentlab/platform/companion/tables';
 
 const PICKED = 'C_TECH'; // a channel the companion is in
@@ -495,15 +496,18 @@ test("Don't reply in Needs you does the same", async () => {
 
 const INSTRUCTION = 'Start on the work and tell them it is deployed.';
 
-// What the agent was told, instead of the real follow-up (which would start a turn).
+// What reaches the agent's chat in T3, through the real follow-up.
 function toldAgent(): string[] {
   const told: string[] = [];
-  spyOn(tasks, 'followUp').mockImplementation((_task, msg) => {
+  t3Quiet();
+  spyOn(t3, 'send').mockImplementation((_tid, msg) => {
     told.push(msg);
-    return Promise.resolve();
+    return Promise.resolve({ ok: true });
   });
   return told;
 }
+
+const heldReply = (task: Task) => ledger.items(task).find((i) => i.kind === 'message');
 
 // The owner writes in the case's thread, in their direct message with the companion.
 async function ownerWrites(task: Task, text: string): Promise<void> {
@@ -515,28 +519,61 @@ async function ownerWrites(task: Task, text: string): Promise<void> {
   await settled();
 }
 
-test("Change it in Slack: the held draft is replaced, and the owner's next message goes to the agent as an instruction", async () => {
+test("Change it in Slack: it only asks; the owner's next message replaces the held draft and goes to the agent as an instruction", async () => {
   const task = await aContractQuestion();
   const told = toldAgent();
   bot.updates.length = 0;
   await click('reply_change');
   expect(JSON.stringify(sentTo('D_OWNER'))).toContain('what to change or do');
-  expect(ledger.items(task).find((i) => i.kind === 'message')?.state).toBe('replaced');
-  expect(JSON.stringify(bot.updates.at(-1))).not.toContain('reply_send'); // the card lost its buttons
-  expect(waitingRow(task)).toBeUndefined();
+  expect(heldReply(task)?.state).toBe('awaiting_owner'); // the buttons still work
+  expect(bot.updates).toEqual([]);
+  expect(waitingRow(task)).toBeDefined();
   expect(told).toEqual([]); // the prompt alone tells the agent nothing
   await ownerWrites(task, INSTRUCTION);
   expect(told).toHaveLength(1);
   expect(told[0]).toContain(INSTRUCTION);
+  expect(heldReply(task)?.state).toBe('replaced');
+  expect(JSON.stringify(bot.updates.at(-1))).not.toContain('reply_send'); // the card lost its buttons
+  expect(waitingRow(task)).toBeUndefined();
   expect(sentTo('D_U_ALEX')).toHaveLength(1); // only the holding reply: nothing goes until a new reply passes the rules
-  // the agent's new reply is checked again, and goes only if it passes
+  // the agent's new reply is checked again, and is the only one held
   machine.retakeTurn(task, 'owner', 'thread');
   answers.push(verdict('flag', { why: 'it commits them' }));
   await draft(task, 'Done and deployed.');
   expect(advised).toHaveLength(2);
   expect(sentTo('D_U_ALEX')).toHaveLength(1);
-  expect(waitingRow(task)).toMatchObject({ kind: 'reply' });
+  expect(decisions.rows().filter((r) => r.task === keyOf(task) && r.state === 'waiting')).toHaveLength(1);
+  expect(waitingRow(task)?.body).toContain('Done and deployed.');
   expect(JSON.stringify(sentTo('D_OWNER'))).toContain('the check flagged the text');
+});
+
+test('Change it, then no message: Send as is still works', async () => {
+  const task = await aContractQuestion();
+  await click('reply_change');
+  await click('reply_send');
+  expect(heldReply(task)?.state).toBe('sent');
+  expect(sentTo('D_U_ALEX')).toHaveLength(2);
+});
+
+test("Change it, then no message: Don't reply still works", async () => {
+  const task = await aContractQuestion();
+  await click('reply_change');
+  await click('reply_skip');
+  expect(heldReply(task)?.state).toBe('rejected');
+  expect(sentTo('D_U_ALEX')).toHaveLength(1);
+});
+
+test('the owner typing in T3 while a reply is held replaces it, and the card loses its buttons', async () => {
+  const task = await aContractQuestion();
+  t3Quiet();
+  expect(machine.running(task)).toBe(true); // the turn the sender's message started
+  spyOn(t3, 'snapshot').mockImplementation(snapshot('', null, { running: true, typed: 'Start on the work' }));
+  bot.updates.length = 0;
+  await tasks.tick(task);
+  expect(heldReply(task)?.state).toBe('replaced');
+  expect(JSON.stringify(bot.updates.at(-1))).not.toContain('reply_send');
+  expect(waitingRow(task)).toBeUndefined();
+  expect(sentTo('D_U_ALEX')).toHaveLength(1);
 });
 
 test('Change it in Needs you: the change goes to the agent as an instruction and nothing is sent', async () => {
@@ -564,21 +601,31 @@ async function pressOldEdit(): Promise<void> {
   await click('reply_edit');
 }
 
-test('an old Edit button on a card posted before the upgrade works as Change it', async () => {
+test('an old Edit button on a card posted before the upgrade works as Change it: it only asks', async () => {
   const task = await aContractQuestion();
   await pressOldEdit();
-  expect(ledger.items(task).find((i) => i.kind === 'message')?.state).toBe('replaced');
+  expect(heldReply(task)?.state).toBe('awaiting_owner'); // it only asks, like Change it
   expect(sentTo('D_U_ALEX')).toHaveLength(1);
 });
 
-test('an owner message while a draft is held is an instruction: it never goes to the person, and the draft still waits', async () => {
+test('a plain owner message while a draft is held is an instruction: it replaces the draft and never goes to the person', async () => {
   const task = await aContractQuestion();
   const told = toldAgent();
+  bot.updates.length = 0;
   await ownerWrites(task, INSTRUCTION);
   expect(told).toHaveLength(1);
   expect(told[0]).toContain(INSTRUCTION);
   expect(sentTo('D_U_ALEX')).toHaveLength(1);
-  expect(ledger.items(task).find((i) => i.kind === 'message')?.state).toBe('awaiting_owner');
+  expect(heldReply(task)?.state).toBe('replaced');
+  expect(JSON.stringify(bot.updates.at(-1))).not.toContain('reply_send');
+  expect(waitingRow(task)).toBeUndefined();
+});
+
+test('a side question to the agent leaves the held draft waiting', async () => {
+  const task = await aContractQuestion();
+  toldAgent();
+  await ownerWrites(task, 'status?');
+  expect(heldReply(task)?.state).toBe('awaiting_owner');
 });
 
 const TYPED = 'OWNER-TYPED-WORDS-4417';

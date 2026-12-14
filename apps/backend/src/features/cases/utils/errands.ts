@@ -516,24 +516,29 @@ export function decideReply(task: Task, k: string, sendIt: boolean, card: string
   });
 }
 
-// Change it on a vacation reply's card: the held draft is dropped, and the owner's next message in the case's thread is an
-// instruction for the agent like any other (it redrafts or does the work, and its reply is checked again).
+// Change it on a vacation reply's card asks what to change; the card keeps its buttons until the owner's instruction
+// arrives (replaceHeldReply), which goes to the agent like any other message of theirs.
 export function changeReply(task: Task, k: string, card: string): Promise<void> {
   return serial(k, async () => {
-    const it = ledger.onCard(task, card);
-    if (it?.state !== 'awaiting_owner') return;
-    ledger.move(task, it, 'replaced', 'Change it: the owner is telling the agent what to change or do'); // before any await
-    save();
-    await buttons.updateCard(
-      task,
-      it,
-      card,
-      'Changed',
-      `:pencil2: Changed by you at ${say()}: this draft will not go.`,
-    );
+    if (ledger.onCard(task, card)?.state !== 'awaiting_owner') return;
     await chat.post(task.channel, task.thread_ts, `Tell ${config.NAME} what to change or do`, {
-      md: `:pencil2: Tell ${config.NAME} what to change or do: your next message here goes to ${config.NAME}, not to **${cases.who(task)}**.`,
+      md:
+        `:pencil2: Tell ${config.NAME} what to change or do: your next message here goes to ${config.NAME}, not to ` +
+        `**${cases.who(task)}**. _Send as is_ or _Don't reply_ above still work.`,
     });
+  });
+}
+
+// The owner told the agent something in a vacation case (in its thread, in Needs you or in T3): a reply held for them is
+// stale, so its card loses its buttons and it is replaced; the agent's next reply is checked and held on its own.
+export function replaceHeldReply(task: Task, why: string): Promise<void> {
+  if (!vacationReply.isVacation(task)) return Promise.resolve();
+  return serial(keyOf(task), async () => {
+    for (const it of ledger.pending(task)) {
+      if (it.state !== 'awaiting_owner' || it.kind !== 'message' || it.to !== 'requester') continue;
+      await closeCard(task, it, `:arrows_counterclockwise: Replaced: ${why}`);
+      ledger.move(task, it, 'replaced', why);
+    }
   });
 }
 

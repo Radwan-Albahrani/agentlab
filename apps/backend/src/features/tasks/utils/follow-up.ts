@@ -8,7 +8,7 @@ import { bridgeClient as t3 } from '@/features/chats/index.ts';
 import * as attachments from './attachments.ts';
 import { now } from '@/core/utils/clock.ts';
 import { queued } from './queued.ts';
-import { cases, config, isOwner, polls, posts } from './host.ts';
+import { cases, config, errands, isOwner, polls, posts } from './host.ts';
 import * as ledger from './ledger.ts';
 import * as machine from './lifecycle.ts';
 import { quiet, readByOwnerAlone } from './lines.ts';
@@ -132,6 +132,8 @@ export async function followUp(
     await sideReply(task, msg, ts, place);
     return;
   }
+  // the owner's own words to the agent make a reply held for them stale
+  if (!other && !decision && answer === null) await errands.replaceHeldReply(task, 'you told the agent something new');
   const colleague = other && machine.isColleague(task) && who === machine.party(task).user;
   if (colleague && machine.ownersTurn(task)) {
     cases.queue(task, { by: who, text, files, ts }); // the owner is talking to the agent: theirs comes next
