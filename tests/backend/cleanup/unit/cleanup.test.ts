@@ -334,13 +334,52 @@ describe("agentlab's leftovers on the host", () => {
       }
       return { code: 0, out: '' };
     };
-    const items = await Effect.runPromise(CleanupLeftoversService.make(fake.host).containers(false, NOW));
+    const items = await Effect.runPromise(CleanupLeftoversService.make(fake.host).containers(false, NOW, () => true));
     expect(items.map((i) => [i.name, i.outcome])).toEqual([
       ['agentlab-check-tests-1-1', 'skipped'],
       ['agentlab-check-tests-2-2', 'cleaned'],
     ]);
     expect(fake.calls.filter((c) => c.cmd[1] === 'rm').map((c) => c.cmd)).toEqual([['docker', 'rm', '-f', '-v', 'r2']]);
     expect(fake.calls.find((c) => c.cmd[1] === 'inspect')?.cmd.slice(4)).toEqual(['r1', 'r2']);
+  });
+
+  test("a test run's containers go after 3 hours once the pid in its name is gone, labelled or not; a live run's stays", async () => {
+    const fake = fakeHost();
+    const created: Record<string, number> = { t1: NOW - 2 * H, t2: NOW - 4 * H, t3: NOW - 4 * H, t4: NOW - 4 * H };
+    fake.answer = (cmd) => {
+      if (cmd[1] === 'ps') {
+        return {
+          code: 0,
+          out: ps([
+            { ID: 't1', Names: 'agentlab-check-tests-10-1', State: 'running', Labels: 'agentlab.check=1' },
+            { ID: 't2', Names: 'agentlab-check-tests-10-2', State: 'running', Labels: '' },
+            { ID: 't3', Names: 'agentlab-check-tests-20-1', State: 'running', Labels: 'agentlab.check=1' },
+            { ID: 't4', Names: 'agentlab-check-tests-10-1-bun', State: 'running', Labels: 'agentlab.check=1' },
+            { ID: 't5', Names: 'agentlab-check-tests', State: 'running', Labels: '' },
+          ]),
+        };
+      }
+      if (cmd[1] === 'inspect') {
+        const zero = '0001-01-01T00:00:00Z';
+        return {
+          code: 0,
+          out: cmd
+            .slice(4)
+            .map((id) => `${id} ${zero} ${iso(created[id] ?? 0)}`)
+            .join('\n'),
+        };
+      }
+      return { code: 0, out: '' };
+    };
+    const alive = (pid: number): boolean => pid === 20;
+    const items = await Effect.runPromise(CleanupLeftoversService.make(fake.host).containers(false, NOW, alive));
+    expect(items.map((i) => [i.name, i.outcome, i.why])).toEqual([
+      ['agentlab-check-tests-10-1', 'skipped', "a check's, running; made 2 h ago"],
+      ['agentlab-check-tests-10-2', 'cleaned', "a test run's container, its run (pid 10) is gone; made 4 h ago"],
+      ['agentlab-check-tests-20-1', 'skipped', "a check's, running; made 4 h ago"],
+      ['agentlab-check-tests-10-1-bun', 'cleaned', "a test run's container, its run (pid 10) is gone; made 4 h ago"],
+    ]);
+    expect(fake.calls.filter((c) => c.cmd[1] === 'rm').map((c) => c.cmd.at(-1))).toEqual(['t2', 't4']);
   });
 
   test('a dry run removes nothing, and a refusal is reported as failed', async () => {
