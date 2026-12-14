@@ -43,6 +43,7 @@ export const EXPECTED: [RegExp, string][] = [
     /\.(tasks|cases)\[\d+\]\.capabilities: /,
     "what each conversation can be asked to do, which the Python hub didn't have",
   ],
+  [/\.(tasks|cases)\[\d+\]\.view: /, "each conversation's kind and phase, which the Python hub didn't have"],
   [
     /\.companion\.[a-z]+\.(delivered|sentThisWeek)(\[\d+\])?[.:]/,
     'Sent is the messages table, which also holds what no activity event did (reminders, the digest, notices): each message has what produced it, its exact text, files and link, where the Python hub had an activity event (kind, detail)',

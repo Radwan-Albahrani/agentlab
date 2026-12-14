@@ -106,6 +106,9 @@ const TASK = [
   'thread',
   'title',
   'via',
+  'view',
+  'view.kind',
+  'view.phase',
   'waiting',
   'where',
 ];

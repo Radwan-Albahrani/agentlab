@@ -9,7 +9,7 @@ import * as fs from '../files/fs.ts';
 import { writeFileAtomic } from '../files/index.ts';
 import { edge } from '../io/edge.ts';
 import { SqliteError } from '../io/errors.ts';
-import { eq, getTableColumns, getTableName, inArray, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, getTableColumns, getTableName, gte, inArray, sql, type SQL } from 'drizzle-orm';
 import { drizzle, type SQLiteBunDatabase } from 'drizzle-orm/bun-sqlite';
 import { migrate } from 'drizzle-orm/bun-sqlite/migrator';
 import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core';
@@ -286,6 +286,28 @@ export class CompanionStore {
       detail: row.text,
       ok: row.ok,
     });
+  }
+
+  // The latest message of a source that went to `to` (a person's name) since `sinceMs`: what a reply to it answers.
+  lastSent(source: SentSource, to: string, sinceMs: number): (SentMessage & { at: number }) | undefined {
+    const rows = edge.sync(
+      Effect.try({
+        try: () =>
+          this.db
+            .select()
+            .from(messages)
+            .where(
+              and(eq(messages.source, source), eq(messages.to, to), eq(messages.ok, true), gte(messages.at, sinceMs)),
+            )
+            .orderBy(desc(messages.at))
+            .limit(1)
+            .all(),
+        catch: failure('message', this.dir),
+      }),
+    );
+    const row = rows[0];
+    if (!row) return undefined;
+    return { at: row.at, source, to, title: row.title, text: row.text, task: row.task ?? undefined, link: row.link };
   }
 
   // Every stored record, as the JSON it was saved as.

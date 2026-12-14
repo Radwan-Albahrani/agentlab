@@ -52,6 +52,7 @@ const task = (over: Partial<Task>): Task => ({
   clearing: '',
   conversation: [],
   capabilities: { copyAgain: { ok: false, reason: 'No copy.' }, stop: { ok: false, reason: 'Not running.' } },
+  view: { kind: 'case', phase: 'drafting' },
   ...over,
 });
 

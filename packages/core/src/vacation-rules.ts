@@ -378,6 +378,8 @@ export const TEAM_EVENT_KINDS: readonly string[] = Object.values(TEAM_EVENTS);
 // A task started by the team watch says so in its audit's `via`; so does the one that writes the daily digest.
 export const VACATION_TEAM_VIA = 'vacation team';
 export const VACATION_DIGEST_VIA = 'vacation digest';
+// A teammate's reply to a reminder of the team watch starts a case in the owner's DM; it says so in its audit's `via`.
+export const REMINDER_REPLY_VIA = 'a reply to a reminder';
 
 // The lines with each told once: two looks reporting the same thing in other case or punctuation are one.
 export function uniqueLines(lines: readonly string[]): string[] {

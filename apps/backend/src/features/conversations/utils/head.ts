@@ -1,0 +1,153 @@
+// The head every thread opens with, for every kind of conversation: an icon, who, what, one status line from the phase
+// model, a short summary and the links to the source thread, the owner's thread and the copy. A kind differs only in the
+// data it feeds in and in the few words of its row below.
+import { firstSentence, quote } from '@agentlab/platform/chat/text';
+import { line, type Line, type Phase } from './phases.ts';
+import type { Kind } from './kinds.ts';
+
+// A case has two threads in the owner's DM, each with a head of its own: the copy ('case') and their private one.
+export type HeadKind = Kind | 'private';
+
+export interface HeadFacts {
+  kind: HeadKind;
+  me: string; // the companion's name
+  who?: string; // the person the conversation is with
+  verb?: string; // what they did, in words: 'asked you', 'DMed you', 'wrote to you while you are away'
+  where?: string; // where they did it: 'in #general'
+  topic?: string; // what it is about, short: what triage called it, a draft's title, a pull request (as a link)
+  name?: string; // its plain name, for the thread's title: a pull request's short id
+  ask?: string; // their words
+  summary?: string; // what has come of it so far, or how it ended
+  phase: Phase;
+  status?: Partial<Omit<Line, 'me'>>; // what the status line needs beyond the phase
+  hint?: string; // after the status line: what to do with the thread
+  links?: { source?: string; owner?: string; copy?: string };
+}
+
+export interface Head {
+  title: string; // the name of the thread, where the chat app names threads (a Telegram topic)
+  text: string; // the plain words a notification shows
+  md: string;
+  note: string; // the status line
+}
+
+interface Row {
+  icon: string;
+  title: (f: HeadFacts) => string;
+  text: (f: HeadFacts) => string;
+  subject: (f: HeadFacts) => string; // the bold words
+  tail?: (f: HeadFacts) => string; // after them, before the links
+  quoted?: number; // how much of the ask is quoted (none: no quote)
+  hint?: string; // after the status line
+  still?: boolean; // the head says no status: the status is on the copy's head, one place for it
+}
+
+const who = (f: HeadFacts): string => f.who ?? 'Someone';
+const topic = (f: HeadFacts): string => (f.topic ? `: ${f.topic}` : '');
+const away = (f: HeadFacts): string => `${who(f)} wrote to you ${f.where ?? ''} while you are away`.replace('  ', ' ');
+
+const ROWS: Readonly<Record<HeadKind, Row>> = {
+  case: {
+    icon: ':clipboard:',
+    title: (f) => `📋 ${who(f)}`,
+    text: (f) => `${who(f)} messaged ${f.me}: ${firstSentence(f.ask, 120)}`,
+    subject: (f) => `${who(f)} ↔ ${f.me}`,
+    tail: (f) => `${f.where ? ` ${f.where}` : ''} · live copy below`,
+    quoted: 600,
+  },
+  private: {
+    icon: ':lock:',
+    title: (f) => `🔒 ${who(f)}`,
+    text: (f) => `You and ${f.me} about ${who(f)}'s request`,
+    subject: (f) => `You ↔ ${f.me}`,
+    tail: (f) => ` · about ${who(f)}'s request: "${firstSentence(f.ask, 140)}"`,
+    still: true,
+  },
+  errand: {
+    icon: ':eyes:',
+    title: (f) => `${who(f)} ${f.verb ?? 'asked you'}`,
+    text: (f) => `${who(f)} ${f.verb ?? 'asked you'}: ${firstSentence(f.ask, 120)}`,
+    subject: who,
+    tail: (f) => ` ${f.verb ?? 'asked you'}${topic(f)}`,
+    quoted: 400,
+  },
+  reply: {
+    icon: ':herb:',
+    title: (f) => `🌿 ${who(f)}`,
+    text: (f) => `${away(f)}: ${firstSentence(f.ask, 120)}`,
+    subject: who,
+    tail: (f) => ` wrote to you${f.where ? ` ${f.where}` : ''} while you are away`,
+    quoted: Infinity,
+  },
+  team_look: {
+    icon: ':mag:',
+    title: () => 'Team watch',
+    text: (f) => f.topic ?? 'Looking at the team',
+    subject: () => "Looking at the team's work",
+    tail: () => ' while you are away',
+    hint: 'Reminders go only to the people you named, and only about what you said matters.',
+  },
+  digest: {
+    icon: ':herb:',
+    title: () => 'Team watch',
+    text: (f) => f.topic ?? 'Writing your digest',
+    subject: () => 'Writing your digest',
+    tail: () => ' while you are away',
+    hint: 'The digest comes as its own message; this thread is only where something about it reaches you.',
+  },
+  review: {
+    icon: ':mag:',
+    title: (f) => `Reviewing ${f.name ?? ''}`.trim(),
+    text: (f) => `Reviewing ${f.name ?? ''}`.trim(),
+    subject: (f) => `${f.verb ?? 'On it'}: reviewing ${f.topic ?? ''}`.trim(),
+    tail: () => ". I'll keep this updated and reply here when it's done.",
+  },
+  draft: {
+    icon: ':newspaper:',
+    title: (f) => `Product update: ${f.topic ?? ''}`,
+    text: (f) => `Product update draft: ${f.topic ?? ''}`,
+    subject: (f) => `Product update draft ready: ${f.topic ?? ''}`,
+    hint: 'The preview below is exactly what will be posted.',
+  },
+  request: {
+    icon: ':inbox_tray:',
+    title: (f) => `📥 ${who(f)}`,
+    text: (f) => `${who(f)} asked: ${firstSentence(f.ask, 120)}`,
+    subject: who,
+    tail: (f) => ` asked${f.where ? ` ${f.where}` : ''}`,
+    quoted: Infinity,
+  },
+  notice: {
+    icon: ':bell:',
+    title: (f) => f.topic ?? 'Update',
+    text: (f) => f.topic ?? 'Update',
+    subject: (f) => f.topic ?? 'Update',
+  },
+  task: {
+    icon: ':seedling:',
+    title: (f) => f.topic ?? 'Task',
+    text: (f) => f.topic ?? 'Task',
+    subject: (f) => f.topic ?? 'Task',
+  },
+};
+
+export function head(f: HeadFacts): Head {
+  const row = ROWS[f.kind];
+  const links = f.links ?? {};
+  let md = `${row.icon} **${row.subject(f)}**${row.tail?.(f) ?? ''}`;
+  if (links.copy) md += ` · [the copy](${links.copy})`;
+  if (links.source) md += ` · [${f.kind === 'case' ? 'open the original' : 'open'}](${links.source})`;
+  if (row.quoted && f.ask) md += `\n${quote(row.quoted === Infinity ? f.ask : firstSentence(f.ask, row.quoted))}`;
+  if (f.summary) md += `\n\n${f.summary}`;
+  const talk = links.owner ? `[🔒 You ↔ ${f.me}](${links.owner})` : '';
+  const status = { me: f.me, at: '', ...f.status, ...(talk ? { talk } : {}) };
+  const words = line(f.phase, status);
+  const asksTalk = f.phase === 'held' && talk;
+  const hint = [row.hint, f.hint, talk && !asksTalk ? `talk to ${f.me} in ${talk}` : ''].filter(Boolean).join(' · ');
+  return {
+    title: row.title(f),
+    text: row.text(f),
+    md,
+    note: row.still ? hint : hint ? `${words} · ${hint}` : words,
+  };
+}

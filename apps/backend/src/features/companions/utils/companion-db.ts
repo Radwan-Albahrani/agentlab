@@ -17,8 +17,9 @@ import { appOfId } from '@agentlab/core/chat-apps';
 import type { Phase } from '@agentlab/core/companion-model';
 import type { SentSource } from '@agentlab/core/sent-rules';
 import { TaskKindFilter, TaskOutcome as TaskOutcomes, type Capabilities } from '@agentlab/core/hub-companions';
-import { capabilities, type Subject } from '@/features/conversations/index.ts';
+import { capabilities, view, type Subject, type View } from '@/features/conversations/index.ts';
 import { and, inArray, or, sql, type SQL } from 'drizzle-orm';
+import { VACATION_DIGEST_VIA, VACATION_TEAM_VIA } from '@agentlab/core/vacation-rules';
 import type { pollsTable as polls } from '@/features/posts/index.ts';
 import type { pulls } from '@/features/reviews/index.ts';
 import { LINES_SHOWN, schema } from '@/features/tasks/index.ts';
@@ -65,6 +66,7 @@ export interface Task {
   items: Json[]; // its ledger, oldest first
   conversation: Json[]; // a case's thread as it stands in the chat app, oldest first
   capabilities: Capabilities; // what it can be asked to do
+  view: View; // what kind of conversation it is and where it stands
 }
 
 export interface EventRow {
@@ -181,8 +183,12 @@ export const CARD = {
 };
 
 // A case: someone else's conversation with the companion.
-const CASES = inArray(tasks.party, ['colleague', 'errand']);
-const ASKING: Phase[] = ['waiting_owner', 'waiting_answer'];
+// (and vacation mode's team looks and digests, which show on the same screen with a kind chip)
+const CASES =
+  or(inArray(tasks.party, ['colleague', 'errand']), inArray(tasks.via, [VACATION_TEAM_VIA, VACATION_DIGEST_VIA])) ??
+  inArray(tasks.party, ['colleague', 'errand']);
+// what needs the owner: asking them, failed, or stalled
+const ASKING: Phase[] = ['waiting_owner', 'waiting_answer', 'failed', 'paused'];
 const OPEN: Phase[] = ['working', 'waiting_owner', 'waiting_answer', 'paused'];
 
 // The cases a filter shows: needs you (asking you, or an item waiting on you), open (also working, or its DM copy
@@ -221,6 +227,14 @@ function caseOf(column: string | null): Subject['case'] {
   }
 }
 
+// How a case's head is kept ('own', 'errand'), null when the row holds no case.
+function caseHeadOf(column: string | null): { head: string } | null {
+  const c = caseOf(column);
+  if (!c) return null;
+  const head = 'head' in c ? c.head : '';
+  return { head: typeof head === 'string' ? head : '' };
+}
+
 export function cardOf(r: Pick<typeof tasks.$inferSelect, keyof typeof CARD>): Omit<Task, 'items' | 'conversation'> {
   const resumes = cardResumesAt(r);
   return {
@@ -251,6 +265,13 @@ export function cardOf(r: Pick<typeof tasks.$inferSelect, keyof typeof CARD>): O
     copied: fraction(r.copiedN, r.copiedTotal),
     clearing: fraction(r.clearingN, r.clearingTotal),
     capabilities: capabilities({ status: r.status, case: caseOf(r.case) }),
+    view: view({
+      kind: r.kind,
+      via: r.via,
+      case: caseHeadOf(r.case),
+      party: r.party,
+      phase: r.phase,
+    }),
   };
 }
 
