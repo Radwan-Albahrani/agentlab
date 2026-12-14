@@ -274,6 +274,21 @@ export async function withdraw(task: Task, why: string): Promise<void> {
   });
 }
 
+// What waits on the owner in a case (an approval, a reply to send) is made stale by a newer message from the sender: its card
+// loses its buttons and it is replaced, so Needs you no longer offers it. One decision at a time, so a tap meanwhile finds it
+// decided.
+export function replaceWaiting(task: Task, why: string): Promise<void> {
+  return serial(keyOf(task), async () => {
+    for (const it of ledger.pending(task)) {
+      const toSender = it.kind === 'message' && it.to === 'requester';
+      if (it.state !== 'awaiting_owner' || (it.kind !== 'approval' && !toSender)) continue;
+      await closeCard(task, it, `:arrows_counterclockwise: Replaced: ${why}`);
+      if (vacationReply.editing(task) === it.id) vacationReply.doneEditing(task);
+      ledger.move(task, it, 'replaced', why);
+    }
+  });
+}
+
 // The owner's Approve / Reject on `card`; a card no longer waiting (replaced, withdrawn, decided) decides nothing.
 export function decide(task: Task, k: string, approved: boolean, card: string): Promise<void> {
   return serial(k, async () => {

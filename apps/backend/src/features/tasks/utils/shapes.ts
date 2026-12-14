@@ -284,6 +284,7 @@ export const VacationRecord = z.strictObject({
   arrived: z.record(z.string(), z.number()).optional(), // when a case's message was first seen (epoch ms), until it is answered
   context: z.record(z.string(), z.array(z.string())).optional(), // a started case's conversation, until its draft is reviewed
   tiers: z.record(z.string(), z.array(z.string())).optional(), // the tiers a started case has used so far, until its draft is handed in
+  holding: z.record(z.string(), z.boolean()).optional(), // a case whose sender was already told it was passed on, until its reply is sent
   editing: z.record(z.string(), z.string()).optional(), // a case's reply the person is writing instead, task key -> item id
   pending: z.record(z.string(), Request),
   replied: z.record(z.string(), z.number()),

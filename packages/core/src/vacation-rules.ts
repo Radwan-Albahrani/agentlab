@@ -264,7 +264,7 @@ const GREETING_WORDS = new Set([
 // "you there", "are you around", "r u free": a greeting that asks nothing of the person.
 const ARE_YOU_THERE = /\b(?:(?:are|r)\s+)?(?:you|u|ya)\s+(?:there|here|around|free|online|available)\b/gu;
 
-// Whether every message is only a greeting word, the person's first name or both ("Radwan", "hi", "salam", "hey Radwan",
+// Whether every message is only a greeting word, the person's first name or both ("Sam", "hi", "salam", "hey Sam",
 // "you there?"), with punctuation or emoji: nothing in it asks for anything yet. No model is asked.
 export function greetingOnly(texts: readonly string[], ownerFirstName: string): boolean {
   const name = ownerFirstName.trim().toLowerCase();

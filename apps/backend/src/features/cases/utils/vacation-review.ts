@@ -225,8 +225,10 @@ async function escalate(k: string, task: Task, it: Item, why: string): Promise<v
   delete record().reviews?.[k];
   const who = cases.who(task);
   const holding = holdingText(chat.name(ownerIn('slack')), untilWord());
-  // a reply the owner asked for is not told to the sender as a holding reply: they have been told, or answered, already
-  const landed = r.byOwner ? null : await errands.postToRequester(task, vacationReply.frame(task, holding));
+  // a reply the owner asked for is not told to the sender as a holding reply: they have been told, or answered, already;
+  // nor a second time for a case whose sender was told when its first draft was held
+  const told = vacationReply.wasHeld(task);
+  const landed = r.byOwner || told ? null : await errands.postToRequester(task, vacationReply.frame(task, holding));
   if (landed) vacationReply.holdingSent(task);
   const md = r.byOwner
     ? `:herb: You asked ${config.NAME} to reply to **${who}** ${whereOf(task)}, and the check flagged the text (${why}).\n` +
@@ -234,7 +236,7 @@ async function escalate(k: string, task: Task, it: Item, why: string): Promise<v
     : `:herb: **${who}** ${whereOf(task)} needs an answer only you can give.\n` +
       `**They asked:**\n${quote(newest(asked(task), 500))}\n` +
       `**${config.NAME}'s draft:**\n${quote(firstSentence(r.draft, 1500))}\n**Why it is yours:** ${why}\n` +
-      (landed
+      (landed || told
         ? `They were told you are away and it was passed to you.`
         : `:warning: ${config.NAME} could not tell them you are away (it is not in the channel).`);
   try {

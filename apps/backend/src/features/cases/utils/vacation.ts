@@ -416,7 +416,9 @@ async function join(task: Task, p: Request, scope: Scope): Promise<void> {
   const said = p.texts.join('\n').trim();
   const k = keyOf(task);
   cases.heard(task, p.user, said, p.files);
+  await errands.replaceWaiting(task, `${who} wrote again; a new draft follows`);
   withdrawDraft(task);
+  (record().arrived ??= {})[k] ??= p.first ?? Date.now();
   const [lines, files] = await errands.gather(p, task.outbox);
   const all = askedOf(task);
   (record().context ??= {})[k] = lines.slice(-15).map((l) => l.slice(0, 300));

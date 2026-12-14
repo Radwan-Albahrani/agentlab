@@ -72,31 +72,21 @@ test('a batch that only greets waits 90 seconds after its last message, and neve
 });
 
 test('only a greeting, the persons first name or both asks nothing yet', () => {
-  for (const text of [
-    'Radwan',
-    'radwan!',
-    'hi',
-    'Hello 👋',
-    'salam',
-    'Assalamu alaikum',
-    'hey Radwan',
-    'Hi Radwan,',
-    'you there?',
-  ])
-    expect(greetingOnly([text], 'Radwan')).toBe(true);
+  for (const text of ['Sam', 'sam!', 'hi', 'Hello 👋', 'salam', 'Assalamu alaikum', 'hey Sam', 'Hi Sam,', 'you there?'])
+    expect(greetingOnly([text], 'Sam')).toBe(true);
   for (const text of ['are you around?', 'ping!!', '👋', '<@U_OWNER> hi'])
-    expect(greetingOnly([text], 'Radwan')).toBe(true);
-  expect(greetingOnly(['Radwan', 'hi', 'u there?'], 'Radwan')).toBe(true);
+    expect(greetingOnly([text], 'Sam')).toBe(true);
+  expect(greetingOnly(['Sam', 'hi', 'u there?'], 'Sam')).toBe(true);
 });
 
 test('a message that asks anything, or is empty, is more than a greeting', () => {
-  expect(greetingOnly([], 'Radwan')).toBe(false);
-  expect(greetingOnly(['   '], 'Radwan')).toBe(false);
-  expect(greetingOnly(['hi Radwan can you review my PR'], 'Radwan')).toBe(false);
-  expect(greetingOnly(['Radwan', 'can you check the deploy?'], 'Radwan')).toBe(false);
-  expect(greetingOnly(['hello Sam'], 'Radwan')).toBe(false);
-  expect(greetingOnly(['hi hi hi hi hi hi'], 'Radwan')).toBe(false);
-  expect(greetingOnly(['Radwan'], '')).toBe(false);
+  expect(greetingOnly([], 'Sam')).toBe(false);
+  expect(greetingOnly(['   '], 'Sam')).toBe(false);
+  expect(greetingOnly(['hi Sam can you review my PR'], 'Sam')).toBe(false);
+  expect(greetingOnly(['Sam', 'can you check the deploy?'], 'Sam')).toBe(false);
+  expect(greetingOnly(['hello Alex'], 'Sam')).toBe(false);
+  expect(greetingOnly(['hi hi hi hi hi hi'], 'Sam')).toBe(false);
+  expect(greetingOnly(['Sam'], '')).toBe(false);
 });
 
 test('the code refuses a long reply and a pointer to another conversation, whatever the check said', () => {
